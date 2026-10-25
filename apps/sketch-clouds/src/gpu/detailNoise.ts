@@ -2,9 +2,10 @@
 const NOISE_RESOLUTION = 64;
 
 /**
- * Builds the tiling 3D noise that carves cauliflower detail into every cloud: billowy cellular
- * noise (one minus Worley F1) in three octaves, high at puff centers and low in the creases between
- * them. It tiles in all three axes, so clouds sample it with a repeating sampler at any scale,
+ * Builds the tiling 3D noise that carves detail into every cloud. Red is billowy cellular noise (one
+ * minus Worley F1) in three octaves, high at puff centers and low in the creases between them: the
+ * cauliflower of dense cloud. Green is fractal value noise, whose ragged blotches read as the wisps
+ * of thin cloud. Both tile in all three axes, so clouds sample it with a repeating sampler at any scale,
  * independent of the resolution of their baked volume. Returns the texture, filled on the GPU.
  */
 export function createDetailNoise(device: GPUDevice) {
@@ -44,8 +45,28 @@ const RES = ${NOISE_RESOLUTION}u;
 @compute @workgroup_size(4, 4, 4)
 fn main(@builtin(global_invocation_id) id: vec3u) {
   let uvw = (vec3f(id) + 0.5) / f32(RES);
-  let value = 0.55 * billow(uvw, 4) + 0.3 * billow(uvw, 8) + 0.15 * billow(uvw, 16);
-  textureStore(noise, id, vec4f(value, 0.0, 0.0, 1.0));
+  let billows = 0.55 * billow(uvw, 4) + 0.3 * billow(uvw, 8) + 0.15 * billow(uvw, 16);
+  let fractal = 0.45 * value(uvw, 4) + 0.3 * value(uvw, 8) + 0.17 * value(uvw, 16) + 0.08 * value(uvw, 32);
+  let wisps = saturate((fractal - 0.5) * 2.2 + 0.5);
+  textureStore(noise, id, vec4f(billows, wisps, 0.0, 1.0));
+}
+
+/** Smooth value noise on a lattice of \`cells\` per side that wraps around. */
+fn value(uvw: vec3f, cells: i32) -> f32 {
+  let p = uvw * f32(cells);
+  let cell = vec3i(floor(p));
+  let f = p - vec3f(cell);
+  let w = f * f * (3.0 - 2.0 * f);
+  var corners: array<f32, 8>;
+  for (var i = 0; i < 8; i++) {
+    let corner = cell + vec3i(i & 1, (i >> 1) & 1, i >> 2);
+    corners[i] = hash3(((corner % cells) + cells) % cells + vec3i(cells * 977)).x;
+  }
+  let x00 = mix(corners[0], corners[1], w.x);
+  let x10 = mix(corners[2], corners[3], w.x);
+  let x01 = mix(corners[4], corners[5], w.x);
+  let x11 = mix(corners[6], corners[7], w.x);
+  return mix(mix(x00, x10, w.y), mix(x01, x11, w.y), w.z);
 }
 
 /** One minus the distance to the nearest feature point, with cells wrapping every \`cells\`. */

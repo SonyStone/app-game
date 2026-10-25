@@ -59,8 +59,8 @@ const MAX_PROFILE_RADIUS = 400;
 /** Half the on-screen width, in CSS pixels, of the cloud a thin open line grows. */
 const STROKE_HALF_WIDTH = 18;
 
-/** Seconds the growth wave takes to run from a fresh cloud's outline to its middle. */
-const GROW_SECONDS = 0.7;
+/** Seconds a fresh cloud takes to condense, from the first wisps at its outline to its full middle. */
+const GROW_SECONDS = 1;
 
 /**
  * The cloud sketching session: owns the clouds, the orbit camera, selection and the render loop.
@@ -157,12 +157,10 @@ export function createCloudStudio(
           raf = requestAnimationFrame(tick);
           advanceTransition(now);
           const time = now / 1000;
-          const growing = clouds.filter((cloud) => !cloud.grown);
+          const growing = clouds.filter((cloud) => cloud.growth < 1);
           for (const cloud of growing) {
-            // The wave runs in from the outline at a steady pace and reaches the middle on time.
-            const progress = (time - cloud.bornAt) / GROW_SECONDS;
-            cloud.grown = progress >= 1;
-            gpu.bake(cloud, cloud.grown ? Infinity : cloud.shape.field.deepest * progress);
+            cloud.growth = Math.min(1, (time - cloud.bornAt) / GROW_SECONDS);
+            gpu.bake(cloud);
           }
 
           const current = frame();
@@ -251,7 +249,7 @@ export function createCloudStudio(
       const seed = Math.imul(nextId, 0x9e3779b1) >>> 0;
       const { shape, origin } = shapeFromStroke(world, plane, current.right, thickness, seed, MAX_PROFILE_RADIUS);
       const cloud = createCloud(nextId++, shape, origin, current.right, performance.now() / 1000);
-      if (renderer.bake(cloud, 0)) {
+      if (renderer.bake(cloud)) {
         clouds.push(cloud);
         setNotice(undefined);
         changed();

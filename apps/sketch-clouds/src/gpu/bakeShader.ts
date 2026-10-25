@@ -12,9 +12,10 @@ export const MAX_FIELD_CELLS = 256 * 256;
  * texture (256-byte rows, half of each row unused).
  *
  * The body is the outline field inflated by `cloudThickness`, with Worley lobes carved into it and a
- * soft surface that the view's detail noise erodes further. Growth is a wave running in from the
- * outline: only cells the wave has reached (distance below `front`) count as filled, so the thin
- * edges condense first, the thick middle last, and lobes surface one by one where the wave passes.
+ * soft surface that the view's detail noise erodes further. While the cloud grows, the whole body is
+ * there from the start but its density condenses over time, near the outline first and in the
+ * middle last (`condensed`). Thin density is what the detail noise eats, so a young cloud is a
+ * spread of translucent wisps that thickens into the full cumulus.
  */
 export const bakeShader = /* wgsl */ `
 struct Bake {
@@ -24,14 +25,14 @@ struct Bake {
   radius: f32,
   fieldOrigin: vec2f,
   fieldCell: f32,
-  front: f32,
+  progress: f32,
   fieldSize: vec2u,
   baseY: f32,
   seed: f32,
   profileRadius: f32,
   band: f32,
   lobes: f32,
-  frontWidth: f32,
+  deepest: f32,
   peak: f32,
 }
 
@@ -41,6 +42,10 @@ struct Bake {
 
 const RES = ${VOLUME_RESOLUTION}u;
 const ROW_WORDS = 64u;
+/** Share of the growth time each point takes to condense. */
+const CONDENSE_TIME = 0.4;
+/** How much blotchy noise, rather than depth inside the outline, decides when a point condenses. */
+const CONDENSE_PATCHINESS = 0.6;
 /** Spacing of the towers, in profile radii. */
 const TOWER_SIZE = 1.3;
 
@@ -65,7 +70,8 @@ fn density(p: vec3f) -> f32 {
   // breaks into separate puffs and the cloud stays a little inside the drawn line.
   // The fray varies along all three axes, so the cloud's sides are lumpy rather than straight walls.
   let fray = worley(p / bake.radius * 0.8 + vec3f(bake.seed * 31.0));
-  let distance = reached(planar) - bake.radius * (${RIM_BITE} + 1.3 * fray);
+  let outline = fieldAt(planar);
+  let distance = outline - bake.radius * (${RIM_BITE} + 1.3 * fray);
   // Towers: the body rises to full thickness around scattered centers and sinks to half between them.
   let towers = 1.0 - worley(vec3f(planar / (bake.profileRadius * TOWER_SIZE), bake.seed * 23.0));
   let thickness = cloudThickness(distance, bake.profileRadius, bake.peak) * mix(0.5, 1.0, smoothstep(0.1, 0.8, towers));
@@ -81,11 +87,24 @@ fn density(p: vec3f) -> f32 {
   // The dome rises steeply at the rim, so the rim also fades in over half a lobe: a cut that sharp
   // would show the voxel grid, a ramp gives the detail noise room to break it into puffs.
   let rim = smoothstep(0.0, bake.radius * 0.5, distance);
-  return smoothstep(0.0, bake.band, inside) * base * rim;
+  return smoothstep(0.0, bake.band, inside) * base * rim * condensed(p, outline);
 }
 
-/** The field's distance at plane point \`a\` as far as the growth wave has reached, bilinear between cells. */
-fn reached(a: vec2f) -> f32 {
+/**
+ * How far the cloud has condensed at \`p\`, \`distance\` from the outline, in [0, 1]. Each point
+ * condenses over the last \`CONDENSE_TIME\` of the growth; its start mixes how deep inside it lies
+ * with blotchy noise, so the outline condenses first but in patches with clear gaps between them.
+ */
+fn condensed(p: vec3f, distance: f32) -> f32 {
+  let q = p / bake.radius + vec3f(bake.seed * 7.0, bake.seed * 13.0, bake.seed * 3.0);
+  let blotches = 0.6 * worley(q * 0.6) + 0.4 * worley(q * 1.5);
+  let order = mix(saturate(distance / bake.deepest), saturate(blotches), CONDENSE_PATCHINESS);
+  let start = (1.0 - CONDENSE_TIME) * order;
+  return smoothstep(0.0, 1.0, (bake.progress - start) / CONDENSE_TIME);
+}
+
+/** The field's distance at plane point \`a\`, bilinear between cells. */
+fn fieldAt(a: vec2f) -> f32 {
   let x = (a - bake.fieldOrigin) / bake.fieldCell;
   let cell = vec2i(floor(x));
   let f = x - vec2f(cell);
@@ -94,15 +113,13 @@ fn reached(a: vec2f) -> f32 {
   return mix(bottom, top, f.y);
 }
 
-/** A cell's distance, thinned ahead of the wave: cells just past it hold part of theirs, later ones none. */
 fn cellDistance(cell: vec2i) -> f32 {
   let size = vec2i(bake.fieldSize);
   if (any(cell < vec2i(0)) || any(cell >= size)) {
     return 0.0;
   }
 
-  let distance = field[u32(cell.y * size.x + cell.x)];
-  return distance * saturate((bake.front - distance) / bake.frontWidth + 1.0);
+  return field[u32(cell.y * size.x + cell.x)];
 }
 
 fn worley(p: vec3f) -> f32 {

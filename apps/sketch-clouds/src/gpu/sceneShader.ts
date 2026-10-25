@@ -46,7 +46,8 @@ struct Frame {
 
 struct Cloud {
   center: vec3f,
-  _pad3: f32,
+  /** Density scale while the cloud grows: low at first, so young clouds are translucent. */
+  condensation: f32,
   toVolume: mat3x3f,
   fromVolume: mat3x3f,
   atlasOrigin: vec3f,
@@ -91,19 +92,21 @@ fn volumeOf(cloud: Cloud, p: vec3f) -> vec3f {
 
 /**
  * Density in [0, 1] at volume point \`v\`, which must lie in the cube. The baked shape has a soft
- * edge; the tiling detail noise erodes it, creases first, which carves cauliflower puffs much finer
- * than the baked voxels. Erosion only lowers density, so the majorants stay valid.
+ * edge; the tiling detail noise erodes it, creases first, which carves detail much finer than the
+ * baked voxels: cauliflower puffs where the cloud is dense, ragged wisps where it is thin, as on its
+ * fringes and while it condenses. Erosion only lowers density, so the majorants stay valid.
  */
 fn densityAt(cloud: Cloud, v: vec3f) -> f32 {
   let inside = clamp(v * 0.5 + 0.5, vec3f(DENSITY_HALF_TEXEL), vec3f(1.0 - DENSITY_HALF_TEXEL));
   let base = textureSampleLevel(densityAtlas, linearSampler, cloud.atlasOrigin + inside * SLOT_UVW, 0.0).r;
   if (base <= 0.0 || base >= 1.0) {
-    return base;
+    return base * cloud.condensation;
   }
 
-  let puffs = textureSampleLevel(detailNoise, repeatSampler, v * vec3f(cloud.detailX, cloud.detailY, cloud.detailZ), 0.0).r;
-  let erosion = (1.0 - puffs) * EROSION;
-  return saturate((base - erosion) / (1.0 - erosion));
+  let noise = textureSampleLevel(detailNoise, repeatSampler, v * vec3f(cloud.detailX, cloud.detailY, cloud.detailZ), 0.0).rg;
+  let detail = mix(noise.g, noise.r, smoothstep(0.25, 0.75, base));
+  let erosion = (1.0 - detail) * EROSION;
+  return saturate((base - erosion) / (1.0 - erosion)) * cloud.condensation;
 }
 
 /** The baked density blurred over about four voxels: high in creases and inside, lower on puff tops. */
@@ -119,7 +122,7 @@ fn cellOf(v: vec3f) -> vec3i {
 
 fn majorantOf(cloud: Cloud, cell: vec3i) -> f32 {
   let index = cloud.slot * u32(GRID * GRID * GRID) + u32((cell.z * GRID + cell.y) * GRID + cell.x);
-  return majorants[index];
+  return majorants[index] * cloud.condensation;
 }
 
 /** Entry and exit distances of the ray through the cloud's volume cube; empty when x >= y. */

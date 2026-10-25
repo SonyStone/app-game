@@ -191,16 +191,16 @@ export async function createRenderer(canvas: HTMLCanvasElement) {
 
   return {
     /**
-     * Bakes the cloud's density into its atlas slot as far as the growth wave has run `front` meters
-     * in from the outline; returns `false` when every slot is taken.
+     * Bakes the cloud's density into its atlas slot as far as it has condensed (`Cloud.growth`);
+     * returns `false` when every slot is taken.
      */
-    bake(cloud: Cloud, front = Infinity) {
+    bake(cloud: Cloud) {
       const slot = atlas.claim(cloud.id);
       if (slot === undefined) {
         return false;
       }
 
-      bake.run(cloud, slot, front);
+      bake.run(cloud, slot);
       return true;
     },
 
@@ -361,7 +361,9 @@ export async function createRenderer(canvas: HTMLCanvasElement) {
         Math.min(...[0, 1, 2].map((axis) => Math.hypot(from[axis * 3], from[axis * 3 + 1], from[axis * 3 + 2]))) *
         (2 / VOLUME_RESOLUTION);
       const base = count * CLOUD_FLOATS;
-      data.set(cloud.center, base);
+      // A young cloud is thin all over, so its first wisps are translucent: density rises
+      // geometrically over the growth, on top of the baked condensation from the outline inward.
+      data.set([...cloud.center, YOUNG_DENSITY ** (1 - cloud.growth)], base);
       for (let column = 0; column < 3; column++) {
         data.set(to.slice(column * 3, column * 3 + 3), base + 4 + column * 4);
         data.set(from.slice(column * 3, column * 3 + 3), base + 16 + column * 4);
@@ -501,6 +503,8 @@ function halton(index: number, base: number) {
 
 /** Lobe radii the detail noise spans before it repeats; its finest octave is 1/16 of that. */
 const DETAIL_TILE = 4;
+/** Density scale of a cloud the moment it is drawn; it rises geometrically to 1 as it grows. */
+const YOUNG_DENSITY = 0.05;
 /** Depth of the soft surface the bake leaves for the detail noise to erode, in lobe radii. */
 const BAKE_BAND = 0.8;
 /** Deepest crease the bake's Worley lobes carve into the body, in lobe radii. */
@@ -590,7 +594,7 @@ function createBakePass(device: GPUDevice, atlasTexture: GPUTexture, majorants: 
   });
 
   return {
-    run(cloud: Cloud, slot: number, front: number) {
+    run(cloud: Cloud, slot: number) {
       const { shape } = cloud;
       const { field } = shape;
       device.queue.writeBuffer(fieldBuffer, 0, field.distances);
@@ -604,7 +608,7 @@ function createBakePass(device: GPUDevice, atlasTexture: GPUTexture, majorants: 
       );
       u[3] = shape.plane === 'wall' ? 1 : 0;
       f.set([...shape.halfExtent.map((h) => h * 2), shape.radius], 4);
-      f.set([...field.origin, field.cell, Math.min(front, 3.4e38)], 8);
+      f.set([...field.origin, field.cell, cloud.growth], 8);
       u.set([field.columns, field.rows], 12);
       f.set([shape.baseY, (shape.seed % 1000) / 1000], 14);
       f.set(
@@ -612,7 +616,7 @@ function createBakePass(device: GPUDevice, atlasTexture: GPUTexture, majorants: 
           shape.profileRadius,
           shape.radius * BAKE_BAND,
           shape.radius * BAKE_LOBES,
-          shape.profileRadius * 0.5,
+          Math.max(field.deepest, field.cell),
           shape.peak
         ],
         16

@@ -23,16 +23,16 @@ export type Cloud = {
   shape: CloudShape;
   center: Vec3;
   basis: Mat3;
-  /** Seconds since page load when the cloud was created; times the growth wave. */
+  /** Seconds since page load when the cloud was created; times its growth. */
   bornAt: number;
-  /** Whether the growth wave has reached the middle and the final volume is baked. */
-  grown: boolean;
+  /** How far the cloud has condensed, from 0 when drawn to 1 once its final volume is baked. */
+  growth: number;
 };
 
 /** A cloud with an upright, unscaled basis whose local x axis is `right`. */
 export function createCloud(id: number, shape: CloudShape, center: Vec3, right: Vec3, bornAt: number): Cloud {
   const basis = mat3FromColumns(right, [0, 1, 0], [-right[2], 0, right[0]]);
-  return { id, shape, center, basis, bornAt, grown: false };
+  return { id, shape, center, basis, bornAt, growth: 0 };
 }
 
 /** The matrix taking points of the baked volume's unit cube to world offsets from `center`. */
