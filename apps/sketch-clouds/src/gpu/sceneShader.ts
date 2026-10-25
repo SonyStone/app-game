@@ -2,7 +2,7 @@ import { ATLAS_SLOTS } from './atlas';
 import { MAJORANT_GRID, VOLUME_RESOLUTION } from './bakeShader';
 
 /** Floats per cloud record; see `Cloud` in the shader. */
-export const CLOUD_FLOATS = 36;
+export const CLOUD_FLOATS = 40;
 
 /** Floats in the per-frame uniform block; see `Frame` in the shader. */
 export const FRAME_FLOATS = 44;
@@ -52,6 +52,10 @@ struct Cloud {
   atlasOrigin: vec3f,
   slot: u32,
   step: f32,
+  detailX: f32,
+  detailY: f32,
+  detailZ: f32,
+  puffRadius: f32,
   _pad0: f32,
   _pad1: f32,
   _pad2: f32,
@@ -62,6 +66,8 @@ struct Cloud {
 @group(0) @binding(2) var densityAtlas: texture_3d<f32>;
 @group(0) @binding(3) var linearSampler: sampler;
 @group(0) @binding(4) var<storage, read> majorants: array<f32>;
+@group(0) @binding(5) var detailNoise: texture_3d<f32>;
+@group(0) @binding(6) var repeatSampler: sampler;
 
 const PI = 3.14159265;
 const NO_HIT = 1e12;
@@ -76,17 +82,34 @@ const G_FORWARD = 0.8;
 const G_BACK = -0.3;
 const BACK_WEIGHT = 0.2;
 const FOG_HEIGHT = 600.0;
+const EROSION = 0.35;
 
 /** The point in the cloud's volume cube, where [-1, 1]³ is the baked box. */
 fn volumeOf(cloud: Cloud, p: vec3f) -> vec3f {
   return cloud.toVolume * (p - cloud.center);
 }
 
-/** Density in [0, 1] at volume point \`v\`, which must lie in the cube. */
+/**
+ * Density in [0, 1] at volume point \`v\`, which must lie in the cube. The baked shape has a soft
+ * edge; the tiling detail noise erodes it, creases first, which carves cauliflower puffs much finer
+ * than the baked voxels. Erosion only lowers density, so the majorants stay valid.
+ */
 fn densityAt(cloud: Cloud, v: vec3f) -> f32 {
   let inside = clamp(v * 0.5 + 0.5, vec3f(DENSITY_HALF_TEXEL), vec3f(1.0 - DENSITY_HALF_TEXEL));
-  let raw = textureSampleLevel(densityAtlas, linearSampler, cloud.atlasOrigin + inside * SLOT_UVW, 0.0).r;
-  return grow(raw, cloud.grow);
+  let base = grow(textureSampleLevel(densityAtlas, linearSampler, cloud.atlasOrigin + inside * SLOT_UVW, 0.0).r, cloud.grow);
+  if (base <= 0.0 || base >= 1.0) {
+    return base;
+  }
+
+  let puffs = textureSampleLevel(detailNoise, repeatSampler, v * vec3f(cloud.detailX, cloud.detailY, cloud.detailZ), 0.0).r;
+  let erosion = (1.0 - puffs) * EROSION;
+  return saturate((base - erosion) / (1.0 - erosion));
+}
+
+/** The baked density blurred over about four voxels: high in creases and inside, lower on puff tops. */
+fn enclosureAt(cloud: Cloud, v: vec3f) -> f32 {
+  let inside = clamp(v * 0.5 + 0.5, vec3f(DENSITY_HALF_TEXEL), vec3f(1.0 - DENSITY_HALF_TEXEL));
+  return textureSampleLevel(densityAtlas, linearSampler, cloud.atlasOrigin + inside * SLOT_UVW, 2.0).r;
 }
 
 /** Growth reveals the densest core first; it is monotonic, so it applies to majorants too. */

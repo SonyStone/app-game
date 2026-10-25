@@ -1,7 +1,17 @@
 import type { CameraFrame } from '../scene/camera';
 import { volumeToWorld, worldToVolume, type Cloud } from '../scene/cloud';
+import { determinant } from '../scene/vec3';
 import { ATLAS_SLOTS, createAtlas, MAX_CLOUDS, slotOrigin } from './atlas';
-import { bakeShader, MAJORANT_GRID, majorantShader, MAX_BAKE_PUFFS, VOLUME_RESOLUTION } from './bakeShader';
+import {
+  bakeShader,
+  DENSITY_MIPS,
+  downsampleShader,
+  MAJORANT_GRID,
+  majorantShader,
+  MAX_BAKE_PUFFS,
+  VOLUME_RESOLUTION
+} from './bakeShader';
+import { createDetailNoise } from './detailNoise';
 import { displayShader } from './displayShader';
 import { createGpuTimer } from './gpuTimer';
 import { gatherShader, resolveShader, sunShader } from './lightShader';
@@ -89,6 +99,7 @@ export async function createRenderer(canvas: HTMLCanvasElement) {
   context.configure({ device, format, alphaMode: 'opaque' });
 
   const timer = createGpuTimer(device);
+  const detailNoise = createDetailNoise(device);
   const atlas = createAtlas(device);
   const majorants = device.createBuffer({
     label: 'majorants',
@@ -106,14 +117,16 @@ export async function createRenderer(canvas: HTMLCanvasElement) {
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
   });
   const displayBuffer = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+  const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear' });
 
   const sceneLayout = layout(device, [
     { buffer: { type: 'uniform' } },
     { buffer: { type: 'read-only-storage' } },
     { texture: { sampleType: 'float', viewDimension: '3d' } },
     { sampler: { type: 'filtering' } },
-    { buffer: { type: 'read-only-storage' } }
+    { buffer: { type: 'read-only-storage' } },
+    { texture: { sampleType: 'float', viewDimension: '3d' } },
+    { sampler: { type: 'filtering' } }
   ]);
   const scene = device.createBindGroup({
     layout: sceneLayout,
@@ -122,7 +135,18 @@ export async function createRenderer(canvas: HTMLCanvasElement) {
       { binding: 1, resource: { buffer: cloudBuffer } },
       { binding: 2, resource: atlas.texture.createView() },
       { binding: 3, resource: sampler },
-      { binding: 4, resource: { buffer: majorants } }
+      { binding: 4, resource: { buffer: majorants } },
+      { binding: 5, resource: detailNoise.createView() },
+      {
+        binding: 6,
+        resource: device.createSampler({
+          magFilter: 'linear',
+          minFilter: 'linear',
+          addressModeU: 'repeat',
+          addressModeV: 'repeat',
+          addressModeW: 'repeat'
+        })
+      }
     ]
   });
   const sampledLight = { texture: { sampleType: 'float', viewDimension: '3d' } } as const;
@@ -344,6 +368,13 @@ export async function createRenderer(canvas: HTMLCanvasElement) {
       data.set(origin, base + 28);
       slots[base + 31] = slot;
       data[base + 32] = step;
+      // The detail noise tiles every DETAIL_TILE puff radii of the cloud's own meters.
+      data.set(
+        cloud.shape.halfExtent.map((half) => half / (cloud.shape.radius * DETAIL_TILE)),
+        base + 33
+      );
+      // Puff size in world meters, for marches that must reach across a puff.
+      data[base + 36] = cloud.shape.radius * Math.cbrt(Math.abs(determinant(cloud.basis)));
       count++;
     });
     device.queue.writeBuffer(cloudBuffer, 0, data);
@@ -467,8 +498,10 @@ function halton(index: number, base: number) {
   return result;
 }
 
+/** Puff radii the detail noise spans before it repeats; its finest octave is 1/16 of that. */
+const DETAIL_TILE = 4;
 /** Brightness scale applied before tone mapping. */
-const EXPOSURE = 1.6;
+const EXPOSURE = 1.2;
 /** Extinction per meter in the cloud core at density 1. */
 const SIGMA = 0.08;
 /** Haze extinction per meter at sea level; it thins out with height. */
@@ -479,8 +512,8 @@ const HORIZON = [0.34, 0.32, 0.33];
 const GROUND_ALBEDO = [0.012, 0.022, 0.045];
 
 /**
- * The compute passes that turn puffs into a density volume, copy it into an atlas slot and reduce it
- * to the slot's majorant grid.
+ * The compute passes that turn puffs into a density volume, copy it into an atlas slot with its
+ * blurred mip levels and reduce it to the slot's majorant grid.
  */
 function createBakePass(device: GPUDevice, atlasTexture: GPUTexture, majorants: GPUBuffer) {
   const pipeline = device.createComputePipeline({
@@ -521,6 +554,36 @@ function createBakePass(device: GPUDevice, atlasTexture: GPUTexture, majorants: 
     ]
   });
 
+  // Mip levels ping-pong between two buffers; each level gets its own size uniform.
+  const downsamplePipeline = device.createComputePipeline({
+    label: 'density mips',
+    layout: 'auto',
+    compute: { module: device.createShaderModule({ code: downsampleShader }), entryPoint: 'main' }
+  });
+  const mipBuffers = [0, 1].map(() =>
+    device.createBuffer({
+      size: 256 * (VOLUME_RESOLUTION / 2) ** 2,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC
+    })
+  );
+  const mipLevels = Array.from({ length: DENSITY_MIPS }, (_, i) => {
+    const level = i + 1;
+    const resolution = VOLUME_RESOLUTION >> level;
+    const size = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(size, 0, new Uint32Array([resolution, 0, 0, 0]));
+    const source = i === 0 ? voxels : mipBuffers[(i - 1) % 2];
+    const target = mipBuffers[i % 2];
+    const group = device.createBindGroup({
+      layout: downsamplePipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: size } },
+        { binding: 1, resource: { buffer: source } },
+        { binding: 2, resource: { buffer: target } }
+      ]
+    });
+    return { level, resolution, group, target };
+  });
+
   return {
     run(cloud: Cloud, slot: number) {
       const { shape } = cloud;
@@ -539,7 +602,7 @@ function createBakePass(device: GPUDevice, atlasTexture: GPUTexture, majorants: 
       );
       f.set([...shape.halfExtent.map((h) => h * 2), shape.radius], 4);
       f.set(
-        [shape.baseY, (shape.seed % 1000) / 1000, Math.max(shape.radius * 0.05, voxelSize * 3), shape.radius * 0.12],
+        [shape.baseY, (shape.seed % 1000) / 1000, Math.max(shape.radius * 0.12, voxelSize * 2), shape.radius * 0.08],
         8
       );
       device.queue.writeBuffer(params, 0, data);
@@ -559,6 +622,18 @@ function createBakePass(device: GPUDevice, atlasTexture: GPUTexture, majorants: 
         { texture: atlasTexture, origin: slotOrigin(slot) },
         [VOLUME_RESOLUTION, VOLUME_RESOLUTION, VOLUME_RESOLUTION]
       );
+      for (const { level, resolution, group, target } of mipLevels) {
+        const mip = encoder.beginComputePass();
+        mip.setPipeline(downsamplePipeline);
+        mip.setBindGroup(0, group);
+        mip.dispatchWorkgroups(Math.ceil(resolution / 16), Math.ceil(resolution / 4), Math.ceil(resolution / 4));
+        mip.end();
+        encoder.copyBufferToTexture(
+          { buffer: target, bytesPerRow: 256, rowsPerImage: resolution },
+          { texture: atlasTexture, mipLevel: level, origin: slotOrigin(slot, resolution) },
+          [resolution, resolution, resolution]
+        );
+      }
       device.queue.submit([encoder.finish()]);
     }
   };

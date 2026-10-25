@@ -26,12 +26,14 @@ export default function App() {
   const [surface, setSurface] = createSignal<HTMLDivElement>();
   const [settings, setSettings] = createSignal(DEFAULT_SETTINGS);
   const [stroke, setStroke] = createSignal<ScreenPoint[]>();
+  // The closed outline flashes as a translucent fill while its cloud starts to grow.
+  const [released, setReleased] = createSignal<ScreenPoint[]>();
   const size = createElementSize(surface);
   const studio = createCloudStudio(settings, () => ({
     width: Math.max(1, size.width ?? 1),
     height: Math.max(1, size.height ?? 1)
   }));
-  createSketchInput(surface, studio, setStroke);
+  createSketchInput(surface, studio, setStroke, setReleased);
   onSettled(() => studio.start(canvas));
 
   return (
@@ -39,6 +41,11 @@ export default function App() {
       <div ref={setSurface} class={styles.surface}>
         <canvas ref={canvas} class={styles.canvas} />
         <svg class={styles.overlay}>
+          <Show when={released()} keyed>
+            {(points) => (
+              <polygon class={styles.released} points={points.map((point) => `${point.x},${point.y}`).join(' ')} />
+            )}
+          </Show>
           <Show when={stroke()}>
             {(points) => (
               <polyline

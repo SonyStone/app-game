@@ -56,6 +56,11 @@ export function mulMat3(a: Mat3, b: Mat3): Mat3 {
   return mat3FromColumns(column(0), column(1), column(2));
 }
 
+export function determinant(m: Mat3) {
+  const [a, b, c, d, e, f, g, h, i] = m;
+  return a * (e * i - f * h) - d * (b * i - c * h) + g * (b * f - c * e);
+}
+
 /** The inverse of `m`; throws when `m` is singular, which a cloud transform never is. */
 export function invertMat3(m: Mat3): Mat3 {
   const [a, b, c, d, e, f, g, h, i] = m;

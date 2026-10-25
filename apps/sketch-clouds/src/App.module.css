@@ -57,6 +57,20 @@
   stroke-linejoin: round;
   filter: drop-shadow(0 0 1.5px rgb(0 0 0 / 0.35));
 }
+.released {
+  fill: rgb(255 255 255 / 0.18);
+  stroke: rgb(255 255 255 / 0.7);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+  animation: release-fade 0.9s ease-in forwards;
+}
+
+@keyframes release-fade {
+  to {
+    opacity: 0;
+  }
+}
+
 .toolbar {
   position: absolute;
   top: 12px;

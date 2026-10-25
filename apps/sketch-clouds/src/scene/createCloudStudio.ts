@@ -51,7 +51,7 @@ const MAX_VIEW_SAMPLES = 32;
 const FRAME_BUDGET_MS = 12;
 
 /** Largest puff radius in meters; thicker clouds need many more scattering events per path. */
-const MAX_PUFF_RADIUS = 250;
+const MAX_PUFF_RADIUS = 280;
 
 /** Half the on-screen width, in CSS pixels, of the cloud a thin open line grows. */
 const STROKE_HALF_WIDTH = 18;
