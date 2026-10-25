@@ -10,12 +10,11 @@ export const FRAME_FLOATS = 44;
 /** Edge length of one cloud's light cache in voxels. */
 export const LIGHT_RESOLUTION = 48;
 
-/**
- * WGSL shared by the light and view passes: the frame and cloud records in bind group 0 with the
- * density atlas and majorant grids, and the functions that read them. Clouds are independent media:
- * a cloud is sampled only through its own volume, so editing one never changes another's density.
- */
-export const sceneShader = /* wgsl */ `
+/** Lobe radii the detail noise spans before it repeats; its finest octave is 1/16 of that. */
+export const DETAIL_TILE = 4;
+
+/** WGSL for the per-frame uniform block and the per-cloud records every pass reads. */
+export const sceneStructs = /* wgsl */ `
 struct Frame {
   cameraPosition: vec3f,
   tanHalfFov: f32,
@@ -37,11 +36,13 @@ struct Frame {
   fogDensity: f32,
   seed: u32,
   albedo: f32,
-  lightReset: u32,
+  /** How many clouds, first in \`clouds\`, still refine their light and get gathered. */
+  lightClouds: u32,
   lightPaths: u32,
   jitter: vec2f,
   viewHistory: f32,
-  _pad1: f32,
+  /** First light voxel slice this frame's gather covers; slices count across the clouds' stacked grids. */
+  lightOffset: u32,
 }
 
 struct Cloud {
@@ -57,10 +58,21 @@ struct Cloud {
   detailY: f32,
   detailZ: f32,
   lobeRadius: f32,
-  _pad0: f32,
-  _pad1: f32,
+  /** Nonzero when the cloud's light changed this frame and its gathered light restarts. */
+  lightReset: u32,
+  /** The bake's seed in [0, 1), which shifts the lobes' Worley pattern. */
+  lobeSeed: f32,
   _pad2: f32,
 }
+`;
+
+/**
+ * WGSL shared by the light and view passes: the frame and cloud records in bind group 0 with the
+ * density atlas and majorant grids, and the functions that read them. Clouds are independent media:
+ * a cloud is sampled only through its own volume, so editing one never changes another's density.
+ */
+export const sceneShader = /* wgsl */ `
+${sceneStructs}
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var<storage, read> clouds: array<Cloud>;
@@ -84,6 +96,7 @@ const G_BACK = -0.3;
 const BACK_WEIGHT = 0.2;
 const FOG_HEIGHT = 600.0;
 const EROSION = 0.5;
+const DETAIL_TILE = ${DETAIL_TILE}.0;
 
 /** The point in the cloud's volume cube, where [-1, 1]³ is the baked box. */
 fn volumeOf(cloud: Cloud, p: vec3f) -> vec3f {

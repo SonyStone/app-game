@@ -51,8 +51,10 @@ export function SettingsPanel(props: {
         )}
       </For>
       <p class={styles.stats}>
-        light {props.stats.lightSamples} paths/voxel · {props.stats.width}×{props.stats.height} ·{' '}
-        {props.stats.gpuMs.toFixed(1)} ms GPU
+        light {Math.floor(props.stats.lightSamples)} paths/voxel · {props.stats.width}×{props.stats.height}
+        <br />
+        GPU ms: light {props.stats.lightMs.toFixed(1)} · view {props.stats.viewMs.toFixed(1)}
+        {props.stats.bakeMs === undefined ? '' : ` · bake ${props.stats.bakeMs.toFixed(1)}`}
       </p>
     </section>
   );

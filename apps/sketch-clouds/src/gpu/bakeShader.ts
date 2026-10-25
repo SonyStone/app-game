@@ -6,6 +6,45 @@ export const VOLUME_RESOLUTION = 128;
 /** Upper bound of outline field cells one bake reads; the shape generator stays well below it. */
 export const MAX_FIELD_CELLS = 256 * 256;
 
+/** The second, finer octave of a cloud's lobes has cells this many times smaller than the first. */
+export const LOBE_OCTAVE = 2.3;
+
+/**
+ * WGSL for the Worley noise that carves a cloud's lobes, shared with the debug view so it can show
+ * the lobes where the bake puts them: every Worley feature point is the center of one lobe.
+ */
+export const lobeNoiseWgsl = /* wgsl */ `
+const LOBE_OCTAVE = ${LOBE_OCTAVE};
+
+/** The lobes' Worley space at \`p\`, a point in lobe radii from the volume center; \`seed\` in [0, 1) shifts it per cloud. */
+fn lobeSpace(p: vec3f, seed: f32) -> vec3f {
+  return p + seed * vec3f(17.0, 5.0, 11.0);
+}
+
+fn worley(p: vec3f) -> f32 {
+  let cell = vec3i(floor(p));
+  let local = fract(p);
+  var nearest = 9.0;
+  for (var z = -1; z <= 1; z++) {
+    for (var y = -1; y <= 1; y++) {
+      for (var x = -1; x <= 1; x++) {
+        let offset = vec3i(x, y, z);
+        let feature = vec3f(offset) + hash3(cell + offset);
+        nearest = min(nearest, length(feature - local));
+      }
+    }
+  }
+  return nearest;
+}
+
+/** The feature point of a Worley cell, as an offset in [0, 1)³ from its corner. */
+fn hash3(p: vec3i) -> vec3f {
+  var n = bitcast<vec3u>(p) * vec3u(1597334673u, 3812015801u, 2798796415u);
+  n = (n.x ^ n.y ^ n.z) * vec3u(1597334673u, 3812015801u, 2798796415u);
+  return vec3f(n >> vec3u(8u)) / 16777216.0;
+}
+`;
+
 /**
  * Bakes a cloud's body into an 8-bit density volume. Every invocation computes four voxels along x
  * and packs them into one `u32`, so the output buffer can be copied straight into an `r8unorm`
@@ -50,6 +89,7 @@ const CONDENSE_PATCHINESS = 0.6;
 const TOWER_SIZE = 1.3;
 
 ${cloudThicknessWgsl}
+${lobeNoiseWgsl}
 
 @compute @workgroup_size(4, 4, 4)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
@@ -81,8 +121,8 @@ fn density(p: vec3f) -> f32 {
   }
 
   // Worley F1 is zero at feature points, so subtracting it leaves round lobes with creases between.
-  let q = p / bake.radius + vec3f(bake.seed * 17.0, bake.seed * 5.0, bake.seed * 11.0);
-  inside -= bake.lobes * (0.7 * worley(q) + 0.3 * worley(q * 2.3));
+  let q = lobeSpace(p / bake.radius, bake.seed);
+  inside -= bake.lobes * (0.7 * worley(q) + 0.3 * worley(q * LOBE_OCTAVE));
   let base = smoothstep(bake.baseY, bake.baseY + bake.radius * 0.15, p.y);
   // The dome rises steeply at the rim, so the rim also fades in over half a lobe: a cut that sharp
   // would show the voxel grid, a ramp gives the detail noise room to break it into puffs.
@@ -120,28 +160,6 @@ fn cellDistance(cell: vec2i) -> f32 {
   }
 
   return field[u32(cell.y * size.x + cell.x)];
-}
-
-fn worley(p: vec3f) -> f32 {
-  let cell = vec3i(floor(p));
-  let local = fract(p);
-  var nearest = 9.0;
-  for (var z = -1; z <= 1; z++) {
-    for (var y = -1; y <= 1; y++) {
-      for (var x = -1; x <= 1; x++) {
-        let offset = vec3i(x, y, z);
-        let feature = vec3f(offset) + hash3(cell + offset);
-        nearest = min(nearest, length(feature - local));
-      }
-    }
-  }
-  return nearest;
-}
-
-fn hash3(p: vec3i) -> vec3f {
-  var n = bitcast<vec3u>(p) * vec3u(1597334673u, 3812015801u, 2798796415u);
-  n = (n.x ^ n.y ^ n.z) * vec3u(1597334673u, 3812015801u, 2798796415u);
-  return vec3f(n >> vec3u(8u)) / 16777216.0;
 }
 `;
 

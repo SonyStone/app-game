@@ -15,7 +15,7 @@ ${sceneShader}
 @group(1) @binding(1) var<storage, read_write> accum: array<vec4f>;
 
 const MAX_STEPS = 1024u;
-const NEAR_SUN_STEPS = 10.0;
+const NEAR_SUN_STEPS = 6.0;
 /** How far the exact sun march reaches, in lobe radii: far enough for a lobe to shade its neighbours. */
 const NEAR_SUN_REACH = 1.2;
 /** Share of the cached scattered light that reaches the deepest creases. */
