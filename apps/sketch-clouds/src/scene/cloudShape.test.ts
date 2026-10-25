@@ -71,9 +71,27 @@ describe('shapeFromStroke', () => {
       square.push([0, 1000 - i * 25]);
     }
     const discs = packOutline(square, 50, Infinity, () => 1);
-    expect(discs[0].radius).toBeCloseTo(550, -1);
+    expect(discs[0].radius).toBeCloseTo(500, -1);
     expect(Math.hypot(discs[0].u - 500, discs[0].v - 500)).toBeLessThan(30);
     expect(discs.every((disc) => disc.radius >= 25)).toBe(true);
+  });
+
+  it('leaves a narrow neck between two lobes empty', () => {
+    // Two 400 m discs joined by a 40 m wide strip; the closing chord is the strip's top edge.
+    const neck = Math.asin(20 / 400);
+    const outline: [number, number][] = [];
+    for (let i = 0; i <= 60; i++) {
+      const a = neck + (i / 60) * (Math.PI * 2 - neck * 2);
+      outline.push([400 + Math.cos(a) * 400, Math.sin(a) * 400]);
+    }
+    for (let i = 0; i <= 60; i++) {
+      const a = Math.PI + neck + (i / 60) * (Math.PI * 2 - neck * 2);
+      outline.push([1600 + Math.cos(a) * 400, Math.sin(a) * 400]);
+    }
+    const discs = packOutline(outline, 60, Infinity, () => 1);
+    expect(discs.some((disc) => disc.u < 600)).toBe(true);
+    expect(discs.some((disc) => disc.u > 1400)).toBe(true);
+    expect(discs.every((disc) => disc.u < 820 || disc.u > 1180)).toBe(true);
   });
 
   it('caps the disc size and widens an open line by the thickness', () => {

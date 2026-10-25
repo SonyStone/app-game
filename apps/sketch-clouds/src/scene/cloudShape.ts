@@ -28,7 +28,7 @@ export type CloudShape = {
 export type StrokeCloud = { shape: CloudShape; origin: Vec3 };
 
 /** Puff budget per cloud; the bake cost grows with it. */
-const MAX_PUFFS = 3000;
+const MAX_PUFFS = 4000;
 
 /** Most main puffs one fill places before sprouting smaller ones on them. */
 const MAX_FILL_PUFFS = 280;
@@ -38,7 +38,7 @@ const FILL_GRID = 96;
 
 /**
  * Fills a stroke with a cumulus. The stroke is closed from its end back to its start and the
- * enclosed area, widened by `thickness` so open lines still make a slim cloud, is packed with
+ * enclosed area (see `packOutline` for necks and open lines) is packed with
  * spheres: each as large as its distance to the outline allows, so the biggest sit in the middle and
  * smaller ones round off the edges. Smaller puffs then sprout on their upper halves in two levels,
  * which gives the cauliflower tops. The base is flat: the cloud layer seen from above, or the lowest
@@ -86,16 +86,19 @@ export function shapeFromStroke(
   const sizes = main.map((puff) => puff.radius).sort((a, b) => a - b);
   const radius = Math.min(maxRadius, sizes[Math.floor(sizes.length * 0.75)] ?? thickness);
 
-  // Enough children to cover a puff's upper half, so no large smooth sphere shows through.
-  const children = main.flatMap((puff) => sprout(puff, Math.floor(between(7, 11)), 1.0, [0.65, 0.95], [0.28, 0.5]));
-  const grandBudget = Math.max(
-    0,
-    Math.floor((MAX_PUFFS - main.length - children.length) / Math.max(1, children.length))
-  );
-  const grandchildren = children.flatMap((puff) =>
-    sprout(puff, Math.min(3, grandBudget), 0.5, [0.7, 0.95], [0.3, 0.5])
-  );
-  const puffs = [...main, ...children, ...grandchildren].filter((puff) => puff.center[1] + puff.radius * 0.6 > baseY);
+  // Puffs on the surface of the main ones, then smaller ones on those: the cauliflower. Sprouts buried
+  // inside the cloud would never show, so they are dropped and the budget goes to the surface.
+  const exposed = (puff: Puff) =>
+    puff.center[1] + puff.radius * 0.6 > baseY && unionDistance(main, puff.center) > -puff.radius * 0.6;
+  const children = main
+    .flatMap((puff) => sprout(puff, Math.floor(between(9, 13)), 0.3, [0.75, 0.95], [0.4, 0.6]))
+    .filter(exposed);
+  const grandBudget = Math.max(0, MAX_PUFFS - main.length - children.length);
+  const grandchildren = children
+    .flatMap((puff) => sprout(puff, Math.floor(between(4, 7)), 0.2, [0.85, 1.0], [0.35, 0.5]))
+    .filter((puff) => exposed(puff) && unionDistance(children, puff.center) > -puff.radius * 0.5)
+    .slice(0, grandBudget);
+  const puffs = [...main, ...children, ...grandchildren];
 
   return frameShape(puffs, baseY, right, radius, seed);
 
@@ -121,9 +124,10 @@ export function shapeFromStroke(
 type FillDisc = { u: number; v: number; radius: number };
 
 /**
- * Packs discs into the closed outline widened by `thickness`, largest first: a disc's radius is the
- * distance from its center to the widened outline, and a candidate already well inside a placed disc
- * is skipped. Radii vary randomly by up to a fifth so interiors do not pack into a regular grid.
+ * Packs discs into the closed outline, largest first: a disc's radius is the distance from its
+ * center to the outline, and a candidate already well inside a placed disc is skipped. Discs smaller
+ * than half of `thickness` are dropped, so narrow necks stay empty. An outline that encloses almost
+ * no area (an open line) is first widened by `thickness`. Radii vary randomly by up to a fifth so interiors do not pack into a regular grid.
  * With `base` set, outline segments lying along that height are left out of the sizing.
  */
 export function packOutline(
@@ -135,6 +139,11 @@ export function packOutline(
 ): FillDisc[] {
   const closed = [...outline, outline[0]];
   const segments = closed.slice(1).map((end, i) => [closed[i], end] as const);
+  // An outline that encloses real area fills only where it is wide: narrow necks stay empty, as in the
+  // reference. A line that encloses almost nothing is widened by the thickness instead.
+  const perimeter = segments.reduce((sum, [a, b]) => sum + Math.hypot(b[0] - a[0], b[1] - a[1]), 0);
+  const encloses = Math.abs(signedArea(closed)) > perimeter * thickness * 0.6;
+  const widen = encloses ? 0 : thickness;
   const us = outline.map(([u]) => u);
   const vs = outline.map(([, v]) => v);
   const [minU, maxU, minV, maxV] = [Math.min(...us), Math.max(...us), Math.min(...vs), Math.max(...vs)];
@@ -148,15 +157,15 @@ export function packOutline(
   const cell = Math.max(maxU - minU, maxV - minV, thickness) / FILL_GRID;
 
   const candidates: FillDisc[] = [];
-  for (let u = minU - thickness; u <= maxU + thickness; u += cell) {
-    for (let v = minV - thickness; v <= maxV + thickness; v += cell) {
+  for (let u = minU - widen; u <= maxU + widen; u += cell) {
+    for (let v = minV - widen; v <= maxV + widen; v += cell) {
       const inside = containsPoint(closed, u, v);
       const edge = nearestSegment(segments, u, v);
-      if (!inside && edge >= thickness) {
+      if (!inside && edge >= widen) {
         continue;
       }
 
-      const reach = inside ? (sizing.length > 0 ? nearestSegment(sizing, u, v) : edge) + thickness : thickness - edge;
+      const reach = inside ? (sizing.length > 0 ? nearestSegment(sizing, u, v) : edge) + widen : widen - edge;
       candidates.push({ u, v, radius: Math.min(maxRadius, reach) * (0.8 + 0.2 * random()) });
     }
   }
@@ -175,6 +184,16 @@ export function packOutline(
   }
 
   return placed;
+}
+
+/** Shoelace area of a closed polygon; the sign follows the winding. */
+function signedArea(polygon: [number, number][]) {
+  let area = 0;
+  for (let i = 1; i < polygon.length; i++) {
+    area += polygon[i - 1][0] * polygon[i][1] - polygon[i][0] * polygon[i - 1][1];
+  }
+
+  return area / 2;
 }
 
 /** Even-odd test against a closed polygon. */
@@ -247,6 +266,16 @@ function frameShape(worldPuffs: Puff[], baseY: number, right: Vec3, radius: numb
       seed
     }
   };
+}
+
+/** Distance from `point` to the union of plain spheres; negative inside. */
+function unionDistance(puffs: Puff[], point: Vec3) {
+  let nearest = Infinity;
+  for (const { center, radius } of puffs) {
+    nearest = Math.min(nearest, length(sub(point, center)) - radius);
+  }
+
+  return nearest;
 }
 
 /** Signed distance to the union of the puffs, in local meters; negative inside. */

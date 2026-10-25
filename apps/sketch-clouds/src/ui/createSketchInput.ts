@@ -8,13 +8,15 @@ import type { CloudStudio, ScreenPoint } from '../scene/createCloudStudio';
  * stroke that becomes a cloud on release; a tap selects the cloud under it; a drag inside the
  * selected cloud's frame moves it. Right drag (or Alt + drag) orbits, middle or Shift + right drag
  * pans, the wheel zooms; on touch two fingers orbit and pinch to zoom. Delete removes the selected
- * cloud, Escape deselects. `onStroke` receives the stroke in progress, or `undefined` when it ends.
+ * cloud, Escape deselects. `onStroke` receives the stroke in progress, or `undefined` when it ends;
+ * `onRelease` receives a finished stroke just before it becomes a cloud.
  * Listeners follow the `surface` accessor and are removed with the calling owner.
  */
 export function createSketchInput(
   surface: Accessor<HTMLElement | undefined>,
   studio: CloudStudio,
-  onStroke: (points: ScreenPoint[] | undefined) => void
+  onStroke: (points: ScreenPoint[] | undefined) => void,
+  onRelease: (points: ScreenPoint[]) => void
 ) {
   type Gesture =
     | { kind: 'draw'; pointerId: number; points: ScreenPoint[] }
@@ -154,6 +156,7 @@ export function createSketchInput(
         if (strokeLength(points) < 6) {
           studio.pick(points[0]);
         } else {
+          onRelease(points);
           studio.addStroke(points);
         }
       }

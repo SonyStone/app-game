@@ -99,7 +99,7 @@ fn density(p: vec3f, count: u32) -> f32 {
 /** Polynomial smooth union with the puff; the blend width grows with the puff. */
 fn blend(sdf: f32, puff: vec4f, p: vec3f) -> f32 {
   let d = length(p - puff.xyz) - puff.w;
-  let k = puff.w * 0.15;
+  let k = puff.w * 0.22;
   let h = max(k - abs(sdf - d), 0.0) / k;
   return min(sdf, d) - h * h * k * 0.25;
 }
@@ -157,5 +157,41 @@ fn main(@builtin(global_invocation_id) cell: vec3u) {
     }
   }
   majorants[slot * GRID * GRID * GRID + (cell.z * GRID + cell.y) * GRID + cell.x] = f32(largest) / 255.0;
+}
+`;
+
+/** Mip levels below the full volume baked for every slot; level 2 is the blur the view reads for crevices. */
+export const DENSITY_MIPS = 3;
+
+/**
+ * Halves a packed 8-bit volume (256-byte rows, four voxels per word) by averaging 2×2×2 voxels.
+ * Each invocation writes one word: four voxels of the smaller level.
+ */
+export const downsampleShader = /* wgsl */ `
+@group(0) @binding(0) var<uniform> size: vec4u;
+@group(0) @binding(1) var<storage, read> source: array<u32>;
+@group(0) @binding(2) var<storage, read_write> halved: array<u32>;
+
+const ROW_WORDS = 64u;
+
+@compute @workgroup_size(4, 4, 4)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let res = size.x;
+  if (gid.x * 4u >= res || gid.y >= res || gid.z >= res) {
+    return;
+  }
+
+  var packed = 0u;
+  for (var k = 0u; k < 4u; k++) {
+    let at = vec3u(gid.x * 4u + k, gid.y, gid.z) * 2u;
+    var sum = 0u;
+    for (var corner = 0u; corner < 8u; corner++) {
+      let p = at + vec3u(corner & 1u, (corner >> 1u) & 1u, corner >> 2u);
+      let word = source[(p.z * res * 2u + p.y) * ROW_WORDS + p.x / 4u];
+      sum += (word >> (8u * (p.x % 4u))) & 255u;
+    }
+    packed |= ((sum + 4u) / 8u) << (8u * k);
+  }
+  halved[(gid.z * res + gid.y) * ROW_WORDS + gid.x] = packed;
 }
 `;
