@@ -145,7 +145,7 @@ fn cubeFragment(in: CubeVertex) -> @location(0) vec4f {
   let edge = min(min(in.face.x, 1.0 - in.face.x), min(in.face.y, 1.0 - in.face.y));
   let line = 1.0 - smoothstep(0.015, 0.045, edge);
   let lit = 0.3 + 0.45 * max(dot(in.normal, frame.sunDirection), 0.0) + 0.35 * max(in.normal.y, 0.0);
-  let alpha = (0.1 + 0.2 * line) * (0.4 + 0.6 * in.strength);
+  let alpha = (0.04 + 0.12 * line) * (0.4 + 0.6 * in.strength);
   return vec4f(vec3f(1.0, 0.97, 0.92) * lit * alpha, alpha);
 }
 
@@ -180,7 +180,7 @@ fn sphereFragment(in: SphereVertex) -> @location(0) vec4f {
   let normal = frame.cameraRight * in.disc.x + frame.cameraUp * in.disc.y - frame.cameraForward * toward;
   let lit = 0.45 + 0.55 * max(dot(normal, frame.sunDirection), 0.0);
   let rim = pow(1.0 - toward, 2.0);
-  let alpha = (0.03 + 0.25 * rim) * in.strength * smoothstep(1.0, 0.94, sqrt(r2));
+  let alpha = (0.05 + 0.4 * rim) * in.strength * smoothstep(1.0, 0.94, sqrt(r2));
   return vec4f(vec3f(0.85, 0.92, 1.0) * lit * alpha, alpha);
 }
 
