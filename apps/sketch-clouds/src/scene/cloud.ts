@@ -1,5 +1,5 @@
 import { metersPerPixel, project, rayDirection, type CameraFrame } from './camera';
-import { puffDistance, type CloudShape } from './cloudShape';
+import { cloudDepth, type CloudShape } from './cloudShape';
 import {
   add,
   addScaled,
@@ -15,22 +15,24 @@ import {
 } from './vec3';
 
 /**
- * One cloud in the scene. Its baked volume is fixed; editing only changes `center` and `basis`,
- * which map local meters to the world: `world = center + basis · local`.
+ * One cloud in the scene. Its volume is baked again only while it grows; editing only changes
+ * `center` and `basis`, which map local meters to the world: `world = center + basis · local`.
  */
 export type Cloud = {
   id: number;
   shape: CloudShape;
   center: Vec3;
   basis: Mat3;
-  /** Seconds since page load when the cloud was created; drives the growth animation. */
+  /** Seconds since page load when the cloud was created; times the growth wave. */
   bornAt: number;
+  /** Whether the growth wave has reached the middle and the final volume is baked. */
+  grown: boolean;
 };
 
 /** A cloud with an upright, unscaled basis whose local x axis is `right`. */
 export function createCloud(id: number, shape: CloudShape, center: Vec3, right: Vec3, bornAt: number): Cloud {
   const basis = mat3FromColumns(right, [0, 1, 0], [-right[2], 0, right[0]]);
-  return { id, shape, center, basis, bornAt };
+  return { id, shape, center, basis, bornAt, grown: false };
 }
 
 /** The matrix taking points of the baked volume's unit cube to world offsets from `center`. */
@@ -144,7 +146,7 @@ export function beginMove(cloud: Cloud, frame: CameraFrame) {
   };
 }
 
-/** The nearest cloud under the CSS pixel `(x, y)`, tested against its puffs; `undefined` when none. */
+/** The nearest cloud under the CSS pixel `(x, y)`, tested against its smooth body; `undefined` when none. */
 export function pickCloud(clouds: readonly Cloud[], frame: CameraFrame, x: number, y: number) {
   const direction = rayDirection(frame, x, y);
   let best: { cloud: Cloud; distance: number } | undefined;
@@ -158,7 +160,7 @@ export function pickCloud(clouds: readonly Cloud[], frame: CameraFrame, x: numbe
   return best?.cloud;
 }
 
-/** Marches the ray through the cloud's tight box and returns the first distance inside a puff. */
+/** Marches the ray through the cloud's tight box and returns the first distance inside its body. */
 function hitDistance(cloud: Cloud, origin: Vec3, direction: Vec3) {
   const inverse = invertMat3(cloud.basis);
   const o = mulMat3Vec(inverse, sub(origin, cloud.center));
@@ -179,7 +181,7 @@ function hitDistance(cloud: Cloud, origin: Vec3, direction: Vec3) {
   const steps = 96;
   for (let i = 0; i <= steps; i++) {
     const t = near + ((far - near) * i) / steps;
-    if (puffDistance(cloud.shape, addScaled(o, d, t)) < 0) {
+    if (cloudDepth(cloud.shape, addScaled(o, d, t)) > 0) {
       return t;
     }
   }

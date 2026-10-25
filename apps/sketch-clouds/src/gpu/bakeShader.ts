@@ -1,107 +1,108 @@
+import { cloudThicknessWgsl, RIM_BITE } from '../scene/cloudShape';
+
 /** Edge length of one cloud's density volume in voxels. */
 export const VOLUME_RESOLUTION = 128;
 
-/** Upper bound of puffs one bake reads; matches the shape generator's budget with headroom. */
-export const MAX_BAKE_PUFFS = 4096;
+/** Upper bound of outline field cells one bake reads; the shape generator stays well below it. */
+export const MAX_FIELD_CELLS = 256 * 256;
 
 /**
- * Bakes a cloud's puffs into an 8-bit density volume. Every invocation computes four voxels along x
+ * Bakes a cloud's body into an 8-bit density volume. Every invocation computes four voxels along x
  * and packs them into one `u32`, so the output buffer can be copied straight into an `r8unorm`
- * texture (256-byte rows, half of each row unused). A workgroup first collects the puffs that reach
- * its 16×4×4 voxel tile, so a voxel only blends its neighbours instead of the whole cloud.
+ * texture (256-byte rows, half of each row unused).
+ *
+ * The body is the outline field inflated by `cloudThickness`, with Worley lobes carved into it and a
+ * soft surface that the view's detail noise erodes further. Growth is a wave running in from the
+ * outline: only cells the wave has reached (distance below `front`) count as filled, so the thin
+ * edges condense first, the thick middle last, and lobes surface one by one where the wave passes.
  */
 export const bakeShader = /* wgsl */ `
 struct Bake {
   boxMin: vec3f,
-  puffCount: u32,
+  wall: u32,
   boxSize: vec3f,
   radius: f32,
+  fieldOrigin: vec2f,
+  fieldCell: f32,
+  front: f32,
+  fieldSize: vec2u,
   baseY: f32,
   seed: f32,
-  edge: f32,
-  noiseAmplitude: f32,
+  profileRadius: f32,
+  band: f32,
+  lobes: f32,
+  frontWidth: f32,
+  peak: f32,
 }
 
 @group(0) @binding(0) var<uniform> bake: Bake;
-@group(0) @binding(1) var<storage, read> puffs: array<vec4f>;
+@group(0) @binding(1) var<storage, read> field: array<f32>;
 @group(0) @binding(2) var<storage, read_write> voxels: array<u32>;
 
 const RES = ${VOLUME_RESOLUTION}u;
 const ROW_WORDS = 64u;
-const TILE = vec3u(16u, 4u, 4u);
-const MAX_LOCAL = 512u;
+/** Spacing of the towers, in profile radii. */
+const TOWER_SIZE = 1.3;
 
-var<workgroup> localPuffs: array<u32, MAX_LOCAL>;
-var<workgroup> localCount: atomic<u32>;
+${cloudThicknessWgsl}
 
 @compute @workgroup_size(4, 4, 4)
-fn main(
-  @builtin(global_invocation_id) gid: vec3u,
-  @builtin(local_invocation_index) lane: u32,
-  @builtin(workgroup_id) group: vec3u
-) {
-  if (lane == 0u) {
-    atomicStore(&localCount, 0u);
-  }
-  workgroupBarrier();
-
+fn main(@builtin(global_invocation_id) gid: vec3u) {
   let voxelSize = bake.boxSize / f32(RES);
-  let tileMin = bake.boxMin + vec3f(group * TILE) * voxelSize;
-  let tileMax = tileMin + vec3f(TILE) * voxelSize;
-  let reach = bake.radius * 0.6 + bake.noiseAmplitude + bake.edge;
-  for (var i = lane; i < bake.puffCount; i += 64u) {
-    let puff = puffs[i];
-    if (distance(clamp(puff.xyz, tileMin, tileMax), puff.xyz) - puff.w < reach) {
-      let slot = atomicAdd(&localCount, 1u);
-      if (slot < MAX_LOCAL) {
-        localPuffs[slot] = i;
-      }
-    }
-  }
-  workgroupBarrier();
-  let count = atomicLoad(&localCount);
-
   var packed = 0u;
   for (var k = 0u; k < 4u; k++) {
     let voxel = vec3u(gid.x * 4u + k, gid.y, gid.z);
     let p = bake.boxMin + (vec3f(voxel) + 0.5) * voxelSize;
-    let d = density(p, count);
-    packed |= u32(round(saturate(d) * 255.0)) << (8u * k);
+    packed |= u32(round(saturate(density(p)) * 255.0)) << (8u * k);
   }
   voxels[(gid.z * RES + gid.y) * ROW_WORDS + gid.x] = packed;
 }
 
-fn density(p: vec3f, count: u32) -> f32 {
-  var sdf = 1e9;
-  if (count <= MAX_LOCAL) {
-    for (var i = 0u; i < count; i++) {
-      sdf = blend(sdf, puffs[localPuffs[i]], p);
-    }
-  } else {
-    for (var i = 0u; i < bake.puffCount; i++) {
-      sdf = blend(sdf, puffs[i], p);
-    }
-  }
-
-  if (sdf > bake.noiseAmplitude + bake.edge) {
+fn density(p: vec3f) -> f32 {
+  let wall = bake.wall != 0u;
+  let planar = select(p.xz, p.xy, wall);
+  // The rim frays: noise eats into the outline by up to a lobe and a half, unevenly, so the edge
+  // breaks into separate puffs and the cloud stays a little inside the drawn line.
+  // The fray varies along all three axes, so the cloud's sides are lumpy rather than straight walls.
+  let fray = worley(p / bake.radius * 0.8 + vec3f(bake.seed * 31.0));
+  let distance = reached(planar) - bake.radius * (${RIM_BITE} + 1.3 * fray);
+  // Towers: the body rises to full thickness around scattered centers and sinks to half between them.
+  let towers = 1.0 - worley(vec3f(planar / (bake.profileRadius * TOWER_SIZE), bake.seed * 23.0));
+  let thickness = cloudThickness(distance, bake.profileRadius, bake.peak) * mix(0.5, 1.0, smoothstep(0.1, 0.8, towers));
+  var inside = select(thickness - (p.y - bake.baseY), thickness - abs(p.z), wall);
+  if (distance <= 0.0 || inside <= 0.0) {
     return 0.0;
   }
 
-  // Worley F1 is smallest at feature points, so adding it raises round bumps between cell borders.
+  // Worley F1 is zero at feature points, so subtracting it leaves round lobes with creases between.
   let q = p / bake.radius + vec3f(bake.seed * 17.0, bake.seed * 5.0, bake.seed * 11.0);
-  let billows = 0.6 * worley(q * 3.0) + 0.4 * worley(q * 7.0);
-  sdf += bake.noiseAmplitude * (billows - 0.45);
-
-  let base = smoothstep(bake.baseY, bake.baseY + bake.radius * 0.08, p.y);
-  return smoothstep(0.0, bake.edge, -sdf) * base;
+  inside -= bake.lobes * (0.7 * worley(q) + 0.3 * worley(q * 2.3));
+  let base = smoothstep(bake.baseY, bake.baseY + bake.radius * 0.15, p.y);
+  // The dome rises steeply at the rim, so the rim also fades in over half a lobe: a cut that sharp
+  // would show the voxel grid, a ramp gives the detail noise room to break it into puffs.
+  let rim = smoothstep(0.0, bake.radius * 0.5, distance);
+  return smoothstep(0.0, bake.band, inside) * base * rim;
 }
 
-/** Polynomial smooth union with the puff; the blend width grows with the puff. */
-fn blend(sdf: f32, puff: vec4f, p: vec3f) -> f32 {
-  let d = length(p - puff.xyz) - puff.w;
-  let k = puff.w * 0.22;
-  let h = max(k - abs(sdf - d), 0.0) / k;
-  return min(sdf, d) - h * h * k * 0.25;
+/** The field's distance at plane point \`a\` as far as the growth wave has reached, bilinear between cells. */
+fn reached(a: vec2f) -> f32 {
+  let x = (a - bake.fieldOrigin) / bake.fieldCell;
+  let cell = vec2i(floor(x));
+  let f = x - vec2f(cell);
+  let bottom = mix(cellDistance(cell), cellDistance(cell + vec2i(1, 0)), f.x);
+  let top = mix(cellDistance(cell + vec2i(0, 1)), cellDistance(cell + vec2i(1, 1)), f.x);
+  return mix(bottom, top, f.y);
+}
+
+/** A cell's distance, thinned ahead of the wave: cells just past it hold part of theirs, later ones none. */
+fn cellDistance(cell: vec2i) -> f32 {
+  let size = vec2i(bake.fieldSize);
+  if (any(cell < vec2i(0)) || any(cell >= size)) {
+    return 0.0;
+  }
+
+  let distance = field[u32(cell.y * size.x + cell.x)];
+  return distance * saturate((bake.front - distance) / bake.frontWidth + 1.0);
 }
 
 fn worley(p: vec3f) -> f32 {

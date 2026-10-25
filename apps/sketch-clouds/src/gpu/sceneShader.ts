@@ -46,7 +46,7 @@ struct Frame {
 
 struct Cloud {
   center: vec3f,
-  grow: f32,
+  _pad3: f32,
   toVolume: mat3x3f,
   fromVolume: mat3x3f,
   atlasOrigin: vec3f,
@@ -55,7 +55,7 @@ struct Cloud {
   detailX: f32,
   detailY: f32,
   detailZ: f32,
-  puffRadius: f32,
+  lobeRadius: f32,
   _pad0: f32,
   _pad1: f32,
   _pad2: f32,
@@ -82,7 +82,7 @@ const G_FORWARD = 0.8;
 const G_BACK = -0.3;
 const BACK_WEIGHT = 0.2;
 const FOG_HEIGHT = 600.0;
-const EROSION = 0.35;
+const EROSION = 0.5;
 
 /** The point in the cloud's volume cube, where [-1, 1]³ is the baked box. */
 fn volumeOf(cloud: Cloud, p: vec3f) -> vec3f {
@@ -96,7 +96,7 @@ fn volumeOf(cloud: Cloud, p: vec3f) -> vec3f {
  */
 fn densityAt(cloud: Cloud, v: vec3f) -> f32 {
   let inside = clamp(v * 0.5 + 0.5, vec3f(DENSITY_HALF_TEXEL), vec3f(1.0 - DENSITY_HALF_TEXEL));
-  let base = grow(textureSampleLevel(densityAtlas, linearSampler, cloud.atlasOrigin + inside * SLOT_UVW, 0.0).r, cloud.grow);
+  let base = textureSampleLevel(densityAtlas, linearSampler, cloud.atlasOrigin + inside * SLOT_UVW, 0.0).r;
   if (base <= 0.0 || base >= 1.0) {
     return base;
   }
@@ -112,11 +112,6 @@ fn enclosureAt(cloud: Cloud, v: vec3f) -> f32 {
   return textureSampleLevel(densityAtlas, linearSampler, cloud.atlasOrigin + inside * SLOT_UVW, 2.0).r;
 }
 
-/** Growth reveals the densest core first; it is monotonic, so it applies to majorants too. */
-fn grow(value: f32, amount: f32) -> f32 {
-  return saturate((value - (1.0 - amount)) / max(amount, 0.05));
-}
-
 /** The majorant cell holding volume point \`v\`, clamped into the grid. */
 fn cellOf(v: vec3f) -> vec3i {
   return clamp(vec3i(floor((v * 0.5 + 0.5) * GRID_F)), vec3i(0), vec3i(GRID - 1));
@@ -124,7 +119,7 @@ fn cellOf(v: vec3f) -> vec3i {
 
 fn majorantOf(cloud: Cloud, cell: vec3i) -> f32 {
   let index = cloud.slot * u32(GRID * GRID * GRID) + u32((cell.z * GRID + cell.y) * GRID + cell.x);
-  return grow(majorants[index], cloud.grow);
+  return majorants[index];
 }
 
 /** Entry and exit distances of the ray through the cloud's volume cube; empty when x >= y. */

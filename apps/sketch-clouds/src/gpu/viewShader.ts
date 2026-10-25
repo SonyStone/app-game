@@ -16,11 +16,11 @@ ${sceneShader}
 
 const MAX_STEPS = 1024u;
 const NEAR_SUN_STEPS = 10.0;
-/** How far the exact sun march reaches, in puff radii: far enough for a puff to shade its neighbours. */
+/** How far the exact sun march reaches, in lobe radii: far enough for a lobe to shade its neighbours. */
 const NEAR_SUN_REACH = 1.2;
 /** Share of the cached scattered light that reaches the deepest creases. */
 const CREASE_LIGHT = 0.4;
-/** Scale of the cached scattered light on a puff's shaded and sunlit sides. */
+/** Scale of the cached scattered light on a lobe's shaded and sunlit sides. */
 const SHADED_SIDE_LIGHT = 0.55;
 const LIT_SIDE_LIGHT = 1.15;
 
@@ -83,8 +83,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
             let cached = lightAt(cloud, v);
             let sun = nearSunTransmittance(cloud, p, offset);
             sigma += extinction;
-            // The cache is too coarse to light single puffs, so its scattered light is shaded locally:
-            // creases see less of the sky and the bright cloud around them, and a puff's shaded side
+            // The cache is too coarse to light single lobes, so its scattered light is shaded locally:
+            // creases see less of the sky and the bright cloud around them, and a lobe's shaded side
             // gets less of the light that scattered in from its sunlit side.
             let crease = mix(1.0, CREASE_LIGHT, smoothstep(0.45, 0.95, enclosureAt(cloud, v)));
             let sided = mix(SHADED_SIDE_LIGHT, LIT_SIDE_LIGHT, pow(sun.y, 0.3));
@@ -136,10 +136,10 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
  * Sun transmittance with the self-shadowing of small billows, which the coarse cache blurs away: a
  * short exact march toward the sun covers the first few light voxels and the cache takes over beyond.
  * The march starts at the pixel's \`offset\`, so its beat against the voxel grid dithers away.
- * Returns the full transmittance and the near part alone, which tells a puff's lit side from its shade.
+ * Returns the full transmittance and the near part alone, which tells a lobe's lit side from its shade.
  */
 fn nearSunTransmittance(cloud: Cloud, p: vec3f, offset: f32) -> vec2f {
-  let stride = max(cloud.step * 1.5, cloud.puffRadius * NEAR_SUN_REACH / NEAR_SUN_STEPS);
+  let stride = max(cloud.step * 1.5, cloud.lobeRadius * NEAR_SUN_REACH / NEAR_SUN_STEPS);
   var depth = 0.0;
   for (var k = 0.0; k < NEAR_SUN_STEPS; k += 1.0) {
     let v = volumeOf(cloud, p + frame.sunDirection * (k + offset) * stride);

@@ -8,7 +8,7 @@ import {
   downsampleShader,
   MAJORANT_GRID,
   majorantShader,
-  MAX_BAKE_PUFFS,
+  MAX_FIELD_CELLS,
   VOLUME_RESOLUTION
 } from './bakeShader';
 import { createDetailNoise } from './detailNoise';
@@ -36,8 +36,6 @@ export type RenderSettings = {
 export type RenderInput = {
   frame: CameraFrame;
   clouds: readonly Cloud[];
-  /** Growth of each cloud in [0, 1], by index into `clouds`. */
-  grow: readonly number[];
   settings: RenderSettings;
   /** Recomputes the sun transmittance and restarts the light estimate. */
   lightReset: boolean;
@@ -192,14 +190,17 @@ export async function createRenderer(canvas: HTMLCanvasElement) {
   let seed = 1;
 
   return {
-    /** Bakes the cloud's density into its atlas slot; returns `false` when every slot is taken. */
-    bake(cloud: Cloud) {
+    /**
+     * Bakes the cloud's density into its atlas slot as far as the growth wave has run `front` meters
+     * in from the outline; returns `false` when every slot is taken.
+     */
+    bake(cloud: Cloud, front = Infinity) {
       const slot = atlas.claim(cloud.id);
       if (slot === undefined) {
         return false;
       }
 
-      bake.run(cloud, slot);
+      bake.run(cloud, slot, front);
       return true;
     },
 
@@ -341,12 +342,12 @@ export async function createRenderer(canvas: HTMLCanvasElement) {
   }
 
   /** Uploads the records of the clouds that have a baked volume and returns how many there are. */
-  function writeClouds({ clouds, grow }: RenderInput) {
+  function writeClouds({ clouds }: RenderInput) {
     const buffer = new ArrayBuffer(MAX_CLOUDS * CLOUD_FLOATS * 4);
     const data = new Float32Array(buffer);
     const slots = new Uint32Array(buffer);
     let count = 0;
-    clouds.forEach((cloud, index) => {
+    clouds.forEach((cloud) => {
       const slot = atlas.slotOf(cloud.id);
       if (slot === undefined || count >= MAX_CLOUDS) {
         return;
@@ -360,7 +361,7 @@ export async function createRenderer(canvas: HTMLCanvasElement) {
         Math.min(...[0, 1, 2].map((axis) => Math.hypot(from[axis * 3], from[axis * 3 + 1], from[axis * 3 + 2]))) *
         (2 / VOLUME_RESOLUTION);
       const base = count * CLOUD_FLOATS;
-      data.set([...cloud.center, grow[index] ?? 1], base);
+      data.set(cloud.center, base);
       for (let column = 0; column < 3; column++) {
         data.set(to.slice(column * 3, column * 3 + 3), base + 4 + column * 4);
         data.set(from.slice(column * 3, column * 3 + 3), base + 16 + column * 4);
@@ -368,12 +369,12 @@ export async function createRenderer(canvas: HTMLCanvasElement) {
       data.set(origin, base + 28);
       slots[base + 31] = slot;
       data[base + 32] = step;
-      // The detail noise tiles every DETAIL_TILE puff radii of the cloud's own meters.
+      // The detail noise tiles every DETAIL_TILE lobe radii of the cloud's own meters.
       data.set(
         cloud.shape.halfExtent.map((half) => half / (cloud.shape.radius * DETAIL_TILE)),
         base + 33
       );
-      // Puff size in world meters, for marches that must reach across a puff.
+      // Lobe size in world meters, for marches that must reach across a lobe.
       data[base + 36] = cloud.shape.radius * Math.cbrt(Math.abs(determinant(cloud.basis)));
       count++;
     });
@@ -498,8 +499,12 @@ function halton(index: number, base: number) {
   return result;
 }
 
-/** Puff radii the detail noise spans before it repeats; its finest octave is 1/16 of that. */
+/** Lobe radii the detail noise spans before it repeats; its finest octave is 1/16 of that. */
 const DETAIL_TILE = 4;
+/** Depth of the soft surface the bake leaves for the detail noise to erode, in lobe radii. */
+const BAKE_BAND = 0.8;
+/** Deepest crease the bake's Worley lobes carve into the body, in lobe radii. */
+const BAKE_LOBES = 1;
 /** Brightness scale applied before tone mapping. */
 const EXPOSURE = 1.2;
 /** Extinction per meter in the cloud core at density 1. */
@@ -512,7 +517,7 @@ const HORIZON = [0.34, 0.32, 0.33];
 const GROUND_ALBEDO = [0.012, 0.022, 0.045];
 
 /**
- * The compute passes that turn puffs into a density volume, copy it into an atlas slot with its
+ * The compute passes that turn an outline field into a density volume, copy it into an atlas slot with its
  * blurred mip levels and reduce it to the slot's majorant grid.
  */
 function createBakePass(device: GPUDevice, atlasTexture: GPUTexture, majorants: GPUBuffer) {
@@ -521,9 +526,9 @@ function createBakePass(device: GPUDevice, atlasTexture: GPUTexture, majorants: 
     layout: 'auto',
     compute: { module: device.createShaderModule({ code: bakeShader }), entryPoint: 'main' }
   });
-  const params = device.createBuffer({ size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  const puffs = device.createBuffer({
-    size: MAX_BAKE_PUFFS * 16,
+  const params = device.createBuffer({ size: 96, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const fieldBuffer = device.createBuffer({
+    size: MAX_FIELD_CELLS * 4,
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
   });
   const voxels = device.createBuffer({
@@ -534,7 +539,7 @@ function createBakePass(device: GPUDevice, atlasTexture: GPUTexture, majorants: 
     layout: pipeline.getBindGroupLayout(0),
     entries: [
       { binding: 0, resource: { buffer: params } },
-      { binding: 1, resource: { buffer: puffs } },
+      { binding: 1, resource: { buffer: fieldBuffer } },
       { binding: 2, resource: { buffer: voxels } }
     ]
   });
@@ -585,25 +590,32 @@ function createBakePass(device: GPUDevice, atlasTexture: GPUTexture, majorants: 
   });
 
   return {
-    run(cloud: Cloud, slot: number) {
+    run(cloud: Cloud, slot: number, front: number) {
       const { shape } = cloud;
-      const count = Math.min(shape.puffs.length, MAX_BAKE_PUFFS);
-      const puffData = new Float32Array(count * 4);
-      shape.puffs.slice(0, count).forEach((puff, i) => puffData.set([...puff.center, puff.radius], i * 4));
-      device.queue.writeBuffer(puffs, 0, puffData);
+      const { field } = shape;
+      device.queue.writeBuffer(fieldBuffer, 0, field.distances);
 
-      const voxelSize = (Math.max(...shape.halfExtent) * 2) / VOLUME_RESOLUTION;
-      const data = new ArrayBuffer(48);
+      const data = new ArrayBuffer(96);
       const f = new Float32Array(data);
-      new Uint32Array(data)[3] = count;
+      const u = new Uint32Array(data);
       f.set(
         shape.halfExtent.map((h) => -h),
         0
       );
+      u[3] = shape.plane === 'wall' ? 1 : 0;
       f.set([...shape.halfExtent.map((h) => h * 2), shape.radius], 4);
+      f.set([...field.origin, field.cell, Math.min(front, 3.4e38)], 8);
+      u.set([field.columns, field.rows], 12);
+      f.set([shape.baseY, (shape.seed % 1000) / 1000], 14);
       f.set(
-        [shape.baseY, (shape.seed % 1000) / 1000, Math.max(shape.radius * 0.12, voxelSize * 2), shape.radius * 0.08],
-        8
+        [
+          shape.profileRadius,
+          shape.radius * BAKE_BAND,
+          shape.radius * BAKE_LOBES,
+          shape.profileRadius * 0.5,
+          shape.peak
+        ],
+        16
       );
       device.queue.writeBuffer(params, 0, data);
       device.queue.writeBuffer(slotBuffer, 0, new Uint32Array([slot, 0, 0, 0]));
