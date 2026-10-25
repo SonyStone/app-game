@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { puffDistance, shapeFromStroke } from './cloudShape';
+import { packOutline, puffDistance, shapeFromStroke } from './cloudShape';
 import type { Vec3 } from './vec3';
 
 const arc = (count: number, lift: (t: number) => number): Vec3[] =>
@@ -44,13 +44,44 @@ describe('shapeFromStroke', () => {
     expect(puffDistance(shape, [0, shape.baseY + 60, 0])).toBeLessThan(0);
   });
 
-  it('follows an upright stroke so the line traces the top of the cloud', () => {
+  it('fills an upright stroke closed by a chord, flat at its lowest point', () => {
     const points = arc(30, (t) => 1500 + Math.sin(Math.PI * t) * 600);
-    const { shape, origin } = shapeFromStroke(points, 'wall', [1, 0, 0], 150, 5);
-    const top = origin[1] + shape.tightMax[1];
-    expect(top).toBeGreaterThan(2100);
-    expect(top).toBeLessThan(2100 + 150 * 2.5);
-    expect(origin[1] + shape.baseY).toBeLessThan(1500);
+    const { shape, origin } = shapeFromStroke(points, 'wall', [1, 0, 0], 60, 5);
+    const local = (x: number, y: number): Vec3 => [x - origin[0], y - origin[1], -origin[2]];
+    expect(origin[1] + shape.baseY).toBeCloseTo(1500);
+    // The arc's top reaches ~2100 m; the cloud fills the area under it down to the chord.
+    expect(origin[1] + shape.tightMax[1]).toBeGreaterThan(2050);
+    expect(puffDistance(shape, local(0, 1560))).toBeLessThan(0);
+    expect(puffDistance(shape, local(0, 1800))).toBeLessThan(0);
+    expect(puffDistance(shape, local(-700, 1560))).toBeLessThan(0);
+  });
+
+  it('packs the largest discs where the outline is farthest away', () => {
+    const square: [number, number][] = [];
+    for (let i = 0; i < 40; i++) {
+      square.push([i * 25, 0]);
+    }
+    for (let i = 0; i < 40; i++) {
+      square.push([1000, i * 25]);
+    }
+    for (let i = 0; i < 40; i++) {
+      square.push([1000 - i * 25, 1000]);
+    }
+    for (let i = 0; i < 40; i++) {
+      square.push([0, 1000 - i * 25]);
+    }
+    const discs = packOutline(square, 50, Infinity, () => 1);
+    expect(discs[0].radius).toBeCloseTo(550, -1);
+    expect(Math.hypot(discs[0].u - 500, discs[0].v - 500)).toBeLessThan(30);
+    expect(discs.every((disc) => disc.radius >= 25)).toBe(true);
+  });
+
+  it('caps the disc size and widens an open line by the thickness', () => {
+    const line: [number, number][] = Array.from({ length: 40 }, (_, i) => [i * 25, 0]);
+    const discs = packOutline(line, 40, 30, () => 1);
+    expect(discs.length).toBeGreaterThan(5);
+    expect(Math.max(...discs.map((disc) => disc.radius))).toBeLessThanOrEqual(30);
+    expect(discs.every((disc) => Math.abs(disc.v) < 40)).toBe(true);
   });
 
   it('turns the local frame so local x follows the given right vector', () => {

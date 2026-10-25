@@ -33,10 +33,15 @@ export function createCloud(id: number, shape: CloudShape, center: Vec3, right: 
   return { id, shape, center, basis, bornAt };
 }
 
+/** The matrix taking points of the baked volume's unit cube to world offsets from `center`. */
+export function volumeToWorld(cloud: Cloud): Mat3 {
+  const [hx, hy, hz] = cloud.shape.halfExtent;
+  return mulMat3(cloud.basis, [hx, 0, 0, 0, hy, 0, 0, 0, hz]);
+}
+
 /** The matrix taking world offsets from `center` into the unit cube of the baked volume. */
 export function worldToVolume(cloud: Cloud): Mat3 {
-  const [hx, hy, hz] = cloud.shape.halfExtent;
-  return invertMat3(mulMat3(cloud.basis, [hx, 0, 0, 0, hy, 0, 0, 0, hz]));
+  return invertMat3(volumeToWorld(cloud));
 }
 
 /** The eight corners of the cloud's tight bounds in world space. */

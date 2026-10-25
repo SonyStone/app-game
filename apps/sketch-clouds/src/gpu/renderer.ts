@@ -1,14 +1,16 @@
 import type { CameraFrame } from '../scene/camera';
-import { worldToVolume, type Cloud } from '../scene/cloud';
+import { volumeToWorld, worldToVolume, type Cloud } from '../scene/cloud';
 import { ATLAS_SLOTS, createAtlas, MAX_CLOUDS, slotOrigin } from './atlas';
 import { bakeShader, MAJORANT_GRID, majorantShader, MAX_BAKE_PUFFS, VOLUME_RESOLUTION } from './bakeShader';
 import { displayShader } from './displayShader';
 import { createGpuTimer } from './gpuTimer';
-import { CLOUD_FLOATS, FRAME_FLOATS, traceShader } from './traceShader';
+import { gatherShader, resolveShader, sunShader } from './lightShader';
+import { CLOUD_FLOATS, FRAME_FLOATS, LIGHT_RESOLUTION } from './sceneShader';
+import { viewShader } from './viewShader';
 
 /** Light and quality settings the panel edits. */
 export type RenderSettings = {
-  /** Scattering events per path before it ends. */
+  /** Scattering events per light path before it ends. */
   bounces: number;
   /** Extinction multiplier; 1 is 0.08 per meter in the cloud core. */
   density: number;
@@ -16,32 +18,48 @@ export type RenderSettings = {
   sunElevation: number;
   /** Sun direction around the vertical axis, in degrees; 0 is −z. */
   sunAzimuth: number;
-  /** Trace resolution as a fraction of the canvas' CSS pixels. */
+  /** View resolution as a fraction of the canvas' CSS pixels. */
   resolution: number;
 };
 
-/** What one call to `render` traces. */
+/** What one call to `render` updates and draws. */
 export type RenderInput = {
   frame: CameraFrame;
   clouds: readonly Cloud[];
   /** Growth of each cloud in [0, 1], by index into `clouds`. */
   grow: readonly number[];
   settings: RenderSettings;
-  /** Trace size scale on top of `settings.resolution`; below 1 while the scene moves. */
-  interactiveScale: number;
-  /** Drops the accumulated samples before tracing. */
-  reset: boolean;
-  /** Samples to add this frame; 0 only presents. */
-  passes: number;
+  /** Recomputes the sun transmittance and restarts the light estimate. */
+  lightReset: boolean;
+  /** Paths to add to every light voxel this frame; 0 leaves the light cache alone. */
+  lightPaths: number;
+  /** Restarts the view's anti-aliasing average. */
+  viewReset: boolean;
+  /** Frames the view average keeps; older ones fade out, so a short history follows a changing light. */
+  viewHistory: number;
+  /** Whether to march the view this frame; otherwise only the last image is shown again. */
+  traceView: boolean;
+};
+
+/** Progress after a `render` call. */
+export type RenderProgress = {
+  /** Paths averaged into every light voxel since the light last changed. */
+  lightSamples: number;
+  /** Jittered view frames averaged since the view last changed. */
+  viewSamples: number;
+  /** View size in pixels. */
+  width: number;
+  height: number;
 };
 
 /** Thrown when the browser or GPU cannot run the renderer; the message is meant for the user. */
 export class WebGpuUnavailableError extends Error {}
 
 /**
- * Sets up WebGPU on `canvas` and returns the cloud renderer: per-cloud density bakes into a shared
- * atlas, a progressive path tracer, and the display pass. Throws `WebGpuUnavailableError` when
- * WebGPU is missing. Call `destroy` to release the device.
+ * Sets up WebGPU on `canvas` and returns the cloud renderer: density bakes into a shared atlas, a
+ * per-cloud light cache refined progressively (see `lightShader`), a noise-free view march over it,
+ * and the display pass. Throws `WebGpuUnavailableError` when WebGPU is missing. Call `destroy` to
+ * release the device.
  */
 export async function createRenderer(canvas: HTMLCanvasElement) {
   if (!('gpu' in navigator)) {
@@ -60,6 +78,8 @@ export async function createRenderer(canvas: HTMLCanvasElement) {
       maxBufferSize: adapter.limits.maxBufferSize
     }
   });
+  // Validation errors would otherwise only show as a black canvas.
+  device.addEventListener('uncapturederror', (event) => console.error('WebGPU:', event.error.message));
   const context = canvas.getContext('webgpu');
   if (!context) {
     throw new WebGpuUnavailableError('Could not create a WebGPU canvas context.');
@@ -76,6 +96,7 @@ export async function createRenderer(canvas: HTMLCanvasElement) {
     usage: GPUBufferUsage.STORAGE
   });
   const bake = createBakePass(device, atlas.texture, majorants);
+  const light = createLightCache(device);
   const frameBuffer = device.createBuffer({
     size: FRAME_FLOATS * 4,
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
@@ -86,10 +107,49 @@ export async function createRenderer(canvas: HTMLCanvasElement) {
   });
   const displayBuffer = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
-  const tracePipeline = device.createComputePipeline({
-    label: 'trace',
-    layout: 'auto',
-    compute: { module: device.createShaderModule({ code: traceShader }), entryPoint: 'main' }
+
+  const sceneLayout = layout(device, [
+    { buffer: { type: 'uniform' } },
+    { buffer: { type: 'read-only-storage' } },
+    { texture: { sampleType: 'float', viewDimension: '3d' } },
+    { sampler: { type: 'filtering' } },
+    { buffer: { type: 'read-only-storage' } }
+  ]);
+  const scene = device.createBindGroup({
+    layout: sceneLayout,
+    entries: [
+      { binding: 0, resource: { buffer: frameBuffer } },
+      { binding: 1, resource: { buffer: cloudBuffer } },
+      { binding: 2, resource: atlas.texture.createView() },
+      { binding: 3, resource: sampler },
+      { binding: 4, resource: { buffer: majorants } }
+    ]
+  });
+  const sampledLight = { texture: { sampleType: 'float', viewDimension: '3d' } } as const;
+  const sunPass = computePass(device, sceneLayout, sunShader, [{ buffer: { type: 'storage' } }], [light.sun]);
+  const gatherPass = computePass(
+    device,
+    sceneLayout,
+    gatherShader,
+    [{ buffer: { type: 'storage' } }, sampledLight],
+    [light.sum, light.atlas.createView()]
+  );
+  const resolvePass = computePass(
+    device,
+    sceneLayout,
+    resolveShader,
+    [
+      { buffer: { type: 'read-only-storage' } },
+      { buffer: { type: 'read-only-storage' } },
+      { storageTexture: { access: 'write-only', format: 'rgba16float', viewDimension: '3d' } }
+    ],
+    [light.sum, light.sun, light.atlas.createView()]
+  );
+  const viewLayout = layout(device, [sampledLight, { buffer: { type: 'storage' } }]);
+  const viewPipeline = device.createComputePipeline({
+    label: 'view',
+    layout: device.createPipelineLayout({ bindGroupLayouts: [sceneLayout, viewLayout] }),
+    compute: { module: device.createShaderModule({ code: viewShader }), entryPoint: 'main' }
   });
   const displayModule = device.createShaderModule({ code: displayShader });
   const displayPipeline = device.createRenderPipeline({
@@ -100,10 +160,11 @@ export async function createRenderer(canvas: HTMLCanvasElement) {
     primitive: { topology: 'triangle-list' }
   });
 
-  let accum: { buffer: GPUBuffer; trace: GPUBindGroup; display: GPUBindGroup; capacity: number } | undefined;
-  let traceWidth = 0;
-  let traceHeight = 0;
-  let samples = 0;
+  let accum: { buffer: GPUBuffer; view: GPUBindGroup; display: GPUBindGroup; capacity: number } | undefined;
+  let viewWidth = 0;
+  let viewHeight = 0;
+  let viewSamples = 0;
+  let lightSamples = 0;
   let seed = 1;
 
   return {
@@ -123,8 +184,8 @@ export async function createRenderer(canvas: HTMLCanvasElement) {
       atlas.release(cloudId);
     },
 
-    /** Traces `input.passes` samples into the accumulation and shows the result; returns the sample count. */
-    render(input: RenderInput) {
+    /** Updates the light cache and the view as `input` asks and shows the view. */
+    render(input: RenderInput): RenderProgress {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const canvasWidth = Math.max(1, Math.round(input.frame.width * dpr));
       const canvasHeight = Math.max(1, Math.round(input.frame.height * dpr));
@@ -133,39 +194,61 @@ export async function createRenderer(canvas: HTMLCanvasElement) {
         canvas.height = canvasHeight;
       }
 
-      const traceScale = input.settings.resolution * input.interactiveScale;
-      const width = Math.max(8, Math.round(input.frame.width * traceScale));
-      const height = Math.max(8, Math.round(input.frame.height * traceScale));
+      const width = Math.max(8, Math.round(input.frame.width * input.settings.resolution));
+      const height = Math.max(8, Math.round(input.frame.height * input.settings.resolution));
       const bindings = ensureAccum(width * height);
-      if (input.reset || width !== traceWidth || height !== traceHeight) {
-        samples = 0;
-        traceWidth = width;
-        traceHeight = height;
+      if (input.viewReset || width !== viewWidth || height !== viewHeight) {
+        viewSamples = 0;
+        viewWidth = width;
+        viewHeight = height;
+      }
+
+      if (input.lightReset) {
+        lightSamples = 0;
       }
 
       const cloudCount = writeClouds(input);
-      for (let pass = 0; pass < input.passes; pass++) {
-        device.queue.writeBuffer(frameBuffer, 0, frameData(input, cloudCount, width, height, samples, seed++));
-        const last = pass === input.passes - 1;
-        const encoder = device.createCommandEncoder();
-        const compute = encoder.beginComputePass({ timestampWrites: timer?.writes(pass === 0, last) });
-        compute.setPipeline(tracePipeline);
-        compute.setBindGroup(0, bindings.trace);
-        compute.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8));
-        compute.end();
-        if (last) {
-          timer?.collect(encoder, input.passes);
+      device.queue.writeBuffer(
+        frameBuffer,
+        0,
+        frameData(input, cloudCount, width, height, viewSamples, input.lightReset, seed++)
+      );
+
+      const passes: ((pass: GPUComputePassEncoder) => void)[] = [];
+      const lightGroups = [LIGHT_RESOLUTION / 4, LIGHT_RESOLUTION / 4, (LIGHT_RESOLUTION / 4) * cloudCount] as const;
+      if (input.lightPaths > 0 && cloudCount > 0) {
+        if (input.lightReset) {
+          passes.push((pass) => sunPass.run(pass, scene, ...lightGroups));
+          passes.push((pass) => resolvePass.run(pass, scene, ...lightGroups));
         }
 
-        device.queue.submit([encoder.finish()]);
-        samples++;
+        passes.push((pass) => gatherPass.run(pass, scene, ...lightGroups));
+        passes.push((pass) => resolvePass.run(pass, scene, ...lightGroups));
+        lightSamples += input.lightPaths;
       }
+
+      if (input.traceView) {
+        passes.push((pass) => {
+          pass.setPipeline(viewPipeline);
+          pass.setBindGroup(0, scene);
+          pass.setBindGroup(1, bindings.view);
+          pass.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8));
+        });
+        viewSamples++;
+      }
+
+      const encoder = device.createCommandEncoder();
+      passes.forEach((record, i) => {
+        const pass = encoder.beginComputePass({ timestampWrites: timer?.writes(i === 0, i === passes.length - 1) });
+        record(pass);
+        pass.end();
+      });
+      timer?.collect(encoder, passes.length > 0 ? 1 : 0);
 
       const display = new ArrayBuffer(32);
       new Uint32Array(display, 0, 2).set([width, height]);
       new Float32Array(display, 8, 3).set([canvasWidth, canvasHeight, EXPOSURE]);
       device.queue.writeBuffer(displayBuffer, 0, display);
-      const encoder = device.createCommandEncoder();
       const pass = encoder.beginRenderPass({
         colorAttachments: [
           {
@@ -181,27 +264,28 @@ export async function createRenderer(canvas: HTMLCanvasElement) {
       pass.draw(3);
       pass.end();
       device.queue.submit([encoder.finish()]);
-      return samples;
+      return { lightSamples, viewSamples, width, height };
     },
 
-    /** Resolves when the GPU has finished the submitted work; used to pace samples per frame. */
+    /** Resolves when the GPU has finished the submitted work; used to pace work per frame. */
     idle() {
       return device.queue.onSubmittedWorkDone();
     },
 
-    /** Measured GPU milliseconds per traced sample; `undefined` without timestamp queries. */
-    gpuMsPerSample() {
+    /** Measured GPU milliseconds of the last measured frame's compute work; `undefined` without timestamp queries. */
+    gpuMilliseconds() {
       return timer?.latest();
     },
 
     destroy() {
       accum?.buffer.destroy();
       atlas.texture.destroy();
+      light.destroy();
       device.destroy();
     }
   };
 
-  /** The accumulation buffer, grown to hold `pixels` and bound to both passes. */
+  /** The view's accumulation buffer, grown to hold `pixels` and bound to the view and display passes. */
   function ensureAccum(pixels: number) {
     if (accum && accum.capacity >= pixels) {
       return accum;
@@ -213,15 +297,11 @@ export async function createRenderer(canvas: HTMLCanvasElement) {
     accum = {
       buffer,
       capacity,
-      trace: device.createBindGroup({
-        layout: tracePipeline.getBindGroupLayout(0),
+      view: device.createBindGroup({
+        layout: viewPipeline.getBindGroupLayout(1),
         entries: [
-          { binding: 0, resource: { buffer: frameBuffer } },
-          { binding: 1, resource: { buffer: cloudBuffer } },
-          { binding: 2, resource: atlas.texture.createView() },
-          { binding: 3, resource: sampler },
-          { binding: 4, resource: { buffer } },
-          { binding: 5, resource: { buffer: majorants } }
+          { binding: 0, resource: light.atlas.createView() },
+          { binding: 1, resource: { buffer } }
         ]
       }),
       display: device.createBindGroup({
@@ -232,7 +312,7 @@ export async function createRenderer(canvas: HTMLCanvasElement) {
         ]
       })
     };
-    samples = 0;
+    viewSamples = 0;
     return accum;
   }
 
@@ -248,13 +328,22 @@ export async function createRenderer(canvas: HTMLCanvasElement) {
         return;
       }
 
-      const m = worldToVolume(cloud);
+      const to = worldToVolume(cloud);
+      const from = volumeToWorld(cloud);
       const origin = slotOrigin(slot).map((texel, axis) => texel / (ATLAS_SLOTS[axis] * VOLUME_RESOLUTION));
-      data.set(
-        [...cloud.center, grow[index] ?? 1, m[0], m[1], m[2], 0, m[3], m[4], m[5], 0, m[6], m[7], m[8], 0, ...origin],
-        count * CLOUD_FLOATS
-      );
-      slots[count * CLOUD_FLOATS + 19] = slot;
+      // The march step is one density voxel along the volume's shortest world axis.
+      const step =
+        Math.min(...[0, 1, 2].map((axis) => Math.hypot(from[axis * 3], from[axis * 3 + 1], from[axis * 3 + 2]))) *
+        (2 / VOLUME_RESOLUTION);
+      const base = count * CLOUD_FLOATS;
+      data.set([...cloud.center, grow[index] ?? 1], base);
+      for (let column = 0; column < 3; column++) {
+        data.set(to.slice(column * 3, column * 3 + 3), base + 4 + column * 4);
+        data.set(from.slice(column * 3, column * 3 + 3), base + 16 + column * 4);
+      }
+      data.set(origin, base + 28);
+      slots[base + 31] = slot;
+      data[base + 32] = step;
       count++;
     });
     device.queue.writeBuffer(cloudBuffer, 0, data);
@@ -265,13 +354,75 @@ export async function createRenderer(canvas: HTMLCanvasElement) {
 /** The renderer returned by `createRenderer`. */
 export type Renderer = Awaited<ReturnType<typeof createRenderer>>;
 
-/** Packs the `Frame` uniform of the trace shader. */
+/** A bind group layout of compute-visible entries, numbered in order. */
+function layout(device: GPUDevice, entries: Omit<GPUBindGroupLayoutEntry, 'binding' | 'visibility'>[]) {
+  return device.createBindGroupLayout({
+    entries: entries.map((entry, binding) => ({ ...entry, binding, visibility: GPUShaderStage.COMPUTE }))
+  });
+}
+
+/** A compute pipeline over the scene group plus one pass group bound to `resources`. */
+function computePass(
+  device: GPUDevice,
+  sceneLayout: GPUBindGroupLayout,
+  code: string,
+  entries: Omit<GPUBindGroupLayoutEntry, 'binding' | 'visibility'>[],
+  resources: (GPUBuffer | GPUTextureView)[]
+) {
+  const passLayout = layout(device, entries);
+  const pipeline = device.createComputePipeline({
+    layout: device.createPipelineLayout({ bindGroupLayouts: [sceneLayout, passLayout] }),
+    compute: { module: device.createShaderModule({ code }), entryPoint: 'main' }
+  });
+  const group = device.createBindGroup({
+    layout: passLayout,
+    entries: resources.map((resource, binding) => ({
+      binding,
+      resource: resource instanceof GPUBuffer ? { buffer: resource } : resource
+    }))
+  });
+  return {
+    run(pass: GPUComputePassEncoder, scene: GPUBindGroup, x: number, y: number, z: number) {
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0, scene);
+      pass.setBindGroup(1, group);
+      pass.dispatchWorkgroups(x, y, z);
+    }
+  };
+}
+
+/** Storage for the light cache: per-voxel sums and sun transmittance, and the filterable atlas built from them. */
+function createLightCache(device: GPUDevice) {
+  const voxels = MAX_CLOUDS * LIGHT_RESOLUTION ** 3;
+  const sum = device.createBuffer({ label: 'light sums', size: voxels * 16, usage: GPUBufferUsage.STORAGE });
+  const sun = device.createBuffer({ label: 'sun transmittance', size: voxels * 4, usage: GPUBufferUsage.STORAGE });
+  const atlas = device.createTexture({
+    label: 'light atlas',
+    dimension: '3d',
+    format: 'rgba16float',
+    size: ATLAS_SLOTS.map((slots) => slots * LIGHT_RESOLUTION) as [number, number, number],
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING
+  });
+  return {
+    sum,
+    sun,
+    atlas,
+    destroy() {
+      sum.destroy();
+      sun.destroy();
+      atlas.destroy();
+    }
+  };
+}
+
+/** Packs the `Frame` uniform of the scene shaders. */
 function frameData(
   input: RenderInput,
   cloudCount: number,
   width: number,
   height: number,
-  sampleIndex: number,
+  viewSample: number,
+  lightReset: boolean,
   seed: number
 ) {
   const { frame, settings } = input;
@@ -284,7 +435,7 @@ function frameData(
   f.set([...frame.right, width / height], 4);
   f.set([...frame.up, settings.density * SIGMA], 8);
   f.set(frame.forward, 12);
-  u[15] = sampleIndex;
+  u[15] = viewSample;
   f.set([Math.cos(elevation) * Math.sin(azimuth), Math.sin(elevation), -Math.cos(elevation) * Math.cos(azimuth)], 16);
   u[19] = cloudCount;
   f.set(SUN_COLOR, 20);
@@ -297,7 +448,23 @@ function frameData(
   f[35] = FOG_DENSITY;
   u[36] = seed;
   f[37] = 0.99;
+  u[38] = lightReset ? 1 : 0;
+  u[39] = input.lightPaths;
+  // The first view frame samples pixel centers; later ones spread over the pixel for anti-aliasing.
+  f.set(viewSample === 0 ? [0.5, 0.5] : [halton(viewSample, 2), halton(viewSample, 3)], 40);
+  f[42] = input.viewHistory;
   return data;
+}
+
+function halton(index: number, base: number) {
+  let result = 0;
+  let fraction = 1 / base;
+  for (let i = index; i > 0; i = Math.floor(i / base)) {
+    result += fraction * (i % base);
+    fraction /= base;
+  }
+
+  return result;
 }
 
 /** Brightness scale applied before tone mapping. */
@@ -372,7 +539,7 @@ function createBakePass(device: GPUDevice, atlasTexture: GPUTexture, majorants: 
       );
       f.set([...shape.halfExtent.map((h) => h * 2), shape.radius], 4);
       f.set(
-        [shape.baseY, (shape.seed % 1000) / 1000, Math.max(shape.radius * 0.04, voxelSize * 1.5), shape.radius * 0.12],
+        [shape.baseY, (shape.seed % 1000) / 1000, Math.max(shape.radius * 0.05, voxelSize * 3), shape.radius * 0.12],
         8
       );
       device.queue.writeBuffer(params, 0, data);
