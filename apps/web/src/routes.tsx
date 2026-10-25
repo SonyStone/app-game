@@ -13,6 +13,7 @@ import { paintRoutes } from '@app-game/paint-examples/routes';
 import { phaserRoutes } from '@app-game/phaser-examples/routes';
 import { pixijsRoutes } from '@app-game/pixijs-examples/routes';
 import { psdViewerRoutes } from '@app-game/psd-viewer/routes';
+import { routes as sketchCloudsRoutes } from '@app-game/sketch-clouds/routes';
 import { routes as solidDndPlaygroundRoutes } from '@app-game/solid-dnd-playground/routes';
 import { routes as solidSvgEditorRoutes } from '@app-game/solid-svg-editor/routes';
 import { solidVirtualRoutes } from '@app-game/solid-virtual/routes';
@@ -56,6 +57,12 @@ export const routes: Routes[] = [
     name: 'Grease Pencil TypeGPU',
     Preview: (props) => <Thumbnail href={props.path} name={props.name} />,
     children: [greasePencilTypegpuRoutes]
+  },
+  {
+    path: '/sketch-clouds',
+    name: 'Sketch Clouds',
+    Preview: (props) => <Thumbnail href={props.path} name={props.name} />,
+    children: [sketchCloudsRoutes]
   },
   {
     path: '/solid-svg-editor',

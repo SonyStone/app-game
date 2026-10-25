@@ -17,6 +17,7 @@ import brandThreejsIcon from '@tabler/icons/outline/brand-threejs.svg?url';
 import brushIcon from '@tabler/icons/outline/brush.svg?url';
 import buildingCastleIcon from '@tabler/icons/outline/building-castle.svg?url';
 import cardsIcon from '@tabler/icons/outline/cards.svg?url';
+import cloudIcon from '@tabler/icons/outline/cloud.svg?url';
 import codeIcon from '@tabler/icons/outline/code.svg?url';
 import componentsIcon from '@tabler/icons/outline/components.svg?url';
 import cpuIcon from '@tabler/icons/outline/cpu.svg?url';
@@ -200,6 +201,12 @@ export const catalog: ProjectGroup[] = [
         sources: ['apps/grease-pencil-typegpu'],
         icon: scribbleIcon,
         art: greasePencilPreview
+      },
+      {
+        href: '/sketch-clouds',
+        name: 'Sketch Clouds',
+        sources: ['apps/sketch-clouds'],
+        icon: cloudIcon
       },
       {
         href: '/night-defense',
