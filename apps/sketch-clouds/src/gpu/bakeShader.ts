@@ -2,7 +2,7 @@
 export const VOLUME_RESOLUTION = 128;
 
 /** Upper bound of puffs one bake reads; matches the shape generator's budget with headroom. */
-export const MAX_BAKE_PUFFS = 2048;
+export const MAX_BAKE_PUFFS = 4096;
 
 /**
  * Bakes a cloud's puffs into an 8-bit density volume. Every invocation computes four voxels along x
@@ -29,7 +29,7 @@ struct Bake {
 const RES = ${VOLUME_RESOLUTION}u;
 const ROW_WORDS = 64u;
 const TILE = vec3u(16u, 4u, 4u);
-const MAX_LOCAL = 384u;
+const MAX_LOCAL = 512u;
 
 var<workgroup> localPuffs: array<u32, MAX_LOCAL>;
 var<workgroup> localCount: atomic<u32>;

@@ -28,55 +28,72 @@ export type CloudShape = {
 export type StrokeCloud = { shape: CloudShape; origin: Vec3 };
 
 /** Puff budget per cloud; the bake cost grows with it. */
-const MAX_PUFFS = 1600;
+const MAX_PUFFS = 3000;
+
+/** Most main puffs one fill places before sprouting smaller ones on them. */
+const MAX_FILL_PUFFS = 280;
+
+/** Grid cells along the longer side of the stroke's bounds when measuring the fill. */
+const FILL_GRID = 96;
 
 /**
- * Grows a cumulus along a stroke. Large puffs follow the line, biggest in the middle; smaller puffs
- * sprout on their upper halves in two levels, which gives the cauliflower tops. The base is flat.
+ * Fills a stroke with a cumulus. The stroke is closed from its end back to its start and the
+ * enclosed area, widened by `thickness` so open lines still make a slim cloud, is packed with
+ * spheres: each as large as its distance to the outline allows, so the biggest sit in the middle and
+ * smaller ones round off the edges. Smaller puffs then sprout on their upper halves in two levels,
+ * which gives the cauliflower tops. The base is flat: the cloud layer seen from above, or the lowest
+ * point of the stroke on an upright plane, where the outline's bottom edge is ignored when sizing
+ * puffs so they reach the base at full size and get clipped flat.
  *
  * @param points the stroke in world meters, already on its plane, at least two points
  * @param right the horizontal unit vector that becomes the cloud's local x axis
- * @param radius main puff radius in meters
+ * @param thickness half the width a thin line grows into, in meters
+ * @param maxRadius cap on any puff's radius, in meters
  */
 export function shapeFromStroke(
   points: Vec3[],
   plane: StrokePlane,
   right: Vec3,
-  radius: number,
-  seed: number
+  thickness: number,
+  seed: number,
+  maxRadius = Infinity
 ): StrokeCloud {
   const random = mulberry32(seed);
   const between = (min: number, max: number) => min + (max - min) * random();
-  const path = resample(points, radius * 0.2);
-  const total = path.at(-1)!.distance;
-  const pointAt = (distance: number) => samplePath(path, distance);
+  const depthAxis: Vec3 = [-right[2], 0, right[0]];
+  // Plane coordinates: u along `right`; v up on a wall, along the depth axis on the cloud layer.
+  const toPlane = (point: Vec3): [number, number] => [
+    point[0] * right[0] + point[2] * right[2],
+    plane === 'wall' ? point[1] : point[0] * depthAxis[0] + point[2] * depthAxis[2]
+  ];
+  const outline = resample(points, thickness * 0.25).map(({ point }) => toPlane(point));
   const lowest = Math.min(...points.map((point) => point[1]));
-  const baseY = plane === 'ground' ? points[0][1] : lowest - radius * 0.35;
+  const baseY = plane === 'ground' ? points[0][1] : lowest;
+  const depth = plane === 'ground' ? 0 : points[0][0] * depthAxis[0] + points[0][2] * depthAxis[2];
+  const fromPlane = (u: number, v: number, height: number, offset: number): Vec3 =>
+    plane === 'ground'
+      ? [u * right[0] + v * depthAxis[0], height, u * right[2] + v * depthAxis[2]]
+      : [u * right[0] + (depth + offset) * depthAxis[0], v, u * right[2] + (depth + offset) * depthAxis[2]];
 
-  const main: Puff[] = [];
-  for (let distance = 0; distance <= total; ) {
-    const t = total > 0 ? distance / total : 0.5;
-    const r = radius * (0.5 + 0.5 * Math.sin(Math.PI * t) ** 0.6) * between(0.75, 1.2);
-    const onLine = pointAt(distance);
-    const center: Vec3 =
-      plane === 'ground'
-        ? [onLine[0], baseY + r * between(0.45, 0.7), onLine[2]]
-        : [onLine[0], onLine[1] - r * 0.25, onLine[2]];
-    main.push({ center, radius: r });
-
-    // On a wall the line is the top contour: a lower puff fills shallow dips down toward the base.
-    const below = center[1] - r * 0.9;
-    if (plane === 'wall' && below - r * 0.4 > baseY) {
-      main.push({ center: [center[0], below, center[2]], radius: r * 0.9 });
+  const main = packOutline(outline, thickness, maxRadius, random, plane === 'wall' ? lowest : undefined).map(
+    ({ u, v, radius }): Puff => {
+      const r = radius;
+      return plane === 'ground'
+        ? { center: fromPlane(u, v, baseY + r * between(0.35, 0.85), 0), radius: r }
+        : { center: fromPlane(u, v, 0, r * between(-0.25, 0.25)), radius: r };
     }
+  );
+  const sizes = main.map((puff) => puff.radius).sort((a, b) => a - b);
+  const radius = Math.min(maxRadius, sizes[Math.floor(sizes.length * 0.75)] ?? thickness);
 
-    distance += Math.max(r * 0.6, radius * 0.15);
-  }
-
-  const children = main.flatMap((puff) => sprout(puff, Math.floor(between(5, 9)), 1.0, [0.65, 0.95], [0.3, 0.55]));
-  const grandBudget = Math.max(0, Math.floor((MAX_PUFFS - main.length - children.length) / children.length));
+  // Enough children to cover a puff's upper half, so no large smooth sphere shows through.
+  const children = main.flatMap((puff) => sprout(puff, Math.floor(between(7, 11)), 1.0, [0.65, 0.95], [0.28, 0.5]));
+  const grandBudget = Math.max(
+    0,
+    Math.floor((MAX_PUFFS - main.length - children.length) / Math.max(1, children.length))
+  );
   const grandchildren = children.flatMap((puff) =>
-    sprout(puff, Math.min(4, grandBudget), 0.5, [0.7, 0.95], [0.3, 0.5])
+    sprout(puff, Math.min(3, grandBudget), 0.5, [0.7, 0.95], [0.3, 0.5])
   );
   const puffs = [...main, ...children, ...grandchildren].filter((puff) => puff.center[1] + puff.radius * 0.6 > baseY);
 
@@ -98,6 +115,94 @@ export function shapeFromStroke(
       };
     });
   }
+}
+
+/** A disc of the 2D fill: center in plane coordinates and radius, in meters. */
+type FillDisc = { u: number; v: number; radius: number };
+
+/**
+ * Packs discs into the closed outline widened by `thickness`, largest first: a disc's radius is the
+ * distance from its center to the widened outline, and a candidate already well inside a placed disc
+ * is skipped. Radii vary randomly by up to a fifth so interiors do not pack into a regular grid.
+ * With `base` set, outline segments lying along that height are left out of the sizing.
+ */
+export function packOutline(
+  outline: [number, number][],
+  thickness: number,
+  maxRadius: number,
+  random: () => number,
+  base?: number
+): FillDisc[] {
+  const closed = [...outline, outline[0]];
+  const segments = closed.slice(1).map((end, i) => [closed[i], end] as const);
+  const us = outline.map(([u]) => u);
+  const vs = outline.map(([, v]) => v);
+  const [minU, maxU, minV, maxV] = [Math.min(...us), Math.max(...us), Math.min(...vs), Math.max(...vs)];
+  const baseBand = (maxV - minV) * 0.12;
+  const sizing =
+    base === undefined
+      ? segments
+      : segments.filter(
+          ([a, b]) => !(Math.max(a[1], b[1]) - base < baseBand && Math.abs(a[1] - b[1]) < Math.abs(a[0] - b[0]) * 0.5)
+        );
+  const cell = Math.max(maxU - minU, maxV - minV, thickness) / FILL_GRID;
+
+  const candidates: FillDisc[] = [];
+  for (let u = minU - thickness; u <= maxU + thickness; u += cell) {
+    for (let v = minV - thickness; v <= maxV + thickness; v += cell) {
+      const inside = containsPoint(closed, u, v);
+      const edge = nearestSegment(segments, u, v);
+      if (!inside && edge >= thickness) {
+        continue;
+      }
+
+      const reach = inside ? (sizing.length > 0 ? nearestSegment(sizing, u, v) : edge) + thickness : thickness - edge;
+      candidates.push({ u, v, radius: Math.min(maxRadius, reach) * (0.8 + 0.2 * random()) });
+    }
+  }
+
+  candidates.sort((a, b) => b.radius - a.radius);
+  const placed: FillDisc[] = [];
+  for (const candidate of candidates) {
+    if (candidate.radius < thickness * 0.5 || placed.length >= MAX_FILL_PUFFS) {
+      break;
+    }
+
+    const covered = placed.some((disc) => Math.hypot(disc.u - candidate.u, disc.v - candidate.v) < disc.radius * 0.6);
+    if (!covered) {
+      placed.push(candidate);
+    }
+  }
+
+  return placed;
+}
+
+/** Even-odd test against a closed polygon. */
+function containsPoint(polygon: [number, number][], u: number, v: number) {
+  let inside = false;
+  for (let i = 1; i < polygon.length; i++) {
+    const [au, av] = polygon[i - 1];
+    const [bu, bv] = polygon[i];
+    if (av > v !== bv > v && u < ((bu - au) * (v - av)) / (bv - av) + au) {
+      inside = !inside;
+    }
+  }
+
+  return inside;
+}
+
+/** Distance from `(u, v)` to the nearest of the segments. */
+function nearestSegment(segments: (readonly [[number, number], [number, number]])[], u: number, v: number) {
+  let nearest = Infinity;
+  for (const [[au, av], [bu, bv]] of segments) {
+    const du = bu - au;
+    const dv = bv - av;
+    const span = du * du + dv * dv;
+    const t = span > 0 ? Math.min(1, Math.max(0, ((u - au) * du + (v - av) * dv) / span)) : 0;
+    nearest = Math.min(nearest, Math.hypot(u - au - du * t, v - av - dv * t));
+  }
+
+  return nearest;
 }
 
 /** Centers the puffs in a box, rotated so local x follows `right`, and records the bounds. */

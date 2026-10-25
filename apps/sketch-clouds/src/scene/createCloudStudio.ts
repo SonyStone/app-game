@@ -1,6 +1,12 @@
 import { createSignal, type Accessor } from 'solid-js';
 import { MAX_CLOUDS } from '../gpu/atlas';
-import { createRenderer, WebGpuUnavailableError, type Renderer, type RenderSettings } from '../gpu/renderer';
+import {
+  createRenderer,
+  WebGpuUnavailableError,
+  type Renderer,
+  type RenderProgress,
+  type RenderSettings
+} from '../gpu/renderer';
 import {
   cameraFrame,
   CLOUD_ALTITUDE,
@@ -32,14 +38,23 @@ import { addScaled, dot, length, normalize, sub, type Vec3 } from './vec3';
 /** A pointer position in CSS pixels relative to the viewport element. */
 export type ScreenPoint = { x: number; y: number };
 
-/** Progress of the image: accumulated samples and GPU milliseconds per sample. */
-export type RenderStats = { samples: number; msPerSample: number; width: number; height: number };
+/** Progress of the image: light paths per voxel, view frames averaged, GPU time per frame and view size. */
+export type RenderStats = RenderProgress & { gpuMs: number };
 
-/** Samples after which tracing stops until the scene changes. */
-const MAX_SAMPLES = 2048;
+/** Light paths per voxel after which the light cache stops refining until the light changes. */
+const MAX_LIGHT_SAMPLES = 1024;
 
-/** Largest main puff radius in meters; thicker clouds need many more scattering events per path. */
-const MAX_PUFF_RADIUS = 320;
+/** Jittered view frames averaged for anti-aliasing once the view holds still. */
+const MAX_VIEW_SAMPLES = 32;
+
+/** GPU milliseconds a frame aims for while the light cache refines. */
+const FRAME_BUDGET_MS = 12;
+
+/** Largest puff radius in meters; thicker clouds need many more scattering events per path. */
+const MAX_PUFF_RADIUS = 250;
+
+/** Half the on-screen width, in CSS pixels, of the cloud a thin open line grows. */
+const STROKE_HALF_WIDTH = 18;
 
 /** Seconds a fresh cloud takes to grow to full density. */
 const GROW_SECONDS = 0.9;
@@ -64,7 +79,13 @@ export function createCloudStudio(
 
   const [failure, setFailure] = createSignal<string>();
   const [selection, setSelection] = createSignal<CloudFrame | undefined>(undefined, { equals: sameFrame });
-  const [stats, setStats] = createSignal<RenderStats>({ samples: 0, msPerSample: 0, width: 0, height: 0 });
+  const [stats, setStats] = createSignal<RenderStats>({
+    lightSamples: 0,
+    viewSamples: 0,
+    gpuMs: 0,
+    width: 0,
+    height: 0
+  });
   const [view, setView] = createSignal<ViewPreset>('side');
   const [notice, setNotice] = createSignal<string>();
 
@@ -117,11 +138,12 @@ export function createCloudStudio(
       };
 
       function loop(gpu: Renderer) {
-        let lastKey = '';
-        let lastChange = 0;
+        let lastLightKey = '';
+        let lastViewKey = '';
         let pending = false;
-        let msPerSample = 8;
-        let samples = 0;
+        let gpuMs = 8;
+        let lightPaths = 1;
+        let progress = { lightSamples: 0, viewSamples: 0, width: 0, height: 0 };
         let lastStats = 0;
 
         const tick = (now: number) => {
@@ -134,67 +156,72 @@ export function createCloudStudio(
           const time = now / 1000;
           const grow = clouds.map((cloud) => smoothstep(Math.min(1, (time - cloud.bornAt) / GROW_SECONDS)));
           const current = frame();
-          const key = sceneKey(current, settings());
-          const growing = grow.some((value) => value < 1);
-          const reset = key !== lastKey || growing;
-          if (reset) {
-            lastKey = key;
-            lastChange = now;
-          }
+          const { resolution, ...light } = settings();
+          const lightKey = JSON.stringify([version, light]);
+          const viewKey = JSON.stringify([
+            current.position,
+            current.forward,
+            current.width,
+            current.height,
+            resolution
+          ]);
+          const lightReset = lightKey !== lastLightKey || grow.some((value) => value < 1);
+          const viewChanged = viewKey !== lastViewKey;
+          lastLightKey = lightKey;
+          lastViewKey = viewKey;
 
           updateOverlay(current);
-          if (pending || (!reset && samples >= MAX_SAMPLES)) {
+          const lightDone = !lightReset && progress.lightSamples >= MAX_LIGHT_SAMPLES;
+          const viewDone = !viewChanged && progress.viewSamples >= MAX_VIEW_SAMPLES;
+          if (pending || (lightDone && viewDone)) {
+            if (lightDone && now - lastStats > 250) {
+              lastStats = now;
+              setStats({ ...progress, gpuMs });
+            }
+
             return;
           }
 
-          // Coarse samples while things move, then full resolution and as many samples as fit a frame.
-          const moving = now - lastChange < 180;
-          const passes = moving ? 1 : Math.max(1, Math.min(8, Math.floor(14 / msPerSample)));
-          const submitted = performance.now();
+          // Camera moves only re-march the view; the light cache keeps refining underneath.
+          const paths = lightDone ? 0 : lightPaths;
           pending = true;
-          samples = gpu.render({
+          progress = gpu.render({
             frame: current,
             clouds,
             grow,
             settings: settings(),
-            interactiveScale: moving ? 0.5 : 1,
-            reset,
-            passes
+            lightReset,
+            lightPaths: paths,
+            viewReset: viewChanged || lightReset,
+            viewHistory: paths > 0 ? 4 : MAX_VIEW_SAMPLES,
+            traceView: true
           });
           gpu.idle().then(() => {
             pending = false;
-            const measured = gpu.gpuMsPerSample() ?? (performance.now() - submitted) / passes;
-            msPerSample = msPerSample * 0.8 + measured * 0.2;
+            const measured = gpu.gpuMilliseconds();
+            if (measured !== undefined) {
+              gpuMs = gpuMs * 0.7 + measured * 0.3;
+            }
+
+            if (measured !== undefined && paths > 0) {
+              // Grow or shrink the paths per voxel to keep a frame near the budget.
+              lightPaths = Math.max(
+                1,
+                Math.min(16, Math.round(lightPaths * (FRAME_BUDGET_MS / Math.max(gpuMs, 0.5)) ** 0.5))
+              );
+            }
           });
 
-          if (now - lastStats > 250 || samples >= MAX_SAMPLES) {
+          if (now - lastStats > 250 || lightDone) {
             lastStats = now;
-            const scale = settings().resolution * (moving ? 0.5 : 1);
-            setStats({
-              samples,
-              msPerSample,
-              width: Math.round(current.width * scale),
-              height: Math.round(current.height * scale)
-            });
+            setStats({ ...progress, gpuMs });
           }
         };
         return tick;
       }
-
-      /** The version, camera and settings as one string: any difference restarts accumulation. */
-      function sceneKey(current: CameraFrame, renderSettings: RenderSettings) {
-        return JSON.stringify([
-          version,
-          current.position,
-          current.forward,
-          current.width,
-          current.height,
-          renderSettings
-        ]);
-      }
     },
 
-    /** Grows a cloud from a stroke drawn on screen; strokes too short to read as a line are ignored. */
+    /** Fills the stroke drawn on screen, closed back to its start, with a cloud; see `shapeFromStroke`. */
     addStroke(points: ScreenPoint[]) {
       if (!renderer || points.length < 2) {
         return;
@@ -207,16 +234,13 @@ export function createCloudStudio(
 
       const current = frame();
       const { plane, world } = strokeToWorld(current, points, camera.distance);
-      const screenLength = points
-        .slice(1)
-        .reduce((sum, point, i) => sum + Math.hypot(point.x - points[i].x, point.y - points[i].y), 0);
       const centroid = world[Math.floor(world.length / 2)];
       const mpp = metersPerPixel(current, Math.max(1, dot(sub(centroid, current.position), current.forward)));
-      // Puff size follows the stroke on screen; the meter cap keeps clouds cumulus-sized when drawn from far away.
-      const radius = Math.min(MAX_PUFF_RADIUS, Math.min(60, Math.max(22, screenLength * 0.15)) * mpp);
+      // A thin line grows a cloud about this wide on screen; enclosed areas fill out to their outline.
+      const thickness = STROKE_HALF_WIDTH * mpp;
       // Seeds follow the drawing order, so the same strokes always grow the same clouds.
       const seed = Math.imul(nextId, 0x9e3779b1) >>> 0;
-      const { shape, origin } = shapeFromStroke(world, plane, current.right, radius, seed);
+      const { shape, origin } = shapeFromStroke(world, plane, current.right, thickness, seed, MAX_PUFF_RADIUS);
       const cloud = createCloud(nextId++, shape, origin, current.right, performance.now() / 1000);
       if (renderer.bake(cloud)) {
         clouds.push(cloud);

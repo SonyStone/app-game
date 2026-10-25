@@ -17,8 +17,8 @@ const DEFAULT_SETTINGS: RenderSettings = {
 };
 
 /**
- * Sketch Clouds: draw a line over the sky and a cumulus cloud grows along it, path traced on the GPU
- * and refined progressively while the scene holds still.
+ * Sketch Clouds: outline a shape over the sky and a cumulus cloud fills it. Light bounces through
+ * the clouds into a per-cloud light cache refined on the GPU, so moving the camera stays clean.
  */
 export default function App() {
   let canvas!: HTMLCanvasElement;
@@ -93,8 +93,8 @@ export default function App() {
       />
 
       <p class={styles.hint}>
-        Draw a line to grow a cloud · click a cloud to select, drag its frame to stretch · right-drag or two fingers to
-        orbit · middle-drag to pan · wheel or pinch to zoom
+        Draw an outline or a line to grow a cloud · click a cloud to select, drag its frame to stretch · right-drag or
+        two fingers to orbit · middle-drag to pan · wheel or pinch to zoom
       </p>
 
       <Show when={studio.notice()}>{(message) => <p class={styles.notice}>{message()}</p>}</Show>

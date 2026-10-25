@@ -51,8 +51,8 @@ export function SettingsPanel(props: {
         )}
       </For>
       <p class={styles.stats}>
-        {props.stats.samples} samples · {props.stats.width}×{props.stats.height} · {props.stats.msPerSample.toFixed(1)}{' '}
-        ms/sample
+        light {props.stats.lightSamples} paths/voxel · {props.stats.width}×{props.stats.height} ·{' '}
+        {props.stats.gpuMs.toFixed(1)} ms GPU
       </p>
     </section>
   );

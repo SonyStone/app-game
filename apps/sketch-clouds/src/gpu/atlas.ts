@@ -50,10 +50,12 @@ export function createAtlas(device: GPUDevice) {
   };
 }
 
-/** The texel origin of `slot` in the atlas. */
-export function slotOrigin(slot: number): [number, number, number] {
+/** The texel origin of `slot` in an atlas whose slots are `resolution` texels wide. */
+export function slotOrigin(slot: number, resolution = VOLUME_RESOLUTION): [number, number, number] {
   const [sx, sy] = ATLAS_SLOTS;
-  return [slot % sx, Math.floor(slot / sx) % sy, Math.floor(slot / (sx * sy))].map(
-    (index) => index * VOLUME_RESOLUTION
-  ) as [number, number, number];
+  return [slot % sx, Math.floor(slot / sx) % sy, Math.floor(slot / (sx * sy))].map((index) => index * resolution) as [
+    number,
+    number,
+    number
+  ];
 }
