@@ -59,6 +59,12 @@ const FRAME_BUDGET_MS = 13;
 /** Fewest light paths per voxel per frame: the light then refines a sliver of the voxels at a time. */
 const MIN_LIGHT_PATHS = 1 / 64;
 
+/**
+ * Light paths per voxel per frame that moving frames keep before they lower the resolution: a
+ * growing cloud counts as moving and needs its light, or it shows voxel-sized noise.
+ */
+const MOVING_LIGHT_FLOOR = 0.25;
+
 /** Lowest share of the chosen view resolution used while the camera or a cloud moves and frames run late. */
 const MIN_MOTION_SCALE = 0.4;
 
@@ -262,13 +268,22 @@ export function createCloudStudio(
               bakeMs = growing.length > 0 ? measured.get('bake') : undefined;
             }
 
-            // Late frames cut the light work first, then the resolution while things move; frames within
-            // budget restore the resolution first, then add light work.
+            // Still frames that also march the view say little about the light's own cost, so only
+            // light-only frames pace it while nothing moves. Late frames cut the light work to a floor,
+            // then the resolution while things move, then the light further; frames within budget
+            // restore the resolution first, then add light work.
+            if (!moving && traceView) {
+              return;
+            }
+
             const late = performance.now() - submitted > FRAME_BUDGET_MS;
-            if (late && paths > MIN_LIGHT_PATHS) {
-              lightPaths[pace] = Math.max(MIN_LIGHT_PATHS, paths * 0.75);
-            } else if (late && moving) {
+            const floor = moving ? MOVING_LIGHT_FLOOR : MIN_LIGHT_PATHS;
+            if (late && paths > floor) {
+              lightPaths[pace] = Math.max(floor, paths * 0.75);
+            } else if (late && moving && motionScale > MIN_MOTION_SCALE) {
               motionScale = Math.max(MIN_MOTION_SCALE, motionScale * 0.9);
+            } else if (late && paths > MIN_LIGHT_PATHS) {
+              lightPaths[pace] = Math.max(MIN_LIGHT_PATHS, paths * 0.75);
             } else if (!late && moving && motionScale < 1) {
               motionScale = Math.min(1, motionScale * 1.05);
             } else if (!late && paths > 0) {

@@ -187,17 +187,18 @@ function roundToCells(tight: Vec3) {
 }
 
 /**
- * Grows the spheres a cloud is made of, from the filled outline's distance field, in two steps:
+ * Grows the spheres a cloud is made of. First comes the body they fill, a solid over the frayed fill
+ * of the outline: on the cloud layer it rises from the base like a dome, highest a sphere radius or
+ * more in from the edge; on a wall it bulges to both sides of the stroke's plane. Smooth noise lowers
+ * it between towers and frays its edge inward, so it does not trace the stroke's straight segments.
  *
- * 1. The body: the fill is packed greedily with spheres, each about as large as its distance from
- *    the outline allows (up to `largest`), the deepest point first, until every point of the fill
- *    lies under a sphere. Smooth noise frays the edge inward and raises the spheres into towers. Spheres are huge in the middle and shrink toward the outline and along narrow
- *    parts. On the cloud layer a sphere's center sits a little above the base, so the base cuts its
- *    bottom off flat; on a wall the center lies near the stroke's plane.
- * 2. The surface: every sphere sprouts a few smaller spheres half sunk into its outside, about half
- *    its size, which breaks up the large spheres' outlines. A sprout is kept only where it sticks
- *    out of the spheres already there and stays inside the outline and above the base. The bake's
- *    noise carves the finer cauliflower into this surface.
+ * The spheres then fill that body in size classes, largest first, each class a fixed share smaller
+ * than the last down to `MIN_SPHERE`. Every class tries random points spread through the whole
+ * body; a sphere is placed where it fits mostly inside the body and its center is not already deep
+ * inside the spheres placed before. So a few large spheres take the roomy middle wherever they fall,
+ * smaller ones fill the gaps between them and bulge out of the surface, and the smallest gather
+ * where only they fit: along the frayed edge and in thin parts. Sizes mix freely through the volume,
+ * with no rings or layers.
  *
  * Returns center and radius per sphere in world-aligned meters (x along the stroke's right, world
  * height, z along the depth axis), the largest first. The same field and seed give the same spheres.
@@ -213,128 +214,115 @@ export function cloudSpheres(
   const wall = plane === 'wall';
   const random = mulberry32(seed);
   const neck = largest * NECK_SHARE;
-  const spheres: number[] = [];
-  const index = createSphereIndex(Math.max(largest, MIN_SPHERE * 4));
   const towers = valueNoise(largest * TOWER_SPACING, seed);
-  const add = (x: number, y: number, z: number, r: number) => {
-    spheres.push(x, y, z, r);
-    index.insert(spheres.length / 4 - 1, x, y, z, r);
+  const fray = valueNoise(largest * FRAY_SPACING, seed ^ 0x5bd1e995);
+  const peak = largest * (wall ? WALL_PEAK : GROUND_PEAK);
+  const { columns, cell, origin } = field;
+  const planeOf = (i: number): [number, number] => [
+    origin[0] + (i % columns) * cell,
+    origin[1] + Math.floor(i / columns) * cell
+  ];
+  const room: OutlineField = {
+    ...field,
+    distances: field.distances.map((distance, i) => distance - largest * FRAY * fray(...planeOf(i)))
+  };
+  const thickness = (a: number, b: number, distance: number) => {
+    const reach = Math.min(distance, largest * DOME_REACH) / (largest * DOME_REACH);
+    return peak * Math.sqrt(reach * (2 - reach)) * (1 - TOWER_DROP * towers(a, b));
   };
 
-  // 1. The body, deepest cells first; a cell is done once a sphere's footprint covers it. The room
-  // a sphere gets is its distance from the outline less a smooth fray, so the edge wanders inward
-  // instead of tracing the stroke's straight segments.
-  const { columns, rows, cell, origin } = field;
-  const fray = valueNoise(largest * FRAY_SPACING, seed ^ 0x5bd1e995);
-  const distances = field.distances.map((distance, i) => {
-    const a = origin[0] + (i % columns) * cell;
-    const b = origin[1] + Math.floor(i / columns) * cell;
-    return distance - largest * FRAY * fray(a, b);
-  });
-  const byDepth = Array.from({ length: distances.length }, (_, i) => i).sort((i, j) => distances[j] - distances[i]);
-  const thick = byDepth.filter((i) => distances[i] >= Math.max(neck, MIN_SPHERE / 2));
+  // How deep a point lies inside the body: within the frayed fill and under its top or within its depth.
+  const bodyDepth = (x: number, y: number, z: number) => {
+    const distance = fieldDistance(room, x, wall ? y : z);
+    if (distance <= 0) {
+      return distance;
+    }
+
+    const span = thickness(x, wall ? y : z, distance);
+    return Math.min(distance, wall ? span - Math.abs(z - depth) : span - (y - baseY));
+  };
+
+  const inside = Array.from({ length: room.distances.length }, (_, i) => i).filter(
+    (i) => room.distances[i] >= Math.max(neck, MIN_SPHERE / 2)
+  );
   // A fill too thin for any sphere still gets one at its deepest point.
-  const order = thick.length > 0 ? thick : byDepth.slice(0, 1);
-  const covered = new Uint8Array(distances.length);
-  for (const at of order) {
-    if (covered[at] || spheres.length / 4 >= MAX_SPHERES / 4) {
-      continue;
-    }
-
-    const a = origin[0] + (at % columns) * cell;
-    const b = origin[1] + Math.floor(at / columns) * cell;
-    // Sizes and heights follow smooth towers, so the top rises and falls instead of levelling into
-    // a plateau, the most of many random heights; a little jitter keeps neighbours apart.
-    const tower = towers(a, b);
-    const r = Math.max(MIN_SPHERE, Math.min(distances[at], largest) * (0.45 + tower * 0.45 + random() * 0.1));
-    if (wall) {
-      add(a, b, depth + (random() - 0.5) * r * 0.3, r);
-    } else {
-      add(a, baseY + r * (0.05 + tower * 0.55 + random() * 0.1), b, r);
-    }
-
-    // Covering less than the whole footprint makes neighbours overlap into one body.
-    const reach = r * BODY_COVER;
-    const [column, row] = [at % columns, Math.floor(at / columns)];
-    const span = Math.ceil(reach / cell);
-    for (let j = Math.max(0, row - span); j <= Math.min(rows - 1, row + span); j++) {
-      for (let i = Math.max(0, column - span); i <= Math.min(columns - 1, column + span); i++) {
-        if ((i - column) ** 2 + (j - row) ** 2 <= (reach / cell) ** 2) {
-          covered[j * columns + i] = 1;
-        }
-      }
-    }
+  if (inside.length === 0) {
+    const deepest = room.distances.indexOf(Math.max(...room.distances));
+    const [a, b] = planeOf(deepest);
+    const r = Math.max(MIN_SPHERE, field.distances[deepest]);
+    return new Float32Array(wall ? [a, b, depth, r] : [a, baseY, b, r]);
   }
 
-  // 2. The surface, one generation of sprouts at a time so the largest come first.
-  let parents = Array.from({ length: spheres.length / 4 }, (_, i) => i);
-  for (let generation = 0; generation < SPROUT_GENERATIONS && parents.length > 0; generation++) {
-    const sprouts: number[] = [];
-    for (const parent of parents) {
-      const [px, py, pz, pr] = spheres.slice(parent * 4, parent * 4 + 4);
-      if (pr * SPROUT_SIZE[1] < MIN_SPHERE) {
+  const volume = inside.reduce((sum, i) => sum + thickness(...planeOf(i), room.distances[i]) * cell * cell, 0);
+  const sample = (): Vec3 => {
+    const [a0, b0] = planeOf(inside[Math.floor(random() * inside.length)]);
+    const a = a0 + (random() - 0.5) * cell;
+    const b = b0 + (random() - 0.5) * cell;
+    const span = thickness(a, b, Math.max(0, fieldDistance(room, a, b)));
+    return wall ? [a, b, depth + (random() * 2 - 1) * span] : [a, baseY + random() * span, b];
+  };
+
+  const spheres: number[] = [];
+  const index = createSphereIndex(Math.max(largest / 2, MIN_SPHERE * 4));
+  const classes = Math.max(1, Math.ceil(Math.log(MIN_SPHERE / largest) / Math.log(SIZE_STEP)) + 1);
+  for (let k = 0; k < classes && spheres.length / 4 < MAX_SPHERES; k++) {
+    const size = Math.max(MIN_SPHERE, largest * SIZE_STEP ** k);
+    // Large spheres must sit well inside the body; the small ones may bulge out of it.
+    const fit = FIT[0] + (FIT[1] - FIT[0]) * (classes > 1 ? k / (classes - 1) : 0);
+    const tries = Math.min(MAX_TRIES, Math.ceil((FILL * volume) / size ** 3));
+    for (let attempt = 0; attempt < tries && spheres.length / 4 < MAX_SPHERES; attempt++) {
+      const [x, y, z] = sample();
+      const r = size * (0.8 + random() * 0.4);
+      if (bodyDepth(x, y, z) < r * fit || index.depth(spheres, x, y, z) > r * BURIED) {
         continue;
       }
 
-      // Enough tries to cover the parent's outside: its area over a sprout's, about 1 / 0.47².
-      const tries = SPROUT_TRIES;
-      for (let k = 0; k < tries && spheres.length / 4 < MAX_SPHERES; k++) {
-        const direction = sproutDirection(random);
-        const r = Math.max(MIN_SPHERE, pr * (SPROUT_SIZE[0] + random() * (SPROUT_SIZE[1] - SPROUT_SIZE[0])));
-        const out = pr * (0.55 + random() * 0.3);
-        const x = px + direction[0] * out;
-        const y = py + direction[1] * out;
-        const z = pz + direction[2] * out;
-        const inPlane = fieldDistance(field, x, wall ? y : z);
-        if (y < baseY || inPlane < Math.max(r * 0.5, neck) || index.depth(spheres, x, y, z) > r * 0.5) {
-          continue;
-        }
-
-        add(x, y, z, r);
-        sprouts.push(spheres.length / 4 - 1);
-      }
+      spheres.push(x, y, z, r);
+      index.insert(spheres.length / 4 - 1, x, y, z, r);
     }
-
-    parents = sprouts;
   }
 
   return new Float32Array(spheres);
 }
 
+/** Tallest the body rises above the cloud layer, in radii of the largest sphere; towers reach it. */
+const GROUND_PEAK = 1.6;
+
+/** How far in from the edge the body reaches its full height, in radii of the largest sphere. */
+const DOME_REACH = 1.8;
+
+/** Deepest the body bulges to each side of a wall's plane, in radii of the largest sphere. */
+const WALL_PEAK = 0.9;
+
+/** How far the body sinks between towers, as a share of its height, and how far apart towers stand in radii of the largest sphere. */
+const TOWER_DROP = 0.6;
+const TOWER_SPACING = 1.5;
+
 /** How far the edge's fray reaches inward, and how far apart its bays are, in radii of the largest sphere. */
 const FRAY = 0.35;
 const FRAY_SPACING = 0.6;
 
-/** Spacing of the towers, in radii of the largest sphere. */
-const TOWER_SPACING = 1.5;
+/** Each size class's spheres are this share of the last class's size. */
+const SIZE_STEP = 0.62;
 
-/** Share of a body sphere's radius whose footprint counts as filled; the rest overlaps the next spheres. */
-const BODY_COVER = 0.55;
+/** How deep inside the body a sphere's center must lie, in its radii: for the largest class, then the smallest. */
+const FIT = [0.7, 0.3] as const;
 
-/** Range of a surface sprout's radius as a share of its parent's. */
-const SPROUT_SIZE = [0.35, 0.6] as const;
+/** A sphere whose center lies deeper than this share of its radius inside earlier spheres is left out. */
+const BURIED = 0.3;
 
-/** Generations of surface sprouts; finer detail comes from the bake's noise, or the surface turns to a pile of balls. */
-const SPROUT_GENERATIONS = 1;
-
-/** Sprouts tried per parent; most land buried in neighbours and are dropped. */
-const SPROUT_TRIES = 6;
-
-/** A direction for a surface sprout: anywhere on the sphere but hardly downward, since the base cuts a cloud flat. */
-function sproutDirection(random: () => number): Vec3 {
-  const y = -0.15 + random() * 1.15;
-  const angle = random() * Math.PI * 2;
-  const flat = Math.sqrt(Math.max(0, 1 - y * y));
-  return [Math.cos(angle) * flat, y, Math.sin(angle) * flat];
-}
+/** Tries per class: this many times the body's volume over a sphere's bounding cube, up to `MAX_TRIES`. */
+const FILL = 2.5;
+const MAX_TRIES = 30000;
 
 /**
  * A uniform hash grid over sphere bounds, for asking how deep a point lies inside the spheres placed
  * so far. `cellSize` should be about the largest radius.
  */
 function createSphereIndex(cellSize: number) {
-  const cells = new Map<string, number[]>();
-  const key = (i: number, j: number, k: number) => `${i},${j},${k}`;
+  const cells = new Map<number, number[]>();
+  // Cells within about a million of the origin on each axis get distinct keys.
+  const key = (i: number, j: number, k: number) => ((i + 1024) * 2048 + (j + 1024)) * 2048 + (k + 1024);
   return {
     insert(sphere: number, x: number, y: number, z: number, r: number) {
       for (let i = Math.floor((x - r) / cellSize); i <= Math.floor((x + r) / cellSize); i++) {
@@ -401,8 +389,9 @@ function mulberry32(seed: number) {
 
 /**
  * How far the local point lies inside the cloud body, in meters: inside its deepest sphere and
- * above the base; negative outside. Inside a stretched shape the depth is in the generated meters. The bake's soft surface and the render's noise thin the
- * surface a little, so it is a little generous there.
+ * above the base; negative outside. Inside a stretched shape the depth is in the generated meters.
+ * The bake's soft surface and the render's noise thin the surface a little, so it is a little
+ * generous there.
  */
 export function cloudDepth(shape: CloudShape, point: Vec3) {
   const { spheres } = shape;
