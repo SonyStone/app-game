@@ -16,6 +16,7 @@ import {
   mixCameras,
   orbit,
   pan,
+  project,
   rayDirection,
   VIEW_PRESETS,
   zoom,
@@ -75,10 +76,10 @@ const STILL_VIEW_INTERVAL = 4;
 const SETTLE_FRAMES = 8;
 
 /**
- * Largest sphere radius in meters, which caps a cloud's height at about 1.6 times it; thicker clouds
- * need many more scattering events per path.
+ * Largest thermal radius in meters. It caps how wide a tower stands and, through the towers' aspect,
+ * how tall and deep a cloud grows; thicker clouds need many more scattering events per path.
  */
-const MAX_SPHERE_RADIUS = 400;
+const MAX_TOWER_RADIUS = 400;
 
 /** Half the on-screen width, in CSS pixels, of the cloud a thin open line grows. */
 const STROKE_HALF_WIDTH = 18;
@@ -300,32 +301,44 @@ export function createCloudStudio(
       }
     },
 
-    /** Fills the stroke drawn on screen, closed back to its start, with a cloud; see `shapeFromStroke`. */
-    addStroke(points: ScreenPoint[]) {
+    /**
+     * Fills the stroke drawn on screen with a cloud; see `shapeFromStroke`. Returns the outline the
+     * cloud fills, on screen: the stroke closed back to its start, and drawn from the side closed
+     * down to the base below its ends instead; undefined when no cloud grows.
+     */
+    addStroke(points: ScreenPoint[]): ScreenPoint[] | undefined {
       if (!renderer || points.length < 2) {
-        return;
+        return undefined;
       }
 
       if (clouds.length >= MAX_CLOUDS) {
         setNotice(`Up to ${MAX_CLOUDS} clouds: delete one to draw another.`);
-        return;
+        return undefined;
       }
 
       const current = frame();
       const { plane, world } = strokeToWorld(current, points, camera.distance);
+      const base = Math.min(...world.map((point) => point[1]));
+      const outline =
+        plane === 'wall'
+          ? [...points, ...[world[world.length - 1], world[0]].map(([x, , z]) => project(current, [x, base, z]))]
+          : points;
       const centroid = world[Math.floor(world.length / 2)];
       const mpp = metersPerPixel(current, Math.max(1, dot(sub(centroid, current.position), current.forward)));
       // A thin line grows a cloud about this wide on screen; enclosed areas fill out to their outline.
       const thickness = STROKE_HALF_WIDTH * mpp;
       // Seeds follow the drawing order, so the same strokes always grow the same clouds.
       const seed = Math.imul(nextId, 0x9e3779b1) >>> 0;
-      const { shape, origin } = shapeFromStroke(world, plane, current.right, thickness, seed, MAX_SPHERE_RADIUS);
+      const { shape, origin } = shapeFromStroke(world, plane, current.right, thickness, seed, MAX_TOWER_RADIUS);
       const cloud = createCloud(nextId++, shape, origin, current.right, performance.now() / 1000);
-      if (renderer.bake(cloud)) {
-        clouds.push(cloud);
-        setNotice(undefined);
-        changed();
+      if (!renderer.bake(cloud)) {
+        return undefined;
       }
+
+      clouds.push(cloud);
+      setNotice(undefined);
+      changed();
+      return outline;
     },
 
     /** Selects the cloud under the point, or clears the selection when there is none. */

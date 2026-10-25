@@ -21,14 +21,17 @@ struct Cube {
   _pad0: f32,
 }
 
-/** A cloud's sphere in world space; \`strength\` is how far it has condensed. */
+/**
+ * A cloud's sphere in world space; \`strength\` is how far it has condensed, \`level\` its level in
+ * the hierarchy and \`base\` the world height of its cloud's base, which cuts it.
+ */
 struct Sphere {
   center: vec3f,
   radius: f32,
   strength: f32,
+  level: f32,
+  base: f32,
   _pad0: f32,
-  _pad1: f32,
-  _pad2: f32,
 }
 `;
 
@@ -153,6 +156,10 @@ struct SphereVertex {
   @builtin(position) position: vec4f,
   @location(0) disc: vec2f,
   @location(1) strength: f32,
+  @location(2) level: f32,
+  @location(3) center: vec3f,
+  @location(4) radius: f32,
+  @location(5) base: f32,
 }
 
 @vertex
@@ -165,6 +172,10 @@ fn sphereVertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) ins
   out.position = clipOf(p);
   out.disc = disc;
   out.strength = sphere.strength;
+  out.level = sphere.level;
+  out.center = sphere.center;
+  out.radius = sphere.radius;
+  out.base = sphere.base;
   return out;
 }
 
@@ -178,10 +189,26 @@ fn sphereFragment(in: SphereVertex) -> @location(0) vec4f {
   // The sphere's normal as seen from the camera, for a little sun shading and a brighter rim.
   let toward = sqrt(1.0 - r2);
   let normal = frame.cameraRight * in.disc.x + frame.cameraUp * in.disc.y - frame.cameraForward * toward;
+  // The base cuts the sphere: hide what of its near side lies below it.
+  if (in.center.y + normal.y * in.radius < in.base) {
+    discard;
+  }
+
   let lit = 0.45 + 0.55 * max(dot(normal, frame.sunDirection), 0.0);
   let rim = pow(1.0 - toward, 2.0);
   let alpha = (0.05 + 0.4 * rim) * in.strength * smoothstep(1.0, 0.94, sqrt(r2));
-  return vec4f(vec3f(0.85, 0.92, 1.0) * lit * alpha, alpha);
+  return vec4f(levelColor(in.level) * lit * alpha, alpha);
+}
+
+/** The tint of a hierarchy level: orange for the towers and their domes, then yellow, green and blue for the finest puffs. */
+fn levelColor(level: f32) -> vec3f {
+  var colors = array<vec3f, 4>(
+    vec3f(1.0, 0.62, 0.35),
+    vec3f(1.0, 0.92, 0.45),
+    vec3f(0.5, 1.0, 0.55),
+    vec3f(0.45, 0.8, 1.0)
+  );
+  return colors[min(u32(level), 3u)];
 }
 
 /** Clip position of world point \`p\` for the frame's camera; depth runs from the near plane outward. */

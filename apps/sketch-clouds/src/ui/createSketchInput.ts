@@ -9,7 +9,7 @@ import type { CloudStudio, ScreenPoint } from '../scene/createCloudStudio';
  * selected cloud's frame moves it. Right drag (or Alt + drag) orbits, middle or Shift + right drag
  * pans, the wheel zooms; on touch two fingers orbit and pinch to zoom. Delete removes the selected
  * cloud, Escape deselects. `onStroke` receives the stroke in progress, or `undefined` when it ends;
- * `onRelease` receives a finished stroke just before it becomes a cloud.
+ * `onRelease` receives the outline a finished stroke's cloud fills, once the cloud starts to grow.
  * Listeners follow the `surface` accessor and are removed with the calling owner.
  */
 export function createSketchInput(
@@ -156,8 +156,10 @@ export function createSketchInput(
         if (strokeLength(points) < 6) {
           studio.pick(points[0]);
         } else {
-          onRelease(points);
-          studio.addStroke(points);
+          const outline = studio.addStroke(points);
+          if (outline) {
+            onRelease(outline);
+          }
         }
       }
     }
