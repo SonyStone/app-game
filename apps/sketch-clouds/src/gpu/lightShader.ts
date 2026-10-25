@@ -9,10 +9,10 @@ import { sceneShader } from './sceneShader';
  * untouched, which is why turning the view never makes the image grainy.
  *
  * Every pass runs one invocation per voxel of the clouds it covers: `gid.z` spans their grids
- * stacked, starting at `frame.lightOffset` and wrapping around. The sun and resolve passes cover every
- * cloud. The gather covers only the first `frame.lightClouds`, those still refining, and a frame may
- * gather only some of their slices, so the light work per frame stays within budget however many
- * clouds there are; the next frame continues where it stopped.
+ * stacked. The sun and resolve passes cover every cloud. The gather covers only the first
+ * `frame.lightClouds`, those still refining, and a frame may gather only one in `frame.lightStride`
+ * of their voxels, scattered by a hash and taken in turn across frames, so the light work per frame
+ * stays within budget however many clouds there are, with no seams between voxels updated and not.
  */
 const voxelPrelude = /* wgsl */ `
 /** The voxel an invocation owns: its cloud, its index in the slot-major buffers and world position. */
@@ -23,10 +23,9 @@ struct Voxel {
   volume: vec3f,
 }
 
-fn voxelOf(gid: vec3u, cloudCount: u32) -> Voxel {
-  let slice = (gid.z + frame.lightOffset) % (LIGHT_RES * cloudCount);
-  let cloud = clouds[slice / LIGHT_RES];
-  let coord = vec3u(gid.x, gid.y, slice % LIGHT_RES);
+fn voxelOf(gid: vec3u) -> Voxel {
+  let cloud = clouds[gid.z / LIGHT_RES];
+  let coord = vec3u(gid.x, gid.y, gid.z % LIGHT_RES);
   let index = cloud.slot * LIGHT_RES * LIGHT_RES * LIGHT_RES + (coord.z * LIGHT_RES + coord.y) * LIGHT_RES + coord.x;
   return Voxel(cloud, index, coord, (vec3f(coord) + 0.5) / f32(LIGHT_RES) * 2.0 - 1.0);
 }
@@ -56,7 +55,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     return;
   }
 
-  let voxel = voxelOf(gid, frame.cloudCount);
+  let voxel = voxelOf(gid);
   let p = voxel.cloud.center + voxel.cloud.fromVolume * voxel.volume;
   sunTransmittance[voxel.index] = exp(-sunDepth(p));
   if (voxel.cloud.lightReset != 0u) {
@@ -84,8 +83,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     return;
   }
 
-  let voxel = voxelOf(gid, frame.lightClouds);
-  if (!nearCloud(voxel.cloud, voxel.volume)) {
+  let voxel = voxelOf(gid);
+  if ((hash(voxel.index ^ 0x9e3779b9u) + frame.lightPhase) % frame.lightStride != 0u || !nearCloud(voxel.cloud, voxel.volume)) {
     return;
   }
 
@@ -100,12 +99,12 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 
 /** Whether any majorant cell around the voxel holds density. */
 fn nearCloud(cloud: Cloud, volume: vec3f) -> bool {
-  let cell = cellOf(volume);
+  let cell = cellOf(cloud, volume);
   for (var z = -1; z <= 1; z++) {
     for (var y = -1; y <= 1; y++) {
       for (var x = -1; x <= 1; x++) {
         let neighbour = cell + vec3i(x, y, z);
-        if (all(neighbour >= vec3i(0)) && all(neighbour < vec3i(GRID)) && majorantOf(cloud, neighbour) > 0.0) {
+        if (all(neighbour >= vec3i(0)) && all(neighbour < vec3i(cloud.cells)) && majorantOf(cloud, neighbour) > 0.0) {
           return true;
         }
       }
@@ -140,7 +139,7 @@ fn incoming(origin: vec3f, direction: vec3f) -> vec3f {
 
 fn lightAt(cloud: Cloud, p: vec3f) -> vec4f {
   let v = clamp(volumeOf(cloud, p) * 0.5 + 0.5, vec3f(LIGHT_HALF_TEXEL), vec3f(1.0 - LIGHT_HALF_TEXEL));
-  return textureSampleLevel(lightAtlas, linearSampler, cloud.atlasOrigin + v * SLOT_UVW, 0.0);
+  return textureSampleLevel(lightAtlas, linearSampler, lightOrigin(cloud) + v * SLOT_UVW, 0.0);
 }
 `;
 
@@ -158,7 +157,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     return;
   }
 
-  let voxel = voxelOf(gid, frame.cloudCount);
+  let voxel = voxelOf(gid);
   let sum = lightSum[voxel.index];
   let texel = slotTexel(voxel.cloud.slot, LIGHT_RES) + voxel.coord;
   textureStore(lightAtlas, texel, vec4f(sum.rgb / max(sum.a, 1.0), sunTransmittance[voxel.index]));

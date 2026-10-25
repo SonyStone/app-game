@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cloudDepth, fieldDistance, outlineField, RIM_BITE, shapeFromStroke } from './cloudShape';
+import { CELL_VOXELS, cloudDepth, fieldDistance, outlineField, shapeFromStroke, VOXEL_METERS } from './cloudShape';
 import type { Vec3 } from './vec3';
 
 const arc = (count: number, lift: (t: number) => number): Vec3[] =>
@@ -57,8 +57,9 @@ describe('shapeFromStroke', () => {
     const { shape, origin } = shapeFromStroke(points, 'wall', [1, 0, 0], 60, 5);
     const local = (x: number, y: number): Vec3 => [x - origin[0], y - origin[1], -origin[2]];
     expect(origin[1] + shape.baseY).toBeCloseTo(1500);
-    // The arc's top reaches ~2100 m; the cloud fills the area under it down to the chord.
-    expect(origin[1] + shape.tightMax[1]).toBeGreaterThan(2050);
+    // The arc's top reaches ~2100 m; the cloud fills the area under it down to the chord, its frayed
+    // edge settling a little inside the line.
+    expect(origin[1] + shape.tightMax[1]).toBeGreaterThan(1950);
     expect(cloudDepth(shape, local(0, 1560))).toBeGreaterThan(0);
     expect(cloudDepth(shape, local(0, 1800))).toBeGreaterThan(0);
     expect(cloudDepth(shape, local(-700, 1560))).toBeGreaterThan(0);
@@ -66,6 +67,34 @@ describe('shapeFromStroke', () => {
     const nearBase = fieldDistance(shape.field, local(0, 1520)[0], local(0, 1520)[1]);
     const halfway = fieldDistance(shape.field, local(0, 1800)[0], local(0, 1800)[1]);
     expect(nearBase).toBeGreaterThan(halfway * 0.9);
+  });
+
+  it('builds the body from spheres of very different sizes, all inside the outline', () => {
+    const outline = Array.from({ length: 60 }, (_, i): Vec3 => {
+      const a = (i / 60) * Math.PI * 2;
+      return [Math.cos(a) * 1000, 1500, Math.sin(a) * 700];
+    });
+    const { shape } = shapeFromStroke(outline, 'ground', [1, 0, 0], 50, 9, 400);
+    const radii = Array.from({ length: shape.spheres.length / 4 }, (_, i) => shape.spheres[i * 4 + 3]);
+    expect(Math.max(...radii) / Math.min(...radii)).toBeGreaterThan(10);
+    for (let i = 0; i < shape.spheres.length; i += 4) {
+      expect(fieldDistance(shape.field, shape.spheres[i], shape.spheres[i + 2])).toBeGreaterThan(0);
+      expect(shape.spheres[i + 1]).toBeGreaterThanOrEqual(shape.baseY);
+    }
+  });
+
+  it('sizes the volume in whole majorant cells of fixed meters', () => {
+    const { shape } = shapeFromStroke(
+      arc(20, () => 1500),
+      'ground',
+      [1, 0, 0],
+      200,
+      3
+    );
+    for (const half of shape.halfExtent) {
+      const cells = (half * 2) / (VOXEL_METERS * CELL_VOXELS);
+      expect(cells).toBeCloseTo(Math.round(cells), 6);
+    }
   });
 
   it('turns the local frame so local x follows the given right vector', () => {
@@ -87,7 +116,7 @@ describe('outlineField', () => {
     expect(fieldDistance(field, -50, 500)).toBe(0);
   });
 
-  it('keeps a narrow neck thinner than the rim the bake frays away', () => {
+  it('leaves a narrow neck empty, so it splits the cloud', () => {
     // Two 400 m discs joined by a 40 m wide strip.
     const neck = Math.asin(20 / 400);
     const outline: [number, number][] = [];
@@ -106,9 +135,12 @@ describe('outlineField', () => {
       60,
       2
     );
-    const field = outlineField(outline, 60);
-    expect(fieldDistance(field, 1000, 0)).toBeLessThan(shape.radius * RIM_BITE);
-    expect(fieldDistance(field, 400, 0)).toBeGreaterThan(shape.radius * 3);
+    // Local x runs from the outline's middle at 1000 m.
+    const inNeck = (i: number) => Math.abs(shape.spheres[i]) < 150 && Math.abs(shape.spheres[i + 2]) < 100;
+    const spheres = Array.from({ length: shape.spheres.length / 4 }, (_, i) => i * 4);
+    expect(spheres.filter(inNeck)).toEqual([]);
+    expect(cloudDepth(shape, [0, shape.baseY + 10, 0])).toBeLessThan(0);
+    expect(cloudDepth(shape, [-600, shape.baseY + 100, 0])).toBeGreaterThan(0);
   });
 
   it('widens an open line into a band of the given thickness', () => {

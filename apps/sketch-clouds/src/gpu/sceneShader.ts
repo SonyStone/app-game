@@ -1,11 +1,11 @@
-import { ATLAS_SLOTS } from './atlas';
-import { MAJORANT_GRID, VOLUME_RESOLUTION } from './bakeShader';
+import { CELL_VOXELS } from '../scene/cloudShape';
+import { ATLAS_CELLS, LIGHT_SLOTS } from './atlas';
 
 /** Floats per cloud record; see `Cloud` in the shader. */
-export const CLOUD_FLOATS = 40;
+export const CLOUD_FLOATS = 48;
 
 /** Floats in the per-frame uniform block; see `Frame` in the shader. */
-export const FRAME_FLOATS = 44;
+export const FRAME_FLOATS = 48;
 
 /** Edge length of one cloud's light cache in voxels. */
 export const LIGHT_RESOLUTION = 48;
@@ -41,8 +41,12 @@ struct Frame {
   lightPaths: u32,
   jitter: vec2f,
   viewHistory: f32,
-  /** First light voxel slice this frame's gather covers; slices count across the clouds' stacked grids. */
-  lightOffset: u32,
+  /** The gather visits one in \`lightStride\` light voxels, scattered, those whose hash matches \`lightPhase\`. */
+  lightPhase: u32,
+  lightStride: u32,
+  _pad1: u32,
+  _pad2: u32,
+  _pad3: u32,
 }
 
 struct Cloud {
@@ -51,18 +55,24 @@ struct Cloud {
   condensation: f32,
   toVolume: mat3x3f,
   fromVolume: mat3x3f,
+  /** Where the cloud's block starts in the density atlas, in texture coordinates. */
   atlasOrigin: vec3f,
+  /** The cloud's light cache slot. */
   slot: u32,
+  /** The block's size in texture coordinates. */
+  atlasSize: vec3f,
+  /** The view's march step: one voxel along the volume's shortest world axis. */
   step: f32,
-  detailX: f32,
-  detailY: f32,
-  detailZ: f32,
+  /** The block's first cell in the atlas' majorant grid. */
+  cellOrigin: vec3u,
   lobeRadius: f32,
+  /** Majorant cells along each axis of the block. */
+  cells: vec3u,
   /** Nonzero when the cloud's light changed this frame and its gathered light restarts. */
   lightReset: u32,
-  /** The bake's seed in [0, 1), which shifts the lobes' Worley pattern. */
-  lobeSeed: f32,
-  _pad2: f32,
+  /** Volume coordinates times this give detail noise coordinates. */
+  detail: vec3f,
+  _pad0: f32,
 }
 `;
 
@@ -84,19 +94,17 @@ ${sceneStructs}
 
 const PI = 3.14159265;
 const NO_HIT = 1e12;
-const SLOTS = vec3u(${ATLAS_SLOTS[0]}u, ${ATLAS_SLOTS[1]}u, ${ATLAS_SLOTS[2]}u);
-const SLOT_UVW = vec3f(${1 / ATLAS_SLOTS[0]}, ${1 / ATLAS_SLOTS[1]}, ${1 / ATLAS_SLOTS[2]});
-const DENSITY_HALF_TEXEL = ${0.5 / VOLUME_RESOLUTION};
+const SLOTS = vec3u(${LIGHT_SLOTS[0]}u, ${LIGHT_SLOTS[1]}u, ${LIGHT_SLOTS[2]}u);
+const SLOT_UVW = vec3f(${1 / LIGHT_SLOTS[0]}, ${1 / LIGHT_SLOTS[1]}, ${1 / LIGHT_SLOTS[2]});
 const LIGHT_RES = ${LIGHT_RESOLUTION}u;
 const LIGHT_HALF_TEXEL = ${0.5 / LIGHT_RESOLUTION};
-const GRID = ${MAJORANT_GRID}i;
-const GRID_F = ${MAJORANT_GRID}.0;
+const CELL_VOXELS = ${CELL_VOXELS}.0;
+const ATLAS_CELLS = vec3u(${ATLAS_CELLS.join('u, ')}u);
 const G_FORWARD = 0.8;
 const G_BACK = -0.3;
 const BACK_WEIGHT = 0.2;
 const FOG_HEIGHT = 600.0;
 const EROSION = 0.5;
-const DETAIL_TILE = ${DETAIL_TILE}.0;
 
 /** The point in the cloud's volume cube, where [-1, 1]³ is the baked box. */
 fn volumeOf(cloud: Cloud, p: vec3f) -> vec3f {
@@ -110,13 +118,12 @@ fn volumeOf(cloud: Cloud, p: vec3f) -> vec3f {
  * fringes and while it condenses. Erosion only lowers density, so the majorants stay valid.
  */
 fn densityAt(cloud: Cloud, v: vec3f) -> f32 {
-  let inside = clamp(v * 0.5 + 0.5, vec3f(DENSITY_HALF_TEXEL), vec3f(1.0 - DENSITY_HALF_TEXEL));
-  let base = textureSampleLevel(densityAtlas, linearSampler, cloud.atlasOrigin + inside * SLOT_UVW, 0.0).r;
+  let base = bakedAt(cloud, v, 0.0);
   if (base <= 0.0 || base >= 1.0) {
     return base * cloud.condensation;
   }
 
-  let noise = textureSampleLevel(detailNoise, repeatSampler, v * vec3f(cloud.detailX, cloud.detailY, cloud.detailZ), 0.0).rg;
+  let noise = textureSampleLevel(detailNoise, repeatSampler, v * cloud.detail, 0.0).rg;
   let detail = mix(noise.g, noise.r, smoothstep(0.25, 0.75, base));
   let erosion = (1.0 - detail) * EROSION;
   return saturate((base - erosion) / (1.0 - erosion)) * cloud.condensation;
@@ -124,18 +131,30 @@ fn densityAt(cloud: Cloud, v: vec3f) -> f32 {
 
 /** The baked density blurred over about four voxels: high in creases and inside, lower on puff tops. */
 fn enclosureAt(cloud: Cloud, v: vec3f) -> f32 {
-  let inside = clamp(v * 0.5 + 0.5, vec3f(DENSITY_HALF_TEXEL), vec3f(1.0 - DENSITY_HALF_TEXEL));
-  return textureSampleLevel(densityAtlas, linearSampler, cloud.atlasOrigin + inside * SLOT_UVW, 2.0).r;
+  return bakedAt(cloud, v, 2.0);
 }
 
-/** The majorant cell holding volume point \`v\`, clamped into the grid. */
-fn cellOf(v: vec3f) -> vec3i {
-  return clamp(vec3i(floor((v * 0.5 + 0.5) * GRID_F)), vec3i(0), vec3i(GRID - 1));
+/** The baked density at volume point \`v\` from mip \`level\`, sampled half a texel inside the cloud's block. */
+fn bakedAt(cloud: Cloud, v: vec3f, level: f32) -> f32 {
+  let half = 0.5 / (vec3f(cloud.cells) * (CELL_VOXELS / exp2(level)));
+  let inside = clamp(v * 0.5 + 0.5, half, 1.0 - half);
+  return textureSampleLevel(densityAtlas, linearSampler, cloud.atlasOrigin + inside * cloud.atlasSize, level).r;
 }
 
+/** The majorant cell holding volume point \`v\`, clamped into the cloud's block. */
+fn cellOf(cloud: Cloud, v: vec3f) -> vec3i {
+  return clamp(vec3i(floor((v * 0.5 + 0.5) * vec3f(cloud.cells))), vec3i(0), vec3i(cloud.cells) - 1);
+}
+
+/** The cloud's majorant in its block's \`cell\`, which must lie inside the block. */
 fn majorantOf(cloud: Cloud, cell: vec3i) -> f32 {
-  let index = cloud.slot * u32(GRID * GRID * GRID) + u32((cell.z * GRID + cell.y) * GRID + cell.x);
-  return majorants[index] * cloud.condensation;
+  let at = cloud.cellOrigin + vec3u(cell);
+  return majorants[(at.z * ATLAS_CELLS.y + at.y) * ATLAS_CELLS.x + at.x] * cloud.condensation;
+}
+
+/** Where the cloud's light cache slot starts in the light atlas, in texture coordinates. */
+fn lightOrigin(cloud: Cloud) -> vec3f {
+  return vec3f(slotTexel(cloud.slot, 1u)) * SLOT_UVW;
 }
 
 /** Entry and exit distances of the ray through the cloud's volume cube; empty when x >= y. */
@@ -186,15 +205,16 @@ fn track(cloud: Cloud, origin: vec3f, direction: vec3f, tLimit: f32) -> f32 {
     return -1.0;
   }
 
-  let gridOrigin = (o * 0.5 + 0.5) * GRID_F;
-  let gridDirection = d * (0.5 * GRID_F);
+  let cells = vec3f(cloud.cells);
+  let gridOrigin = (o * 0.5 + 0.5) * cells;
+  let gridDirection = d * (0.5 * cells);
   let ahead = gridDirection > vec3f(0.0);
-  var cell = clamp(vec3i(floor(gridOrigin + gridDirection * t)), vec3i(0), vec3i(GRID - 1));
+  var cell = clamp(vec3i(floor(gridOrigin + gridDirection * t)), vec3i(0), vec3i(cloud.cells) - 1);
   let stepDirection = select(vec3i(-1), vec3i(1), ahead);
   let tDelta = abs(1.0 / gridDirection);
   var tNext = (vec3f(cell) + select(vec3f(0.0), vec3f(1.0), ahead) - gridOrigin) / gridDirection;
   var tau = -log(1.0 - random());
-  for (var visit = 0u; visit < 64u && t < end; visit++) {
+  for (var visit = 0u; visit < 256u && t < end; visit++) {
     let cellEnd = min(min(min(tNext.x, tNext.y), tNext.z), end);
     let majorant = majorantOf(cloud, cell);
     if (majorant > 0.0) {
@@ -225,7 +245,7 @@ fn track(cloud: Cloud, origin: vec3f, direction: vec3f, tLimit: f32) -> f32 {
       cell.z += stepDirection.z;
       tNext.z += tDelta.z;
     }
-    if (any(cell < vec3i(0)) || any(cell >= vec3i(GRID))) {
+    if (any(cell < vec3i(0)) || any(cell >= vec3i(cloud.cells))) {
       break;
     }
   }
@@ -257,7 +277,7 @@ fn sunDepth(p: vec3f) -> f32 {
       }
 
       let v = volumeOf(cloud, p + frame.sunDirection * (start + k * dt + size * 0.5));
-      if (majorantOf(cloud, cellOf(v)) > 0.0) {
+      if (majorantOf(cloud, cellOf(cloud, v)) > 0.0) {
         sum += densityAt(cloud, v) * size;
       }
     }
