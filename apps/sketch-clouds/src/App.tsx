@@ -85,6 +85,14 @@ export default function App() {
             )}
           </For>
         </div>
+        <button
+          type="button"
+          aria-pressed={studio.debug() ? 'true' : 'false'}
+          title="Show how the clouds are built: occupied density blocks and the lobes carved into their surface"
+          onClick={() => studio.setDebug((on) => !on)}
+        >
+          Debug
+        </button>
         <button type="button" disabled={!studio.selection()} onClick={() => studio.deleteSelected()}>
           Delete
         </button>

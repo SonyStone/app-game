@@ -2,6 +2,7 @@ import { createSignal, type Accessor } from 'solid-js';
 import { MAX_CLOUDS } from '../gpu/atlas';
 import {
   createRenderer,
+  MAX_LIGHT_SAMPLES,
   WebGpuUnavailableError,
   type Renderer,
   type RenderProgress,
@@ -38,17 +39,33 @@ import { addScaled, dot, length, normalize, sub, type Vec3 } from './vec3';
 /** A pointer position in CSS pixels relative to the viewport element. */
 export type ScreenPoint = { x: number; y: number };
 
-/** Progress of the image: light paths per voxel, view frames averaged, GPU time per frame and view size. */
-export type RenderStats = RenderProgress & { gpuMs: number };
-
-/** Light paths per voxel after which the light cache stops refining until the light changes. */
-const MAX_LIGHT_SAMPLES = 1024;
+/**
+ * Progress of the image: light paths per voxel, view frames averaged and view size, with GPU
+ * milliseconds per frame spent on the light cache, the view and, while clouds grow, their bakes.
+ */
+export type RenderStats = RenderProgress & { lightMs: number; viewMs: number; bakeMs?: number };
 
 /** Jittered view frames averaged for anti-aliasing once the view holds still. */
 const MAX_VIEW_SAMPLES = 32;
 
-/** GPU milliseconds a frame aims for while the light cache refines. */
-const FRAME_BUDGET_MS = 12;
+/**
+ * Milliseconds from submitting a frame to the GPU finishing it that the light work aims for, which
+ * leaves room for 60 frames per second. GPU timestamps would be the natural measure, but on some
+ * GPUs they overstate passes several times while the GPU idles at a low clock.
+ */
+const FRAME_BUDGET_MS = 13;
+
+/** Fewest light paths per voxel per frame: the light then refines a sliver of the voxels at a time. */
+const MIN_LIGHT_PATHS = 1 / 64;
+
+/** Lowest share of the chosen view resolution used while the camera or a cloud moves and frames run late. */
+const MIN_MOTION_SCALE = 0.4;
+
+/** While only the light refines, the view is marched on every this many frames and the light gets the rest. */
+const STILL_VIEW_INTERVAL = 4;
+
+/** Frames without a change before the scene counts as still again, so pauses within a drag stay smooth. */
+const SETTLE_FRAMES = 8;
 
 /**
  * Largest profile radius in meters, which caps a cloud's height at about 1.3 times it; thicker clouds
@@ -85,12 +102,14 @@ export function createCloudStudio(
   const [stats, setStats] = createSignal<RenderStats>({
     lightSamples: 0,
     viewSamples: 0,
-    gpuMs: 0,
+    lightMs: 0,
+    viewMs: 0,
     width: 0,
     height: 0
   });
   const [view, setView] = createSignal<ViewPreset>('side');
   const [notice, setNotice] = createSignal<string>();
+  const [debug, setDebug] = createSignal(false);
 
   const frame = () => cameraFrame(camera, viewport().width, viewport().height);
   const selected = () => clouds.find((cloud) => cloud.id === selectedId);
@@ -109,6 +128,9 @@ export function createCloudStudio(
     view,
     /** A short message about the last refused action, such as a full atlas. */
     notice,
+    /** Whether the generation debug view replaces the clouds; see `RenderInput.debug`. */
+    debug,
+    setDebug,
 
     start(canvas: HTMLCanvasElement) {
       let disposed = false;
@@ -141,11 +163,19 @@ export function createCloudStudio(
       };
 
       function loop(gpu: Renderer) {
-        let lastLightKey = '';
+        let lastSettingsKey = '';
+        let lastVersion = -1;
         let lastViewKey = '';
         let pending = false;
-        let gpuMs = 8;
-        let lightPaths = 1;
+        let lightMs = 0;
+        let viewMs = 0;
+        let bakeMs: number | undefined;
+        // Light work per frame, paced apart for still and moving frames: moving frames also march the
+        // view, so starting to orbit does not inherit the larger still budget.
+        const lightPaths = { still: 1, moving: MIN_LIGHT_PATHS };
+        let motionScale = 1;
+        let frameIndex = 0;
+        let lastChange = -SETTLE_FRAMES;
         let progress = { lightSamples: 0, viewSamples: 0, width: 0, height: 0 };
         let lastStats = 0;
 
@@ -164,64 +194,89 @@ export function createCloudStudio(
           }
 
           const current = frame();
+          updateOverlay(current);
+          if (pending) {
+            return;
+          }
+
           const { resolution, ...light } = settings();
-          const lightKey = JSON.stringify([version, light]);
+          const settingsKey = JSON.stringify(light);
           const viewKey = JSON.stringify([
             current.position,
             current.forward,
             current.width,
             current.height,
-            resolution
+            resolution,
+            debug()
           ]);
-          const lightReset = lightKey !== lastLightKey || growing.length > 0;
+          // New light settings restart every cloud's light; the renderer itself notices which clouds changed.
+          const lightReset = settingsKey !== lastSettingsKey;
+          const sceneChanged = version !== lastVersion || growing.length > 0;
           const viewChanged = viewKey !== lastViewKey;
-          lastLightKey = lightKey;
+          lastSettingsKey = settingsKey;
+          lastVersion = version;
           lastViewKey = viewKey;
 
-          updateOverlay(current);
-          const lightDone = !lightReset && progress.lightSamples >= MAX_LIGHT_SAMPLES;
+          const lightDone = !lightReset && !sceneChanged && progress.lightSamples >= MAX_LIGHT_SAMPLES;
           const viewDone = !viewChanged && progress.viewSamples >= MAX_VIEW_SAMPLES;
-          if (pending || (lightDone && viewDone)) {
+          if (lightDone && viewDone) {
             if (lightDone && now - lastStats > 250) {
               lastStats = now;
-              setStats({ ...progress, gpuMs });
+              setStats({ ...progress, lightMs, viewMs, bakeMs });
             }
 
             return;
           }
 
-          // Camera moves only re-march the view; the light cache keeps refining underneath.
-          const paths = lightDone ? 0 : lightPaths;
+          // Camera moves re-march the view; the light cache keeps refining underneath.
+          frameIndex++;
+          if (viewChanged || sceneChanged || lightReset) {
+            lastChange = frameIndex;
+          }
+
+          const moving = frameIndex - lastChange < SETTLE_FRAMES;
+          const pace = moving ? 'moving' : 'still';
+          const paths = lightDone ? 0 : lightPaths[pace];
+          const traceView = moving || lightDone || frameIndex % STILL_VIEW_INTERVAL === 0;
+          const submitted = performance.now();
           pending = true;
           progress = gpu.render({
             frame: current,
             clouds,
-            settings: settings(),
+            settings: { ...settings(), resolution: resolution * (moving ? motionScale : 1) },
             lightReset,
             lightPaths: paths,
-            viewReset: viewChanged || lightReset,
+            viewReset: viewChanged || lightReset || sceneChanged,
             viewHistory: paths > 0 ? 4 : MAX_VIEW_SAMPLES,
-            traceView: true
+            traceView,
+            debug: debug()
           });
           gpu.idle().then(() => {
             pending = false;
-            const measured = gpu.gpuMilliseconds();
+            const measured = gpu.gpuTimes();
             if (measured !== undefined) {
-              gpuMs = gpuMs * 0.7 + measured * 0.3;
+              lightMs = lightMs * 0.7 + (paths > 0 ? (measured.get('light') ?? 0) : 0) * 0.3;
+              viewMs = traceView ? viewMs * 0.7 + (measured.get('view') ?? 0) * 0.3 : viewMs;
+              bakeMs = growing.length > 0 ? measured.get('bake') : undefined;
             }
 
-            if (measured !== undefined && paths > 0) {
-              // Grow or shrink the paths per voxel to keep a frame near the budget.
-              lightPaths = Math.max(
-                1,
-                Math.min(16, Math.round(lightPaths * (FRAME_BUDGET_MS / Math.max(gpuMs, 0.5)) ** 0.5))
-              );
+            // Late frames cut the light work first, then the resolution while things move; frames within
+            // budget restore the resolution first, then add light work.
+            const late = performance.now() - submitted > FRAME_BUDGET_MS;
+            if (late && paths > MIN_LIGHT_PATHS) {
+              lightPaths[pace] = Math.max(MIN_LIGHT_PATHS, paths * 0.75);
+            } else if (late && moving) {
+              motionScale = Math.max(MIN_MOTION_SCALE, motionScale * 0.9);
+            } else if (!late && moving && motionScale < 1) {
+              motionScale = Math.min(1, motionScale * 1.05);
+            } else if (!late && paths > 0) {
+              lightPaths[pace] = Math.min(16, paths * 1.1);
             }
           });
 
           if (now - lastStats > 250 || lightDone) {
             lastStats = now;
-            setStats({ ...progress, gpuMs });
+            setStats({ ...progress, lightMs, viewMs, bakeMs });
           }
         };
         return tick;

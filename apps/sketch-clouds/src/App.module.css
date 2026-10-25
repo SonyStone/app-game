@@ -93,6 +93,10 @@
       cursor: default;
       opacity: 0.6;
     }
+
+    &[aria-pressed='true'] {
+      background: var(--accent);
+    }
   }
 }
 .segmented {

@@ -8,7 +8,11 @@ import { sceneShader } from './sceneShader';
  * few paths per voxel each frame and restarts only when the light changes. Camera moves leave both
  * untouched, which is why turning the view never makes the image grainy.
  *
- * Every pass runs one invocation per voxel of every cloud: `gid.z` spans the clouds' grids stacked.
+ * Every pass runs one invocation per voxel of the clouds it covers: `gid.z` spans their grids
+ * stacked, starting at `frame.lightOffset` and wrapping around. The sun and resolve passes cover every
+ * cloud. The gather covers only the first `frame.lightClouds`, those still refining, and a frame may
+ * gather only some of their slices, so the light work per frame stays within budget however many
+ * clouds there are; the next frame continues where it stopped.
  */
 const voxelPrelude = /* wgsl */ `
 /** The voxel an invocation owns: its cloud, its index in the slot-major buffers and world position. */
@@ -19,9 +23,10 @@ struct Voxel {
   volume: vec3f,
 }
 
-fn voxelOf(gid: vec3u) -> Voxel {
-  let cloud = clouds[gid.z / LIGHT_RES];
-  let coord = vec3u(gid.x, gid.y, gid.z % LIGHT_RES);
+fn voxelOf(gid: vec3u, cloudCount: u32) -> Voxel {
+  let slice = (gid.z + frame.lightOffset) % (LIGHT_RES * cloudCount);
+  let cloud = clouds[slice / LIGHT_RES];
+  let coord = vec3u(gid.x, gid.y, slice % LIGHT_RES);
   let index = cloud.slot * LIGHT_RES * LIGHT_RES * LIGHT_RES + (coord.z * LIGHT_RES + coord.y) * LIGHT_RES + coord.x;
   return Voxel(cloud, index, coord, (vec3f(coord) + 0.5) / f32(LIGHT_RES) * 2.0 - 1.0);
 }
@@ -31,11 +36,19 @@ fn inRange(gid: vec3u) -> bool {
 }
 `;
 
-/** Writes each voxel's sun transmittance through every cloud. */
+/**
+ * Writes each voxel's sun transmittance through every cloud. In clouds whose light changed
+ * (`Cloud.lightReset`) it also turns each voxel's gathered light into a weak prior: the old mean
+ * stays, counted as `KEPT_PATHS` paths, so slices the gather has not reached yet keep a close guess
+ * instead of going dark.
+ */
 export const sunShader = /* wgsl */ `
 ${sceneShader}
 ${voxelPrelude}
 @group(1) @binding(0) var<storage, read_write> sunTransmittance: array<f32>;
+@group(1) @binding(1) var<storage, read_write> lightSum: array<vec4f>;
+
+const KEPT_PATHS = 2.0;
 
 @compute @workgroup_size(4, 4, 4)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
@@ -43,9 +56,13 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     return;
   }
 
-  let voxel = voxelOf(gid);
+  let voxel = voxelOf(gid, frame.cloudCount);
   let p = voxel.cloud.center + voxel.cloud.fromVolume * voxel.volume;
   sunTransmittance[voxel.index] = exp(-sunDepth(p));
+  if (voxel.cloud.lightReset != 0u) {
+    let sum = lightSum[voxel.index];
+    lightSum[voxel.index] = sum * min(1.0, KEPT_PATHS / max(sum.a, 1e-6));
+  }
 }
 `;
 
@@ -67,10 +84,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     return;
   }
 
-  let voxel = voxelOf(gid);
-  let previous = select(lightSum[voxel.index], vec4f(0.0), frame.lightReset != 0u);
+  let voxel = voxelOf(gid, frame.lightClouds);
   if (!nearCloud(voxel.cloud, voxel.volume)) {
-    lightSum[voxel.index] = previous;
     return;
   }
 
@@ -80,7 +95,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   for (var path = 0u; path < frame.lightPaths; path++) {
     sum += incoming(start, sampleSphere());
   }
-  lightSum[voxel.index] = previous + vec4f(sum, f32(frame.lightPaths));
+  lightSum[voxel.index] += vec4f(sum, f32(frame.lightPaths));
 }
 
 /** Whether any majorant cell around the voxel holds density. */
@@ -143,7 +158,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     return;
   }
 
-  let voxel = voxelOf(gid);
+  let voxel = voxelOf(gid, frame.cloudCount);
   let sum = lightSum[voxel.index];
   let texel = slotTexel(voxel.cloud.slot, LIGHT_RES) + voxel.coord;
   textureStore(lightAtlas, texel, vec4f(sum.rgb / max(sum.a, 1.0), sunTransmittance[voxel.index]));
