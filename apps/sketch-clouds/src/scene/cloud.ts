@@ -1,5 +1,5 @@
 import { metersPerPixel, project, rayDirection, type CameraFrame } from './camera';
-import { cloudDepth, type CloudShape } from './cloudShape';
+import { cloudDepth, stretchShape, type CloudShape } from './cloudShape';
 import {
   add,
   addScaled,
@@ -15,14 +15,17 @@ import {
 } from './vec3';
 
 /**
- * One cloud in the scene. Its volume is baked again only while it grows; editing only changes
- * `center` and `basis`, which map local meters to the world: `world = center + basis · local`.
+ * One cloud in the scene. Its volume is baked while it grows and once more after each stretch;
+ * moving and stretching change `center` and `basis`, which map local meters to the world:
+ * `world = center + basis · local`.
  */
 export type Cloud = {
   id: number;
   shape: CloudShape;
   center: Vec3;
   basis: Mat3;
+  /** The basis without any stretch: the cloud's upright turn around the vertical axis. */
+  rotation: Mat3;
   /** Seconds since page load when the cloud was created; times its growth. */
   bornAt: number;
   /** How far the cloud has condensed, from 0 when drawn to 1 once its final volume is baked. */
@@ -32,7 +35,7 @@ export type Cloud = {
 /** A cloud with an upright, unscaled basis whose local x axis is `right`. */
 export function createCloud(id: number, shape: CloudShape, center: Vec3, right: Vec3, bornAt: number): Cloud {
   const basis = mat3FromColumns(right, [0, 1, 0], [-right[2], 0, right[0]]);
-  return { id, shape, center, basis, bornAt, growth: 0 };
+  return { id, shape, center, basis, rotation: basis, bornAt, growth: 0 };
 }
 
 /** The matrix taking points of the baked volume's unit cube to world offsets from `center`. */
@@ -132,6 +135,22 @@ export function beginStretch(cloud: Cloud, frame: CameraFrame, handle: FrameHand
     cloud.basis = mulMat3(stretch, startBasis);
     cloud.center = add(anchor, mulMat3Vec(stretch, sub(startCenter, anchor)));
   };
+}
+
+/**
+ * Folds the cloud's stretch into its shape (`stretchShape`), so its basis is a plain rotation
+ * again and a new bake gives voxels of the usual size. The cloud looks the same; returns whether
+ * there was a stretch to fold.
+ */
+export function settleStretch(cloud: Cloud) {
+  const toShape = mulMat3(invertMat3(cloud.basis), cloud.rotation);
+  if (toShape.every((value, i) => Math.abs(value - (i % 4 === 0 ? 1 : 0)) < 1e-6)) {
+    return false;
+  }
+
+  cloud.shape = stretchShape(cloud.shape, toShape);
+  cloud.basis = cloud.rotation;
+  return true;
 }
 
 /** Starts moving the cloud in the screen plane; the returned function takes the pointer offset in CSS pixels. */

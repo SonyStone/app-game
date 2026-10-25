@@ -1,4 +1,4 @@
-import { addScaled, scale, type Vec3 } from './vec3';
+import { add, addScaled, determinant, invertMat3, mulMat3, mulMat3Vec, scale, sub, type Mat3, type Vec3 } from './vec3';
 
 /**
  * How a stroke was laid into the world: on the horizontal cloud layer seen from above, or on an
@@ -21,63 +21,73 @@ export type OutlineField = {
   deepest: number;
 };
 
-/** A filled outline ready to bake into a density volume. All lengths are local meters. */
+/** A filled outline grown into spheres, ready to bake into a density volume. All lengths are local meters. */
 export type CloudShape = {
   plane: StrokePlane;
   field: OutlineField;
-  /** Distance from the outline beyond which the cloud stops thickening; see `cloudThickness`. */
-  profileRadius: number;
-  /** The thickness the cloud reaches at the profile radius, in meters. */
-  peak: number;
-  /** Half size of the baked volume around the local origin. */
+  /**
+   * The spheres whose union is the cloud body, four floats each: center x, y, z and radius, the
+   * largest first. See `cloudSpheres`.
+   */
+  spheres: Float32Array;
+  /** Half size of the baked volume around the local origin, a whole number of majorant cells on every axis. */
   halfExtent: Vec3;
   /** Local height of the flat base; nothing exists below it. */
   baseY: number;
   /** Bounds of the cloud body, clipped at the base: what the selection frame shows. */
   tightMin: Vec3;
   tightMax: Vec3;
-  /** Size of the largest lobes carved into the body; finer noise scales with it too. */
+  /** Size of the cloud's typical lobes; the render's detail noise scales with it. */
   radius: number;
   seed: number;
+  /**
+   * Maps the volume's local meters to the meters the spheres and field were generated in: the
+   * identity until a stretched cloud is settled (`stretchShape`), then the stretch's inverse.
+   */
+  unstretch: Mat3;
 };
 
 /** A stroke turned into a shape plus where its local origin sits in the world. */
 export type StrokeCloud = { shape: CloudShape; origin: Vec3 };
 
+/** Edge of one density voxel in meters, the same for every cloud, so clouds of any size get the same detail. */
+export const VOXEL_METERS = 10;
+
+/** Voxels along each edge of a majorant cell; a cloud's volume is a whole number of cells. */
+export const CELL_VOXELS = 8;
+
 /** Field cells along the longer side of the filled area. */
 const FIELD_CELLS = 192;
 
-/** Tallest cloud height above the cloud layer, in profile radii; towers reach it, troughs half. */
-const GROUND_PEAK = 1.6;
+/**
+ * The smallest sphere, in meters: about the finest a sphere can be and still show in the voxels.
+ * Bounds the recursion of surface spheres.
+ */
+const MIN_SPHERE = VOXEL_METERS * 2;
+
+/** Most spheres one cloud is made of; the smallest surface spheres are dropped past it. */
+const MAX_SPHERES = 8192;
 
 /**
- * Deepest half depth of a cloud drawn upright, in profile radii. Its profile spans the whole
- * outline, so the front bulges like an inflated balloon instead of flattening into a wall.
+ * A neck of the fill narrower than twice this share of the cloud's largest sphere gets no spheres,
+ * so narrow necks split a cloud.
  */
-const WALL_PEAK = 0.9;
+export const NECK_SHARE = 0.06;
 
-/**
- * The least the bake's frayed rim eats into the outline, in lobe radii; where the noise is high it
- * eats much more. Any part of the fill narrower than twice this vanishes, so narrow necks split a cloud.
- */
-export const RIM_BITE = 0.2;
-
-/** Lobe size as a share of the profile radius. */
+/** Lobe size as a share of the largest sphere, for the detail noise. */
 const LOBE_SHARE = 0.28;
 
 /**
- * Fills a stroke with a cumulus. The stroke is closed from its end back to its start; the cloud body
- * is the filled outline inflated by its distance field: thin at the outline and thickening toward
- * the middle (`cloudThickness`). A narrow neck stays so thin that the lobes and noise carved into the
- * body eat it away, so it splits the cloud. The base is flat: the cloud layer seen from above, or the
- * lowest point of the stroke on an upright plane, where the outline's bottom edge does not thin the
- * cloud, so it meets the base at full thickness and gets cut flat. An outline that encloses almost
+ * Fills a stroke with a cumulus made of spheres (`cloudSpheres`). The stroke is closed from its end
+ * back to its start and filled; the base is flat: the cloud layer seen from above, or the lowest
+ * point of the stroke on an upright plane, where the outline's bottom edge does not count as an
+ * edge, so the cloud meets the base at full size and gets cut flat. An outline that encloses almost
  * no area (an open line) becomes a band `thickness` wide on each side of the line.
  *
  * @param points the stroke in world meters, already on its plane, at least two points
  * @param right the horizontal unit vector that becomes the cloud's local x axis
  * @param thickness half the width a thin line grows into, in meters
- * @param maxRadius cap on the profile radius, which bounds the cloud's height
+ * @param maxRadius cap on the largest sphere's radius, which bounds the cloud's height or depth
  */
 export function shapeFromStroke(
   points: Vec3[],
@@ -87,88 +97,322 @@ export function shapeFromStroke(
   seed: number,
   maxRadius = Infinity
 ): StrokeCloud {
+  const wall = plane === 'wall';
   const depthAxis: Vec3 = [-right[2], 0, right[0]];
   // Plane coordinates: a along `right`; b up on a wall, along the depth axis on the cloud layer.
   const toPlane = (point: Vec3): [number, number] => [
     point[0] * right[0] + point[2] * right[2],
-    plane === 'wall' ? point[1] : point[0] * depthAxis[0] + point[2] * depthAxis[2]
+    wall ? point[1] : point[0] * depthAxis[0] + point[2] * depthAxis[2]
   ];
   const outline = points.map(toPlane);
-  const baseY = plane === 'ground' ? points[0][1] : Math.min(...points.map((point) => point[1]));
-  const field = outlineField(outline, thickness, plane === 'wall' ? baseY : undefined);
-  const wall = plane === 'wall';
-  const profileRadius = Math.max(Math.min(field.deepest, wall ? maxRadius * 2 : maxRadius), field.cell);
-  const radius = Math.min(profileRadius, maxRadius) * LOBE_SHARE;
-  const peak = (wall ? WALL_PEAK : GROUND_PEAK) * profileRadius;
+  const baseY = wall ? Math.min(...points.map((point) => point[1])) : points[0][1];
+  const field = outlineField(outline, thickness, wall ? baseY : undefined);
+  const depth = wall ? points[0][0] * depthAxis[0] + points[0][2] * depthAxis[2] : 0;
+  // Spheres come out in world-aligned coordinates: x along `right`, world height, z along the depth axis.
+  const spheres = cloudSpheres(
+    field,
+    plane,
+    baseY,
+    depth,
+    Math.max(field.cell, Math.min(field.deepest, maxRadius)),
+    seed
+  );
 
-  // The local origin sits in the middle of the body's bounds; the field moves along with it.
-  const [minA, maxA, minB, maxB] = filledBounds(field);
-  const middleA = (minA + maxA) / 2;
-  const halfA = (maxA - minA) / 2;
-  const depth = plane === 'ground' ? 0 : points[0][0] * depthAxis[0] + points[0][2] * depthAxis[2];
-  let origin: Vec3;
-  let tightMax: Vec3;
-  if (plane === 'ground') {
-    const middleB = (minB + maxB) / 2;
-    const flat = addScaled(scale(right, middleA), depthAxis, middleB);
-    origin = [flat[0], baseY + peak / 2, flat[2]];
-    tightMax = [halfA, peak / 2, (maxB - minB) / 2];
-    field.origin = [field.origin[0] - middleA, field.origin[1] - middleB];
-  } else {
-    const middleB = (baseY + maxB) / 2;
-    const flat = addScaled(scale(right, middleA), depthAxis, depth);
-    origin = [flat[0], middleB, flat[2]];
-    tightMax = [halfA, (maxB - baseY) / 2, peak];
-    field.origin = [field.origin[0] - middleA, field.origin[1] - middleB];
+  // The local origin sits in the middle of the body's bounds; spheres and field move along with it.
+  const low: Vec3 = [Infinity, Infinity, Infinity];
+  const high: Vec3 = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < spheres.length; i += 4) {
+    for (let axis = 0; axis < 3; axis++) {
+      low[axis] = Math.min(low[axis], spheres[i + axis] - spheres[i + 3]);
+      high[axis] = Math.max(high[axis], spheres[i + axis] + spheres[i + 3]);
+    }
   }
 
-  const margin = Math.max(radius * 0.1, field.cell);
+  low[1] = Math.max(low[1], baseY);
+  const middle = scale(add(low, high), 0.5);
+  for (let i = 0; i < spheres.length; i += 4) {
+    spheres[i] -= middle[0];
+    spheres[i + 1] -= middle[1];
+    spheres[i + 2] -= middle[2];
+  }
+
+  field.origin = [field.origin[0] - middle[0], field.origin[1] - (wall ? middle[1] : middle[2])];
+  const tightMax = scale(sub(high, low), 0.5);
+  // The volume spans whole majorant cells, so its voxels are VOXEL_METERS on every axis.
+  const halfExtent = roundToCells(tightMax);
   return {
-    origin,
+    origin: addScaled(addScaled(scale(right, middle[0]), depthAxis, middle[2]), [0, 1, 0], middle[1]),
     shape: {
       plane,
       field,
-      profileRadius,
-      peak,
-      halfExtent: [tightMax[0] + margin, tightMax[1] + margin, tightMax[2] + margin],
-      baseY: -tightMax[1],
+      spheres,
+      halfExtent,
+      baseY: baseY - middle[1],
       tightMin: scale(tightMax, -1),
       tightMax,
-      radius,
-      seed
+      radius: Math.max(spheres[3] ?? field.cell, MIN_SPHERE) * LOBE_SHARE,
+      seed,
+      unstretch: [1, 0, 0, 0, 1, 0, 0, 0, 1]
     }
   };
 }
 
 /**
- * The cloud's greatest thickness at `distance` from the outline: its height above the base on the
- * cloud layer, its half depth on a wall. Like a dome it rises steeply at the outline and levels
- * off at the shape's peak once the distance reaches the profile radius. The bake
- * shader mirrors this curve, frays the outline and lowers the curve between towers.
+ * The shape seen through a linear map: `toShape` takes the new local meters to the shape's. The
+ * spheres stay as generated, stretched into ellipsoids, but the volume gets new bounds in whole
+ * majorant cells, so baking it again gives voxels of `VOXEL_METERS` and fine detail of the usual
+ * size. The new base is the bottom of the new bounds.
  */
-export function cloudThickness(shape: CloudShape, distance: number) {
-  const reach = Math.min(distance, shape.profileRadius) / shape.profileRadius;
-  return shape.peak * Math.sqrt(reach * (2 - reach));
+export function stretchShape(shape: CloudShape, toShape: Mat3): CloudShape {
+  const fromShape = invertMat3(toShape);
+  const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((i) =>
+    mulMat3Vec(fromShape, [0, 1, 2].map((axis) => (i & (1 << axis) ? shape.tightMax : shape.tightMin)[axis]) as Vec3)
+  );
+  const tightMax = [0, 1, 2].map((axis) => Math.max(...corners.map((corner) => Math.abs(corner[axis])))) as Vec3;
+  return {
+    ...shape,
+    halfExtent: roundToCells(tightMax),
+    baseY: -tightMax[1],
+    tightMin: scale(tightMax, -1),
+    tightMax,
+    radius: shape.radius * Math.cbrt(Math.abs(determinant(fromShape))),
+    unstretch: mulMat3(shape.unstretch, toShape)
+  };
 }
 
-/** WGSL for `cloudThickness`, so the bake grows the same body the picking tests against. */
-export const cloudThicknessWgsl = /* wgsl */ `
-fn cloudThickness(distance: f32, profileRadius: f32, peak: f32) -> f32 {
-  let reach = min(distance, profileRadius) / profileRadius;
-  return peak * sqrt(reach * (2.0 - reach));
+/** Half extents around `tight` plus a voxel, rounded up so the volume spans whole majorant cells. */
+function roundToCells(tight: Vec3) {
+  const cell = VOXEL_METERS * CELL_VOXELS;
+  return tight.map((half) => (Math.ceil(((half + VOXEL_METERS) * 2) / cell) * cell) / 2) as Vec3;
 }
-`;
 
 /**
- * How far the local point lies inside the smooth cloud body, in meters; negative outside. It leaves
- * out the lobes and noise carved into the body, so it is a little generous at the surface.
+ * Grows the spheres a cloud is made of, from the filled outline's distance field, in two steps:
+ *
+ * 1. The body: the fill is packed greedily with spheres, each about as large as its distance from
+ *    the outline allows (up to `largest`), the deepest point first, until every point of the fill
+ *    lies under a sphere. Smooth noise frays the edge inward and raises the spheres into towers. Spheres are huge in the middle and shrink toward the outline and along narrow
+ *    parts. On the cloud layer a sphere's center sits a little above the base, so the base cuts its
+ *    bottom off flat; on a wall the center lies near the stroke's plane.
+ * 2. The surface: every sphere sprouts a few smaller spheres half sunk into its outside, about half
+ *    its size, which breaks up the large spheres' outlines. A sprout is kept only where it sticks
+ *    out of the spheres already there and stays inside the outline and above the base. The bake's
+ *    noise carves the finer cauliflower into this surface.
+ *
+ * Returns center and radius per sphere in world-aligned meters (x along the stroke's right, world
+ * height, z along the depth axis), the largest first. The same field and seed give the same spheres.
+ */
+export function cloudSpheres(
+  field: OutlineField,
+  plane: StrokePlane,
+  baseY: number,
+  depth: number,
+  largest: number,
+  seed: number
+) {
+  const wall = plane === 'wall';
+  const random = mulberry32(seed);
+  const neck = largest * NECK_SHARE;
+  const spheres: number[] = [];
+  const index = createSphereIndex(Math.max(largest, MIN_SPHERE * 4));
+  const towers = valueNoise(largest * TOWER_SPACING, seed);
+  const add = (x: number, y: number, z: number, r: number) => {
+    spheres.push(x, y, z, r);
+    index.insert(spheres.length / 4 - 1, x, y, z, r);
+  };
+
+  // 1. The body, deepest cells first; a cell is done once a sphere's footprint covers it. The room
+  // a sphere gets is its distance from the outline less a smooth fray, so the edge wanders inward
+  // instead of tracing the stroke's straight segments.
+  const { columns, rows, cell, origin } = field;
+  const fray = valueNoise(largest * FRAY_SPACING, seed ^ 0x5bd1e995);
+  const distances = field.distances.map((distance, i) => {
+    const a = origin[0] + (i % columns) * cell;
+    const b = origin[1] + Math.floor(i / columns) * cell;
+    return distance - largest * FRAY * fray(a, b);
+  });
+  const byDepth = Array.from({ length: distances.length }, (_, i) => i).sort((i, j) => distances[j] - distances[i]);
+  const thick = byDepth.filter((i) => distances[i] >= Math.max(neck, MIN_SPHERE / 2));
+  // A fill too thin for any sphere still gets one at its deepest point.
+  const order = thick.length > 0 ? thick : byDepth.slice(0, 1);
+  const covered = new Uint8Array(distances.length);
+  for (const at of order) {
+    if (covered[at] || spheres.length / 4 >= MAX_SPHERES / 4) {
+      continue;
+    }
+
+    const a = origin[0] + (at % columns) * cell;
+    const b = origin[1] + Math.floor(at / columns) * cell;
+    // Sizes and heights follow smooth towers, so the top rises and falls instead of levelling into
+    // a plateau, the most of many random heights; a little jitter keeps neighbours apart.
+    const tower = towers(a, b);
+    const r = Math.max(MIN_SPHERE, Math.min(distances[at], largest) * (0.45 + tower * 0.45 + random() * 0.1));
+    if (wall) {
+      add(a, b, depth + (random() - 0.5) * r * 0.3, r);
+    } else {
+      add(a, baseY + r * (0.05 + tower * 0.55 + random() * 0.1), b, r);
+    }
+
+    // Covering less than the whole footprint makes neighbours overlap into one body.
+    const reach = r * BODY_COVER;
+    const [column, row] = [at % columns, Math.floor(at / columns)];
+    const span = Math.ceil(reach / cell);
+    for (let j = Math.max(0, row - span); j <= Math.min(rows - 1, row + span); j++) {
+      for (let i = Math.max(0, column - span); i <= Math.min(columns - 1, column + span); i++) {
+        if ((i - column) ** 2 + (j - row) ** 2 <= (reach / cell) ** 2) {
+          covered[j * columns + i] = 1;
+        }
+      }
+    }
+  }
+
+  // 2. The surface, one generation of sprouts at a time so the largest come first.
+  let parents = Array.from({ length: spheres.length / 4 }, (_, i) => i);
+  for (let generation = 0; generation < SPROUT_GENERATIONS && parents.length > 0; generation++) {
+    const sprouts: number[] = [];
+    for (const parent of parents) {
+      const [px, py, pz, pr] = spheres.slice(parent * 4, parent * 4 + 4);
+      if (pr * SPROUT_SIZE[1] < MIN_SPHERE) {
+        continue;
+      }
+
+      // Enough tries to cover the parent's outside: its area over a sprout's, about 1 / 0.47².
+      const tries = SPROUT_TRIES;
+      for (let k = 0; k < tries && spheres.length / 4 < MAX_SPHERES; k++) {
+        const direction = sproutDirection(random);
+        const r = Math.max(MIN_SPHERE, pr * (SPROUT_SIZE[0] + random() * (SPROUT_SIZE[1] - SPROUT_SIZE[0])));
+        const out = pr * (0.55 + random() * 0.3);
+        const x = px + direction[0] * out;
+        const y = py + direction[1] * out;
+        const z = pz + direction[2] * out;
+        const inPlane = fieldDistance(field, x, wall ? y : z);
+        if (y < baseY || inPlane < Math.max(r * 0.5, neck) || index.depth(spheres, x, y, z) > r * 0.5) {
+          continue;
+        }
+
+        add(x, y, z, r);
+        sprouts.push(spheres.length / 4 - 1);
+      }
+    }
+
+    parents = sprouts;
+  }
+
+  return new Float32Array(spheres);
+}
+
+/** How far the edge's fray reaches inward, and how far apart its bays are, in radii of the largest sphere. */
+const FRAY = 0.35;
+const FRAY_SPACING = 0.6;
+
+/** Spacing of the towers, in radii of the largest sphere. */
+const TOWER_SPACING = 1.5;
+
+/** Share of a body sphere's radius whose footprint counts as filled; the rest overlaps the next spheres. */
+const BODY_COVER = 0.55;
+
+/** Range of a surface sprout's radius as a share of its parent's. */
+const SPROUT_SIZE = [0.35, 0.6] as const;
+
+/** Generations of surface sprouts; finer detail comes from the bake's noise, or the surface turns to a pile of balls. */
+const SPROUT_GENERATIONS = 1;
+
+/** Sprouts tried per parent; most land buried in neighbours and are dropped. */
+const SPROUT_TRIES = 6;
+
+/** A direction for a surface sprout: anywhere on the sphere but hardly downward, since the base cuts a cloud flat. */
+function sproutDirection(random: () => number): Vec3 {
+  const y = -0.15 + random() * 1.15;
+  const angle = random() * Math.PI * 2;
+  const flat = Math.sqrt(Math.max(0, 1 - y * y));
+  return [Math.cos(angle) * flat, y, Math.sin(angle) * flat];
+}
+
+/**
+ * A uniform hash grid over sphere bounds, for asking how deep a point lies inside the spheres placed
+ * so far. `cellSize` should be about the largest radius.
+ */
+function createSphereIndex(cellSize: number) {
+  const cells = new Map<string, number[]>();
+  const key = (i: number, j: number, k: number) => `${i},${j},${k}`;
+  return {
+    insert(sphere: number, x: number, y: number, z: number, r: number) {
+      for (let i = Math.floor((x - r) / cellSize); i <= Math.floor((x + r) / cellSize); i++) {
+        for (let j = Math.floor((y - r) / cellSize); j <= Math.floor((y + r) / cellSize); j++) {
+          for (let k = Math.floor((z - r) / cellSize); k <= Math.floor((z + r) / cellSize); k++) {
+            const list = cells.get(key(i, j, k));
+            if (list) {
+              list.push(sphere);
+            } else {
+              cells.set(key(i, j, k), [sphere]);
+            }
+          }
+        }
+      }
+    },
+
+    /** How far the point lies inside the deepest sphere covering it; negative when none covers it. */
+    depth(spheres: number[], x: number, y: number, z: number) {
+      let deepest = -Infinity;
+      for (const sphere of cells.get(
+        key(Math.floor(x / cellSize), Math.floor(y / cellSize), Math.floor(z / cellSize))
+      ) ?? []) {
+        const at = sphere * 4;
+        deepest = Math.max(
+          deepest,
+          spheres[at + 3] - Math.hypot(x - spheres[at], y - spheres[at + 1], z - spheres[at + 2])
+        );
+      }
+
+      return deepest;
+    }
+  };
+}
+
+/** Smooth 2D value noise in [0, 1] with features about `spacing` apart. */
+function valueNoise(spacing: number, seed: number) {
+  const lattice = (i: number, j: number) =>
+    (Math.imul(Math.imul(i, 0x27d4eb2d) ^ Math.imul(j, 0x165667b1) ^ seed, 0x9e3779b1) >>> 0) / 4294967296;
+  const fade = (t: number) => t * t * (3 - 2 * t);
+  return (a: number, b: number) => {
+    const x = a / spacing;
+    const y = b / spacing;
+    const i = Math.floor(x);
+    const j = Math.floor(y);
+    const fx = fade(x - i);
+    const fy = fade(y - j);
+    const bottom = lattice(i, j) + (lattice(i + 1, j) - lattice(i, j)) * fx;
+    const top = lattice(i, j + 1) + (lattice(i + 1, j + 1) - lattice(i, j + 1)) * fx;
+    return bottom + (top - bottom) * fy;
+  };
+}
+
+/** A small seeded generator of uniform numbers in [0, 1). */
+function mulberry32(seed: number) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * How far the local point lies inside the cloud body, in meters: inside its deepest sphere and
+ * above the base; negative outside. Inside a stretched shape the depth is in the generated meters. The bake's soft surface and the render's noise thin the
+ * surface a little, so it is a little generous there.
  */
 export function cloudDepth(shape: CloudShape, point: Vec3) {
-  const wall = shape.plane === 'wall';
-  const distance = fieldDistance(shape.field, point[0], wall ? point[1] : point[2]);
-  const thickness = cloudThickness(shape, distance);
-  const inside = wall ? thickness - Math.abs(point[2]) : thickness - (point[1] - shape.baseY);
-  return distance > 0 ? Math.min(inside, point[1] - shape.baseY) : -1;
+  const { spheres } = shape;
+  const [x, y, z] = mulMat3Vec(shape.unstretch, point);
+  let deepest = -Infinity;
+  for (let i = 0; i < spheres.length; i += 4) {
+    deepest = Math.max(deepest, spheres[i + 3] - Math.hypot(x - spheres[i], y - spheres[i + 1], z - spheres[i + 2]));
+  }
+
+  return Math.min(deepest, point[1] - shape.baseY);
 }
 
 /** The field's distance at local plane point `(a, b)`, bilinear between cells and zero off the grid. */
@@ -366,33 +610,6 @@ function transformLine(values: Float64Array, count: number, out: Float64Array, h
     const p = hull[j];
     out[q] = (q - p) * (q - p) + values[p];
   }
-}
-
-/** Plane bounds of the cells with a positive distance, widened by half a cell. */
-function filledBounds(field: OutlineField): [number, number, number, number] {
-  let [minA, maxA, minB, maxB] = [Infinity, -Infinity, Infinity, -Infinity];
-  for (let row = 0; row < field.rows; row++) {
-    for (let column = 0; column < field.columns; column++) {
-      if (field.distances[row * field.columns + column] > 0) {
-        minA = Math.min(minA, column);
-        maxA = Math.max(maxA, column);
-        minB = Math.min(minB, row);
-        maxB = Math.max(maxB, row);
-      }
-    }
-  }
-
-  if (minA > maxA) {
-    [minA, maxA, minB, maxB] = [0, 0, 0, 0];
-  }
-
-  const { origin, cell } = field;
-  return [
-    origin[0] + (minA - 0.5) * cell,
-    origin[0] + (maxA + 0.5) * cell,
-    origin[1] + (minB - 0.5) * cell,
-    origin[1] + (maxB + 0.5) * cell
-  ];
 }
 
 /** Shoelace area of a closed polygon; the sign follows the winding. */

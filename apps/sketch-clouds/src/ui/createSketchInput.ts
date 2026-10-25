@@ -196,9 +196,9 @@ export function createSketchInput(
  * `data-frame-handle` attribute so the surface leaves the event alone.
  */
 export function dragFrameHandle(studio: CloudStudio, handle: FrameHandle, event: PointerEvent) {
-  const apply = studio.beginStretch(handle);
+  const stretch = studio.beginStretch(handle);
   const target = event.currentTarget;
-  if (!apply || !(target instanceof HTMLElement)) {
+  if (!stretch || !(target instanceof HTMLElement)) {
     return;
   }
 
@@ -207,7 +207,7 @@ export function dragFrameHandle(studio: CloudStudio, handle: FrameHandle, event:
   const start = { x: event.clientX, y: event.clientY };
   const move = (next: PointerEvent) => {
     if (next.pointerId === event.pointerId) {
-      apply(next.clientX - start.x, next.clientY - start.y, next.shiftKey);
+      stretch.move(next.clientX - start.x, next.clientY - start.y, next.shiftKey);
     }
   };
   const end = (next: PointerEvent) => {
@@ -215,6 +215,7 @@ export function dragFrameHandle(studio: CloudStudio, handle: FrameHandle, event:
       target.removeEventListener('pointermove', move);
       target.removeEventListener('pointerup', end);
       target.removeEventListener('pointercancel', end);
+      stretch.end();
     }
   };
   target.addEventListener('pointermove', move);

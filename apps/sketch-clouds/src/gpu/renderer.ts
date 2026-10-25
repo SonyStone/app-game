@@ -1,16 +1,9 @@
 import type { CameraFrame } from '../scene/camera';
 import { volumeToWorld, worldToVolume, type Cloud } from '../scene/cloud';
-import { determinant } from '../scene/vec3';
-import { ATLAS_SLOTS, createAtlas, MAX_CLOUDS, slotOrigin } from './atlas';
-import {
-  bakeShader,
-  DENSITY_MIPS,
-  downsampleShader,
-  MAJORANT_GRID,
-  majorantShader,
-  MAX_FIELD_CELLS,
-  VOLUME_RESOLUTION
-} from './bakeShader';
+import { CELL_VOXELS, VOXEL_METERS, type CloudShape } from '../scene/cloudShape';
+import { determinant, invertMat3, mulMat3Vec } from '../scene/vec3';
+import { ATLAS_CELLS, ATLAS_SIZE, createAtlas, DENSITY_MIPS, LIGHT_SLOTS, MAX_CLOUDS, type AtlasRegion } from './atlas';
+import { bakeShader, downsampleShader, majorantShader, MAX_FIELD_CELLS, SPHERE_BLEND } from './bakeShader';
 import { createDebugView } from './debugView';
 import { createDetailNoise } from './detailNoise';
 import { displayShader } from './displayShader';
@@ -117,7 +110,7 @@ export async function createRenderer(canvas: HTMLCanvasElement) {
   const atlas = createAtlas(device);
   const majorants = device.createBuffer({
     label: 'majorants',
-    size: MAX_CLOUDS * MAJORANT_GRID ** 3 * 4,
+    size: ATLAS_CELLS[0] * ATLAS_CELLS[1] * ATLAS_CELLS[2] * 4,
     usage: GPUBufferUsage.STORAGE
   });
   const bakeTimer = createGpuTimer(device);
@@ -212,31 +205,31 @@ export async function createRenderer(canvas: HTMLCanvasElement) {
   let viewSamples = 0;
   // What each cloud's light was gathered for and how many paths per voxel it holds, by cloud id.
   const lightState = new Map<number, { key: string; samples: number; reset: boolean }>();
-  // The workgroup row of light voxel slices the next partial gather starts at.
-  let lightCursor = 0;
+  // Counts partial gathers, so they take the scattered shares of voxels in turn.
+  let lightPhase = 0;
   let seed = 1;
 
   return {
     /**
-     * Bakes the cloud's density into its atlas slot as far as it has condensed (`Cloud.growth`);
-     * returns `false` when every slot is taken.
+     * Bakes the cloud's density into its block of the atlas as far as it has condensed
+     * (`Cloud.growth`); returns `false` when the atlas has no room or every light slot is taken.
      */
     bake(cloud: Cloud) {
-      const fresh = atlas.slotOf(cloud.id) === undefined;
-      const slot = atlas.claim(cloud.id);
-      if (slot === undefined) {
+      const fresh = atlas.regionOf(cloud.id) === undefined;
+      const region = atlas.claim(cloud.id, cellsOf(cloud.shape));
+      if (!region) {
         return false;
       }
 
       if (fresh) {
-        light.clear(slot);
+        light.clear(region.slot);
       }
 
-      bake.run(cloud, slot);
+      bake.run(cloud, region);
       return true;
     },
 
-    /** Frees the slot of a removed cloud. */
+    /** Frees the atlas block and light slot of a removed cloud. */
     release(cloudId: number) {
       atlas.release(cloudId);
     },
@@ -265,14 +258,14 @@ export async function createRenderer(canvas: HTMLCanvasElement) {
       // Light voxels run in workgroups of 4×4×4; a row is one workgroup deep in the stacked slices.
       const rows = (LIGHT_RESOLUTION / 4) * ordered.length;
       const refiningRows = (LIGHT_RESOLUTION / 4) * refining;
-      const gatherRows = Math.min(refiningRows, Math.max(1, Math.ceil(input.lightPaths * refiningRows)));
       const gather = input.lightPaths > 0 && refining > 0;
       const paths = Math.max(1, Math.round(input.lightPaths));
-      lightCursor %= Math.max(refiningRows, 1);
+      const stride = input.lightPaths >= 1 ? 1 : Math.max(1, Math.round(1 / input.lightPaths));
+      lightPhase = (lightPhase + 1) % stride;
       device.queue.writeBuffer(
         frameBuffer,
         0,
-        frameData(input, ordered.length, refining, width, height, viewSamples, paths, lightCursor * 4, seed++)
+        frameData(input, ordered.length, refining, width, height, viewSamples, paths, [lightPhase, stride], seed++)
       );
 
       const passes: { label: string; record: (pass: GPUComputePassEncoder) => void }[] = [];
@@ -282,12 +275,10 @@ export async function createRenderer(canvas: HTMLCanvasElement) {
       }
 
       if (gather) {
-        passes.push({ label: 'light', record: (pass) => gatherPass.run(pass, scene, ...groups, gatherRows) });
+        passes.push({ label: 'light', record: (pass) => gatherPass.run(pass, scene, ...groups, refiningRows) });
         for (const cloud of ordered.slice(0, refining)) {
-          lightState.get(cloud.id)!.samples += (paths * gatherRows) / refiningRows;
+          lightState.get(cloud.id)!.samples += paths / stride;
         }
-
-        lightCursor += gatherRows;
       }
 
       if ((sunChanged || gather) && rows > 0) {
@@ -412,7 +403,7 @@ export async function createRenderer(canvas: HTMLCanvasElement) {
    * changes for every cloud when any cloud changes or goes away, since clouds shadow each other.
    */
   function planLight(input: RenderInput) {
-    const present = input.clouds.filter((cloud) => atlas.slotOf(cloud.id) !== undefined).slice(0, MAX_CLOUDS);
+    const present = input.clouds.filter((cloud) => atlas.regionOf(cloud.id) !== undefined).slice(0, MAX_CLOUDS);
     const ids = new Set(present.map((cloud) => cloud.id));
     let sunChanged = false;
     for (const id of lightState.keys()) {
@@ -445,15 +436,16 @@ export async function createRenderer(canvas: HTMLCanvasElement) {
     const slots = new Uint32Array(buffer);
     let count = 0;
     clouds.forEach((cloud) => {
-      const slot = atlas.slotOf(cloud.id)!;
-
+      const { cellOrigin, cells, slot } = atlas.regionOf(cloud.id)!;
       const to = worldToVolume(cloud);
       const from = volumeToWorld(cloud);
-      const origin = slotOrigin(slot).map((texel, axis) => texel / (ATLAS_SLOTS[axis] * VOLUME_RESOLUTION));
       // The march step is one density voxel along the volume's shortest world axis.
-      const step =
-        Math.min(...[0, 1, 2].map((axis) => Math.hypot(from[axis * 3], from[axis * 3 + 1], from[axis * 3 + 2]))) *
-        (2 / VOLUME_RESOLUTION);
+      const step = Math.min(
+        ...[0, 1, 2].map(
+          (axis) =>
+            (Math.hypot(from[axis * 3], from[axis * 3 + 1], from[axis * 3 + 2]) * 2) / (cells[axis] * CELL_VOXELS)
+        )
+      );
       const base = count * CLOUD_FLOATS;
       // A young cloud is thin all over, so its first wisps are translucent: density rises
       // geometrically over the growth, on top of the baked condensation from the outline inward.
@@ -462,18 +454,26 @@ export async function createRenderer(canvas: HTMLCanvasElement) {
         data.set(to.slice(column * 3, column * 3 + 3), base + 4 + column * 4);
         data.set(from.slice(column * 3, column * 3 + 3), base + 16 + column * 4);
       }
-      data.set(origin, base + 28);
+      data.set(
+        cellOrigin.map((cell, axis) => (cell * CELL_VOXELS) / ATLAS_SIZE[axis]),
+        base + 28
+      );
       slots[base + 31] = slot;
-      data[base + 32] = step;
+      data.set(
+        cells.map((count, axis) => (count * CELL_VOXELS) / ATLAS_SIZE[axis]),
+        base + 32
+      );
+      data[base + 35] = step;
+      slots.set(cellOrigin, base + 36);
+      // Lobe size in world meters, for marches that must reach across a lobe.
+      data[base + 39] = cloud.shape.radius * Math.cbrt(Math.abs(determinant(cloud.basis)));
+      slots.set(cells, base + 40);
+      slots[base + 43] = lightState.get(cloud.id)!.reset ? 1 : 0;
       // The detail noise tiles every DETAIL_TILE lobe radii of the cloud's own meters.
       data.set(
         cloud.shape.halfExtent.map((half) => half / (cloud.shape.radius * DETAIL_TILE)),
-        base + 33
+        base + 44
       );
-      // Lobe size in world meters, for marches that must reach across a lobe.
-      data[base + 36] = cloud.shape.radius * Math.cbrt(Math.abs(determinant(cloud.basis)));
-      slots[base + 37] = lightState.get(cloud.id)!.reset ? 1 : 0;
-      data[base + 38] = bakeSeed(cloud);
       count++;
     });
     device.queue.writeBuffer(cloudBuffer, 0, data);
@@ -533,7 +533,7 @@ function createLightCache(device: GPUDevice) {
     label: 'light atlas',
     dimension: '3d',
     format: 'rgba16float',
-    size: ATLAS_SLOTS.map((slots) => slots * LIGHT_RESOLUTION) as [number, number, number],
+    size: LIGHT_SLOTS.map((slots) => slots * LIGHT_RESOLUTION) as [number, number, number],
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING
   });
   return {
@@ -564,7 +564,8 @@ function frameData(
   height: number,
   viewSample: number,
   lightPaths: number,
-  lightOffset: number,
+  /** Which scattered share of the light voxels the gather takes, and how many shares there are. */
+  [lightPhase, lightStride]: [number, number],
   seed: number
 ) {
   const { frame, settings } = input;
@@ -595,7 +596,8 @@ function frameData(
   // The first view frame samples pixel centers; later ones spread over the pixel for anti-aliasing.
   f.set(viewSample === 0 ? [0.5, 0.5] : [halton(viewSample, 2), halton(viewSample, 3)], 40);
   f[42] = input.viewHistory;
-  u[43] = lightOffset;
+  u[43] = lightPhase;
+  u[44] = lightStride;
   return data;
 }
 
@@ -612,13 +614,11 @@ function halton(index: number, base: number) {
 
 /** Density scale of a cloud the moment it is drawn; it rises geometrically to 1 as it grows. */
 const YOUNG_DENSITY = 0.05;
-/** Depth of the soft surface the bake leaves for the detail noise to erode, in lobe radii. */
-const BAKE_BAND = 0.8;
-/** Deepest crease the bake's Worley lobes carve into the body, in lobe radii. */
-const BAKE_LOBES = 1;
-/** The cloud's seed as the bake shader takes it, in [0, 1). */
-function bakeSeed(cloud: Cloud) {
-  return (cloud.shape.seed % 1000) / 1000;
+/** Majorant cells the shape's volume spans per axis, at most the atlas' size. */
+function cellsOf(shape: CloudShape): [number, number, number] {
+  return shape.halfExtent.map((half, axis) =>
+    Math.min(ATLAS_CELLS[axis], Math.max(1, Math.round((half * 2) / (VOXEL_METERS * CELL_VOXELS))))
+  ) as [number, number, number];
 }
 
 /** Brightness scale applied before tone mapping. */
@@ -633,8 +633,9 @@ const HORIZON = [0.34, 0.32, 0.33];
 const GROUND_ALBEDO = [0.012, 0.022, 0.045];
 
 /**
- * The compute passes that turn an outline field into a density volume, copy it into an atlas slot with its
- * blurred mip levels and reduce it to the slot's majorant grid.
+ * The compute passes that bake a cloud's spheres into a density volume, reduce it to its majorant
+ * cells and copy it with its blurred mip levels into the cloud's block of the atlas. Staging buffers
+ * grow to the largest block baked so far.
  */
 function createBakePass(
   device: GPUDevice,
@@ -647,76 +648,52 @@ function createBakePass(
     layout: 'auto',
     compute: { module: device.createShaderModule({ code: bakeShader }), entryPoint: 'main' }
   });
-  const params = device.createBuffer({ size: 96, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  const fieldBuffer = device.createBuffer({
-    size: MAX_FIELD_CELLS * 4,
-    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
-  });
-  const voxels = device.createBuffer({
-    size: 256 * VOLUME_RESOLUTION * VOLUME_RESOLUTION,
-    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC
-  });
-  const bindGroup = device.createBindGroup({
-    layout: pipeline.getBindGroupLayout(0),
-    entries: [
-      { binding: 0, resource: { buffer: params } },
-      { binding: 1, resource: { buffer: fieldBuffer } },
-      { binding: 2, resource: { buffer: voxels } }
-    ]
-  });
-
   const majorantPipeline = device.createComputePipeline({
     label: 'majorants',
     layout: 'auto',
     compute: { module: device.createShaderModule({ code: majorantShader }), entryPoint: 'main' }
   });
-  const slotBuffer = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  const majorantBindGroup = device.createBindGroup({
-    layout: majorantPipeline.getBindGroupLayout(0),
-    entries: [
-      { binding: 0, resource: { buffer: slotBuffer } },
-      { binding: 1, resource: { buffer: voxels } },
-      { binding: 2, resource: { buffer: majorants } }
-    ]
-  });
-
-  // Mip levels ping-pong between two buffers; each level gets its own size uniform.
   const downsamplePipeline = device.createComputePipeline({
     label: 'density mips',
     layout: 'auto',
     compute: { module: device.createShaderModule({ code: downsampleShader }), entryPoint: 'main' }
   });
-  const mipBuffers = [0, 1].map(() =>
-    device.createBuffer({
-      size: 256 * (VOLUME_RESOLUTION / 2) ** 2,
-      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC
-    })
-  );
-  const mipLevels = Array.from({ length: DENSITY_MIPS }, (_, i) => {
-    const level = i + 1;
-    const resolution = VOLUME_RESOLUTION >> level;
-    const size = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    device.queue.writeBuffer(size, 0, new Uint32Array([resolution, 0, 0, 0]));
-    const source = i === 0 ? voxels : mipBuffers[(i - 1) % 2];
-    const target = mipBuffers[i % 2];
-    const group = device.createBindGroup({
-      layout: downsamplePipeline.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: size } },
-        { binding: 1, resource: { buffer: source } },
-        { binding: 2, resource: { buffer: target } }
-      ]
-    });
-    return { level, resolution, group, target };
+  const uniform = () => device.createBuffer({ size: 160, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const params = uniform();
+  const block = uniform();
+  const levels = Array.from({ length: DENSITY_MIPS }, uniform);
+  const fieldBuffer = device.createBuffer({
+    size: MAX_FIELD_CELLS * 4,
+    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
   });
+  const storage = (bytes: number, extra = 0) =>
+    device.createBuffer({ size: Math.max(16, bytes), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | extra });
+  let buffers:
+    | {
+        bytes: number;
+        items: number;
+        voxels: GPUBuffer;
+        mips: GPUBuffer[];
+        spheres: GPUBuffer;
+        start: GPUBuffer;
+        list: GPUBuffer;
+      }
+    | undefined;
 
   return {
-    run(cloud: Cloud, slot: number) {
+    run(cloud: Cloud, { cellOrigin, cells }: AtlasRegion) {
       const { shape } = cloud;
       const { field } = shape;
+      const size = cells.map((count) => count * CELL_VOXELS) as [number, number, number];
+      const rowBytes = (dimension: number) => Math.ceil(dimension / 256) * 256;
+      const grid = sphereGrid(shape);
+      const staging = ensureBuffers(rowBytes(size[0]) * size[1] * size[2], grid.items.length, shape.spheres.length);
       device.queue.writeBuffer(fieldBuffer, 0, field.distances);
+      device.queue.writeBuffer(staging.spheres, 0, shape.spheres);
+      device.queue.writeBuffer(staging.start, 0, grid.start);
+      device.queue.writeBuffer(staging.list, 0, grid.items);
 
-      const data = new ArrayBuffer(96);
+      const data = new ArrayBuffer(160);
       const f = new Float32Array(data);
       const u = new Uint32Array(data);
       f.set(
@@ -724,51 +701,170 @@ function createBakePass(
         0
       );
       u[3] = shape.plane === 'wall' ? 1 : 0;
-      f.set([...shape.halfExtent.map((h) => h * 2), shape.radius], 4);
-      f.set([...field.origin, field.cell, cloud.growth], 8);
-      u.set([field.columns, field.rows], 12);
-      f.set([shape.baseY, bakeSeed(cloud)], 14);
       f.set(
-        [
-          shape.profileRadius,
-          shape.radius * BAKE_BAND,
-          shape.radius * BAKE_LOBES,
-          Math.max(field.deepest, field.cell),
-          shape.peak
-        ],
-        16
+        shape.halfExtent.map((h, axis) => (h * 2) / size[axis]),
+        4
       );
+      u[7] = rowBytes(size[0]) / 4;
+      u.set(size, 8);
+      f[11] = cloud.growth;
+      f.set([...grid.origin, grid.cell], 12);
+      u.set(grid.size, 16);
+      f[19] = shape.radius;
+      f.set([...field.origin, field.cell, shape.baseY], 20);
+      u.set([field.columns, field.rows], 24);
+      f.set([(shape.seed % 1000) / 1000, Math.max(field.deepest, field.cell)], 26);
+      for (let column = 0; column < 3; column++) {
+        f.set(shape.unstretch.slice(column * 3, column * 3 + 3), 28 + column * 4);
+      }
+
       device.queue.writeBuffer(params, 0, data);
-      device.queue.writeBuffer(slotBuffer, 0, new Uint32Array([slot, 0, 0, 0]));
+      device.queue.writeBuffer(block, 0, new Uint32Array([...size, rowBytes(size[0]) / 4, ...cellOrigin, 0]));
 
       const encoder = device.createCommandEncoder();
       const pass = encoder.beginComputePass({ timestampWrites: timer?.pass('bake') });
       pass.setPipeline(pipeline);
-      pass.setBindGroup(0, bindGroup);
-      pass.dispatchWorkgroups(VOLUME_RESOLUTION / 16, VOLUME_RESOLUTION / 4, VOLUME_RESOLUTION / 4);
-      pass.setPipeline(majorantPipeline);
-      pass.setBindGroup(0, majorantBindGroup);
-      pass.dispatchWorkgroups(MAJORANT_GRID / 4, MAJORANT_GRID / 4, MAJORANT_GRID / 4);
-      pass.end();
-      encoder.copyBufferToTexture(
-        { buffer: voxels, bytesPerRow: 256, rowsPerImage: VOLUME_RESOLUTION },
-        { texture: atlasTexture, origin: slotOrigin(slot) },
-        [VOLUME_RESOLUTION, VOLUME_RESOLUTION, VOLUME_RESOLUTION]
+      pass.setBindGroup(
+        0,
+        group(pipeline, [params, fieldBuffer, staging.voxels, staging.spheres, staging.start, staging.list])
       );
-      for (const { level, resolution, group, target } of mipLevels) {
+      pass.dispatchWorkgroups(Math.ceil(size[0] / 16), size[1] / 4, size[2] / 4);
+      pass.setPipeline(majorantPipeline);
+      pass.setBindGroup(0, group(majorantPipeline, [block, staging.voxels, majorants]));
+      pass.dispatchWorkgroups(Math.ceil(cells[0] / 4), Math.ceil(cells[1] / 4), Math.ceil(cells[2] / 4));
+      pass.end();
+      const texel = cellOrigin.map((cell) => cell * CELL_VOXELS);
+      encoder.copyBufferToTexture(
+        { buffer: staging.voxels, bytesPerRow: rowBytes(size[0]), rowsPerImage: size[1] },
+        { texture: atlasTexture, origin: texel },
+        size
+      );
+
+      levels.forEach((uniformBuffer, i) => {
+        const level = i + 1;
+        const levelSize = size.map((dimension) => dimension >> level) as [number, number, number];
+        const source = i === 0 ? staging.voxels : staging.mips[(i - 1) % 2];
+        const target = staging.mips[i % 2];
+        device.queue.writeBuffer(
+          uniformBuffer,
+          0,
+          new Uint32Array([...levelSize, rowBytes(levelSize[0]) / 4, rowBytes(levelSize[0] * 2) / 4, 0, 0, 0])
+        );
         const mip = encoder.beginComputePass({ timestampWrites: timer?.pass('bake') });
         mip.setPipeline(downsamplePipeline);
-        mip.setBindGroup(0, group);
-        mip.dispatchWorkgroups(Math.ceil(resolution / 16), Math.ceil(resolution / 4), Math.ceil(resolution / 4));
+        mip.setBindGroup(0, group(downsamplePipeline, [uniformBuffer, source, target]));
+        mip.dispatchWorkgroups(Math.ceil(levelSize[0] / 16), Math.ceil(levelSize[1] / 4), Math.ceil(levelSize[2] / 4));
         mip.end();
         encoder.copyBufferToTexture(
-          { buffer: target, bytesPerRow: 256, rowsPerImage: resolution },
-          { texture: atlasTexture, mipLevel: level, origin: slotOrigin(slot, resolution) },
-          [resolution, resolution, resolution]
+          { buffer: target, bytesPerRow: rowBytes(levelSize[0]), rowsPerImage: levelSize[1] },
+          { texture: atlasTexture, mipLevel: level, origin: texel.map((t) => t >> level) },
+          levelSize
         );
-      }
+      });
       timer?.collect(encoder);
       device.queue.submit([encoder.finish()]);
     }
   };
+
+  /** The staging and sphere buffers, grown to hold `bytes` of voxels, `items` grid entries and `floats` sphere floats. */
+  function ensureBuffers(bytes: number, items: number, floats: number) {
+    if (buffers && buffers.bytes >= bytes && buffers.items >= items && buffers.spheres.size >= floats * 4) {
+      return buffers;
+    }
+
+    for (const buffer of buffers
+      ? [buffers.voxels, ...buffers.mips, buffers.spheres, buffers.start, buffers.list]
+      : []) {
+      buffer.destroy();
+    }
+
+    const grownBytes = Math.max(bytes, buffers?.bytes ?? 0);
+    const grownItems = Math.max(items, buffers?.items ?? 0) * 2;
+    buffers = {
+      bytes: grownBytes,
+      items: grownItems,
+      voxels: storage(grownBytes, GPUBufferUsage.COPY_SRC),
+      // A level is an eighth of the one above it, so the first one bounds both.
+      mips: [0, 1].map(() => storage(Math.ceil(grownBytes / 4), GPUBufferUsage.COPY_SRC)),
+      spheres: storage(Math.max(floats, MAX_SPHERE_FLOATS) * 4),
+      start: storage((MAX_GRID_CELLS + 1) * 4),
+      list: storage(grownItems * 4)
+    };
+    return buffers;
+  }
+
+  function group(owner: GPUComputePipeline, resources: GPUBuffer[]) {
+    return device.createBindGroup({
+      layout: owner.getBindGroupLayout(0),
+      entries: resources.map((buffer, binding) => ({ binding, resource: { buffer } }))
+    });
+  }
+}
+
+/** Sphere floats the bake's sphere buffer starts out holding. */
+const MAX_SPHERE_FLOATS = 8192 * 4;
+
+/** Most cells of a shape's sphere grid: `SPHERE_GRID` per axis. */
+const SPHERE_GRID = 32;
+const MAX_GRID_CELLS = SPHERE_GRID ** 3;
+
+const sphereGrids = new WeakMap<CloudShape, ReturnType<typeof buildSphereGrid>>();
+
+/** The shape's sphere grid for the bake, built once per shape. */
+function sphereGrid(shape: CloudShape) {
+  let grid = sphereGrids.get(shape);
+  if (!grid) {
+    grid = buildSphereGrid(shape);
+    sphereGrids.set(shape, grid);
+  }
+
+  return grid;
+}
+
+/**
+ * A uniform grid of up to `SPHERE_GRID` cells per axis over the shape's volume, listing for each
+ * cell the spheres whose bounds, widened by how far they blend, reach into it:
+ * `items[start[i]..start[i + 1]]` for cell `i`. A stretched shape's spheres are ellipsoids in the
+ * volume; their bounds follow.
+ */
+function buildSphereGrid(shape: CloudShape) {
+  const { halfExtent, spheres } = shape;
+  const toVolume = invertMat3(shape.unstretch);
+  // Half the bounds of a unit sphere mapped into the volume: the lengths of the map's rows.
+  const spread = [0, 1, 2].map((row) => Math.hypot(toVolume[row], toVolume[row + 3], toVolume[row + 6]));
+  const cell = Math.max((Math.max(...halfExtent) * 2) / SPHERE_GRID, VOXEL_METERS * 4);
+  const size = halfExtent.map((half) => Math.max(1, Math.ceil((half * 2) / cell))) as [number, number, number];
+  const origin = halfExtent.map((half) => -half) as [number, number, number];
+  const count = size[0] * size[1] * size[2];
+  const ranges: [number, number][][] = [];
+  const start = new Uint32Array(count + 1);
+  for (let i = 0; i < spheres.length; i += 4) {
+    const center = mulMat3Vec(toVolume, [spheres[i], spheres[i + 1], spheres[i + 2]]);
+    const reach = spheres[i + 3] * (1 + SPHERE_BLEND);
+    const range = [0, 1, 2].map((axis): [number, number] => [
+      Math.max(0, Math.floor((center[axis] - reach * spread[axis] - origin[axis]) / cell)),
+      Math.min(size[axis] - 1, Math.floor((center[axis] + reach * spread[axis] - origin[axis]) / cell))
+    ]);
+    ranges.push(range);
+    forCells(range, (index) => start[index + 1]++);
+  }
+
+  for (let i = 0; i < count; i++) {
+    start[i + 1] += start[i];
+  }
+
+  const items = new Uint32Array(Math.max(1, start[count]));
+  const fill = start.slice(0, count);
+  ranges.forEach((range, sphere) => forCells(range, (index) => (items[fill[index]++] = sphere)));
+  return { origin, cell, size, start, items };
+
+  function forCells([[x0, x1], [y0, y1], [z0, z1]]: [number, number][], visit: (index: number) => void) {
+    for (let z = z0; z <= z1; z++) {
+      for (let y = y0; y <= y1; y++) {
+        for (let x = x0; x <= x1; x++) {
+          visit((z * size[1] + y) * size[0] + x);
+        }
+      }
+    }
+  }
 }

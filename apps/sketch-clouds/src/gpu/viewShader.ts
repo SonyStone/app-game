@@ -5,7 +5,7 @@ import { sceneShader } from './sceneShader';
  * Renders the camera view from the light cache by a fixed-step ray march: no random numbers, so a
  * moving camera stays clean. Each step adds the sun scattered toward the camera with the full phase
  * function (the silver lining) and the cached multiple scattering, weighted by the step's extinction.
- * Steps through empty majorant cells skip the density fetch and stride further. While the view
+ * Steps through empty majorant cells skip the density fetch and jump to the cell's far side. While the view
  * holds still, frames jitter the pixel and the march start and average into `accum`; while the light
  * cache refines, the average keeps only the last few frames so it follows the cache.
  */
@@ -69,13 +69,18 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     var inside = false;
     var occupied = false;
     var nextEntry = NO_HIT;
+    // How far the ray runs on through empty majorant cells of every cloud it is in.
+    var empty = NO_HIT;
     for (var i = 0u; i < frame.cloudCount; i++) {
       let segment = spans[i];
       if (t >= segment.x && t < segment.y) {
         inside = true;
         let cloud = clouds[i];
         let v = volumeOf(cloud, p);
-        if (majorantOf(cloud, cellOf(v)) > 0.0) {
+        let cell = cellOf(cloud, v);
+        if (majorantOf(cloud, cell) <= 0.0) {
+          empty = min(empty, cellExit(cloud, v, cloud.toVolume * direction, cell));
+        } else {
           occupied = true;
           let d = densityAt(cloud, v);
           if (d > 0.0) {
@@ -107,7 +112,10 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
       depthSum += transmittance * (1.0 - stepTransmittance) * t;
       transmittance *= stepTransmittance;
     }
-    t += select(dt * 4.0, dt, occupied);
+    // Empty cells are skipped to their far side, or to the next cloud the ray enters before it; the
+    // pixel's offset carries on past them.
+    empty = min(empty, nextEntry - t);
+    t += select(max(empty, dt) + dt * offset, dt, occupied);
   }
 
   var background: vec3f;
@@ -152,8 +160,18 @@ fn nearSunTransmittance(cloud: Cloud, p: vec3f, offset: f32) -> vec2f {
   return vec2f(near * beyond, near);
 }
 
+/** Distance along the ray from volume point \`v\`, heading \`d\` in volume units, to where it leaves \`cell\`. */
+fn cellExit(cloud: Cloud, v: vec3f, d: vec3f, cell: vec3i) -> f32 {
+  let size = 2.0 / vec3f(cloud.cells);
+  let low = vec3f(cell) * size - 1.0;
+  let wall = select(low, low + size, d > vec3f(0.0));
+  let safe = select(d, vec3f(1e-9), abs(d) < vec3f(1e-9));
+  let exits = select((wall - v) / safe, vec3f(NO_HIT), abs(d) < vec3f(1e-9));
+  return max(min(min(exits.x, exits.y), exits.z), 0.0);
+}
+
 fn lightAt(cloud: Cloud, v: vec3f) -> vec4f {
   let inside = clamp(v * 0.5 + 0.5, vec3f(LIGHT_HALF_TEXEL), vec3f(1.0 - LIGHT_HALF_TEXEL));
-  return textureSampleLevel(lightAtlas, linearSampler, cloud.atlasOrigin + inside * SLOT_UVW, 0.0);
+  return textureSampleLevel(lightAtlas, linearSampler, lightOrigin(cloud) + inside * SLOT_UVW, 0.0);
 }
 `;

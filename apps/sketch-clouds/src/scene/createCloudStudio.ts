@@ -29,6 +29,7 @@ import {
   cloudFrame,
   createCloud,
   pickCloud,
+  settleStretch,
   type Cloud,
   type CloudFrame,
   type FrameHandle
@@ -68,10 +69,10 @@ const STILL_VIEW_INTERVAL = 4;
 const SETTLE_FRAMES = 8;
 
 /**
- * Largest profile radius in meters, which caps a cloud's height at about 1.3 times it; thicker clouds
+ * Largest sphere radius in meters, which caps a cloud's height at about 1.6 times it; thicker clouds
  * need many more scattering events per path.
  */
-const MAX_PROFILE_RADIUS = 400;
+const MAX_SPHERE_RADIUS = 400;
 
 /** Half the on-screen width, in CSS pixels, of the cloud a thin open line grows. */
 const STROKE_HALF_WIDTH = 18;
@@ -171,8 +172,9 @@ export function createCloudStudio(
         let viewMs = 0;
         let bakeMs: number | undefined;
         // Light work per frame, paced apart for still and moving frames: moving frames also march the
-        // view, so starting to orbit does not inherit the larger still budget.
-        const lightPaths = { still: 1, moving: MIN_LIGHT_PATHS };
+        // view, so starting to orbit does not inherit the larger still budget. A growing cloud counts
+        // as moving and needs its light at once, so moving frames start at a path per voxel too.
+        const lightPaths = { still: 1, moving: 1 };
         let motionScale = 1;
         let frameIndex = 0;
         let lastChange = -SETTLE_FRAMES;
@@ -302,7 +304,7 @@ export function createCloudStudio(
       const thickness = STROKE_HALF_WIDTH * mpp;
       // Seeds follow the drawing order, so the same strokes always grow the same clouds.
       const seed = Math.imul(nextId, 0x9e3779b1) >>> 0;
-      const { shape, origin } = shapeFromStroke(world, plane, current.right, thickness, seed, MAX_PROFILE_RADIUS);
+      const { shape, origin } = shapeFromStroke(world, plane, current.right, thickness, seed, MAX_SPHERE_RADIUS);
       const cloud = createCloud(nextId++, shape, origin, current.right, performance.now() / 1000);
       if (renderer.bake(cloud)) {
         clouds.push(cloud);
@@ -329,7 +331,10 @@ export function createCloudStudio(
       );
     },
 
-    /** Starts stretching the selected cloud by a frame handle; see `beginStretch`. */
+    /**
+     * Starts stretching the selected cloud by a frame handle; see `beginStretch`. While dragging, the
+     * baked volume just stretches along; `end` bakes the cloud again at the usual voxel size.
+     */
     beginStretch(handle: FrameHandle) {
       const cloud = selected();
       if (!cloud) {
@@ -337,9 +342,19 @@ export function createCloudStudio(
       }
 
       const apply = beginStretch(cloud, frame(), handle);
-      return (dx: number, dy: number, keepAspect: boolean) => {
-        apply(dx, dy, keepAspect);
-        changed();
+      return {
+        move(dx: number, dy: number, keepAspect: boolean) {
+          apply(dx, dy, keepAspect);
+          changed();
+        },
+        end() {
+          if (settleStretch(cloud) && renderer && !renderer.bake(cloud)) {
+            setNotice('No room left to bake the stretched cloud at full detail.');
+          }
+
+          changed();
+          updateOverlay(frame());
+        }
       };
     },
 

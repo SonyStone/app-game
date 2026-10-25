@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { cameraFrame, createInitialCamera, project } from './camera';
-import { beginMove, beginStretch, cloudFrame, createCloud, pickCloud, tightCorners } from './cloud';
-import { shapeFromStroke } from './cloudShape';
+import { beginMove, beginStretch, cloudFrame, createCloud, pickCloud, settleStretch, tightCorners } from './cloud';
+import { CELL_VOXELS, shapeFromStroke, VOXEL_METERS } from './cloudShape';
 import { invertMat3, mulMat3, type Mat3, type Vec3 } from './vec3';
 
 const frame = cameraFrame(createInitialCamera(), 1280, 720);
@@ -50,6 +50,26 @@ describe('cloud frame editing', () => {
     beginStretch(cloud, frame, { x: -1, y: -1 })(-before.width / 2, 0, true);
     const after = cloudFrame(cloud, frame)!;
     expect(after.metersWide / before.metersWide).toBeCloseTo(after.metersHigh / before.metersHigh, 1);
+  });
+
+  it('folds a stretch into the shape without changing how the cloud looks', () => {
+    const cloud = sideCloud();
+    const before = cloudFrame(cloud, frame)!;
+    beginStretch(cloud, frame, { x: 1, y: -1 })(before.width * 0.8, -before.height * 0.5, false);
+    const stretched = cloudFrame(cloud, frame)!;
+    expect(settleStretch(cloud)).toBe(true);
+    expect(cloud.basis).toEqual(cloud.rotation);
+    const settled = cloudFrame(cloud, frame)!;
+    expect(settled.metersWide).toBeCloseTo(stretched.metersWide, 0);
+    expect(settled.metersHigh).toBeCloseTo(stretched.metersHigh, 0);
+    for (const half of cloud.shape.halfExtent) {
+      const cells = (half * 2) / (VOXEL_METERS * CELL_VOXELS);
+      expect(cells).toBeCloseTo(Math.round(cells), 6);
+    }
+
+    const center = project(frame, cloud.center);
+    expect(pickCloud([cloud], frame, center.x, center.y + 20)?.id).toBe(1);
+    expect(settleStretch(cloud)).toBe(false);
   });
 
   it('moves in the screen plane', () => {
