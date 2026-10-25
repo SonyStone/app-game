@@ -50,14 +50,17 @@ const MAX_VIEW_SAMPLES = 32;
 /** GPU milliseconds a frame aims for while the light cache refines. */
 const FRAME_BUDGET_MS = 12;
 
-/** Largest puff radius in meters; thicker clouds need many more scattering events per path. */
-const MAX_PUFF_RADIUS = 280;
+/**
+ * Largest profile radius in meters, which caps a cloud's height at about 1.3 times it; thicker clouds
+ * need many more scattering events per path.
+ */
+const MAX_PROFILE_RADIUS = 400;
 
 /** Half the on-screen width, in CSS pixels, of the cloud a thin open line grows. */
 const STROKE_HALF_WIDTH = 18;
 
-/** Seconds a fresh cloud takes to grow to full density. */
-const GROW_SECONDS = 0.9;
+/** Seconds the growth wave takes to run from a fresh cloud's outline to its middle. */
+const GROW_SECONDS = 0.7;
 
 /**
  * The cloud sketching session: owns the clouds, the orbit camera, selection and the render loop.
@@ -154,7 +157,14 @@ export function createCloudStudio(
           raf = requestAnimationFrame(tick);
           advanceTransition(now);
           const time = now / 1000;
-          const grow = clouds.map((cloud) => smoothstep(Math.min(1, (time - cloud.bornAt) / GROW_SECONDS)));
+          const growing = clouds.filter((cloud) => !cloud.grown);
+          for (const cloud of growing) {
+            // The wave runs in from the outline at a steady pace and reaches the middle on time.
+            const progress = (time - cloud.bornAt) / GROW_SECONDS;
+            cloud.grown = progress >= 1;
+            gpu.bake(cloud, cloud.grown ? Infinity : cloud.shape.field.deepest * progress);
+          }
+
           const current = frame();
           const { resolution, ...light } = settings();
           const lightKey = JSON.stringify([version, light]);
@@ -165,7 +175,7 @@ export function createCloudStudio(
             current.height,
             resolution
           ]);
-          const lightReset = lightKey !== lastLightKey || grow.some((value) => value < 1);
+          const lightReset = lightKey !== lastLightKey || growing.length > 0;
           const viewChanged = viewKey !== lastViewKey;
           lastLightKey = lightKey;
           lastViewKey = viewKey;
@@ -188,7 +198,6 @@ export function createCloudStudio(
           progress = gpu.render({
             frame: current,
             clouds,
-            grow,
             settings: settings(),
             lightReset,
             lightPaths: paths,
@@ -240,9 +249,9 @@ export function createCloudStudio(
       const thickness = STROKE_HALF_WIDTH * mpp;
       // Seeds follow the drawing order, so the same strokes always grow the same clouds.
       const seed = Math.imul(nextId, 0x9e3779b1) >>> 0;
-      const { shape, origin } = shapeFromStroke(world, plane, current.right, thickness, seed, MAX_PUFF_RADIUS);
+      const { shape, origin } = shapeFromStroke(world, plane, current.right, thickness, seed, MAX_PROFILE_RADIUS);
       const cloud = createCloud(nextId++, shape, origin, current.right, performance.now() / 1000);
-      if (renderer.bake(cloud)) {
+      if (renderer.bake(cloud, 0)) {
         clouds.push(cloud);
         setNotice(undefined);
         changed();
