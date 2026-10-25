@@ -11,25 +11,26 @@ export const CONDENSE_TIME = 0.4;
 export const CONDENSE_PATCHINESS = 0.6;
 
 /** Depth of a sphere's soft skin in the bake, as a share of its radius. */
-const SPHERE_SKIN = 0.3;
+const SPHERE_SKIN = 0.1;
 
 /** How far two spheres blend into each other in the bake, as a share of the smaller radius. */
-export const SPHERE_BLEND = 0.3;
+export const SPHERE_BLEND = 0.1;
+
+/** Size of the blotches a growing cloud condenses in, in meters. */
+const BLOTCH = 110;
 
 /**
  * Bakes a cloud's body into an 8-bit density volume, one voxel per `VOXEL_METERS`. Every invocation
  * computes four voxels along x and packs them into one `u32`, so the output buffer, with rows of
  * `bake.rowWords` words, can be copied straight into the cloud's block of the `r8unorm` atlas.
  *
- * The body is the smooth union of the cloud's spheres (`cloudSpheres`): their distance fields are
- * blended where they meet, over a share of the smaller radius, so creases fill in instead of
- * showing a pile of balls. The body is solid inside and fades out over a skin as deep as a share of
- * the nearest sphere's radius, so large spheres get the soft surface the view's detail noise erodes
- * into billows and small ones stay crisp puffs. A grid over the volume lists the spheres reaching
- * into each of its cells, so a voxel only tests the spheres near it.
- *
- * Billowy Worley noise of fixed size in meters then carves the surface into cauliflower, the same
- * on clouds of any size; spheres thinner than the carving break up into ragged puffs at the edges.
+ * The body is the union of the cloud's spheres (`cloudSpheres`), each flattened into an ellipsoid
+ * as `CloudShape.axes` says. Their distance fields blend only a little where they meet, over a small
+ * share of the smaller radius, so every puff stays a round bulge with a furrow around it. The body
+ * is solid inside and fades out over a thin skin, a small share of the nearest sphere's radius but
+ * at least a voxel and a half, which the view's detail noise frays (see `densityAt`). A grid over
+ * the volume lists the spheres reaching into each of its cells, so a voxel only tests the spheres
+ * near it.
  *
  * While the cloud grows, the whole body is there from the start but its density condenses over time,
  * near the outline first and in the middle last (`condensed`). Thin density is what the detail
@@ -46,7 +47,7 @@ struct Bake {
   gridOrigin: vec3f,
   gridCell: f32,
   gridSize: vec3u,
-  radius: f32,
+  _pad0: f32,
   fieldOrigin: vec2f,
   fieldCell: f32,
   baseY: f32,
@@ -64,6 +65,8 @@ struct Bake {
 /** Per grid cell, where its list starts in \`gridItems\`; one more entry ends the last list. */
 @group(0) @binding(4) var<storage, read> gridStart: array<u32>;
 @group(0) @binding(5) var<storage, read> gridItems: array<u32>;
+/** Per sphere, the axis it is flattened along and its half thickness as a share of its radius; see \`CloudShape.axes\`. */
+@group(0) @binding(6) var<storage, read> axes: array<vec4f>;
 
 const CONDENSE_TIME = ${CONDENSE_TIME};
 const CONDENSE_PATCHINESS = ${CONDENSE_PATCHINESS};
@@ -71,9 +74,7 @@ const CONDENSE_PATCHINESS = ${CONDENSE_PATCHINESS};
 const SKIN = ${SPHERE_SKIN};
 /** How far two spheres blend into each other, as a share of the smaller radius. */
 const BLEND = ${SPHERE_BLEND};
-/** Size of the large billows the noise carves, and the deepest crease it carves, in meters. */
-const BILLOW = 90.0;
-const CARVE = 70.0;
+const BLOTCH = ${BLOTCH}.0;
 
 @compute @workgroup_size(4, 4, 4)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
@@ -91,7 +92,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 }
 
 fn density(p: vec3f) -> f32 {
-  let base = smoothstep(bake.baseY, bake.baseY + max(bake.voxel.y * 2.0, bake.radius * 0.15), p.y);
+  let base = smoothstep(bake.baseY, bake.baseY + bake.voxel.y * 2.0, p.y);
   if (base <= 0.0) {
     return 0.0;
   }
@@ -105,7 +106,7 @@ fn density(p: vec3f) -> f32 {
   var nearest = 0.0;
   for (var item = gridStart[index]; item < gridStart[index + 1u]; item++) {
     let sphere = spheres[gridItems[item]];
-    let d = length(generated - sphere.xyz) - sphere.w;
+    let d = ellipsoidDistance(generated - sphere.xyz, sphere.w, axes[gridItems[item]]);
     // Blend over a share of the smaller of the new sphere and the one the surface follows so far.
     let blend = BLEND * select(sphere.w, min(sphere.w, nearest), nearest > 0.0);
     if (d < distance) {
@@ -113,15 +114,12 @@ fn density(p: vec3f) -> f32 {
     }
 
     distance = smoothMin(distance, d, blend);
-    // Deep enough inside that the carving cannot reach the surface.
-    if (distance < -nearest * SKIN - CARVE) {
+    // Deep enough inside that more spheres cannot change the density.
+    if (distance < -max(nearest * SKIN, thinnest)) {
       break;
     }
   }
 
-  // Worley F1 is zero at feature points, so adding it leaves round billows with creases between.
-  let q = p + vec3f(bake.seed * 1700.0, bake.seed * 500.0, bake.seed * 1100.0);
-  distance += CARVE * (0.65 * worley(q / BILLOW) + 0.35 * worley(q / (BILLOW * 0.42)));
   let body = smoothstep(0.0, max(nearest * SKIN, thinnest), -distance);
   if (body <= 0.0) {
     return 0.0;
@@ -129,6 +127,19 @@ fn density(p: vec3f) -> f32 {
 
   let planar = select(generated.xz, generated.xy, bake.wall != 0u);
   return body * base * condensed(generated, fieldAt(planar));
+}
+
+/**
+ * About how far \`q\` lies outside an ellipsoid of radius \`r\` around the origin, flattened along
+ * \`axis.xyz\` to \`axis.w\` of that: exact along its axes, close elsewhere (Quilez's bound).
+ */
+fn ellipsoidDistance(q: vec3f, r: f32, axis: vec4f) -> f32 {
+  let thickness = r * axis.w;
+  let along = dot(q, axis.xyz);
+  let across = max(dot(q, q) - along * along, 0.0);
+  let k0 = sqrt(across / (r * r) + along * along / (thickness * thickness));
+  let k1 = sqrt(across / (r * r * r * r) + along * along / (thickness * thickness * thickness * thickness));
+  return select(-thickness, k0 * (k0 - 1.0) / k1, k1 > 0.0);
 }
 
 /** Polynomial smooth minimum of two distances, rounding the crease between them over \`k\`. */
@@ -147,7 +158,7 @@ fn condensed(p: vec3f, distance: f32) -> f32 {
     return 1.0;
   }
 
-  let q = p / bake.radius + vec3f(bake.seed * 7.0, bake.seed * 13.0, bake.seed * 3.0);
+  let q = p / BLOTCH + vec3f(bake.seed * 7.0, bake.seed * 13.0, bake.seed * 3.0);
   let blotches = 0.6 * worley(q * 0.6) + 0.4 * worley(q * 1.5);
   let order = mix(saturate(distance / bake.deepest), saturate(blotches), CONDENSE_PATCHINESS);
   let start = (1.0 - CONDENSE_TIME) * order;

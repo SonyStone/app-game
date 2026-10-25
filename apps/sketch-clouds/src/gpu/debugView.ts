@@ -145,6 +145,7 @@ export function createDebugView(
       // Generated meters to world offsets: undo the settled stretch, then the cloud's basis.
       const toWorld = mulMat3(cloud.basis, invertMat3(cloud.shape.unstretch));
       const scale = Math.cbrt(Math.abs(determinant(toWorld)));
+      const base = cloud.center[1] + mulMat3Vec(cloud.basis, [0, cloud.shape.baseY, 0])[1];
       for (let i = 0; i < generated.length && count < total; i += 4, count++) {
         const world = mulMat3Vec(toWorld, [generated[i], generated[i + 1], generated[i + 2]]);
         const start = (1 - CONDENSE_TIME) * order[i / 4];
@@ -159,6 +160,8 @@ export function createDebugView(
           count * 8
         );
         data[count * 8 + 4] = t * t * (3 - 2 * t);
+        data[count * 8 + 5] = cloud.shape.levels[i / 4];
+        data[count * 8 + 6] = base;
       }
     }
 

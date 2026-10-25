@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { CELL_VOXELS, cloudDepth, fieldDistance, outlineField, shapeFromStroke, VOXEL_METERS } from './cloudShape';
+import {
+  CELL_VOXELS,
+  cloudDepth,
+  ellipsoidDepth,
+  fieldDistance,
+  MIN_SPHERE,
+  outlineField,
+  shapeFromStroke,
+  VOXEL_METERS
+} from './cloudShape';
 import type { Vec3 } from './vec3';
 
 const arc = (count: number, lift: (t: number) => number): Vec3[] =>
@@ -38,7 +47,7 @@ describe('shapeFromStroke', () => {
     }
   });
 
-  it('puts the flat base of a cloud drawn from above on the cloud layer', () => {
+  it('puts the flat base of a cloud drawn from above on the cloud layer, its body closed along it', () => {
     const { shape, origin } = shapeFromStroke(
       arc(20, () => 1500),
       'ground',
@@ -46,40 +55,89 @@ describe('shapeFromStroke', () => {
       200,
       11
     );
-    expect(origin[1] + shape.baseY).toBeCloseTo(1500);
-    // Nothing exists below the base, and the middle of the stroke is inside the cloud.
-    expect(cloudDepth(shape, [0, shape.baseY - 1, 0])).toBeLessThan(0);
-    expect(cloudDepth(shape, [0, shape.baseY + 60, 0])).toBeGreaterThan(0);
-  });
-
-  it('fills an upright stroke closed by a chord, full thickness down to its lowest point', () => {
-    const points = arc(30, (t) => 1500 + Math.sin(Math.PI * t) * 600);
-    const { shape, origin } = shapeFromStroke(points, 'wall', [1, 0, 0], 60, 5);
     const local = (x: number, y: number): Vec3 => [x - origin[0], y - origin[1], -origin[2]];
     expect(origin[1] + shape.baseY).toBeCloseTo(1500);
-    // The arc's top reaches ~2100 m; the cloud fills the area under it down to the chord, its frayed
-    // edge settling a little inside the line.
-    expect(origin[1] + shape.tightMax[1]).toBeGreaterThan(1950);
-    expect(cloudDepth(shape, local(0, 1560))).toBeGreaterThan(0);
-    expect(cloudDepth(shape, local(0, 1800))).toBeGreaterThan(0);
-    expect(cloudDepth(shape, local(-700, 1560))).toBeGreaterThan(0);
-    // The chord does not thin the cloud: just above the base it is as deep as halfway up.
-    const nearBase = fieldDistance(shape.field, local(0, 1520)[0], local(0, 1520)[1]);
-    const halfway = fieldDistance(shape.field, local(0, 1800)[0], local(0, 1800)[1]);
-    expect(nearBase).toBeGreaterThan(halfway * 0.9);
+    expect(cloudDepth(shape, local(0, 1499))).toBeLessThan(0);
+    // The towers' domes close up into one body: no gap to the sky along the band near the base.
+    const along = Array.from({ length: 25 }, (_, i) => -600 + i * 50);
+    const solid = along.filter((x) => cloudDepth(shape, local(x, 1515)) > 0);
+    expect(solid.length).toBeGreaterThanOrEqual(along.length - 2);
   });
 
-  it('builds the body from spheres of very different sizes, all inside the outline', () => {
+  it("stands a cloud drawn from the side on the stroke's lowest point, flat across its width", () => {
+    // An open stroke whose right end stays 150 m above its left one, as the f_01 M line does.
+    const points = [
+      [0, 0],
+      [150, 250],
+      [300, 350],
+      [450, 300],
+      [600, 280],
+      [800, 380],
+      [1000, 520],
+      [1150, 500],
+      [1250, 380],
+      [1300, 150]
+    ].map(([x, y]): Vec3 => [x - 650, 1500 + y, 0]);
+    const { shape, origin } = shapeFromStroke(points, 'wall', [1, 0, 0], 60, 5, 400);
+    const local = (x: number, y: number): Vec3 => [x - origin[0], y - origin[1], -origin[2]];
+    expect(origin[1] + shape.baseY).toBeCloseTo(1500);
+    for (const x of [-450, 0, 450]) {
+      expect(cloudDepth(shape, local(x, 1520))).toBeGreaterThan(0);
+    }
+
+    // The stroke is the top edge: the cloud reaches up close to it and no higher.
+    const top = origin[1] + shape.tightMax[1];
+    expect(top).toBeGreaterThan(1900);
+    expect(top).toBeLessThan(2040);
+    // About as deep as its towers are wide: neither a slab in the stroke's plane nor a long ridge.
+    const [width, height, depth] = shape.tightMax.map((half) => half * 2);
+    expect(depth).toBeGreaterThan(height);
+    expect(depth).toBeLessThan(width);
+  });
+
+  it('grows puffs on puffs, each level finer and patchier, none on the underside', () => {
     const outline = Array.from({ length: 60 }, (_, i): Vec3 => {
       const a = (i / 60) * Math.PI * 2;
       return [Math.cos(a) * 1000, 1500, Math.sin(a) * 700];
     });
     const { shape } = shapeFromStroke(outline, 'ground', [1, 0, 0], 50, 9, 400);
-    const radii = Array.from({ length: shape.spheres.length / 4 }, (_, i) => shape.spheres[i * 4 + 3]);
-    expect(Math.max(...radii) / Math.min(...radii)).toBeGreaterThan(10);
-    for (let i = 0; i < shape.spheres.length; i += 4) {
-      expect(fieldDistance(shape.field, shape.spheres[i], shape.spheres[i + 2])).toBeGreaterThan(0);
-      expect(shape.spheres[i + 1]).toBeGreaterThanOrEqual(shape.baseY);
+    const { spheres, levels } = shape;
+    const largest = [0, 0, 0, 0];
+    const area = [0, 0, 0, 0];
+    for (let i = 0; i < levels.length; i++) {
+      largest[levels[i]] = Math.max(largest[levels[i]], spheres[i * 4 + 3]);
+      area[levels[i]] += spheres[i * 4 + 3] ** 2;
+      if (levels[i] > 0) {
+        // Puffs grow inside the footprint and above the bare band along the base.
+        expect(fieldDistance(shape.field, spheres[i * 4], spheres[i * 4 + 2])).toBeGreaterThan(0);
+        expect(spheres[i * 4 + 1]).toBeGreaterThan(shape.baseY);
+      }
+    }
+
+    expect(Math.max(...levels)).toBe(3);
+    expect(largest[0] / MIN_SPHERE).toBeGreaterThan(10);
+    for (const level of [2, 3]) {
+      expect(largest[level]).toBeLessThanOrEqual(largest[level - 1] * 0.6 + 1e-3);
+      expect(area[level]).toBeLessThan(area[level - 1] * 0.5);
+    }
+  });
+
+  it('heaps a cloud drawn from above around a dominant tower instead of a plateau', () => {
+    const outline = Array.from({ length: 60 }, (_, i): Vec3 => {
+      const a = (i / 60) * Math.PI * 2;
+      return [Math.cos(a) * 1000, 1500, Math.sin(a) * 700];
+    });
+    for (const seed of [1, 4]) {
+      const { shape } = shapeFromStroke(outline, 'ground', [1, 0, 0], 50, seed, 400);
+      const tops: number[] = [];
+      for (let i = 0; i < shape.levels.length; i++) {
+        if (shape.levels[i] === 1) {
+          tops.push(shape.spheres[i * 4 + 1] + shape.spheres[i * 4 + 3] - shape.baseY);
+        }
+      }
+
+      tops.sort((a, b) => a - b);
+      expect(shape.tightMax[1] * 2).toBeGreaterThan(tops[tops.length >> 1] * 2.5);
     }
   });
 
@@ -149,5 +207,16 @@ describe('outlineField', () => {
     expect(field.deepest).toBeCloseTo(40, -1);
     expect(fieldDistance(field, 500, 0)).toBeGreaterThan(30);
     expect(fieldDistance(field, 500, 45)).toBe(0);
+  });
+});
+
+describe('ellipsoidDepth', () => {
+  it("measures depth exactly along a flattened sphere's axes", () => {
+    // A 100 m sphere flattened to half its thickness along y.
+    const spheres = [0, 0, 0, 100];
+    const axes = [0, 1, 0, 0.5];
+    expect(ellipsoidDepth(spheres, axes, 0, 0, 40, 0)).toBeCloseTo(10);
+    expect(ellipsoidDepth(spheres, axes, 0, 80, 0, 0)).toBeCloseTo(20);
+    expect(ellipsoidDepth(spheres, axes, 0, 0, 60, 0)).toBeLessThan(0);
   });
 });

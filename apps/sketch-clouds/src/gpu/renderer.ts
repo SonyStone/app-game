@@ -675,6 +675,7 @@ function createBakePass(
         voxels: GPUBuffer;
         mips: GPUBuffer[];
         spheres: GPUBuffer;
+        axes: GPUBuffer;
         start: GPUBuffer;
         list: GPUBuffer;
       }
@@ -690,6 +691,7 @@ function createBakePass(
       const staging = ensureBuffers(rowBytes(size[0]) * size[1] * size[2], grid.items.length, shape.spheres.length);
       device.queue.writeBuffer(fieldBuffer, 0, field.distances);
       device.queue.writeBuffer(staging.spheres, 0, shape.spheres);
+      device.queue.writeBuffer(staging.axes, 0, shape.axes);
       device.queue.writeBuffer(staging.start, 0, grid.start);
       device.queue.writeBuffer(staging.list, 0, grid.items);
 
@@ -710,7 +712,6 @@ function createBakePass(
       f[11] = cloud.growth;
       f.set([...grid.origin, grid.cell], 12);
       u.set(grid.size, 16);
-      f[19] = shape.radius;
       f.set([...field.origin, field.cell, shape.baseY], 20);
       u.set([field.columns, field.rows], 24);
       f.set([(shape.seed % 1000) / 1000, Math.max(field.deepest, field.cell)], 26);
@@ -726,7 +727,15 @@ function createBakePass(
       pass.setPipeline(pipeline);
       pass.setBindGroup(
         0,
-        group(pipeline, [params, fieldBuffer, staging.voxels, staging.spheres, staging.start, staging.list])
+        group(pipeline, [
+          params,
+          fieldBuffer,
+          staging.voxels,
+          staging.spheres,
+          staging.start,
+          staging.list,
+          staging.axes
+        ])
       );
       pass.dispatchWorkgroups(Math.ceil(size[0] / 16), size[1] / 4, size[2] / 4);
       pass.setPipeline(majorantPipeline);
@@ -773,7 +782,7 @@ function createBakePass(
     }
 
     for (const buffer of buffers
-      ? [buffers.voxels, ...buffers.mips, buffers.spheres, buffers.start, buffers.list]
+      ? [buffers.voxels, ...buffers.mips, buffers.spheres, buffers.axes, buffers.start, buffers.list]
       : []) {
       buffer.destroy();
     }
@@ -787,6 +796,7 @@ function createBakePass(
       // A level is an eighth of the one above it, so the first one bounds both.
       mips: [0, 1].map(() => storage(Math.ceil(grownBytes / 4), GPUBufferUsage.COPY_SRC)),
       spheres: storage(Math.max(floats, MAX_SPHERE_FLOATS) * 4),
+      axes: storage(Math.max(floats, MAX_SPHERE_FLOATS) * 4),
       start: storage((MAX_GRID_CELLS + 1) * 4),
       list: storage(grownItems * 4)
     };
