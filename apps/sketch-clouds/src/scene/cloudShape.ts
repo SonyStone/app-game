@@ -10,7 +10,8 @@ export type StrokePlane = 'ground' | 'wall';
  * Distance from the outline over the stroke's plane, sampled on a grid of square cells: zero outside
  * the filled area, growing toward its middle. Cell `(i, j)` holds the distance at local plane point
  * `origin + (i, j) · cell`; plane axes are local x and z for a ground cloud, local x and y for a wall.
- * The cloud's shape only asks it whether a point is inside; the distances time its condensing.
+ * The support asks it where a sphere fits, the bake clips the cloud by its signed twin and times its
+ * condensing by it.
  */
 export type OutlineField = {
   columns: number;
@@ -18,35 +19,38 @@ export type OutlineField = {
   cell: number;
   origin: [number, number];
   distances: Float32Array;
+  /**
+   * Signed distance to the outline per cell: the inside distance where `distances` is positive, minus
+   * the distance to the nearest inside cell elsewhere. The bake clips the cloud softly by it.
+   */
+  signed: Float32Array;
   /** The largest distance in the field: how far the middle lies from the outline. */
   deepest: number;
 };
 
-/** A filled outline grown into spheres, ready to bake into a density volume. All lengths are local meters. */
+/**
+ * A filled outline turned into the coarse support of a cumulus, ready to bake into a density volume
+ * (see `bakeShader`). All lengths are local meters. The spheres are never seen: the bake blends them
+ * into one body, warps it and displaces its surface by billows at the scale of the spheres themselves.
+ */
 export type CloudShape = {
   plane: StrokePlane;
   field: OutlineField;
-  /**
-   * The spheres whose union is the cloud body, four floats each: center x, y, z and radius, the
-   * largest first. See `cloudSpheres`.
-   */
+  /** The support's spheres, four floats each: center x, y, z and radius, the largest first. See `cloudSpheres`. */
   spheres: Float32Array;
   /**
-   * How each sphere is flattened into an ellipsoid, four floats each: the unit axis it is flattened
-   * along (the direction it grew out of its parent) and its half thickness along that axis as a
-   * share of its radius, 1 for a round sphere. See `ellipsoidDepth`.
+   * Per sphere, 1 where it is one of the cloud's heads, the big domes of its crown, which the bake
+   * blends thinly so creases stay between them, and 0 where it belongs to the thickly blended body.
    */
-  axes: Float32Array;
-  /** Each sphere's level in the hierarchy: 0 for the towers, `n + 1` for a puff grown on a level `n` sphere. */
-  levels: Uint8Array;
+  heads: Uint8Array;
   /** Half size of the baked volume around the local origin, a whole number of majorant cells on every axis. */
   halfExtent: Vec3;
   /** Local height of the flat base; nothing exists below it. */
   baseY: number;
-  /** Bounds of the cloud body, clipped at the base: what the selection frame shows. */
+  /** Bounds of the support, clipped at the base: what the selection frame shows. */
   tightMin: Vec3;
   tightMax: Vec3;
-  /** Size of the cloud's finest puffs; the render's detail noise scales with it. */
+  /** Size of the cloud's finest detail; the render's detail noise scales with it. */
   radius: number;
   seed: number;
   /**
@@ -65,17 +69,33 @@ export const VOXEL_METERS = 10;
 /** Voxels along each edge of a majorant cell; a cloud's volume is a whole number of cells. */
 export const CELL_VOXELS = 8;
 
+/** Most the bake's warp moves a point and most its billows lift the surface, in meters; the bake clamps both. */
+export const WARP_LIMIT = 50;
+export const HEIGHT_LIMIT = 80;
+
+/** How far past its spheres the cloud's surface can reach after the bake, in meters; the baked volume reaches that far. */
+export const SURFACE_REACH = WARP_LIMIT + HEIGHT_LIMIT + VOXEL_METERS;
+
+/** How far the body's spheres blend into each other, as a share of the smaller radius: thickly, into one body. */
+export const BODY_BLEND = 0.5;
+
+/** How far heads blend into the body and into each other, as a share of the smaller radius: thinly, so creases stay. */
+export const HEAD_BLEND = 0.12;
+
+/** How softly the outline clips the support, in meters. */
+export const CLIP_SOFTNESS = 40;
+
+/** Size of the finest detail the render's noise carves, in meters: about the finest the voxels show. */
+export const DETAIL_SIZE = VOXEL_METERS * 2;
+
 /** Field cells along the longer side of the filled area. */
 const FIELD_CELLS = 192;
 
-/** The smallest puff, in meters: about the finest a sphere can be and still show in the voxels. Ends the hierarchy. */
-export const MIN_SPHERE = VOXEL_METERS * 2;
-
-/** Most spheres one cloud is made of; the smallest puffs are the ones left out past it. */
-const MAX_SPHERES = 8192;
+/** Margin of the outline field around the outline, in meters, so the bake's soft clip has room; at most 32 cells. */
+const OUTLINE_MARGIN = 100;
 
 /**
- * Fills a stroke with a cumulus made of spheres (`cloudSpheres`). On the cloud layer seen from above
+ * Fills a stroke with the support of a cumulus (`cloudSpheres`). On the cloud layer seen from above
  * the closed stroke is the cloud's footprint. On an upright plane it is the cloud's top edge: the
  * base is flat at the stroke's lowest point, and the outline closes straight down from the stroke's
  * ends to the base and along it, so the cloud stands on its base across its whole width. An outline
@@ -106,9 +126,9 @@ export function shapeFromStroke(
   const field = outlineField(outline, thickness, wall ? baseY : undefined);
   const depth = wall ? points[0][0] * depthAxis[0] + points[0][2] * depthAxis[2] : 0;
   // Spheres come out in world-aligned coordinates: x along `right`, world height, z along the depth axis.
-  const { spheres, axes, levels } = cloudSpheres(field, plane, baseY, depth, maxTower, seed);
+  const { spheres, heads } = cloudSpheres(field, plane, baseY, depth, maxTower, seed);
 
-  // The local origin sits in the middle of the body's bounds above the base; spheres and field move
+  // The local origin sits in the middle of the support's bounds above the base; spheres and field move
   // along with it. A sphere whose center lies below the base reaches only as wide as its cut.
   const low: Vec3 = [Infinity, Infinity, Infinity];
   const high: Vec3 = [-Infinity, -Infinity, -Infinity];
@@ -132,21 +152,18 @@ export function shapeFromStroke(
 
   field.origin = [field.origin[0] - middle[0], field.origin[1] - (wall ? middle[1] : middle[2])];
   const tightMax = scale(sub(high, low), 0.5);
-  // The volume spans whole majorant cells, so its voxels are VOXEL_METERS on every axis.
-  const halfExtent = roundToCells(tightMax);
   return {
     origin: addScaled(addScaled(scale(right, middle[0]), depthAxis, middle[2]), [0, 1, 0], middle[1]),
     shape: {
       plane,
       field,
       spheres,
-      axes,
-      levels,
-      halfExtent,
+      heads,
+      halfExtent: volumeExtent(tightMax),
       baseY: baseY - middle[1],
       tightMin: scale(tightMax, -1),
       tightMax,
-      radius: MIN_SPHERE,
+      radius: DETAIL_SIZE,
       seed,
       unstretch: [1, 0, 0, 0, 1, 0, 0, 0, 1]
     }
@@ -167,7 +184,7 @@ export function stretchShape(shape: CloudShape, toShape: Mat3): CloudShape {
   const tightMax = [0, 1, 2].map((axis) => Math.max(...corners.map((corner) => Math.abs(corner[axis])))) as Vec3;
   return {
     ...shape,
-    halfExtent: roundToCells(tightMax),
+    halfExtent: volumeExtent(tightMax),
     baseY: -tightMax[1],
     tightMin: scale(tightMax, -1),
     tightMax,
@@ -176,27 +193,34 @@ export function stretchShape(shape: CloudShape, toShape: Mat3): CloudShape {
   };
 }
 
-/** Half extents around `tight` plus a voxel, rounded up so the volume spans whole majorant cells. */
-function roundToCells(tight: Vec3) {
+/**
+ * Half extents of the baked volume around support bounds `tight`: as far as the bake can push the
+ * surface past them (`SURFACE_REACH`) plus a voxel, rounded up so the volume spans whole majorant
+ * cells and its voxels are `VOXEL_METERS` on every axis.
+ */
+function volumeExtent(tight: Vec3) {
   const cell = VOXEL_METERS * CELL_VOXELS;
-  return tight.map((half) => (Math.ceil(((half + VOXEL_METERS) * 2) / cell) * cell) / 2) as Vec3;
+  return tight.map((half) => (Math.ceil(((half + SURFACE_REACH + VOXEL_METERS) * 2) / cell) * cell) / 2) as Vec3;
 }
 
 /**
- * Grows the spheres of a cumulus as a hierarchy of blobs on blobs (Bouthors and Neyret, "Modeling
- * Clouds Shape", 2004). The outline only answers whether a point lies inside it.
+ * Builds the coarse support of a cumulus from spheres. Its surface never shows: the bake blends the
+ * body's spheres thickly, warps the whole field and displaces it by billows at the scale of the
+ * spheres themselves (`bakeShader`). What the support decides is where the cloud's mass is, its flat
+ * base, its thermals and its crown.
  *
- * Level 0 is a few thermals standing on the flat base (`wallTowers`, `groundTowers`): each a column
- * of spheres that shrink upward and lean a little, or a single sphere when the tower is no taller
- * than wide, rising out of a low dome (`addDomes`). The domes of neighbouring towers overlap into one
- * body, lower in the saddles between the towers, with no gap to the sky down to the base. Every later
- * level grows on the open surface of the level before it (`growPuffs`): children a random share of
- * their parent's size, sunk partly into it, on its top and sides, down to `MIN_SPHERE`. So puffs sit
- * on puffs like cauliflower, with furrows between them.
+ * The body is a few thermals standing on the flat base (`wallTowers`, `groundTowers`), each a column of
+ * spheres that shrink upward and lean a little, rising out of a low dome (`addDomes`) that joins it to
+ * its neighbours into one body; seen from above, the towers fall off in height from one or two
+ * dominant ones. Spheres then fill the core of the outline the towers leave bare (`fillOutline`), so the
+ * cloud fills whatever area was drawn. The body stays inside the outline by `HEAD_ROOM` of its radii,
+ * room for the crown: a few heads, large spheres the bake blends thinly so creases stay between them,
+ * along the top edge of an outline drawn from the side (`crownHeads`) and on the body's upper surface
+ * (`growHeads`); the top sphere of each tower counts as a head too.
  *
  * Returns center and radius per sphere in world-aligned meters (x along the stroke's right, world
- * height, z along the depth axis), the largest first, with each sphere's flattening (see
- * `CloudShape.axes`) and level. The same field and seed give the same spheres.
+ * height, z along the depth axis), the largest first, and which spheres are heads. The same field and
+ * seed give the same spheres.
  */
 export function cloudSpheres(
   field: OutlineField,
@@ -237,29 +261,31 @@ export function cloudSpheres(
     ? wallTowers(set, field, baseY, depth, maxTower, fits, random)
     : groundTowers(set, field, baseY, maxTower, fits, random);
   addDomes(set, towers, baseY, domeFits);
+  fillOutline(set, field, plane, baseY, depth, maxTower, random);
 
-  // A fill too small for any tower still gets one puff at its deepest point.
-  if (set.count() === 0) {
-    const deepest = field.distances.indexOf(field.deepest);
-    const a = field.origin[0] + (deepest % field.columns) * field.cell;
-    const b = field.origin[1] + Math.floor(deepest / field.columns) * field.cell;
-    const r = Math.max(MIN_SPHERE, field.deepest);
-    set.add(a, wall ? b : baseY, wall ? depth : b, r, 0, r);
+  const area = field.distances.reduce((count, distance) => count + (distance > 0 ? 1 : 0), 0) * field.cell ** 2;
+  const cap = Math.round(Math.min(MAX_HEADS, Math.max(MIN_HEADS, Math.sqrt(area) / HEAD_PER_METERS)));
+  if (wall) {
+    crownHeads(set, field, baseY, depth, maxTower, cap, random);
+    // The crown makes the silhouette; more heads on the body's front, back and top face the camera.
+    growHeads(set, baseY, Math.ceil(cap / 2), (x, y, _z, r) => fits(x, y, r), random);
+  } else {
+    growHeads(set, baseY, cap, (x, _y, z, r) => fits(x, z, r), random);
   }
 
-  growPuffs(set, baseY, (x, y, z, r) => (wall ? fits(x, y, r) : fits(x, z, r)), random);
   return set.sorted();
 }
 
 /**
  * Stands thermals on the base of an outline drawn from the side, whose top edge is the cloud's top.
  * Every column of the fill is a place a tower could stand, tallest first: a tower rises from the
- * fill's bottom to `PUFF_ROOM` below its top, `TOWER_ASPECT` makes it about as wide as it is tall,
+ * fill's bottom to `HEAD_ROOM` below its top, `TOWER_ASPECT` makes it about as wide as it is tall,
  * and it keeps `TOWER_SPACING` from the towers already standing. Each stands at a random depth near
  * the stroke's plane, and a second pass stands another row in front and behind, so the cloud is
- * about as deep as its towers are wide. A tower leaves `PUFF_ROOM` for its puffs inside the outline
- * on every side; one that does not fit shrinks until it does, but never thinner than `TOWER_ASPECT`
- * allows: where only a slender column would fit, the puffs of the towers beside it fill in.
+ * about as deep as its towers are wide. A tower leaves `HEAD_ROOM` inside the outline on every side;
+ * one that does not fit shrinks until it does, but no thinner than the slenderest thermal of its
+ * height allows (and never needs to be wider than `maxTower`): slender columns would read as fingers,
+ * and where none fits, `fillOutline` fills in.
  */
 function wallTowers(
   set: SphereSet,
@@ -297,19 +323,17 @@ function wallTowers(
     const aspect = between(random, TOWER_ASPECT);
     const lean = leanOf(random);
     const offset = random() * 2 - 1;
-    // A tower may shrink to fit, but not into a column more slender than the slenderest thermal.
-    const slenderest = Math.max(MIN_TOWER, (tops[column] - foot) / (2 * TOWER_ASPECT[1]));
+    const slenderest = Math.min(maxTower, Math.max(MIN_TOWER, (tops[column] - foot) / (2 * TOWER_ASPECT[1])));
     for (let r = Math.min(maxTower, (tops[column] - foot) / (2 * aspect)); r >= slenderest; r *= SHRINK) {
       const z = depth + offset * DEPTH_SPREAD * r;
-      if (towers.some((tower) => Math.hypot(tower.x - a, tower.z - z) < TOWER_SPACING * (tower.r + r))) {
+      if (towers.some((tower) => (tower.x - a) ** 2 + (tower.z - z) ** 2 < (TOWER_SPACING * (tower.r + r)) ** 2)) {
         continue;
       }
 
       const spheres = towerColumn([a, z], onBase ? foot : foot + r * 0.5, tops[column], r, lean, random);
-      // The tower leaves room for its puffs inside the outline, on its sides as on its top.
-      if (spheres.every(([x, y, , radius]) => fits(x, y, radius * (1 + PUFF_ROOM)))) {
+      if (spheres.every(([x, y, , radius]) => fits(x, y, radius * (1 + HEAD_ROOM)))) {
         towers.push({ x: a, z, r, onBase });
-        spheres.forEach(([x, y, sphereZ, radius]) => set.add(x, y, sphereZ, radius, 0, r));
+        spheres.forEach(([x, y, sphereZ, radius], i) => set.add(x, y, sphereZ, radius, i === spheres.length - 1, r));
         break;
       }
     }
@@ -328,9 +352,8 @@ type Tower = { x: number; z: number; r: number; onBase: boolean };
  * the footprint is still bare, the lower the farther they are from the dominant ones (`HEAP_REACH`),
  * so the cloud heaps up around its main thermals instead of evening out into a plateau, and most
  * towers are small. A tower covers the footprint `COVER` of its radii around it, as far as its dome
- * closes up with its neighbours'. A tower that does not fit inside the footprint with room for its
- * puffs shrinks until it does; the strip along the edge where none fits is left to the puffs, so the
- * edge needs no small towers of its own.
+ * closes up with its neighbours'. A tower that does not fit inside the footprint with `HEAD_ROOM`
+ * shrinks until it does; the strip along the edge where none fits is left to the heads and billows.
  */
 function groundTowers(
   set: SphereSet,
@@ -349,6 +372,35 @@ function groundTowers(
   const main = Math.min(maxTower, TOWER_SCALE * Math.sqrt(inside.length * cell * cell));
   const towers: Tower[] = [];
   const covered = new Uint8Array(distances.length);
+  // Towers by cell of a coarse grid, so a spot only checks its spacing against the towers near it.
+  const near = new Map<number, Tower[]>();
+  const key = (i: number, j: number) => (i + 4096) * 8192 + (j + 4096);
+  let widest = 0;
+  const stand = (tower: Tower) => {
+    towers.push(tower);
+    widest = Math.max(widest, tower.r);
+    const at = key(Math.floor(tower.x / TOWER_GRID), Math.floor(tower.z / TOWER_GRID));
+    const list = near.get(at);
+    if (list) {
+      list.push(tower);
+    } else {
+      near.set(at, [tower]);
+    }
+  };
+  const crowded = (a: number, b: number, r: number) => {
+    const reach = TOWER_SPACING * (r + widest);
+    for (let j = Math.floor((b - reach) / TOWER_GRID); j <= Math.floor((b + reach) / TOWER_GRID); j++) {
+      for (let i = Math.floor((a - reach) / TOWER_GRID); i <= Math.floor((a + reach) / TOWER_GRID); i++) {
+        for (const tower of near.get(key(i, j)) ?? []) {
+          if ((tower.x - a) ** 2 + (tower.z - b) ** 2 < (TOWER_SPACING * (tower.r + r)) ** 2) {
+            return true;
+          }
+        }
+      }
+    }
+
+    return false;
+  };
 
   // Marks the footprint within `reach` of plane point `(a, b)` covered.
   const cover = (a: number, b: number, reach: number) => {
@@ -356,7 +408,7 @@ function groundTowers(
     const [column, row] = [Math.round((a - origin[0]) / cell), Math.round((b - origin[1]) / cell)];
     for (let j = Math.max(0, row - span); j <= Math.min(field.rows - 1, row + span); j++) {
       for (let i = Math.max(0, column - span); i <= Math.min(columns - 1, column + span); i++) {
-        if (Math.hypot(i - column, j - row) <= span) {
+        if ((i - column) ** 2 + (j - row) ** 2 <= span * span) {
           covered[j * columns + i] = 1;
         }
       }
@@ -375,19 +427,14 @@ function groundTowers(
         const [a, b] = around
           ? [around[0] + Math.cos(angle) * reach, around[1] + Math.sin(angle) * reach]
           : pointOf(inside[Math.floor(random() * inside.length)]);
-        if (
-          !fits(a, b, r * (1 + PUFF_ROOM)) ||
-          towers.some((tower) => Math.hypot(tower.x - a, tower.z - b) < TOWER_SPACING * (tower.r + r))
-        ) {
+        if (!fits(a, b, r * (1 + HEAD_ROOM)) || crowded(a, b, r)) {
           continue;
         }
 
-        towers.push({ x: a, z: b, r, onBase: true });
+        stand({ x: a, z: b, r, onBase: true });
         const top = baseY + Math.min(height, 2 * r * TOWER_ASPECT[1]);
-        for (const [x, y, z, sphere] of towerColumn([a, b], baseY, top, r, lean, random)) {
-          set.add(x, y, z, sphere, 0, r);
-        }
-
+        const column = towerColumn([a, b], baseY, top, r, lean, random);
+        column.forEach(([x, y, z, sphere], i) => set.add(x, y, z, sphere, i === column.length - 1, r));
         cover(a, b, r * COVER);
         return true;
       }
@@ -422,7 +469,7 @@ function groundTowers(
       )
     );
     const tall = height * between(random, [0.6, 1]);
-    // Where not even the thinnest tower fits, the spot and its surroundings are left to the puffs.
+    // Where not even the thinnest tower fits, the spot and its surroundings are left to the heads.
     if (!place(tall / (2 * between(random, LOW_ASPECT)), tall, [a, b])) {
       cover(a, b, MIN_TOWER * COVER);
     }
@@ -433,11 +480,11 @@ function groundTowers(
 
 /**
  * The spheres of one thermal standing at plane point `at` (x and depth) from height `foot`, with
- * room for its puffs up to `top`. A tower no taller than wide is one sphere whose top lies
- * `PUFF_ROOM` of its radius below `top`; a wide one sits low, cut by the base into a dome. A taller
- * tower is a column whose spheres shrink upward by `TOWER_TAPER` each, down to `TOWER_TOP` of the
- * lowest, every one centered on the top of the one below it and drifting sideways by `lean` per
- * meter of height; the last one sits `PUFF_ROOM` of its radius below `top`.
+ * room for heads up to `top`. A tower no taller than wide is one sphere whose top lies `HEAD_ROOM` of
+ * its radius below `top`; a wide one sits low, cut by the base into a dome. A taller tower is a column
+ * whose spheres shrink upward by `TOWER_TAPER` each, down to `TOWER_TOP` of the lowest, every one
+ * centered on the top of the one below it and drifting sideways by `lean` per meter of height; the
+ * last one sits `HEAD_ROOM` of its radius below `top`.
  */
 function towerColumn(
   at: [number, number],
@@ -449,7 +496,7 @@ function towerColumn(
 ) {
   const column: [number, number, number, number][] = [];
   if (top - foot <= 2 * r) {
-    return [[at[0], top - (1 + PUFF_ROOM) * r, at[1], r]];
+    return [[at[0], top - (1 + HEAD_ROOM) * r, at[1], r]];
   }
 
   let y = foot;
@@ -457,8 +504,8 @@ function towerColumn(
   for (;;) {
     const x = at[0] + lean[0] * (y - foot);
     const z = at[1] + lean[1] * (y - foot);
-    if (y + (1 + PUFF_ROOM) * radius >= top) {
-      column.push([x, top - (1 + PUFF_ROOM) * radius, z, radius]);
+    if (y + (1 + HEAD_ROOM) * radius >= top) {
+      column.push([x, top - (1 + HEAD_ROOM) * radius, z, radius]);
       break;
     }
 
@@ -474,9 +521,8 @@ function towerColumn(
  * Spreads every tower's foot into a low dome: a sphere cut by the base, `BODY_SPREAD` of the tower's
  * radius wide and `BODY_HEIGHT` of it tall, as a thermal spreads out where it condenses. The domes of
  * neighbouring towers overlap into one body whose top dips into saddles between them, so no gap
- * reaches down to the base. A dome hardly wider than its tower stays tucked under the puffs of the
- * tower's middle, so the cloud is widest there and not at its base. A dome that does not fit inside
- * the outline (`fits`) narrows, down to the tower's own width.
+ * reaches down to the base. A dome that does not fit inside the outline (`fits`) narrows, down to the
+ * tower's own width.
  */
 function addDomes(
   set: SphereSet,
@@ -490,8 +536,239 @@ function addDomes(
       if (fits(x, z, spread, height)) {
         // The sphere through the dome's rim on the base and its top.
         const radius = (spread * spread + height * height) / (2 * height);
-        set.add(x, baseY + height - radius, z, radius, 0, r);
+        set.add(x, baseY + height - radius, z, radius, false, r);
         break;
+      }
+    }
+  }
+}
+
+/**
+ * Fills the core of the outline the towers and domes leave bare, as the stroke's plane sees it, with
+ * more spheres of the body, so the cloud fills whatever area was drawn however the towers fit: the
+ * deepest bare spot first, with a sphere that leaves `HEAD_ROOM` of its radius to the outline, up to
+ * `maxTower`, but none smaller than `FILL_CORE` of the first filler: the rim is left to the heads.
+ * Seen from the side, heads stand no lower than `HEAD_HIGH` of the outline's height, so below that
+ * fillers reach the outline and fill it down to `MIN_FILL`. A filler seen from the side stands close
+ * to the stroke's plane (`FILL_DEPTH_SPREAD`); seen from above it is a dome cut by the base.
+ */
+function fillOutline(
+  set: SphereSet,
+  field: OutlineField,
+  plane: StrokePlane,
+  baseY: number,
+  depth: number,
+  maxTower: number,
+  random: () => number
+) {
+  const wall = plane === 'wall';
+  const { columns, rows, cell, origin, distances } = field;
+  const covered = new Uint8Array(distances.length);
+  let smallest = MIN_FILL;
+  let top = -Infinity;
+  for (let i = 0; i < distances.length; i++) {
+    if (distances[i] > 0) {
+      top = Math.max(top, origin[1] + Math.floor(i / columns) * cell);
+    }
+  }
+
+  const headLine = wall ? baseY + HEAD_HIGH * (top - baseY) : -Infinity;
+  // Marks the cells inside the disc a sphere covers in the plane: seen from above, where it stands above the base.
+  const cover = (x: number, y: number, z: number, r: number) => {
+    const reach = wall ? r : Math.sqrt(Math.max(0, r * r - Math.max(0, baseY - y) ** 2));
+    const [a, b] = wall ? [x, y] : [x, z];
+    const i0 = Math.max(0, Math.floor((a - reach - origin[0]) / cell));
+    const i1 = Math.min(columns - 1, Math.ceil((a + reach - origin[0]) / cell));
+    const j0 = Math.max(0, Math.floor((b - reach - origin[1]) / cell));
+    const j1 = Math.min(rows - 1, Math.ceil((b + reach - origin[1]) / cell));
+    for (let j = j0; j <= j1; j++) {
+      const dy = origin[1] + j * cell - b;
+      for (let i = i0; i <= i1; i++) {
+        const dx = origin[0] + i * cell - a;
+        if (dx * dx + dy * dy < reach * reach) {
+          covered[j * columns + i] = 1;
+        }
+      }
+    }
+  };
+
+  for (let i = 0; i < set.count(); i++) {
+    const [x, y, z, r] = set.sphere(i);
+    cover(x, y, z, r);
+  }
+
+  let inside = 0;
+  for (const distance of distances) {
+    inside += distance > 0 ? 1 : 0;
+  }
+
+  const order = new Uint32Array(inside);
+  for (let i = 0, k = 0; i < distances.length; i++) {
+    if (distances[i] > 0) {
+      order[k++] = i;
+    }
+  }
+
+  order.sort((p, q) => distances[q] - distances[p]);
+  for (const i of order) {
+    if (covered[i]) {
+      continue;
+    }
+
+    const a = origin[0] + (i % columns) * cell;
+    const b = origin[1] + Math.floor(i / columns) * cell;
+    const crowned = b > headLine;
+    const r = Math.min(maxTower, distances[i] / (crowned ? 1 + HEAD_ROOM : 1));
+    if (r < (crowned ? smallest : MIN_FILL) && set.count() > 0) {
+      continue;
+    }
+
+    smallest = Math.max(smallest, r * FILL_CORE);
+    const radius = Math.max(r, MIN_FILL);
+    const [x, y, z] = wall
+      ? [a, b, depth + (random() * 2 - 1) * FILL_DEPTH_SPREAD * radius]
+      : [a, baseY - radius * 0.3, b];
+    set.add(x, y, z, radius, false, radius);
+    cover(x, y, z, radius);
+  }
+}
+
+/**
+ * Crowns a cloud drawn from the side with heads along the top of its outline: from the highest point
+ * of the outline down its sides to `HEAD_HIGH` of its height, each head a sphere touching the outline
+ * from inside, as large as `CROWN_SHARE` of the cloud's thickness at the top and smaller down the
+ * sides, so the silhouette's top breaks up into a few big domes with creases between them, below the
+ * stroke between heads. Heads keep `HEAD_SPACING` from each other and stand at random depths near the
+ * stroke's plane; there are at most `cap`.
+ */
+function crownHeads(
+  set: SphereSet,
+  field: OutlineField,
+  baseY: number,
+  depth: number,
+  maxTower: number,
+  cap: number,
+  random: () => number
+) {
+  const { columns, rows, cell, origin, distances } = field;
+  const at = (i: number, j: number) => (i < 0 || j < 0 || i >= columns || j >= rows ? 0 : distances[j * columns + i]);
+  let top = -Infinity;
+  const edge: { i: number; j: number; b: number }[] = [];
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < columns; i++) {
+      if (at(i, j) > 0 && (at(i - 1, j) === 0 || at(i + 1, j) === 0 || at(i, j + 1) === 0)) {
+        const b = origin[1] + j * cell;
+        edge.push({ i, j, b });
+        top = Math.max(top, b);
+      }
+    }
+  }
+
+  const lowest = baseY + HEAD_HIGH * (top - baseY);
+  const thickness = Math.min(maxTower, field.deepest);
+  const heads: [number, number, number][] = [];
+  const order = edge
+    .filter(({ b }) => b > lowest)
+    .map((spot) => ({ ...spot, rank: spot.b + (random() - 0.5) * thickness * 0.3 }))
+    .sort((p, q) => q.rank - p.rank);
+  for (const { i, j, b } of order) {
+    if (heads.length >= cap) {
+      break;
+    }
+
+    // Inward along the field's gradient; heads shrink down the sides.
+    const gradient = [at(i + 1, j) - at(i - 1, j), at(i, j + 1) - at(i, j - 1)];
+    const length = Math.hypot(gradient[0], gradient[1]) || 1;
+    const inward = [gradient[0] / length, gradient[1] / length];
+    const share = CROWN_SHARE[1] + (CROWN_SHARE[0] - CROWN_SHARE[1]) * ((top - b) / Math.max(top - lowest, 1));
+    let r = thickness * share * between(random, [0.85, 1.15]);
+    let a = 0;
+    let c = 0;
+    for (let pass = 0; pass < 3; pass++) {
+      a = origin[0] + i * cell + inward[0] * r;
+      c = b + inward[1] * r;
+      r = Math.min(r, fieldDistance(field, a, c) / HEAD_FIT);
+    }
+
+    if (r < MIN_HEAD || heads.some(([x, y, hr]) => Math.hypot(x - a, y - c) < HEAD_SPACING * (hr + r))) {
+      continue;
+    }
+
+    heads.push([a, c, r]);
+    set.add(a, c, depth + (random() * 2 - 1) * DEPTH_SPREAD * 0.3 * r, r, true, r);
+  }
+}
+
+/**
+ * Puts up to `cap` heads on the body's upper surface: spheres `HEAD_SHARE` of the size of the tower or
+ * filler they grow on (never larger than that sphere allows), on its top and sides down to
+ * `HEAD_LOWEST`, sunk `HEAD_SUNK` into it. Of the spots that fit, the highest crown each sphere. A head
+ * fits when `HEAD_FIT` of its disc lies inside the outline (`fits`), it stands out of the body (neither
+ * its center nor its outer pole lies in another sphere), keeps `HEAD_SPACING` from the other heads and
+ * stands above `HEAD_HIGH` of the body's height. The body's spheres, largest first, get up to
+ * `HEADS_PER_PARENT` each.
+ */
+function growHeads(
+  set: SphereSet,
+  baseY: number,
+  cap: number,
+  fits: (x: number, y: number, z: number, r: number) => boolean,
+  random: () => number
+) {
+  const body = Array.from({ length: set.count() }, (_, i) => i).sort((p, q) => set.radius(q) - set.radius(p));
+  const heads: number[] = [];
+  const top = Math.max(...body.map((i) => set.sphere(i)[1] + set.radius(i)));
+  const lowest = baseY + HEAD_HIGH * (top - baseY);
+  // Whether the point lies in a sphere other than `parent`.
+  const buried = (point: Vec3, parent: number) =>
+    set.some(point[0], point[1], point[2], 0, (other) => other !== parent && set.contains(other, point));
+  for (const parent of body) {
+    if (heads.length >= cap) {
+      break;
+    }
+
+    const [px, py, pz, pr] = set.sphere(parent);
+    // Heads take after the thermal; a small sphere of its column bears no head larger than itself.
+    const size = Math.min(set.root(parent), pr / HEAD_SHARE[1]);
+    if (size * HEAD_SHARE[0] < MIN_HEAD) {
+      continue;
+    }
+
+    const spots: { x: number; y: number; z: number; r: number; height: number }[] = [];
+    for (let attempt = 0; attempt < HEAD_TRIES; attempt++) {
+      const ny = HEAD_LOWEST + (1 - HEAD_LOWEST) * random();
+      const angle = random() * Math.PI * 2;
+      const nx = Math.sqrt(1 - ny * ny) * Math.cos(angle);
+      const nz = Math.sqrt(1 - ny * ny) * Math.sin(angle);
+      const r = size * between(random, HEAD_SHARE);
+      const reach = pr + r * (1 - 2 * between(random, HEAD_SUNK));
+      const [x, y, z] = [px + nx * reach, py + ny * reach, pz + nz * reach];
+      const pole: Vec3 = [x + nx * r, y + ny * r, z + nz * r];
+      if (
+        y < Math.max(baseY + HEAD_BASE * size, lowest) ||
+        !fits(x, y, z, r * HEAD_FIT) ||
+        buried(pole, parent) ||
+        buried([x, y, z], parent)
+      ) {
+        continue;
+      }
+
+      spots.push({ x, y, z, r, height: y + r + (random() - 0.5) * r });
+    }
+
+    let grown = 0;
+    for (const { x, y, z, r } of spots.sort((p, q) => q.height - p.height)) {
+      if (grown >= HEADS_PER_PARENT || heads.length >= cap) {
+        break;
+      }
+
+      const crowded = heads.some((head) => {
+        const [hx, hy, hz, hr] = set.sphere(head);
+        return (hx - x) ** 2 + (hy - y) ** 2 + (hz - z) ** 2 < (HEAD_SPACING * (hr + r)) ** 2;
+      });
+      if (!crowded) {
+        heads.push(set.add(x, y, z, r, true, size));
+        grown++;
       }
     }
   }
@@ -502,104 +779,6 @@ function leanOf(random: () => number): [number, number] {
   const angle = random() * Math.PI * 2;
   const amount = random() * TOWER_LEAN;
   return [Math.cos(angle) * amount, Math.sin(angle) * amount];
-}
-
-/**
- * Grows the levels after the towers, one level at a time: every sphere of a level, largest first,
- * gets its children before any of them grows children of its own, so the fine puffs of one tower
- * never take the place of its neighbours' large ones. A child is `CHILD_SHARE` of its parent's
- * radius, or of its tower's on the tower's dome, and flattened along the direction it grows in to
- * `FLATTEN` of that, as Bouthors and Neyret flatten their blobs toward the surface below. The
- * direction lies on the parent's top or sides (no lower than `LOWEST_GROWTH`), and the child's center
- * sits along it so that `SUNK` of its thickness lies inside the parent.
- *
- * A child fits when it grows outward (its outer pole lies in no sphere), its center lies in no other
- * sphere, it keeps `PUFF_SPACING` from the spheres of about its size around it, so furrows stay
- * between puffs, `fits` accepts it and its center stands above the bare band along the base,
- * `BARE_BASE` of its tower's radius high, so the cloud's lower edge stays smooth. A parent stops
- * after `MISSES` failed children in a row: its open surface is full.
- *
- * Each level fills its parents' open surface that way, then keeps only `COVERAGE` of the children it
- * fitted, at random; the rest stay behind as ghosts that keep their spot free. So the first level
- * covers the towers almost whole and its outlines read from any side, while the finer levels lie on
- * it as a patchy texture; the third also thins out down the sides, to `SIDE_DENSITY` on vertical
- * ones. The first level may overlap a little and tries twice as long.
- */
-function growPuffs(
-  set: SphereSet,
-  baseY: number,
-  fits: (x: number, y: number, z: number, r: number) => boolean,
-  random: () => number
-) {
-  let level = Array.from({ length: set.count() }, (_, i) => i);
-  for (let depth = 1; depth <= COVERAGE.length && level.length > 0 && set.solid() < MAX_SPHERES; depth++) {
-    const next: number[] = [];
-    for (const parent of level.sort((p, q) => set.radius(q) - set.radius(p))) {
-      const [px, py, pz, pr] = set.sphere(parent);
-      const [ax, ay, az, flat] = set.axis(parent);
-      const root = set.root(parent);
-      // A tower's dome is far larger than its tower; its puffs take after the tower.
-      const size = Math.min(pr, root);
-      if (size * CHILD_SHARE[1] < MIN_SPHERE) {
-        continue;
-      }
-
-      const misses = depth === 1 ? MISSES * 2 : MISSES;
-      for (let missed = 0; missed < misses && set.solid() < MAX_SPHERES; ) {
-        // Uniform heights give directions spread evenly over the band of the parent's surface.
-        const ny = LOWEST_GROWTH + (1 - LOWEST_GROWTH) * random();
-        const angle = random() * Math.PI * 2;
-        const nx = Math.sqrt(1 - ny * ny) * Math.cos(angle);
-        const nz = Math.sqrt(1 - ny * ny) * Math.sin(angle);
-        // Puffs come no smaller than `MIN_SPHERE`, so small parents draw from the upper shares only.
-        const r = size * between(random, [Math.max(CHILD_SHARE[0], MIN_SPHERE / size), CHILD_SHARE[1]]);
-        const thickness = r * between(random, FLATTEN);
-        // The parent's surface along the direction, on its own flattened ellipsoid.
-        const along = nx * ax + ny * ay + nz * az;
-        const surface = pr / Math.sqrt(1 - along * along + (along * along) / (flat * flat));
-        const reach = surface + thickness * (1 - 2 * between(random, SUNK));
-        const [x, y, z] = [px + nx * reach, py + ny * reach, pz + nz * reach];
-        const pole: Vec3 = [x + nx * thickness, y + ny * thickness, z + nz * thickness];
-        const spacing = PUFF_SPACING[depth === 1 ? 0 : 1];
-        const blocked =
-          y < baseY + BARE_BASE * root ||
-          !fits(x, y, z, r) ||
-          set.some(x, y, z, Math.max(r, spacing * r), (other) => {
-            // A left-out puff only keeps its own level's spacing.
-            const ghost = set.ghost(other);
-            if (other === parent || (ghost && set.level(other) !== depth)) {
-              return false;
-            }
-
-            const at = other * 4;
-            const or = set.data[at + 3];
-            const apart = Math.hypot(x - set.data[at], y - set.data[at + 1], z - set.data[at + 2]);
-            if (or > r * SIMILAR_SIZE ? apart < or : apart < spacing * (r + or)) {
-              return true;
-            }
-
-            // The pole lies within a radius of the center, so only near spheres can hold it.
-            return !ghost && apart < or + r && set.contains(other, pole);
-          });
-        if (blocked) {
-          missed++;
-          continue;
-        }
-
-        // Finer levels cover only part of the open surface; the third thins out down the sides.
-        const side = depth >= 3 ? SIDE_DENSITY + (1 - SIDE_DENSITY) * Math.max(0, ny) : 1;
-        const kept = random() < COVERAGE[depth - 1] * side;
-        const child = set.add(x, y, z, r, depth, root, [nx, ny, nz, thickness / r], !kept);
-        if (kept) {
-          next.push(child);
-        }
-
-        missed = 0;
-      }
-    }
-
-    level = next;
-  }
 }
 
 /** The thinnest thermal, in meters. */
@@ -630,8 +809,8 @@ const TOWER_TOP = 0.4;
 /** Most a tower drifts sideways per meter it rises. */
 const TOWER_LEAN = 0.25;
 
-/** Room a tower leaves inside the outline around its spheres for the puffs that grow on them, in their radii. */
-const PUFF_ROOM = 0.6;
+/** Room the body leaves inside the outline around its spheres for the heads, in the spheres' radii. */
+const HEAD_ROOM = 0.6;
 
 /** Two towers' centers stay this share of their radii's sum apart, so they merge only at their sides. */
 const TOWER_SPACING = 0.6;
@@ -643,48 +822,55 @@ const DEPTH_SPREAD = 0.8;
 const BODY_SPREAD = 1.1;
 const BODY_HEIGHT = 0.9;
 
-/**
- * A tower on a footprint covers it out to this many of its radii: about as far as its dome reaches
- * at the height of the bare band, so neighbouring domes close up below every puff.
- */
+/** A tower on a footprint covers it out to this many of its radii: about as far as its dome closes up with its neighbours'. */
 const COVER = 0.9;
+
+/** Cell of the grid that finds the towers near a spot on a footprint, in meters. */
+const TOWER_GRID = 120;
 
 /** A tower that does not fit shrinks by this factor and tries again; tries per size on a footprint. */
 const SHRINK = 0.85;
 const PLACE_TRIES = 24;
 
-/** A puff's radius as a share of its parent's. */
-const CHILD_SHARE = [0.3, 0.6] as const;
-
-/** Share of a puff's thickness sunk inside its parent. */
-const SUNK = [0.4, 0.6] as const;
-
-/** A puff's half thickness along the direction it grows in, as a share of its radius. */
-const FLATTEN = [0.5, 0.9] as const;
-
-/** Lowest a puff grows on its parent: the vertical part of the direction, about 15° below the equator. */
-const LOWEST_GROWTH = -0.26;
+/** The smallest filler, in meters; fillers stop at `FILL_CORE` of the first one's radius, leaving the rim to heads. */
+const MIN_FILL = VOXEL_METERS * 3;
+const FILL_CORE = 0.35;
 
 /**
- * Puffs of about the same size keep their centers this share of their radii's sum apart: on the
- * first level, which may overlap a little to cover the towers, and on the finer ones.
+ * How far a filler seen from the side stands in front of or behind the stroke's plane, in its radii:
+ * little, so a large filler low in the cloud never bulges out in front of the body as a ball.
  */
-const PUFF_SPACING = [0.6, 0.8] as const;
+const FILL_DEPTH_SPREAD = 0.1;
 
-/** Share of the open surface each level after the towers covers; no level grows past the last. */
-const COVERAGE = [1, 0.6, 0.3] as const;
+/** A crown head's radius as a share of the cloud's thickness, at the lowest heads and at the top. */
+const CROWN_SHARE = [0.4, 0.7] as const;
 
-/** How densely the third level covers a vertical side, as a share of how densely it covers a top. */
-const SIDE_DENSITY = 0.5;
+/** A grown head's radius as a share of the size of the sphere it grows on, and the share of it sunk into that sphere. */
+const HEAD_SHARE = [0.5, 0.7] as const;
+const HEAD_SUNK = [0.4, 0.55] as const;
 
-/** Height above the base, in radii of a puff's tower, below which no puff grows. */
-const BARE_BASE = 0.4;
+/** A head fits when this share of its disc lies inside the outline; the bake's soft clip rounds off the rest. */
+const HEAD_FIT = 0.85;
 
-/** A sphere more than this many times a puff's radius is a parent-sized neighbour, not a peer. */
-const SIMILAR_SIZE = 2;
+/** Two heads keep their centers this share of their radii's sum apart. */
+const HEAD_SPACING = 0.85;
 
-/** Failed children in a row after which a parent's open surface counts as full; twice as many on the first level. */
-const MISSES = 32;
+/** Lowest a grown head sits on its sphere: the vertical part of the direction, about 6° below the equator. */
+const HEAD_LOWEST = -0.1;
+
+/** A head's center stands at least this many of its parent's size above the base, and above this share of the body's height. */
+const HEAD_BASE = 0.5;
+const HEAD_HIGH = 0.3;
+
+/** Heads per cloud: one per this many meters of the square root of the outline's area, within these bounds. */
+const HEAD_PER_METERS = 150;
+const MIN_HEADS = 3;
+const MAX_HEADS = 9;
+
+/** Heads one body sphere grows, tries per body sphere, and the smallest head, in meters. */
+const HEADS_PER_PARENT = 3;
+const HEAD_TRIES = 48;
+const MIN_HEAD = VOXEL_METERS * 4;
 
 /** A random number in `[low, high)`. */
 function between(random: () => number, [low, high]: readonly [number, number]) {
@@ -718,17 +904,14 @@ function insideFill(field: OutlineField, a: number, b: number) {
 type SphereSet = ReturnType<typeof createSphereSet>;
 
 /**
- * The spheres grown so far, with their levels, indexed for asking which spheres come near a point.
- * Spheres fall into size classes by powers of two; each class has a hash grid with cells twice as
- * large as its largest sphere, so a sphere lands in at most eight cells.
+ * The spheres placed so far, indexed for asking which spheres come near a point. Spheres fall into
+ * size classes by powers of two; each class has a hash grid with cells twice as large as its largest
+ * sphere, so a sphere lands in at most eight cells.
  */
 function createSphereSet() {
   const spheres: number[] = [];
-  const axes: number[] = [];
-  const levels: number[] = [];
+  const heads: boolean[] = [];
   const roots: number[] = [];
-  const ghosts: boolean[] = [];
-  let solids = 0;
   const classes = new Map<number, { cell: number; cells: Map<number, number[]>; members: number[] }>();
   let stamps = new Uint32Array(1024);
   let stamp = 0;
@@ -736,46 +919,24 @@ function createSphereSet() {
   const key = (i: number, j: number, k: number) => ((i + 1024) * 2048 + (j + 1024)) * 2048 + (k + 1024);
 
   return {
-    /** Center x, y, z and radius of every sphere, four numbers each. */
-    data: spheres as readonly number[],
-    count: () => levels.length,
-    /** How many spheres are not ghosts. */
-    solid: () => solids,
-    /** Whether sphere `i` is a ghost: a left-out puff that only holds its place. */
-    ghost: (i: number) => ghosts[i],
+    count: () => heads.length,
     radius: (i: number) => spheres[i * 4 + 3],
-    level: (i: number) => levels[i],
-    /** Radius of the tower sphere `i` stands on or belongs to. */
+    /** Radius of the tower sphere `i` belongs to, or its own for a filler or crown head. */
     root: (i: number) => roots[i],
     sphere: (i: number) => [spheres[i * 4], spheres[i * 4 + 1], spheres[i * 4 + 2], spheres[i * 4 + 3]] as const,
-    axis: (i: number) => [axes[i * 4], axes[i * 4 + 1], axes[i * 4 + 2], axes[i * 4 + 3]] as const,
 
-    /** Whether the point lies inside sphere `i`, flattened as its axis says. */
+    /** Whether the point lies inside sphere `i`. */
     contains(i: number, point: Vec3) {
-      return ellipsoidDepth(spheres, axes, i * 4, point[0], point[1], point[2]) > 0;
+      const [x, y, z, r] = [spheres[i * 4], spheres[i * 4 + 1], spheres[i * 4 + 2], spheres[i * 4 + 3]];
+      return (point[0] - x) ** 2 + (point[1] - y) ** 2 + (point[2] - z) ** 2 < r * r;
     },
 
-    /**
-     * Adds a sphere of the tower of radius `root`, round unless `axis` flattens it (see
-     * `CloudShape.axes`), and returns its index.
-     */
-    add(
-      x: number,
-      y: number,
-      z: number,
-      r: number,
-      level: number,
-      root: number,
-      axis: readonly number[] = [0, 1, 0, 1],
-      ghost = false
-    ) {
-      const index = levels.length;
+    /** Adds a sphere of the tower of radius `root`, a head or part of the body, and returns its index. */
+    add(x: number, y: number, z: number, r: number, head: boolean, root: number) {
+      const index = heads.length;
       spheres.push(x, y, z, r);
-      axes.push(...axis);
-      levels.push(level);
+      heads.push(head);
       roots.push(root);
-      ghosts.push(ghost);
-      solids += ghost ? 0 : 1;
       const size = Math.floor(Math.log2(r));
       let sizeClass = classes.get(size);
       if (!sizeClass) {
@@ -806,8 +967,8 @@ function createSphereSet() {
      * such sphere once, and may test others too, so `test` must check the distance itself.
      */
     some(x: number, y: number, z: number, reach: number, test: (sphere: number) => boolean) {
-      if (stamps.length < levels.length) {
-        stamps = new Uint32Array(levels.length * 2);
+      if (stamps.length < heads.length) {
+        stamps = new Uint32Array(heads.length * 2);
         stamp = 0;
       }
 
@@ -846,20 +1007,13 @@ function createSphereSet() {
       return false;
     },
 
-    /** The spheres and their axes, four floats each, and their levels, the largest first; no ghosts. */
+    /** The spheres, four floats each, and which of them are heads, the largest first. */
     sorted() {
-      const order = Array.from({ length: levels.length }, (_, i) => i)
-        .filter((i) => !ghosts[i])
-        .sort((p, q) => spheres[q * 4 + 3] - spheres[p * 4 + 3]);
-      const result = {
-        spheres: new Float32Array(order.length * 4),
-        axes: new Float32Array(order.length * 4),
-        levels: new Uint8Array(order.length)
-      };
+      const order = Array.from({ length: heads.length }, (_, i) => i).sort((p, q) => spheres[q * 4 + 3] - spheres[p * 4 + 3]);
+      const result = { spheres: new Float32Array(order.length * 4), heads: new Uint8Array(order.length) };
       order.forEach((sphere, i) => {
         result.spheres.set(spheres.slice(sphere * 4, sphere * 4 + 4), i * 4);
-        result.axes.set(axes.slice(sphere * 4, sphere * 4 + 4), i * 4);
-        result.levels[i] = levels[sphere];
+        result.heads[i] = heads[sphere] ? 1 : 0;
       });
       return result;
     }
@@ -879,55 +1033,78 @@ function mulberry32(seed: number) {
 }
 
 /**
- * How far the local point lies inside the cloud body, in meters: inside its deepest sphere and
- * above the base; negative outside. Inside a stretched shape the depth is in the generated meters.
- * The bake's soft surface and the render's noise thin the surface a little, so it is a little
- * generous there.
+ * Signed distance from local point `point` to the cloud's support, in meters, negative inside: the
+ * field the bake starts from, before its warp and billows (see `supportShader`). The body's spheres
+ * blend thickly (`BODY_BLEND`), the heads thinly into it (`HEAD_BLEND`), and the outline clips the
+ * result softly (`CLIP_SOFTNESS`), so the distance outside the outline is at least the distance to the
+ * outline. The bake moves this surface by at most `SURFACE_REACH`. Inside a stretched shape the
+ * distance is in the generated meters.
  */
-export function cloudDepth(shape: CloudShape, point: Vec3) {
-  const { spheres, axes } = shape;
+export function supportDistance(shape: CloudShape, point: Vec3) {
+  const { spheres, heads, field, plane } = shape;
   const [x, y, z] = mulMat3Vec(shape.unstretch, point);
-  let deepest = -Infinity;
+  let body = 1e9;
+  let bodyNearest = 0;
+  let crown = 1e9;
+  let crownNearest = 0;
   for (let i = 0; i < spheres.length; i += 4) {
-    deepest = Math.max(deepest, ellipsoidDepth(spheres, axes, i, x, y, z));
+    const r = spheres[i + 3];
+    const d = Math.hypot(x - spheres[i], y - spheres[i + 1], z - spheres[i + 2]) - r;
+    if (heads[i / 4]) {
+      const blend = HEAD_BLEND * (crownNearest > 0 ? Math.min(r, crownNearest) : r);
+      crownNearest = d < crown ? r : crownNearest;
+      crown = smoothMin(crown, d, blend);
+    } else {
+      const blend = BODY_BLEND * (bodyNearest > 0 ? Math.min(r, bodyNearest) : r);
+      bodyNearest = d < body ? r : bodyNearest;
+      body = smoothMin(body, d, blend);
+    }
   }
 
-  return Math.min(deepest, point[1] - shape.baseY);
+  const support = smoothMin(body, crown, HEAD_BLEND * crownNearest);
+  const outline = signedFieldDistance(field, x, plane === 'wall' ? y : z);
+  return -smoothMin(-support, outline, CLIP_SOFTNESS);
+}
+
+/** Polynomial smooth minimum of two distances, rounding the crease between them over `k`; the bake uses the same. */
+function smoothMin(a: number, b: number, k: number) {
+  const h = Math.max(k - Math.abs(a - b), 0) / Math.max(k, 1e-6);
+  return Math.min(a, b) - h * h * k * 0.25;
 }
 
 /**
- * About how far point `(x, y, z)` lies inside the ellipsoid at float `at` of `spheres` and `axes`
- * (see `CloudShape.axes`), in meters; negative outside. Exact along the axes, close elsewhere
- * (Quilez's bound); the bake uses the same estimate.
+ * How far the local point lies inside the cloud's support, in meters: inside it (`supportDistance`)
+ * and above the base; negative outside. The bake's warp and billows move the visible surface by up to
+ * `SURFACE_REACH` either way, so it is close, not exact.
  */
-export function ellipsoidDepth(
-  spheres: ArrayLike<number>,
-  axes: ArrayLike<number>,
-  at: number,
-  x: number,
-  y: number,
-  z: number
-) {
-  const [qx, qy, qz] = [x - spheres[at], y - spheres[at + 1], z - spheres[at + 2]];
-  const r = spheres[at + 3];
-  const thickness = r * axes[at + 3];
-  const along = qx * axes[at] + qy * axes[at + 1] + qz * axes[at + 2];
-  const across = Math.max(0, qx * qx + qy * qy + qz * qz - along * along);
-  const k0 = Math.sqrt(across / (r * r) + (along * along) / (thickness * thickness));
-  const k1 = Math.sqrt(across / r ** 4 + (along * along) / thickness ** 4);
-  return k1 > 0 ? (k0 * (1 - k0)) / k1 : thickness;
+export function cloudDepth(shape: CloudShape, point: Vec3) {
+  return Math.min(-supportDistance(shape, point), point[1] - shape.baseY);
 }
 
 /** The field's distance at local plane point `(a, b)`, bilinear between cells and zero off the grid. */
 export function fieldDistance(field: OutlineField, a: number, b: number) {
+  return bilinear(field, field.distances, 0, a, b);
+}
+
+/**
+ * The field's signed distance at local plane point `(a, b)` (`OutlineField.signed`): bilinear between
+ * cells and far outside off the grid, as the bake reads it.
+ */
+export function signedFieldDistance(field: OutlineField, a: number, b: number) {
+  return bilinear(field, field.signed, OFF_GRID, a, b);
+}
+
+/** Signed distance the bake assumes off the outline field's grid, in meters: far outside. */
+export const OFF_GRID = -1000;
+
+/** Bilinear lookup of per-cell `values` at local plane point `(a, b)`, `outside` off the grid. */
+function bilinear(field: OutlineField, values: Float32Array, outside: number, a: number, b: number) {
   const x = (a - field.origin[0]) / field.cell;
   const y = (b - field.origin[1]) / field.cell;
   const i = Math.floor(x);
   const j = Math.floor(y);
   const at = (column: number, row: number) =>
-    column < 0 || row < 0 || column >= field.columns || row >= field.rows
-      ? 0
-      : field.distances[row * field.columns + column];
+    column < 0 || row < 0 || column >= field.columns || row >= field.rows ? outside : values[row * field.columns + column];
   const fx = x - i;
   const fy = y - j;
   const bottom = at(i, j) * (1 - fx) + at(i + 1, j) * fx;
@@ -937,10 +1114,11 @@ export function fieldDistance(field: OutlineField, a: number, b: number) {
 
 /**
  * Rasterizes the closed outline and measures every inside cell's distance to it with an exact
- * Euclidean distance transform. An outline that encloses almost no area is measured as a line
- * instead: the field is `thickness` minus the distance to the line. With `base` set, the outline
- * closes straight down from its ends to that height and along it, and the outline below that height
- * plus a small band does not count as an edge, so the distances stay large down to the base.
+ * Euclidean distance transform, and every outside cell's distance to the fill for the signed field.
+ * An outline that encloses almost no area is measured as a line instead: the field is `thickness`
+ * minus the distance to the line. With `base` set, the outline closes straight down from its ends to
+ * that height and along it, and the outline below that height plus a small band does not count as an
+ * edge, so the distances stay large down to the base.
  */
 export function outlineField(outline: [number, number][], thickness: number, base?: number): OutlineField {
   const closed: [number, number][] =
@@ -956,11 +1134,12 @@ export function outlineField(outline: [number, number][], thickness: number, bas
   const bs = outline.map(([, b]) => b);
   const [minA, maxA, minB, maxB] = [Math.min(...as), Math.max(...as), Math.min(...bs), Math.max(...bs)];
   const cell = Math.max(maxA - minA + widen * 2, maxB - minB + widen * 2, thickness) / FIELD_CELLS;
-  const pad = widen + cell * 2;
+  const pad = widen + Math.max(cell * 2, Math.min(OUTLINE_MARGIN, cell * 32));
   const columns = Math.ceil((maxA - minA + pad * 2) / cell) + 1;
   const rows = Math.ceil((maxB - minB + pad * 2) / cell) + 1;
   const origin: [number, number] = [minA - pad, minB - pad];
   const distances = new Float32Array(columns * rows);
+  const signed = new Float32Array(columns * rows);
 
   if (encloses) {
     const inside = fillPolygon(closed, columns, rows, origin, cell);
@@ -975,9 +1154,11 @@ export function outlineField(outline: [number, number][], thickness: number, bas
     }
 
     const squared = distanceTransform(edge, columns, rows);
+    const outside = distanceTransform(inside, columns, rows);
     for (let index = 0; index < distances.length; index++) {
       // A cell next to the edge sits about half a cell from the outline itself.
       distances[index] = inside[index] ? Math.max(0, Math.sqrt(squared[index]) - 0.5) * cell : 0;
+      signed[index] = inside[index] ? distances[index] : -Math.max(0, Math.sqrt(outside[index]) - 0.5) * cell;
     }
   } else {
     const line = new Uint8Array(columns * rows);
@@ -995,7 +1176,8 @@ export function outlineField(outline: [number, number][], thickness: number, bas
 
     const squared = distanceTransform(line, columns, rows);
     for (let index = 0; index < distances.length; index++) {
-      distances[index] = Math.max(0, widen - Math.sqrt(squared[index]) * cell);
+      signed[index] = widen - Math.sqrt(squared[index]) * cell;
+      distances[index] = Math.max(0, signed[index]);
     }
   }
 
@@ -1004,7 +1186,7 @@ export function outlineField(outline: [number, number][], thickness: number, bas
     deepest = Math.max(deepest, distance);
   }
 
-  return { columns, rows, cell, origin, distances, deepest };
+  return { columns, rows, cell, origin, distances, signed, deepest };
 }
 
 /** Even-odd fill of a closed polygon at cell centers, one scanline per row. */
