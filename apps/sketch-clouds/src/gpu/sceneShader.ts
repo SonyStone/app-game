@@ -104,7 +104,7 @@ const G_FORWARD = 0.8;
 const G_BACK = -0.3;
 const BACK_WEIGHT = 0.2;
 const FOG_HEIGHT = 600.0;
-const EROSION = 0.5;
+const EROSION = 0.35;
 
 /** The point in the cloud's volume cube, where [-1, 1]³ is the baked box. */
 fn volumeOf(cloud: Cloud, p: vec3f) -> vec3f {
@@ -112,10 +112,11 @@ fn volumeOf(cloud: Cloud, p: vec3f) -> vec3f {
 }
 
 /**
- * Density in [0, 1] at volume point \`v\`, which must lie in the cube. The baked shape has a soft
- * edge; the tiling detail noise erodes it, creases first, which carves detail much finer than the
- * baked voxels: cauliflower puffs where the cloud is dense, ragged wisps where it is thin, as on its
- * fringes and while it condenses. Erosion only lowers density, so the majorants stay valid.
+ * Density in [0, 1] at volume point \`v\`, which must lie in the cube. The baked shape already has
+ * its lobes (see \`bakeShader\`) and a broad soft edge; the tiling detail noise only erodes that edge
+ * a little, creases first, with residual detail finer than the baked voxels: billowy on a grown
+ * cloud, ragged wisps while it condenses. The core, where the bake saturates, is left whole. Erosion
+ * only lowers density, so the majorants stay valid.
  */
 fn densityAt(cloud: Cloud, v: vec3f) -> f32 {
   let base = bakedAt(cloud, v, 0.0);
@@ -124,12 +125,12 @@ fn densityAt(cloud: Cloud, v: vec3f) -> f32 {
   }
 
   let noise = textureSampleLevel(detailNoise, repeatSampler, v * cloud.detail, 0.0).rg;
-  let detail = mix(noise.g, noise.r, smoothstep(0.25, 0.75, base));
+  let detail = mix(noise.g, noise.r, smoothstep(0.3, 1.0, cloud.condensation));
   let erosion = (1.0 - detail) * EROSION;
   return saturate((base - erosion) / (1.0 - erosion)) * cloud.condensation;
 }
 
-/** The baked density blurred over about four voxels: high in creases and inside, lower on puff tops. */
+/** The baked density blurred over about four voxels: high in creases and inside, lower on lobe tops. */
 fn enclosureAt(cloud: Cloud, v: vec3f) -> f32 {
   return bakedAt(cloud, v, 2.0);
 }

@@ -22,14 +22,15 @@ struct Cube {
 }
 
 /**
- * A cloud's sphere in world space; \`strength\` is how far it has condensed, \`level\` its level in
- * the hierarchy and \`base\` the world height of its cloud's base, which cuts it.
+ * A sphere of a cloud's support in world space; \`strength\` is how far it has condensed, \`head\` 1
+ * for one of the cloud's heads and 0 for its body, and \`base\` the world height of its cloud's base,
+ * which cuts it.
  */
 struct Sphere {
   center: vec3f,
   radius: f32,
   strength: f32,
-  level: f32,
+  head: f32,
   base: f32,
   _pad0: f32,
 }
@@ -156,7 +157,7 @@ struct SphereVertex {
   @builtin(position) position: vec4f,
   @location(0) disc: vec2f,
   @location(1) strength: f32,
-  @location(2) level: f32,
+  @location(2) head: f32,
   @location(3) center: vec3f,
   @location(4) radius: f32,
   @location(5) base: f32,
@@ -172,7 +173,7 @@ fn sphereVertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) ins
   out.position = clipOf(p);
   out.disc = disc;
   out.strength = sphere.strength;
-  out.level = sphere.level;
+  out.head = sphere.head;
   out.center = sphere.center;
   out.radius = sphere.radius;
   out.base = sphere.base;
@@ -197,18 +198,9 @@ fn sphereFragment(in: SphereVertex) -> @location(0) vec4f {
   let lit = 0.45 + 0.55 * max(dot(normal, frame.sunDirection), 0.0);
   let rim = pow(1.0 - toward, 2.0);
   let alpha = (0.05 + 0.4 * rim) * in.strength * smoothstep(1.0, 0.94, sqrt(r2));
-  return vec4f(levelColor(in.level) * lit * alpha, alpha);
-}
-
-/** The tint of a hierarchy level: orange for the towers and their domes, then yellow, green and blue for the finest puffs. */
-fn levelColor(level: f32) -> vec3f {
-  var colors = array<vec3f, 4>(
-    vec3f(1.0, 0.62, 0.35),
-    vec3f(1.0, 0.92, 0.45),
-    vec3f(0.5, 1.0, 0.55),
-    vec3f(0.45, 0.8, 1.0)
-  );
-  return colors[min(u32(level), 3u)];
+  // Orange for the body (towers, their domes and the fillers), yellow for the heads.
+  let tint = select(vec3f(1.0, 0.62, 0.35), vec3f(1.0, 0.92, 0.45), in.head > 0.5);
+  return vec4f(tint * lit * alpha, alpha);
 }
 
 /** Clip position of world point \`p\` for the frame's camera; depth runs from the near plane outward. */

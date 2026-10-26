@@ -160,7 +160,7 @@ export function createDebugView(
           count * 8
         );
         data[count * 8 + 4] = t * t * (3 - 2 * t);
-        data[count * 8 + 5] = cloud.shape.levels[i / 4];
+        data[count * 8 + 5] = cloud.shape.heads[i / 4];
         data[count * 8 + 6] = base;
       }
     }
