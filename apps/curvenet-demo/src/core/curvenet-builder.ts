@@ -16,8 +16,6 @@ export type RingSpec = {
   reference: Vec3;
   /** Angles of the knots around each ring, in degrees, in order around the ring. */
   angles: number[];
-  /** Keeps only the arc of each ring from the first angle to the last, rather than the closed loop. */
-  open?: boolean;
   /** Indices into `angles` that get meridians; all of them when left out. */
   meridians?: number[];
   /** 0 for a knot that follows the rig rigidly, 1 for the wobbliest. */
@@ -52,7 +50,6 @@ export type KnotInfo = {
  * A meridian that runs into an irregular vertex or another curve is dropped.
  *
  * @param blocked Vertices no curve may use, such as pinned ones.
- * @throws Error when some ring has no edge loop near it.
  */
 export function buildCurvenet(mesh: TriMesh, specs: RingSpec[], blocked: Iterable<number> = []) {
   const loops = createEdgeLoops(mesh);
@@ -76,45 +73,58 @@ export function buildCurvenet(mesh: TriMesh, specs: RingSpec[], blocked: Iterabl
   };
 
   for (const spec of specs) {
-    const frames = spec.rings.map((t) => chainFrame(spec.chain, t));
+    const allFrames = spec.rings.map((t) => chainFrame(spec.chain, t));
     const reference = (axis: Vec3) => normalize(sub(spec.reference, scale(axis, dot(spec.reference, axis))));
-    const angleOf = (r: number, v: number) => {
-      const { center, axis } = frames[r]!;
+    /** Angle of a vertex around the chain at a ring, in degrees, from the reference direction. */
+    const angleAt = (center: Vec3, axis: Vec3, v: number) => {
       const d = sub(read(mesh.positions, v), center);
       const ref = reference(axis);
       return (Math.atan2(dot(cross(ref, d), axis), dot(ref, d)) * 180) / Math.PI;
     };
-    const middleAngle = spec.open ? (spec.angles[0]! + spec.angles[spec.angles.length - 1]!) / 2 : spec.angles[0]!;
+    // Rings: at each level, the edge loop across the chain where a ray from
+    // it leaves the surface; closed where the mesh has one, else the longest
+    // arc, and then more arcs from the other sides the first one missed, since
+    // loops often break where limbs join or along a seam. A level with no
+    // loop at all is left out.
+    const found = allFrames.flatMap(({ center, axis }) => {
+      const arcs: { path: number[]; closed: boolean }[] = [];
+      const covered = (angle: number) =>
+        arcs.some((arc) => arc.closed || arc.path.some((v) => angleGap(angleAt(center, axis, v), angle) < ANGLE_TOLERANCE));
 
-    // Rings: the edge loop across the chain nearest where it leaves the surface.
-    const ringPaths = frames.map(({ center, axis }, r) => {
-      const direction = rotateAbout(reference(axis), axis, (middleAngle * Math.PI) / 180);
-      const hit = castRay(mesh, center, direction);
+      for (const angle of [spec.angles[0]!, ...SIDE_ANGLES.map((x) => spec.angles[0]! + x)]) {
+        if (covered(angle)) {
+          continue;
+        }
 
-      if (!hit) {
-        throw new Error(`${spec.name}, ring ${r}: the chain is not inside the mesh`);
+        const direction = rotateAbout(reference(axis), axis, (angle * Math.PI) / 180);
+        const hit = castRay(mesh, center, direction);
+        const ring = hit && loops.ringAround(hit, center, axis, (v) => !used.has(v));
+
+        if (ring) {
+          ring.path.forEach((v) => used.add(v));
+          arcs.push(ring);
+        }
       }
 
-      const ring = loops.ringAround(hit, center, axis, (v) => !used.has(v), spec.open ?? false);
-
-      if (!ring) {
-        throw new Error(`${spec.name}, ring ${r}: no edge loop across the chain near ${hit.map((x) => x.toFixed(2)).join(', ')}`);
-      }
-
-      ring.path.forEach((v) => used.add(v));
-      return ring;
+      return arcs.length > 0 ? [{ frame: { center, axis }, arcs }] : [];
     });
+    const frames = found.map((f) => f.frame);
+    const levels = found.map((f) => f.arcs);
+    const angleOf = (r: number, v: number) => angleAt(frames[r]!.center, frames[r]!.axis, v);
 
+    /** The vertex of a level nearest an angle, or undefined when none of its arcs reach it. */
     const nearestOnRing = (r: number, angle: number) => {
-      let best = ringPaths[r]!.path[0]!;
+      let best: number | undefined;
       let bestError = Infinity;
 
-      for (const v of ringPaths[r]!.path) {
-        const e = Math.abs(((angleOf(r, v) - angle + 540) % 360) - 180);
+      for (const arc of levels[r]!) {
+        for (const v of arc.path) {
+          const e = angleGap(angleOf(r, v), angle);
 
-        if (e < bestError) {
-          bestError = e;
-          best = v;
+          if (e < bestError && (arc.closed || e < ANGLE_TOLERANCE)) {
+            bestError = e;
+            best = v;
+          }
         }
       }
 
@@ -125,10 +135,20 @@ export function buildCurvenet(mesh: TriMesh, specs: RingSpec[], blocked: Iterabl
     // the next ring, whose knot it places.
     const meridianWalks = spec.angles.map(() => [] as number[][]);
     const knotOfRing = frames.map(() => new Map<number, number>());
-    spec.angles.forEach((angle, a) => knotOfRing[0]!.set(a, nearestOnRing(0, angle)));
+    const place = (r: number, a: number, angle: number) => {
+      const v = nearestOnRing(r, angle);
+
+      if (v !== undefined) {
+        knotOfRing[r]!.set(a, v);
+      }
+    };
+
+    if (frames.length > 0) {
+      spec.angles.forEach((angle, a) => place(0, a, angle));
+    }
 
     for (let r = 0; r + 1 < frames.length; r++) {
-      const target = new Set(ringPaths[r + 1]!.path);
+      const target = new Set(levels[r + 1]!.flatMap((arc) => arc.path));
       const up = normalize(sub(frames[r + 1]!.center, frames[r]!.center));
 
       spec.angles.forEach((_, a) => {
@@ -136,7 +156,8 @@ export function buildCurvenet(mesh: TriMesh, specs: RingSpec[], blocked: Iterabl
           return;
         }
 
-        const walk = loops.walkToward(knotOfRing[r]!.get(a)!, up, target, used);
+        const from = knotOfRing[r]!.get(a);
+        const walk = from === undefined ? null : loops.walkToward(from, up, target, used);
 
         if (walk) {
           walk.slice(1, -1).forEach((v) => used.add(v));
@@ -148,35 +169,47 @@ export function buildCurvenet(mesh: TriMesh, specs: RingSpec[], blocked: Iterabl
       // Knots no meridian placed go where their angle says.
       spec.angles.forEach((angle, a) => {
         if (!knotOfRing[r + 1]!.has(a)) {
-          knotOfRing[r + 1]!.set(a, nearestOnRing(r + 1, angle));
+          place(r + 1, a, angle);
         }
       });
     }
 
-    ringPaths.forEach((ring, r) => {
-      const kept = spec.angles.map((angle, a) => ({ angle, a }));
-      const ids = kept.map(({ angle, a }) => {
-        const vertex = knotOfRing[r]!.get(a)!;
-        const { center, axis } = frames[r]!;
-        const d = sub(read(mesh.positions, vertex), center);
-        return addKnot(vertex, {
-          part: spec.name,
-          ring: r,
-          meridian: a,
-          softness: spec.softness(r, angle),
-          outward: normalize(sub(d, scale(axis, dot(d, axis))))
+    levels.forEach((arcs, r) => {
+      for (const ring of arcs) {
+        const onArc = new Set(ring.path);
+        const kept = spec.angles.flatMap((angle, a) => {
+          const vertex = knotOfRing[r]!.get(a);
+          return vertex !== undefined && onArc.has(vertex) ? [{ angle, a, vertex }] : [];
         });
-      });
-      const curve = ringCurve(ring.path, ring.closed, ids, knotVertices);
+        const path = ring.path;
 
-      // The arc an open ring drops is free again.
-      ring.path.forEach((v) => {
-        if (!curve.vertices.includes(v)) {
-          used.delete(v);
+        // A closed ring needs three knots for its spline to go round; an arc
+        // ends at knots.
+        const extra = ring.closed ? [0, 1, 2].map((i) => path[Math.floor((i * path.length) / 3)]!) : [path[0]!, path[path.length - 1]!];
+
+        for (const vertex of extra) {
+          if (ring.closed && kept.length >= 3) {
+            break;
+          }
+
+          if (!kept.some((k) => k.vertex === vertex)) {
+            kept.push({ angle: angleOf(r, vertex), a: -1, vertex });
+          }
         }
-      });
 
-      curves.push(curve);
+        const ids = kept.map(({ angle, a, vertex }) => {
+          const { center, axis } = frames[r]!;
+          const d = sub(read(mesh.positions, vertex), center);
+          return addKnot(vertex, {
+            part: spec.name,
+            ring: r,
+            meridian: a,
+            softness: spec.softness(r, angle),
+            outward: normalize(sub(d, scale(axis, dot(d, axis))))
+          });
+        });
+        curves.push(ringCurve(ring.path, ring.closed, ids, knotVertices));
+      }
     });
 
     // Consecutive walks of one meridian join into one open curve through its knots.
@@ -353,39 +386,42 @@ function createEdgeLoops(mesh: TriMesh) {
   return {
     /**
      * The edge loop through a vertex near `hit` that runs across `axis`:
-     * closed, or with `open` an arc that may end at irregular vertices, in
-     * either case staying within reach of the ring's plane.
+     * closed where the mesh has such a loop, else the longest arc ending at
+     * irregular vertices; in either case staying within reach of the ring's plane.
      */
-    ringAround(hit: Vec3, center: Vec3, axis: Vec3, allowed: (v: number) => boolean, open: boolean) {
+    ringAround(hit: Vec3, center: Vec3, axis: Vec3, allowed: (v: number) => boolean) {
       const seeds = [...neighbours.keys()]
         .filter(allowed)
         .sort((x, y) => length(sub(read(positions, x), hit)) - length(sub(read(positions, y), hit)))
         .slice(0, SEED_COUNT);
       const stop = (v: number) => !allowed(v) || Math.abs(dot(sub(read(positions, v), center), axis)) > MAX_DRIFT;
+      let bestArc: number[] = [];
 
       for (const seed of seeds) {
         const across = [...quadNeighbours[seed]!].sort(
           (x, y) => Math.abs(dot(direction(seed, x), axis)) - Math.abs(dot(direction(seed, y), axis))
-        )[0]!;
-        const forward = walk(seed, across, stop);
+        )[0];
 
-        if (forward.closed) {
-          return forward;
-        }
-
-        if (!open) {
+        if (across === undefined) {
           continue;
         }
 
-        const backward = walk(seed, opposite(seed, across), stop);
+        const forward = walk(seed, across, stop);
+
+        if (forward.closed && forward.path.length >= MIN_ARC) {
+          return forward;
+        }
+
+        const back = opposite(seed, across);
+        const backward = back >= 0 ? walk(seed, back, stop) : { path: [seed] };
         const path = [...backward.path.slice(1).reverse(), ...forward.path];
 
-        if (path.length >= MIN_ARC) {
-          return { path, closed: false };
+        if (path.length > bestArc.length) {
+          bestArc = path;
         }
       }
 
-      return null;
+      return bestArc.length >= MIN_ARC ? { path: bestArc, closed: false } : null;
     },
 
     /** The edge loop from `from` leaving most nearly along `up`, until it reaches a vertex of `target`. */
@@ -427,6 +463,17 @@ const SEED_COUNT = 80;
 
 /** How far a ring loop may stray from its plane, in metres, before it is taken for a different loop. */
 const MAX_DRIFT = 0.3;
+
+/** Where else around a ring arcs are looked for, in degrees from its first angle, when the first loop does not close. */
+const SIDE_ANGLES = [180, 90, -90];
+
+/** Difference between two angles in degrees, from 0 to 180. */
+function angleGap(a: number, b: number) {
+  return Math.abs(((a - b + 540) % 360) - 180);
+}
+
+/** How far from its angle a knot on an open arc may sit, in degrees. */
+const ANGLE_TOLERANCE = 25;
 
 /** Shortest open arc accepted as a ring, in vertices. */
 const MIN_ARC = 8;
