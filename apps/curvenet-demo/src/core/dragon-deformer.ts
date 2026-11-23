@@ -1,7 +1,8 @@
 import type { BonePose, Dragon } from './dragon';
-import type { DragonKnot } from './dragon-curves';
+import type { DragonCurvenet, DragonKnot } from './dragon-curves';
 import { dualQuaternionSkin, rotate } from './dragon-rig';
 import { read } from './mesh-build';
+import type { PinnedPose } from './profile-mover';
 import { add, scale, sub, type Vec3 } from './vec3';
 
 /** The belly control's push on a knot at rest, along its normal, strongest on the front middle of the belly. */
@@ -15,19 +16,53 @@ export function bellyOffset(knot: DragonKnot, rest: Vec3, belly: number): Vec3 {
 }
 
 /**
- * All welded vertices of the posed dragon: the curve-shaped rest body posed by
- * dual quaternion skinning, and every other piece either skinned with its own
- * bones or carried rigidly by its anchor vertices on the body (the best-fit
- * rotation of the anchors, Horn's method, plus their centroid's move).
+ * Poses the pinned extremities (hands, feet, wings, eyes) for the Profile
+ * Mover's boundary conditions: position and 3×3 rotation gradient per pinned
+ * vertex from the dragon's rig.
  */
-export function poseShapedDragon(dragon: Dragon, shaped: Float64Array, transforms: BonePose, rotations: Quat[]): Float64Array {
+export function pinnedExtremityPose(curvenet: DragonCurvenet, transforms: BonePose): PinnedPose {
+  const pinned = curvenet.net.pinned ?? [];
+  const positions = new Float64Array(pinned.length * 3);
+  const gradients = new Float64Array(pinned.length * 9);
+
+  for (let i = 0; i < pinned.length; i++) {
+    const v = pinned[i]!;
+    const { point, rotation } = dualQuaternionSkin(curvenet.skin, v, transforms, read(curvenet.net.positions, v));
+    positions.set(point, i * 3);
+    gradients.set(rotation, i * 9);
+  }
+
+  return { positions, gradients };
+}
+
+/**
+ * Assembles all welded vertices of the dragon directly from the Profile
+ * Mover's posed cut-mesh positions (no skinning on the body itself): original
+ * body vertices are copied straight out of the solver result, and loose pieces
+ * (spikes, teeth, claws) ride rigidly on their anchor body vertices via Horn's
+ * best-fit rotation, while rigid-bone pieces (wings, eyes) follow their bones.
+ */
+export function assembleDragonFromCurvenet(
+  dragon: Dragon,
+  curvenet: DragonCurvenet,
+  solvedCutPositions: Float64Array,
+  transforms: BonePose,
+  rotations: Quat[]
+): Float64Array {
   const out = new Float64Array(dragon.welded.length);
-  const body = new Float64Array(shaped.length);
+  const body = new Float64Array(dragon.body.positions.length);
 
   dragon.bodyToWelded.forEach((w, b) => {
-    const p = dualQuaternionSkin(dragon.skin, w, transforms, read(shaped, b)).point;
-    body.set(p, b * 3);
-    out.set(p, w * 3);
+    const c = curvenet.bodyVertexInCut[b]!;
+    const x = solvedCutPositions[c * 3]!;
+    const y = solvedCutPositions[c * 3 + 1]!;
+    const z = solvedCutPositions[c * 3 + 2]!;
+    body[b * 3] = x;
+    body[b * 3 + 1] = y;
+    body[b * 3 + 2] = z;
+    out[w * 3] = x;
+    out[w * 3 + 1] = y;
+    out[w * 3 + 2] = z;
   });
 
   dragon.passengers.forEach((piece, i) => {
@@ -61,11 +96,11 @@ export function poseShapedDragon(dragon: Dragon, shaped: Float64Array, transform
 type Quat = [number, number, number, number];
 
 /** How far the belly control pushes the front of the belly at its fullest, in metres. */
-const BELLY_PUSH = 0.3;
+const BELLY_PUSH = 0.32;
 
 /** Height of the fullest part of the belly and how far up and down the push reaches, in metres. */
-const BELLY_HEIGHT = 0.85;
-const BELLY_REACH = 0.5;
+const BELLY_HEIGHT = 0.9;
+const BELLY_REACH = 0.55;
 
 function centroid(points: Vec3[]): Vec3 {
   return scale(

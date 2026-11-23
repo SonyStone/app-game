@@ -6,19 +6,19 @@ import s from './App.module.css';
 
 type Settings = Omit<DragonSettings, 'pose'>;
 
-/** Poses where linear blend skinning visibly loses shape. */
+/** Poses where Profile Mover vs linear blend skinning is immediately visible. */
 const POSES: [string, Partial<DragonPose>][] = [
-  ['Хвост узлом', { tailCurl: 1, tailSwing: 90 }],
-  ['Голова назад', { headTurn: 70, headNod: -35, lean: -25 }],
-  ['Руки вверх', { armsUp: 90, lean: 30 }],
-  ['Шаг', { step: 40, lean: 20 }]
+  ['Скрутка 120°', { twist: 120 }],
+  ['Хвост узлом', { tailCurl: 1, tailSwing: 90, tailTwist: 120 }],
+  ['Наклон и руки', { armsUp: 90, lean: 35 }],
+  ['Голова назад', { headTurn: 70, headNod: -35, lean: -25 }]
 ];
 
 /**
- * The dragon demo: OGL's "Snout" dragon with a few curves along its edge
- * loops that sculpt its shape on top of its own skinning, pulled by hand, by
- * the belly control, by their springs or drawn anew; next to the untouched
- * model under linear blend skinning.
+ * The dragon demo: OGL's "Snout" dragon articulated honestly by Pixar's
+ * Profile Mover from a clean anatomical curvenet cut into its body mesh, with
+ * direct curve/knot dragging, drawn curves, belly sculpting and spring jiggle,
+ * side by side with linear blend skinning.
  */
 export default function DragonDemo(props: { onModel: (model: Model) => void }) {
   const view = (<div class={s.view} />) as HTMLDivElement;
@@ -31,7 +31,8 @@ export default function DragonDemo(props: { onModel: (model: Model) => void }) {
     wireframe: false,
     jiggle: 0.7,
     animate: true,
-    drawing: false
+    drawing: false,
+    dragMode: 'curve'
   });
   const [pose, setPose] = createSignal<DragonPose>({ ...restDragonPose });
   let scene: DragonScene | undefined;
@@ -75,6 +76,16 @@ export default function DragonDemo(props: { onModel: (model: Model) => void }) {
     </button>
   );
 
+  const dragMode = (value: Settings['dragMode'], label: string) => (
+    <button
+      class={s.segment}
+      aria-pressed={settings().dragMode === value ? 'true' : 'false'}
+      onClick={() => changeSettings({ dragMode: value })}
+    >
+      {label}
+    </button>
+  );
+
   const percent = (x: number) => `${(x * 100).toFixed(1)} %`;
 
   return (
@@ -83,7 +94,7 @@ export default function DragonDemo(props: { onModel: (model: Model) => void }) {
       {stats() ? null : <div class={s.loading}>{error() ?? 'Загружаю дракона и строю его сетку кривых…'}</div>}
       {settings().mode === 'both' && stats() ? (
         <div class={s.labels}>
-          <span>Curvenet</span>
+          <span>Curvenet (Profile Mover)</span>
           <span>Скиннинг (LBS)</span>
         </div>
       ) : null}
@@ -91,9 +102,8 @@ export default function DragonDemo(props: { onModel: (model: Model) => void }) {
       <aside class={s.panel}>
         <ModelTabs model="dragon" onModel={props.onModel} />
         <p class={s.lead}>
-          Сетка кривых как у Pixar: кольца вокруг туловища, шеи, морды, хвоста и лап, линии вдоль них и овал на пузе —{' '}
-          {stats()?.curves ?? '…'} кривых, {stats()?.knots ?? '…'} узлов на пересечениях. Она лепит форму поверх скиннинга: потяни узел
-          или нарисуй свою кривую.
+          {stats()?.curves ?? '…'} кривых, {stats()?.knots ?? '…'} узлов на пересечениях: кольца по изогнутой оси тела и конечностей,
+          центральные линии спереди и сзади. Позу и лепку целиком строит Profile Mover.
         </p>
 
         <div class={`${s.segmented} ${s.segmented3}`} role="radiogroup" aria-label="Деформер">
@@ -103,20 +113,24 @@ export default function DragonDemo(props: { onModel: (model: Model) => void }) {
         </div>
 
         <section class={s.group}>
-          <h2 class={s.groupTitle}>Кривые</h2>
+          <h2 class={s.groupTitle}>Управление кривыми</h2>
+          <div class={s.segmented} role="radiogroup" aria-label="Режим захвата">
+            {dragMode('curve', 'Тянуть кривую')}
+            {dragMode('knot', 'Один узел')}
+          </div>
           <button
             class={s.reset}
             aria-pressed={settings().drawing ? 'true' : 'false'}
             onClick={() => changeSettings({ drawing: !settings().drawing, mode: settings().mode === 'lbs' ? 'both' : settings().mode })}
           >
-            {settings().drawing ? 'Готово, вращать камеру' : 'Нарисовать кривую'}
+            {settings().drawing ? 'Готово, вращать камеру' : 'Нарисовать свою кривую'}
           </button>
           <div class={s.buttons}>
             <button class={s.reset} disabled={!stats()?.drawn} onClick={() => scene?.removeDrawn()}>
               Убрать нарисованные
             </button>
             <button class={s.reset} onClick={() => scene?.resetKnots()}>
-              Вернуть узлы
+              Сбросить лепку
             </button>
           </div>
         </section>
@@ -138,6 +152,7 @@ export default function DragonDemo(props: { onModel: (model: Model) => void }) {
             <input type="checkbox" checked={settings().animate} onChange={(e) => changeSettings({ animate: e.currentTarget.checked })} />
             Анимация из примера OGL
           </label>
+          <Slider label="Скручивание" unit="°" min={-150} max={150} value={pose().twist} onInput={(twist) => changePose({ twist })} />
           <Slider label="Наклон корпуса" unit="°" min={-30} max={45} value={pose().lean} onInput={(lean) => changePose({ lean })} />
           <Slider label="Поворот головы" unit="°" min={-70} max={70} value={pose().headTurn} onInput={(headTurn) => changePose({ headTurn })} />
           <Slider label="Кивок" unit="°" min={-35} max={35} value={pose().headNod} onInput={(headNod) => changePose({ headNod })} />
@@ -208,8 +223,7 @@ export default function DragonDemo(props: { onModel: (model: Model) => void }) {
         </dl>
 
         <p class={s.hint}>
-          Клик по узлу — стрелки, тяни прямо во время анимации. «Нарисовать кривую» — проведи линию по дракону, она ляжет на
-          ближайшие рёбра, и за её узлы тоже можно тянуть. Клик по телу — тычок. Модель и анимация — пример skinning из OGL.
+          Хватай любую кривую или узел прямо мышью и тяни — форма меняется на ходу даже во время анимации. Клик по телу — тычок.
         </p>
       </aside>
     </div>

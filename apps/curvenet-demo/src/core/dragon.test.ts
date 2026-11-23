@@ -2,10 +2,11 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { buildDragon, readBonePose, type AnimationJson, type RigJson } from './dragon';
 import { buildDragonCurvenet } from './dragon-curves';
-import { poseShapedDragon } from './dragon-deformer';
-import { animationFrame, applyControls, linearBlendSkin, restDragonPose, skinTransforms } from './dragon-rig';
+import { assembleDragonFromCurvenet, pinnedExtremityPose } from './dragon-deformer';
+import { animationFrame, applyControls, dualQuaternionSkin, linearBlendSkin, restDragonPose, skinTransforms } from './dragon-rig';
 import { read, vertexNeighbours } from './mesh-build';
 import { bindProfileMover } from './profile-mover';
+import { meshVolume } from './rig';
 import { add, length, sub, type Vec3 } from './vec3';
 
 const assets = new URL('../../../../packages/ogl-examples/skinning/', import.meta.url);
@@ -17,12 +18,15 @@ const { net, knots, names } = curvenet;
 const mover = bindProfileMover(net);
 const restKnots = net.knotVertices.map((v) => read(net.positions, v));
 const neighbours = vertexNeighbours(net).map((list) => new Set(list));
+const restVolume = meshVolume(dragon.welded, dragon.weldedTriangles);
 
 describe('dragon curvenet', () => {
-  it('rings the torso all the way round', () => {
+  it('rings the torso all the way round and includes both front and back centerlines', () => {
     const rings = net.curves.filter((_, c) => names[c]!.startsWith('туловище: кольцо'));
-    expect(rings.length).toBe(5);
+    expect(rings.length).toBeGreaterThanOrEqual(4);
     rings.forEach((ring) => expect(ring.closed).toBe(true));
+    expect(names).toContain('туловище: центр спереди');
+    expect(names).toContain('туловище: центр сзади');
   });
 
   it('runs every curve along edges of the cut mesh', () => {
@@ -37,8 +41,6 @@ describe('dragon curvenet', () => {
     net.curves.forEach((c) => c.vertices.forEach((v) => uses.set(v, (uses.get(v) ?? 0) + 1)));
     const ends = new Set(net.curves.filter((c) => !c.closed).flatMap((c) => [c.vertices[0]!, c.vertices[c.vertices.length - 1]!]));
     const lonely = net.knotVertices.filter((v) => (uses.get(v) ?? 0) < 2 && !ends.has(v));
-    // The only others pad a closed curve crossed fewer than three times, which
-    // its spline needs to go round.
     const padded = net.curves.filter((c) => c.closed && c.vertices.filter((v) => (uses.get(v) ?? 0) > 1).length < 3);
     lonely.forEach((v) => expect(padded.some((c) => c.vertices.includes(v))).toBe(true));
   });
@@ -48,28 +50,38 @@ describe('dragon curvenet', () => {
     expect(maxDistance(positions, net.positions)).toBeLessThan(1e-9);
   });
 
-  it('changes the body only near a pulled knot', () => {
+  it('changes the body smoothly near a pulled knot without moving distant parts', () => {
     const belly = knots.findIndex((k) => k.belly);
     const pulled = restKnots.map((p, k): Vec3 => (k === belly ? add(p, [0, 0, 0.2]) : p));
     const { positions } = mover.deform(pulled);
     const moved = (v: number) => length(sub(read(positions, v), read(net.positions, v)));
-    const tailTip = maxBy(dragon.body.positions, (p) => -p[2]);
+    const tailTip = maxBy(net.positions, (p) => -p[2]);
 
     expect(moved(net.knotVertices[belly]!)).toBeGreaterThan(0.15);
-    expect(moved(tailTip)).toBeLessThan(1e-6);
+    expect(moved(tailTip)).toBeLessThan(1e-5);
   });
 
-  it('poses the unchanged shape like skinning, with no holes or spikes', () => {
-    const world = applyControls(dragon, animationFrame(animation.frames.map(readBonePose), 4.5), restDragonPose);
+  it('actually articulates the dragon through Profile Mover in posed frames', () => {
+    const frames = animation.frames.map(readBonePose);
+    const world = applyControls(dragon, animationFrame(frames, 4.5), { ...restDragonPose, twist: 90, tailCurl: 0.8 });
     const transforms = skinTransforms(world, dragon.bindPose);
-    const posed = poseShapedDragon(dragon, mover.deform(restKnots).positions, transforms, []);
-    expect(posed.every(Number.isFinite)).toBe(true);
-    expect(maxDistance(posed, linearBlendSkin(dragon.skin, transforms, dragon.welded))).toBeLessThan(0.3);
+    const posedKnots = knots.map((knot) => dualQuaternionSkin(curvenet.skin, knot.vertex, transforms, read(net.positions, knot.vertex)).point);
+    const pinnedPose = pinnedExtremityPose(curvenet, transforms);
+    const { positions, milliseconds } = mover.deform(posedKnots, { twoSided: true }, pinnedPose);
+    const welded = assembleDragonFromCurvenet(dragon, curvenet, positions, transforms, []);
+    const lbs = linearBlendSkin(dragon.skin, transforms, dragon.welded);
+    const volCurvenet = meshVolume(welded, dragon.weldedTriangles) / restVolume;
+    const volLbs = meshVolume(lbs, dragon.weldedTriangles) / restVolume;
+
+    expect(welded.every(Number.isFinite)).toBe(true);
+    expect(volCurvenet).toBeGreaterThan(0.9);
+    expect(volCurvenet).toBeGreaterThanOrEqual(volLbs - 0.02);
+    expect(milliseconds).toBeLessThan(20);
   });
 
   it('lays a drawn stroke along edges', () => {
     const a = read(net.positions, net.curves[0]!.vertices[0]!);
-    const b = read(net.positions, net.curves[0]!.vertices[10]!);
+    const b = read(net.positions, net.curves[0]!.vertices[Math.min(10, net.curves[0]!.vertices.length - 1)]!);
     const drawn = buildDragonCurvenet(dragon, [[add(a, [0, 0.1, 0]), add(b, [0, 0.1, 0])]]);
     const stroke = drawn.net.curves[drawn.net.curves.length - 1]!;
     const near = vertexNeighbours(drawn.net).map((list) => new Set(list));

@@ -9,12 +9,16 @@ export type DragonPose = {
   headNod: number;
   /** Upper body leaning forward (positive) or back. */
   lean: number;
+  /** Upper body twisting around the spine, where LBS collapses into a candy wrapper. */
+  twist: number;
   /** Both arms raised. */
   armsUp: number;
   /** Tail curled up (positive) or down, spread over its three bones. */
   tailCurl: number;
   /** Tail swung sideways. */
   tailSwing: number;
+  /** Tail twisted around its own axis. */
+  tailTwist: number;
   /** Legs swung forward and back in opposite directions. */
   step: number;
   /** Belly pushed out, 0 to 1. Moves curvenet knots only; skinning cannot show it. */
@@ -25,9 +29,11 @@ export const restDragonPose: DragonPose = {
   headTurn: 0,
   headNod: 0,
   lean: 0,
+  twist: 0,
   armsUp: 0,
   tailCurl: 0,
   tailSwing: 0,
+  tailTwist: 0,
   step: 0,
   belly: 0
 };
@@ -68,6 +74,11 @@ export function applyControls(dragon: Dragon, world: BonePose, pose: DragonPose)
   };
   const deg = (axis: Vec3, degrees: number) => axisAngle(axis, (degrees * Math.PI) / 180);
 
+  if (pose.twist !== 0) {
+    rotateGroup(MID_AND_UPPER, 'spine_2_C_1', deg([0, 1, 0], pose.twist * 0.45));
+    rotateGroup(UPPER_BODY, 'spine_3_L_1', deg([0, 1, 0], pose.twist * 0.55));
+  }
+
   rotateGroup(UPPER_BODY, 'spine_2_C_1', deg([1, 0, 0], pose.lean));
   rotateGroup(HEAD, 'head_1_C_1', mulQuat(deg([0, 1, 0], pose.headTurn), deg([1, 0, 0], pose.headNod)));
 
@@ -79,7 +90,10 @@ export function applyControls(dragon: Dragon, world: BonePose, pose: DragonPose)
     rotateGroup(new RegExp(`^(leg_\\d|heel_1)_${side}_`), `leg_1_${side}_1`, deg([1, 0, 0], -sign * pose.step));
   }
 
-  const tail = mulQuat(deg([0, 1, 0], pose.tailSwing / 3), deg([1, 0, 0], pose.tailCurl * 35));
+  const tail = mulQuat(
+    deg([0, 0, 1], pose.tailTwist / 3),
+    mulQuat(deg([0, 1, 0], pose.tailSwing / 3), deg([1, 0, 0], pose.tailCurl * 35))
+  );
   rotateGroup(/^tail_[123]/, 'tail_1_C_1', tail);
   rotateGroup(/^tail_[23]/, 'tail_2_C_1', tail);
   rotateGroup(/^tail_3/, 'tail_3_C_1', tail);
@@ -158,7 +172,10 @@ export function linearBlendSkin(skin: SkinWeights, transforms: BonePose, rest: F
   return out;
 }
 
-/** Bones the upper-body lean carries. */
+/** Bones carried by the mid-spine twist. */
+const MID_AND_UPPER = /^(spine_[23]|belly|head|jaw|tongue|mouth|brow|nostril|eye|wing|arm|finger)/;
+
+/** Bones the upper-body lean and upper twist carry. */
 const UPPER_BODY = /^(spine_3|head|jaw|tongue|mouth|brow|nostril|eye|wing|arm|finger)/;
 
 /** Bones of the head and face. */

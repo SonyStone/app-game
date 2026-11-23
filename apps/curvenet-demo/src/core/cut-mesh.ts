@@ -7,10 +7,12 @@ export type Plane = { normal: Vec3; offset: number };
  * A triangle mesh that curves can be cut into, as the paper's cut-cell mesh
  * (de Goes et al. 2022, §4.1): slicing it with a plane inserts a vertex
  * wherever the plane crosses an edge and splits the triangles there, so the
- * slice becomes a polyline of mesh edges. Vertices keep their indices; new
- * ones are appended, carrying values interpolated along their edge (such as
- * skinning weights). Curves already cut in are kept up to date when a later
- * cut splits one of their edges, so where two cuts cross they share a vertex.
+ * slice becomes a polyline of mesh edges. Adjacent triangles outside `inRegion`
+ * that share a split edge are also subdivided so the mesh stays conformal with
+ * no T-junctions. Vertices keep their indices; new ones are appended, carrying
+ * values interpolated along their edge (such as skinning weights). Curves
+ * already cut in are kept up to date when a later cut splits one of their
+ * edges, so where two cuts cross they share a vertex.
  *
  * @param interpolate Makes the extra data of a vertex inserted at fraction
  *   `t` from `a` to `b`.
@@ -123,6 +125,43 @@ export function createCutMesh(positions: ArrayLike<number>, triangles: ArrayLike
           tris.splice(t * 3, 3, l, x, y);
           tris.push(x, a, b, x, b, y);
           link(x, y);
+        }
+      }
+
+      // Close any T-junctions on triangles outside `inRegion` whose edge was split.
+      if (crossing.size > 0) {
+        const afterCut = tris.length / 3;
+
+        for (let t = 0; t < afterCut; t++) {
+          const a = tris[t * 3]!;
+          const b = tris[t * 3 + 1]!;
+          const c = tris[t * 3 + 2]!;
+          const mab = crossing.get(key(a, b));
+          const mbc = crossing.get(key(b, c));
+          const mca = crossing.get(key(c, a));
+          const splits = (mab !== undefined ? 1 : 0) + (mbc !== undefined ? 1 : 0) + (mca !== undefined ? 1 : 0);
+
+          if (splits === 0) {
+            continue;
+          }
+
+          if (splits === 1) {
+            const [v0, v1, v2, m] = mab !== undefined ? [c, a, b, mab] : mbc !== undefined ? [a, b, c, mbc] : [b, c, a, mca!];
+            tris.splice(t * 3, 3, v0, v1, m);
+            tris.push(v0, m, v2);
+          } else if (splits === 2) {
+            const [lone, u, v, mu, mv] =
+              mab !== undefined && mca !== undefined
+                ? [a, b, c, mab, mca]
+                : mab !== undefined && mbc !== undefined
+                  ? [b, c, a, mbc, mab]
+                  : [c, a, b, mca!, mbc!];
+            tris.splice(t * 3, 3, lone, mu, mv);
+            tris.push(mu, u, v, mu, v, mv);
+          } else {
+            tris.splice(t * 3, 3, a, mab!, mca!);
+            tris.push(mab!, b, mbc!, mbc!, c, mca!, mab!, mbc!, mca!);
+          }
         }
       }
 
