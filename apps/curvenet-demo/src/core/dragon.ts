@@ -1,4 +1,4 @@
-import { buildCurvenet, type KnotInfo, type RingSpec, type SurfacePoint } from './curvenet-builder';
+import { buildCurvenet, type KnotInfo, type RingSpec } from './curvenet-builder';
 import { read, reorderCuthillMcKee } from './mesh-build';
 import type { CurvenetMesh } from './profile-mover';
 import { add, length, scale, sub, type Vec3 } from './vec3';
@@ -136,19 +136,6 @@ export function buildDragon(data: RigJson): Dragon {
   });
 
   const pinnedSet = new Set(pinned);
-  const dominantBone = (bodyVertex: number) => {
-    const w = bodyToWelded[bodyVertex]!;
-    let best = 0;
-
-    for (let k = 1; k < 4; k++) {
-      if (skin.weights[w * 4 + k]! > skin.weights[w * 4 + best]!) {
-        best = k;
-      }
-    }
-
-    return bones[skin.bones[w * 4 + best]!]!;
-  };
-  const onBones = (pattern: RegExp) => (v: number) => !pinnedSet.has(v) && pattern.test(dominantBone(v));
   const tip = (a: Vec3, b: Vec3, stretch: number) => add(b, scale(sub(b, a), stretch));
 
   const specs: RingSpec[] = [
@@ -162,8 +149,6 @@ export function buildDragon(data: RigJson): Dragon {
       reference: [0, 0, 1],
       angles: [-50, 0, 50],
       open: true,
-      meridians: [0, 2],
-      accept: onBones(/^(spine|belly)/),
       softness: (ring, angle) => (angle === 0 ? 0.95 : 0.6) * (ring <= 2 ? 1 : 0.6)
     },
     {
@@ -173,8 +158,6 @@ export function buildDragon(data: RigJson): Dragon {
       reference: [0, 0, 1],
       angles: [150, 180, 210],
       open: true,
-      meridians: [0, 2],
-      accept: onBones(/^(spine|belly)/),
       softness: () => 0.35
     },
     {
@@ -183,7 +166,6 @@ export function buildDragon(data: RigJson): Dragon {
       rings: [0.12, 0.36, 0.6, 0.82],
       reference: [0, 1, 0],
       angles: [0, 90, 180, 270],
-      accept: onBones(/^(tail|spine_1)/),
       softness: (ring) => 0.3 + 0.15 * ring
     },
     ...(['L', 'R'] as const).flatMap((side): RingSpec[] => [
@@ -193,7 +175,6 @@ export function buildDragon(data: RigJson): Dragon {
         rings: [0.3, 0.72],
         reference: [0, 0, 1],
         angles: [0, 90, 180, 270],
-        accept: onBones(/^leg/),
         softness: (ring) => (ring === 0 ? 0.35 : 0.15)
       },
       {
@@ -202,7 +183,6 @@ export function buildDragon(data: RigJson): Dragon {
         rings: [0.6, 0.86],
         reference: [0, 1, 0],
         angles: [0, 90, 180, 270],
-        accept: onBones(/^arm/),
         softness: () => 0.25
       }
     ])
@@ -241,7 +221,6 @@ export function buildDragon(data: RigJson): Dragon {
   return {
     body: { positions: body.positions, triangles: body.triangles, knotVertices: curvenet.knotVertices, curves: curvenet.curves, pinned },
     knots: curvenet.knots,
-    guides: curvenet.guides,
     bodyToWelded,
     welded: Float64Array.from(welded),
     weldedTriangles: Uint32Array.from(triangles),
@@ -260,8 +239,6 @@ export type Dragon = {
   body: CurvenetMesh & { pinned: number[] };
   /** One entry per knot of `body.knotVertices`. */
   knots: KnotInfo[];
-  /** Each curve as a smooth spline on the rest body surface, in the order of `body.curves`; what gets drawn. */
-  guides: SurfacePoint[][];
   /** Welded vertex of each body vertex. */
   bodyToWelded: Int32Array;
   /** Rest positions of all welded vertices, in metres. */

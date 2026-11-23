@@ -23,6 +23,9 @@ export function bindProfileMover(net: CurvenetMesh): ProfileMover {
   const pieces = splitCurves(net, rest);
   const knots = collectKnots(net, pieces, rest, normals);
   const restSamples = pieces.map((piece) => sampleCurve(piece, net, restKnots));
+  knots.forEach((knot) => {
+    knot.restTangent = entryTangent(knot.entries[0]!, restSamples);
+  });
   const restFrames = framesForPose(pieces, knots, restSamples);
   const restOffsets = pieces.map((piece, p) => piece.vertices.map((v, s) => sub(restSamples[p]![s]!, rest[v]!)));
   const pinned = net.pinned ?? [];
@@ -192,6 +195,12 @@ type KnotData = {
   angles: number[];
   /** Rest direction of entry 0, the reference for `angles`. */
   reference: Vec3;
+  /** Per corner (between entry i and i + 1), whether it spans more than a half turn at rest. */
+  reflex: boolean[];
+  /** Per corner, whether its runs leave nearly opposite each other at rest. */
+  straight: boolean[];
+  /** Rest direction of entry 0 along its spline, for carrying the rest normal where the curves give none. */
+  restTangent: Vec3;
   normal: Vec3;
 };
 
@@ -214,7 +223,11 @@ function collectKnots(net: CurvenetMesh, pieces: Piece[], rest: Vec3[], normals:
     const reference = directions[0]!;
     const raw = directions.map((d) => tangentAngle(reference, d, normal));
     const order = raw.map((_, i) => i).sort((a, b) => raw[a]! - raw[b]!);
-    return { vertex, entries: order.map((i) => entries[i]!), angles: order.map((i) => raw[i]!), reference, normal };
+    const angles = order.map((i) => raw[i]!);
+    const gaps = angles.map((a, i) => (i + 1 < angles.length ? angles[i + 1]! - a : Math.PI * 2 - a + angles[0]!));
+    const reflex = gaps.map((g) => g > Math.PI);
+    const straight = gaps.map((g) => angles.length > 2 && Math.abs(g - Math.PI) < STRAIGHT_CORNER);
+    return { vertex, entries: order.map((i) => entries[i]!), angles, reference, normal, reflex, straight, restTangent: reference };
   });
 
   knots.forEach((knot) =>
@@ -231,6 +244,9 @@ function collectKnots(net: CurvenetMesh, pieces: Piece[], rest: Vec3[], normals:
 
   return knots;
 }
+
+/** How far from a half turn a corner may be and still count as straight, in radians. */
+const STRAIGHT_CORNER = (35 * Math.PI) / 180;
 
 function neighbourAlong(piece: Piece, forward: boolean) {
   return forward ? piece.vertices[1]! : piece.vertices[piece.vertices.length - 2]!;
@@ -250,6 +266,15 @@ type PieceFrames = [SideFrame[], SideFrame[]];
 /** Normal and width on both sides of one run where it leaves a knot. */
 type EntryCorner = { nPlus: Vec3; nMinus: Vec3; wPlus: number; wMinus: number };
 
+function entryStep(e: KnotEntry, samples: Vec3[][]) {
+  const q = samples[e.piece]!;
+  return e.forward ? sub(q[1]!, q[0]!) : sub(q[q.length - 2]!, q[q.length - 1]!);
+}
+
+function entryTangent(e: KnotEntry, samples: Vec3[][]) {
+  return normalize(entryStep(e, samples));
+}
+
 function framesForPose(pieces: Piece[], knots: KnotData[], samples: Vec3[][]): PieceFrames[] {
   const corners = knots.map((knot) => knotCorners(knot, samples));
   return pieces.map((piece, p) => {
@@ -261,22 +286,31 @@ function framesForPose(pieces: Piece[], knots: KnotData[], samples: Vec3[][]): P
 
 /**
  * Normals and widths of every run at a knot, from the corners between
- * consecutive runs: m_i = t_i × t_i+1 normalized; a corner with parallel
- * tangents (a T-junction) borrows its neighbours. Left side of run i reads
+ * consecutive runs: m_i = t_i × t_i+1 normalized; a corner with nearly
+ * opposite tangents (a T-junction, or a ring passing straight through) borrows
+ * its neighbours, since its cross product then follows the curves' bend rather
+ * than the surface, and a corner wider than a half turn is flipped. Left side of run i reads
  * corner i, right side corner i − 1 (paper §3, "Normal & width at
  * intersections").
  */
 function knotCorners(knot: KnotData, samples: Vec3[][]): EntryCorner[] {
   const m = knot.entries.length;
   const segments = knot.entries.map((e) => {
-    const q = samples[e.piece]!;
-    const d = e.forward ? sub(q[1]!, q[0]!) : sub(q[q.length - 2]!, q[q.length - 1]!);
+    const d = entryStep(e, samples);
     return { t: normalize(d), l: length(d) };
   });
-  const corner = (i: number) => cross(segments[(i + m) % m]!.t, segments[(i + 1 + m) % m]!.t);
+  // Where the curves span no plane (a ring passing straight through, a curve
+  // ending), the rest normal turns with the first curve instead.
+  const fallback = () => transport(knot.normal, knot.restTangent, segments[0]!.t);
+  // A corner wider than a half turn (only possible with fewer than three
+  // runs) has its cross product pointing into the surface; flip it.
+  const corner = (i: number) => {
+    const j = (i + m) % m;
+    return scale(cross(segments[j]!.t, segments[(j + 1) % m]!.t), knot.reflex[j] ? -1 : 1);
+  };
   const cornerNormal = (i: number): Vec3 => {
-    const c = corner(i);
-    return length(c) > 1e-6 ? normalize(c) : normalize(add(corner(i + 1), corner(i - 1)));
+    const c = knot.straight[(i + m) % m] || m < 3 ? add(corner(i + 1), corner(i - 1)) : corner(i);
+    return length(c) > 1e-6 && !(m < 3 && knot.straight[(i + m) % m]) ? normalize(c) : fallback();
   };
 
   return segments.map((s, i) => ({
