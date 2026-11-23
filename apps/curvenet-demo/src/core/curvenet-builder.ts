@@ -1,3 +1,4 @@
+import { evalCatmullRom, spanCount } from './catmull-rom';
 import { guidedPath, read, vertexNeighbours, vertexNormals, type TriMesh } from './mesh-build';
 import type { CurveDef } from './profile-mover';
 import { add, cross, dot, length, normalize, rotateAbout, scale, sub, type Vec3 } from './vec3';
@@ -16,6 +17,10 @@ export type RingSpec = {
   reference: Vec3;
   /** Angles of the knots around each ring, in degrees. */
   angles: number[];
+  /** Makes each ring an open arc through its knots in the given order, rather than a closed loop. */
+  open?: boolean;
+  /** Indices into `angles` that get meridians; all of them when left out. */
+  meridians?: number[];
   /** Adds a knot where a ray from the last ring along the chain's end leaves the surface, joined to the last ring. */
   pole?: boolean;
   /**
@@ -52,7 +57,7 @@ export function buildCurvenet(
   mesh: TriMesh,
   specs: RingSpec[],
   blocked: Iterable<number> = []
-): { knotVertices: number[]; knots: KnotInfo[]; curves: CurveDef[] } {
+): { knotVertices: number[]; knots: KnotInfo[]; curves: CurveDef[]; guides: SurfacePoint[][] } {
   const neighbours = vertexNeighbours(mesh);
   const normals = vertexNormals(mesh);
   const knotVertices: number[] = [];
@@ -102,7 +107,7 @@ export function buildCurvenet(
           softness: spec.softness(r, angle)
         })
       );
-      rings.push({ knots: ids, closed: true, plane: () => ({ point: center, normal: axis }) });
+      rings.push({ knots: ids, closed: !spec.open });
       return { center, ids };
     });
 
@@ -116,6 +121,10 @@ export function buildCurvenet(
     }
 
     spec.angles.forEach((_, a) => {
+      if (spec.meridians && !spec.meridians.includes(a)) {
+        return;
+      }
+
       const ids = ringKnots.map((ring) => ring.ids[a]!);
 
       // A pole can take only as many curves as its vertex has neighbours, so
@@ -128,20 +137,21 @@ export function buildCurvenet(
         return;
       }
 
-      meridians.push({
-        knots: ids,
-        closed: false,
-        plane: (i) => {
-          const p = read(mesh.positions, knotVertices[ids[i]!]!);
-          const q = read(mesh.positions, knotVertices[ids[i + 1]!]!);
-          const c = ringKnots[Math.min(i, ringKnots.length - 1)]!.center;
-          return { point: p, normal: normalize(cross(sub(q, p), sub(c, p))) };
-        }
-      });
+      meridians.push({ knots: ids, closed: false });
     });
   }
 
   const planned = [...rings, ...meridians];
+
+  // Each curve is first a smooth Catmull-Rom spline through its knots,
+  // pressed onto the surface. That is the curve as drawn; its edge path for
+  // the solve follows it as closely as the mesh allows.
+  const surface = createSurfaceProjector(mesh, neighbours);
+  const guides = planned.map((curve) => {
+    const points = curve.knots.map((k) => read(mesh.positions, knotVertices[k]!));
+    const count = spanCount(points.length, curve.closed) * GUIDE_STEPS;
+    return Array.from({ length: count + 1 }, (_, i) => surface.project(evalCatmullRom(points, curve.closed, i / GUIDE_STEPS)));
+  });
 
   // Every curve leaving a knot gets its own first edge, chosen for all curves
   // at the knot together so their order around the knot matches the order of
@@ -190,14 +200,33 @@ export function buildCurvenet(
     spans
       .filter((span) => span.curve === c)
       .forEach((span, i) => {
-        const { point, normal } = curve.plane(i);
-        let path: number[];
+        const guide = guides[c]!.slice(i * GUIDE_STEPS, (i + 1) * GUIDE_STEPS + 1).map((g) => g.point);
+        const distance = new Map<number, number>();
+        const offGuide = (v: number) => {
+          let d = distance.get(v);
 
-        try {
-          path = guidedPath(mesh.positions, neighbours, span.first, span.last, point, normal, PLANE_STIFFNESS, used);
-        } catch (error) {
+          if (d === undefined) {
+            d = distanceToPolyline(read(mesh.positions, v), guide);
+            distance.set(v, d);
+          }
+
+          return d;
+        };
+        let path: number[] | null = null;
+
+        // Hug the guide; where earlier curves leave no way along it, detour.
+        for (const stiffness of [GUIDE_STIFFNESS, GUIDE_STIFFNESS / 10, 0]) {
+          try {
+            path = guidedPath(mesh.positions, neighbours, span.first, span.last, offGuide, stiffness, used);
+            break;
+          } catch {
+            continue;
+          }
+        }
+
+        if (!path) {
           const knot = knots[span.from]!;
-          throw new Error(`Curve of ${knot.part}, ring ${knot.ring}: ${(error as Error).message}`, { cause: error });
+          throw new Error(`Curve of ${knot.part}, ring ${knot.ring}: no free edge path from vertex ${span.first} to ${span.last}`);
         }
 
         path.forEach((v) => used.add(v));
@@ -211,13 +240,141 @@ export function buildCurvenet(
     return { closed: curve.closed, knots: curve.knots, vertices };
   });
 
-  return { knotVertices, knots, curves };
+  return { knotVertices, knots, curves, guides };
 }
 
-/** How strongly a curve's edge path keeps to its plane: extra cost per unit of distance from it. */
-const PLANE_STIFFNESS = 80;
+/** A point on a mesh triangle, by barycentric weights of its corners. */
+export type SurfacePoint = { triangle: number; weights: Vec3; point: Vec3 };
 
-type PlannedCurve = { knots: number[]; closed: boolean; plane: (span: number) => { point: Vec3; normal: Vec3 } };
+/** Position of a surface point on the same mesh with moved vertices. */
+export function surfacePosition(triangles: Uint32Array, positions: ArrayLike<number>, s: SurfacePoint): Vec3 {
+  let p: Vec3 = [0, 0, 0];
+
+  for (let c = 0; c < 3; c++) {
+    p = add(p, scale(read(positions, triangles[s.triangle * 3 + c]!), s.weights[c]!));
+  }
+
+  return p;
+}
+
+/** How strongly a curve's edge path keeps to its guide spline: extra cost per unit of distance from it. */
+const GUIDE_STIFFNESS = 120;
+
+/** Guide spline samples per span between knots. */
+const GUIDE_STEPS = 24;
+
+type PlannedCurve = { knots: number[]; closed: boolean };
+
+function distanceToPolyline(p: Vec3, line: Vec3[]) {
+  let best = Infinity;
+
+  for (let i = 0; i + 1 < line.length; i++) {
+    const a = line[i]!;
+    const d = sub(line[i + 1]!, a);
+    const l2 = dot(d, d);
+    const u = l2 > 0 ? Math.min(Math.max(dot(sub(p, a), d) / l2, 0), 1) : 0;
+    best = Math.min(best, length(sub(p, add(a, scale(d, u)))));
+  }
+
+  return best;
+}
+
+/**
+ * Closest points on a mesh: the nearest vertex first, then the triangles
+ * around it and its neighbours.
+ */
+function createSurfaceProjector(mesh: TriMesh, neighbours: number[][]) {
+  const trianglesOf: number[][] = neighbours.map(() => []);
+
+  for (let t = 0; t < mesh.triangles.length / 3; t++) {
+    for (let c = 0; c < 3; c++) {
+      trianglesOf[mesh.triangles[t * 3 + c]!]!.push(t);
+    }
+  }
+
+  return {
+    project(p: Vec3): SurfacePoint {
+      const near = nearestVertex(mesh.positions, p, () => true);
+      const candidates = new Set<number>();
+
+      for (const v of [near, ...neighbours[near]!]) {
+        trianglesOf[v]!.forEach((t) => candidates.add(t));
+      }
+
+      let best: SurfacePoint | null = null;
+      let bestDistance = Infinity;
+
+      for (const t of candidates) {
+        const corners = [0, 1, 2].map((c) => read(mesh.positions, mesh.triangles[t * 3 + c]!)) as [Vec3, Vec3, Vec3];
+        const weights = closestOnTriangle(p, ...corners);
+        const point = add(add(scale(corners[0], weights[0]), scale(corners[1], weights[1])), scale(corners[2], weights[2]));
+        const d = length(sub(point, p));
+
+        if (d < bestDistance) {
+          bestDistance = d;
+          best = { triangle: t, weights, point };
+        }
+      }
+
+      return best!;
+    }
+  };
+}
+
+/** Barycentric weights of the point of triangle abc closest to p (Ericson, Real-Time Collision Detection 5.1.5). */
+function closestOnTriangle(p: Vec3, a: Vec3, b: Vec3, c: Vec3): Vec3 {
+  const ab = sub(b, a);
+  const ac = sub(c, a);
+  const ap = sub(p, a);
+  const d1 = dot(ab, ap);
+  const d2 = dot(ac, ap);
+
+  if (d1 <= 0 && d2 <= 0) {
+    return [1, 0, 0];
+  }
+
+  const bp = sub(p, b);
+  const d3 = dot(ab, bp);
+  const d4 = dot(ac, bp);
+
+  if (d3 >= 0 && d4 <= d3) {
+    return [0, 1, 0];
+  }
+
+  const vc = d1 * d4 - d3 * d2;
+
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) {
+    const v = d1 / (d1 - d3);
+    return [1 - v, v, 0];
+  }
+
+  const cp = sub(p, c);
+  const d5 = dot(ab, cp);
+  const d6 = dot(ac, cp);
+
+  if (d6 >= 0 && d5 <= d6) {
+    return [0, 0, 1];
+  }
+
+  const vb = d5 * d2 - d1 * d6;
+
+  if (vb <= 0 && d2 >= 0 && d6 <= 0) {
+    const w = d2 / (d2 - d6);
+    return [1 - w, 0, w];
+  }
+
+  const va = d3 * d6 - d5 * d4;
+
+  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
+    const w = (d4 - d3) / (d4 - d3 + (d5 - d6));
+    return [0, 1 - w, w];
+  }
+
+  const denominator = 1 / (va + vb + vc);
+  const v = vb * denominator;
+  const w = vc * denominator;
+  return [1 - v - w, v, w];
+}
 
 /** Point and tangent at arc-length fraction `t` along a polyline. */
 export function chainFrame(points: Vec3[], t: number) {

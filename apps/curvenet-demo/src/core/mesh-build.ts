@@ -1,4 +1,4 @@
-import { add, cross, dot, length, normalize, scale, sub, type Vec3 } from './vec3';
+import { add, cross, length, normalize, scale, sub, type Vec3 } from './vec3';
 
 /** A triangle mesh with positions as xyz per vertex. */
 export type TriMesh = { positions: Float64Array; triangles: Uint32Array };
@@ -84,10 +84,10 @@ export function vertexNormals(mesh: TriMesh): Vec3[] {
 }
 
 /**
- * Shortest edge path from `from` to `to` that keeps close to the plane through
- * `planePoint` with unit normal `planeNormal`: each edge costs its length plus
- * `stiffness` times its distance from the plane. Vertices in `blocked` are
- * never entered, except `to`.
+ * Shortest edge path from `from` to `to` that keeps close to a guide: each
+ * edge costs its length plus `stiffness` times its mean distance from the
+ * guide, as `offGuide` measures it per vertex. Vertices in `blocked` are never
+ * entered, except `to`.
  *
  * @returns Vertices from `from` to `to`, both included.
  * @throws Error when `to` cannot be reached.
@@ -97,8 +97,7 @@ export function guidedPath(
   neighbours: number[][],
   from: number,
   to: number,
-  planePoint: Vec3,
-  planeNormal: Vec3,
+  offGuide: (vertex: number) => number,
   stiffness: number,
   blocked: Set<number>
 ): number[] {
@@ -106,7 +105,6 @@ export function guidedPath(
   const cost = new Float64Array(count).fill(Infinity);
   const previous = new Int32Array(count).fill(-1);
   const heap = new MinHeap();
-  const offPlane = (v: number) => Math.abs(dot(sub(read(positions, v), planePoint), planeNormal));
   cost[from] = 0;
   heap.push(from, 0);
 
@@ -127,7 +125,7 @@ export function guidedPath(
       }
 
       const step = length(sub(read(positions, u), read(positions, v)));
-      const next = c + step * (1 + (stiffness * (offPlane(u) + offPlane(v))) / 2);
+      const next = c + step * (1 + (stiffness * (offGuide(u) + offGuide(v))) / 2);
 
       if (next < cost[u]!) {
         cost[u] = next;
