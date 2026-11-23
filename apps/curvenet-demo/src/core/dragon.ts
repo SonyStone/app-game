@@ -29,9 +29,10 @@ export const MODEL_SCALE = 0.01;
  * body; the rest (eyes, teeth, back spikes, claws) are separate pieces that
  * ride along. On the body:
  *
- * - the head, hands, feet and wings stay with skinning: their vertices are
+ * - the hands, feet and wings stay with skinning: their vertices are
  *   pinned, and the curvenet solve blends the rest of the body into them;
- * - rings of knots go around the torso, arms, legs and tail, laid out from
+ * - rings of knots go around the torso, head, arms, legs and tail along the
+ *   mesh's edge loops, picked by
  *   the joints of the model's own skeleton, with meridians between them.
  *
  * Every other piece either follows its bones (when they are pinned bones) or
@@ -139,48 +140,48 @@ export function buildDragon(data: RigJson): Dragon {
   const tip = (a: Vec3, b: Vec3, stretch: number) => add(b, scale(sub(b, a), stretch));
 
   const specs: RingSpec[] = [
-    // The torso gets two patches of open curves, one over the pale belly and
-    // one over the back, rather than rings around the whole body: a ring at
-    // any height would cross where the legs, arms or tail join.
     {
-      name: 'belly',
+      // The body is an upright blob, so its rings go around a vertical line
+      // through it rather than along the tilted spine bones.
+      name: 'torso',
       chain: TORSO_AXIS,
-      rings: [0.15, 0.37, 0.59, 0.78],
+      rings: [0.1, 0.24, 0.38, 0.52, 0.66, 0.8, 0.93],
       reference: [0, 0, 1],
-      angles: [-50, 0, 50],
-      open: true,
-      softness: (ring, angle) => (angle === 0 ? 0.95 : 0.6) * (ring <= 2 ? 1 : 0.6)
+      angles: [0, 45, 90, 135, 180, 225, 270, 315],
+      softness: (ring, angle) => {
+        const front = Math.max(Math.cos((angle * Math.PI) / 180), 0);
+        return 0.35 + 0.6 * front * (ring <= 4 ? 1 : 0.4);
+      }
     },
     {
-      name: 'back',
-      chain: TORSO_AXIS,
-      rings: [0.59, 0.78, 0.95],
-      reference: [0, 0, 1],
-      angles: [150, 180, 210],
-      open: true,
-      softness: () => 0.35
+      name: 'head',
+      chain: [bone('spine_3_L_1'), bone('head_1_C_1'), bone('mouthtiptop_1_C_1'), bone('nostril_1_L_1')],
+      rings: [0.25, 0.42, 0.56, 0.7, 0.84],
+      reference: [0, 1, 0],
+      angles: [0, 60, 120, 180, 240, 300],
+      softness: () => 0.2
     },
     {
       name: 'tail',
       chain: [bone('tail_1_C_1'), bone('tail_2_C_1'), bone('tail_3_C_1'), tip(bone('tail_2_C_1'), bone('tail_3_C_1'), 0.75)],
-      rings: [0.12, 0.36, 0.6, 0.82],
+      rings: [0.1, 0.28, 0.46, 0.64, 0.82],
       reference: [0, 1, 0],
-      angles: [0, 90, 180, 270],
-      softness: (ring) => 0.3 + 0.15 * ring
+      angles: [0, 60, 120, 180, 240, 300],
+      softness: (ring) => 0.3 + 0.12 * ring
     },
     ...(['L', 'R'] as const).flatMap((side): RingSpec[] => [
       {
         name: `leg${side}`,
         chain: [bone(`leg_1_${side}_1`), bone(`leg_2_${side}_1`), bone(`leg_3_${side}_1`)],
-        rings: [0.3, 0.72],
+        rings: [0.2, 0.45, 0.7],
         reference: [0, 0, 1],
-        angles: [0, 90, 180, 270],
+        angles: [0, 60, 120, 180, 240, 300],
         softness: (ring) => (ring === 0 ? 0.35 : 0.15)
       },
       {
         name: `arm${side}`,
         chain: [bone(`arm_1_${side}_1`), bone(`arm_2_${side}_1`), bone(`arm_3_${side}_1`), bone(`arm_4_${side}_1`)],
-        rings: [0.6, 0.86],
+        rings: [0.45, 0.6, 0.75, 0.9],
         reference: [0, 1, 0],
         angles: [0, 90, 180, 270],
         softness: () => 0.25
@@ -274,8 +275,8 @@ const TORSO_AXIS: Vec3[] = [
   [0, 1.6, -0.2]
 ];
 
-/** Bones whose vertices stay with skinning: head and face, hands, feet, wings. */
-const RIGID_BONE = /^(head|jaw|tongue|mouth|brow|nostril|eye|finger|arm_4|leg_[345]|heel|wing)/;
+/** Bones whose vertices stay with skinning: hands, feet and wings. */
+const RIGID_BONE = /^(finger|arm_4|leg_[345]|heel|wing)/;
 
 /** How many nearby body vertices carry each loose piece. */
 const ANCHOR_COUNT = 10;

@@ -80,8 +80,8 @@ export default function DragonDemo(props: { onModel: (model: Model) => void }) {
       <aside class={s.panel}>
         <ModelTabs model="dragon" onModel={props.onModel} />
         <p class={s.lead}>
-          Тело дракона задают {stats()?.knots ?? '…'} узлов на {stats()?.curves ?? '…'} кривых; голова, кисти и ступни остаются
-          на скиннинге. Справа тот же риг обычным скиннингом.
+          Тело дракона задают {stats()?.knots ?? '…'} узлов на {stats()?.curves ?? '…'} кривых по петлям рёбер меша; кисти, ступни
+          и крылья остаются на скиннинге. Справа тот же риг обычным скиннингом.
         </p>
 
         <div class={`${s.segmented} ${s.segmented3}`} role="radiogroup" aria-label="Деформер">

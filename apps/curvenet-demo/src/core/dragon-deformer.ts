@@ -6,7 +6,7 @@ import { add, scale, sub, type Vec3 } from './vec3';
 
 /**
  * Where the rig puts each curvenet knot. The belly control first pushes the
- * belly knots outwards at rest; then every knot is skinned with dual
+ * front torso knots outwards at rest; then every knot is skinned with dual
  * quaternions, which blend rotations instead of positions, so knots on a
  * twisted or bent ring keep their distance from the bone.
  */
@@ -15,9 +15,9 @@ export function rigKnots(dragon: Dragon, transforms: BonePose, pose: DragonPose)
     const v = knot.vertex;
     let p = read(dragon.body.positions, v);
 
-    if (knot.part === 'belly') {
+    if (knot.part === 'torso') {
       const front = Math.max(knot.outward[2], 0);
-      p = add(p, scale(knot.outward, pose.belly * BELLY_PUSH[knot.ring]! * front * front));
+      p = add(p, scale(knot.outward, pose.belly * (BELLY_PUSH[knot.ring] ?? 0) * front * front));
     }
 
     return dualQuaternionSkin(dragon.skin, dragon.bodyToWelded[v]!, transforms, p).point;
@@ -79,8 +79,8 @@ export function assembleCurvenetDragon(dragon: Dragon, body: Float64Array, trans
 
 type Quat = [number, number, number, number];
 
-/** How far the belly control pushes the middle of each belly arc, bottom to top, in metres. */
-const BELLY_PUSH = [0.24, 0.38, 0.3, 0.12];
+/** How far the belly control pushes the front of each torso ring, bottom to top, in metres. */
+const BELLY_PUSH = [0.12, 0.26, 0.36, 0.3, 0.14];
 
 function centroid(points: Vec3[]): Vec3 {
   return scale(
