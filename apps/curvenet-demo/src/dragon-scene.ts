@@ -29,10 +29,10 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import animationUrl from '../../../packages/ogl-examples/skinning/snout-anim.json?url';
 import rigUrl from '../../../packages/ogl-examples/skinning/snout-rig.json?url';
 import textureUrl from '../../../packages/ogl-examples/skinning/snout.jpg?url';
-import { createEdgeLoops } from './core/curvenet-builder';
 import { buildDragon, readBonePose, type AnimationJson, type RigJson } from './core/dragon';
-import { anatomicalCurves, curvenetOf, type DesignCurve, type DragonKnot } from './core/dragon-curves';
-import { bellyOffset, knotFrame, poseShapedDragon } from './core/dragon-deformer';
+import { buildDragonCurvenet, type DragonCurvenet, type DragonKnot } from './core/dragon-curves';
+import { bellyOffset, poseShapedDragon } from './core/dragon-deformer';
+import { dualQuaternionSkin } from './core/dragon-rig';
 import { animationFrame, applyControls, linearBlendSkin, restDragonPose, skinTransforms, type DragonPose } from './core/dragon-rig';
 import { createKnotSprings } from './core/jiggle';
 import { read } from './core/mesh-build';
@@ -42,9 +42,10 @@ import { add, sub, type Vec3 } from './core/vec3';
 
 /**
  * Mounts the dragon demo into `container`: OGL's "Snout" dragon with its own
- * rig and idle animation. A few curves along its edge loops (belly, chest,
- * neck, back, tail, plus any the viewer draws) sculpt its rest shape through
- * the Profile Mover; skinning then poses the sculpted body. Pulling a knot,
+ * rig and idle animation. A curvenet cut into its body (rings round the
+ * torso, neck, snout, tail and limbs, lines along them, an oval on the belly,
+ * plus any curves the viewer draws) sculpts its rest shape through the
+ * Profile Mover; skinning then poses the sculpted body. Pulling a knot,
  * the belly control and the knots' springs all move curves, and the body
  * follows only near them. Side by side with the untouched model under its
  * own linear blend skinning.
@@ -58,11 +59,9 @@ export async function createDragonScene(container: HTMLElement, onStats: (stats:
     fetch(animationUrl).then((r) => r.json() as Promise<AnimationJson>)
   ]);
   const dragon = buildDragon(rig);
-  const loops = createEdgeLoops(dragon.body);
   const frames = animation.frames.map(readBonePose);
   const triangles = dragon.weldedTriangles;
   const restVolume = meshVolume(dragon.welded, triangles);
-  const rigid = new Set(dragon.rigid);
   const passengerRotations: [number, number, number, number][] = [];
   const state: DragonSettings = {
     pose: { ...restDragonPose },
@@ -76,7 +75,8 @@ export async function createDragonScene(container: HTMLElement, onStats: (stats:
   };
 
   // The curvenet, rebuilt whenever a curve is added or removed.
-  let curves: DesignCurve[] = anatomicalCurves(dragon, loops);
+  let strokes: Vec3[][] = [];
+  let curvenet: DragonCurvenet;
   let knots: DragonKnot[] = [];
   let curveDefs: { closed: boolean; vertices: number[] }[] = [];
   let mover: ProfileMover;
@@ -180,6 +180,9 @@ export async function createDragonScene(container: HTMLElement, onStats: (stats:
   let pressed: { x: number; y: number } | null = null;
 
   let stroke: Vec3[] | null = null;
+  /** The stroke as hit on the posed body, for drawing it while it is drawn. */
+  let strokeShown: Vec3[] = [];
+  let lastHit: Vec3 | null = null;
 
   /** Casts a ray from a pointer event into the curvenet view, or returns false when it is outside that view. */
   const aim = (event: PointerEvent) => {
@@ -205,6 +208,12 @@ export async function createDragonScene(container: HTMLElement, onStats: (stats:
     }
 
     const hit = raycaster.intersectObject(curvenetBody.skin)[0];
+
+    if (hit) {
+      const local = curvenetBody.group.worldToLocal(hit.point.clone());
+      lastHit = [local.x, local.y, local.z];
+    }
+
     return hit ? restPointOf(hit) : null;
   };
 
@@ -214,6 +223,7 @@ export async function createDragonScene(container: HTMLElement, onStats: (stats:
     if (state.drawing) {
       const p = restPointUnder(event);
       stroke = p ? [p] : null;
+      strokeShown = p ? [lastHit!] : [];
     }
   };
 
@@ -226,6 +236,7 @@ export async function createDragonScene(container: HTMLElement, onStats: (stats:
 
     if (p && Math.hypot(...sub(p, stroke[stroke.length - 1]!)) > 0.02) {
       stroke.push(p);
+      strokeShown.push(lastHit!);
       drawStroke();
     }
   };
@@ -309,7 +320,7 @@ export async function createDragonScene(container: HTMLElement, onStats: (stats:
 
     /** Removes the curves the viewer drew. */
     removeDrawn() {
-      curves = curves.filter((c) => !c.drawn);
+      strokes = [];
       rebuildCurvenet();
     },
 
@@ -420,10 +431,10 @@ export async function createDragonScene(container: HTMLElement, onStats: (stats:
       // a knot lags, turned back to rest, sculpts the shape too, so the body
       // wobbles when it moves.
       const bases = knots.map((knot, k) => {
-        const rest = read(dragon.body.positions, knot.vertex);
+        const rest = read(curvenet.net.positions, knot.vertex);
         return add(add(rest, offsets[k]!), bellyOffset(knot, rest, state.pose.belly));
       });
-      knotFrames = knots.map((knot, k) => knotFrame(dragon, knot, transforms, bases[k]!));
+      knotFrames = knots.map((knot, k) => dualQuaternionSkin(curvenet.skin, knot.vertex, transforms, bases[k]!));
       springsMoving = springs.step(
         knotFrames.map((f) => f.point),
         dt,
@@ -441,7 +452,7 @@ export async function createDragonScene(container: HTMLElement, onStats: (stats:
       const welded = poseShapedDragon(dragon, shaped, transforms, passengerRotations);
       writePositions(curvenetBody, welded);
       curvenetVolume = meshVolume(welded, triangles) / restVolume;
-      drawCurvenet(springs.positions, welded);
+      drawCurvenet(springs.positions);
     }
 
     poseDirty = false;
@@ -458,8 +469,8 @@ export async function createDragonScene(container: HTMLElement, onStats: (stats:
         vertices: mover.vertexCount,
         free: mover.freeCount,
         knots: knots.length,
-        curves: curves.length,
-        drawn: curves.filter((c) => c.drawn).length
+        curves: curveDefs.length,
+        drawn: strokes.length
       });
     }
 
@@ -523,10 +534,9 @@ export async function createDragonScene(container: HTMLElement, onStats: (stats:
     return normals;
   }
 
-  /** Draws each curve along its posed body vertices, lifted off the skin a little so it is not hidden. */
-  function drawCurvenet(knotPositions: readonly Vec3[], welded: Float64Array) {
+  /** Draws each curve through its posed vertices, lifted off the skin a little so it is not hidden. */
+  function drawCurvenet(knotPositions: readonly Vec3[]) {
     const visible = state.showCurves || state.drawing;
-    const normals = (curvenetBody.geometry.getAttribute('normal') as BufferAttribute).array as Float32Array;
 
     curveDefs.forEach((curve, c) => {
       const line = curveLines[c]!;
@@ -540,12 +550,10 @@ export async function createDragonScene(container: HTMLElement, onStats: (stats:
       const loop = curve.closed ? [...curve.vertices, curve.vertices[0]!] : curve.vertices;
 
       loop.forEach((v, i) => {
-        const w = dragon.bodyToWelded[v]!;
-        const r = renderIndexOfWelded[w]!;
-
-        for (let k = 0; k < 3; k++) {
-          array[i * 3 + k] = welded[w * 3 + k]! + normals[r * 3 + k]! * CURVE_LIFT;
-        }
+        const { point, rotation } = dualQuaternionSkin(curvenet.skin, v, transforms, read(shaped, v));
+        const n = curvenet.normals[v]!;
+        const lifted = [0, 1, 2].map((r) => point[r]! + (rotation[r * 3]! * n[0] + rotation[r * 3 + 1]! * n[1] + rotation[r * 3 + 2]! * n[2]) * CURVE_LIFT);
+        array.set(lifted, i * 3);
       });
 
       line.geometry.getAttribute('position').needsUpdate = true;
@@ -566,13 +574,14 @@ export async function createDragonScene(container: HTMLElement, onStats: (stats:
     }
   }
 
-  /** Builds the curvenet from `curves`, binds the solver, and replaces the drawn curves and knots. */
+  /** Cuts the curvenet with the drawn strokes, binds the solver, and replaces the drawn curves and knots. */
   function rebuildCurvenet() {
-    const built = curvenetOf(dragon, curves);
     const previous = new Map(knots.map((k, i) => [k.vertex, offsets[i]!]));
-    knots = built.knots;
-    curveDefs = built.net.curves;
-    mover = bindProfileMover(built.net);
+    curvenet = buildDragonCurvenet(dragon, strokes);
+    knots = curvenet.knots;
+    curveDefs = curvenet.net.curves;
+    mover = bindProfileMover(curvenet.net);
+    shaped = Float64Array.from(curvenet.net.positions);
     offsets = knots.map((k) => previous.get(k.vertex) ?? [0, 0, 0]);
     springs = createKnotSprings(knots.map((k) => k.softness));
     solvedKnots = [];
@@ -600,34 +609,10 @@ export async function createDragonScene(container: HTMLElement, onStats: (stats:
     curvenetDirty = true;
   }
 
-  /**
-   * Turns a drawn stroke into a curve along the mesh edges nearest it. It may
-   * cross existing curves but not run along them, nor over the parts that
-   * stay with skinning.
-   */
+  /** Adds a drawn stroke (rest-pose points) as a curve along the mesh edges nearest it. */
   function addDrawnCurve(points: Vec3[]) {
-    const onCurve = new Set(curves.flatMap((c) => c.vertices));
-    const path = loops.pathAlong(points, (v) => !rigid.has(v)).filter((v, i, all) => all.indexOf(v) === i);
-
-    // Cut the path where it would run along an existing curve.
-    const runs: number[][] = [[]];
-
-    path.forEach((v, i) => {
-      if (i > 0 && onCurve.has(v) && onCurve.has(path[i - 1]!)) {
-        runs.push([]);
-      }
-
-      runs[runs.length - 1]!.push(v);
-    });
-
-    const added = runs
-      .filter((run) => run.length >= 3)
-      .map((run): DesignCurve => ({ name: 'нарисованная', vertices: run, closed: false, softness: 0.6, drawn: true }));
-
-    if (added.length > 0) {
-      curves = [...curves, ...added];
-      rebuildCurvenet();
-    }
+    strokes = [...strokes, points];
+    rebuildCurvenet();
   }
 
   /** The rest-pose point of a hit on the posed body, by the hit's barycentric weights. */
@@ -656,24 +641,14 @@ export async function createDragonScene(container: HTMLElement, onStats: (stats:
   }
 
   function drawStroke() {
-    if (!stroke) {
-      return;
-    }
-
     const array = (strokeLine.geometry.getAttribute('position') as BufferAttribute).array as Float32Array;
-    const welded = (curvenetBody.geometry.getAttribute('position') as BufferAttribute).array as Float32Array;
-    const pathNow = stroke.map((p) => loops.nearestVertex(p));
-
-    pathNow.forEach((v, i) => {
-      const r = renderIndexOfWelded[dragon.bodyToWelded[v]!]!;
-      array.set(welded.subarray(r * 3, r * 3 + 3), i * 3);
-    });
-
-    strokeLine.geometry.setDrawRange(0, pathNow.length);
+    strokeShown.forEach((p, i) => array.set(p, i * 3));
+    strokeLine.geometry.setDrawRange(0, strokeShown.length);
     strokeLine.geometry.getAttribute('position').needsUpdate = true;
     strokeLine.geometry.computeBoundingSphere();
     strokeLine.visible = true;
   }
+
 
   function select(knot: number) {
     if (selected >= 0) {

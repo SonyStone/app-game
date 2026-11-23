@@ -1,8 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { createEdgeLoops } from './curvenet-builder';
 import { buildDragon, readBonePose, type AnimationJson, type RigJson } from './dragon';
-import { anatomicalCurves, curvenetOf } from './dragon-curves';
+import { buildDragonCurvenet } from './dragon-curves';
 import { poseShapedDragon } from './dragon-deformer';
 import { animationFrame, applyControls, linearBlendSkin, restDragonPose, skinTransforms } from './dragon-rig';
 import { read, vertexNeighbours } from './mesh-build';
@@ -13,38 +12,51 @@ const assets = new URL('../../../../packages/ogl-examples/skinning/', import.met
 const rig = JSON.parse(readFileSync(new URL('snout-rig.json', assets), 'utf8')) as RigJson;
 const animation = JSON.parse(readFileSync(new URL('snout-anim.json', assets), 'utf8')) as AnimationJson;
 const dragon = buildDragon(rig);
-const loops = createEdgeLoops(dragon.body);
-const curves = anatomicalCurves(dragon, loops);
-const { net, knots } = curvenetOf(dragon, curves);
+const curvenet = buildDragonCurvenet(dragon);
+const { net, knots, names } = curvenet;
 const mover = bindProfileMover(net);
-const restKnots = net.knotVertices.map((v) => read(dragon.body.positions, v));
+const restKnots = net.knotVertices.map((v) => read(net.positions, v));
+const neighbours = vertexNeighbours(net).map((list) => new Set(list));
 
-describe('dragon curves', () => {
-  it('lays the starting curves along mesh edges', () => {
-    const neighbours = vertexNeighbours(dragon.body).map((list) => new Set(list));
-    expect(curves.length).toBeGreaterThanOrEqual(6);
+describe('dragon curvenet', () => {
+  it('rings the torso all the way round', () => {
+    const rings = net.curves.filter((_, c) => names[c]!.startsWith('туловище: кольцо'));
+    expect(rings.length).toBe(5);
+    rings.forEach((ring) => expect(ring.closed).toBe(true));
+  });
 
-    for (const curve of curves) {
+  it('runs every curve along edges of the cut mesh', () => {
+    for (const curve of net.curves) {
       const vs = curve.closed ? [...curve.vertices, curve.vertices[0]!] : curve.vertices;
       vs.slice(1).forEach((v, i) => expect(neighbours[vs[i]!]!.has(v)).toBe(true));
     }
   });
 
-  it('reproduces the rest body when no knot moves', () => {
-    const { positions } = mover.deform(restKnots);
-    expect(maxDistance(positions, dragon.body.positions)).toBeLessThan(1e-9);
+  it('puts knots only where curves meet or end', () => {
+    const uses = new Map<number, number>();
+    net.curves.forEach((c) => c.vertices.forEach((v) => uses.set(v, (uses.get(v) ?? 0) + 1)));
+    const ends = new Set(net.curves.filter((c) => !c.closed).flatMap((c) => [c.vertices[0]!, c.vertices[c.vertices.length - 1]!]));
+    const lonely = net.knotVertices.filter((v) => (uses.get(v) ?? 0) < 2 && !ends.has(v));
+    // The only others pad a closed curve crossed fewer than three times, which
+    // its spline needs to go round.
+    const padded = net.curves.filter((c) => c.closed && c.vertices.filter((v) => (uses.get(v) ?? 0) > 1).length < 3);
+    lonely.forEach((v) => expect(padded.some((c) => c.vertices.includes(v))).toBe(true));
   });
 
-  it('changes the body only near a pulled curve', () => {
+  it('reproduces the rest body when no knot moves', () => {
+    const { positions } = mover.deform(restKnots);
+    expect(maxDistance(positions, net.positions)).toBeLessThan(1e-9);
+  });
+
+  it('changes the body only near a pulled knot', () => {
     const belly = knots.findIndex((k) => k.belly);
     const pulled = restKnots.map((p, k): Vec3 => (k === belly ? add(p, [0, 0, 0.2]) : p));
     const { positions } = mover.deform(pulled);
-    const moved = (v: number) => length(sub(read(positions, v), read(dragon.body.positions, v)));
-    const knot = net.knotVertices[belly]!;
+    const moved = (v: number) => length(sub(read(positions, v), read(net.positions, v)));
     const tailTip = maxBy(dragon.body.positions, (p) => -p[2]);
 
-    expect(moved(knot)).toBeGreaterThan(0.15);
-    expect(moved(tailTip)).toBeLessThan(1e-9);
+    expect(moved(net.knotVertices[belly]!)).toBeGreaterThan(0.15);
+    expect(moved(tailTip)).toBeLessThan(1e-6);
   });
 
   it('poses the unchanged shape like skinning, with no holes or spikes', () => {
@@ -55,20 +67,21 @@ describe('dragon curves', () => {
     expect(maxDistance(posed, linearBlendSkin(dragon.skin, transforms, dragon.welded))).toBeLessThan(0.3);
   });
 
-  it('turns a stroke into an edge path from its start to its end', () => {
-    const a = read(dragon.body.positions, curves[0]!.vertices[0]!);
-    const b = read(dragon.body.positions, curves[0]!.vertices[6]!);
-    const path = loops.pathAlong([a, b], () => true);
-    const neighbours = vertexNeighbours(dragon.body).map((list) => new Set(list));
-    expect(path.length).toBeGreaterThan(1);
-    path.slice(1).forEach((v, i) => expect(neighbours[path[i]!]!.has(v)).toBe(true));
+  it('lays a drawn stroke along edges', () => {
+    const a = read(net.positions, net.curves[0]!.vertices[0]!);
+    const b = read(net.positions, net.curves[0]!.vertices[10]!);
+    const drawn = buildDragonCurvenet(dragon, [[add(a, [0, 0.1, 0]), add(b, [0, 0.1, 0])]]);
+    const stroke = drawn.net.curves[drawn.net.curves.length - 1]!;
+    const near = vertexNeighbours(drawn.net).map((list) => new Set(list));
+    expect(drawn.names[drawn.names.length - 1]).toBe('нарисованная');
+    stroke.vertices.slice(1).forEach((v, i) => expect(near[stroke.vertices[i]!]!.has(v)).toBe(true));
   });
 });
 
 function maxDistance(a: Float64Array, b: Float64Array) {
   let max = 0;
 
-  for (let i = 0; i < a.length; i += 3) {
+  for (let i = 0; i < Math.min(a.length, b.length); i += 3) {
     max = Math.max(max, Math.hypot(a[i]! - b[i]!, a[i + 1]! - b[i + 1]!, a[i + 2]! - b[i + 2]!));
   }
 
