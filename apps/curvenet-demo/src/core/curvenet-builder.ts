@@ -1,33 +1,25 @@
-import { evalCatmullRom, spanCount } from './catmull-rom';
-import { guidedPath, read, vertexNeighbours, vertexNormals, type TriMesh } from './mesh-build';
+import { read, vertexNeighbours, vertexNormals, type TriMesh } from './mesh-build';
 import type { CurveDef } from './profile-mover';
 import { add, cross, dot, length, normalize, rotateAbout, scale, sub, type Vec3 } from './vec3';
 
 /**
- * Rings of knots around one part of a character, placed along a polyline
- * through the part (usually its bones), plus meridians joining the rings.
+ * Curves around one part of a character (rings across it, meridians along
+ * it), placed by a polyline through the part, usually its bones.
  */
 export type RingSpec = {
   name: string;
   /** Polyline through the inside of the part, such as its joint positions. */
   chain: Vec3[];
-  /** Arc-length fractions along `chain` where the rings go. */
+  /** Arc-length fractions along `chain` near which the rings go. */
   rings: number[];
-  /** Angle 0 of every ring points along this direction, projected off the chain. */
+  /** Angle 0 around the chain points along this direction, projected off the chain. */
   reference: Vec3;
-  /** Angles of the knots around each ring, in degrees. */
+  /** Angles of the knots around each ring, in degrees, in order around the ring. */
   angles: number[];
-  /** Makes each ring an open arc through its knots in the given order, rather than a closed loop. */
+  /** Keeps only the arc of each ring from the first angle to the last, rather than the closed loop. */
   open?: boolean;
   /** Indices into `angles` that get meridians; all of them when left out. */
   meridians?: number[];
-  /** Adds a knot where a ray from the last ring along the chain's end leaves the surface, joined to the last ring. */
-  pole?: boolean;
-  /**
-   * Whether a knot may sit on this vertex. A ray that lands elsewhere (on a
-   * neighbouring arm, say) is retried a few degrees to either side.
-   */
-  accept?: (vertex: number) => boolean;
   /** 0 for a knot that follows the rig rigidly, 1 for the wobbliest. */
   softness: (ring: number, angle: number) => number;
 };
@@ -36,345 +28,411 @@ export type KnotInfo = {
   vertex: number;
   /** Name of the ring spec the knot belongs to. */
   part: string;
-  /** Ring index within its spec; the pole is one past the last ring. */
+  /** Ring index within its spec. */
   ring: number;
-  /** Index into the spec's angles; −1 for the pole. */
+  /** Index into the spec's angles. */
   meridian: number;
   softness: number;
-  /** Direction the knot was cast in from its ring centre, in the rest pose. */
+  /** Direction from the ring's centre to the knot, across the chain, in the rest pose. */
   outward: Vec3;
 };
 
 /**
- * Lays a curvenet over a closed (or nearly closed) mesh: knots where rays from
- * each ring centre leave the surface, rings and meridians as edge paths that
- * keep near the plane each curve should lie in. Curves meet only at knots.
+ * Lays a curvenet along the edge loops of a mostly-quad mesh, the way an
+ * artist would draw it on the wireframe. The triangles are paired back into
+ * the quads they were split from; then
  *
- * @param blocked Vertices no knot or curve may use, such as pinned ones.
- * @throws Error when a ray misses the mesh or a curve finds no free path.
+ * - each ring is the edge loop that crosses the chain near its position,
+ *   started from where a ray from the chain leaves the surface;
+ * - each meridian is the edge loop leaving a ring knot along the chain, walked
+ *   until it meets the next ring, which places that ring's knot.
+ *
+ * So every curve runs exactly along mesh edges, curves meet only at knots, and
+ * a knot is a vertex with four edges: two for its ring, two for its meridian.
+ * A meridian that runs into an irregular vertex or another curve is dropped.
+ *
+ * @param blocked Vertices no curve may use, such as pinned ones.
+ * @throws Error when some ring has no edge loop near it.
  */
-export function buildCurvenet(
-  mesh: TriMesh,
-  specs: RingSpec[],
-  blocked: Iterable<number> = []
-): { knotVertices: number[]; knots: KnotInfo[]; curves: CurveDef[]; guides: SurfacePoint[][] } {
-  const neighbours = vertexNeighbours(mesh);
-  const normals = vertexNormals(mesh);
+export function buildCurvenet(mesh: TriMesh, specs: RingSpec[], blocked: Iterable<number> = []) {
+  const loops = createEdgeLoops(mesh);
+  const used = new Set<number>(blocked);
   const knotVertices: number[] = [];
   const knots: KnotInfo[] = [];
-  const used = new Set<number>(blocked);
-  const nearKnot = new Set<number>();
-  const rings: PlannedCurve[] = [];
-  const meridians: PlannedCurve[] = [];
+  const curves: CurveDef[] = [];
+  const knotAt = new Map<number, number>();
 
-  const addKnot = (spec: RingSpec, origin: Vec3, axis: Vec3, direction: Vec3, info: Omit<KnotInfo, 'vertex' | 'outward'>) => {
-    for (const tilt of [0, 6, -6, 12, -12, 18, -18, 25, -25]) {
-      const d = rotateAbout(direction, axis, (tilt * Math.PI) / 180);
-      const hit = castRay(mesh, origin, d);
+  const addKnot = (vertex: number, info: Omit<KnotInfo, 'vertex'>) => {
+    const existing = knotAt.get(vertex);
 
-      if (!hit) {
-        continue;
-      }
-
-      // A knot needs a free neighbour of its own for each curve through it:
-      // up to four, none shared with another knot.
-      const free = (u: number) => !used.has(u) && !nearKnot.has(u);
-      const vertex = nearestVertex(mesh.positions, hit, (v) => free(v) && neighbours[v]!.filter(free).length >= 4);
-
-      if (spec.accept && !spec.accept(vertex)) {
-        continue;
-      }
-
-      used.add(vertex);
-      neighbours[vertex]!.forEach((u) => nearKnot.add(u));
-      knotVertices.push(vertex);
-      knots.push({ ...info, vertex, outward: d });
-      return knotVertices.length - 1;
+    if (existing !== undefined) {
+      return existing;
     }
 
-    throw new Error(`No acceptable surface point for ${spec.name}, ring ${info.ring}, knot ${info.meridian}`);
+    knotVertices.push(vertex);
+    knots.push({ ...info, vertex });
+    knotAt.set(vertex, knotVertices.length - 1);
+    return knotVertices.length - 1;
   };
 
   for (const spec of specs) {
-    const ringKnots = spec.rings.map((t, r) => {
-      const { center, axis } = chainFrame(spec.chain, t);
-      const reference = normalize(sub(spec.reference, scale(axis, dot(spec.reference, axis))));
-      const ids = spec.angles.map((angle, a) =>
-        addKnot(spec, center, axis, rotateAbout(reference, axis, (angle * Math.PI) / 180), {
+    const frames = spec.rings.map((t) => chainFrame(spec.chain, t));
+    const reference = (axis: Vec3) => normalize(sub(spec.reference, scale(axis, dot(spec.reference, axis))));
+    const angleOf = (r: number, v: number) => {
+      const { center, axis } = frames[r]!;
+      const d = sub(read(mesh.positions, v), center);
+      const ref = reference(axis);
+      return (Math.atan2(dot(cross(ref, d), axis), dot(ref, d)) * 180) / Math.PI;
+    };
+    const middleAngle = spec.open ? (spec.angles[0]! + spec.angles[spec.angles.length - 1]!) / 2 : spec.angles[0]!;
+
+    // Rings: the edge loop across the chain nearest where it leaves the surface.
+    const ringPaths = frames.map(({ center, axis }, r) => {
+      const direction = rotateAbout(reference(axis), axis, (middleAngle * Math.PI) / 180);
+      const hit = castRay(mesh, center, direction);
+
+      if (!hit) {
+        throw new Error(`${spec.name}, ring ${r}: the chain is not inside the mesh`);
+      }
+
+      const ring = loops.ringAround(hit, center, axis, (v) => !used.has(v), spec.open ?? false);
+
+      if (!ring) {
+        throw new Error(`${spec.name}, ring ${r}: no edge loop across the chain near ${hit.map((x) => x.toFixed(2)).join(', ')}`);
+      }
+
+      ring.path.forEach((v) => used.add(v));
+      return ring;
+    });
+
+    const nearestOnRing = (r: number, angle: number) => {
+      let best = ringPaths[r]!.path[0]!;
+      let bestError = Infinity;
+
+      for (const v of ringPaths[r]!.path) {
+        const e = Math.abs(((angleOf(r, v) - angle + 540) % 360) - 180);
+
+        if (e < bestError) {
+          bestError = e;
+          best = v;
+        }
+      }
+
+      return best;
+    };
+
+    // Meridians: from each knot of a ring, the edge loop along the chain to
+    // the next ring, whose knot it places.
+    const meridianWalks = spec.angles.map(() => [] as number[][]);
+    const knotOfRing = frames.map(() => new Map<number, number>());
+    spec.angles.forEach((angle, a) => knotOfRing[0]!.set(a, nearestOnRing(0, angle)));
+
+    for (let r = 0; r + 1 < frames.length; r++) {
+      const target = new Set(ringPaths[r + 1]!.path);
+      const up = normalize(sub(frames[r + 1]!.center, frames[r]!.center));
+
+      spec.angles.forEach((_, a) => {
+        if (spec.meridians && !spec.meridians.includes(a)) {
+          return;
+        }
+
+        const walk = loops.walkToward(knotOfRing[r]!.get(a)!, up, target, used);
+
+        if (walk) {
+          walk.slice(1, -1).forEach((v) => used.add(v));
+          meridianWalks[a]!.push(walk);
+          knotOfRing[r + 1]!.set(a, walk[walk.length - 1]!);
+        }
+      });
+
+      // Knots no meridian placed go where their angle says.
+      spec.angles.forEach((angle, a) => {
+        if (!knotOfRing[r + 1]!.has(a)) {
+          knotOfRing[r + 1]!.set(a, nearestOnRing(r + 1, angle));
+        }
+      });
+    }
+
+    ringPaths.forEach((ring, r) => {
+      const kept = spec.angles.map((angle, a) => ({ angle, a }));
+      const ids = kept.map(({ angle, a }) => {
+        const vertex = knotOfRing[r]!.get(a)!;
+        const { center, axis } = frames[r]!;
+        const d = sub(read(mesh.positions, vertex), center);
+        return addKnot(vertex, {
           part: spec.name,
           ring: r,
           meridian: a,
-          softness: spec.softness(r, angle)
-        })
-      );
-      rings.push({ knots: ids, closed: !spec.open });
-      return { center, ids };
-    });
+          softness: spec.softness(r, angle),
+          outward: normalize(sub(d, scale(axis, dot(d, axis))))
+        });
+      });
+      const curve = ringCurve(ring.path, ring.closed, ids, knotVertices);
 
-    let pole = -1;
-
-    if (spec.pole) {
-      const last = chainFrame(spec.chain, spec.rings[spec.rings.length - 1]!);
-      const axis = normalize(sub(spec.chain[spec.chain.length - 1]!, spec.chain[spec.chain.length - 2]!));
-      const side = normalize(cross(axis, Math.abs(axis[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]));
-      pole = addKnot(spec, last.center, side, axis, { part: spec.name, ring: spec.rings.length, meridian: -1, softness: spec.softness(spec.rings.length, 0) });
-    }
-
-    spec.angles.forEach((_, a) => {
-      if (spec.meridians && !spec.meridians.includes(a)) {
-        return;
-      }
-
-      const ids = ringKnots.map((ring) => ring.ids[a]!);
-
-      // A pole can take only as many curves as its vertex has neighbours, so
-      // with many meridians every other one stops at the last ring.
-      if (pole >= 0 && (spec.angles.length < 6 || a % 2 === 0)) {
-        ids.push(pole);
-      }
-
-      if (ids.length < 2) {
-        return;
-      }
-
-      meridians.push({ knots: ids, closed: false });
-    });
-  }
-
-  const planned = [...rings, ...meridians];
-
-  // Each curve is first a smooth Catmull-Rom spline through its knots,
-  // pressed onto the surface. That is the curve as drawn; its edge path for
-  // the solve follows it as closely as the mesh allows.
-  const surface = createSurfaceProjector(mesh, neighbours);
-  const guides = planned.map((curve) => {
-    const points = curve.knots.map((k) => read(mesh.positions, knotVertices[k]!));
-    const count = spanCount(points.length, curve.closed) * GUIDE_STEPS;
-    return Array.from({ length: count + 1 }, (_, i) => surface.project(evalCatmullRom(points, curve.closed, i / GUIDE_STEPS)));
-  });
-
-  // Every curve leaving a knot gets its own first edge, chosen for all curves
-  // at the knot together so their order around the knot matches the order of
-  // the directions they leave in. Otherwise a ring could take both
-  // neighbours on one side and leave a meridian no way out.
-  const spans = planned.flatMap((curve, c) =>
-    Array.from({ length: curve.closed ? curve.knots.length : curve.knots.length - 1 }, (_, i) => ({
-      curve: c,
-      from: curve.knots[i]!,
-      to: curve.knots[(i + 1) % curve.knots.length]!,
-      first: -1,
-      last: -1
-    }))
-  );
-  const entriesOf = knotVertices.map(() => [] as { span: (typeof spans)[number]; start: boolean }[]);
-
-  for (const span of spans) {
-    entriesOf[span.from]!.push({ span, start: true });
-    entriesOf[span.to]!.push({ span, start: false });
-  }
-
-  entriesOf.forEach((entries, k) => {
-    const vertex = knotVertices[k]!;
-    const targets = entries.map((e) => read(mesh.positions, knotVertices[e.start ? e.span.to : e.span.from]!));
-    const candidates = neighbours[vertex]!.filter((u) => !used.has(u));
-    const chosen = assignAroundKnot(mesh.positions, vertex, normals[vertex]!, targets, candidates);
-
-    if (!chosen) {
-      throw new Error(`Knot ${k} (${knots[k]!.part}) has ${entries.length} curves but only ${candidates.length} free neighbours`);
-    }
-
-    entries.forEach((e, i) => {
-      used.add(chosen[i]!);
-
-      if (e.start) {
-        e.span.first = chosen[i]!;
-      } else {
-        e.span.last = chosen[i]!;
-      }
-    });
-  });
-
-  const curves: CurveDef[] = planned.map((curve, c) => {
-    const vertices: number[] = [knotVertices[curve.knots[0]!]!];
-
-    spans
-      .filter((span) => span.curve === c)
-      .forEach((span, i) => {
-        const guide = guides[c]!.slice(i * GUIDE_STEPS, (i + 1) * GUIDE_STEPS + 1).map((g) => g.point);
-        const distance = new Map<number, number>();
-        const offGuide = (v: number) => {
-          let d = distance.get(v);
-
-          if (d === undefined) {
-            d = distanceToPolyline(read(mesh.positions, v), guide);
-            distance.set(v, d);
-          }
-
-          return d;
-        };
-        let path: number[] | null = null;
-
-        // Hug the guide; where earlier curves leave no way along it, detour.
-        for (const stiffness of [GUIDE_STIFFNESS, GUIDE_STIFFNESS / 10, 0]) {
-          try {
-            path = guidedPath(mesh.positions, neighbours, span.first, span.last, offGuide, stiffness, used);
-            break;
-          } catch {
-            continue;
-          }
+      // The arc an open ring drops is free again.
+      ring.path.forEach((v) => {
+        if (!curve.vertices.includes(v)) {
+          used.delete(v);
         }
-
-        if (!path) {
-          const knot = knots[span.from]!;
-          throw new Error(`Curve of ${knot.part}, ring ${knot.ring}: no free edge path from vertex ${span.first} to ${span.last}`);
-        }
-
-        path.forEach((v) => used.add(v));
-        vertices.push(...path, knotVertices[span.to]!);
       });
 
-    if (curve.closed) {
-      vertices.pop();
+      curves.push(curve);
+    });
+
+    // Consecutive walks of one meridian join into one open curve through its knots.
+    for (const walks of meridianWalks) {
+      let current: number[] = [];
+      const flush = () => {
+        if (current.length > 1) {
+          curves.push({ closed: false, knots: current.filter((v) => knotAt.has(v)).map((v) => knotAt.get(v)!), vertices: current });
+        }
+
+        current = [];
+      };
+
+      for (const walk of walks) {
+        if (current[current.length - 1] === walk[0]) {
+          current.push(...walk.slice(1));
+        } else {
+          flush();
+          current = [...walk];
+        }
+      }
+
+      flush();
     }
-
-    return { closed: curve.closed, knots: curve.knots, vertices };
-  });
-
-  return { knotVertices, knots, curves, guides };
-}
-
-/** A point on a mesh triangle, by barycentric weights of its corners. */
-export type SurfacePoint = { triangle: number; weights: Vec3; point: Vec3 };
-
-/** Position of a surface point on the same mesh with moved vertices. */
-export function surfacePosition(triangles: Uint32Array, positions: ArrayLike<number>, s: SurfacePoint): Vec3 {
-  let p: Vec3 = [0, 0, 0];
-
-  for (let c = 0; c < 3; c++) {
-    p = add(p, scale(read(positions, triangles[s.triangle * 3 + c]!), s.weights[c]!));
   }
 
-  return p;
-}
-
-/** How strongly a curve's edge path keeps to its guide spline: extra cost per unit of distance from it. */
-const GUIDE_STIFFNESS = 120;
-
-/** Guide spline samples per span between knots. */
-const GUIDE_STEPS = 24;
-
-type PlannedCurve = { knots: number[]; closed: boolean };
-
-function distanceToPolyline(p: Vec3, line: Vec3[]) {
-  let best = Infinity;
-
-  for (let i = 0; i + 1 < line.length; i++) {
-    const a = line[i]!;
-    const d = sub(line[i + 1]!, a);
-    const l2 = dot(d, d);
-    const u = l2 > 0 ? Math.min(Math.max(dot(sub(p, a), d) / l2, 0), 1) : 0;
-    best = Math.min(best, length(sub(p, add(a, scale(d, u)))));
-  }
-
-  return best;
+  return { knotVertices, knots, curves };
 }
 
 /**
- * Closest points on a mesh: the nearest vertex first, then the triangles
- * around it and its neighbours.
+ * A ring as a curve: a closed loop starts at its first knot in loop order; an
+ * open arc runs from its first knot to its last.
  */
-function createSurfaceProjector(mesh: TriMesh, neighbours: number[][]) {
-  const trianglesOf: number[][] = neighbours.map(() => []);
+function ringCurve(path: number[], closed: boolean, ids: number[], knotVertices: number[]): CurveDef {
+  const position = new Map(path.map((v, i) => [v, i]));
+  const ordered = [...new Set(ids)].sort((a, b) => position.get(knotVertices[a]!)! - position.get(knotVertices[b]!)!);
+  const first = position.get(knotVertices[ordered[0]!]!)!;
 
-  for (let t = 0; t < mesh.triangles.length / 3; t++) {
+  if (closed) {
+    return { closed: true, knots: ordered, vertices: [...path.slice(first), ...path.slice(0, first)] };
+  }
+
+  const last = position.get(knotVertices[ordered[ordered.length - 1]!]!)!;
+  return { closed: false, knots: ordered, vertices: path.slice(first, last + 1) };
+}
+
+/**
+ * Edge loops of a triangulated quad mesh. Triangle pairs are merged back into
+ * quads, squarest first, which leaves each regular vertex with four quad
+ * edges; a loop goes straight through such a vertex to the opposite edge and
+ * stops at irregular ones.
+ */
+function createEdgeLoops(mesh: TriMesh) {
+  const positions = mesh.positions;
+  const triangles = mesh.triangles;
+  const neighbours = vertexNeighbours(mesh);
+  const normals = vertexNormals(mesh);
+  const count = neighbours.length;
+  const edgeKey = (a: number, b: number) => Math.min(a, b) * count + Math.max(a, b);
+  const trianglesOfEdge = new Map<number, number[]>();
+
+  for (let t = 0; t < triangles.length / 3; t++) {
     for (let c = 0; c < 3; c++) {
-      trianglesOf[mesh.triangles[t * 3 + c]!]!.push(t);
+      const key = edgeKey(triangles[t * 3 + c]!, triangles[t * 3 + ((c + 1) % 3)]!);
+      const list = trianglesOfEdge.get(key) ?? [];
+      list.push(t);
+      trianglesOfEdge.set(key, list);
     }
   }
 
-  return {
-    project(p: Vec3): SurfacePoint {
-      const near = nearestVertex(mesh.positions, p, () => true);
-      const candidates = new Set<number>();
+  const cornerError = (o: number, a: number, b: number) => {
+    const u = normalize(sub(read(positions, a), read(positions, o)));
+    const w = normalize(sub(read(positions, b), read(positions, o)));
+    return Math.abs((Math.acos(Math.max(-1, Math.min(1, dot(u, w)))) * 180) / Math.PI - 90);
+  };
+  const candidates: { error: number; key: number; pair: number[] }[] = [];
 
-      for (const v of [near, ...neighbours[near]!]) {
-        trianglesOf[v]!.forEach((t) => candidates.add(t));
+  for (const [key, pair] of trianglesOfEdge) {
+    if (pair.length !== 2) {
+      continue;
+    }
+
+    const a = Math.floor(key / count);
+    const b = key % count;
+    const apex = pair.map((t) => [0, 1, 2].map((c) => triangles[t * 3 + c]!).find((v) => v !== a && v !== b)!);
+    const quad = [a, apex[0]!, b, apex[1]!];
+    candidates.push({ error: Math.max(...quad.map((v, i) => cornerError(v, quad[(i + 3) % 4]!, quad[(i + 1) % 4]!))), key, pair });
+  }
+
+  candidates.sort((x, y) => x.error - y.error);
+  const merged = new Set<number>();
+  const diagonals = new Set<number>();
+
+  for (const { error, key, pair } of candidates) {
+    if (error > QUAD_ANGLE_TOLERANCE) {
+      break;
+    }
+
+    if (!merged.has(pair[0]!) && !merged.has(pair[1]!)) {
+      merged.add(pair[0]!);
+      merged.add(pair[1]!);
+      diagonals.add(key);
+    }
+  }
+
+  // Quad edges around each vertex, in order around its normal.
+  const quadNeighbours = neighbours.map((list, v) => {
+    const own = list.filter((u) => !diagonals.has(edgeKey(v, u)));
+    const n = normals[v]!;
+    const p = read(positions, v);
+    const d0 = sub(read(positions, own[0] ?? v), p);
+    const ref = normalize(sub(d0, scale(n, dot(d0, n))));
+    const angle = (u: number) => {
+      const d = sub(read(positions, u), p);
+      return Math.atan2(dot(cross(ref, d), n), dot(ref, d));
+    };
+    return own.sort((x, y) => angle(x) - angle(y));
+  });
+
+  const direction = (from: number, to: number) => normalize(sub(read(positions, to), read(positions, from)));
+
+  // Straight through a regular vertex; through an irregular one, along its
+  // straightest edge if that is straight enough, as a modeller's loop
+  // selection does across small poles.
+  const opposite = (v: number, from: number) => {
+    const ring = quadNeighbours[v]!;
+
+    if (ring.length === 4) {
+      return ring[(ring.indexOf(from) + 2) % 4]!;
+    }
+
+    const incoming = direction(from, v);
+    let best = -1;
+    let bestDot = IRREGULAR_STRAIGHTNESS;
+
+    for (const w of ring) {
+      const d = dot(incoming, direction(v, w));
+
+      if (w !== from && d > bestDot) {
+        bestDot = d;
+        best = w;
+      }
+    }
+
+    return best;
+  };
+
+  /** Walks the edge loop from `start` through `next` until it closes, meets an irregular vertex, or `stop` says so. */
+  const walk = (start: number, next: number, stop: (v: number) => boolean) => {
+    const path = [start];
+    const seen = new Set(path);
+    let previous = start;
+    let current = next;
+
+    while (current >= 0 && path.length < MAX_LOOP) {
+      if (current === start) {
+        return { path, closed: true };
       }
 
-      let best: SurfacePoint | null = null;
-      let bestDistance = Infinity;
+      if (stop(current) || seen.has(current)) {
+        break;
+      }
 
-      for (const t of candidates) {
-        const corners = [0, 1, 2].map((c) => read(mesh.positions, mesh.triangles[t * 3 + c]!)) as [Vec3, Vec3, Vec3];
-        const weights = closestOnTriangle(p, ...corners);
-        const point = add(add(scale(corners[0], weights[0]), scale(corners[1], weights[1])), scale(corners[2], weights[2]));
-        const d = length(sub(point, p));
+      path.push(current);
+      seen.add(current);
+      const after = opposite(current, previous);
+      previous = current;
+      current = after;
+    }
 
-        if (d < bestDistance) {
-          bestDistance = d;
-          best = { triangle: t, weights, point };
+    return { path, closed: false };
+  };
+
+  return {
+    /**
+     * The edge loop through a vertex near `hit` that runs across `axis`:
+     * closed, or with `open` an arc that may end at irregular vertices, in
+     * either case staying within reach of the ring's plane.
+     */
+    ringAround(hit: Vec3, center: Vec3, axis: Vec3, allowed: (v: number) => boolean, open: boolean) {
+      const seeds = [...neighbours.keys()]
+        .filter(allowed)
+        .sort((x, y) => length(sub(read(positions, x), hit)) - length(sub(read(positions, y), hit)))
+        .slice(0, SEED_COUNT);
+      const stop = (v: number) => !allowed(v) || Math.abs(dot(sub(read(positions, v), center), axis)) > MAX_DRIFT;
+
+      for (const seed of seeds) {
+        const across = [...quadNeighbours[seed]!].sort(
+          (x, y) => Math.abs(dot(direction(seed, x), axis)) - Math.abs(dot(direction(seed, y), axis))
+        )[0]!;
+        const forward = walk(seed, across, stop);
+
+        if (forward.closed) {
+          return forward;
+        }
+
+        if (!open) {
+          continue;
+        }
+
+        const backward = walk(seed, opposite(seed, across), stop);
+        const path = [...backward.path.slice(1).reverse(), ...forward.path];
+
+        if (path.length >= MIN_ARC) {
+          return { path, closed: false };
         }
       }
 
-      return best!;
+      return null;
+    },
+
+    /** The edge loop from `from` leaving most nearly along `up`, until it reaches a vertex of `target`. */
+    walkToward(from: number, up: Vec3, target: Set<number>, used: Set<number>) {
+      const next = [...quadNeighbours[from]!].sort((x, y) => dot(direction(from, y), up) - dot(direction(from, x), up))[0]!;
+      const path = [from];
+      let previous = from;
+      let current = next;
+
+      while (current >= 0 && path.length < MAX_LOOP) {
+        if (target.has(current)) {
+          path.push(current);
+          return quadNeighbours[current]!.length >= 4 ? path : null;
+        }
+
+        if (used.has(current) || path.includes(current)) {
+          return null;
+        }
+
+        path.push(current);
+        const after = opposite(current, previous);
+        previous = current;
+        current = after;
+      }
+
+      return null;
     }
   };
 }
 
-/** Barycentric weights of the point of triangle abc closest to p (Ericson, Real-Time Collision Detection 5.1.5). */
-function closestOnTriangle(p: Vec3, a: Vec3, b: Vec3, c: Vec3): Vec3 {
-  const ab = sub(b, a);
-  const ac = sub(c, a);
-  const ap = sub(p, a);
-  const d1 = dot(ab, ap);
-  const d2 = dot(ac, ap);
+/** Largest corner error from 90°, in degrees, for two triangles to count as one quad. */
+const QUAD_ANGLE_TOLERANCE = 50;
 
-  if (d1 <= 0 && d2 <= 0) {
-    return [1, 0, 0];
-  }
+/** Cosine of the sharpest turn a loop may take through an irregular vertex. */
+const IRREGULAR_STRAIGHTNESS = Math.cos((35 * Math.PI) / 180);
 
-  const bp = sub(p, b);
-  const d3 = dot(ab, bp);
-  const d4 = dot(ac, bp);
+/** How many vertices near a ring's ray are tried as the start of its loop. */
+const SEED_COUNT = 80;
 
-  if (d3 >= 0 && d4 <= d3) {
-    return [0, 1, 0];
-  }
+/** How far a ring loop may stray from its plane, in metres, before it is taken for a different loop. */
+const MAX_DRIFT = 0.3;
 
-  const vc = d1 * d4 - d3 * d2;
+/** Shortest open arc accepted as a ring, in vertices. */
+const MIN_ARC = 8;
 
-  if (vc <= 0 && d1 >= 0 && d3 <= 0) {
-    const v = d1 / (d1 - d3);
-    return [1 - v, v, 0];
-  }
-
-  const cp = sub(p, c);
-  const d5 = dot(ab, cp);
-  const d6 = dot(ac, cp);
-
-  if (d6 >= 0 && d5 <= d6) {
-    return [0, 0, 1];
-  }
-
-  const vb = d5 * d2 - d1 * d6;
-
-  if (vb <= 0 && d2 >= 0 && d6 <= 0) {
-    const w = d2 / (d2 - d6);
-    return [1 - w, 0, w];
-  }
-
-  const va = d3 * d6 - d5 * d4;
-
-  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
-    const w = (d4 - d3) / (d4 - d3 + (d5 - d6));
-    return [0, 1 - w, w];
-  }
-
-  const denominator = 1 / (va + vb + vc);
-  const v = vb * denominator;
-  const w = vc * denominator;
-  return [1 - v - w, v, w];
-}
+/** Longest loop walked, in vertices. */
+const MAX_LOOP = 400;
 
 /** Point and tangent at arc-length fraction `t` along a polyline. */
 export function chainFrame(points: Vec3[], t: number) {
@@ -433,89 +491,4 @@ function castRay(mesh: TriMesh, origin: Vec3, direction: Vec3): Vec3 | null {
   }
 
   return Number.isFinite(best) ? add(origin, scale(direction, best)) : null;
-}
-
-function nearestVertex(positions: Float64Array, point: Vec3, allowed: (v: number) => boolean) {
-  let best = -1;
-  let bestDistance = Infinity;
-
-  for (let v = 0; v < positions.length / 3; v++) {
-    const d = length(sub(read(positions, v), point));
-
-    if (d < bestDistance && allowed(v)) {
-      bestDistance = d;
-      best = v;
-    }
-  }
-
-  return best;
-}
-
-/**
- * Picks one neighbour of a knot for each curve leaving it, keeping the curves'
- * cyclic order around the knot normal and pointing each as close as possible
- * towards its next knot. Returns null when there are fewer neighbours than curves.
- */
-function assignAroundKnot(positions: Float64Array, vertex: number, normal: Vec3, targets: Vec3[], candidates: number[]) {
-  if (candidates.length < targets.length) {
-    return null;
-  }
-
-  const origin = read(positions, vertex);
-  const reference = normalize(sub(sub(targets[0]!, origin), scale(normal, dot(sub(targets[0]!, origin), normal))));
-  const angleOf = (p: Vec3) => {
-    const d = sub(p, origin);
-    const a = Math.atan2(dot(cross(reference, d), normal), dot(reference, d));
-    return a < 0 ? a + Math.PI * 2 : a;
-  };
-  const targetOrder = targets.map((t, i) => ({ i, a: angleOf(t) })).sort((x, y) => x.a - y.a);
-  const ring = candidates.map((v) => ({ v, a: angleOf(read(positions, v)) })).sort((x, y) => x.a - y.a);
-  const n = ring.length;
-  const m = targetOrder.length;
-  let best: number[] | null = null;
-  let bestCost = Infinity;
-
-  // Try every starting neighbour for the first curve, then place the others in
-  // increasing cyclic order by dynamic programming over the remaining slots.
-  for (let offset = 0; offset < n; offset++) {
-    const slots = Array.from({ length: n }, (_, j) => ring[(offset + j) % n]!);
-    const cost = (e: number, j: number) => 1 - Math.cos(slots[j]!.a - targetOrder[e]!.a);
-    const table = Array.from({ length: m }, () => new Float64Array(n).fill(Infinity));
-    const from = Array.from({ length: m }, () => new Int32Array(n).fill(-1));
-    table[0]![0] = cost(0, 0);
-
-    for (let e = 1; e < m; e++) {
-      for (let j = e; j < n; j++) {
-        for (let prev = e - 1; prev < j; prev++) {
-          const c = table[e - 1]![prev]! + cost(e, j);
-
-          if (c < table[e]![j]!) {
-            table[e]![j] = c;
-            from[e]![j] = prev;
-          }
-        }
-      }
-    }
-
-    let end = -1;
-
-    for (let j = 0; j < n; j++) {
-      if (end < 0 || table[m - 1]![j]! < table[m - 1]![end]!) {
-        end = j;
-      }
-    }
-
-    if (table[m - 1]![end]! < bestCost) {
-      bestCost = table[m - 1]![end]!;
-      const picks = new Array<number>(m);
-
-      for (let e = m - 1, j = end; e >= 0; j = from[e]![j]!, e--) {
-        picks[targetOrder[e]!.i] = slots[j]!.v;
-      }
-
-      best = picks;
-    }
-  }
-
-  return best;
 }
