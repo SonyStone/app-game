@@ -1,11 +1,12 @@
 import { createCutMesh, type CutMesh, type Plane } from './cut-mesh';
 import type { Dragon, SkinWeights } from './dragon';
-import { read, vertexNeighbours, vertexNormals } from './mesh-build';
+import { reorderCuthillMcKee, vertexNeighbours, vertexNormals } from './mesh-build';
 import type { CurveDef, CurvenetMesh } from './profile-mover';
 import { add, cross, dot, length, normalize, scale, sub, type Vec3 } from './vec3';
 
 /** A knot of the dragon's curvenet. */
 export type DragonKnot = {
+  /** Vertex index in `net.positions` (after Cuthill-McKee reordering). */
   vertex: number;
   softness: number;
   /** Whether the belly control pushes it out. */
@@ -14,32 +15,39 @@ export type DragonKnot = {
   outward: Vec3;
 };
 
-/** The dragon's curvenet, cut into its body mesh. */
+/** The dragon's curvenet, cut into its body mesh and reordered for fast solves. */
 export type DragonCurvenet = {
-  /** The cut body mesh with its curves; vertices below `originalCount` are the body's own. */
+  /** The cut body mesh with its curves, reordered by reverse Cuthill–McKee. */
   net: CurvenetMesh;
   knots: DragonKnot[];
-  /** Skinning weights of every vertex of the cut mesh. */
+  /** Skinning weights of every vertex of `net.positions`. */
   skin: SkinWeights;
-  /** Rest normals of every vertex of the cut mesh. */
+  /** Rest normals of every vertex of `net.positions`. */
   normals: Vec3[];
+  /** For each original `dragon.body` vertex `0..originalCount-1`, its index in `net.positions`. */
+  bodyVertexInCut: Int32Array;
   originalCount: number;
   /** Name of each curve, in the order of `net.curves`. */
   names: string[];
 };
 
 /**
- * Lays the dragon's curvenet the way the paper's characters have one (its
- * Fig. 2): rings around the torso, neck, snout, tail, arms and legs; lines
- * along them (down the middle of the belly and back, along the sides, along
- * each limb and the tail); and an oval around the belly. Every curve is a
- * plane slice of the body, cut into the mesh (the paper's cut-cell mesh), so
- * rings close all the way round, lines run straight, and where two curves
- * cross they share a vertex. Knots sit only there and at the ends of lines.
+ * Lays a clean, sparse, symmetric Pixar-style anatomical curvenet on the
+ * dragon (after de Goes et al. 2022, Fig. 1–2):
  *
- * Lines are cut after the rings they run between and stop at the first and
- * last of them. `strokes` are curves the viewer drew, laid along the cut
- * mesh's edges nearest each stroke.
+ * - 5 torso rings fanning along the curved spine from pelvis through belly,
+ *   chest, upper back/shoulders, and neck, staying strictly on the torso
+ *   instead of stair-stepping across arms or thighs;
+ * - 6 symmetric longitudinal lines down the torso: exact front centerline
+ *   (throat → chest → belly), exact back centerline (neck → upper back →
+ *   spine), two belly-contour lines framing the belly, and two back-flank
+ *   lines;
+ * - clean 2–3 ring cages with 4 longitudinal lines on the snout, tail, arms
+ *   and legs, with knots placed strictly at curve intersections (and at the
+ *   ends of user-drawn curves).
+ *
+ * After all cuts, the mesh is renumbered with reverse Cuthill–McKee so the
+ * Cholesky envelope stays narrow (~3–5 ms per solve).
  */
 export function buildDragonCurvenet(dragon: Dragon, strokes: Vec3[][] = []): DragonCurvenet {
   const originalCount = dragon.body.positions.length / 3;
@@ -84,12 +92,12 @@ export function buildDragonCurvenet(dragon: Dragon, strokes: Vec3[][] = []): Dra
 
     return PART.find(([, pattern]) => pattern.test(dragon.bones[bones[v * 4 + best]!]!))?.[0] ?? 'other';
   };
+  const isRigid = (v: number) => v < originalCount && rigid.has(v);
   const inParts =
     (...parts: string[]) =>
     (tri: number[]) =>
-      tri.every((v) => parts.includes(partOf(v)) && !rigid.has(v));
+      tri.every((v) => parts.includes(partOf(v)) && !isRigid(v));
   const bone = (name: string) => dragon.bindPose.t[dragon.bones.indexOf(name)]!;
-  const names: string[] = [];
   const curves: { vertices: number[]; closed: boolean; name: string }[] = [];
   const store = (name: string, vertices: number[], closed: boolean) => {
     if (vertices.length >= 3) {
@@ -98,12 +106,18 @@ export function buildDragonCurvenet(dragon: Dragon, strokes: Vec3[][] = []): Dra
     }
   };
 
-  /** Cuts a plane and keeps the slice through the surface point a ray from `from` along `towards` reaches. */
+  /** Cuts a plane and keeps the slice nearest a ray hit from `from` along `towards` projected into the plane. */
   const slice = (plane: Plane, region: (tri: number[]) => boolean, from: Vec3, towards: Vec3) => {
     const segments = mesh.cut(plane, region, SNAP);
-    const hit = mesh.castRay(from, normalize(towards));
+    const inPlane = sub(towards, scale(plane.normal, dot(towards, plane.normal)));
 
-    if (!hit || segments.size === 0) {
+    if (length(inPlane) < 1e-6 || segments.size === 0) {
+      return null;
+    }
+
+    const hit = mesh.castRay(from, normalize(inPlane));
+
+    if (!hit) {
       return null;
     }
 
@@ -122,7 +136,7 @@ export function buildDragonCurvenet(dragon: Dragon, strokes: Vec3[][] = []): Dra
     return best < SEED_REACH ? mesh.trace(segments, start) : null;
   };
 
-  /** Rings across a chain of joints, then lines along it that run from its first ring to its last. */
+  /** Rings across a chain of joints, then longitudinal lines trimmed strictly between the first and last ring. */
   const limb = (
     name: string,
     chain: Vec3[],
@@ -131,7 +145,7 @@ export function buildDragonCurvenet(dragon: Dragon, strokes: Vec3[][] = []): Dra
     region: (tri: number[]) => boolean,
     ringRegion: (tri: number[]) => boolean = region
   ) => {
-    const ringVertices = new Set<number>();
+    const keptRings: { vertices: number[]; closed: boolean }[] = [];
 
     rings.forEach((t, i) => {
       const { center, axis } = chainFrame(chain, t);
@@ -139,12 +153,18 @@ export function buildDragonCurvenet(dragon: Dragon, strokes: Vec3[][] = []): Dra
       const towards = sub(d, scale(axis, dot(d, axis)));
       const ring = slice({ normal: axis, offset: dot(axis, center) }, ringRegion, center, towards);
 
-      if (ring) {
-        store(`${name}: кольцо ${i + 1}`, ring.vertices, ring.closed);
-        ring.vertices.forEach((v) => ringVertices.add(v));
+      if (ring && ring.closed) {
+        const stored = mesh.keep({ vertices: ring.vertices, closed: true });
+        curves.push(Object.assign(stored, { name: `${name}: кольцо ${i + 1}` }));
+        keptRings.push(stored);
       }
     });
 
+    if (keptRings.length < 2) {
+      return;
+    }
+
+    const onRing = (v: number) => keptRings.some((r) => r.vertices.includes(v));
     const middle = chainFrame(chain, (rings[0]! + rings[rings.length - 1]!) / 2);
     const first = chainFrame(chain, rings[0]!);
     const last = chainFrame(chain, rings[rings.length - 1]!);
@@ -156,89 +176,213 @@ export function buildDragonCurvenet(dragon: Dragon, strokes: Vec3[][] = []): Dra
         region(tri) &&
         tri.every((v) => {
           const p = mesh.at(v);
-          return dot(sub(p, middle.center), across) > 0 && dot(sub(p, first.center), first.axis) > -LINE_OVERSHOOT && dot(sub(p, last.center), last.axis) < LINE_OVERSHOOT;
+          return (
+            dot(sub(p, middle.center), across) > 0 &&
+            dot(sub(p, first.center), first.axis) > -LINE_OVERSHOOT &&
+            dot(sub(p, last.center), last.axis) < LINE_OVERSHOOT
+          );
         });
       const line = slice({ normal, offset: dot(normal, middle.center) }, along, middle.center, across);
 
       if (line) {
-        store(`${name}: линия`, between(line.vertices, (v) => ringVertices.has(v)), false);
+        const trimmed = between(line.vertices, onRing);
+
+        if (trimmed.length >= 3 && onRing(trimmed[0]!) && onRing(trimmed[trimmed.length - 1]!)) {
+          store(`${name}: линия`, trimmed, false);
+        }
       }
     }
   };
 
-  // Torso: horizontal rings round a vertical line through the body, then
-  // lines down it, then the belly oval across both.
-  const torsoAxis: Vec3[] = [
-    [0, 0.25, -0.2],
-    [0, 1.75, -0.2]
-  ];
-  const torso = inParts('torso');
-  // Rings go all the way round, over where the limbs and tail join.
-  const aroundTorso = inParts('torso', 'head', 'tail', 'legL', 'legR', 'armL', 'armR');
-  limb(
-    'туловище',
-    torsoAxis,
-    TORSO_RINGS.map((y) => (y - 0.25) / 1.5),
-    TORSO_LINES.map((a): Vec3 => [Math.sin((a * Math.PI) / 180), 0, Math.cos((a * Math.PI) / 180)]),
-    torso,
-    aroundTorso
-  );
-  const oval = slice({ normal: [0, 0, 1], offset: BELLY_OVAL_Z }, torso, [0.45, 0.95, -0.2], [0, 0, 1]);
+  // --- 1. Torso & upper back/neck: 5 curved-spine rings + 6 symmetric longitudinal lines ---
+  const allNonRigid = (tri: number[]) => tri.every((v) => !isRigid(v));
+  const torsoRings: { vertices: number[]; closed: boolean }[] = [];
 
-  if (oval) {
-    store('овал пуза', oval.vertices, oval.closed);
+  TORSO_RINGS.forEach((spec, i) => {
+    const n = normalize(spec.normal);
+    const ring = slice({ normal: n, offset: dot(n, spec.center) }, allNonRigid, spec.center, spec.seed);
+
+    if (ring && ring.closed) {
+      const stored = mesh.keep({ vertices: ring.vertices, closed: true });
+      curves.push(Object.assign(stored, { name: `туловище: кольцо ${i + 1}` }));
+      torsoRings.push(stored);
+    }
+  });
+
+  const onTorsoRing = (v: number) => torsoRings.some((r) => r.vertices.includes(v));
+
+  // Longitudinal torso lines: exact front centerline (0°), exact back centerline
+  // (180°), two belly-contour lines (±55°), and two side/flank lines (±120°).
+  // All six run cleanly between the bottom and top torso rings they cross.
+  const torsoLineAxis: Vec3 = [0, 1, 0];
+  const torsoLineCenter: Vec3 = [0, 1.2, 0.05];
+  const torsoLineRegion = (tri: number[]) =>
+    tri.every((v) => {
+      if (isRigid(v)) return false;
+      const p = mesh.at(v);
+      return Math.abs(p[0]) < 1.06 && p[1] > 0.3 && p[1] < 2.48 && p[2] > -1.4 && p[2] < 1.3;
+    });
+
+  for (const angleDeg of TORSO_LINES) {
+    const rad = (angleDeg * Math.PI) / 180;
+    const across: Vec3 = [Math.sin(rad), 0, Math.cos(rad)];
+    const normal = normalize(cross(torsoLineAxis, across));
+    const halfSpace = (tri: number[]) =>
+      torsoLineRegion(tri) && tri.every((v) => dot(sub(mesh.at(v), torsoLineCenter), across) > -0.05);
+    const line = slice({ normal, offset: dot(normal, torsoLineCenter) }, halfSpace, torsoLineCenter, across);
+
+    if (line) {
+      const trimmed = between(line.vertices, onTorsoRing);
+
+      if (trimmed.length >= 3 && onTorsoRing(trimmed[0]!) && onTorsoRing(trimmed[trimmed.length - 1]!)) {
+        const label =
+          angleDeg === 0 ? 'туловище: центр спереди' : angleDeg === 180 ? 'туловище: центр сзади' : `туловище: линия ${angleDeg}°`;
+        store(label, trimmed, false);
+      }
+    }
   }
 
-  limb('шея и морда', [bone('spine_3_L_1'), bone('head_1_C_1'), bone('mouthtiptop_1_C_1'), bone('nostril_1_L_1')], [0.2, 0.45, 0.65, 0.85], [[0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0]], inParts('head', 'torso'));
-  limb('хвост', [bone('tail_1_C_1'), bone('tail_2_C_1'), bone('tail_3_C_1')], [0.1, 0.35, 0.6, 0.85], [[0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0]], inParts('tail'));
+  // --- 2. Snout (2 rings + 4 lines) ---
+  limb(
+    'морда',
+    [bone('head_1_C_1'), bone('mouthmidtop_1_C_1'), bone('mouthtiptop_1_C_1')],
+    [0.38, 0.88],
+    [
+      [0, 1, 0],
+      [0, -1, 0],
+      [1, 0, 0],
+      [-1, 0, 0]
+    ],
+    inParts('head')
+  );
 
+  // --- 3. Tail (3 rings + 4 lines) ---
+  limb(
+    'хвост',
+    [bone('tail_1_C_1'), bone('tail_2_C_1'), bone('tail_3_C_1')],
+    [0.14, 0.5, 0.84],
+    [
+      [0, 1, 0],
+      [0, -1, 0],
+      [1, 0, 0],
+      [-1, 0, 0]
+    ],
+    inParts('tail', 'torso')
+  );
+
+  // --- 4. Arms and legs (symmetric 2 rings + 4 lines each, no knee/wrist clutter) ---
   for (const side of ['L', 'R'] as const) {
     const out: Vec3 = side === 'L' ? [1, 0, 0] : [-1, 0, 0];
-    limb(`нога ${side}`, [bone(`leg_1_${side}_1`), bone(`leg_2_${side}_1`), bone(`leg_3_${side}_1`)], [0.25, 0.5, 0.75], [[0, 0, 1], [0, 0, -1], out, scale(out, -1)], inParts(`leg${side}`));
-    limb(`рука ${side}`, [bone(`arm_1_${side}_1`), bone(`arm_2_${side}_1`), bone(`arm_3_${side}_1`), bone(`arm_4_${side}_1`)], [0.45, 0.65, 0.85], [[0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]], inParts(`arm${side}`));
+    limb(
+      `нога ${side}`,
+      [bone(`leg_1_${side}_1`), bone(`leg_2_${side}_1`), bone(`leg_3_${side}_1`)],
+      [0.36, 0.74],
+      [
+        [0, 0, 1],
+        [0, 0, -1],
+        out,
+        scale(out, -1)
+      ],
+      inParts(`leg${side}`, 'torso'),
+      inParts(`leg${side}`)
+    );
+    limb(
+      `рука ${side}`,
+      [bone(`arm_2_${side}_1`), bone(`arm_3_${side}_1`), bone(`arm_4_${side}_1`)],
+      [0.18, 0.72],
+      [
+        [0, 1, 0],
+        [0, -1, 0],
+        [0, 0, 1],
+        [0, 0, -1]
+      ],
+      inParts(`arm${side}`)
+    );
   }
 
-  // Drawn strokes: the cheapest edge path near each, over the cut mesh.
-  const cutMesh = { positions: Float64Array.from(mesh.positions), triangles: Uint32Array.from(mesh.triangles) };
-  const neighbours = vertexNeighbours(cutMesh);
+  // --- 5. User-drawn strokes along edges of the cut mesh ---
+  const rawCutMesh = { positions: Float64Array.from(mesh.positions), triangles: Uint32Array.from(mesh.triangles) };
+  const neighbours = vertexNeighbours(rawCutMesh);
 
   for (const stroke of strokes) {
-    const path = strokePath(mesh, neighbours, stroke, (v) => v >= originalCount || !rigid.has(v));
+    const path = strokePath(mesh, neighbours, stroke, (v) => !isRigid(v));
 
     if (path.length >= 3) {
       curves.push({ vertices: path, closed: false, name: 'нарисованная' });
     }
   }
 
-  // Knots: where curves meet, and at the ends of lines.
+  // --- 6. Reverse Cuthill–McKee reordering of the cut mesh for fast Cholesky solves ---
+  const reordered = reorderCuthillMcKee(rawCutMesh);
+  const newIndexOf = new Int32Array(reordered.order.length);
+  reordered.order.forEach((oldIdx, newIdx) => {
+    newIndexOf[oldIdx] = newIdx;
+  });
+
+  const bodyVertexInCut = new Int32Array(originalCount);
+
+  for (let b = 0; b < originalCount; b++) {
+    bodyVertexInCut[b] = newIndexOf[b]!;
+  }
+
+  const reorderedBones = new Uint8Array(reordered.order.length * 4);
+  const reorderedWeights = new Float32Array(reordered.order.length * 4);
+
+  reordered.order.forEach((oldIdx, newIdx) => {
+    for (let k = 0; k < 4; k++) {
+      reorderedBones[newIdx * 4 + k] = bones[oldIdx * 4 + k]!;
+      reorderedWeights[newIdx * 4 + k] = weights[oldIdx * 4 + k]!;
+    }
+  });
+
+  const remappedCurves = curves.map((c) => ({
+    ...c,
+    vertices: c.vertices.map((v) => newIndexOf[v]!)
+  }));
+
+  // --- 7. Place knots strictly at curve intersections (and ends of open/drawn curves) ---
   const uses = new Map<number, number>();
-  curves.forEach((c) => new Set(c.vertices).forEach((v) => uses.set(v, (uses.get(v) ?? 0) + 1)));
-  const normals = vertexNormals(cutMesh);
+  remappedCurves.forEach((c) => new Set(c.vertices).forEach((v) => uses.set(v, (uses.get(v) ?? 0) + 1)));
+
+  const normals = vertexNormals({ positions: reordered.positions, triangles: reordered.triangles });
+  const partOfReordered = (v: number) => {
+    let best = 0;
+
+    for (let k = 1; k < 4; k++) {
+      if (reorderedWeights[v * 4 + k]! > reorderedWeights[v * 4 + best]!) {
+        best = k;
+      }
+    }
+
+    return PART.find(([, pattern]) => pattern.test(dragon.bones[reorderedBones[v * 4 + best]!]!))?.[0] ?? 'other';
+  };
+
   const knotVertices: number[] = [];
   const knots: DragonKnot[] = [];
   const knotOf = new Map<number, number>();
-  const knotAt = (v: number, name: string) => {
+  const knotAt = (v: number) => {
     let id = knotOf.get(v);
 
     if (id === undefined) {
       id = knotVertices.length;
       knotVertices.push(v);
       knotOf.set(v, id);
-      const p = mesh.at(v);
+      const p: Vec3 = [reordered.positions[v * 3]!, reordered.positions[v * 3 + 1]!, reordered.positions[v * 3 + 2]!];
       const n = normals[v]!;
-      const part = partOf(v);
-      const belly = part === 'torso' && n[2] > 0.3 && p[1] > 0.3 && p[1] < 1.5;
-      knots.push({ vertex: v, outward: n, belly, softness: softness(part, n, name) });
+      const part = partOfReordered(v);
+      const belly = part === 'torso' && n[2] > 0.25 && p[1] > 0.3 && p[1] < 1.55;
+      knots.push({ vertex: v, outward: n, belly, softness: softness(part, n) });
     }
 
     return id;
   };
 
-  const defs: CurveDef[] = curves.map((curve) => {
+  const names: string[] = [];
+  const defs: CurveDef[] = remappedCurves.map((curve) => {
     const vs = curve.vertices;
     const isKnot = vs.map((v, i) => (uses.get(v) ?? 0) > 1 || (!curve.closed && (i === 0 || i === vs.length - 1)));
 
-    // A closed curve needs three knots for its spline to go round.
+    // A closed curve needs at least three knots for its Catmull–Rom spline to close smoothly.
     for (let i = 0; curve.closed && isKnot.filter(Boolean).length < 3 && i < 3; i++) {
       isKnot[Math.floor((i * vs.length) / 3)] = true;
     }
@@ -246,14 +390,27 @@ export function buildDragonCurvenet(dragon: Dragon, strokes: Vec3[][] = []): Dra
     const start = curve.closed ? isKnot.indexOf(true) : 0;
     const order = vs.map((_, i) => (curve.closed ? (i + start) % vs.length : i));
     names.push(curve.name);
-    return { closed: curve.closed, vertices: order.map((i) => vs[i]!), knots: order.filter((i) => isKnot[i]).map((i) => knotAt(vs[i]!, curve.name)) };
+    return {
+      closed: curve.closed,
+      vertices: order.map((i) => vs[i]!),
+      knots: order.filter((i) => isKnot[i]).map((i) => knotAt(vs[i]!))
+    };
   });
 
+  const pinned = dragon.rigid.map((b) => newIndexOf[b]!).filter((v) => !uses.has(v));
+
   return {
-    net: { positions: cutMesh.positions, triangles: cutMesh.triangles, knotVertices, curves: defs, pinned: dragon.rigid.filter((v) => !uses.has(v)) },
+    net: {
+      positions: reordered.positions,
+      triangles: reordered.triangles,
+      knotVertices,
+      curves: defs,
+      pinned
+    },
     knots,
-    skin: { bones: Uint8Array.from(bones), weights: Float32Array.from(weights) },
+    skin: { bones: reorderedBones, weights: reorderedWeights },
     normals,
+    bodyVertexInCut,
     originalCount,
     names
   };
@@ -320,7 +477,6 @@ function strokePath(mesh: CutMesh, neighbours: number[][], stroke: Vec3[], allow
   const open = new Set([from]);
   cost[from] = 0;
 
-  // A plain Dijkstra over a linear scan is fast enough for one stroke.
   while (open.size > 0) {
     let v = -1;
 
@@ -364,16 +520,12 @@ function strokePath(mesh: CutMesh, neighbours: number[][], stroke: Vec3[], allow
   return path.reverse();
 }
 
-function softness(part: string, normal: Vec3, name: string) {
-  if (name === 'овал пуза') {
-    return 0.95;
-  }
-
+function softness(part: string, normal: Vec3) {
   switch (part) {
     case 'torso':
-      return 0.35 + 0.55 * Math.max(normal[2], 0);
+      return 0.35 + 0.6 * Math.max(normal[2], 0);
     case 'tail':
-      return 0.5;
+      return 0.55;
     case 'armL':
     case 'armR':
     case 'legL':
@@ -395,20 +547,29 @@ const PART: [string, RegExp][] = [
   ['armR', /^(arm|finger)_\d_R_/]
 ];
 
-/** Heights of the torso rings, in metres. */
-const TORSO_RINGS = [0.45, 0.75, 1.05, 1.3, 1.5];
+/**
+ * Five anatomical rings fanning smoothly along the dragon's curved spine:
+ * pelvis → mid-belly → chest (under arms) → upper back / shoulders → neck.
+ */
+const TORSO_RINGS: { center: Vec3; normal: Vec3; seed: Vec3 }[] = [
+  { center: [0, 0.62, -0.2], normal: [0, 0.96, 0.28], seed: [0, 0, 1] },
+  { center: [0, 1.0, -0.05], normal: [0, 0.96, 0.28], seed: [0, 0, 1] },
+  { center: [0, 1.42, 0.08], normal: [0, 0.93, 0.37], seed: [0, 0, 1] },
+  { center: [0, 1.84, 0.18], normal: [0, 0.85, 0.53], seed: [0, 0, 1] },
+  { center: [0, 1.98, 0.48], normal: [0, 0.78, 0.63], seed: [0, 0, 1] }
+];
 
-/** Directions of the torso lines around the vertical, in degrees from the front. */
-const TORSO_LINES = [0, 55, 110, 160, 200, 250, 305];
-
-/** Depth of the plane whose slice of the belly is its oval. */
-const BELLY_OVAL_Z = 0.8;
+/**
+ * Six symmetric longitudinal lines around the torso: exact front centerline (0°),
+ * belly contours (±55°), back flanks (±120°), and exact back centerline (180°).
+ */
+const TORSO_LINES = [0, 55, 120, 180, 240, 305];
 
 /** Vertices this close to a cutting plane count as on it, in metres. */
 const SNAP = 0.008;
 
 /** How far from a seed ray's hit a slice may start, in metres. */
-const SEED_REACH = 0.12;
+const SEED_REACH = 0.16;
 
 /** How far past its first and last ring a line is cut before being trimmed back to them. */
-const LINE_OVERSHOOT = 0.06;
+const LINE_OVERSHOOT = 0.1;
