@@ -102,8 +102,8 @@ export default function DragonDemo(props: { onModel: (model: Model) => void }) {
       <aside class={s.panel}>
         <ModelTabs model="dragon" onModel={props.onModel} />
         <p class={s.lead}>
-          {stats()?.curves ?? '…'} кривых, {stats()?.knots ?? '…'} узлов на пересечениях: кольца по изогнутой оси тела и конечностей,
-          центральные линии спереди и сзади. Позу и лепку целиком строит Profile Mover.
+          {stats()?.curves ?? '…'} кривых строго по edge loops исходной квадовой сетки ({stats()?.knots ?? '…'} узлов только на
+          пересечениях). Позу, скручивание и лепку целиком строит Profile Mover.
         </p>
 
         <div class={`${s.segmented} ${s.segmented3}`} role="radiogroup" aria-label="Деформер">

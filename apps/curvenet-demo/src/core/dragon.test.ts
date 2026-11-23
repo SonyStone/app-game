@@ -22,11 +22,13 @@ const restVolume = meshVolume(dragon.welded, dragon.weldedTriangles);
 
 describe('dragon curvenet', () => {
   it('rings the torso all the way round and includes both front and back centerlines', () => {
-    const rings = net.curves.filter((_, c) => names[c]!.startsWith('туловище: кольцо'));
-    expect(rings.length).toBeGreaterThanOrEqual(4);
+    const rings = net.curves.filter((_, c) => names[c]!.startsWith('туловище:') || names[c]!.startsWith('хвост:'));
+    expect(rings.length).toBeGreaterThanOrEqual(6);
     rings.forEach((ring) => expect(ring.closed).toBe(true));
-    expect(names).toContain('туловище: центр спереди');
-    expect(names).toContain('туловище: центр сзади');
+    expect(names).toContain('центр: пузо');
+    expect(names).toContain('центр: спина');
+    expect(names).toContain('меридиан спина L');
+    expect(names).toContain('меридиан спина R');
   });
 
   it('runs every curve along edges of the cut mesh', () => {
