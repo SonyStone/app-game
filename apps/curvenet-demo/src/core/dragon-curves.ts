@@ -86,7 +86,7 @@ export function buildDragonCurvenet(dragon: Dragon, strokes: Vec3[][] = []): Dra
   };
 
   // --- 1. Recover exact quads and trace all maximal topological edge loops ---
-  const { loops, vertToLoops } = extractQuadEdgeLoops(positions, triangles, rigid);
+  const { loops, vertToLoops, adj } = extractQuadEdgeLoops(positions, triangles, rigid);
   const ekey = (a: number, b: number) => (a < b ? `${a},${b}` : `${b},${a}`);
   const usedEdges = new Set<string>();
   const curves: { vertices: number[]; closed: boolean; name: string }[] = [];
@@ -224,7 +224,39 @@ export function buildDragonCurvenet(dragon: Dragon, strokes: Vec3[][] = []): Dra
     store('низ пуза и ноги: поперёк', trimOpen(legBellyBridge.vertices, ankleRingVerts), false);
   }
 
-  // --- 7. Centerline (exact x = 0) split cleanly into dorsal spine, ventral belly, and snout top/bottom ---
+  // Upper-back shoulder arch passing through the front-most back spike (z ≈ 0.28)
+  // and connecting cleanly into both arm shoulder rings via one quad edge at each pole.
+  const shoulderRingL = new Set(armRings.L[0]!.vertices);
+  const shoulderRingR = new Set(armRings.R[0]!.vertices);
+  const shoulderArchLoop = loops.find(
+    (l) => !l.closed && l.id !== centerLoop.id && l.vertices.some((v) => centerSet.has(v) && at(v)[1] > 2.2 && at(v)[2] > 0.22 && at(v)[2] < 0.34)
+  );
+
+  if (shoulderArchLoop) {
+    const verts = [...shoulderArchLoop.vertices];
+    const extendToShoulder = (end: number) => adj[end]!.find((u) => shoulderRingL.has(u) || shoulderRingR.has(u));
+    const headExt = extendToShoulder(verts[0]!);
+    const tailExt = extendToShoulder(verts[verts.length - 1]!);
+
+    if (headExt !== undefined) verts.unshift(headExt);
+    if (tailExt !== undefined) verts.push(tailExt);
+
+    store('плечи: дуга', verts, false);
+  }
+
+  // --- 7. Eye-socket rim + centerline (exact x = 0) across head, spine, belly, chin and snout ---
+  const eyeRimLoop = loops
+    .filter((l) => l.closed && l.vertices.length === 22 && l.minY > 2.15 && l.maxY < 2.42)
+    .sort((a, b) => a.minZ - b.minZ)[0];
+
+  if (eyeRimLoop) {
+    store('глаза: контур', eyeRimLoop.vertices, true);
+  }
+
+  const eyeRimSet = new Set(eyeRimLoop?.vertices ?? []);
+  const lipLoop = loops.filter((l) => l.closed && l.vertices.length === 64).sort((a, b) => b.maxX - a.maxX)[0];
+  const lipSet = new Set(lipLoop?.vertices ?? []);
+
   const neckSet = new Set(neckRing.vertices);
   const tailTipSet = new Set(tailTipRing.vertices);
   const snoutBaseSet = new Set(snoutBaseRing.vertices);
@@ -250,25 +282,28 @@ export function buildDragonCurvenet(dragon: Dragon, strokes: Vec3[][] = []): Dra
     return best;
   };
 
+  // Dorsal centerline runs continuously from the eye rim over the forehead, neck and spine to the tail tip.
   const dorsalCenter = sliceBetween(
     centerLoop.vertices,
-    (v) => neckSet.has(v) && at(v)[1] > 2.0,
+    (v) => (eyeRimSet.size > 0 ? eyeRimSet.has(v) && at(v)[1] > 2.3 : neckSet.has(v) && at(v)[1] > 2.0),
     (v) => tailTipSet.has(v) && at(v)[1] > 0.35,
     (seg) => seg.every((v) => at(v)[1] > 0.34)
   );
   store('центр: спина', dorsalCenter, false);
 
+  // Ventral centerline runs continuously from the tail tip up the belly and beige throat to the lower lip.
   const ventralCenter = sliceBetween(
     centerLoop.vertices,
     (v) => tailTipSet.has(v) && at(v)[1] < 0.3,
-    (v) => neckSet.has(v) && at(v)[2] > 0.8,
-    (seg) => seg.every((v) => at(v)[2] < 1.25 && at(v)[1] < 1.8)
+    (v) => (lipSet.size > 0 ? lipSet.has(v) && at(v)[1] < 1.95 && at(v)[2] > 1.2 : neckSet.has(v) && at(v)[2] > 0.8),
+    (seg) => seg.every((v) => at(v)[2] < 1.4 && at(v)[1] < 1.95)
   );
   store('центр: пузо', ventralCenter, false);
 
+  // Top of snout continues right from the lower edge of the eye rim to the snout tip.
   const snoutTopCenter = sliceBetween(
     centerLoop.vertices,
-    (v) => snoutBaseSet.has(v) && at(v)[1] > 2.15,
+    (v) => (eyeRimSet.size > 0 ? eyeRimSet.has(v) && at(v)[1] < 2.25 : snoutBaseSet.has(v) && at(v)[1] > 2.15),
     (v) => snoutTipSet.has(v) && at(v)[1] > 2.15,
     (seg) => seg.every((v) => at(v)[1] > 2.15)
   );
@@ -282,15 +317,21 @@ export function buildDragonCurvenet(dragon: Dragon, strokes: Vec3[][] = []): Dra
   );
   store('морда: низ', snoutBotCenter, false);
 
-  // Outer left & right snout/lip lines from the 64-vertex closed lip loop (#0).
-  const lipLoop = loops.filter((l) => l.closed && l.vertices.length === 64).sort((a, b) => b.maxX - a.maxX)[0];
-
+  // Outer left & right snout/lip lines + lower-jaw lip arc from the 64-vertex closed lip loop (#0).
   if (lipLoop) {
     for (const side of ['L', 'R'] as const) {
       const sideOk = (v: number) => (side === 'L' ? at(v)[0] > 0.05 : at(v)[0] < -0.05);
       const seg = extractClosedArc(lipLoop.vertices, (v) => snoutBaseSet.has(v) && sideOk(v), (v) => snoutTipSet.has(v) && sideOk(v), sideOk);
       store(`морда: бок ${side}`, seg, false);
     }
+
+    const lowerLip = extractClosedArc(
+      lipLoop.vertices,
+      (v) => snoutBaseSet.has(v) && at(v)[0] > 0.05,
+      (v) => snoutBaseSet.has(v) && at(v)[0] < -0.05,
+      (v) => at(v)[2] < 1.45 && at(v)[1] < 2.12
+    );
+    store('губа: низ', lowerLip, false);
   }
 
   // --- 8. Three symmetric longitudinal meridian pairs (6 lines: upper-back, side flank, front belly) ---
@@ -419,6 +460,18 @@ export function buildDragonCurvenet(dragon: Dragon, strokes: Vec3[][] = []): Dra
   const defs: CurveDef[] = curves.map((curve) => {
     const vs = curve.vertices;
     const isKnot = vs.map((v, i) => (uses.get(v) ?? 0) > 1 || (!curve.closed && (i === 0 || i === vs.length - 1)));
+
+    // Keep the eye-rim loop symmetric with 4 evenly spaced knots (top, bottom, left, right).
+    if (curve.name === 'глаза: контур') {
+      let leftIdx = 0;
+      let rightIdx = 0;
+      vs.forEach((v, i) => {
+        if (at(v)[0] > at(vs[leftIdx]!)[0]) leftIdx = i;
+        if (at(v)[0] < at(vs[rightIdx]!)[0]) rightIdx = i;
+      });
+      isKnot[leftIdx] = true;
+      isKnot[rightIdx] = true;
+    }
 
     // A closed curve needs at least three knots for its Catmull–Rom spline to close smoothly.
     for (let i = 0; curve.closed && isKnot.filter(Boolean).length < 3 && i < 3; i++) {
@@ -616,7 +669,7 @@ function extractQuadEdgeLoops(positions: Float64Array, triangles: Uint32Array, r
     loops.push({ id, vertices, closed, minX, maxX, minY, maxY, minZ, maxZ });
   }
 
-  return { loops, vertToLoops };
+  return { loops, vertToLoops, adj };
 }
 
 /**
