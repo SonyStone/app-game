@@ -15,14 +15,19 @@ import { cross, dot, length, normalize, scale, sub } from './vec3';
  * closer than `spacing`, that stretch is cut out (crossing is fine). Every
  * vertex two picked strands share, and every end of a strand, becomes a knot.
  *
- * @param options.spacing Distance between neighbouring parallel curves, in
- *   mesh units; measured on the surface, so loops crowding into a pole or a
- *   thin tail tip thin out there.
+ * @param options.spacing Distance wanted between neighbouring parallel curves
+ *   near a vertex, in mesh units, measured on the surface; smaller on thin
+ *   parts so a limb still gets several rings.
+ * @param options.mirror Mirror image of each vertex (−1 for none); each picked
+ *   loop brings its mirror image along, which keeps the grid symmetric.
  * @param options.blocked Vertices no curve may use, such as pinned ones;
  *   strands are cut where they reach them.
  */
-export function buildLoopGrid(mesh: TriMesh, options: { spacing: number; blocked?: Iterable<number> }) {
-  const k = options.spacing;
+export function buildLoopGrid(
+  mesh: TriMesh,
+  options: { spacing: (vertex: number) => number; blocked?: Iterable<number>; mirror?: Int32Array }
+) {
+  const spacing = options.spacing;
   const edge = (a: number, b: number) => length(sub(read(mesh.positions, a), read(mesh.positions, b)));
   const blocked = new Set(options.blocked ?? []);
   const { quadNeighbours, strands } = edgeLoopStrands(mesh);
@@ -63,8 +68,8 @@ export function buildLoopGrid(mesh: TriMesh, options: { spacing: number; blocked
     return runs;
   });
 
-  // Pick strands longest first, keeping parallel ones `k` apart.
-  const distance = new Float64Array(count).fill(k);
+  // Pick strands longest first, keeping parallel ones apart.
+  const distance = new Float64Array(count).fill(Infinity);
   const picked: { vertices: number[]; closed: boolean }[] = [];
   const spread = (sources: number[]) => {
     const queue = new MinQueue();
@@ -92,16 +97,24 @@ export function buildLoopGrid(mesh: TriMesh, options: { spacing: number; blocked
   };
   const arcLength = (vertices: number[]) => vertices.reduce((sum, v, i) => (i > 0 ? sum + edge(vertices[i - 1]!, v) : 0), 0);
 
-  const candidates = pieces
-    .map((p) => ({ ...p, length: arcLength(p.vertices) }))
-    .filter((p) => p.length > 2 * k)
-    .sort((a, b) => b.length - a.length);
+  const edgeKey = (a: number, b: number) => Math.min(a, b) * count + Math.max(a, b);
+  const pickedEdges = new Set<number>();
+  const pickedPaths = new Set<string>();
 
-  for (const piece of candidates) {
-    // Crossing a picked strand brings this one within k of it for about k on
-    // each side of the crossing; a longer stretch that close means it runs
-    // alongside there, so that stretch is cut out and the rest kept.
-    const near = piece.vertices.map((v) => distance[v]! > 0 && distance[v]! < k);
+  /**
+   * Takes what is left of a strand once the stretches that run alongside a
+   * picked one, or along its very edges, are cut out. Crossing a picked
+   * strand brings this one close to it for about one spacing on each side of
+   * the crossing; a longer stretch that close means it runs alongside.
+   */
+  const take = (vertices: number[], closed: boolean) => {
+    const key = [...vertices].sort((x, y) => x - y).join(',');
+
+    if (pickedPaths.has(key)) {
+      return;
+    }
+
+    const near = vertices.map((v) => distance[v]! > 0 && distance[v]! < spacing(v));
     const keep = near.map(() => true);
 
     for (let i = 0; i < near.length; ) {
@@ -111,37 +124,110 @@ export function buildLoopGrid(mesh: TriMesh, options: { spacing: number; blocked
         j++;
       }
 
-      if (j > i && arcLength(piece.vertices.slice(Math.max(i - 1, 0), j + 1)) > 1.5 * k) {
+      if (j > i && arcLength(vertices.slice(Math.max(i - 1, 0), j + 1)) > 1.5 * spacing(vertices[i]!)) {
         keep.fill(false, i, j);
       }
 
       i = Math.max(j, i + 1);
     }
 
+    // Two curves may meet at a vertex but never share an edge.
+    for (let i = 1; i < vertices.length; i++) {
+      if (pickedEdges.has(edgeKey(vertices[i - 1]!, vertices[i]!))) {
+        keep[i - 1] = false;
+        keep[i] = false;
+      }
+    }
+
+    const accept = (run: number[], runClosed: boolean) => {
+      if (run.length < 2 || arcLength(run) <= 2 * spacing(run[0]!)) {
+        return;
+      }
+
+      picked.push({ vertices: run, closed: runClosed });
+      pickedPaths.add([...run].sort((x, y) => x - y).join(','));
+      run.forEach((v, i) => i > 0 && pickedEdges.add(edgeKey(run[i - 1]!, v)));
+
+      if (runClosed) {
+        pickedEdges.add(edgeKey(run[run.length - 1]!, run[0]!));
+      }
+
+      spread(run);
+    };
+
     if (keep.every(Boolean)) {
-      picked.push(piece);
-      spread(piece.vertices);
-      continue;
+      accept(vertices, closed);
+      return;
     }
 
     let run: number[] = [];
-    const flush = () => {
-      if (arcLength(run) > 2 * k) {
-        picked.push({ vertices: run, closed: false });
-        spread(run);
-      }
 
-      run = [];
-    };
-
-    piece.vertices.forEach((v, i) => {
+    vertices.forEach((v, i) => {
       if (keep[i]) {
         run.push(v);
       } else {
-        flush();
+        accept(run, false);
+        run = [];
       }
     });
-    flush();
+    accept(run, false);
+  };
+
+  const candidates = pieces
+    .map((p) => ({ ...p, length: arcLength(p.vertices) }))
+    .filter((p) => p.length > 2 * spacing(p.vertices[0]!))
+    .sort((a, b) => b.length - a.length);
+
+  for (const piece of candidates) {
+    const before = picked.length;
+    take(piece.vertices, piece.closed);
+
+    if (options.mirror) {
+      for (const added of picked.slice(before)) {
+        const image = added.vertices.map((v) => options.mirror![v]!);
+
+        if (image.every((v) => v >= 0 && !blocked.has(v))) {
+          take(image, added.closed);
+        }
+      }
+    }
+  }
+
+  // A short end running on past a strand's last crossing only adds a knot
+  // where nothing meets, and such ends bunch up where loops stop at a pinned
+  // hand or foot; trim them, a few times, as trimming can expose more.
+  for (let pass = 0; pass < 3; pass++) {
+    const uses = new Int32Array(count);
+    picked.forEach((p) => p.vertices.forEach((v) => uses[v]!++));
+
+    for (let i = picked.length - 1; i >= 0; i--) {
+      const p = picked[i]!;
+
+      if (p.closed) {
+        continue;
+      }
+
+      let first = p.vertices.findIndex((v) => uses[v]! > 1);
+      let last = p.vertices.length - 1 - [...p.vertices].reverse().findIndex((v) => uses[v]! > 1);
+
+      if (first < 0) {
+        continue;
+      }
+
+      if (arcLength(p.vertices.slice(0, first + 1)) >= 1.5 * spacing(p.vertices[0]!)) {
+        first = 0;
+      }
+
+      if (arcLength(p.vertices.slice(last)) >= 1.5 * spacing(p.vertices[p.vertices.length - 1]!)) {
+        last = p.vertices.length - 1;
+      }
+
+      if (first >= last) {
+        picked.splice(i, 1);
+      } else {
+        p.vertices = p.vertices.slice(first, last + 1);
+      }
+    }
   }
 
   // Knots: shared vertices and the ends of open strands.
