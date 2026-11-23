@@ -1,3 +1,5 @@
+import type { CurveDef, CurvenetMesh } from './profile-mover';
+
 /**
  * A capsule-shaped limb with ridged skin and the curvenet drawn over it: rings
  * around the limb and meridians from pole to pole.
@@ -124,16 +126,8 @@ const defaultLimbOptions: LimbOptions = {
   ridgeDepth: 0.09
 };
 
-/** The rest mesh and its curvenet. */
-export type Limb = {
-  /** Rest vertex positions, xyz per vertex. */
-  positions: Float64Array;
-  /** Counter-clockwise (outward) triangles, three vertex indices each. */
-  triangles: Uint32Array;
-  /** Mesh vertex of each knot; knots 0 and 1 are the bottom and top poles. */
-  knotVertices: number[];
-  /** Curves of the curvenet, each through a run of knots. */
-  curves: CurveDef[];
+/** The rest mesh and its curvenet; knots 0 and 1 are the bottom and top poles. */
+export type Limb = CurvenetMesh & {
   /** Height of the joint the rig bends around. */
   elbowHeight: number;
   /** Ring index of a knot, or −1 for the poles. */
@@ -141,15 +135,6 @@ export type Limb = {
   ringHeights: number[];
 };
 
-/**
- * One curve of the curvenet: a Catmull-Rom spline through `knots`, sampled at
- * the mesh vertices it passes over. The first vertex is the first knot's vertex.
- */
-export type CurveDef = {
-  closed: boolean;
-  knots: number[];
-  vertices: number[];
-};
 
 function profileAt(s: number, a: number, h: number) {
   const cap = (Math.PI * a) / 2;

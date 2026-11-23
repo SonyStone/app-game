@@ -1,6 +1,5 @@
 import { evalCatmullRom } from './catmull-rom';
 import { createSymmetricMatrix, type EnvelopeCholesky } from './envelope-cholesky';
-import type { Limb } from './limb';
 import { add, addOuter, cross, dot, length, mulMat3, normalize, rotateAbout, scale, sub, transport, type Vec3 } from './vec3';
 
 /**
@@ -17,36 +16,68 @@ import { add, addOuter, cross, dot, length, mulMat3, normalize, rotateAbout, sca
  *
  * @throws Error when some free vertices are not connected to any curve.
  */
-export function bindProfileMover(limb: Limb): ProfileMover {
-  const rest = readPositions(limb.positions);
-  const restKnots = limb.knotVertices.map((v) => rest[v]!);
-  const normals = vertexNormals(rest, limb.triangles);
-  const pieces = splitCurves(limb, rest);
-  const knots = collectKnots(limb, pieces, rest, normals);
-  const restSamples = pieces.map((piece) => sampleCurve(piece, limb, restKnots));
+export function bindProfileMover(net: CurvenetMesh): ProfileMover {
+  const rest = readPositions(net.positions);
+  const restKnots = net.knotVertices.map((v) => rest[v]!);
+  const normals = vertexNormals(rest, net.triangles);
+  const pieces = splitCurves(net, rest);
+  const knots = collectKnots(net, pieces, rest, normals);
+  const restSamples = pieces.map((piece) => sampleCurve(piece, net, restKnots));
   const restFrames = framesForPose(pieces, knots, restSamples);
   const restOffsets = pieces.map((piece, p) => piece.vertices.map((v, s) => sub(restSamples[p]![s]!, rest[v]!)));
-  const slots = layoutSlots(rest.length, pieces, knots);
-  const cornerSlot = classifyCorners(limb.triangles, rest, normals, pieces, knots, slots);
-  const system = assembleLaplacian(rest, limb.triangles, slots.freeIndex);
+  const pinned = net.pinned ?? [];
+  const slots = layoutSlots(rest.length, pieces, knots, pinned);
+  const cornerSlot = classifyCorners(net.triangles, rest, normals, pieces, knots, slots, pinned);
+  const system = assembleLaplacian(rest, net.triangles, slots.freeIndex);
 
   return {
     vertexCount: rest.length,
     freeCount: system.freeCount,
 
-    deform(posedKnots, options = { twoSided: true }) {
+    deform(posedKnots, options = { twoSided: true }, pinnedPose) {
       const started = performance.now();
-      const samples = pieces.map((piece) => sampleCurve(piece, limb, posedKnots));
+      const samples = pieces.map((piece) => sampleCurve(piece, net, posedKnots));
       const frames = framesForPose(pieces, knots, samples);
       const gradients = frames.map((f, p) => segmentGradients(f, restFrames[p]!));
       const slotValues = constrainedGradients(pieces, knots, slots, gradients, options.twoSided);
-      const freeGradients = interpolateGradients(system, limb.triangles, cornerSlot, slots.freeIndex, slotValues);
+      writePinned(slotValues, slots, pinned, pinnedPose?.gradients);
+      const freeGradients = interpolateGradients(system, net.triangles, cornerSlot, slots.freeIndex, slotValues);
       const fixed = constrainedPositions(pieces, slots, samples, restOffsets, slotValues, rest.length);
-      const positions = reconstructPositions(system, rest, limb.triangles, cornerSlot, slots.freeIndex, slotValues, freeGradients, fixed);
+      pinned.forEach((v, i) => fixed.set(pinnedPose ? pinnedPose.positions.subarray(i * 3, i * 3 + 3) : rest[v]!, v * 3));
+      const positions = reconstructPositions(system, rest, net.triangles, cornerSlot, slots.freeIndex, slotValues, freeGradients, fixed);
       return { positions, milliseconds: performance.now() - started };
     }
   };
 }
+
+/** A closed triangle mesh with a net of curves running along its edges. */
+export type CurvenetMesh = {
+  /** Rest vertex positions, xyz per vertex. */
+  positions: Float64Array;
+  /** Counter-clockwise (outward) triangles, three vertex indices each. */
+  triangles: Uint32Array;
+  /** Mesh vertex of each knot. */
+  knotVertices: number[];
+  /** Curves of the curvenet, each through a run of knots. Curves meet only at knots. */
+  curves: CurveDef[];
+  /**
+   * Vertices placed directly, not by the curves, such as a head or hands left
+   * to skinning. The solve treats them like curve samples: their positions and
+   * gradients are boundary values the free surface blends into.
+   */
+  pinned?: number[];
+};
+
+/**
+ * One curve of the curvenet: a Catmull-Rom spline through `knots`, sampled at
+ * the mesh vertices it passes over. The first vertex is the first knot's
+ * vertex; a closed curve does not repeat it at the end.
+ */
+export type CurveDef = {
+  closed: boolean;
+  knots: number[];
+  vertices: number[];
+};
 
 /** A curvenet deformer bound to one mesh. */
 export type ProfileMover = {
@@ -55,14 +86,29 @@ export type ProfileMover = {
   freeCount: number;
   /**
    * Rebuilds the mesh for posed knot positions, given in the order of
-   * `Limb.knotVertices`.
+   * `CurvenetMesh.knotVertices`.
    *
    * @param options.twoSided When false, both sides of a curve get their
    *   average deformation gradient, which shows why the paper keeps them apart
    *   (its Fig. 11). Defaults to true.
    * @returns New vertex positions (xyz per vertex) and the solve time.
    */
-  deform(posedKnots: readonly Vec3[], options?: { twoSided: boolean }): { positions: Float64Array; milliseconds: number };
+  deform(
+    posedKnots: readonly Vec3[],
+    options?: { twoSided: boolean },
+    pinnedPose?: PinnedPose
+  ): { positions: Float64Array; milliseconds: number };
+};
+
+/**
+ * Where the pinned vertices go and how the surface turns there, in the order
+ * of `CurvenetMesh.pinned`. Without it they stay at rest.
+ */
+export type PinnedPose = {
+  /** xyz per pinned vertex. */
+  positions: Float64Array;
+  /** Row-major 3×3 deformation gradient per pinned vertex, usually the rotation of its bones. */
+  gradients: Float64Array;
 };
 
 /** A run of a curve between two consecutive knots, sampled at mesh vertices. */
@@ -78,12 +124,11 @@ type Piece = {
   params: number[];
 };
 
-function splitCurves(limb: Limb, rest: Vec3[]): Piece[] {
-  const knotByVertex = new Map(limb.knotVertices.map((v, k) => [v, k]));
+function splitCurves(net: CurvenetMesh, rest: Vec3[]): Piece[] {
+  const knotByVertex = new Map(net.knotVertices.map((v, k) => [v, k]));
   const pieces: Piece[] = [];
 
-  limb.curves.forEach((curve, c) => {
-    const knotPositions = curve.knots.map((k) => rest[limb.knotVertices[k]!]!);
+  net.curves.forEach((curve, c) => {
     const vertices = curve.closed ? [...curve.vertices, curve.vertices[0]!] : curve.vertices;
     let run: number[] = [vertices[0]!];
     let span = 0;
@@ -96,7 +141,6 @@ function splitCurves(limb: Limb, rest: Vec3[]): Piece[] {
         continue;
       }
 
-      const last = run.length - 1;
       pieces.push({
         curve: c,
         startKnot: curve.knots[span]!,
@@ -104,9 +148,7 @@ function splitCurves(limb: Limb, rest: Vec3[]): Piece[] {
         startEntry: -1,
         endEntry: -1,
         vertices: run,
-        params: run.map((u, s) =>
-          s === 0 ? span : s === last ? span + 1 : closestParam(knotPositions, curve.closed, span, rest[u]!)
-        )
+        params: arcLengthParams(run, rest, span)
       });
       run = [v];
       span++;
@@ -116,26 +158,25 @@ function splitCurves(limb: Limb, rest: Vec3[]): Piece[] {
   return pieces;
 }
 
-function closestParam(knots: Vec3[], closed: boolean, span: number, point: Vec3) {
-  const steps = 400;
-  let best = span;
-  let bestDistance = Infinity;
+/**
+ * Spline parameters of a run's vertices, spread over [span, span + 1] by arc
+ * length along the run. Unlike the closest point on the spline, this stays
+ * strictly increasing when an edge path wanders away from the spline and
+ * back, so no two samples collapse onto one point.
+ */
+function arcLengthParams(run: number[], rest: Vec3[], span: number) {
+  const arc = [0];
 
-  for (let i = 1; i < steps; i++) {
-    const t = span + i / steps;
-    const d = length(sub(evalCatmullRom(knots, closed, t), point));
-
-    if (d < bestDistance) {
-      bestDistance = d;
-      best = t;
-    }
+  for (let s = 1; s < run.length; s++) {
+    arc.push(arc[s - 1]! + length(sub(rest[run[s]!]!, rest[run[s - 1]!]!)));
   }
 
-  return best;
+  const total = arc[arc.length - 1]!;
+  return arc.map((a, s) => (s === run.length - 1 ? span + 1 : span + a / total));
 }
 
-function sampleCurve(piece: Piece, limb: Limb, knotPositions: readonly Vec3[]): Vec3[] {
-  const curve = limb.curves[piece.curve]!;
+function sampleCurve(piece: Piece, net: CurvenetMesh, knotPositions: readonly Vec3[]): Vec3[] {
+  const curve = net.curves[piece.curve]!;
   const knots = curve.knots.map((k) => knotPositions[k]!);
   return piece.params.map((t) => evalCatmullRom(knots, curve.closed, t));
 }
@@ -154,8 +195,8 @@ type KnotData = {
   normal: Vec3;
 };
 
-function collectKnots(limb: Limb, pieces: Piece[], rest: Vec3[], normals: Vec3[]): KnotData[] {
-  const knots = limb.knotVertices.map((vertex, k) => {
+function collectKnots(net: CurvenetMesh, pieces: Piece[], rest: Vec3[], normals: Vec3[]): KnotData[] {
+  const knots = net.knotVertices.map((vertex, k) => {
     const normal = normals[vertex]!;
     const entries: KnotEntry[] = [];
 
@@ -311,7 +352,7 @@ function segmentGradients(posed: PieceFrames, rest: PieceFrames): [Float64Array[
  * consecutive unknown indices in vertex order, which keeps the Laplacian
  * banded for row-by-row meshes.
  */
-function layoutSlots(vertexCount: number, pieces: Piece[], knots: KnotData[]) {
+function layoutSlots(vertexCount: number, pieces: Piece[], knots: KnotData[], pinned: number[]) {
   const freeIndex = new Int32Array(vertexCount).fill(0);
   const knotSlot: number[] = [];
   const sampleSlot: number[][] = [];
@@ -335,6 +376,13 @@ function layoutSlots(vertexCount: number, pieces: Piece[], knots: KnotData[]) {
     sampleSlot.push(slotsOfPiece);
   }
 
+  const pinnedSlot = count;
+  count += pinned.length;
+
+  for (const v of pinned) {
+    freeIndex[v] = -1;
+  }
+
   let free = 0;
 
   for (let v = 0; v < vertexCount; v++) {
@@ -343,7 +391,7 @@ function layoutSlots(vertexCount: number, pieces: Piece[], knots: KnotData[]) {
     }
   }
 
-  return { freeIndex, knotSlot, sampleSlot, count, freeCount: free };
+  return { freeIndex, knotSlot, sampleSlot, pinnedSlot, count, freeCount: free };
 }
 
 type Slots = ReturnType<typeof layoutSlots>;
@@ -360,9 +408,12 @@ function classifyCorners(
   normals: Vec3[],
   pieces: Piece[],
   knots: KnotData[],
-  slots: Slots
+  slots: Slots,
+  pinned: number[]
 ): Int32Array {
   const onCurve = new Map<number, (centroid: Vec3) => number>();
+
+  pinned.forEach((v, i) => onCurve.set(v, () => slots.pinnedSlot + i));
 
   knots.forEach((knot, k) => {
     onCurve.set(knot.vertex, (centroid) => {
@@ -403,6 +454,20 @@ function classifyCorners(
 
   return cornerSlot;
 }
+
+function writePinned(values: Float64Array, slots: Slots, pinned: number[], gradients: Float64Array | undefined) {
+  pinned.forEach((_, i) => {
+    const at = (slots.pinnedSlot + i) * 9;
+
+    if (gradients) {
+      values.set(gradients.subarray(i * 9, i * 9 + 9), at);
+    } else {
+      values.set(IDENTITY, at);
+    }
+  });
+}
+
+const IDENTITY = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 
 /**
  * Cotan Laplacian over the free vertices, factorized once. Edge weights are

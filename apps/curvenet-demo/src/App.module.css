@@ -120,3 +120,62 @@
   margin: 0;
   font-variant-numeric: tabular-nums;
 }
+
+.header {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.segmented3 {
+  grid-template-columns: 1fr 1fr 1fr;
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid #e4e0d9;
+}
+
+.groupTitle {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: #55524d;
+}
+
+.buttons {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #55524d;
+  font-size: 15px;
+}
+
+.labels {
+  position: absolute;
+  bottom: 18px;
+  left: 350px;
+  right: 0;
+  display: flex;
+  justify-content: space-around;
+  pointer-events: none;
+  font-size: 14px;
+  font-weight: 600;
+  color: #3b352f;
+}
+
+@media (width <= 760px) {
+  .labels {
+    left: 0;
+  }
+}
