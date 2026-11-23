@@ -130,7 +130,7 @@ export async function createDragonScene(container: HTMLElement, onStats: (stats:
     return line;
   });
 
-  const knotGeometry = new SphereGeometry(0.035, 14, 10);
+  const knotGeometry = new SphereGeometry(0.024, 12, 8);
   const knotMaterial = new MeshBasicMaterial({ color: 0x7c3aed });
   const selectedMaterial = new MeshBasicMaterial({ color: 0xf59e0b });
   const knotMeshes = dragon.knots.map((_, k) => {

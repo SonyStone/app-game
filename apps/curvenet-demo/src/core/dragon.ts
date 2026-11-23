@@ -1,5 +1,5 @@
-import { buildCurvenet, type KnotInfo, type RingSpec } from './curvenet-builder';
-import { read, reorderCuthillMcKee } from './mesh-build';
+import { buildLoopGrid } from './curvenet-builder';
+import { read, reorderCuthillMcKee, vertexNormals } from './mesh-build';
 import type { CurvenetMesh } from './profile-mover';
 import { add, length, scale, sub, type Vec3 } from './vec3';
 
@@ -31,9 +31,8 @@ export const MODEL_SCALE = 0.01;
  *
  * - the hands, feet and wings stay with skinning: their vertices are
  *   pinned, and the curvenet solve blends the rest of the body into them;
- * - rings of knots go around the torso, head, arms, legs and tail along the
- *   mesh's edge loops, picked by
- *   the joints of the model's own skeleton, with meridians between them.
+ * - the curvenet is every few of the mesh's edge loops in each direction, with
+ *   knots where they cross.
  *
  * Every other piece either follows its bones (when they are pinned bones) or
  * is carried rigidly by the patch of body skin it sits on.
@@ -137,59 +136,13 @@ export function buildDragon(data: RigJson): Dragon {
   });
 
   const pinnedSet = new Set(pinned);
-  const tip = (a: Vec3, b: Vec3, stretch: number) => add(b, scale(sub(b, a), stretch));
-
-  const specs: RingSpec[] = [
-    {
-      // The body is an upright blob, so its rings go around a vertical line
-      // through it rather than along the tilted spine bones.
-      name: 'torso',
-      chain: TORSO_AXIS,
-      rings: [0.1, 0.24, 0.38, 0.52, 0.66, 0.8, 0.93],
-      reference: [0, 0, 1],
-      angles: [0, 45, 90, 135, 180, 225, 270, 315],
-      softness: (ring, angle) => {
-        const front = Math.max(Math.cos((angle * Math.PI) / 180), 0);
-        return 0.35 + 0.6 * front * (ring <= 4 ? 1 : 0.4);
-      }
-    },
-    {
-      name: 'head',
-      chain: [bone('spine_3_L_1'), bone('head_1_C_1'), bone('mouthtiptop_1_C_1'), bone('nostril_1_L_1')],
-      rings: [0.25, 0.42, 0.56, 0.7, 0.84],
-      reference: [0, 1, 0],
-      angles: [0, 60, 120, 180, 240, 300],
-      softness: () => 0.2
-    },
-    {
-      name: 'tail',
-      chain: [bone('tail_1_C_1'), bone('tail_2_C_1'), bone('tail_3_C_1'), tip(bone('tail_2_C_1'), bone('tail_3_C_1'), 0.75)],
-      rings: [0.1, 0.28, 0.46, 0.64, 0.82],
-      reference: [0, 1, 0],
-      angles: [0, 60, 120, 180, 240, 300],
-      softness: (ring) => 0.3 + 0.12 * ring
-    },
-    ...(['L', 'R'] as const).flatMap((side): RingSpec[] => [
-      {
-        name: `leg${side}`,
-        chain: [bone(`leg_1_${side}_1`), bone(`leg_2_${side}_1`), bone(`leg_3_${side}_1`)],
-        rings: [0.2, 0.45, 0.7],
-        reference: [0, 0, 1],
-        angles: [0, 60, 120, 180, 240, 300],
-        softness: (ring) => (ring === 0 ? 0.35 : 0.15)
-      },
-      {
-        name: `arm${side}`,
-        chain: [bone(`arm_1_${side}_1`), bone(`arm_2_${side}_1`), bone(`arm_3_${side}_1`), bone(`arm_4_${side}_1`)],
-        rings: [0.45, 0.6, 0.75, 0.9],
-        reference: [0, 1, 0],
-        angles: [0, 90, 180, 270],
-        softness: () => 0.25
-      }
-    ])
-  ];
-
-  const curvenet = buildCurvenet(body, specs, pinnedSet);
+  const curvenet = buildLoopGrid(body, { spacing: LOOP_SPACING, blocked: pinnedSet });
+  const bodyNormals = vertexNormals(body);
+  const knots: KnotInfo[] = curvenet.knotVertices.map((vertex) => {
+    const part = partOf(bones, skin, bodyToWelded[vertex]!);
+    const outward = bodyNormals[vertex]!;
+    return { vertex, part, outward, softness: softnessOf(part, read(body.positions, vertex), outward) };
+  });
 
   // Pieces other than the body.
   const pieces = new Map<number, number[]>();
@@ -221,7 +174,7 @@ export function buildDragon(data: RigJson): Dragon {
 
   return {
     body: { positions: body.positions, triangles: body.triangles, knotVertices: curvenet.knotVertices, curves: curvenet.curves, pinned },
-    knots: curvenet.knots,
+    knots,
     bodyToWelded,
     welded: Float64Array.from(welded),
     weldedTriangles: Uint32Array.from(triangles),
@@ -269,11 +222,58 @@ export type Passenger = { vertices: number[]; anchors: number[] };
 /** Rotation quaternions [x, y, z, w] and translations of every bone. */
 export type BonePose = { q: [number, number, number, number][]; t: Vec3[] };
 
-/** A vertical line through the middle of the upright torso, which its curves are laid out around. */
-const TORSO_AXIS: Vec3[] = [
-  [0, 0.25, -0.2],
-  [0, 1.6, -0.2]
-];
+/** Distance between neighbouring parallel curves of the loop grid, in metres. */
+const LOOP_SPACING = 0.2;
+
+/** A knot of the dragon's curvenet. */
+export type KnotInfo = {
+  vertex: number;
+  /** Body part by the bone that moves the knot most. */
+  part: 'torso' | 'head' | 'tail' | 'leg' | 'arm' | 'other';
+  /** Rest surface normal. */
+  outward: Vec3;
+  /** 0 for a knot that follows the rig rigidly, 1 for the wobbliest. */
+  softness: number;
+};
+
+function partOf(bones: string[], skin: SkinWeights, welded: number): KnotInfo['part'] {
+  let best = 0;
+
+  for (let k = 1; k < 4; k++) {
+    if (skin.weights[welded * 4 + k]! > skin.weights[welded * 4 + best]!) {
+      best = k;
+    }
+  }
+
+  const name = bones[skin.bones[welded * 4 + best]!]!;
+  return /^(spine|belly)/.test(name)
+    ? 'torso'
+    : /^(head|jaw|tongue|mouth|brow|nostril|eye)/.test(name)
+      ? 'head'
+      : /^tail/.test(name)
+        ? 'tail'
+        : /^(leg|heel)/.test(name)
+          ? 'leg'
+          : /^(arm|finger)/.test(name)
+            ? 'arm'
+            : 'other';
+}
+
+/** The belly wobbles most, the tail somewhat, limbs and head hardly. */
+function softnessOf(part: KnotInfo['part'], position: Vec3, normal: Vec3) {
+  switch (part) {
+    case 'torso':
+      return 0.3 + 0.6 * Math.max(normal[2], 0) * (position[1] < 1.5 ? 1 : 0.4);
+    case 'tail':
+      return 0.45;
+    case 'arm':
+      return 0.25;
+    case 'leg':
+      return 0.2;
+    default:
+      return 0.15;
+  }
+}
 
 /** Bones whose vertices stay with skinning: hands, feet and wings. */
 const RIGID_BONE = /^(finger|arm_4|leg_[345]|heel|wing)/;
