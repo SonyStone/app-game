@@ -6,9 +6,19 @@ import s from './App.module.css';
 
 type Settings = Omit<DragonSettings, 'pose'>;
 
+/** Poses where linear blend skinning visibly loses shape. */
+const POSES: [string, Partial<DragonPose>][] = [
+  ['Хвост узлом', { tailCurl: 1, tailSwing: 90 }],
+  ['Голова назад', { headTurn: 70, headNod: -35, lean: -25 }],
+  ['Руки вверх', { armsUp: 90, lean: 30 }],
+  ['Шаг', { step: 40, lean: 20 }]
+];
+
 /**
- * The dragon demo: OGL's "Snout" dragon posed through a curvenet on its body,
- * next to the same pose by its own linear blend skinning, with wobbly knots.
+ * The dragon demo: OGL's "Snout" dragon with a few curves along its edge
+ * loops that sculpt its shape on top of its own skinning, pulled by hand, by
+ * the belly control, by their springs or drawn anew; next to the untouched
+ * model under linear blend skinning.
  */
 export default function DragonDemo(props: { onModel: (model: Model) => void }) {
   const view = (<div class={s.view} />) as HTMLDivElement;
@@ -17,10 +27,11 @@ export default function DragonDemo(props: { onModel: (model: Model) => void }) {
   const [settings, setSettings] = createSignal<Settings>({
     mode: 'both',
     twoSided: true,
-    showCurves: false,
+    showCurves: true,
     wireframe: false,
     jiggle: 0.7,
-    animate: true
+    animate: true,
+    drawing: false
   });
   const [pose, setPose] = createSignal<DragonPose>({ ...restDragonPose });
   let scene: DragonScene | undefined;
@@ -80,8 +91,8 @@ export default function DragonDemo(props: { onModel: (model: Model) => void }) {
       <aside class={s.panel}>
         <ModelTabs model="dragon" onModel={props.onModel} />
         <p class={s.lead}>
-          Тело дракона задают {stats()?.knots ?? '…'} узлов на {stats()?.curves ?? '…'} кривых по петлям рёбер меша; кисти, ступни
-          и крылья остаются на скиннинге. Справа тот же риг обычным скиннингом.
+          {stats()?.curves ?? '…'} кривых по петлям рёбер ({stats()?.knots ?? '…'} узлов) лепят форму дракона поверх его скиннинга.
+          Потяни узел или нарисуй свою кривую — тело меняется только рядом с ней, мелкий рельеф кожи не плывёт.
         </p>
 
         <div class={`${s.segmented} ${s.segmented3}`} role="radiogroup" aria-label="Деформер">
@@ -89,6 +100,36 @@ export default function DragonDemo(props: { onModel: (model: Model) => void }) {
           {mode('both', 'Рядом')}
           {mode('lbs', 'LBS')}
         </div>
+
+        <section class={s.group}>
+          <h2 class={s.groupTitle}>Кривые</h2>
+          <button
+            class={s.reset}
+            aria-pressed={settings().drawing ? 'true' : 'false'}
+            onClick={() => changeSettings({ drawing: !settings().drawing, mode: settings().mode === 'lbs' ? 'both' : settings().mode })}
+          >
+            {settings().drawing ? 'Готово, вращать камеру' : 'Нарисовать кривую'}
+          </button>
+          <div class={s.buttons}>
+            <button class={s.reset} disabled={!stats()?.drawn} onClick={() => scene?.removeDrawn()}>
+              Убрать нарисованные
+            </button>
+            <button class={s.reset} onClick={() => scene?.resetKnots()}>
+              Вернуть узлы
+            </button>
+          </div>
+        </section>
+
+        <section class={s.group}>
+          <h2 class={s.groupTitle}>Крайние позы</h2>
+          <div class={s.buttons}>
+            {POSES.map(([label, patch]) => (
+              <button class={s.reset} onClick={() => changePose({ ...restDragonPose, belly: pose().belly, ...patch })}>
+                {label}
+              </button>
+            ))}
+          </div>
+        </section>
 
         <section class={s.group}>
           <h2 class={s.groupTitle}>Поза</h2>
@@ -149,14 +190,9 @@ export default function DragonDemo(props: { onModel: (model: Model) => void }) {
             <input type="checkbox" checked={settings().wireframe} onChange={(e) => changeSettings({ wireframe: e.currentTarget.checked })} />
             Сетка меша
           </label>
-          <div class={s.buttons}>
-            <button class={s.reset} onClick={() => changePose({ ...restDragonPose })}>
-              Сбросить позу
-            </button>
-            <button class={s.reset} onClick={() => scene?.resetKnots()}>
-              Вернуть узлы
-            </button>
-          </div>
+          <button class={s.reset} onClick={() => changePose({ ...restDragonPose })}>
+            Сбросить позу
+          </button>
         </section>
 
         <dl class={s.stats}>
@@ -166,13 +202,13 @@ export default function DragonDemo(props: { onModel: (model: Model) => void }) {
           <dd>{stats() && settings().mode !== 'curvenet' ? percent(stats()!.lbsVolume) : '—'}</dd>
           <dt>Решение</dt>
           <dd>{stats() && settings().mode !== 'lbs' ? `${stats()!.milliseconds.toFixed(1)} мс` : '—'}</dd>
-          <dt>Вершин тела</dt>
-          <dd>{stats() ? `${stats()!.vertices}, из них решаются ${stats()!.free}` : '—'}</dd>
+          <dt>Узлов / вершин</dt>
+          <dd>{stats() ? `${stats()!.knots} узлов двигают ${stats()!.free} вершин` : '—'}</dd>
         </dl>
 
         <p class={s.hint}>
-          Клик по дракону — тычок, пузо и хвост колышутся. Клик по узлу (когда кривые видны) — стрелки для перетаскивания.
-          Колесо и перетаскивание фона — камера. Модель и анимация — пример skinning из OGL.
+          Клик по узлу — стрелки, тяни прямо во время анимации. «Нарисовать кривую» — проведи линию по дракону, она ляжет на
+          ближайшие рёбра, и за её узлы тоже можно тянуть. Клик по телу — тычок. Модель и анимация — пример skinning из OGL.
         </p>
       </aside>
     </div>
