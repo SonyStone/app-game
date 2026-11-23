@@ -17,7 +17,7 @@ export function rigKnots(dragon: Dragon, transforms: BonePose, pose: DragonPose)
 
     if (knot.part === 'torso') {
       const front = Math.max(knot.outward[2], 0);
-      p = add(p, scale(knot.outward, pose.belly * (BELLY_PUSH[knot.ring] ?? 0) * front * front));
+      p = add(p, scale(knot.outward, pose.belly * BELLY_PUSH * Math.exp(-(((p[1] - BELLY_HEIGHT) / BELLY_REACH) ** 2)) * front * front));
     }
 
     return dualQuaternionSkin(dragon.skin, dragon.bodyToWelded[v]!, transforms, p).point;
@@ -79,8 +79,12 @@ export function assembleCurvenetDragon(dragon: Dragon, body: Float64Array, trans
 
 type Quat = [number, number, number, number];
 
-/** How far the belly control pushes the front of each torso ring, bottom to top, in metres. */
-const BELLY_PUSH = [0.12, 0.26, 0.36, 0.3, 0.14];
+/** How far the belly control pushes the front of the torso at its fullest, in metres. */
+const BELLY_PUSH = 0.38;
+
+/** Height of the fullest part of the belly and how far up and down the push reaches, in metres. */
+const BELLY_HEIGHT = 0.85;
+const BELLY_REACH = 0.45;
 
 function centroid(points: Vec3[]): Vec3 {
   return scale(
