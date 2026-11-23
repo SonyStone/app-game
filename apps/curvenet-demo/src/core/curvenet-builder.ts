@@ -1,281 +1,16 @@
 import { read, vertexNeighbours, vertexNormals, type TriMesh } from './mesh-build';
-import type { CurveDef } from './profile-mover';
-import { cross, dot, length, normalize, scale, sub } from './vec3';
+import { add, cross, dot, length, normalize, scale, sub, type Vec3 } from './vec3';
 
 /**
- * Lays a curvenet over a mostly-quad mesh the way an artist would draw it on
- * the wireframe: every few edge loops in each direction, so the curves run
- * exactly along mesh edges and cover the surface in an even grid.
- *
- * The triangles are first paired back into the quads they were split from.
- * The quad edges then fall into edge loops ("strands"): a strand goes straight
- * through each vertex with four quad edges to the opposite one, through a
- * small pole along its straightest edge, and otherwise ends. Strands are
- * picked longest first; where one runs alongside an already picked strand
- * closer than `spacing`, that stretch is cut out (crossing is fine). Every
- * vertex two picked strands share, and every end of a strand, becomes a knot.
- *
- * @param options.spacing Distance wanted between neighbouring parallel curves
- *   near a vertex, in mesh units, measured on the surface; smaller on thin
- *   parts so a limb still gets several rings.
- * @param options.mirror Mirror image of each vertex (−1 for none); each picked
- *   loop brings its mirror image along, which keeps the grid symmetric.
- * @param options.blocked Vertices no curve may use, such as pinned ones;
- *   strands are cut where they reach them.
+ * Edge-loop tools on a triangulated quad mesh, for laying curves along the
+ * wireframe the way a modeller would. The triangles are first paired back
+ * into the quads they were split from (squarest first), which leaves each
+ * regular vertex with four quad edges; a loop goes straight through such a
+ * vertex to the opposite edge and through a small pole along its straightest
+ * edge.
  */
-export function buildLoopGrid(
-  mesh: TriMesh,
-  options: { spacing: (vertex: number) => number; blocked?: Iterable<number>; mirror?: Int32Array }
-) {
-  const spacing = options.spacing;
-  const edge = (a: number, b: number) => length(sub(read(mesh.positions, a), read(mesh.positions, b)));
-  const blocked = new Set(options.blocked ?? []);
-  const { quadNeighbours, strands } = edgeLoopStrands(mesh);
-  const count = quadNeighbours.length;
+export function createEdgeLoops(mesh: TriMesh) {
 
-  // Cut strands where they reach blocked vertices.
-  const pieces = strands.flatMap((strand) => {
-    if (!strand.vertices.some((v) => blocked.has(v))) {
-      return [strand];
-    }
-
-    let vertices = strand.vertices;
-
-    if (strand.closed) {
-      const first = vertices.findIndex((v) => blocked.has(v));
-      vertices = [...vertices.slice(first), ...vertices.slice(0, first)];
-    }
-
-    const runs: { vertices: number[]; closed: boolean }[] = [];
-    let run: number[] = [];
-
-    for (const v of vertices) {
-      if (blocked.has(v)) {
-        if (run.length > 0) {
-          runs.push({ vertices: run, closed: false });
-        }
-
-        run = [];
-      } else {
-        run.push(v);
-      }
-    }
-
-    if (run.length > 0) {
-      runs.push({ vertices: run, closed: false });
-    }
-
-    return runs;
-  });
-
-  // Pick strands longest first, keeping parallel ones apart.
-  const distance = new Float64Array(count).fill(Infinity);
-  const picked: { vertices: number[]; closed: boolean }[] = [];
-  const spread = (sources: number[]) => {
-    const queue = new MinQueue();
-    sources.forEach((v) => {
-      distance[v] = 0;
-      queue.push(v, 0);
-    });
-
-    while (queue.size > 0) {
-      const [v, d] = queue.pop();
-
-      if (d > distance[v]!) {
-        continue;
-      }
-
-      for (const u of quadNeighbours[v]!) {
-        const du = d + edge(v, u);
-
-        if (du < distance[u]!) {
-          distance[u] = du;
-          queue.push(u, du);
-        }
-      }
-    }
-  };
-  const arcLength = (vertices: number[]) => vertices.reduce((sum, v, i) => (i > 0 ? sum + edge(vertices[i - 1]!, v) : 0), 0);
-
-  const edgeKey = (a: number, b: number) => Math.min(a, b) * count + Math.max(a, b);
-  const pickedEdges = new Set<number>();
-  const pickedPaths = new Set<string>();
-
-  /**
-   * Takes what is left of a strand once the stretches that run alongside a
-   * picked one, or along its very edges, are cut out. Crossing a picked
-   * strand brings this one close to it for about one spacing on each side of
-   * the crossing; a longer stretch that close means it runs alongside.
-   */
-  const take = (vertices: number[], closed: boolean) => {
-    const key = [...vertices].sort((x, y) => x - y).join(',');
-
-    if (pickedPaths.has(key)) {
-      return;
-    }
-
-    const near = vertices.map((v) => distance[v]! > 0 && distance[v]! < spacing(v));
-    const keep = near.map(() => true);
-
-    for (let i = 0; i < near.length; ) {
-      let j = i;
-
-      while (j < near.length && near[j]) {
-        j++;
-      }
-
-      if (j > i && arcLength(vertices.slice(Math.max(i - 1, 0), j + 1)) > 1.5 * spacing(vertices[i]!)) {
-        keep.fill(false, i, j);
-      }
-
-      i = Math.max(j, i + 1);
-    }
-
-    // Two curves may meet at a vertex but never share an edge.
-    for (let i = 1; i < vertices.length; i++) {
-      if (pickedEdges.has(edgeKey(vertices[i - 1]!, vertices[i]!))) {
-        keep[i - 1] = false;
-        keep[i] = false;
-      }
-    }
-
-    const accept = (run: number[], runClosed: boolean) => {
-      if (run.length < 2 || arcLength(run) <= 2 * spacing(run[0]!)) {
-        return;
-      }
-
-      picked.push({ vertices: run, closed: runClosed });
-      pickedPaths.add([...run].sort((x, y) => x - y).join(','));
-      run.forEach((v, i) => i > 0 && pickedEdges.add(edgeKey(run[i - 1]!, v)));
-
-      if (runClosed) {
-        pickedEdges.add(edgeKey(run[run.length - 1]!, run[0]!));
-      }
-
-      spread(run);
-    };
-
-    if (keep.every(Boolean)) {
-      accept(vertices, closed);
-      return;
-    }
-
-    let run: number[] = [];
-
-    vertices.forEach((v, i) => {
-      if (keep[i]) {
-        run.push(v);
-      } else {
-        accept(run, false);
-        run = [];
-      }
-    });
-    accept(run, false);
-  };
-
-  const candidates = pieces
-    .map((p) => ({ ...p, length: arcLength(p.vertices) }))
-    .filter((p) => p.length > 2 * spacing(p.vertices[0]!))
-    .sort((a, b) => b.length - a.length);
-
-  for (const piece of candidates) {
-    const before = picked.length;
-    take(piece.vertices, piece.closed);
-
-    if (options.mirror) {
-      for (const added of picked.slice(before)) {
-        const image = added.vertices.map((v) => options.mirror![v]!);
-
-        if (image.every((v) => v >= 0 && !blocked.has(v))) {
-          take(image, added.closed);
-        }
-      }
-    }
-  }
-
-  // A short end running on past a strand's last crossing only adds a knot
-  // where nothing meets, and such ends bunch up where loops stop at a pinned
-  // hand or foot; trim them, a few times, as trimming can expose more.
-  for (let pass = 0; pass < 3; pass++) {
-    const uses = new Int32Array(count);
-    picked.forEach((p) => p.vertices.forEach((v) => uses[v]!++));
-
-    for (let i = picked.length - 1; i >= 0; i--) {
-      const p = picked[i]!;
-
-      if (p.closed) {
-        continue;
-      }
-
-      let first = p.vertices.findIndex((v) => uses[v]! > 1);
-      let last = p.vertices.length - 1 - [...p.vertices].reverse().findIndex((v) => uses[v]! > 1);
-
-      if (first < 0) {
-        continue;
-      }
-
-      if (arcLength(p.vertices.slice(0, first + 1)) >= 1.5 * spacing(p.vertices[0]!)) {
-        first = 0;
-      }
-
-      if (arcLength(p.vertices.slice(last)) >= 1.5 * spacing(p.vertices[p.vertices.length - 1]!)) {
-        last = p.vertices.length - 1;
-      }
-
-      if (first >= last) {
-        picked.splice(i, 1);
-      } else {
-        p.vertices = p.vertices.slice(first, last + 1);
-      }
-    }
-  }
-
-  // Knots: shared vertices and the ends of open strands.
-  const uses = new Int32Array(count);
-  picked.forEach((p) => p.vertices.forEach((v) => uses[v]!++));
-  const knotVertices: number[] = [];
-  const knotOf = new Map<number, number>();
-  const knotAt = (v: number) => {
-    let id = knotOf.get(v);
-
-    if (id === undefined) {
-      id = knotVertices.length;
-      knotVertices.push(v);
-      knotOf.set(v, id);
-    }
-
-    return id;
-  };
-
-  const curves: CurveDef[] = picked.map(({ vertices, closed }) => {
-    const isKnot = vertices.map((v, i) => uses[v]! > 1 || (!closed && (i === 0 || i === vertices.length - 1)));
-
-    // A closed loop needs three knots for its spline to go round.
-    if (closed) {
-      for (let i = 0; isKnot.filter(Boolean).length < 3 && i < 3; i++) {
-        isKnot[Math.floor((i * vertices.length) / 3)] = true;
-      }
-    }
-
-    // A closed loop starts at a knot.
-    const start = closed ? isKnot.indexOf(true) : 0;
-    const order = closed ? [...vertices.keys()].map((i) => (i + start) % vertices.length) : [...vertices.keys()];
-    const ordered = order.map((i) => vertices[i]!);
-    return {
-      closed,
-      vertices: ordered,
-      knots: order.filter((i) => isKnot[i]).map((i) => knotAt(vertices[i]!))
-    };
-  });
-
-  return { knotVertices, curves };
-}
-
-/**
- * Pairs the triangles of a triangulated quad mesh back into quads, squarest
- * first, and splits the resulting quad edges into edge loops.
- */
-function edgeLoopStrands(mesh: TriMesh) {
   const positions = mesh.positions;
   const triangles = mesh.triangles;
   const neighbours = vertexNeighbours(mesh);
@@ -343,17 +78,13 @@ function edgeLoopStrands(mesh: TriMesh) {
   });
 
   const direction = (from: number, to: number) => normalize(sub(read(positions, to), read(positions, from)));
-  const assigned = new Set<number>();
+  const edgeLength = (a: number, b: number) => length(sub(read(positions, a), read(positions, b)));
 
-  // Straight through a regular vertex; through an irregular one, along its
-  // straightest free edge if that is straight enough, as a modeller's loop
-  // selection does across small poles.
   const next = (v: number, from: number) => {
     const ring = quadNeighbours[v]!;
 
     if (ring.length === 4) {
-      const w = ring[(ring.indexOf(from) + 2) % 4]!;
-      return assigned.has(edgeKey(v, w)) ? -1 : w;
+      return ring[(ring.indexOf(from) + 2) % 4]!;
     }
 
     const incoming = direction(from, v);
@@ -363,7 +94,7 @@ function edgeLoopStrands(mesh: TriMesh) {
     for (const w of ring) {
       const d = dot(incoming, direction(v, w));
 
-      if (w !== from && d > bestDot && !assigned.has(edgeKey(v, w))) {
+      if (w !== from && d > bestDot) {
         bestDot = d;
         best = w;
       }
@@ -372,57 +103,155 @@ function edgeLoopStrands(mesh: TriMesh) {
     return best;
   };
 
-  /** Extends `path` from its last vertex; returns whether it closed onto its first. */
-  const extend = (path: number[], seen: Set<number>) => {
-    while (path.length < MAX_LOOP) {
-      const v = path[path.length - 1]!;
-      const w = next(v, path[path.length - 2]!);
+  return {
+    quadNeighbours,
 
-      if (w < 0) {
-        return false;
+    /** The vertex nearest `point` among those `allowed`. */
+    nearestVertex(point: Vec3, allowed: (v: number) => boolean = () => true) {
+      let best = -1;
+      let bestDistance = Infinity;
+
+      for (let v = 0; v < count; v++) {
+        const d = length(sub(read(positions, v), point));
+
+        if (d < bestDistance && allowed(v)) {
+          bestDistance = d;
+          best = v;
+        }
       }
 
-      assigned.add(edgeKey(v, w));
+      return best;
+    },
 
-      if (w === path[0]) {
-        return true;
+    /**
+     * The edge loop through `start` that leaves it most nearly along
+     * `heading`, walked both ways for up to `reach` (mesh units) on each
+     * side, or until it closes, meets an irregular vertex it cannot pass, or
+     * reaches a vertex not `allowed`.
+     *
+     * @returns The loop's vertices in order and whether it closed.
+     */
+    loopThrough(start: number, heading: Vec3, reach: number, allowed: (v: number) => boolean) {
+      const first = [...quadNeighbours[start]!].sort((x, y) => Math.abs(dot(direction(start, y), heading)) - Math.abs(dot(direction(start, x), heading)))[0];
+
+      if (first === undefined) {
+        return { vertices: [start], closed: false };
       }
 
-      if (seen.has(w)) {
-        return false;
+      const walk = (towards: number) => {
+        const path = [start];
+        let arc = 0;
+        let previous = start;
+        let current = towards;
+
+        while (current >= 0 && allowed(current) && arc < reach) {
+          if (current === start) {
+            return { path, closed: true };
+          }
+
+          if (path.includes(current)) {
+            break;
+          }
+
+          arc += edgeLength(previous, current);
+          path.push(current);
+          const after = next(current, previous);
+          previous = current;
+          current = after;
+        }
+
+        return { path, closed: false };
+      };
+
+      const forward = walk(first);
+
+      if (forward.closed) {
+        return { vertices: forward.path, closed: true };
       }
 
-      path.push(w);
-      seen.add(w);
+      const back = next(start, first);
+      const backward = back >= 0 ? walk(back) : { path: [start], closed: false };
+      return { vertices: [...backward.path.slice(1).reverse(), ...forward.path], closed: false };
+    },
+
+    /**
+     * An edge path along a drawn stroke: the cheapest route over quad edges
+     * from the vertex nearest its start to the vertex nearest its end, where
+     * each edge costs its length plus a lot for straying from the stroke. Over
+     * a regular patch this follows its edge loops.
+     *
+     * @param stroke Points on the surface, in order.
+     * @returns The path, or an empty array when the ends are not connected.
+     */
+    pathAlong(stroke: Vec3[], allowed: (v: number) => boolean) {
+      const from = this.nearestVertex(stroke[0]!, allowed);
+      const to = this.nearestVertex(stroke[stroke.length - 1]!, allowed);
+      const offStroke = (v: number) => distanceToPolyline(read(positions, v), stroke);
+      const cost = new Float64Array(count).fill(Infinity);
+      const previous = new Int32Array(count).fill(-1);
+      const queue = new MinQueue();
+      cost[from] = 0;
+      queue.push(from, 0);
+
+      while (queue.size > 0) {
+        const [v, c] = queue.pop();
+
+        if (v === to) {
+          break;
+        }
+
+        if (c > cost[v]!) {
+          continue;
+        }
+
+        for (const u of quadNeighbours[v]!) {
+          if (!allowed(u)) {
+            continue;
+          }
+
+          const step = edgeLength(v, u) * (1 + STROKE_STIFFNESS * (offStroke(u) + offStroke(v)));
+
+          if (c + step < cost[u]!) {
+            cost[u] = c + step;
+            previous[u] = v;
+            queue.push(u, c + step);
+          }
+        }
+      }
+
+      if (!Number.isFinite(cost[to]!) || from === to) {
+        return [];
+      }
+
+      const path = [to];
+
+      while (path[path.length - 1] !== from) {
+        path.push(previous[path[path.length - 1]!]!);
+      }
+
+      return path.reverse();
     }
-
-    return false;
   };
+}
 
-  const strands: { vertices: number[]; closed: boolean }[] = [];
+export type EdgeLoops = ReturnType<typeof createEdgeLoops>;
 
-  for (let v = 0; v < count; v++) {
-    for (const u of quadNeighbours[v]!) {
-      if (assigned.has(edgeKey(v, u))) {
-        continue;
-      }
-
-      assigned.add(edgeKey(v, u));
-      const path = [v, u];
-      const seen = new Set(path);
-
-      if (extend(path, seen)) {
-        strands.push({ vertices: path, closed: true });
-        continue;
-      }
-
-      path.reverse();
-      extend(path, seen);
-      strands.push({ vertices: path, closed: false });
-    }
+function distanceToPolyline(p: Vec3, line: Vec3[]) {
+  if (line.length === 1) {
+    return length(sub(p, line[0]!));
   }
 
-  return { quadNeighbours, strands };
+  let best = Infinity;
+
+  for (let i = 0; i + 1 < line.length; i++) {
+    const a = line[i]!;
+    const d = sub(line[i + 1]!, a);
+    const l2 = dot(d, d);
+    const u = l2 > 0 ? Math.min(Math.max(dot(sub(p, a), d) / l2, 0), 1) : 0;
+    best = Math.min(best, length(sub(p, add(a, scale(d, u)))));
+  }
+
+  return best;
 }
 
 /** Binary min-heap of (vertex, distance) pairs; stale entries are skipped by the caller. */
@@ -495,5 +324,5 @@ const QUAD_ANGLE_TOLERANCE = 50;
 /** Cosine of the sharpest turn a loop may take through an irregular vertex. */
 const IRREGULAR_STRAIGHTNESS = Math.cos((35 * Math.PI) / 180);
 
-/** Longest loop walked, in vertices. */
-const MAX_LOOP = 600;
+/** Extra cost per unit of distance from a drawn stroke, per unit of edge length. */
+const STROKE_STIFFNESS = 60;

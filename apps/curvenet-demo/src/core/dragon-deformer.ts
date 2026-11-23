@@ -1,53 +1,44 @@
 import type { BonePose, Dragon } from './dragon';
-import { dualQuaternionSkin, rotate, type DragonPose } from './dragon-rig';
+import type { DragonKnot } from './dragon-curves';
+import { dualQuaternionSkin, rotate } from './dragon-rig';
 import { read } from './mesh-build';
-import type { PinnedPose } from './profile-mover';
 import { add, scale, sub, type Vec3 } from './vec3';
 
 /**
- * Where the rig puts each curvenet knot. The belly control first pushes the
- * front torso knots outwards at rest; then every knot is skinned with dual
- * quaternions, which blend rotations instead of positions, so knots on a
- * twisted or bent ring keep their distance from the bone.
+ * Where a knot's rest position `base` goes in the current pose, and the
+ * rotation it turns by: dual quaternion skinning with the knot vertex's own
+ * bone weights. The rotation (row-major 3×3) takes offsets between rest and
+ * posed space.
  */
-export function rigKnots(dragon: Dragon, transforms: BonePose, pose: DragonPose): Vec3[] {
-  return dragon.knots.map((knot) => {
-    const v = knot.vertex;
-    let p = read(dragon.body.positions, v);
-
-    if (knot.part === 'torso') {
-      const front = Math.max(knot.outward[2], 0);
-      p = add(p, scale(knot.outward, pose.belly * BELLY_PUSH * Math.exp(-(((p[1] - BELLY_HEIGHT) / BELLY_REACH) ** 2)) * front * front));
-    }
-
-    return dualQuaternionSkin(dragon.skin, dragon.bodyToWelded[v]!, transforms, p).point;
-  });
+export function knotFrame(dragon: Dragon, knot: DragonKnot, transforms: BonePose, base: Vec3) {
+  return dualQuaternionSkin(dragon.skin, dragon.bodyToWelded[knot.vertex]!, transforms, base);
 }
 
-/** Positions and rotations of the pinned body vertices (head, hands, feet, wings), by dual quaternion skinning. */
-export function pinnedPose(dragon: Dragon, transforms: BonePose): PinnedPose {
-  const pinned = dragon.body.pinned;
-  const positions = new Float64Array(pinned.length * 3);
-  const gradients = new Float64Array(pinned.length * 9);
+/** The belly control's push on a knot at rest, along its normal, strongest on the front middle of the belly. */
+export function bellyOffset(knot: DragonKnot, rest: Vec3, belly: number): Vec3 {
+  if (!knot.belly || belly === 0) {
+    return [0, 0, 0];
+  }
 
-  pinned.forEach((v, i) => {
-    const { point, rotation } = dualQuaternionSkin(dragon.skin, dragon.bodyToWelded[v]!, transforms, read(dragon.body.positions, v));
-    positions.set(point, i * 3);
-    gradients.set(rotation, i * 9);
-  });
-
-  return { positions, gradients };
+  const front = Math.max(knot.outward[2], 0);
+  return scale(knot.outward, belly * BELLY_PUSH * Math.exp(-(((rest[1] - BELLY_HEIGHT) / BELLY_REACH) ** 2)) * front * front);
 }
 
 /**
- * All welded vertices for the curvenet result: the body from the solve, and
- * every other piece either skinned with its own bones or carried rigidly by
- * its anchor vertices on the body (the best-fit rotation of the anchors,
- * Horn's method, plus their centroid's move).
+ * All welded vertices of the posed dragon: the curve-shaped rest body posed by
+ * dual quaternion skinning, and every other piece either skinned with its own
+ * bones or carried rigidly by its anchor vertices on the body (the best-fit
+ * rotation of the anchors, Horn's method, plus their centroid's move).
  */
-export function assembleCurvenetDragon(dragon: Dragon, body: Float64Array, transforms: BonePose, rotations: Quat[]): Float64Array {
+export function poseShapedDragon(dragon: Dragon, shaped: Float64Array, transforms: BonePose, rotations: Quat[]): Float64Array {
   const out = new Float64Array(dragon.welded.length);
-  dragon.bodyToWelded.forEach((w, b) => out.set(body.subarray(b * 3, b * 3 + 3), w * 3));
+  const body = new Float64Array(shaped.length);
+
+  dragon.bodyToWelded.forEach((w, b) => {
+    const p = dualQuaternionSkin(dragon.skin, w, transforms, read(shaped, b)).point;
+    body.set(p, b * 3);
+    out.set(p, w * 3);
+  });
 
   dragon.passengers.forEach((piece, i) => {
     if (piece.anchors.length === 0) {
@@ -79,12 +70,12 @@ export function assembleCurvenetDragon(dragon: Dragon, body: Float64Array, trans
 
 type Quat = [number, number, number, number];
 
-/** How far the belly control pushes the front of the torso at its fullest, in metres. */
-const BELLY_PUSH = 0.38;
+/** How far the belly control pushes the front of the belly at its fullest, in metres. */
+const BELLY_PUSH = 0.3;
 
 /** Height of the fullest part of the belly and how far up and down the push reaches, in metres. */
 const BELLY_HEIGHT = 0.85;
-const BELLY_REACH = 0.45;
+const BELLY_REACH = 0.5;
 
 function centroid(points: Vec3[]): Vec3 {
   return scale(

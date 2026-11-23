@@ -1,6 +1,4 @@
-import { buildLoopGrid } from './curvenet-builder';
-import { read, reorderCuthillMcKee, vertexNormals } from './mesh-build';
-import type { CurvenetMesh } from './profile-mover';
+import { read, reorderCuthillMcKee, type TriMesh } from './mesh-build';
 import { add, length, scale, sub, type Vec3 } from './vec3';
 
 /** The skinned model format of OGL's skinning example (`snout-rig.json`). */
@@ -29,10 +27,8 @@ export const MODEL_SCALE = 0.01;
  * body; the rest (eyes, teeth, back spikes, claws) are separate pieces that
  * ride along. On the body:
  *
- * - the hands, feet and wings stay with skinning: their vertices are
- *   pinned, and the curvenet solve blends the rest of the body into them;
- * - the curvenet is every few of the mesh's edge loops in each direction, with
- *   knots where they cross.
+ * - the hands, feet, wings and eyes always stay with skinning (`rigid`);
+ * - curves are laid on the rest of it separately (see `dragon-curves`).
  *
  * Every other piece either follows its bones (when they are pinned bones) or
  * is carried rigidly by the patch of body skin it sits on.
@@ -40,9 +36,7 @@ export const MODEL_SCALE = 0.01;
 export function buildDragon(data: RigJson): Dragon {
   const renderCount = data.position.length / 3;
   const bones = data.rig.bones.map((b) => b.name);
-  const boneIndex = new Map(bones.map((name, i) => [name, i]));
   const bindPose = readBonePose(data.rig.bindPose);
-  const bone = (name: string) => bindPose.t[boneIndex.get(name)!]!;
 
   // Weld split vertices.
   const weldOf = new Int32Array(renderCount);
@@ -122,43 +116,13 @@ export function buildDragon(data: RigJson): Dragon {
   bodyWelded.forEach((w, i) => bodyPositions.set(welded.slice(w * 3, w * 3 + 3), i * 3));
   const body = reorderCuthillMcKee({ positions: bodyPositions, triangles: Uint32Array.from(bodyTriangles) });
   const bodyToWelded = Int32Array.from(body.order, (local) => bodyWelded[local]!);
-  const weldedToBody = new Int32Array(weldedCount).fill(-1);
-  bodyToWelded.forEach((w, i) => {
-    weldedToBody[w] = i;
-  });
-
+  // Body vertices skinned (almost) only to rigid bones stay with skinning.
   const pinned: number[] = [];
 
   bodyToWelded.forEach((w, i) => {
     if (rigidShare(w) > 0.98) {
       pinned.push(i);
     }
-  });
-
-  const pinnedSet = new Set(pinned);
-  // Thin parts get their loops closer together: the spacing follows the
-  // distance from the skeleton, so an arm gets several rings, not one.
-  const segments = BONE_CHAINS.flatMap((chain) => chain.slice(1).map((name, i): [Vec3, Vec3] => [bone(chain[i]!), bone(name)]));
-  const thickness = Array.from({ length: body.positions.length / 3 }, (_, v) => {
-    const p = read(body.positions, v);
-    return Math.min(...segments.map(([a, b]) => distanceToSegment(p, a, b)));
-  });
-  const mirrorKey = (p: Vec3) => p.map((x) => Math.round(x * 1000)).join(',');
-  const byPosition = new Map(thickness.map((_, v) => [mirrorKey(read(body.positions, v)), v]));
-  const mirror = Int32Array.from(thickness, (_, v) => {
-    const p = read(body.positions, v);
-    return byPosition.get(mirrorKey([-p[0], p[1], p[2]])) ?? -1;
-  });
-  const curvenet = buildLoopGrid(body, {
-    spacing: (v) => Math.min(Math.max(thickness[v]! * LOOP_SPACING_PER_RADIUS, LOOP_SPACING_MIN), LOOP_SPACING_MAX),
-    blocked: pinnedSet,
-    mirror
-  });
-  const bodyNormals = vertexNormals(body);
-  const knots: KnotInfo[] = curvenet.knotVertices.map((vertex) => {
-    const part = partOf(bones, skin, bodyToWelded[vertex]!);
-    const outward = bodyNormals[vertex]!;
-    return { vertex, part, outward, softness: softnessOf(part, read(body.positions, vertex), outward) };
   });
 
   // Pieces other than the body.
@@ -190,8 +154,8 @@ export function buildDragon(data: RigJson): Dragon {
   });
 
   return {
-    body: { positions: body.positions, triangles: body.triangles, knotVertices: curvenet.knotVertices, curves: curvenet.curves, pinned },
-    knots,
+    body: { positions: body.positions, triangles: body.triangles },
+    rigid: pinned,
     bodyToWelded,
     welded: Float64Array.from(welded),
     weldedTriangles: Uint32Array.from(triangles),
@@ -206,10 +170,10 @@ export function buildDragon(data: RigJson): Dragon {
 
 /** The dragon ready for the demo. */
 export type Dragon = {
-  /** The body piece with its curvenet; vertex order differs from `welded`. */
-  body: CurvenetMesh & { pinned: number[] };
-  /** One entry per knot of `body.knotVertices`. */
-  knots: KnotInfo[];
+  /** The body piece; vertex order differs from `welded`. */
+  body: TriMesh;
+  /** Body vertices that always stay with skinning (hands, feet, wings, eyes): no curve runs over them. */
+  rigid: number[];
   /** Welded vertex of each body vertex. */
   bodyToWelded: Int32Array;
   /** Rest positions of all welded vertices, in metres. */
@@ -238,78 +202,6 @@ export type Passenger = { vertices: number[]; anchors: number[] };
 
 /** Rotation quaternions [x, y, z, w] and translations of every bone. */
 export type BonePose = { q: [number, number, number, number][]; t: Vec3[] };
-
-/** Spacing of the loop grid: this many times the distance from the skeleton, within these bounds, in metres. */
-const LOOP_SPACING_PER_RADIUS = 0.55;
-const LOOP_SPACING_MIN = 0.06;
-const LOOP_SPACING_MAX = 0.2;
-
-/** Joints joined into the polylines the loop spacing measures thickness from. */
-const BONE_CHAINS = [
-  ['spine_1_C_1', 'spine_2_C_1', 'spine_3_L_1', 'head_1_C_1', 'mouthmidtop_1_C_1', 'mouthtiptop_1_C_1'],
-  ['tail_1_C_1', 'tail_2_C_1', 'tail_3_C_1'],
-  ['spine_1_C_1', 'tail_1_C_1'],
-  ...['L', 'R'].flatMap((s) => [
-    [`spine_3_L_1`, `arm_1_${s}_1`, `arm_2_${s}_1`, `arm_3_${s}_1`, `arm_4_${s}_1`],
-    [`spine_1_C_1`, `leg_1_${s}_1`, `leg_2_${s}_1`, `leg_3_${s}_1`]
-  ])
-];
-
-function distanceToSegment(p: Vec3, a: Vec3, b: Vec3) {
-  const d = sub(b, a);
-  const u = Math.min(Math.max(((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1] + (p[2] - a[2]) * d[2]) / Math.max(d[0] ** 2 + d[1] ** 2 + d[2] ** 2, 1e-12), 0), 1);
-  return length(sub(p, add(a, scale(d, u))));
-}
-
-/** A knot of the dragon's curvenet. */
-export type KnotInfo = {
-  vertex: number;
-  /** Body part by the bone that moves the knot most. */
-  part: 'torso' | 'head' | 'tail' | 'leg' | 'arm' | 'other';
-  /** Rest surface normal. */
-  outward: Vec3;
-  /** 0 for a knot that follows the rig rigidly, 1 for the wobbliest. */
-  softness: number;
-};
-
-function partOf(bones: string[], skin: SkinWeights, welded: number): KnotInfo['part'] {
-  let best = 0;
-
-  for (let k = 1; k < 4; k++) {
-    if (skin.weights[welded * 4 + k]! > skin.weights[welded * 4 + best]!) {
-      best = k;
-    }
-  }
-
-  const name = bones[skin.bones[welded * 4 + best]!]!;
-  return /^(spine|belly)/.test(name)
-    ? 'torso'
-    : /^(head|jaw|tongue|mouth|brow|nostril|eye)/.test(name)
-      ? 'head'
-      : /^tail/.test(name)
-        ? 'tail'
-        : /^(leg|heel)/.test(name)
-          ? 'leg'
-          : /^(arm|finger)/.test(name)
-            ? 'arm'
-            : 'other';
-}
-
-/** The belly wobbles most, the tail somewhat, limbs and head hardly. */
-function softnessOf(part: KnotInfo['part'], position: Vec3, normal: Vec3) {
-  switch (part) {
-    case 'torso':
-      return 0.3 + 0.6 * Math.max(normal[2], 0) * (position[1] < 1.5 ? 1 : 0.4);
-    case 'tail':
-      return 0.45;
-    case 'arm':
-      return 0.25;
-    case 'leg':
-      return 0.2;
-    default:
-      return 0.15;
-  }
-}
 
 /** Bones whose vertices stay with skinning: hands, feet, wings, and the eyes, brows and tongue. */
 const RIGID_BONE = /^(finger|arm_4|leg_[345]|heel|wing|eye|brow|tongue)/;
