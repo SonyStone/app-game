@@ -4,16 +4,6 @@ import { dualQuaternionSkin, rotate } from './dragon-rig';
 import { read } from './mesh-build';
 import { add, scale, sub, type Vec3 } from './vec3';
 
-/**
- * Where a knot's rest position `base` goes in the current pose, and the
- * rotation it turns by: dual quaternion skinning with the knot vertex's own
- * bone weights. The rotation (row-major 3×3) takes offsets between rest and
- * posed space.
- */
-export function knotFrame(dragon: Dragon, knot: DragonKnot, transforms: BonePose, base: Vec3) {
-  return dualQuaternionSkin(dragon.skin, dragon.bodyToWelded[knot.vertex]!, transforms, base);
-}
-
 /** The belly control's push on a knot at rest, along its normal, strongest on the front middle of the belly. */
 export function bellyOffset(knot: DragonKnot, rest: Vec3, belly: number): Vec3 {
   if (!knot.belly || belly === 0) {

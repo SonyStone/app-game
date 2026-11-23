@@ -91,8 +91,9 @@ export default function DragonDemo(props: { onModel: (model: Model) => void }) {
       <aside class={s.panel}>
         <ModelTabs model="dragon" onModel={props.onModel} />
         <p class={s.lead}>
-          {stats()?.curves ?? '…'} кривых по петлям рёбер ({stats()?.knots ?? '…'} узлов) лепят форму дракона поверх его скиннинга.
-          Потяни узел или нарисуй свою кривую — тело меняется только рядом с ней, мелкий рельеф кожи не плывёт.
+          Сетка кривых как у Pixar: кольца вокруг туловища, шеи, морды, хвоста и лап, линии вдоль них и овал на пузе —{' '}
+          {stats()?.curves ?? '…'} кривых, {stats()?.knots ?? '…'} узлов на пересечениях. Она лепит форму поверх скиннинга: потяни узел
+          или нарисуй свою кривую.
         </p>
 
         <div class={`${s.segmented} ${s.segmented3}`} role="radiogroup" aria-label="Деформер">
