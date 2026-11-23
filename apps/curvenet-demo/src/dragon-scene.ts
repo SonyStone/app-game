@@ -28,6 +28,7 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import animationUrl from '../../../packages/ogl-examples/skinning/snout-anim.json?url';
 import rigUrl from '../../../packages/ogl-examples/skinning/snout-rig.json?url';
 import textureUrl from '../../../packages/ogl-examples/skinning/snout.jpg?url';
+import { surfacePosition } from './core/curvenet-builder';
 import { buildDragon, readBonePose, type AnimationJson, type RigJson } from './core/dragon';
 import { assembleCurvenetDragon, pinnedPose, rigKnots } from './core/dragon-deformer';
 import { animationFrame, applyControls, linearBlendSkin, restDragonPose, skinTransforms, type DragonPose } from './core/dragon-rig';
@@ -122,10 +123,9 @@ export async function createDragonScene(container: HTMLElement, onStats: (stats:
   const lbsBody = makeBody();
 
   const curveMaterial = new LineBasicMaterial({ color: 0x14141a });
-  const curveLines = dragon.body.curves.map((curve) => {
+  const curveLines = dragon.guides.map((guide) => {
     const line = new Line(new BufferGeometry(), curveMaterial);
-    line.geometry.setAttribute('position', new BufferAttribute(new Float32Array((curve.vertices.length + 1) * 3), 3));
-    line.geometry.setDrawRange(0, curve.vertices.length + (curve.closed ? 1 : 0));
+    line.geometry.setAttribute('position', new BufferAttribute(new Float32Array(guide.length * 3), 3));
     curvenetBody.group.add(line);
     return line;
   });
@@ -437,13 +437,13 @@ export async function createDragonScene(container: HTMLElement, onStats: (stats:
   function drawCurvenet(knots: readonly Vec3[], body: Float64Array) {
     const visible = state.showCurves;
     const normals = (curvenetBody.geometry.getAttribute('normal') as BufferAttribute).array as Float32Array;
-    const normalOfBody = (b: number): Vec3 => {
-      const w = dragon.bodyToWelded[b]!;
-      const r = renderIndexOfWelded[w]!;
-      return [normals[r * 3]!, normals[r * 3 + 1]!, normals[r * 3 + 2]!];
-    };
+    const bodyNormals = new Float32Array(body.length);
+    dragon.bodyToWelded.forEach((w, b) => {
+      const r = renderIndexOfWelded[w]! * 3;
+      bodyNormals.set(normals.subarray(r, r + 3), b * 3);
+    });
 
-    dragon.body.curves.forEach((curve, c) => {
+    dragon.guides.forEach((guide, c) => {
       const line = curveLines[c]!;
       line.visible = visible;
 
@@ -452,14 +452,14 @@ export async function createDragonScene(container: HTMLElement, onStats: (stats:
       }
 
       const array = (line.geometry.getAttribute('position') as BufferAttribute).array as Float32Array;
-      const loop = curve.closed ? [...curve.vertices, curve.vertices[0]!] : curve.vertices;
 
-      loop.forEach((v, i) => {
-        const p = read(body, v);
-        const n = normalOfBody(v);
+      guide.forEach((g, i) => {
+        const p = surfacePosition(dragon.body.triangles, body, g);
+        const n = surfacePosition(dragon.body.triangles, bodyNormals, g);
+        const l = Math.hypot(...n) || 1;
 
         for (let k = 0; k < 3; k++) {
-          array[i * 3 + k] = p[k]! + n[k]! * CURVE_LIFT;
+          array[i * 3 + k] = p[k]! + (n[k]! / l) * CURVE_LIFT;
         }
       });
 
