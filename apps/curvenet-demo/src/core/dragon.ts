@@ -136,7 +136,24 @@ export function buildDragon(data: RigJson): Dragon {
   });
 
   const pinnedSet = new Set(pinned);
-  const curvenet = buildLoopGrid(body, { spacing: LOOP_SPACING, blocked: pinnedSet });
+  // Thin parts get their loops closer together: the spacing follows the
+  // distance from the skeleton, so an arm gets several rings, not one.
+  const segments = BONE_CHAINS.flatMap((chain) => chain.slice(1).map((name, i): [Vec3, Vec3] => [bone(chain[i]!), bone(name)]));
+  const thickness = Array.from({ length: body.positions.length / 3 }, (_, v) => {
+    const p = read(body.positions, v);
+    return Math.min(...segments.map(([a, b]) => distanceToSegment(p, a, b)));
+  });
+  const mirrorKey = (p: Vec3) => p.map((x) => Math.round(x * 1000)).join(',');
+  const byPosition = new Map(thickness.map((_, v) => [mirrorKey(read(body.positions, v)), v]));
+  const mirror = Int32Array.from(thickness, (_, v) => {
+    const p = read(body.positions, v);
+    return byPosition.get(mirrorKey([-p[0], p[1], p[2]])) ?? -1;
+  });
+  const curvenet = buildLoopGrid(body, {
+    spacing: (v) => Math.min(Math.max(thickness[v]! * LOOP_SPACING_PER_RADIUS, LOOP_SPACING_MIN), LOOP_SPACING_MAX),
+    blocked: pinnedSet,
+    mirror
+  });
   const bodyNormals = vertexNormals(body);
   const knots: KnotInfo[] = curvenet.knotVertices.map((vertex) => {
     const part = partOf(bones, skin, bodyToWelded[vertex]!);
@@ -222,8 +239,27 @@ export type Passenger = { vertices: number[]; anchors: number[] };
 /** Rotation quaternions [x, y, z, w] and translations of every bone. */
 export type BonePose = { q: [number, number, number, number][]; t: Vec3[] };
 
-/** Distance between neighbouring parallel curves of the loop grid, in metres. */
-const LOOP_SPACING = 0.2;
+/** Spacing of the loop grid: this many times the distance from the skeleton, within these bounds, in metres. */
+const LOOP_SPACING_PER_RADIUS = 0.55;
+const LOOP_SPACING_MIN = 0.06;
+const LOOP_SPACING_MAX = 0.2;
+
+/** Joints joined into the polylines the loop spacing measures thickness from. */
+const BONE_CHAINS = [
+  ['spine_1_C_1', 'spine_2_C_1', 'spine_3_L_1', 'head_1_C_1', 'mouthmidtop_1_C_1', 'mouthtiptop_1_C_1'],
+  ['tail_1_C_1', 'tail_2_C_1', 'tail_3_C_1'],
+  ['spine_1_C_1', 'tail_1_C_1'],
+  ...['L', 'R'].flatMap((s) => [
+    [`spine_3_L_1`, `arm_1_${s}_1`, `arm_2_${s}_1`, `arm_3_${s}_1`, `arm_4_${s}_1`],
+    [`spine_1_C_1`, `leg_1_${s}_1`, `leg_2_${s}_1`, `leg_3_${s}_1`]
+  ])
+];
+
+function distanceToSegment(p: Vec3, a: Vec3, b: Vec3) {
+  const d = sub(b, a);
+  const u = Math.min(Math.max(((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1] + (p[2] - a[2]) * d[2]) / Math.max(d[0] ** 2 + d[1] ** 2 + d[2] ** 2, 1e-12), 0), 1);
+  return length(sub(p, add(a, scale(d, u))));
+}
 
 /** A knot of the dragon's curvenet. */
 export type KnotInfo = {
@@ -275,8 +311,8 @@ function softnessOf(part: KnotInfo['part'], position: Vec3, normal: Vec3) {
   }
 }
 
-/** Bones whose vertices stay with skinning: hands, feet and wings. */
-const RIGID_BONE = /^(finger|arm_4|leg_[345]|heel|wing)/;
+/** Bones whose vertices stay with skinning: hands, feet, wings, and the eyes, brows and tongue. */
+const RIGID_BONE = /^(finger|arm_4|leg_[345]|heel|wing|eye|brow|tongue)/;
 
 /** How many nearby body vertices carry each loose piece. */
 const ANCHOR_COUNT = 10;
