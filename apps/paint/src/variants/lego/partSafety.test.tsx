@@ -303,3 +303,34 @@ function TestPart(props: Parameters<typeof PartFrame>[0] & { services: LegoServi
     </LegoServicesContext>
   );
 }
+
+it('cancels a kit rename with Escape without closing the dialog or keeping the typed name', () => {
+  localStorage.setItem(
+    'paint.lego.kits',
+    JSON.stringify({
+      version: 5,
+      kits: [
+        {
+          id: 'mine',
+          name: 'Mine',
+          parts: [{ id: 'u', kind: 'action:undo', cell: { column: 0, row: 0 }, span: { columns: 1, rows: 1 } }],
+          owned: []
+        }
+      ]
+    })
+  );
+  const kits = owned(createKits);
+  renderOwned(() => <KitTile kit={kits.kits().find((kit) => kit.id === 'mine')!} kits={kits} onLift={vi.fn()} />);
+  document.querySelector<HTMLButtonElement>('[title="Rename"]')!.click();
+  flush();
+  const field = document.querySelector('input')!;
+  field.value = 'Typed';
+  const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+  field.dispatchEvent(escape);
+  // A modal dialog takes an Escape nobody prevented as a request to close.
+  expect(escape.defaultPrevented).toBe(true);
+  field.dispatchEvent(new FocusEvent('blur'));
+  flush();
+  expect(kits.kits().find((kit) => kit.id === 'mine')!.name).toBe('Mine');
+  expect(document.querySelector('input')).toBeNull();
+});
