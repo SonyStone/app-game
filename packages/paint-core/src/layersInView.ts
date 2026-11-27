@@ -30,10 +30,14 @@ export function viewBounds(camera: Camera, size: ViewSize): DocumentRect {
 
 /** Ids of the layers with any tile overlapping `rect`, in document pixels, in layer order. */
 export function layersInRect(layers: readonly Pick<Layer, 'id' | 'tiles'>[], rect: DocumentRect): string[] {
+  if (rect.width <= 0 || rect.height <= 0) {
+    return [];
+  }
+
   const left = Math.floor(rect.left / TILE_SIZE),
-    right = Math.floor((rect.left + rect.width) / TILE_SIZE);
+    right = Math.ceil((rect.left + rect.width) / TILE_SIZE) - 1;
   const top = Math.floor(rect.top / TILE_SIZE),
-    bottom = Math.floor((rect.top + rect.height) / TILE_SIZE);
+    bottom = Math.ceil((rect.top + rect.height) / TILE_SIZE) - 1;
   const area = (right - left + 1) * (bottom - top + 1);
 
   return layers

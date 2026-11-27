@@ -67,8 +67,8 @@ export function listLiveTiles(
 ): { listing: LiveListing; versions: Map<string, TileData> } {
   const left = Math.floor(region.left / TILE_SIZE),
     top = Math.floor(region.top / TILE_SIZE),
-    right = Math.floor((region.left + region.width) / TILE_SIZE),
-    bottom = Math.floor((region.top + region.height) / TILE_SIZE);
+    right = Math.ceil((region.left + region.width) / TILE_SIZE) - 1,
+    bottom = Math.ceil((region.top + region.height) / TILE_SIZE) - 1;
   const center = { x: (left + right) / 2, y: (top + bottom) / 2 };
   const found: (LiveTileVersion & { distance: number; data: TileData })[] = [];
   const flat = isFlatStack(document.layers);
@@ -76,7 +76,7 @@ export function listLiveTiles(
   for (const [layerId, tiles] of planes(flat ? document.layers : document.nodes)) {
     for (const [key, data] of tiles) {
       const [x, y] = key.split(',').map(Number) as [number, number];
-      if (x < left || x > right || y < top || y > bottom) {
+      if (region.width <= 0 || region.height <= 0 || x < left || x > right || y < top || y > bottom) {
         continue;
       }
 
