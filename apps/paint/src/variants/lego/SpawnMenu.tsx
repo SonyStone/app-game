@@ -17,8 +17,10 @@ import { KitTile, partFamilies, PartTile } from './PartsTray';
  * A press outside the menu or Escape closes it.
  */
 export function SpawnMenu(props: {
-  /** Where the press was, in the editor's pixels. */
+  /** Where the press was, in the editor's pixels, where the ring is drawn. */
   at: Point;
+  /** Where the press was on the page (client pixels), which a held press's slide is measured from. */
+  pressedAt: Point;
   /** The pointer of the press that opened the menu while it is still down. */
   held?: number;
   /** The editor's size, which the card stays inside. */
@@ -50,8 +52,8 @@ export function SpawnMenu(props: {
       return;
     }
 
-    const x = event.clientX - props.at.x;
-    const y = event.clientY - props.at.y;
+    const x = event.clientX - props.pressedAt.x;
+    const y = event.clientY - props.pressedAt.y;
     if (Math.hypot(x, y) < markDistance) {
       return;
     }
