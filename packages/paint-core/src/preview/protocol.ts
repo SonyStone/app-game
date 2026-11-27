@@ -44,4 +44,4 @@ export type PreviewJob = {
 export type PreviewReply =
   | { type: 'image'; id: number; bitmap: ImageBitmap; reason?: string; renderMs: number; idle?: boolean }
   | { type: 'done'; id: number }
-  | { type: 'error'; id: number; message: string };
+  | { type: 'error'; id: number; message: string; lost?: boolean };

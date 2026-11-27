@@ -147,6 +147,21 @@ test('worker failures report the reason without a CPU stroke fallback', async ()
   connection.update(configuration);
   await vi.advanceTimersByTimeAsync(16);
   worker.onerror?.({ message: 'WebGPU is unavailable.' });
+  await vi.advanceTimersByTimeAsync(16);
+  worker.onerror?.({ message: 'WebGPU is unavailable.' });
   expect(canvas.dataset).toMatchObject({ previewState: 'error', previewReason: 'WebGPU is unavailable.' });
-  expect(worker.terminate).toHaveBeenCalledOnce();
+  expect(worker.terminate).toHaveBeenCalledTimes(2);
+});
+
+test('replays the sample once after timeout and accepts fresh demand after retry exhaustion', async () => {
+  const { worker, connection, canvas } = setup();
+  connection.update(configuration);
+  await vi.advanceTimersByTimeAsync(30032);
+  expect(worker.postMessage).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(60000);
+  expect(worker.postMessage).toHaveBeenCalledTimes(2);
+  expect(canvas.dataset).toMatchObject({ previewState: 'error' });
+  connection.update(configuration);
+  await vi.advanceTimersByTimeAsync(16);
+  expect(worker.postMessage).toHaveBeenCalledTimes(3);
 });

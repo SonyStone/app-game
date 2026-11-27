@@ -22,6 +22,7 @@ export function createStrokePreviewService(
     pending?: Request;
     contact: boolean;
     idle: boolean;
+    retried?: boolean;
     lastTick: number;
   };
   const queue = createPreviewQueue<Request>();
@@ -34,7 +35,6 @@ export function createStrokePreviewService(
   let shutdown: ReturnType<typeof setTimeout> | undefined;
   let nextTarget = 0;
   let nextJob = 0;
-  let failure: string | undefined;
   let disposed = false;
 
   function schedule() {
@@ -112,16 +112,26 @@ export function createStrokePreviewService(
         console.warn('Could not restore brush thumbnail:', error);
       }
     }
-    if (failure) {
-      receive({ type: 'error', id: job.id, message: failure });
+    if (active !== job || disposed) {
       return;
     }
     try {
-      worker ??= createWorker();
-      worker.onmessage = (event: MessageEvent<PreviewReply>) => receive(event.data);
-      worker.onerror = (event) => fail(event.message);
-      worker.onmessageerror = () => fail('Preview worker message failed.');
-      timeout = setTimeout(() => fail('Preview worker timed out.'), 30000);
+      const generation = (worker ??= createWorker());
+      const retire = (message: string) => {
+        if (worker === generation) {
+          fail(message);
+        }
+      };
+      generation.onmessage = (event: MessageEvent<PreviewReply>) => {
+        if (event.data.type === 'error' && event.data.lost) {
+          retire(event.data.message);
+        } else {
+          receive(event.data);
+        }
+      };
+      generation.onerror = (event) => retire(event.message);
+      generation.onmessageerror = () => retire('Preview worker message failed.');
+      timeout = setTimeout(() => retire('Preview worker timed out.'), 30000);
       // Structured cloning preserves source buffers. Never transfer preset/export resource ownership.
       worker.postMessage(job);
     } catch (error) {
@@ -191,12 +201,28 @@ export function createStrokePreviewService(
   }
 
   function fail(message: string) {
-    failure = message;
     worker?.terminate();
     worker = undefined;
-    if (active) {
-      receive({ type: 'error', id: active.id, message });
+    const job = active;
+    const interrupted = held;
+    held = undefined;
+    const id = interrupted ?? job?.target;
+    const target = id === undefined ? undefined : targets.get(id);
+    if (target && id !== undefined && (interrupted !== undefined || (job && valid(job)))) {
+      target.contact = false;
+      target.idle = false;
+      if (!target.retried) {
+        target.retried = true;
+        put(id, target, 'sample');
+        complete();
+        return;
+      }
+      target.signature = '';
     }
+    if (job) {
+      receive({ type: 'error', id: job.id, message });
+    }
+
   }
 
   function dispose() {
@@ -254,6 +280,7 @@ export function createStrokePreviewService(
             return;
           }
           cancel();
+          state.retried = false;
           state.signature = signature;
           // Detach reactive metadata once per settings revision; immutable resource bytes stay borrowed.
           state.configuration = JSON.parse(signature, (_key, value) =>
@@ -269,6 +296,7 @@ export function createStrokePreviewService(
             return;
           }
           state.revision++;
+          state.retried = false;
           state.contact = true;
           state.idle = true;
           state.lastTick = performance.now();
