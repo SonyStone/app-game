@@ -5,6 +5,8 @@ import { createRoot, createSignal, flush } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { LegoServicesContext } from './LegoServices';
 import { PartFrame } from './PartFrame';
+import type { PartBinding } from './parts/definition';
+import { valueParts } from './parts/values';
 import { createTestServices } from './testServices';
 
 const disposers: (() => void)[] = [];
@@ -103,4 +105,45 @@ function pointer(input: HTMLInputElement, type: string, x: number) {
   Object.defineProperties(event, { pointerId: { value: 1 }, pointerType: { value: 'pen' } });
   input.dispatchEvent(event);
   flush();
+}
+
+it.each([
+  { kind: 'value:hue', typed: 120, color: '#00ff00' },
+  { kind: 'value:saturation', typed: 50, color: '#ff8080' },
+  { kind: 'value:brightness', typed: 50, color: '#800000' },
+  { kind: 'value:lightness', typed: 100, color: '#ffffff' }
+])('remembers the color a typed $kind gives in Recent colors, not the one before it', ({ kind, typed, color }) => {
+  const binding = createRoot((dispose) => {
+    disposers.push(dispose);
+    const { services } = createTestServices();
+    const needs = valueParts.find((part) => part.kind === kind)!.needs(services, typedFrame(kind));
+    return { services, needs };
+  });
+  flush();
+  binding.needs.onStart();
+  binding.needs.onNumberCommit(typed);
+  flush();
+  expect(binding.services.color.value()).toBe(color);
+  expect(binding.services.color.recent.colors()).toEqual([color]);
+});
+
+/** A live slider frame for running a part definition's `needs` without mounting it. */
+function typedFrame(kind: string): PartBinding {
+  return {
+    width: 140,
+    height: 44,
+    open: false,
+    kind,
+    span: { columns: 3, rows: 1 },
+    look: 'slider',
+    mode: 'live',
+    command:
+      (command) =>
+      (...args) => {
+        command(...args);
+      },
+    onPopup: vi.fn(),
+    onOpen: vi.fn(),
+    onDone: vi.fn()
+  };
 }
