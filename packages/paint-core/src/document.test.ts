@@ -184,7 +184,7 @@ describe('document transactions', () => {
 
     doc.mergeDown(upper, new Map([['1,0', merged]]));
     expect(doc.layers).toHaveLength(1);
-    expect(doc.active).toMatchObject({ id: lower, name: 'Base', opacity: 0.5 });
+    expect(doc.active).toMatchObject({ id: lower, name: 'Base', opacity: 1 });
     expect(unpackTile(doc.active.tiles.get('1,0') as Uint8Array)).toEqual(merged);
     expect(unpackTile(doc.active.tiles.get('0,0') as Uint8Array)).toEqual(kept);
 

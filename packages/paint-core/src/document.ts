@@ -650,7 +650,7 @@ export function createDocument(options: { paged?: boolean } = {}) {
      * change. `merged` holds the lower layer's new pixels for every tile that changes (`mergeTilePixels`; `undefined`
      * removes the tile): every tile the upper layer covers and, when the lower layer has an enabled mask, every tile of
      * the lower layer, since the merge bakes enabled masks into the pixels. Both layers' masks go, enabled or not; their
-     * tiles stay in the step for undo. The lower layer keeps its name, visibility, opacity and blend mode, and becomes
+     * tiles stay in the step for undo. The lower layer keeps its name, visibility and blend mode, resets opacity to one, and becomes
      * active, painting its pixels. Throws when no raster sibling is right below, as for the bottom layer of a folder or
      * a folder below.
      */
@@ -678,7 +678,7 @@ export function createDocument(options: { paged?: boolean } = {}) {
 
       nodes = nodes
         .filter((node) => node.id !== upperId)
-        .map((node) => (node.id === lower.id ? withoutMask(node) : node));
+        .map((node) => (node.id === lower.id ? { ...withoutMask(node), opacity: 1 } : node));
       active = lower.id;
       maskTarget = false;
       recordChange(before, activeBefore, maskBefore, tiles);

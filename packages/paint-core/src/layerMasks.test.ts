@@ -574,6 +574,17 @@ describe('merging and applying masks', () => {
     ...tiles.get(key)!.subarray(0, pixels * 4)
   ];
 
+  it.each([0, 0.5])('bakes lower opacity %s into lower-only tiles', async (opacity) => {
+    const lower = raster([0, 0, 255, 255]);
+    lower.opacity = opacity;
+    lower.tiles.set('1,0', lower.tiles.get('0,0')!);
+    const upper = raster([255, 0, 0, 255]);
+    const result = await mergeDownTiles(upper, lower, { clipped: false, linear: false, read });
+    expect(first(result, '0,0', 1)).toEqual([255, 0, 0, 255]);
+    expect(result.has('1,0')).toBe(true);
+    expect(result.get('1,0')?.slice(0, 4)).toEqual(opacity ? Uint8Array.of(0, 0, 128, 128) : undefined);
+  });
+
   it('bakes the upper layer’s enabled mask into it before compositing', async () => {
     const lower = raster([0, 0, 255, 255]);
     const upper = raster([255, 0, 0, 255], [0, 128]);
