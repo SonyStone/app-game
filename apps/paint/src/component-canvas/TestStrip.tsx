@@ -33,6 +33,7 @@ import styles from './ComponentCanvas.module.css';
  * the engine on the strip's first press instead.
  */
 export function TestStrip(props: { brush: Brush; width: number; height?: number }) {
+  const device = useContext(StripDevice);
   const width = untrack(() => props.width);
   const height = untrack(() => props.height ?? 96);
   const [generation, setGeneration] = createSignal(0);
@@ -40,7 +41,7 @@ export function TestStrip(props: { brush: Brush; width: number; height?: number 
   return (
     <div class={styles.strip} style={{ width: `${width}px`, height: `${height}px` }}>
       {/* Keyed by the generation, so that clearing mounts a new document. */}
-      <For each={[generation()]}>{() => <StripCanvas brush={() => props.brush} width={width} height={height} />}</For>
+      <For each={[`${device.generation()}-${generation()}`]}>{() => <StripCanvas brush={() => props.brush} width={width} height={height} />}</For>
       <button
         class={styles.stripClear}
         aria-label="Clear the test strip"
@@ -57,27 +58,48 @@ export function TestStrip(props: { brush: Brush; width: number; height?: number 
  * The GPU device that every test strip on the page shares, requested on first use. Provide the result of
  * `createStripDevice`.
  */
-export const StripDevice = createContext<() => Promise<GPUDevice>>();
+export const StripDevice = createContext<ReturnType<typeof createStripDevice>>();
 
 /**
  * Requests one GPU device for the test strips when the first strip needs it, and destroys it with the owner. Must be
  * created within a Solid owner.
  */
 export function createStripDevice() {
+  const [generation, setGeneration] = createSignal(0);
   let device: Promise<GPUDevice> | undefined;
+  let disposed = false;
   onCleanup(() => {
+    disposed = true;
     void device?.then((opened) => opened.destroy()).catch(() => {});
   });
 
-  return () =>
-    (device ??= (async () => {
-      const adapter = await navigator.gpu?.requestAdapter();
-      if (!adapter) {
-        throw new Error('WebGPU is unavailable.');
-      }
+  return { generation, open, retry };
 
-      return adapter.requestDevice();
-    })());
+  function retry() {
+    setGeneration((value) => value + 1);
+  }
+
+  function open() {
+    return (device ??= acquire().catch((error) => {
+      device = undefined;
+      throw error;
+    }));
+  }
+
+  async function acquire() {
+    const adapter = await navigator.gpu?.requestAdapter();
+    if (!adapter) {
+      throw new Error('WebGPU is unavailable.');
+    }
+    const opened = await adapter.requestDevice();
+    void opened.lost.then(() => {
+      if (!disposed) {
+        device = undefined;
+        retry();
+      }
+    });
+    return opened;
+  }
 }
 
 /** One document and engine; remounted to clear. */
@@ -116,7 +138,7 @@ function StripCanvas(props: { brush: () => Brush; width: number; height: number 
                 renderer={async (target, lost, options) =>
                   createPaintRenderer(target, lost, {
                     ...options,
-                    device: await device(),
+                    device: await device.open(),
                     bounds: { x: 0, y: 0, width, height }
                   })
                 }
@@ -169,7 +191,14 @@ function StripCanvas(props: { brush: () => Brush; width: number; height: number 
         data-canvas-content
         data-canvas-touch-pans
       />
-      <Show when={status()}>{(message) => <span class={styles.stripStatus}>{message()}</span>}</Show>
+      <Show when={status()}>
+        {(message) => (
+          <span class={styles.stripStatus}>
+            {message()}
+            <button style={{ 'pointer-events': 'auto' }} onClick={device.retry}>Retry</button>
+          </span>
+        )}
+      </Show>
     </>
   );
 }
