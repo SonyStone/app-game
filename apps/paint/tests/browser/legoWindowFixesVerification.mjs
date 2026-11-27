@@ -1,11 +1,12 @@
 /* global localStorage, document, window, console */
 import { expect } from '@playwright/test';
 import assert from 'node:assert/strict';
+import { enterEdit, exitEdit, openParts, optionsPanel, storeBoard, waitForBoard } from './legoEditing.mjs';
 
 /** Checks migration recovery, v4 floating conversion, grip input and mixed-kit placement in Chrome at 2× scale. */
 export async function verifyWindowFixes(page, context, url, output) {
   await page.goto(`${url}/variants.html#lego`);
-  await page.getByRole('button', { name: 'Edit', exact: true }).waitFor();
+  await waitForBoard(page);
   await verifyFloatingGrip(page, context, output);
   const part = (id, kind, column = 0, row = 0) => ({
     id,
@@ -28,7 +29,12 @@ export async function verifyWindowFixes(page, context, url, output) {
   await redo.waitFor();
   const undoRect = await page.locator('[data-part="undo"]').boundingBox();
   const redoRect = await redo.boundingBox();
-  assert.equal(Math.round(redoRect.x - undoRect.x), 96, 'migration closes the two-cell opener gap');
+  // Undo and redo lie side by side (fused, or a stud gap apart), with no two-cell hole where the opener was.
+  const hole = redoRect.x - (undoRect.x + undoRect.width);
+  assert.ok(
+    hole >= -1 && hole < undoRect.width / 2,
+    `migration closes the two-cell opener gap: ${JSON.stringify({ undoRect, redoRect })}`
+  );
   await page.locator('[data-floating-grip]').waitFor();
   await page.screenshot({ path: `${output}/v2-toolbar-no-hole.png` });
 
@@ -81,11 +87,12 @@ export async function verifyWindowFixes(page, context, url, output) {
   // Exercise both a bare-board drop and a drop joining an existing panel.
   for (const join of [false, true]) {
     await seed(page, 3, [{ id: 'target', at: { x: 0.1, y: 0.15 }, parts: [part('target-file', 'action:file')] }], kits);
-    await page.getByRole('button', { name: 'Edit', exact: true }).click();
-    const box = page.getByRole('complementary', { name: 'Box of parts' });
-    await box.locator('[class*="trayBar"]').click();
-    const kit = box.locator('div[title="Kit: Mixed regression"]');
+    await enterEdit(page);
+    const box = await openParts(page);
+    await box.getByRole('button', { name: /^Kits/ }).click();
+    const kit = box.locator('[title="Kit: Mixed regression"]');
     await kit.scrollIntoViewIfNeeded();
+    const targetWidth = Math.round((await page.locator('[data-panel="target"]').boundingBox()).width);
     const rect = await kit.boundingBox();
     await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
     await page.mouse.down();
@@ -97,13 +104,19 @@ export async function verifyWindowFixes(page, context, url, output) {
           .boundingBox()
           .then((rect) => Math.round(rect.width))
       )
-      .toBe(104);
+      // Carried over bare drawing, the kit leaves the target plate as it was.
+      .toBe(targetWidth);
     const target = await page.locator('[data-part="target-file"]').boundingBox();
     const drop = join ? { x: target.x + 40, y: target.y + 20 } : { x: 1100, y: 130 };
     await page.mouse.move(drop.x, drop.y, { steps: 16 });
+    if (join) {
+      // A block that grows the panel it joins lands there only after resting on it (`joinDelay`).
+      await page.waitForTimeout(800);
+    }
+
     await page.mouse.up();
-    await expect(box).toHaveAttribute('data-closed', '');
-    await page.getByRole('button', { name: 'Done', exact: true }).click();
+    await box.waitFor({ state: 'detached' });
+    await exitEdit(page);
     const floating = page.locator('[data-floating]');
     await floating.waitFor();
     const placed = page.locator('[data-part-kind="action:undo"]').locator('..').locator('..');
@@ -135,17 +148,14 @@ export async function verifyWindowFixes(page, context, url, output) {
   console.log('PASS floating migration regressions: recovery, gap compaction, v4 expanded contents, mixed kits');
 }
 
-/** Installs a legacy/current fixture and waits for a fresh live board. */
+/**
+ * Installs a legacy/current fixture as the Custom workspace's board, with the Options part on a panel of its own to
+ * enter editing by, and waits for a fresh live board.
+ */
 async function seed(page, version, panels, kits = []) {
-  await page.evaluate(
-    ({ version, panels, kits }) => {
-      localStorage.setItem('paint.lego', JSON.stringify({ version, board: { panels } }));
-      localStorage.setItem('paint.lego.kits', JSON.stringify({ version, kits }));
-    },
-    { version, panels, kits }
-  );
+  await storeBoard(page, version, [...panels, optionsPanel], kits);
   await page.reload();
-  await page.getByRole('button', { name: 'Edit', exact: true }).waitFor();
+  await waitForBoard(page);
   await page.locator('[data-panel]').first().waitFor();
   await page.evaluate(() => document.fonts.ready);
 }
@@ -260,13 +270,13 @@ async function verifyFloatingGrip(page, context, output) {
     0,
     'touch grip sends no stroke'
   );
-  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await enterEdit(page);
   await page
     .locator('div[data-editing]')
     .evaluate((element) => Promise.allSettled(element.getAnimations().map((a) => a.finished)));
   await page.screenshot({ path: `${output}/floating-next-to-pinned-edit.png` });
   await penDrag(40, 20);
-  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await exitEdit(page);
   const stored = await savedPanel(page, 'migrated-0');
   assert.equal(stored.floating, true);
   assert.equal(stored.window, undefined);
