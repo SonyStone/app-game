@@ -202,9 +202,6 @@ export function createSelectionOverlay(root: TgpuRoot, format: GPUTextureFormat)
   }
 }
 
-/** The renderer's selection overlay. */
-export type SelectionOverlay = ReturnType<typeof createSelectionOverlay>;
-
 /** One canvas target's selection overlay. */
 export type SelectionTarget = {
   /**

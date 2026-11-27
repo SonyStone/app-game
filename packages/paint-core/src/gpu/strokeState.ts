@@ -269,6 +269,3 @@ export function createStrokeState(
     }
   }
 }
-
-/** The renderer's stroke lifecycle. */
-export type StrokeState = ReturnType<typeof createStrokeState>;
