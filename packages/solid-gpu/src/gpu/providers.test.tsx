@@ -1,7 +1,7 @@
 import { render } from '@solidjs/web';
 import { createRoot, createSignal, flush, onCleanup } from 'solid-js';
 import tgpu from 'typegpu';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, expectTypeOf, it, vi } from 'vitest';
 import type { GpuContext } from './context';
 import { GpuCanvasProvider, useGpuCanvas } from './GpuCanvasProvider';
 import { TypeGPURootProvider, useTypeGPURoot } from './TypeGPURootProvider';
@@ -187,3 +187,9 @@ async function settle() {
     flush();
   }
 }
+
+it('exposes a device suitable for canvas creation', () => {
+  type Device = ReturnType<typeof import('./TypeGPURootProvider').useGpuDevice>;
+  type CanvasInput = Parameters<typeof import('./context').createGpuCanvas>[0];
+  expectTypeOf<Device>().toExtend<CanvasInput>();
+});
