@@ -947,11 +947,6 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
         scheduleDraw();
         return;
       }
-      if (command.type === 'mask-paint') {
-        maskPaint = command.paint;
-        status();
-        return;
-      }
       if (command.type === 'watch-regions') {
         watched = { regions: command.regions, revision: -1, layers: {} };
         status();
@@ -994,6 +989,10 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
         if (pendingReplace === command) pendingReplace = undefined;
         const commandType = command.type;
         switch (command.type) {
+          case 'mask-paint':
+            maskPaint = command.paint;
+            status();
+            break;
           case 'init': {
             diagnostics = command.diagnostics ?? false;
             canvas = command.canvas;
