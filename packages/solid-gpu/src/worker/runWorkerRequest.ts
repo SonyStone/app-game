@@ -1,6 +1,6 @@
 import { err, ok } from 'neverthrow';
 import { abortedError } from '../errors';
-import { openWorker } from './openWorker';
+import { openWorker, type WorkerFactory } from './openWorker';
 import type { WorkerReply, WorkerResult } from './workerProtocol';
 
 /**
@@ -9,7 +9,7 @@ import type { WorkerReply, WorkerResult } from './workerProtocol';
  * Calls run independently. An already aborted signal prevents worker creation.
  */
 export function runWorkerRequest<Input, Output, Failure, Progress = never>(
-  create: () => Worker,
+  create: WorkerFactory<Input, WorkerReply<Output, Failure, Progress>>,
   input: Input,
   options: WorkerRequestOptions<Progress>
 ): Promise<WorkerResult<Output, Failure>> {
@@ -21,11 +21,18 @@ export function runWorkerRequest<Input, Output, Failure, Progress = never>(
   return new Promise((resolve) => {
     let settled = false;
     const opened = openWorker<Input, WorkerReply<Output, Failure, Progress>>(create, {
-      message: ({ data: reply }) => {
-        if ('progress' in reply) {
+      message: (event) => {
+        const reply = event.data;
+        if (!reply || typeof reply !== 'object') {
+          settle(err({ kind: 'messageerror', cause: event }));
+        } else if ('progress' in reply && !('ok' in reply)) {
           options.onProgress?.(reply.progress);
+        } else if ('ok' in reply && !('progress' in reply) && reply.ok === true && 'value' in reply) {
+          settle(ok(reply.value));
+        } else if ('ok' in reply && !('progress' in reply) && reply.ok === false && 'error' in reply) {
+          settle(err(reply.error));
         } else {
-          settle(reply.ok ? ok(reply.value) : err(reply.error));
+          settle(err({ kind: 'messageerror', cause: event }));
         }
       },
       error: (failure) => settle(err(failure))
