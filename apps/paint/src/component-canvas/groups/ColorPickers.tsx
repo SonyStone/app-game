@@ -12,6 +12,7 @@ import {
   type GamutMask,
   type Harmony
 } from '../../features/color-wheel';
+import { ColorDisc } from '../../features/color/ColorDisc';
 import { mergeSimilar } from '../../features/color/mergeSimilar';
 import { CoolorusWheel, defaultCoolorusSettings, type CoolorusSettings } from '../../features/coolorus-wheel';
 import { HueTriangle } from '../../features/hue-triangle';
@@ -25,7 +26,6 @@ import {
 import { historyLimit, RecentColorsStrip } from '../../variants/infinite/RecentColorsStrip';
 import { ColorsPopover, type ColorMode } from '../../variants/procreate/ColorsPopover';
 import { ColorCard } from '../../variants/puck/ColorCard';
-import { ColorDisc } from '../../variants/zen/ColorDisc';
 import styles from '../ComponentCanvas.module.css';
 import { DesktopFrame, InfiniteFrame, puckBoxes, PuckFrame, ZenFrame } from '../frames';
 import { ProcreateFrame } from '../ProcreateFrame';
