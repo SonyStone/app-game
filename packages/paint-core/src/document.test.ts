@@ -98,6 +98,7 @@ describe('document transactions', () => {
     doc.changeLayer({ type: 'add' });
     doc.commit([{ layerId: doc.active.id, key: '1,0', before: undefined, after: second }]);
     doc.undo();
+    doc.changeLayer({ type: 'select', id: 'layer-1' });
     const states = doc.state();
     // Through a structured clone, as it travels through IndexedDB.
     const history = structuredClone(doc.history());
@@ -108,6 +109,7 @@ describe('document transactions', () => {
       doc.active.id
     );
     next.restoreHistory(history);
+    expect(next.active.id).toBe('layer-1');
     expect(next.state()).toMatchObject({
       canUndo: true,
       canRedo: true,
@@ -182,7 +184,7 @@ describe('document transactions', () => {
 
     doc.mergeDown(upper, new Map([['1,0', merged]]));
     expect(doc.layers).toHaveLength(1);
-    expect(doc.active).toMatchObject({ id: lower, name: 'Base', opacity: 0.5 });
+    expect(doc.active).toMatchObject({ id: lower, name: 'Base', opacity: 1 });
     expect(unpackTile(doc.active.tiles.get('1,0') as Uint8Array)).toEqual(merged);
     expect(unpackTile(doc.active.tiles.get('0,0') as Uint8Array)).toEqual(kept);
 

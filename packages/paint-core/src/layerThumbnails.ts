@@ -1,10 +1,10 @@
 import { TILE_SIZE } from './brush';
 import type { Layer } from './document';
-import { effectiveCoverage, isMaskTile, maskRgba, unpackMaskTile, type LayerMask } from './layerMask';
+import { coverageReader, effectiveCoverage, isMaskTile, maskPixels, maskRgba, unpackMaskTile, type LayerMask } from './layerMask';
 import type { DocumentRect } from './layersInView';
 import { shownMask } from './layerTree';
 import { createPageWork, ObsoletePageError } from './pageWork';
-import type { TileData } from './tilePixels';
+import { unpackTile, type TileData } from './tilePixels';
 import { createVirtualPages, MAX_LEVEL, type OverviewStorage } from './virtualPages';
 
 /**
@@ -161,9 +161,17 @@ export function createLayerThumbnailer(options: {
   async function refresh(target: number, valid: () => boolean) {
     const layers = options.layers();
     const masks = options.masks?.() ?? [];
+    const coverageAt = coverageReader(options.read);
     const planes = [...layers, ...masks.map(maskLayer)];
     pages.invalidate();
-    pages.sync(planes);
+    const maskSources = new Map(masks.map(mask => [mask.id, mask]));
+    for (const layer of layers) {
+      if (layer.mask) {
+        maskSources.set(layer.mask.id, layer.mask);
+      }
+    }
+
+    pages.sync([...layers, ...Array.from(maskSources.values(), maskLayer)]);
     const frame = thumbnailFrame(layers);
     const shape = thumbnailShape(frame, target);
     const layout = `${frame.left},${frame.top},${frame.width},${frame.height}/${shape.width}x${shape.height}`;
@@ -189,8 +197,14 @@ export function createLayerThumbnailer(options: {
         continue;
       }
 
-      const own = await renderLayer(layer.id, frame, shape, covering, valid);
-      const pixels = mask ? scaledByCoverage(own, await coverageOf(mask)) : own;
+      // Mask source pixels before any overview averaging. The raw pyramid's stored pages contain unmasked paint.
+      const source = mask && createVirtualPages(async (tile, key) => {
+        const rgba = unpackTile(await options.read(tile));
+        const coverage = await coverageAt(mask, key);
+        return work.run(() => maskPixels(rgba, coverage, mask.inverted), valid);
+      }, pyramidBudget, undefined, work);
+      source?.sync([layer]);
+      const pixels = await renderLayer(layer.id, frame, shape, covering, valid, source);
       await keep(layer.id, signature, unpremultiply(pixels), shape, valid);
     }
 
@@ -248,13 +262,14 @@ export function createLayerThumbnailer(options: {
     frame: DocumentRect,
     shape: ThumbnailShape,
     covering: readonly { x: number; y: number }[],
-    valid: () => boolean
+    valid: () => boolean,
+    source = pages
   ) {
     const found = new Map<string, Uint8Array>();
     for (const { x, y } of covering) {
       const page = { layerId, level: shape.level, x, y };
-      if (pages.pageVersion(page) !== undefined) {
-        found.set(`${x},${y}`, await pages.pagePixels(page, valid));
+      if (source.pageVersion(page) !== undefined) {
+        found.set(`${x},${y}`, await source.pagePixels(page, valid));
       }
     }
 
@@ -522,16 +537,6 @@ function coverageImage(pixels: Uint8Array, mask: LayerMask): Uint8Array {
   }
 
   return coverage;
-}
-
-/** Premultiplied `pixels` with every pixel scaled by `coverage`, one byte per pixel. */
-function scaledByCoverage(pixels: Uint8Array, coverage: Uint8Array): Uint8Array {
-  const out = new Uint8Array(pixels.length);
-  for (let index = 0; index < pixels.length; index++) {
-    out[index] = Math.round((pixels[index]! * coverage[index >> 2]!) / 255);
-  }
-
-  return out;
 }
 
 /** `coverage`, one byte per pixel, as opaque grey pixels. */

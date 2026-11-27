@@ -5,7 +5,7 @@ import { attempt, createTaskQueue, unwrapResult, type Result } from './asyncResu
 import { defaultCamera, screenToWorld } from './camera';
 import { averageOpaque, defaultColorSample, sampleLayer, type PickedColor } from './colorSample';
 import { layersInRect, layersInView, type DocumentRect } from './layersInView';
-import { siblingBelow } from './layerTree';
+import { clipBases, siblingBelow } from './layerTree';
 import type { CanvasTargetValue } from './composition/CanvasTarget';
 import type { BrushEngine, BrushSession, DocumentObserver, PaintModules, PaintRenderer, PaintStorage } from './composition/contracts';
 import type { PreviewTile } from './composition/documentEdit';
@@ -117,7 +117,8 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
     let collectTimer: ReturnType<typeof setTimeout> | undefined;
     let folderTimer: ReturnType<typeof setInterval> | undefined;
     /** Read by storage when collection runs, after any saves queued ahead of it. */
-    const liveTiles = () => [...document.snapshots(), ...(clipboard?.tiles.values() ?? [])];
+    const stagedLayerTiles = new Set<TileData>();
+    const liveTiles = () => [...document.snapshots(), ...stagedLayerTiles, ...(clipboard?.tiles.values() ?? [])];
     let saveTimer: ReturnType<typeof setTimeout> | undefined;
     let viewTimer: ReturnType<typeof setTimeout> | undefined;
     const queue = createTaskQueue();
@@ -232,11 +233,10 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
       floating = undefined;
       renderer?.setFloating(undefined);
       tilePreview = undefined;
-      document.persist(tileStore.capture);
+      changed();
       renderer?.reset();
       await renderer?.prepareOverview(document.layers);
       post({ type: 'restored', camera, features: reportedFeatures() });
-      changed();
     };
     /** Continues the undo history a previous engine handed over with the drawing; see `EngineHandoff`. */
     const continueHistory = (handoff: EngineHandoff | undefined) => {
@@ -268,11 +268,22 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
         lower = document.layers.find((layer) => layer.id === below?.id);
       if (!upper || !lower) throw new Error('There is no layer below to merge into.');
       if (!upper.visible || !lower.visible) throw new Error('Show both layers before merging them.');
-      // Layers clipped to the same base merge unclipped; the merged layer stays clipped to that base.
+      // A single raster cannot preserve a shared clipping silhouette or blend against a separate backdrop.
+      const clips = clipBases(document.nodes);
+      if (lower.clipping || [...clips].some(([id, base]) =>
+        id !== upper.id && (base.id === upper.id || base.id === lower.id))) {
+        throw new Error('Release the dependent clipping layers before merging.');
+      }
+
+      const hasBackdrop = lower.parentId !== undefined || lower.id !== document.nodes[0]?.id;
+      if (hasBackdrop && (lower.blend !== 'normal' || upper.blend !== 'normal')) {
+        throw new Error('Use Normal blend mode on both layers before merging over other content.');
+      }
       const merged = await mergeDownTiles(upper, lower, {
         clipped: !!upper.clipping && !lower.clipping,
         linear: document.linearBlending(),
-        read: loadTile
+        read: loadTile,
+        stage: stageLayerTile
       });
       const masks = [upper.mask, lower.mask].flatMap((mask) => (mask ? [mask] : []));
       document.mergeDown(upperId, merged);
@@ -296,7 +307,7 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
       }
 
       const mask = layer.mask;
-      const masked = await appliedMaskTiles({ tiles: layer.tiles, mask }, loadTile);
+      const masked = await appliedMaskTiles({ tiles: layer.tiles, mask }, loadTile, stageLayerTile);
       document.applyMask(id, masked);
       return [
         ...[...masked.keys()].map((key) => ({ layerId: id, key, before: undefined, after: undefined })),
@@ -420,6 +431,8 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
         if (hold) renderer?.holdPresented();
         scheduleDraw();
       };
+      let reverted: readonly TileChange[] = [];
+      let editState = editStates.get(edit.id);
       let result: Awaited<ReturnType<typeof edit.run>>;
       try {
         result = await edit.run(
@@ -433,7 +446,7 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
             readCoverage: coverageReader(loadTile),
             linearBlending: document.linearBlending(),
             selection,
-            state: { get: () => editStates.get(edit.id), set: (value) => editStates.set(edit.id, value) },
+            state: { get: () => editState, set: (value) => { editState = value; } },
             floating: {
               show(pixels) {
                 floating = { ...pixels };
@@ -476,6 +489,17 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
           },
           command.command
         );
+
+        if (result.amend) {
+          if (lastEdit?.edit !== edit.id) {
+            throw new Error('The drawing changed while this edit was in progress.');
+          }
+
+          reverted = document.amendLatest(lastEdit.historyId, result.changes, result.layer);
+        } else if (result.changes.length || result.layer) {
+          document.commit(result.changes, result.layer);
+        }
+        editStates.set(edit.id, editState);
       } catch (error) {
         // A failed result leaves the document unchanged; floating pixels must not stay on screen for it.
         hideFloating(false);
@@ -487,35 +511,30 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
       const previewed = clearPreview && tilePreview ? [...tilePreview.tiles.values()].map(previewChange) : [];
       if (clearPreview) tilePreview = undefined;
 
-      let reverted: readonly TileChange[] = [];
-      if (result.amend) {
-        if (lastEdit?.edit !== edit.id) throw new Error('The drawing changed while this edit was in progress.');
-        reverted = document.revertLatest(lastEdit.historyId);
+      if (result.changes.length) {
+        lastEdit = { edit: edit.id, historyId: document.latestHistoryId! };
+      } else if (result.amend) {
         lastEdit = undefined;
       }
 
-      try {
-        if (result.changes.length || result.layer) {
-          document.commit(result.changes, result.layer);
-          lastEdit = { edit: edit.id, historyId: document.latestHistoryId! };
-        }
-      } finally {
-        const restored = [...reverted, ...result.changes];
-        if (restored.length || result.layer || previewed.length) {
-          renderer.restore([...restored, ...previewed], document.layers);
-        }
-
-        if (restored.length || result.layer) {
-          changed();
-          await renderer.prepareOverview(document.layers);
-        } else if (previewed.length) {
-          scheduleDraw();
-        }
-
-        // After `restore`, which drops held frames: the presented frame stays until the result has loaded.
-        hideFloating(restored.length > 0);
-        if (previewed.length && restored.length) renderer.holdPresented();
+      const restored = [...reverted, ...result.changes];
+      if (restored.length || result.layer) {
+        changed();
       }
+
+      if (restored.length || result.layer || previewed.length) {
+        renderer.restore([...restored, ...previewed], document.layers);
+      }
+
+      if (restored.length || result.layer) {
+        await renderer.prepareOverview(document.layers);
+      } else if (previewed.length) {
+        scheduleDraw();
+      }
+
+      // After `restore`, which drops held frames: the presented frame stays until the result has loaded.
+      hideFloating(restored.length > 0);
+      if (previewed.length && restored.length) renderer.holdPresented();
 
       // A preview shown by a command that also committed describes the document after its changes.
       if (showedPreview && tilePreview) tilePreview.revision = document.revision;
@@ -840,11 +859,13 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
       scheduleDraw();
     };
     /** Captures pixels of a large edit, flushing about every 8 MiB so RAM does not grow with the edit's area. */
-    const stage = async (pixels: Uint8Array) => {
+    const stage = async (pixels: Uint8Array, pending?: Set<TileData>) => {
       const ref = tileStore.capture(pixels);
+      pending?.add(ref);
       if (tileStore.stats().dirtyBytes >= stagedFlushBytes) await tileStore.flush();
       return ref;
     };
+    const stageLayerTile = (pixels: Uint8Array) => stage(pixels, stagedLayerTiles);
     const startRenderer = async () => {
       renderer?.destroy();
       // A failed restart must not leave the destroyed renderer reachable by draw, recover or cleanup.
@@ -950,11 +971,6 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
         scheduleDraw();
         return;
       }
-      if (command.type === 'mask-paint') {
-        maskPaint = command.paint;
-        status();
-        return;
-      }
       if (command.type === 'watch-regions') {
         watched = { regions: command.regions, revision: -1, layers: {} };
         status();
@@ -997,6 +1013,10 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
         if (pendingReplace === command) pendingReplace = undefined;
         const commandType = command.type;
         switch (command.type) {
+          case 'mask-paint':
+            maskPaint = command.paint;
+            status();
+            break;
           case 'init': {
             diagnostics = command.diagnostics ?? false;
             canvas = command.canvas;
@@ -1216,29 +1236,34 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
           case 'redo': {
             cancel();
             const restored = command.type === 'undo' ? document.undo() : document.redo();
+            changed();
             if (restored) {
               renderer?.restore(restored, document.layers);
               await renderer?.prepareOverview(document.layers);
             }
 
-            changed();
             break;
           }
           case 'layer': {
             await end();
             const before = document.layers.map((layer) => layer.id);
-            const merged =
-              command.action.type === 'merge-down'
-                ? await mergeDown(command.action.id)
-                : command.action.type === 'apply-mask'
-                  ? await applyMask(command.action.id)
-                  : undefined;
+            let merged: TileChange[] | undefined;
+            try {
+              if (command.action.type === 'merge-down') {
+                merged = await mergeDown(command.action.id);
+              } else if (command.action.type === 'apply-mask') {
+                merged = await applyMask(command.action.id);
+              }
+            } finally {
+              stagedLayerTiles.clear();
+            }
             if (command.action.type !== 'merge-down' && command.action.type !== 'apply-mask') {
               document.changeLayer(command.action);
             }
 
             // A new mask is painted at once, with its red overlay.
             if (command.action.type === 'add-mask') maskOverlay = true;
+            changed();
             // Selection changes no pixels or composition, but may change the mask the overlay shows. Other actions
             // recomposite; only a deleted layer's resident tiles are released, and every other layer's GPU cache
             // survives.
@@ -1251,7 +1276,6 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
               renderer.recomposite();
               await renderer.prepareOverview(document.layers);
             }
-            changed();
             break;
           }
           case 'selection': {
@@ -1384,6 +1408,7 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
             await end();
             const applied = await applyLiveState(document.nodes, command.state);
             document.replace(applied.layers, command.state.activeId, command.state.linearBlending, document.psdIdentity());
+            changed();
             syncBlending();
             if (renderer && !lost) {
               for (const id of applied.removed) renderer.releaseLayer(id);
@@ -1391,7 +1416,6 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
               await renderer.prepareOverview(document.layers);
             }
 
-            changed();
             break;
           }
           case 'pick-color': {

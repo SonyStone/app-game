@@ -67,6 +67,7 @@ it('pins a stroke to the mask it began on, commits coverage there, and paints pi
 
   runtime.send({ type: 'mask-paint', paint: 'hide' });
   runtime.send({ type: 'begin', brush: { ...defaultBrush(), color: '#ff0000' }, samples: [sample(1)] });
+  runtime.send({ type: 'mask-paint', paint: 'reveal' });
   await waitFor(() => context.begun.length === 1);
   const [first] = context.begun;
   expect(isMaskPlane(first!.layer)).toBe(true);

@@ -277,7 +277,8 @@ it('amends an interactive edit into one undo step, replies to requests and refus
       state.set(alpha ? { before } : undefined);
       const after = new Uint8Array(TILE_BYTES).fill(alpha);
       const changes = alpha ? [{ layerId: active!.id, key: '0,0', before, after }] : [];
-      return { changes, amend: session !== undefined, reply: { alpha } };
+      const layer = alpha === 99 ? active : undefined;
+      return { changes, layer: layer ?? undefined, amend: session !== undefined, reply: { alpha } };
     }
   });
   const { runtime, document, events, storage, waitFor } = await start({ edits: [shade] });
@@ -298,18 +299,24 @@ it('amends an interactive edit into one undo step, replies to requests and refus
   expect(await alphaAt()).toBe(30);
   expect(document.state().historyStates).toHaveLength(2);
 
+  runtime.send(shade.command(99, 'invalid'));
+  await waitFor(() => replies().some(event => event.requestId === 'invalid'));
+  expect(replies().at(-1)).toMatchObject({ result: { ok: false } });
+  expect(await alphaAt()).toBe(30);
+  expect(document.state().historyStates).toHaveLength(2);
+
   // Amending without changes removes the step, as cancelling the edit does.
   runtime.send(shade.command(0, 'd'));
-  await waitFor(() => replies().length === 4);
+  await waitFor(() => replies().length === 5);
   expect(await alphaAt()).toBeUndefined();
   expect(document.state().canUndo).toBe(false);
 
   // Another undo step in between makes the next amendment fail without changing the drawing.
   runtime.send(shade.command(40, 'e'));
-  await waitFor(() => replies().length === 5);
+  await waitFor(() => replies().length === 6);
   runtime.send({ type: 'layer', action: { type: 'add' } });
   runtime.send(shade.command(50, 'f'));
-  await waitFor(() => replies().length === 6);
+  await waitFor(() => replies().length === 7);
   expect(replies().at(-1)).toMatchObject({ requestId: 'f', result: { ok: false } });
   document.changeLayer({ type: 'select', id: document.layers[0]!.id });
   expect(await alphaAt()).toBe(40);
@@ -482,9 +489,10 @@ it('reports the layers with paint in the view and in watched regions', async () 
   runtime.send(paint.command('40,0'));
   runtime.send({ type: 'watch-regions', regions: { far: { left: 40 * 256, top: 0, width: 100, height: 100 } } });
   await waitFor(() => document.active.tiles.has('40,0'));
+  const beforeUndo = document.revision;
   runtime.send({ type: 'undo' });
   runtime.send({ type: 'redo' });
-  await waitFor(() => latestState()?.type === 'state' && latestState()!.document.canUndo);
+  await waitFor(() => latestState()!.document.revision >= beforeUndo + 2);
   const state = latestState()!;
   expect(state.type === 'state' && state.layersInRegions).toEqual({ far: [document.active.id] });
   expect(state.type === 'state' && state.layersInView).toEqual([]);
@@ -796,4 +804,12 @@ it('edits folders through layer commands, one undo step each, releasing deleted 
   expect(reopened.document.nodes.map((node) => [node.id, node.kind, node.parentId])).toEqual(
     document.nodes.map((node) => [node.id, node.kind, node.parentId])
   );
+});
+
+it('saves a layer change when overview preparation fails', async () => {
+  const { runtime, renderer, storage, waitFor } = await start();
+  renderer.prepareOverview.mockRejectedValueOnce(new Error('Lost device'));
+  runtime.send({ type: 'layer', action: { type: 'add' } });
+  await waitFor(() => storage.save.mock.calls.length > 0);
+  expect(storage.save.mock.lastCall![0].layers).toHaveLength(2);
 });
