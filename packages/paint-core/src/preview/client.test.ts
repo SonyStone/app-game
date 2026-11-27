@@ -132,7 +132,11 @@ test('resource transport preserves export bytes and final disposal terminates th
   const pixels = new Uint8Array([1, 2, 3, 4]);
   connection.update({ ...configuration, resources: [{ id: 'tip', width: 2, height: 2, format: 'r8unorm', pixels }] });
   await vi.advanceTimersByTimeAsync(16);
-  expect(worker.postMessage.mock.calls[0]).toHaveLength(1);
+  expect(worker.postMessage.mock.calls[0]).toHaveLength(2);
+  image(worker);
+  connection.begin([point]);
+  await vi.advanceTimersByTimeAsync(16);
+  expect(worker.postMessage.mock.calls.at(-1)).toEqual([expect.objectContaining({ uploads: [] }), []]);
   expect(pixels).toEqual(new Uint8Array([1, 2, 3, 4]));
   image(worker);
   connection.dispose();

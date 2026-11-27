@@ -1,5 +1,5 @@
 import type { PreviewPoint } from '@app-game/abr-brush/stroke';
-import type { PreviewConfiguration, PreviewJob, PreviewReply } from './protocol';
+import type { PreviewConfiguration, PreviewJob, PreviewPacket, PreviewReply } from './protocol';
 import { createPreviewQueue } from './queue';
 import { readThumbnail, storeThumbnail, thumbnailKey } from './thumbnailCache';
 
@@ -18,6 +18,7 @@ export function createStrokePreviewService(
     canvas: HTMLCanvasElement;
     revision: number;
     signature: string;
+    bytes?: Map<number, Uint8Array>;
     configuration?: PreviewConfiguration;
     pending?: Request;
     contact: boolean;
@@ -28,6 +29,7 @@ export function createStrokePreviewService(
   const queue = createPreviewQueue<Request>();
   const targets = new Map<number, Target>();
   let worker: Worker | undefined;
+  let resident = new Set<number>();
   let active: Request | undefined;
   let held: number | undefined;
   let frame: number | undefined;
@@ -133,8 +135,20 @@ export function createStrokePreviewService(
       generation.onerror = (event) => retire(event.message);
       generation.onmessageerror = () => retire('Preview worker message failed.');
       timeout = setTimeout(() => retire('Preview worker timed out.'), 30000);
-      // Structured cloning preserves source buffers. Never transfer preset/export resource ownership.
-      worker.postMessage(job);
+      const target = targets.get(job.target);
+      if (job.configuration && target?.bytes?.size) {
+        const uploads: [number, Uint8Array<ArrayBuffer>][] = [];
+        for (const [id, bytes] of target.bytes) {
+          if (!resident.has(id)) {
+            uploads.push([id, new Uint8Array(bytes)]);
+          }
+        }
+        const packet: PreviewPacket = { ...job, configuration: undefined, settings: target.signature, uploads };
+        worker.postMessage(packet, uploads.map(([, bytes]) => bytes.buffer));
+        resident = new Set(target.bytes.keys());
+      } else {
+        worker.postMessage(job);
+      }
     } catch (error) {
       fail(String(error));
     }
@@ -204,6 +218,7 @@ export function createStrokePreviewService(
   function fail(message: string) {
     worker?.terminate();
     worker = undefined;
+    resident.clear();
     const job = active;
     const interrupted = held;
     held = undefined;
@@ -283,6 +298,7 @@ export function createStrokePreviewService(
           cancel();
           state.retried = false;
           state.signature = signature;
+          state.bytes = sourceBuffers;
           // Detach reactive metadata once per settings revision; immutable resource bytes stay borrowed.
           state.configuration = JSON.parse(signature, (_key, value) =>
             value && typeof value === 'object' && 'previewBuffer' in value

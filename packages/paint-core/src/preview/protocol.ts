@@ -45,3 +45,6 @@ export type PreviewReply =
   | { type: 'image'; id: number; bitmap: ImageBitmap; reason?: string; renderMs: number; idle?: boolean }
   | { type: 'done'; id: number }
   | { type: 'error'; id: number; message: string; lost?: boolean };
+
+/** Resource-bearing settings refer to immutable byte arrays by ID. Keep only the last settings' arrays. */
+export type PreviewPacket = PreviewJob & { settings?: string; uploads?: [number, Uint8Array][] };
