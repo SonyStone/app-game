@@ -555,6 +555,7 @@ describe('masks in saved drawings', () => {
 
 describe('merging and applying masks', () => {
   const read = async (data: TileData) => data as Uint8Array;
+  const stage = async (packed: Uint8Array) => unpackTile(packed);
   /** A raster with tile 0,0 of `rgba` and, given `values`, a mask whose tile 0,0 starts with them. */
   function raster(rgba: [number, number, number, number], values?: number[], options: Partial<LayerMask> = {}) {
     const mask = values && {
@@ -579,7 +580,7 @@ describe('merging and applying masks', () => {
     lower.opacity = opacity;
     lower.tiles.set('1,0', lower.tiles.get('0,0')!);
     const upper = raster([255, 0, 0, 255]);
-    const result = await mergeDownTiles(upper, lower, { clipped: false, linear: false, read });
+    const result = await mergeDownTiles(upper, lower, { clipped: false, linear: false, read, stage });
     expect(first(result, '0,0', 1)).toEqual([255, 0, 0, 255]);
     expect(result.has('1,0')).toBe(true);
     expect(result.get('1,0')?.slice(0, 4)).toEqual(opacity ? Uint8Array.of(0, 0, 128, 128) : undefined);
@@ -588,7 +589,7 @@ describe('merging and applying masks', () => {
   it('bakes the upper layer’s enabled mask into it before compositing', async () => {
     const lower = raster([0, 0, 255, 255]);
     const upper = raster([255, 0, 0, 255], [0, 128]);
-    const merged = await mergeDownTiles(upper, lower, { clipped: false, linear: false, read });
+    const merged = await mergeDownTiles(upper, lower, { clipped: false, linear: false, read, stage });
     // Hidden: the lower layer; half revealed: half way, 8-bit rounded.
     expect(first(merged)).toEqual([0, 0, 255, 255, 128, 0, 127, 255]);
   });
@@ -597,12 +598,12 @@ describe('merging and applying masks', () => {
     const lower = raster([0, 0, 255, 255], [0, 255]);
     lower.tiles.set('5,5', packTile(pixelsOf([0, 255, 0, 255])));
     const upper = raster([255, 0, 0, 255]);
-    const merged = await mergeDownTiles(upper, lower, { clipped: false, linear: false, read });
+    const merged = await mergeDownTiles(upper, lower, { clipped: false, linear: false, read, stage });
     expect(first(merged)).toEqual([255, 0, 0, 255, 255, 0, 0, 255]);
     // A tile only the lower layer has is baked too: outside its mask tile, the mask's `outside` reveals it.
     expect(first(merged, '5,5', 1)).toEqual([0, 255, 0, 255]);
 
-    const clipped = await mergeDownTiles(upper, lower, { clipped: true, linear: false, read });
+    const clipped = await mergeDownTiles(upper, lower, { clipped: true, linear: false, read, stage });
     // Clipped to the masked base, the upper layer shows only where the base does.
     expect(first(clipped)).toEqual([0, 0, 0, 0, 255, 0, 0, 255]);
   });
@@ -610,7 +611,7 @@ describe('merging and applying masks', () => {
   it('ignores disabled masks, which had no effect', async () => {
     const lower = raster([0, 0, 255, 255], [0], { enabled: false });
     const upper = raster([255, 0, 0, 128], [0], { enabled: false });
-    const merged = await mergeDownTiles(upper, lower, { clipped: false, linear: false, read });
+    const merged = await mergeDownTiles(upper, lower, { clipped: false, linear: false, read, stage });
     expect(first(merged, '0,0', 1)).toEqual([255, 0, 127, 255]);
   });
 
@@ -630,7 +631,8 @@ describe('merging and applying masks', () => {
     const merged = await mergeDownTiles(doc.node(upper) as Layer, doc.node(lower) as Layer, {
       clipped: false,
       linear: false,
-      read
+      read,
+      stage
     });
     doc.mergeDown(upper, merged);
     expect(doc.node(lower)?.mask).toBeUndefined();
@@ -643,17 +645,35 @@ describe('merging and applying masks', () => {
     expect(maskOf(doc, upper).tiles.size).toBe(1);
   });
 
+  it('stages each changed mask tile before reading the next', async () => {
+    const layer = raster([200, 100, 50, 255], [], { outside: 128 });
+    layer.tiles.delete('0,0');
+    const paint = packTile(pixelsOf([200, 100, 50, 255]));
+    layer.tiles.set('1,0', paint);
+    layer.tiles.set('2,0', paint);
+    const calls: string[] = [];
+    const staged = await appliedMaskTiles({ ...layer, mask: layer.mask! }, async data => {
+      calls.push('read');
+      return read(data);
+    }, async pixels => {
+      calls.push('stage');
+      return { storageId: String(calls.length), byteLength: pixels.length };
+    });
+    expect(calls).toEqual(['read', 'stage', 'read', 'stage']);
+    expect(staged.get('2,0')).toMatchObject({ storageId: '4' });
+  });
+
   it('applies a mask, enabled or not, into exactly the tiles it changes', async () => {
     const layer = raster([200, 100, 50, 255], [0, 128], { enabled: false });
     layer.tiles.set('3,3', packTile(pixelsOf([10, 10, 10, 255])));
-    const applied = await appliedMaskTiles(layer as typeof layer & { mask: LayerMask }, read);
+    const applied = await appliedMaskTiles(layer as typeof layer & { mask: LayerMask }, read, stage);
     expect([...applied.keys()]).toEqual(['0,0']);
     expect(first(applied)).toEqual([0, 0, 0, 0, 100, 50, 25, 128]);
     // A mask that hides everything leaves nothing.
     const hidden = raster([200, 100, 50, 255], []);
     hidden.mask!.outside = 0;
     hidden.mask!.tiles.clear();
-    const gone = await appliedMaskTiles(hidden as typeof hidden & { mask: LayerMask }, read);
+    const gone = await appliedMaskTiles(hidden as typeof hidden & { mask: LayerMask }, read, stage);
     expect(gone.get('0,0')).toBeUndefined();
     expect(gone.has('0,0')).toBe(true);
   });

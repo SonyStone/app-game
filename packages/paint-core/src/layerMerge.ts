@@ -1,7 +1,7 @@
 import type { BlendMode, Layer } from './document';
 import { maskCoverage, maskPixels, type LayerMask } from './layerMask';
 import { shownMask } from './layerTree';
-import { TILE_BYTES, unpackTile, type TileData } from './tilePixels';
+import { TILE_BYTES, packTile, unpackTile, type TileData } from './tilePixels';
 
 /**
  * Composites one tile of an upper layer onto the same tile of the layer below, as the display does
@@ -53,13 +53,13 @@ export function mergeTilePixels(
  * looks as the two did; a disabled mask had no effect and is dropped. The upper layer is then composited with
  * `mergeTilePixels`, clipped to the lower layer's masked pixels when `clipped`. Covers every tile of the upper layer
  * and, when the lower layer has an enabled mask, every tile of the lower layer; `undefined` removes a tile. `read`
- * loads a tile version that may be in storage.
+ * loads a tile version that may be in storage. Each packed result is staged before the next read.
  */
-export async function mergeDownTiles(
+export async function mergeDownTiles<T extends TileData>(
   upper: Pick<Layer, 'tiles' | 'blend' | 'opacity' | 'mask'>,
   lower: Pick<Layer, 'tiles' | 'mask' | 'opacity'>,
-  options: { clipped: boolean; linear: boolean; read: (data: TileData) => Promise<Uint8Array> }
-): Promise<Map<string, Uint8Array | undefined>> {
+  options: { clipped: boolean; linear: boolean; read: (data: TileData) => Promise<Uint8Array>; stage: (packed: Uint8Array) => Promise<T> }
+): Promise<Map<string, T | undefined>> {
   const keys = new Set(upper.tiles.keys());
   if (shownMask(lower) || lower.opacity !== 1) {
     for (const key of lower.tiles.keys()) {
@@ -67,19 +67,17 @@ export async function mergeDownTiles(
     }
   }
 
-  const merged = new Map<string, Uint8Array | undefined>();
+  const merged = new Map<string, T | undefined>();
   for (const key of keys) {
     const clippingBase = await maskedTile(lower, key, options.read);
     const base = clippingBase && lower.opacity > 0
       ? lower.opacity === 1 ? clippingBase : clippingBase.map(value => Math.round(value * lower.opacity))
       : undefined;
     const top = await maskedTile(upper, key, options.read);
-    merged.set(
-      key,
-      top
+    const pixels = top
         ? mergeTilePixels(base, top, upper.blend, upper.opacity, options.clipped ? { base: clippingBase } : undefined, options.linear)
-        : base
-    );
+        : base;
+    merged.set(key, pixels && await options.stage(packTile(pixels)));
   }
 
   return merged;
@@ -87,13 +85,14 @@ export async function mergeDownTiles(
 
 /**
  * The tiles of raster `layer` that change when its mask, enabled or not, is multiplied into its pixels, for
- * `applyMask` of the document: each with the pixels `maskPixels` gives, `undefined` where nothing is left.
+ * `applyMask` of the document: each with the pixels `maskPixels` gives, `undefined` where nothing is left. Stages each packed result before reading another tile.
  */
-export async function appliedMaskTiles(
+export async function appliedMaskTiles<T extends TileData>(
   layer: Pick<Layer, 'tiles'> & { mask: LayerMask },
-  read: (data: TileData) => Promise<Uint8Array>
-): Promise<Map<string, Uint8Array | undefined>> {
-  const result = new Map<string, Uint8Array | undefined>();
+  read: (data: TileData) => Promise<Uint8Array>,
+  stage: (packed: Uint8Array) => Promise<T>
+): Promise<Map<string, T | undefined>> {
+  const result = new Map<string, T | undefined>();
   for (const [key, data] of layer.tiles) {
     const pixels = unpackTile(await read(data));
     const masked = maskPixels(pixels, await coverageAt(layer.mask, key, read), layer.mask.inverted);
@@ -101,7 +100,7 @@ export async function appliedMaskTiles(
       continue;
     }
 
-    result.set(key, hasAlpha(masked) ? masked : undefined);
+    result.set(key, hasAlpha(masked) ? await stage(packTile(masked)) : undefined);
   }
 
   return result;

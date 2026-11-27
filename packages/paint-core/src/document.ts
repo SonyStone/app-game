@@ -623,7 +623,7 @@ export function createDocument(options: { paged?: boolean } = {}) {
      * tile whose pixels the mask changes (`maskPixels`; `undefined` removes the tile), and the mask is removed. The
      * layer stays active and goes back to painting its pixels. Throws for a folder or a layer without a mask.
      */
-    applyMask(id: string, masked: ReadonlyMap<string, Uint8Array | undefined>) {
+    applyMask(id: string, masked: ReadonlyMap<string, TileData | undefined>) {
       const layer = node(id);
       if (layer?.kind === 'group' || !layer?.mask) throw new Error('Only a raster layer with a mask can apply it.');
       const before = info(),
@@ -631,7 +631,7 @@ export function createDocument(options: { paged?: boolean } = {}) {
         maskBefore = maskTarget;
       const tiles: TileChange[] = [];
       for (const [key, pixels] of masked) {
-        tiles.push({ layerId: id, key, before: layer.tiles.get(key), after: pixels && packTile(pixels) });
+        tiles.push({ layerId: id, key, before: layer.tiles.get(key), after: pixels instanceof Uint8Array ? packTile(pixels) : pixels });
       }
 
       removedTiles(layer.mask.id, layer.mask.tiles, tiles);
@@ -654,7 +654,7 @@ export function createDocument(options: { paged?: boolean } = {}) {
      * active, painting its pixels. Throws when no raster sibling is right below, as for the bottom layer of a folder or
      * a folder below.
      */
-    mergeDown(upperId: string, merged: ReadonlyMap<string, Uint8Array | undefined>) {
+    mergeDown(upperId: string, merged: ReadonlyMap<string, TileData | undefined>) {
       const upper = node(upperId),
         lower = siblingBelow(nodes, upperId);
       if (!upper || upper.kind === 'group' || !lower || lower.kind === 'group')
@@ -664,7 +664,7 @@ export function createDocument(options: { paged?: boolean } = {}) {
         maskBefore = maskTarget;
       const tiles: TileChange[] = [];
       for (const [key, pixels] of merged) {
-        tiles.push({ layerId: lower.id, key, before: lower.tiles.get(key), after: pixels && packTile(pixels) });
+        tiles.push({ layerId: lower.id, key, before: lower.tiles.get(key), after: pixels instanceof Uint8Array ? packTile(pixels) : pixels });
       }
 
       for (const [key, pixels] of upper.tiles) tiles.push({ layerId: upper.id, key, before: pixels, after: undefined });

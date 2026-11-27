@@ -117,7 +117,8 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
     let collectTimer: ReturnType<typeof setTimeout> | undefined;
     let folderTimer: ReturnType<typeof setInterval> | undefined;
     /** Read by storage when collection runs, after any saves queued ahead of it. */
-    const liveTiles = () => [...document.snapshots(), ...(clipboard?.tiles.values() ?? [])];
+    const stagedLayerTiles = new Set<TileData>();
+    const liveTiles = () => [...document.snapshots(), ...stagedLayerTiles, ...(clipboard?.tiles.values() ?? [])];
     let saveTimer: ReturnType<typeof setTimeout> | undefined;
     let viewTimer: ReturnType<typeof setTimeout> | undefined;
     const queue = createTaskQueue();
@@ -280,7 +281,8 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
       const merged = await mergeDownTiles(upper, lower, {
         clipped: !!upper.clipping && !lower.clipping,
         linear: document.linearBlending(),
-        read: loadTile
+        read: loadTile,
+        stage: stageLayerTile
       });
       const masks = [upper.mask, lower.mask].flatMap((mask) => (mask ? [mask] : []));
       document.mergeDown(upperId, merged);
@@ -304,7 +306,7 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
       }
 
       const mask = layer.mask;
-      const masked = await appliedMaskTiles({ tiles: layer.tiles, mask }, loadTile);
+      const masked = await appliedMaskTiles({ tiles: layer.tiles, mask }, loadTile, stageLayerTile);
       document.applyMask(id, masked);
       return [
         ...[...masked.keys()].map((key) => ({ layerId: id, key, before: undefined, after: undefined })),
@@ -854,11 +856,13 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
       scheduleDraw();
     };
     /** Captures pixels of a large edit, flushing about every 8 MiB so RAM does not grow with the edit's area. */
-    const stage = async (pixels: Uint8Array) => {
+    const stage = async (pixels: Uint8Array, pending?: Set<TileData>) => {
       const ref = tileStore.capture(pixels);
+      pending?.add(ref);
       if (tileStore.stats().dirtyBytes >= stagedFlushBytes) await tileStore.flush();
       return ref;
     };
+    const stageLayerTile = (pixels: Uint8Array) => stage(pixels, stagedLayerTiles);
     const startRenderer = async () => {
       renderer?.destroy();
       // A failed restart must not leave the destroyed renderer reachable by draw, recover or cleanup.
@@ -1240,12 +1244,16 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
           case 'layer': {
             await end();
             const before = document.layers.map((layer) => layer.id);
-            const merged =
-              command.action.type === 'merge-down'
-                ? await mergeDown(command.action.id)
-                : command.action.type === 'apply-mask'
-                  ? await applyMask(command.action.id)
-                  : undefined;
+            let merged: TileChange[] | undefined;
+            try {
+              if (command.action.type === 'merge-down') {
+                merged = await mergeDown(command.action.id);
+              } else if (command.action.type === 'apply-mask') {
+                merged = await applyMask(command.action.id);
+              }
+            } finally {
+              stagedLayerTiles.clear();
+            }
             if (command.action.type !== 'merge-down' && command.action.type !== 'apply-mask') {
               document.changeLayer(command.action);
             }
