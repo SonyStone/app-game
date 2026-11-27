@@ -1,7 +1,7 @@
 import { pixelGridZoom } from '@app-game/paint-core/gpu/pixelGrid';
 import type { PaintCommand } from '@app-game/paint-core/protocol';
 import { createEffect, type Accessor } from 'solid-js';
-import { createImmediateSignal } from '../../shared/createImmediateSignal';
+import { createStoredSettings } from '../../shared/createStoredSettings';
 
 /**
  * How the canvas shows pixels up close, remembered in `localStorage`: `smoothPixels` blends magnified pixels into each
@@ -15,7 +15,7 @@ export function createViewOptions(options: {
   ready: Accessor<boolean>;
   send: (command: Extract<PaintCommand, { type: 'pixel-view' }>) => void;
 }) {
-  const [, setStored, stored] = createImmediateSignal(read());
+  const { current: stored, update } = createStoredSettings(storageKey, read());
 
   createEffect(
     () => (options.ready() ? stored() : undefined),
@@ -26,19 +26,7 @@ export function createViewOptions(options: {
     }
   );
 
-  return {
-    settings: stored,
-    /** Changes view options and remembers them. */
-    update(patch: Partial<ViewOptions>) {
-      const next = { ...stored(), ...patch };
-      setStored(next);
-      try {
-        localStorage.setItem(storageKey, JSON.stringify(next));
-      } catch {
-        // Keep the choices for this session.
-      }
-    }
-  };
+  return { settings: stored, update };
 }
 
 /** The canvas view options; see {@link createViewOptions}. */
