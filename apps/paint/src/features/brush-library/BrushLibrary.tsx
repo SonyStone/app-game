@@ -2,14 +2,14 @@ import type { BrushResource } from '@app-game/abr-paint/resources';
 import type { JSX } from '@solidjs/web';
 import type { Result } from 'neverthrow';
 import { createEffect, createSignal, For, Show, untrack } from 'solid-js';
-import type { BrushPreset } from '../../features/brush-library';
-import { legacySampledId } from '../../features/brush-library/nativeDocument';
-import { StrokePreview } from '../../features/brush-library/StrokePreview';
+import { PopoverHeader } from '../../shared/ui/PopoverHeader';
 import { SettingsBack, SettingsList, SettingsSplit } from '../../shared/ui/SettingsList';
 import { SketchIcon, type SketchIconName } from '../../shared/ui/SketchIcon';
 import styles from './BrushLibrary.module.css';
+import type { BrushPreset } from './brushPresets';
 import { brushSets, setOf, type BrushSet } from './brushSets';
-import { PopoverHeader } from './Popover';
+import { legacySampledId } from './nativeDocument';
+import { StrokePreview } from './StrokePreview';
 
 /**
  * Procreate's Brush Library: brush sets in a column on the left (a `SettingsList`), the chosen set's brushes on the

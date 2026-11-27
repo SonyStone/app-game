@@ -47,16 +47,6 @@ export function Popover(props: {
   );
 }
 
-/** A popover's title row: the title on the left, optional controls on the right. */
-export function PopoverHeader(props: { title: string; children?: JSX.Element }) {
-  return (
-    <header class={styles.header}>
-      <h2>{props.title}</h2>
-      {props.children}
-    </header>
-  );
-}
-
 function windowSize() {
   return { width: innerWidth, height: innerHeight };
 }

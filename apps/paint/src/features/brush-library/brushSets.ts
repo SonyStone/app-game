@@ -1,4 +1,4 @@
-import type { BrushPreset } from '../../features/brush-library';
+import type { BrushPreset } from './brushPresets';
 
 /**
  * The Brush Library's sets, in the order its left column lists them: recently used brushes, the built-in brushes,
