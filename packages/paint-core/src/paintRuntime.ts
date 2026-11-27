@@ -1401,9 +1401,9 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
                       sample.size,
                       (pixels) => (pixels instanceof Uint8Array ? Promise.resolve(pixels) : tileStore.read(pixels))
                     )
-                  : averageOpaque(await renderer.readPresentedArea(command.point, size, sample.size));
+                  : averageOpaque(await renderer.readPresentedArea(command.point, size, sample.size, canvas));
               if (!sample.loupe) return { color };
-              const pixels = await renderer.readPresentedArea(command.point, size, sample.loupe);
+              const pixels = await renderer.readPresentedArea(command.point, size, sample.loupe, canvas);
               return { color, loupe: { side: Math.round(Math.sqrt(pixels.length / 4)), pixels } };
             });
             post({
@@ -1431,7 +1431,7 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
               await draw(true);
               post({
                 type: 'download',
-                blob: await presentedPng(renderer!),
+                blob: await presentedPng(renderer!, canvas),
                 name: 'drawing-view.png',
                 requestId: command.requestId
               });
@@ -1663,7 +1663,7 @@ async function regionPng(renderer: PaintRenderer, layers: Layer[], region: Docum
   }
 }
 
-async function presentedPng(renderer: PaintRenderer, target?: OffscreenCanvas): Promise<Blob> {
+async function presentedPng(renderer: PaintRenderer, target: OffscreenCanvas | HTMLCanvasElement): Promise<Blob> {
   const { width, height, data } = await renderer.readPresented(target);
   const image = new OffscreenCanvas(width, height);
   const context = image.getContext('2d');
