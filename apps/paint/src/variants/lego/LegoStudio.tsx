@@ -28,7 +28,7 @@ import { LookChooser } from './LookChooser';
 import { chooseLook } from './looks';
 import { createLegoOptions, deviceCell } from './options';
 import { PartFrame } from './PartFrame';
-import { currentKind, partDefinition } from './parts';
+import { currentKind, partDefinition, partStretch } from './parts';
 import { brushSettingKind } from './parts/brushChannels';
 import type { Popup } from './parts/definition';
 import { penPressureKind, pressureCurveSpan } from './parts/pressureCurve';
@@ -132,6 +132,7 @@ export function LegoStudio(
     edited: workspaces.edited,
     reset: workspaces.reset,
     view: session.size,
+    stretch: partStretch,
     switchTo(id) {
       setPopup(undefined);
       setOpenPanel(undefined);
@@ -258,7 +259,7 @@ export function LegoStudio(
   /** The width the panels docked to the right edge take, which the Exit link stands clear of. */
   const rightInset = () => {
     const size = session.size();
-    const area = safeArea(grid.pitch(), board.board(), size, editing());
+    const area = safeArea(grid.pitch(), board.board(), size, editing(), partStretch);
     return Math.max(0, size.width - area.left - area.width);
   };
 
@@ -278,7 +279,7 @@ export function LegoStudio(
       open.rect,
       { width: popupSize.width ?? 0, height: popupSize.height ?? 0 },
       size,
-      safeArea(grid.pitch(), board.board(), size, editing())
+      safeArea(grid.pitch(), board.board(), size, editing(), partStretch)
     );
   };
 

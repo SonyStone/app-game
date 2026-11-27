@@ -166,6 +166,15 @@ export function partsBounds(parts: readonly Part[]) {
   return { column, row, columns: right - column, rows: bottom - row };
 }
 
+/** `parts` moved so that their bounds start at cell (0, 0). */
+export function fromOrigin(parts: readonly Part[]) {
+  const bounds = partsBounds(parts);
+  return parts.map((part) => ({
+    ...part,
+    cell: { column: part.cell.column - bounds.column, row: part.cell.row - bounds.row }
+  }));
+}
+
 /**
  * Gap in CSS pixels kept between docked edge sidebars and free panels inside `safeArea`: none, so a panel lies against
  * a docked sidebar as it lies against the screen edge.
@@ -656,6 +665,8 @@ function clampSpan(value: number) {
   return Math.max(1, Math.min(maxSpan, Math.round(value)));
 }
 
-/** Built-in fallback stretch lookup for pure callers that do not pass `partStretch`. */
-const defaultStretch: StretchResolver = (kind) =>
-  kind === 'layers:strip' || kind === 'layers:strip-prototype' || kind === 'layers:list' ? 'rows' : undefined;
+/**
+ * What stretches for a pure caller that passes no resolver: nothing. Which parts stretch is the part registry's to say
+ * (`partStretch`), so every view of the board passes it, and no list here can drift from it.
+ */
+const defaultStretch: StretchResolver = () => undefined;

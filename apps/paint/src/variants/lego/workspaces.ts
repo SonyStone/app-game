@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { createImmediateSignal } from '../../shared/createImmediateSignal';
-import type { Board, Panel, Part } from './board';
+import type { Board, Panel, Part, StretchResolver } from './board';
 import { createBoard, defaultBoard } from './createBoard';
 import { swatchPanelParts } from './swatchPanelParts';
 
@@ -92,7 +92,10 @@ export type Workspaces = ReturnType<typeof createWorkspaces>;
  * editor wraps it (closing what is open over the board first), and the view's size the miniatures are drawn for.
  */
 export type WorkspaceControls = Pick<Workspaces, 'list' | 'active' | 'boardOf' | 'edited' | 'switchTo' | 'reset'> & {
+  /** The view's size, which the miniatures draw the boards at. */
   view: () => { width: number; height: number };
+  /** Which parts stretch when docked, as the miniatures draw them: the part registry's `partStretch`. */
+  stretch: StretchResolver;
 };
 
 /**

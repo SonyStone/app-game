@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { createImmediateSignal } from '../../shared/createImmediateSignal';
-import { newId, partsBounds, type Board, type Panel, type Part } from './board';
+import { fromOrigin, newId, type Board, type Panel, type Part } from './board';
 import { layersKit } from './layersKit';
 import {
   createPartStorage,
@@ -159,15 +159,6 @@ export function kitOf(board: Board, panel: Panel, name: string): Kit {
     owned,
     floating: panel.floating
   };
-}
-
-/** `parts` moved so that their bounds start at cell (0, 0). */
-function fromOrigin(parts: readonly Part[]) {
-  const bounds = partsBounds(parts);
-  return parts.map((part) => ({
-    ...part,
-    cell: { column: part.cell.column - bounds.column, row: part.cell.row - bounds.row }
-  }));
 }
 
 /** A part for the ready kits, with the look chosen at its own size when given. */

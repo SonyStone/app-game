@@ -13,6 +13,7 @@ import {
   floatingGripHeight,
   frameAt,
   freeSpot,
+  fromOrigin,
   nearestCell,
   newId,
   ownedFrame,
@@ -731,7 +732,7 @@ export function BoardView(props: {
       props.board.set(
         putPanel(board, {
           id: newId('panel'),
-          at: freeSpot(grid.pitch(), board, view(), span),
+          at: freeSpot(grid.pitch(), board, view(), span, 16, partStretch),
           parts: [{ id: newId('part'), kind, cell: { column: 0, row: 0 }, span }]
         })
       );
@@ -1634,7 +1635,15 @@ export function BoardView(props: {
 
   /** Where each panel on screen has its cell (0, 0) now, to keep it there through a drag; see `frameAt`. */
   function origins(board: Board) {
-    const frames = visiblePanels(grid.pitch(), board, props.openPanel, props.editing, view());
+    const frames = visiblePanels(
+      grid.pitch(),
+      board,
+      props.openPanel,
+      props.editing,
+      view(),
+      undefined,
+      partStretch
+    );
     return new Map(frames.map(({ panel, frame }) => [panel.id, frame.origin]));
   }
 
@@ -1992,15 +2001,6 @@ function keepEditBarAt(at: Point) {
   } catch {
     // Storage refused: the place lasts until editing ends.
   }
-}
-
-/** `parts` moved so that their bounds start at cell (0, 0). */
-function fromOrigin(parts: readonly Part[]) {
-  const bounds = partsBounds(parts);
-  return parts.map((part) => ({
-    ...part,
-    cell: { column: part.cell.column - bounds.column, row: part.cell.row - bounds.row }
-  }));
 }
 
 /**

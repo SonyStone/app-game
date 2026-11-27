@@ -1,3 +1,4 @@
+import { capturePointer } from '../../shared/ui/capturePointer';
 import { SketchIcon } from '../../shared/ui/SketchIcon';
 import type { Span } from './board';
 import styles from './LegoStudio.module.css';
@@ -56,7 +57,7 @@ export function StudioSettingRow(props: {
             return;
           }
 
-          capture(event);
+          capturePointer(event);
           props.onLift(event);
         }}
         onKeyDown={(event) => {
@@ -75,13 +76,4 @@ export function StudioSettingRow(props: {
       </div>
     </div>
   );
-}
-
-/** Captures the press's pointer for its target, where the environment can, as a mouse press has no implicit capture. */
-function capture(event: PointerEvent) {
-  try {
-    (event.currentTarget as Element).setPointerCapture(event.pointerId);
-  } catch {
-    // A pointer the browser no longer knows, or no capture at all, as in jsdom; the board still follows the window.
-  }
 }
