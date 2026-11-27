@@ -489,9 +489,10 @@ it('reports the layers with paint in the view and in watched regions', async () 
   runtime.send(paint.command('40,0'));
   runtime.send({ type: 'watch-regions', regions: { far: { left: 40 * 256, top: 0, width: 100, height: 100 } } });
   await waitFor(() => document.active.tiles.has('40,0'));
+  const beforeUndo = document.revision;
   runtime.send({ type: 'undo' });
   runtime.send({ type: 'redo' });
-  await waitFor(() => latestState()?.type === 'state' && latestState()!.document.canUndo);
+  await waitFor(() => latestState()!.document.revision >= beforeUndo + 2);
   const state = latestState()!;
   expect(state.type === 'state' && state.layersInRegions).toEqual({ far: [document.active.id] });
   expect(state.type === 'state' && state.layersInView).toEqual([]);
@@ -803,4 +804,12 @@ it('edits folders through layer commands, one undo step each, releasing deleted 
   expect(reopened.document.nodes.map((node) => [node.id, node.kind, node.parentId])).toEqual(
     document.nodes.map((node) => [node.id, node.kind, node.parentId])
   );
+});
+
+it('saves a layer change when overview preparation fails', async () => {
+  const { runtime, renderer, storage, waitFor } = await start();
+  renderer.prepareOverview.mockRejectedValueOnce(new Error('Lost device'));
+  runtime.send({ type: 'layer', action: { type: 'add' } });
+  await waitFor(() => storage.save.mock.calls.length > 0);
+  expect(storage.save.mock.lastCall![0].layers).toHaveLength(2);
 });
