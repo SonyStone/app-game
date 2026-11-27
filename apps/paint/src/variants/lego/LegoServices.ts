@@ -1,3 +1,4 @@
+import { layerPanelServices } from '../../features/layers/layerPanelServices';
 import { createContext, createMemo, createSignal } from 'solid-js';
 import { maxBrushSize } from '../../features/brush';
 import { presetErases, type BrushPreset } from '../../features/brush-library';
@@ -230,20 +231,7 @@ export function createLegoServices(
     },
     transform: { active: session.transform.active, toggle: session.toggleTransform },
     selection: { selected: session.selection.selected },
-    layers: {
-      wantThumbnails: session.layerThumbnails.want,
-      thumbnail: (id: string) => session.layerThumbnails.thumbnail(id)?.src,
-      state: session.engine.state,
-      ready: session.ready,
-      action: (action: Extract<Parameters<PaintSession['edit']>[0], { type: 'layer' }>['action']) =>
-        session.edit({ type: 'layer', action }),
-      /** Whether the red overlay shows and whether painting a mask reveals or hides; see `maskView`. */
-      maskView: session.engine.maskView,
-      /** Changes how masks are painted: the red overlay, or Reveal and Hide. */
-      maskCommand: (command: Extract<Parameters<PaintSession['edit']>[0], { type: 'mask-overlay' | 'mask-paint' }>) =>
-        session.edit(command),
-      blending: (linear: boolean) => session.edit({ type: 'blending', linear })
-    },
+    layers: layerPanelServices(session),
     /** Self-contained PSD layers UI prototype state for `layers:strip-prototype` and the canvas's red mask overlay. */
     layersPrototype,
     files: {
