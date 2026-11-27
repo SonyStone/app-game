@@ -227,7 +227,8 @@ export const actionParts = [
     },
     onPress: f.command(s.history.redo)
   })),
-  tool('local-undo', 'Local undo', 'localUndo', { columns: 3, rows: 1 }),
+  // A history action, so it fuses with Undo and Redo rather than with the drawing tools.
+  tool('local-undo', 'Local undo', 'localUndo', { columns: 3, rows: 1 }, 'history'),
   action('mixing', 'colors', 'Mixing', 'mixing', (s, f) => ({
     get active() {
       return s.windows.isOpen('palette');
@@ -419,15 +420,17 @@ function ReadoutPart(props: {
   );
 }
 
+/** A part that selects the tool `id` while active; `group` sets which neighbours it fuses with (default `tools`). */
 function tool(
   id: Parameters<LegoServices['tools']['toggle']>[0],
   label: string,
   icon: SketchIconName,
-  defaultSpan?: Span
+  defaultSpan?: Span,
+  group: PartGroup = 'tools'
 ) {
   return action(
     id,
-    'tools',
+    group,
     label,
     icon,
     (services, frame) => ({
