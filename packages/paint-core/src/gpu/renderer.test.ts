@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { createPaintRenderer } from './renderer';
+import { createPaintRenderer, presentedSampleRect } from './renderer';
 
 const initFromDevice = vi.hoisted(() => vi.fn());
 vi.mock('typegpu', async (importOriginal) => {
@@ -11,6 +11,11 @@ vi.mock('typegpu', async (importOriginal) => {
 afterEach(() => {
   vi.resetAllMocks();
   vi.unstubAllGlobals();
+});
+
+it('fits a loupe inside a short backing texture', () => {
+  const view = { width: 100, height: 8 };
+  expect(presentedSampleRect({ x: 100, y: 8 }, view, view, 15)).toEqual({ x: 92, y: 0, width: 8, height: 8 });
 });
 
 it('releases a self-created device when the canvas cannot start WebGPU', async () => {
