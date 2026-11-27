@@ -545,9 +545,7 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
       renderer.setMaskOverlay(maskOverlay ? document.activeMask : undefined);
       const layers = shownLayers();
       const start = performance.now();
-      if (primaryAttached) {
-        await renderer.render(layers, camera, size, dpr, exact, canvas);
-      }
+      const composedChanged = primaryAttached && (await renderer.render(layers, camera, size, dpr, exact, canvas));
 
       // Present and report the editing view before optional targets can wait or fail.
       renderMs = performance.now() - start;
@@ -569,6 +567,7 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
         }
       }
 
+      renderer.drawSurfaces?.(canvas, composedChanged);
       const waitStart = performance.now();
       const timing = { processedInputTime, receivedInputTime, renderMs };
       const frameRenderer = renderer;
@@ -593,12 +592,19 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
     };
     const scheduleDraw = () => {
       redraw = true;
+      scheduleFrame();
+    };
+    const scheduleFrame = () => {
       if (renderTimer !== undefined) return;
       renderTimer = setTimeout(() => {
         enqueue(async () => {
           try {
-            redraw = false;
-            await draw();
+            if (redraw) {
+              redraw = false;
+              await draw();
+            } else if (!lost) {
+              renderer?.drawSurfaces?.(canvas, false);
+            }
           } finally {
             renderTimer = undefined;
             if (redraw) scheduleDraw();
@@ -873,6 +879,7 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
             if (strokeSession && !replacing && active && !lost && performance.now() - presentedAt >= progressFrameInterval)
               await draw();
           },
+          onSurfaceError: (error) => failure(error, false, undefined, true),
           onError: failure
         }
       );
@@ -1560,6 +1567,14 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
             scheduleDraw();
             break;
           }
+          case 'surface/register':
+          case 'surface/update':
+          case 'surface/release':
+            if (!lost) {
+              renderer?.updateSurface?.(command);
+              scheduleFrame();
+            }
+            break;
           case 'recover':
             cancel();
             await startRenderer();
