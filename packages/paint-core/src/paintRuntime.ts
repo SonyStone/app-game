@@ -419,6 +419,8 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
         if (hold) renderer?.holdPresented();
         scheduleDraw();
       };
+      let reverted: readonly TileChange[] = [];
+      let editState = editStates.get(edit.id);
       let result: Awaited<ReturnType<typeof edit.run>>;
       try {
         result = await edit.run(
@@ -432,7 +434,7 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
             readCoverage: coverageReader(loadTile),
             linearBlending: document.linearBlending(),
             selection,
-            state: { get: () => editStates.get(edit.id), set: (value) => editStates.set(edit.id, value) },
+            state: { get: () => editState, set: (value) => { editState = value; } },
             floating: {
               show(pixels) {
                 floating = { ...pixels };
@@ -475,6 +477,17 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
           },
           command.command
         );
+
+        if (result.amend) {
+          if (lastEdit?.edit !== edit.id) {
+            throw new Error('The drawing changed while this edit was in progress.');
+          }
+
+          reverted = document.amendLatest(lastEdit.historyId, result.changes, result.layer);
+        } else if (result.changes.length || result.layer) {
+          document.commit(result.changes, result.layer);
+        }
+        editStates.set(edit.id, editState);
       } catch (error) {
         // A failed result leaves the document unchanged; floating pixels must not stay on screen for it.
         hideFloating(false);
@@ -486,35 +499,27 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
       const previewed = clearPreview && tilePreview ? [...tilePreview.tiles.values()].map(previewChange) : [];
       if (clearPreview) tilePreview = undefined;
 
-      let reverted: readonly TileChange[] = [];
-      if (result.amend) {
-        if (lastEdit?.edit !== edit.id) throw new Error('The drawing changed while this edit was in progress.');
-        reverted = document.revertLatest(lastEdit.historyId);
+      if (result.changes.length) {
+        lastEdit = { edit: edit.id, historyId: document.latestHistoryId! };
+      } else if (result.amend) {
         lastEdit = undefined;
       }
 
-      try {
-        if (result.changes.length || result.layer) {
-          document.commit(result.changes, result.layer);
-          lastEdit = { edit: edit.id, historyId: document.latestHistoryId! };
-        }
-      } finally {
-        const restored = [...reverted, ...result.changes];
-        if (restored.length || result.layer || previewed.length) {
-          renderer.restore([...restored, ...previewed], document.layers);
-        }
-
-        if (restored.length || result.layer) {
-          changed();
-          await renderer.prepareOverview(document.layers);
-        } else if (previewed.length) {
-          scheduleDraw();
-        }
-
-        // After `restore`, which drops held frames: the presented frame stays until the result has loaded.
-        hideFloating(restored.length > 0);
-        if (previewed.length && restored.length) renderer.holdPresented();
+      const restored = [...reverted, ...result.changes];
+      if (restored.length || result.layer || previewed.length) {
+        renderer.restore([...restored, ...previewed], document.layers);
       }
+
+      if (restored.length || result.layer) {
+        changed();
+        await renderer.prepareOverview(document.layers);
+      } else if (previewed.length) {
+        scheduleDraw();
+      }
+
+      // After `restore`, which drops held frames: the presented frame stays until the result has loaded.
+      hideFloating(restored.length > 0);
+      if (previewed.length && restored.length) renderer.holdPresented();
 
       // A preview shown by a command that also committed describes the document after its changes.
       if (showedPreview && tilePreview) tilePreview.revision = document.revision;

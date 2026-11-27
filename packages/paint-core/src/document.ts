@@ -159,7 +159,7 @@ export function createDocument(options: { paged?: boolean } = {}) {
     return shown.layers;
   };
   const info = (): LayerInfo[] => nodes.map(nodeInfo);
-  const apply = (entry: HistoryEntry, direction: 'before' | 'after') => {
+  const apply = (entry: HistoryEntry, direction: 'before' | 'after', touch = true) => {
     nodes = withTiles(entry[direction], nodes);
     const byPlane = planes(nodes);
     for (const change of entry.tiles) {
@@ -170,7 +170,9 @@ export function createDocument(options: { paged?: boolean } = {}) {
     }
     active = direction === 'before' ? entry.activeBefore : entry.activeAfter;
     maskTarget = !!(direction === 'before' ? entry.maskBefore : entry.maskAfter) && !!node(active)?.mask;
-    touchPsdLayers(psdIdentity, entry);
+    if (touch) {
+      touchPsdLayers(psdIdentity, entry);
+    }
   };
   const record = (value: Omit<HistoryEntry, 'id'>) => {
     touchPsdLayers(psdIdentity, value);
@@ -695,17 +697,36 @@ export function createDocument(options: { paged?: boolean } = {}) {
       return entry?.tiles;
     },
     /**
-     * Reverts the latest history entry and removes it, without a redo step, so that a following `commit` replaces it:
-     * an edit in progress, such as a transform, updates its single undo step this way. Returns the reverted tile
-     * changes, which the renderer must reload. Throws, changing nothing, when `id` is not the latest entry.
+     * Replaces an interactive edit's latest step, or removes it when the replacement is empty.
+     * A rejected replacement preserves the original pixels, selection, history and revision.
      */
-    revertLatest(id: number): readonly TileChange[] {
+    amendLatest(id: number, tiles: TileChange[], layer?: RasterInfo): readonly TileChange[] {
       const entry = undo.at(-1);
-      if (!entry || entry.id !== id) throw new Error('The drawing changed while this edit was in progress.');
+      if (!entry || entry.id !== id) {
+        throw new Error('The drawing changed while this edit was in progress.');
+      }
+
+      const selected = active;
+      const paintingMask = maskTarget;
       undo.pop();
       historyBytes -= entry.bytes;
-      apply(entry, 'before');
-      revision++;
+      apply(entry, 'before', false);
+      try {
+        if (tiles.length) {
+          this.commit(tiles, layer);
+        } else {
+          touchPsdLayers(psdIdentity, entry);
+          revision++;
+        }
+      } catch (error) {
+        apply(entry, 'after', false);
+        active = selected;
+        maskTarget = paintingMask;
+        undo.push(entry);
+        historyBytes += entry.bytes;
+        throw error;
+      }
+
       return entry.tiles;
     },
     /** Id of the latest undoable entry, or `undefined` when there is none. */
