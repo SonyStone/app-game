@@ -231,3 +231,26 @@ function pointer(
   target.dispatchEvent(event);
   flush();
 }
+
+it('hides a hover tag whose leave the browser lost, at the next pen move or press elsewhere and when the page blurs', () => {
+  const { part } = mountPart('value:size', 'knob');
+  const state = part.querySelector<HTMLElement>('[aria-disabled]')!;
+  const elsewhere = document.body.appendChild(document.createElement('div'));
+
+  // Chromium dropped the pointerleave: the next pen event lands outside the part.
+  pointer(state, 'pointerenter', 0);
+  pointer(state, 'pointermove', 1);
+  expect(tag()).toBe('Size32');
+  pointer(elsewhere, 'pointermove', 400);
+  expect(tag()).toBeNull();
+
+  pointer(state, 'pointerenter', 0);
+  pointer(elsewhere, 'pointerdown', 400);
+  expect(tag()).toBeNull();
+  pointer(window, 'pointerup', 400);
+
+  pointer(state, 'pointerenter', 0);
+  window.dispatchEvent(new FocusEvent('blur'));
+  flush();
+  expect(tag()).toBeNull();
+});
