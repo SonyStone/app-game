@@ -165,3 +165,20 @@ test('replays the sample once after timeout and accepts fresh demand after retry
   await vi.advanceTimersByTimeAsync(16);
   expect(worker.postMessage).toHaveBeenCalledTimes(3);
 });
+
+test('presents a cached bitmap without encoding it again', async () => {
+  const cache = await import('./thumbnailCache');
+  vi.spyOn(cache, 'thumbnailKey').mockResolvedValue('key');
+  vi.spyOn(cache, 'readThumbnail').mockResolvedValue(new Blob());
+  const store = vi.spyOn(cache, 'storeThumbnail').mockImplementation(() => {});
+  vi.stubGlobal('createImageBitmap', async () => bitmap());
+  try {
+    const { connection, present } = setup();
+    connection.update({ ...configuration, thumbnail: true });
+    await vi.advanceTimersByTimeAsync(16);
+    expect(present).toHaveBeenCalledOnce();
+    expect(store).not.toHaveBeenCalled();
+  } finally {
+    vi.restoreAllMocks();
+  }
+});
