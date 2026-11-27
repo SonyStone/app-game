@@ -37,24 +37,25 @@ export const [BrushResources, useResourcesFactory] = provider<Pick<PaintModules,
  */
 export function DocumentFeatures(props: {
   features?: readonly DocumentFeature[];
+  observers?: PaintModules['observers'];
   edits?: readonly DocumentEdit[];
   children?: Element;
 }) {
-  for (const list of [props.features ?? [], props.edits ?? []]) {
+  for (const list of [props.features ?? [], props.edits ?? [], props.observers ?? []]) {
     const ids = list.map((module) => module.id);
     if (new Set(ids).size !== ids.length) throw new Error('Document feature and edit IDs must be unique.');
   }
 
   return createComponent(FeaturesContext, {
     get value() {
-      return { features: props.features ?? [], edits: props.edits ?? [] };
+      return { observers: props.observers, features: props.features ?? [], edits: props.edits ?? [] };
     },
     get children() {
       return props.children;
     }
   });
 }
-const FeaturesContext = createContext<Pick<PaintModules, 'features' | 'edits'>>({ features: [], edits: [] });
+const FeaturesContext = createContext<Pick<PaintModules, 'features' | 'edits' | 'observers'>>({ features: [], edits: [] });
 
 /** Materializes the configured runtime under these providers, without requiring a DOM renderer. */
 export function PaintRuntime(props: RuntimeBinding & { children?: Element }) {

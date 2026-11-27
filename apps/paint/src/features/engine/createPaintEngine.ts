@@ -5,7 +5,7 @@ import type { ColorSample, PickedColor } from '@app-game/paint-core/colorSample'
 import { createDocument } from '@app-game/paint-core/document';
 import type { DocumentRect } from '@app-game/paint-core/layersInView';
 import type { LiveListing, LiveTileBytes } from '@app-game/paint-core/liveDrawing';
-import type { CheckpointedEvent, PaintEvent, SelectionEvent, StateEvent } from '@app-game/paint-core/protocol';
+import type { CheckpointedEvent, ObserverCommand, ObserverEvent, PaintEvent, SelectionEvent, StateEvent } from '@app-game/paint-core/protocol';
 import { emptySummary } from '@app-game/paint-core/selectionMask';
 import { gpuError } from '@app-game/solid-gpu/errors';
 import type { WorkerFailure } from '@app-game/solid-gpu/worker/workerProtocol';
@@ -53,12 +53,8 @@ export function createPaintEngine(options: {
    * submission time and its wait for submitted GPU work, to `receive` once the frame's GPU work has finished.
    */
   frames?: { enabled: Accessor<boolean>; receive: (event: FrameEvent) => void };
-  /**
-   * Layer thumbnails: while `size` is set, every connection makes thumbnails `size` device pixels on their longer side
-   * between strokes and sends them to `receive`, every layer's once it becomes ready and later those that changed;
-   * `undefined` stops them. See `createLayerThumbnails`.
-   */
-  layerThumbnails?: { size: Accessor<number | undefined>; receive: (event: LayerThumbnailsEvent) => void };
+  /** Session-owned observers resubscribe when a replacement connection becomes editable. */
+  observers?: readonly EngineObserver[];
   /**
    * Hands over a file the engine made for the user, such as an exported PNG; a browser download by default. The
    * Android shell app saves it natively instead (see `saveFile`).
@@ -159,10 +155,8 @@ export function createPaintEngine(options: {
     syncWhenEditable(options.frames.enabled, (enabled) => ({ type: 'diagnostics', enabled }));
   }
 
-  if (options.layerThumbnails) {
-    syncWhenEditable(options.layerThumbnails.size, (size) =>
-      size === undefined ? { type: 'layer-thumbnails' } : { type: 'layer-thumbnails', size }
-    );
+  for (const observer of options.observers ?? []) {
+    syncWhenEditable(observer.command, (command) => command);
   }
 
   // Mobile browsers may discard a hidden page without another event, so save as soon as it is hidden.
@@ -396,8 +390,10 @@ export function createPaintEngine(options: {
         case 'frame':
           options.frames?.receive(event);
           break;
-        case 'layer-thumbnails':
-          options.layerThumbnails?.receive(event);
+        default:
+          for (const observer of options.observers ?? []) {
+            observer.receive(event);
+          }
           break;
       }
     }
@@ -783,8 +779,12 @@ export type PaintEngine = ReturnType<typeof createPaintEngine>;
 /** A frame's engine timing, sent while frame timing is enabled. */
 export type FrameEvent = Extract<PaintEvent, { type: 'frame' }>;
 
-/** New layer thumbnails, sent while they are asked for; see `LayerThumbnailsUpdate`. */
-export type LayerThumbnailsEvent = Extract<PaintEvent, { type: 'layer-thumbnails' }>;
+/** Reactive subscription and event handler owned by one UI feature. */
+export type EngineObserver = {
+  command: Accessor<ObserverCommand>;
+  receive: (event: ObserverEvent) => void;
+};
+
 
 /** Storage, virtual texture and readback statistics from the latest state event. */
 export type EnginePaging = Pick<StateEvent, 'storage' | 'virtual' | 'debugPages' | 'rasterDraws' | 'readback'>;

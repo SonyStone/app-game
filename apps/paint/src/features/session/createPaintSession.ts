@@ -106,7 +106,7 @@ export function createPaintSession(options: {
     onSelection: (event) => selection.receive(event),
     prepare: () => uploads.restore(),
     frames: { enabled: developer.performanceMonitor, receive: (event) => monitor.record(event) },
-    layerThumbnails: { size: layerThumbnails.size, receive: layerThumbnails.receive },
+    observers: [layerThumbnails.observer],
     storageName: options.storageName,
     storageWaitMs: arrivalStorageWaitMs(),
     save: (blob, name) =>
