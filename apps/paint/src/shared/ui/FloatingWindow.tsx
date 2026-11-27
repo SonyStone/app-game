@@ -3,6 +3,7 @@ import type { JSX } from '@solidjs/web';
 import { createSignal } from 'solid-js';
 import styles from './FloatingWindow.module.css';
 import { SketchIcon } from './SketchIcon';
+import { clamp } from '../numbers';
 
 /**
  * A window floating over the editor in its own look, neutral grey: a title bar and a close button over the content.
@@ -86,7 +87,3 @@ const titleHeight = 40;
 
 /** CSS pixels of the window that stay on the page sideways. */
 const reach = 96;
-
-function clamp(value: number, min: number, max: number) {
-  return Math.min(Math.max(value, min), Math.max(min, max));
-}
