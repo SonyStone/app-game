@@ -1,10 +1,11 @@
+import type { LayerThumbnailsEvent } from './createLayerThumbnails';
 // @vitest-environment jsdom
 import type { PaintEvent } from '@app-game/paint-core/protocol';
 import { render } from '@solidjs/web';
 import { ok } from 'neverthrow';
 import { createRoot, createSignal, flush, onSettled, Show } from 'solid-js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createPaintEngine, type LayerThumbnailsEvent } from '../engine';
+import { createPaintEngine } from '../engine';
 import type { EngineCommand, EngineHandlers } from '../engine/openPaintTransport';
 import { createLayerThumbnails } from './createLayerThumbnails';
 
@@ -99,7 +100,7 @@ it('lets a mounted panel want thumbnails, which the engine is asked for whenever
       settings: { debug: () => false, liveTail: () => true, adaptiveQuality: () => true },
       onError: () => {},
       onSelection: () => {},
-      layerThumbnails: { size: thumbnails.size, receive: thumbnails.receive }
+      observers: [thumbnails.observer]
     });
     return (
       <Show when={open()}>

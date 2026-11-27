@@ -1,3 +1,4 @@
+import type { ObserverCommand, ObserverEvent } from '../protocol';
 import type { Brush, Sample } from '../brush';
 import type { Camera } from '../camera';
 import type { createDocument, Layer, TileChange } from '../document';
@@ -92,6 +93,24 @@ export type PaintModules = {
   selectProcessor: (brush: Brush) => string;
   /** Feature modules owning document data, such as paint symmetry; see `defineDocumentFeature`. */
   features: readonly DocumentFeature[];
+  /** Read-only document observers installed for this runtime. */
+  observers?: readonly DocumentObserver[];
   /** Pixel edits of feature modules, such as a bucket fill; see `defineDocumentEdit`. */
   edits: readonly DocumentEdit[];
+};
+
+/** Derived document views run between edits, without writing history or checkpoints. */
+export type DocumentObserver = {
+  id: ObserverCommand['type'];
+  open(context: {
+    document: Pick<PaintDocument, 'layers' | 'nodes'>;
+    storage: () => Pick<PaintStorage, 'read' | 'overviews'>;
+    idle: () => boolean;
+    post: (event: ObserverEvent) => void;
+    onError: (error: unknown) => void;
+  }): {
+    receive: (command: ObserverCommand) => void;
+    changed: () => void;
+    dispose: () => void;
+  };
 };
