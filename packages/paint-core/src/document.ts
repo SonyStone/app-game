@@ -798,6 +798,7 @@ export function createDocument(options: { paged?: boolean } = {}) {
     history(): DocumentHistory {
       const copy = (entry: HistoryEntry) => ({ ...entry, tiles: entry.tiles.map((tile) => ({ ...tile })) });
       return {
+        checkpoint: new Map(Array.from(planes(nodes), ([id, tiles]) => [id, new Map(tiles)])),
         undo: undo.map(copy),
         redo: redo.map(copy),
         nextId: nextHistoryId,
@@ -816,10 +817,13 @@ export function createDocument(options: { paged?: boolean } = {}) {
       if (
         latest &&
         (ids(latest.after) !== ids(nodes) ||
-          latest.activeAfter !== active ||
           ids(latest.after.flatMap((node) => (node.mask ? [node.mask] : []))) !==
             ids(nodes.flatMap((node) => (node.mask ? [node.mask] : []))))
       ) {
+        throw new Error('This history belongs to another drawing.');
+      }
+
+      if (next.checkpoint && !sameCheckpoint(next.checkpoint, planes(nodes))) {
         throw new Error('This history belongs to another drawing.');
       }
 
@@ -836,6 +840,8 @@ export function createDocument(options: { paged?: boolean } = {}) {
 
 /** Undo history handed from one document to the next of the same session; see `history` of {@link createDocument}. */
 export type DocumentHistory = {
+  /** Tile versions at handoff, independent of the selected layer. Absent from older handoffs. */
+  checkpoint?: Map<string, Map<string, TileData>>;
   /** Undoable steps, oldest first. */
   undo: HistoryEntry[];
   /** Redoable steps, the next one to redo last. */
@@ -1172,6 +1178,37 @@ function newPsdIdentity(): PsdDocumentIdentity {
     nextLayerId: 2,
     layers: {}
   };
+}
+
+/** Compares the versions actually saved, including tiles restored by undo. */
+function sameCheckpoint(expected: Map<string, Map<string, TileData>>, current: Map<string, Map<string, TileData>>) {
+  if (expected.size !== current.size) {
+    return false;
+  }
+
+  for (const [id, versions] of expected) {
+    const tiles = current.get(id);
+    if (!tiles || tiles.size !== versions.size) {
+      return false;
+    }
+
+    for (const [key, version] of versions) {
+      const actual = tiles.get(key);
+      if (actual === version) {
+        continue;
+      }
+
+      if (actual instanceof Uint8Array && version instanceof Uint8Array) {
+        if (actual.length !== version.length || !actual.every((byte, index) => byte === version[index])) {
+          return false;
+        }
+      } else if (!actual || actual instanceof Uint8Array || version instanceof Uint8Array || actual.storageId !== version.storageId) {
+        return false;
+      }
+    }
+  }
+
+  return true;
 }
 
 function tileBytes(changes: TileChange[]): number {
