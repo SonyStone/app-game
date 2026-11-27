@@ -1,5 +1,5 @@
 import type { InitCommand, PaintCommand, PaintRuntimeCommand, PaintEvent } from '@app-game/paint-core/protocol';
-import { openWorker } from '@app-game/solid-gpu/worker/openWorker';
+import { openWorker, type WorkerFactory } from '@app-game/solid-gpu/worker/openWorker';
 import type { WorkerFailure } from '@app-game/solid-gpu/worker/workerProtocol';
 import { err, ok, type Result } from 'neverthrow';
 import { engineError, type EngineError } from '../../shared/errors';
@@ -67,7 +67,7 @@ function openPaintWorker(
   init: EngineInit,
   handlers: EngineHandlers
 ): Result<PaintTransport, EngineError> {
-  const opened = openWorker<PaintCommand, PaintEvent>(() => new PaintWorker(), {
+  const opened = openWorker(createPaintWorker, {
     message: ({ data }) => handlers.message(data),
     error: handlers.error
   });
@@ -118,3 +118,6 @@ function openPaintWorker(
     close: worker.close
   });
 }
+
+/** The native module constructor carries no message types. Bind its Paint protocol here. */
+const createPaintWorker: WorkerFactory<PaintCommand, PaintEvent> = () => new PaintWorker();

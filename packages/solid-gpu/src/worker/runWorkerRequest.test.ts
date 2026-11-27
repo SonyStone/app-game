@@ -118,3 +118,11 @@ function native() {
     terminate: vi.fn()
   });
 }
+
+it('settles a malformed reply as a transport failure', async () => {
+  const worker = native();
+  const result = runWorkerRequest(() => worker, 1, { signal: new AbortController().signal });
+  worker.dispatchEvent(new MessageEvent('message', { data: {} }));
+  expect((await result)._unsafeUnwrapErr()).toMatchObject({ kind: 'messageerror' });
+  expectShutdown(worker);
+});
