@@ -218,7 +218,7 @@ export function createFrameComposer(
           present();
           frame.flush();
           target.damage.presented(plan);
-          return;
+          return false;
         }
 
         const left = (region.x * size.width) / width,
@@ -350,7 +350,7 @@ export function createFrameComposer(
         // Keep the last brush preview until its updated overview is resident; navigation remains immediate.
         const refining = !exact && !!pages?.debug().some((page) => !page.resident || page.fallback);
         if (refining && !stroke.current && target.hold === cameraSignature) {
-          return;
+          return false;
         }
 
         if (refining && !stroke.current && target.complete) {
@@ -381,6 +381,7 @@ export function createFrameComposer(
         present();
         frame.flush();
         target.damage.presented(plan);
+        return true;
       } finally {
         // Encoded mip passes already advanced tile state; submit them even when the frame stops early or fails.
         frame.flush();
