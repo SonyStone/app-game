@@ -46,18 +46,23 @@ export function createKits(onSavingError?: (message: string) => void) {
   return {
     /** Every kit, the ready ones first. */
     kits: () => [...readyKits, ...saved()],
-    /** The kit, ready or the user's, of just these `parts` laid out the same way, if there is one; see `sameLayout`. */
+    /**
+     * The kit, ready or the user's, of just these `parts` laid out the same way, if there is one; see `sameLayout`.
+     * Sees a kit saved earlier in the same event.
+     */
     findSame(parts: readonly Part[], floating?: Panel['floating']) {
       const layout = sameLayout(parts);
-      return [...readyKits, ...saved()].find(
+      return [...readyKits, ...latest()].find(
         (kit) => !(opaqueData in kit) && sameLayout(kit.parts) === layout && kit.floating === floating
       );
     },
     /** Whether kit `id` is the user's, which they may delete. */
     isSaved: (id: string) => saved().some((kit) => kit.id === id),
-    /** Keeps `panel` of `board`, with the panels of its swatches, as a kit named `name`. */
+    /** Keeps `panel` of `board`, with the panels of its swatches, as a kit named `name`; returns the new kit. */
     save(board: Board, panel: Panel, name: string) {
-      store([...latest(), kitOf(board, panel, name)]);
+      const kit = kitOf(board, panel, name);
+      store([...latest(), kit]);
+      return kit;
     },
     remove(id: string) {
       store(latest().filter((kit) => kit.id !== id));
