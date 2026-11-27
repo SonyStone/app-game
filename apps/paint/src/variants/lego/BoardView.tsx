@@ -31,6 +31,7 @@ import {
   resizePart,
   safeArea,
   spanAfter,
+  viewFraction,
   type Board,
   type Cell,
   type DockSide,
@@ -1985,7 +1986,7 @@ function besideBlock(pitch: number, origin: Point, span: Span, view: { width: nu
     y - panelPadding >= 0 &&
     y + height + panelPadding <= view.height;
   const at = candidates.find(fits) ?? candidates[0]!;
-  return { x: at.x / view.width, y: at.y / view.height };
+  return viewFraction(at, view, { x: 0, y: 0 });
 }
 
 /** The area two rectangles share; 0 when they do not meet. */

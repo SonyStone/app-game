@@ -2,13 +2,14 @@ import { createSignal } from 'solid-js';
 import { z } from 'zod';
 import { createImmediateSignal } from '../../shared/createImmediateSignal';
 import { pruneOwned, type Board } from './board';
-import { createPartStorage, migrateParts, migrateWindows, storedPart } from './partStorage';
+import { createPartStorage, migrateParts, migrateWindows, storedPanel } from './partStorage';
 import { swatchPanelParts } from './swatchPanelParts';
 
 /**
  * A LEGO board on this device, kept in `localStorage` under `key` (`paint.lego`, the user's own board, by default);
- * missing or hard-corrupt storage starts from `original` (`defaultBoard` by default) after backing up corrupt data.
- * Malformed parts remain on the board. Storage failures keep the board until the page closes. `onSavingError`
+ * missing or hard-corrupt storage starts from `original` (`defaultBoard` by default) after backing up corrupt data
+ * and telling `onSavingError` where. Malformed panels and parts remain on the board with safe stand-ins for the
+ * fields this version cannot read, and those fields are stored back as they were. Storage failures keep the board until the page closes. `onSavingError`
  * reports refused or failed saves.
  *
  * A built-in workspace's board (`builtIn`) keeps only the user's edits under its key: `reset` removes them, so the
@@ -54,24 +55,9 @@ export function createBoard(
   };
 }
 
-const point = z.looseObject({ x: z.number(), y: z.number() });
-const boardSchema = z.looseObject({
-  panels: z.array(
-    z.looseObject({
-      id: z.string(),
-      at: point,
-      parts: z.array(storedPart),
-      owner: z.string().optional(),
-      dock: z.enum(['left', 'right']).optional(),
-      floating: z.literal(true).optional(),
-      removeWhenEmpty: z.literal(true).optional(),
-      offset: z.looseObject({ column: z.number().int(), row: z.number().int() }).optional(),
-      bench: z.literal(true).optional()
-    })
-  )
-});
+const boardSchema = z.looseObject({ panels: z.array(storedPanel) });
 
-/** Loads every part independently, drops legacy workbench panels and appends panels from shared migrations. */
+/** Loads every panel and part independently, drops legacy workbench panels and appends panels from shared migrations. */
 function read(data: unknown, version: number): Board {
   const board = boardSchema.parse(data);
   const added: Board['panels'] = [];

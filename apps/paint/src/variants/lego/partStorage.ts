@@ -5,6 +5,7 @@ import {
   frameAt,
   maxSpan,
   newId,
+  panelData,
   panelFrame,
   partData,
   placeBlock,
@@ -43,13 +44,62 @@ export const storedPart = z.unknown().transform((record): Part => {
   };
 });
 
+/**
+ * Reads a board panel on its own, so one unreadable field costs neither the board nor the panel: each field that
+ * fails is replaced by a safe one (an unread position by the view's middle, an unknown dock side or flag by none),
+ * and the stored record is kept beside the panel to be written back with the user's changes (see `preserveRecord`).
+ */
+export const storedPanel = z.unknown().transform((record): Panel & { bench?: true } => {
+  const parsed = panelSchema.safeParse(record);
+
+  if (parsed.success) {
+    return parsed.data;
+  }
+
+  const fields: Record<string, unknown> = record !== null && typeof record === 'object' ? { ...record } : {};
+  const repaired: string[] = [];
+  const panel: Record<string, unknown> = { ...fields };
+
+  for (const [key, schema] of Object.entries(panelSchema.shape)) {
+    if (!(key in fields)) {
+      continue;
+    }
+
+    const field = schema.safeParse(fields[key]);
+
+    if (field.success) {
+      panel[key] = field.data;
+      continue;
+    }
+
+    repaired.push(key);
+    delete panel[key];
+  }
+
+  const at = fields.at !== null && typeof fields.at === 'object' ? (fields.at as Record<string, unknown>) : {};
+  const required = {
+    id: typeof fields.id === 'string' ? fields.id : newId('panel'),
+    at: { x: finiteOr(at.x, 0.5), y: finiteOr(at.y, 0.5) },
+    parts: Array.isArray(fields.parts) ? (panel.parts as Part[]) : []
+  };
+  const initial = { ...panel, ...required };
+
+  for (const key of Object.keys(required)) {
+    if (!repaired.includes(key) && !(key in fields)) {
+      repaired.push(key);
+    }
+  }
+
+  return { ...(initial as unknown as Panel), [panelData]: { record, repaired, initial } };
+});
+
 /** Opaque collection entries are displayed with safe fields and serialized as their original record. */
 export const opaqueData = Symbol('opaque stored data');
 
 /**
  * Reads legacy data as version 1 and writes current envelopes without dropping unknown envelope fields.
  * Newer versions are read-only, even if parsing fails. Hard failures are backed up before defaults may replace
- * them. Failed reads/backups disable writes; failed writes can be retried. `onSavingError` reports each failure
+ * them, and `onSavingError` is told the backup's key. Failed reads/backups disable writes; failed writes can be retried. `onSavingError` reports each failure
  * or refused write so a dismissed notice can be shown again. Initial notices run after the owner settles; write
  * failures are reported synchronously. Edits always remain available in memory.
  */
@@ -66,6 +116,8 @@ export function createPartStorage<T>(
   let envelope: Record<string, unknown> = {};
   const label = field === 'board' ? 'Board' : 'Kit';
   let message = `${label} changes can't be saved on this device.`;
+  /** Where unreadable data was kept, told once the owner settles. */
+  let kept: string | undefined;
   const read = (): T => {
     let raw: string | null = null;
 
@@ -104,7 +156,7 @@ export function createPartStorage<T>(
           throw new Error('Storage could not be read');
         }
 
-        backup(key, raw);
+        kept = backup(key, raw);
       } catch {
         writable = false;
       }
@@ -117,6 +169,12 @@ export function createPartStorage<T>(
   if (!writable) {
     onSettled(() => {
       onSavingError?.(message);
+    });
+  } else if (kept !== undefined) {
+    const what = field === 'board' ? 'Your board' : 'Your kits';
+    const notice = `${what} couldn't be read, so the default is shown. A copy was kept on this device as "${kept}".`;
+    onSettled(() => {
+      onSavingError?.(notice);
     });
   }
 
@@ -336,7 +394,10 @@ function closeOpenerGaps(parts: Part[], removed: ReadonlySet<string>) {
 /** Migration output shared by board panels and kit-owned panels. */
 type OwnedPanel = Pick<LegacyPanel, 'owner' | 'parts' | 'window' | 'offset'> & { owner: string };
 
-/** Backs up each distinct raw value once, without overwriting an earlier backup from the same millisecond. */
+/**
+ * Backs up each distinct raw value once, without overwriting an earlier backup from the same millisecond, and returns
+ * the key that holds it.
+ */
 function backup(key: string, raw: string) {
   const prefix = `${key}.broken-`;
 
@@ -344,7 +405,7 @@ function backup(key: string, raw: string) {
     const existing = localStorage.key(index);
 
     if (existing?.startsWith(prefix) && localStorage.getItem(existing) === raw) {
-      return;
+      return existing;
     }
   }
 
@@ -356,6 +417,7 @@ function backup(key: string, raw: string) {
   }
 
   localStorage.setItem(name, raw);
+  return name;
 }
 
 const currentVersion = 5;
@@ -367,6 +429,22 @@ function legacyFrame(panel: LegacyPanel) {
     ...frame,
     rect: { ...frame.rect, top: frame.rect.top - (panel.window ? 36 : 0) }
   };
+}
+
+const panelSchema = z.looseObject({
+  id: z.string(),
+  at: z.looseObject({ x: z.number(), y: z.number() }),
+  parts: z.array(storedPart),
+  owner: z.string().optional(),
+  dock: z.enum(['left', 'right']).optional(),
+  floating: z.literal(true).optional(),
+  removeWhenEmpty: z.literal(true).optional(),
+  offset: z.looseObject({ column: z.number().int(), row: z.number().int() }).optional(),
+  bench: z.literal(true).optional()
+});
+
+function finiteOr(value: unknown, fallback: number) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
 const cellSchema = z.object({ column: z.number().int(), row: z.number().int() });
@@ -387,6 +465,10 @@ function clampSpan(span: Part['span']) {
 function preserveRecord(_key: string, value: unknown): unknown {
   if (value && typeof value === 'object' && opaqueData in value) {
     return value[opaqueData];
+  }
+
+  if (value && typeof value === 'object' && panelData in value) {
+    return repairedRecord(value as Panel);
   }
 
   const part = value as Part | null;
@@ -420,6 +502,35 @@ function preserveRecord(_key: string, value: unknown): unknown {
       ? { span: part.span }
       : {})
   };
+}
+
+/**
+ * A repaired panel as stored: its readable fields as they are now, and each repaired field the user left as it was
+ * loaded put back as stored, so a field this version cannot read survives a save.
+ */
+function repairedRecord(panel: Panel) {
+  const { record, repaired, initial } = panel[panelData]!;
+  const current: Record<string, unknown> = { ...panel };
+  const original: Record<string, unknown> = record !== null && typeof record === 'object' ? { ...record } : {};
+  const unchanged = (key: string) => JSON.stringify(current[key]) === JSON.stringify(initial[key]);
+
+  if (Object.keys(original).length === 0 && Object.keys(initial).every(unchanged)) {
+    return record;
+  }
+
+  for (const key of repaired) {
+    if (!unchanged(key)) {
+      continue;
+    }
+
+    if (key in original) {
+      current[key] = original[key];
+    } else {
+      delete current[key];
+    }
+  }
+
+  return current;
 }
 
 /** Ordered migrations apply equally to board plates, kit parts, and kit-owned plates. */

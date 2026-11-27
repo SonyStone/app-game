@@ -240,3 +240,11 @@ it('shortens a docked stretched part to make room for a part dropped on it', () 
   expect(beside.parts).toEqual([strip]);
   expect(beside.cell).toEqual({ column: 5, row: 3 });
 });
+
+it('keeps panel positions finite while the view has no size', () => {
+  const board: Board = { panels: [{ id: 'p', at: { x: 0.3, y: 0.4 }, parts: [part('a', 0, 0)] }] };
+  const pinned = pinPanels(pitch, board, new Map([['p', { x: 10, y: 20 }]]), { width: 0, height: 0 });
+  expect(pinned.panels[0]!.at).toEqual({ x: 0.3, y: 0.4 });
+  const spot = freeSpot(pitch, board, { width: 0, height: 0 }, { columns: 1, rows: 1 });
+  expect(Number.isFinite(spot.x) && Number.isFinite(spot.y)).toBe(true);
+});
