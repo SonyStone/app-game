@@ -34,14 +34,14 @@ describe('createPerformanceMonitor', () => {
 
     setEnabled(true);
     flush();
-    arrive(100, { renderMs: 2, queueWaitMs: 3 });
+    arrive(100, { renderMs: 2, queueWaitMs: 3, oldestInputTime: 61 });
     arrive(116, { renderMs: 1, queueWaitMs: 4 });
     arrive(400, { renderMs: 1, queueWaitMs: 1 });
     flush();
 
     // Starts are the arrival time minus the engine's CPU and GPU wait; only frames 100 ms apart or less are back to back.
     expect(monitor.samples()).toEqual([
-      { timestamp: 95, cpuMs: 2, gpuMs: 3, intervalMs: undefined },
+      { timestamp: 95, oldestInputAgeMs: 39, cpuMs: 2, gpuMs: 3, intervalMs: undefined },
       { timestamp: 111, cpuMs: 1, gpuMs: 4, intervalMs: 16 },
       { timestamp: 398, cpuMs: 1, gpuMs: 1, intervalMs: undefined }
     ]);
@@ -72,7 +72,7 @@ describe('createPerformanceMonitor', () => {
     expect(window.paintPerformance!.report().monitors).toEqual([]);
 
     /** Delivers an engine frame event at `time` on the main thread's clock. */
-    function arrive(time: number, frame: { renderMs: number; queueWaitMs: number }) {
+    function arrive(time: number, frame: Parameters<typeof monitor.record>[0]) {
       now = time;
       monitor.record(frame);
     }
