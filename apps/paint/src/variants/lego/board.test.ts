@@ -19,7 +19,8 @@ import {
   spanAfter,
   type Board,
   type Panel,
-  type Part
+  type Part,
+  type StretchResolver
 } from './board';
 import { cellGap, referenceCell } from './grid';
 
@@ -31,6 +32,8 @@ const part = (id: string, column: number, row: number, columns = 1, rows = 1): P
   cell: { column, row },
   span: { columns, rows }
 });
+/** The registry's answer for the layers strip, which stretches along rows when docked. */
+const stripStretches: StretchResolver = (kind) => (kind === 'layers:strip' ? 'rows' : undefined);
 const cells = (parts: Part[]) => Object.fromEntries(parts.map((p) => [p.id, [p.cell.column, p.cell.row]]));
 
 it('pushes a neighbour out of the way of a growing part, and the parts behind it along', () => {
@@ -160,8 +163,8 @@ it('adapts docked stretch panels to portrait and landscape without mutating stor
     parts: [{ id: 's', kind: 'layers:strip', cell: { column: 0, row: 0 }, span: { columns: 2, rows: 8 } }]
   };
 
-  const inPortrait = dockedLayout(cell28Pitch, dockedStrip, portrait);
-  const inLandscape = dockedLayout(cell28Pitch, dockedStrip, landscape);
+  const inPortrait = dockedLayout(cell28Pitch, dockedStrip, portrait, stripStretches);
+  const inLandscape = dockedLayout(cell28Pitch, dockedStrip, landscape, stripStretches);
   expect(inPortrait.parts[0]!.span.rows).toBe(Math.floor((portrait.height - 2 * panelPadding + cellGap) / cell28Pitch));
   expect(inLandscape.parts[0]!.span.rows).toBe(
     Math.floor((landscape.height - 2 * panelPadding + cellGap) / cell28Pitch)
@@ -175,7 +178,7 @@ it('adapts docked stretch panels to portrait and landscape without mutating stor
     at: { x: 0.8, y: 0.2 },
     parts: [{ id: 's', kind: 'layers:strip', cell: { column: 0, row: 0 }, span: { columns: 2, rows: 36 } }]
   };
-  const clamped = panelFrame(cell28Pitch, tallUndocked, landscape);
+  const clamped = panelFrame(cell28Pitch, tallUndocked, landscape, true, undefined, stripStretches);
   expect(clamped.rect.top).toBeGreaterThanOrEqual(0);
   expect(clamped.rect.top + clamped.rect.height).toBeLessThanOrEqual(landscape.height);
   expect(tallUndocked.parts[0]!.span.rows).toBe(36);
@@ -247,4 +250,17 @@ it('keeps panel positions finite while the view has no size', () => {
   expect(pinned.panels[0]!.at).toEqual({ x: 0.3, y: 0.4 });
   const spot = freeSpot(pitch, board, { width: 0, height: 0 }, { columns: 1, rows: 1 });
   expect(Number.isFinite(spot.x) && Number.isFinite(spot.y)).toBe(true);
+});
+
+it('stretches only what the resolver it is given says, keeping no list of its own', () => {
+  const docked: Panel = {
+    id: 'strip-panel',
+    at: { x: 0.9, y: 0.1 },
+    dock: 'right',
+    parts: [{ id: 's', kind: 'layers:strip', cell: { column: 0, row: 0 }, span: { columns: 2, rows: 8 } }]
+  };
+  const view = { width: 1028, height: 1646 };
+  expect(dockedLayout(pitch, docked, view).parts[0]!.span.rows).toBe(8);
+  const future: Panel = { ...docked, parts: [{ ...docked.parts[0]!, kind: 'layers:future' }] };
+  expect(dockedLayout(pitch, future, view, () => 'rows').parts[0]!.span.rows).toBeGreaterThan(8);
 });

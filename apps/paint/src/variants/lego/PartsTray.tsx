@@ -3,6 +3,7 @@ import { FaceModeSelect } from '../../features/developer/FaceModeSelect';
 import { editable } from '@app-game/paint-core/input';
 import { createElementSize } from '@solid-primitives/resize-observer';
 import { createEffect, createMemo, createSignal, For, Show, untrack, useContext } from 'solid-js';
+import { capturePointer } from '../../shared/ui/capturePointer';
 import { PickerScale } from '../../shared/ui/createPickerPixels';
 import {
   SettingsBack,
@@ -481,7 +482,11 @@ function WorkspacesSection(props: { workspaces: WorkspaceControls; onEditLayout?
                 onClick={() => props.workspaces.switchTo(workspace.id)}
               >
                 <span class={dialogStyles.workspaceThumb}>
-                  <WorkspacePreview board={props.workspaces.boardOf(workspace.id)} view={props.workspaces.view()} />
+                  <WorkspacePreview
+                    board={props.workspaces.boardOf(workspace.id)}
+                    view={props.workspaces.view()}
+                    stretch={props.workspaces.stretch}
+                  />
                 </span>
                 <span class={dialogStyles.workspaceName}>{workspace.name}</span>
                 <span class={dialogStyles.workspaceMeta}>{active() ? 'Active' : edited() ? 'Edited' : '\u00a0'}</span>
@@ -581,7 +586,7 @@ export function PartTile(props: {
               return;
             }
 
-            capture(event);
+            capturePointer(event);
             props.onLift(event);
           }}
         >
@@ -658,7 +663,7 @@ export function KitTile(props: {
             return;
           }
 
-          capture(event);
+          capturePointer(event);
           props.onLift(event);
         }}
       >
@@ -856,15 +861,6 @@ const sampleParts: readonly Part[] = [
   { id: 'lasso', kind: 'action:lasso', cell: { column: 3, row: 1 }, span: { columns: 1, rows: 1 } },
   { id: 'fill', kind: 'action:fill', cell: { column: 4, row: 1 }, span: { columns: 1, rows: 1 } }
 ];
-
-/** Captures the press's pointer for its target so moves continue while the dialog slides away. */
-function capture(event: PointerEvent) {
-  try {
-    (event.currentTarget as Element).setPointerCapture(event.pointerId);
-  } catch {
-    // Capture unsupported, as in jsdom; the board still tracks window listeners.
-  }
-}
 
 /** Opens `element` as a modal dialog, or merely open where the environment has no modal dialogs, as jsdom. */
 function showModal(element: HTMLDialogElement) {
