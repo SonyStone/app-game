@@ -55,6 +55,8 @@ export type FrameCostSample = {
   cpuMs: number;
   /** Milliseconds from submission until the GPU finished the queue's work; undefined until then. */
   gpuMs?: number;
+  /** Age of the oldest new input when the completed frame reached its caller. */
+  oldestInputAgeMs?: number;
   /** Milliseconds since the previous frame when the loop ran without pausing in between. */
   intervalMs?: number;
 };

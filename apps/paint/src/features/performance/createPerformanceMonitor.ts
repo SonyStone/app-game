@@ -65,15 +65,19 @@ export function createPerformanceMonitor(options: {
   };
 
   /** Records an engine frame event; ignored while disabled, such as a late event after disabling. */
-  function record(frame: Pick<FrameEvent, 'renderMs' | 'queueWaitMs'>) {
+  function record(frame: Pick<FrameEvent, 'renderMs' | 'queueWaitMs' | 'oldestInputTime'>) {
     if (!untrack(options.enabled)) {
       return;
     }
 
-    const timestamp = performance.now() - frame.renderMs - frame.queueWaitMs;
+    const arrival = performance.now();
+    const timestamp = arrival - frame.renderMs - frame.queueWaitMs;
     const gap = timestamp - (history.samples.at(-1)?.timestamp ?? -Infinity);
     const sample = history.record({ timestamp, delta: gap > 0 && gap <= continuityMs ? gap : 0 }, frame.renderMs);
 
+    if (frame.oldestInputTime !== undefined) {
+      sample.oldestInputAgeMs = arrival - frame.oldestInputTime;
+    }
     sample.gpuMs = frame.queueWaitMs;
     setIdle(false);
     notifyChanged();
