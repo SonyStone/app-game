@@ -1,5 +1,5 @@
 import { createResizeObserver } from '@solid-primitives/resize-observer';
-import { createMemo, createSignal, For, Show } from 'solid-js';
+import { createMemo, createSignal, For, onSettled, Show } from 'solid-js';
 import { wheelToHex } from '../../../features/color-wheel';
 import { hsvToHex, luminance, type Hsv } from '../../../features/color/hsv';
 import { pressHandlers, type Press } from '../../../shared/ui/pressHandlers';
@@ -711,7 +711,8 @@ function valueNeeds(services: LegoServices, frame: PartBinding, channel: ValueCh
 
     captured = undefined;
     if (channel.colored) {
-      color.recent.remember(color.value());
+      // A typed value writes the color in this same event, and the color reads its old value until it settles.
+      onSettled(() => color.recent.remember(color.value()));
     }
   };
 
