@@ -298,15 +298,16 @@ async function assemblePaintRenderer(
     targets.invalidate();
   }
 
+  const recomposed = new WeakSet<typeof canvas>();
   const surfaces = options.surfaceRecipes && resources.keep(
     createSurfaces(root, options.surfaceRecipes, format, (error) => options.onSurfaceError?.(error))
   );
   return {
     updateSurface: surfaces?.update,
-    drawSurfaces(target: typeof canvas, documentChanged: boolean) {
+    drawSurfaces(target: typeof canvas) {
       surfaces?.draw(
         { composed: targets.get(target)?.view?.composedRender, tile: residency.borrowView },
-        documentChanged
+        recomposed.delete(target)
       );
     },
     /** Captures transient tool paint for a planned renderer replacement, never for document autosave. */
@@ -612,7 +613,10 @@ async function assemblePaintRenderer(
       }
 
       const view = targets.attach(target);
-      return composer.render(view, layers, camera, size, dpr, exact);
+      const changed = await composer.render(view, layers, camera, size, dpr, exact);
+      if (surfaces && changed) {
+        recomposed.add(target);
+      }
     },
     /** Applies GPU backpressure to the worker frame scheduler, without blocking incoming messages. */
     async submitted() {
