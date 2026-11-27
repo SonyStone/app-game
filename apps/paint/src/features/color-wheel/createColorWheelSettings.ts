@@ -1,4 +1,4 @@
-import { createImmediateSignal } from '../../shared/createImmediateSignal';
+import { createStoredSettings } from '../../shared/createStoredSettings';
 import { gamutMasks, harmonies, type DiskPoint, type GamutMask, type Harmony } from './wheelGeometry';
 
 /**
@@ -7,20 +7,8 @@ import { gamutMasks, harmonies, type DiskPoint, type GamutMask, type Harmony } f
  * failures keep the choices for this session.
  */
 export function createColorWheelSettings() {
-  const [, setStored, stored] = createImmediateSignal(read());
-
-  return {
-    settings: stored,
-    update(patch: Partial<ColorWheelSettings>) {
-      const next = { ...stored(), ...patch };
-      setStored(next);
-      try {
-        localStorage.setItem(key, JSON.stringify(next));
-      } catch {
-        // Keep the choices for this session.
-      }
-    }
-  };
+  const { current: settings, update } = createStoredSettings(key, read());
+  return { settings, update };
 }
 
 /** The Color panel's picker and the wheel's guides. */

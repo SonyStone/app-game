@@ -14,7 +14,7 @@ import {
 } from '@app-game/paint-core/shapeFit';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createSignal, onCleanup } from 'solid-js';
-import { createImmediateSignal } from '../../shared/createImmediateSignal';
+import { createStoredSettings } from '../../shared/createStoredSettings';
 
 /**
  * QuickShape, as in Procreate: a stroke whose pen rests at its end becomes a clean line, arc, ellipse or polyline,
@@ -35,7 +35,11 @@ export function createQuickShape(options: {
   /** The view the stroke is drawn in: shapes smaller than {@link minimumSize} CSS pixels on it are left alone. */
   camera: () => Camera;
 }) {
-  const [settings, setSettings, currentSettings] = createImmediateSignal(readSettings());
+  const {
+    settings,
+    current: currentSettings,
+    update
+  } = createStoredSettings(storageKey, readSettings(), normalizeSettings);
   const [hint, setHint] = createSignal<ShapeHint>();
   let session: Session | undefined;
   let shift = false;
@@ -52,15 +56,7 @@ export function createQuickShape(options: {
     /** Whether held strokes become shapes, and how long the pen must rest; see {@link QuickShapePreferences}. */
     settings,
     /** Changes the settings and remembers them. */
-    update(patch: Partial<QuickShapePreferences>) {
-      const next = normalizeSettings({ ...currentSettings(), ...patch });
-      setSettings(next);
-      try {
-        localStorage.setItem(storageKey, JSON.stringify(next));
-      } catch {
-        // Keep the settings for this session.
-      }
-    },
+    update,
     /** The shape being edited, for the on-canvas hint; `undefined` otherwise. */
     hint,
     /** The canvas input binding; see `attachInput`'s `strokeHold`. */

@@ -1,23 +1,14 @@
-import { createImmediateSignal } from '../../shared/createImmediateSignal';
+import { createStoredSettings } from '../../shared/createStoredSettings';
 import { defaultCoolorusSettings, type CoolorusSettings } from './CoolorusWheel';
 
 /** Session-owned picker preferences, persisted across reloads. Storage failures keep the current choices in memory. */
 export function createCoolorusSettings() {
-  const [, setSettings, settings] = createImmediateSignal(read());
+  const { current: settings, update } = createStoredSettings(key, read());
 
   return {
     settings,
     /** Merges a partial choice immediately, including repeated updates in the same event. */
-    update(patch: Partial<CoolorusSettings>) {
-      const next = { ...settings(), ...patch };
-      setSettings(next);
-
-      try {
-        localStorage.setItem(key, JSON.stringify(next));
-      } catch {
-        // Keep the choices for this session.
-      }
-    }
+    update
   };
 }
 
