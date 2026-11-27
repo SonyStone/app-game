@@ -27,8 +27,43 @@ const wiring = vi.hoisted(() => ({
   partMounts: 0,
   colorReads: 0,
   recentInstances: 0,
-  sampleUpdates: vi.fn()
+  sampleUpdates: vi.fn(),
+  /** The region whose component throws as it mounts, for the boundary tests. */
+  failing: undefined as 'board' | 'studio' | 'catalog' | undefined
 }));
+
+/** Replaces `name` of `module` with a stand-in that throws while `wiring.failing` is `region`. */
+function failingIn<T extends Record<string, unknown>>(
+  actual: T,
+  name: keyof T & string,
+  region: typeof wiring.failing
+) {
+  const component = actual[name] as (props: unknown) => unknown;
+  return {
+    ...actual,
+    [name]: (props: unknown) => {
+      if (wiring.failing === region) {
+        throw new Error(`${name} failed in the test`);
+      }
+
+      return component(props);
+    }
+  };
+}
+
+vi.mock('./BoardView', async (importOriginal) =>
+  failingIn(await importOriginal<typeof import('./BoardView')>(), 'BoardView', 'board')
+);
+vi.mock('./PartsTray', async (importOriginal) =>
+  failingIn(await importOriginal<typeof import('./PartsTray')>(), 'PartsTray', 'catalog')
+);
+vi.mock('../../features/brush/BrushStudioDialog', async (importOriginal) =>
+  failingIn(
+    await importOriginal<typeof import('../../features/brush/BrushStudioDialog')>(),
+    'BrushStudioDialog',
+    'studio'
+  )
+);
 
 // Keep the real session and its signal setters; only replace the GPU transport unavailable in jsdom.
 vi.mock('../../features/session', async (importOriginal) => {
@@ -120,6 +155,7 @@ beforeEach(() => {
   wiring.partMounts = 0;
   wiring.colorReads = 0;
   wiring.recentInstances = 0;
+  wiring.failing = undefined;
   wiring.sampleUpdates.mockClear();
   vi.stubGlobal(
     'IntersectionObserver',
@@ -1633,7 +1669,9 @@ it('opens the Sidebar Parts catalog, moves away on drag, places onto the 1:1 boa
   expect(document.querySelector('[aria-label="Edit layout"]')).not.toBeNull();
 
   // Dragging an existing board part onto the top red "Drop to put away" capsule removes it from the board.
-  const placedRedo = document.querySelector<HTMLElement>('[data-panel] [data-part-kind="action:redo"]')!.closest<HTMLElement>('[data-part]')!;
+  const placedRedo = document
+    .querySelector<HTMLElement>('[data-panel] [data-part-kind="action:redo"]')!
+    .closest<HTMLElement>('[data-part]')!;
   pointer(placedRedo, 'pointerdown', 500, 420);
   pointer(window, 'pointermove', 480, 28);
   expect(document.body.textContent).toContain('Drop to put away');
@@ -1844,7 +1882,13 @@ it('does not trigger board Edit Mode when holding still on a layer tile inside l
     const glowTile = document.querySelector<HTMLElement>('[data-layer-tile="layer-glow"]')!;
     expect(glowTile).not.toBeNull();
 
-    const down = new MouseEvent('pointerdown', { clientX: 20, clientY: 20, button: 0, bubbles: true, cancelable: true });
+    const down = new MouseEvent('pointerdown', {
+      clientX: 20,
+      clientY: 20,
+      button: 0,
+      bubbles: true,
+      cancelable: true
+    });
     Object.defineProperties(down, { pointerId: { value: 7 }, pointerType: { value: 'touch' } });
     glowTile.dispatchEvent(down);
     flush();
@@ -1901,8 +1945,12 @@ it('carries a tall single-part panel past another panel without exploding it, do
     pointer(window, 'pointermove', 490, 290);
     // Target is highlighted for dwell, NOT exploded.
     expect(document.querySelector('[data-panel="target-tools"]')?.hasAttribute('data-join-target')).toBe(true);
-    expect(parseFloat(document.querySelector<HTMLElement>('[data-panel="target-tools"]')!.style.width)).toBe(widthBefore);
-    expect(parseFloat(document.querySelector<HTMLElement>('[data-panel="target-tools"]')!.style.height)).toBe(heightBefore);
+    expect(parseFloat(document.querySelector<HTMLElement>('[data-panel="target-tools"]')!.style.width)).toBe(
+      widthBefore
+    );
+    expect(parseFloat(document.querySelector<HTMLElement>('[data-panel="target-tools"]')!.style.height)).toBe(
+      heightBefore
+    );
 
     // Continue right edge without dwelling -> docks cleanly at right edge; target-tools untouched!
     pointer(window, 'pointermove', 1000, 290);
@@ -2178,4 +2226,45 @@ it('makes every studio row at least a finger high, and its grip as wide', () => 
   const rule = new RegExp(`^\\.studioSetting \\{([\\s\\S]*?)^\\}`, 'm').exec(css)![1]!;
   expect(rule).toMatch(/grid-template-columns: var\(--lego-hit-size\) minmax\(0, 1fr\);/);
   expect(rule).toMatch(/height: max\(var\(--lego-cell\), var\(--lego-hit-size\)\);/);
+});
+
+it('keeps the board working while the brush studio fails, and Close lets it open afresh', () => {
+  storeParts(['action:brush-editor', 'action:undo']);
+  mount();
+  wiring.failing = 'studio';
+  document.querySelector<HTMLButtonElement>('[data-part-kind="action:brush-editor"] button')!.click();
+  flush();
+  expect(document.querySelector('[aria-label="The brush studio failed"]')).not.toBeNull();
+  expect(document.querySelector('[data-part-kind="action:undo"]')).not.toBeNull();
+  wiring.failing = undefined;
+  click('Close');
+  expect(document.querySelector('[aria-label="The brush studio failed"]')).toBeNull();
+  openStudio();
+});
+
+it('keeps the editor when the board fails and brings the board back with Reset layout', () => {
+  storeParts(['action:undo']);
+  wiring.failing = 'board';
+  mount();
+  expect(document.querySelector('[aria-label="The board failed"]')).not.toBeNull();
+  expect(document.querySelector('canvas')).not.toBeNull();
+  wiring.failing = undefined;
+  click('Reset layout');
+  expect(document.querySelector('[aria-label="The board failed"]')).toBeNull();
+  expect(document.querySelector('[data-part-kind="action:brush-editor"]')).not.toBeNull();
+});
+
+it('keeps the board in Edit when Parts and Options fails, showing the failure only while it is open', () => {
+  storeParts(['action:undo']);
+  wiring.failing = 'catalog';
+  mount();
+  expect(document.querySelector('[aria-label="Parts and Options failed"]')).toBeNull();
+  enterEdit();
+  wiring.services!.options.open();
+  flush();
+  expect(document.querySelector('[aria-label="Parts and Options failed"]')).not.toBeNull();
+  expect(document.querySelector('[data-part-kind="action:undo"]')).not.toBeNull();
+  click('Close');
+  expect(document.querySelector('[aria-label="Parts and Options failed"]')).toBeNull();
+  expect(document.querySelector('[aria-label="Edit layout"]')).not.toBeNull();
 });

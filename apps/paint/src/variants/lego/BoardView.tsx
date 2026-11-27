@@ -62,6 +62,7 @@ import {
 import type { Popup } from './parts/definition';
 import { BlockView, PartsTray, type CatalogTarget } from './PartsTray';
 import { SelectionBar } from './SelectionBar';
+import { RegionBoundary } from './RegionBoundary';
 import { SpawnMenu } from './SpawnMenu';
 import { canDropParts, openChain, visiblePanels } from './windows';
 import type { BoardStore, WorkspaceControls } from './workspaces';
@@ -1142,36 +1143,44 @@ export function BoardView(props: {
         )}
       </Show>
 
-      <PartsTray
-        open={props.catalog !== undefined}
-        initial={props.catalog}
-        away={lifted()?.carried === true}
-        presets={props.session.library.presets}
-        kits={props.kits}
-        files={props.files}
-        onBoard={onBoardKinds()}
-        flashKit={flashKit()}
-        onLift={(event, kind) => startNewPart(event, kind)}
-        onLiftKit={(event, kit) => startKitDrag(event, kit)}
-        onReset={() => props.board.reset()}
-        workspaces={props.workspaces}
-        onEditLayout={() => props.onEnterEdit()}
+      <RegionBoundary
+        name="Parts and Options"
+        shown={props.catalog !== undefined}
         onClose={() => props.onCloseCatalog()}
-      />
+      >
+        <PartsTray
+          open={props.catalog !== undefined}
+          initial={props.catalog}
+          away={lifted()?.carried === true}
+          presets={props.session.library.presets}
+          kits={props.kits}
+          files={props.files}
+          onBoard={onBoardKinds()}
+          flashKit={flashKit()}
+          onLift={(event, kind) => startNewPart(event, kind)}
+          onLiftKit={(event, kit) => startKitDrag(event, kit)}
+          onReset={() => props.board.reset()}
+          workspaces={props.workspaces}
+          onEditLayout={() => props.onEnterEdit()}
+          onClose={() => props.onCloseCatalog()}
+        />
+      </RegionBoundary>
 
       <Show when={props.editing && spawn()}>
         {(open) => (
-          <SpawnMenu
-            at={{ x: open().at.x - overlay().x, y: open().at.y - overlay().y }}
-            held={open().held}
-            view={props.session.size()}
-            hidden={lifted()?.carried === true}
-            presets={props.session.library.presets}
-            kits={props.kits}
-            onLift={(event, kind) => startNewPart(event, kind, open().at)}
-            onLiftKit={(event, kit) => startKitDrag(event, kit, open().at)}
-            onClose={() => setSpawn(undefined)}
-          />
+          <RegionBoundary name="The part menu" onClose={() => setSpawn(undefined)}>
+            <SpawnMenu
+              at={{ x: open().at.x - overlay().x, y: open().at.y - overlay().y }}
+              held={open().held}
+              view={props.session.size()}
+              hidden={lifted()?.carried === true}
+              presets={props.session.library.presets}
+              kits={props.kits}
+              onLift={(event, kind) => startNewPart(event, kind, open().at)}
+              onLiftKit={(event, kit) => startKitDrag(event, kit, open().at)}
+              onClose={() => setSpawn(undefined)}
+            />
+          </RegionBoundary>
         )}
       </Show>
     </>
