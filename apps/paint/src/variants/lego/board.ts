@@ -40,7 +40,15 @@ export type Panel = {
    * put it over the part. Without it the panel lies beside the part where there is room (see `ownedFrame`).
    */
   offset?: Cell;
+  /**
+   * The stored record of a panel some of whose fields could not be read, with those fields replaced by safe ones
+   * (`initial`). Saving writes the record back with the user's changes, so unread fields survive.
+   */
+  [panelData]?: { record: unknown; repaired: readonly string[]; initial: Record<string, unknown> };
 };
+
+/** Storage metadata of a repaired panel, a symbol like `partData`. */
+export const panelData = Symbol('stored panel data');
 
 /**
  * A part on a panel: what it is (`kind`, see `parts.tsx`), its top-left cell and the cells it covers. A part with
@@ -63,6 +71,16 @@ export const partData = Symbol('stored part data');
 export type Point = { x: number; y: number };
 export type Cell = { column: number; row: number };
 export type Span = { columns: number; rows: number };
+
+/**
+ * `point` in pixels as fractions of `view`, or `fallback` while the view has no size: a hidden or unlaid-out view
+ * reports 0, and a stored `NaN` or `Infinity` would come back as `null`.
+ */
+export function viewFraction(point: Point, view: { width: number; height: number }, fallback: Point): Point {
+  const x = point.x / view.width;
+  const y = point.y / view.height;
+  return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : fallback;
+}
 
 /** The largest span of a part in either direction. */
 export const maxSpan = 36;
@@ -146,6 +164,15 @@ export function partsBounds(parts: readonly Part[]) {
   const right = Math.max(...parts.map((part) => part.cell.column + part.span.columns));
   const bottom = Math.max(...parts.map((part) => part.cell.row + part.span.rows));
   return { column, row, columns: right - column, rows: bottom - row };
+}
+
+/** `parts` moved so that their bounds start at cell (0, 0). */
+export function fromOrigin(parts: readonly Part[]) {
+  const bounds = partsBounds(parts);
+  return parts.map((part) => ({
+    ...part,
+    cell: { column: part.cell.column - bounds.column, row: part.cell.row - bounds.row }
+  }));
 }
 
 /**
@@ -358,10 +385,11 @@ export function pinPanels(
       const rect = frameAt(pitch, panel, origin).rect;
       return {
         ...panel,
-        at: {
-          x: (panel.floating ? rect.left : origin.x) / view.width,
-          y: (panel.floating ? rect.top : origin.y) / view.height
-        }
+        at: viewFraction(
+          { x: panel.floating ? rect.left : origin.x, y: panel.floating ? rect.top : origin.y },
+          view,
+          panel.at
+        )
       };
     })
   };
@@ -446,10 +474,8 @@ export function freeSpot(
   const taken = board.panels
     .filter((panel) => panel.owner === undefined)
     .map((panel) => docked.get(panel.id)?.frame.rect ?? panelFrame(pitch, panel, view, false, area, stretch).rect);
-  const at = (left: number, top: number) => ({
-    x: (left + panelPadding) / view.width,
-    y: (top + panelPadding) / view.height
-  });
+  const at = (left: number, top: number) =>
+    viewFraction({ x: left + panelPadding, y: top + panelPadding }, view, { x: 0, y: 0 });
 
   const maxTop = area.top + area.height - height - margin;
   const maxLeft = area.left + area.width - width - margin;
@@ -639,6 +665,8 @@ function clampSpan(value: number) {
   return Math.max(1, Math.min(maxSpan, Math.round(value)));
 }
 
-/** Built-in fallback stretch lookup for pure callers that do not pass `partStretch`. */
-const defaultStretch: StretchResolver = (kind) =>
-  kind === 'layers:strip' || kind === 'layers:strip-prototype' || kind === 'layers:list' ? 'rows' : undefined;
+/**
+ * What stretches for a pure caller that passes no resolver: nothing. Which parts stretch is the part registry's to say
+ * (`partStretch`), so every view of the board passes it, and no list here can drift from it.
+ */
+const defaultStretch: StretchResolver = () => undefined;

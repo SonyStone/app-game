@@ -10,10 +10,10 @@ import {
   presetSettings,
   type BrushPreset
 } from '../../features/brush-library';
+import { BrushLibrary } from '../../features/brush-library/BrushLibrary';
 import { DabPresetStroke as PresetStroke } from '../../features/brush-library/DabPresetStroke';
 import { BrushOpacityPopup, BrushSizePopup, type OpacityTarget } from '../../variants/infinite/BrushPopups';
 import { BrushSelector } from '../../variants/infinite/BrushSelector';
-import { BrushLibrary } from '../../variants/procreate/BrushLibrary';
 import { PresetChooser } from '../../variants/zen/PresetChooser';
 import styles from '../ComponentCanvas.module.css';
 import { DesktopFrame, InfiniteFrame, ZenFrame } from '../frames';

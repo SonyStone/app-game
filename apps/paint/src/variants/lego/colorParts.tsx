@@ -13,13 +13,13 @@ import {
   type Harmony
 } from '../../features/color-wheel';
 import wheelStyles from '../../features/color-wheel/ColorWheel.module.css';
+import { ColorDisc } from '../../features/color/ColorDisc';
 import { hexToHsv, hsvToHex, luminance, type Hsv } from '../../features/color/hsv';
 import { CoolorusWheel } from '../../features/coolorus-wheel';
 import { HueTriangle } from '../../features/hue-triangle';
 import { PickerScale } from '../../shared/ui/createPickerPixels';
 import { pressHandlers, type Press } from '../../shared/ui/pressHandlers';
 import { SketchIcon } from '../../shared/ui/SketchIcon';
-import { ColorDisc } from '../zen/ColorDisc';
 import { type Span } from './board';
 import { useGrid } from './grid';
 import type { LegoServices } from './LegoServices';

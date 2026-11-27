@@ -1,4 +1,3 @@
-import { createFaceBoard, FaceBoardContext } from './GpuFace';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createElementSize } from '@solid-primitives/resize-observer';
 import type { JSX } from '@solidjs/web';
@@ -19,6 +18,7 @@ import { SketchIcon } from '../../shared/ui/SketchIcon';
 import { besideRect, findPart, safeArea, type Span } from './board';
 import { BoardView, type BoardControls } from './BoardView';
 import { FileApplicationControls, type FileCommandSet } from './FileMenu';
+import { createFaceBoard, FaceBoardContext } from './GpuFace';
 import { cellGap, createGrid, GridContext, plateRadius, referenceCell } from './grid';
 import { createKits } from './kits';
 import layerProtoStyles from './layersPrototype/LayersPrototype.module.css';
@@ -28,12 +28,13 @@ import { LookChooser } from './LookChooser';
 import { chooseLook } from './looks';
 import { createLegoOptions, deviceCell } from './options';
 import { PartFrame } from './PartFrame';
-import { currentKind, partDefinition } from './parts';
+import { currentKind, partDefinition, partStretch } from './parts';
 import { brushSettingKind } from './parts/brushChannels';
 import type { Popup } from './parts/definition';
 import { penPressureKind, pressureCurveSpan } from './parts/pressureCurve';
 import { namedSliderSpan } from './parts/values';
 import type { CatalogTarget } from './PartsTray';
+import { RegionBoundary } from './RegionBoundary';
 import { StudioSettingRow } from './StudioSettingRow';
 import { createWorkspaces, type WorkspaceControls } from './workspaces';
 
@@ -131,6 +132,7 @@ export function LegoStudio(
     edited: workspaces.edited,
     reset: workspaces.reset,
     view: session.size,
+    stretch: partStretch,
     switchTo(id) {
       setPopup(undefined);
       setOpenPanel(undefined);
@@ -257,7 +259,7 @@ export function LegoStudio(
   /** The width the panels docked to the right edge take, which the Exit link stands clear of. */
   const rightInset = () => {
     const size = session.size();
-    const area = safeArea(grid.pitch(), board.board(), size, editing());
+    const area = safeArea(grid.pitch(), board.board(), size, editing(), partStretch);
     return Math.max(0, size.width - area.left - area.width);
   };
 
@@ -277,189 +279,215 @@ export function LegoStudio(
       open.rect,
       { width: popupSize.width ?? 0, height: popupSize.height ?? 0 },
       size,
-      safeArea(grid.pitch(), board.board(), size, editing())
+      safeArea(grid.pitch(), board.board(), size, editing(), partStretch)
     );
   };
 
   return (
     <GridContext value={grid}>
       <FaceBoardContext value={faceBoard}>
-      <LegoServicesContext value={services}>
-        <PaintEditor
-          session={session}
-          class={styles.editor}
-          style={{
-            '--lego-cell': `${grid.cell()}px`,
-            '--lego-gap': `${cellGap}px`,
-            '--lego-hit-size': `${referenceCell}px`,
-            '--lego-radius': `${plateRadius(grid.cell())}px`
-          }}
-        >
-          <PaintStage session={session} class={styles.workspace}>
-            <StageGuides session={session} />
-            <StageOverlays session={session} />
-            {/* The drawing's red overlay is drawn by the engine over the canvas; this stand-in shows the prototype's
-                mock mask, and never while the drawing's own overlay is on. */}
-            <Show
-              when={
-                services.layersPrototype.target() === 'mask' &&
-                services.layersPrototype.maskOverlay() &&
-                !drawingOverlay()
-              }
-            >
-              <div class={layerProtoStyles.rubylithOverlay} data-rubylith-overlay="" aria-hidden="true" />
-            </Show>
-          </PaintStage>
-          <div class={styles.ui}>
-            <FileApplicationControls value={props.applicationControls ? () => props.applicationControls : null}>
-              <BoardView
-                board={board}
-                workspaces={workspaceControls}
-                kits={kits}
-                session={session}
-                editing={editing()}
-                catalog={catalog()}
-                files={files}
-                onOpenCatalog={setCatalog}
-                onCloseCatalog={() => setCatalog(undefined)}
-                onEnterEdit={enterEdit}
-                onExitEdit={exitEdit}
-                openPanel={openPanel()}
-                onOpenPanel={setOpenPanel}
-                onPopup={(anchor, next) => setPopup({ popup: next, rect: anchor.getBoundingClientRect() })}
-                ref={setBoardControls}
-              />
-            </FileApplicationControls>
-            <Show when={popup() && popupPlace()}>
-              {(place) => (
-                <div
-                  ref={setPopupElement}
-                  class={styles.popup}
-                  data-keeps-panel
-                  style={{
-                    left: `${place().x}px`,
-                    top: `${place().y}px`,
-                    visibility: popupSize.width ? undefined : 'hidden'
-                  }}
-                >
-                  <Switch>
-                    <Match when={popup()?.popup.kind === 'looks' && popup()!.popup}>
-                      {(open) => {
-                        const id = () => (open() as Extract<Popup, { kind: 'looks' }>).id;
-                        return (
-                          <PartFrame kind="Looks">
-                            <Show when={findPart(board.board(), id())?.part}>
-                              {(part) => (
-                                <LookChooser
-                                  part={part()}
-                                  onLook={(look) => board.set(chooseLook(board.latest(), id(), part().span, look))}
-                                />
-                              )}
-                            </Show>
-                          </PartFrame>
-                        );
-                      }}
-                    </Match>
-                    <Match when={popup()?.popup.kind === 'part' && popup()!.popup}>
-                      {(open) => (
-                        <FileApplicationControls
-                          value={props.applicationControls ? () => props.applicationControls : null}
-                        >
-                          <PartFrame
-                            kind={(open() as Extract<Popup, { kind: 'part' }>).partKind}
-                            popup
-                            onDone={() => setPopup(undefined)}
-                          />
-                        </FileApplicationControls>
-                      )}
-                    </Match>
-                    <Match when={popup()?.popup.kind === 'note' && popup()!.popup}>
-                      {(open) => (
-                        <PartFrame kind="Note">
-                          <p class={styles.note}>{(open() as Extract<Popup, { kind: 'note' }>).text}</p>
-                        </PartFrame>
-                      )}
-                    </Match>
-                  </Switch>
-                </div>
-              )}
-            </Show>
-            <Show when={props.experimentsHref}>
-              {(href) => (
-                <a class={styles.editButton} style={{ right: `${12 + rightInset()}px` }} href={href()}>
-                  Exit
-                </a>
-              )}
-            </Show>
-            <Show when={abrViewer() !== undefined}>
-              <AbrViewerDialog
-                open={abrViewer() === 'open'}
-                close={() => setAbrViewer('closed')}
-                mixing={session.brush().mixing}
-                onMixingChange={(mixing) => session.tools.updateBrush({ mixing })}
-                onUseBrush={session.presets.useBrush}
-              />
-            </Show>
-            <Show when={studioOpen()}>
-              <BrushStudioDialog
-                class={styles.brushStudio}
-                session={session}
-                editor={services.brushEditor}
-                away={boardControls()?.carrying() ?? false}
-                hostRow={(setting, category) => {
-                  const kind = brushSettingKind(setting.id);
-                  if (!partDefinition(kind)) {
-                    return undefined;
-                  }
-
-                  return (
-                    <StudioSettingRow
-                      kind={kind}
-                      span={studioPartSpan}
-                      look="slider"
-                      label={brushSettingName(category, setting)}
-                      name={setting.label}
-                      onBoard={onBoard(kind)}
-                      onLift={(event) => {
-                        learnPin();
-                        boardControls()?.lift(event, kind, liftedSpan(kind));
-                      }}
-                      onPlace={() => {
-                        learnPin();
-                        boardControls()?.place(kind, liftedSpan(kind));
-                      }}
-                    />
-                  );
-                }}
-                paneHint={
-                  <Show when={!pinHinted()}>
-                    <p class={styles.studioPinHint} data-pin-hint>
-                      Drag <SketchIcon name="pin" size={16} /> to keep a setting on the board
-                    </p>
-                  </Show>
+        <LegoServicesContext value={services}>
+          <PaintEditor
+            session={session}
+            class={styles.editor}
+            style={{
+              '--lego-cell': `${grid.cell()}px`,
+              '--lego-gap': `${cellGap}px`,
+              '--lego-hit-size': `${referenceCell}px`,
+              '--lego-radius': `${plateRadius(grid.cell())}px`
+            }}
+          >
+            <PaintStage session={session} class={styles.workspace}>
+              <StageGuides session={session} />
+              <StageOverlays session={session} />
+              {/* The drawing's red overlay is drawn by the engine over the canvas; this stand-in shows the prototype's
+                mock mask while its strip lies on the board, and never while the drawing's own overlay is on. */}
+              <Show
+                when={
+                  onBoard(prototypeStripKind) &&
+                  services.layersPrototype.target() === 'mask' &&
+                  services.layersPrototype.maskOverlay() &&
+                  !drawingOverlay()
                 }
-                penPane={
-                  <StudioSettingRow
-                    kind={penPressureKind}
-                    span={studioCurveSpan}
-                    look="curve"
-                    tall
-                    label="Pen pressure"
-                    onBoard={onBoard(penPressureKind)}
-                    onLift={(event) => boardControls()?.lift(event, penPressureKind, pressureCurveSpan)}
-                    onPlace={() => boardControls()?.place(penPressureKind, pressureCurveSpan)}
+              >
+                <div class={layerProtoStyles.rubylithOverlay} data-rubylith-overlay="" aria-hidden="true" />
+              </Show>
+            </PaintStage>
+            <div class={styles.ui}>
+              <RegionBoundary
+                name="The board"
+                actions={(retry) => (
+                  <button
+                    type="button"
+                    class={styles.editButton}
+                    onClick={() => {
+                      exitEdit();
+                      board.reset();
+                      retry();
+                    }}
+                  >
+                    Reset layout
+                  </button>
+                )}
+              >
+                <FileApplicationControls value={props.applicationControls ? () => props.applicationControls : null}>
+                  <BoardView
+                    board={board}
+                    workspaces={workspaceControls}
+                    kits={kits}
+                    session={session}
+                    editing={editing()}
+                    catalog={catalog()}
+                    files={files}
+                    onOpenCatalog={setCatalog}
+                    onCloseCatalog={() => setCatalog(undefined)}
+                    onEnterEdit={enterEdit}
+                    onExitEdit={exitEdit}
+                    openPanel={openPanel()}
+                    onOpenPanel={setOpenPanel}
+                    onPopup={(anchor, next) => setPopup({ popup: next, rect: anchor.getBoundingClientRect() })}
+                    ref={setBoardControls}
                   />
-                }
-                startOnPen={studioOnPen()}
-                measuring={penMeasuring()}
-                onMeasuring={setPenMeasuring}
-                onClose={closeStudio}
-              />
-            </Show>
-            <SessionNotices session={session} />
-          </div>
-        </PaintEditor>
-      </LegoServicesContext>
+                </FileApplicationControls>
+              </RegionBoundary>
+              <RegionBoundary name="The popup" onClose={() => setPopup(undefined)}>
+                <Show when={popup() && popupPlace()}>
+                  {(place) => (
+                    <div
+                      ref={setPopupElement}
+                      class={styles.popup}
+                      data-keeps-panel
+                      style={{
+                        left: `${place().x}px`,
+                        top: `${place().y}px`,
+                        visibility: popupSize.width ? undefined : 'hidden'
+                      }}
+                    >
+                      <Switch>
+                        <Match when={popup()?.popup.kind === 'looks' && popup()!.popup}>
+                          {(open) => {
+                            const id = () => (open() as Extract<Popup, { kind: 'looks' }>).id;
+                            return (
+                              <PartFrame kind="Looks">
+                                <Show when={findPart(board.board(), id())?.part}>
+                                  {(part) => (
+                                    <LookChooser
+                                      part={part()}
+                                      onLook={(look) => board.set(chooseLook(board.latest(), id(), part().span, look))}
+                                    />
+                                  )}
+                                </Show>
+                              </PartFrame>
+                            );
+                          }}
+                        </Match>
+                        <Match when={popup()?.popup.kind === 'part' && popup()!.popup}>
+                          {(open) => (
+                            <FileApplicationControls
+                              value={props.applicationControls ? () => props.applicationControls : null}
+                            >
+                              <PartFrame
+                                kind={(open() as Extract<Popup, { kind: 'part' }>).partKind}
+                                popup
+                                onDone={() => setPopup(undefined)}
+                              />
+                            </FileApplicationControls>
+                          )}
+                        </Match>
+                        <Match when={popup()?.popup.kind === 'note' && popup()!.popup}>
+                          {(open) => (
+                            <PartFrame kind="Note">
+                              <p class={styles.note}>{(open() as Extract<Popup, { kind: 'note' }>).text}</p>
+                            </PartFrame>
+                          )}
+                        </Match>
+                      </Switch>
+                    </div>
+                  )}
+                </Show>
+              </RegionBoundary>
+              <Show when={props.experimentsHref}>
+                {(href) => (
+                  <a class={styles.editButton} style={{ right: `${12 + rightInset()}px` }} href={href()}>
+                    Exit
+                  </a>
+                )}
+              </Show>
+              <Show when={abrViewer() !== undefined}>
+                <RegionBoundary name="The brush file viewer" onClose={() => setAbrViewer(undefined)}>
+                  <AbrViewerDialog
+                    open={abrViewer() === 'open'}
+                    close={() => setAbrViewer('closed')}
+                    mixing={session.brush().mixing}
+                    onMixingChange={(mixing) => session.tools.updateBrush({ mixing })}
+                    onUseBrush={session.presets.useBrush}
+                  />
+                </RegionBoundary>
+              </Show>
+              <Show when={studioOpen()}>
+                <RegionBoundary name="The brush studio" onClose={closeStudio}>
+                  <BrushStudioDialog
+                    class={styles.brushStudio}
+                    session={session}
+                    editor={services.brushEditor}
+                    away={boardControls()?.carrying() ?? false}
+                    hostRow={(setting, category) => {
+                      const kind = brushSettingKind(setting.id);
+                      if (!partDefinition(kind)) {
+                        return undefined;
+                      }
+
+                      return (
+                        <StudioSettingRow
+                          kind={kind}
+                          span={studioPartSpan}
+                          look="slider"
+                          label={brushSettingName(category, setting)}
+                          name={setting.label}
+                          onBoard={onBoard(kind)}
+                          onLift={(event) => {
+                            learnPin();
+                            boardControls()?.lift(event, kind, liftedSpan(kind));
+                          }}
+                          onPlace={() => {
+                            learnPin();
+                            boardControls()?.place(kind, liftedSpan(kind));
+                          }}
+                        />
+                      );
+                    }}
+                    paneHint={
+                      <Show when={!pinHinted()}>
+                        <p class={styles.studioPinHint} data-pin-hint>
+                          Drag <SketchIcon name="pin" size={16} /> to keep a setting on the board
+                        </p>
+                      </Show>
+                    }
+                    penPane={
+                      <StudioSettingRow
+                        kind={penPressureKind}
+                        span={studioCurveSpan}
+                        look="curve"
+                        tall
+                        label="Pen pressure"
+                        onBoard={onBoard(penPressureKind)}
+                        onLift={(event) => boardControls()?.lift(event, penPressureKind, pressureCurveSpan)}
+                        onPlace={() => boardControls()?.place(penPressureKind, pressureCurveSpan)}
+                      />
+                    }
+                    startOnPen={studioOnPen()}
+                    measuring={penMeasuring()}
+                    onMeasuring={setPenMeasuring}
+                    onClose={closeStudio}
+                  />
+                </RegionBoundary>
+              </Show>
+              <RegionBoundary name="The notices">
+                <SessionNotices session={session} />
+              </RegionBoundary>
+            </div>
+          </PaintEditor>
+        </LegoServicesContext>
       </FaceBoardContext>
     </GridContext>
   );
@@ -483,6 +511,9 @@ function keepPinHinted() {
 }
 
 const pinHintKey = 'paint.lego.studioPinHinted';
+
+/** The layers strip over the PSD-like mock model, whose mask the canvas's rubylith stand-in shows. */
+const prototypeStripKind = 'layers:strip-prototype';
 
 /** `cell` when it is a positive number of pixels, else `undefined`. */
 function validCell(cell: number | undefined) {

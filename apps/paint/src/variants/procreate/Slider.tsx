@@ -1,7 +1,7 @@
 import type { JSX } from '@solidjs/web';
+import { linearFraction, linearValue, trackFraction } from '../../shared/sliderScale';
 import { pressHandlers, type Press } from '../../shared/ui/pressHandlers';
 import styles from './Slider.module.css';
-import { linearFraction, linearValue, trackFraction } from './sliderScale';
 
 /**
  * A horizontal Procreate slider: a thin track filled in blue up to a round white thumb. A press anywhere on it moves

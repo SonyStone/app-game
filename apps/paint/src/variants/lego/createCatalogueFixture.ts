@@ -155,7 +155,6 @@ export function createCatalogueFixture() {
       fullscreen: { available: () => true, active: () => false, toggle: async () => {} }
     },
     transform: { active: () => false, toggle: () => {} },
-    selection: { selected: () => false },
     layers: {
       wantThumbnails: () => () => {},
       thumbnail: () => undefined,

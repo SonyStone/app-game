@@ -13,6 +13,7 @@ import {
   floatingGripHeight,
   frameAt,
   freeSpot,
+  fromOrigin,
   nearestCell,
   newId,
   ownedFrame,
@@ -31,6 +32,7 @@ import {
   resizePart,
   safeArea,
   spanAfter,
+  viewFraction,
   type Board,
   type Cell,
   type DockSide,
@@ -61,6 +63,7 @@ import {
 import type { Popup } from './parts/definition';
 import { BlockView, PartsTray, type CatalogTarget } from './PartsTray';
 import { SelectionBar } from './SelectionBar';
+import { RegionBoundary } from './RegionBoundary';
 import { SpawnMenu } from './SpawnMenu';
 import { canDropParts, openChain, visiblePanels } from './windows';
 import type { BoardStore, WorkspaceControls } from './workspaces';
@@ -293,6 +296,19 @@ export function BoardView(props: {
     pending = undefined;
   };
   onCleanup(stopWaiting);
+  /**
+   * Whether a press by `event`'s pointer may start a drag: no other pointer's drag is under way, so a free-hand finger
+   * cannot take over the part the pen carries. Drops the waits a last drag left, which would land on the new one.
+   */
+  const mayStartDrag = (event: PointerEvent) => {
+    const current = untrack(drag);
+    if (current && current.pointer !== event.pointerId) {
+      return false;
+    }
+
+    stopWaiting();
+    return true;
+  };
 
   /** A press waiting to become long enough to open the spawn menu; see `armLongPress`. */
   let press: { pointer: number; start: Point; timer: ReturnType<typeof setTimeout> } | undefined;
@@ -445,7 +461,7 @@ export function BoardView(props: {
           timer: setTimeout(() => {
             pending = undefined;
             const latest = drag();
-            if (latest?.type !== 'panel') {
+            if (latest?.type !== 'panel' || latest.pointer !== current.pointer) {
               return;
             }
 
@@ -511,7 +527,7 @@ export function BoardView(props: {
           timer: setTimeout(() => {
             pending = undefined;
             const latest = drag();
-            if (latest?.type === 'part') {
+            if (latest?.type === 'part' && latest.pointer === current.pointer) {
               setDrag({ ...latest, settled: latest.point, joinedTarget: drop.targetId, hoverTarget: undefined });
             }
           }, joinDelay)
@@ -550,7 +566,7 @@ export function BoardView(props: {
         timer: setTimeout(() => {
           pending = undefined;
           const latest = drag();
-          if (latest?.type === 'part') {
+          if (latest?.type === 'part' && latest.pointer === current.pointer) {
             setDrag({ ...latest, settled: latest.point, joinedTarget: drop.targetId, hoverTarget: undefined });
           }
         }, reorderDelay)
@@ -716,7 +732,7 @@ export function BoardView(props: {
       props.board.set(
         putPanel(board, {
           id: newId('panel'),
-          at: freeSpot(grid.pitch(), board, view(), span),
+          at: freeSpot(grid.pitch(), board, view(), span, 16, partStretch),
           parts: [{ id: newId('part'), kind, cell: { column: 0, row: 0 }, span }]
         })
       );
@@ -1080,7 +1096,7 @@ export function BoardView(props: {
 
       <Show
         when={
-          ((props.editing || props.catalog !== undefined) && lifted()?.carried && lifted()) ||
+          ((props.editing || props.catalog !== undefined || lifted()?.fromBox) && lifted()?.carried && lifted()) ||
           (props.editing && panelDrag()?.carried && !panelDrag()?.owned && panelDrag())
         }
       >
@@ -1141,36 +1157,45 @@ export function BoardView(props: {
         )}
       </Show>
 
-      <PartsTray
-        open={props.catalog !== undefined}
-        initial={props.catalog}
-        away={lifted()?.carried === true}
-        presets={props.session.library.presets}
-        kits={props.kits}
-        files={props.files}
-        onBoard={onBoardKinds()}
-        flashKit={flashKit()}
-        onLift={(event, kind) => startNewPart(event, kind)}
-        onLiftKit={(event, kit) => startKitDrag(event, kit)}
-        onReset={() => props.board.reset()}
-        workspaces={props.workspaces}
-        onEditLayout={() => props.onEnterEdit()}
+      <RegionBoundary
+        name="Parts and Options"
+        shown={props.catalog !== undefined}
         onClose={() => props.onCloseCatalog()}
-      />
+      >
+        <PartsTray
+          open={props.catalog !== undefined}
+          initial={props.catalog}
+          away={lifted()?.carried === true}
+          presets={props.session.library.presets}
+          kits={props.kits}
+          files={props.files}
+          onBoard={onBoardKinds()}
+          flashKit={flashKit()}
+          onLift={(event, kind) => startNewPart(event, kind)}
+          onLiftKit={(event, kit) => startKitDrag(event, kit)}
+          onReset={() => props.board.reset()}
+          workspaces={props.workspaces}
+          onEditLayout={() => props.onEnterEdit()}
+          onClose={() => props.onCloseCatalog()}
+        />
+      </RegionBoundary>
 
       <Show when={props.editing && spawn()}>
         {(open) => (
-          <SpawnMenu
-            at={{ x: open().at.x - overlay().x, y: open().at.y - overlay().y }}
-            held={open().held}
-            view={props.session.size()}
-            hidden={lifted()?.carried === true}
-            presets={props.session.library.presets}
-            kits={props.kits}
-            onLift={(event, kind) => startNewPart(event, kind, open().at)}
-            onLiftKit={(event, kit) => startKitDrag(event, kit, open().at)}
-            onClose={() => setSpawn(undefined)}
-          />
+          <RegionBoundary name="The part menu" onClose={() => setSpawn(undefined)}>
+            <SpawnMenu
+              at={{ x: open().at.x - overlay().x, y: open().at.y - overlay().y }}
+              pressedAt={open().at}
+              held={open().held}
+              view={props.session.size()}
+              hidden={lifted()?.carried === true}
+              presets={props.session.library.presets}
+              kits={props.kits}
+              onLift={(event, kind) => startNewPart(event, kind, open().at)}
+              onLiftKit={(event, kit) => startKitDrag(event, kit, open().at)}
+              onClose={() => setSpawn(undefined)}
+            />
+          </RegionBoundary>
         )}
       </Show>
     </>
@@ -1338,6 +1363,10 @@ export function BoardView(props: {
       pressed?: string;
     } = {}
   ) {
+    if (!mayStartDrag(event)) {
+      return;
+    }
+
     event.preventDefault();
     const element = event.currentTarget as Element;
     const rect = element.getBoundingClientRect();
@@ -1390,6 +1419,10 @@ export function BoardView(props: {
   }
 
   function startResize(event: PointerEvent, panel: string, id: string, span: Span) {
+    if (!mayStartDrag(event)) {
+      return;
+    }
+
     event.preventDefault();
     setDrag({
       type: 'resize',
@@ -1409,6 +1442,10 @@ export function BoardView(props: {
    * kept as its `offset`. An empty panel stays.
    */
   function startOwnedDrag(event: PointerEvent, panel: Panel, origin: Point) {
+    if (!mayStartDrag(event)) {
+      return;
+    }
+
     const host = visible().find((entry) => entry.panel.parts.some((part) => part.id === panel.owner));
     const anchor = host?.panel.parts.find((part) => part.id === panel.owner);
     const point = { x: event.clientX, y: event.clientY };
@@ -1440,6 +1477,10 @@ export function BoardView(props: {
 
   /** Moves a free plate from its grip, from its rim, or when carrying a single-part / whole-panel selection in Edit. */
   function startPanelDrag(event: PointerEvent, panel: Panel, origin: Point, tappedPartId?: string) {
+    if (!mayStartDrag(event)) {
+      return;
+    }
+
     event.preventDefault();
     const point = { x: event.clientX, y: event.clientY };
     const pressed = toView(point);
@@ -1464,6 +1505,10 @@ export function BoardView(props: {
    * the whole panel when the selection covers all parts of one free panel), elsewhere it drags a selection band.
    */
   function pressBoard(event: PointerEvent) {
+    if (!mayStartDrag(event)) {
+      return;
+    }
+
     const at = toView({ x: event.clientX, y: event.clientY });
     const rect = boardSelectionRect();
     if (rect && overlap({ left: at.x, top: at.y, width: 1, height: 1 }, rect) > 0) {
@@ -1590,7 +1635,15 @@ export function BoardView(props: {
 
   /** Where each panel on screen has its cell (0, 0) now, to keep it there through a drag; see `frameAt`. */
   function origins(board: Board) {
-    const frames = visiblePanels(grid.pitch(), board, props.openPanel, props.editing, view());
+    const frames = visiblePanels(
+      grid.pitch(),
+      board,
+      props.openPanel,
+      props.editing,
+      view(),
+      undefined,
+      partStretch
+    );
     return new Map(frames.map(({ panel, frame }) => [panel.id, frame.origin]));
   }
 
@@ -1811,9 +1864,13 @@ export function BoardView(props: {
     };
   }
 
-  /** Whether `point` on the page is over the top discard capsule while editing or dragging from the catalog. */
+  /**
+   * Whether `point` on the page is over the top discard capsule: while editing, while the catalog is open, and while a
+   * new part is carried from anywhere, the brush studio's rows too, so that a lift can always be cancelled.
+   */
   function overDiscard(point: Point) {
-    if (!props.editing && props.catalog === undefined) {
+    const current = drag();
+    if (!props.editing && props.catalog === undefined && !(current?.type === 'part' && current.fromBox)) {
       return false;
     }
 
@@ -1826,12 +1883,7 @@ export function BoardView(props: {
    * same way is there already: that one lights up instead, as does a new one.
    */
   function keepKit(board: Board, panel: Panel) {
-    const same = props.kits.findSame(panel.parts, panel.floating);
-    if (!same) {
-      props.kits.save(board, panel, kitName(panel.parts));
-    }
-
-    const kit = same ?? props.kits.findSame(panel.parts, panel.floating);
+    const kit = props.kits.findSame(panel.parts, panel.floating) ?? props.kits.save(board, panel, kitName(panel.parts));
     clearTimeout(flashTimer);
     setFlashKit(kit?.id);
     flashTimer = setTimeout(() => setFlashKit(undefined), flashTime);
@@ -1955,15 +2007,6 @@ function keepEditBarAt(at: Point) {
   }
 }
 
-/** `parts` moved so that their bounds start at cell (0, 0). */
-function fromOrigin(parts: readonly Part[]) {
-  const bounds = partsBounds(parts);
-  return parts.map((part) => ({
-    ...part,
-    cell: { column: part.cell.column - bounds.column, row: part.cell.row - bounds.row }
-  }));
-}
-
 /**
  * Where a copy of a block of `span` whose cell (0, 0) lies at `origin` goes, as a panel's `at` in a view of `view`
  * size: right of it where there is room, else left, below or above it; right of it, shifted into the view, if
@@ -1985,7 +2028,7 @@ function besideBlock(pitch: number, origin: Point, span: Span, view: { width: nu
     y - panelPadding >= 0 &&
     y + height + panelPadding <= view.height;
   const at = candidates.find(fits) ?? candidates[0]!;
-  return { x: at.x / view.width, y: at.y / view.height };
+  return viewFraction(at, view, { x: 0, y: 0 });
 }
 
 /** The area two rectangles share; 0 when they do not meet. */

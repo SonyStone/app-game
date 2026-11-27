@@ -2,7 +2,7 @@ import { createEffect, createSignal, For, Match, Switch } from 'solid-js';
 import { hexToHsv, hsvToHex, luminance, type Hsv } from '../../features/color/hsv';
 import styles from './ColorsPopover.module.css';
 import { discColor, discPoint, paintDisc } from '../../shared/ui/colorDisc';
-import { PopoverHeader } from './Popover';
+import { PopoverHeader } from '../../shared/ui/PopoverHeader';
 import { pressHandlers, type Press } from '../../shared/ui/pressHandlers';
 import { Slider } from './Slider';
 

@@ -3,7 +3,7 @@ import type { Brush } from '@app-game/paint-core/brush';
 import { Show } from 'solid-js';
 import { maxBrushSize } from '../../features/brush';
 import { StrokePreview } from '../../features/brush-library/StrokePreview';
-import { geometricFraction, geometricValue } from '../procreate/sliderScale';
+import { geometricFraction, geometricValue } from '../../shared/sliderScale';
 import styles from './BrushPopups.module.css';
 import { InfiniteIcon } from './icons';
 import { Slider } from './Slider';

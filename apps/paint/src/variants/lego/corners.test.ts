@@ -149,7 +149,7 @@ it('keeps every circle and capsule the editor can show round, wherever its style
 
   // The colour disc and the brush studio come in through other folders, so reaching them proves the walk follows.
   expect(stylesheets.map((file) => file.name)).toEqual(
-    expect.arrayContaining(['variants/zen/ZenStudio.module.css', 'features/brush-editor/BrushEditor.module.css'])
+    expect.arrayContaining(['features/color/ColorDisc.module.css', 'features/brush-editor/BrushEditor.module.css'])
   );
   expect(round.length).toBeGreaterThan(50);
   expect([...round, ...inline].filter((shape) => !shape.guarded).map((shape) => shape.where)).toEqual([]);

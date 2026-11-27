@@ -718,3 +718,49 @@ it.each([1, 2, 3, 4])(
     ).toMatchObject({ name: 'Renamed kit', floating: true });
   }
 );
+
+it.each([
+  { label: 'a null position', bad: { at: { x: null, y: 0.1 } } },
+  { label: 'an unknown dock side', bad: { dock: 'bottom' } },
+  { label: 'a non-literal floating flag', bad: { floating: false } },
+  { label: 'a fractional offset', bad: { offset: { column: 0.5, row: 0 } } }
+])('keeps the other panels and the bad one when one panel has $label', ({ bad }) => {
+  const mine = { id: 'mine', at: { x: 0.2, y: 0.3 }, parts: [part('action:undo')], future: 'keep' };
+  const broken = { id: 'bad', at: { x: 0.4, y: 0.1 }, parts: [part('action:redo')], ...bad, extra: 'keep' };
+  const stored = { version: 5, board: { panels: [mine, broken] } };
+  localStorage.setItem('paint.lego', JSON.stringify(stored));
+  const notice = vi.fn();
+  const board = owned(() => createBoard(notice));
+  expect(board.latest().panels.map((panel) => panel.id)).toEqual(['mine', 'bad']);
+  expect(board.latest().panels[1]!.parts.map((part) => part.kind)).toEqual(['action:redo']);
+  expect(notice).not.toHaveBeenCalled();
+  board.set(board.latest());
+  expect(JSON.parse(localStorage.getItem('paint.lego')!)).toEqual(stored);
+});
+
+it('stores a repaired panel field once the user changes it and keeps the unreadable rest', () => {
+  const broken = { id: 'bad', at: { x: null, y: 0.1 }, parts: [], dock: 'bottom', extra: 'keep' };
+  localStorage.setItem('paint.lego', JSON.stringify({ version: 5, board: { panels: [broken] } }));
+  const board = owned(createBoard);
+  const panel = board.latest().panels[0]!;
+  expect(Number.isFinite(panel.at.x)).toBe(true);
+  expect(panel.dock).toBeUndefined();
+  board.set({ panels: [{ ...panel, at: { x: 0.7, y: 0.2 } }] });
+  expect(JSON.parse(localStorage.getItem('paint.lego')!).board.panels[0]).toEqual({
+    ...broken,
+    at: { x: 0.7, y: 0.2 }
+  });
+});
+
+it.each([
+  { key: 'paint.lego', label: 'board' },
+  { key: 'paint.lego.kits', label: 'kits' }
+])('tells the owner where an unreadable $label was kept', ({ key, label }) => {
+  vi.spyOn(Date, 'now').mockReturnValue(4242);
+  localStorage.setItem(key, '{broken');
+  const notice = vi.fn();
+  owned(() => (key === 'paint.lego' ? createBoard(notice) : createKits(notice)));
+  expect(notice).toHaveBeenCalledTimes(1);
+  expect(notice.mock.calls[0]![0]).toContain(label);
+  expect(notice.mock.calls[0]![0]).toContain(`${key}.broken-4242`);
+});

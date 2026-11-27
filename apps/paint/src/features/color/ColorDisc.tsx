@@ -1,9 +1,9 @@
 import { createEffect, createMemo, createSignal, untrack } from 'solid-js';
-import { hexToHsv, hsvToHex, type Hsv } from '../../features/color/hsv';
 import { discColor, discPoint, paintDisc } from '../../shared/ui/colorDisc';
 import { createPickerPixels } from '../../shared/ui/createPickerPixels';
 import { pressHandlers, type Press } from '../../shared/ui/pressHandlers';
-import styles from './ZenStudio.module.css';
+import styles from './ColorDisc.module.css';
+import { hexToHsv, hsvToHex, type Hsv } from './hsv';
 
 /**
  * The color disc, after Procreate's: a hue ring around a saturation and brightness disc. A press on the ring turns

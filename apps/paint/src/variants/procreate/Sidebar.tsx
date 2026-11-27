@@ -1,8 +1,8 @@
 import type { JSX } from '@solidjs/web';
 import { createSignal, Show } from 'solid-js';
+import { trackFraction } from '../../shared/sliderScale';
 import { pressHandlers, type Press } from '../../shared/ui/pressHandlers';
 import styles from './Sidebar.module.css';
-import { trackFraction } from './sliderScale';
 
 /**
  * One of the sidebar's vertical sliders, as in Procreate: a groove with a light rectangular thumb. A press anywhere
