@@ -27,6 +27,11 @@ export function openLocalEngine(canvas: HTMLCanvasElement, init: EngineInit, han
         return ok();
       }
 
+      if (command.type === 'surface/register') {
+        deliver({ ...command });
+        return ok();
+      }
+
       return Result.fromThrowable(
         () => structuredClone(command),
         (cause) => engineError('stopped', 'Could not send the command to the drawing engine.', cause)

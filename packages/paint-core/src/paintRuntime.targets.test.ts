@@ -103,10 +103,32 @@ it('reports primary debug pages from status after a secondary render', async () 
   await stop(context);
 });
 
+it('reads picks, the loupe and view exports from the replacement primary', async () => {
+  const context = await start();
+  const { runtime, renderer, waitFor } = context;
+  const canvas = document.createElement('canvas');
+  const size = { width: 100, height: 100 };
+  runtime.setTarget('main', { canvas, camera: defaultCamera(), size, dpr: 1 });
+  await waitFor(() => renderer.render.mock.lastCall?.[5] === canvas);
+
+  const point = { x: 20, y: 20 };
+  runtime.send({ type: 'pick-color', point, requestId: 'pick', sample: { exact: true, source: 'view', size: 1, loupe: 3 } });
+  await waitFor(() => renderer.readPresentedArea.mock.calls.length === 2);
+  expect(renderer.readPresentedArea.mock.calls).toEqual([[point, size, 1, canvas], [point, size, 3, canvas]]);
+
+  runtime.send({ type: 'png' });
+  await waitFor(() => renderer.readPresented.mock.calls.length === 1);
+  expect(renderer.readPresented).toHaveBeenCalledWith(canvas);
+  await stop(context);
+});
+
 /** Starts an empty runtime so target failures can be tested independently of tile codecs and WebGPU. */
 async function start() {
   const events: PaintEvent[] = [];
-  const renderer = createRendererDouble();
+  const renderer = createRendererDouble({
+    readPresentedArea: vi.fn(async (..._args: unknown[]) => new Uint8ClampedArray([80, 60, 40, 255])),
+    readPresented: vi.fn(async (..._args: unknown[]) => ({ width: 1, height: 1, data: new Uint8ClampedArray(4) }))
+  });
   const modules: PaintModules = {
     document: () => createDocument(),
     resources: () => createBrushResources(),

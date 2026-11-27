@@ -65,6 +65,8 @@ it.each([true, false])('shows raw support (%s), switches controls and handles Es
     performanceMonitor,
     setPerformanceMonitor,
     rawReceived,
+    faceMode: createSignal<'dom'>('dom')[0],
+    setFaceMode: vi.fn(),
     markRawReceived: () => setRawReceived(true)
   };
   dispose = render(

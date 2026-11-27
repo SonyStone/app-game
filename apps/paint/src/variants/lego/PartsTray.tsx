@@ -1,6 +1,8 @@
+import { FaceBoardContext } from './GpuFace';
+import { FaceModeSelect } from '../../features/developer/FaceModeSelect';
 import { editable } from '@app-game/paint-core/input';
 import { createElementSize } from '@solid-primitives/resize-observer';
-import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, Show, untrack, useContext } from 'solid-js';
 import { PickerScale } from '../../shared/ui/createPickerPixels';
 import {
   SettingsBack,
@@ -71,6 +73,7 @@ export function PartsTray(props: {
   /** The editor's workspaces, listed under `Workspaces`; without them the section is left out. */
   workspaces?: WorkspaceControls;
 }) {
+  const faceBoard = useContext(FaceBoardContext);
   const [lastPartCategory, setLastPartCategory] = createSignal('Tools');
   const [categoryId, setCategoryId] = createSignal(() => {
     if (!props.open) {
@@ -349,6 +352,23 @@ export function PartsTray(props: {
                             <PartFrame kind={gridSizeKind} span={settingSpan} look="slider" />
                           </div>
                           <GridSample />
+                          <Show when={faceBoard}>
+                            {(board) => <>
+                              <FaceModeSelect settings={board().settings} />
+                              <label>
+                                <input
+                                  type="checkbox"
+                                  checked={board().workerEnabled()}
+                                  disabled={board().switching()}
+                                  onChange={(event) => {
+                                    const enabled = event.currentTarget.checked;
+                                    event.currentTarget.checked = board().workerEnabled();
+                                    board().setWorkerEnabled(enabled);
+                                  }}
+                                /> Drawing worker
+                              </label>
+                            </>}
+                          </Show>
                           <div class={dialogStyles.interfaceActions}>
                             <Show when={props.onEditLayout}>
                               {(editLayout) => (
