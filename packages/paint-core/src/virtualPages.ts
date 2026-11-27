@@ -8,7 +8,7 @@ import { packTile, unpackTile, type TileData } from './tilePixels';
  * Derived pages are disposable; only level-zero snapshots are authoritative for painting and undo.
  */
 export function createVirtualPages(
-  read: (data: TileData) => Promise<Uint8Array>,
+  read: (data: TileData, key: string) => Promise<Uint8Array>,
   budget = 16 * 1048576,
   storage?: OverviewStorage,
   work = createPageWork()
@@ -106,7 +106,7 @@ export function createVirtualPages(
         restoredPages++;
       } else if (page.level === 0) {
         const source = layer.source.get(`${page.x},${page.y}`);
-        const data = source ? await read(source) : undefined;
+        const data = source ? await read(source, `${page.x},${page.y}`) : undefined;
         pixels = data ? await work.run(() => unpackTile(data), valid) : EMPTY;
       } else {
         pixels = new Uint8Array(TILE_SIZE * TILE_SIZE * 4);

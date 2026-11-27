@@ -159,6 +159,22 @@ it('reads derived pages from the shared overview storage and writes the ones it 
   second.thumbnailer.dispose();
 });
 
+it('masks alternating paint pixels before averaging a thumbnail', async () => {
+  const paint = solid(255);
+  const coverage = new Uint8Array(MASK_TILE_PIXELS);
+  for (let i = 1; i < coverage.length; i += 2) {
+    coverage[i] = 255;
+    paint.fill(0, i * 4, i * 4 + 4);
+  }
+
+  const mask = { ...newMask('m'), tiles: new Map([['0,0', packMaskTile(coverage)]]) };
+  const { thumbnailer, encoded } = setup([{ ...layer('a', { '0,0': paint }), mask }], () => true, undefined, () => [mask]);
+  thumbnailer.resize(16);
+  await waitFor(() => encoded.length === 2);
+  expect(encoded[0]!.every(value => value === 0)).toBe(true);
+  thumbnailer.dispose();
+});
+
 it('shows a layer through its enabled mask, and every mask on its own, keyed by its id', async () => {
   const half = packMaskTile(new Uint8Array(MASK_TILE_PIXELS).fill(128));
   const mask = { ...newMask('m'), tiles: new Map<string, TileData>([['0,0', half]]) };
