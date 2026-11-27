@@ -617,8 +617,14 @@ it('a studio row and the board part of one setting are the same control and show
 
 it("lifts a part of the setting by its studio row's grip onto the board, out of the studio's way, without Edit", () => {
   storeParts(['action:brush-editor']);
-  // A full-screen layout, so the board maps the drop to a place on it.
-  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1024, 768));
+  // A full-screen layout, so the board maps the drop to a place on it; the cancel capsule along the top.
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    if (this.getAttribute('role') === 'status' && this.textContent?.includes('Drop to')) {
+      return new DOMRect(400, 14, 220, 44);
+    }
+
+    return new DOMRect(0, 0, 1024, 768);
+  });
   mount(28);
   const dialog = openStudio();
   const grip = dialog.querySelector<HTMLElement>('[aria-label="Put Flow on the board"]')!;
@@ -2321,4 +2327,26 @@ it("keeps the pen's carried part when a finger presses another part mid-drag", (
   const home = (id: string) => panels.find((panel) => panel.parts.some((part) => part.id === id))?.id;
   expect(home('test-1')).toBe('test-panel');
   expect(home('test-0')).not.toBe('test-panel');
+});
+
+it("cancels a part lifted from the studio's row on the top capsule, without Edit", () => {
+  storeParts(['action:brush-editor']);
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    if (this.getAttribute('role') === 'status' && this.textContent?.includes('Drop to')) {
+      return new DOMRect(400, 14, 220, 44);
+    }
+
+    return new DOMRect(0, 0, 1024, 768);
+  });
+  mount(28);
+  const dialog = openStudio();
+  const grip = dialog.querySelector<HTMLElement>('[aria-label="Put Flow on the board"]')!;
+  pointer(grip, 'pointerdown', 20, 200);
+  pointer(grip, 'pointermove', 300, 400);
+  expect(document.body.textContent).toContain('Drop to cancel');
+  pointer(grip, 'pointermove', 480, 28);
+  pointer(grip, 'pointerup', 480, 28);
+  expect(document.querySelector('[data-panel] [data-part-kind="value:brush:flow"]')).toBeNull();
+  expect(dialog.hasAttribute('data-away')).toBe(false);
+  expect(dialog.querySelector('[aria-label="Put Flow on the board"]')).not.toBeNull();
 });
