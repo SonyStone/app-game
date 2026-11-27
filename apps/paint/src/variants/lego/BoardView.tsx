@@ -861,18 +861,17 @@ export function BoardView(props: {
                     startPartDrag(event, part());
                   }}
                 >
-                  <div class={styles.content}>
-                    <PartFrame
-                      mode={props.editing ? 'edit' : 'live'}
-                      kind={part().kind}
-                      missing={!!part()[partData]?.invalid}
-                      span={part().span}
-                      look={lookOf(part(), grid.room(part().span))}
-                      onPopup={props.onPopup}
-                      open={chain().has(part().id)}
-                      onOpen={() => toggle(part().id)}
-                    />
-                  </div>
+                  <PartFrame
+                    class={styles.content}
+                    mode={props.editing ? 'edit' : 'live'}
+                    kind={part().kind}
+                    missing={!!part()[partData]?.invalid}
+                    span={part().span}
+                    look={lookOf(part(), grid.room(part().span))}
+                    onPopup={props.onPopup}
+                    open={chain().has(part().id)}
+                    onOpen={() => toggle(part().id)}
+                  />
                 </div>
               );
             }}
@@ -1123,17 +1122,16 @@ export function BoardView(props: {
               <Show
                 when={current().block}
                 fallback={
-                  <div class={styles.content} inert>
-                    <PartFrame
-                      mode="preview"
-                      immediate
-                      kind={current().kind}
-                      missing={!!current()[partData]?.invalid}
-                      span={current().span}
-                      look={lookOf(current(), grid.room(current().span))}
-                      onPopup={() => {}}
-                    />
-                  </div>
+                  <PartFrame
+                    class={styles.content}
+                    mode="preview"
+                    immediate
+                    kind={current().kind}
+                    missing={!!current()[partData]?.invalid}
+                    span={current().span}
+                    look={lookOf(current(), grid.room(current().span))}
+                    onPopup={() => {}}
+                  />
                 }
               >
                 {(block) => <BlockView parts={block().parts} immediate />}
