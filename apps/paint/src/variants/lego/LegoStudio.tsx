@@ -1,3 +1,4 @@
+import { createFaceBoard, FaceBoardContext } from './GpuFace';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createElementSize } from '@solid-primitives/resize-observer';
 import type { JSX } from '@solidjs/web';
@@ -90,6 +91,7 @@ export function LegoStudio(
       return open?.kind === 'part' ? open.partKind : open?.kind;
     }
   });
+  const faceBoard = createFaceBoard(session);
   /** Whether the brush studio, opened by the "Brush settings" part, covers the screen. */
   const [studioOpen, setStudioOpen] = createSignal(false);
   /** Whether the studio opens on its Pen page, as the pressure parts open it. */
@@ -281,6 +283,7 @@ export function LegoStudio(
 
   return (
     <GridContext value={grid}>
+      <FaceBoardContext value={faceBoard}>
       <LegoServicesContext value={services}>
         <PaintEditor
           session={session}
@@ -457,6 +460,7 @@ export function LegoStudio(
           </div>
         </PaintEditor>
       </LegoServicesContext>
+      </FaceBoardContext>
     </GridContext>
   );
 }
