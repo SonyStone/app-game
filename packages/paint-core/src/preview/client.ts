@@ -105,6 +105,7 @@ export function createStrokePreviewService(
         }
         if (blob) {
           const bitmap = await createImageBitmap(blob);
+          job.cacheKey = undefined;
           receive({ type: 'image', id: job.id, bitmap, renderMs: 0 });
           return;
         }
