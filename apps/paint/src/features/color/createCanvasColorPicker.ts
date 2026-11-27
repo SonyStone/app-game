@@ -4,6 +4,7 @@ import { createEventListener } from '@solid-primitives/event-listener';
 import type { Result } from 'neverthrow';
 import { createEffect, createSignal, getOwner, isDisposed, type Accessor } from 'solid-js';
 import { createImmediateSignal } from '../../shared/createImmediateSignal';
+import { createStoredSettings } from '../../shared/createStoredSettings';
 import type { PaintError } from '../../shared/errors';
 
 /**
@@ -164,9 +165,6 @@ export function createCanvasColorPicker(options: {
   }
 }
 
-/** The canvas color picker. */
-export type CanvasColorPicker = ReturnType<typeof createCanvasColorPicker>;
-
 /**
  * A pick being previewed: the sampled point in CSS pixels of the canvas, the color there (`undefined` until the first
  * sample arrives, `null` where the sampled layer has no paint), the current color it would replace, the side of the
@@ -191,7 +189,7 @@ const loupeSide = 11;
  */
 export function createColorPickerSettings() {
   // A pick in the same event as a change already uses the new settings.
-  const [, setStored, stored] = createImmediateSignal(read());
+  const { current: stored, update } = createStoredSettings(settingsKey, read());
 
   return {
     /** `view` samples what is shown, `layer` the active layer's paint. */
@@ -200,15 +198,7 @@ export function createColorPickerSettings() {
     size: () => stored().size,
     /** The sample for `PaintEngine.pickColor`, without its `exact` flag. */
     sample: (): Omit<ColorSample, 'exact'> => stored(),
-    update(patch: Partial<Omit<ColorSample, 'exact'>>) {
-      const next = { ...stored(), ...patch };
-      setStored(next);
-      try {
-        localStorage.setItem(settingsKey, JSON.stringify(next));
-      } catch {
-        // Keep the choice for this session.
-      }
-    }
+    update
   };
 }
 

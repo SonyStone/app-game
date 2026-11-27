@@ -122,9 +122,6 @@ export function TopBar(props: {
 /** The menus that the top bar's buttons open. */
 export type TopBarMenu = 'creative' | 'editing' | 'options' | 'selection';
 
-/** The bar's height in CSS pixels, below which panels open. */
-export const topBarHeight = 48;
-
 function BarButton(props: {
   label: string;
   icon: InfiniteIconName;

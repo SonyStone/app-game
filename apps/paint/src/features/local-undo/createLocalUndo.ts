@@ -5,6 +5,7 @@ import type { StrokePoint } from '@app-game/paint-core/selectionMask';
 import type { Result } from 'neverthrow';
 import { createEffect, createSignal, getOwner, isDisposed, onCleanup, untrack } from 'solid-js';
 import { createImmediateSignal } from '../../shared/createImmediateSignal';
+import { createStoredSettings } from '../../shared/createStoredSettings';
 import type { PaintError } from '../../shared/errors';
 import { localUndoEdit, type LocalUndoCommand, type LocalUndoReply } from './localUndoEdit';
 
@@ -32,7 +33,8 @@ export function createLocalUndo(options: {
   onError: (error: PaintError) => void;
 }) {
   const owner = getOwner()!;
-  const [settings, setSettings, currentSettings] = createImmediateSignal<LocalUndoSettings>(readSettings());
+  const stored = createStoredSettings<LocalUndoSettings>(storageKey, readSettings());
+  const { settings, current: currentSettings } = stored;
   const [depth, setDepth, currentDepth] = createImmediateSignal(1);
   /** What the open session shows, once the engine replied; see `open`. */
   const [shown, setShown] = createSignal<LocalUndoReply>();
@@ -79,17 +81,11 @@ export function createLocalUndo(options: {
     /** Changes the settings and remembers them; a mode that works differently applies the session first. */
     update(patch: Partial<LocalUndoSettings>) {
       const previous = currentSettings();
-      const next = { ...previous, ...patch };
-      if (kindOf(next.mode) !== kindOf(previous.mode)) {
+      if (kindOf({ ...previous, ...patch }.mode) !== kindOf(previous.mode)) {
         void apply();
       }
 
-      setSettings(next);
-      try {
-        localStorage.setItem(storageKey, JSON.stringify(next));
-      } catch {
-        // Settings are a convenience; keep them for this page.
-      }
+      stored.update(patch);
     },
     /** How many touching steps back a marked region returns; 1 for each new session. */
     depth,

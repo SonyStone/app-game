@@ -172,7 +172,8 @@ function composite(base: Rgba, source: Rgba, opacity: number, mode: number): Rgb
   return result;
 }
 
-function blendChannel(cb: number, cs: number, mode: number) {
+/** `compositeFragment`'s separable modes, by index in `blendModes`: Normal, Multiply, Screen and Overlay. */
+export function blendChannel(cb: number, cs: number, mode: number) {
   if (mode === 1) {
     return cb * cs;
   }

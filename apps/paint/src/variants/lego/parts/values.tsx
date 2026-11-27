@@ -15,9 +15,6 @@ import { definePart, type PartBinding, type PartGroup } from './definition';
 import { LevelPicker, moveLevelFocus, NumberKeypad, unitSuffix, ValueEntryCard, type ValueLevel } from './ValueEntry';
 import { createNameTag, NameTag, oneCellFace, peekHold } from './valueFaces';
 
-/** Value kinds are derived from their static definitions; stored identifiers stay unchanged. */
-export type ValueKind = (typeof channels)[number]['id'] | `brush:${string}`;
-
 /**
  * Shared looks resolved by looks.ts, independently of the channel's app binding. A slider needs `sliderLength` along
  * either side, so that its thumb has somewhere to travel: two cells at every cell size the trial offers, one never.

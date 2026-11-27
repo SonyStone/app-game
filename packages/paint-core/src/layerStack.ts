@@ -1,6 +1,6 @@
 import type { BlendMode } from './document';
 import { coverageFactors, maskCoverage, type LayerMask } from './layerMask';
-import { blendModes } from './layerMerge';
+import { blendChannel, blendModes } from './layerMerge';
 import { groupMode, shownMask, type CompositeGroup, type ShownLayer } from './layerTree';
 import { unpackTile, type TileData } from './tilePixels';
 
@@ -374,23 +374,6 @@ export function fadePixels(
   }
 
   return out;
-}
-
-/** `compositeFragment`'s separable modes, by index in `blendModes`: Normal, Multiply, Screen and Overlay. */
-function blendChannel(cb: number, cs: number, mode: number) {
-  if (mode === 1) {
-    return cb * cs;
-  }
-
-  if (mode === 2) {
-    return 1 - (1 - cb) * (1 - cs);
-  }
-
-  if (mode === 3) {
-    return cb > 0.5 ? 1 - 2 * (1 - cb) * (1 - cs) : 2 * cb * cs;
-  }
-
-  return cs;
 }
 
 /** `decodePremultiplied` of `@app-game/abr-brush/effects`, in place: premultiplied sRGB to linear light. */

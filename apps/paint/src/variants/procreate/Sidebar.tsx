@@ -21,8 +21,6 @@ export function SidebarSlider(props: {
   /** The value text read by assistive technology. */
   valueText: string;
   onChange: (value: number) => void;
-  /** Steps for the arrow keys, as fractions of the track. */
-  keyStep?: number;
   preview: JSX.Element;
 }) {
   const [dragging, setDragging] = createSignal(false);
@@ -56,7 +54,7 @@ export function SidebarSlider(props: {
     tapDistance: 0
   });
   const onKeyDown: JSX.EventHandler<HTMLDivElement, KeyboardEvent> = (event) => {
-    const step = props.keyStep ?? 0.02;
+    const step = 0.02;
     const delta = { ArrowUp: step, ArrowRight: step, ArrowDown: -step, ArrowLeft: -step }[event.key];
     if (delta !== undefined && !props.disabled) {
       event.preventDefault();

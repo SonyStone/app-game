@@ -125,9 +125,6 @@ export function createLayerThumbnails() {
   }
 }
 
-/** Layer thumbnails and the wish for them; see `createLayerThumbnails`. */
-export type LayerThumbnails = ReturnType<typeof createLayerThumbnails>;
-
 /** One layer's thumbnail image, for an `<img>`. */
 export type LayerThumbnail = Readonly<{
   /** An object URL of a PNG of the layer's own pixels, transparent where it has none; revoked once replaced. */

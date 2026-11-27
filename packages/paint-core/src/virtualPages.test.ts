@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { it, expect } from 'vitest';
 import { createVirtualPages, viewLod } from './virtualPages';
 import { createDocument } from './document';
 import { defaultCamera } from './camera';

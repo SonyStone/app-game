@@ -291,17 +291,6 @@ export function subtreeIds(nodes: readonly TreeNode[], id: string): string[] {
   return nodes.slice(start, end + 1).map((node) => node.id);
 }
 
-/** Number of folders above node `id`; 0 at the root. */
-export function nodeDepth(nodes: readonly TreeNode[], id: string): number {
-  const byId = new Map(nodes.map((node) => [node.id, node]));
-  let depth = 0;
-  for (let parent = byId.get(id)?.parentId; parent !== undefined; parent = byId.get(parent)?.parentId) {
-    depth++;
-  }
-
-  return depth;
-}
-
 /**
  * The sibling right below node `id` in canonical `nodes`, if any: the node right before the node's subtree, when that
  * one is in the same folder. A folder ends its own subtree, so the sibling below a raster layer is the node right

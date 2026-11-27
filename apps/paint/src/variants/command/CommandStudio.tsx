@@ -37,6 +37,7 @@ import styles from './CommandStudio.module.css';
 import { createRecentCommands } from './createRecentCommands';
 import { createTwoFingerHold } from './createTwoFingerHold';
 import { createVoice } from './createVoice';
+import { formatSize } from '../../shared/numbers';
 
 /**
  * The Command variant: no buttons. The screen is the drawing, one small button in the top corner away from the pen
@@ -587,9 +588,4 @@ function symmetryLabel(settings: PaintSymmetry) {
     /^Symmetry /,
     ''
   );
-}
-
-/** A brush size for display: tenths below 10 px, whole pixels above. */
-function formatSize(size: number) {
-  return size < 10 ? size.toFixed(1).replace(/\.0$/, '') : String(Math.round(size));
 }

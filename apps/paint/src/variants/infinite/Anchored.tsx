@@ -3,6 +3,7 @@ import { createElementSize } from '@solid-primitives/resize-observer';
 import type { JSX } from '@solidjs/web';
 import { createSignal } from 'solid-js';
 import styles from './Anchored.module.css';
+import { clamp } from '../../shared/numbers';
 
 /**
  * A panel that Infinite Painter opens from a button, placed by the button and kept inside the window: `below` hangs
@@ -55,10 +56,6 @@ export function Anchored(props: {
       {props.children}
     </div>
   );
-}
-
-function clamp(value: number, min: number, max: number) {
-  return Math.max(min, Math.min(value, max));
 }
 
 /** CSS pixels between a panel and what it opens from. */

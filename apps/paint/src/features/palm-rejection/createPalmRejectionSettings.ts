@@ -1,25 +1,12 @@
-import { createImmediateSignal } from '../../shared/createImmediateSignal';
+import { createStoredSettings } from '../../shared/createStoredSettings';
 
 /**
  * Palm rejection settings, remembered in `localStorage`; see `createPalmRejection`. Stored values that are missing or
  * invalid take their defaults, and storage failures keep the choices for this session.
  */
 export function createPalmRejectionSettings() {
-  const [, setStored, stored] = createImmediateSignal(read());
-
-  return {
-    settings: stored,
-    /** Changes settings and remembers them. */
-    update(patch: Partial<PalmRejectionSettings>) {
-      const next = { ...stored(), ...patch };
-      setStored(next);
-      try {
-        localStorage.setItem(storageKey, JSON.stringify(next));
-      } catch {
-        // Keep the choices for this session.
-      }
-    }
-  };
+  const { current: settings, update } = createStoredSettings(storageKey, read());
+  return { settings, update };
 }
 
 /** How touches beside the pen are told from the free hand's. */

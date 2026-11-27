@@ -26,7 +26,7 @@ export function pointFromSv(s: number, v: number, hue: number, radius: number): 
 
 /** Saturation and value at `point`, taken at the nearest point of the triangle when it lies outside. */
 export function svFromPoint(point: Point, hue: number, radius: number): { s: number; v: number } {
-  const [a, b, c] = clampedWeights(point, hue, radius);
+  const [a, b] = clampedWeights(point, hue, radius);
   const v = a + b;
   return { s: v > 1e-6 ? a / v : 0, v: Math.min(1, Math.max(0, v)) };
 }
