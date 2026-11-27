@@ -295,6 +295,19 @@ export function BoardView(props: {
     pending = undefined;
   };
   onCleanup(stopWaiting);
+  /**
+   * Whether a press by `event`'s pointer may start a drag: no other pointer's drag is under way, so a free-hand finger
+   * cannot take over the part the pen carries. Drops the waits a last drag left, which would land on the new one.
+   */
+  const mayStartDrag = (event: PointerEvent) => {
+    const current = untrack(drag);
+    if (current && current.pointer !== event.pointerId) {
+      return false;
+    }
+
+    stopWaiting();
+    return true;
+  };
 
   /** A press waiting to become long enough to open the spawn menu; see `armLongPress`. */
   let press: { pointer: number; start: Point; timer: ReturnType<typeof setTimeout> } | undefined;
@@ -447,7 +460,7 @@ export function BoardView(props: {
           timer: setTimeout(() => {
             pending = undefined;
             const latest = drag();
-            if (latest?.type !== 'panel') {
+            if (latest?.type !== 'panel' || latest.pointer !== current.pointer) {
               return;
             }
 
@@ -513,7 +526,7 @@ export function BoardView(props: {
           timer: setTimeout(() => {
             pending = undefined;
             const latest = drag();
-            if (latest?.type === 'part') {
+            if (latest?.type === 'part' && latest.pointer === current.pointer) {
               setDrag({ ...latest, settled: latest.point, joinedTarget: drop.targetId, hoverTarget: undefined });
             }
           }, joinDelay)
@@ -552,7 +565,7 @@ export function BoardView(props: {
         timer: setTimeout(() => {
           pending = undefined;
           const latest = drag();
-          if (latest?.type === 'part') {
+          if (latest?.type === 'part' && latest.pointer === current.pointer) {
             setDrag({ ...latest, settled: latest.point, joinedTarget: drop.targetId, hoverTarget: undefined });
           }
         }, reorderDelay)
@@ -1348,6 +1361,10 @@ export function BoardView(props: {
       pressed?: string;
     } = {}
   ) {
+    if (!mayStartDrag(event)) {
+      return;
+    }
+
     event.preventDefault();
     const element = event.currentTarget as Element;
     const rect = element.getBoundingClientRect();
@@ -1400,6 +1417,10 @@ export function BoardView(props: {
   }
 
   function startResize(event: PointerEvent, panel: string, id: string, span: Span) {
+    if (!mayStartDrag(event)) {
+      return;
+    }
+
     event.preventDefault();
     setDrag({
       type: 'resize',
@@ -1419,6 +1440,10 @@ export function BoardView(props: {
    * kept as its `offset`. An empty panel stays.
    */
   function startOwnedDrag(event: PointerEvent, panel: Panel, origin: Point) {
+    if (!mayStartDrag(event)) {
+      return;
+    }
+
     const host = visible().find((entry) => entry.panel.parts.some((part) => part.id === panel.owner));
     const anchor = host?.panel.parts.find((part) => part.id === panel.owner);
     const point = { x: event.clientX, y: event.clientY };
@@ -1450,6 +1475,10 @@ export function BoardView(props: {
 
   /** Moves a free plate from its grip, from its rim, or when carrying a single-part / whole-panel selection in Edit. */
   function startPanelDrag(event: PointerEvent, panel: Panel, origin: Point, tappedPartId?: string) {
+    if (!mayStartDrag(event)) {
+      return;
+    }
+
     event.preventDefault();
     const point = { x: event.clientX, y: event.clientY };
     const pressed = toView(point);
@@ -1474,6 +1503,10 @@ export function BoardView(props: {
    * the whole panel when the selection covers all parts of one free panel), elsewhere it drags a selection band.
    */
   function pressBoard(event: PointerEvent) {
+    if (!mayStartDrag(event)) {
+      return;
+    }
+
     const at = toView({ x: event.clientX, y: event.clientY });
     const rect = boardSelectionRect();
     if (rect && overlap({ left: at.x, top: at.y, width: 1, height: 1 }, rect) > 0) {

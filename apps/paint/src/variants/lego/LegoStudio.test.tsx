@@ -2292,3 +2292,33 @@ it('builds the prototype layer model only for a board that shows the prototype s
   mount();
   expect(wiring.mockLayerModels).toBe(1);
 });
+
+it("keeps the pen's carried part when a finger presses another part mid-drag", () => {
+  storeParts(['action:undo', 'action:redo']);
+  mount();
+  enterEdit();
+  const carried = document.querySelector<HTMLElement>('[data-part="test-0"]')!;
+  carried.getBoundingClientRect = () => new DOMRect(12, 12, 44, 28);
+  const by = (target: EventTarget, type: string, id: number, kind: string, x: number, y: number) => {
+    const event = new MouseEvent(type, { clientX: x, clientY: y, bubbles: true, cancelable: true });
+    Object.defineProperties(event, { pointerId: { value: id }, pointerType: { value: kind } });
+    target.dispatchEvent(event);
+    flush();
+  };
+  by(carried, 'pointerdown', 1, 'pen', 20, 20);
+  // Below the parts, left of the finger, so the default left-hand palm rejection lets the finger through.
+  by(window, 'pointermove', 1, 'pen', 10, 400);
+  // The board shows the panel without the carried part now, the touched part in a new element.
+  const touchedNow = document.querySelector<HTMLElement>('[data-part="test-1"]')!;
+  touchedNow.getBoundingClientRect = () => new DOMRect(12, 12, 44, 28);
+  by(touchedNow, 'pointerdown', 2, 'touch', 20, 20);
+  by(window, 'pointermove', 2, 'touch', 600, 300);
+  by(window, 'pointerup', 2, 'touch', 600, 300);
+  by(window, 'pointermove', 1, 'pen', 500, 500);
+  by(window, 'pointerup', 1, 'pen', 500, 500);
+  const panels: { id: string; parts: { id: string }[] }[] = JSON.parse(localStorage.getItem('paint.lego')!).board
+    .panels;
+  const home = (id: string) => panels.find((panel) => panel.parts.some((part) => part.id === id))?.id;
+  expect(home('test-1')).toBe('test-panel');
+  expect(home('test-0')).not.toBe('test-panel');
+});
