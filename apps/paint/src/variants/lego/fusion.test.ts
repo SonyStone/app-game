@@ -124,6 +124,11 @@ it('gives every registered kind a group', () => {
   }
 });
 
+it('fuses Local undo with Undo and Redo, not with the drawing tools', () => {
+  expect(partGroup('action:local-undo')).toBe(partGroup('action:undo'));
+  expect(partGroup('action:local-undo')).not.toBe(partGroup('action:eraser'));
+});
+
 it('squares a plate pushed against the screen, and the parts along that side of it, as the edge runs straight on', () => {
   const view = { width: 1000, height: 800 };
   expect(joinsAttribute(panelEdges({ left: 900, top: 300, width: 100, height: 200 }, view))).toBe('right');
