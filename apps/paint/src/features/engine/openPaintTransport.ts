@@ -76,7 +76,13 @@ function openPaintWorker(
   }
 
   const worker = opened.value;
-  const offscreen = canvas.transferControlToOffscreen();
+  let offscreen: OffscreenCanvas;
+  try {
+    offscreen = canvas.transferControlToOffscreen();
+  } catch (cause) {
+    worker.close();
+    return err(engineError('stopped', 'Could not transfer the drawing canvas.', cause));
+  }
   const started = worker.post({ type: 'init', canvas: offscreen, ...init }, [offscreen]);
   if (started.isErr()) {
     worker.close();
