@@ -132,7 +132,11 @@ test('resource transport preserves export bytes and final disposal terminates th
   const pixels = new Uint8Array([1, 2, 3, 4]);
   connection.update({ ...configuration, resources: [{ id: 'tip', width: 2, height: 2, format: 'r8unorm', pixels }] });
   await vi.advanceTimersByTimeAsync(16);
-  expect(worker.postMessage.mock.calls[0]).toHaveLength(1);
+  expect(worker.postMessage.mock.calls[0]).toHaveLength(2);
+  image(worker);
+  connection.begin([point]);
+  await vi.advanceTimersByTimeAsync(16);
+  expect(worker.postMessage.mock.calls.at(-1)).toEqual([expect.objectContaining({ uploads: [] }), []]);
   expect(pixels).toEqual(new Uint8Array([1, 2, 3, 4]));
   image(worker);
   connection.dispose();
@@ -147,6 +151,38 @@ test('worker failures report the reason without a CPU stroke fallback', async ()
   connection.update(configuration);
   await vi.advanceTimersByTimeAsync(16);
   worker.onerror?.({ message: 'WebGPU is unavailable.' });
+  await vi.advanceTimersByTimeAsync(16);
+  worker.onerror?.({ message: 'WebGPU is unavailable.' });
   expect(canvas.dataset).toMatchObject({ previewState: 'error', previewReason: 'WebGPU is unavailable.' });
-  expect(worker.terminate).toHaveBeenCalledOnce();
+  expect(worker.terminate).toHaveBeenCalledTimes(2);
+});
+
+test('replays the sample once after timeout and accepts fresh demand after retry exhaustion', async () => {
+  const { worker, connection, canvas } = setup();
+  connection.update(configuration);
+  await vi.advanceTimersByTimeAsync(30032);
+  expect(worker.postMessage).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(60000);
+  expect(worker.postMessage).toHaveBeenCalledTimes(2);
+  expect(canvas.dataset).toMatchObject({ previewState: 'error' });
+  connection.update(configuration);
+  await vi.advanceTimersByTimeAsync(16);
+  expect(worker.postMessage).toHaveBeenCalledTimes(3);
+});
+
+test('presents a cached bitmap without encoding it again', async () => {
+  const cache = await import('./thumbnailCache');
+  vi.spyOn(cache, 'thumbnailKey').mockResolvedValue('key');
+  vi.spyOn(cache, 'readThumbnail').mockResolvedValue(new Blob());
+  const store = vi.spyOn(cache, 'storeThumbnail').mockImplementation(() => {});
+  vi.stubGlobal('createImageBitmap', async () => bitmap());
+  try {
+    const { connection, present } = setup();
+    connection.update({ ...configuration, thumbnail: true });
+    await vi.advanceTimersByTimeAsync(16);
+    expect(present).toHaveBeenCalledOnce();
+    expect(store).not.toHaveBeenCalled();
+  } finally {
+    vi.restoreAllMocks();
+  }
 });

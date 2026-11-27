@@ -170,6 +170,9 @@ export function createPreviewRuntime(rendererFactory = createPaintRenderer) {
         }
         return { type: 'image', id: job.id, bitmap, renderMs: performance.now() - start, idle };
       } catch (error) {
+        if (lost) {
+          return { type: 'error', id: job.id, message: lost, lost: true };
+        }
         close();
         return { type: 'error', id: job.id, message: error instanceof Error ? error.message : String(error) };
       }

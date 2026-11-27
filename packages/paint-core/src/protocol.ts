@@ -182,6 +182,8 @@ export type PaintEvent =
       type: 'frame';
       /** Original input-clock timestamp of the last fully processed sample batch, if any. */
       processedInputTime?: number;
+      /** Main-thread event timestamp of the oldest new input consumed for this frame. */
+      oldestInputTime?: number;
       /** Original input-clock timestamp of the newest received sample, including queued work. */
       receivedInputTime?: number;
       /** CPU time submitting this frame, excluding queue completion. */
