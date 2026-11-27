@@ -3,6 +3,7 @@ import { normalizeStrokeSettings } from '@app-game/paint-core/strokeSettings';
 import { onCleanup } from 'solid-js';
 import { brushError, type PaintError } from '../../shared/errors';
 import type { BrushPreset } from './brushPresets';
+import { idbRequest } from '@app-game/paint-core/idbRequest';
 
 /**
  * Stores the user's brush presets and the brush tool state in IndexedDB. Preset settings and their images are stored
@@ -39,7 +40,7 @@ export function createBrushStorage(options: {
     /** The last written tool state, or `undefined`. Callers validate it: it may come from an older Paint. */
     readState(): Promise<unknown> {
       return read('Saved brush settings could not be read.', undefined, (database) =>
-        request(database.transaction('state').objectStore('state').get(stateKey))
+        idbRequest<unknown>(database.transaction('state').objectStore('state').get(stateKey))
       );
     },
     /** Replaces the stored tool state; a write still waiting in the queue takes the newer value instead. */
@@ -59,14 +60,14 @@ export function createBrushStorage(options: {
     /** One stored preset, without reading any image; `undefined` when it does not exist. */
     readPreset(id: string): Promise<StoredPreset | undefined> {
       return read('A saved brush could not be read.', undefined, async (database) => {
-        const record = await request(database.transaction('presets').objectStore('presets').get(id));
+        const record = await idbRequest<unknown>(database.transaction('presets').objectStore('presets').get(id));
         return isStoredPreset(record) ? restorePreset(record) : undefined;
       });
     },
     /** Every stored preset in creation order, without reading any image. */
     readPresets(): Promise<StoredPreset[]> {
       return read('Saved brushes could not be read.', [], async (database) => {
-        const records = await request<unknown[]>(database.transaction('presets').objectStore('presets').getAll());
+        const records = await idbRequest<unknown[]>(database.transaction('presets').objectStore('presets').getAll());
         return records
           .filter(isStoredPreset)
           .map(restorePreset)
@@ -77,7 +78,7 @@ export function createBrushStorage(options: {
     readResources(ids: readonly string[]): Promise<BrushResource[] | undefined> {
       return read('Brush images could not be read.', undefined, async (database) => {
         const store = database.transaction('resources').objectStore('resources');
-        const resources = await Promise.all(ids.map((id) => request<unknown>(store.get(id))));
+        const resources = await Promise.all(ids.map((id) => idbRequest<unknown>(store.get(id))));
         return resources.every(isResource) ? resources : undefined;
       });
     },
@@ -93,7 +94,7 @@ export function createBrushStorage(options: {
       let current = true;
       const committed = await write(['presets', 'resources'], async (transaction) => {
         const presets = transaction.objectStore('presets');
-        const old = await request<unknown>(presets.get(preset.id));
+        const old = await idbRequest<unknown>(presets.get(preset.id));
         if (
           legacy &&
           (!isStoredPreset(old) ||
@@ -132,7 +133,7 @@ export function createBrushStorage(options: {
     deletePreset(id: string) {
       void write(['presets', 'resources'], async (transaction) => {
         const presets = transaction.objectStore('presets');
-        const deleted = await request<unknown>(presets.get(id));
+        const deleted = await idbRequest<unknown>(presets.get(id));
         presets.delete(id);
         await releaseUnused(transaction, deleted);
       });
@@ -230,17 +231,10 @@ function openDatabase(name: string): Promise<IDBDatabase> {
     database.createObjectStore('resources');
     database.createObjectStore('state');
   };
-  return request<IDBDatabase>(opening).then((database) => {
+  return idbRequest<IDBDatabase>(opening).then((database) => {
     // Another tab upgrading the schema must not wait for this one.
     database.onversionchange = () => database.close();
     return database;
-  });
-}
-
-function request<T>(pending: IDBRequest): Promise<T> {
-  return new Promise((resolve, reject) => {
-    pending.onsuccess = () => resolve(pending.result as T);
-    pending.onerror = () => reject(pending.error);
   });
 }
 
@@ -297,7 +291,7 @@ async function releaseUnused(transaction: IDBTransaction, deleted: unknown, repl
   if (!discarded.length) {
     return;
   }
-  const remaining = await request<unknown[]>(transaction.objectStore('presets').getAll());
+  const remaining = await idbRequest<unknown[]>(transaction.objectStore('presets').getAll());
   const used = new Set(remaining.filter(isStoredPreset).flatMap(storedImages));
   for (const resource of discarded) {
     if (!used.has(resource)) {
