@@ -571,11 +571,16 @@ export function PartTile(props: {
             inert
           >
             <PickerScale value={scale}>
-              <div class={styles.content}>
-                <Show when={props.kind !== 'floating'} fallback={<span class={styles.floatingSample} />}>
-                  <PartFrame mode="preview" kind={props.kind} span={span()} look={look()} onPopup={() => {}} />
-                </Show>
-              </div>
+              <Show when={props.kind !== 'floating'} fallback={<span class={styles.floatingSample} />}>
+                <PartFrame
+                  class={styles.content}
+                  mode="preview"
+                  kind={props.kind}
+                  span={span()}
+                  look={look()}
+                  onPopup={() => {}}
+                />
+              </Show>
             </PickerScale>
           </div>
         </div>
@@ -729,17 +734,16 @@ export function BlockView(props: { parts: readonly Part[]; immediate?: boolean }
             height: `${grid.length(part().span.rows)}px`
           }}
         >
-          <div class={styles.content} inert>
-            <PartFrame
-              mode="preview"
-              immediate={props.immediate}
-              kind={part().kind}
-              missing={!!part()[partData]?.invalid}
-              span={part().span}
-              look={lookOf(part(), grid.room(part().span))}
-              onPopup={() => {}}
-            />
-          </div>
+          <PartFrame
+            class={styles.content}
+            mode="preview"
+            immediate={props.immediate}
+            kind={part().kind}
+            missing={!!part()[partData]?.invalid}
+            span={part().span}
+            look={lookOf(part(), grid.room(part().span))}
+            onPopup={() => {}}
+          />
         </div>
       )}
     </For>

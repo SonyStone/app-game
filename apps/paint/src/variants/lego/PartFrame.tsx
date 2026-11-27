@@ -36,6 +36,11 @@ export function PartFrame(props: {
   /** The name the part shows in place of its own; see `PartBinding`'s `label`. */
   label?: string;
   onDone?: () => void;
+  /**
+   * More classes for the host, such as `.content`, with which the frame itself fills its tile edge to edge instead of
+   * sitting in a wrapper that does.
+   */
+  class?: string;
   children?: JSX.Element;
 }) {
   const grid = useGrid();
@@ -44,7 +49,7 @@ export function PartFrame(props: {
   return (
     <div
       ref={setElement}
-      class={styles.partFrame}
+      class={[styles.partFrame, props.class]}
       data-part-kind={props.kind}
       data-mode={props.mode ?? 'live'}
       inert={props.mode === 'edit' || props.mode === 'preview' || undefined}

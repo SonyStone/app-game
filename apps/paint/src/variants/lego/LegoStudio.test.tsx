@@ -1200,7 +1200,7 @@ it("lays the grid out anew at once as Options' grid size changes, and keeps the 
   const sample = sheet.querySelector<HTMLElement>('[data-grid-sample]')!;
   expect(sample.querySelectorAll('[data-part-kind]')).toHaveLength(7);
   const sampleWidth = () =>
-    (sample.querySelector('[data-part-kind="value:size"]')!.parentElement!.parentElement as HTMLElement).style.width;
+    (sample.querySelector('[data-part-kind="value:size"]')!.parentElement as HTMLElement).style.width;
   expect(sampleWidth()).toBe(`${createGrid(() => defaultCell).length(4)}px`);
 
   typeValue(setting, '40');
