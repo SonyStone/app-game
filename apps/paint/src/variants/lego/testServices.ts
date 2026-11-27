@@ -113,7 +113,6 @@ export function createTestServices() {
       choose: vi.fn(async () => {})
     },
     transform: { active: () => false, toggle: vi.fn() },
-    selection: { selected: () => false },
     layers: {
       wantThumbnails: vi.fn(() => vi.fn()),
       thumbnail: vi.fn(() => undefined),
