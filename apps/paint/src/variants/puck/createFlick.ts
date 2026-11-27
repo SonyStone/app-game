@@ -82,9 +82,6 @@ export function createFlick(options: {
   };
 }
 
-/** The flick of the opening press; see `createFlick`. */
-export type Flick = ReturnType<typeof createFlick>;
-
 /** How far the press must move before it points at a button, and before Pan, Zoom or Rotate take over. */
 const deadZone = 22;
 const reach = 62;

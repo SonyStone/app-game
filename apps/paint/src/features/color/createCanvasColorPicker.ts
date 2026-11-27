@@ -164,9 +164,6 @@ export function createCanvasColorPicker(options: {
   }
 }
 
-/** The canvas color picker. */
-export type CanvasColorPicker = ReturnType<typeof createCanvasColorPicker>;
-
 /**
  * A pick being previewed: the sampled point in CSS pixels of the canvas, the color there (`undefined` until the first
  * sample arrives, `null` where the sampled layer has no paint), the current color it would replace, the side of the

@@ -1,7 +1,6 @@
 import { TILE_SIZE, type Sample, type Dab } from '@app-game/abr-paint/input';
 export { TILE_SIZE, type Sample, type Dab } from '@app-game/abr-paint/input';
 import type { ColorMixing } from '@app-game/abr-brush/effects';
-import type { Point } from './camera';
 import type { BrushEngineSelection } from './composition/defineBrushEngine';
 import { defaultStrokeSettings, type StrokeSettings } from './strokeSettings';
 

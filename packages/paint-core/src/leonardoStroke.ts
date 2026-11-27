@@ -1,19 +1,8 @@
-import { createStrokeSampler, type Brush, type Dab, type Sample } from './brush';
+import type { Brush, Sample } from './brush';
 import { createCubicStroke } from './cubicStroke';
 import { predictedTail } from './strokePrediction';
 import type { StrokeProcessor } from './strokeProcessors';
 import { normalizeStrokeSettings, type StrokeSettings } from './strokeSettings';
-
-/** Compatibility round-brush adapter; the sample processor can also feed other brush engines. */
-export function createLeonardoStroke(brush: Brush, zoom = 1) {
-  const processor = createLeonardoProcessor(brush, zoom);
-  const sampler = createStrokeSampler(brush);
-  return {
-    add: (samples: readonly Sample[]): Dab[] => sampler.add(processor.add(samples)),
-    preview: (): Dab[] => sampler.preview(processor.preview()),
-    finish: (): Dab[] => sampler.add(processor.finish())
-  };
-}
 
 /** Researched pressure filter and cubic curve, independent of stamp placement and rasterization. */
 export function createLeonardoProcessor(brush: Brush, zoom = 1): StrokeProcessor {
