@@ -1,6 +1,6 @@
 import { Show } from 'solid-js';
+import { PopoverHeader } from '../../shared/ui/PopoverHeader';
 import menu from './menu.module.css';
-import { PopoverHeader } from './Popover';
 
 /**
  * What the Gallery button opens in this variant. Paint keeps one drawing rather than a gallery, so the popover holds

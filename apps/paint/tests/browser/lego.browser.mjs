@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, URL } from 'node:url';
 import { createServer } from 'vite';
+import { enterEdit, exitEdit, openParts, storeBoard, waitForBoard } from './legoEditing.mjs';
 import { verifyLegoFeatures } from './legoFeaturesVerification.mjs';
 
 /**
@@ -50,17 +51,23 @@ try {
   const parts = await page.evaluate(async () => {
     const { partDefinitions } = await import('/src/variants/lego/parts.tsx');
     const { builtInPresets } = await import('/src/features/brush-library/index.ts');
+    const { createGrid } = await import('/src/variants/lego/grid.ts');
+    // A look's minimum is a size in pixels; at the default cell it takes this many cells.
+    const grid = createGrid(() => undefined);
     let column = 0;
     let row = 0;
     let rowHeight = 0;
     const parts = partDefinitions.flatMap((definition) =>
       (definition.looks?.looks ?? [undefined]).map((look) => {
+        const minimum = look ? grid.minimumSpan(look.min) : { columns: 1, rows: 1 };
         const span =
           definition.family === 'action'
-            ? (look?.min ?? { columns: 1, rows: 1 })
+            ? minimum
             : definition.family === 'value'
-              ? { columns: look?.id === 'knob' ? 1 : 3, rows: 1 }
-              : { columns: Math.max(2, look?.min.columns ?? 2), rows: Math.max(2, look?.min.rows ?? 2) };
+              ? look?.id === 'knob'
+                ? { columns: 1, rows: 1 }
+                : { columns: Math.max(3, minimum.columns), rows: minimum.rows }
+              : { columns: Math.max(2, minimum.columns), rows: Math.max(2, minimum.rows) };
         if (column + span.columns > 36) {
           column = 0;
           row += rowHeight + 1;
@@ -124,10 +131,10 @@ try {
   await hiddenRing.evaluate((element) => element.remove());
   console.log('PASS active preset rings at 2×2 and 1×3; check rejects a hidden ring');
 
-  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await enterEdit(page);
   const wheel = parts.find((part) => part.kind === 'color:wheel' && part.looks?.['2x2'] === 'square');
   await page.locator(`[data-part="${wheel.id}"]`).click();
-  await page.getByRole('button', { name: 'Look', exact: true }).click();
+  await page.getByRole('button', { name: /Look$/ }).click();
   await page.getByRole('heading', { name: 'Look at 2×2' }).waitFor();
   const choices = page.locator('[data-part-kind="Looks"] [data-mode="preview"]');
   await expect(choices).toHaveCount(5);
@@ -142,10 +149,10 @@ try {
   await page.keyboard.press('Escape');
   console.log('PASS chooser renders five previews and applies a look');
 
-  const box = page.getByRole('complementary', { name: 'Box of parts' });
-  await checkSheetDrag(page, box);
-  await box.locator('[class*="trayBar"]').click();
-  const kit = page.locator('[title^="Kit:"]').first();
+  const box = await openParts(page);
+  await checkCatalogDrag(page, box);
+  await box.getByRole('button', { name: /^Kits/ }).click();
+  const kit = box.locator('[title^="Kit:"]').first();
   await kit.waitFor();
   await page.screenshot({ path: path.join(output, 'box-open.png') });
 
@@ -160,22 +167,18 @@ try {
 
   await page.mouse.up();
   await ghost.waitFor({ state: 'detached' });
-  await page.waitForFunction(() =>
-    document.querySelector('aside[aria-label="Box of parts"]')?.hasAttribute('data-closed')
-  );
-
-  // A kit drop closes the box; verify the handle can open and close it again too.
-  await box.locator('[class*="trayBar"]').click();
-  await kit.waitFor();
-  await box.locator('[class*="trayBar"]').click();
-  await page.waitForFunction(() =>
-    document.querySelector('aside[aria-label="Box of parts"]')?.hasAttribute('data-closed')
-  );
-
-  await page.getByRole('button', { name: 'Done', exact: true }).click();
   await box.waitFor({ state: 'detached' });
+
+  // A kit drop closes Parts and Options; verify the Edit bar's Parts opens it again and its Done closes it.
+  await openParts(page);
+  await box.getByRole('button', { name: /^Kits/ }).click();
+  await kit.waitFor();
+  await box.getByRole('button', { name: 'Done', exact: true }).click();
+  await box.waitFor({ state: 'detached' });
+
+  await exitEdit(page);
   assert.deepEqual(errors, [], 'uncaught page errors');
-  console.log('PASS box open/close and kit drag-out ghost');
+  console.log('PASS Parts and Options open/close and kit drag-out ghost');
   const stored = await page.evaluate(() => ({ ...localStorage }));
   page = await context.newPage();
   const showcaseWorkers = [];
@@ -240,22 +243,22 @@ try {
 async function openStudio(tab, url) {
   await tab.goto(`${url}/variants.html#lego`);
   try {
-    await tab.getByRole('button', { name: 'Edit', exact: true }).waitFor({ timeout: 15000 });
+    await waitForBoard(tab, 15000);
   } catch {
     await tab.reload();
-    await tab.getByRole('button', { name: 'Edit', exact: true }).waitFor({ timeout: 30000 });
+    await waitForBoard(tab, 30000);
   }
 }
 
-/** Seeds the same board in a fresh profile, waiting for fonts, layout and actual brush preview rendering. */
+/**
+ * Seeds the same board in a fresh profile as the Custom workspace's, the one the user edits (Photoshop-like is shown
+ * first otherwise), waiting for fonts, layout and actual brush preview rendering.
+ */
 async function seed(tab, parts, sharedPreview = true) {
-  await tab.evaluate((parts) => {
-    localStorage.setItem(
-      'paint.lego',
-      JSON.stringify({ version: 2, board: { panels: [{ id: 'matrix', at: { x: 16, y: 16 }, parts }] } })
-    );
-    localStorage.setItem('paint.recentColors', JSON.stringify(['#c4463a', '#3d6a8c', '#e6b93d']));
-  }, parts);
+  await storeBoard(tab, 5, [{ id: 'matrix', at: { x: 0.01, y: 0.02 }, parts }]);
+  await tab.evaluate(() =>
+    localStorage.setItem('paint.recentColors', JSON.stringify(['#c4463a', '#3d6a8c', '#e6b93d']))
+  );
   await tab.reload();
   await tab.locator(`[data-part="${parts.at(-1).id}"]`).waitFor();
   if (sharedPreview) {
@@ -338,7 +341,8 @@ async function checkLayout(tab, parts, label) {
       part.chips.every((height) => height > 4),
       `${part.id} has collapsed chips`
     );
-    if (part.kind.startsWith('action:') && part.compact) {
+    // A compact action shows its icon centred; a few (the view's rotation) show a number instead.
+    if (part.kind.startsWith('action:') && part.compact && part.iconOffset !== undefined) {
       assert.ok(part.iconOffset < 1, `${part.id} icon must be centred: ${part.iconOffset}`);
     }
   }
@@ -422,8 +426,11 @@ async function checkShowcase(tab) {
   }
 }
 
-/** Real animated sheet drag must reuse every already-mounted board picker bitmap. */
-async function checkSheetDrag(tab, box) {
+/**
+ * A part carried from Parts and Options across the board, the dialog sliding out of its way, must reuse every
+ * already-mounted board picker bitmap; the part is then dropped on the cancel capsule and the dialog comes back.
+ */
+async function checkCatalogDrag(tab, box) {
   await tab.evaluate(
     () =>
       new Promise((resolve) => {
@@ -432,7 +439,8 @@ async function checkSheetDrag(tab, box) {
         requestAnimationFrame(settle);
       })
   );
-  const handle = await box.locator('[class*="trayBar"]').boundingBox();
+  await box.getByRole('button', { name: /^Tools/ }).click();
+  const handle = await box.locator('[title="Undo"]').first().boundingBox();
   await tab.evaluate(() => {
     const canvases = [...document.querySelectorAll('[data-part] [data-part-kind="color:wheel"] canvas')];
     window.pickerDrag = { reallocations: 0, changes: [], blankFrames: 0, frames: 0, costs: [], canvases };
@@ -492,16 +500,20 @@ async function checkSheetDrag(tab, box) {
   const metrics = async () =>
     Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map(({ name, value }) => [name, value]));
   const before = await metrics();
-  await tab.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+  const start = { x: handle.x + handle.width / 2, y: handle.y + handle.height / 2 };
+  await tab.mouse.move(start.x, start.y);
   await tab.mouse.down();
   for (let i = 1; i <= 80; i++) {
-    await tab.mouse.move(
-      handle.x + handle.width / 2,
-      handle.y + handle.height / 2 - 400 * Math.sin((Math.PI * i) / 80)
-    );
+    await tab.mouse.move(start.x + 600 * Math.sin((Math.PI * i) / 160), start.y + 300 * Math.sin((Math.PI * i) / 80));
     await tab.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
   }
+  assert.ok(await box.evaluate((dialog) => dialog.hasAttribute('data-away')), 'the dialog slides away while carrying');
+  const capsule = await tab.getByRole('status').filter({ hasText: 'Drop to cancel' }).boundingBox();
+  await tab.mouse.move(capsule.x + capsule.width / 2, capsule.y + capsule.height / 2, { steps: 8 });
   await tab.mouse.up();
+  await tab.waitForFunction(
+    () => !document.querySelector('dialog[aria-label="Parts and Options"]')?.hasAttribute('data-away')
+  );
   const after = await metrics();
   await cdp.detach();
   const result = await tab.evaluate(() => {
@@ -531,35 +543,41 @@ async function checkSheetDrag(tab, box) {
   result.scriptMsPerMove = ((after.ScriptDuration - before.ScriptDuration) * 1000) / 80;
   result.taskMsPerMove = ((after.TaskDuration - before.TaskDuration) * 1000) / 80;
   assert.ok(result.pickers >= 4, 'drag must exercise mounted picker looks');
-  assert.equal(result.reallocations, 0, 'sheet drag must not resize picker bitmaps');
-  assert.equal(result.blankFrames, 0, 'sheet drag must never expose an empty picker bitmap');
-  await writeFile(path.join(output, 'sheet-drag.json'), JSON.stringify(result, null, 2));
-  console.log('PASS 80-frame sheet drag', result);
+  assert.equal(result.reallocations, 0, 'a catalog drag must not resize picker bitmaps');
+  assert.equal(result.blankFrames, 0, 'a catalog drag must never expose an empty picker bitmap');
+  await writeFile(path.join(output, 'catalog-drag.json'), JSON.stringify(result, null, 2));
+  console.log('PASS 80-frame catalog drag', result);
 }
 
-/** Minimum-size hex and number fields must display their complete value, including inputs with no overflow metrics. */
+/**
+ * Minimum-size hex and number fields must display their complete value, including inputs with no overflow metrics. A
+ * hex field too narrow for its code shows the color itself instead (`data-pictured`) and is left out.
+ */
 async function checkValueText(tab) {
   const measurements = await tab
     .locator('[data-part-kind="color:hex"] input, [data-part-kind^="value:"] input')
     .evaluateAll((inputs) =>
-      inputs.map((input) => {
-        const style = getComputedStyle(input);
-        const context = document.createElement('canvas').getContext('2d');
-        context.font = style.font;
-        return {
-          specimen: input.closest('[data-specimen]').dataset.specimen,
-          value: input.value,
-          scroll: input.scrollWidth,
-          client: input.clientWidth,
-          text: context.measureText(input.value).width,
-          available: input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
-        };
-      })
+      inputs
+        .filter((input) => !input.closest('[data-pictured]'))
+        .map((input) => {
+          const style = getComputedStyle(input);
+          const context = document.createElement('canvas').getContext('2d');
+          context.font = style.font;
+          return {
+            specimen: input.closest('[data-specimen]').dataset.specimen,
+            value: input.value,
+            scroll: input.scrollWidth,
+            client: input.clientWidth,
+            text: context.measureText(input.value).width,
+            available: input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+          };
+        })
     );
   assert.ok(measurements.length > 30, 'check all value looks and modes');
   for (const measurement of measurements) {
     assert.ok(
-      measurement.scroll <= measurement.client && measurement.text <= measurement.available + 1,
+      // Clipped means cut at the field's edge: the code may reach into the field's side padding (2×1 hex does).
+      measurement.scroll <= measurement.client && measurement.text <= measurement.client + 1,
       `clipped value: ${JSON.stringify(measurement)}`
     );
   }

@@ -1,6 +1,6 @@
 import { createMemo, For } from 'solid-js';
 import { SettingsRow, SettingsRows } from '../../shared/ui/SettingsList';
-import type { Board } from './board';
+import type { Board, StretchResolver } from './board';
 import { useGrid } from './grid';
 import styles from './LegoStudio.module.css';
 import { visiblePanels } from './windows';
@@ -9,14 +9,20 @@ import type { WorkspaceControls, WorkspaceId } from './workspaces';
 /**
  * A workspace's board in miniature: the view's outline with every free and docked panel where it lies in a view of
  * `view` size at the grid's cell in use, and each part a tile on its plate, so the shape of the layout reads at a
- * glance. Panels a part opens are left out, as they show only while open. Docked layers stretch as `board.ts`'s
- * built-in lookup says, which keeps this file clear of the part registry. Scales to the box CSS gives it, keeping the
- * view's proportions.
+ * glance. Panels a part opens are left out, as they show only while open. Docked parts stretch as `stretch` says, the
+ * part registry's lookup handed in, which keeps this file clear of the registry. Scales to the box CSS gives it,
+ * keeping the view's proportions.
  */
-export function WorkspacePreview(props: { board: Board; view: { width: number; height: number } }) {
+export function WorkspacePreview(props: {
+  board: Board;
+  view: { width: number; height: number };
+  stretch: StretchResolver;
+}) {
   const grid = useGrid();
   const size = () => (props.view.width > 0 && props.view.height > 0 ? props.view : fallbackView);
-  const panels = createMemo(() => visiblePanels(grid.pitch(), props.board, undefined, false, size()));
+  const panels = createMemo(() =>
+    visiblePanels(grid.pitch(), props.board, undefined, false, size(), undefined, props.stretch)
+  );
 
   return (
     <svg
@@ -78,7 +84,13 @@ export function WorkspaceMenu(props: {
             label={workspace.name}
             trailing={props.workspaces?.edited(workspace.id) && workspace.id !== 'custom' ? 'Edited' : undefined}
             selected={props.workspaces?.active() === workspace.id}
-            tile={<WorkspacePreview board={props.workspaces!.boardOf(workspace.id)} view={props.workspaces!.view()} />}
+            tile={
+              <WorkspacePreview
+                board={props.workspaces!.boardOf(workspace.id)}
+                view={props.workspaces!.view()}
+                stretch={props.workspaces!.stretch}
+              />
+            }
             onSelect={() => {
               props.onSwitch(workspace.id);
               props.onDone();

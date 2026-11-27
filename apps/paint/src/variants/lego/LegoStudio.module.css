@@ -776,6 +776,28 @@ a.editButton {
   top: 12px;
 }
 
+/* What a failed region of the editor leaves in its place: its name and a way to retry or out, top center. */
+.failedRegion {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 8px 8px 16px;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--lego-tile);
+  box-shadow: var(--lego-shadow);
+  pointer-events: auto;
+  translate: -50% 0;
+
+  > p {
+    margin: 0;
+  }
+}
+
 /* A round button holding an icon, such as full screen. */
 /* Looks */
 

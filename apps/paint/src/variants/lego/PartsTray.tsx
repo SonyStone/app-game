@@ -3,6 +3,7 @@ import { FaceModeSelect } from '../../features/developer/FaceModeSelect';
 import { editable } from '@app-game/paint-core/input';
 import { createElementSize } from '@solid-primitives/resize-observer';
 import { createEffect, createMemo, createSignal, For, Show, untrack, useContext } from 'solid-js';
+import { capturePointer } from '../../shared/ui/capturePointer';
 import { PickerScale } from '../../shared/ui/createPickerPixels';
 import {
   SettingsBack,
@@ -481,7 +482,11 @@ function WorkspacesSection(props: { workspaces: WorkspaceControls; onEditLayout?
                 onClick={() => props.workspaces.switchTo(workspace.id)}
               >
                 <span class={dialogStyles.workspaceThumb}>
-                  <WorkspacePreview board={props.workspaces.boardOf(workspace.id)} view={props.workspaces.view()} />
+                  <WorkspacePreview
+                    board={props.workspaces.boardOf(workspace.id)}
+                    view={props.workspaces.view()}
+                    stretch={props.workspaces.stretch}
+                  />
                 </span>
                 <span class={dialogStyles.workspaceName}>{workspace.name}</span>
                 <span class={dialogStyles.workspaceMeta}>{active() ? 'Active' : edited() ? 'Edited' : '\u00a0'}</span>
@@ -581,7 +586,7 @@ export function PartTile(props: {
               return;
             }
 
-            capture(event);
+            capturePointer(event);
             props.onLift(event);
           }}
         >
@@ -658,7 +663,7 @@ export function KitTile(props: {
             return;
           }
 
-          capture(event);
+          capturePointer(event);
           props.onLift(event);
         }}
       >
@@ -687,9 +692,14 @@ export function KitTile(props: {
   );
 }
 
-/** A kit of the user's name, which a tap turns into a field to rename it; Enter or leaving it keeps the name. */
+/**
+ * A kit of the user's name, which a tap turns into a field to rename it; Enter or leaving it keeps the name, Escape
+ * keeps the old one.
+ */
 function KitName(props: { name: string; onRename: (name: string) => void }) {
   const [editing, setEditing] = createSignal(false);
+  /** Set by Escape, so the field's blur as it goes keeps nothing; a plain flag, read in the same event. */
+  let cancelled = false;
   const keep = (field: HTMLInputElement) => {
     const name = field.value.trim();
     setEditing(false);
@@ -706,7 +716,10 @@ function KitName(props: { name: string; onRename: (name: string) => void }) {
           type="button"
           class={[styles.trayCaption, styles.kitName]}
           title="Rename"
-          onClick={() => setEditing(true)}
+          onClick={() => {
+            cancelled = false;
+            setEditing(true);
+          }}
         >
           {props.name}
         </button>
@@ -722,11 +735,18 @@ function KitName(props: { name: string; onRename: (name: string) => void }) {
           }
 
           if (event.key === 'Escape') {
+            // Prevented, or the modal dialog takes it as a request to close; the field's blur then keeps nothing.
+            event.preventDefault();
             event.stopPropagation();
+            cancelled = true;
             setEditing(false);
           }
         }}
-        onBlur={(event) => keep(event.currentTarget)}
+        onBlur={(event) => {
+          if (!cancelled) {
+            keep(event.currentTarget);
+          }
+        }}
       />
     </Show>
   );
@@ -841,15 +861,6 @@ const sampleParts: readonly Part[] = [
   { id: 'lasso', kind: 'action:lasso', cell: { column: 3, row: 1 }, span: { columns: 1, rows: 1 } },
   { id: 'fill', kind: 'action:fill', cell: { column: 4, row: 1 }, span: { columns: 1, rows: 1 } }
 ];
-
-/** Captures the press's pointer for its target so moves continue while the dialog slides away. */
-function capture(event: PointerEvent) {
-  try {
-    (event.currentTarget as Element).setPointerCapture(event.pointerId);
-  } catch {
-    // Capture unsupported, as in jsdom; the board still tracks window listeners.
-  }
-}
 
 /** Opens `element` as a modal dialog, or merely open where the environment has no modal dialogs, as jsdom. */
 function showModal(element: HTMLDialogElement) {

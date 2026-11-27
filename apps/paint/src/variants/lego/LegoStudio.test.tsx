@@ -27,8 +27,54 @@ const wiring = vi.hoisted(() => ({
   partMounts: 0,
   colorReads: 0,
   recentInstances: 0,
-  sampleUpdates: vi.fn()
+  sampleUpdates: vi.fn(),
+  mockLayerModels: 0,
+  /** The region whose component throws as it mounts, for the boundary tests. */
+  failing: undefined as 'board' | 'studio' | 'catalog' | undefined
 }));
+
+/** Replaces `name` of `module` with a stand-in that throws while `wiring.failing` is `region`. */
+function failingIn<T extends Record<string, unknown>>(
+  actual: T,
+  name: keyof T & string,
+  region: typeof wiring.failing
+) {
+  const component = actual[name] as (props: unknown) => unknown;
+  return {
+    ...actual,
+    [name]: (props: unknown) => {
+      if (wiring.failing === region) {
+        throw new Error(`${name} failed in the test`);
+      }
+
+      return component(props);
+    }
+  };
+}
+
+vi.mock('./layersPrototype/mockLayers', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./layersPrototype/mockLayers')>();
+  return {
+    ...actual,
+    createMockLayers: () => {
+      wiring.mockLayerModels += 1;
+      return actual.createMockLayers();
+    }
+  };
+});
+vi.mock('./BoardView', async (importOriginal) =>
+  failingIn(await importOriginal<typeof import('./BoardView')>(), 'BoardView', 'board')
+);
+vi.mock('./PartsTray', async (importOriginal) =>
+  failingIn(await importOriginal<typeof import('./PartsTray')>(), 'PartsTray', 'catalog')
+);
+vi.mock('../../features/brush/BrushStudioDialog', async (importOriginal) =>
+  failingIn(
+    await importOriginal<typeof import('../../features/brush/BrushStudioDialog')>(),
+    'BrushStudioDialog',
+    'studio'
+  )
+);
 
 // Keep the real session and its signal setters; only replace the GPU transport unavailable in jsdom.
 vi.mock('../../features/session', async (importOriginal) => {
@@ -120,6 +166,8 @@ beforeEach(() => {
   wiring.partMounts = 0;
   wiring.colorReads = 0;
   wiring.recentInstances = 0;
+  wiring.failing = undefined;
+  wiring.mockLayerModels = 0;
   wiring.sampleUpdates.mockClear();
   vi.stubGlobal(
     'IntersectionObserver',
@@ -569,8 +617,14 @@ it('a studio row and the board part of one setting are the same control and show
 
 it("lifts a part of the setting by its studio row's grip onto the board, out of the studio's way, without Edit", () => {
   storeParts(['action:brush-editor']);
-  // A full-screen layout, so the board maps the drop to a place on it.
-  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1024, 768));
+  // A full-screen layout, so the board maps the drop to a place on it; the cancel capsule along the top.
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    if (this.getAttribute('role') === 'status' && this.textContent?.includes('Drop to')) {
+      return new DOMRect(400, 14, 220, 44);
+    }
+
+    return new DOMRect(0, 0, 1024, 768);
+  });
   mount(28);
   const dialog = openStudio();
   const grip = dialog.querySelector<HTMLElement>('[aria-label="Put Flow on the board"]')!;
@@ -1633,7 +1687,9 @@ it('opens the Sidebar Parts catalog, moves away on drag, places onto the 1:1 boa
   expect(document.querySelector('[aria-label="Edit layout"]')).not.toBeNull();
 
   // Dragging an existing board part onto the top red "Drop to put away" capsule removes it from the board.
-  const placedRedo = document.querySelector<HTMLElement>('[data-panel] [data-part-kind="action:redo"]')!.closest<HTMLElement>('[data-part]')!;
+  const placedRedo = document
+    .querySelector<HTMLElement>('[data-panel] [data-part-kind="action:redo"]')!
+    .closest<HTMLElement>('[data-part]')!;
   pointer(placedRedo, 'pointerdown', 500, 420);
   pointer(window, 'pointermove', 480, 28);
   expect(document.body.textContent).toContain('Drop to put away');
@@ -1844,7 +1900,13 @@ it('does not trigger board Edit Mode when holding still on a layer tile inside l
     const glowTile = document.querySelector<HTMLElement>('[data-layer-tile="layer-glow"]')!;
     expect(glowTile).not.toBeNull();
 
-    const down = new MouseEvent('pointerdown', { clientX: 20, clientY: 20, button: 0, bubbles: true, cancelable: true });
+    const down = new MouseEvent('pointerdown', {
+      clientX: 20,
+      clientY: 20,
+      button: 0,
+      bubbles: true,
+      cancelable: true
+    });
     Object.defineProperties(down, { pointerId: { value: 7 }, pointerType: { value: 'touch' } });
     glowTile.dispatchEvent(down);
     flush();
@@ -1901,8 +1963,12 @@ it('carries a tall single-part panel past another panel without exploding it, do
     pointer(window, 'pointermove', 490, 290);
     // Target is highlighted for dwell, NOT exploded.
     expect(document.querySelector('[data-panel="target-tools"]')?.hasAttribute('data-join-target')).toBe(true);
-    expect(parseFloat(document.querySelector<HTMLElement>('[data-panel="target-tools"]')!.style.width)).toBe(widthBefore);
-    expect(parseFloat(document.querySelector<HTMLElement>('[data-panel="target-tools"]')!.style.height)).toBe(heightBefore);
+    expect(parseFloat(document.querySelector<HTMLElement>('[data-panel="target-tools"]')!.style.width)).toBe(
+      widthBefore
+    );
+    expect(parseFloat(document.querySelector<HTMLElement>('[data-panel="target-tools"]')!.style.height)).toBe(
+      heightBefore
+    );
 
     // Continue right edge without dwelling -> docks cleanly at right edge; target-tools untouched!
     pointer(window, 'pointermove', 1000, 290);
@@ -2178,4 +2244,109 @@ it('makes every studio row at least a finger high, and its grip as wide', () => 
   const rule = new RegExp(`^\\.studioSetting \\{([\\s\\S]*?)^\\}`, 'm').exec(css)![1]!;
   expect(rule).toMatch(/grid-template-columns: var\(--lego-hit-size\) minmax\(0, 1fr\);/);
   expect(rule).toMatch(/height: max\(var\(--lego-cell\), var\(--lego-hit-size\)\);/);
+});
+
+it('keeps the board working while the brush studio fails, and Close lets it open afresh', () => {
+  storeParts(['action:brush-editor', 'action:undo']);
+  mount();
+  wiring.failing = 'studio';
+  document.querySelector<HTMLButtonElement>('[data-part-kind="action:brush-editor"] button')!.click();
+  flush();
+  expect(document.querySelector('[aria-label="The brush studio failed"]')).not.toBeNull();
+  expect(document.querySelector('[data-part-kind="action:undo"]')).not.toBeNull();
+  wiring.failing = undefined;
+  click('Close');
+  expect(document.querySelector('[aria-label="The brush studio failed"]')).toBeNull();
+  openStudio();
+});
+
+it('keeps the editor when the board fails and brings the board back with Reset layout', () => {
+  storeParts(['action:undo']);
+  wiring.failing = 'board';
+  mount();
+  expect(document.querySelector('[aria-label="The board failed"]')).not.toBeNull();
+  expect(document.querySelector('canvas')).not.toBeNull();
+  wiring.failing = undefined;
+  click('Reset layout');
+  expect(document.querySelector('[aria-label="The board failed"]')).toBeNull();
+  expect(document.querySelector('[data-part-kind="action:brush-editor"]')).not.toBeNull();
+});
+
+it('keeps the board in Edit when Parts and Options fails, showing the failure only while it is open', () => {
+  storeParts(['action:undo']);
+  wiring.failing = 'catalog';
+  mount();
+  expect(document.querySelector('[aria-label="Parts and Options failed"]')).toBeNull();
+  enterEdit();
+  wiring.services!.options.open();
+  flush();
+  expect(document.querySelector('[aria-label="Parts and Options failed"]')).not.toBeNull();
+  expect(document.querySelector('[data-part-kind="action:undo"]')).not.toBeNull();
+  click('Close');
+  expect(document.querySelector('[aria-label="Parts and Options failed"]')).toBeNull();
+  expect(document.querySelector('[aria-label="Edit layout"]')).not.toBeNull();
+});
+
+it('builds the prototype layer model only for a board that shows the prototype strip', () => {
+  storeParts(['action:undo', 'layers:strip']);
+  mount();
+  expect(document.querySelector('[data-part-kind="action:undo"]')).not.toBeNull();
+  expect(wiring.mockLayerModels).toBe(0);
+  dispose?.();
+  dispose = undefined;
+  storePrototypeStrip();
+  mount();
+  expect(wiring.mockLayerModels).toBe(1);
+});
+
+it("keeps the pen's carried part when a finger presses another part mid-drag", () => {
+  storeParts(['action:undo', 'action:redo']);
+  mount();
+  enterEdit();
+  const carried = document.querySelector<HTMLElement>('[data-part="test-0"]')!;
+  carried.getBoundingClientRect = () => new DOMRect(12, 12, 44, 28);
+  const by = (target: EventTarget, type: string, id: number, kind: string, x: number, y: number) => {
+    const event = new MouseEvent(type, { clientX: x, clientY: y, bubbles: true, cancelable: true });
+    Object.defineProperties(event, { pointerId: { value: id }, pointerType: { value: kind } });
+    target.dispatchEvent(event);
+    flush();
+  };
+  by(carried, 'pointerdown', 1, 'pen', 20, 20);
+  // Below the parts, left of the finger, so the default left-hand palm rejection lets the finger through.
+  by(window, 'pointermove', 1, 'pen', 10, 400);
+  // The board shows the panel without the carried part now, the touched part in a new element.
+  const touchedNow = document.querySelector<HTMLElement>('[data-part="test-1"]')!;
+  touchedNow.getBoundingClientRect = () => new DOMRect(12, 12, 44, 28);
+  by(touchedNow, 'pointerdown', 2, 'touch', 20, 20);
+  by(window, 'pointermove', 2, 'touch', 600, 300);
+  by(window, 'pointerup', 2, 'touch', 600, 300);
+  by(window, 'pointermove', 1, 'pen', 500, 500);
+  by(window, 'pointerup', 1, 'pen', 500, 500);
+  const panels: { id: string; parts: { id: string }[] }[] = JSON.parse(localStorage.getItem('paint.lego')!).board
+    .panels;
+  const home = (id: string) => panels.find((panel) => panel.parts.some((part) => part.id === id))?.id;
+  expect(home('test-1')).toBe('test-panel');
+  expect(home('test-0')).not.toBe('test-panel');
+});
+
+it("cancels a part lifted from the studio's row on the top capsule, without Edit", () => {
+  storeParts(['action:brush-editor']);
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    if (this.getAttribute('role') === 'status' && this.textContent?.includes('Drop to')) {
+      return new DOMRect(400, 14, 220, 44);
+    }
+
+    return new DOMRect(0, 0, 1024, 768);
+  });
+  mount(28);
+  const dialog = openStudio();
+  const grip = dialog.querySelector<HTMLElement>('[aria-label="Put Flow on the board"]')!;
+  pointer(grip, 'pointerdown', 20, 200);
+  pointer(grip, 'pointermove', 300, 400);
+  expect(document.body.textContent).toContain('Drop to cancel');
+  pointer(grip, 'pointermove', 480, 28);
+  pointer(grip, 'pointerup', 480, 28);
+  expect(document.querySelector('[data-panel] [data-part-kind="value:brush:flow"]')).toBeNull();
+  expect(dialog.hasAttribute('data-away')).toBe(false);
+  expect(dialog.querySelector('[aria-label="Put Flow on the board"]')).not.toBeNull();
 });

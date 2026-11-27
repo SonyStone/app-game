@@ -100,10 +100,13 @@ export function nameInitials(label: string) {
  * part. It shows while a pen or mouse hovers over the part with no button down (a hovering pen reports as `pen` in
  * Chrome for Android; a finger never hovers), and from a press with any pointer, a finger too, at once on the press,
  * until that pointer lifts or is cancelled. `onPointerDown` must be called from the element's own handler; the lift is
- * heard on the window, so a part that captures the pointer or goes away mid-press still hides its tag.
+ * heard on the window, so a part that captures the pointer or goes away mid-press still hides its tag. A hover also
+ * ends at a pointer event outside the element and when the page loses focus or hides, for a lost `pointerleave`.
  */
 export function createNameTag() {
-  const [hovered, setHovered] = createSignal(false);
+  /** The element the pen or mouse hovers, while the tag shows for a hover. */
+  const [hoverTarget, setHoverTarget] = createSignal<Element>();
+  const hovered = () => hoverTarget() !== undefined;
   const [press, setPress] = createSignal<number>();
   const pressed = () => press() !== undefined;
   const lift = (event: PointerEvent) => {
@@ -113,6 +116,22 @@ export function createNameTag() {
   };
   createEventListener(() => (pressed() ? window : undefined), 'pointerup', lift);
   createEventListener(() => (pressed() ? window : undefined), 'pointercancel', lift);
+  // Chromium can lose a pen's hover (a file chooser or the notification shade over the page) and send no
+  // `pointerleave`: the next pointer event outside the part, or the page losing focus, ends the hover instead.
+  const endHover = () => setHoverTarget(undefined);
+  createEventListener(
+    () => (hovered() ? window : undefined),
+    ['pointermove', 'pointerdown'],
+    (event) => {
+      const target = hoverTarget();
+      if (target && !(event.target instanceof Node && target.contains(event.target))) {
+        endHover();
+      }
+    },
+    { capture: true }
+  );
+  createEventListener(() => (hovered() ? window : undefined), 'blur', endHover);
+  createEventListener(() => (hovered() ? document : undefined), 'visibilitychange', endHover);
 
   return {
     /** Whether the tag shows. */
@@ -123,12 +142,12 @@ export function createNameTag() {
     handlers: {
       onPointerEnter(event: PointerEvent) {
         // A press dragged across from another part is no hover: only one tag shows at a time.
-        if (event.pointerType !== 'touch' && event.buttons === 0) {
-          setHovered(true);
+        if (event.pointerType !== 'touch' && event.buttons === 0 && event.currentTarget instanceof Element) {
+          setHoverTarget(event.currentTarget);
         }
       },
       onPointerLeave() {
-        setHovered(false);
+        endHover();
       }
     }
   };

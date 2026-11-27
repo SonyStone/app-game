@@ -2,6 +2,7 @@
 import { expect } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
+import { catalogTile, enterEdit, exitEdit, openParts, optionsPanel, waitForBoard } from './legoEditing.mjs';
 import { verifyWindowFixes } from './legoWindowFixesVerification.mjs';
 
 /** Exercises real worker-backed LEGO controls and layer gestures in isolated storage. */
@@ -75,25 +76,24 @@ export async function verifyLegoFeatures(browser, url, output, masterUrl) {
 /** Places actual box tiles, draws with symmetry/QuickShape, and opens pressure calibration. */
 async function verifyControls(page, context, url, output) {
   await page.goto(`${url}/variants.html#lego`);
-  await page.getByRole('button', { name: 'Edit', exact: true }).waitFor({ timeout: 60000 });
+  await waitForBoard(page);
   await page.waitForFunction(() => window.paintState?.document.layers.length);
-  await page.getByRole('button', { name: 'Edit', exact: true }).click();
-  const box = page.getByRole('complementary', { name: 'Box of parts' });
+  await enterEdit(page);
+  const box = page.getByRole('dialog', { name: 'Parts and Options' });
   // Each placement closes the sheet. Drag the actual box tiles into free board space.
   for (const [i, title] of ['Symmetry', 'QuickShape', 'Pressure calibration'].entries()) {
     const placed = page.locator(
       `[data-part-kind="action:${['symmetry', 'quickshape', 'pressure'][i]}"][data-mode="edit"]`
     );
     const previous = await placed.count();
-    await box.locator('[class*="trayBar"]').click();
-    const tile = box.locator(`div[title="${title}"]`);
-    await tile.scrollIntoViewIfNeeded();
+    await openParts(page);
+    const tile = await catalogTile(box, title);
     const rect = await tile.boundingBox();
     await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
     await page.mouse.down();
     await page.mouse.move(600 + i * 130, 350, { steps: 16 });
     await page.mouse.up();
-    await expect(box).toHaveAttribute('data-closed', '');
+    await box.waitFor({ state: 'detached' });
     await expect(placed).toHaveCount(previous + 1);
   }
   await page.screenshot({ path: `${output}/features-placed-from-box.png` });
@@ -111,7 +111,7 @@ async function verifyControls(page, context, url, output) {
     assert.ok(part);
   }
 
-  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await exitEdit(page);
   // Compact symmetry toggles the actual document feature and enables the guide.
   await page.locator(`[data-part="${added.symmetry.id}"] button`).click();
   await page.getByLabel('Paint symmetry guide').waitFor();
@@ -162,18 +162,25 @@ async function verifyControls(page, context, url, output) {
   await page.waitForFunction(() => window.paintCommands.some((c) => c.type === 'replace-stroke'));
   await page.screenshot({ path: `${output}/quickshape-stroke.png` });
   await page.locator(`[data-part="${added.pressure.id}"] button`).click();
-  await page.getByRole('dialog', { name: /pressure/i }).waitFor();
+  // Pressure calibration opens the brush studio on its Pen page, where the pen's curve lives; Escape closes it.
+  const studio = page.getByRole('dialog', { name: 'Brush studio' });
+  await studio.locator('[data-pen-pane]').waitFor();
   await page.screenshot({ path: `${output}/pressure-window.png` });
-  await page.locator(`[data-part="${added.pressure.id}"] button`).click();
-  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await studio.waitFor({ state: 'detached' });
+  await enterEdit(page);
   const symmetryPart = page.locator(`[data-part="${added.symmetry.id}"]`);
   await symmetryPart.click({ position: { x: 8, y: 8 } });
+  // Grow it to 3×2, where it has room for its mode chooser (88 × 56 px), by whole cells of the grid in use.
+  const pitch = (await cellSize(page)) + 4;
+  const from = await symmetryPart.boundingBox();
   const corner = await page.getByLabel('Resize', { exact: true }).boundingBox();
+  const grow = { x: 3 * pitch - (from.width + 4), y: 2 * pitch - (from.height + 4) };
   await page.mouse.move(corner.x + corner.width / 2, corner.y + corner.height / 2);
   await page.mouse.down();
-  await page.mouse.move(corner.x + corner.width / 2 + 48, corner.y + corner.height / 2 + 48, { steps: 12 });
+  await page.mouse.move(corner.x + corner.width / 2 + grow.x, corner.y + corner.height / 2 + grow.y, { steps: 12 });
   await page.mouse.up();
-  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await exitEdit(page);
   const modes = symmetryPart.getByRole('combobox', { name: 'Paint symmetry mode' });
   for (const mode of ['off', 'vertical', 'horizontal', 'dual', 'diagonal', 'radial', 'mandala']) {
     await modes.selectOption(mode);
@@ -188,10 +195,15 @@ async function verifyControls(page, context, url, output) {
   await page.waitForFunction(() => document.querySelector('[aria-label="Paint symmetry mode"]').value === 'mandala');
   const caption = symmetryPart.locator('button span');
   assert.equal(await caption.innerText(), 'Symmetry');
-  assert.ok((await modes.boundingBox()).height >= 36, 'symmetry mode touch height');
-  assert.ok(await caption.evaluate((element) => element.scrollWidth <= element.clientWidth), 'mode label fits at 2×2');
+  // The chooser takes a row of the grid less its 4 px insets (`.symmetryPart`), as one-row controls do.
+  const chooserHeight = (await modes.boundingBox()).height;
+  assert.ok(
+    chooserHeight >= (await cellSize(page)) - 9,
+    `symmetry mode touch height: ${chooserHeight}, cell ${await cellSize(page)}`
+  );
+  assert.ok(await caption.evaluate((element) => element.scrollWidth <= element.clientWidth), 'mode label fits at 3×2');
   await page.screenshot({ path: `${output}/symmetry-mode-chooser.png` });
-  console.log('PASS placement, symmetry stroke, QuickShape disabled/enabled held strokes, pressure window');
+  console.log('PASS placement, symmetry stroke, QuickShape disabled/enabled held strokes, pressure on the Pen page');
   await writeFile(
     `${output}/feature-browser-state.json`,
     JSON.stringify(
@@ -206,15 +218,24 @@ async function verifyControls(page, context, url, output) {
   );
 }
 
+/** The grid's cell edge in CSS pixels, as the editor sets it on `--lego-cell`. */
+async function cellSize(page) {
+  return page
+    .locator('[style*="--lego-cell"]')
+    .first()
+    .evaluate((element) => parseFloat(getComputedStyle(element).getPropertyValue('--lego-cell')));
+}
+
 /** Verifies the flat number tile theme against the actual Desktop kit and a 2×1 layer-opacity part. */
 async function verifyNumberTiles(page, url, output) {
   await page.goto(`${url}/variants.html#lego`);
-  await page.getByRole('button', { name: 'Edit', exact: true }).waitFor();
+  await waitForBoard(page);
   await page.evaluate(async () => {
     const { createKits } = await import('/src/variants/lego/kits.ts');
     const kit = createKits()
       .kits()
       .find((kit) => kit.id === 'ready:desktop-color');
+    localStorage.setItem('paint.lego.workspaces', JSON.stringify({ version: 1, active: 'custom' }));
     localStorage.setItem(
       'paint.lego',
       JSON.stringify({
@@ -260,10 +281,11 @@ async function verifyNumberTiles(page, url, output) {
 /** Checks guarded edits, top-layer dismissal, native touch scrolling, resizing and idle-only thumbnails. */
 async function verifyLayers(page, context, url, output) {
   await page.goto(`${url}/variants.html#lego`);
-  await page.getByRole('button', { name: 'Edit', exact: true }).waitFor();
-  await page.evaluate(async () => {
+  await waitForBoard(page);
+  await page.evaluate(async (optionsPanel) => {
     const { layersKit } = await import('/src/variants/lego/layersKit.ts');
     const part = (id, kind, column = 0) => ({ id, kind, cell: { column, row: 0 }, span: { columns: 2, rows: 1 } });
+    localStorage.setItem('paint.lego.workspaces', JSON.stringify({ version: 1, active: 'custom' }));
     localStorage.setItem(
       'paint.lego',
       JSON.stringify({
@@ -301,12 +323,13 @@ async function verifyLayers(page, context, url, output) {
               at: { x: 0, y: 0 },
               window: { name: 'Colors', open: true },
               parts: [part('hex', 'color:hex')]
-            }
+            },
+            optionsPanel
           ]
         }
       })
     );
-  });
+  }, optionsPanel);
   await page.reload();
   const panel = page.locator('[data-panel="layers-panel"]');
   const panelTwo = page.locator('[data-panel="layers-two-panel"]');
@@ -395,7 +418,8 @@ async function verifyLayers(page, context, url, output) {
   await blend.click();
   const menu = page.getByRole('listbox', { name: 'Layer blend modes' });
   await menu.waitFor();
-  assert.equal(await menu.evaluate((e) => e.matches(':popover-open')), true);
+  // The list sits in the picker's top-layer popover.
+  assert.equal(await menu.evaluate((e) => e.closest('[popover]').matches(':popover-open')), true);
   const geometry = await menu.evaluate((e) => {
     const r = e.getBoundingClientRect();
     const tile = document.querySelector('[data-panel="layers-panel"]').getBoundingClientRect();
@@ -496,13 +520,13 @@ async function verifyLayers(page, context, url, output) {
       image.dataset.retained = 'true';
     })
   );
-  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await enterEdit(page);
   assert.deepEqual(await panel.locator('img').evaluateAll((images) => images.map((image) => image.src)), thumbnails);
-  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await exitEdit(page);
   assert.equal(await panel.locator('img:not([data-retained])').count(), 0, 'Edit/Done preserves image nodes');
   assert.deepEqual(await panel.locator('img').evaluateAll((images) => images.map((image) => image.src)), thumbnails);
   await verifyPlateTouch(page, context, panel.locator('[data-part-kind="layers:list"]'));
-  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await enterEdit(page);
   await page
     .locator('div[data-editing]')
     .evaluate((element) => Promise.allSettled(element.getAnimations().map((animation) => animation.finished)));
@@ -519,16 +543,15 @@ async function verifyLayers(page, context, url, output) {
   await page.screenshot({ path: `${output}/floating-layers-edit.png` });
   await expect(page.getByRole('button', { name: 'Make folder', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Make window', exact: true })).toHaveCount(0);
-  const box = page.getByRole('complementary', { name: 'Box of parts' });
-  await box.locator('[class*="trayBar"]').click();
-  const layersKit = box.locator('div[title="Kit: Layers"]');
-  await layersKit.scrollIntoViewIfNeeded();
+  const box = page.getByRole('dialog', { name: 'Parts and Options' });
+  await openParts(page);
+  const layersKit = await catalogTile(box, 'Kit: Layers');
   const kitRect = await layersKit.boundingBox();
   await page.mouse.move(kitRect.x + kitRect.width / 2, kitRect.y + kitRect.height / 2);
   await page.mouse.down();
   await page.mouse.move(860, 80, { steps: 16 });
   await page.mouse.up();
-  await expect(box).toHaveAttribute('data-closed', '');
+  await box.waitFor({ state: 'detached' });
   const placedLayers = await page.evaluate(() =>
     JSON.parse(localStorage.getItem('paint.lego')).board.panels.find(
       (panel) => panel.floating && !['layers-panel', 'layers-two-panel'].includes(panel.id)
@@ -539,9 +562,8 @@ async function verifyLayers(page, context, url, output) {
   await expect(placedKit.locator('[data-floating-grip]')).toBeVisible();
   const kitPlacedRect = await placedKit.boundingBox();
   assert.ok(Math.abs(kitPlacedRect.x - 860) < 130, `Layers kit lands at the drop: ${JSON.stringify(kitPlacedRect)}`);
-  await box.locator('[class*="trayBar"]').click();
-  const windowTile = box.locator('div[title="Floating panel"]');
-  await windowTile.scrollIntoViewIfNeeded();
+  await openParts(page);
+  const windowTile = await catalogTile(box, 'Floating panel');
   const windowRect = await windowTile.boundingBox();
   await page.mouse.move(windowRect.x + windowRect.width / 2, windowRect.y + windowRect.height / 2);
   await page.mouse.down();
@@ -590,15 +612,13 @@ async function verifyLayers(page, context, url, output) {
       )
     )
     .toBe(2);
-  // Moving the part out leaves the empty window available for the next composition.
-  const movedRect = await freeWindow.locator(`[data-part="${addId}"]`).boundingBox();
-  await page.mouse.move(movedRect.x + 20, movedRect.y + 20);
-  await page.mouse.down();
-  await page.mouse.move(1150, 580, { steps: 12 });
-  await page.mouse.up();
+  // Putting the part away leaves the empty window available for the next composition. (Dragging a plate's only part
+  // carries the whole plate, so the part leaves through the selection bar.)
+  await freeWindow.locator(`[data-part="${addId}"]`).click();
+  await page.getByRole('button', { name: 'Put away', exact: true }).click();
   await expect(freeWindow.locator('[data-part]')).toHaveCount(0);
   await expect(freeWindow).toContainText('Drop parts here');
-  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await exitEdit(page);
   await expect(freeWindow).not.toContainText('Drop parts here');
   await freeWindow
     .locator('..')
@@ -817,37 +837,36 @@ async function compareVariantPanels(browser, url, masterUrl, output) {
   }
 }
 
-/** Labels identify the tool while off, with a single mode readout and touch-sized chooser. */
+/** Labels identify the tool while off, with a single mode readout and touch-sized chooser, at the sizes that hold them. */
 async function verifySymmetrySizes(page, url, output) {
   const spans = [
     { columns: 1, rows: 1 },
-    { columns: 2, rows: 1 },
-    { columns: 2, rows: 2 }
+    { columns: 3, rows: 1 },
+    { columns: 3, rows: 2 }
   ];
-  await page.evaluate(
-    (spans) =>
-      localStorage.setItem(
-        'paint.lego',
-        JSON.stringify({
-          version: 2,
-          board: {
-            panels: [
-              {
-                id: 'symmetry-sizes',
-                at: { x: 0.1, y: 0.1 },
-                parts: spans.map((span, i) => ({
-                  id: `symmetry-${i}`,
-                  kind: 'action:symmetry',
-                  cell: { column: i * 3, row: 0 },
-                  span
-                }))
-              }
-            ]
-          }
-        })
-      ),
-    spans
-  );
+  await page.evaluate((spans) => {
+    localStorage.setItem('paint.lego.workspaces', JSON.stringify({ version: 1, active: 'custom' }));
+    localStorage.setItem(
+      'paint.lego',
+      JSON.stringify({
+        version: 2,
+        board: {
+          panels: [
+            {
+              id: 'symmetry-sizes',
+              at: { x: 0.1, y: 0.1 },
+              parts: spans.map((span, i) => ({
+                id: `symmetry-${i}`,
+                kind: 'action:symmetry',
+                cell: { column: i * 4, row: 0 },
+                span
+              }))
+            }
+          ]
+        }
+      })
+    );
+  }, spans);
   await page.reload();
   const chooser = page
     .locator('[data-part="symmetry-2"]')
@@ -879,5 +898,5 @@ async function verifySymmetrySizes(page, url, output) {
   assert.equal(await page.locator('[data-part="symmetry-1"] button').innerText(), 'Horizontal');
   assert.equal(await page.locator('[data-part="symmetry-2"] button').innerText(), 'Symmetry');
   await page.screenshot({ path: `${output}/symmetry-sizes-active.png` });
-  console.log('PASS symmetry labels at 1×1, 2×1, 2×2');
+  console.log('PASS symmetry labels at 1×1, 3×1, 3×2');
 }

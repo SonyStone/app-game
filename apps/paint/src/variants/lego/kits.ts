@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { createImmediateSignal } from '../../shared/createImmediateSignal';
-import { newId, partsBounds, type Board, type Panel, type Part } from './board';
+import { fromOrigin, newId, type Board, type Panel, type Part } from './board';
 import { layersKit } from './layersKit';
 import {
   createPartStorage,
@@ -46,18 +46,23 @@ export function createKits(onSavingError?: (message: string) => void) {
   return {
     /** Every kit, the ready ones first. */
     kits: () => [...readyKits, ...saved()],
-    /** The kit, ready or the user's, of just these `parts` laid out the same way, if there is one; see `sameLayout`. */
+    /**
+     * The kit, ready or the user's, of just these `parts` laid out the same way, if there is one; see `sameLayout`.
+     * Sees a kit saved earlier in the same event.
+     */
     findSame(parts: readonly Part[], floating?: Panel['floating']) {
       const layout = sameLayout(parts);
-      return [...readyKits, ...saved()].find(
+      return [...readyKits, ...latest()].find(
         (kit) => !(opaqueData in kit) && sameLayout(kit.parts) === layout && kit.floating === floating
       );
     },
     /** Whether kit `id` is the user's, which they may delete. */
     isSaved: (id: string) => saved().some((kit) => kit.id === id),
-    /** Keeps `panel` of `board`, with the panels of its swatches, as a kit named `name`. */
+    /** Keeps `panel` of `board`, with the panels of its swatches, as a kit named `name`; returns the new kit. */
     save(board: Board, panel: Panel, name: string) {
-      store([...latest(), kitOf(board, panel, name)]);
+      const kit = kitOf(board, panel, name);
+      store([...latest(), kit]);
+      return kit;
     },
     remove(id: string) {
       store(latest().filter((kit) => kit.id !== id));
@@ -154,15 +159,6 @@ export function kitOf(board: Board, panel: Panel, name: string): Kit {
     owned,
     floating: panel.floating
   };
-}
-
-/** `parts` moved so that their bounds start at cell (0, 0). */
-function fromOrigin(parts: readonly Part[]) {
-  const bounds = partsBounds(parts);
-  return parts.map((part) => ({
-    ...part,
-    cell: { column: part.cell.column - bounds.column, row: part.cell.row - bounds.row }
-  }));
 }
 
 /** A part for the ready kits, with the look chosen at its own size when given. */

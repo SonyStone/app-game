@@ -3,9 +3,9 @@ import { render } from '@solidjs/web';
 import { createSignal, flush } from 'solid-js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { WheelDisk } from '../../features/color-wheel/ColorWheel';
+import { ColorDisc } from '../../features/color/ColorDisc';
 import { CoolorusWheel } from '../../features/coolorus-wheel/CoolorusWheel';
 import { HueTriangle } from '../../features/hue-triangle/HueTriangle';
-import { ColorDisc } from '../../variants/zen/ColorDisc';
 import { PickerScale } from './createPickerPixels';
 
 let dispose: (() => void) | undefined;

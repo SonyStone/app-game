@@ -2,6 +2,7 @@ import { createEventListener } from '@solid-primitives/event-listener';
 import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js';
 import { SketchIcon } from '../../../shared/ui/SketchIcon';
 import { besideRect } from '../board';
+import { createPressFollower } from './createPressFollower';
 import {
   blendModeGroups,
   blendModeInfo,
@@ -775,6 +776,8 @@ function LegoSlider(props: { label: string; value: number; vertical?: boolean; o
   /** The value under the pointer during a drag, shown instead of `value` until release. */
   const [draft, setDraft] = createSignal<number>();
   const shown = () => draft() ?? props.value;
+  /** Follows the slider's drag on the window, stopped if the popover closes mid-drag. */
+  const followPress = createPressFollower();
 
   const valueAt = (clientX: number, clientY: number) => {
     const rect = trackRef.getBoundingClientRect();
@@ -821,18 +824,14 @@ function LegoSlider(props: { label: string; value: number; vertical?: boolean; o
         return;
       }
 
-      window.removeEventListener('pointermove', onMove, true);
-      window.removeEventListener('pointerup', onEnd, true);
-      window.removeEventListener('pointercancel', onEnd, true);
+      stopFollowing();
       setDraft(undefined);
       if (endEvent.type === 'pointerup' && latest !== props.value) {
         props.onChange(latest);
       }
     };
 
-    window.addEventListener('pointermove', onMove, true);
-    window.addEventListener('pointerup', onEnd, true);
-    window.addEventListener('pointercancel', onEnd, true);
+    const stopFollowing = followPress({ move: onMove, end: onEnd });
   };
 
   return (
@@ -1018,6 +1017,8 @@ function BlendRow(props: {
  * (replacing Photoshop's Alt-drag) and slide smoothly across `0..255`.
  */
 function BlendIfScale(props: { title: string; range: BlendIfRange; onChange: (next: BlendIfRange) => void }) {
+  /** Follows a handle's drag on the window, stopped if the popover closes mid-drag. */
+  const followPress = createPressFollower();
   let trackRef!: HTMLDivElement;
   const blackSplit = () => props.range[0] !== props.range[1];
   const whiteSplit = () => props.range[2] !== props.range[3];
@@ -1087,14 +1088,10 @@ function BlendIfScale(props: { title: string; range: BlendIfRange; onChange: (ne
         return;
       }
 
-      window.removeEventListener('pointermove', move, true);
-      window.removeEventListener('pointerup', end, true);
-      window.removeEventListener('pointercancel', end, true);
+      stopFollowing();
     };
 
-    window.addEventListener('pointermove', move, true);
-    window.addEventListener('pointerup', end, true);
-    window.addEventListener('pointercancel', end, true);
+    const stopFollowing = followPress({ move, end });
   };
 
   const splitHandle = (kind: 'black' | 'white') => {

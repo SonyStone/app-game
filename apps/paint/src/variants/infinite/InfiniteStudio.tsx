@@ -16,8 +16,8 @@ import {
   StageGuides,
   StageOverlays
 } from '../../features/session';
+import { geometricFraction, geometricValue } from '../../shared/sliderScale';
 import { watchTapTargets } from '../../shared/ui/watchTapTargets';
-import { geometricFraction, geometricValue } from '../procreate/sliderScale';
 import { Anchored } from './Anchored';
 import { BrushOpacityPopup, BrushSizePopup, type OpacityTarget } from './BrushPopups';
 import { BrushSelector } from './BrushSelector';
