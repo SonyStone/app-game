@@ -1,5 +1,6 @@
 import { createMemo, createSignal, For, onCleanup, onSettled, Show } from 'solid-js';
 import { SketchIcon } from '../../../shared/ui/SketchIcon';
+import { createPressFollower } from './createPressFollower';
 import { LayerPropertiesPopover, PaperPopover } from './LayerPropertiesPopover';
 import {
   blendModeInfo,
@@ -62,6 +63,9 @@ export function LayersStripPart(props: {
   const activeTouches = new Map<number, { layerId: string; x: number; y: number }>();
   let pinchStartDistance: number | undefined;
   let pinchConsumed = false;
+
+  /** Follows tile presses on the window, stopping any still under way when the strip goes. */
+  const followPress = createPressFollower();
 
   onCleanup(() => {
     clearTimeout(toastTimer);
@@ -516,17 +520,12 @@ export function LayersStripPart(props: {
       tapTile(node, tileElement);
     };
 
+    const stopFollowing = followPress({ move: onMove, end: onEnd });
     const cleanup = () => {
       clearTimeout(touchArmTimer);
       clearTimeout(longPressPropsTimer);
-      window.removeEventListener('pointermove', onMove, true);
-      window.removeEventListener('pointerup', onEnd, true);
-      window.removeEventListener('pointercancel', onEnd, true);
+      stopFollowing();
     };
-
-    window.addEventListener('pointermove', onMove, true);
-    window.addEventListener('pointerup', onEnd, true);
-    window.addEventListener('pointercancel', onEnd, true);
   };
 
   /** Compact mode/opacity badge text shown on narrow strip tiles when not Normal 100%. */

@@ -486,6 +486,38 @@ describe('LayersStripPart', () => {
     const clamped = resizePart(parts, 'strip', { columns: 2, rows: 50 });
     expect(clamped[0]!.span).toEqual({ columns: 2, rows: maxSpan });
   });
+
+  it('stops following a tile press and a properties slider drag when the strip closes mid-press', () => {
+    vi.useFakeTimers();
+    const service = createMockLayers();
+    service.select('layer-glow', 'layer');
+    flush();
+    mountStrip(service, false);
+    const glowTile = document.querySelector<HTMLElement>('[data-layer-tile="layer-glow"]')!;
+    pointerEvent(glowTile, 'pointerdown', { x: 20, y: 20, pointerId: 4, pointerType: 'touch' });
+    vi.advanceTimersByTime(300);
+    pointerEvent(window, 'pointerup', { x: 20, y: 20, pointerId: 4, pointerType: 'touch' });
+    const slider = document.querySelector<HTMLElement>('[role="dialog"] [role="slider"][aria-label="Opacity"]')!;
+    slider.getBoundingClientRect = () => new DOMRect(0, 0, 200, 34);
+    const added = vi.spyOn(window, 'addEventListener');
+    const removed = vi.spyOn(window, 'removeEventListener');
+    pointerEvent(slider, 'pointerdown', { x: 80, y: 17, pointerId: 5, pointerType: 'pen' });
+    const curvesTile = document.querySelector<HTMLElement>('[data-layer-tile="layer-curves"]')!;
+    pointerEvent(curvesTile, 'pointerdown', { x: 20, y: 20, pointerId: 6, pointerType: 'pen' });
+    const followers = added.mock.calls
+      .filter(([type]) => (type as string) === 'pointermove')
+      .map(([, handler]) => handler);
+    expect(followers).toHaveLength(2);
+
+    dispose?.();
+    dispose = undefined;
+    const stopped = removed.mock.calls
+      .filter(([type]) => (type as string) === 'pointermove')
+      .map(([, handler]) => handler);
+    expect(stopped).toEqual(expect.arrayContaining(followers));
+    added.mockRestore();
+    removed.mockRestore();
+  });
 });
 
 describe('layers:opener, action:folder and registry definitions', () => {
