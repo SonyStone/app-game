@@ -100,11 +100,16 @@ function PartPreview(props: { kind: string; span: Span; look: string }) {
   return (
     <div class={styles.preview} inert>
       <div class={styles.previewTile} style={{ width: `${width()}px`, height: `${height()}px`, scale: `${scale()}` }}>
-        <div class={styles.content}>
-          <PickerScale value={scale}>
-            <PartFrame mode="preview" kind={props.kind} span={props.span} look={props.look} onPopup={() => {}} />
-          </PickerScale>
-        </div>
+        <PickerScale value={scale}>
+          <PartFrame
+            class={styles.content}
+            mode="preview"
+            kind={props.kind}
+            span={props.span}
+            look={props.look}
+            onPopup={() => {}}
+          />
+        </PickerScale>
       </div>
     </div>
   );
