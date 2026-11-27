@@ -1836,12 +1836,7 @@ export function BoardView(props: {
    * same way is there already: that one lights up instead, as does a new one.
    */
   function keepKit(board: Board, panel: Panel) {
-    const same = props.kits.findSame(panel.parts, panel.floating);
-    if (!same) {
-      props.kits.save(board, panel, kitName(panel.parts));
-    }
-
-    const kit = same ?? props.kits.findSame(panel.parts, panel.floating);
+    const kit = props.kits.findSame(panel.parts, panel.floating) ?? props.kits.save(board, panel, kitName(panel.parts));
     clearTimeout(flashTimer);
     setFlashKit(kit?.id);
     flashTimer = setTimeout(() => setFlashKit(undefined), flashTime);

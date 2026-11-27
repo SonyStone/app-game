@@ -1,5 +1,18 @@
-import { expect, it } from 'vitest';
-import { sameLayout, unpackKit } from './kits';
+// @vitest-environment jsdom
+import { createRoot, flush } from 'solid-js';
+import { afterEach, expect, it } from 'vitest';
+import type { Panel } from './board';
+import { createKits, sameLayout, unpackKit } from './kits';
+
+const disposers: (() => void)[] = [];
+afterEach(() => {
+  for (const dispose of disposers.splice(0)) {
+    dispose();
+  }
+
+  flush();
+  localStorage.clear();
+});
 
 it('copies a kit with fresh ids, its owned panels pointed at the copies of their owners', () => {
   const part = (id: string, kind: string) => ({ id, kind, cell: { column: 0, row: 0 }, span: { columns: 1, rows: 1 } });
@@ -76,4 +89,19 @@ it('unpacks floating entries without owners at a fresh drop position', () => {
   expect(first.panels[0]!.owner).toBeUndefined();
   expect(first.panels[0]!.floating).toBe(true);
   expect(first.panels[0]!.at).toEqual({ x: 0, y: 0 });
+});
+
+it('finds a kit kept in the same event, so Keep as kit lights the new kit at once', () => {
+  const kits = createRoot((dispose) => {
+    disposers.push(dispose);
+    return createKits();
+  });
+  flush();
+  const panel: Panel = {
+    id: 'panel',
+    at: { x: 0, y: 0 },
+    parts: [{ id: 'undo', kind: 'action:undo', cell: { column: 0, row: 0 }, span: { columns: 1, rows: 1 } }]
+  };
+  const kept = kits.save({ panels: [panel] }, panel, 'Kept');
+  expect(kits.findSame(panel.parts)?.id).toBe(kept.id);
 });
