@@ -231,11 +231,10 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
       floating = undefined;
       renderer?.setFloating(undefined);
       tilePreview = undefined;
-      document.persist(tileStore.capture);
+      changed();
       renderer?.reset();
       await renderer?.prepareOverview(document.layers);
       post({ type: 'restored', camera, features: reportedFeatures() });
-      changed();
     };
     /** Continues the undo history a previous engine handed over with the drawing; see `EngineHandoff`. */
     const continueHistory = (handoff: EngineHandoff | undefined) => {
@@ -506,12 +505,15 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
       }
 
       const restored = [...reverted, ...result.changes];
+      if (restored.length || result.layer) {
+        changed();
+      }
+
       if (restored.length || result.layer || previewed.length) {
         renderer.restore([...restored, ...previewed], document.layers);
       }
 
       if (restored.length || result.layer) {
-        changed();
         await renderer.prepareOverview(document.layers);
       } else if (previewed.length) {
         scheduleDraw();
@@ -1217,12 +1219,12 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
           case 'redo': {
             cancel();
             const restored = command.type === 'undo' ? document.undo() : document.redo();
+            changed();
             if (restored) {
               renderer?.restore(restored, document.layers);
               await renderer?.prepareOverview(document.layers);
             }
 
-            changed();
             break;
           }
           case 'layer': {
@@ -1240,6 +1242,7 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
 
             // A new mask is painted at once, with its red overlay.
             if (command.action.type === 'add-mask') maskOverlay = true;
+            changed();
             // Selection changes no pixels or composition, but may change the mask the overlay shows. Other actions
             // recomposite; only a deleted layer's resident tiles are released, and every other layer's GPU cache
             // survives.
@@ -1252,7 +1255,6 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
               renderer.recomposite();
               await renderer.prepareOverview(document.layers);
             }
-            changed();
             break;
           }
           case 'selection': {
@@ -1385,6 +1387,7 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
             await end();
             const applied = await applyLiveState(document.nodes, command.state);
             document.replace(applied.layers, command.state.activeId, command.state.linearBlending, document.psdIdentity());
+            changed();
             syncBlending();
             if (renderer && !lost) {
               for (const id of applied.removed) renderer.releaseLayer(id);
@@ -1392,7 +1395,6 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
               await renderer.prepareOverview(document.layers);
             }
 
-            changed();
             break;
           }
           case 'pick-color': {
