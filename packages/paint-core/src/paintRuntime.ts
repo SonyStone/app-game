@@ -545,7 +545,9 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
       renderer.setMaskOverlay(maskOverlay ? document.activeMask : undefined);
       const layers = shownLayers();
       const start = performance.now();
-      const composedChanged = primaryAttached && (await renderer.render(layers, camera, size, dpr, exact, canvas));
+      if (primaryAttached) {
+        await renderer.render(layers, camera, size, dpr, exact, canvas);
+      }
 
       // Present and report the editing view before optional targets can wait or fail.
       renderMs = performance.now() - start;
@@ -567,7 +569,7 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
         }
       }
 
-      renderer.drawSurfaces?.(canvas, composedChanged);
+      renderer.drawSurfaces?.(canvas);
       const waitStart = performance.now();
       const timing = { processedInputTime, receivedInputTime, renderMs };
       const frameRenderer = renderer;
@@ -603,7 +605,7 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
               redraw = false;
               await draw();
             } else if (!lost) {
-              renderer?.drawSurfaces?.(canvas, false);
+              renderer?.drawSurfaces?.(canvas);
             }
           } finally {
             renderTimer = undefined;
