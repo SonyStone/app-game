@@ -1,7 +1,6 @@
 /**
- * Value mappings of the Procreate variant's sliders. A slider position is a fraction 0–1 along its track; the
- * sidebar's brush size slider is geometric, so that small sizes get as much travel as large ones, and every other
- * slider is linear.
+ * Value mappings of sliders. A slider position is a fraction 0–1 along its track; a geometric slider, as for brush
+ * sizes, gives small values as much travel as large ones, and a linear one spreads them evenly.
  */
 
 /** The fraction of a geometric slider from `min` to `max` at `value`, clamped to the track. */

@@ -4,19 +4,13 @@ import { maxBrushSize } from '../../features/brush';
 import { BrushSizeGrid } from '../../features/brush-size';
 import { ClusterActions } from '../../mockups/tile-cluster/clusterActions';
 import { ValueButton } from '../../mockups/tile-cluster/ValueButton';
+import { geometricFraction, geometricValue, linearFraction, linearValue, minOpacity } from '../../shared/sliderScale';
 import { ScrubNumber } from '../../shared/ui/ScrubNumber';
 import { ScrubField, Segmented as DesktopSegmented, Toggle } from '../../variants/desktop/controls';
 import procreate from '../../variants/procreate/ProcreateStudio.module.css';
 import { BrushPreview, SidebarSlider } from '../../variants/procreate/Sidebar';
 import sidebar from '../../variants/procreate/Sidebar.module.css';
 import { Slider } from '../../variants/procreate/Slider';
-import {
-  geometricFraction,
-  geometricValue,
-  linearFraction,
-  linearValue,
-  minOpacity
-} from '../../variants/procreate/sliderScale';
 import cluster from '../../variants/puck/cluster.module.css';
 import { PillScrubber, Segmented as PuckSegmented, SwitchRow } from '../../variants/puck/controls';
 import { placed } from '../../variants/puck/layout';

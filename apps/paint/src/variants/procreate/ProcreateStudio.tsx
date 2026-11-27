@@ -15,6 +15,14 @@ import {
   StageGuides,
   StageOverlays
 } from '../../features/session';
+import {
+  geometricFraction,
+  geometricValue,
+  linearFraction,
+  linearValue,
+  minBrushSize,
+  minOpacity
+} from '../../shared/sliderScale';
 import { SketchIcon } from '../../shared/ui/SketchIcon';
 import { ActionsPopover } from './ActionsPopover';
 import { BrushLibrary } from './BrushLibrary';
@@ -28,14 +36,6 @@ import styles from './ProcreateStudio.module.css';
 import { SelectionToolbar } from './SelectionToolbar';
 import { BrushPreview, SidebarSlider } from './Sidebar';
 import sidebarStyles from './Sidebar.module.css';
-import {
-  geometricFraction,
-  geometricValue,
-  linearFraction,
-  linearValue,
-  minBrushSize,
-  minOpacity
-} from './sliderScale';
 import { watchTapTargets } from '../../shared/ui/watchTapTargets';
 import { formatSize } from '../../shared/numbers';
 
