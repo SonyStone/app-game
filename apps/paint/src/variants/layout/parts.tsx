@@ -7,6 +7,7 @@ import type { BrushPreset } from '../../features/brush-library';
 import { BrushSizeGrid } from '../../features/brush-size';
 import { ColorPanel } from '../../features/color';
 import { ColorWheel, type ColorWheelSettings } from '../../features/color-wheel';
+import { ColorDisc } from '../../features/color/ColorDisc';
 import { CoolorusWheel } from '../../features/coolorus-wheel';
 import type { createCoolorusSettings } from '../../features/coolorus-wheel/createCoolorusSettings';
 import { HueTriangle } from '../../features/hue-triangle';
@@ -25,7 +26,6 @@ import cluster from '../puck/cluster.module.css';
 import { ColorCard } from '../puck/ColorCard';
 import { sizes } from '../puck/layout';
 import { LayersCard } from '../puck/LayersCard';
-import { ColorDisc } from '../zen/ColorDisc';
 import zen from '../zen/ZenStudio.module.css';
 import styles from './parts.module.css';
 

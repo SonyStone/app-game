@@ -4,6 +4,7 @@ import { createEffect, createMemo, createSignal, Errored, Match, onCleanup, Show
 import type { PaintVariantProps } from '..';
 import { AbrViewerDialog } from '../../features/abr';
 import { maxBrushSize } from '../../features/brush';
+import { ColorDisc, discSize } from '../../features/color/ColorDisc';
 import {
   createPaintSession,
   PaintEditor,
@@ -14,7 +15,6 @@ import {
   StageOverlays
 } from '../../features/session';
 import { watchTapTargets } from '../../shared/ui/watchTapTargets';
-import { ColorDisc, discSize } from './ColorDisc';
 import { createPebble } from './createPebble';
 import { createRewind } from './createRewind';
 import { createZenSettings } from './createZenSettings';
