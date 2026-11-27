@@ -82,7 +82,7 @@ export function createSurfaces(
           bind = recipe.prepare(root, format);
           prepared.set(recipe.id, bind);
         }
-        return [{ rect, live: !!recipe.live, draw: bind(rect.props) }];
+        return [{ rect, live: !!recipe.live, draw: bind(rect) }];
       } catch (error) {
         report(error);
         return [];
