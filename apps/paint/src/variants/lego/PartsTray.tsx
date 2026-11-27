@@ -687,9 +687,14 @@ export function KitTile(props: {
   );
 }
 
-/** A kit of the user's name, which a tap turns into a field to rename it; Enter or leaving it keeps the name. */
+/**
+ * A kit of the user's name, which a tap turns into a field to rename it; Enter or leaving it keeps the name, Escape
+ * keeps the old one.
+ */
 function KitName(props: { name: string; onRename: (name: string) => void }) {
   const [editing, setEditing] = createSignal(false);
+  /** Set by Escape, so the field's blur as it goes keeps nothing; a plain flag, read in the same event. */
+  let cancelled = false;
   const keep = (field: HTMLInputElement) => {
     const name = field.value.trim();
     setEditing(false);
@@ -706,7 +711,10 @@ function KitName(props: { name: string; onRename: (name: string) => void }) {
           type="button"
           class={[styles.trayCaption, styles.kitName]}
           title="Rename"
-          onClick={() => setEditing(true)}
+          onClick={() => {
+            cancelled = false;
+            setEditing(true);
+          }}
         >
           {props.name}
         </button>
@@ -722,11 +730,18 @@ function KitName(props: { name: string; onRename: (name: string) => void }) {
           }
 
           if (event.key === 'Escape') {
+            // Prevented, or the modal dialog takes it as a request to close; the field's blur then keeps nothing.
+            event.preventDefault();
             event.stopPropagation();
+            cancelled = true;
             setEditing(false);
           }
         }}
-        onBlur={(event) => keep(event.currentTarget)}
+        onBlur={(event) => {
+          if (!cancelled) {
+            keep(event.currentTarget);
+          }
+        }}
       />
     </Show>
   );
