@@ -7,7 +7,7 @@ import { averageOpaque, defaultColorSample, sampleLayer, type PickedColor } from
 import { layersInRect, layersInView, type DocumentRect } from './layersInView';
 import { siblingBelow } from './layerTree';
 import type { CanvasTargetValue } from './composition/CanvasTarget';
-import type { BrushEngine, BrushSession, PaintModules, PaintRenderer, PaintStorage } from './composition/contracts';
+import type { BrushEngine, BrushSession, DocumentObserver, PaintModules, PaintRenderer, PaintStorage } from './composition/contracts';
 import type { PreviewTile } from './composition/documentEdit';
 import { createReplacementProcessor } from './strokeProcessors';
 import { nodeShows, type Layer, type TileChange } from './document';
@@ -24,7 +24,6 @@ import { maskPlane } from './gpu/maskPlane';
 import { appliedMaskTiles, mergeDownTiles } from './layerMerge';
 import { captureSelection, editSelection, type SelectionPixels } from './selection';
 import { applyLiveState, listLiveTiles, readLiveTiles } from './liveDrawing';
-import { createLayerThumbnailer } from './layerThumbnails';
 import { lockStorage, lockedStorage, type StorageLock } from './storageLock';
 import {
   emptySelection,
@@ -199,23 +198,18 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
         ...(code ? { code } : {}),
         ...(background ? { background } : {})
       });
-    /**
-     * Layer thumbnails while the editor asks for them (`layer-thumbnails`). They are made only while no stroke, import
-     * or selection edit runs and the pen is not hovering (see `warmGpu`), so they never delay the next stroke.
-     */
-    const thumbnails = createLayerThumbnailer({
-      layers: () => document.layers,
-      masks: () => document.nodes.flatMap((node) => (node.mask ? [node.mask] : [])),
-      read: (data) => tileStore.read(data),
-      storage: {
-        read: (key) => tileStore.overviews.read(key),
-        write: (key, pixels) => tileStore.overviews.write(key, pixels)
-      },
-      idle: () =>
-        active && !!tileStore && !strokeSession && !importing && !editingSelection && performance.now() >= warmUntil,
-      post: (update) => post({ type: 'layer-thumbnails', ...update }),
-      onError: (error) => failure(error, false, undefined, true)
-    });
+    const observers = new Map<string, ReturnType<DocumentObserver['open']>>();
+    for (const observer of modules.observers ?? []) {
+      observers.set(observer.id, observer.open({
+        document,
+        storage: () => tileStore,
+        idle: () =>
+          active && !!tileStore && !strokeSession && !importing && !editingSelection && performance.now() >= warmUntil,
+        post,
+        onError: (error) => failure(error, false, undefined, true)
+      }));
+    }
+
     /** Replaces the selection, outlines it and tells the editor. */
     const changeSelection = (next: SelectionMask) => {
       selection = next;
@@ -693,7 +687,9 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
       status();
       scheduleSave();
       scheduleDraw();
-      thumbnails.changed();
+      for (const observer of observers.values()) {
+        observer.changed();
+      }
     };
     /** Autosaves once input has paused for `saveDelay`; a later change restarts the delay. */
     const scheduleSave = () => {
@@ -907,7 +903,9 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
       clearTimeout(saveTimer);
       clearTimeout(viewTimer);
       clearTimeout(warmTimer);
-      thumbnails.dispose();
+      for (const observer of observers.values()) {
+        observer.dispose();
+      }
       try {
         strokeSession?.cancel();
       } finally {
@@ -985,6 +983,7 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
       enqueue(async () => {
         if (pendingSamples === command) pendingSamples = undefined;
         if (pendingReplace === command) pendingReplace = undefined;
+        const commandType = command.type;
         switch (command.type) {
           case 'init': {
             diagnostics = command.diagnostics ?? false;
@@ -1096,9 +1095,6 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
             break;
           case 'adaptive-quality':
             adaptiveQuality = command.enabled;
-            break;
-          case 'layer-thumbnails':
-            thumbnails.resize(command.size);
             break;
           case 'blending':
             document.setLinearBlending(command.linear);
@@ -1588,6 +1584,14 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
             post({ type: 'disposed' });
             close();
             break;
+          default: {
+            const observer = observers.get(commandType);
+            if (!observer) {
+              throw new Error(`No document observer handles "${commandType}".`);
+            }
+
+            observer.receive(command);
+          }
         }
       });
     };

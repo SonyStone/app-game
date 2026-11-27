@@ -1,3 +1,4 @@
+import { layerThumbnailObserver } from './composition/layerThumbnailObserver';
 import { readFile } from 'node:fs/promises';
 import { readPsd, readPsdSource, type PsdNewDocumentContext } from '@app-game/psd';
 import { createBrushResources } from '@app-game/abr-paint/resources';
@@ -626,7 +627,7 @@ it('sends layer thumbnails while asked for, again after edits, and stops when as
         };
       }
     });
-    const { runtime, document, events, waitFor } = await start({ edits: [paint] });
+    const { runtime, document, events, waitFor } = await start({ edits: [paint], observers: [layerThumbnailObserver] });
     const thumbnails = () => events.filter((event) => event.type === 'layer-thumbnails');
     runtime.send({ type: 'layer-thumbnails', size: 48 });
     await waitFor(() => thumbnails().length === 1);
@@ -654,6 +655,15 @@ it('sends layer thumbnails while asked for, again after edits, and stops when as
   }
 });
 
+it('reports a command for an omitted observer and continues processing commands', async () => {
+  const paint = await start();
+  paint.runtime.send({ type: 'layer-thumbnails', size: 48 });
+  await paint.waitFor(() => paint.events.some((event) =>
+    event.type === 'error' && event.message.includes('No document observer')
+  ));
+  await stop(paint);
+});
+
 /** Disposes a runtime gracefully, saving its document. */
 async function stop({ runtime, events, waitFor }: Awaited<ReturnType<typeof start>>) {
   runtime.send({ type: 'dispose' });
@@ -668,6 +678,7 @@ async function start(
   options: {
     features?: readonly DocumentFeature[];
     edits?: readonly DocumentEdit[];
+    observers?: PaintModules['observers'];
     openStorage?: ReturnType<typeof createMemoryStorage>;
   } = {}
 ) {
@@ -690,6 +701,7 @@ async function start(
     engines: {},
     selectEngine: () => 'none',
     selectProcessor: () => 'none',
+    observers: options.observers,
     features: options.features ?? [],
     edits: options.edits ?? []
   };

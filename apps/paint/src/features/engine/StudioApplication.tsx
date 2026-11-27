@@ -1,3 +1,4 @@
+import { layerThumbnailObserver } from '@app-game/paint-core/composition/layerThumbnailObserver';
 import { createBrushResources } from '@app-game/abr-paint/resources';
 import type { StorageFactory } from '@app-game/paint-core/composition/contracts';
 import { createMemoryStorage } from '@app-game/paint-core/composition/memoryStorage';
@@ -57,6 +58,7 @@ export function StudioApplication(props: RuntimeBinding) {
             <BrushEngines engines={studioBrushRecipe.engines} selectEngine={studioBrushRecipe.selectEngine}>
               <BrushResources resources={createBrushResources}>
                 <DocumentFeatures
+                  observers={[layerThumbnailObserver]}
                   features={[symmetryFeature, framesFeature]}
                   edits={[placeImageEdit, selectionEdit, fillEdit, gradientEdit, transformEdit, localUndoEdit]}
                 >

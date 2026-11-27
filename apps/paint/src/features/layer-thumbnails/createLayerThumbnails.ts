@@ -1,7 +1,11 @@
 import { thumbnailFrame } from '@app-game/paint-core/layerThumbnails';
 import type { DocumentRect } from '@app-game/paint-core/layersInView';
 import { createEffect, createMemo, createSignal, createStore, onCleanup } from 'solid-js';
-import type { LayerThumbnailsEvent } from '../engine';
+import type { ObserverEvent } from '@app-game/paint-core/protocol';
+import type {} from '@app-game/paint-core/composition/layerThumbnailObserver';
+import type { EngineObserver } from '../engine';
+
+export type LayerThumbnailsEvent = Extract<ObserverEvent, { type: 'layer-thumbnails' }>;
 
 /**
  * Small images of every layer's own pixels for layer panels, made by the drawing engine between strokes. They are
@@ -9,7 +13,7 @@ import type { LayerThumbnailsEvent } from '../engine';
  * every layer's image, and later only those that changed. All thumbnails show the same document rectangle, `frame`,
  * so they line up.
  *
- * Pass `size` and `receive` to `createPaintEngine` as its `layerThumbnails` option. Must be created within a Solid
+ * Register `observer` with the engine connection. Must be created within a Solid
  * owner; disposing it releases every image.
  */
 export function createLayerThumbnails() {
@@ -46,6 +50,14 @@ export function createLayerThumbnails() {
     want,
     /** The size, in device pixels on the longer side, the engine makes thumbnails at; undefined while not wanted. */
     size,
+    observer: {
+      command: () => ({ type: 'layer-thumbnails', size: size() }),
+      receive(event) {
+        if (event.type === 'layer-thumbnails') {
+          receive(event);
+        }
+      }
+    } satisfies EngineObserver,
     receive
   };
 
