@@ -56,6 +56,3 @@ export function createLayerFilter(options: {
     setShowAll
   };
 }
-
-/** The Layers panel's filter of off-screen layers. */
-export type LayerFilter = ReturnType<typeof createLayerFilter>;

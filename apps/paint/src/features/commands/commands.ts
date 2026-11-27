@@ -4,6 +4,7 @@ import type { PaintSymmetry } from '@app-game/paint-core/symmetry';
 import { maximumDelay, minimumDelay } from '../quickshape';
 import type { SelectionTool } from '../selection';
 import { parseColor } from './colorNames';
+import { clamp } from '../../shared/numbers';
 
 /**
  * One thing the palette can do, as plain data: what a typed or spoken command means, what a palette row runs and
@@ -682,10 +683,6 @@ function mixer(action: 'load' | 'clean' | 'pick'): Intent {
 
 function app(action: Extract<Intent, { type: 'app' }>['action']): Intent {
   return { type: 'app', action };
-}
-
-function clamp(value: number, min: number, max: number) {
-  return Math.min(max, Math.max(min, value));
 }
 
 /** A number without trailing zeros: `24`, `2.5`. */

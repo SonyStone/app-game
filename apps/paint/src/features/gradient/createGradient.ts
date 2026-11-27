@@ -1,7 +1,7 @@
 import type { Point } from '@app-game/paint-core/camera';
 import type { PaintCommand } from '@app-game/paint-core/protocol';
 import { createSignal } from 'solid-js';
-import { createImmediateSignal } from '../../shared/createImmediateSignal';
+import { createStoredSettings } from '../../shared/createStoredSettings';
 import { gradientEdit, type GradientCommand } from './gradientEdit';
 
 /**
@@ -23,22 +23,14 @@ export function createGradient(options: {
   canDraw: () => boolean;
   send: (command: Extract<PaintCommand, { type: 'edit' }>) => void;
 }) {
-  const [settings, setSettings, currentSettings] = createImmediateSignal<GradientSettings>(readSettings());
+  const { settings, current: currentSettings, update } = createStoredSettings<GradientSettings>(storageKey, readSettings());
   const [drag, setDrag] = createSignal<{ start: Point; end: Point }>();
   let dragging: { start: Point; end: Point } | undefined;
 
   return {
     settings,
     /** Changes gradient settings and remembers them. */
-    update(patch: Partial<GradientSettings>) {
-      const next = { ...currentSettings(), ...patch };
-      setSettings(next);
-      try {
-        localStorage.setItem(storageKey, JSON.stringify(next));
-      } catch {
-        // Settings are a convenience; keep them for this page.
-      }
-    },
+    update,
     /** The drag in progress, in document pixels. */
     drag,
     /** The command the drag in progress would send, for its preview. */

@@ -4,6 +4,7 @@ import { maxBrushSize } from '../brush';
 import type { PaintSession } from '../session';
 import type { PaletteContext } from './catalog';
 import { describeIntent, type CommandContext, type Intent } from './commands';
+import { clamp, formatSize } from '../../shared/numbers';
 
 /** What running a command did, in a few words for the toast; `ok` is false when it could not run. */
 export type Outcome = { ok: boolean; message: string };
@@ -444,15 +445,6 @@ function changesLayers(intent: Intent) {
 
 function missingLayer(index: number | undefined) {
   return index === undefined ? 'There is no active layer.' : `There is no layer ${index}.`;
-}
-
-function clamp(value: number, min: number, max: number) {
-  return Math.min(max, Math.max(min, value));
-}
-
-/** A brush size for display: tenths below 10 px, whole pixels above. */
-function formatSize(size: number) {
-  return size < 10 ? size.toFixed(1).replace(/\.0$/, '') : String(Math.round(size));
 }
 
 function toRadians(degrees: number) {

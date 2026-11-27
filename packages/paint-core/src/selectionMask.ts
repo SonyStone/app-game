@@ -567,7 +567,8 @@ function keep(tiles: Map<string, Uint8Array>, key: string, tile: Uint8Array, out
   tiles.set(key, tile);
 }
 
-function tileOf(key: string): [number, number] {
+/** Tile coordinates of a tile key `x,y`. */
+export function tileOf(key: string): [number, number] {
   const [x, y] = key.split(',').map(Number);
   return [x!, y!];
 }

@@ -1,4 +1,5 @@
 import type { PaletteSurface } from './paletteSurface';
+import { idbRequest } from '@app-game/paint-core/idbRequest';
 
 /**
  * Keeps the mixing palette's paint in IndexedDB, as its raw pixels, so that mixed paint survives reloads as a real
@@ -10,7 +11,7 @@ import type { PaletteSurface } from './paletteSurface';
 export async function readPalette(width: number, height: number): Promise<Uint8ClampedArray | undefined> {
   try {
     const database = await open();
-    const stored = await request<unknown>(database.transaction(storeName).objectStore(storeName).get(key));
+    const stored = await idbRequest<unknown>(database.transaction(storeName).objectStore(storeName).get(key));
     database.close();
     if (
       typeof stored === 'object' &&
@@ -58,12 +59,5 @@ const key = 'palette';
 function open() {
   const opening = indexedDB.open(databaseName, 1);
   opening.onupgradeneeded = () => opening.result.createObjectStore(storeName);
-  return request(opening);
-}
-
-function request<T>(pending: IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    pending.onsuccess = () => resolve(pending.result);
-    pending.onerror = () => reject(pending.error);
-  });
+  return idbRequest(opening);
 }

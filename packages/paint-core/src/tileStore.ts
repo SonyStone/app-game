@@ -13,32 +13,27 @@ import {
 } from './storage';
 import { compressTile, restoreTile } from './tileCodec';
 import { packTile, TILE_BYTES, type TileData, type TileReference } from './tilePixels';
+import { idbRequest } from './idbRequest';
 
 /** Immutable tile versions in IndexedDB with a bounded RAM cache.
  * Dirty bytes remain pinned until their transaction succeeds. Checkpoints atomically publish their versions.
  * Tiles and overviews are stored compressed (`compressTile`); the cache and every reader see packed pixels.
  */
 export async function createTileStore(name: string, budget = 64 * 1048576) {
-  const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open(name, 3);
-    request.onupgradeneeded = () => {
-      if (!request.result.objectStoreNames.contains('documents')) request.result.createObjectStore('documents');
-      if (!request.result.objectStoreNames.contains('tiles')) request.result.createObjectStore('tiles');
-      if (!request.result.objectStoreNames.contains('overviews')) request.result.createObjectStore('overviews');
-      if (!request.result.objectStoreNames.contains('overviewIndex')) request.result.createObjectStore('overviewIndex');
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
+  const opening = indexedDB.open(name, 3);
+  opening.onupgradeneeded = () => {
+    for (const store of ['documents', 'tiles', 'overviews', 'overviewIndex']) {
+      if (!opening.result.objectStoreNames.contains(store)) {
+        opening.result.createObjectStore(store);
+      }
+    }
+  };
+  const db = await idbRequest(opening);
   db.onversionchange = () => db.close();
   // A newly edited ancestor cannot already be on disk. Avoid queuing a guaranteed-miss
   // read behind an in-flight checkpoint, which would stall the next stroke's overview.
   const overviewKeys = new Set(
-    await new Promise<IDBValidKey[]>((resolve, reject) => {
-      const request = db.transaction('overviewIndex').objectStore('overviewIndex').getAllKeys();
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    })
+    await idbRequest(db.transaction('overviewIndex').objectStore('overviewIndex').getAllKeys())
   );
   let protectedOverviews = new Set<string>();
   const overviewWrites = new Map<string, Uint8Array>();
@@ -110,11 +105,7 @@ export async function createTileStore(name: string, budget = 64 * 1048576) {
     }
     const pending = loading.get(data.storageId);
     if (pending) return pending;
-    const promise = new Promise<unknown>((resolve, reject) => {
-      const request = db.transaction('tiles').objectStore('tiles').get(data.storageId);
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    })
+    const promise = idbRequest<unknown>(db.transaction('tiles').objectStore('tiles').get(data.storageId))
       .then(async (record) => {
         const stored = record instanceof Uint8Array ? record : await fromFolder(data.storageId);
         const pixels = stored ? await restoreTile(stored).catch(() => undefined) : undefined;
@@ -215,20 +206,12 @@ export async function createTileStore(name: string, budget = 64 * 1048576) {
       return compressTile(cached.pixels);
     }
 
-    const record = await new Promise<unknown>((resolve, reject) => {
-      const request = db.transaction('tiles').objectStore('tiles').get(id);
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
+    const record = await idbRequest<unknown>(db.transaction('tiles').objectStore('tiles').get(id));
     return record instanceof Uint8Array ? record : undefined;
   };
   /** Whether IndexedDB holds version `id`. */
   const savedInDatabase = (id: string) =>
-    new Promise<boolean>((resolve, reject) => {
-      const request = db.transaction('tiles').objectStore('tiles').getKey(id);
-      request.onsuccess = () => resolve(request.result !== undefined);
-      request.onerror = () => reject(request.error);
-    });
+    idbRequest(db.transaction('tiles').objectStore('tiles').getKey(id)).then((key) => key !== undefined);
   /**
    * Mirrors `checkpoint` into the folder after it is saved in IndexedDB, in the background: the versions the folder
    * lacks, then `drawing.json`, so the folder always holds a complete drawing. Only the latest checkpoint waiting is
@@ -321,11 +304,7 @@ export async function createTileStore(name: string, budget = 64 * 1048576) {
         const pending = overviewWrites.get(key);
         if (pending) return pending;
         if (!overviewKeys.has(key)) return undefined;
-        const stored = await new Promise<unknown>((resolve, reject) => {
-          const request = db.transaction('overviews').objectStore('overviews').get(key);
-          request.onsuccess = () => resolve(request.result);
-          request.onerror = () => reject(request.error);
-        });
+        const stored = await idbRequest<unknown>(db.transaction('overviews').objectStore('overviews').get(key));
         if (!(stored instanceof Uint8Array)) {
           return undefined;
         }
@@ -379,11 +358,7 @@ export async function createTileStore(name: string, budget = 64 * 1048576) {
         return undefined;
       }
 
-      const link = await new Promise<unknown>((resolve, reject) => {
-        const request = db.transaction('documents').objectStore('documents').get('folder');
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-      });
+      const link = await idbRequest<unknown>(db.transaction('documents').objectStore('documents').get('folder'));
       if (link && typeof link === 'object' && 'directory' in link && isDirectory(link.directory)) {
         linkFolder(openDrawingFolder(link.directory), await folderAccess(link.directory), true);
       }
@@ -587,21 +562,13 @@ export async function createTileStore(name: string, budget = 64 * 1048576) {
  * (`requestPermission` needs a click, which a worker cannot have). Reads the same record as the tile store.
  */
 export async function readLinkedFolder(name: string): Promise<FileSystemDirectoryHandle | undefined> {
-  const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open(name);
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
+  const db = await idbRequest<IDBDatabase>(indexedDB.open(name));
   try {
     if (!db.objectStoreNames.contains('documents')) {
       return undefined;
     }
 
-    const link = await new Promise<unknown>((resolve, reject) => {
-      const request = db.transaction('documents').objectStore('documents').get('folder');
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
+    const link = await idbRequest<unknown>(db.transaction('documents').objectStore('documents').get('folder'));
     return link && typeof link === 'object' && 'directory' in link && isDirectory(link.directory)
       ? link.directory
       : undefined;

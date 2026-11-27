@@ -1,4 +1,5 @@
 import { pebbleRadius, type Point, type ViewSize } from './placement';
+import { clamp } from '../../shared/numbers';
 
 /**
  * Places the fan's rings of items around the pebble at `center`, opening toward `inward` (radians, screen angles):
@@ -177,9 +178,4 @@ function distanceToBox(point: Point, at: Point, size: { width: number; height: n
   const x = clamp(point.x, at.x, at.x + size.width);
   const y = clamp(point.y, at.y, at.y + size.height);
   return Math.hypot(point.x - x, point.y - y);
-}
-
-/** `value` within `min`…`max`; `min` wins when the range is empty. */
-function clamp(value: number, min: number, max: number) {
-  return Math.max(min, Math.min(max, value));
 }

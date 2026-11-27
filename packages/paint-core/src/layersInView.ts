@@ -7,6 +7,11 @@ import type { Layer } from './document';
  * document space is tested, so a rotated view also counts tiles just outside its corners.
  */
 export function layersInView(layers: readonly Pick<Layer, 'id' | 'tiles'>[], camera: Camera, size: ViewSize): string[] {
+  return layersInRect(layers, viewBounds(camera, size));
+}
+
+/** The bounding box in document pixels of the view of `camera` at `size`; rotated views include their corners. */
+export function viewBounds(camera: Camera, size: ViewSize): DocumentRect {
   const corners = [
     { x: 0, y: 0 },
     { x: size.width, y: 0 },
@@ -15,12 +20,12 @@ export function layersInView(layers: readonly Pick<Layer, 'id' | 'tiles'>[], cam
   ].map((corner) => screenToWorld(corner, camera, size));
   const left = Math.min(...corners.map(({ x }) => x)),
     top = Math.min(...corners.map(({ y }) => y));
-  return layersInRect(layers, {
+  return {
     left,
     top,
     width: Math.max(...corners.map(({ x }) => x)) - left,
     height: Math.max(...corners.map(({ y }) => y)) - top
-  });
+  };
 }
 
 /** Ids of the layers with any tile overlapping `rect`, in document pixels, in layer order. */

@@ -14,6 +14,7 @@ import {
   type PsdBlendMode,
   type ReorderZone
 } from './layersModel';
+import { clamp } from '../../../shared/numbers';
 
 type PrototypeSnapshot = {
   layers: LayerNode[];
@@ -671,10 +672,6 @@ export function prototypeLayersModel(mock: MockLayersService): LayersModel {
 }
 
 const maxUndoSteps = 30;
-
-function clamp(value: number, min: number, max: number) {
-  return Math.max(min, Math.min(max, value));
-}
 
 function unique<T>(items: readonly T[]) {
   return [...new Set(items)];

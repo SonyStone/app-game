@@ -3,6 +3,7 @@ import { defineDocumentEdit, editedLayer } from '@app-game/paint-core/compositio
 import type { TileChange } from '@app-game/paint-core/document';
 import { selectionBounds, tileCoverage, type SelectionMask } from '@app-game/paint-core/selectionMask';
 import { z } from 'zod';
+import { areaTiles } from '../../shared/floodFill';
 
 /**
  * The engine half of the gradient tool: draws a gradient from `start` to `end` over the active layer, as one undo
@@ -30,7 +31,7 @@ export const gradientEdit = defineDocumentEdit({
 
     const ramp = createRamp(command);
     const changes: TileChange[] = [];
-    for (const key of tileKeys(area)) {
+    for (const key of areaTiles(area)) {
       const before = layer.tiles.get(key);
       if (layer.alphaLock && !before) {
         continue;
@@ -270,18 +271,6 @@ export function blendPixel(
 
   pixels[index + 3] = alphaLock ? pixels[index + 3]! : clampByte(alpha * 255 + noise);
   return true;
-}
-
-/** Keys of the tiles overlapping the area. */
-function tileKeys(area: ReturnType<typeof gradientArea>) {
-  const keys: string[] = [];
-  for (let ty = Math.floor(area.top / TILE_SIZE); ty * TILE_SIZE < area.top + area.height; ty++) {
-    for (let tx = Math.floor(area.left / TILE_SIZE); tx * TILE_SIZE < area.left + area.width; tx++) {
-      keys.push(`${tx},${ty}`);
-    }
-  }
-
-  return keys;
 }
 
 /** Ordered noise from -0.5 to 0.5 per pixel, from a 4 × 4 Bayer matrix. */

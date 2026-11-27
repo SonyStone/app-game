@@ -1,6 +1,6 @@
 import { TILE_SIZE } from '@app-game/paint-core/brush';
-import { screenToWorld, type Camera, type Point, type ViewSize } from '@app-game/paint-core/camera';
-import type { DocumentRect } from '@app-game/paint-core/layersInView';
+import type { Camera, Point, ViewSize } from '@app-game/paint-core/camera';
+import { viewBounds, type DocumentRect } from '@app-game/paint-core/layersInView';
 import type { LiveListing, LiveState, LiveTileBytes } from '@app-game/paint-core/liveDrawing';
 import { openLiveConnection, type LiveConnection, type LiveStatus } from '@app-game/paint-live/client';
 import type { RelayNotice } from '@app-game/paint-live/envelope';
@@ -245,24 +245,8 @@ export type LiveBroadcast = ReturnType<typeof createLiveBroadcast>;
 
 /** The document area the view shows, grown by a quarter on each side, in document pixels. */
 export function viewRegion(camera: Camera, size: ViewSize): DocumentRect {
-  const corners = [
-    { x: 0, y: 0 },
-    { x: size.width, y: 0 },
-    { x: 0, y: size.height },
-    { x: size.width, y: size.height }
-  ].map((corner) => screenToWorld(corner, camera, size));
-  const left = Math.min(...corners.map(({ x }) => x)),
-    right = Math.max(...corners.map(({ x }) => x)),
-    top = Math.min(...corners.map(({ y }) => y)),
-    bottom = Math.max(...corners.map(({ y }) => y));
-  const marginX = (right - left) / 4,
-    marginY = (bottom - top) / 4;
-  return {
-    left: left - marginX,
-    top: top - marginY,
-    width: right - left + 2 * marginX,
-    height: bottom - top + 2 * marginY
-  };
+  const { left, top, width, height } = viewBounds(camera, size);
+  return { left: left - width / 4, top: top - height / 4, width: width * 1.5, height: height * 1.5 };
 }
 
 /** Splits tiles into parts of about {@link partBytes}, each of at least one tile. */
