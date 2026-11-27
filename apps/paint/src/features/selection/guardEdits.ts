@@ -7,7 +7,7 @@ import type { Selection } from './createSelection';
  * in Photoshop, so the fill and the gradient can keep working inside it; opening a drawing, which removes it in the
  * engine, or recovering the renderer first ends a selection gesture in progress.
  */
-export function guardEdits<Command extends PaintCommand>(
+export function guardEdits<Command extends Pick<PaintCommand, 'type'>>(
   selection: Pick<Selection, 'isBusy' | 'cancel'>,
   send: (command: Command) => void
 ) {

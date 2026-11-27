@@ -10,6 +10,7 @@ import { createImmediateSignal } from '../../shared/createImmediateSignal';
  * parameter.
  */
 export function createDeveloperSettings() {
+  const [faceMode, setFaceMode] = createSignal<FaceMode>(readFaceMode());
   const [debug, setDebug] = createSignal(false);
   const [liveTail, setLiveTail] = createSignal(true);
   const [adaptiveQuality, setAdaptiveQuality] = createSignal(true);
@@ -31,6 +32,15 @@ export function createDeveloperSettings() {
   };
 
   return {
+    faceMode,
+    setFaceMode(value: FaceMode) {
+      setFaceMode(value);
+      try {
+        localStorage.setItem('paint.faceMode', value);
+      } catch {
+        // Keep this session's selection.
+      }
+    },
     /** Canvas wireframe with tile, page and cache statistics, and the palm rejection zone with ignored touches. */
     debug,
     setDebug,
@@ -89,3 +99,15 @@ function readPenLatency(): PenLatency {
 }
 
 const penLatencyKey = 'paint.penLatency';
+
+/** Device-local LEGO part presentation preference. */
+export type FaceMode = 'dom' | 'gpu-canvas' | 'gpu-overlay';
+
+function readFaceMode(): FaceMode {
+  try {
+    const value = localStorage.getItem('paint.faceMode');
+    return value === 'gpu-canvas' || value === 'gpu-overlay' ? value : 'dom';
+  } catch {
+    return 'dom';
+  }
+}

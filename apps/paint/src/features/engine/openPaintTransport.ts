@@ -1,4 +1,4 @@
-import type { InitCommand, PaintCommand, PaintEvent } from '@app-game/paint-core/protocol';
+import type { InitCommand, PaintCommand, PaintRuntimeCommand, PaintEvent } from '@app-game/paint-core/protocol';
 import { openWorker } from '@app-game/solid-gpu/worker/openWorker';
 import type { WorkerFailure } from '@app-game/solid-gpu/worker/workerProtocol';
 import { err, ok, type Result } from 'neverthrow';
@@ -32,7 +32,7 @@ export function openPaintTransport(
 export type ExecutionMode = 'worker' | 'main';
 
 /** Commands accepted after `init`, which the transport posts itself with the mode-specific canvas. */
-export type EngineCommand = Exclude<PaintCommand, { type: 'init' }>;
+export type EngineCommand = Exclude<PaintRuntimeCommand, { type: 'init' }>;
 
 /** Serializable `init` options shared by both modes. */
 export type EngineInit = Omit<InitCommand, 'type' | 'canvas'>;
@@ -76,7 +76,13 @@ function openPaintWorker(
   }
 
   const worker = opened.value;
-  const offscreen = canvas.transferControlToOffscreen();
+  let offscreen: OffscreenCanvas;
+  try {
+    offscreen = canvas.transferControlToOffscreen();
+  } catch (cause) {
+    worker.close();
+    return err(engineError('stopped', 'Could not transfer the drawing canvas.', cause));
+  }
   const started = worker.post({ type: 'init', canvas: offscreen, ...init }, [offscreen]);
   if (started.isErr()) {
     worker.close();
@@ -84,10 +90,25 @@ function openPaintWorker(
   }
 
   return ok({
-    post: (command) =>
-      worker
+    post(command) {
+      if (command.type === 'surface/register') {
+        try {
+          const canvas =
+            'transferControlToOffscreen' in command.canvas
+              ? command.canvas.transferControlToOffscreen()
+              : command.canvas;
+          return worker
+            .post({ ...command, canvas }, [canvas])
+            .mapErr((cause) => engineError('stopped', 'Could not attach the face canvas.', cause));
+        } catch (cause) {
+          return err(engineError('stopped', 'Could not transfer the face canvas.', cause));
+        }
+      }
+
+      return worker
         .post(command)
-        .mapErr((failure) => engineError('stopped', 'Could not send the command to the drawing worker.', failure)),
+        .mapErr((failure) => engineError('stopped', 'Could not send the command to the drawing worker.', failure));
+    },
     close: worker.close
   });
 }

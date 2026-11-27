@@ -1,3 +1,4 @@
+import { GpuFace } from './GpuFace';
 import { createResizeObserver } from '@solid-primitives/resize-observer';
 import type { JSX } from '@solidjs/web';
 import { createMemo, createSignal, For, Show, useContext } from 'solid-js';
@@ -102,10 +103,11 @@ export function SwatchPart(props: { span: Span; color: string; onOpen: (anchor: 
     <button
       type="button"
       class={styles.color}
-      style={{ background: color(), color: luminance(color()) > 0.4 ? '#1c1c1e' : '#ffffff' }}
+      style={{ position: 'relative', background: color(), color: luminance(color()) > 0.4 ? '#1c1c1e' : '#ffffff' }}
       aria-label={`Color ${color()}`}
       onClick={(event) => props.onOpen(event.currentTarget)}
     >
+      <GpuFace recipe="studio.swatch" data={color()} inset="calc(100% - 7px) 4px 3px" />
       <Show when={fits(color(), hexStyle, grid.length(props.span.columns) - 2 * swatchInset)}>
         <span class={styles.name}>{color()}</span>
       </Show>

@@ -1,3 +1,4 @@
+import { GpuFace } from '../GpuFace';
 import { createMemo, merge } from 'solid-js';
 import {
   autoWheelLook,
@@ -35,6 +36,18 @@ export const colorParts = [
       onOpen: f.onOpen
     }),
     View: SwatchPart
+  }),
+  definePart({
+    kind: 'view:overview',
+    family: 'action',
+    group: 'view',
+    section: 'Tools',
+    label: 'View overview',
+    defaultSpan: { columns: 4, rows: 2 },
+    needs: () => ({}),
+    View: () => <span role="img" aria-label="Drawing viewport overview" style={{ position: 'relative', display: 'grid', width: '100%', height: '100%', 'place-items': 'center' }}>
+      View overview<GpuFace recipe="studio.overview" />
+    </span>
   }),
   definePart({
     kind: 'color:wheel',

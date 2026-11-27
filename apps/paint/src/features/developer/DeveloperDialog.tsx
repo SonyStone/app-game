@@ -1,3 +1,4 @@
+import { FaceModeSelect } from './FaceModeSelect';
 import { supportsRawPointerUpdates } from '@app-game/paint-core/input';
 import { onSettled, Show } from 'solid-js';
 import { SketchIcon } from '../../shared/ui/SketchIcon';
@@ -55,6 +56,7 @@ export function DeveloperDialog(props: {
           <SketchIcon name="close" size={18} />
         </button>
       </div>
+      <FaceModeSelect settings={props.settings} />
       <fieldset class={styles.developerControls}>
         <legend>Pen latency · remembered on this device</legend>
         <Switch
