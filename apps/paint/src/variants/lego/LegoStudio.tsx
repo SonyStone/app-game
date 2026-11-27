@@ -300,9 +300,10 @@ export function LegoStudio(
               <StageGuides session={session} />
               <StageOverlays session={session} />
               {/* The drawing's red overlay is drawn by the engine over the canvas; this stand-in shows the prototype's
-                mock mask, and never while the drawing's own overlay is on. */}
+                mock mask while its strip lies on the board, and never while the drawing's own overlay is on. */}
               <Show
                 when={
+                  onBoard(prototypeStripKind) &&
                   services.layersPrototype.target() === 'mask' &&
                   services.layersPrototype.maskOverlay() &&
                   !drawingOverlay()
@@ -509,6 +510,9 @@ function keepPinHinted() {
 }
 
 const pinHintKey = 'paint.lego.studioPinHinted';
+
+/** The layers strip over the PSD-like mock model, whose mask the canvas's rubylith stand-in shows. */
+const prototypeStripKind = 'layers:strip-prototype';
 
 /** `cell` when it is a positive number of pixels, else `undefined`. */
 function validCell(cell: number | undefined) {

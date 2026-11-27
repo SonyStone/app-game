@@ -28,6 +28,7 @@ const wiring = vi.hoisted(() => ({
   colorReads: 0,
   recentInstances: 0,
   sampleUpdates: vi.fn(),
+  mockLayerModels: 0,
   /** The region whose component throws as it mounts, for the boundary tests. */
   failing: undefined as 'board' | 'studio' | 'catalog' | undefined
 }));
@@ -51,6 +52,16 @@ function failingIn<T extends Record<string, unknown>>(
   };
 }
 
+vi.mock('./layersPrototype/mockLayers', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./layersPrototype/mockLayers')>();
+  return {
+    ...actual,
+    createMockLayers: () => {
+      wiring.mockLayerModels += 1;
+      return actual.createMockLayers();
+    }
+  };
+});
 vi.mock('./BoardView', async (importOriginal) =>
   failingIn(await importOriginal<typeof import('./BoardView')>(), 'BoardView', 'board')
 );
@@ -156,6 +167,7 @@ beforeEach(() => {
   wiring.colorReads = 0;
   wiring.recentInstances = 0;
   wiring.failing = undefined;
+  wiring.mockLayerModels = 0;
   wiring.sampleUpdates.mockClear();
   vi.stubGlobal(
     'IntersectionObserver',
@@ -2267,4 +2279,16 @@ it('keeps the board in Edit when Parts and Options fails, showing the failure on
   click('Close');
   expect(document.querySelector('[aria-label="Parts and Options failed"]')).toBeNull();
   expect(document.querySelector('[aria-label="Edit layout"]')).not.toBeNull();
+});
+
+it('builds the prototype layer model only for a board that shows the prototype strip', () => {
+  storeParts(['action:undo', 'layers:strip']);
+  mount();
+  expect(document.querySelector('[data-part-kind="action:undo"]')).not.toBeNull();
+  expect(wiring.mockLayerModels).toBe(0);
+  dispose?.();
+  dispose = undefined;
+  storePrototypeStrip();
+  mount();
+  expect(wiring.mockLayerModels).toBe(1);
 });
