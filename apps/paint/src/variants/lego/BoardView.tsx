@@ -1096,7 +1096,7 @@ export function BoardView(props: {
 
       <Show
         when={
-          ((props.editing || props.catalog !== undefined) && lifted()?.carried && lifted()) ||
+          ((props.editing || props.catalog !== undefined || lifted()?.fromBox) && lifted()?.carried && lifted()) ||
           (props.editing && panelDrag()?.carried && !panelDrag()?.owned && panelDrag())
         }
       >
@@ -1864,9 +1864,13 @@ export function BoardView(props: {
     };
   }
 
-  /** Whether `point` on the page is over the top discard capsule while editing or dragging from the catalog. */
+  /**
+   * Whether `point` on the page is over the top discard capsule: while editing, while the catalog is open, and while a
+   * new part is carried from anywhere, the brush studio's rows too, so that a lift can always be cancelled.
+   */
   function overDiscard(point: Point) {
-    if (!props.editing && props.catalog === undefined) {
+    const current = drag();
+    if (!props.editing && props.catalog === undefined && !(current?.type === 'part' && current.fromBox)) {
       return false;
     }
 
