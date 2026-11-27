@@ -3,6 +3,7 @@ import type { PaintSession } from '../session';
 import { parsedEntry, type PaletteContext, type PaletteEntry } from './catalog';
 import { swatchColors } from './colorNames';
 import type { Intent } from './commands';
+import { formatSize } from '../../shared/numbers';
 
 /** What a single-key shortcut is about, so that the type-ahead offers what goes with it. */
 export type KeyContextId = 'brush' | 'eraser' | 'size' | 'selection' | 'fill' | 'local-undo' | 'colors' | 'view';
@@ -253,11 +254,6 @@ function brushTitle(session: PaintSession, tool: string) {
 
 function describeSelectionTool(tool: SelectionTool, context: PaletteContext) {
   return parsedEntry([{ type: 'selection-tool', tool }], context).title;
-}
-
-/** A brush size for display: tenths below 10 px, whole pixels above. */
-function formatSize(size: number) {
-  return size < 10 ? size.toFixed(1).replace(/\.0$/, '') : String(Math.round(size));
 }
 
 const sizeSteps = [4, 8, 16, 32, 64, 128];

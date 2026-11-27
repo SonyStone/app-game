@@ -39,6 +39,7 @@ import { creativeTools, editingTools, findTool } from './toolCatalog';
 import { MiniBarButton, ToolMiniBars, type MiniBar } from './ToolMiniBars';
 import { ToolsMenu } from './ToolsMenu';
 import { TopBar, type TopBarMenu } from './TopBar';
+import { formatSize } from '../../shared/numbers';
 
 /**
  * The Infinite Painter variant: a close copy of Infinite Painter 7.1 for Android on Paint's engine, after its
@@ -833,9 +834,4 @@ function blankDrawing() {
     tiles: new Map()
   };
   return encodeDocument(snapshotDocument([layer], layer.id, defaultCamera(), {}));
-}
-
-/** A brush size for display: tenths below 10 px, whole pixels above. */
-function formatSize(size: number) {
-  return size < 10 ? size.toFixed(1).replace(/\.0$/, '') : String(Math.round(size));
 }

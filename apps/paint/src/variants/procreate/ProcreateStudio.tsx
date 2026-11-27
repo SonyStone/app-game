@@ -37,6 +37,7 @@ import {
   minOpacity
 } from './sliderScale';
 import { watchTapTargets } from '../../shared/ui/watchTapTargets';
+import { formatSize } from '../../shared/numbers';
 
 /**
  * The Procreate variant: a close copy of Procreate's iPad interface on Paint's engine, as the reference testers
@@ -638,8 +639,3 @@ function readSide(): 'left' | 'right' {
 }
 
 const sideKey = 'paint.procreate.sidebar';
-
-/** A brush size for display: tenths below 10 px, whole pixels above. */
-function formatSize(size: number) {
-  return size < 10 ? size.toFixed(1).replace(/\.0$/, '') : String(Math.round(size));
-}

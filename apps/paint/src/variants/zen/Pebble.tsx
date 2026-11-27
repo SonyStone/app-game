@@ -3,6 +3,7 @@ import { pressHandlers, type Press } from '../../shared/ui/pressHandlers';
 import styles from './ZenStudio.module.css';
 import { pebbleRadius, type Point, type ViewSize } from './placement';
 import { scrubAxis, scrubValue } from './scrub';
+import { formatSize } from '../../shared/numbers';
 
 /**
  * The pebble: the one thing on the page. It shows the brush as a dot of its color, sized by its size and faded by its
@@ -304,8 +305,3 @@ const previewMargin = 8;
 /** The size and opacity readout under the dab, with the gap above it. */
 const readoutWidth = 110;
 const readoutHeight = 28;
-
-/** A brush size for display: tenths below 10 px, whole pixels above. */
-function formatSize(size: number) {
-  return size < 10 ? size.toFixed(1).replace(/\.0$/, '') : String(Math.round(size));
-}

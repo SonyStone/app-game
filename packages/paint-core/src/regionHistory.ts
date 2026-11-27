@@ -1,7 +1,7 @@
 import { TILE_SIZE } from './brush';
 import type { Point } from './camera';
 import type { HistoryStep, Layer } from './document';
-import { tileCoverage, type SelectionMask } from './selectionMask';
+import { tileCoverage, tileOf, type SelectionMask } from './selectionMask';
 import { TILE_BYTES, type TileData } from './tilePixels';
 
 /**
@@ -221,11 +221,6 @@ function stateBefore(history: readonly HistoryStep[], layer: Layer, key: string,
 function partialCoverage(region: SelectionMask, tx: number, ty: number) {
   const coverage = tileCoverage(region, tx, ty);
   return coverage.kind === 'partial' ? coverage.coverage : coverage.kind === 'inside' ? undefined : 'outside';
-}
-
-function tileOf(key: string): [number, number] {
-  const [x, y] = key.split(',').map(Number);
-  return [x!, y!];
 }
 
 const TILE_PIXELS = TILE_SIZE * TILE_SIZE;
