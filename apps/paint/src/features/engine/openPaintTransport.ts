@@ -105,6 +105,12 @@ function openPaintWorker(
         }
       }
 
+      if (command.type === 'brush-resources' && command.action === 'put') {
+        const pixels = new Uint8Array(command.resource.pixels);
+        return worker.post({ ...command, resource: { ...command.resource, pixels } }, [pixels.buffer])
+          .mapErr((cause) => engineError('stopped', 'Could not send brush pixels.', cause));
+      }
+
       return worker
         .post(command)
         .mapErr((failure) => engineError('stopped', 'Could not send the command to the drawing worker.', failure));
