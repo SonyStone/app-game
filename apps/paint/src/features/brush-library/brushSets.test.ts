@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { BrushPreset } from '../../features/brush-library';
+import type { BrushPreset } from './brushPresets';
 import { brushSets, setOf } from './brushSets';
 
 const preset = (id: string, extra: Partial<BrushPreset> = {}): BrushPreset => ({

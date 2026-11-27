@@ -3,11 +3,8 @@ import { defaultBrush } from '@app-game/paint-core/brush';
 import { render } from '@solidjs/web';
 import { createRoot, createSignal, flush } from 'solid-js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { builtInPresets, type BrushPreset } from '../../features/brush-library';
-import { LegoServicesContext } from '../lego/LegoServices';
-import { PartFrame } from '../lego/PartFrame';
-import { createTestServices } from '../lego/testServices';
 import { BrushLibrary } from './BrushLibrary';
+import { builtInPresets, type BrushPreset } from './brushPresets';
 
 vi.mock('@app-game/paint-core/preview/client', () => ({
   attachStrokePreview: () => ({ update: vi.fn(), pause: vi.fn(), dispose: vi.fn() })
@@ -175,32 +172,6 @@ it('deletes with the next brush to use, shows Undo in place of the row, and leav
 
   press('Undo delete');
   expect(own.undo).toHaveBeenCalledWith(one.id);
-});
-
-it("wires LEGO's library to the services' own brushes and lists brushes being deleted", () => {
-  const { services } = owned(createTestServices);
-  const [deleting, setDeleting] = createSignal<ReadonlyMap<string, number>>(new Map());
-  services.tools.preset = createSignal(two.id)[0];
-  services.presets.listed = () => [one, two];
-  services.presets.all = () => [two];
-  services.presets.own.deleting = deleting;
-  mount(() => (
-    <LegoServicesContext value={services}>
-      <PartFrame kind="action:brushes" popup />
-    </LegoServicesContext>
-  ));
-  setDeleting(new Map([[one.id, Date.now() + 5000]]));
-  flush();
-  expect(document.querySelector('[aria-label="Soft round 2 deleted"]')).not.toBeNull();
-
-  press('Delete brush');
-  expect(services.presets.own.remove).toHaveBeenCalledWith(two.id, undefined);
-  press('Undo delete');
-  expect(services.presets.own.undo).toHaveBeenCalledWith(one.id);
-  press('Rename brush');
-  type('Wet ink');
-  key('Enter');
-  expect(services.presets.own.rename).toHaveBeenCalledWith(two.id, 'Wet ink');
 });
 
 function ownActions() {

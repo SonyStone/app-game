@@ -6,6 +6,7 @@ import { createEffect, createSignal, Errored, Match, Show, Switch } from 'solid-
 import type { PaintVariantProps } from '..';
 import { AbrViewerDialog } from '../../features/abr';
 import { maxBrushSize } from '../../features/brush';
+import { BrushLibrary } from '../../features/brush-library/BrushLibrary';
 import { drawnResources } from '../../features/brush-library/drawnResources';
 import {
   createPaintSession,
@@ -25,7 +26,6 @@ import {
 } from '../../shared/sliderScale';
 import { SketchIcon } from '../../shared/ui/SketchIcon';
 import { ActionsPopover } from './ActionsPopover';
-import { BrushLibrary } from './BrushLibrary';
 import { ColorsPopover, type ColorMode } from './ColorsPopover';
 import { GalleryPopover } from './GalleryPopover';
 import { ProcreateIcon, type ProcreateIconName } from './icons';

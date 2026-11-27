@@ -1,6 +1,6 @@
 import { For, merge, omit, Show } from 'solid-js';
+import { BrushLibrary } from '../../../features/brush-library/BrushLibrary';
 import { SketchIcon, type SketchIconName } from '../../../shared/ui/SketchIcon';
-import { BrushLibrary } from '../../procreate/BrushLibrary';
 import type { Span } from '../board';
 import { FileMenu } from '../FileMenu';
 import { useGrid } from '../grid';

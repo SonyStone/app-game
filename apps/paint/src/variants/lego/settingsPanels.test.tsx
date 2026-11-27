@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
+import { defaultBrush } from '@app-game/paint-core/brush';
 import { render } from '@solidjs/web';
 import { createRoot, createSignal, flush } from 'solid-js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { builtInPresets } from '../../features/brush-library';
-import { BrushLibrary } from '../procreate/BrushLibrary';
+import { builtInPresets, type BrushPreset } from '../../features/brush-library';
+import { BrushLibrary } from '../../features/brush-library/BrushLibrary';
 import { createBoard } from './createBoard';
 import { createKits } from './kits';
 import { LegoServicesContext } from './LegoServices';
@@ -421,6 +422,44 @@ it("lays the File menu's commands out as Settings rows the arrow keys move throu
   items[6]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
   expect(document.activeElement).toBe(items[5]);
 });
+
+it("wires LEGO's library to the services' own brushes and lists brushes being deleted", () => {
+  const one: BrushPreset = { id: 'one', name: 'Soft round 2', settings: defaultBrush(), resourceIds: [] };
+  const two: BrushPreset = { id: 'two', name: 'Soft round 3', settings: defaultBrush(), resourceIds: [] };
+  const { services } = owned(createTestServices);
+  const [deleting, setDeleting] = createSignal<ReadonlyMap<string, number>>(new Map());
+  services.tools.preset = createSignal(two.id)[0];
+  services.presets.listed = () => [one, two];
+  services.presets.all = () => [two];
+  services.presets.own.deleting = deleting;
+  mount(() => (
+    <LegoServicesContext value={services}>
+      <PartFrame kind="action:brushes" popup />
+    </LegoServicesContext>
+  ));
+  setDeleting(new Map([[one.id, Date.now() + 5000]]));
+  flush();
+  expect(document.querySelector('[aria-label="Soft round 2 deleted"]')).not.toBeNull();
+
+  pressButton('Delete brush');
+  expect(services.presets.own.remove).toHaveBeenCalledWith(two.id, undefined);
+  pressButton('Undo delete');
+  expect(services.presets.own.undo).toHaveBeenCalledWith(one.id);
+  pressButton('Rename brush');
+  const field = document.querySelector<HTMLInputElement>('input[aria-label="Brush name"]')!;
+  field.value = 'Wet ink';
+  field.dispatchEvent(new InputEvent('input', { bubbles: true }));
+  flush();
+  field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  flush();
+  expect(services.presets.own.rename).toHaveBeenCalledWith(two.id, 'Wet ink');
+});
+
+/** Clicks the button labelled `label`. */
+function pressButton(label: string) {
+  document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click();
+  flush();
+}
 
 function owned<T>(create: () => T) {
   return createRoot((dispose) => {
