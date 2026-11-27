@@ -1,5 +1,5 @@
 import { err, ok, Result } from 'neverthrow';
-import { errorMessage, gpuError, type AbortedError, type GpuError, type ResultValue } from '../errors';
+import { errorMessage, gpuError, type GpuError, type ResultValue } from '../errors';
 import type { GpuRoot } from './createGpuRoot';
 import { onGpuRelease } from './onGpuRelease';
 
@@ -32,7 +32,7 @@ export function createGpuCanvas(gpu: GpuRoot, canvas: HTMLCanvasElement) {
         context,
         format,
         signal: abort.signal,
-        checkActive(): Result<void, GpuError | AbortedError> {
+        checkActive(): Result<void, GpuError> {
           const active = gpu.checkActive();
           if (active.isErr()) {
             return active;
@@ -69,4 +69,4 @@ export type GpuContext = ResultValue<ReturnType<typeof createGpuCanvas>>;
  * The device-level part of a GPU context: enough to allocate resources and compile pipelines for canvases configured
  * with `format`, without a canvas. Resources prepared with it can be drawn into any canvas of the same device.
  */
-export type GpuDevice = Pick<GpuContext, 'root' | 'device' | 'format' | 'signal' | 'checkActive'>;
+export type GpuDevice = GpuRoot & Pick<GpuContext, 'format'>;

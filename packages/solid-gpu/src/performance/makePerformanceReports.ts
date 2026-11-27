@@ -161,10 +161,11 @@ function distribution(values: readonly number[]): Distribution | null {
 }
 
 /** Copies a sample with rounded milliseconds, omitting unknown fields. */
-function roundSample({ timestamp, cpuMs, gpuMs, intervalMs }: FrameCostSample): FrameCostSample {
+function roundSample({ timestamp, cpuMs, gpuMs, intervalMs, oldestInputAgeMs }: FrameCostSample): FrameCostSample {
   return {
     timestamp: round(timestamp),
     cpuMs: round(cpuMs),
+    ...(oldestInputAgeMs === undefined ? {} : { oldestInputAgeMs: round(oldestInputAgeMs) }),
     ...(gpuMs === undefined ? {} : { gpuMs: round(gpuMs) }),
     ...(intervalMs === undefined ? {} : { intervalMs: round(intervalMs) })
   };

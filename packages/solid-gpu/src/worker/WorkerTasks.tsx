@@ -104,20 +104,25 @@ export function WorkerTasks<Input, Reply extends AnyWorkerReply>(props: {
       return;
     }
     request.abort.abort();
-    send(reply, reply.ok ? (props.transfer?.(reply.value) ?? []) : []);
-    // finish runs inside the request scope's own render effect or Errored fallback; replacing the keyed scope from
-    // there would dispose it mid-mount, so defer to a microtask. Microtasks drain before the next message task, so a
-    // caller replying to this message with a new request never sees "busy".
-    queueMicrotask(() => {
-      if (active !== request) {
-        return;
-      }
-      setRequest(undefined);
-      // Signal writes are batched; flush commits the old scope's disposal (and its cleanups) before the next
-      // request can acquire resources such as a decoder heap.
-      flush();
-      active = undefined;
-    });
+    try {
+      send(reply, reply.ok ? (props.transfer?.(reply.value) ?? []) : []);
+    } catch (cause) {
+      send({ ok: false, error: props.error(cause) });
+    } finally {
+      // finish runs inside the request scope's own render effect or Errored fallback; replacing the keyed scope from
+      // there would dispose it mid-mount, so defer to a microtask. Microtasks drain before the next message task, so a
+      // caller replying to this message with a new request never sees "busy".
+      queueMicrotask(() => {
+        if (active !== request) {
+          return;
+        }
+        setRequest(undefined);
+        // Signal writes are batched; flush commits the old scope's disposal (and its cleanups) before the next
+        // request can acquire resources such as a decoder heap.
+        flush();
+        active = undefined;
+      });
+    }
   }
 
   function send(message: TerminalReply<Reply> | { progress: ReplyProgress<Reply> }, transfer: Transferable[] = []) {

@@ -124,6 +124,7 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
     let active = true;
     let previousFrame: Promise<Result<void>> | undefined;
     let diagnostics = false;
+    let oldestInputTime: number | undefined;
     let processedInputTime: number | undefined;
     let receivedInputTime: number | undefined;
     let pendingSamples: Extract<PaintRuntimeCommand, { type: 'samples' }> | undefined;
@@ -565,7 +566,8 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
 
       renderer.drawSurfaces?.(canvas);
       const waitStart = performance.now();
-      const timing = { processedInputTime, receivedInputTime, renderMs };
+      const timing = { processedInputTime, receivedInputTime, oldestInputTime, renderMs };
+      oldestInputTime = undefined;
       const frameRenderer = renderer;
       const completion = attempt(async () => {
         await frameRenderer.submitted();
@@ -740,6 +742,7 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
         // bounded chunks instead of hiding the whole stroke until that backlog ends.
         presentedAt = performance.now();
         for (let offset = 0; offset < samples.length; offset += 16) {
+          oldestInputTime ??= samples[offset]?.time;
           await strokeSession?.add(samples.slice(offset, offset + 16));
           processedInputTime = samples[Math.min(samples.length, offset + 16) - 1]?.time;
           if (!replacing && offset + 16 < samples.length && performance.now() - presentedAt >= progressFrameInterval) {

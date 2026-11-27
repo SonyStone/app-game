@@ -76,7 +76,7 @@ it('refuses a request that arrives while another is active instead of queueing i
   expect(target.postMessage).toHaveBeenLastCalledWith({ ok: true, value: 1 }, { transfer: [] });
 });
 
-it.each(['throw', 'reject', 'result'] as const)(
+it.each(['throw', 'reject', 'result', 'transfer'] as const)(
   'replies once to a %s failure and serves the next request',
   async (failure) => {
     const target = endpoint();
@@ -87,11 +87,18 @@ it.each(['throw', 'reject', 'result'] as const)(
             endpoint={target}
             execute={(input) => {
               if (input === 1) {
+                if (failure === 'transfer') return ok(input);
                 if (failure === 'throw') throw new Error('failed');
                 if (failure === 'reject') return Promise.reject(new Error('failed'));
                 return err('failed');
               }
               return ok(input);
+            }}
+            transfer={(input) => {
+              if (input === 1 && failure === 'transfer') {
+                throw new Error('transfer failed');
+              }
+              return [];
             }}
             error={() => 'failed'}
           />

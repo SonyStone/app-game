@@ -6,7 +6,7 @@ import { workerShutdown, type WorkerFailure } from './workerProtocol';
  * close() removes the handlers at once and asks the worker to shut down cooperatively, so its Solid cleanups run
  * and its active request is aborted; terminate() follows after a short grace period for busy workers.
  */
-export function openWorker<Input, Reply>(create: () => Worker, handlers: WorkerHandlers<Reply>) {
+export function openWorker<Input, Reply>(create: WorkerFactory<Input, Reply>, handlers: WorkerHandlers<Reply>) {
   const started = Result.fromThrowable(create, (cause): WorkerFailure => ({ kind: 'create', cause }))();
   if (started.isErr()) {
     return err(started.error);
@@ -47,6 +47,12 @@ export function openWorker<Input, Reply>(create: () => Worker, handlers: WorkerH
     }
   });
 }
+
+/** Declares the protocol at the native worker import so every connection infers the same messages. */
+export type WorkerFactory<Input, Reply> = (() => Worker) & {
+  readonly [protocol]?: (input: Input) => Reply;
+};
+declare const protocol: unique symbol;
 
 /** Messages and failures reported by an open worker. Callbacks must not throw. */
 type WorkerHandlers<Reply> = {
