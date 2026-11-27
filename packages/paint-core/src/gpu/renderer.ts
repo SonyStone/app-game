@@ -507,11 +507,7 @@ async function assemblePaintRenderer(
     async readPresentedArea(point: Point, size: ViewSize, area = 1, target = canvas) {
       const view = targets.get(target)?.view;
       if (!view) throw new Error('Render the canvas before reading its colors.');
-      const side = Math.max(1, Math.round((area * view.width) / size.width));
-      const clamp = (value: number, length: number) => Math.min(length - side, Math.max(0, Math.floor(value)));
-      const x = clamp((point.x / size.width) * view.width - side / 2 + 0.5, view.width);
-      const y = clamp((point.y / size.height) * view.height - side / 2 + 0.5, view.height);
-      return (await readPresented(target, { x, y, width: side, height: side })).data;
+      return (await readPresented(target, presentedSampleRect(point, size, view, area))).data;
     },
     readPresented,
     /** Paint accumulates by tile; canvas-sampling tools transport pixels in stamp order. */
@@ -696,4 +692,13 @@ function rendererError(error: GpuError) {
 function uncapturedGpuError(error: GPUError): GpuError {
   const validation = typeof GPUValidationError !== 'undefined' && error instanceof GPUValidationError;
   return gpuError(validation ? 'validation' : 'device', error.message, error);
+}
+
+/** Backing-pixel square around a CSS point, clipped to fit the presented frame. */
+export function presentedSampleRect(point: Point, size: ViewSize, view: ViewSize, area: number) {
+  const side = Math.min(view.width, view.height, Math.max(1, Math.round((area * view.width) / size.width)));
+  const clamp = (value: number, length: number) => Math.min(length - side, Math.max(0, Math.floor(value)));
+  const x = clamp((point.x / size.width) * view.width - side / 2 + 0.5, view.width);
+  const y = clamp((point.y / size.height) * view.height - side / 2 + 0.5, view.height);
+  return { x, y, width: side, height: side };
 }

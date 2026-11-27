@@ -159,7 +159,7 @@ export function createDocument(options: { paged?: boolean } = {}) {
     return shown.layers;
   };
   const info = (): LayerInfo[] => nodes.map(nodeInfo);
-  const apply = (entry: HistoryEntry, direction: 'before' | 'after') => {
+  const apply = (entry: HistoryEntry, direction: 'before' | 'after', touch = true) => {
     nodes = withTiles(entry[direction], nodes);
     const byPlane = planes(nodes);
     for (const change of entry.tiles) {
@@ -170,7 +170,9 @@ export function createDocument(options: { paged?: boolean } = {}) {
     }
     active = direction === 'before' ? entry.activeBefore : entry.activeAfter;
     maskTarget = !!(direction === 'before' ? entry.maskBefore : entry.maskAfter) && !!node(active)?.mask;
-    touchPsdLayers(psdIdentity, entry);
+    if (touch) {
+      touchPsdLayers(psdIdentity, entry);
+    }
   };
   const record = (value: Omit<HistoryEntry, 'id'>) => {
     touchPsdLayers(psdIdentity, value);
@@ -621,7 +623,7 @@ export function createDocument(options: { paged?: boolean } = {}) {
      * tile whose pixels the mask changes (`maskPixels`; `undefined` removes the tile), and the mask is removed. The
      * layer stays active and goes back to painting its pixels. Throws for a folder or a layer without a mask.
      */
-    applyMask(id: string, masked: ReadonlyMap<string, Uint8Array | undefined>) {
+    applyMask(id: string, masked: ReadonlyMap<string, TileData | undefined>) {
       const layer = node(id);
       if (layer?.kind === 'group' || !layer?.mask) throw new Error('Only a raster layer with a mask can apply it.');
       const before = info(),
@@ -629,7 +631,7 @@ export function createDocument(options: { paged?: boolean } = {}) {
         maskBefore = maskTarget;
       const tiles: TileChange[] = [];
       for (const [key, pixels] of masked) {
-        tiles.push({ layerId: id, key, before: layer.tiles.get(key), after: pixels && packTile(pixels) });
+        tiles.push({ layerId: id, key, before: layer.tiles.get(key), after: pixels instanceof Uint8Array ? packTile(pixels) : pixels });
       }
 
       removedTiles(layer.mask.id, layer.mask.tiles, tiles);
@@ -648,11 +650,11 @@ export function createDocument(options: { paged?: boolean } = {}) {
      * change. `merged` holds the lower layer's new pixels for every tile that changes (`mergeTilePixels`; `undefined`
      * removes the tile): every tile the upper layer covers and, when the lower layer has an enabled mask, every tile of
      * the lower layer, since the merge bakes enabled masks into the pixels. Both layers' masks go, enabled or not; their
-     * tiles stay in the step for undo. The lower layer keeps its name, visibility, opacity and blend mode, and becomes
+     * tiles stay in the step for undo. The lower layer keeps its name, visibility and blend mode, resets opacity to one, and becomes
      * active, painting its pixels. Throws when no raster sibling is right below, as for the bottom layer of a folder or
      * a folder below.
      */
-    mergeDown(upperId: string, merged: ReadonlyMap<string, Uint8Array | undefined>) {
+    mergeDown(upperId: string, merged: ReadonlyMap<string, TileData | undefined>) {
       const upper = node(upperId),
         lower = siblingBelow(nodes, upperId);
       if (!upper || upper.kind === 'group' || !lower || lower.kind === 'group')
@@ -662,7 +664,7 @@ export function createDocument(options: { paged?: boolean } = {}) {
         maskBefore = maskTarget;
       const tiles: TileChange[] = [];
       for (const [key, pixels] of merged) {
-        tiles.push({ layerId: lower.id, key, before: lower.tiles.get(key), after: pixels && packTile(pixels) });
+        tiles.push({ layerId: lower.id, key, before: lower.tiles.get(key), after: pixels instanceof Uint8Array ? packTile(pixels) : pixels });
       }
 
       for (const [key, pixels] of upper.tiles) tiles.push({ layerId: upper.id, key, before: pixels, after: undefined });
@@ -676,7 +678,7 @@ export function createDocument(options: { paged?: boolean } = {}) {
 
       nodes = nodes
         .filter((node) => node.id !== upperId)
-        .map((node) => (node.id === lower.id ? withoutMask(node) : node));
+        .map((node) => (node.id === lower.id ? { ...withoutMask(node), opacity: 1 } : node));
       active = lower.id;
       maskTarget = false;
       recordChange(before, activeBefore, maskBefore, tiles);
@@ -695,17 +697,36 @@ export function createDocument(options: { paged?: boolean } = {}) {
       return entry?.tiles;
     },
     /**
-     * Reverts the latest history entry and removes it, without a redo step, so that a following `commit` replaces it:
-     * an edit in progress, such as a transform, updates its single undo step this way. Returns the reverted tile
-     * changes, which the renderer must reload. Throws, changing nothing, when `id` is not the latest entry.
+     * Replaces an interactive edit's latest step, or removes it when the replacement is empty.
+     * A rejected replacement preserves the original pixels, selection, history and revision.
      */
-    revertLatest(id: number): readonly TileChange[] {
+    amendLatest(id: number, tiles: TileChange[], layer?: RasterInfo): readonly TileChange[] {
       const entry = undo.at(-1);
-      if (!entry || entry.id !== id) throw new Error('The drawing changed while this edit was in progress.');
+      if (!entry || entry.id !== id) {
+        throw new Error('The drawing changed while this edit was in progress.');
+      }
+
+      const selected = active;
+      const paintingMask = maskTarget;
       undo.pop();
       historyBytes -= entry.bytes;
-      apply(entry, 'before');
-      revision++;
+      apply(entry, 'before', false);
+      try {
+        if (tiles.length) {
+          this.commit(tiles, layer);
+        } else {
+          touchPsdLayers(psdIdentity, entry);
+          revision++;
+        }
+      } catch (error) {
+        apply(entry, 'after', false);
+        active = selected;
+        maskTarget = paintingMask;
+        undo.push(entry);
+        historyBytes += entry.bytes;
+        throw error;
+      }
+
       return entry.tiles;
     },
     /** Id of the latest undoable entry, or `undefined` when there is none. */
@@ -798,6 +819,7 @@ export function createDocument(options: { paged?: boolean } = {}) {
     history(): DocumentHistory {
       const copy = (entry: HistoryEntry) => ({ ...entry, tiles: entry.tiles.map((tile) => ({ ...tile })) });
       return {
+        checkpoint: new Map(Array.from(planes(nodes), ([id, tiles]) => [id, new Map(tiles)])),
         undo: undo.map(copy),
         redo: redo.map(copy),
         nextId: nextHistoryId,
@@ -816,10 +838,13 @@ export function createDocument(options: { paged?: boolean } = {}) {
       if (
         latest &&
         (ids(latest.after) !== ids(nodes) ||
-          latest.activeAfter !== active ||
           ids(latest.after.flatMap((node) => (node.mask ? [node.mask] : []))) !==
             ids(nodes.flatMap((node) => (node.mask ? [node.mask] : []))))
       ) {
+        throw new Error('This history belongs to another drawing.');
+      }
+
+      if (next.checkpoint && !sameCheckpoint(next.checkpoint, planes(nodes))) {
         throw new Error('This history belongs to another drawing.');
       }
 
@@ -836,6 +861,8 @@ export function createDocument(options: { paged?: boolean } = {}) {
 
 /** Undo history handed from one document to the next of the same session; see `history` of {@link createDocument}. */
 export type DocumentHistory = {
+  /** Tile versions at handoff, independent of the selected layer. Absent from older handoffs. */
+  checkpoint?: Map<string, Map<string, TileData>>;
   /** Undoable steps, oldest first. */
   undo: HistoryEntry[];
   /** Redoable steps, the next one to redo last. */
@@ -1172,6 +1199,37 @@ function newPsdIdentity(): PsdDocumentIdentity {
     nextLayerId: 2,
     layers: {}
   };
+}
+
+/** Compares the versions actually saved, including tiles restored by undo. */
+function sameCheckpoint(expected: Map<string, Map<string, TileData>>, current: Map<string, Map<string, TileData>>) {
+  if (expected.size !== current.size) {
+    return false;
+  }
+
+  for (const [id, versions] of expected) {
+    const tiles = current.get(id);
+    if (!tiles || tiles.size !== versions.size) {
+      return false;
+    }
+
+    for (const [key, version] of versions) {
+      const actual = tiles.get(key);
+      if (actual === version) {
+        continue;
+      }
+
+      if (actual instanceof Uint8Array && version instanceof Uint8Array) {
+        if (actual.length !== version.length || !actual.every((byte, index) => byte === version[index])) {
+          return false;
+        }
+      } else if (!actual || actual instanceof Uint8Array || version instanceof Uint8Array || actual.storageId !== version.storageId) {
+        return false;
+      }
+    }
+  }
+
+  return true;
 }
 
 function tileBytes(changes: TileChange[]): number {
