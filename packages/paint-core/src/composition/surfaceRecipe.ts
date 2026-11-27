@@ -10,6 +10,8 @@ export type SurfaceCommand<C = OffscreenCanvas> =
 export type SurfaceFace = {
   recipe: string;
   props: unknown;
+  /** Device pixels per CSS pixel for stroke widths and other CSS-sized details. */
+  dpr: number;
   x: number;
   y: number;
   width: number;
@@ -22,6 +24,9 @@ export type SurfaceDocument = {
   tile(layerId: string, key: string, mip: number): GPUTextureView | undefined;
 };
 
+/** Backing-pixel viewport and CSS scale assigned to the face for this pass. */
+export type SurfaceGeometry = Pick<SurfaceFace, 'x' | 'y' | 'width' | 'height' | 'dpr'>;
+
 type Draw = (pass: GPURenderPassEncoder, document: SurfaceDocument) => void;
 
 /** Installed by the engine recipe. Device-scoped setup is lazy and shared across all matching faces. */
@@ -33,16 +38,16 @@ export function defineSurfaceRecipe<P>(recipe: {
   prepare: (
     root: TgpuRoot,
     format: GPUTextureFormat
-  ) => (props: P, pass: GPURenderPassEncoder, document: SurfaceDocument) => void;
+  ) => (props: P, pass: GPURenderPassEncoder, document: SurfaceDocument, geometry: SurfaceGeometry) => void;
 }) {
   return {
     id: recipe.id,
     live: recipe.live,
     prepare(root: TgpuRoot, format: GPUTextureFormat) {
       const draw = recipe.prepare(root, format);
-      return (value: unknown): Draw => {
-        const props = recipe.parse(value);
-        return (pass, document) => draw(props, pass, document);
+      return (face: SurfaceFace): Draw => {
+        const props = recipe.parse(face.props);
+        return (pass, document) => draw(props, pass, document, face);
       };
     }
   };

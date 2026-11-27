@@ -171,8 +171,8 @@ export function createFaceBoard(session: PaintSession) {
         }
         const host = overlay ? ((document.fullscreenElement as HTMLElement | null) ?? document.body) : anchor;
         const layout = layouts.get(host) ?? { faces: [], signature: '' };
-        layout.faces.push({ recipe, props: data, x: overlay ? x : 0, y: overlay ? y : 0, width: w, height: h });
-        layout.signature += [id, revision, overlay ? x : 0, overlay ? y : 0, w, h].join(',');
+        layout.faces.push({ recipe, dpr, props: data, x: overlay ? x : 0, y: overlay ? y : 0, width: w, height: h });
+        layout.signature += [id, revision, dpr, overlay ? x : 0, overlay ? y : 0, w, h].join(',');
         layouts.set(host, layout);
       }
 
