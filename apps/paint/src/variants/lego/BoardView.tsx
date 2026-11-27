@@ -1184,6 +1184,7 @@ export function BoardView(props: {
           <RegionBoundary name="The part menu" onClose={() => setSpawn(undefined)}>
             <SpawnMenu
               at={{ x: open().at.x - overlay().x, y: open().at.y - overlay().y }}
+              pressedAt={open().at}
               held={open().held}
               view={props.session.size()}
               hidden={lifted()?.carried === true}
