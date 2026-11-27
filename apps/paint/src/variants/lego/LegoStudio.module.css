@@ -211,6 +211,10 @@
   opacity: 0.45;
 }
 
+/*
+ * A part's frame (`PartFrame`'s `class`) filling its tile's padding box, so a fused part's print reaches over the seam
+ * padding too.
+ */
 .content {
   position: absolute;
   inset: 0;
@@ -1818,8 +1822,10 @@ a.editButton {
   }
 }
 
+/* A floating plate's sample, filling its tray tile as a part's frame does. */
 .floatingSample {
   position: relative;
+  display: block;
   width: 100%;
   height: 100%;
   border-radius: var(--lego-r-tile);

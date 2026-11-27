@@ -1059,9 +1059,7 @@ export function LayersStripPart(props: {
                       <span class={styles.wideName}>{node().name}</span>
                     </div>
                     <span class={styles.wideSub}>
-                      <span>
-                        {blendModeInfo(node().blend).label} · {node().opacity}%
-                      </span>
+                      {blendModeInfo(node().blend).label} · {node().opacity}%
                       <Show when={node().reference}>
                         <span class={styles.refBadge}>Ref</span>
                       </Show>

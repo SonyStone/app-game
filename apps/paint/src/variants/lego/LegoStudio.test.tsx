@@ -930,10 +930,7 @@ it("shows the pen's raw pressure on the pad as a dot on every copy of the curve,
   penEntry(dialog).click();
   flush();
   const markers = () => document.querySelectorAll('svg[aria-label="Pressure curve"] circle[class*="marker"]').length;
-  const bars = () =>
-    [...dialog.querySelectorAll('[data-pen-pane] svg[aria-label="Pressure curve"] rect')].filter(
-      (bar) => Number(bar.getAttribute('height')) > 0
-    ).length;
+  const bars = () => histogramBars(dialog.querySelector('[data-pen-pane]')!);
   expect([markers(), bars()]).toEqual([0, 0]);
   // jsdom lays nothing out, so the pad draws no canvas of its own: a canvas stands in for its paper.
   const paper = document.createElement('canvas');
@@ -960,11 +957,7 @@ it("shows the pen's raw pressure on the pad as a dot on every copy of the curve,
   const again = openStudio();
   penEntry(again).click();
   flush();
-  expect(
-    [...again.querySelectorAll('[data-pen-pane] svg[aria-label="Pressure curve"] rect')].filter(
-      (bar) => Number(bar.getAttribute('height')) > 0
-    )
-  ).toHaveLength(0);
+  expect(histogramBars(again.querySelector('[data-pen-pane]')!)).toBe(0);
 });
 
 it('runs the calibration steps on the Pen page from its Measure button, and offers the curve in the box', () => {
@@ -1036,10 +1029,7 @@ it("measures from the board's curve in the studio, on its pad, and Cancel brings
   const steps = () =>
     [...pane.querySelectorAll('ol[aria-label="Steps"] > li')].map((step) => step.getAttribute('aria-current'));
   const meter = () => Number(pane.querySelector('[role="progressbar"]')!.getAttribute('aria-valuenow'));
-  const bars = () =>
-    [...pane.querySelectorAll('svg[aria-label="Pressure curve"] rect')].filter(
-      (bar) => Number(bar.getAttribute('height')) > 0
-    ).length;
+  const bars = () => histogramBars(pane);
   expect(steps()).toEqual(['step', null, null]);
   expect(wiring.session!.windows.isOpen('pressure')).toBe(false);
   // No sentence tells what to do: the steps' block has no text at all.
@@ -1210,7 +1200,7 @@ it("lays the grid out anew at once as Options' grid size changes, and keeps the 
   const sample = sheet.querySelector<HTMLElement>('[data-grid-sample]')!;
   expect(sample.querySelectorAll('[data-part-kind]')).toHaveLength(7);
   const sampleWidth = () =>
-    (sample.querySelector('[data-part-kind="value:size"]')!.parentElement!.parentElement as HTMLElement).style.width;
+    (sample.querySelector('[data-part-kind="value:size"]')!.parentElement as HTMLElement).style.width;
   expect(sampleWidth()).toBe(`${createGrid(() => defaultCell).length(4)}px`);
 
   typeValue(setting, '40');
@@ -1384,6 +1374,14 @@ function penEntry(dialog: HTMLElement) {
   );
   expect(entry).toBeDefined();
   return entry!;
+}
+
+/** How many bars the pressure curves in `scope` draw: their histogram paths' rectangles, one per non-empty bin. */
+function histogramBars(scope: Element) {
+  return [...scope.querySelectorAll('svg[aria-label="Pressure curve"] path[class*="bar"]')].reduce(
+    (count, path) => count + (path.getAttribute('d')?.match(/M/g)?.length ?? 0),
+    0
+  );
 }
 
 /**

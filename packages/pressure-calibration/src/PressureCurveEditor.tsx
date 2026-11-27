@@ -87,6 +87,15 @@ export function PressureCurveEditor(props: {
     const highest = Math.max(1, ...counts);
     return counts.map((count) => count / highest);
   };
+  /** The histogram's bars as one path of rectangles, an empty bin drawing none. */
+  const histogram = () => {
+    const width = Math.max(0, (frame().width - 2 * frame().margin) / bins - 1);
+    return bars()
+      .map((share, index) =>
+        share > 0 ? `M${x(index / bins) + 0.5},${y(share * 0.9)}h${width}V${y(0)}h${-width}Z` : ''
+      )
+      .join('');
+  };
   const path = () =>
     Array.from({ length: 161 }, (_, step) => {
       const raw = step / 160;
@@ -272,17 +281,7 @@ export function PressureCurveEditor(props: {
         }
       }}
     >
-      <For each={bars()} keyed={false}>
-        {(share, index) => (
-          <rect
-            class={styles.bar}
-            x={x(index / bins) + 0.5}
-            y={y(share() * 0.9)}
-            width={Math.max(0, (frame().width - 2 * frame().margin) / bins - 1)}
-            height={y(0) - y(share() * 0.9)}
-          />
-        )}
-      </For>
+      <path class={styles.bar} d={histogram()} />
       <path class={styles.frame} d={`M${x(0)},${y(1)}V${y(0)}H${x(1)}`} />
       <path class={styles.identity} d={`M${x(0)},${y(0)}L${x(1)},${y(1)}`} />
       <path class={styles.curve} d={path()} />
