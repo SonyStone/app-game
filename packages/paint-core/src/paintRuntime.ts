@@ -5,7 +5,7 @@ import { attempt, createTaskQueue, unwrapResult, type Result } from './asyncResu
 import { defaultCamera, screenToWorld } from './camera';
 import { averageOpaque, defaultColorSample, sampleLayer, type PickedColor } from './colorSample';
 import { layersInRect, layersInView, type DocumentRect } from './layersInView';
-import { siblingBelow } from './layerTree';
+import { clipBases, siblingBelow } from './layerTree';
 import type { CanvasTargetValue } from './composition/CanvasTarget';
 import type { BrushEngine, BrushSession, DocumentObserver, PaintModules, PaintRenderer, PaintStorage } from './composition/contracts';
 import type { PreviewTile } from './composition/documentEdit';
@@ -266,7 +266,17 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
         lower = document.layers.find((layer) => layer.id === below?.id);
       if (!upper || !lower) throw new Error('There is no layer below to merge into.');
       if (!upper.visible || !lower.visible) throw new Error('Show both layers before merging them.');
-      // Layers clipped to the same base merge unclipped; the merged layer stays clipped to that base.
+      // A single raster cannot preserve a shared clipping silhouette or blend against a separate backdrop.
+      const clips = clipBases(document.nodes);
+      if (lower.clipping || [...clips].some(([id, base]) =>
+        id !== upper.id && (base.id === upper.id || base.id === lower.id))) {
+        throw new Error('Release the dependent clipping layers before merging.');
+      }
+
+      const hasBackdrop = lower.parentId !== undefined || lower.id !== document.nodes[0]?.id;
+      if (hasBackdrop && (lower.blend !== 'normal' || upper.blend !== 'normal')) {
+        throw new Error('Use Normal blend mode on both layers before merging over other content.');
+      }
       const merged = await mergeDownTiles(upper, lower, {
         clipped: !!upper.clipping && !lower.clipping,
         linear: document.linearBlending(),

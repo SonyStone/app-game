@@ -57,11 +57,11 @@ export function mergeTilePixels(
  */
 export async function mergeDownTiles(
   upper: Pick<Layer, 'tiles' | 'blend' | 'opacity' | 'mask'>,
-  lower: Pick<Layer, 'tiles' | 'mask'>,
+  lower: Pick<Layer, 'tiles' | 'mask' | 'opacity'>,
   options: { clipped: boolean; linear: boolean; read: (data: TileData) => Promise<Uint8Array> }
 ): Promise<Map<string, Uint8Array | undefined>> {
   const keys = new Set(upper.tiles.keys());
-  if (shownMask(lower)) {
+  if (shownMask(lower) || lower.opacity !== 1) {
     for (const key of lower.tiles.keys()) {
       keys.add(key);
     }
@@ -69,12 +69,15 @@ export async function mergeDownTiles(
 
   const merged = new Map<string, Uint8Array | undefined>();
   for (const key of keys) {
-    const base = await maskedTile(lower, key, options.read);
+    const clippingBase = await maskedTile(lower, key, options.read);
+    const base = clippingBase && lower.opacity > 0
+      ? lower.opacity === 1 ? clippingBase : clippingBase.map(value => Math.round(value * lower.opacity))
+      : undefined;
     const top = await maskedTile(upper, key, options.read);
     merged.set(
       key,
       top
-        ? mergeTilePixels(base, top, upper.blend, upper.opacity, options.clipped ? { base } : undefined, options.linear)
+        ? mergeTilePixels(base, top, upper.blend, upper.opacity, options.clipped ? { base: clippingBase } : undefined, options.linear)
         : base
     );
   }
