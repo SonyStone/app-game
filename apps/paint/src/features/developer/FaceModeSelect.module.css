@@ -1,0 +1,203 @@
+/* Styled dropdown for choosing how LEGO part faces are rendered. */
+.root {
+  --fm-surface: #ffffff;
+  --fm-surface-hover: #f3f1ec;
+  --fm-surface-active: rgb(61 126 255 / 0.12);
+  --fm-menu-bg: #ffffff;
+  --fm-border: rgb(23 35 45 / 0.16);
+  --fm-ink: #1f242b;
+  --fm-muted: rgb(31 36 43 / 0.66);
+  --fm-badge-bg: rgb(31 36 43 / 0.08);
+  --fm-badge-ink: rgb(31 36 43 / 0.78);
+  --fm-accent: var(--lego-accent, #3d7eff);
+  --fm-radius-trigger: var(--lego-r-tile, 10px);
+  --fm-radius-menu: var(--lego-r-plate, 13px);
+
+  position: relative;
+  display: grid;
+  gap: 6px;
+  max-width: 460px;
+  width: 100%;
+}
+
+.root[data-tone='dark'] {
+  --fm-surface: rgb(255 255 255 / 0.08);
+  --fm-surface-hover: rgb(255 255 255 / 0.13);
+  --fm-surface-active: rgb(61 126 255 / 0.22);
+  --fm-menu-bg: #26282e;
+  --fm-border: rgb(255 255 255 / 0.14);
+  --fm-ink: #ffffff;
+  --fm-muted: rgb(255 255 255 / 0.64);
+  --fm-badge-bg: rgb(255 255 255 / 0.12);
+  --fm-badge-ink: rgb(255 255 255 / 0.85);
+}
+
+.header {
+  display: grid;
+  gap: 2px;
+}
+
+.label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fm-ink);
+}
+
+.hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--fm-muted);
+}
+
+.trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: var(--lego-hit-size, 40px);
+  padding: 9px 12px;
+  border: 1px solid var(--fm-border);
+  border-radius: var(--fm-radius-trigger);
+  background: var(--fm-surface);
+  color: var(--fm-ink);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color 120ms ease-out,
+    border-color 120ms ease-out;
+
+  &:hover {
+    background: var(--fm-surface-hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--fm-accent);
+    outline-offset: 2px;
+  }
+
+  &[aria-expanded='true'] {
+    border-color: var(--fm-accent);
+  }
+}
+
+.triggerBody {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.titleRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fm-ink);
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--fm-badge-bg);
+  color: var(--fm-badge-ink);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.summary {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--fm-muted);
+}
+
+.chevron {
+  flex: none;
+  color: var(--fm-muted);
+  transition: transform 140ms ease-out;
+}
+
+.trigger[aria-expanded='true'] .chevron {
+  transform: rotate(180deg);
+}
+
+.menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 30;
+  display: grid;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--fm-border);
+  border-radius: var(--fm-radius-menu);
+  background: var(--fm-menu-bg);
+  box-shadow:
+    0 2px 6px rgb(0 0 0 / 0.22),
+    0 14px 32px rgb(0 0 0 / 0.34);
+}
+
+.option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 2px 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  border-radius: calc(var(--fm-radius-trigger) - 1px);
+  background: transparent;
+  color: var(--fm-ink);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color 110ms ease-out,
+    border-color 110ms ease-out;
+
+  &:hover {
+    background: var(--fm-surface-hover);
+  }
+
+  &[aria-selected='true'] {
+    border-color: var(--fm-accent);
+    background: var(--fm-surface-active);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--fm-accent);
+    outline-offset: -2px;
+  }
+}
+
+.optionText {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.description {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--fm-muted);
+}
+
+.check {
+  flex: none;
+  margin-top: 2px;
+  color: var(--fm-accent);
+}

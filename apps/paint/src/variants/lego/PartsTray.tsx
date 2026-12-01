@@ -355,7 +355,7 @@ export function PartsTray(props: {
                           <GridSample />
                           <Show when={faceBoard}>
                             {(board) => <>
-                              <FaceModeSelect settings={board().settings} />
+                              <FaceModeSelect settings={board().settings} tone="dark" />
                               <label>
                                 <input
                                   type="checkbox"
