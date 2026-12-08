@@ -2,12 +2,13 @@
 import { render } from '@solidjs/web';
 import { createRoot, flush } from 'solid-js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { maxSpan, resizePart } from '../board';
-import { createGrid, defaultCell, GridContext } from '../grid';
-import { partDefinition } from '../parts';
-import { FolderButtonPart, LayerOpenerPart } from './LayerOpenerPart';
-import { LayersStripPart } from './LayersStripPart';
-import { findNode, psdBlendModes } from './layersModel';
+import { maxSpan, resizePart } from '../../../../paint/src/variants/lego/board';
+import { createGrid, defaultCell, GridContext } from '../../../../paint/src/variants/lego/grid';
+import { partDefinition } from '../../../../paint/src/variants/lego/parts';
+import { FolderButtonPart, LayerOpenerPart } from '../../../../paint/src/variants/lego/layersPrototype/LayerOpenerPart';
+import { LayersStripPart } from '../../../../paint/src/variants/lego/layersPrototype/LayersStripPart';
+import { findNode, psdBlendModes } from '../../../../paint/src/variants/lego/layersPrototype/layersModel';
+import { LayersPrototype } from './LayersPrototype';
 import { createMockLayers, prototypeLayersModel, type MockLayersService } from './mockLayers';
 
 let dispose: (() => void) | undefined;
@@ -59,6 +60,21 @@ function createTestLayers() {
     return createMockLayers();
   });
 }
+
+it('shows the simulated overlay only while the selected mask has its overlay enabled', () => {
+  dispose = render(() => <LayersPrototype />, document.body);
+  flush();
+  const overlay = () => document.querySelector('[data-rubylith-overlay]');
+  expect(overlay()).toBeNull();
+
+  document.querySelector<HTMLButtonElement>('[aria-label="Select mask for Glow"]')!.click();
+  flush();
+  expect(overlay()).not.toBeNull();
+
+  document.querySelector<HTMLButtonElement>('[aria-label="Red mask overlay"]')!.click();
+  flush();
+  expect(overlay()).toBeNull();
+});
 
 describe('mockLayers', () => {
   it('seeds a realistic PSD layer tree with 27 layer blend modes plus Pass Through and SVG thumbnails', () => {

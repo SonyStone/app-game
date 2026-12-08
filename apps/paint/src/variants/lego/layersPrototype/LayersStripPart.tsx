@@ -16,7 +16,7 @@ import {
 import styles from './LayersPrototype.module.css';
 
 /**
- * The layers strip (`layers:strip` over the drawing, `layers:strip-prototype` over the PSD-like prototype) with two
+ * The layers strip shows its model in two
  * adaptive looks:
  *
  * - `strip` (width < 160 px, 2–3 cells): compact thumbnail tiles, group drill-in (`‹ GroupName`), mask toggle in

@@ -28,7 +28,6 @@ const wiring = vi.hoisted(() => ({
   colorReads: 0,
   recentInstances: 0,
   sampleUpdates: vi.fn(),
-  mockLayerModels: 0,
   /** The region whose component throws as it mounts, for the boundary tests. */
   failing: undefined as 'board' | 'studio' | 'catalog' | undefined
 }));
@@ -52,16 +51,6 @@ function failingIn<T extends Record<string, unknown>>(
   };
 }
 
-vi.mock('./layersPrototype/mockLayers', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./layersPrototype/mockLayers')>();
-  return {
-    ...actual,
-    createMockLayers: () => {
-      wiring.mockLayerModels += 1;
-      return actual.createMockLayers();
-    }
-  };
-});
 vi.mock('./BoardView', async (importOriginal) =>
   failingIn(await importOriginal<typeof import('./BoardView')>(), 'BoardView', 'board')
 );
@@ -167,7 +156,6 @@ beforeEach(() => {
   wiring.colorReads = 0;
   wiring.recentInstances = 0;
   wiring.failing = undefined;
-  wiring.mockLayerModels = 0;
   wiring.sampleUpdates.mockClear();
   vi.stubGlobal(
     'IntersectionObserver',
@@ -1460,21 +1448,6 @@ function openStudio() {
   return dialog!;
 }
 
-/** A board holding only the prototype layers strip, whose mock layers (Glow with a mask) the mask tests use. */
-function storePrototypeStrip() {
-  localStorage.clear();
-  const strip = {
-    id: 'strip',
-    kind: 'layers:strip-prototype',
-    cell: { column: 0, row: 0 },
-    span: { columns: 2, rows: 8 }
-  };
-  localStorage.setItem(
-    'paint.lego',
-    JSON.stringify({ version: 5, board: { panels: [{ id: 'layers', at: { x: 0.9, y: 0.1 }, parts: [strip] }] } })
-  );
-}
-
 /** Writes a small, known board without using the live session or the app's stored drawing. */
 function storeParts(kinds: string[]) {
   localStorage.setItem(
@@ -1855,50 +1828,19 @@ it('opens a board stored before the 28 px cells as it was stored, with no part m
   expect(text.get('brightness')).toMatch(/^B\d+%$/);
 });
 
-it('shows the Rubylith overlay and inline strip mask controls without any floating top banner', () => {
-  storePrototypeStrip();
-  mount();
-  expect(document.querySelector('[aria-label="Mask editing mode"]')).toBeNull();
-  expect(document.querySelector('[data-rubylith-overlay]')).toBeNull();
-
-  // Switch Glow layer (which has a mask) to mask target: Rubylith overlay appears, no top banner over canvas.
-  wiring.services!.layersPrototype.select('layer-glow', 'mask');
-  flush();
-
-  expect(document.querySelector('[aria-label="Mask editing mode"]')).toBeNull();
-  expect(document.querySelector('[data-rubylith-overlay]')).not.toBeNull();
-
-  const toolbar = document.querySelector<HTMLElement>('[role="toolbar"][aria-label="Mask controls"]')!;
-  expect(toolbar).not.toBeNull();
-
-  const redOverlayBtn = toolbar.querySelector<HTMLButtonElement>('[aria-label="Red mask overlay"]')!;
-  redOverlayBtn.click();
-  flush();
-  expect(document.querySelector('[data-rubylith-overlay]')).toBeNull();
-  redOverlayBtn.click();
-  flush();
-  expect(document.querySelector('[data-rubylith-overlay]')).not.toBeNull();
-
-  const brushBtn = toolbar.querySelector<HTMLButtonElement>('[data-mask-brush]')!;
-  brushBtn.click();
-  flush();
-  expect(wiring.services!.layersPrototype.maskBrush()).toBe('hide');
-
-  const exitBtn = toolbar.querySelector<HTMLButtonElement>('[aria-label="Exit mask mode"]')!;
-  exitBtn.click();
-  flush();
-  expect(wiring.services!.layersPrototype.target()).toBe('layer');
-  expect(document.querySelector('[data-rubylith-overlay]')).toBeNull();
-  expect(document.querySelector('[role="toolbar"][aria-label="Mask controls"]')).toBeNull();
-});
-
-it('does not trigger board Edit Mode when holding still on a layer tile inside layers:strip', () => {
+it('does not trigger board Edit Mode when holding still on a layer tile inside layers:strip', async () => {
   vi.useFakeTimers();
   try {
-    storePrototypeStrip();
+    storeParts(['layers:strip']);
     mount();
-    const glowTile = document.querySelector<HTMLElement>('[data-layer-tile="layer-glow"]')!;
-    expect(glowTile).not.toBeNull();
+    wiring.handlers!.message({ type: 'ready' });
+    await vi.waitFor(() => {
+      flush();
+      expect(wiring.services!.layers.ready()).toBe(true);
+    });
+
+    const layerTile = document.querySelector<HTMLElement>('[data-layer-tile]')!;
+    expect(layerTile).not.toBeNull();
 
     const down = new MouseEvent('pointerdown', {
       clientX: 20,
@@ -2287,16 +2229,19 @@ it('keeps the board in Edit when Parts and Options fails, showing the failure on
   expect(document.querySelector('[aria-label="Edit layout"]')).not.toBeNull();
 });
 
-it('builds the prototype layer model only for a board that shows the prototype strip', () => {
-  storeParts(['action:undo', 'layers:strip']);
+it('opens a saved board with the retired prototype strip and preserves its other panel', () => {
+  const panels = ['layers:strip-prototype', 'action:undo'].map((kind, index) => ({
+    id: `panel-${index}`,
+    at: { x: 0.1 + index * 0.4, y: 0.1 },
+    parts: [{ id: `part-${index}`, kind, cell: { column: 0, row: 0 }, span: { columns: 2, rows: 2 } }]
+  }));
+  const saved = JSON.stringify({ version: 5, board: { panels } });
+  localStorage.setItem('paint.lego', saved);
   mount();
-  expect(document.querySelector('[data-part-kind="action:undo"]')).not.toBeNull();
-  expect(wiring.mockLayerModels).toBe(0);
-  dispose?.();
-  dispose = undefined;
-  storePrototypeStrip();
-  mount();
-  expect(wiring.mockLayerModels).toBe(1);
+
+  expect(document.querySelector('[aria-label="Missing part: layers:strip-prototype"]')).not.toBeNull();
+  expect(document.querySelector('[data-panel="panel-1"] [data-part-kind="action:undo"] button')).not.toBeNull();
+  expect(localStorage.getItem('paint.lego')).toBe(saved);
 });
 
 it("keeps the pen's carried part when a finger presses another part mid-drag", () => {

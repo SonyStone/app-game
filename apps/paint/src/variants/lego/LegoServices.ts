@@ -1,5 +1,5 @@
 import { layerPanelServices } from '../../features/layers/layerPanelServices';
-import { createContext, createMemo, createSignal, getOwner, runWithOwner, untrack } from 'solid-js';
+import { createContext, createMemo, createSignal } from 'solid-js';
 import { maxBrushSize } from '../../features/brush';
 import { presetErases, type BrushPreset } from '../../features/brush-library';
 import { drawnResources } from '../../features/brush-library/drawnResources';
@@ -9,7 +9,6 @@ import { hexToWheel, wheelToHex, type WheelColor } from '../../features/color-wh
 import { hexToHsv, hsvToHex, type Hsv } from '../../features/color/hsv';
 import type { PaintSession } from '../../features/session';
 import { downloadBlob } from '../../shared/downloadBlob';
-import { createMockLayers } from './layersPrototype/mockLayers';
 import { deviceCell } from './options';
 import { runPartCommand } from './partCommand';
 import type { WorkspaceControls } from './workspaces';
@@ -81,8 +80,7 @@ export function createLegoServices(
   const windows: Pick<PaintSession['windows'], 'isOpen' | 'toggle'> = session.windows;
 
   const settings = createBrushSettingsEditor(session);
-  const owner = getOwner();
-  let layersPrototype: ReturnType<typeof createMockLayers> | undefined;
+
   const own = createOwnBrushes({ library: session.library, tools: session.tools, choose: session.usePreset });
 
   return {
@@ -232,14 +230,6 @@ export function createLegoServices(
     },
     transform: { active: session.transform.active, toggle: session.toggleTransform },
     layers: layerPanelServices(session),
-    /**
-     * Self-contained PSD layers UI prototype state for `layers:strip-prototype` and the canvas's red mask overlay,
-     * built under the services' owner on first use, so an editor without the prototype strip never builds it.
-     */
-    get layersPrototype() {
-      layersPrototype ??= runWithOwner(owner, () => untrack(createMockLayers));
-      return layersPrototype;
-    },
     files: {
       ready: session.ready,
       import: (file: File) => session.edit({ type: 'import', file }),

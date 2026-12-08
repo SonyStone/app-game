@@ -22,17 +22,17 @@ try {
   await page.goto(paint);
   await legoReady(page);
   console.log('PASS LEGO ready');
-  await page.getByRole('button', { name: 'Edit', exact: true }).waitFor();
   await page.mouse.move(550, 430);
   await page.mouse.down();
   await page.mouse.move(750, 430, { steps: 20 });
   await page.mouse.up();
   await inked(page, 650, 430);
+  await page.evaluate(() => window.__paintDebug.waitSettled());
   await page.reload();
   await legoReady(page);
   await inked(page, 650, 430);
   await page.screenshot({ path: path.join(output, 'main-saved-stroke.png') });
-  await page.locator('[data-part-kind="action:file"] button').first().click();
+  await openFile(page);
   await page.getByRole('group', { name: 'Paint app' }).waitFor();
   await page.getByLabel('App version').waitFor();
   await page.screenshot({ path: path.join(output, 'main-file-app.png') });
@@ -50,10 +50,9 @@ try {
       await inked(page, 650, 430);
     } else {
       await legoReady(page);
-      await page.getByRole('button', { name: 'Edit', exact: true }).waitFor();
       await inked(page, 650, 430);
-      await page.locator('[data-part-kind="action:file"] button').first().click();
-      await page.getByRole('menu', { name: 'File', exact: true }).waitFor();
+      await openFile(page);
+      await page.getByRole('menu', { name: 'File commands', exact: true }).waitFor();
       assert.equal(await page.getByRole('group', { name: 'Paint app' }).count(), 0);
     }
     await page.screenshot({ path: path.join(output, `${route.slice(1).replaceAll('/', '-')}.png`) });
@@ -89,10 +88,17 @@ async function inked(page, x, y) {
 
 /** File commands become enabled only when the LEGO document engine is ready. */
 async function legoReady(page) {
-  await page.locator('[data-part-kind="action:file"] button').first().click();
+  await openFile(page);
   await page.getByRole('menuitem', { name: /Save drawing/ }).waitFor();
   await page.waitForFunction(() => !document.querySelector('[role="menuitem"][disabled]'), undefined, {
     timeout: 30_000
   });
-  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
+}
+
+/** Opens the default desktop workspace's File commands through its Options part. */
+async function openFile(page) {
+  await page.locator('[data-part-kind="action:options"] button').first().click();
+  await page.getByRole('button', { name: 'Edit layout', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'File', exact: true }).click();
 }

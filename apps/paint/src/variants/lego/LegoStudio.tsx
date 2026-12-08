@@ -22,7 +22,6 @@ import { FileApplicationControls, type FileCommandSet } from './FileMenu';
 import { createFaceBoard, FaceBoardContext } from './GpuFace';
 import { cellGap, createGrid, GridContext, plateRadius, referenceCell } from './grid';
 import { createKits } from './kits';
-import layerProtoStyles from './layersPrototype/LayersPrototype.module.css';
 import { createLegoServices, LegoServicesContext } from './LegoServices';
 import styles from './LegoStudio.module.css';
 import { LookChooser } from './LookChooser';
@@ -267,10 +266,6 @@ export function LegoStudio(
     return Math.max(0, size.width - area.left - area.width);
   };
 
-  /** Whether the engine draws the drawing's red mask overlay: a mask is painted and its overlay is on. */
-  const drawingOverlay = () =>
-    services.layers.state().activeTarget.type === 'mask' && services.layers.maskView().overlay;
-
   const popupPlace = () => {
     const open = popup();
     if (!open) {
@@ -304,18 +299,6 @@ export function LegoStudio(
             <PaintStage session={session} class={styles.workspace}>
               <StageGuides session={session} />
               <StageOverlays session={session} />
-              {/* The drawing's red overlay is drawn by the engine over the canvas; this stand-in shows the prototype's
-                mock mask while its strip lies on the board, and never while the drawing's own overlay is on. */}
-              <Show
-                when={
-                  onBoard(prototypeStripKind) &&
-                  services.layersPrototype.target() === 'mask' &&
-                  services.layersPrototype.maskOverlay() &&
-                  !drawingOverlay()
-                }
-              >
-                <div class={layerProtoStyles.rubylithOverlay} data-rubylith-overlay="" aria-hidden="true" />
-              </Show>
             </PaintStage>
             <div class={styles.ui}>
               <RegionBoundary
@@ -515,9 +498,6 @@ function keepPinHinted() {
 }
 
 const pinHintKey = 'paint.lego.studioPinHinted';
-
-/** The layers strip over the PSD-like mock model, whose mask the canvas's rubylith stand-in shows. */
-const prototypeStripKind = 'layers:strip-prototype';
 
 /** `cell` when it is a positive number of pixels, else `undefined`. */
 function validCell(cell: number | undefined) {

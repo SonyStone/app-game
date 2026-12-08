@@ -1,5 +1,5 @@
 import { createEventListener } from '@solid-primitives/event-listener';
-import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js';
+import { createEffect, createSignal, For, onCleanup, Show, untrack } from 'solid-js';
 import { SketchIcon } from '../../../shared/ui/SketchIcon';
 import { besideRect } from '../board';
 import { createPressFollower } from './createPressFollower';
@@ -56,7 +56,7 @@ export function LayerPropertiesPopover(props: {
     () => {
       nameDraft = false;
       setEditingName(false);
-      if (page() === 'mask' && !props.layer.mask) {
+      if (untrack(() => page() === 'mask' && !props.layer.mask)) {
         setPage('main');
       }
     }
