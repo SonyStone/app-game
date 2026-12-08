@@ -94,12 +94,13 @@ export function decodeSetting<T>(entry: Setting<T>, raw: string | null | undefin
 /** Store shared by Paint features. Browser storage is acquired lazily to tolerate blocked access and SSR. */
 export const settingsStore = createSettingsStore(() => globalThis.localStorage);
 
-/** Creates a store with a session overlay for writes and removals the device refuses. */
+/** Creates a store with a session overlay for writes the device refuses. */
 export function createSettingsStore(getStorage: () => Storage | undefined) {
-  const pending = new Map<SettingsKey, string | null>();
-  const openedBoards = new Set<SettingsKey>();
+  const pending = new Map<SettingsKey, string>();
+  const written = new Set<SettingsKey>();
+  const openedBoards = new Map<SettingsKey, string>();
   let attempted = false;
-  let migrated = false;
+  let readLegacy = true;
 
   return {
     /** Reads a typed setting. Missing, unreadable and rejected values give the declared default. */
@@ -121,21 +122,9 @@ export function createSettingsStore(getStorage: () => Storage | undefined) {
     backupRaw,
     /** Clears Paint entries in one namespace or both. The version marker and other applications' keys are retained. */
     reset(namespace?: SettingsNamespace): boolean {
-      const storage = prepare();
+      const storage = deviceStorage();
       const names = storageNames(storage);
       const keys = collectKeys(names);
-      // A failed migration can still expose legacy values through reads. Clear those settings too.
-      if (!migrated) {
-        for (const name of names ?? legacyKeys.keys()) {
-          const key = namespacedKeyOf(name);
-          if (key) {
-            keys.add(key);
-          }
-        }
-      }
-      for (const key of openedBoards) {
-        keys.add(key);
-      }
 
       let saved = names !== undefined;
       for (const key of keys) {
@@ -170,13 +159,15 @@ export function createSettingsStore(getStorage: () => Storage | undefined) {
     }
 
     try {
-      const raw = storage?.getItem(settingsStorageName(key));
       const legacy = legacyKeyOf(key);
-      if (raw === null && legacy && (!migrated || key.startsWith(namedBoardsPrefix))) {
-        return storage?.getItem(legacy);
+      if (storage && readLegacy && legacy && !written.has(key)) {
+        const { raw } = copyLegacy(storage, legacy, key);
+        if (raw !== null) {
+          return raw;
+        }
       }
 
-      return raw;
+      return storage?.getItem(settingsStorageName(key));
     } catch {
       return undefined;
     }
@@ -185,6 +176,7 @@ export function createSettingsStore(getStorage: () => Storage | undefined) {
   /** Stores a feature-encoded payload and retains it in memory if storage refuses the write. */
   function writeRaw(key: SettingsKey, raw: string): boolean {
     const storage = prepare(key);
+    written.add(key);
     try {
       if (storage) {
         storage.setItem(settingsStorageName(key), raw);
@@ -199,80 +191,71 @@ export function createSettingsStore(getStorage: () => Storage | undefined) {
     return false;
   }
 
-  /** Forgets a setting, including any legacy copy left after a failed migration. */
+  /** Discards the session write and removes the namespaced copy before cleaning up any legacy copy. */
   function remove(key: SettingsKey): boolean {
-    const storage = prepare(key);
-    try {
-      if (storage) {
-        const legacy = legacyKeyOf(key);
-        if (legacy && storage.getItem(legacy) !== null) {
-          storage.removeItem(legacy);
-        }
-
-        storage.removeItem(settingsStorageName(key));
-        pending.delete(key);
-        return true;
-      }
-    } catch {
-      // Retain the removal for this session below.
+    pending.delete(key);
+    const storage = deviceStorage();
+    if (!storage) {
+      return false;
     }
 
-    pending.set(key, null);
-    return false;
+    try {
+      storage.removeItem(settingsStorageName(key));
+      written.delete(key);
+      const legacy = legacyKeyOf(key);
+      if (legacy && storage.getItem(legacy) !== null) {
+        storage.removeItem(legacy);
+      }
+
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /** Keeps one durable copy of each unreadable board or kit payload. */
   function backupRaw(key: SettingsKey, raw: string): string | undefined {
     const storage = prepare(key);
-    const prefix = settingsStorageName(`${key}.broken-`);
     try {
-      const names = storageNames(storage);
-      if (!storage || !names) {
-        return undefined;
-      }
+      return storage && backup(storage, settingsStorageName(`${key}.broken-`), raw);
+    } catch {
+      return undefined;
+    }
+  }
 
-      for (const existing of names) {
-        if (existing.startsWith(prefix) && storage.getItem(existing) === raw) {
-          return existing;
-        }
-      }
-
-      const base = `${prefix}${Date.now()}`;
-      let name: string = base;
-      for (let suffix = 1; storage.getItem(name) !== null; suffix += 1) {
-        name = `${base}-${suffix}`;
-      }
-
-      storage.setItem(name, raw);
-      return name;
+  function deviceStorage(): Storage | undefined {
+    try {
+      return getStorage();
     } catch {
       return undefined;
     }
   }
 
   function prepare(key?: SettingsKey): Storage | undefined {
-    let storage: Storage | undefined;
-    try {
-      storage = getStorage();
-    } catch {
-      return undefined;
-    }
-
+    const storage = deviceStorage();
     if (storage && !attempted) {
       attempted = true;
-      migrated = migrate(storage);
+      try {
+        const version = Number(storage.getItem(settingsVersionKey));
+        readLegacy = !(version > settingsVersion);
+        if (!(version >= settingsVersion)) {
+          migrate(storage);
+        }
+      } catch {
+        // A blocked version read leaves settings available through per-key reads.
+      }
     }
 
-    // An arbitrary createBoard key was never registered under a legacy prefix. Its caller identifies it on first use.
-    if (storage && key?.startsWith(namedBoardsPrefix) && !key.includes('.broken-') && !openedBoards.has(key)) {
-      openedBoards.add(key);
-      const legacy = legacyKeyOf(key);
-      if (legacy) {
-        copyLegacy(storage, legacy, key);
-        for (const name of storageNames(storage) ?? []) {
-          if (name.startsWith(`${legacy}.broken-`)) {
-            copyLegacy(storage, name, `${key}${name.slice(legacy.length)}`);
-          }
+    // An explicit board's caller identifies its old storage name on first use.
+    if (storage && readLegacy && key?.startsWith(namedBoardsPrefix)) {
+      const [name] = key.slice(namedBoardsPrefix.length).split('.broken-', 1);
+      const board = `${namedBoardsPrefix}${name}` satisfies SettingsKey;
+      const legacy = legacyKeyOf(board);
+      if (legacy && !openedBoards.has(board)) {
+        openedBoards.set(board, legacy);
+        copyLegacy(storage, legacy, board);
+        for (const [backup, target] of boardBackups(storageNames(storage), legacy, board)) {
+          copyLegacy(storage, backup, target);
         }
       }
     }
@@ -283,12 +266,14 @@ export function createSettingsStore(getStorage: () => Storage | undefined) {
   function collectKeys(names: string[] | undefined): Set<SettingsKey> {
     const keys = new Set(pending.keys());
     for (const name of names ?? []) {
-      if (!name.startsWith(storagePrefix)) {
-        continue;
+      const key = name.startsWith(storagePrefix) ? name.slice(storagePrefix.length) : namespacedKeyOf(name);
+      if (key && isSettingsKey(key)) {
+        keys.add(key);
       }
-
-      const key = name.slice(storagePrefix.length);
-      if (isSettingsKey(key)) {
+    }
+    for (const [board, legacy] of openedBoards) {
+      keys.add(board);
+      for (const [, key] of boardBackups(names, legacy, board)) {
         keys.add(key);
       }
     }
@@ -300,6 +285,14 @@ export function createSettingsStore(getStorage: () => Storage | undefined) {
 const workspaceBoardsPrefix = 'workspace.boards.';
 const legacyBoardsPrefix = 'paint.lego.workspace.';
 const namedBoardsPrefix = 'workspace.namedBoards.';
+
+function* boardBackups(names: string[] | undefined, legacy: string, board: SettingsKey) {
+  for (const name of names ?? []) {
+    if (name.startsWith(`${legacy}.broken-`)) {
+      yield [name, `${board}${name.slice(legacy.length)}`] as const;
+    }
+  }
+}
 
 /** The board key for a built-in workspace. Its legacy family is discovered during migration. */
 export function workspaceBoardKey(id: string): SettingsKey {
@@ -411,58 +404,91 @@ function isSettingsKey(key: string): key is SettingsKey {
   return key.startsWith('prefs.') || key.startsWith('workspace.');
 }
 
-function migrate(storage: Storage): boolean {
+function migrate(storage: Storage) {
   try {
-    const version = Number(storage.getItem(settingsVersionKey));
-    if (version >= settingsVersion) {
-      return true;
-    }
-
     const names = storageNames(storage);
     if (!names) {
-      return false;
+      return;
     }
 
     let saved = true;
     for (const legacy of names) {
       const key = namespacedKeyOf(legacy);
       if (key) {
-        saved = copyLegacy(storage, legacy, key) && saved;
+        saved = copyLegacy(storage, legacy, key).saved && saved;
       }
     }
 
     if (saved) {
       storage.setItem(settingsVersionKey, String(settingsVersion));
     }
-
-    return saved;
   } catch {
-    return false;
+    // Leave the version marker unset so a fresh store can retry.
   }
 }
 
-/** A failed copy or cleanup leaves the legacy value available and the migration retryable on reload. */
-function copyLegacy(storage: Storage, legacy: string, key: SettingsKey): boolean {
+/** Legacy wins until the session writes the key. Archive a distinct namespaced value before replacing it. */
+function copyLegacy(storage: Storage, legacy: string, key: SettingsKey) {
+  let raw: string | null = null;
   try {
-    const raw = storage.getItem(legacy);
+    raw = storage.getItem(legacy);
     if (raw === null) {
-      return true;
+      return { raw, saved: true };
     }
 
     const name = settingsStorageName(key);
-    const current = storage.getItem(name);
-    if (current === null) {
-      storage.setItem(name, raw);
-    } else if (current !== raw) {
-      // The namespaced value is authoritative. Keep the distinct legacy bytes recoverable.
-      return true;
+    let current = storage.getItem(name);
+    if (current !== null && current !== raw) {
+      const namespace = key.startsWith('prefs.') ? 'prefs' : 'workspace';
+      const prefix = settingsStorageName(`${namespace}.legacyConflicts.${encodeURIComponent(key)}:`);
+      if (backup(storage, prefix, current) === undefined) {
+        return { raw, saved: false };
+      }
     }
 
-    storage.removeItem(legacy);
-    return true;
+    // Recheck before deleting. If an old tab keeps writing, leave its latest bytes for another read.
+    for (let attempt = 0; attempt < 3 && raw !== null; attempt += 1) {
+      if (current !== raw) {
+        storage.setItem(name, raw);
+        current = raw;
+      }
+
+      const latest = storage.getItem(legacy);
+      if (latest === raw) {
+        storage.removeItem(legacy);
+        return { raw, saved: true };
+      }
+
+      raw = latest;
+    }
+
+    return { raw, saved: raw === null };
   } catch {
-    return false;
+    return { raw, saved: false };
   }
+}
+
+/** Stores one copy of each distinct backup under the supplied physical key prefix. */
+function backup(storage: Storage, prefix: string, raw: string): string | undefined {
+  const names = storageNames(storage);
+  if (!names) {
+    return undefined;
+  }
+
+  for (const existing of names) {
+    if (existing.startsWith(prefix) && storage.getItem(existing) === raw) {
+      return existing;
+    }
+  }
+
+  const base = `${prefix}${Date.now()}`;
+  let name = base;
+  for (let suffix = 1; storage.getItem(name) !== null; suffix += 1) {
+    name = `${base}-${suffix}`;
+  }
+
+  storage.setItem(name, raw);
+  return name;
 }
 
 function storageNames(storage: Storage | undefined): string[] | undefined {

@@ -132,21 +132,55 @@ it('keeps physical settings and their backups separate from explicit legacy boar
   expect(localStorage.getItem(backup)).toBe('{broken');
 });
 
-it('keeps an existing new key, including an empty raw value', () => {
+it('adopts the legacy value at first migration and keeps the displaced namespaced value recoverable', () => {
+  vi.spyOn(Date, 'now').mockReturnValue(10);
   localStorage.setItem('paint.lego', board);
   localStorage.setItem(settingsStorageName(workspace.board), '');
   const store = open();
-  expect(store.readRaw(workspace.board)).toBe('');
-  expect(localStorage.getItem('paint.lego')).toBe(board);
+  expect(store.readRaw(workspace.board)).toBe(board);
+  expect(localStorage.getItem('paint.lego')).toBeNull();
+  expect(open().snapshot()).toEqual({
+    [workspace.board]: board,
+    'workspace.legacyConflicts.workspace.board:10': ''
+  });
   expect(localStorage.getItem(settingsVersionKey)).toBe(String(settingsVersion));
 });
 
-it('does not repeat a completed migration or rewrite a future version marker', () => {
-  expect(open().read(quickShape)).toEqual(quickShape.defaultValue);
-  localStorage.setItem('paint.quickShape', '{"enabled":false,"delay":300}');
-  expect(open().read(quickShape)).toEqual(quickShape.defaultValue);
+it('copies a legacy write that lands between migration copying and cleanup', () => {
+  const legacy = 'paint.lego';
+  const name = settingsStorageName(workspace.board);
+  const newer = '{"version":5,"board":{"panels":[]}}';
+  localStorage.setItem(legacy, board);
+  const setItem = Storage.prototype.setItem;
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+    setItem.call(this, key, value);
+    if (key === name && value === board) {
+      setItem.call(this, legacy, newer);
+    }
+  });
 
+  expect(open().readRaw(workspace.board)).toBe(newer);
+  expect(localStorage.getItem(name)).toBe(newer);
+  expect(localStorage.getItem(legacy)).toBeNull();
+});
+
+it('adopts a legacy write after migration until this session writes that setting', () => {
+  const legacy = 'paint.quickShape';
+  const store = open();
+  expect(store.read(quickShape)).toEqual(quickShape.defaultValue);
+  localStorage.setItem(legacy, '{"enabled":false,"delay":300}');
+  expect(store.read(quickShape)).toEqual({ enabled: false, delay: 300 });
+  expect(localStorage.getItem(legacy)).toBeNull();
+
+  expect(store.write(quickShape, { enabled: true, delay: 400 })).toBe(true);
+  localStorage.setItem(legacy, '{"enabled":false,"delay":200}');
+  expect(store.read(quickShape)).toEqual({ enabled: true, delay: 400 });
+  expect(localStorage.getItem(legacy)).toBe('{"enabled":false,"delay":200}');
+});
+
+it('preserves a future version marker', () => {
   localStorage.setItem(settingsVersionKey, String(settingsVersion + 1));
+  localStorage.setItem('paint.quickShape', '{"enabled":false,"delay":300}');
   expect(open().read(quickShape)).toEqual(quickShape.defaultValue);
   expect(localStorage.getItem(settingsVersionKey)).toBe(String(settingsVersion + 1));
 });
@@ -173,7 +207,7 @@ it('retains legacy bytes if migration hits quota and retries in a fresh session'
   expect(localStorage.getItem(settingsVersionKey)).toBe(String(settingsVersion));
 });
 
-it.each([false, true])('retries failed legacy cleanup (newer save: %s)', (changed) => {
+it('retries failed legacy cleanup', () => {
   localStorage.setItem('paint.lego', board);
   const remove = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
     throw new DOMException('denied', 'SecurityError');
@@ -183,15 +217,32 @@ it.each([false, true])('retries failed legacy cleanup (newer save: %s)', (change
   expect(store.readRaw(workspace.board)).toBe(board);
   expect(localStorage.getItem('paint.lego')).toBe(board);
   expect(localStorage.getItem(settingsVersionKey)).toBeNull();
-  const current = changed ? '{"version":5,"board":{"panels":[]}}' : board;
-  if (changed) {
-    expect(store.writeRaw(workspace.board, current)).toBe(true);
-  }
+  remove.mockRestore();
+  expect(open().readRaw(workspace.board)).toBe(board);
+  expect(localStorage.getItem('paint.lego')).toBeNull();
+  expect(localStorage.getItem(settingsVersionKey)).toBe(String(settingsVersion));
+});
+
+it('keeps a session write authoritative while legacy cleanup is blocked and preserves it across a conflict', () => {
+  const legacy = 'paint.lego';
+  const current = '{"version":5,"board":{"panels":[]}}';
+  vi.spyOn(Date, 'now').mockReturnValue(10);
+  localStorage.setItem(legacy, board);
+  const remove = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+    throw new DOMException('denied', 'SecurityError');
+  });
+
+  const store = open();
+  expect(store.writeRaw(workspace.board, current)).toBe(true);
+  expect(store.readRaw(workspace.board)).toBe(current);
+  expect(localStorage.getItem(legacy)).toBe(board);
 
   remove.mockRestore();
-  expect(open().readRaw(workspace.board)).toBe(current);
-  expect(localStorage.getItem('paint.lego')).toBe(changed ? board : null);
-  expect(localStorage.getItem(settingsVersionKey)).toBe(String(settingsVersion));
+  expect(open().snapshot()).toEqual({
+    [workspace.board]: board,
+    'workspace.legacyConflicts.workspace.board:10': current
+  });
+  expect(localStorage.getItem(legacy)).toBeNull();
 });
 
 it('falls back on denied access and remembers session-only writes and removals', () => {
@@ -264,7 +315,32 @@ it('ignores foreign keys that match logical settings keys when reading, snapshot
   expect(localStorage.getItem('workspace.board.broken-10')).toBe('{broken');
 });
 
-it('keeps a failed reset in memory and leaves its legacy data recoverable', () => {
+it('leaves both copies readable when namespaced removal fails', () => {
+  const legacy = 'paint.lego';
+  const name = settingsStorageName(workspace.board);
+  const store = open();
+  expect(store.writeRaw(workspace.board, board)).toBe(true);
+  localStorage.setItem(legacy, 'from an open old tab');
+  const removeItem = Storage.prototype.removeItem;
+  const remove = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(function (this: Storage, key) {
+    if (key === name) {
+      throw new DOMException('denied', 'SecurityError');
+    }
+
+    removeItem.call(this, key);
+  });
+
+  expect(store.remove(workspace.board)).toBe(false);
+  expect(localStorage.getItem(name)).toBe(board);
+  expect(localStorage.getItem(legacy)).toBe('from an open old tab');
+  expect(store.readRaw(workspace.board)).toBe(board);
+
+  remove.mockRestore();
+  expect(store.remove(workspace.board)).toBe(true);
+  expect(open().readRaw(workspace.board)).toBeNull();
+});
+
+it('leaves legacy data readable when reset fails', () => {
   localStorage.setItem('paint.lego', board);
   vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
     throw new DOMException('full', 'QuotaExceededError');
@@ -275,7 +351,27 @@ it('keeps a failed reset in memory and leaves its legacy data recoverable', () =
   const store = open();
   expect(store.readRaw(workspace.board)).toBe(board);
   expect(store.reset('workspace')).toBe(false);
-  expect(store.readRaw(workspace.board)).toBeNull();
-  expect(store.snapshot()).toEqual({});
+  expect(store.readRaw(workspace.board)).toBe(board);
   expect(localStorage.getItem('paint.lego')).toBe(board);
+});
+
+it('snapshots mapped legacy values and known explicit boards when storage is full', () => {
+  const named = boardSettingsKey('paint.custom.palette');
+  localStorage.setItem('paint.quickShape', '{"enabled":false,"delay":900}');
+  localStorage.setItem('paint.lego.workspace.procreate', board);
+  localStorage.setItem('paint.custom.palette', board);
+  localStorage.setItem('paint.custom.palette.broken-23', '{broken');
+  localStorage.setItem('paint.pressureCalibration', 'curve');
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('full', 'QuotaExceededError');
+  });
+
+  const store = open();
+  expect(store.readRaw(named)).toBe(board);
+  expect(store.snapshot()).toEqual({
+    [prefs.quickShape]: '{"enabled":false,"delay":900}',
+    [workspaceBoardKey('procreate')]: board,
+    [named]: board,
+    [`${named}.broken-23`]: '{broken'
+  });
 });
