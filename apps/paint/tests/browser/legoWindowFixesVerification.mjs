@@ -200,7 +200,7 @@ async function verifyFloatingGrip(page, context, output) {
     ).toHaveCount(0);
   }
   await expect(page.locator('[data-panel="pinned-toolbar"] [data-floating-grip]')).toHaveCount(0);
-  await page.waitForFunction(() => window.paintState?.document.layers.length);
+  await page.waitForFunction(() => window.__paintDebug?.getState().ready);
   await page.screenshot({ path: `${output}/floating-next-to-pinned-live.png` });
   const strip = await grip.boundingBox();
   assert.equal(strip.height, 14);
@@ -214,9 +214,7 @@ async function verifyFloatingGrip(page, context, output) {
     const rect = await grip.boundingBox();
     const x = rect.x + 30;
     const y = rect.y + (outside ? -5 : 7);
-    await page.evaluate(() => {
-      window.paintCommands = [];
-    });
+    await page.evaluate(() => window.__paintDebug.clearTrace());
     for (let i = 0; i <= 10; i++) {
       await cdp.send('Input.dispatchMouseEvent', {
         type: i === 0 ? 'mousePressed' : 'mouseMoved',
@@ -242,7 +240,7 @@ async function verifyFloatingGrip(page, context, output) {
     assert.equal(
       await page.evaluate(
         () =>
-          window.paintCommands.filter((c) => c.type === 'begin' || c.type === 'end' || c.type === 'replace-stroke')
+          window.__paintDebug.getTrace().commands.filter((c) => ['begin', 'end', 'replace-stroke'].includes(c.type))
             .length
       ),
       0,
@@ -265,7 +263,9 @@ async function verifyFloatingGrip(page, context, output) {
   await expect.poll(() => panel.boundingBox().then((rect) => Math.round(rect.x))).toBe(Math.round(beforeTouch.x + 40));
   assert.equal(
     await page.evaluate(
-      () => window.paintCommands.filter((c) => ['begin', 'end', 'replace-stroke'].includes(c.type)).length
+      () =>
+        window.__paintDebug.getTrace().commands.filter((c) => ['begin', 'end', 'replace-stroke'].includes(c.type))
+          .length
     ),
     0,
     'touch grip sends no stroke'

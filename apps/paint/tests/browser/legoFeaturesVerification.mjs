@@ -1,4 +1,4 @@
-/* global window, performance, localStorage, document, console, getComputedStyle, Event, scrollX, scrollY, visualViewport */
+/* global window, localStorage, document, console, getComputedStyle, Event, scrollX, scrollY, visualViewport */
 import { expect } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
@@ -11,32 +11,6 @@ export async function verifyLegoFeatures(browser, url, output) {
     viewport: { width: 1440, height: 1000 },
     deviceScaleFactor: 2,
     hasTouch: true
-  });
-  await context.addInitScript(() => {
-    window.paintCommands = [];
-    window.paintEvents = [];
-    const Original = window.Worker;
-    window.Worker = class extends Original {
-      constructor(...args) {
-        super(...args);
-        this.addEventListener('message', ({ data }) => {
-          if (data.type === 'state') {
-            window.paintState = data;
-          }
-
-          if (data.type === 'layer-thumbnails') {
-            window.paintEvents.push({ type: data.type, at: performance.now() });
-          }
-        });
-      }
-      postMessage(data, ...args) {
-        if (data?.type && !['init', 'samples'].includes(data.type)) {
-          window.paintCommands.push({ ...data, at: performance.now() });
-        }
-
-        return super.postMessage(data, ...args);
-      }
-    };
   });
   const page = await context.newPage();
   const errors = [];
@@ -54,8 +28,8 @@ export async function verifyLegoFeatures(browser, url, output) {
       `${output}/features-failure.json`,
       JSON.stringify(
         await page.evaluate(() => ({
-          commands: window.paintCommands,
-          state: window.paintState,
+          ...window.__paintDebug?.getTrace(),
+          state: window.__paintDebug?.getState(),
           board: JSON.parse(localStorage.getItem('paint.lego'))
         })),
         null,
@@ -73,7 +47,7 @@ export async function verifyLegoFeatures(browser, url, output) {
 async function verifyControls(page, context, url, output) {
   await page.goto(`${url}/`);
   await waitForBoard(page);
-  await page.waitForFunction(() => window.paintState?.document.layers.length);
+  await page.waitForFunction(() => window.__paintDebug?.getState().ready);
   await enterEdit(page);
   const box = page.getByRole('dialog', { name: 'Parts and Options' });
   // Each placement closes the sheet. Drag the actual box tiles into free board space.
@@ -112,7 +86,7 @@ async function verifyControls(page, context, url, output) {
   await page.locator(`[data-part="${added.symmetry.id}"] button`).click();
   await page.getByLabel('Paint symmetry guide').waitFor();
   await page.waitForFunction(() =>
-    window.paintCommands.some((c) => c.type === 'feature' && c.command.mode === 'vertical')
+    window.__paintDebug.getTrace().commands.some((c) => c.type === 'feature' && c.details.command.mode === 'vertical')
   );
   const cdp = await context.newCDPSession(page);
   const stroke = async (hold = false) => {
@@ -152,10 +126,15 @@ async function verifyControls(page, context, url, output) {
 
   await expect(quick).toHaveAttribute('aria-pressed', 'false');
   await stroke(true);
-  assert.equal(await page.evaluate(() => window.paintCommands.filter((c) => c.type === 'replace-stroke').length), 0);
+  assert.equal(
+    await page.evaluate(
+      () => window.__paintDebug.getTrace().commands.filter((c) => c.type === 'replace-stroke').length
+    ),
+    0
+  );
   await quick.click();
   await stroke(true);
-  await page.waitForFunction(() => window.paintCommands.some((c) => c.type === 'replace-stroke'));
+  await page.waitForFunction(() => window.__paintDebug.getTrace().commands.some((c) => c.type === 'replace-stroke'));
   await page.screenshot({ path: `${output}/quickshape-stroke.png` });
   await page.locator(`[data-part="${added.pressure.id}"] button`).click();
   // Pressure calibration opens the brush studio on its Pen page, where the pen's curve lives; Escape closes it.
@@ -181,7 +160,11 @@ async function verifyControls(page, context, url, output) {
   for (const mode of ['off', 'vertical', 'horizontal', 'dual', 'diagonal', 'radial', 'mandala']) {
     await modes.selectOption(mode);
     await page.waitForFunction(
-      (mode) => window.paintCommands.filter((c) => c.type === 'feature').at(-1)?.command.mode === mode,
+      (mode) =>
+        window.__paintDebug
+          .getTrace()
+          .commands.filter((c) => c.type === 'feature')
+          .at(-1)?.details.command.mode === mode,
       mode
     );
   }
@@ -204,8 +187,8 @@ async function verifyControls(page, context, url, output) {
     `${output}/feature-browser-state.json`,
     JSON.stringify(
       await page.evaluate(() => ({
-        commands: window.paintCommands,
-        state: window.paintState,
+        ...window.__paintDebug.getTrace(),
+        state: window.__paintDebug.getState(),
         board: JSON.parse(localStorage.getItem('paint.lego'))
       })),
       null,
@@ -350,22 +333,36 @@ async function verifyLayers(page, context, url, output) {
   await expect.poll(() => handle.boundingBox().then((rect) => Math.round(rect.x))).toBe(Math.round(initial.x + 180));
   const add = panel.getByRole('button', { name: 'Add layer', exact: true });
   await add.waitFor({ timeout: 60000 });
-  await page.waitForFunction(() => window.paintState?.document.layers.length);
+  await page.waitForFunction(() => window.__paintDebug?.getState().ready);
   await add.click();
-  await page.waitForFunction(() => window.paintState.document.layers.length === 2);
+  await page.waitForFunction(
+    () => window.__paintDebug.getState().layers.filter((layer) => layer.kind === 'raster').length === 2
+  );
   await panel.getByRole('button', { name: 'Select Layer 1', exact: true }).click();
   await page.waitForFunction(
-    () => window.paintState.document.layers.find((l) => l.id === window.paintState.document.activeId).name === 'Layer 1'
+    () =>
+      window.__paintDebug
+        .getState()
+        .layers.filter((layer) => layer.kind === 'raster')
+        .find((l) => l.id === window.__paintDebug.getState().activeId).name === 'Layer 1'
   );
   await panel.getByRole('button', { name: 'Move layer up', exact: true }).click();
-  await page.waitForFunction(() => window.paintState.document.layers.at(-1).name === 'Layer 1');
+  await page.waitForFunction(
+    () =>
+      window.__paintDebug
+        .getState()
+        .layers.filter((layer) => layer.kind === 'raster')
+        .at(-1).name === 'Layer 1'
+  );
   const grip = await panel.getByLabel('Reorder Layer 1', { exact: true }).boundingBox();
   const target = await panel.getByRole('button', { name: 'Select Layer 2', exact: true }).boundingBox();
   await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
   await page.mouse.down();
   await page.mouse.move(grip.x + grip.width / 2, target.y + target.height / 2, { steps: 15 });
   await page.mouse.up();
-  await page.waitForFunction(() => window.paintState.document.layers[0].name === 'Layer 1');
+  await page.waitForFunction(
+    () => window.__paintDebug.getState().layers.filter((layer) => layer.kind === 'raster')[0].name === 'Layer 1'
+  );
   await panel.getByRole('button', { name: 'Hide Layer 1', exact: true }).click();
   await panel.getByRole('button', { name: 'Show Layer 1', exact: true }).waitFor();
   const opacity = panel.getByRole('spinbutton', { name: 'Layer opacity' });
@@ -375,14 +372,18 @@ async function verifyLayers(page, context, url, output) {
   await opacity.press('Enter');
   await page.waitForFunction(
     () =>
-      window.paintState.document.layers.find((layer) => layer.id === window.paintState.document.activeId).opacity ===
-      0.4
+      window.__paintDebug
+        .getState()
+        .layers.filter((layer) => layer.kind === 'raster')
+        .find((layer) => layer.id === window.__paintDebug.getState().activeId).opacity === 0.4
   );
   await opacity.press('ArrowDown');
   await page.waitForFunction(
     () =>
-      window.paintState.document.layers.find((layer) => layer.id === window.paintState.document.activeId).opacity ===
-      0.39
+      window.__paintDebug
+        .getState()
+        .layers.filter((layer) => layer.kind === 'raster')
+        .find((layer) => layer.id === window.__paintDebug.getState().activeId).opacity === 0.39
   );
   await opacity.blur();
   await page.keyboard.press('ControlOrMeta+z');
@@ -390,16 +391,20 @@ async function verifyLayers(page, context, url, output) {
   await page.keyboard.press('ControlOrMeta+z');
   await page.waitForFunction(() => document.querySelector('[aria-label="Layer opacity"]').value === '100');
   const rect = await opacity.boundingBox();
-  await page.evaluate(() => {
-    window.paintCommands = [];
-  });
+  await page.evaluate(() => window.__paintDebug.clearTrace());
   await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
   await page.mouse.down();
   await page.mouse.move(rect.x + rect.width / 2 - 60, rect.y + rect.height / 2, { steps: 15 });
-  assert.equal(await page.evaluate(() => window.paintCommands.filter((c) => c.type === 'layer').length), 0);
+  assert.equal(
+    await page.evaluate(() => window.__paintDebug.getTrace().commands.filter((c) => c.type === 'layer').length),
+    0
+  );
   await page.mouse.up();
-  await page.waitForFunction(() => window.paintCommands.some((c) => c.type === 'layer'));
-  assert.equal(await page.evaluate(() => window.paintCommands.filter((c) => c.type === 'layer').length), 1);
+  await page.waitForFunction(() => window.__paintDebug.getTrace().commands.some((c) => c.type === 'layer'));
+  assert.equal(
+    await page.evaluate(() => window.__paintDebug.getTrace().commands.filter((c) => c.type === 'layer').length),
+    1
+  );
   await page.waitForFunction(() => document.querySelector('[aria-label="Layer opacity"]').value !== '100');
   const afterOpacity = await opacity.inputValue();
   assert.notEqual(afterOpacity, '100');
@@ -437,7 +442,10 @@ async function verifyLayers(page, context, url, output) {
   await menu.waitFor({ state: 'detached' });
   await page.waitForFunction(
     () =>
-      window.paintState.document.layers.find((l) => l.id === window.paintState.document.activeId).blend === 'multiply'
+      window.__paintDebug
+        .getState()
+        .layers.filter((layer) => layer.kind === 'raster')
+        .find((l) => l.id === window.__paintDebug.getState().activeId).blend === 'multiply'
   );
   await expect(blend).toHaveText('Multiply');
   await blend.click();
@@ -464,10 +472,13 @@ async function verifyLayers(page, context, url, output) {
   const nextSmooth = (await smooth.getAttribute('aria-pressed')) !== 'true';
   await smooth.click();
   await expect(smooth).toHaveAttribute('aria-pressed', String(nextSmooth));
-  await page.waitForFunction((next) => window.paintState.document.linearBlending === next, nextSmooth);
+  await page.waitForFunction((next) => window.__paintDebug.getState().linearBlending === next, nextSmooth);
   for (let i = 0; i < 17; i++) {
     await add.click();
-    await page.waitForFunction((count) => window.paintState.document.layers.length === count, i + 3);
+    await page.waitForFunction(
+      (count) => window.__paintDebug.getState().layers.filter((layer) => layer.kind === 'raster').length === count,
+      i + 3
+    );
   }
   const list = panel.locator('[class*="layerList"]');
   const dimensions = await list.evaluate((e) => ({ client: e.clientHeight, scroll: e.scrollHeight }));
@@ -497,9 +508,14 @@ async function verifyLayers(page, context, url, output) {
   assert.ok(scrollTop > 30, `touch scrollTop=${scrollTop}`);
   await page.screenshot({ path: `${output}/layers-touch-scroll.png` });
   // Adding while the active row is offscreen must bring the new active row into this list's viewport.
-  const previousCount = await page.evaluate(() => window.paintState.document.layers.length);
+  const previousCount = await page.evaluate(
+    () => window.__paintDebug.getState().layers.filter((layer) => layer.kind === 'raster').length
+  );
   await add.click();
-  await page.waitForFunction((count) => window.paintState.document.layers.length === count + 1, previousCount);
+  await page.waitForFunction(
+    (count) => window.__paintDebug.getState().layers.filter((layer) => layer.kind === 'raster').length === count + 1,
+    previousCount
+  );
   await expect
     .poll(() =>
       list.evaluate((element) => {
@@ -509,7 +525,9 @@ async function verifyLayers(page, context, url, output) {
       })
     )
     .toBe(true);
-  await expect(panel.locator('img')).toHaveCount(await page.evaluate(() => window.paintState.document.layers.length));
+  await expect(panel.locator('img')).toHaveCount(
+    await page.evaluate(() => window.__paintDebug.getState().layers.filter((layer) => layer.kind === 'raster').length)
+  );
   const thumbnails = await panel.locator('img').evaluateAll((images) => images.map((image) => image.src));
   await panel.locator('img').evaluateAll((images) =>
     images.forEach((image) => {
@@ -624,9 +642,11 @@ async function verifyLayers(page, context, url, output) {
   await page.reload();
   await expect(panel.locator('[data-floating-grip]')).toBeVisible();
   await expect(freeWindow.locator('[data-floating-grip]')).toBeVisible();
-  await page.waitForFunction(() => window.paintState?.document.layers.length);
+  await page.waitForFunction(() => window.__paintDebug?.getState().ready);
   // Finish the initial thumbnail batch before measuring work produced by the next stroke.
-  await expect(panel.locator('img')).toHaveCount(await page.evaluate(() => window.paintState.document.layers.length));
+  await expect(panel.locator('img')).toHaveCount(
+    await page.evaluate(() => window.__paintDebug.getState().layers.filter((layer) => layer.kind === 'raster').length)
+  );
   const stroke = await page.locator('canvas[aria-label^="Drawing canvas."]').evaluate((canvas) => {
     const rect = canvas.getBoundingClientRect();
     for (let y = rect.bottom - 100; y >= rect.top + 100; y -= 40) {
@@ -639,10 +659,7 @@ async function verifyLayers(page, context, url, output) {
 
     throw new Error('No unobstructed drawing path beside the floating plates');
   });
-  await page.evaluate(() => {
-    window.paintEvents = [];
-    window.paintCommands = [];
-  });
+  await page.evaluate(() => window.__paintDebug.clearTrace());
   for (let i = 0; i <= 20; i++) {
     await cdp.send('Input.dispatchMouseEvent', {
       type: i === 0 ? 'mousePressed' : 'mouseMoved',
@@ -657,10 +674,16 @@ async function verifyLayers(page, context, url, output) {
     await page.waitForTimeout(10);
   }
   assert.ok(
-    await page.evaluate(() => window.paintCommands.some((command) => command.type === 'begin')),
+    await page.evaluate(() => window.__paintDebug.getTrace().commands.some((command) => command.type === 'begin')),
     'the pen starts a real stroke'
   );
-  assert.equal(await page.evaluate(() => window.paintEvents.length), 0, 'thumbnails stay idle throughout a stroke');
+  assert.equal(
+    await page.evaluate(
+      () => window.__paintDebug.getTrace().events.filter((event) => event.type === 'layer-thumbnails').length
+    ),
+    0,
+    'thumbnails stay idle throughout a stroke'
+  );
   await cdp.send('Input.dispatchMouseEvent', {
     type: 'mouseReleased',
     x: stroke.x + 160,
@@ -670,7 +693,9 @@ async function verifyLayers(page, context, url, output) {
     clickCount: 1,
     pointerType: 'pen'
   });
-  await page.waitForFunction(() => window.paintEvents.length > 0);
+  await page.waitForFunction(
+    () => window.__paintDebug.getTrace().events.filter((event) => event.type === 'layer-thumbnails').length > 0
+  );
   console.log('PASS live layer thumbnails arrive after, never during, a stroke');
   console.log(
     'PASS floating plates: Live/Edit grip drag, box Layers/Floating panel, v3 migration, part transfer/resize, empty retention, folder dismissal and persistence'
@@ -759,9 +784,12 @@ async function verifySymmetrySizes(page, url, output) {
     await expect(button).toHaveAttribute('aria-pressed', 'false');
   }
   await page.waitForFunction(() =>
-    window.paintCommands.some(
-      (command) => command.type === 'feature' && command.feature === 'symmetry' && command.command.mode === 'off'
-    )
+    window.__paintDebug
+      .getTrace()
+      .commands.some(
+        (command) =>
+          command.type === 'feature' && command.details.feature === 'symmetry' && command.details.command.mode === 'off'
+      )
   );
   for (const [i, span] of spans.entries()) {
     const part = page.locator(`[data-part="symmetry-${i}"]`);
