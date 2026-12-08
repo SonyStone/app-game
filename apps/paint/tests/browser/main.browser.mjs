@@ -19,36 +19,39 @@ try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  await page.goto(`${paint}/variants.html#studio`);
-  await saved(page);
-  await page.getByRole('button', { name: 'Drawing menu', exact: true }).waitFor();
-  await page.mouse.move(550, 430);
-  await page.mouse.down();
-  await page.mouse.move(750, 430, { steps: 20 });
-  await page.mouse.up();
-  await saved(page);
-  await inked(page, 650, 430);
-  await page.screenshot({ path: path.join(output, 'classic-stroke.png') });
-  console.log('PASS Classic stroke saved');
   await page.goto(paint);
   await legoReady(page);
   console.log('PASS LEGO ready');
   await page.getByRole('button', { name: 'Edit', exact: true }).waitFor();
+  await page.mouse.move(550, 430);
+  await page.mouse.down();
+  await page.mouse.move(750, 430, { steps: 20 });
+  await page.mouse.up();
   await inked(page, 650, 430);
-  await page.screenshot({ path: path.join(output, 'main-shared-stroke.png') });
+  await page.reload();
+  await legoReady(page);
+  await inked(page, 650, 430);
+  await page.screenshot({ path: path.join(output, 'main-saved-stroke.png') });
   await page.locator('[data-part-kind="action:file"] button').first().click();
   await page.getByRole('group', { name: 'Paint app' }).waitFor();
   await page.getByLabel('App version').waitFor();
   await page.screenshot({ path: path.join(output, 'main-file-app.png') });
-  for (const route of ['/paint', '/paint/lego', '/paint/studio']) {
+  for (const route of ['/paint/studio', '/paint', '/paint/lego']) {
     console.log('Checking', route);
     await page.goto(`${web}${route}`);
     if (route === '/paint/studio') {
       await saved(page);
       await page.getByRole('button', { name: 'Drawing menu', exact: true }).waitFor();
+      await page.mouse.move(550, 430);
+      await page.mouse.down();
+      await page.mouse.move(750, 430, { steps: 20 });
+      await page.mouse.up();
+      await saved(page);
+      await inked(page, 650, 430);
     } else {
       await legoReady(page);
       await page.getByRole('button', { name: 'Edit', exact: true }).waitFor();
+      await inked(page, 650, 430);
       await page.locator('[data-part-kind="action:file"] button').first().click();
       await page.getByRole('menu', { name: 'File', exact: true }).waitFor();
       assert.equal(await page.getByRole('group', { name: 'Paint app' }).count(), 0);

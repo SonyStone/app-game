@@ -12,8 +12,7 @@ import { verifyLegoFeatures } from './legoFeaturesVerification.mjs';
 /**
  * Chrome/WebGPU regression for every LEGO kind and look, box, chooser and carried-kit interactions.
  * Starts Vite on free ports and uses isolated browser storage.
- * PAINT_MASTER_URL optionally compares a separately served baseline board and variant panels.
- * PAINT_PANELS_MASTER_URL compares only variant panels when the baseline predates registered parts.
+ * PAINT_MASTER_URL optionally compares a separately served baseline board.
  * PAINT_SCREENSHOTS defaults to paint-lego-browser in the system temp directory.
  */
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -26,7 +25,6 @@ let page;
 try {
   await mkdir(output, { recursive: true });
   const url = process.env.PAINT_URL ?? (await startServer(root));
-  const masterUrl = process.env.PAINT_PANELS_MASTER_URL ?? process.env.PAINT_MASTER_URL;
   browser = await chromium.launch({
     channel: 'chrome',
     headless: true,
@@ -227,7 +225,7 @@ try {
   console.log(
     'PASS registry showcase: minimum sizes, 25 size pairs, three modes, missing/broken tiles, displayed backing sizes'
   );
-  await verifyLegoFeatures(browser, url, output, masterUrl);
+  await verifyLegoFeatures(browser, url, output);
   console.log(`Screenshots: ${output}`);
 } catch (error) {
   await page?.screenshot({ path: path.join(output, 'failure.png') }).catch(() => {});
@@ -241,7 +239,7 @@ try {
 
 /** A cold Vite optimizer may invalidate its first dependency URLs; reload once after its discovery pass. */
 async function openStudio(tab, url) {
-  await tab.goto(`${url}/variants.html#lego`);
+  await tab.goto(`${url}/`);
   try {
     await waitForBoard(tab, 15000);
   } catch {
@@ -361,7 +359,7 @@ async function startServer(appRoot) {
     root: appRoot,
     configFile: path.join(appRoot, 'vite.config.ts'),
     cacheDir,
-    optimizeDeps: { entries: [path.join(appRoot, 'variants.html')] },
+    optimizeDeps: { entries: [path.join(appRoot, 'index.html')] },
     logLevel: 'error',
     server: { host: '127.0.0.1', port, strictPort: true, hmr: false, watch: null }
   });

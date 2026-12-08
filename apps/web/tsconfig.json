@@ -1,6 +1,7 @@
 {
   "extends": "../../tsconfig.json",
   "compilerOptions": {
+    "allowImportingTsExtensions": true,
     "types": [
       "vite-plugin-solid-svg/types-component-solid",
       "@app-game/vite-plugin-markdown/client",

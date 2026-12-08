@@ -1,7 +1,7 @@
 import { Thumbnail, type FolderGroups, type Routes } from '@app-game/app-router';
 import multitouchThumbnail from '@app-game/hammer-examples/thumbnail.png';
 import { nativeShell } from '@app-game/paint/native-shell';
-import { featureDemos, paintVariants, type PaintVariant } from '@app-game/paint/variants';
+import { featureDemos, paintVariants, type PaintVariant } from '@app-game/paint-lab/variants';
 import { Ripple } from '@app-game/ui-components/ripple';
 
 import { For, lazy } from 'solid-js';
@@ -30,7 +30,7 @@ export const componentCanvasRoutes: Routes[] = [
     name: 'Paint · Component canvas',
     Preview: (props) => <Thumbnail href={props.path} name={props.name} />,
     component: lazy(() =>
-      import('@app-game/paint/component-canvas').then(({ ComponentCanvas }) => ({ default: ComponentCanvas }))
+      import('@app-game/paint-lab/component-canvas').then(({ ComponentCanvas }) => ({ default: ComponentCanvas }))
     )
   }
 ];
@@ -131,14 +131,14 @@ export const restRoutes: Routes[] = [
     name: 'Paint · Tile cluster mockup',
     Preview: (props) => <Thumbnail href={props.path} name={props.name} />,
     component: lazy(() =>
-      import('@app-game/paint/tile-cluster-mockup').then(({ TileClusterMockup }) => ({ default: TileClusterMockup }))
+      import('@app-game/paint-lab/tile-cluster-mockup').then(({ TileClusterMockup }) => ({ default: TileClusterMockup }))
     )
   },
   {
     path: '/puck-gallery',
     name: 'Paint · Puck gallery',
     Preview: (props) => <Thumbnail href={props.path} name={props.name} />,
-    component: lazy(() => import('@app-game/paint/puck-gallery').then(({ PuckGallery }) => ({ default: PuckGallery })))
+    component: lazy(() => import('@app-game/paint-lab/puck-gallery').then(({ PuckGallery }) => ({ default: PuckGallery })))
   },
   {
     path: '/trigonometry',

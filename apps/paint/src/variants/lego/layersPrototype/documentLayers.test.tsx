@@ -3,7 +3,7 @@ import type { LayerAction } from '@app-game/paint-core/document';
 import { render } from '@solidjs/web';
 import { createMemo, createRoot, createSignal, flush } from 'solid-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fourLayers, seededDocument } from '../../../component-canvas/seededLayers';
+import { fourLayers, seededDocument } from '../../../shared/seededLayers';
 import type { MaskView } from '../../../features/engine/createPaintEngine';
 import type { LegoServices } from '../LegoServices';
 import { LegoServicesContext } from '../LegoServices';

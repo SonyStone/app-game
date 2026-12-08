@@ -1,7 +1,7 @@
 import type { PressureCurve } from '@app-game/paint-core/pressureCurve';
 import { ok } from 'neverthrow';
 import { createMemo, createSignal } from 'solid-js';
-import { fourLayers, seededDocument } from '../../component-canvas/seededLayers';
+import { fourLayers, seededDocument } from '../../shared/seededLayers';
 import { createBrushTools, maxBrushSize } from '../../features/brush';
 import { builtInPresets, createBrushLibrary, type BrushPreset } from '../../features/brush-library';
 import type { PreviewAttachment } from '../../features/brush-library/previewAttachment';

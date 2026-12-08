@@ -1,6 +1,6 @@
 # Paint Studio editor
 
-The editor runs standalone (`pnpm --filter @app-game/paint dev`, http://localhost:3030/variants.html#studio) and is embedded in the web playground at `/paint/studio`. The main page opens LEGO; other variants and experiments remain at `/paint/variants`.
+The Classic editor runs in the lab app (`pnpm --filter @app-game/paint-lab dev`, http://localhost:3031/variants.html#studio) and is embedded in the web playground at `/paint/studio`. `apps/paint` opens LEGO on its main page; other variants and experiments remain at `/paint/variants`.
 
 [Maintenance guide](./maintenance.md): module map, error contracts, queue limits and required checks.
 
@@ -93,7 +93,7 @@ The Puck uses a vector version of the user-supplied image (`packages/navigation-
 
 ## Architecture
 
-`src/features/session/createPaintSession.ts` creates and wires the feature controllers of one drawing; `src/features/studio/PaintStudio.tsx`, the Classic variant, is the layout that assembles features: `src/features/brush/BrushPanel.tsx`, `src/features/layers/LayersPanel.tsx` and the shared `NavigationPuck`. `src/features/camera/paintNavigation.ts` adapts the shared gestures to the Paint 2D camera. `src/features/engine/createPaintEngine.ts` connects the engine per canvas, switches between worker and main thread, and exposes the reported document state; `src/features/camera/createPaintCamera.ts`, `src/features/selection/`, `src/features/brush/createBrushTools.ts` and `src/features/session/createPaintShortcuts.ts` (keyboard) cover the camera, selection, brush tools and shortcuts. `packages/paint-core/src/input.ts` receives Pointer Events, keeps coalesced samples with their pressure and sends one batch per animation frame. Pending samples are always sent before `end`.
+`src/features/session/createPaintSession.ts` creates and wires the feature controllers of one drawing; `apps/paint-lab/src/variants/studio/PaintStudio.tsx`, the Classic variant, is the layout that assembles features: `src/features/brush/BrushPanel.tsx`, `src/features/layers/LayersPanel.tsx` and the shared `NavigationPuck`. `src/features/camera/paintNavigation.ts` adapts the shared gestures to the Paint 2D camera. `src/features/engine/createPaintEngine.ts` connects the engine per canvas, switches between worker and main thread, and exposes the reported document state; `src/features/camera/createPaintCamera.ts`, `src/features/selection/`, `src/features/brush/createBrushTools.ts` and `src/features/session/createPaintShortcuts.ts` (keyboard) cover the camera, selection, brush tools and shortcuts. `packages/paint-core/src/input.ts` receives Pointer Events, keeps coalesced samples with their pressure and sends one batch per animation frame. Pending samples are always sent before `end`.
 
 QuickShape is a feature module on top of two engine capabilities that know nothing of shapes: `attachInput`'s `strokeHold` reports a drawing pen that rests and hands the rest of the contact to the returned drag, and the `replace-stroke` command repaints the stroke in progress (see [composition](./composition.md#replacing-a-stroke)). `paint-core/src/shapeFit.ts` recognizes, edits, snaps and samples shapes as pure functions. While the pen moves, the module sends at most one replacement per animation frame, and the engine merges replacements still waiting in its queue.
 

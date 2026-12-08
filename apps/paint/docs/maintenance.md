@@ -7,7 +7,7 @@
 | JSX assembly, dependencies and swappable engines | `src/features/engine/StudioApplication.tsx`, [composition](./composition.md) | `PaintApplication.test.tsx`, Check execution modes |
 | Canvas targets and their lifecycle | `packages/paint-core/src/composition/CanvasTarget.tsx`, `packages/paint-core/src/gpu/targetView.ts` | Check canvas targets |
 | ABR preset import and selection | `src/features/abr/` (the embedded ABR viewer imports `.abr` files; `createAbrPresets.ts` imports the chosen preset into the brush library, `brush-library/createPresetUploads.ts` uploads its resources before activating it; `clearAbrBrush.ts` makes the eraser's Clear version) | `createAbrPresets.test.tsx`, `clearAbrBrush.test.ts`; import → draw → reload → worker/main switch |
-| Panels, keyboard, UI state | `src/features/studio/PaintStudio.tsx` (layout), `src/features/session/createPaintShortcuts.ts`, feature factories; engine connection and mode switch in `src/features/engine/createPaintEngine.ts` | `test`, `createPaintEngine.test.tsx` |
+| Panels, keyboard, UI state | `src/variants/lego/LegoStudio.tsx` (LEGO) / `apps/paint-lab/src/variants/studio/PaintStudio.tsx` (Classic), `src/features/session/createPaintShortcuts.ts`, feature factories; engine connection and mode switch in `src/features/engine/createPaintEngine.ts` | `test`, `createPaintEngine.test.tsx` |
 | Fullscreen | `src/features/session/createFullscreenToggle.ts` (built on `@solid-primitives/fullscreen`) | enter/exit, external Escape, refusal, double click, unmount |
 | Puck gestures in 2D and 3D | `packages/navigation-puck/src/controller.ts` | package tests and puck DOM test |
 | Pen samples and stroke shape | `packages/paint-core/src/input.ts`, `packages/paint-core/src/strokeProcessors.ts`, `packages/paint-core/src/brush.ts` | node geometry tests, GPU brush check |
@@ -174,7 +174,7 @@ pnpm --filter @app-game/paint test
 pnpm --filter @app-game/paint-core test
 pnpm --filter @app-game/abr-paint test
 pnpm --filter @app-game/paint test:browser
-pnpm --filter @app-game/paint test:ui
+pnpm --filter @app-game/paint-lab test:ui
 pnpm --filter @app-game/paint build
 ```
 
@@ -182,7 +182,7 @@ pnpm --filter @app-game/paint build
 
 `test:browser` (`tests/browser/verifications.browser.mjs`) starts a Vite dev server, opens `tests/browser/harness.html` in headless Chromium with WebGPU (ANGLE Metal on macOS) and runs every verification the harness exports in a fresh page: renderer, readback, streaming, ABR, sampled brush, lasso, symmetry, pattern, execution-mode and worker checks. A verification fails when it throws, when the page logs an uncaught or console error, or after five minutes. Pass names to run a subset (`pnpm --filter @app-game/paint test:browser readback worker`); set `PAINT_URL` to use a running dev server and `PAINT_BROWSER_CHANNEL=chrome` for an installed Chrome. Logs and `report.json` are written to `$TMPDIR/paint-verifications`. CI has no WebGPU adapter, so run it locally after renderer, queue, storage or worker changes.
 
-`test:ui` (`tests/browser/studio.browser.mjs`) drives the real editor in headless Chromium with a fresh profile on its own dev server: zoom, the layers panel, Escape, tool shortcuts, a mouse stroke with undo/redo, and a worker → main-thread switch that keeps the drawing. Run it after changes to the studio layout, shortcuts or engine connection.
+`test:ui` (`apps/paint-lab/tests/browser/studio.browser.mjs`) drives the Classic editor in headless Chromium with a fresh profile on its own dev server: zoom, the layers panel, Escape, tool shortcuts, a mouse stroke with undo/redo, and a worker → main-thread switch that keeps the drawing. Run it after changes to the studio layout, shortcuts or engine connection.
 
 Harnesses wait only through `tests/waits.ts`: await the operation, then an event the code emits (`onRefine`, posted paint events, gate arrivals), and poll (`until`) only for state exposed as a value. To prove that an operation is blocked, wait for the counter that shows it is waiting (`stats().readback.capacityWaits`, `snapshotWaits`, `settledSnapshots`), never for a fixed delay.
 
