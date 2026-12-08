@@ -177,7 +177,7 @@ export const layerParts = [
         onChange: f.command((blend: Parameters<typeof BlendModePicker>[0]['mode']) => {
           const layer = active();
           if (layer) {
-            s.layers.action({ type: 'update', id: layer.id, patch: { blend } });
+            s.operators.dispatch('layer.setBlend', { id: layer.id, blend }, { source: 'part' });
           }
         })
       };
@@ -207,7 +207,7 @@ export const layerParts = [
       get wide() {
         return labelFits('Smooth color', f);
       },
-      onPress: f.command(() => s.layers.blending(!s.layers.state().linearBlending))
+      onPress: f.command(() => s.operators.dispatch('layer.toggleLinearBlending', undefined, { source: 'part' }))
     }),
     View: (props) => (
       <button
@@ -298,6 +298,17 @@ function layerCommandGroup(command: LayerCommand) {
 }
 
 function commandPart(command: LayerCommand) {
+  const operatorIds: Readonly<Record<LayerCommand, string>> = {
+    add: 'layer.add',
+    duplicate: 'layer.duplicate',
+    delete: 'layer.delete',
+    'merge-down': 'layer.mergeDown',
+    up: 'layer.moveUp',
+    down: 'layer.moveDown',
+    lock: 'layer.toggleAlphaLock',
+    clip: 'layer.toggleClip'
+  };
+  const operatorId = operatorIds[command];
   const labels = {
     add: 'Add layer',
     duplicate: 'Duplicate layer',
@@ -318,15 +329,18 @@ function commandPart(command: LayerCommand) {
       get control() {
         return layerCommand(command, s.layers.state(), s.layers.ready());
       },
+      get disabled() {
+        return !s.operators.canRun(operatorId);
+      },
       get wide() {
         return labelFits(layerCommand(command, s.layers.state(), s.layers.ready()).label, f);
       },
-      onPress: f.command(() => s.layers.action(layerCommand(command, s.layers.state(), s.layers.ready()).action))
+      onPress: f.command(() => s.operators.dispatch(operatorId, undefined, { source: 'part' }))
     }),
     View: (props) => (
       <button
         class={styles.action}
-        disabled={props.control.disabled}
+        disabled={props.disabled}
         aria-label={props.control.label}
         aria-pressed={'pressed' in props.control ? (props.control.pressed ? 'true' : 'false') : undefined}
         onClick={props.onPress}
@@ -348,7 +362,9 @@ function layerNeeds(services: LegoServices, frame: PartBinding) {
     get ready() {
       return services.layers.ready();
     },
-    onAction: frame.command(services.layers.action)
+    onAction: frame.command((action: Parameters<typeof LayerList>[0]['onAction'] extends (a: infer A) => void ? A : never) =>
+      services.operators.dispatch('layer.action', action, { source: 'part' })
+    )
   };
 }
 
@@ -365,8 +381,12 @@ function WantThumbnails(props: { want: LegoServices['layers']['wantThumbnails'] 
 function documentLayersModel(services: LegoServices, frame: PartBinding) {
   return createDocumentLayers({
     layers: services.layers,
-    send: frame.command(services.layers.action),
-    view: frame.command(services.layers.maskCommand),
+    send: frame.command((action) => services.operators.dispatch('layer.action', action, { source: 'part' })),
+    view: frame.command((command) =>
+      command.type === 'mask-overlay'
+        ? services.operators.dispatch('layer.setMaskOverlay', { enabled: command.enabled }, { source: 'part' })
+        : services.operators.dispatch('layer.setMaskPaint', { paint: command.paint }, { source: 'part' })
+    ),
     thumbnails: () => frame.mode !== 'preview'
   });
 }

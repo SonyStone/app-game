@@ -100,6 +100,16 @@ function Binding(props: Parameters<typeof PartFrame>[0]) {
   const grid = useGrid();
   const services = useContext(LegoServicesContext);
   const definition = () => (props.missing ? undefined : partDefinition(props.kind ?? ''));
+  const runGuarded = (command: () => unknown) => {
+    try {
+      const result = command();
+      if (result instanceof Promise) {
+        void result.catch((cause: unknown) => services.operators.reportError(cause));
+      }
+    } catch (cause) {
+      services.operators.reportError(cause);
+    }
+  };
   const frame: PartBinding = {
     get width() {
       return grid.length(frame.span.columns);
@@ -123,12 +133,12 @@ function Binding(props: Parameters<typeof PartFrame>[0]) {
       (command) =>
       (...args) => {
         if (frame.mode === 'live') {
-          services.run(() => command(...args));
+          runGuarded(() => command(...args));
         }
       },
     onPopup: (anchor, popup) => {
       if (frame.mode === 'live') {
-        services.run(() => props.onPopup?.(anchor, popup));
+        runGuarded(() => props.onPopup?.(anchor, popup));
       }
     },
     get open() {
@@ -139,12 +149,12 @@ function Binding(props: Parameters<typeof PartFrame>[0]) {
     },
     onOpen: (anchor) => {
       if (frame.mode === 'live') {
-        services.run(() => props.onOpen?.(anchor));
+        runGuarded(() => props.onOpen?.(anchor));
       }
     },
     onDone: () => {
       if (frame.mode === 'live') {
-        services.run(() => props.onDone?.());
+        runGuarded(() => props.onDone?.());
       }
     }
   };

@@ -275,7 +275,7 @@ it.each([
   const title = kind === 'canvas' ? 'Canvas paused' : 'Drawing engine stopped';
   expect(document.querySelector('[role="alert"]')?.textContent).toContain(title);
   expect(button(action)).toBeDefined();
-  wiring.services!.options.open();
+  wiring.services!.operators.dispatch('studio.openOptions');
   flush();
   document.querySelector<HTMLButtonElement>('[data-item="workspaces"]')!.click();
   flush();
@@ -305,7 +305,7 @@ it('mounts no catalog content while closed, including after opening and closing 
 
 it('switches workspaces from Parts & Options at once, the dialog staying open', () => {
   mount();
-  wiring.services!.options.open();
+  wiring.services!.operators.dispatch('studio.openOptions');
   flush();
   const dialog = document.querySelector<HTMLDialogElement>('dialog[aria-label="Parts and Options"]')!;
   const items = [...dialog.querySelectorAll<HTMLElement>('nav [data-item]')].map((item) => item.dataset.item);
@@ -332,7 +332,7 @@ it('resets the active built-in workspace to its original from Workspaces', () =>
   localStorage.setItem(choiceStorageName, JSON.stringify({ version: 1, active: 'procreate' }));
   mount();
   expect(document.querySelector('[data-part="mine-undo"]')).not.toBeNull();
-  wiring.services!.options.open();
+  wiring.services!.operators.dispatch('studio.openOptions');
   flush();
   document.querySelector<HTMLButtonElement>('[data-item="workspaces"]')!.click();
   flush();
@@ -1513,7 +1513,7 @@ function click(text: string) {
 
 /** Enters layout edit mode through the studio's editLayout capability. */
 function enterEdit() {
-  wiring.services!.options.editLayout();
+  wiring.services!.operators.dispatch('studio.editLayout');
   flush();
 }
 
@@ -2235,7 +2235,7 @@ it('keeps the board in Edit when Parts and Options fails, showing the failure on
   mount();
   expect(document.querySelector('[aria-label="Parts and Options failed"]')).toBeNull();
   enterEdit();
-  wiring.services!.options.open();
+  wiring.services!.operators.dispatch('studio.openOptions');
   flush();
   expect(document.querySelector('[aria-label="Parts and Options failed"]')).not.toBeNull();
   expect(document.querySelector('[data-part-kind="action:undo"]')).not.toBeNull();

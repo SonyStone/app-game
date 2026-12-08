@@ -159,7 +159,7 @@ it.each(['live', 'edit', 'preview'] satisfies PartMode[])('renders each definiti
 });
 
 it('owns list thumbnails through Edit and resize, releases in previews, and guards list commands', () => {
-  const { services } = owned(createTestServices);
+  const { services, spies } = owned(createTestServices);
   const release = vi.fn();
   services.layers.wantThumbnails = vi.fn(() => release);
   const [span, setSpan] = createSignal({ columns: 5, rows: 5 });
@@ -171,7 +171,7 @@ it('owns list thumbnails through Edit and resize, releases in previews, and guar
   ));
   expect(services.layers.wantThumbnails).not.toHaveBeenCalled();
   document.querySelector<HTMLButtonElement>('[aria-label^="Select "]')!.click();
-  expect(services.layers.action).not.toHaveBeenCalled();
+  expect(spies.layerAction).not.toHaveBeenCalled();
   setMode('live');
   flush();
   expect(services.layers.wantThumbnails).toHaveBeenCalledExactlyOnceWith(26);
@@ -189,7 +189,7 @@ it('owns list thumbnails through Edit and resize, releases in previews, and guar
 it.each(['number', 'knob', 'slider'])(
   'routes one layer opacity change per %s gesture through the guarded layer command',
   (look) => {
-    const { services } = owned(createTestServices);
+    const { services, spies } = owned(createTestServices);
     mount(() => (
       <LegoServicesContext value={services}>
         <PartFrame kind="value:layer-opacity" span={{ columns: 2, rows: 1 }} look={look} />
@@ -208,27 +208,25 @@ it.each(['number', 'knob', 'slider'])(
     pointer('pointerdown', 200);
     pointer('pointermove', 180);
     pointer('pointermove', 160);
-    expect(services.layers.action).not.toHaveBeenCalled();
+    expect(spies.layerAction).not.toHaveBeenCalled();
     pointer('pointerup', 160);
-    expect(services.layers.action).toHaveBeenCalledOnce();
-    expect(services.layers.action).toHaveBeenCalledWith({
+    expect(spies.layerAction).toHaveBeenCalledOnce();
+    expect(spies.layerAction).toHaveBeenCalledWith({
       type: 'update',
       id: services.layers.state().activeId,
       patch: { opacity: expect.any(Number) }
     });
-    vi.mocked(services.layers.action).mockClear();
+    spies.layerAction.mockClear();
     pointer('pointerdown', 200);
     pointer('pointermove', 140);
     pointer('pointercancel', 140);
-    expect(services.layers.action).not.toHaveBeenCalled();
+    expect(spies.layerAction).not.toHaveBeenCalled();
   }
 );
 
 it('binds symmetry modes, QuickShape and pressure through their narrow commands', () => {
-  const { services } = owned(createTestServices);
-  const [mode, setMode] = owned(() => createSignal<ReturnType<typeof services.symmetry.mode>>('vertical'));
-  services.symmetry.mode = owned(() => createMemo(mode));
-  services.symmetry.setMode = vi.fn(setMode);
+  const { services, spies, setSymmetryMode } = owned(createTestServices);
+  setSymmetryMode('vertical');
   mount(() => (
     <LegoServicesContext value={services}>
       <PartFrame kind="action:symmetry" span={{ columns: 3, rows: 2 }} />
@@ -240,30 +238,30 @@ it('binds symmetry modes, QuickShape and pressure through their narrow commands'
   expect(symmetry.title).toBe('Symmetry');
   expect(symmetry.getAttribute('aria-pressed')).toBe('true');
   symmetry.click();
-  expect(services.symmetry.toggle).toHaveBeenCalledOnce();
+  expect(spies.symmetryToggle).toHaveBeenCalledOnce();
   const select = document.querySelector<HTMLSelectElement>('[aria-label="Paint symmetry mode"]')!;
   select.value = 'radial';
   select.dispatchEvent(new Event('change', { bubbles: true }));
   flush();
-  expect(services.symmetry.setMode).toHaveBeenCalledWith('radial');
+  expect(spies.symmetrySetMode).toHaveBeenCalledWith('radial');
   expect(symmetry.title).toBe('Symmetry');
   expect(symmetry.textContent).toBe('Symmetry');
   document.querySelector<HTMLButtonElement>('[aria-label="QuickShape"]')!.click();
-  expect(services.quickShape.toggle).toHaveBeenCalledOnce();
+  expect(spies.quickShapeToggle).toHaveBeenCalledOnce();
   document.querySelector<HTMLButtonElement>('[aria-label="Pressure calibration"]')!.click();
-  expect(services.pen.open).toHaveBeenCalledOnce();
-  expect(services.windows.toggle).not.toHaveBeenCalled();
+  expect(spies.openPen).toHaveBeenCalledWith(false);
+  expect(spies.windowToggle).not.toHaveBeenCalled();
 });
 
 it('binds the controlled foreground/background pair to its narrow swap command', () => {
-  const { services } = owned(createTestServices);
+  const { services, spies } = owned(createTestServices);
   mount(() => (
     <LegoServicesContext value={services}>
       <PartFrame kind="color:pair" span={{ columns: 2, rows: 1 }} />
     </LegoServicesContext>
   ));
   document.querySelector<HTMLButtonElement>('[aria-label="Background color: swap with the foreground"]')!.click();
-  expect(services.color.swap).toHaveBeenCalledOnce();
+  expect(spies.swapColors).toHaveBeenCalledOnce();
 });
 
 it('keeps shared Coolorus choices across a look change, lift-style remount and reload', () => {
@@ -350,7 +348,7 @@ it('keeps brush tile DOM identity when the library list gains a preset', () => {
 });
 
 it('adds a channel using one spec, including fraction edits, number edits and exact cancellation', () => {
-  const { services } = owned(createTestServices);
+  const { services, spies } = owned(createTestServices);
   const [flow, setFlow] = createSignal(25);
   const channel = {
     id: 'flow',
@@ -399,7 +397,7 @@ it('adds a channel using one spec, including fraction edits, number edits and ex
   binding.onNumberCommit(42);
   flush();
   expect(binding.text).toBe('42%');
-  expect(services.color.set).not.toHaveBeenCalled();
+  expect(spies.setColor).not.toHaveBeenCalled();
 });
 
 it('rejects an unknown channel with no writer instead of silently dropping writes', () => {
@@ -419,7 +417,7 @@ it('rejects an unknown channel with no writer instead of silently dropping write
 });
 
 it('imports a brush file and offers export only for the selected native preset', () => {
-  const { services } = owned(createTestServices);
+  const { services, spies } = owned(createTestServices);
   const native = builtInPresets[0]!;
   const abr = {...native, id:'abr', settings:{engine:{id:'abr', settings:{}}}};
   const [selected, select] = createSignal(native.id);
@@ -433,32 +431,38 @@ it('imports a brush file and offers export only for the selected native preset',
   ));
   const button = () => [...document.querySelectorAll('button')].find(el => el.textContent === 'Export .paintbrush');
   button()!.click();
-  expect(services.presets.exportFile).toHaveBeenCalledWith(native.id);
+  expect(spies.exportBrushFile).toHaveBeenCalledWith(native.id);
   const file = new File(['sample'], 'sample.paintbrush');
   const input = document.querySelector<HTMLInputElement>('input[accept=".paintbrush"]')!;
   Object.defineProperty(input,'files',{value:[file]});
   input.dispatchEvent(new Event('change',{bubbles:true}));
-  expect(services.presets.importFile).toHaveBeenCalledWith(file);
+  expect(spies.importBrushFile).toHaveBeenCalledWith(file);
   select(abr.id);
   flush();
   expect(button()).toBeUndefined();
 });
 
 it('gives FileMenu only the five file commands, Edit layout and Options, and closes it after each selection', () => {
-  const { services } = owned(createTestServices);
+  const { services, spies } = owned(createTestServices);
   const done = vi.fn();
   mount(() => (
     <LegoServicesContext value={services}>
       <PartFrame kind="action:file" popup onDone={done} />
     </LegoServicesContext>
   ));
-  expect(Object.keys(services.files).sort()).toEqual(['download', 'import', 'place', 'png', 'psd', 'ready']);
+  expect(
+    services.operators
+      .list()
+      .filter((op) => op.category === 'file')
+      .map((op) => op.id)
+      .sort()
+  ).toEqual(['file.download', 'file.exportPng', 'file.exportPsd', 'file.import', 'file.placeImage']);
   for (const [label, command] of [
-    ['Save drawing', services.files.download],
-    ['Export picture', services.files.png],
-    ['Export layers', services.files.psd],
-    ['Edit layout', services.options.editLayout],
-    ['Options', services.options.open]
+    ['Save drawing', spies.fileDownload],
+    ['Export picture', spies.filePng],
+    ['Export layers', spies.filePsd],
+    ['Edit layout', spies.editLayout],
+    ['Options', spies.openOptions]
   ] as const) {
     [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
       .find((button) => button.textContent?.includes(label))!
@@ -466,7 +470,7 @@ it('gives FileMenu only the five file commands, Edit layout and Options, and clo
     expect(command).toHaveBeenCalledOnce();
   }
   const file = new File(['drawing'], 'drawing.paint');
-  for (const [index, command] of [services.files.import, services.files.place].entries()) {
+  for (const [index, command] of [spies.fileImport, spies.filePlace].entries()) {
     const input = document.querySelectorAll('input')[index]!;
     Object.defineProperty(input, 'files', { value: [file] });
     input.dispatchEvent(new Event('change', { bubbles: true }));
@@ -477,7 +481,7 @@ it('gives FileMenu only the five file commands, Edit layout and Options, and clo
 });
 
 it('keeps FileMenu commands and completion inert in preview mode', () => {
-  const { services } = owned(createTestServices);
+  const { services, spies } = owned(createTestServices);
   const done = vi.fn();
   mount(() => (
     <LegoServicesContext value={services}>
@@ -485,14 +489,14 @@ it('keeps FileMenu commands and completion inert in preview mode', () => {
     </LegoServicesContext>
   ));
   document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]').forEach((button) => button.click());
-  expect(services.files.download).not.toHaveBeenCalled();
-  expect(services.files.png).not.toHaveBeenCalled();
-  expect(services.files.psd).not.toHaveBeenCalled();
+  expect(spies.fileDownload).not.toHaveBeenCalled();
+  expect(spies.filePng).not.toHaveBeenCalled();
+  expect(spies.filePsd).not.toHaveBeenCalled();
   expect(done).not.toHaveBeenCalled();
 });
 
 it('mounts carried parts and kit blocks before any visibility callback, keeping them read-only', () => {
-  const { services } = owned(createTestServices);
+  const { services, spies } = owned(createTestServices);
   mount(() => (
     <LegoServicesContext value={services}>
       <PartFrame kind="action:undo" mode="preview" immediate />
@@ -504,7 +508,7 @@ it('mounts carried parts and kit blocks before any visibility callback, keeping 
   ));
   expect(document.querySelector('[aria-label="Foreground color"]')).not.toBeNull();
   document.querySelector<HTMLButtonElement>('[aria-label="Undo"]')!.click();
-  expect(services.history.undo).not.toHaveBeenCalled();
+  expect(spies.undo).not.toHaveBeenCalled();
   expect(observations.size).toBe(0);
 });
 

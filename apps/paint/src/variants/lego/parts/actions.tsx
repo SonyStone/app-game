@@ -27,7 +27,7 @@ export const actionParts = [
     'brush',
     'Brush settings',
     'sliders',
-    (s, f) => ({ onPress: f.command(s.brushEditor.open) }),
+    (s, f) => ({ onPress: f.command(() => s.operators.dispatch('studio.openBrushEditor', undefined, { source: 'part' })) }),
     undefined,
     { columns: 3, rows: 1 }
   ),
@@ -40,15 +40,15 @@ export const actionParts = [
     {
       needs: (s, f) => ({
         get ready() {
-          return s.files.ready();
+          return s.operators.canRun('file.download');
         },
-        import: f.command(s.files.import),
-        download: f.command(s.files.download),
-        png: f.command(s.files.png),
-        psd: f.command(s.files.psd),
-        place: f.command(s.files.place),
-        editLayout: f.command(s.options.editLayout),
-        options: f.command(s.options.open),
+        import: f.command((file: File) => s.operators.dispatch('file.import', { file }, { source: 'part' })),
+        download: f.command(() => s.operators.dispatch('file.download', undefined, { source: 'part' })),
+        png: f.command(() => s.operators.dispatch('file.exportPng', undefined, { source: 'part' })),
+        psd: f.command(() => s.operators.dispatch('file.exportPsd', undefined, { source: 'part' })),
+        place: f.command((file: File) => s.operators.dispatch('file.placeImage', { file }, { source: 'part' })),
+        editLayout: f.command(() => s.operators.dispatch('studio.editLayout', undefined, { source: 'part' })),
+        options: f.command(() => s.operators.dispatch('studio.openOptions', undefined, { source: 'part' })),
         onDone: f.onDone
       }),
       View: FileMenu
@@ -62,48 +62,59 @@ export const actionParts = [
     'brush',
     () => ({}),
     {
-      needs: (s, f) => ({
-        /** The brushes as they draw now, so a sample follows the brush's unsaved edits. */
-        get presets() {
-          return s.presets.listed().map(s.presets.drawn);
-        },
-        resources: s.presets.resources,
-        modified: s.presets.modified,
-        eraser: {
-          get shown() {
-            return s.tools.current() === 'eraser';
+      needs: (s, f) => {
+        const openAbr = f.command(() => s.operators.dispatch('studio.openAbrViewer', undefined, { source: 'part' }));
+        return {
+          /** The brushes as they draw now, so a sample follows the brush's unsaved edits. */
+          get presets() {
+            return s.presets.listed().map(s.presets.drawn);
           },
-          get on() {
-            return s.tools.erasesWithBrush();
+          resources: s.presets.resources,
+          modified: s.presets.modified,
+          eraser: {
+            get shown() {
+              return s.tools.current() === 'eraser';
+            },
+            get on() {
+              return s.tools.erasesWithBrush();
+            },
+            get disabled() {
+              return !s.operators.canRun('tool.setEraserMode', { mode: 'clear' });
+            },
+            toggle: f.command(() =>
+              s.operators.dispatch(
+                'tool.setEraserMode',
+                { mode: s.tools.eraserMode() === 'clear' ? 'preset' : 'clear' },
+                { source: 'part' }
+              )
+            )
+          },
+          own: {
+            get deleting() {
+              return s.presets.own.deleting();
+            },
+            rename: f.command(s.presets.own.rename),
+            remove: f.command(s.presets.own.remove),
+            undo: f.command(s.presets.own.undo)
+          },
+          get recent() {
+            return s.presets.recent();
+          },
+          /** No brush is marked while the eraser erases with the brush: the eraser then has no preset of its own. */
+          get preset() {
+            return s.tools.current() === 'eraser' && s.tools.erasesWithBrush() ? '' : s.tools.preset();
           },
           get disabled() {
-            return !s.tools.canClear();
+            return !s.layers.ready();
           },
-          toggle: f.command(() => s.tools.setEraserMode(s.tools.eraserMode() === 'clear' ? 'preset' : 'clear'))
-        },
-        own: {
-          get deleting() {
-            return s.presets.own.deleting();
+          get onImport() {
+            return s.operators.canRun('studio.openAbrViewer') ? openAbr : undefined;
           },
-          rename: f.command(s.presets.own.rename),
-          remove: f.command(s.presets.own.remove),
-          undo: f.command(s.presets.own.undo)
-        },
-        get recent() {
-          return s.presets.recent();
-        },
-        /** No brush is marked while the eraser erases with the brush: the eraser then has no preset of its own. */
-        get preset() {
-          return s.tools.current() === 'eraser' && s.tools.erasesWithBrush() ? '' : s.tools.preset();
-        },
-        get disabled() {
-          return !s.layers.ready();
-        },
-        onImport: s.presets.openAbr && f.command(s.presets.openAbr),
-        onImportFile: f.command(s.presets.importFile),
-        onExportFile: f.command(s.presets.exportFile),
-        onChoose: f.command(s.presets.use)
-      }),
+          onImportFile: f.command((file: File) => s.operators.dispatch('brush.importFile', { file }, { source: 'part' })),
+          onExportFile: f.command((id: string) => s.operators.dispatch('brush.exportFile', { id }, { source: 'part' })),
+          onChoose: f.command((id: string) => s.operators.dispatch('brush.usePreset', { id }, { source: 'part' }))
+        };
+      },
       View: (props) => {
         const library = omit(props, 'eraser');
         return (
@@ -135,18 +146,22 @@ export const actionParts = [
         return s.symmetry.mode();
       },
       get disabled() {
-        return !s.symmetry.canUpdate();
+        return !s.operators.canRun('symmetry.toggle');
       },
       get showModes() {
         return f.look === 'modes';
       },
-      onToggle: f.command(s.symmetry.toggle),
-      onMode: f.command(s.symmetry.setMode)
+      onToggle: f.command(() => s.operators.dispatch('symmetry.toggle', undefined, { source: 'part' })),
+      onMode: f.command((mode: ReturnType<LegoServices['symmetry']['mode']>) =>
+        s.operators.dispatch('symmetry.setMode', { mode }, { source: 'part' })
+      )
     }),
     View: SymmetryPart
   }),
   // Opens the Options sheet, the editor's own settings, such as the grid size.
-  action('options', 'interface', 'Options', 'options', (s, f) => ({ onPress: f.command(s.options.open) })),
+  action('options', 'interface', 'Options', 'options', (s, f) => ({
+    onPress: f.command(() => s.operators.dispatch('studio.openOptions', undefined, { source: 'part' }))
+  })),
   definePart({
     kind: 'action:folder',
     family: 'action',
@@ -175,37 +190,39 @@ export const actionParts = [
       return s.view.fullscreen.active();
     },
     get disabled() {
-      return !s.view.fullscreen.available();
+      return !s.operators.canRun('view.toggleFullscreen');
     },
     // The browser takes full screen only from the press itself, so the request starts inside the click.
-    onPress: f.command(() => s.view.fullscreen.toggle())
+    onPress: f.command(() => s.operators.dispatch('view.toggleFullscreen', undefined, { source: 'part' }))
   })),
   readout('zoom', 'Zoom', 'zoom', (s, f) => ({
     get text() {
       return `${Math.round(s.view.zoom() * 100)}%`;
     },
     get disabled() {
-      return Math.abs(s.view.zoom() - 1) < 0.005;
+      return !s.operators.canRun('camera.resetZoom');
     },
-    onPress: f.command(s.view.resetZoom)
+    onPress: f.command(() => s.operators.dispatch('camera.resetZoom', undefined, { source: 'part' }))
   })),
   readout('rotation', 'Rotation', 'rotate', (s, f) => ({
     get text() {
       return `${Math.round((s.view.angle() * 180) / Math.PI)}°`;
     },
     get disabled() {
-      return Math.abs(s.view.angle()) <= 0.005;
+      return !s.operators.canRun('camera.resetRotation');
     },
-    onPress: f.command(s.view.resetRotation)
+    onPress: f.command(() => s.operators.dispatch('camera.resetRotation', undefined, { source: 'part' }))
   })),
   action('quickshape', 'aids', 'QuickShape', 'quickshape', (s, f) => ({
     get active() {
       return s.quickShape.enabled();
     },
-    onPress: f.command(s.quickShape.toggle)
+    onPress: f.command(() => s.operators.dispatch('quickShape.toggle', undefined, { source: 'part' }))
   })),
   // Opens the brush studio on its Pen page, the one place where pen pressure is measured and edited.
-  action('pressure', 'pen', 'Pressure calibration', 'pressure', (s, f) => ({ onPress: f.command(s.pen.open) })),
+  action('pressure', 'pen', 'Pressure calibration', 'pressure', (s, f) => ({
+    onPress: f.command(() => s.operators.dispatch('studio.openPen', undefined, { source: 'part' }))
+  })),
   tool('eraser', 'Eraser', 'erase', { columns: 3, rows: 1 }),
   tool('lasso', 'Lasso', 'lasso'),
   tool('fill', 'Fill', 'fill'),
@@ -213,19 +230,19 @@ export const actionParts = [
     get active() {
       return s.transform.active();
     },
-    onPress: f.command(s.transform.toggle)
+    onPress: f.command(() => s.operators.dispatch('transform.toggle', undefined, { source: 'part' }))
   })),
   action('undo', 'history', 'Undo', 'undo', (s, f) => ({
     get disabled() {
-      return !s.history.canUndo();
+      return !s.operators.canRun('history.undo');
     },
-    onPress: f.command(s.history.undo)
+    onPress: f.command(() => s.operators.dispatch('history.undo', undefined, { source: 'part' }))
   })),
   action('redo', 'history', 'Redo', 'redo', (s, f) => ({
     get disabled() {
-      return !s.history.canRedo();
+      return !s.operators.canRun('history.redo');
     },
-    onPress: f.command(s.history.redo)
+    onPress: f.command(() => s.operators.dispatch('history.redo', undefined, { source: 'part' }))
   })),
   // A history action, so it fuses with Undo and Redo rather than with the drawing tools.
   tool('local-undo', 'Local undo', 'localUndo', { columns: 3, rows: 1 }, 'history'),
@@ -233,7 +250,7 @@ export const actionParts = [
     get active() {
       return s.windows.isOpen('palette');
     },
-    onPress: f.command(() => s.windows.toggle('palette'))
+    onPress: f.command(() => s.operators.dispatch('window.toggle', { id: 'palette' }, { source: 'part' }))
   }))
 ];
 
@@ -422,7 +439,7 @@ function ReadoutPart(props: {
 
 /** A part that selects the tool `id` while active; `group` sets which neighbours it fuses with (default `tools`). */
 function tool(
-  id: Parameters<LegoServices['tools']['toggle']>[0],
+  id: 'eraser' | 'lasso' | 'fill' | 'local-undo',
   label: string,
   icon: SketchIconName,
   defaultSpan?: Span,
@@ -438,7 +455,8 @@ function tool(
         return services.tools.current() === id;
       },
       onPress: frame.command((anchor: Element) => {
-        if (!services.tools.toggle(id)) {
+        const result = services.operators.dispatch('tool.toggle', { tool: id }, { source: 'part' });
+        if ('status' in result && result.status === 'ok' && result.value === false) {
           frame.onPopup(anchor, { kind: 'note', text: fillNote });
         }
       })
@@ -458,7 +476,7 @@ function SymmetryPart(props: {
   /** Prevents native input changes while the session rejects document commands. */
   disabled: boolean;
   onToggle: () => void;
-  onMode: LegoServices['symmetry']['setMode'];
+  onMode: (mode: ReturnType<LegoServices['symmetry']['mode']>) => void;
 }) {
   return (
     <div class={styles.symmetryPart} data-modes={props.showModes ? '' : undefined}>

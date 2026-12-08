@@ -16,9 +16,15 @@ import type { PaintError } from '../../shared/errors';
 import type { PaintTool } from '../brush';
 import type { PaintEngine } from '../engine/createPaintEngine';
 import type { ExecutionMode } from '../engine/openPaintTransport';
+import type { DispatchResult, OperatorDescriptor, OperatorDispatcher } from '../operators';
 import type { InputRecording } from '../recording/inputRecording';
 import { dispatchRecording } from './dispatchRecording';
 import type { createPaintTrace, PaintTrace, PaintTraceError } from './paintTrace';
+
+/** Cloneable dispatch outcome returned by `PaintDebugApi.dispatch`. */
+export type PaintDebugDispatchResult =
+  | { status: 'ok'; value?: unknown }
+  | Exclude<DispatchResult, { status: 'ok' }>;
 
 /** Developer and test access to the editor's primary drawing session. */
 export type PaintDebugApi = {
@@ -50,6 +56,10 @@ export type PaintDebugApi = {
   loadPaintFile(base64: string): Promise<void>;
   /** The execution mode of the current connection. */
   executionMode(): ExecutionMode;
+  /** Lists all registered operators (session and host-extended) with live enabled flags. */
+  listOperators(): OperatorDescriptor[];
+  /** Dispatches an operator by id with optional params and resolves to its cloneable outcome. */
+  dispatch(id: string, params?: unknown): Promise<PaintDebugDispatchResult>;
 };
 
 /** Cloneable editor state, including the most recent runtime queue observations. */
@@ -120,6 +130,7 @@ export function installPaintDebug(
     tool: () => PaintTool;
     brush: () => PaintDebugState['brush'];
     error: () => PaintError | undefined;
+    operators: Pick<OperatorDispatcher<never>, 'list' | 'dispatch'>;
   }
 ) {
   const { engine } = session;
@@ -183,7 +194,17 @@ export function installPaintDebug(
       unwrap(await importFile(new Blob([bytes])));
       await waitSettled();
     },
-    executionMode: () => untrack(engine.mode)
+    executionMode: () => untrack(engine.mode),
+    listOperators: () => structuredClone(untrack(() => session.operators.list())),
+    async dispatch(id, params) {
+      const outcome = await untrack(() => session.operators.dispatch(id, params, { source: 'debug' }));
+      if (outcome.status === 'ok') {
+        const value = cloneIfPossible(outcome.value);
+        return value === undefined ? { status: 'ok' } : { status: 'ok', value };
+      }
+
+      return { ...outcome };
+    }
   };
   window.__paintDebug = api;
   createEffect(() => [engine.ready(), engine.switching(), engine.session()], trace.notify);
@@ -344,6 +365,19 @@ function unwrap<Value>(result: Result<Value, PaintError>): Value {
   }
 
   return result.value;
+}
+
+/** Clones `value` when structuredClone accepts it, returning `undefined` for non-cloneable values. */
+function cloneIfPossible(value: unknown): unknown {
+  if (value === undefined) {
+    return undefined;
+  }
+
+  try {
+    return structuredClone(value);
+  } catch {
+    return undefined;
+  }
 }
 
 function nextFrame(signal: AbortSignal) {

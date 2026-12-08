@@ -131,7 +131,7 @@ it.each([undefined, true] as const)(
         tools: fixture.tools,
         brush: fixture.tools.brush,
         library: fixture.library,
-        setColor: fixture.services.color.set
+        setColor: (color) => fixture.tools.updateBrush({ color })
       })
     );
     const board = owned(createBoard);
@@ -308,7 +308,7 @@ it.each([undefined, true] as const)(
     expect(layers.pickerPaints).toBe(0);
     expect(layers.presetRenders).toBe(0);
     const color = await measure(() => {
-      services.color.set('#c4463a');
+      fixture.tools.updateBrush({ color: '#c4463a' });
     });
     console.log('LEGO budgets', { pen, size, layers, color });
     // RC.13 ceilings include facade work; reruns now count only descendants of mounted part bindings.

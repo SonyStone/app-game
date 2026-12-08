@@ -198,16 +198,16 @@ export function LegoStudio(
   const onBoard = (kind: string) =>
     board.board().panels.some((panel) => panel.parts.some((part) => currentKind(part.kind) === kind));
   const kits = createKits(reportSavingError);
-  /** The file commands of Parts & Options' File section, failures reported as the File part's are. */
+  /** The file commands of Parts & Options' File section, dispatched through the session operator registry. */
   const files: FileCommandSet = {
     get ready() {
-      return services.files.ready();
+      return services.operators.canRun('file.download');
     },
-    import: (file) => services.run(() => services.files.import(file)),
-    download: () => services.run(services.files.download),
-    png: () => services.run(services.files.png),
-    psd: () => services.run(services.files.psd),
-    place: (file) => services.run(() => services.files.place(file))
+    import: (file) => services.operators.dispatch('file.import', { file }, { source: 'menu' }),
+    download: () => services.operators.dispatch('file.download', undefined, { source: 'menu' }),
+    png: () => services.operators.dispatch('file.exportPng', undefined, { source: 'menu' }),
+    psd: () => services.operators.dispatch('file.exportPsd', undefined, { source: 'menu' }),
+    place: (file) => services.operators.dispatch('file.placeImage', { file }, { source: 'menu' })
   };
 
   session.createShortcuts({

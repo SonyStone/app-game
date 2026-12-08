@@ -21,14 +21,14 @@ afterEach(() => {
 });
 
 it('commits typed and arrow-key opacity immediately, including after a pointer tap', () => {
-  const { input, services } = mountOpacity();
+  const { input, services, spies } = mountOpacity();
   pointer(input, 'pointerdown', 120);
   pointer(input, 'pointerup', 120);
   input.value = '40';
   input.dispatchEvent(new Event('change', { bubbles: true }));
   input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   flush();
-  expect(services.layers.action).toHaveBeenLastCalledWith({
+  expect(spies.layerAction).toHaveBeenLastCalledWith({
     type: 'update',
     id: services.layers.state().activeId,
     patch: { opacity: 0.4 }
@@ -37,8 +37,8 @@ it('commits typed and arrow-key opacity immediately, including after a pointer t
   input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
   flush();
   expect(input.value).toBe('39');
-  expect(services.layers.action).toHaveBeenCalledTimes(2);
-  expect(services.layers.action).toHaveBeenLastCalledWith({
+  expect(spies.layerAction).toHaveBeenCalledTimes(2);
+  expect(spies.layerAction).toHaveBeenLastCalledWith({
     type: 'update',
     id: services.layers.state().activeId,
     patch: { opacity: 0.39 }
@@ -46,40 +46,39 @@ it('commits typed and arrow-key opacity immediately, including after a pointer t
 });
 
 it('defers scrub commands until release and ignores unchanged or cancelled gestures', () => {
-  const { input, services } = mountOpacity();
+  const { input, spies } = mountOpacity();
   pointer(input, 'pointerdown', 120);
   pointer(input, 'pointermove', 60);
-  expect(services.layers.action).not.toHaveBeenCalled();
+  expect(spies.layerAction).not.toHaveBeenCalled();
   pointer(input, 'pointerup', 60);
-  expect(services.layers.action).toHaveBeenCalledTimes(1);
+  expect(spies.layerAction).toHaveBeenCalledTimes(1);
   expect(input.value).toBe('75');
-  vi.mocked(services.layers.action).mockClear();
+  spies.layerAction.mockClear();
   pointer(input, 'pointerdown', 120);
   pointer(input, 'pointermove', 60);
   pointer(input, 'pointermove', 120);
   pointer(input, 'pointerup', 120);
-  expect(services.layers.action).not.toHaveBeenCalled();
+  expect(spies.layerAction).not.toHaveBeenCalled();
   pointer(input, 'pointerdown', 120);
   pointer(input, 'pointermove', 60);
   pointer(input, 'pointercancel', 60);
   expect(input.value).toBe('75');
-  expect(services.layers.action).not.toHaveBeenCalled();
+  expect(spies.layerAction).not.toHaveBeenCalled();
 });
 
 /** Mounts the real number part against a reactive document, without engine resources. */
 function mountOpacity() {
-  const services = createRoot((dispose) => {
+  const created = createRoot((dispose) => {
     disposers.push(dispose);
-    const { services } = createTestServices();
-    const doc = createDocument();
-    const [state, setState] = createSignal(doc.state());
-    services.layers.state = state;
-    services.layers.action = vi.fn((action) => {
-      doc.changeLayer(action);
-      setState(doc.state());
-    });
-    return services;
+    return createTestServices();
   });
+  const doc = createDocument();
+  created.setLayerState(doc.state());
+  created.spies.layerAction.mockImplementation((action) => {
+    doc.changeLayer(action);
+    created.setLayerState(doc.state());
+  });
+  const { services, spies } = created;
   const host = document.createElement('div');
   document.body.append(host);
   disposers.push(
@@ -96,7 +95,7 @@ function mountOpacity() {
   const input = host.querySelector('input')!;
   input.setPointerCapture = vi.fn();
   input.hasPointerCapture = vi.fn(() => true);
-  return { services, input };
+  return { services, spies, input };
 }
 
 /** Flushes between real pointer events, preserving Solid 2's event-local write timing. */

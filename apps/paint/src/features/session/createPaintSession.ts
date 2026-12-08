@@ -49,6 +49,12 @@ import { createImagePlacement, createLayerFilter } from '../layers';
 import { createLiveBroadcast, liveRelayUrl } from '../live';
 import { createLocalUndo } from '../local-undo';
 import { createNativeShell, saveFile } from '../native-shell';
+import {
+  createOperatorDispatcher,
+  createOperatorRegistry,
+  createPaintOperators,
+  type PaintOperatorSession
+} from '../operators';
 import { createPalmRejection, createPalmRejectionSettings } from '../palm-rejection';
 import { createPenHover } from '../pen-hover';
 import { createPerformanceMonitor } from '../performance';
@@ -417,15 +423,63 @@ export function createPaintSession(options: {
 
   const { brush, tool } = tools;
   const { ready } = engine;
+  const undo = () => edit({ type: 'undo' });
+  const redo = () => edit({ type: 'redo' });
+  const operatorContext: PaintOperatorSession = {
+    ready,
+    tool,
+    tools,
+    engine,
+    selection,
+    edit,
+    camera,
+    symmetry,
+    mixer,
+    colorPicker,
+    images,
+    transform,
+    localUndo,
+    fullscreen,
+    recentColors,
+    windows,
+    pressureCalibration,
+    quickShape,
+    developer,
+    library,
+    chooseTool,
+    chooseLocalUndo,
+    toggleTransform,
+    choosePreset,
+    usePreset,
+    loadColor,
+    setColor,
+    toggleTool,
+    undo,
+    redo,
+    canUpdateSymmetry,
+    selectionTool
+  };
+  const operators = createOperatorDispatcher(operatorContext, createOperatorRegistry(createPaintOperators()), {
+    onError: (cause) => setError(engineError('failed', errorMessage(cause), cause))
+  });
+  if (trace) {
+    operators.observe(trace.recordOperator);
+  }
+
   if (paintDebugEnabled && trace) {
     installPaintDebug(trace, {
-      engine, canvas, error, size, tool,
+      engine,
+      canvas,
+      error,
+      size,
+      tool,
       camera: camera.current,
       brush: () => {
         const id = tools.preset();
         const { size, color } = brush();
         return { id, name: library.find(id)?.name, size, color };
-      }
+      },
+      operators
     });
   }
 
@@ -508,6 +562,8 @@ export function createPaintSession(options: {
     penPressure,
     /** Held strokes becoming shapes, with their settings; see `QuickShapeSettings` and the hint in `StageOverlays`. */
     quickShape,
+    /** Self-describing operator registry and dispatcher shared by shortcuts, UI hosts, and debug tools. */
+    operators,
     canvasInput,
     createShortcuts,
     chooseTool,
@@ -521,8 +577,8 @@ export function createPaintSession(options: {
     toggleTool,
     setWorkerEnabled,
     restoreRenderer,
-    undo: () => edit({ type: 'undo' }),
-    redo: () => edit({ type: 'redo' }),
+    undo,
+    redo,
     canUpdateSymmetry,
     canChangeBrush,
     selectionTool,
@@ -621,64 +677,7 @@ export function createPaintSession(options: {
     pageBack = back;
     createPaintShortcuts({
       closePanel: variant.closePanel,
-      tool,
-      chooseTool,
-      selectionAction: selection.action,
-      deselect: selection.clear,
-      selectAll: selection.selectAll,
-      invertSelection: selection.invert,
-      chooseWand() {
-        selection.setTool('wand');
-        chooseTool('lasso');
-      },
-      undo: () => edit({ type: 'undo' }),
-      redo: () => edit({ type: 'redo' }),
-      save: () => edit({ type: 'download' }),
-      swapColors: tools.swapColors,
-      resetColors: tools.resetColors,
-      scaleBrush: tools.scaleSize,
-      zoomBy: camera.zoomBy,
-      resetZoom: camera.resetZoom,
-      transform: toggleTransform,
-      confirm() {
-        if (localUndo.open()) {
-          void localUndo.apply();
-          return true;
-        }
-
-        if (transform.active()) {
-          void transform.end();
-          return true;
-        }
-
-        if (selection.drawing()) {
-          selection.finish();
-          return true;
-        }
-
-        return false;
-      },
-      cancel() {
-        quickShape.cancel();
-        // Escape ends a local undo session without deselecting.
-        if (localUndo.open()) {
-          void localUndo.cancel();
-          return;
-        }
-
-        void transform.cancel();
-        mixer.cancelPick();
-        colorPicker.cancel();
-        camera.navigation.close();
-        // Escape ends a selection gesture, and otherwise deselects.
-        if (selection.drawing()) {
-          selection.cancel();
-        } else {
-          selection.clear();
-        }
-
-        edit({ type: 'cancel' });
-      }
+      operators
     });
   }
 

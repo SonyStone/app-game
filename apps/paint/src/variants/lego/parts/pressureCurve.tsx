@@ -124,7 +124,7 @@ function PressureCurvePart(props: ReturnType<typeof curveNeeds>) {
               class={styles.curveButton}
               aria-label="Reset pen pressure"
               title="Reset"
-              disabled={!props.calibrated}
+              disabled={!props.canReset}
               onClick={() => props.onReset()}
             >
               <SketchIcon name="reset" size={20} />
@@ -188,6 +188,9 @@ function curveNeeds(services: LegoServices, frame: PartBinding) {
     get calibrated() {
       return pen.calibrated();
     },
+    get canReset() {
+      return services.operators.canRun('pen.resetCurve');
+    },
     get measured() {
       return pen.measured();
     },
@@ -198,9 +201,13 @@ function curveNeeds(services: LegoServices, frame: PartBinding) {
     get picture() {
       return curvePicture(pen.curve());
     },
-    onChange: frame.command((curve: PressureCurve) => pen.save(curve)),
-    onMeasure: frame.command(() => pen.measure()),
-    onReset: frame.command(() => pen.reset()),
+    onChange: frame.command((curve: PressureCurve) =>
+      services.operators.dispatch('pen.saveCurve', { curve }, { source: 'part' })
+    ),
+    onMeasure: frame.command(() =>
+      services.operators.dispatch('studio.openPen', { measure: true }, { source: 'part' })
+    ),
+    onReset: frame.command(() => services.operators.dispatch('pen.resetCurve', undefined, { source: 'part' })),
     onOpen: (anchor: Element) => frame.onPopup(anchor, { kind: 'part', partKind: frame.kind })
   };
 }

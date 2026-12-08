@@ -1,6 +1,14 @@
 // @vitest-environment jsdom
-import { createRoot } from 'solid-js';
+import { createRoot, createSignal, flush } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
+import { z } from 'zod';
+import {
+  createOperatorDispatcher,
+  createOperatorRegistry,
+  defineOperator,
+  paintToolSchema,
+  type OperatorDispatchEvent
+} from '../operators';
 import { createPaintShortcuts } from './createPaintShortcuts';
 
 let dispose: (() => void) | undefined;
@@ -9,10 +17,15 @@ afterEach(() => {
   dispose = undefined;
 });
 
-function mount(panelOpen: () => boolean) {
+function mount(
+  panelOpen: () => boolean,
+  options: { selectionActive?: () => boolean; canUndo?: () => boolean; canResetZoom?: () => boolean } = {}
+) {
+  const selectionActive = options.selectionActive ?? (() => true);
+  const canUndo = options.canUndo ?? (() => true);
+  const canResetZoom = options.canResetZoom ?? (() => true);
   const actions = {
     closePanel: vi.fn(panelOpen),
-    tool: () => 'lasso' as const,
     chooseTool: vi.fn(),
     selectionAction: vi.fn(),
     deselect: vi.fn(),
@@ -31,11 +44,71 @@ function mount(panelOpen: () => boolean) {
     confirm: vi.fn(() => true),
     cancel: vi.fn()
   };
+  const events: OperatorDispatchEvent[] = [];
+  const registry = createOperatorRegistry([
+    defineOperator({
+      id: 'tool.choose',
+      label: 'Choose tool',
+      params: z.object({ tool: paintToolSchema }),
+      run: (_ctx, { tool }) => actions.chooseTool(tool)
+    }),
+    defineOperator({ id: 'tool.chooseWand', label: 'Magic wand', run: () => actions.chooseWand() }),
+    defineOperator({
+      id: 'selection.copy',
+      label: 'Copy',
+      when: selectionActive,
+      run: () => actions.selectionAction('copy')
+    }),
+    defineOperator({
+      id: 'selection.cut',
+      label: 'Cut',
+      when: selectionActive,
+      run: () => actions.selectionAction('cut')
+    }),
+    defineOperator({
+      id: 'selection.paste',
+      label: 'Paste',
+      when: selectionActive,
+      run: () => actions.selectionAction('paste')
+    }),
+    defineOperator({
+      id: 'selection.delete',
+      label: 'Delete',
+      when: selectionActive,
+      run: () => actions.selectionAction('delete')
+    }),
+    defineOperator({ id: 'selection.deselect', label: 'Deselect', run: () => actions.deselect() }),
+    defineOperator({ id: 'selection.selectAll', label: 'Select all', run: () => actions.selectAll() }),
+    defineOperator({ id: 'selection.invert', label: 'Invert', run: () => actions.invertSelection() }),
+    defineOperator({ id: 'history.undo', label: 'Undo', when: canUndo, run: () => actions.undo() }),
+    defineOperator({ id: 'history.redo', label: 'Redo', run: () => actions.redo() }),
+    defineOperator({ id: 'file.download', label: 'Save', run: () => actions.save() }),
+    defineOperator({ id: 'color.swap', label: 'Swap colors', run: () => actions.swapColors() }),
+    defineOperator({ id: 'color.reset', label: 'Reset colors', run: () => actions.resetColors() }),
+    defineOperator({
+      id: 'brush.scaleSize',
+      label: 'Scale brush',
+      params: z.object({ factor: z.number().positive() }),
+      run: (_ctx, { factor }) => actions.scaleBrush(factor)
+    }),
+    defineOperator({
+      id: 'camera.zoomBy',
+      label: 'Zoom canvas',
+      params: z.object({ factor: z.number().positive() }),
+      run: (_ctx, { factor }) => actions.zoomBy(factor)
+    }),
+    defineOperator({ id: 'camera.resetZoom', label: 'Reset zoom', when: canResetZoom, run: () => actions.resetZoom() }),
+    defineOperator({ id: 'transform.toggle', label: 'Transform', run: () => actions.transform() }),
+    defineOperator({ id: 'session.confirm', label: 'Confirm', run: () => actions.confirm() }),
+    defineOperator({ id: 'session.cancel', label: 'Cancel', run: () => actions.cancel() })
+  ]);
+  const operators = createOperatorDispatcher(undefined, registry);
   createRoot((disposeRoot) => {
     dispose = disposeRoot;
-    createPaintShortcuts(actions);
+    operators.observe((event) => events.push(event));
+    createPaintShortcuts({ closePanel: actions.closePanel, operators });
   });
-  return actions;
+  return { actions, events };
 }
 
 const press = (key: string, init: KeyboardEventInit = {}) =>
@@ -43,7 +116,7 @@ const press = (key: string, init: KeyboardEventInit = {}) =>
 
 it('closes an open panel with Escape without cancelling the lasso outline', () => {
   let open = true;
-  const actions = mount(() => {
+  const { actions } = mount(() => {
     const wasOpen = open;
     open = false;
     return wasOpen;
@@ -58,7 +131,7 @@ it('closes an open panel with Escape without cancelling the lasso outline', () =
 });
 
 it('starts or applies a transform with Ctrl/Cmd+T and confirms with Enter', () => {
-  const actions = mount(() => false);
+  const { actions } = mount(() => false);
   const transform = press('t', { metaKey: true });
   press('t', { ctrlKey: true });
   expect(transform).toBe(false);
@@ -73,7 +146,7 @@ it('starts or applies a transform with Ctrl/Cmd+T and confirms with Enter', () =
 });
 
 it('ignores single-key tool and size shortcuts held with modifiers', () => {
-  const actions = mount(() => false);
+  const { actions } = mount(() => false);
 
   press('b', { altKey: true });
   press('l', { ctrlKey: true });
@@ -89,7 +162,7 @@ it('ignores single-key tool and size shortcuts held with modifiers', () => {
 });
 
 it('matches letters and brackets by physical key on non-Latin layouts, and by the typed letter on Latin ones', () => {
-  const actions = mount(() => false);
+  const { actions } = mount(() => false);
 
   press('и', { code: 'KeyB' });
   press('х', { code: 'BracketLeft' });
@@ -105,7 +178,7 @@ it('matches letters and brackets by physical key on non-Latin layouts, and by th
 });
 
 it('zooms the canvas instead of the page and redoes with Ctrl+Y', () => {
-  const actions = mount(() => false);
+  const { actions } = mount(() => false);
   const zoomIn = new KeyboardEvent('keydown', { key: '=', ctrlKey: true, cancelable: true });
   window.dispatchEvent(zoomIn);
   press('-', { metaKey: true });
@@ -121,7 +194,7 @@ it('zooms the canvas instead of the page and redoes with Ctrl+Y', () => {
 });
 
 it('selects all, inverts the selection and chooses the magic wand', () => {
-  const actions = mount(() => false);
+  const { actions } = mount(() => false);
   press('a', { ctrlKey: true });
   press('I', { metaKey: true, shiftKey: true });
   press('w');
@@ -129,4 +202,73 @@ it('selects all, inverts the selection and chooses the magic wand', () => {
   expect(actions.selectAll).toHaveBeenCalledOnce();
   expect(actions.invertSelection).toHaveBeenCalledOnce();
   expect(actions.chooseWand).toHaveBeenCalledOnce();
+});
+
+it('preserves preventDefault parity for selection shortcuts and disabled undo/resetZoom', () => {
+  const [selectionActive, setSelectionActive] = createSignal(false);
+  const { actions, events } = mount(() => false, {
+    selectionActive,
+    canUndo: () => false,
+    canResetZoom: () => false
+  });
+
+  // Without a selection tool, Ctrl+C/X/V and Delete must NOT preventDefault so browser copy/paste/edit keep working.
+  const copyBrush = new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, cancelable: true });
+  window.dispatchEvent(copyBrush);
+  expect(copyBrush.defaultPrevented).toBe(false);
+  expect(actions.selectionAction).not.toHaveBeenCalled();
+
+  const deleteBrush = new KeyboardEvent('keydown', { key: 'Backspace', cancelable: true });
+  window.dispatchEvent(deleteBrush);
+  expect(deleteBrush.defaultPrevented).toBe(false);
+
+  // With a selection tool active, Ctrl+C and Delete preventDefault and dispatch with source `'shortcut'`.
+  setSelectionActive(true);
+  flush();
+  const copySelection = new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, cancelable: true });
+  window.dispatchEvent(copySelection);
+  expect(copySelection.defaultPrevented).toBe(true);
+  expect(actions.selectionAction).toHaveBeenCalledWith('copy');
+
+  const deleteSelection = new KeyboardEvent('keydown', { key: 'Delete', cancelable: true });
+  window.dispatchEvent(deleteSelection);
+  expect(deleteSelection.defaultPrevented).toBe(true);
+  expect(actions.selectionAction).toHaveBeenLastCalledWith('delete');
+
+  // Ctrl+Z and Ctrl+0 always preventDefault even when their operators are disabled.
+  const undo = new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, cancelable: true });
+  window.dispatchEvent(undo);
+  expect(undo.defaultPrevented).toBe(true);
+  expect(actions.undo).not.toHaveBeenCalled();
+
+  const resetZoom = new KeyboardEvent('keydown', { key: '0', ctrlKey: true, cancelable: true });
+  window.dispatchEvent(resetZoom);
+  expect(resetZoom.defaultPrevented).toBe(true);
+  expect(actions.resetZoom).not.toHaveBeenCalled();
+
+  expect(events.map((entry) => [entry.id, entry.source, entry.outcome.status])).toEqual([
+    ['selection.copy', 'shortcut', 'ok'],
+    ['selection.delete', 'shortcut', 'ok'],
+    ['history.undo', 'shortcut', 'disabled'],
+    ['camera.resetZoom', 'shortcut', 'disabled']
+  ]);
+});
+
+it('ignores shortcuts inside editable fields, open dialogs, and IME composition', () => {
+  const { actions } = mount(() => false);
+  const input = document.body.appendChild(document.createElement('input'));
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', bubbles: true, cancelable: true }));
+  input.remove();
+
+  const dialog = document.body.appendChild(document.createElement('dialog'));
+  dialog.setAttribute('open', '');
+  dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  dialog.remove();
+
+  press('b', { isComposing: true });
+  press('z', { ctrlKey: true, isComposing: true });
+
+  expect(actions.chooseTool).not.toHaveBeenCalled();
+  expect(actions.cancel).not.toHaveBeenCalled();
+  expect(actions.undo).not.toHaveBeenCalled();
 });

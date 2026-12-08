@@ -34,11 +34,11 @@ it('isolates a throwing part, including one mounted later, and keeps its sibling
   const [dropped, setDropped] = createSignal(false);
   const broken = {
     ...services,
-    history: {
-      ...services.history,
-      canUndo: createMemo(() => {
+    operators: {
+      ...services.operators,
+      canRun: () => {
         throw new Error('broken engine read');
-      })
+      }
     }
   } satisfies LegoServices;
   renderOwned(() => (
@@ -109,16 +109,16 @@ it.each([
 });
 
 it('reports synchronous and asynchronous part commands through the session notice', async () => {
-  const { services, errors } = fakeServices();
-  services.history.undo = () => {
+  const { services, spies, errors } = fakeServices();
+  spies.undo.mockImplementation(() => {
     throw new Error('undo failed');
-  };
+  });
   renderOwned(() => (
     <TestPart kind="action:undo" span={{ columns: 1, rows: 1 }} services={services} onPopup={() => {}} />
   ));
   document.querySelector('button')!.click();
   expect(errors).toHaveBeenCalledWith(expect.objectContaining({ message: 'undo failed' }));
-  services.presets.choose = vi.fn().mockRejectedValue(new Error('preset failed'));
+  spies.choosePreset.mockRejectedValue(new Error('preset failed'));
   renderOwned(() => (
     <TestPart kind="preset:found" span={{ columns: 1, rows: 1 }} services={services} onPopup={() => {}} />
   ));
@@ -250,11 +250,10 @@ it('renders and runs a healthy action after dropping malformed optional looks', 
     })
   );
   const part = owned(createBoard).latest().panels[0]!.parts[0]!;
-  const { services } = fakeServices();
-  services.history.undo = vi.fn();
+  const { services, spies } = fakeServices();
   renderOwned(() => <TestPart {...part} missing={part[partData]?.invalid} services={services} onPopup={() => {}} />);
   document.querySelector('button')!.click();
-  expect(services.history.undo).toHaveBeenCalledOnce();
+  expect(spies.undo).toHaveBeenCalledOnce();
   expect(document.querySelector('[aria-label^="Missing part:"]')).toBeNull();
 });
 
