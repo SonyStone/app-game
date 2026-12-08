@@ -206,7 +206,7 @@ Studio's standalone build needs UnoCSS for the embedded editor. Full Viewer impo
 
 ### ABR import ownership
 
-The compact tip-only importer was removed; `.abr` files are imported in the embedded ABR viewer, and `src/features/abr/createAbrPresets.ts` uploads the selected preset through the engine's request correlation (`src/features/engine/createEngineRequests.ts`, which times out a waiting caller but keeps the request outstanding so a retry never uploads the same immutable resource id twice).
+The compact tip-only importer was removed; `.abr` files are imported in the embedded ABR viewer, and `src/features/abr/createAbrPresets.ts` uploads the selected preset through the engine's request correlation (`src/features/engine/createEngineRpc.ts`, which times out a waiting caller but keeps the request outstanding so a retry never uploads the same immutable resource id twice).
 
 ### Batched mipmap generation
 
