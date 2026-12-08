@@ -1,3 +1,4 @@
+import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import type { BrushResource, createBrushResources } from '@app-game/abr-paint/resources';
 import type { Brush } from '@app-game/paint-core/brush';
 import type { Camera, Point } from '@app-game/paint-core/camera';
@@ -71,7 +72,7 @@ export function createPaintEngine(options: {
   /** Observes the primary editor connection when a debug build opts in. */
   debug?: EngineDebugObserver;
 }) {
-  const debug = import.meta.env.DEV || import.meta.env.VITE_PAINT_DEBUG === '1' ? options.debug : undefined;
+  const debug = paintDebugEnabled ? options.debug : undefined;
   /** One mounted engine; a new object, even with the same mode, remounts the canvas and starts a new engine. */
   const [session, setSession] = createSignal<{ mode: ExecutionMode }>({ mode: initialMode() });
   const mode = () => session().mode;
@@ -247,9 +248,9 @@ export function createPaintEngine(options: {
       pendingRequests: () => requests.reduce(
         (count, request) => count + request.pendingCount(), imports.pendingCount() + probes.pendingCount()
       ),
-      probe: (probe: DebugProbe) => {
+      probe: (probe: DebugProbe, signal = new AbortController().signal) => {
         const manager = probe.kind === 'settle' ? settlements : probes;
-        return manager.request((requestId) => post({ type: 'debug-probe', requestId, probe }));
+        return manager.request((requestId) => post({ type: 'debug-probe', requestId, probe }), { signal });
       },
       importFile: (file: Blob) => imports.request((requestId) => post({ type: 'import', requestId, file }))
     }
@@ -725,10 +726,12 @@ export function createPaintEngine(options: {
 
     const uploaded = await resources.request(
       (requestId) => post({ type: 'brush-resources', requestId, action: 'put', resource }),
-      resource.id,
-      ({ evicted }) => {
-        evicted.forEach((id) => resident.delete(id));
-        resident.add(resource.id);
+      {
+        key: resource.id,
+        onReply: ({ evicted }) => {
+          evicted.forEach((id) => resident.delete(id));
+          resident.add(resource.id);
+        }
       }
     );
     return uploaded.map(() => undefined);

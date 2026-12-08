@@ -85,6 +85,75 @@ it('persists navigation in the view record without a full checkpoint', async () 
   expect(storage.save).not.toHaveBeenCalled();
 });
 
+it.each(['debounced', 'in flight'])('waits for a %s camera save during persisted settlement', async (phase) => {
+  const { runtime, storage, events, waitFor } = await start({ debugBridge: true });
+  const camera = { ...defaultCamera(), x: 120, zoom: 2 };
+  const originalSaveView = storage.saveView.getMockImplementation()!;
+  let finishViewWrite!: () => void;
+  const viewWrite = new Promise<void>((resolve) => { finishViewWrite = resolve; });
+  storage.saveView.mockImplementationOnce(async (next) => {
+    await viewWrite;
+    await originalSaveView(next);
+  });
+  const reply = () => events.find((event) => event.type === 'debug-probed');
+
+  runtime.send({ type: 'view', camera, size: { width: 256, height: 256 }, dpr: 1 });
+  if (phase === 'in flight') {
+    await vi.advanceTimersByTimeAsync(300);
+    expect(storage.saveView).toHaveBeenCalledWith(camera);
+  }
+
+  runtime.send({ type: 'debug-probe', requestId: 'settled', probe: { kind: 'settle', persisted: true } });
+  await vi.advanceTimersByTimeAsync(25);
+  expect(storage.saveView).toHaveBeenCalledExactlyOnceWith(camera);
+  expect(reply()).toBeUndefined();
+  finishViewWrite();
+  await waitFor(() => reply() !== undefined);
+  expect(reply()).toMatchObject({ result: { ok: true } });
+  expect((await storage.load())?.camera).toEqual(camera);
+
+  await vi.advanceTimersByTimeAsync(300);
+  expect(storage.saveView).toHaveBeenCalledTimes(1);
+  expect(storage.save).not.toHaveBeenCalled();
+});
+
+it('releases the command queue when a debug probe waits too long for an observer', async () => {
+  const whenIdle = vi.fn()
+    .mockImplementationOnce(() => new Promise<void>(() => {}))
+    .mockResolvedValue(undefined);
+  const { runtime, events, waitFor } = await start({
+    debugBridge: true,
+    observers: [{
+      id: 'layer-thumbnails',
+      open: () => ({ receive() {}, changed() {}, dispose() {}, whenIdle })
+    }]
+  });
+  const reply = (requestId: string) =>
+    events.find((event) => event.type === 'debug-probed' && event.requestId === requestId);
+  runtime.send({ type: 'debug-probe', requestId: 'hung', probe: { kind: 'settle', persisted: false } });
+  await waitFor(() => whenIdle.mock.calls.length === 1);
+  runtime.send({ type: 'debug-probe', requestId: 'next', probe: { kind: 'settle', persisted: false } });
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(reply('hung')).toMatchObject({
+    result: { ok: false, error: expect.stringContaining('waiting for document observers') }
+  });
+  expect(reply('next')).toMatchObject({ result: { ok: true } });
+});
+
+it('releases the command queue when a GPU fault never reports', async () => {
+  const { runtime, events, renderer, waitFor } = await start({ debugBridge: true });
+  const injectGpuFault = vi.fn(async () => {});
+  renderer.injectGpuFault = injectGpuFault;
+  runtime.send({ type: 'debug-probe', requestId: 'fault', probe: { kind: 'inject-fault', fault: 'device-lost' } });
+  await waitFor(() => injectGpuFault.mock.calls.length === 1);
+  runtime.send({ type: 'debug-probe', requestId: 'hash', probe: { kind: 'document-hash' } });
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(events.filter((event) => event.type === 'debug-probed')).toMatchObject([
+    { requestId: 'fault', result: { ok: false, error: expect.stringContaining('waiting for the GPU fault report') } },
+    { requestId: 'hash', result: { ok: true } }
+  ]);
+});
+
 it('blends in linear light as the document says, and saves the setting with it', async () => {
   const { runtime, renderer, document, storage, waitFor } = await start();
   // A new document blends in linear light; the renderer, which starts in encoded sRGB, follows it.
@@ -741,7 +810,10 @@ async function start(
   const document = createDocument();
   const renderer = createRendererDouble();
 
-  let storage!: PaintStorage & { save: ReturnType<typeof vi.fn>; saveView: ReturnType<typeof vi.fn> };
+  let storage!: PaintStorage & {
+    save: ReturnType<typeof vi.fn<PaintStorage['save']>>;
+    saveView: ReturnType<typeof vi.fn<PaintStorage['saveView']>>;
+  };
   const modules: PaintModules = {
     document: () => document,
     resources: () => createBrushResources(),

@@ -1,3 +1,4 @@
+import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import { render } from '@solidjs/web';
 import { lazy } from 'solid-js';
 import 'uno.css';
@@ -18,7 +19,7 @@ render(() => {
     return <PartsShowcase />;
   }
 
-  if (import.meta.env.DEV || import.meta.env.VITE_PAINT_DEBUG === '1') {
+  if (paintDebugEnabled) {
     return (
       <PaintDebugHost value={true}>
         <PaintApp />

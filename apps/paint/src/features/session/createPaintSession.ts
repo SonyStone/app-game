@@ -1,3 +1,4 @@
+import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import { blockEraserSize, isBlockEraser } from '@app-game/abr-brush/blockEraser';
 import { record } from '@app-game/abr-brush/form';
 import { screenToWorld, worldToScreen, type Point } from '@app-game/paint-core/camera';
@@ -104,7 +105,7 @@ export function createPaintSession(options: {
     clear: (brush) => (brush.engine?.id === 'abr' ? clearAbrBrush(brush) : clearRoundBrush(brush))
   });
   const layerThumbnails = createLayerThumbnails();
-  const trace = (import.meta.env.DEV || import.meta.env.VITE_PAINT_DEBUG === '1') && options.debugBridge
+  const trace = paintDebugEnabled && options.debugBridge
     ? createPaintTrace()
     : undefined;
   const engine = createPaintEngine({
@@ -416,7 +417,7 @@ export function createPaintSession(options: {
 
   const { brush, tool } = tools;
   const { ready } = engine;
-  if ((import.meta.env.DEV || import.meta.env.VITE_PAINT_DEBUG === '1') && trace) {
+  if (paintDebugEnabled && trace) {
     installPaintDebug(trace, {
       engine, canvas, error, size, tool,
       camera: camera.current,

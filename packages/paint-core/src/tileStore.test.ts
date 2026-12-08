@@ -83,6 +83,25 @@ it('keeps a handoff with the checkpoint it was saved with, and drops it with the
   await reopened.close();
 });
 
+it('injects a checkpoint failure without consuming it on view saves, staging or collection', async () => {
+  const store = await createTileStore('checkpoint-failure');
+  const first = defaultCamera();
+  const next = { ...first, zoom: 2 };
+  const document = createDocument();
+  const snapshot = snapshotDocument(document.nodes, document.activeId, first);
+  await store.save(snapshot);
+  store.injectCheckpointFailure!();
+  await store.saveView(next);
+  await store.flush();
+  await store.collect(() => []);
+
+  await expect(store.save(snapshot)).rejects.toThrow('Injected Paint storage write failure.');
+  expect((await store.load())?.camera).toEqual(next);
+  await store.save(snapshot);
+  expect((await store.load())?.camera).toEqual(first);
+  await store.close();
+});
+
 it('restores existing version 3 checkpoints that have no view record', async () => {
   const name = 'legacy-checkpoint';
   const legacy = { ...checkpoint({ x: 7, y: 9, zoom: 0.5, angle: 0, mirrored: false }), version: 3, overviewKeys: [] };

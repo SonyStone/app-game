@@ -325,12 +325,12 @@ export function attachInput(
     if (gesture?.kind === 'action') options.canvasAction?.end?.(cancelled);
     gesture = undefined;
   };
-  /** Capture is available only while the browser has an active pointer with this ID. */
-  const capture = (pointerId: number) => {
+  /** Synthetic pointer events have no active browser pointer to capture. */
+  const capture = (event: PointerEvent) => {
     try {
-      canvas.setPointerCapture(pointerId);
+      canvas.setPointerCapture(event.pointerId);
     } catch (error) {
-      if (!(error instanceof DOMException) || error.name !== 'NotFoundError') {
+      if (event.isTrusted || !(error instanceof DOMException) || error.name !== 'NotFoundError') {
         throw error;
       }
     }
@@ -342,7 +342,7 @@ export function attachInput(
       const point = local(event);
       canvas.focus({ preventScroll: true });
       if (!gesture && !touches.size && event.button === 0 && options.adjust?.enabled(event)) {
-        capture(event.pointerId);
+        capture(event);
         gesture = { kind: 'adjust', id: event.pointerId };
         options.cursor(undefined);
         options.adjust.begin(point);
@@ -350,7 +350,7 @@ export function attachInput(
         return;
       }
       if (!gesture && !touches.size && event.button === 0 && options.canvasAction?.enabled(event)) {
-        capture(event.pointerId);
+        capture(event);
         gesture = { kind: 'action', id: event.pointerId };
         options.canvasAction.run(screenToWorld(point, options.camera(), options.size()), canvasContact(event));
         event.preventDefault();
@@ -363,7 +363,7 @@ export function attachInput(
         }
 
         if (gesture?.kind === 'draw' || gesture?.kind === 'select' || gesture?.kind === 'action') return;
-        capture(event.pointerId);
+        capture(event);
         if (!touches.size) {
           stopHold();
           touchSession = {
@@ -400,7 +400,7 @@ export function attachInput(
       }
       if (gesture || event.button === 2) return;
       const eraser = event.pointerType === 'pen' && event.button === 5 ? options.eraser : undefined;
-      capture(event.pointerId);
+      capture(event);
       if (event.button === 1) {
         gesture = { kind: 'pan', id: event.pointerId, previous: point };
         return;

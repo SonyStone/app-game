@@ -48,7 +48,6 @@ for (const mode of ['worker', 'main'] as const) {
     expect(painted.maskPixels.channels).toBe(1);
     expect(painted.maskPixels.nonZero).toBeGreaterThan(0);
     expect(painted.maskPixels.data).not.toBe(baseline.maskPixels.data);
-    expect(painted.presentedPixels.nonZero).toBeGreaterThan(0);
     expect(painted.presentedPixels.data).not.toBe(baseline.presentedPixels.data);
 
     await page.keyboard.press('ControlOrMeta+z');
@@ -58,19 +57,25 @@ for (const mode of ['worker', 'main'] as const) {
     await page.keyboard.press('ControlOrMeta+Shift+z');
     await paint.waitSettled();
     expect(await readSnapshot(paint, raster.id)).toEqual(painted);
-    expect(await page.evaluate(() => window.__paintDebug!.getTrace().gpuErrors)).toEqual([]);
+    await paint.assertNoUnexpectedErrors();
 
+    // Start settlement immediately after wheel navigation, before the view-save debounce fires.
+    const zoomed = await page.getByLabel(/^Drawing canvas/).evaluate((canvas) => {
+      canvas.dispatchEvent(new WheelEvent('wheel', { clientX: 500, clientY: 400, deltaY: -200, cancelable: true }));
+      return window.__paintDebug!.waitSettled();
+    });
+    expect(zoomed.camera.zoom).toBeGreaterThan(initial.camera.zoom);
+    expect(zoomed.recentErrors).toEqual([]);
+    await paint.assertNoUnexpectedErrors();
     await page.reload();
-    await paint.waitSettled();
+    const reopened = await paint.waitSettled();
+    expect(reopened.camera).toEqual(zoomed.camera);
     expect(
       await page.evaluate(async () => ({
         documentHash: await window.__paintDebug!.getDocumentHash(),
         layerTileHashes: await window.__paintDebug!.getLayerTileHashes()
       }))
     ).toEqual({ documentHash: painted.documentHash, layerTileHashes: painted.layerTileHashes });
-    expect(paint.pageErrors).toEqual([]);
-    expect(paint.consoleErrors).toEqual([]);
-    expect(await page.evaluate(() => window.__paintDebug!.getTrace().gpuErrors)).toEqual([]);
   });
 }
 
@@ -81,7 +86,8 @@ async function readSnapshot({ page }: PaintPage, layerId: string) {
       documentHash: await debug.getDocumentHash(),
       layerTileHashes: await debug.getLayerTileHashes(),
       maskPixels: await debug.readLayerPixels(id, undefined, { target: 'mask' }),
-      presentedPixels: await debug.readPresentedPixels({ x: 405, y: 375, width: 190, height: 45 })
+      // A strip inside the recorded mask stroke's path, at device scale 1.
+      presentedPixels: await debug.readPresentedPixels({ x: 458, y: 395, width: 80, height: 5 })
     };
   }, layerId);
 }

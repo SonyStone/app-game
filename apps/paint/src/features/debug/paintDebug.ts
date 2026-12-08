@@ -24,7 +24,7 @@ import type { createPaintTrace, PaintTrace, PaintTraceError } from './paintTrace
 export type PaintDebugApi = {
   /** Returns a synchronous snapshot of editor state. */
   getState(): PaintDebugState;
-  /** Waits for rendering, observers and, by default, the IndexedDB checkpoint. Defaults to 30 seconds. */
+  /** Waits for rendering, observers and, by default, the IndexedDB drawing and camera writes. Defaults to 30 seconds. */
   waitSettled(options?: { persisted?: boolean; timeoutMs?: number }): Promise<PaintDebugState>;
   /** Hashes committed pixels and ordered layer metadata. Layer positions stand in for session-specific IDs. */
   getDocumentHash(): Promise<string>;
@@ -42,7 +42,7 @@ export type PaintDebugApi = {
   synthStroke(stroke: PaintDebugStroke): Promise<void>;
   /** Replays input against the current drawing and returns the number of engine commands it posted. */
   replayRecording(recording: InputRecording): Promise<number>;
-  /** Arms one storage write failure or triggers a native GPU fault and waits for its report. */
+  /** Fails the next persisted settlement's checkpoint, or triggers a native GPU fault and waits for its report. */
   injectFault(fault: PaintDebugFault): Promise<void>;
   /** Returns the editor's portable .paint file as base64. */
   exportPaintFile(): Promise<string>;
@@ -273,8 +273,9 @@ export function installPaintDebug(
         stage = 'runtime command queue';
         let reply: Extract<DebugProbeReply, { kind: 'settle' }>;
         try {
-          reply = await probe({ kind: 'settle', persisted });
+          reply = await probe({ kind: 'settle', persisted }, signal);
         } catch (error) {
+          signal.throwIfAborted();
           if (connection !== untrack(engine.session) || !untrack(engine.canEdit)) {
             continue;
           }
@@ -310,14 +311,23 @@ export function installPaintDebug(
     return untrack(engine.canEdit) && !engine.isDrawing() && pendingRequests() === 0;
   }
 
-  async function probe<Kind extends DebugProbe['kind']>(request: Extract<DebugProbe, { kind: Kind }>) {
-    lifetime.signal.throwIfAborted();
-    const reply = unwrap(await sendProbe(request));
-    if (!matches(reply, request.kind)) {
-      throw new Error(`Paint returned "${reply.kind}" for a "${request.kind}" probe.`);
-    }
+  async function probe<Kind extends DebugProbe['kind']>(
+    request: Extract<DebugProbe, { kind: Kind }>,
+    signal = lifetime.signal
+  ) {
+    signal.throwIfAborted();
+    try {
+      const result = await sendProbe(request, signal);
+      signal.throwIfAborted();
+      const reply = unwrap(result);
+      if (!matches(reply, request.kind)) {
+        throw new Error(`Paint returned "${reply.kind}" for a "${request.kind}" probe.`);
+      }
 
-    return reply;
+      return reply;
+    } finally {
+      trace.notify();
+    }
   }
 }
 
