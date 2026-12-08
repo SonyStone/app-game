@@ -37,6 +37,7 @@ import type { CatalogTarget } from './PartsTray';
 import { RegionBoundary } from './RegionBoundary';
 import { StudioSettingRow } from './StudioSettingRow';
 import { createWorkspaces, type WorkspaceControls } from './workspaces';
+import { pinHintSeen, settingsStore } from '../../shared/settings/settingsStore';
 
 /**
  * The Paint interface, a UI built like printed LEGO tiles: panels lie freely on the drawing at 1:1 scale, each a plate
@@ -482,22 +483,13 @@ export function LegoStudio(
 
 /** Whether the studio's pin hint was learned on this device: a setting was put on the board from the studio once. */
 function readPinHinted() {
-  try {
-    return localStorage.getItem(pinHintKey) === '1';
-  } catch {
-    return false;
-  }
+  return settingsStore.read(pinHintSeen);
 }
 
+/** Retires the pin hint on this device; a refused write keeps it retired until the page closes. */
 function keepPinHinted() {
-  try {
-    localStorage.setItem(pinHintKey, '1');
-  } catch {
-    // Storage refused: the hint stays retired until the page closes.
-  }
+  settingsStore.write(pinHintSeen, true);
 }
-
-const pinHintKey = 'paint.lego.studioPinHinted';
 
 /** `cell` when it is a positive number of pixels, else `undefined`. */
 function validCell(cell: number | undefined) {

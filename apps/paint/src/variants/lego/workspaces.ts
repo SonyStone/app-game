@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { createImmediateSignal } from '../../shared/createImmediateSignal';
+import { decodeSetting, jsonSetting, settingsKeys, settingsStore, workspaceBoardKey } from '../../shared/settings/settingsStore';
 import type { Board, Panel, Part, StretchResolver } from './board';
 import { createBoard, defaultBoard } from './createBoard';
 import { swatchPanelParts } from './swatchPanelParts';
@@ -216,13 +217,13 @@ export const workspaceList = [
 /** A workspace's identifier, as stored in the choice. */
 export type WorkspaceId = (typeof workspaceList)[number]['id'];
 
-/** The `localStorage` key a built-in workspace's edits are kept under; Custom keeps the board's own `paint.lego`. */
+/** The settings key for a built-in workspace's edited board. */
 export function workspaceKey(id: Exclude<WorkspaceId, 'custom'>) {
-  return `paint.lego.workspace.${id}`;
+  return workspaceBoardKey(id);
 }
 
 /** The key the active workspace is kept under, as `{ version, active }` plus any fields a later version adds. */
-export const choiceKey = 'paint.lego.workspaces';
+export const choiceKey = settingsKeys.workspace.choice;
 
 /** Whether the device's primary pointer is a finger, as on a tablet or phone; false where it cannot be told. */
 export function coarsePointer() {
@@ -237,40 +238,29 @@ const choiceVersion = 1;
 const choiceMessage = "The workspace choice can't be saved on this device.";
 
 /**
- * The stored choice. Without one, a device that already keeps a board (`paint.lego`) is an existing user's: their
+ * The stored choice. Without one, a device that already keeps a Custom board is an existing user's: their
  * board is Custom and stays in front. A new user starts in Procreate-like on a touch device and in Photoshop-like
  * otherwise. A corrupt choice is made anew; a choice a newer version stored is read but never overwritten, and one it
  * names that this version does not know shows Custom.
  */
 function readChoice(coarse: () => boolean) {
-  let raw: string | null;
-  try {
-    raw = localStorage.getItem(choiceKey);
-  } catch {
+  const raw = settingsStore.readRaw(choiceKey);
+  if (raw === undefined) {
     return { active: firstWorkspace(coarse), envelope: {}, writable: false, fresh: false };
   }
 
-  if (raw !== null) {
-    const parsed = storedChoice.safeParse(safeJson(raw));
-    if (parsed.success) {
-      const { active } = parsed.data;
-      const known = workspaceList.find((workspace) => workspace.id === active)?.id;
-      return {
-        active: known ?? 'custom',
-        envelope: parsed.data as Record<string, unknown>,
-        writable: (parsed.data.version ?? choiceVersion) <= choiceVersion,
-        fresh: false
-      };
-    }
+  const choice = decodeSetting(workspaceChoice, raw);
+  if (choice) {
+    const known = workspaceList.find((workspace) => workspace.id === choice.active)?.id;
+    return {
+      active: known ?? 'custom',
+      envelope: choice,
+      writable: (choice.version ?? choiceVersion) <= choiceVersion,
+      fresh: false
+    };
   }
 
-  let existing = false;
-  try {
-    existing = localStorage.getItem('paint.lego') !== null;
-  } catch {
-    // Unreadable storage keeps no board either.
-  }
-
+  const existing = settingsStore.readRaw(settingsKeys.workspace.board) != null;
   return { active: existing ? 'custom' : firstWorkspace(coarse), envelope: {}, writable: true, fresh: true } as const;
 }
 
@@ -281,22 +271,14 @@ function firstWorkspace(coarse: () => boolean): WorkspaceId {
 
 const storedChoice = z.looseObject({ version: z.number().int().min(1).optional(), active: z.string() });
 
-function safeJson(raw: string): unknown {
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return undefined;
-  }
-}
+const workspaceChoice = jsonSetting(choiceKey, undefined, (data) => {
+  const parsed = storedChoice.safeParse(data);
+  return parsed.success ? parsed.data : undefined;
+});
 
 /** Keeps `active` with the stored record's other fields; false when storage refused it. */
 function writeChoice(envelope: Record<string, unknown>, active: WorkspaceId) {
-  try {
-    localStorage.setItem(choiceKey, JSON.stringify({ ...envelope, version: choiceVersion, active }));
-    return true;
-  } catch {
-    return false;
-  }
+  return settingsStore.write(workspaceChoice, { ...envelope, version: choiceVersion, active });
 }
 
 /** A part of a built-in board, one cell unless `columns` and `rows` say more. */

@@ -15,6 +15,7 @@ import {
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createSignal, onCleanup } from 'solid-js';
 import { createStoredSettings } from '../../shared/createStoredSettings';
+import { jsonSetting, settingsKeys } from '../../shared/settings/settingsStore';
 
 /**
  * QuickShape, as in Procreate: a stroke whose pen rests at its end becomes a clean line, arc, ellipse or polyline,
@@ -27,7 +28,7 @@ import { createStoredSettings } from '../../shared/createStoredSettings';
  * While the pen is down after the shape appears, an open shape turns and scales around its start and a closed one
  * around its center, so the point where the pen rested follows the pen; the stroke is repainted at most once per
  * animation frame. Shift or a finger on the canvas snaps it; see `snapShape`. `cancel` abandons the shape for an
- * Escape that cancels the stroke. Settings are kept in `localStorage`. Must be created within a Solid owner.
+ * Escape that cancels the stroke. Settings are remembered on this device. Must be created within a Solid owner.
  */
 export function createQuickShape(options: {
   /** Sends `replace-stroke` commands, in order with the stroke's own commands. */
@@ -39,7 +40,7 @@ export function createQuickShape(options: {
     settings,
     current: currentSettings,
     update
-  } = createStoredSettings(storageKey, readSettings(), normalizeSettings);
+  } = createStoredSettings(entry, normalizeSettings);
   const [hint, setHint] = createSignal<ShapeHint>();
   let session: Session | undefined;
   let shift = false;
@@ -172,18 +173,12 @@ const minimumSize = 24;
 /** Spacing of the shape's samples in CSS pixels; brushes place their own dabs between them. */
 const outlineSpacing = 2;
 
-const storageKey = 'paint.quickShape';
-
-function readSettings(): QuickShapePreferences {
-  try {
-    const stored = JSON.parse(localStorage.getItem(storageKey) ?? '{}') as Partial<Record<keyof QuickShapePreferences, unknown>>;
-    return normalizeSettings({
-      enabled: stored.enabled !== false,
-      delay: typeof stored.delay === 'number' ? stored.delay : defaultDelay
-    });
-  } catch {
-    return { enabled: true, delay: defaultDelay };
-  }
+function readSettings(parsed: unknown): QuickShapePreferences {
+  const stored = parsed as Partial<Record<keyof QuickShapePreferences, unknown>>;
+  return normalizeSettings({
+    enabled: stored.enabled !== false,
+    delay: typeof stored.delay === 'number' ? stored.delay : defaultDelay
+  });
 }
 
 function normalizeSettings(settings: QuickShapePreferences): QuickShapePreferences {
@@ -212,3 +207,5 @@ function extent(samples: readonly Sample[]) {
 
   return Math.hypot(right - left, bottom - top);
 }
+
+const entry = jsonSetting(settingsKeys.prefs.quickShape, { enabled: true, delay: defaultDelay }, readSettings);

@@ -1,14 +1,15 @@
 import { createSignal } from 'solid-js';
+import { decodeSetting, jsonSetting, settingsKeys, settingsStore } from '../../shared/settings/settingsStore';
 import { defaultCell } from './grid';
 
 /**
  * LEGO's options on this device, as the Options sheet sets them: for now the grid's cell edge in CSS pixels, absent
- * while the user has not chosen one. Kept per device in `localStorage` under `optionsKey`, never in the board.
+ * while the user has not chosen one. Remembered separately from the board on this device.
  */
 export type LegoOptions = { cell?: number };
 
-/** The key the options are kept under in `localStorage`. */
-export const optionsKey = 'paint.lego.options';
+/** The settings key for LEGO's grid options. */
+export const optionsKey = settingsKeys.workspace.options;
 
 /**
  * The cell sizes the Options sheet offers, in CSS pixels, found on the default board (2026-11-19). Below 24 a one-cell
@@ -28,16 +29,16 @@ export function deviceCell() {
  * corrupt or unreadable entry gives no choice; a refused write keeps the choice until the page closes.
  */
 export function createLegoOptions() {
-  const [options, setOptions] = createSignal<LegoOptions>(readOptions());
+  const [current, setOptions] = createSignal<LegoOptions>(readOptions());
 
   return {
     /** The cell the user chose, a whole step within `cellRange`, or `undefined` while they have not. */
-    cell: () => options().cell,
+    cell: () => current().cell,
     /** Chooses the cell, settled to the nearest step within `cellRange`, and keeps it. */
     setCell(cell: number) {
-      const next = normalOptions({ ...options(), cell });
+      const next = normalOptions({ ...current(), cell });
       setOptions(next);
-      writeOptions(next);
+      settingsStore.write(options, next);
     }
   };
 }
@@ -48,57 +49,31 @@ export function createLegoOptions() {
  * key is never read again once the options are stored.
  */
 export function readOptions(): LegoOptions {
-  let stored: string | null;
-  try {
-    stored = localStorage.getItem(optionsKey);
-  } catch {
-    return {};
-  }
-
-  if (stored === null) {
+  const raw = settingsStore.readRaw(optionsKey);
+  if (raw === null) {
     return carryOverTrial();
   }
 
-  try {
-    const parsed = JSON.parse(stored) as unknown;
-    return normalOptions(parsed && typeof parsed === 'object' ? (parsed as LegoOptions) : {});
-  } catch {
-    return {};
-  }
+  return decodeSetting(options, raw);
 }
 
-/** The key the tile look trial kept its corners and cell size under, read once by `readOptions`. */
-const trialKey = 'paint.lego.tile-look';
+const options = jsonSetting(optionsKey, {}, (parsed) =>
+  normalOptions(parsed && typeof parsed === 'object' ? (parsed as LegoOptions) : {})
+);
 
-/** The trial's cell size as options, kept under `optionsKey` from now on; no choice when there is none. */
+const trial = jsonSetting(settingsKeys.workspace.tileLookTrial, {}, (parsed) => {
+  const value = parsed as { cellSize?: unknown } | null;
+  return normalOptions({ cell: typeof value?.cellSize === 'number' ? value.cellSize : undefined });
+});
+
+/** The trial's cell size as options, or no choice when the trial stored none. */
 function carryOverTrial(): LegoOptions {
-  let carried: LegoOptions = {};
-  try {
-    const trial = JSON.parse(localStorage.getItem(trialKey) ?? 'null') as { cellSize?: unknown } | null;
-    carried = normalOptions({ cell: typeof trial?.cellSize === 'number' ? trial.cellSize : undefined });
-  } catch {
-    // A corrupt trial entry carries nothing over.
-  }
-
-  if (writeOptions(carried)) {
-    try {
-      localStorage.removeItem(trialKey);
-    } catch {
-      // Left behind, it is never read again: the options are stored now.
-    }
+  const carried = settingsStore.read(trial);
+  if (settingsStore.write(options, carried)) {
+    settingsStore.remove(trial.key);
   }
 
   return carried;
-}
-
-/** Keeps `options` on the device; false when storage refused them. */
-function writeOptions(options: LegoOptions) {
-  try {
-    localStorage.setItem(optionsKey, JSON.stringify(options));
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 /** `options` with only their own fields, each valid: the cell a whole step within `cellRange`, or none. */

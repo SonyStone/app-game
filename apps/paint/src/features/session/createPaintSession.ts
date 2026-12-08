@@ -484,7 +484,7 @@ export function createPaintSession(options: {
     recentPresets,
     live,
     recorder,
-    /** Palm rejection settings, remembered in `localStorage`; see `PalmRejectionControls`. */
+    /** Palm rejection settings, remembered on this device; see `PalmRejectionControls`. */
     palmSettings,
     /** Whether the browser reports the pen hovering; drives palm rejection without hover and `freshTab`. */
     penHover,
@@ -500,7 +500,7 @@ export function createPaintSession(options: {
      */
     windows,
     /**
-     * This device's pen pressure curve, remembered in `localStorage`: `canvasInput` maps every pen sample through it
+     * This device's pen pressure curve, remembered on this device: `canvasInput` maps every pen sample through it
      * before every stroke processor.
      */
     pressureCalibration,

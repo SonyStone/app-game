@@ -8,10 +8,11 @@ import { createImmediateSignal } from '../../shared/createImmediateSignal';
 import { createStoredSettings } from '../../shared/createStoredSettings';
 import type { PaintError } from '../../shared/errors';
 import { localUndoEdit, type LocalUndoCommand, type LocalUndoReply } from './localUndoEdit';
+import { jsonSetting, settingsKeys } from '../../shared/settings/settingsStore';
 
 /**
  * The UI half of the local undo, whose engine half is `localUndoEdit` in the drawing engine's recipe: its settings,
- * remembered in `localStorage`, one session at a time, and the canvas contact that marks the region in the chosen
+ * remembered on this device, one session at a time, and the canvas contact that marks the region in the chosen
  * mode. A pen or mouse paints the region with the mask brush (pressure sets the size), outlines it with the lasso, or
  * taps strokes away; touch keeps navigating. Shift adds a lasso outline, Alt subtracts one or erases with the brush.
  *
@@ -33,7 +34,7 @@ export function createLocalUndo(options: {
   onError: (error: PaintError) => void;
 }) {
   const owner = getOwner()!;
-  const stored = createStoredSettings<LocalUndoSettings>(storageKey, readSettings());
+  const stored = createStoredSettings<LocalUndoSettings>(entry);
   const { settings, current: currentSettings } = stored;
   const [depth, setDepth, currentDepth] = createImmediateSignal(1);
   /** What the open session shows, once the engine replied; see `open`. */
@@ -315,27 +316,22 @@ function kindOf(mode: LocalUndoSettings['mode']) {
   return mode === 'tap' ? 'taps' : 'region';
 }
 
-const storageKey = 'paint.local-undo';
-
 const defaultSettings: LocalUndoSettings = { mode: 'brush', area: 'new', size: 80, hardness: 0.5 };
 
 /** Stored settings, with defaults for missing or invalid values. */
-function readSettings(): LocalUndoSettings {
-  try {
-    const stored: unknown = JSON.parse(localStorage.getItem(storageKey) ?? '{}');
-    const record = typeof stored === 'object' && stored !== null ? (stored as Record<string, unknown>) : {};
-    const number = (value: unknown, min: number, max: number, fallback: number) =>
-      typeof value === 'number' && value >= min && value <= max ? value : fallback;
-    return {
-      mode: record.mode === 'lasso' || record.mode === 'tap' ? record.mode : 'brush',
-      area: record.area === 'add' || record.area === 'remove' ? record.area : 'new',
-      size: number(record.size, 1, maxLocalUndoBrush, defaultSettings.size),
-      hardness: number(record.hardness, 0, 1, defaultSettings.hardness)
-    };
-  } catch {
-    return defaultSettings;
-  }
+function readSettings(stored: unknown): LocalUndoSettings {
+  const record = typeof stored === 'object' && stored !== null ? (stored as Record<string, unknown>) : {};
+  const number = (value: unknown, min: number, max: number, fallback: number) =>
+    typeof value === 'number' && value >= min && value <= max ? value : fallback;
+  return {
+    mode: record.mode === 'lasso' || record.mode === 'tap' ? record.mode : 'brush',
+    area: record.area === 'add' || record.area === 'remove' ? record.area : 'new',
+    size: number(record.size, 1, maxLocalUndoBrush, defaultSettings.size),
+    hardness: number(record.hardness, 0, 1, defaultSettings.hardness)
+  };
 }
 
 /** Largest diameter of the mask brush in document pixels. */
 export const maxLocalUndoBrush = 2000;
+
+const entry = jsonSetting(settingsKeys.prefs.localUndo, defaultSettings, readSettings);

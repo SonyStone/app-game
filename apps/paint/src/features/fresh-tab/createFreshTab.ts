@@ -1,6 +1,7 @@
 import { createEventListener } from '@solid-primitives/event-listener';
 import type { Accessor } from 'solid-js';
 import { createImmediateSignal } from '../../shared/createImmediateSignal';
+import { settingsKeys, settingsStore, textSetting } from '../../shared/settings/settingsStore';
 
 /**
  * Moves the drawing into a fresh tab once Chrome stops reporting pen hover in this one. Chrome on Android loses pen
@@ -24,7 +25,7 @@ export function createFreshTab(options: {
    */
   moveOut: () => Promise<boolean>;
 }) {
-  const [, setAuto, auto] = createImmediateSignal(readAuto());
+  const [, setAuto, auto] = createImmediateSignal(settingsStore.read(freshTabAuto));
   const [, setDismissed, dismissed] = createImmediateSignal(false);
   const [, setBlocked, blocked] = createImmediateSignal(false);
   const [, setMoving, moving] = createImmediateSignal(false);
@@ -42,16 +43,12 @@ export function createFreshTab(options: {
     offered: () => lost() && !moving() && !dismissed(),
     /** Whether Chrome refused to open the tab, so that the move needs a tap. */
     blocked,
-    /** Whether the move happens by itself at the pen's lift; remembered in `localStorage`. */
+    /** Whether the move happens by itself at the pen's lift; remembered on this device. */
     auto,
     /** Changes and remembers `auto`. */
     setAuto(next: boolean) {
       setAuto(next);
-      try {
-        localStorage.setItem(autoKey, String(next));
-      } catch {
-        // Keep the choice for this session.
-      }
+      settingsStore.write(freshTabAuto, next);
     },
     move,
     /** Stops offering the move in this tab. */
@@ -115,14 +112,6 @@ export function arrivedByMove() {
 /** `arrivalStorageWaitMs` found the move's mark in this page. */
 let arrived = false;
 
-function readAuto() {
-  try {
-    return localStorage.getItem(autoKey) === 'true';
-  } catch {
-    return false;
-  }
-}
-
 /** Touches in a row without hover that count as hover lost, rather than as a quick touch from out of range. */
 const lostContactsToMove = 2;
 
@@ -132,4 +121,4 @@ const arrivalParam = 'paintMoved';
 /** A moving tab may take this long to write the last changes of a large drawing. */
 const arrivalStorageWait = 30_000;
 
-const autoKey = 'paint.freshTab.auto';
+const freshTabAuto = textSetting(settingsKeys.prefs.freshTabAuto, false, (raw) => raw === 'true', String);

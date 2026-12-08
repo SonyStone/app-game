@@ -3,10 +3,11 @@ import type { PaintCommand } from '@app-game/paint-core/protocol';
 import { createSignal } from 'solid-js';
 import { createStoredSettings } from '../../shared/createStoredSettings';
 import { gradientEdit, type GradientCommand } from './gradientEdit';
+import { jsonSetting, settingsKeys } from '../../shared/settings/settingsStore';
 
 /**
  * The UI half of the gradient tool, whose engine half is `gradientEdit` in the drawing engine's recipe: settings,
- * remembered in `localStorage`, and the canvas drag that draws a gradient. A pen or mouse drag sets the start and the
+ * remembered on this device, and the canvas drag that draws a gradient. A pen or mouse drag sets the start and the
  * end, shown by `drag` for a preview, and draws the gradient on release; touch keeps navigating, Alt/Option is left
  * to color picking, and a cancelled drag draws nothing. Must be created within a Solid owner.
  */
@@ -23,7 +24,7 @@ export function createGradient(options: {
   canDraw: () => boolean;
   send: (command: Extract<PaintCommand, { type: 'edit' }>) => void;
 }) {
-  const { settings, current: currentSettings, update } = createStoredSettings<GradientSettings>(storageKey, readSettings());
+  const { settings, current: currentSettings, update } = createStoredSettings<GradientSettings>(entry);
   const [drag, setDrag] = createSignal<{ start: Point; end: Point }>();
   let dragging: { start: Point; end: Point } | undefined;
 
@@ -158,8 +159,6 @@ export const gradientKinds = [
 /** What happens past the end of the gradient, in the order the panel lists the choices. */
 export const gradientRepeats = ['none', 'repeat', 'reflect'] as const satisfies readonly GradientCommand['repeat'][];
 
-const storageKey = 'paint.gradient';
-
 const defaultSettings: GradientSettings = {
   kind: 'linear',
   repeat: 'none',
@@ -169,24 +168,18 @@ const defaultSettings: GradientSettings = {
 };
 
 /** Stored settings, with defaults for missing or invalid values. */
-function readSettings(): GradientSettings {
-  try {
-    const stored = JSON.parse(localStorage.getItem(storageKey) ?? '{}') as Partial<
-      Record<keyof GradientSettings | 'end' | 'reverse', unknown>
-    >;
-    return {
-      kind: gradientKinds.find((kind) => kind === stored.kind) ?? 'linear',
-      repeat: gradientRepeats.find((repeat) => repeat === stored.repeat) ?? 'none',
-      stops: readStops(stored),
-      opacity:
-        typeof stored.opacity === 'number' && stored.opacity >= 0 && stored.opacity <= 1
-          ? stored.opacity
-          : defaultSettings.opacity,
-      mixing: stored.mixing === 'classic' ? 'classic' : 'linear'
-    };
-  } catch {
-    return defaultSettings;
-  }
+function readSettings(parsed: unknown): GradientSettings {
+  const stored = parsed as Partial<Record<keyof GradientSettings | 'end' | 'reverse', unknown>>;
+  return {
+    kind: gradientKinds.find((kind) => kind === stored.kind) ?? 'linear',
+    repeat: gradientRepeats.find((repeat) => repeat === stored.repeat) ?? 'none',
+    stops: readStops(stored),
+    opacity:
+      typeof stored.opacity === 'number' && stored.opacity >= 0 && stored.opacity <= 1
+        ? stored.opacity
+        : defaultSettings.opacity,
+    mixing: stored.mixing === 'classic' ? 'classic' : 'linear'
+  };
 }
 
 /** Stored stops, or those of settings saved before stops, which chose an end and whether to swap the colors. */
@@ -220,3 +213,5 @@ function readStops(stored: Partial<Record<string, unknown>>): GradientStop[] {
       ]
     : [...gradientPresets.background];
 }
+
+const entry = jsonSetting(settingsKeys.prefs.gradient, defaultSettings, readSettings);

@@ -2,8 +2,11 @@
 import { render } from '@solidjs/web';
 import { createRoot, createSignal, flush } from 'solid-js';
 import { afterEach, expect, it } from 'vitest';
+import { settingsKeys, settingsStorageName } from '../../shared/settings/settingsStore';
 import { createGradient, type GradientStop } from './createGradient';
 import { GradientStops } from './GradientStops';
+
+const gradientStorageName = settingsStorageName(settingsKeys.prefs.gradient);
 
 afterEach(() => {
   localStorage.clear();
@@ -56,7 +59,7 @@ it('adds a stop where the bar is pressed, edits the chosen one and keeps at leas
 });
 
 it('turns settings saved before stops into stops and resolves stops when drawing', () => {
-  localStorage.setItem('paint.gradient', JSON.stringify({ kind: 'radial', end: 'background', reverse: true }));
+  localStorage.setItem(gradientStorageName, JSON.stringify({ kind: 'radial', end: 'background', reverse: true }));
   const sent: unknown[] = [];
   const gradient = createRoot(() =>
     createGradient({

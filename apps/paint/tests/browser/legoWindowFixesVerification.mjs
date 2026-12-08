@@ -141,7 +141,7 @@ export async function verifyWindowFixes(page, context, url, output) {
         windowRect.y + windowRect.height <= viewport.height + 1,
       'mixed-kit window stays in view'
     );
-    const data = await page.evaluate(() => JSON.parse(localStorage.getItem('paint.lego')).board);
+    const data = await page.evaluate(() => JSON.parse(localStorage.getItem('paint:workspace.board')).board);
     const host = data.panels.find((panel) => panel.parts.some((part) => part.kind === 'action:undo'));
     assert.equal(host.id === 'target', join, 'kit joins the intended panel only on the panel drop');
   }
@@ -163,7 +163,7 @@ async function seed(page, version, panels, kits = []) {
 /** Reads persisted state, including the original position before any edit. */
 async function savedPanel(page, id) {
   return page.evaluate(
-    (id) => JSON.parse(localStorage.getItem('paint.lego')).board.panels.find((panel) => panel.id === id),
+    (id) => JSON.parse(localStorage.getItem('paint:workspace.board')).board.panels.find((panel) => panel.id === id),
     id
   );
 }

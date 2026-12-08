@@ -3,6 +3,7 @@ import { defaultCamera } from '@app-game/paint-core/camera';
 import { createDocument } from '@app-game/paint-core/document';
 import { defaultPaintSymmetry } from '@app-game/paint-core/symmetry';
 import { render } from '@solidjs/web';
+import { IDBFactory } from 'fake-indexeddb';
 import 'fake-indexeddb/auto';
 import { err, ok } from 'neverthrow';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -14,10 +15,19 @@ import { getBrushSetting } from '../../features/brush-editor/schema';
 import { hexToWheel } from '../../features/color-wheel';
 import type { EngineHandlers } from '../../features/engine/openPaintTransport';
 import type { PaintSession } from '../../features/session';
+import { settingsKeys, settingsStorageName, workspaceBoardKey } from '../../shared/settings/settingsStore';
 import type { LegoServices } from './LegoServices';
 import { LegoStudio } from './LegoStudio';
 import { createGrid, defaultCell } from './grid';
 import { boxSections, partDefaultSpan, partDefinition } from './parts';
+
+const boardStorageName = settingsStorageName(settingsKeys.workspace.board);
+const choiceStorageName = settingsStorageName(settingsKeys.workspace.choice);
+const kitsStorageName = settingsStorageName(settingsKeys.workspace.kits);
+const optionsStorageName = settingsStorageName(settingsKeys.workspace.options);
+const tileLookTrialStorageName = settingsStorageName(settingsKeys.workspace.tileLookTrial);
+const procreateStorageName = settingsStorageName(workspaceBoardKey('procreate'));
+const pinHintStorageName = settingsStorageName(settingsKeys.workspace.pinHintSeen);
 
 const wiring = vi.hoisted(() => ({
   session: undefined as PaintSession | undefined,
@@ -150,6 +160,7 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
+  vi.stubGlobal('indexedDB', new IDBFactory());
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1024);
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(768);
   wiring.partMounts = 0;
@@ -173,7 +184,7 @@ beforeEach(() => {
       disconnect() {}
     }
   );
-  localStorage.setItem('paint.lego', JSON.stringify({ version: 2, board: { panels: [] } }));
+  localStorage.setItem(boardStorageName, JSON.stringify({ version: 2, board: { panels: [] } }));
 });
 
 afterEach(() => {
@@ -184,16 +195,16 @@ afterEach(() => {
   wiring.services = undefined;
   wiring.handlers = undefined;
   document.body.replaceChildren();
-  localStorage.clear();
   vi.restoreAllMocks();
+  localStorage.clear();
   vi.unstubAllGlobals();
 });
 
 it.each([
-  { key: 'paint.lego', payload: { version: 6, board: { panels: [] } }, label: 'Board' },
-  { key: 'paint.lego', payload: { version: 6 }, label: 'Board' },
-  { key: 'paint.lego.kits', payload: { version: 6, kits: [] }, label: 'Kit' },
-  { key: 'paint.lego.kits', payload: { version: 6 }, label: 'Kit' }
+  { key: boardStorageName, payload: { version: 6, board: { panels: [] } }, label: 'Board' },
+  { key: boardStorageName, payload: { version: 6 }, label: 'Board' },
+  { key: kitsStorageName, payload: { version: 6, kits: [] }, label: 'Kit' },
+  { key: kitsStorageName, payload: { version: 6 }, label: 'Kit' }
 ])('shows the real session notice for future $key data and keeps Edit reactive', ({ key, payload, label }) => {
   const raw = JSON.stringify(payload);
   localStorage.setItem(key, raw);
@@ -212,8 +223,8 @@ it.each([
 });
 
 it('keeps the app reactive with both future board and kit data', () => {
-  localStorage.setItem('paint.lego', '{"version":6}');
-  localStorage.setItem('paint.lego.kits', '{"version":6}');
+  localStorage.setItem(boardStorageName, '{"version":6}');
+  localStorage.setItem(kitsStorageName, '{"version":6}');
   mount();
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('newer Paint version');
   enterEdit();
@@ -221,7 +232,7 @@ it('keeps the app reactive with both future board and kit data', () => {
 });
 
 it('shows a notice and keeps Edit reactive when a corrupt board cannot be backed up', () => {
-  localStorage.setItem('paint.lego', '{broken');
+  localStorage.setItem(boardStorageName, '{broken');
   vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
     throw new DOMException('full', 'QuotaExceededError');
   });
@@ -229,7 +240,7 @@ it('shows a notice and keeps Edit reactive when a corrupt board cannot be backed
   expect(document.querySelector('[role="alert"]')?.textContent).toContain("Board changes can't be saved");
   enterEdit();
   expect(button('Done')).toBeDefined();
-  expect(localStorage.getItem('paint.lego')).toBe('{broken');
+  expect(localStorage.getItem(boardStorageName)).toBe('{broken');
 });
 
 it.each([
@@ -239,7 +250,7 @@ it.each([
   { kind: 'engine', saving: 'failed' }
 ])('keeps an existing $kind failure and its recovery action when saving is $saving', ({ kind, saving }) => {
   if (saving === 'read-only') {
-    localStorage.setItem('paint.lego', JSON.stringify({ version: 6, board: { panels: [] } }));
+    localStorage.setItem(boardStorageName, JSON.stringify({ version: 6, board: { panels: [] } }));
   }
 
   mount();
@@ -311,14 +322,14 @@ it('switches workspaces from Parts & Options at once, the dialog staying open', 
   expect(card('custom').getAttribute('aria-selected')).toBe('false');
   expect(document.querySelector('dialog[aria-label="Parts and Options"]')).toBe(dialog);
   expect(document.querySelector('[data-part="ps-menu"]')).not.toBeNull();
-  expect(JSON.parse(localStorage.getItem('paint.lego.workspaces')!)).toEqual({ version: 1, active: 'photoshop' });
+  expect(JSON.parse(localStorage.getItem(choiceStorageName)!)).toEqual({ version: 1, active: 'photoshop' });
 });
 
 it('resets the active built-in workspace to its original from Workspaces', () => {
   const undo = { id: 'mine-undo', kind: 'action:undo', cell: { column: 0, row: 0 }, span: { columns: 1, rows: 1 } };
   const edited = { panels: [{ id: 'mine', at: { x: 0.5, y: 0.5 }, parts: [undo] }] };
-  localStorage.setItem('paint.lego.workspace.procreate', JSON.stringify({ version: 5, board: edited }));
-  localStorage.setItem('paint.lego.workspaces', JSON.stringify({ version: 1, active: 'procreate' }));
+  localStorage.setItem(procreateStorageName, JSON.stringify({ version: 5, board: edited }));
+  localStorage.setItem(choiceStorageName, JSON.stringify({ version: 1, active: 'procreate' }));
   mount();
   expect(document.querySelector('[data-part="mine-undo"]')).not.toBeNull();
   wiring.services!.options.open();
@@ -329,9 +340,9 @@ it('resets the active built-in workspace to its original from Workspaces', () =>
   click('Reset workspace');
   expect(document.querySelector('[data-part="mine-undo"]')).toBeNull();
   expect(document.querySelector('[data-part="pc-menu"]')).not.toBeNull();
-  expect(localStorage.getItem('paint.lego.workspace.procreate')).toBeNull();
+  expect(localStorage.getItem(procreateStorageName)).toBeNull();
   // Custom, the stored board, is untouched.
-  expect(JSON.parse(localStorage.getItem('paint.lego')!).board).toEqual({ panels: [] });
+  expect(JSON.parse(localStorage.getItem(boardStorageName)!).board).toEqual({ panels: [] });
 });
 
 it('switches workspaces from the Workspace part’s list, which names the active one', () => {
@@ -350,7 +361,7 @@ it('switches workspaces from the Workspace part’s list, which names the active
   flush();
   expect(document.querySelector('[role="listbox"][aria-label="Workspaces"]')).toBeNull();
   expect(document.querySelector('[data-part="pc-menu"]')).not.toBeNull();
-  expect(JSON.parse(localStorage.getItem('paint.lego.workspaces')!).active).toBe('procreate');
+  expect(JSON.parse(localStorage.getItem(choiceStorageName)!).active).toBe('procreate');
 });
 
 it('switching workspaces closes the popup and drops the selection, staying in edit mode', () => {
@@ -380,8 +391,8 @@ it('switching workspaces closes the popup and drops the selection, staying in ed
   expect(document.querySelector('[aria-label="Selected parts"]')).toBeNull();
   expect(button('Done')).toBeDefined();
   expect(document.querySelector('[data-part="pc-menu"]')).not.toBeNull();
-  expect(JSON.parse(localStorage.getItem('paint.lego')!).board.panels[0].parts).toHaveLength(2);
-  expect(localStorage.getItem('paint.lego.workspace.procreate')).toBeNull();
+  expect(JSON.parse(localStorage.getItem(boardStorageName)!).board.panels[0].parts).toHaveLength(2);
+  expect(localStorage.getItem(procreateStorageName)).toBeNull();
 });
 
 it('keeps a board part mounted through an edit tap', () => {
@@ -476,10 +487,10 @@ it('session color commands keep picker and mixing-palette policies distinct', ()
 
 it('disables symmetry until the restored document accepts commands, including after a renderer failure', async () => {
   storeParts(['action:symmetry', 'action:symmetry']);
-  const saved = JSON.parse(localStorage.getItem('paint.lego')!);
+  const saved = JSON.parse(localStorage.getItem(boardStorageName)!);
   // Three cells wide and two high: room for the list of modes under the toggle at the default cell.
   saved.board.panels[0].parts[1].span = { columns: 3, rows: 2 };
-  localStorage.setItem('paint.lego', JSON.stringify(saved));
+  localStorage.setItem(boardStorageName, JSON.stringify(saved));
   mount();
   const session = wiring.session!;
   const chooser = document.querySelector<HTMLSelectElement>('[aria-label="Paint symmetry mode"]')!;
@@ -552,9 +563,9 @@ it.each(['file', 'brushes'])('records the actual %s part popup name', (name) => 
 
 it('records a value popup using its part kind', () => {
   storeParts(['value:size']);
-  const saved = JSON.parse(localStorage.getItem('paint.lego')!);
+  const saved = JSON.parse(localStorage.getItem(boardStorageName)!);
   saved.board.panels[0].parts[0].span = { columns: 1, rows: 1 };
-  localStorage.setItem('paint.lego', JSON.stringify(saved));
+  localStorage.setItem(boardStorageName, JSON.stringify(saved));
   mount();
   const knob = document.querySelector('[data-part-kind="value:size"] [role="slider"]')!;
   pointer(knob, 'pointerdown', 0, 0);
@@ -573,10 +584,10 @@ it("shows the brush's stroke preview above the studio's categories", () => {
 
 it('a studio row and the board part of one setting are the same control and show one value', () => {
   storeParts(['action:brush-editor', 'value:brush:flow']);
-  const saved = JSON.parse(localStorage.getItem('paint.lego')!);
+  const saved = JSON.parse(localStorage.getItem(boardStorageName)!);
   // As long as the studio's row, so both show the name beside the value.
   saved.board.panels[0].parts[1].span = { columns: 6, rows: 1 };
-  localStorage.setItem('paint.lego', JSON.stringify(saved));
+  localStorage.setItem(boardStorageName, JSON.stringify(saved));
   mount();
   const dialog = openStudio();
   const board = document.querySelector('[data-panel="test-panel"]')!;
@@ -702,7 +713,7 @@ it('shows missing-part placeholders for retired brush pressure settings on saved
 
 it("edits the pen's curve in the studio's Pen page and on the board as one, and Cancel restores it", () => {
   localStorage.setItem(
-    'paint.lego',
+    boardStorageName,
     JSON.stringify({
       version: 2,
       board: {
@@ -940,7 +951,7 @@ it('keeps the original brush and the naming when the new brush cannot be saved, 
 
 it("shows the pen's raw pressure on the pad as a dot on every copy of the curve, and its strokes as a histogram", () => {
   localStorage.setItem(
-    'paint.lego',
+    boardStorageName,
     JSON.stringify({
       version: 2,
       board: {
@@ -1049,10 +1060,10 @@ it('opens the studio on the Pen page from the Pressure calibration part, never t
 
 it("measures from the board's curve in the studio, on its pad, and Cancel brings back the curve it opened with", () => {
   storeParts(['action:brush-editor', 'value:pen-pressure-curve']);
-  const stored = JSON.parse(localStorage.getItem('paint.lego')!);
+  const stored = JSON.parse(localStorage.getItem(boardStorageName)!);
   stored.board.panels[0].parts[1].span = { columns: 6, rows: 6 };
   stored.board.panels[0].parts[1].cell = { column: 0, row: 1 };
-  localStorage.setItem('paint.lego', JSON.stringify(stored));
+  localStorage.setItem(boardStorageName, JSON.stringify(stored));
   mount();
   const calibration = wiring.session!.pressureCalibration;
   const opened = {
@@ -1250,7 +1261,7 @@ it("lays the grid out anew at once as Options' grid size changes, and keeps the 
   expect(editorStyle('--lego-radius')).toBe(`${(18 * 40) / 44}px`);
   expect(setting.textContent).toContain('40px');
   expect(sampleWidth()).toBe(`${4 * 44 - 4}px`);
-  expect(JSON.parse(localStorage.getItem('paint.lego.options')!)).toEqual({ cell: 40 });
+  expect(JSON.parse(localStorage.getItem(optionsStorageName)!)).toEqual({ cell: 40 });
 
   // Out of range or between steps, a typed size settles within the range on a whole step.
   typeValue(setting, '99');
@@ -1265,17 +1276,17 @@ it("lays the grid out anew at once as Options' grid size changes, and keeps the 
 });
 
 it.each([
-  { stored: { 'paint.lego.options': '{"cell":36}' }, cell: '36px', kept: '{"cell":36}' },
+  { stored: { [optionsStorageName]: '{"cell":36}' }, cell: '36px', kept: '{"cell":36}' },
   {
-    stored: { 'paint.lego.tile-look': '{"radius":18,"squircle":true,"cellSize":28}' },
+    stored: { [tileLookTrialStorageName]: '{"radius":18,"squircle":true,"cellSize":28}' },
     cell: '28px',
     kept: '{"cell":28}'
   },
-  { stored: { 'paint.lego.tile-look': '{"radius":18,"squircle":true}' }, cell: `${defaultCell}px`, kept: '{}' },
-  { stored: { 'paint.lego.options': '{not json' }, cell: `${defaultCell}px`, kept: '{not json' },
-  { stored: { 'paint.lego.options': '{"cell":"big"}' }, cell: `${defaultCell}px`, kept: '{"cell":"big"}' },
+  { stored: { [tileLookTrialStorageName]: '{"radius":18,"squircle":true}' }, cell: `${defaultCell}px`, kept: '{}' },
+  { stored: { [optionsStorageName]: '{not json' }, cell: `${defaultCell}px`, kept: '{not json' },
+  { stored: { [optionsStorageName]: '{"cell":"big"}' }, cell: `${defaultCell}px`, kept: '{"cell":"big"}' },
   {
-    stored: { 'paint.lego.options': '{"cell":30}', 'paint.lego.tile-look': '{"cellSize":44}' },
+    stored: { [optionsStorageName]: '{"cell":30}', [tileLookTrialStorageName]: '{"cellSize":44}' },
     cell: '30px',
     kept: '{"cell":30}'
   }
@@ -1286,10 +1297,10 @@ it.each([
 
   mount();
   expect(editorStyle('--lego-cell')).toBe(cell);
-  expect(localStorage.getItem('paint.lego.options')).toBe(kept);
+  expect(localStorage.getItem(optionsStorageName)).toBe(kept);
   // A trial's size is carried over once: its entry goes; once the options are stored, it is not read at all.
-  expect(localStorage.getItem('paint.lego.tile-look')).toBe(
-    'paint.lego.options' in stored ? (stored['paint.lego.tile-look' as keyof typeof stored] ?? null) : null
+  expect(localStorage.getItem(tileLookTrialStorageName)).toBe(
+    optionsStorageName in stored ? (stored[tileLookTrialStorageName] ?? null) : null
   );
 });
 
@@ -1312,7 +1323,7 @@ it('starts at the host cell, or the default, when storage refuses every read and
 });
 
 it("lets the user's stored grid size win over the host's cell", () => {
-  localStorage.setItem('paint.lego.options', '{"cell":44}');
+  localStorage.setItem(optionsStorageName, '{"cell":44}');
   dispose = render(() => <LegoStudio cellSize={38} />, document.body);
   flush();
   expect(editorStyle('--lego-cell')).toBe('44px');
@@ -1347,9 +1358,13 @@ it('leaves nothing of the tile look trial but the one-time carry-over of its cel
   const mentions = files.filter((name) =>
     /tile-look|tileLook|TileLook|squircleLook/.test(readFileSync(path.join(source, name), 'utf8'))
   );
-  // Only the options' carry-over names the trial's key, and reads it only while the options are not stored.
-  expect(mentions).toEqual([path.join('variants', 'lego', 'options.ts')]);
-  expect(readFileSync(path.join(source, mentions[0]!), 'utf8').match(/tile-look/g)).toHaveLength(1);
+  // Only migration names the legacy key, and only options consumes the migrated trial data.
+  expect(mentions.sort()).toEqual([
+    path.join('shared', 'settings', 'settingsStore.ts'),
+    path.join('variants', 'lego', 'options.ts')
+  ]);
+  const settings = readFileSync(path.join(source, mentions[0]!), 'utf8');
+  expect(settings.match(/paint\.lego\.tile-look/g)).toHaveLength(1);
 });
 
 /** The unified Parts & Options dialog, if open. */
@@ -1451,7 +1466,7 @@ function openStudio() {
 /** Writes a small, known board without using the live session or the app's stored drawing. */
 function storeParts(kinds: string[]) {
   localStorage.setItem(
-    'paint.lego',
+    boardStorageName,
     JSON.stringify({
       version: 2,
       board: {
@@ -1567,7 +1582,7 @@ it('hides any permanent Edit button in live mode, enters Edit via File menu or O
 
 it('places the floating Edit bar on a freeSpot clear of panels and lets its grip move it anywhere', () => {
   localStorage.setItem(
-    'paint.lego',
+    boardStorageName,
     JSON.stringify({
       version: 5,
       board: {
@@ -1738,15 +1753,15 @@ it('drags parts out of the unified Options dialog in Live mode at their defaultS
 
 it('relays a host cell change to mounted parts, captions and corners while keeping the stored board', () => {
   storeParts(['action:brush-editor']);
-  const saved = JSON.parse(localStorage.getItem('paint.lego')!);
+  const saved = JSON.parse(localStorage.getItem(boardStorageName)!);
   saved.board.panels[0].parts[0].span = { columns: 3, rows: 1 };
-  localStorage.setItem('paint.lego', JSON.stringify(saved));
+  localStorage.setItem(boardStorageName, JSON.stringify(saved));
   const [cell, setCell] = createSignal(44);
   dispose = render(() => <LegoStudio cellSize={cell()} />, document.body);
   flush();
   const tile = document.querySelector<HTMLElement>('[data-part="test-0"]')!;
   const editor = tile.closest<HTMLElement>('[style*="--lego-cell"]')!;
-  const board = localStorage.getItem('paint.lego');
+  const board = localStorage.getItem(boardStorageName);
   expect(tile.style.width).toBe('140px');
   expect(tile.textContent).toBe('Brush settings');
   // Narrower, the name gives way to the short one where only that fits, then to the icon alone.
@@ -1760,7 +1775,7 @@ it('relays a host cell change to mounted parts, captions and corners while keepi
   flush();
   expect(tile.style.width).toBe('68px');
   expect(tile.textContent).toBe('');
-  expect(localStorage.getItem('paint.lego')).toBe(board);
+  expect(localStorage.getItem(boardStorageName)).toBe(board);
 });
 
 it('starts at the default cell size, with the plate radius the same share of the cell', () => {
@@ -1774,7 +1789,7 @@ it('starts at the default cell size, with the plate radius the same share of the
 });
 
 it('composes the default board at 28 px with every caption the 44 px board showed, in less room', () => {
-  localStorage.setItem('paint.lego', JSON.stringify({ version: 5, board: boardAt44 }));
+  localStorage.setItem(boardStorageName, JSON.stringify({ version: 5, board: boardAt44 }));
   dispose = render(() => <LegoStudio cellSize={44} />, document.body);
   flush();
   const before = boardText();
@@ -1784,7 +1799,7 @@ it('composes the default board at 28 px with every caption the 44 px board showe
   document.body.replaceChildren();
 
   // The default board is the Custom workspace's; a new user would start in a built-in one.
-  localStorage.setItem('paint.lego.workspaces', JSON.stringify({ version: 1, active: 'custom' }));
+  localStorage.setItem(choiceStorageName, JSON.stringify({ version: 1, active: 'custom' }));
   mount(28);
   const after = boardText();
   for (const [id, text] of before) {
@@ -1802,10 +1817,10 @@ it('composes the default board at 28 px with every caption the 44 px board showe
 
 it('opens a board stored before the 28 px cells as it was stored, with no part missing, broken or overlapping', () => {
   const stored = JSON.stringify({ version: 5, board: boardAt44 });
-  localStorage.setItem('paint.lego', stored);
+  localStorage.setItem(boardStorageName, stored);
   mount(28);
   expect(document.querySelector('[aria-label^="Missing part"], [aria-label^="Broken part"]')).toBeNull();
-  expect(localStorage.getItem('paint.lego')).toBe(stored);
+  expect(localStorage.getItem(boardStorageName)).toBe(stored);
   for (const panel of document.querySelectorAll<HTMLElement>('[data-panel]')) {
     const rects = [...panel.querySelectorAll<HTMLElement>('[data-part]')].map((part) => {
       const [left, top, width, height] = ['left', 'top', 'width', 'height'].map((side) =>
@@ -1850,20 +1865,20 @@ it('does not trigger board Edit Mode when holding still on a layer tile inside l
       cancelable: true
     });
     Object.defineProperties(down, { pointerId: { value: 7 }, pointerType: { value: 'touch' } });
-    glowTile.dispatchEvent(down);
+    layerTile.dispatchEvent(down);
     flush();
 
     // After 220ms touch hold without movement, tile arms visually (`data-armed`) without entering board Edit Mode.
     vi.advanceTimersByTime(240);
     flush();
-    expect(glowTile.hasAttribute('data-armed')).toBe(true);
-    expect(glowTile.hasAttribute('data-dragging')).toBe(false);
+    expect(layerTile.hasAttribute('data-armed')).toBe(true);
+    expect(layerTile.hasAttribute('data-dragging')).toBe(false);
 
     // Holding past 480ms opens Layer Properties directly instead of triggering board Edit Mode.
     vi.advanceTimersByTime(300);
     flush();
     expect(document.querySelector('[aria-label="Edit layout"]')).toBeNull();
-    expect(document.querySelector('[role="dialog"][aria-label="Layer properties: Glow"]')).not.toBeNull();
+    expect(document.querySelector('[role="dialog"][aria-label="Layer properties: Layer 1"]')).not.toBeNull();
 
     const up = new MouseEvent('pointerup', { clientX: 20, clientY: 20, button: 0, bubbles: true, cancelable: true });
     Object.defineProperties(up, { pointerId: { value: 7 }, pointerType: { value: 'touch' } });
@@ -1891,7 +1906,7 @@ it('carries a tall single-part panel past another panel without exploding it, do
         }
       ]
     };
-    localStorage.setItem('paint.lego', JSON.stringify({ version: 5, board: initialBoard }));
+    localStorage.setItem(boardStorageName, JSON.stringify({ version: 5, board: initialBoard }));
     mount(28);
     enterEdit();
 
@@ -1917,7 +1932,7 @@ it('carries a tall single-part panel past another panel without exploding it, do
     expect(document.querySelector('[data-panel="tall-layers"]')?.getAttribute('data-dock')).toBe('right');
     pointer(window, 'pointerup', 1000, 290);
 
-    const savedAfterDock = JSON.parse(localStorage.getItem('paint.lego')!).board;
+    const savedAfterDock = JSON.parse(localStorage.getItem(boardStorageName)!).board;
     expect(savedAfterDock.panels).toHaveLength(2);
     expect(savedAfterDock.panels.find((p: { id: string }) => p.id === 'tall-layers').dock).toBe('right');
     expect(savedAfterDock.panels.find((p: { id: string }) => p.id === 'target-tools').parts).toHaveLength(1);
@@ -1927,7 +1942,7 @@ it('carries a tall single-part panel past another panel without exploding it, do
     pointer(dockedStrip, 'pointerdown', 960, 120);
     pointer(window, 'pointerup', 960, 120);
     click('Undock');
-    const savedAfterUndock = JSON.parse(localStorage.getItem('paint.lego')!).board;
+    const savedAfterUndock = JSON.parse(localStorage.getItem(boardStorageName)!).board;
     const undockedPanel = savedAfterUndock.panels.find((p: { id: string }) => p.id === 'tall-layers');
     expect(undockedPanel.dock).toBeUndefined();
     expect(undockedPanel.parts[0].span).toEqual({ columns: 3, rows: 32 });
@@ -1940,7 +1955,7 @@ it('carries a tall single-part panel past another panel without exploding it, do
     flush();
     pointer(window, 'pointerup', 490, 290);
 
-    const savedAfterMerge = JSON.parse(localStorage.getItem('paint.lego')!).board;
+    const savedAfterMerge = JSON.parse(localStorage.getItem(boardStorageName)!).board;
     expect(savedAfterMerge.panels).toHaveLength(1);
     expect(savedAfterMerge.panels[0].parts).toHaveLength(2);
   } finally {
@@ -1959,7 +1974,7 @@ it('takes a docked panel off its edge when its resize corner is dragged up, and 
       }
     ]
   };
-  localStorage.setItem('paint.lego', JSON.stringify({ version: 5, board: docked }));
+  localStorage.setItem(boardStorageName, JSON.stringify({ version: 5, board: docked }));
   mount(28);
   enterEdit();
 
@@ -1981,7 +1996,7 @@ it('takes a docked panel off its edge when its resize corner is dragged up, and 
   expect(document.querySelector('[data-panel="tall-layers"]')?.hasAttribute('data-dock')).toBe(false);
   pointer(window, 'pointerup', 90, 700 - pitch * 6);
 
-  const saved = JSON.parse(localStorage.getItem('paint.lego')!).board.panels[0];
+  const saved = JSON.parse(localStorage.getItem(boardStorageName)!).board.panels[0];
   expect(saved.dock).toBeUndefined();
   expect(saved.parts[0].span.columns).toBe(3);
   expect(saved.parts[0].span.rows).toBeLessThan(32);
@@ -2153,7 +2168,7 @@ it('tells how to keep a setting on the board until one has been put there from t
   grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
   flush();
   expect(hint()).toBeNull();
-  expect(localStorage.getItem('paint.lego.studioPinHinted')).toBe('1');
+  expect(localStorage.getItem(pinHintStorageName)).toBe('1');
 
   click('Done');
   dispose?.();
@@ -2236,12 +2251,12 @@ it('opens a saved board with the retired prototype strip and preserves its other
     parts: [{ id: `part-${index}`, kind, cell: { column: 0, row: 0 }, span: { columns: 2, rows: 2 } }]
   }));
   const saved = JSON.stringify({ version: 5, board: { panels } });
-  localStorage.setItem('paint.lego', saved);
+  localStorage.setItem(boardStorageName, saved);
   mount();
 
   expect(document.querySelector('[aria-label="Missing part: layers:strip-prototype"]')).not.toBeNull();
   expect(document.querySelector('[data-panel="panel-1"] [data-part-kind="action:undo"] button')).not.toBeNull();
-  expect(localStorage.getItem('paint.lego')).toBe(saved);
+  expect(localStorage.getItem(boardStorageName)).toBe(saved);
 });
 
 it("keeps the pen's carried part when a finger presses another part mid-drag", () => {
@@ -2267,7 +2282,7 @@ it("keeps the pen's carried part when a finger presses another part mid-drag", (
   by(window, 'pointerup', 2, 'touch', 600, 300);
   by(window, 'pointermove', 1, 'pen', 500, 500);
   by(window, 'pointerup', 1, 'pen', 500, 500);
-  const panels: { id: string; parts: { id: string }[] }[] = JSON.parse(localStorage.getItem('paint.lego')!).board
+  const panels: { id: string; parts: { id: string }[] }[] = JSON.parse(localStorage.getItem(boardStorageName)!).board
     .panels;
   const home = (id: string) => panels.find((panel) => panel.parts.some((part) => part.id === id))?.id;
   expect(home('test-1')).toBe('test-panel');

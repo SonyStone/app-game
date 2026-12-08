@@ -1,5 +1,6 @@
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createImmediateSignal } from '../../shared/createImmediateSignal';
+import { settingsKeys, settingsStore, textSetting } from '../../shared/settings/settingsStore';
 
 /**
  * Whether the browser reports the pen hovering, as it was last seen to. Some tablets have no pen hover at all, and
@@ -13,7 +14,7 @@ import { createImmediateSignal } from '../../shared/createImmediateSignal';
  *
  * `lostContacts` counts the pen's touches in a row without hover since it last hovered, once it is known to hover: 0
  * while the pen hovers, and always 0 for a pen that never did, such as on a tablet without hover. Whether the pen
- * hovers is remembered in `localStorage` across pages, as a page loaded into a tab that already lost hover (a reload,
+ * hovers is remembered on this device across pages, as a page loaded into a tab that already lost hover (a reload,
  * a navigation) never sees it hover.
  */
 export function createPenHover(
@@ -31,8 +32,8 @@ export function createPenHover(
   const [, setLostContacts, lostContacts] = createImmediateSignal(0);
   /** The pen hovered since it last lifted, or since this started. */
   let hovered = false;
-  /** Hover is remembered in `localStorage`. */
-  let remembered = readRemembered();
+  /** Hover is remembered on this device. */
+  let remembered = settingsStore.read(penHoverSeen);
   /** The pen is known to hover: it hovered in this page, or `remembered` counts here. */
   let everHovered = trustRemembered && remembered;
   const listenerOptions = { capture: true, passive: true };
@@ -46,7 +47,7 @@ export function createPenHover(
         everHovered = true;
         if (!remembered) {
           remembered = true;
-          writeRemembered(true);
+          settingsStore.write(penHoverSeen, true);
         }
 
         if (hovers() !== true) {
@@ -78,7 +79,7 @@ export function createPenHover(
 
       if (!everHovered && remembered) {
         remembered = false;
-        writeRemembered(false);
+        settingsStore.remove(penHoverSeen.key);
       }
     },
     listenerOptions
@@ -102,24 +103,4 @@ export function createPenHover(
   };
 }
 
-function readRemembered() {
-  try {
-    return localStorage.getItem(rememberedKey) === 'true';
-  } catch {
-    return false;
-  }
-}
-
-function writeRemembered(next: boolean) {
-  try {
-    if (next) {
-      localStorage.setItem(rememberedKey, 'true');
-    } else {
-      localStorage.removeItem(rememberedKey);
-    }
-  } catch {
-    // Remember it for this page only.
-  }
-}
-
-const rememberedKey = 'paint.penHover.seen';
+const penHoverSeen = textSetting(settingsKeys.prefs.penHoverSeen, false, (raw) => raw === 'true', String);

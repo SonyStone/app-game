@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { createRoot, flush } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
+import { settingsKeys, settingsStorageName } from '../../shared/settings/settingsStore';
 import { createCoolorusSettings } from './createCoolorusSettings';
+
+const coolorusStorageName = settingsStorageName(settingsKeys.prefs.coolorus);
 
 const disposers: (() => void)[] = [];
 afterEach(() => {
@@ -20,7 +23,7 @@ it('composes updates in one event and restores both preferences on reload', () =
 });
 
 it.each(['null', '{broken', '{"hues":"future","lockLightness":7}'])('tolerates invalid settings %s', (raw) => {
-  localStorage.setItem('paint.coolorus', raw);
+  localStorage.setItem(coolorusStorageName, raw);
   expect(setup().settings()).toEqual({ hues: 'ryb', lockLightness: false });
 });
 

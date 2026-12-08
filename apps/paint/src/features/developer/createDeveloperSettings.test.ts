@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
 import { createRoot } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
+import { settingsKeys, settingsStorageName } from '../../shared/settings/settingsStore';
 import { createDeveloperSettings } from './createDeveloperSettings';
 
+const penLatencyStorageName = settingsStorageName(settingsKeys.prefs.penLatency);
+
 afterEach(() => {
-  localStorage.clear();
   vi.restoreAllMocks();
+  localStorage.clear();
 });
 
 it('starts with prediction and the ink trail off and the GPU warm-up on', () => {
@@ -27,7 +30,10 @@ it('remembers the pen latency switches across sessions, also when changed in one
 });
 
 it('takes defaults for invalid stored values and keeps choices when storage fails', () => {
-  localStorage.setItem('paint.penLatency', JSON.stringify({ predict: 'yes', inkTrail: true }));
+  localStorage.setItem(penLatencyStorageName, '{broken');
+  expect(createRoot(() => createDeveloperSettings()).predictStrokes()).toBe(false);
+
+  localStorage.setItem(penLatencyStorageName, JSON.stringify({ predict: 'yes', inkTrail: true }));
   const settings = createRoot(() => createDeveloperSettings());
   expect([settings.predictStrokes(), settings.inkTrail(), settings.warmGpu()]).toEqual([false, true, true]);
 
@@ -38,6 +44,5 @@ it('takes defaults for invalid stored values and keeps choices when storage fail
   expect(settings.predictStrokes()).toBe(true);
 
   vi.restoreAllMocks();
-  localStorage.setItem('paint.penLatency', '{broken');
-  expect(createRoot(() => createDeveloperSettings()).predictStrokes()).toBe(false);
+  expect(createRoot(() => createDeveloperSettings()).predictStrokes()).toBe(true);
 });

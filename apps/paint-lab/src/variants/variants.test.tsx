@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
 import type { PaintEvent } from '@app-game/paint-core/protocol';
 import type { EngineHandlers, EngineInit, ExecutionMode } from '@app-game/paint/features/engine/openPaintTransport.ts';
+import { settingsKeys, settingsStorageName } from '@app-game/paint/shared/settings/settingsStore.ts';
 import { render } from '@solidjs/web';
 import { ok } from 'neverthrow';
 import { flush } from 'solid-js';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { paintVariants as allVariants, featureDemos } from '.';
+
+const windowsStorageName = settingsStorageName(settingsKeys.prefs.windows);
 
 const transports = vi.hoisted(() => ({ opened: [] as FakeTransport[] }));
 vi.mock('@app-game/paint/features/engine/openPaintTransport.ts', () => ({
@@ -126,7 +129,7 @@ it.each([...paintVariants, ...featureDemos].map((variant) => [variant.name, vari
   '%s shows the session windows over its UI',
   async (_, variant) => {
     // Windows opened in another variant stay open.
-    localStorage.setItem('paint.windows', JSON.stringify({ palette: { open: true }, pen: { open: true } }));
+    localStorage.setItem(windowsStorageName, JSON.stringify({ palette: { open: true }, pen: { open: true } }));
     const Variant = await variant.load();
     dispose = render(() => <Variant />, document.body);
     flush();
@@ -142,7 +145,7 @@ it.each([...paintVariants, ...featureDemos].map((variant) => [variant.name, vari
     [...pen!.querySelectorAll('button')].find((button) => button.textContent === 'Calibrate…')!.click();
     flush();
     expect(document.querySelector('[role="dialog"][aria-label="Pen pressure"]')).toBeTruthy();
-    expect(JSON.parse(localStorage.getItem('paint.windows')!)).toMatchObject({ pressure: { open: true } });
+    expect(JSON.parse(localStorage.getItem(windowsStorageName)!)).toMatchObject({ pressure: { open: true } });
     document.querySelector<HTMLButtonElement>('button[aria-label="Close Pen pressure"]')!.click();
     flush();
     expect(document.querySelector('[role="dialog"][aria-label="Pen pressure"]')).toBeNull();
@@ -150,7 +153,7 @@ it.each([...paintVariants, ...featureDemos].map((variant) => [variant.name, vari
     pen!.querySelector<HTMLButtonElement>('button[aria-label="Close Pen"]')!.click();
     flush();
     expect(document.querySelector('[role="dialog"][aria-label="Pen"]')).toBeNull();
-    expect(JSON.parse(localStorage.getItem('paint.windows')!)).toMatchObject({ pen: { open: false } });
+    expect(JSON.parse(localStorage.getItem(windowsStorageName)!)).toMatchObject({ pen: { open: false } });
   }
 );
 

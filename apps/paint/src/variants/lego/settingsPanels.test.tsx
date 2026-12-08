@@ -5,12 +5,15 @@ import { createRoot, createSignal, flush } from 'solid-js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { builtInPresets, type BrushPreset } from '../../features/brush-library';
 import { BrushLibrary } from '../../features/brush-library/BrushLibrary';
+import { settingsKeys, settingsStorageName } from '../../shared/settings/settingsStore';
 import { createBoard } from './createBoard';
 import { createKits } from './kits';
 import { LegoServicesContext } from './LegoServices';
 import { PartFrame } from './PartFrame';
 import { partFamilies, PartsTray } from './PartsTray';
 import { createTestFileCommands, createTestServices } from './testServices';
+
+const boardStorageName = settingsStorageName(settingsKeys.workspace.board);
 
 vi.mock('@app-game/paint-core/preview/client', () => ({
   attachStrokePreview: () => ({ update: vi.fn(), pause: vi.fn(), dispose: vi.fn() })
@@ -309,7 +312,7 @@ it('searches parts and kits from any section including Interface, clears with Es
 
 it('drops legacy workbench panels and their owned folders when loading a stored board', () => {
   localStorage.setItem(
-    'paint.lego',
+    boardStorageName,
     JSON.stringify({
       version: 5,
       board: {

@@ -8,6 +8,7 @@ import type { Result } from 'neverthrow';
 import { createEffect, createSignal, onCleanup, untrack, type Accessor } from 'solid-js';
 import type { PaintError } from '../../shared/errors';
 import { decodeLiveMessage, encodeLiveMessage, type LiveMessage } from './liveMessages';
+import { jsonSetting, settingsKeys, settingsStore } from '../../shared/settings/settingsStore';
 
 /**
  * Broadcasts the drawing to viewers of a live room while `start`ed: the author's view, pointer and, for the area around
@@ -17,7 +18,7 @@ import { decodeLiveMessage, encodeLiveMessage, type LiveMessage } from './liveMe
  * themselves with `hello` when they connect, and when the author asks after its own connection came back; an announced
  * viewer starts from nothing.
  *
- * The room and its key stay in `localStorage` until `stop`, so a reload keeps broadcasting to the same room. Must be
+ * The room and its key are remembered on this device until `stop`, so a reload keeps broadcasting to the same room. Must be
  * created within a Solid owner, which closes the connection on disposal.
  */
 export function createLiveBroadcast(options: {
@@ -36,7 +37,7 @@ export function createLiveBroadcast(options: {
   /** Whether the engine can list and read tiles. */
   ready: Accessor<boolean>;
 }) {
-  const [session, setSession] = createSignal<{ room: string; key: string } | undefined>(readSession());
+  const [session, setSession] = createSignal<{ room: string; key: string } | undefined>(settingsStore.read(liveSession));
   const [status, setStatus] = createSignal<LiveStatus>('closed');
   const [viewers, setViewers] = createSignal(0);
   const [error, setError] = createSignal<string>();
@@ -292,30 +293,20 @@ function randomId(length: number) {
   return [...crypto.getRandomValues(new Uint8Array(length))].map((byte) => alphabet[byte % alphabet.length]).join('');
 }
 
-function readSession(): { room: string; key: string } | undefined {
-  try {
-    const value = JSON.parse(localStorage.getItem(storageKey) ?? 'null') as { room?: unknown; key?: unknown } | null;
-    return typeof value?.room === 'string' && typeof value.key === 'string'
-      ? { room: value.room, key: value.key }
-      : undefined;
-  } catch {
-    return undefined;
-  }
+function readSession(parsed: unknown): { room: string; key: string } | undefined {
+  const value = parsed as { room?: unknown; key?: unknown } | null;
+  return typeof value?.room === 'string' && typeof value.key === 'string'
+    ? { room: value.room, key: value.key }
+    : undefined;
 }
 
 function writeSession(value: { room: string; key: string } | undefined) {
-  try {
-    if (value) {
-      localStorage.setItem(storageKey, JSON.stringify(value));
-    } else {
-      localStorage.removeItem(storageKey);
-    }
-  } catch {
-    // Without storage a reload ends the broadcast.
+  if (value) {
+    settingsStore.write(liveSession, value);
+  } else {
+    settingsStore.remove(liveSession.key);
   }
 }
-
-const storageKey = 'paint.live';
 
 /** Most tiles a sync lists around the view. */
 const maxTiles = 1500;
@@ -326,3 +317,5 @@ const syncDelayMs = 150;
 /** Bytes of tiles in one message, and bytes waiting in the connection before a sync waits. */
 const partBytes = 2 * 1024 * 1024;
 const maxBufferedBytes = 8 * 1024 * 1024;
+
+const liveSession = jsonSetting(settingsKeys.prefs.live, undefined, readSession);

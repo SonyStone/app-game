@@ -3,9 +3,12 @@ import { type Brush, defaultBrush } from '@app-game/paint-core/brush';
 import { render } from '@solidjs/web';
 import { createRoot, createSignal, flush } from 'solid-js';
 import { afterEach, beforeEach, expect, it } from 'vitest';
+import { settingsKeys, settingsStorageName } from '../../shared/settings/settingsStore';
 import { ColorPanel } from './ColorPanel';
 import { createRecentColors } from './createRecentColors';
 import { hexToHsv, hsvToHex, parseHex } from './hsv';
+
+const recentColorsStorageName = settingsStorageName(settingsKeys.prefs.recentColors);
 
 let host: HTMLDivElement;
 let dispose: () => void;
@@ -90,7 +93,7 @@ it('drags the plane and hue strip with a captured pointer and remembers the colo
   pointer(plane, 'pointerup', 100, 50, 'touch');
   expect(host.querySelector('[class*="loupe"]')).toBeNull();
   expect(host.querySelector('[aria-label="Set color #804040"]')).not.toBeNull();
-  expect(JSON.parse(localStorage.getItem('paint.recentColors')!)).toEqual(['#804040', '#663434']);
+  expect(JSON.parse(localStorage.getItem(recentColorsStorageName)!)).toEqual(['#804040', '#663434']);
 });
 
 it('keeps the hue while dragging through black', () => {

@@ -1,8 +1,9 @@
 import { createSignal } from 'solid-js';
 import { createImmediateSignal } from '../../shared/createImmediateSignal';
+import { jsonSetting, settingsKeys, settingsStore, textSetting } from '../../shared/settings/settingsStore';
 
 /**
- * Developer switches. The pen latency switches (prediction, ink trail, GPU warm-up) are remembered in `localStorage`,
+ * Developer switches. The pen latency switches (prediction, ink trail, GPU warm-up) are remembered on this device,
  * so each device keeps what was chosen on it; missing or invalid stored values take their defaults, and storage
  * failures keep the choices for this session. The other switches last for this session; a reload restores their
  * defaults. The engine receives the wireframe, live tail and adaptive quality switches; the canvas input reads the pen
@@ -10,12 +11,12 @@ import { createImmediateSignal } from '../../shared/createImmediateSignal';
  * parameter.
  */
 export function createDeveloperSettings() {
-  const [faceMode, setFaceMode] = createSignal<FaceMode>(readFaceMode());
+  const [faceMode, setFaceMode] = createSignal<FaceMode>(settingsStore.read(faceModeSetting));
   const [debug, setDebug] = createSignal(false);
   const [liveTail, setLiveTail] = createSignal(true);
   const [adaptiveQuality, setAdaptiveQuality] = createSignal(true);
   const [showPenCursor, setShowPenCursor] = createSignal(false);
-  const [, setLatency, latency] = createImmediateSignal(readPenLatency());
+  const [, setLatency, latency] = createImmediateSignal(settingsStore.read(penLatency));
   const [rawReceived, setRawReceived] = createSignal(false);
   const [performanceMonitor, setPerformanceMonitor] = createSignal(
     new URL(location.href).searchParams.has('performance')
@@ -24,22 +25,14 @@ export function createDeveloperSettings() {
   const rememberLatency = (patch: Partial<PenLatency>) => {
     const next = { ...latency(), ...patch };
     setLatency(next);
-    try {
-      localStorage.setItem(penLatencyKey, JSON.stringify(next));
-    } catch {
-      // Keep the choices for this session.
-    }
+    settingsStore.write(penLatency, next);
   };
 
   return {
     faceMode,
     setFaceMode(value: FaceMode) {
       setFaceMode(value);
-      try {
-        localStorage.setItem('paint.faceMode', value);
-      } catch {
-        // Keep this session's selection.
-      }
+      settingsStore.write(faceModeSetting, value);
     },
     /** Canvas wireframe with tile, page and cache statistics, and the palm rejection zone with ignored touches. */
     debug,
@@ -83,31 +76,23 @@ type PenLatency = { predict: boolean; inkTrail: boolean; warmGpu: boolean };
 /** The pen latency switches before they are changed on a device. */
 const defaultPenLatency: PenLatency = { predict: false, inkTrail: false, warmGpu: true };
 
-function readPenLatency(): PenLatency {
-  try {
-    const stored = JSON.parse(localStorage.getItem(penLatencyKey) ?? '{}') as Partial<
-      Record<keyof PenLatency, unknown>
-    >;
-    return {
-      predict: typeof stored.predict === 'boolean' ? stored.predict : defaultPenLatency.predict,
-      inkTrail: typeof stored.inkTrail === 'boolean' ? stored.inkTrail : defaultPenLatency.inkTrail,
-      warmGpu: typeof stored.warmGpu === 'boolean' ? stored.warmGpu : defaultPenLatency.warmGpu
-    };
-  } catch {
-    return defaultPenLatency;
-  }
+function readPenLatency(parsed: unknown): PenLatency {
+  const stored = parsed as Partial<Record<keyof PenLatency, unknown>>;
+  return {
+    predict: typeof stored.predict === 'boolean' ? stored.predict : defaultPenLatency.predict,
+    inkTrail: typeof stored.inkTrail === 'boolean' ? stored.inkTrail : defaultPenLatency.inkTrail,
+    warmGpu: typeof stored.warmGpu === 'boolean' ? stored.warmGpu : defaultPenLatency.warmGpu
+  };
 }
-
-const penLatencyKey = 'paint.penLatency';
 
 /** Device-local LEGO part presentation preference. */
 export type FaceMode = 'dom' | 'gpu-canvas' | 'gpu-overlay';
 
-function readFaceMode(): FaceMode {
-  try {
-    const value = localStorage.getItem('paint.faceMode');
-    return value === 'gpu-canvas' || value === 'gpu-overlay' ? value : 'dom';
-  } catch {
-    return 'dom';
-  }
-}
+const penLatency = jsonSetting(settingsKeys.prefs.penLatency, defaultPenLatency, readPenLatency);
+
+const faceModeSetting = textSetting<FaceMode>(
+  settingsKeys.prefs.faceMode,
+  'dom',
+  (raw) => (raw === 'gpu-canvas' || raw === 'gpu-overlay' ? raw : 'dom'),
+  (value) => value
+);

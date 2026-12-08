@@ -1,12 +1,17 @@
 // @vitest-environment jsdom
 import { createRoot, flush } from 'solid-js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { settingsKeys, settingsStorageName } from '../../shared/settings/settingsStore';
 import { findPart, type Board, type Panel } from './board';
 import { defaultBoard } from './createBoard';
 import { createGrid } from './grid';
 import { partDefinition, partStretch } from './parts';
 import { visiblePanels } from './windows';
 import { choiceKey, createWorkspaces, photoshopBoard, procreateBoard, workspaceKey, workspaceList } from './workspaces';
+
+const boardStorageName = settingsStorageName(settingsKeys.workspace.board);
+
+const choiceStorageName = settingsStorageName(choiceKey);
 
 const disposers: (() => void)[] = [];
 
@@ -19,17 +24,17 @@ afterEach(() => {
 describe('storage', () => {
   it('makes an existing board the Custom workspace, unchanged and in front', () => {
     const stored = JSON.stringify({ version: 5, board: someBoard, futureField: 1 });
-    localStorage.setItem('paint.lego', stored);
+    localStorage.setItem(boardStorageName, stored);
     const workspaces = make(() => true);
 
     expect(workspaces.active()).toBe('custom');
     expect(plain(workspaces.board.board())).toEqual(someBoard);
-    expect(localStorage.getItem('paint.lego')).toBe(stored);
-    expect(JSON.parse(localStorage.getItem(choiceKey)!)).toEqual({ version: 1, active: 'custom' });
+    expect(localStorage.getItem(boardStorageName)).toBe(stored);
+    expect(JSON.parse(localStorage.getItem(choiceStorageName)!)).toEqual({ version: 1, active: 'custom' });
 
     // Edits to Custom land in the same record, keeping its unknown fields.
     workspaces.board.set({ panels: [] });
-    expect(JSON.parse(localStorage.getItem('paint.lego')!)).toMatchObject({ futureField: 1, board: { panels: [] } });
+    expect(JSON.parse(localStorage.getItem(boardStorageName)!)).toMatchObject({ futureField: 1, board: { panels: [] } });
   });
 
   it.each([
@@ -41,10 +46,10 @@ describe('storage', () => {
       const workspaces = make(() => coarse);
       expect(workspaces.active()).toBe(first);
       expect(workspaces.board.board()).toBe(first === 'procreate' ? procreateBoard : photoshopBoard);
-      expect(JSON.parse(localStorage.getItem(choiceKey)!)).toEqual({ version: 1, active: first });
+      expect(JSON.parse(localStorage.getItem(choiceStorageName)!)).toEqual({ version: 1, active: first });
 
       // A board stored later does not turn the device into an existing user's.
-      localStorage.setItem('paint.lego', JSON.stringify({ version: 5, board: someBoard }));
+      localStorage.setItem(boardStorageName, JSON.stringify({ version: 5, board: someBoard }));
       expect(make(() => !coarse).active()).toBe(first);
     }
   );
@@ -66,7 +71,7 @@ describe('storage', () => {
     expect(workspaces.boardOf('custom')).toBe(defaultBoard);
     expect(workspaces.edited('photoshop')).toBe(true);
     expect(workspaces.edited('procreate')).toBe(true);
-    expect(localStorage.getItem('paint.lego')).toBeNull();
+    expect(localStorage.getItem(boardStorageName)).toBeNull();
 
     const reloaded = make(() => true);
     expect(reloaded.active()).toBe('photoshop');
@@ -75,32 +80,32 @@ describe('storage', () => {
   });
 
   it('resets a built-in to its original by forgetting its edits, and Custom to the default board', () => {
-    localStorage.setItem('paint.lego', JSON.stringify({ version: 5, board: someBoard }));
+    localStorage.setItem(boardStorageName, JSON.stringify({ version: 5, board: someBoard }));
     const workspaces = make(() => false);
     workspaces.switchTo('procreate');
     workspaces.board.set(withPanel(procreateBoard, 'mine'));
-    expect(localStorage.getItem(workspaceKey('procreate'))).not.toBeNull();
+    expect(localStorage.getItem(settingsStorageName(workspaceKey('procreate')))).not.toBeNull();
 
     workspaces.reset('procreate');
     flush();
     expect(workspaces.board.board()).toBe(procreateBoard);
     expect(workspaces.edited('procreate')).toBe(false);
-    expect(localStorage.getItem(workspaceKey('procreate'))).toBeNull();
+    expect(localStorage.getItem(settingsStorageName(workspaceKey('procreate')))).toBeNull();
 
     workspaces.reset('custom');
     flush();
     expect(workspaces.boardOf('custom')).toEqual(defaultBoard);
-    expect(JSON.parse(localStorage.getItem('paint.lego')!).board).toEqual(defaultBoard);
+    expect(JSON.parse(localStorage.getItem(boardStorageName)!).board).toEqual(defaultBoard);
   });
 
   it('keeps unknown fields of the choice, and shows Custom for a workspace this version does not know', () => {
-    localStorage.setItem(choiceKey, JSON.stringify({ version: 1, active: 'krita', recent: ['krita'] }));
+    localStorage.setItem(choiceStorageName, JSON.stringify({ version: 1, active: 'krita', recent: ['krita'] }));
     const workspaces = make(() => true);
     expect(workspaces.active()).toBe('custom');
-    expect(JSON.parse(localStorage.getItem(choiceKey)!).active).toBe('krita');
+    expect(JSON.parse(localStorage.getItem(choiceStorageName)!).active).toBe('krita');
 
     workspaces.switchTo('procreate');
-    expect(JSON.parse(localStorage.getItem(choiceKey)!)).toEqual({
+    expect(JSON.parse(localStorage.getItem(choiceStorageName)!)).toEqual({
       version: 1,
       active: 'procreate',
       recent: ['krita']
@@ -108,14 +113,14 @@ describe('storage', () => {
   });
 
   it('chooses anew over a corrupt choice', () => {
-    localStorage.setItem(choiceKey, '{broken');
+    localStorage.setItem(choiceStorageName, '{broken');
     expect(make(() => true).active()).toBe('procreate');
-    expect(JSON.parse(localStorage.getItem(choiceKey)!)).toEqual({ version: 1, active: 'procreate' });
+    expect(JSON.parse(localStorage.getItem(choiceStorageName)!)).toEqual({ version: 1, active: 'procreate' });
   });
 
   it('never overwrites a choice a newer version stored, and reports the switch it cannot keep', () => {
     const stored = JSON.stringify({ version: 2, active: 'photoshop' });
-    localStorage.setItem(choiceKey, stored);
+    localStorage.setItem(choiceStorageName, stored);
     const notice = vi.fn();
     const workspaces = make(() => true, notice);
     expect(workspaces.active()).toBe('photoshop');
@@ -124,7 +129,7 @@ describe('storage', () => {
     flush();
     expect(workspaces.active()).toBe('custom');
     expect(notice).toHaveBeenCalledWith(expect.stringContaining('workspace'));
-    expect(localStorage.getItem(choiceKey)).toBe(stored);
+    expect(localStorage.getItem(choiceStorageName)).toBe(stored);
   });
 
   it('switches in memory and reports when storage refuses the choice', () => {

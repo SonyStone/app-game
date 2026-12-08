@@ -1,8 +1,9 @@
 import { createEffect, untrack, type Accessor } from 'solid-js';
 import { createImmediateSignal } from '../../shared/createImmediateSignal';
+import { jsonSetting, settingsKeys, settingsStore } from '../../shared/settings/settingsStore';
 
 /**
- * Brush presets in the order they were last used, newest first, persisted in `localStorage`. Every preset that
+ * Brush presets in the order they were last used, newest first, remembered on this device. Every preset that
  * `current` reports is remembered. Storage failures leave the list working until the page closes. Must be created
  * within a Solid owner.
  */
@@ -12,7 +13,7 @@ export function createRecentPresets(options: {
   /** Whether a preset still exists; deleted presets are skipped. */
   exists: (id: string) => boolean;
 }) {
-  const [ids, setIds, latestIds] = createImmediateSignal(read());
+  const [ids, setIds, latestIds] = createImmediateSignal(settingsStore.read(entry));
 
   createEffect(options.current, (id) => {
     if (id === undefined) {
@@ -21,11 +22,7 @@ export function createRecentPresets(options: {
 
     const next = [id, ...untrack(latestIds).filter((candidate) => candidate !== id)].slice(0, limit);
     setIds(next);
-    try {
-      localStorage.setItem(key, JSON.stringify(next));
-    } catch {
-      // Recents are a convenience; keep the in-memory list.
-    }
+    settingsStore.write(entry, next);
   });
 
   return {
@@ -37,16 +34,11 @@ export function createRecentPresets(options: {
   };
 }
 
-function read(): string[] {
-  try {
-    const stored: unknown = JSON.parse(localStorage.getItem(key) ?? '[]');
-    return Array.isArray(stored) ? stored.filter((id) => typeof id === 'string').slice(0, limit) : [];
-  } catch {
-    return [];
-  }
+function read(stored: unknown): string[] {
+  return Array.isArray(stored) ? stored.filter((id) => typeof id === 'string').slice(0, limit) : [];
 }
-
-const key = 'paint.recentPresets';
 
 /** Presets remembered; more than are shown, so deleted ones leave room. */
 const limit = 8;
+
+const entry = jsonSetting(settingsKeys.prefs.recentPresets, [], read);

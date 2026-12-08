@@ -1,5 +1,6 @@
 import { onSettled } from 'solid-js';
 import { z } from 'zod';
+import { boardSettingsKey, settingsKeys, settingsStore } from '../../shared/settings/settingsStore';
 import {
   findPart,
   frameAt,
@@ -110,6 +111,7 @@ export function createPartStorage<T>(
   parse: (data: unknown, version: number) => T,
   onSavingError?: (message: string) => void
 ) {
+  const storageKey = field === 'kits' ? settingsKeys.workspace.kits : boardSettingsKey(key);
   let writable = true;
   /** Whether the key holds data, readable or not: a board or kits the user once saved. */
   let present = false;
@@ -119,17 +121,18 @@ export function createPartStorage<T>(
   /** Where unreadable data was kept, told once the owner settles. */
   let kept: string | undefined;
   const read = (): T => {
-    let raw: string | null = null;
+    const raw = settingsStore.readRaw(storageKey);
+    if (raw === undefined) {
+      writable = false;
+      return fallback;
+    }
 
+    if (raw === null) {
+      return fallback;
+    }
+
+    present = true;
     try {
-      raw = localStorage.getItem(key);
-
-      if (raw === null) {
-        return fallback;
-      }
-
-      present = true;
-
       const data: unknown = JSON.parse(raw);
 
       if (data !== null && typeof data === 'object' && 'version' in data) {
@@ -151,15 +154,8 @@ export function createPartStorage<T>(
         return fallback;
       }
 
-      try {
-        if (raw === null) {
-          throw new Error('Storage could not be read');
-        }
-
-        kept = backup(key, raw);
-      } catch {
-        writable = false;
-      }
+      kept = settingsStore.backupRaw(storageKey, raw);
+      writable = kept !== undefined;
 
       return fallback;
     }
@@ -190,14 +186,16 @@ export function createPartStorage<T>(
       }
 
       try {
-        localStorage.setItem(
-          key,
-          JSON.stringify({ ...envelope, version: currentVersion, [field]: value }, preserveRecord)
-        );
-        present = true;
+        const raw = JSON.stringify({ ...envelope, version: currentVersion, [field]: value }, preserveRecord);
+        if (settingsStore.writeRaw(storageKey, raw)) {
+          present = true;
+          return;
+        }
       } catch {
-        onSavingError?.(message);
+        // Retain the feature's current value when serialization fails.
       }
+
+      onSavingError?.(message);
     },
     /**
      * Removes the stored data, unknown envelope fields included, so the next read gives `fallback`. Refused like a
@@ -209,15 +207,14 @@ export function createPartStorage<T>(
         return false;
       }
 
-      try {
-        localStorage.removeItem(key);
-        envelope = {};
-        present = false;
-        return true;
-      } catch {
+      if (!settingsStore.remove(storageKey)) {
         onSavingError?.(message);
         return false;
       }
+
+      envelope = {};
+      present = false;
+      return true;
     }
   };
 }
@@ -393,32 +390,6 @@ function closeOpenerGaps(parts: Part[], removed: ReadonlySet<string>) {
 
 /** Migration output shared by board panels and kit-owned panels. */
 type OwnedPanel = Pick<LegacyPanel, 'owner' | 'parts' | 'window' | 'offset'> & { owner: string };
-
-/**
- * Backs up each distinct raw value once, without overwriting an earlier backup from the same millisecond, and returns
- * the key that holds it.
- */
-function backup(key: string, raw: string) {
-  const prefix = `${key}.broken-`;
-
-  for (let index = 0; index < localStorage.length; index += 1) {
-    const existing = localStorage.key(index);
-
-    if (existing?.startsWith(prefix) && localStorage.getItem(existing) === raw) {
-      return existing;
-    }
-  }
-
-  const base = `${prefix}${Date.now()}`;
-  let name = base;
-
-  for (let suffix = 1; localStorage.getItem(name) !== null; suffix += 1) {
-    name = `${base}-${suffix}`;
-  }
-
-  localStorage.setItem(name, raw);
-  return name;
-}
 
 const currentVersion = 5;
 
