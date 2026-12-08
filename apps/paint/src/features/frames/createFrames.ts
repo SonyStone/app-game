@@ -44,17 +44,26 @@ export function createFrames(options: {
       if (found && linked !== undefined) {
         const id = linked;
         linked = undefined;
-        change({ ...currentData(), active: id });
-        goTo(id);
+        untrack(() => {
+          change({ ...currentData(), active: id });
+          goTo(id);
+        });
       }
     }
   );
   // The engine reports the layers with paint in the active frame; a new engine is told again once it accepts commands.
   createEffect(
-    () => (options.canUpdate() ? { frame: activeFrame() } : undefined),
-    (current) => {
-      if (current) {
-        options.send({ type: 'watch-regions', regions: current.frame ? { [frameRegion]: rect(current.frame) } : {} });
+    (): Extract<PaintCommand, { type: 'watch-regions' }> | undefined => {
+      if (!options.canUpdate()) {
+        return undefined;
+      }
+
+      const frame = activeFrame();
+      return { type: 'watch-regions', regions: frame ? { [frameRegion]: rect(frame) } : {} };
+    },
+    (command) => {
+      if (command) {
+        untrack(() => options.send(command));
       }
     }
   );

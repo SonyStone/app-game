@@ -1,5 +1,5 @@
 import { createMemo } from 'solid-js';
-import { createImmediateSignal } from '../../../shared/createImmediateSignal';
+import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSignal.ts';
 import {
   countLayers,
   defaultBlendIf,
@@ -13,8 +13,8 @@ import {
   type PaperState,
   type PsdBlendMode,
   type ReorderZone
-} from './layersModel';
-import { clamp } from '../../../shared/numbers';
+} from '../../../../paint/src/variants/lego/layersPrototype/layersModel';
+import { clamp } from '@app-game/paint/shared/numbers.ts';
 
 type PrototypeSnapshot = {
   layers: LayerNode[];

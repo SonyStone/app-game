@@ -14,7 +14,6 @@ import { createCoolorusSettings } from '../../features/coolorus-wheel/createCool
 import type { PaintSession } from '../../features/session';
 import type { FileCommandSet } from './FileMenu';
 import { defaultCell } from './grid';
-import { createMockLayers } from './layersPrototype/mockLayers';
 import type { LegoServices } from './LegoServices';
 import { runPartCommand } from './partCommand';
 
@@ -123,7 +122,6 @@ export function createTestServices() {
       maskView: createMemo(() => ({ overlay: false, paint: 'reveal' as const })),
       maskCommand: vi.fn()
     },
-    layersPrototype: createMockLayers(),
     files: {
       ready: createMemo(() => true),
       import: vi.fn(),

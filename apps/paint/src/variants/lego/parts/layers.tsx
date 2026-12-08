@@ -6,7 +6,6 @@ import styles from '../LayerParts.module.css';
 import { createDocumentLayers } from '../layersPrototype/documentLayers';
 import { LayerOpenerPart } from '../layersPrototype/LayerOpenerPart';
 import { LayersStripPart } from '../layersPrototype/LayersStripPart';
-import { prototypeLayersModel } from '../layersPrototype/mockLayers';
 import type { LegoServices } from '../LegoServices';
 import { anyRoom, lookFits, type LookSpec } from '../looks';
 import { fits, fitsLines, type TextStyle } from '../textFit';
@@ -54,27 +53,6 @@ export const layerParts = [
       },
       get acquireThumbnails() {
         return f.mode !== 'preview';
-      }
-    }),
-    View: LayersStripPart
-  }),
-  definePart({
-    kind: 'layers:strip-prototype',
-    family: 'action',
-    group: 'layer-list',
-    section: 'Layers',
-    label: 'Layers strip (prototype)',
-    icon: 'layers',
-    defaultSpan: { columns: 2, rows: 8 },
-    stretch: 'rows',
-    looks: { looks: stripLooks, auto: (room) => (lookFits(stripLooks[1]!, room) ? 'wide' : 'strip') },
-    needs: (s, f) => ({
-      model: prototypeLayersModel(s.layersPrototype),
-      get wide() {
-        return f.look === 'wide';
-      },
-      get interactive() {
-        return f.mode === 'live';
       }
     }),
     View: LayersStripPart

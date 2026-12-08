@@ -68,7 +68,7 @@ export function observePaintPage(page: Page) {
   let expectedErrors: ExpectedError[] = [];
   page.on('pageerror', (error) => pageErrors.push(error.stack ?? error.message));
   page.on('console', (entry) => {
-    if (entry.type() === 'error') {
+    if (entry.type() === 'error' || entry.text().includes('STRICT_READ_UNTRACKED')) {
       consoleErrors.push(entry.text());
     }
   });

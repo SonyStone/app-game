@@ -8,7 +8,6 @@ import type { MaskView } from '../../../features/engine/createPaintEngine';
 import type { LegoServices } from '../LegoServices';
 import { LegoServicesContext } from '../LegoServices';
 import { PartFrame } from '../PartFrame';
-import { partDefinition } from '../parts';
 import type { PartMode } from '../parts/definition';
 import { createTestServices } from '../testServices';
 import { createDocumentLayers } from './documentLayers';
@@ -924,25 +923,18 @@ describe('layers parts', () => {
     }
   );
 
-  it('shows the drawing in layers:strip and the prototype in layers:strip-prototype', () => {
-    const definition = partDefinition('layers:strip-prototype')!;
-    expect(definition).toMatchObject({ label: 'Layers strip (prototype)', section: 'Layers', stretch: 'rows' });
-    expect(definition.looks?.auto({ width: 180, height: 240 })).toBe('wide');
-
+  it('shows the drawing in layers:strip', () => {
     const { services } = owned(createTestServices);
     mountView(() => (
       <LegoServicesContext value={services}>
         <PartFrame kind="layers:strip" span={{ columns: 2, rows: 8 }} immediate />
-        <PartFrame kind="layers:strip-prototype" span={{ columns: 2, rows: 8 }} immediate />
       </LegoServicesContext>
     ));
 
-    const [real, prototype] = [...document.querySelectorAll('[data-layers-strip]')];
+    const real = document.querySelector('[data-layers-strip]');
     expect([...real!.querySelectorAll('[data-layer-tile]')].map((tile) => tile.getAttribute('aria-label'))).toEqual([
       'Layer 1'
     ]);
-    expect(prototype!.querySelector('[data-layer-tile="layer-glow"]')).not.toBeNull();
-    expect(prototype!.querySelector('[aria-label="New group"]')).not.toBeNull();
   });
 });
 

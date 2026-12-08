@@ -11,7 +11,6 @@ import { hexToHsv } from '../../features/color/hsv';
 import type { CoolorusSettings } from '../../features/coolorus-wheel';
 import type { PaintSession } from '../../features/session';
 import type { PaintError } from '../../shared/errors';
-import { createMockLayers } from './layersPrototype/mockLayers';
 import type { LegoServices } from './LegoServices';
 import { deviceCell } from './options';
 import { runPartCommand } from './partCommand';
@@ -171,7 +170,6 @@ export function createCatalogueFixture() {
       maskView: createMemo(() => ({ overlay: false, paint: 'reveal' as const })),
       maskCommand: () => {}
     },
-    layersPrototype: createMockLayers(),
     files: {
       ready: createMemo(() => true),
       import: () => {},

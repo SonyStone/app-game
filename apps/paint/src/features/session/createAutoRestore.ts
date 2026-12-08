@@ -1,5 +1,5 @@
 import { createPageVisibility } from '@solid-primitives/page-utilities';
-import { createEffect, type Accessor } from 'solid-js';
+import { createEffect, untrack, type Accessor } from 'solid-js';
 import type { PaintError } from '../../shared/errors';
 
 /**
@@ -29,7 +29,7 @@ export function createAutoRestore(options: {
       }
 
       restoredAt = performance.now();
-      options.restore();
+      untrack(options.restore);
     }
   );
 }

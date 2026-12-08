@@ -3,7 +3,7 @@ import { render } from '@solidjs/web';
 import { lazy } from 'solid-js';
 import 'uno.css';
 import { PaintDebugHost } from './features/debug/paintDebug';
-import { PaintApp } from './features/pwa/PaintApp';
+import { PaintApp } from './app/PaintApp';
 
 /** Standalone entry: mounts the same editor that the playground embeds at /paint/lego, plus the PWA shell. */
 const element = document.getElementById('app');
