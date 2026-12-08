@@ -9,8 +9,6 @@
     "preview": "vite preview --port 4030",
     "test": "vitest run",
     "test:browser": "node tests/browser/verifications.browser.mjs",
-    "test:ui": "node tests/browser/studio.browser.mjs",
-    "test:safari": "node tests/browser/safari.browser.mjs",
     "test:performance": "node --test scripts/compare-brush-performance.test.mjs",
     "bench:brushes": "node scripts/brush-performance.mjs",
     "typecheck": "tsc -p tsconfig.json",
@@ -58,12 +56,10 @@
     "workbox-window": "catalog:"
   },
   "exports": {
-    "./editor": "./src/features/studio/PaintStudio.tsx",
-    "./tile-cluster-mockup": "./src/mockups/tile-cluster/TileClusterMockup.tsx",
-    "./puck-gallery": "./src/mockups/puck-gallery/PuckGallery.tsx",
-    "./variants": "./src/variants/index.ts",
     "./native-shell": "./src/features/native-shell/index.ts",
     "./lego-parts": "./src/variants/lego/PartsShowcase.tsx",
-    "./component-canvas": "./src/component-canvas/ComponentCanvas.tsx"
+    "./lego": "./src/variants/lego/index.ts",
+    "./features/*": "./src/features/*",
+    "./shared/*": "./src/shared/*"
   }
 }

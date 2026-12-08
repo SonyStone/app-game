@@ -23,7 +23,8 @@
     "@app-game/abr-viewer": "workspace:*",
     "@app-game/abr-brush": "workspace:*",
     "@solid-primitives/timer": "catalog:",
-    "@app-game/paint": "workspace:*"
+    "@app-game/paint": "workspace:*",
+    "@app-game/paint-lab": "workspace:*"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "catalog:",

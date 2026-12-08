@@ -24,6 +24,7 @@
     "@app-game/ogl-examples": "workspace:*",
     "@app-game/paint": "workspace:*",
     "@app-game/paint-examples": "workspace:*",
+    "@app-game/paint-lab": "workspace:*",
     "@app-game/phaser-examples": "workspace:*",
     "@app-game/pixijs-examples": "workspace:*",
     "@app-game/pixijs-research": "workspace:*",

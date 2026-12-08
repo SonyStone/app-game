@@ -6,7 +6,7 @@ import { catalogTile, enterEdit, exitEdit, openParts, optionsPanel, waitForBoard
 import { verifyWindowFixes } from './legoWindowFixesVerification.mjs';
 
 /** Exercises real worker-backed LEGO controls and layer gestures in isolated storage. */
-export async function verifyLegoFeatures(browser, url, output, masterUrl) {
+export async function verifyLegoFeatures(browser, url, output) {
   const context = await browser.newContext({
     viewport: { width: 1440, height: 1000 },
     deviceScaleFactor: 2,
@@ -48,10 +48,6 @@ export async function verifyLegoFeatures(browser, url, output, masterUrl) {
     await verifySymmetrySizes(page, url, output);
     await verifyLayers(page, context, url, output);
     await verifyNumberTiles(page, url, output);
-    await verifyOtherVariants(page, url, output);
-    if (masterUrl) {
-      await compareVariantPanels(browser, url, masterUrl, output);
-    }
     assert.deepEqual(errors, [], 'feature workflows have no uncaught errors');
   } catch (error) {
     await writeFile(
@@ -75,7 +71,7 @@ export async function verifyLegoFeatures(browser, url, output, masterUrl) {
 
 /** Places actual box tiles, draws with symmetry/QuickShape, and opens pressure calibration. */
 async function verifyControls(page, context, url, output) {
-  await page.goto(`${url}/variants.html#lego`);
+  await page.goto(`${url}/`);
   await waitForBoard(page);
   await page.waitForFunction(() => window.paintState?.document.layers.length);
   await enterEdit(page);
@@ -228,7 +224,7 @@ async function cellSize(page) {
 
 /** Verifies the flat number tile theme against the actual Desktop kit and a 2×1 layer-opacity part. */
 async function verifyNumberTiles(page, url, output) {
-  await page.goto(`${url}/variants.html#lego`);
+  await page.goto(`${url}/`);
   await waitForBoard(page);
   await page.evaluate(async () => {
     const { createKits } = await import('/src/variants/lego/kits.ts');
@@ -280,7 +276,7 @@ async function verifyNumberTiles(page, url, output) {
 
 /** Checks guarded edits, top-layer dismissal, native touch scrolling, resizing and idle-only thumbnails. */
 async function verifyLayers(page, context, url, output) {
-  await page.goto(`${url}/variants.html#lego`);
+  await page.goto(`${url}/`);
   await waitForBoard(page);
   await page.evaluate(async (optionsPanel) => {
     const { layersKit } = await import('/src/variants/lego/layersKit.ts');
@@ -685,52 +681,6 @@ async function verifyLayers(page, context, url, output) {
   await cdp.detach();
 }
 
-/** Existing variants retain their layer selection, visibility and blend controls. */
-async function verifyOtherVariants(page, url, output) {
-  for (const id of ['desktop', 'zen', 'procreate']) {
-    await page.goto(`${url}/variants.html#${id}`);
-    await page.waitForFunction(() => window.paintState?.document.layers.length, undefined, { timeout: 60000 });
-    if (id === 'zen') {
-      await page
-        .getByRole('button', { name: 'Tools · drag to move · hold, then drag for size and opacity', exact: true })
-        .click();
-      await page.getByRole('button', { name: 'Layers and export', exact: true }).click();
-    }
-
-    if (id === 'procreate') {
-      await page.getByRole('button', { name: 'Layers', exact: true }).click();
-    }
-
-    const initial = await page.evaluate(() => window.paintState.document.layers.length);
-    await page
-      .getByRole('button', { name: id === 'desktop' || id === 'zen' ? 'New layer' : 'Add layer', exact: true })
-      .click();
-    await page.waitForFunction((n) => window.paintState.document.layers.length === n + 1, initial);
-    const name = await page.evaluate(
-      () => window.paintState.document.layers.find((l) => l.id === window.paintState.document.activeId).name
-    );
-    const eye = page.getByRole('checkbox', { name: `Show ${name}`, exact: true });
-    await eye.click();
-    await page.waitForFunction(
-      () =>
-        window.paintState.document.layers.find((l) => l.id === window.paintState.document.activeId).visible === false
-    );
-
-    if (id === 'desktop') {
-      await page.getByRole('combobox', { name: 'Blend mode', exact: true }).selectOption('multiply');
-    }
-
-    if (id === 'procreate') {
-      await page.getByRole('button', { name: 'Blend mode and opacity: Normal, 100 %', exact: true }).first().click();
-      await page.getByRole('radio', { name: 'Multiply', exact: true }).click();
-    }
-
-    await page.waitForTimeout(200);
-    await page.screenshot({ path: `${output}/layers-${id}.png` });
-    console.log('PASS variant layer panel', id);
-  }
-}
-
 /** A jittery press on a live plate must not yield to browser pan or zoom. */
 async function verifyPlateTouch(page, context, panel) {
   const plate = panel.locator('xpath=ancestor::*[contains(@class,"panel")][1]');
@@ -762,79 +712,6 @@ async function verifyPlateTouch(page, context, panel) {
   assert.equal(result.afterScale, result.scale);
   await cdp.detach();
   console.log('PASS live plate jitter keeps pointer ownership and page position/scale', result);
-}
-
-/** Compares isolated, identically seeded layer panels against the read-only master checkout. */
-async function compareVariantPanels(browser, url, masterUrl, output) {
-  for (const id of ['desktop', 'zen', 'procreate', 'studio']) {
-    const shots = [];
-    for (const [label, origin] of [
-      ['round2', url],
-      ['master', masterUrl]
-    ]) {
-      const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
-      try {
-        const page = await context.newPage();
-        await page.goto(`${origin}/variants.html#${id}`);
-        await page
-          .getByRole('button', {
-            name:
-              id === 'desktop'
-                ? 'New layer'
-                : id === 'zen'
-                  ? 'Tools · drag to move · hold, then drag for size and opacity'
-                  : 'Layers',
-            exact: true
-          })
-          .waitFor({ timeout: 60000 });
-        let panel;
-        if (id === 'desktop') {
-          panel = page.getByRole('listbox', { name: 'Layers', exact: true }).locator('..');
-        } else if (id === 'zen') {
-          await page
-            .getByRole('button', { name: 'Tools · drag to move · hold, then drag for size and opacity', exact: true })
-            .click();
-          await page.getByRole('button', { name: 'Layers and export', exact: true }).click();
-          panel = page.getByRole('dialog');
-        } else {
-          await page.getByRole('button', { name: 'Layers', exact: true }).click();
-          panel =
-            id === 'studio' ? page.locator('.paint-layers') : page.getByRole('dialog', { name: 'Layers', exact: true });
-        }
-        const add = page.getByRole('button', {
-          name: ['desktop', 'zen'].includes(id) ? 'New layer' : 'Add layer',
-          exact: true
-        });
-        await add.waitFor();
-        await page.waitForFunction(
-          (label) => !document.querySelector(`[aria-label="${label}"]`)?.disabled,
-          ['desktop', 'zen'].includes(id) ? 'New layer' : 'Add layer'
-        );
-        await add.click();
-        await page
-          .getByRole(id === 'studio' ? 'button' : 'checkbox', {
-            name: id === 'studio' ? 'Hide Layer 2' : 'Show Layer 2',
-            exact: true
-          })
-          .waitFor();
-        await page.evaluate(() => document.fonts.ready);
-        await page.waitForTimeout(350);
-        await page.mouse.move(1400, 900);
-        shots.push(await panel.screenshot({ path: `${output}/compare-${id}-${label}.png`, animations: 'disabled' }));
-        if (id === 'studio') {
-          await page.getByRole('button', { name: 'Layer blend mode', exact: true }).click();
-          const menu = page.getByRole('listbox', { name: 'Layer blend modes' });
-          await menu.waitFor();
-          assert.equal(await menu.evaluate((element) => getComputedStyle(element).width), '220px');
-          await menu.screenshot({ path: `${output}/compare-studio-blend-${label}.png` });
-        }
-      } finally {
-        await context.close();
-      }
-    }
-    assert.ok(shots[0].equals(shots[1]), `${id} layer panel must be pixel-identical to master`);
-    console.log('PASS pixel-identical layer panel vs master 52a28f3f', id);
-  }
 }
 
 /** Labels identify the tool while off, with a single mode readout and touch-sized chooser, at the sizes that hold them. */

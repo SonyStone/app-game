@@ -86,6 +86,8 @@ export function LegoStudio(
   const [popupElement, setPopupElement] = createSignal<HTMLElement>();
   const popupSize = createElementSize(popupElement);
   const session = createPaintSession({
+    // The standalone shell supplies application controls. Embedded editors and previews keep their own sessions.
+    debugBridge: 'applicationControls' in props,
     panel: () => {
       const open = popup()?.popup;
 

@@ -37,7 +37,7 @@ try {
     'all expected bitmap specimens must have a displayed size'
   );
   // Release the mounted gallery before timing bitmap math plus Canvas2D presentation.
-  await page.goto(`${process.env.PAINT_URL}/variants.html`);
+  await page.goto(`${process.env.PAINT_URL}/tests/browser/harness.html`);
   const results = await page.evaluate(async (sizes) => {
     const { paintDisk } = await import('/src/features/color-wheel/paintDisk.ts');
     const { paintDisc } = await import('/src/shared/ui/colorDisc.ts');

@@ -5,7 +5,7 @@ import { enterEdit, exitEdit, openParts, optionsPanel, storeBoard, waitForBoard 
 
 /** Checks migration recovery, v4 floating conversion, grip input and mixed-kit placement in Chrome at 2× scale. */
 export async function verifyWindowFixes(page, context, url, output) {
-  await page.goto(`${url}/variants.html#lego`);
+  await page.goto(`${url}/`);
   await waitForBoard(page);
   await verifyFloatingGrip(page, context, output);
   const part = (id, kind, column = 0, row = 0) => ({
