@@ -18,6 +18,8 @@ export type PaintTraceMessage = {
   details: Record<string, TraceValue>;
 };
 
+type TraceValue = null | boolean | number | string | TraceValue[] | { [key: string]: TraceValue };
+
 /** One reported failure, without non-cloneable error objects or causes. */
 export type PaintTraceError = {
   sequence: number;
@@ -28,12 +30,10 @@ export type PaintTraceError = {
   background?: boolean;
 };
 
-type TraceValue = null | boolean | number | string | TraceValue[] | { [key: string]: TraceValue };
-type Traffic = { direction: 'command' | 'event'; entry: PaintTraceMessage };
-
 /** Collects bounded diagnostics and maintains the command watermark used by settlement. */
 export function createPaintTrace(capacity = 500) {
-  const traffic = ring<Traffic>(capacity);
+  const commands = ring<PaintTraceMessage>(capacity);
+  const events = ring<PaintTraceMessage>(capacity);
   const errors = ring<PaintTraceError>(capacity);
   const gpuErrors = ring<PaintTraceError>(capacity);
   const changes = new EventTarget();
@@ -64,7 +64,7 @@ export function createPaintTrace(capacity = 500) {
       }
 
       const { type, ...payload } = command;
-      traffic.push({ direction: 'command', entry: { ...stamp(), type, details: summarizeFields(payload, 3) } });
+      commands.push({ ...stamp(), type, details: summarizeFields(payload, 3) });
       notify();
     },
     event(event) {
@@ -88,7 +88,7 @@ export function createPaintTrace(capacity = 500) {
       }
 
       if (event.type !== 'state' && event.type !== 'frame') {
-        traffic.push({ direction: 'event', entry: { ...stamp(), type: event.type, details: eventDetails(event) } });
+        events.push({ ...stamp(), type: event.type, details: eventDetails(event) });
       }
 
       notify();
@@ -114,16 +114,16 @@ export function createPaintTrace(capacity = 500) {
     pendingSaves: () => pendingSaves,
     recentErrors: () => errors.items().slice(-10).map((entry) => ({ ...entry })),
     read(): PaintTrace {
-      const entries = traffic.items();
       return structuredClone({
-        commands: entries.filter((item) => item.direction === 'command').map((item) => item.entry),
-        events: entries.filter((item) => item.direction === 'event').map((item) => item.entry),
+        commands: commands.items(),
+        events: events.items(),
         errors: errors.items(),
         gpuErrors: gpuErrors.items()
       });
     },
     clear() {
-      traffic.clear();
+      commands.clear();
+      events.clear();
       errors.clear();
       gpuErrors.clear();
     }
@@ -190,6 +190,7 @@ function summarize(value: unknown, depth: number): TraceValue {
   return null;
 }
 
+/** Keeps the latest entries up to capacity and reads them in insertion order. */
 function ring<T>(capacity: number) {
   if (!Number.isSafeInteger(capacity) || capacity < 1) {
     throw new Error('Trace capacity must be a positive integer.');

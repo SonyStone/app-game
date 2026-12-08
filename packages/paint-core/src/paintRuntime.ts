@@ -1,3 +1,4 @@
+import { paintDebugEnabled } from './paintDebugEnabled';
 import type { PsdNewDocumentContext } from '@app-game/psd';
 import { makeTimer } from '@solid-primitives/timer';
 import { createRoot, onCleanup } from 'solid-js';
@@ -71,10 +72,11 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
     let saveVersion = 0;
     let savedVersion = 0;
     let pendingSaves = 0;
-    const autosaves = import.meta.env.DEV || import.meta.env.VITE_PAINT_DEBUG === '1'
+    const pendingWrites = paintDebugEnabled
       ? new Set<Promise<void>>()
       : undefined;
     let debugBridge = false;
+    let injectSettledCheckpointFailure: (() => void) | undefined;
     let reportGpuFault: (() => void) | undefined;
     let camera = defaultCamera();
     /** Data of the document's features by feature ID, including features this runtime does not have. */
@@ -188,7 +190,7 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
         features: reportedFeatures(),
         saved,
         saveState: strokeSession ? 'unsaved' : pendingSaves > 0 ? 'saving' : saved ? 'saved' : 'unsaved',
-        ...((import.meta.env.DEV || import.meta.env.VITE_PAINT_DEBUG === '1') && debugBridge
+        ...(paintDebugEnabled && debugBridge
           ? { debugPendingSaves: pendingSaves }
           : {}),
         renderMs,
@@ -550,6 +552,16 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
         if (!result.ok) failure(result.error, false, undefined, true);
       });
     };
+    /** Tracks storage work that can outlive a command or a probe deadline. */
+    const trackWrite = (pending: Promise<void>) => {
+      if (paintDebugEnabled && debugBridge && pendingWrites) {
+        pendingWrites.add(pending);
+        const done = () => pendingWrites.delete(pending);
+        void pending.then(done, done);
+      }
+
+      return pending;
+    };
     let presentedAt = performance.now();
     const draw = async (exact = false) => {
       if (!renderer || lost) return;
@@ -706,7 +718,9 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
     const scheduleCollect = () => {
       clearTimeout(collectTimer);
       collectTimer = setTimeout(() => {
-        if (!strokeSession && !importing && !editingSelection) background(() => tileStore.collect(liveTiles));
+        if (!strokeSession && !importing && !editingSelection) {
+          trackWrite(background(() => tileStore.collect(liveTiles)));
+        }
       }, collectDelay);
     };
     const changed = () => {
@@ -726,11 +740,7 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
       saveTimer = setTimeout(() => {
         enqueue(async () => {
           if (!saved) {
-            const pending = background(save);
-            if (debugBridge && autosaves) {
-              autosaves.add(pending);
-              void pending.then(() => autosaves.delete(pending));
-            }
+            trackWrite(background(save));
           }
         });
       }, saveDelay);
@@ -738,13 +748,20 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
     /** Persists navigation in the small view record, without a full checkpoint or marking the drawing unsaved. */
     const viewChanged = () => {
       clearTimeout(viewTimer);
-      viewTimer = setTimeout(() => {
+      const timer = setTimeout(() => {
         enqueue(async () => {
-          if (tileStore) {
-            background(() => tileStore.saveView(camera));
+          if (viewTimer === timer && tileStore) {
+            trackWrite(background(saveView));
           }
         });
       }, 300);
+      viewTimer = timer;
+    };
+    /** Starts the write for the latest camera and invalidates the queued debounce callback. */
+    const saveView = () => {
+      clearTimeout(viewTimer);
+      viewTimer = undefined;
+      return tileStore.saveView(camera);
     };
     /** Drops a stroke whose engine failed; the session already cancelled itself and released its pins. */
     const abandonStroke = () => {
@@ -901,7 +918,7 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
           readTile: tileStore.read,
           overviewStorage: tileStore.overviews,
           virtualTexture: true,
-          ...((import.meta.env.DEV || import.meta.env.VITE_PAINT_DEBUG === '1') && debugBridge ? { debugBridge } : {}),
+          ...(paintDebugEnabled && debugBridge ? { debugBridge } : {}),
           onRefine: scheduleDraw,
           onPaintProgress: async () => {
             // One pointer segment can contain hundreds of dependent sampling dabs.
@@ -1028,7 +1045,7 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
             break;
           case 'init': {
             diagnostics = command.diagnostics ?? false;
-            if (import.meta.env.DEV || import.meta.env.VITE_PAINT_DEBUG === '1') {
+            if (paintDebugEnabled) {
               debugBridge = command.debugBridge === true;
             }
 
@@ -1043,6 +1060,7 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
                 // Another engine has the drawing now; this one stops writing it.
                 clearTimeout(saveTimer);
                 clearTimeout(viewTimer);
+                viewTimer = undefined;
                 clearTimeout(collectTimer);
                 post({ type: 'storage-lock', state: 'lost' });
               }
@@ -1077,7 +1095,7 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
             break;
           }
           case 'debug-probe':
-            if ((import.meta.env.DEV || import.meta.env.VITE_PAINT_DEBUG === '1') && debugBridge) {
+            if (paintDebugEnabled && debugBridge) {
               const result = await attempt(() => runDebugProbe(command.probe, (phase) => {
                 post({ type: 'debug-progress', requestId: command.requestId, phase });
               }));
@@ -1689,48 +1707,70 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
         throw new Error('The drawing store is still opening.');
       }
 
+      const wait = debugProbeDeadline(probe.kind);
       switch (probe.kind) {
         case 'settle': {
           if (strokeSession) {
             return { kind: probe.kind, drawing: true, pendingSaves };
           }
 
-          await settleDebugFrame(progress);
+          await settleDebugFrame(progress, wait);
           progress('observers');
-          await Promise.all([...observers.values()].map((observer) => observer.whenIdle?.()));
-          await settleDebugFrame(progress);
+          await wait(Promise.all([...observers.values()].map((observer) => observer.whenIdle?.())), 'document observers');
+          await settleDebugFrame(progress, wait);
           if (probe.persisted) {
             progress('checkpoint');
-            await Promise.all(autosaves ?? []);
-            if (!saved) {
+            await wait(Promise.all(pendingWrites ?? []), 'in-flight storage writes');
+            if (viewTimer !== undefined) {
+              await wait(trackWrite(saveView()), 'the camera save');
+            }
+
+            if (!saved || injectSettledCheckpointFailure) {
               clearTimeout(saveTimer);
-              try {
-                await save();
-              } catch (error) {
+              if (injectSettledCheckpointFailure) {
+                injectSettledCheckpointFailure();
+                injectSettledCheckpointFailure = undefined;
+                saved = false;
+              }
+
+              const checkpoint = save().catch((error: unknown) => {
                 failure(error, false, undefined, true);
                 throw error;
-              }
+              });
+              await wait(trackWrite(checkpoint), 'the document checkpoint');
             }
+
+            // Collection can start during the camera or checkpoint write.
+            await wait(Promise.all(pendingWrites ?? []), 'in-flight storage writes');
           }
 
           status();
           return { kind: probe.kind, drawing: false, pendingSaves };
         }
         case 'document-hash':
-          return { kind: probe.kind, hash: await debugDocumentHash(document.nodes, document.linearBlending(), tileStore.read) };
+          return {
+            kind: probe.kind,
+            hash: await wait(debugDocumentHash(document.nodes, document.linearBlending(), tileStore.read), 'the document hash')
+          };
         case 'layer-tile-hashes':
-          return { kind: probe.kind, hashes: await debugLayerTileHashes(document.nodes, tileStore.read) };
+          return {
+            kind: probe.kind,
+            hashes: await wait(debugLayerTileHashes(document.nodes, tileStore.read), 'the layer tile hashes')
+          };
         case 'presented-pixels': {
           if (probe.rect) {
             checkPixelRect(probe.rect);
           }
 
-          await settleDebugFrame(progress);
+          await settleDebugFrame(progress, wait);
           if (!primaryAttached || !renderer?.readDebugPresented) {
             throw new Error('Attach the primary canvas before reading its pixels.');
           }
 
-          const { width, height, data } = await renderer.readDebugPresented(shownLayers(), camera, size, dpr, probe.rect);
+          const { width, height, data } = await wait(
+            renderer.readDebugPresented(shownLayers(), camera, size, dpr, probe.rect),
+            'the presented pixels'
+          );
           renderer.drawSurfaces?.(canvas);
           return { kind: probe.kind, pixels: pixelReadout({ x: probe.rect?.x ?? 0, y: probe.rect?.y ?? 0, width, height }, 4, data) };
         }
@@ -1740,15 +1780,18 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
             throw new Error(`Unknown layer "${probe.layerId}".`);
           }
 
-          return { kind: probe.kind, pixels: await debugLayerPixels(node, probe.target, tileStore.read, probe.rect) };
+          return {
+            kind: probe.kind,
+            pixels: await wait(debugLayerPixels(node, probe.target, tileStore.read, probe.rect), 'the layer pixels')
+          };
         }
         case 'inject-fault': {
           if (probe.fault === 'storage-error') {
-            if (!tileStore.injectWriteFailure) {
+            if (!tileStore.injectCheckpointFailure) {
               throw new Error('This drawing store does not support fault injection.');
             }
 
-            tileStore.injectWriteFailure();
+            injectSettledCheckpointFailure = tileStore.injectCheckpointFailure;
           } else {
             if (lost || !renderer?.injectGpuFault) {
               throw new Error('A ready WebGPU renderer is required to inject this fault.');
@@ -1756,8 +1799,8 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
 
             const reported = new Promise<void>((resolve) => (reportGpuFault = resolve));
             try {
-              await renderer.injectGpuFault(probe.fault);
-              await reported;
+              await wait(renderer.injectGpuFault(probe.fault), 'GPU fault injection');
+              await wait(reported, 'the GPU fault report');
             } finally {
               reportGpuFault = undefined;
             }
@@ -1769,7 +1812,10 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
     }
 
     /** Runs a deferred draw immediately because the timer's task might be queued behind this probe. */
-    async function settleDebugFrame(progress: (phase: DebugProbePhase) => void) {
+    async function settleDebugFrame(
+      progress: (phase: DebugProbePhase) => void,
+      wait: ReturnType<typeof debugProbeDeadline>
+    ) {
       const current = renderer;
       if (!current || lost) {
         throw new Error('The renderer is waiting for recovery.');
@@ -1779,21 +1825,21 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
         progress('draw');
         if (redraw) {
           redraw = false;
-          await draw();
+          await wait(draw(), 'the frame draw');
         } else if (renderTimer !== undefined) {
           current.drawSurfaces?.(canvas);
         }
 
         progress('overview');
-        await current.whenOverviewIdle?.();
+        await wait(current.whenOverviewIdle?.(), 'overview refinement');
       } while (redraw && !lost);
 
       progress('gpu');
       if (previousFrame) {
-        unwrapResult(await previousFrame);
+        unwrapResult(await wait(previousFrame, 'the previous GPU frame'));
       }
 
-      await current.submitted();
+      await wait(current.submitted(), 'submitted GPU work');
       if (lost) {
         throw new Error('The renderer was lost while waiting for GPU work.');
       }
@@ -1846,6 +1892,29 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
       }
     };
   });
+}
+
+/** Shares one deadline across the probe's awaits so an idle hook or device cannot pin the command queue. */
+function debugProbeDeadline(kind: DebugProbe['kind']) {
+  const timeoutMs = 15_000;
+  const expires = Date.now() + timeoutMs;
+  return async <Value>(work: Value | PromiseLike<Value>, stage: string) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const timeout = new Promise<never>((_resolve, reject) => {
+        const remaining = expires - Date.now();
+        const expire = () => reject(new Error(`Paint ${kind} probe timed out after ${timeoutMs} ms waiting for ${stage}.`));
+        if (remaining <= 0) {
+          expire();
+        } else {
+          timer = setTimeout(expire, remaining);
+        }
+      });
+      return await Promise.race([timeout, work]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
 }
 
 /** Encodes the presented view as PNG from a GPU readback; the WebGPU canvas itself cannot be read after presenting. */

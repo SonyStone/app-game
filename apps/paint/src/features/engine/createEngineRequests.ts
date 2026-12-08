@@ -28,7 +28,7 @@ export function createEngineRequests<Value>(options: {
     busy: () => waiting() > 0,
     /** Like `busy`, including requests started earlier in the current event; for synchronous guards. */
     isBusy: () => currentlyWaiting() > 0,
-    /** Number of posted requests still awaiting a reply, including callers that timed out. */
+    /** Number of posted requests still awaiting a reply, including retained requests whose callers timed out. */
     pendingCount: () => outstanding.size,
     request,
     receive,
@@ -39,12 +39,19 @@ export function createEngineRequests<Value>(options: {
    * Posts a request and resolves its reply, a timeout or a disconnection; never rejects. `post` receives the new
    * request id and reports transport failures. With a `key`, an outstanding request for the same key is joined rather
    * than posted again. `onReply` runs once for a successful reply, even one arriving after this caller timed out.
+   * A request with an abort signal is unshared and discarded when the caller aborts or times out.
    */
   async function request(
     post: (requestId: string) => Result<void, PaintError>,
-    key?: string,
-    onReply?: (value: Value) => void
+    optionsForRequest: { key?: string; onReply?: (value: Value) => void; signal?: never }
+      | { signal: AbortSignal; key?: never; onReply?: never } = {}
   ): Promise<Result<Value, PaintError>> {
+    const { key, onReply, signal } = optionsForRequest;
+    if (signal?.aborted) {
+      return err(abortedError());
+    }
+
+    let postedId: string | undefined;
     let entry = key === undefined ? undefined : [...outstanding.values()].find((item) => item.key === key);
     if (!entry) {
       const requestId = crypto.randomUUID();
@@ -58,12 +65,17 @@ export function createEngineRequests<Value>(options: {
       }
 
       entry = created;
+      postedId = requestId;
     }
 
     setWaiting(currentlyWaiting() + 1);
     try {
-      return await withTimeout(entry.reply, options.timeoutMs);
+      return await withTimeout(entry.reply, options.timeoutMs, signal);
     } finally {
+      if (signal && postedId !== undefined) {
+        outstanding.delete(postedId);
+      }
+
       setWaiting(currentlyWaiting() - 1);
     }
   }
@@ -109,16 +121,25 @@ function outstandingRequest<Value>(key: string | undefined): Outstanding<Value> 
 /** The plain result object carried by protocol replies; neverthrow results do not survive structured cloning. */
 type WireResult<Value> = { ok: true; value: Value } | { ok: false; error: string };
 
-/** Resolves the reply, or a timeout failure after `ms` without cancelling the reply. */
-function withTimeout<Value>(reply: Promise<Result<Value, PaintError>>, ms: number) {
+/** Resolves the reply or the caller's timeout or cancellation. The engine may still reply later. */
+function withTimeout<Value>(reply: Promise<Result<Value, PaintError>>, ms: number, signal?: AbortSignal) {
   return new Promise<Result<Value, PaintError>>((resolve) => {
+    const finish = (result: Result<Value, PaintError>) => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
+      resolve(result);
+    };
+    const abort = () => finish(err(abortedError()));
     const timer = setTimeout(
-      () => resolve(err(engineError('timeout', 'The drawing engine did not reply in time. Try again.'))),
+      () => finish(err(engineError('timeout', 'The drawing engine did not reply in time. Try again.'))),
       ms
     );
-    void reply.then((result) => {
-      clearTimeout(timer);
-      resolve(result);
-    });
+    if (signal?.aborted) {
+      abort();
+    } else {
+      signal?.addEventListener('abort', abort, { once: true });
+    }
+
+    void reply.then(finish);
   });
 }

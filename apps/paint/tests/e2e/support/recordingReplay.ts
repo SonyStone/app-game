@@ -19,6 +19,7 @@ export async function prepareRecordingReplay(
   await paint.waitSettled();
   if (startPaintBase64 !== undefined) {
     await page.evaluate((base64) => window.__paintDebug!.loadPaintFile(base64), startPaintBase64);
+    await paint.assertNoUnexpectedErrors();
   }
 
   return async function replayRecording() {
@@ -30,6 +31,7 @@ export async function prepareRecordingReplay(
       const { gpuErrors, errors } = debug.getTrace();
       return { documentHash, layerTileHashes, commandCount, gpuErrors, errors };
     }, recording);
+    await paint.assertNoUnexpectedErrors();
 
     return {
       documentHash: result.documentHash,

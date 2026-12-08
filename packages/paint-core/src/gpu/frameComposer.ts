@@ -1,3 +1,4 @@
+import { paintDebugEnabled } from '../paintDebugEnabled';
 import { commandBatch } from '@app-game/abr-paint/gpu/commandBatch';
 import { d, type TgpuRoot } from 'typegpu';
 import { TILE_SIZE } from '../brush';
@@ -214,7 +215,7 @@ export function createFrameComposer(
             );
         }
 
-        if (import.meta.env.DEV || import.meta.env.VITE_PAINT_DEBUG === '1') {
+        if (paintDebugEnabled) {
           capture?.(texture, encoder);
         }
       };

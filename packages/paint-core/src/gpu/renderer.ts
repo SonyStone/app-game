@@ -1,3 +1,4 @@
+import { paintDebugEnabled } from '../paintDebugEnabled';
 import type { SurfaceRecipe } from '../composition/surfaceRecipe';
 import { createSurfaces } from './surfaces';
 import type { AbrRasterSettings } from '@app-game/abr-paint/gpu/abrStamps';
@@ -200,9 +201,11 @@ async function assemblePaintRenderer(
     throw rendererError(gpuError('canvas', 'The canvas could not start WebGPU.'));
   }
 
-  const captureFrame = (import.meta.env.DEV || import.meta.env.VITE_PAINT_DEBUG === '1') && options.debugBridge;
+  const captureFrame = paintDebugEnabled && options.debugBridge;
   primaryContext.configure({
-    device, format, alphaMode: 'opaque',
+    device,
+    format,
+    alphaMode: 'opaque',
     ...(captureFrame ? { usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC } : {})
   });
   resources.keep({ destroy: () => primaryContext.unconfigure() });
@@ -649,7 +652,7 @@ async function assemblePaintRenderer(
     async submitted() {
       await device.queue.onSubmittedWorkDone();
     },
-    ...(import.meta.env.DEV || import.meta.env.VITE_PAINT_DEBUG === '1' ? {
+    ...(paintDebugEnabled ? {
       /** Presents and copies the configured primary canvas, including its WebGPU overlays, as RGBA. */
       async readDebugPresented(layers: ShownLayer[], camera: Camera, size: ViewSize, dpr: number, rect?: PixelRect) {
         const target = targets.get(canvas);

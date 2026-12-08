@@ -1,3 +1,4 @@
+import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createElementSize } from '@solid-primitives/resize-observer';
 import type { JSX } from '@solidjs/web';
@@ -88,7 +89,7 @@ export function LegoStudio(
   const [popupElement, setPopupElement] = createSignal<HTMLElement>();
   const popupSize = createElementSize(popupElement);
   const session = createPaintSession({
-    debugBridge: (import.meta.env.DEV || import.meta.env.VITE_PAINT_DEBUG === '1') && useContext(PaintDebugHost),
+    debugBridge: paintDebugEnabled && useContext(PaintDebugHost),
     panel: () => {
       const open = popup()?.popup;
 

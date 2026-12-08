@@ -1,3 +1,4 @@
+import { paintDebugEnabled } from './paintDebugEnabled';
 import { createTaskQueue, unwrapResult } from './asyncResult';
 import type { Camera } from './camera';
 import { openDrawingFolder, type DrawingFolder } from './drawingFolder';
@@ -30,15 +31,7 @@ export async function createTileStore(name: string, budget = 64 * 1048576) {
   };
   const db = await idbRequest(opening);
   db.onversionchange = () => db.close();
-  let failNextWrite = false;
-  const writeTransaction = (stores: string | string[]) => {
-    if ((import.meta.env.DEV || import.meta.env.VITE_PAINT_DEBUG === '1') && failNextWrite) {
-      failNextWrite = false;
-      throw new Error('Injected Paint storage write failure.');
-    }
-
-    return db.transaction(stores, 'readwrite');
-  };
+  let failNextCheckpoint = false;
   // A newly edited ancestor cannot already be on disk. Avoid queuing a guaranteed-miss
   // read behind an in-flight checkpoint, which would stall the next stroke's overview.
   const overviewKeys = new Set(
@@ -151,7 +144,12 @@ export async function createTileStore(name: string, budget = 64 * 1048576) {
       const storedTiles = await compressAll(dirty.map(([, entry]) => entry.pixels));
       const storedOverviews = await compressAll(derived.map(([, pixels]) => pixels));
       await new Promise<void>((resolve, reject) => {
-        const tx = writeTransaction(['tiles', 'documents', 'overviews', 'overviewIndex']);
+        if (paintDebugEnabled && checkpoint && failNextCheckpoint) {
+          failNextCheckpoint = false;
+          throw new Error('Injected Paint storage write failure.');
+        }
+
+        const tx = db.transaction(['tiles', 'documents', 'overviews', 'overviewIndex'], 'readwrite');
         dirty.forEach(([id], index) => tx.objectStore('tiles').put(storedTiles[index], id));
         derived.forEach(([key], index) => {
           const stored = storedOverviews[index]!;
@@ -294,7 +292,7 @@ export async function createTileStore(name: string, budget = 64 * 1048576) {
       .run(
         () =>
           new Promise<void>((resolve, reject) => {
-            const tx = writeTransaction('documents');
+            const tx = db.transaction('documents', 'readwrite');
             tx.objectStore('documents').put({ directory }, 'folder');
             tx.oncomplete = () => resolve();
             tx.onabort = tx.onerror = () => reject(tx.error ?? new Error('Linking the folder failed.'));
@@ -304,10 +302,10 @@ export async function createTileStore(name: string, budget = 64 * 1048576) {
   return {
     read,
     capture,
-    ...(import.meta.env.DEV || import.meta.env.VITE_PAINT_DEBUG === '1' ? {
-      /** Fails the next transaction that would modify IndexedDB, leaving its writes available to retry. */
-      injectWriteFailure() {
-        failNextWrite = true;
+    ...(paintDebugEnabled ? {
+      /** Fails the next document checkpoint and leaves its writes available to retry. */
+      injectCheckpointFailure() {
+        failNextCheckpoint = true;
       }
     } : {}),
     /** Derived pixels are content-addressed by their source versions and saved with the next checkpoint. */
@@ -348,7 +346,7 @@ export async function createTileStore(name: string, budget = 64 * 1048576) {
       const task = queue.run(
         () =>
           new Promise<void>((resolve, reject) => {
-            const tx = writeTransaction('documents');
+            const tx = db.transaction('documents', 'readwrite');
             tx.objectStore('documents').put(snapshotView(camera), 'view');
             tx.oncomplete = () => resolve();
             tx.onabort = tx.onerror = () => reject(tx.error ?? new Error('Saving the view failed.'));
@@ -397,7 +395,7 @@ export async function createTileStore(name: string, budget = 64 * 1048576) {
               }
             }
 
-            const tx = writeTransaction(['tiles', 'documents', 'overviews', 'overviewIndex']);
+            const tx = db.transaction(['tiles', 'documents', 'overviews', 'overviewIndex'], 'readwrite');
             const metadata = tx.objectStore('overviewIndex').getAll();
             const keys = tx.objectStore('overviewIndex').getAllKeys();
             const current = tx.objectStore('documents').get('current');
@@ -513,7 +511,7 @@ export async function createTileStore(name: string, budget = 64 * 1048576) {
           }
 
           await new Promise<void>((resolve, reject) => {
-            const tx = writeTransaction(['tiles', 'documents']);
+            const tx = db.transaction(['tiles', 'documents'], 'readwrite');
             for (const [id, stored] of copies) tx.objectStore('tiles').put(stored, id);
             tx.objectStore('documents').delete('folder');
             tx.oncomplete = () => resolve();
