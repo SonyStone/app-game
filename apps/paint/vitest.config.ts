@@ -12,7 +12,7 @@ export default defineConfig({
   resolve: { conditions: ['development', 'browser'] },
   test: {
     environment: 'node',
-    setupFiles: [fileURLToPath(import.meta.resolve('@testing-library/jest-dom/vitest'))],
+    setupFiles: [fileURLToPath(import.meta.resolve('@testing-library/jest-dom/vitest')), './tests/unit/setup.ts'],
     include: ['src/**/*.test.{ts,tsx}']
   }
 });

@@ -67,10 +67,10 @@ export async function openParts(tab) {
 export async function storeBoard(tab, version, panels, kits) {
   await tab.evaluate(
     ({ version, panels, kits }) => {
-      localStorage.setItem('paint.lego', JSON.stringify({ version, board: { panels } }));
-      localStorage.setItem('paint.lego.workspaces', JSON.stringify({ version: 1, active: 'custom' }));
+      localStorage.setItem('paint:workspace.board', JSON.stringify({ version, board: { panels } }));
+      localStorage.setItem('paint:workspace.choice', JSON.stringify({ version: 1, active: 'custom' }));
       if (kits) {
-        localStorage.setItem('paint.lego.kits', JSON.stringify({ version, kits }));
+        localStorage.setItem('paint:workspace.kits', JSON.stringify({ version, kits }));
       }
     },
     { version, panels, kits }
@@ -88,6 +88,6 @@ export async function catalogTile(dialog, title) {
   return tile;
 }
 
-/** Makes the Custom workspace, whose board is `paint.lego`, the one shown. Runs in the page. */
+/** Makes the Custom workspace, whose board is `workspace.board`, the one shown. Runs in the page. */
 export const showCustomBoard = () =>
-  localStorage.setItem('paint.lego.workspaces', JSON.stringify({ version: 1, active: 'custom' }));
+  localStorage.setItem('paint:workspace.choice', JSON.stringify({ version: 1, active: 'custom' }));

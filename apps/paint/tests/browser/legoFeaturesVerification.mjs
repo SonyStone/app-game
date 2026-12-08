@@ -30,7 +30,7 @@ export async function verifyLegoFeatures(browser, url, output) {
         await page.evaluate(() => ({
           ...window.__paintDebug?.getTrace(),
           state: window.__paintDebug?.getState(),
-          board: JSON.parse(localStorage.getItem('paint.lego'))
+          board: JSON.parse(localStorage.getItem('paint:workspace.board'))
         })),
         null,
         2
@@ -67,7 +67,7 @@ async function verifyControls(page, context, url, output) {
     await expect(placed).toHaveCount(previous + 1);
   }
   await page.screenshot({ path: `${output}/features-placed-from-box.png` });
-  const board = await page.evaluate(() => JSON.parse(localStorage.getItem('paint.lego')).board);
+  const board = await page.evaluate(() => JSON.parse(localStorage.getItem('paint:workspace.board')).board);
   const added = Object.fromEntries(
     ['symmetry', 'quickshape', 'pressure'].map((id) => [
       id,
@@ -189,7 +189,7 @@ async function verifyControls(page, context, url, output) {
       await page.evaluate(() => ({
         ...window.__paintDebug.getTrace(),
         state: window.__paintDebug.getState(),
-        board: JSON.parse(localStorage.getItem('paint.lego'))
+        board: JSON.parse(localStorage.getItem('paint:workspace.board'))
       })),
       null,
       2
@@ -214,9 +214,9 @@ async function verifyNumberTiles(page, url, output) {
     const kit = createKits()
       .kits()
       .find((kit) => kit.id === 'ready:desktop-color');
-    localStorage.setItem('paint.lego.workspaces', JSON.stringify({ version: 1, active: 'custom' }));
+    localStorage.setItem('paint:workspace.choice', JSON.stringify({ version: 1, active: 'custom' }));
     localStorage.setItem(
-      'paint.lego',
+      'paint:workspace.board',
       JSON.stringify({
         version: 3,
         board: {
@@ -264,9 +264,9 @@ async function verifyLayers(page, context, url, output) {
   await page.evaluate(async (optionsPanel) => {
     const { layersKit } = await import('/src/variants/lego/layersKit.ts');
     const part = (id, kind, column = 0) => ({ id, kind, cell: { column, row: 0 }, span: { columns: 2, rows: 1 } });
-    localStorage.setItem('paint.lego.workspaces', JSON.stringify({ version: 1, active: 'custom' }));
+    localStorage.setItem('paint:workspace.choice', JSON.stringify({ version: 1, active: 'custom' }));
     localStorage.setItem(
-      'paint.lego',
+      'paint:workspace.board',
       JSON.stringify({
         version: 3,
         board: {
@@ -567,7 +567,7 @@ async function verifyLayers(page, context, url, output) {
   await page.mouse.up();
   await box.waitFor({ state: 'detached' });
   const placedLayers = await page.evaluate(() =>
-    JSON.parse(localStorage.getItem('paint.lego')).board.panels.find(
+    JSON.parse(localStorage.getItem('paint:workspace.board')).board.panels.find(
       (panel) => panel.floating && !['layers-panel', 'layers-two-panel'].includes(panel.id)
     )
   );
@@ -619,7 +619,7 @@ async function verifyLayers(page, context, url, output) {
     .poll(() =>
       page.evaluate(
         (id) =>
-          JSON.parse(localStorage.getItem('paint.lego'))
+          JSON.parse(localStorage.getItem('paint:workspace.board'))
             .board.panels.flatMap((panel) => panel.parts)
             .find((part) => part.id === id)?.span.columns,
         addId
@@ -747,9 +747,9 @@ async function verifySymmetrySizes(page, url, output) {
     { columns: 3, rows: 2 }
   ];
   await page.evaluate((spans) => {
-    localStorage.setItem('paint.lego.workspaces', JSON.stringify({ version: 1, active: 'custom' }));
+    localStorage.setItem('paint:workspace.choice', JSON.stringify({ version: 1, active: 'custom' }));
     localStorage.setItem(
-      'paint.lego',
+      'paint:workspace.board',
       JSON.stringify({
         version: 2,
         board: {

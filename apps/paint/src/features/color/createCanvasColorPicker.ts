@@ -6,6 +6,7 @@ import { createEffect, createSignal, getOwner, isDisposed, type Accessor } from 
 import { createImmediateSignal } from '../../shared/createImmediateSignal';
 import { createStoredSettings } from '../../shared/createStoredSettings';
 import type { PaintError } from '../../shared/errors';
+import { jsonSetting, settingsKeys } from '../../shared/settings/settingsStore';
 
 /**
  * Picks the foreground color from the canvas: Alt/Option-press with a painting tool, as in Photoshop, or the next
@@ -185,11 +186,11 @@ const loupeSide = 11;
 
 /**
  * What the color picker samples: the view with all layers and the paper, or the active layer only, averaged over 1, 3
- * or 5 pixels per side. Persisted in `localStorage`; storage failures keep the choice for this session.
+ * or 5 pixels per side. Remembered on this device; storage failures keep the choice for this session.
  */
 export function createColorPickerSettings() {
   // A pick in the same event as a change already uses the new settings.
-  const { current: stored, update } = createStoredSettings(settingsKey, read());
+  const { current: stored, update } = createStoredSettings(entry);
 
   return {
     /** `view` samples what is shown, `layer` the active layer's paint. */
@@ -202,16 +203,12 @@ export function createColorPickerSettings() {
   };
 }
 
-function read(): Omit<ColorSample, 'exact'> {
-  try {
-    const stored = JSON.parse(localStorage.getItem(settingsKey) ?? '{}') as Partial<ColorSample>;
-    return {
-      source: stored.source === 'layer' ? 'layer' : 'view',
-      size: stored.size === 3 || stored.size === 5 ? stored.size : 1
-    };
-  } catch {
-    return { source: 'view', size: 1 };
-  }
+function read(parsed: unknown): Omit<ColorSample, 'exact'> {
+  const stored = parsed as Partial<ColorSample>;
+  return {
+    source: stored.source === 'layer' ? 'layer' : 'view',
+    size: stored.size === 3 || stored.size === 5 ? stored.size : 1
+  };
 }
 
-const settingsKey = 'paint.colorPicker';
+const entry = jsonSetting(settingsKeys.prefs.colorPicker, { source: 'view', size: 1 }, read);

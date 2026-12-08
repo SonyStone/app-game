@@ -1,12 +1,13 @@
 import { createImmediateSignal } from '../../shared/createImmediateSignal';
+import { jsonSetting, settingsKeys, settingsStore } from '../../shared/settings/settingsStore';
 
 /**
- * Which of the session's floating windows are open and where, remembered in `localStorage` for every variant: a
+ * Which of the session's floating windows are open and where, remembered on this device for every variant: a
  * window opened in one variant is open in the next, at the same place. `PaintEditor` shows them over the variant's
  * UI; a variant only opens them, from wherever its menus are. Storage failures keep the windows for this page.
  */
 export function createSessionWindows() {
-  const [, setStored, stored] = createImmediateSignal(read());
+  const [, setStored, stored] = createImmediateSignal(settingsStore.read(entry));
 
   return {
     isOpen: (id: SessionWindowId) => stored()[id]?.open ?? false,
@@ -28,11 +29,7 @@ export function createSessionWindows() {
       return;
     }
 
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(next));
-    } catch {
-      // Keep the windows for this page.
-    }
+    settingsStore.write(entry, next);
   }
 }
 
@@ -63,30 +60,25 @@ function defaultPosition(id: SessionWindowId) {
   }
 }
 
-function read(): Partial<Record<SessionWindowId, WindowState>> {
-  try {
-    const stored: unknown = JSON.parse(localStorage.getItem(storageKey) ?? '{}');
-    const windows: Partial<Record<SessionWindowId, WindowState>> = {};
-    for (const id of ['palette', 'pen', 'pressure', 'local-undo'] as const) {
-      const value = (stored as Record<string, unknown> | null)?.[id] as Partial<WindowState> | undefined;
-      if (typeof value?.open !== 'boolean') {
-        continue;
-      }
-
-      const position = value.position;
-      windows[id] =
-        typeof position?.x === 'number' &&
-        typeof position.y === 'number' &&
-        Number.isFinite(position.x) &&
-        Number.isFinite(position.y)
-          ? { open: value.open, position: { x: position.x, y: position.y } }
-          : { open: value.open };
+function read(stored: unknown): Partial<Record<SessionWindowId, WindowState>> {
+  const windows: Partial<Record<SessionWindowId, WindowState>> = {};
+  for (const id of ['palette', 'pen', 'pressure', 'local-undo'] as const) {
+    const value = (stored as Record<string, unknown> | null)?.[id] as Partial<WindowState> | undefined;
+    if (typeof value?.open !== 'boolean') {
+      continue;
     }
 
-    return windows;
-  } catch {
-    return {};
+    const position = value.position;
+    windows[id] =
+      typeof position?.x === 'number' &&
+      typeof position.y === 'number' &&
+      Number.isFinite(position.x) &&
+      Number.isFinite(position.y)
+        ? { open: value.open, position: { x: position.x, y: position.y } }
+        : { open: value.open };
   }
+
+  return windows;
 }
 
-const storageKey = 'paint.windows';
+const entry = jsonSetting(settingsKeys.prefs.windows, {}, read);

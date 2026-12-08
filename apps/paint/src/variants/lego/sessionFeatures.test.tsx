@@ -5,7 +5,10 @@ import { ok } from 'neverthrow';
 import { flush } from 'solid-js';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import type { EngineHandlers, EngineInit, ExecutionMode } from '../../features/engine/openPaintTransport';
+import { settingsKeys, settingsStorageName } from '../../shared/settings/settingsStore';
 import { LegoStudio } from './LegoStudio';
+
+const windowsStorageName = settingsStorageName(settingsKeys.prefs.windows);
 
 const transports = vi.hoisted(() => ({ opened: [] as FakeTransport[] }));
 vi.mock('../../features/engine/openPaintTransport', () => ({
@@ -112,7 +115,7 @@ it('gets palm rejection, pen hover, the move to a new tab and the storage lock f
 
 it('shows the session windows over its UI', async () => {
   // Windows opened in another editor stay open.
-  localStorage.setItem('paint.windows', JSON.stringify({ palette: { open: true }, pen: { open: true } }));
+  localStorage.setItem(windowsStorageName, JSON.stringify({ palette: { open: true }, pen: { open: true } }));
   dispose = render(() => <LegoStudio />, document.body);
   flush();
 
@@ -127,7 +130,7 @@ it('shows the session windows over its UI', async () => {
   [...pen!.querySelectorAll('button')].find((button) => button.textContent === 'Calibrate…')!.click();
   flush();
   expect(document.querySelector('[role="dialog"][aria-label="Pen pressure"]')).toBeTruthy();
-  expect(JSON.parse(localStorage.getItem('paint.windows')!)).toMatchObject({ pressure: { open: true } });
+  expect(JSON.parse(localStorage.getItem(windowsStorageName)!)).toMatchObject({ pressure: { open: true } });
   document.querySelector<HTMLButtonElement>('button[aria-label="Close Pen pressure"]')!.click();
   flush();
   expect(document.querySelector('[role="dialog"][aria-label="Pen pressure"]')).toBeNull();
@@ -135,7 +138,7 @@ it('shows the session windows over its UI', async () => {
   pen!.querySelector<HTMLButtonElement>('button[aria-label="Close Pen"]')!.click();
   flush();
   expect(document.querySelector('[role="dialog"][aria-label="Pen"]')).toBeNull();
-  expect(JSON.parse(localStorage.getItem('paint.windows')!)).toMatchObject({ pen: { open: false } });
+  expect(JSON.parse(localStorage.getItem(windowsStorageName)!)).toMatchObject({ pen: { open: false } });
 });
 
 it('turns a stroke held at its end into a shape', async () => {

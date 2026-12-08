@@ -1,13 +1,14 @@
 import { createSignal } from 'solid-js';
 import { z } from 'zod';
 import { createImmediateSignal } from '../../shared/createImmediateSignal';
+import { settingsKeys } from '../../shared/settings/settingsStore';
 import { pruneOwned, type Board } from './board';
 import { createPartStorage, migrateParts, migrateWindows, storedPanel } from './partStorage';
 import { swatchPanelParts } from './swatchPanelParts';
 
 /**
- * A LEGO board on this device, kept in `localStorage` under `key` (`paint.lego`, the user's own board, by default);
- * missing or hard-corrupt storage starts from `original` (`defaultBoard` by default) after backing up corrupt data
+ * A LEGO board remembered on this device under `key` (the user's own board by default).
+ * Missing or hard-corrupt storage starts from `original` (`defaultBoard` by default) after backing up corrupt data
  * and telling `onSavingError` where. Malformed panels and parts remain on the board with safe stand-ins for the
  * fields this version cannot read, and those fields are stored back as they were. Storage failures keep the board until the page closes. `onSavingError`
  * reports refused or failed saves.
@@ -18,7 +19,7 @@ import { swatchPanelParts } from './swatchPanelParts';
 export function createBoard(
   onSavingError?: (message: string) => void,
   {
-    key = 'paint.lego',
+    key = settingsKeys.workspace.board,
     original = defaultBoard,
     builtIn = false
   }: { key?: string; original?: Board; builtIn?: boolean } = {}

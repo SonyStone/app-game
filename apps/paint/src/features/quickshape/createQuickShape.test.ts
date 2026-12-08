@@ -4,7 +4,10 @@ import { defaultCamera } from '@app-game/paint-core/camera';
 import type { PaintCommand } from '@app-game/paint-core/protocol';
 import { createRoot, flush } from 'solid-js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { settingsKeys, settingsStorageName } from '../../shared/settings/settingsStore';
 import { createQuickShape } from './createQuickShape';
+
+const quickShapeStorageName = settingsStorageName(settingsKeys.prefs.quickShape);
 
 let frames: (() => void)[] = [];
 beforeEach(() => {
@@ -95,7 +98,7 @@ it('stops sending once cancelled, and leaves strokes alone when disabled, too sm
   expect(quickShape.settings()).toEqual({ enabled: false, delay: 1500 });
   expect(quickShape.strokeHold.delay()).toBe(1500);
   expect(quickShape.strokeHold.hold(line(0, 0, 200, 0))).toBeUndefined();
-  expect(JSON.parse(localStorage.getItem('paint.quickShape')!)).toEqual({ enabled: false, delay: 1500 });
+  expect(JSON.parse(localStorage.getItem(quickShapeStorageName)!)).toEqual({ enabled: false, delay: 1500 });
   expect(sent).toHaveLength(1);
   dispose();
 });

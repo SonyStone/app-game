@@ -2,6 +2,7 @@
 import { render } from '@solidjs/web';
 import { createMemo, createRoot, createSignal, flush, Show } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
+import { settingsKeys, settingsStorageName } from '../../shared/settings/settingsStore';
 import { partData, type Part } from './board';
 import { createBoard } from './createBoard';
 import { createKits } from './kits';
@@ -11,6 +12,10 @@ import { PartFrame } from './PartFrame';
 import { kindLabel } from './parts';
 import { KitTile } from './PartsTray';
 import { createTestServices } from './testServices';
+
+const recentColorsStorageName = settingsStorageName(settingsKeys.prefs.recentColors);
+const boardStorageName = settingsStorageName(settingsKeys.workspace.board);
+const kitsStorageName = settingsStorageName(settingsKeys.workspace.kits);
 
 const disposers: (() => void)[] = [];
 afterEach(() => {
@@ -129,9 +134,9 @@ it('remembers a settled color after its number field echoes input live', () => {
   const input = document.querySelector('input')!;
   pointer(input, 'pointerdown', 0);
   pointer(input, 'pointermove', 20);
-  expect(localStorage.getItem('paint.recentColors')).toBeNull();
+  expect(localStorage.getItem(recentColorsStorageName)).toBeNull();
   pointer(input, 'pointerup', 20);
-  expect(JSON.parse(localStorage.getItem('paint.recentColors')!)).toEqual([services.color.value()]);
+  expect(JSON.parse(localStorage.getItem(recentColorsStorageName)!)).toEqual([services.color.value()]);
 });
 
 it.each(['knob', 'slider', 'number'] as const)('restores the exact brush opacity when a %s loses capture', (look) => {
@@ -160,8 +165,8 @@ it('renders future kinds loaded from both board and kit storage without halting 
     cell: { column: 0, row: 0 },
     span: { columns: 1, rows: 1 }
   }));
-  localStorage.setItem('paint.lego', JSON.stringify({ panels: [{ id: 'panel', at: { x: 0, y: 0 }, parts }] }));
-  localStorage.setItem('paint.lego.kits', JSON.stringify([{ id: 'saved', name: 'Saved', parts, owned: [] }]));
+  localStorage.setItem(boardStorageName, JSON.stringify({ panels: [{ id: 'panel', at: { x: 0, y: 0 }, parts }] }));
+  localStorage.setItem(kitsStorageName, JSON.stringify([{ id: 'saved', name: 'Saved', parts, owned: [] }]));
   const board = owned(createBoard);
   const kits = owned(createKits);
   const { services, setBrush } = fakeServices();
@@ -186,7 +191,7 @@ it('returns a plain label for inherited color ids', () => {
 
 it('shows opaque kits as broken and only offers deletion, preserving records until removed', () => {
   const records = [{ id: 'bad', name: 'Broken kit', parts: 'future shape', owned: [] }, null];
-  localStorage.setItem('paint.lego.kits', JSON.stringify({ version: 2, kits: records }));
+  localStorage.setItem(kitsStorageName, JSON.stringify({ version: 2, kits: records }));
   const kits = owned(createKits);
   const lift = vi.fn();
 
@@ -205,10 +210,10 @@ it('shows opaque kits as broken and only offers deletion, preserving records unt
   }
 
   expect(lift).not.toHaveBeenCalled();
-  expect(JSON.parse(localStorage.getItem('paint.lego.kits')!).kits).toEqual(records);
+  expect(JSON.parse(localStorage.getItem(kitsStorageName)!).kits).toEqual(records);
   document.querySelector<HTMLButtonElement>('[aria-label="Delete kit Broken kit"]')!.click();
   flush();
-  expect(JSON.parse(localStorage.getItem('paint.lego.kits')!).kits).toEqual([null]);
+  expect(JSON.parse(localStorage.getItem(kitsStorageName)!).kits).toEqual([null]);
 });
 
 it('hides the look chooser for an invalid value record', () => {
@@ -225,7 +230,7 @@ it('hides the look chooser for an invalid value record', () => {
 
 it('renders and runs a healthy action after dropping malformed optional looks', () => {
   localStorage.setItem(
-    'paint.lego',
+    boardStorageName,
     JSON.stringify({
       panels: [
         {
@@ -306,7 +311,7 @@ function TestPart(props: Parameters<typeof PartFrame>[0] & { services: LegoServi
 
 it('cancels a kit rename with Escape without closing the dialog or keeping the typed name', () => {
   localStorage.setItem(
-    'paint.lego.kits',
+    kitsStorageName,
     JSON.stringify({
       version: 5,
       kits: [

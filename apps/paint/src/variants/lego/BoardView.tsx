@@ -2,6 +2,7 @@ import { createEventListener } from '@solid-primitives/event-listener';
 import { createElementSize } from '@solid-primitives/resize-observer';
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js';
 import type { PaintSession } from '../../features/session';
+import { jsonSetting, settingsKeys, settingsStore, textSetting } from '../../shared/settings/settingsStore';
 import { PickerScale } from '../../shared/ui/createPickerPixels';
 import { SketchIcon } from '../../shared/ui/SketchIcon';
 import {
@@ -131,17 +132,13 @@ export function BoardView(props: {
     return new Set<string>();
   });
   /** Whether the edit mode's hint still shows; it goes for good once something is selected. */
-  const [hinted, setHinted] = createSignal(readHinted());
+  const [hinted, setHinted] = createSignal(settingsStore.read(editHintSeen));
   createEffect(
     () => !hinted() && selected().size > 0,
     (learned) => {
       if (learned) {
         setHinted(true);
-        try {
-          localStorage.setItem(hintKey, '1');
-        } catch {
-          // The hint shows again on the next visit.
-        }
+        settingsStore.write(editHintSeen, true);
       }
     }
   );
@@ -1206,7 +1203,7 @@ export function BoardView(props: {
     const size = view();
     const area = safeArea(grid.pitch(), props.board.latest(), size, true, partStretch);
     const bar = editBarSize();
-    const kept = readEditBarAt();
+    const kept = settingsStore.read(editBarPosition);
     if (kept) {
       return clampEditBar({ x: kept.x * size.width, y: kept.y * size.height }, bar, area);
     }
@@ -1261,7 +1258,7 @@ export function BoardView(props: {
       const left = editBarPos();
       const size = view();
       if (left && size.width > 0 && size.height > 0) {
-        keepEditBarAt({ x: left.x / size.width, y: left.y / size.height });
+        settingsStore.write(editBarPosition, { x: left.x / size.width, y: left.y / size.height });
       }
     };
     const cleanup = () => {
@@ -1967,45 +1964,22 @@ function pointerTarget(entries: ReturnType<typeof visiblePanels>, pointer: Point
 }
 
 /** Whether the edit mode's hint was learned on this device. */
-function readHinted() {
-  try {
-    return localStorage.getItem(hintKey) === '1';
-  } catch {
-    return false;
-  }
-}
-
-const hintKey = 'paint.lego.hinted';
+const editHintSeen = textSetting(settingsKeys.workspace.editHintSeen, false, (raw) => raw === '1', (seen) => seen ? '1' : '0');
 
 /**
- * Where the user last left the Edit bar, as fractions of the view, kept on the device: the bar comes back there the
- * next time editing starts, shifted into the view if it no longer fits. Absent until the bar is first moved.
+ * Where the user last left the Edit bar, as fractions of the view. When the bar comes back, it shifts into the view
+ * if it no longer fits. Absent until the bar is first moved.
  */
-const editBarKey = 'paint.lego.editBar';
-
-function readEditBarAt(): Point | undefined {
-  try {
-    const stored: unknown = JSON.parse(localStorage.getItem(editBarKey) ?? 'null');
-    if (stored && typeof stored === 'object' && 'x' in stored && 'y' in stored) {
-      const { x, y } = stored;
-      return typeof x === 'number' && typeof y === 'number' && Number.isFinite(x) && Number.isFinite(y)
-        ? { x, y }
-        : undefined;
+const editBarPosition = jsonSetting<Point | undefined>(settingsKeys.workspace.editBar, undefined, (stored) => {
+  if (stored && typeof stored === 'object' && 'x' in stored && 'y' in stored) {
+    const { x, y } = stored;
+    if (typeof x === 'number' && typeof y === 'number' && Number.isFinite(x) && Number.isFinite(y)) {
+      return { x, y };
     }
-  } catch {
-    // Unreadable: the bar takes a free spot.
   }
 
   return undefined;
-}
-
-function keepEditBarAt(at: Point) {
-  try {
-    localStorage.setItem(editBarKey, JSON.stringify(at));
-  } catch {
-    // Storage refused: the place lasts until editing ends.
-  }
-}
+});
 
 /**
  * Where a copy of a block of `span` whose cell (0, 0) lies at `origin` goes, as a panel's `at` in a view of `view`

@@ -2,10 +2,11 @@ import type { Point } from '@app-game/paint-core/camera';
 import type { PaintCommand } from '@app-game/paint-core/protocol';
 import { createSignal } from 'solid-js';
 import { fillEdit, type FillCommand } from './fillEdit';
+import { jsonSetting, settingsKeys, settingsStore } from '../../shared/settings/settingsStore';
 
 /**
  * The UI half of the bucket fill, whose engine half is `fillEdit` in the drawing engine's recipe: fill settings,
- * remembered in `localStorage`, and the canvas contact that fills. A contact with a pen or mouse fills at its point;
+ * remembered on this device, and the canvas contact that fills. A contact with a pen or mouse fills at its point;
  * touch keeps navigating, and Alt/Option is left to color picking.
  */
 export function createFill(options: {
@@ -19,7 +20,7 @@ export function createFill(options: {
   canFill: () => boolean;
   send: (command: Extract<PaintCommand, { type: 'edit' }>) => void;
 }) {
-  const [settings, setSettings] = createSignal<FillSettings>(readSettings());
+  const [settings, setSettings] = createSignal<FillSettings>(settingsStore.read(entry));
 
   return {
     settings,
@@ -27,11 +28,7 @@ export function createFill(options: {
     update(patch: Partial<FillSettings>) {
       const next = { ...settings(), ...patch };
       setSettings(next);
-      try {
-        localStorage.setItem(storageKey, JSON.stringify(next));
-      } catch {
-        // Settings are a convenience; keep them for this page.
-      }
+      settingsStore.write(entry, next);
     },
     canvasAction: {
       enabled: (event: Pick<PointerEvent, 'altKey' | 'pointerType'>) =>
@@ -48,8 +45,6 @@ export function createFill(options: {
 /** Fill settings chosen in the fill panel. */
 export type FillSettings = Pick<FillCommand, 'tolerance' | 'expand' | 'gap' | 'antialias' | 'opacity' | 'source'>;
 
-const storageKey = 'paint.fill';
-
 const defaultSettings: FillSettings = {
   tolerance: 32,
   expand: 1,
@@ -60,24 +55,21 @@ const defaultSettings: FillSettings = {
 };
 
 /** Stored settings, with defaults for missing or invalid values. */
-function readSettings(): FillSettings {
-  try {
-    const stored: unknown = JSON.parse(localStorage.getItem(storageKey) ?? '{}');
-    const record = typeof stored === 'object' && stored !== null ? (stored as Record<string, unknown>) : {};
-    const integer = (value: unknown, max: number, fallback: number) =>
-      Number.isInteger(value) && (value as number) >= 0 && (value as number) <= max ? (value as number) : fallback;
-    return {
-      tolerance: integer(record.tolerance, 255, defaultSettings.tolerance),
-      expand: integer(record.expand, 32, defaultSettings.expand),
-      gap: integer(record.gap, 16, defaultSettings.gap),
-      antialias: typeof record.antialias === 'boolean' ? record.antialias : defaultSettings.antialias,
-      opacity:
-        typeof record.opacity === 'number' && record.opacity >= 0 && record.opacity <= 1
-          ? record.opacity
-          : defaultSettings.opacity,
-      source: record.source === 'layer' ? 'layer' : 'all'
-    };
-  } catch {
-    return defaultSettings;
-  }
+function readSettings(stored: unknown): FillSettings {
+  const record = typeof stored === 'object' && stored !== null ? (stored as Record<string, unknown>) : {};
+  const integer = (value: unknown, max: number, fallback: number) =>
+    Number.isInteger(value) && (value as number) >= 0 && (value as number) <= max ? (value as number) : fallback;
+  return {
+    tolerance: integer(record.tolerance, 255, defaultSettings.tolerance),
+    expand: integer(record.expand, 32, defaultSettings.expand),
+    gap: integer(record.gap, 16, defaultSettings.gap),
+    antialias: typeof record.antialias === 'boolean' ? record.antialias : defaultSettings.antialias,
+    opacity:
+      typeof record.opacity === 'number' && record.opacity >= 0 && record.opacity <= 1
+        ? record.opacity
+        : defaultSettings.opacity,
+    source: record.source === 'layer' ? 'layer' : 'all'
+  };
 }
+
+const entry = jsonSetting(settingsKeys.prefs.fill, defaultSettings, readSettings);

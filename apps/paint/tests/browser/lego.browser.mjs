@@ -42,7 +42,23 @@ try {
     }
   });
 
+  // Seed legacy storage before the editor's first read in this context.
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem('legacy-recents-seeded') === null) {
+      localStorage.setItem('paint.recentColors', '["#c4463a"]');
+      sessionStorage.setItem('legacy-recents-seeded', '1');
+    }
+  });
   await openStudio(page, url);
+  assert.deepEqual(
+    await page.evaluate(() => [
+      localStorage.getItem('paint.recentColors'),
+      localStorage.getItem('paint:prefs.recentColors'),
+      localStorage.getItem('paint:settings:version')
+    ]),
+    [null, '["#c4463a"]', '1'],
+    'legacy recents migrate on the first visit'
+  );
   errors.length = 0;
 
   // Registry metadata automatically brings newly registered kinds and looks into this layout check.
@@ -255,7 +271,7 @@ async function openStudio(tab, url) {
 async function seed(tab, parts, sharedPreview = true) {
   await storeBoard(tab, 5, [{ id: 'matrix', at: { x: 0.01, y: 0.02 }, parts }]);
   await tab.evaluate(() =>
-    localStorage.setItem('paint.recentColors', JSON.stringify(['#c4463a', '#3d6a8c', '#e6b93d']))
+    localStorage.setItem('paint:prefs.recentColors', JSON.stringify(['#c4463a', '#3d6a8c', '#e6b93d']))
   );
   await tab.reload();
   await tab.locator(`[data-part="${parts.at(-1).id}"]`).waitFor();

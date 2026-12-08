@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { createRoot, createSignal, flush } from 'solid-js';
 import { afterEach, expect, it } from 'vitest';
+import { settingsKeys, settingsStorageName } from '../../shared/settings/settingsStore';
 import { createRecentPresets } from './createRecentPresets';
+
+const recentPresetsStorageName = settingsStorageName(settingsKeys.prefs.recentPresets);
 
 afterEach(() => {
   localStorage.clear();
@@ -28,7 +31,7 @@ it('lists the most recently used presets other than the current one, skipping de
 });
 
 it('starts empty when storage holds something else', () => {
-  localStorage.setItem('paint.recentPresets', '{broken');
+  localStorage.setItem(recentPresetsStorageName, '{broken');
   const { recents, dispose } = setup(new Set());
   expect(recents.recent(3)).toEqual([]);
   dispose();
