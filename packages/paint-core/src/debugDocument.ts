@@ -4,38 +4,17 @@ import type { DocumentNode } from './document';
 import { tileCoordinates } from './gpu/tileTextures';
 import { maskCoverage } from './layerMask';
 import { toBase64 } from './storage';
-import { tileHasAlpha, unpackTile, type TileData } from './tilePixels';
+import { documentHash, readLayerTileHashes } from './tileHash';
+import { unpackTile, type TileData } from './tilePixels';
 
-/** Hashes ordered layer metadata and tiles. Folder links use layer positions for reproducibility across new sessions. */
+/** Hashes tree and plane content across sessions. The legacy probe has no active-target input. */
 export async function debugDocumentHash(nodes: readonly DocumentNode[], linear: boolean, read: ReadTile) {
-  const positions = new Map(nodes.map((node, index) => [node.id, index]));
-  const hashes = await debugLayerTileHashes(nodes, read);
-  const layers = nodes.map((node) => [
-    node.parentId === undefined ? null : positions.get(node.parentId),
-    node.kind ?? 'raster', node.name, node.visible, node.opacity, node.blend, !!node.clipping,
-    node.kind !== 'group' && !!node.alphaLock,
-    node.kind === 'group' ? null : Object.entries(hashes[node.id]!),
-    node.mask
-      ? [node.mask.outside, node.mask.enabled, node.mask.linked, node.mask.inverted, Object.entries(hashes[node.mask.id]!)]
-      : null
-  ]);
-  return hashBytes(new TextEncoder().encode(JSON.stringify([linear, layers])));
+  return documentHash({ nodes, linearBlending: linear, activeId: null, maskTarget: false }, read);
 }
 
 /** Hashes canonical RGBA and stored mask coverage by plane ID and sorted tile key. Implicit tiles are omitted. */
 export async function debugLayerTileHashes(nodes: readonly DocumentNode[], read: ReadTile): Promise<LayerTileHashes> {
-  const entries: [string, Record<string, string>][] = [];
-  for (const node of nodes) {
-    if (node.kind !== 'group') {
-      entries.push([node.id, await hashPlane(node.tiles, read)]);
-    }
-
-    if (node.mask) {
-      entries.push([node.mask.id, await hashPlane(node.mask.tiles, read, node.mask.outside)]);
-    }
-  }
-
-  return Object.fromEntries(entries);
+  return readLayerTileHashes(nodes, read);
 }
 
 /** Reads premultiplied RGBA or stored mask coverage in document pixels, defaulting to the occupied pixel bounds. */
@@ -105,40 +84,6 @@ export function checkPixelRect({ x, y, width, height }: PixelRect) {
 }
 
 type ReadTile = (tile: TileData) => Promise<Uint8Array>;
-
-async function hashPlane(tiles: Map<string, TileData>, read: ReadTile, outside?: number) {
-  const entries: [string, string][] = [];
-  for (const key of [...tiles.keys()].sort()) {
-    const tile = await read(tiles.get(key)!);
-    if (outside === undefined) {
-      if (tileHasAlpha(tile)) {
-        entries.push([key, hashBytes(unpackTile(tile), true)]);
-      }
-    } else {
-      const coverage = maskCoverage(tile, outside);
-      if (coverage.some((value) => value !== outside)) {
-        entries.push([key, hashBytes(coverage)]);
-      }
-    }
-  }
-
-  return Object.fromEntries(entries);
-}
-
-/** FNV-1a-64 using two 32-bit words and exact intermediate arithmetic. */
-function hashBytes(bytes: Uint8Array, rgba = false) {
-  let high = 0xcbf29ce4;
-  let low = 0x84222325;
-  for (let index = 0; index < bytes.length; index++) {
-    const byte = rgba && bytes[index | 3] === 0 ? 0 : bytes[index]!;
-    const word = (low ^ byte) >>> 0;
-    const product = word * 435;
-    high = (Math.imul(high, 435) + (word << 8) + Math.floor(product / 0x1_0000_0000)) >>> 0;
-    low = product >>> 0;
-  }
-
-  return high.toString(16).padStart(8, '0') + low.toString(16).padStart(8, '0');
-}
 
 async function planeBounds(
   tiles: Map<string, TileData>,
