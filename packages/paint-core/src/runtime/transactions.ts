@@ -217,6 +217,8 @@ function interruptionPolicy({ kind, onInterrupt }: EditTransaction, reason: Edit
     case 'png':
     case 'psd':
     case 'pick-color':
+    // Feature data (symmetry, frames) is saved with the drawing but is not document content: it leaves previews open.
+    case 'feature':
       return kind === 'stroke' ? onInterrupt : undefined;
     case 'stale-preview':
       return kind === 'edit' ? 'rollback' : undefined;
