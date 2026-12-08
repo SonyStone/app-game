@@ -163,6 +163,27 @@ it('hashes a reader that reuses one scratch buffer by content, not by buffer ide
   expect(documentHash(paged)).toBe(documentHash(resident));
 });
 
+it('reads cold tiles of different planes one at a time through a reused buffer', async () => {
+  const first = pixel(50);
+  const second = pixel(60);
+  const refA = { storageId: 'plane-a', byteLength: first.length };
+  const refB = { storageId: 'plane-b', byteLength: second.length };
+  const layers = (a: TileData, b: TileData): DocumentNode[] => [
+    { ...raster(new Map([['0,0', a]])), id: 'a' },
+    { ...raster(new Map([['0,0', b]])), id: 'b' }
+  ];
+  const scratch = new Uint8Array(TILE_BYTES);
+  const read = vi.fn(async (ref: TileData) => {
+    scratch.set(ref === refA ? first : second);
+    await Promise.resolve();
+    return scratch;
+  });
+
+  const resident = documentHash({ ...state(layers(first, second)), activeId: 'a' });
+  expect(await documentHash({ ...state(layers(refA, refB)), activeId: 'a' }, read)).toBe(resident);
+  expect(documentHash({ ...state(layers(refA, refB)), activeId: 'a' })).toBe(resident);
+});
+
 it('captures every plane before the first storage read', async () => {
   const cold = pixel(5);
   const ref = { storageId: 'cold', byteLength: cold.length };
