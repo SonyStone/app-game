@@ -522,32 +522,41 @@ it.each(['begin', 'layer', 'checkpoint', 'dispose', 'blending'] as const)(
   }
 );
 
-it.each(['history-source', 'feature'] as const)('rolls a preview back before applying %s', async (reason) => {
+it('rolls a preview back before applying history-source', async () => {
   const preview = receiptPreview();
-  const paint = await start({ edits: [preview], features: [symmetryFeature], debugBridge: true });
-  const { runtime, renderer, events, document, storage, waitFor } = paint;
+  const paint = await start({ edits: [preview], debugBridge: true });
+  const { runtime, renderer, events, document, waitFor } = paint;
   runtime.send({ type: 'layer', action: { type: 'add' } });
   await waitFor(() => receiptsFrom(events).length === 1);
   const before = receiptsFrom(events)[0];
-  runtime.send(preview.command(reason === 'history-source' ? 'tile' : 'floating', 'preview'));
-  runtime.send(reason === 'history-source'
-    ? { type: 'history-source', id: document.latestHistoryId! }
-    : symmetryFeature.command({ ...defaultPaintSymmetry(), mode: 'radial' }));
+  runtime.send(preview.command('tile', 'preview'));
+  runtime.send({ type: 'history-source', id: document.latestHistoryId! });
   runtime.send({ type: 'checkpoint' });
   await waitFor(() => events.some(({ type }) => type === 'checkpointed'));
   await vi.advanceTimersByTimeAsync(10);
 
   expect(receiptsFrom(events).slice(1)).toMatchObject([
-    { opId: 2, status: 'rolled-back', reason, revision: before?.revision, documentHash: before?.documentHash },
-    { opId: 3, status: 'committed', kind: reason === 'feature' ? 'edit' : 'history', revision: document.revision }
+    { opId: 2, status: 'rolled-back', reason: 'history-source', revision: before?.revision, documentHash: before?.documentHash },
+    { opId: 3, status: 'committed', kind: 'history', revision: document.revision }
   ]);
-  if (reason === 'feature') {
-    expect(renderer.setFloating).toHaveBeenLastCalledWith(undefined);
-    expect(storage.save.mock.lastCall?.[0].features?.symmetry).toMatchObject({ mode: 'radial' });
-  } else {
-    expect(renderer.render.mock.lastCall?.[0]).toBe(document.layers);
-    expect(document.historySourceSnapshot().id).toBe(document.latestHistoryId);
-  }
+  expect(renderer.render.mock.lastCall?.[0]).toBe(document.layers);
+  expect(document.historySourceSnapshot().id).toBe(document.latestHistoryId);
+  await stop(paint);
+});
+
+it('keeps a preview open and emits no receipt for a feature change', async () => {
+  const preview = receiptPreview();
+  const paint = await start({ edits: [preview], features: [symmetryFeature], debugBridge: true });
+  const { runtime, renderer, events, storage, waitFor } = paint;
+  runtime.send(preview.command('floating', 'preview'));
+  runtime.send(symmetryFeature.command({ ...defaultPaintSymmetry(), mode: 'radial' }));
+  runtime.send({ type: 'checkpoint' });
+  await waitFor(() => events.some(({ type }) => type === 'checkpointed'));
+  await vi.advanceTimersByTimeAsync(10);
+
+  expect(receiptsFrom(events)).toEqual([]);
+  expect(renderer.setFloating.mock.lastCall?.[0]).toBeDefined();
+  expect(storage.save.mock.lastCall?.[0].features?.symmetry).toMatchObject({ mode: 'radial' });
   await stop(paint);
 });
 
@@ -588,6 +597,22 @@ it('skips empty history, unchanged layers and registered edits with no changes',
 
   expect(events.find(({ type }) => type === 'edited')).toMatchObject({ requestId: 'noop', result: { ok: true } });
   expect(receiptsFrom(events)).toMatchObject([{ opId: 8, kind: 'layer', revision: 1 }]);
+});
+
+it('still answers an unchanged history source or blending with a state event', async () => {
+  const paint = await start();
+  const { runtime, document, events, waitFor } = paint;
+  for (const command of [
+    { type: 'history-source', id: document.historySourceSnapshot().id },
+    { type: 'blending', linear: document.linearBlending() }
+  ] as const) {
+    const posted = events.length;
+    runtime.send(command);
+    await waitFor(() => events.slice(posted).some(({ type }) => type === 'state'));
+  }
+
+  await stop(paint);
+  expect(receiptsFrom(events)).toEqual([]);
 });
 
 it('skips a completed stroke that returned no changed tiles', async () => {

@@ -267,19 +267,17 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
       post({ type: 'ready' });
     }
 
-    function changeFeature(command: Command<'feature'>) {
-      return transactions.run('edit', async (op) => {
-        const feature = modules.features.find((candidate) => candidate.id === command.feature);
-        if (!feature?.apply) {
-          throw new Error(`Document feature "${command.feature}" does not accept commands.`);
-        }
+    /** Feature data has no revision, hash or receipt; changing it commits an active stroke first. */
+    async function changeFeature(command: Command<'feature'>) {
+      const feature = modules.features.find((candidate) => candidate.id === command.feature);
+      if (!feature?.apply) {
+        throw new Error(`Document feature "${command.feature}" does not accept commands.`);
+      }
 
-        await transactions.interrupt('feature');
-        const next = feature.apply(featureData[feature.id], command.command);
-        featureData = { ...featureData, [feature.id]: next };
-        op.complete('committed');
-        storage.changed();
-      });
+      await transactions.interrupt('feature');
+      const next = feature.apply(featureData[feature.id], command.command);
+      featureData = { ...featureData, [feature.id]: next };
+      storage.changed();
     }
 
     async function disposeRuntime(command: Command<'dispose'>) {

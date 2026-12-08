@@ -8,12 +8,14 @@ export function createReceiptHashes(
   document: ReturnType<typeof createDocument>, store: () => PaintStorage | undefined, lifetime: { readonly active: boolean }
 ) {
   let enabled = false;
+  let cancelled = false;
   const pending = new Set<readonly DocumentNode[]>();
   const timers = new Map<ReturnType<typeof setTimeout>, () => void>();
   return {
     enable(value: boolean) { enabled = value; },
     /** Releases the deferred tasks so they can unpin their tiles without reading from storage. */
     cancel() {
+      cancelled = true;
       for (const [timer, resolve] of timers) {
         clearTimeout(timer);
         resolve();
@@ -23,7 +25,7 @@ export function createReceiptHashes(
     },
     capture() {
       const storage = store();
-      if (!paintDebugEnabled || !enabled || !lifetime.active || !storage) {
+      if (!paintDebugEnabled || !enabled || cancelled || !lifetime.active || !storage) {
         return;
       }
 
@@ -66,7 +68,7 @@ export function createReceiptHashes(
   };
 
   function checkActive() {
-    if (!lifetime.active) {
+    if (cancelled || !lifetime.active) {
       throw new Error('Receipt hashing stopped with the runtime.');
     }
   }

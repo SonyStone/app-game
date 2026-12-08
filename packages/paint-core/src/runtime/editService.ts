@@ -94,7 +94,7 @@ export function createEditService(
       const before = document.nodes;
       const restored = command.type === 'undo' ? document.undo() : document.redo();
       if (!restored) {
-        op.skip();
+        skipUnchanged(op);
         return;
       }
 
@@ -107,11 +107,17 @@ export function createEditService(
 
   function setHistorySource(command: Command<'history-source'>) {
     return transactions.run('history', async (op) => {
+      // An unchanged source leaves an open preview alone.
+      if (command.id === document.historySourceSnapshot().id) {
+        skipUnchanged(op);
+        return;
+      }
+
       await transactions.interrupt('history-source');
       const before = document.revision;
       document.selectHistorySource(command.id);
       if (document.revision === before) {
-        op.skip();
+        skipUnchanged(op);
         return;
       }
 
@@ -122,11 +128,16 @@ export function createEditService(
 
   function setBlending(command: Command<'blending'>) {
     return transactions.run('edit', async (op) => {
+      if (command.linear === document.linearBlending()) {
+        skipUnchanged(op);
+        return;
+      }
+
       await transactions.interrupt('blending');
       const before = document.revision;
       document.setLinearBlending(command.linear);
       if (document.revision === before) {
-        op.skip();
+        skipUnchanged(op);
         return;
       }
 
@@ -159,7 +170,7 @@ export function createEditService(
       document.changeLayer(command.action);
     }
     if (document.revision === revision) {
-      op.skip();
+      skipUnchanged(op);
       return;
     }
 
@@ -186,6 +197,15 @@ export function createEditService(
       viewport.renderer.recomposite();
       await viewport.renderer.prepareOverview(document.layers);
     }
+  }
+
+  /**
+   * A command that changed nothing emits no receipt, but still answers with a `state` event as every document command
+   * did before receipts existed: callers and verifications wait for it.
+   */
+  function skipUnchanged(op: EditTransaction) {
+    op.skip();
+    viewport.status();
   }
 
   /** Runs a module edit, committing or amending its undo step; returns the edit's reply. */
@@ -394,8 +414,13 @@ export function createEditService(
       return;
     }
 
-    if (floating) {
+    // A stale preview's state already names an older revision; any other rollback must not leave state the edit
+    // could later apply at the same revision.
+    if (floating || reason !== 'stale-preview') {
       editStates.delete(owner);
+    }
+
+    if (floating) {
       floating = undefined;
       viewport.renderer?.setFloating(undefined);
       scheduleDraw();
