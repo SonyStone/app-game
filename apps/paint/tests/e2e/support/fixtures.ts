@@ -75,7 +75,9 @@ export function observePaintPage(page: Page) {
 
   /** Waits for the dev bridge, then for the runtime and its default IndexedDB checkpoint. */
   const waitSettled = async (options?: Parameters<PaintDebugApi['waitSettled']>[0]) => {
-    await page.waitForFunction(() => Boolean(window.__paintDebug), undefined, { timeout: 30_000 });
+    await expect.poll(() => page.evaluate(() => Boolean(window.__paintDebug)), {
+      message: debugBridgeRequired, timeout: 30_000
+    }).toBe(true);
     const state = await page.evaluate((settleOptions) => window.__paintDebug!.waitSettled(settleOptions), options);
     checkTraceErrors(state.recentErrors);
     return state;
@@ -95,7 +97,10 @@ export function observePaintPage(page: Page) {
       const trace = await page.evaluate(() => window.__paintDebug?.getTrace());
       expect(pageErrors, 'Uncaught page errors').toEqual([]);
       expect(consoleErrors, 'Unexpected console errors').toEqual([]);
-      checkTraceErrors(trace?.errors ?? []);
+      if (page.url() !== 'about:blank') {
+        expect(trace, debugBridgeRequired).toBeDefined();
+        checkTraceErrors(trace!.errors);
+      }
     },
     /** Opens the shipped LEGO editor with the selected execution mode and waits for its checkpoint. */
     async goto(mode: ExecutionMode = 'worker') {
@@ -110,6 +115,8 @@ export function observePaintPage(page: Page) {
     )), 'Unexpected editor errors').toEqual([]);
   }
 }
+
+const debugBridgeRequired = 'Paint E2E requires window.__paintDebug. Set PAINT_URL to a Paint development server.';
 
 async function attachFailureBundle({ page, pageErrors, consoleErrors }: PaintPage, testInfo: TestInfo) {
   const snapshot = await page

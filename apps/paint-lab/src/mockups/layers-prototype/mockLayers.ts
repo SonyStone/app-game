@@ -13,7 +13,7 @@ import {
   type PaperState,
   type PsdBlendMode,
   type ReorderZone
-} from '../../../../paint/src/variants/lego/layersPrototype/layersModel';
+} from '@app-game/paint/lego/layers-strip';
 import { clamp } from '@app-game/paint/shared/numbers.ts';
 
 type PrototypeSnapshot = {

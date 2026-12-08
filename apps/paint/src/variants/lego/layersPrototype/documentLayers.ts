@@ -1,5 +1,6 @@
 import type { BlendMode, LayerAction } from '@app-game/paint-core/document';
 import { editLayerTree, subtreeIds, type LayerPlace } from '@app-game/paint-core/layerTree';
+import type { PaintCommand } from '@app-game/paint-core/protocol';
 import { createMemo, createSignal } from 'solid-js';
 import type { LegoServices } from '../LegoServices';
 import {
@@ -40,8 +41,8 @@ import {
 export function createDocumentLayers(options: {
   layers: Pick<LegoServices['layers'], 'state' | 'ready' | 'wantThumbnails' | 'thumbnail' | 'maskView'>;
   send: (action: LayerAction) => void;
-  /** Sends how masks are painted, the red overlay or Reveal and Hide: the part's guarded `maskCommand`. */
-  view: LegoServices['layers']['maskCommand'];
+  /** Sends how masks are painted, the red overlay or Reveal and Hide: the part's guarded mask operator dispatch. */
+  view: (command: Extract<PaintCommand, { type: 'mask-overlay' | 'mask-paint' }>) => void;
   thumbnails: () => boolean;
 }): LayersModel {
   const { layers: document, send, view } = options;
@@ -266,7 +267,7 @@ export function createDocumentLayers(options: {
         }
 
         setEntered(path);
-        // As the prototype does: the folder's top node becomes active, or the folder when it is empty.
+        // The folder's top node becomes active, or the folder when it is empty.
         select(findNode(tree(), id)?.children?.[0]?.id ?? id);
       },
       exit() {

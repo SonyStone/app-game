@@ -1,8 +1,7 @@
 /*
- * Prototype Layers UI styles: native light LEGO Paint tile design for the narrow 2-cell strip (`strip`) and wide
+ * LEGO Paint layer tiles for the narrow 2-cell strip (`strip`) and wide
  * indented tree (`wide`), compact `@container (max-width: 76px)` fit for 28px cells, dark-chrome LEGO second-tap
- * properties popover with nested pages (Blend modes + touch Blend If), layers swatch button, drawer button, and
- * non-blocking Rubylith mask overlay.
+ * properties popover with nested pages (Blend modes + touch Blend If), layers swatch button and drawer button.
  */
 .stripRoot {
   position: relative;

@@ -27,6 +27,7 @@ try {
   await page.mouse.move(750, 430, { steps: 20 });
   await page.mouse.up();
   await inked(page, 650, 430);
+  await page.waitForFunction(() => window.__paintDebug);
   await page.evaluate(() => window.__paintDebug.waitSettled());
   await page.reload();
   await legoReady(page);

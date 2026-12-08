@@ -3,7 +3,12 @@ import { paintBuild } from './buildInfo';
 import type { createPwa } from './createPwa';
 
 /** Installation, offline status and build identity for the standalone File menu. */
-export function PwaControls(props: { pwa: ReturnType<typeof createPwa>; classes: Readonly<Record<string, string>> }) {
+export function PwaControls(props: {
+  /** Installation and offline state for this app instance. */
+  pwa: ReturnType<typeof createPwa>;
+  /** Host styles for status messages and build metadata. */
+  classes: { panelNote: string; buildInfo: string };
+}) {
   return (
     <>
       <Show when={props.pwa.canInstall()}>

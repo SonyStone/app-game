@@ -10,17 +10,17 @@ import { webcrypto } from 'node:crypto';
 import { createRoot, flush } from 'solid-js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { engineError } from '../../shared/errors';
-import type { LegoServices } from '../../variants/lego/LegoServices';
-import { brushChannels } from '../../variants/lego/parts/brushChannels';
-import { getBrushSetting } from '../brush-editor/schema';
-import { convertAbr } from '../brush-library/abrPresetDocument';
-import { createBrushLibrary } from '../brush-library/createBrushLibrary';
-import { createBrushStorage } from '../brush-library/createBrushStorage';
-import { exportPaintbrush, importPaintbrush } from '../brush-library/paintbrushFile';
-import { resolveDocument } from '../brush-library/resolveDocument';
-import type { PaintSession } from '../session';
-import { createBrushSettingsEditor } from './createBrushSettingsEditor';
-import { createBrushTools } from './createBrushTools';
+import type { LegoServices } from './LegoServices';
+import { brushChannels } from './parts/brushChannels';
+import { getBrushSetting } from '../../features/brush-editor/schema';
+import { convertAbr } from '../../features/brush-library/abrPresetDocument';
+import { createBrushLibrary } from '../../features/brush-library/createBrushLibrary';
+import { createBrushStorage } from '../../features/brush-library/createBrushStorage';
+import { exportPaintbrush, importPaintbrush } from '../../features/brush-library/paintbrushFile';
+import { resolveDocument } from '../../features/brush-library/resolveDocument';
+import type { PaintSession } from '../../features/session';
+import { createBrushSettingsEditor } from '../../features/brush/createBrushSettingsEditor';
+import { createBrushTools } from '../../features/brush/createBrushTools';
 
 const disposers: (() => void)[] = [];
 beforeEach(async () => {

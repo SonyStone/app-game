@@ -1,3 +1,19 @@
+.stage {
+  --lego-cell: 28px;
+  --lego-gap: 4px;
+  position: relative;
+  box-sizing: border-box;
+  height: 100dvh;
+  padding: 12px;
+}
+
+.panel {
+  position: relative;
+  z-index: 5;
+  width: min(100%, 260px);
+  height: 100%;
+}
+
 /* Non-blocking canvas Rubylith overlay when editing a layer mask */
 .rubylithOverlay {
   position: absolute;

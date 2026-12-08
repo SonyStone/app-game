@@ -58,6 +58,7 @@
   },
   "exports": {
     "./native-shell": "./src/features/native-shell/index.ts",
+    "./lego/layers-strip": "./src/variants/lego/layersPrototype/index.ts",
     "./lego-parts": "./src/variants/lego/PartsShowcase.tsx",
     "./lego": "./src/variants/lego/index.ts",
     "./features/*": "./src/features/*",
