@@ -1,5 +1,4 @@
 import { coverageReader } from '@app-game/paint-core/layerMask';
-import type { PaintCommand } from '@app-game/paint-core/protocol';
 import {
   emptySelection,
   summarizeSelection,
@@ -177,18 +176,15 @@ it('runs one change or pixel command at a time, and pastes without a selection',
 });
 
 it('ends a gesture when a drawing is opened, and keeps the selection through edits and history', () => {
-  const sent: string[] = [];
   const cancel = vi.fn();
-  const send = guardEdits({ isBusy: () => false, cancel }, (command: PaintCommand) => sent.push(command.type));
-  for (const type of ['undo', 'redo', 'end'] as const) {
-    send({ type });
+  const guard = guardEdits({ isBusy: () => false, cancel });
+  for (const type of ['undo', 'redo', 'end', 'edit'] as const) {
+    expect(guard(type)).toBeUndefined();
   }
 
-  send({ type: 'edit', edit: 'fill', command: {} });
   expect(cancel).not.toHaveBeenCalled();
-  send({ type: 'import', text: '{}' });
+  expect(guard('import')).toBeUndefined();
   expect(cancel).toHaveBeenCalledOnce();
-  expect(sent).toEqual(['undo', 'redo', 'end', 'edit', 'import']);
 });
 
 it('spans rectangles on whole pixels and ellipses inside the same box, whichever way they are dragged', () => {

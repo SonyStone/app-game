@@ -3,8 +3,8 @@ import type { z } from 'zod';
 /**
  * Self-describing definition of one user action over `Context`.
  *
- * When `params` is provided, `run`'s second argument is inferred from the Zod schema; omitting `params` types it as
- * `void`. `when` is evaluated inside reactive scopes by `canRun` and `list`, so it may read Solid signals.
+ * With a `params` schema, `when` and `run` receive its parsed output. `list` checks general availability with
+ * `undefined` when the schema requires arguments. `canRun` and `list` evaluate `when` in the caller's reactive scope.
  */
 export type OperatorDefinition<
   Context = unknown,
@@ -22,13 +22,12 @@ export type OperatorDefinition<
   /** Optional Zod schema that validates and types parameters before execution. */
   readonly params?: ParamsSchema;
   /** Reactive precondition; omitting it means the operator is always enabled. */
-  readonly when?: (ctx: Context) => boolean;
+  readonly when?: (ctx: Context, params: OperatorParams<ParamsSchema> | undefined) => boolean;
   /** Executes the action with validated parameters. Sync throws and async rejections are reported by the dispatcher. */
-  readonly run: (
-    ctx: Context,
-    params: ParamsSchema extends z.ZodType ? z.infer<ParamsSchema> : void
-  ) => ResultValue;
+  readonly run: (ctx: Context, params: OperatorParams<ParamsSchema>) => ResultValue;
 };
+
+type OperatorParams<Schema> = Schema extends z.ZodType ? z.output<Schema> : void;
 
 /** Erased operator definition stored in a registry. */
 export type AnyOperator<Context = unknown> = {
@@ -37,7 +36,7 @@ export type AnyOperator<Context = unknown> = {
   readonly category?: string;
   readonly description?: string;
   readonly params?: z.ZodType;
-  readonly when?: (ctx: Context) => boolean;
+  readonly when?: (ctx: Context, params: never) => boolean;
   readonly run: (ctx: Context, params: never) => unknown;
 };
 

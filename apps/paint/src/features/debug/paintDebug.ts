@@ -139,7 +139,7 @@ export function installPaintDebug(
     throw new Error('Paint debug needs an observed editor connection.');
   }
 
-  const { pendingRequests, probe: sendProbe, importFile } = debug;
+  const { pendingRequests, probe: sendProbe } = debug;
   const lifetime = new AbortController();
   const api: PaintDebugApi = {
     getState,
@@ -191,7 +191,7 @@ export function installPaintDebug(
     },
     async loadPaintFile(base64) {
       const bytes = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
-      unwrap(await importFile(new Blob([bytes])));
+      unwrap(await engine.importFile(new Blob([bytes])));
       await waitSettled();
     },
     executionMode: () => untrack(engine.mode),

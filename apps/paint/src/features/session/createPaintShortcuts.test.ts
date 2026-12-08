@@ -213,14 +213,15 @@ it('preserves preventDefault parity for selection shortcuts and disabled undo/re
   });
 
   // Without a selection tool, Ctrl+C/X/V and Delete must NOT preventDefault so browser copy/paste/edit keep working.
-  const copyBrush = new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, cancelable: true });
-  window.dispatchEvent(copyBrush);
-  expect(copyBrush.defaultPrevented).toBe(false);
-  expect(actions.selectionAction).not.toHaveBeenCalled();
+  for (const key of ['c', 'x', 'v']) {
+    expect(press(key, { ctrlKey: true })).toBe(true);
+  }
 
-  const deleteBrush = new KeyboardEvent('keydown', { key: 'Backspace', cancelable: true });
-  window.dispatchEvent(deleteBrush);
-  expect(deleteBrush.defaultPrevented).toBe(false);
+  for (const key of ['Delete', 'Backspace']) {
+    expect(press(key)).toBe(true);
+  }
+
+  expect(actions.selectionAction).not.toHaveBeenCalled();
 
   // With a selection tool active, Ctrl+C and Delete preventDefault and dispatch with source `'shortcut'`.
   setSelectionActive(true);
@@ -252,6 +253,10 @@ it('preserves preventDefault parity for selection shortcuts and disabled undo/re
     ['history.undo', 'shortcut', 'disabled'],
     ['camera.resetZoom', 'shortcut', 'disabled']
   ]);
+
+  for (const key of ['y', 's', 'd', 'a', 't', '=', '-']) {
+    expect(press(key, { ctrlKey: true })).toBe(false);
+  }
 });
 
 it('ignores shortcuts inside editable fields, open dialogs, and IME composition', () => {

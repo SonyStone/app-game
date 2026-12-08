@@ -97,6 +97,7 @@ export function createCatalogueFixture() {
       setTool: () => {}
     },
     edit,
+    importFile: async () => {},
     camera: {
       camera: cameraState,
       zoomBy: () => {},
@@ -214,6 +215,8 @@ export function createCatalogueFixture() {
       canClear: tools.canClear,
       erasesWithBrush: tools.erasesWithBrush
     },
+    history: { canUndo: () => true, canRedo: () => false },
+    files: { ready },
     windows: { isOpen: () => false },
     pen: {
       curve: penCurve,

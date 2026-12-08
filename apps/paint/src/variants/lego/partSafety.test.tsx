@@ -34,9 +34,9 @@ it('isolates a throwing part, including one mounted later, and keeps its sibling
   const [dropped, setDropped] = createSignal(false);
   const broken = {
     ...services,
-    operators: {
-      ...services.operators,
-      canRun: () => {
+    history: {
+      ...services.history,
+      canUndo: () => {
         throw new Error('broken engine read');
       }
     }

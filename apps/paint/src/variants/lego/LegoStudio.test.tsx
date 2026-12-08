@@ -13,7 +13,7 @@ import { createEffect, createSignal, flush, untrack } from 'solid-js';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { getBrushSetting } from '../../features/brush-editor/schema';
 import { hexToWheel } from '../../features/color-wheel';
-import type { EngineHandlers } from '../../features/engine/openPaintTransport';
+import type { EngineCommand, EngineHandlers } from '../../features/engine/openPaintTransport';
 import type { PaintSession } from '../../features/session';
 import { settingsKeys, settingsStorageName, workspaceBoardKey } from '../../shared/settings/settingsStore';
 import type { LegoServices } from './LegoServices';
@@ -33,6 +33,7 @@ const wiring = vi.hoisted(() => ({
   session: undefined as PaintSession | undefined,
   services: undefined as LegoServices | undefined,
   handlers: undefined as EngineHandlers | undefined,
+  posted: [] as EngineCommand[],
   panel: undefined as (() => string | undefined) | undefined,
   partMounts: 0,
   colorReads: 0,
@@ -129,7 +130,8 @@ vi.mock('../../features/engine/openPaintTransport', () => ({
   openPaintTransport: (_mode: unknown, _canvas: unknown, _init: unknown, handlers: EngineHandlers) => {
     wiring.handlers = handlers;
     return ok({
-      post: vi.fn((command) => {
+      post: vi.fn((command: EngineCommand) => {
+        wiring.posted.push(command);
         if (command.type === 'dispose') {
           queueMicrotask(() => handlers.message({ type: 'disposed' }));
         }
@@ -157,6 +159,7 @@ beforeAll(() => {
       addListener() {},
       removeListener() {}
     }) satisfies MediaQueryList;
+  HTMLElement.prototype.showPopover ??= () => {};
 });
 
 beforeEach(() => {
@@ -167,6 +170,7 @@ beforeEach(() => {
   wiring.colorReads = 0;
   wiring.recentInstances = 0;
   wiring.failing = undefined;
+  wiring.posted.length = 0;
   wiring.sampleUpdates.mockClear();
   vi.stubGlobal(
     'IntersectionObserver',
@@ -362,6 +366,203 @@ it('switches workspaces from the Workspace part’s list, which names the active
   expect(document.querySelector('[role="listbox"][aria-label="Workspaces"]')).toBeNull();
   expect(document.querySelector('[data-part="pc-menu"]')).not.toBeNull();
   expect(JSON.parse(localStorage.getItem(choiceStorageName)!).active).toBe('procreate');
+});
+
+it('dispatches workspace switching and Edit layout from Parts & Options', () => {
+  storeParts(['action:options']);
+  mount();
+  const dispatch = vi.spyOn(wiring.session!.operators, 'dispatch');
+  const sheet = openOptions();
+  sheet.querySelector<HTMLButtonElement>('[data-item="workspaces"]')!.click();
+  flush();
+  sheet.querySelector<HTMLButtonElement>('[data-workspace="procreate"]')!.click();
+  flush();
+  expect(dispatch).toHaveBeenCalledWith('workspace.switch', { id: 'procreate' }, { source: 'menu' });
+  expect(sheet.querySelector('[data-workspace="procreate"]')?.getAttribute('aria-selected')).toBe('true');
+
+  [...sheet.querySelectorAll('button')].find((el) => el.textContent?.trim() === 'Edit layout')!.click();
+  flush();
+  expect(dispatch).toHaveBeenCalledWith('studio.editLayout', undefined, { source: 'menu' });
+  expect(optionsSheet()).toBeNull();
+  expect(document.querySelector('[aria-label="Edit layout"]')).not.toBeNull();
+});
+
+it('posts shortcut undo and redo in order while the LEGO history buttons are disabled', async () => {
+  storeParts(['action:undo', 'action:redo']);
+  mount();
+  await readyEngine();
+  const session = wiring.session!;
+  expect(session.engine.state()).toMatchObject({ canUndo: false, canRedo: false });
+  for (const name of ['Undo', 'Redo']) {
+    expect(document.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)?.disabled).toBe(true);
+  }
+
+  const undo = pressShortcut('z', { ctrlKey: true });
+  const redo = pressShortcut('y', { metaKey: true });
+  expect(undo.defaultPrevented && redo.defaultPrevented).toBe(true);
+  expect(wiring.posted.filter(({ type }) => type === 'undo' || type === 'redo')).toEqual([
+    { type: 'undo' }, { type: 'redo' }
+  ]);
+});
+
+it('posts the save shortcut during brush restoration while the File menu is disabled', () => {
+  storeParts(['action:file']);
+  mount();
+  wiring.handlers!.message({ type: 'ready' });
+  flush();
+  expect(wiring.session!.ready()).toBe(false);
+  expect(pressShortcut('s', { ctrlKey: true }).defaultPrevented).toBe(true);
+  expect(wiring.posted).toContainEqual({ type: 'download' });
+  document.querySelector<HTMLButtonElement>('[data-part-kind="action:file"] button')!.click();
+  flush();
+  expect(document.querySelector<HTMLButtonElement>('[role="menuitem"][disabled]')).not.toBeNull();
+});
+
+it('closes a polygon outline on Deselect while the Select All reply is pending', async () => {
+  mount();
+  await readyEngine();
+  const session = wiring.session!;
+  session.selection.setTool('polygon');
+  flush();
+  session.selection.begin({ x: 8, y: 8 });
+  flush();
+  expect(session.selection.drawing()).toBe(true);
+  expect(pressShortcut('a', { ctrlKey: true }).defaultPrevented).toBe(true);
+  expect(session.selection.isBusy()).toBe(true);
+  expect(pressShortcut('d', { ctrlKey: true }).defaultPrevented).toBe(true);
+  expect(session.selection.drawing()).toBe(false);
+  expect(wiring.posted.filter((command) => command.type === 'edit' && command.edit === 'select')).toHaveLength(1);
+});
+
+it('sets the wand subtool immediately and keeps the current paint tool during a pending selection', async () => {
+  mount();
+  await readyEngine();
+  pressShortcut('a', { ctrlKey: true });
+  pressShortcut('w');
+  expect(wiring.session!.selection.tool()).toBe('wand');
+  expect(wiring.session!.tool()).toBe('brush');
+});
+
+it('applies the current transform before a pending selection can block a tool switch', async () => {
+  mount();
+  await readyEngine();
+  const session = wiring.session!;
+  const starting = session.transform.start();
+  const request = wiring.posted.findLast((command) => command.type === 'edit' && command.edit === 'transform');
+  if (request?.type !== 'edit' || request.requestId === undefined) {
+    throw new Error('Expected a transform request');
+  }
+
+  wiring.handlers!.message({
+    type: 'edited', requestId: request.requestId,
+    result: { ok: true, value: { bounds: { left: 0, top: 0, right: 32, bottom: 32 } } }
+  });
+  await starting;
+  flush();
+  expect(session.transform.active()).toBe(true);
+  pressShortcut('a', { ctrlKey: true });
+  const apply = vi.spyOn(session.transform, 'end');
+  pressShortcut('e');
+  expect(apply).toHaveBeenCalledOnce();
+  expect(session.tool()).toBe('brush');
+});
+
+it('shows the Fill note and opens Local Undo settings during the first pending selection', async () => {
+  storeParts(['action:fill', 'action:local-undo']);
+  mount();
+  await readyEngine();
+  pressShortcut('a', { ctrlKey: true });
+  document.querySelector<HTMLButtonElement>('button[aria-label="Fill"]')!.click();
+  flush();
+  expect(document.body.textContent).toContain('Fill paints inside a selection');
+  document.querySelector<HTMLButtonElement>('button[aria-label="Local undo"]')!.click();
+  flush();
+  expect(wiring.session!.windows.isOpen('local-undo')).toBe(true);
+});
+
+it('resets zoom and rotation precisely while the LEGO readouts are disabled within tolerance', () => {
+  storeParts(['action:zoom', 'action:rotation']);
+  mount();
+  const session = wiring.session!;
+  session.camera.navigate({ ...defaultCamera(), zoom: 1.002, angle: 0.002 });
+  flush();
+  for (const label of ['Reset zoom', 'Reset rotation']) {
+    expect(document.querySelector<HTMLButtonElement>(`button[title="${label}"]`)?.disabled).toBe(true);
+  }
+
+  expect(pressShortcut('0', { ctrlKey: true }).defaultPrevented).toBe(true);
+  expect(session.operators.dispatch('camera.resetRotation', undefined, { source: 'debug' })).toMatchObject({
+    status: 'ok'
+  });
+  flush();
+  expect(session.camera.camera()).toMatchObject({ zoom: 1, angle: 0 });
+});
+
+it('returns a disabled outcome when a pending selection blocks layer edits and import', async () => {
+  mount();
+  await readyEngine();
+  const session = wiring.session!;
+  pressShortcut('a', { ctrlKey: true });
+  for (const [id, params] of [
+    ['layer.add', undefined],
+    ['file.import', { file: new Blob(['drawing']) }],
+    ['file.placeImage', { file: new File(['image'], 'image.png') }],
+    ['file.download', undefined]
+  ] as const) {
+    expect(await session.operators.dispatch(id, params, { source: 'debug' })).toMatchObject({
+      status: 'disabled', message: expect.stringMatching(/selection/i)
+    });
+  }
+
+  expect(wiring.posted.filter(({ type }) => ['layer', 'import', 'download'].includes(type))).toEqual([]);
+  expect(wiring.posted.filter(({ type }) => type === 'edit')).toHaveLength(1);
+  expect(session.error()).toBeUndefined();
+});
+
+it('waits for the import reply and reports the engine failure', async () => {
+  mount();
+  await readyEngine();
+  const session = wiring.session!;
+  const outcome = session.operators.dispatch('file.import', { file: new Blob(['corrupt']) });
+  const command = wiring.posted.findLast(({ type }) => type === 'import');
+  if (command?.type !== 'import' || command.requestId === undefined) {
+    throw new Error('Expected an import request');
+  }
+
+  expect(session.error()).toBeUndefined();
+  wiring.handlers!.message({ type: 'imported', requestId: command.requestId, result: { ok: false, error: 'Corrupt drawing' } });
+  expect(await outcome).toMatchObject({ status: 'failed', message: 'Corrupt drawing' });
+  flush();
+  expect(session.error()?.message).toBe('Corrupt drawing');
+});
+
+it('posts LEGO opacity and blend changes while the connected engine prepares brushes', () => {
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  storeParts(['value:layer-opacity', 'layers:blend']);
+  const saved = JSON.parse(localStorage.getItem(boardStorageName)!);
+  saved.board.panels[0].parts[0].looks = { '2x1': 'number' };
+  localStorage.setItem(boardStorageName, JSON.stringify(saved));
+  mount();
+  const session = wiring.session!;
+  wiring.handlers!.message({ type: 'ready' });
+  flush();
+  expect(session.ready()).toBe(false);
+  const id = session.engine.state().activeId;
+  const opacity = document.querySelector<HTMLInputElement>('[data-part-kind="value:layer-opacity"] input')!;
+  opacity.value = '50';
+  opacity.dispatchEvent(new Event('change', { bubbles: true }));
+  opacity.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  flush();
+
+  document.querySelector<HTMLButtonElement>('[aria-label="Layer blend mode"]')!.click();
+  flush();
+  document.querySelector<HTMLButtonElement>('[role="option"][data-item="multiply"]')!.click();
+  flush();
+
+  expect(wiring.posted.filter(({ type }) => type === 'layer')).toEqual([
+    { type: 'layer', action: { type: 'update', id, patch: { opacity: 0.5 } } },
+    { type: 'layer', action: { type: 'update', id, patch: { blend: 'multiply' } } }
+  ]);
 });
 
 it('switching workspaces closes the popup and drops the selection, staying in edit mode', () => {
@@ -1498,6 +1699,23 @@ function pointer(target: EventTarget, type: string, x: number, y: number) {
 function mount(cellSize?: number) {
   dispose = render(() => <LegoStudio cellSize={cellSize} />, document.body);
   flush();
+}
+
+/** Finishes the engine handshake while leaving later requests pending until a test replies. */
+async function readyEngine() {
+  wiring.handlers!.message({ type: 'ready' });
+  await vi.waitFor(() => {
+    flush();
+    expect(wiring.session!.ready()).toBe(true);
+  });
+}
+
+/** Sends a key through the editor's window listener and flushes its reactive writes. */
+function pressShortcut(key: string, options?: KeyboardEventInit) {
+  const event = new KeyboardEvent('keydown', { key, cancelable: true, ...options });
+  window.dispatchEvent(event);
+  flush();
+  return event;
 }
 
 function button(text: string) {
