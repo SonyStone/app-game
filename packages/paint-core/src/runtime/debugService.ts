@@ -1,0 +1,218 @@
+import { attempt, unwrapResult } from '../asyncResult';
+import { checkPixelRect, debugDocumentHash, debugLayerPixels, debugLayerTileHashes, pixelReadout } from '../debugDocument';
+import type { DebugProbe, DebugProbePhase, DebugProbeReply } from '../debugProtocol';
+import type { Layer } from '../document';
+import type { Command, RuntimeContext } from './context';
+import type { createStorageService } from './storageService';
+import type { createViewportService } from './viewportService';
+
+type DebugDependencies = {
+  storage: Pick<ReturnType<typeof createStorageService>,
+    'store' | 'pendingSaves' | 'saved' | 'debugWrites' | 'clearScheduledSave' | 'save'>;
+  viewport: Pick<ReturnType<typeof createViewportService>,
+    'renderer' | 'lost' | 'camera' | 'size' | 'dpr' | 'canvas' | 'primaryAttached' | 'debugFrame' | 'status'>;
+  shownLayers: () => Layer[];
+  isDrawing: () => boolean;
+  observersIdle: () => Promise<unknown>;
+};
+
+/** Coordinates opt-in probes on the same ordered queue as the document commands. */
+export function createDebugService(
+  { document, post, failure }: RuntimeContext,
+  { viewport, storage, shownLayers, isDrawing, observersIdle }: DebugDependencies
+) {
+  let enabled = false;
+  let injectSettledCheckpointFailure: (() => void) | undefined;
+  let reportGpuFault: (() => void) | undefined;
+
+  return {
+    get enabled() { return enabled; },
+    enable(value: boolean) { enabled = value; },
+    notifyGpuFault() { reportGpuFault?.(); },
+    probe
+  };
+
+  async function probe(command: Command<'debug-probe'>) {
+    if (enabled) {
+      const result = await attempt(() => runDebugProbe(command.probe, (phase) => {
+        post({ type: 'debug-progress', requestId: command.requestId, phase });
+      }));
+      post({
+        type: 'debug-probed',
+        requestId: command.requestId,
+        result: result.ok ? result : { ok: false, error: result.error.message }
+      });
+    }
+  }
+
+  /** Handles probes from inside the command queue, with the same ordering in both execution modes. */
+  async function runDebugProbe(probe: DebugProbe, progress: (phase: DebugProbePhase) => void): Promise<DebugProbeReply> {
+    const tileStore = storage.store;
+    if (!tileStore) {
+      throw new Error('The drawing store is still opening.');
+    }
+
+    const wait = debugProbeDeadline(probe.kind);
+    switch (probe.kind) {
+      case 'settle': {
+        if (isDrawing()) {
+          return { kind: probe.kind, drawing: true, pendingSaves: storage.pendingSaves };
+        }
+
+        await settleDebugFrame(progress, wait);
+        progress('observers');
+        await wait(observersIdle(), 'document observers');
+        await settleDebugFrame(progress, wait);
+        if (probe.persisted) {
+          progress('checkpoint');
+          const writes = storage.debugWrites!;
+          await wait(writes.idle(), 'in-flight storage writes');
+          if (writes.hasPendingView()) {
+            await wait(writes.saveView(), 'the camera save');
+          }
+
+          if (!storage.saved || injectSettledCheckpointFailure) {
+            storage.clearScheduledSave();
+            if (injectSettledCheckpointFailure) {
+              injectSettledCheckpointFailure();
+              injectSettledCheckpointFailure = undefined;
+              writes.markUnsaved();
+            }
+
+            const checkpoint = storage.save().catch((error: unknown) => {
+              failure(error, false, undefined, true);
+              throw error;
+            });
+            await wait(writes.track(checkpoint), 'the document checkpoint');
+          }
+
+          // Collection can start during the camera or checkpoint write.
+          await wait(writes.idle(), 'in-flight storage writes');
+        }
+
+        viewport.status();
+        return { kind: probe.kind, drawing: false, pendingSaves: storage.pendingSaves };
+      }
+      case 'document-hash':
+        return {
+          kind: probe.kind,
+          hash: await wait(debugDocumentHash(document.nodes, document.linearBlending(), tileStore.read), 'the document hash')
+        };
+      case 'layer-tile-hashes':
+        return {
+          kind: probe.kind,
+          hashes: await wait(debugLayerTileHashes(document.nodes, tileStore.read), 'the layer tile hashes')
+        };
+      case 'presented-pixels': {
+        if (probe.rect) {
+          checkPixelRect(probe.rect);
+        }
+
+        await settleDebugFrame(progress, wait);
+        const { renderer } = viewport;
+        if (!viewport.primaryAttached || !renderer?.readDebugPresented) {
+          throw new Error('Attach the primary canvas before reading its pixels.');
+        }
+
+        const { width, height, data } = await wait(
+          renderer.readDebugPresented(shownLayers(), viewport.camera, viewport.size, viewport.dpr, probe.rect),
+          'the presented pixels'
+        );
+        renderer.drawSurfaces?.(viewport.canvas);
+        return { kind: probe.kind, pixels: pixelReadout({ x: probe.rect?.x ?? 0, y: probe.rect?.y ?? 0, width, height }, 4, data) };
+      }
+      case 'layer-pixels': {
+        const node = document.node(probe.layerId);
+        if (!node) {
+          throw new Error(`Unknown layer "${probe.layerId}".`);
+        }
+
+        return {
+          kind: probe.kind,
+          pixels: await wait(debugLayerPixels(node, probe.target, tileStore.read, probe.rect), 'the layer pixels')
+        };
+      }
+      case 'inject-fault': {
+        if (probe.fault === 'storage-error') {
+          if (!tileStore.injectCheckpointFailure) {
+            throw new Error('This drawing store does not support fault injection.');
+          }
+
+          injectSettledCheckpointFailure = tileStore.injectCheckpointFailure;
+        } else {
+          const { renderer, lost } = viewport;
+          if (lost || !renderer?.injectGpuFault) {
+            throw new Error('A ready WebGPU renderer is required to inject this fault.');
+          }
+
+          const reported = new Promise<void>((resolve) => (reportGpuFault = resolve));
+          try {
+            await wait(renderer.injectGpuFault(probe.fault), 'GPU fault injection');
+            await wait(reported, 'the GPU fault report');
+          } finally {
+            reportGpuFault = undefined;
+          }
+        }
+
+        return { kind: probe.kind };
+      }
+    }
+  }
+
+  /** Runs a deferred draw immediately because the timer's task might be queued behind this probe. */
+  async function settleDebugFrame(
+    progress: (phase: DebugProbePhase) => void,
+    wait: ReturnType<typeof debugProbeDeadline>
+  ) {
+    const current = viewport.renderer;
+    const frame = viewport.debugFrame!;
+    if (!current || viewport.lost) {
+      throw new Error('The renderer is waiting for recovery.');
+    }
+
+    do {
+      progress('draw');
+      if (frame.redraw) {
+        await wait(frame.draw(), 'the frame draw');
+      } else if (frame.renderScheduled) {
+        current.drawSurfaces?.(viewport.canvas);
+      }
+
+      progress('overview');
+      await wait(current.whenOverviewIdle?.(), 'overview refinement');
+    } while (frame.redraw && !viewport.lost);
+
+    progress('gpu');
+    if (frame.previous) {
+      unwrapResult(await wait(frame.previous, 'the previous GPU frame'));
+    }
+
+    await wait(current.submitted(), 'submitted GPU work');
+    if (viewport.lost) {
+      throw new Error('The renderer was lost while waiting for GPU work.');
+    }
+  }
+}
+
+/** Shares one deadline across the probe's awaits so an idle hook or device cannot pin the command queue. */
+function debugProbeDeadline(kind: DebugProbe['kind']) {
+  const timeoutMs = 15_000;
+  const expires = Date.now() + timeoutMs;
+  return async <Value>(work: Value | PromiseLike<Value>, stage: string) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const timeout = new Promise<never>((_resolve, reject) => {
+        const remaining = expires - Date.now();
+        const expire = () => reject(new Error(`Paint ${kind} probe timed out after ${timeoutMs} ms waiting for ${stage}.`));
+        if (remaining <= 0) {
+          expire();
+        } else {
+          timer = setTimeout(expire, remaining);
+        }
+      });
+      return await Promise.race([timeout, work]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+}

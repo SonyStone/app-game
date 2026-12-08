@@ -1,0 +1,325 @@
+import { paintDebugEnabled } from '../paintDebugEnabled';
+import type { Camera } from '../camera';
+import type { PaintRenderer, PaintStorage } from '../composition/contracts';
+import type { StateEvent } from '../protocol';
+import { lockStorage, lockedStorage, type StorageLock } from '../storageLock';
+import type { EngineHandoff, restoreDocument, snapshotDocument } from '../storage';
+import type { TileData } from '../tilePixels';
+import type { Command, RuntimeContext } from './context';
+
+type StorageDependencies = {
+  openStorage: RuntimeContext['modules']['storage'];
+  camera: () => Camera;
+  snapshot: () => ReturnType<typeof snapshotDocument>;
+  renderer: () => PaintRenderer | undefined;
+  isDrawing: () => boolean;
+  isEditingSelection: () => boolean;
+  extraLiveTiles: () => Iterable<TileData>;
+  finishStroke: () => Promise<void>;
+  replaceDrawing: (next: ReturnType<typeof restoreDocument>) => Promise<void>;
+  status: () => void;
+  scheduleDraw: () => void;
+  notifyChanged: () => void;
+  debugEnabled: () => boolean;
+};
+
+/** Owns the storage lease, checkpoint versions and the autosave, view and collection clocks. */
+export function createStorageService(
+  { document, post, enqueue, background, onCleanup }: Pick<RuntimeContext, 'document' | 'post' | 'enqueue' | 'background' | 'onCleanup'>,
+  deps: StorageDependencies
+) {
+  const { status, scheduleDraw, finishStroke } = deps;
+  let tileStore: PaintStorage;
+  let storageLock: StorageLock | undefined;
+  let importing = false;
+  let saved = true;
+  let saveVersion = 0;
+  let savedVersion = 0;
+  let pendingSaves = 0;
+  let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  let viewTimer: ReturnType<typeof setTimeout> | undefined;
+  let collectTimer: ReturnType<typeof setTimeout> | undefined;
+  let folderTimer: ReturnType<typeof setInterval> | undefined;
+  const pendingWrites = paintDebugEnabled ? new Set<Promise<void>>() : undefined;
+
+  onCleanup(clearTimers);
+
+  return {
+    /** The lease-wrapped store; undefined until opening succeeds, and after a busy lock. */
+    get store(): PaintStorage | undefined { return tileStore; },
+    requireStore,
+    get importing() { return importing; },
+    get saved() { return saved; },
+    get pendingSaves() { return pendingSaves; },
+    /** The visible save status includes an in-progress stroke before it commits pixels. */
+    saveState,
+    open, releaseLock, checkpoint, saveCommand, save, clearScheduledSave, changed, markUnsaved, viewChanged,
+    beginImport, endImport, scheduleSave, pauseCollect, scheduleCollect, stage, loadTile, folder,
+    /** The initial checkpoint bypasses autosave state and follows renderer preparation. */
+    writeInitialCheckpoint: () => tileStore.save(deps.snapshot()),
+    ...(paintDebugEnabled ? {
+      debugWrites: {
+        idle: () => Promise.all(pendingWrites ?? []),
+        hasPendingView: () => viewTimer !== undefined,
+        saveView: () => trackWrite(saveView()),
+        track: trackWrite,
+        markUnsaved: () => { saved = false; }
+      }
+    } : {})
+  }
+
+  /** The opened store, for work that only runs after initialization; throws before opening succeeds. */
+  function requireStore() {
+    if (!tileStore) {
+      throw new Error('Paint storage is used before it was opened.');
+    }
+
+    return tileStore;
+  }
+
+  /** Acquires storage before loading the last checkpoint. The caller continues renderer initialization. */
+  async function open(command: Pick<Command<'init'>, 'storageName' | 'storageWaitMs' | 'takeOver'>) {
+    const name = command.storageName ?? 'paint-studio';
+    storageLock = await lockStorage(name, {
+      waitMs: command.storageWaitMs ?? storageLockWaitMs,
+      takeOver: command.takeOver ?? false,
+      onLost() {
+        // Another engine has the drawing now; this one stops writing it.
+        clearTimers();
+        post({ type: 'storage-lock', state: 'lost' });
+      }
+    });
+    if (!storageLock) {
+      post({ type: 'storage-lock', state: 'busy' });
+      return false;
+    }
+
+    const lock = storageLock;
+    tileStore = lockedStorage(await deps.openStorage(name), lock.held);
+    return { previous: await tileStore.load() };
+  }
+
+  /** Releases the lease before closing the store, including when initialization stopped before acquiring one. */
+  function releaseLock() {
+    storageLock?.release();
+  }
+
+  function saveState(): StateEvent['saveState'] {
+    return deps.isDrawing() ? 'unsaved' : pendingSaves > 0 ? 'saving' : saved ? 'saved' : 'unsaved';
+  }
+
+  async function checkpoint(command: Command<'checkpoint'>) {
+    await finishStroke();
+    clearScheduledSave();
+    await save();
+    post({
+      type: 'checkpointed',
+      ...(command.includeTools
+        ? { tools: await deps.renderer()!.snapshotTools(), historySource: document.historySourceSnapshot() }
+        : {})
+    });
+  }
+
+  async function saveCommand() {
+    await finishStroke();
+    clearScheduledSave();
+    await save();
+  }
+
+  /** Marks a version dirty before a stroke commits, without scheduling a write during the stroke. */
+  function markUnsaved() {
+    saved = false;
+    saveVersion++;
+  }
+
+  /** Captures committed tiles before reporting the change and scheduling persistence. */
+  function changed() {
+    markUnsaved();
+    document.persist(tileStore.capture);
+    status();
+    scheduleSave();
+    scheduleDraw();
+    deps.notifyChanged();
+  }
+
+  function beginImport() {
+    importing = true;
+    pauseCollect();
+  }
+
+  function endImport() {
+    importing = false;
+    if (!saved) {
+      scheduleSave();
+    }
+  }
+
+  function pauseCollect() {
+    clearTimeout(collectTimer);
+  }
+
+  function clearScheduledSave() {
+    clearTimeout(saveTimer);
+  }
+
+  function clearTimers() {
+    clearScheduledSave();
+    clearTimeout(viewTimer);
+    viewTimer = undefined;
+    pauseCollect();
+    clearInterval(folderTimer);
+    folderTimer = undefined;
+  }
+
+  /** Captures pixels of a large edit, flushing about every 8 MiB to bound retained RAM. */
+  async function stage(pixels: Uint8Array, pending?: Set<TileData>) {
+    const ref = tileStore.capture(pixels);
+    pending?.add(ref);
+    if (tileStore.stats().dirtyBytes >= stagedFlushBytes) {
+      await tileStore.flush();
+    }
+
+    return ref;
+  }
+
+  /** Supplies a tile version's bytes from local memory or storage. */
+  async function loadTile(data: TileData) {
+    return data instanceof Uint8Array ? data : await tileStore.read(data);
+  }
+
+  async function folder(command: Command<'folder'>) {
+    const folder = tileStore.folder;
+    if (!folder) {
+      throw new Error('This storage cannot keep drawings in folders.');
+    }
+
+    if (command.action === 'save') {
+      await folder.save(command.directory);
+      changed();
+    } else if (command.action === 'open') {
+      beginImport();
+      try {
+        await deps.replaceDrawing(await folder.open(command.directory));
+      } finally {
+        endImport();
+      }
+    } else if (command.action === 'unlink') {
+      await folder.unlink(liveTiles);
+    } else {
+      await folder.access();
+    }
+
+    scheduleDraw();
+  }
+
+  function liveTiles() {
+    return [...document.snapshots(), ...deps.extraLiveTiles()];
+  }
+
+  /** Writes a checkpoint, with a `handoff` for the next engine when this one hands the drawing over. */
+  async function save(handoff?: () => Promise<EngineHandoff>) {
+    if (deps.isDrawing() || importing) {
+      return;
+    }
+    const version = saveVersion;
+    document.persist(tileStore.capture);
+    pendingSaves++;
+    status();
+    try {
+      await tileStore.save(deps.snapshot(), await handoff?.());
+      savedVersion = Math.max(savedVersion, version);
+      saved = savedVersion === saveVersion && !deps.isDrawing();
+      scheduleCollect();
+      reportFolder();
+    } finally {
+      pendingSaves--;
+      status();
+    }
+  }
+
+  /** While the drawing's folder is being written, reports its progress every second, and once more when done. */
+  function reportFolder() {
+    const folder = tileStore.folder;
+    if (!folder?.status()?.writing || folderTimer) {
+      return;
+    }
+
+    const timer = setInterval(status, 1000);
+    folderTimer = timer;
+    void folder.idle().then(() => {
+      // Disposal and lease loss clear the timer; a stopped runtime posts no more state.
+      if (folderTimer !== timer) {
+        return;
+      }
+
+      clearInterval(timer);
+      folderTimer = undefined;
+      status();
+    });
+  }
+
+  /** Collects unreachable tile versions after edits settle; strokes, imports and selection edits postpone it. */
+  function scheduleCollect() {
+    clearTimeout(collectTimer);
+    collectTimer = setTimeout(() => {
+      if (!deps.isDrawing() && !importing && !deps.isEditingSelection()) {
+        trackWrite(background(() => tileStore.collect(liveTiles)));
+      }
+    }, collectDelay);
+  }
+
+  /** Autosaves once input has paused for `saveDelay`; a later change restarts the delay. */
+  function scheduleSave() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      enqueue(async () => {
+        if (!saved) {
+          trackWrite(background(save));
+        }
+      });
+    }, saveDelay);
+  }
+
+  /** Persists navigation in the small view record, without a full checkpoint or marking the drawing unsaved. */
+  function viewChanged() {
+    clearTimeout(viewTimer);
+    const timer = setTimeout(() => {
+      enqueue(async () => {
+        if (viewTimer === timer && tileStore) {
+          trackWrite(background(saveView));
+        }
+      });
+    }, 300);
+    viewTimer = timer;
+  }
+
+  /** Starts the write for the latest camera and invalidates the queued debounce callback. */
+  function saveView() {
+    clearTimeout(viewTimer);
+    viewTimer = undefined;
+    return tileStore.saveView(deps.camera());
+  }
+
+  /** Tracks storage work that can outlive a command or a probe deadline. */
+  function trackWrite(pending: Promise<void>) {
+    if (paintDebugEnabled && deps.debugEnabled() && pendingWrites) {
+      pendingWrites.add(pending);
+      const done = () => pendingWrites.delete(pending);
+      void pending.then(done, done);
+    }
+
+    return pending;
+  }
+}
+
+/** Autosave waits for this pause after a change, so consecutive strokes share one checkpoint. */
+const saveDelay = 300;
+
+/** Garbage collection of old tile versions waits this long after a save or selection edit. */
+const collectDelay = 5000;
+
+/** How long a starting engine waits for the storage, while an engine replaced by a reload saves and closes. */
+const storageLockWaitMs = 5000;
+
+/** Selection edits and imports flush captured tiles to IndexedDB once this many bytes are pending. */
+const stagedFlushBytes = 8 * 1048576;

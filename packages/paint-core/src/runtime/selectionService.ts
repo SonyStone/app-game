@@ -1,0 +1,138 @@
+import type { PaintRenderer } from '../composition/contracts';
+import type { Layer } from '../document';
+import { captureSelection, editSelection, type SelectionPixels } from '../selection';
+import { emptySelection, summarizeSelection, translateSelection, type SelectionMask, type SelectionPreview } from '../selectionMask';
+import type { Command, RuntimeContext } from './context';
+import { paintTarget } from './paintTarget';
+import type { createStorageService } from './storageService';
+import type { createViewportService } from './viewportService';
+
+type SelectionDependencies = {
+  viewport: Pick<ReturnType<typeof createViewportService>, 'renderer' | 'lost' | 'scheduleDraw'>;
+  storage: Pick<ReturnType<typeof createStorageService>, 'requireStore' | 'stage' | 'changed' | 'pauseCollect' | 'scheduleCollect'>;
+  finishStroke: () => Promise<void>;
+};
+
+/** Owns selection and clipboard state, pixel edits and the marching-ants timer. */
+export function createSelectionService(
+  { document, post, onCleanup }: Pick<RuntimeContext, 'document' | 'post' | 'onCleanup'>,
+  { viewport, storage, finishStroke }: SelectionDependencies
+) {
+  let clipboard: SelectionPixels | undefined;
+  let editingSelection = false;
+  let selection: SelectionMask = emptySelection;
+  let selectionPreview: SelectionPreview | undefined;
+  let selectionAnimate = true;
+  let selectionTimer: ReturnType<typeof setTimeout> | undefined;
+
+  onCleanup(stopAnimation);
+
+  return {
+    get mask() { return selection; },
+    get editing() { return editingSelection; },
+    /** Clipboard versions remain live for storage collection even when the selection changes. */
+    clipboardTiles() { return clipboard?.tiles.values() ?? []; },
+    edit, changeSelection, setView, attach, framePresented
+  };
+
+  /** Applies the current selection and gesture preview to a newly started renderer. */
+  function attach(renderer: PaintRenderer | undefined) {
+    renderer?.setSelection(selection, selectionAnimate);
+    renderer?.previewSelection(selectionPreview);
+  }
+
+  function setView(command: Command<'selection-view'>) {
+    selectionAnimate = command.animate;
+    selectionPreview = command.preview;
+    attach(viewport.renderer);
+    stopAnimation();
+    viewport.scheduleDraw();
+  }
+
+  /** Schedules the next outline frame only after a successful non-exact draw. */
+  function framePresented(renderer: PaintRenderer | undefined, lost: boolean) {
+    stopAnimation();
+    if (renderer?.showsSelection() && selectionAnimate && !lost) {
+      selectionTimer = setTimeout(viewport.scheduleDraw, 33);
+    }
+  }
+
+  function stopAnimation() {
+    clearTimeout(selectionTimer);
+  }
+
+  /** Replaces the selection, outlines it and tells the editor. */
+  function changeSelection(next: SelectionMask) {
+    selection = next;
+    viewport.renderer?.setSelection(selection, selectionAnimate);
+    post({ type: 'selection', selection: summarizeSelection(selection), hasClipboard: !!clipboard });
+    viewport.scheduleDraw();
+  }
+
+  async function edit(command: Command<'selection'>) {
+    let next = selection;
+    editingSelection = true;
+    storage.pauseCollect();
+    try {
+      await finishStroke();
+      const { renderer, lost } = viewport;
+      if (lost || !renderer) {
+        throw new Error('Restore the renderer before editing a selection.');
+      }
+      if (document.activeId !== command.layerId || document.revision !== command.revision) {
+        throw new Error('The layer changed. Select the pixels again.');
+      }
+      const target = paintTarget(document);
+      if (!target.visible) {
+        throw new Error('Show the active layer before editing its pixels.');
+      }
+      const pixels = { read: storage.requireStore().read, write: storage.stage };
+      const selected =
+        command.action === 'paste' ? clipboard : await captureSelection(target, selection, pixels);
+      if (!selected) {
+        throw new Error('Copy or cut a selection before pasting.');
+      }
+      if (command.action === 'copy') {
+        await storage.requireStore().flush();
+        clipboard = selected;
+        return;
+      }
+      // A layer made from the selection takes the active layer's own properties, not those it shows with.
+      const { tiles: _tiles, ...properties } = document.activeNode as Layer;
+      const added =
+        command.action === 'new-layer'
+          ? { ...properties, id: crypto.randomUUID(), name: `${properties.name} selection`, tiles: new Map() }
+          : undefined;
+      const removing = command.action !== 'paste';
+      const destination =
+        command.action === 'cut' || command.action === 'delete' ? undefined : (added ?? target);
+      const changes = await editSelection({
+        selection: selected,
+        source: removing ? target : undefined,
+        destination,
+        offset: command.action === 'move' ? command.offset : undefined,
+        storage: pixels
+      });
+      await storage.requireStore().flush();
+      const addedInfo = added ? { ...properties, id: added.id, name: added.name } : undefined;
+      document.commit(changes, addedInfo);
+      if (command.action === 'cut') {
+        clipboard = selected;
+      }
+      next =
+        command.action === 'cut' || command.action === 'delete'
+          ? emptySelection
+          : command.action === 'move'
+            ? translateSelection(selected.mask, command.offset ?? { x: 0, y: 0 })
+            : selected.mask;
+      renderer.restore(changes, document.layers);
+      // Mark the committed edit dirty even if preparing derived GPU pages fails.
+      storage.changed();
+      await renderer.prepareOverview(document.layers);
+    } finally {
+      editingSelection = false;
+      storage.scheduleCollect();
+      changeSelection(next);
+    }
+  }
+}
