@@ -1,7 +1,8 @@
 import { attempt, unwrapResult } from '../asyncResult';
-import { checkPixelRect, debugDocumentHash, debugLayerPixels, debugLayerTileHashes, pixelReadout } from '../debugDocument';
+import { checkPixelRect, debugLayerPixels, debugLayerTileHashes, pixelReadout } from '../debugDocument';
 import type { DebugProbe, DebugProbePhase, DebugProbeReply } from '../debugProtocol';
 import type { Layer } from '../document';
+import { documentHash } from '../tileHash';
 import type { Command, RuntimeContext } from './context';
 import type { createStorageService } from './storageService';
 import type { createViewportService } from './viewportService';
@@ -18,7 +19,7 @@ type DebugDependencies = {
 
 /** Coordinates opt-in probes on the same ordered queue as the document commands. */
 export function createDebugService(
-  { document, post, failure }: RuntimeContext,
+  { document, post, failure, transactions }: RuntimeContext,
   { viewport, storage, shownLayers, isDrawing, observersIdle }: DebugDependencies
 ) {
   let enabled = false;
@@ -90,13 +91,19 @@ export function createDebugService(
           await wait(writes.idle(), 'in-flight storage writes');
         }
 
+        await wait(transactions.whenHashed(), 'edit receipts');
         viewport.status();
         return { kind: probe.kind, drawing: false, pendingSaves: storage.pendingSaves };
       }
       case 'document-hash':
         return {
           kind: probe.kind,
-          hash: await wait(debugDocumentHash(document.nodes, document.linearBlending(), tileStore.read), 'the document hash')
+          hash: await wait(documentHash({
+            nodes: document.nodes,
+            activeId: document.activeId,
+            maskTarget: document.activeTarget.type === 'mask',
+            linearBlending: document.linearBlending()
+          }, tileStore.read), 'the document hash')
         };
       case 'layer-tile-hashes':
         return {

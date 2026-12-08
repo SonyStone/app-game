@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createRendererDouble } from '../tests/fixtures/rendererDouble';
 import { defaultBrush } from './brush';
 import { defaultCamera } from './camera';
-import type { PaintModules, PaintStorage } from './composition/contracts';
+import type { BrushEngine, PaintModules, PaintStorage } from './composition/contracts';
 import { defineDocumentEdit, type DocumentEdit } from './composition/documentEdit';
 import type { DocumentFeature } from './composition/documentFeature';
 import { createMemoryStorage } from './composition/memoryStorage';
@@ -17,6 +17,7 @@ import type { PaintEvent } from './protocol';
 import { polygonSelection, selectionBounds, type SelectionMask } from './selectionMask';
 import { encodeDocument, snapshotDocument } from './storage';
 import { defaultPaintSymmetry } from './symmetry';
+import { documentHash } from './tileHash';
 import { TILE_BYTES, unpackTile, type TileData } from './tilePixels';
 
 beforeEach(() => {
@@ -401,6 +402,8 @@ it('amends an interactive edit into one undo step, replies to requests and refus
     return tile && unpackTile(tile instanceof Uint8Array ? tile : await storage.read(tile))[3];
   };
   const replies = () => events.filter((event) => event.type === 'edited');
+  const receipts = () => events.flatMap((event) => event.type === 'receipt' ? [event.receipt] : []);
+  runtime.send({ type: 'receipts', hash: true });
   runtime.send(shade.command(10, 'a'));
   runtime.send(shade.command(20, 'b'));
   runtime.send(shade.command(30, 'c'));
@@ -412,6 +415,14 @@ it('amends an interactive edit into one undo step, replies to requests and refus
   ]);
   expect(await alphaAt()).toBe(30);
   expect(document.state().historyStates).toHaveLength(2);
+  await waitFor(() => receipts().length === 3);
+  expect(receipts()).toMatchObject(['a', 'b', 'c'].map((requestId, index) => ({
+    opId: index + 1, requestId, kind: 'edit', status: 'committed', revision: index + 1, dirtyLayers: ['layer-1']
+  })));
+  expect(new Set(receipts().map(({ documentHash }) => documentHash)).size).toBe(3);
+  expect(receipts()[2]?.documentHash).toBe(await documentHash({
+    nodes: document.nodes, activeId: document.activeId, maskTarget: false, linearBlending: document.linearBlending()
+  }, storage.read));
 
   runtime.send(shade.command(99, 'invalid'));
   await waitFor(() => replies().some(event => event.requestId === 'invalid'));
@@ -434,6 +445,46 @@ it('amends an interactive edit into one undo step, replies to requests and refus
   expect(replies().at(-1)).toMatchObject({ requestId: 'f', result: { ok: false } });
   document.changeLayer({ type: 'select', id: document.layers[0]!.id });
   expect(await alphaAt()).toBe(40);
+});
+
+it('receipts correlate strokes and history, including interruption and a blocked brush command', async () => {
+  const cancel = vi.fn();
+  const pixels = new Uint8Array(TILE_BYTES);
+  pixels.set([32, 0, 0, 255]);
+  const engine: BrushEngine = ({ layer }) => ({
+    add: async () => {}, preview() {}, cancel,
+    finish: async () => [{ layerId: layer.id, key: '0,0', before: undefined, after: pixels }]
+  });
+  const paint = await start({ engine });
+  const { runtime, events, document, storage, waitFor } = paint;
+  const receipts = () => events.flatMap((event) => event.type === 'receipt' ? [event.receipt] : []);
+  const begin = () => runtime.send({ type: 'begin', brush: defaultBrush(), samples: [{ x: 0, y: 0, pressure: 1, time: 0 }] });
+
+  begin();
+  runtime.send({ type: 'end' });
+  await waitFor(() => receipts().length === 1);
+  expect(receipts()[0]).toMatchObject({ kind: 'stroke', status: 'committed', revision: document.revision, dirtyLayers: ['layer-1'] });
+  expect(receipts()[0]).not.toHaveProperty('documentHash');
+
+  runtime.send({ type: 'receipts', hash: true });
+  begin();
+  runtime.send({ type: 'brush-command', requestId: 'load', brush: defaultBrush(), command: undefined });
+  runtime.send({ type: 'undo' });
+  runtime.send({ type: 'redo' });
+  await waitFor(() => receipts().length === 5);
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(receipts().slice(1)).toMatchObject([
+    { kind: 'stroke', status: 'rolled-back', revision: 1, dirtyLayers: [], reason: 'undo' },
+    { kind: 'edit', status: 'rejected', revision: 1, requestId: 'load', reason: 'Lift the pen before changing the brush load.' },
+    { kind: 'history', status: 'committed', revision: 2, dirtyLayers: ['layer-1'] },
+    { kind: 'history', status: 'committed', revision: 3, dirtyLayers: ['layer-1'] }
+  ]);
+  expect(receipts().map(({ opId }) => opId)).toEqual([1, 2, 3, 4, 5]);
+  expect(receipts()[3]?.documentHash).not.toBe(receipts()[4]?.documentHash);
+  expect(receipts()[4]?.documentHash).toBe(await documentHash({
+    nodes: document.nodes, activeId: document.activeId, maskTarget: false, linearBlending: document.linearBlending()
+  }, storage.read));
+  await stop(paint);
 });
 
 it('shows floating pixels of an edit and clears them after its result, keeping the frame until it has loaded', async () => {
@@ -803,6 +854,7 @@ async function start(
     observers?: PaintModules['observers'];
     openStorage?: ReturnType<typeof createMemoryStorage>;
     debugBridge?: boolean;
+    engine?: BrushEngine;
   } = {}
 ) {
   const openStorage = options.openStorage ?? createMemoryStorage();
@@ -823,8 +875,8 @@ async function start(
       return storage;
     },
     renderer: (async () => renderer) as unknown as PaintModules['renderer'],
-    processors: {},
-    engines: {},
+    processors: options.engine ? { none: () => ({ add: (samples) => [...samples], preview: () => [], finish: () => [] }) } : {},
+    engines: options.engine ? { none: options.engine } : {},
     selectEngine: () => 'none',
     selectProcessor: () => 'none',
     observers: options.observers,

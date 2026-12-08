@@ -6,6 +6,7 @@ import { lockStorage, lockedStorage, type StorageLock } from '../storageLock';
 import type { EngineHandoff, restoreDocument, snapshotDocument } from '../storage';
 import type { TileData } from '../tilePixels';
 import type { Command, RuntimeContext } from './context';
+import type { EditTransaction } from './transactions';
 
 type StorageDependencies = {
   openStorage: RuntimeContext['modules']['storage'];
@@ -15,8 +16,7 @@ type StorageDependencies = {
   isDrawing: () => boolean;
   isEditingSelection: () => boolean;
   extraLiveTiles: () => Iterable<TileData>;
-  finishStroke: () => Promise<void>;
-  replaceDrawing: (next: ReturnType<typeof restoreDocument>) => Promise<void>;
+  replaceDrawing: (next: ReturnType<typeof restoreDocument>, op: EditTransaction) => Promise<void>;
   status: () => void;
   scheduleDraw: () => void;
   notifyChanged: () => void;
@@ -25,10 +25,11 @@ type StorageDependencies = {
 
 /** Owns the storage lease, checkpoint versions and the autosave, view and collection clocks. */
 export function createStorageService(
-  { document, post, enqueue, background, onCleanup }: Pick<RuntimeContext, 'document' | 'post' | 'enqueue' | 'background' | 'onCleanup'>,
+  { document, post, enqueue, background, onCleanup, transactions }: Pick<RuntimeContext,
+    'document' | 'post' | 'enqueue' | 'background' | 'onCleanup' | 'transactions'>,
   deps: StorageDependencies
 ) {
-  const { status, scheduleDraw, finishStroke } = deps;
+  const { status, scheduleDraw } = deps;
   let tileStore: PaintStorage;
   let storageLock: StorageLock | undefined;
   let importing = false;
@@ -109,7 +110,7 @@ export function createStorageService(
   }
 
   async function checkpoint(command: Command<'checkpoint'>) {
-    await finishStroke();
+    await transactions.interrupt('checkpoint');
     clearScheduledSave();
     await save();
     post({
@@ -121,7 +122,7 @@ export function createStorageService(
   }
 
   async function saveCommand() {
-    await finishStroke();
+    await transactions.interrupt('save');
     clearScheduledSave();
     await save();
   }
@@ -188,6 +189,12 @@ export function createStorageService(
   }
 
   async function folder(command: Command<'folder'>) {
+    if (command.action === 'open') {
+      await transactions.run('import', (op) => openFolder(command.directory, op));
+      scheduleDraw();
+      return;
+    }
+
     const folder = tileStore.folder;
     if (!folder) {
       throw new Error('This storage cannot keep drawings in folders.');
@@ -196,13 +203,6 @@ export function createStorageService(
     if (command.action === 'save') {
       await folder.save(command.directory);
       changed();
-    } else if (command.action === 'open') {
-      beginImport();
-      try {
-        await deps.replaceDrawing(await folder.open(command.directory));
-      } finally {
-        endImport();
-      }
     } else if (command.action === 'unlink') {
       await folder.unlink(liveTiles);
     } else {
@@ -210,6 +210,20 @@ export function createStorageService(
     }
 
     scheduleDraw();
+  }
+
+  async function openFolder(directory: FileSystemDirectoryHandle, op: EditTransaction) {
+    const folder = tileStore.folder;
+    if (!folder) {
+      throw new Error('This storage cannot keep drawings in folders.');
+    }
+
+    beginImport();
+    try {
+      await deps.replaceDrawing(await folder.open(directory), op);
+    } finally {
+      endImport();
+    }
   }
 
   function liveTiles() {

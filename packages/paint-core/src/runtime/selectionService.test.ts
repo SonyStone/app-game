@@ -7,6 +7,7 @@ import type { PaintEvent } from '../protocol';
 import { areaSelection, emptySelection, summarizeSelection, type SelectionPreview } from '../selectionMask';
 import { TILE_BYTES } from '../tilePixels';
 import { createSelectionService } from './selectionService';
+import { createEditTransactions } from './transactions';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -75,9 +76,10 @@ async function start() {
   const scheduleDraw = vi.fn();
   const changed = vi.fn();
   const post = vi.fn<(event: PaintEvent) => void>();
+  const transactions = createEditTransactions({ revision: () => document.revision, post: vi.fn() });
   const { selection, dispose } = createRoot((dispose) => ({
     dispose,
-    selection: createSelectionService({ document, post, onCleanup }, {
+    selection: createSelectionService({ document, post, onCleanup, transactions }, {
       viewport: { renderer, lost: false, scheduleDraw },
       storage: {
         requireStore: () => store,
@@ -85,8 +87,7 @@ async function start() {
         changed,
         pauseCollect: vi.fn(),
         scheduleCollect: vi.fn()
-      },
-      finishStroke: vi.fn(async () => {})
+      }
     })
   }));
   return {

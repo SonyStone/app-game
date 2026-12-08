@@ -1,0 +1,65 @@
+import { expect, it, vi } from 'vitest';
+import type { EditReceipt } from '../protocol';
+import { createEditTransactions } from './transactions';
+
+it.each(['commit', 'rollback', 'block'] as const)('resolves %s for the active transaction in one place', async (policy) => {
+  const receipts: EditReceipt[] = [];
+  const transactions = createEditTransactions({ revision: () => 4, post: (receipt) => receipts.push(receipt) });
+  const first = transactions.start('edit', 'first', policy);
+  const commit = vi.fn();
+  const rollback = vi.fn();
+  transactions.activate(first, { commit, rollback });
+
+  const startLayer = transactions.run('layer', async (op) => {
+    expect(() => transactions.activate(op, { rollback })).toThrow('still active');
+    await transactions.interrupt('layer');
+    transactions.activate(op, { rollback });
+    op.complete('committed', ['layer-1']);
+  }, 'second');
+
+  if (policy === 'block') {
+    await expect(startLayer).rejects.toThrow('Finish the active edit');
+    expect(transactions.current('edit')).toBe(first);
+    expect(receipts).toHaveLength(0);
+    first.complete('committed');
+    expect(receipts[1]).toMatchObject({ status: 'rejected', requestId: 'second', reason: expect.stringContaining('layer') });
+  } else {
+    await startLayer;
+    expect(receipts[0]).toMatchObject({ status: policy === 'commit' ? 'committed' : 'rolled-back', reason: 'layer' });
+    expect(receipts[1]).toMatchObject({ status: 'committed', revision: 4, dirtyLayers: ['layer-1'] });
+  }
+
+  expect(commit).toHaveBeenCalledTimes(policy === 'commit' ? 1 : 0);
+  expect(rollback).toHaveBeenCalledTimes(policy === 'rollback' ? 1 : 0);
+  expect(receipts.map(({ opId }) => opId)).toEqual([1, 2]);
+  expect(transactions.current('edit')).toBeUndefined();
+  expect(transactions.current('layer')).toBeUndefined();
+});
+
+it('publishes captured revisions in operation order even when a later hash resolves first', async () => {
+  const receipts: EditReceipt[] = [];
+  let revision = 1;
+  let finishFirst!: (hash: string) => void;
+  const firstHash = new Promise<string>((resolve) => { finishFirst = resolve; });
+  const secondHash = vi.fn(async () => 'after');
+  const transactions = createEditTransactions({
+    revision: () => revision,
+    captureHash: () => revision === 1 ? () => firstHash : secondHash,
+    post: (receipt) => receipts.push(receipt)
+  });
+
+  transactions.start('stroke').complete('committed');
+  transactions.start('edit').skip();
+  revision = 2;
+  transactions.start('layer').complete('committed');
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  expect(secondHash).toHaveBeenCalledOnce();
+  expect(receipts).toEqual([]);
+
+  finishFirst('before');
+  await transactions.whenHashed();
+  expect(receipts).toEqual([
+    { opId: 1, kind: 'stroke', status: 'committed', revision: 1, documentHash: 'before', dirtyLayers: [] },
+    { opId: 3, kind: 'layer', status: 'committed', revision: 2, documentHash: 'after', dirtyLayers: [] }
+  ]);
+});

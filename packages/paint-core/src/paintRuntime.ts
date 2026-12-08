@@ -11,9 +11,11 @@ import { createDebugService } from './runtime/debugService';
 import { createEditService } from './runtime/editService';
 import { createIoService } from './runtime/ioService';
 import { createLiveService } from './runtime/liveService';
+import { createReceiptHashes, dirtyDocumentLayers } from './runtime/receiptDocument';
 import { createSelectionService } from './runtime/selectionService';
 import { createStorageService } from './runtime/storageService';
 import { createStrokeService } from './runtime/strokeService';
+import { createEditTransactions, type EditTransaction } from './runtime/transactions';
 import { createViewportService } from './runtime/viewportService';
 
 /** Owns one drawing runtime in either execution mode. Commands stay ordered through graceful disposal. */
@@ -27,8 +29,14 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
     const lifetime = { active: true };
     const failure = createFailureReporter(post);
     const stopTimers: (() => void)[] = [];
+    const receiptHashes = paintDebugEnabled ? createReceiptHashes(document, () => storage.store) : undefined;
+    const transactions = createEditTransactions({
+      revision: () => document.revision,
+      captureHash: receiptHashes?.capture,
+      post: (receipt) => post({ type: 'receipt', receipt })
+    });
     const context: RuntimeContext = {
-      document, modules, post, enqueue, background, failure, lifetime,
+      document, modules, transactions, post, enqueue, background, failure, lifetime,
       onCleanup: (cleanup) => { stopTimers.push(cleanup); }
     };
 
@@ -43,9 +51,6 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
       pendingSaves: () => storage.pendingSaves,
       reportedFeatures,
       isDrawing: () => stroke.drawing,
-      finishStroke: () => stroke.end(),
-      cancelStroke: () => stroke.cancel(),
-      abandonLostStroke: () => stroke.abandonLostStroke(),
       stopIdle: () => stroke.stopIdle(),
       getPaintProgress: () => stroke.paintProgress,
       frameTiming: (renderMs) => stroke.frameTiming(renderMs),
@@ -68,8 +73,10 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
       *extraLiveTiles() {
         yield* edit.stagedTiles();
         yield* selection.clipboardTiles();
+        if (receiptHashes) {
+          yield* receiptHashes.tiles();
+        }
       },
-      finishStroke: () => stroke.end(),
       replaceDrawing,
       status: viewport.status,
       scheduleDraw: viewport.scheduleDraw,
@@ -80,20 +87,18 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
       },
       debugEnabled
     });
-    const selection = createSelectionService(context, { viewport, storage, finishStroke: () => stroke.end() });
+    const selection = createSelectionService(context, { viewport, storage });
     const edit = createEditService(context, {
       viewport,
       storage,
       selection: () => selection.mask,
-      changeSelection: selection.changeSelection,
-      finishStroke: () => stroke.end(),
-      cancelStroke: () => stroke.cancel()
+      changeSelection: selection.changeSelection
     });
     const stroke = createStrokeService(context, {
-      viewport, storage, selection: () => selection.mask, dropPreview: edit.dropPreview, featureData: () => featureData, resources
+      viewport, storage, selection: () => selection.mask, featureData: () => featureData, resources
     });
-    const io = createIoService(context, { viewport, storage, edit, finishStroke: stroke.end, snapshot, replaceDrawing });
-    const live = createLiveService(context, { viewport, storage, finishStroke: stroke.end });
+    const io = createIoService(context, { viewport, storage, edit, snapshot, replaceDrawing });
+    const live = createLiveService(context, { viewport, storage });
     const debug = paintDebugEnabled
       ? createDebugService(context, {
           viewport, storage, shownLayers: edit.shownLayers, isDrawing: () => stroke.drawing,
@@ -123,7 +128,7 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
       }
 
       try {
-        stroke.disposeSession();
+        void transactions.interrupt('terminate');
       } finally {
         try {
           viewport.destroy();
@@ -137,21 +142,22 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
       init,
       'mask-paint': viewport.setMaskPaint,
       'debug-probe': debug?.probe,
+      receipts: (command) => receiptHashes?.enable(command.hash),
       'brush-resources': stroke.brushResources,
       'brush-command': stroke.brushCommand,
       feature: changeFeature,
-      'history-source': setHistorySource,
+      'history-source': edit.setHistorySource,
       debug: viewport.setDebug,
       'adaptive-quality': stroke.setAdaptiveQuality,
-      blending: setBlending,
+      blending: edit.setBlending,
       'pixel-view': viewport.setPixelView,
       'live-tail': stroke.setLiveTail,
       view: viewport.view,
       begin: stroke.begin,
       samples: stroke.samples,
       'replace-stroke': stroke.replace,
-      end: stroke.end,
-      cancel: stroke.cancel,
+      end: () => transactions.interrupt('end'),
+      cancel: () => transactions.interrupt('cancel'),
       undo: edit.undoRedo,
       redo: edit.undoRedo,
       layer: edit.layer,
@@ -220,6 +226,7 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
       viewport.initialize(command);
       if (paintDebugEnabled) {
         debug?.enable(command.debugBridge === true);
+        receiptHashes?.enable(command.debugBridge === true);
       }
 
       const opened = await storage.open(command);
@@ -229,14 +236,20 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
 
       const { previous } = opened;
       if (previous) {
-        restoreDrawing(previous);
-        document.persist(storage.requireStore().capture);
-        continueHistory(previous.handoff);
+        await transactions.run('import', (op) => {
+          const before = document.nodes;
+          replaceDocument(previous);
+          restoreViewAndFeatures(previous);
+          document.persist(storage.requireStore().capture);
+          continueHistory(previous.handoff);
+          op.complete('committed', dirtyDocumentLayers(before, document.nodes, [], true));
+        });
       }
 
       await viewport.startRenderer();
-      if (command.historySource) {
-        document.restoreHistorySource(command.historySource);
+      const { historySource } = command;
+      if (historySource) {
+        await transactions.run('history', () => document.restoreHistorySource(historySource));
       }
 
       const tools = command.tools ?? previous?.handoff?.tools;
@@ -248,45 +261,40 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
       post({ type: 'ready' });
     }
 
-    async function changeFeature(command: Command<'feature'>) {
-      const feature = modules.features.find((candidate) => candidate.id === command.feature);
-      if (!feature?.apply) {
-        throw new Error(`Document feature "${command.feature}" does not accept commands.`);
-      }
+    function changeFeature(command: Command<'feature'>) {
+      return transactions.run('edit', async (op) => {
+        const feature = modules.features.find((candidate) => candidate.id === command.feature);
+        if (!feature?.apply) {
+          throw new Error(`Document feature "${command.feature}" does not accept commands.`);
+        }
 
-      const next = feature.apply(featureData[feature.id], command.command);
-      await stroke.end();
-      featureData = { ...featureData, [feature.id]: next };
-      storage.changed();
-    }
-
-    async function setHistorySource(command: Command<'history-source'>) {
-      await stroke.end();
-      document.selectHistorySource(command.id);
-      viewport.status();
-    }
-
-    function setBlending(command: Command<'blending'>) {
-      document.setLinearBlending(command.linear);
-      viewport.syncBlending();
-      storage.changed();
+        const next = feature.apply(featureData[feature.id], command.command);
+        await transactions.interrupt('feature');
+        featureData = { ...featureData, [feature.id]: next };
+        op.complete('committed');
+        storage.changed();
+      });
     }
 
     async function disposeRuntime(command: Command<'dispose'>) {
+      await transactions.interrupt('dispose');
       // An engine that never opened storage has nothing to save.
       if (storage.store) {
-        await stroke.end();
         storage.clearScheduledSave();
         await storage.save(command.handoff ? async () => ({
           version: 1,
           history: document.history(),
           ...(viewport.renderer ? { tools: await viewport.renderer.snapshotTools() } : {})
         }) : undefined);
-        dispose();
-        unwrapResult(await storage.requireStore().close());
       }
 
-      storage.releaseLock();
+      if (receiptHashes) {
+        await transactions.whenHashed();
+      }
+      dispose();
+      if (storage.store) {
+        unwrapResult(await storage.requireStore().close());
+      }
       post({ type: 'disposed' });
       close();
     }
@@ -305,10 +313,12 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
     }
 
     /** Replaces the drawing after an import or folder open, with its tiles already in storage. */
-    async function replaceDrawing(next: ReturnType<typeof restoreDocument>) {
-      stroke.cancel();
+    async function replaceDrawing(next: ReturnType<typeof restoreDocument>, op: EditTransaction) {
+      await transactions.interrupt('replace-drawing');
       selection.changeSelection(emptySelection);
+      const before = document.nodes;
       replaceDocument(next);
+      op.complete('committed', dirtyDocumentLayers(before, document.nodes, [], true));
       viewport.syncBlending();
       restoreViewAndFeatures(next);
       edit.reset();
@@ -316,11 +326,6 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
       viewport.renderer?.reset();
       await viewport.renderer?.prepareOverview(document.layers);
       post({ type: 'restored', camera: viewport.camera, features: reportedFeatures() });
-    }
-
-    function restoreDrawing(next: ReturnType<typeof restoreDocument>) {
-      replaceDocument(next);
-      restoreViewAndFeatures(next);
     }
 
     function replaceDocument(next: ReturnType<typeof restoreDocument>) {

@@ -1,11 +1,13 @@
 import type { PaintDocument, PaintModules } from '../composition/contracts';
 import type { PaintEvent, PaintRuntimeCommand } from '../protocol';
 import { errorMessage, type GpuError } from '@app-game/solid-gpu/errors';
+import type { createEditTransactions } from './transactions';
 
 /** Shared document, transport and queue for one runtime. Services own their mutable state. */
 export type RuntimeContext = {
   document: PaintDocument;
   modules: PaintModules;
+  transactions: ReturnType<typeof createEditTransactions>;
   post: (event: PaintEvent) => void;
   lifetime: Readonly<{ active: boolean }>;
   /** Stops service timers during root disposal, before observer or engine resources are released. */

@@ -1,0 +1,212 @@
+import { errorMessage } from '@app-game/solid-gpu/errors';
+import type { EditReceipt } from '../protocol';
+
+type InterruptPolicy = 'commit' | 'rollback' | 'block';
+
+/** An operation may own a preview until it completes or another command interrupts it. */
+export type EditTransaction = {
+  readonly opId: number;
+  readonly kind: EditReceipt['kind'];
+  readonly onInterrupt: InterruptPolicy;
+  readonly requestId?: string;
+  /** Captures the receipt at this boundary. Calling it again has no effect. */
+  complete(status: EditReceipt['status'], dirtyLayers?: readonly string[], reason?: string, requestId?: string): void;
+  /** Releases the ID for a command that neither changed the document nor completed a transaction. */
+  skip(): void;
+};
+
+/** Identifies the boundary that closed a preview, including lifecycle events without an incoming edit. */
+export type EditInterrupt =
+  | 'begin' | 'end' | 'cancel' | 'replace-stroke' | 'stroke-failed' | 'brush-command'
+  | 'undo' | 'redo' | 'layer' | 'edit' | 'selection' | 'live-apply' | 'stale-preview'
+  | 'checkpoint' | 'save' | 'download' | 'png' | 'psd' | 'pick-color' | 'feature' | 'history-source'
+  | 'replace-drawing' | 'gpu-loss' | 'recover' | 'dispose' | 'terminate';
+
+type Interaction = {
+  transaction: EditTransaction;
+  owner?: string;
+  commit?: (reason: EditInterrupt) => void | Promise<void>;
+  rollback: (reason: EditInterrupt) => void;
+};
+
+/** Owns the one active interaction and publishes completed receipts in operation order. */
+export function createEditTransactions({ revision, captureHash, post }: {
+  revision: () => number;
+  /** Captures the current versions synchronously and optionally returns deferred hash work. */
+  captureHash?: () => (() => Promise<string>) | undefined;
+  post: (receipt: EditReceipt) => void;
+}) {
+  let active: Interaction | undefined;
+  let lastId = 0;
+  let nextReceipt = 1;
+  const ready = new Map<number, EditReceipt | null>();
+  const hashes = new Set<Promise<void>>();
+
+  return {
+    start, run, activate, interrupt,
+    /** The current preview, scoped to its registered edit when an owner is supplied. */
+    current(kind: EditTransaction['kind'], owner?: string) {
+      return active?.transaction.kind === kind && (owner === undefined || active.owner === owner)
+        ? active.transaction : undefined;
+    },
+    /** Diagnostic fence for hashes already captured, even if an open interaction delays publication. */
+    whenHashed: () => Promise.all(hashes)
+  };
+
+  function start(kind: EditTransaction['kind'], requestId?: string, onInterrupt: InterruptPolicy = 'commit'): EditTransaction {
+    const opId = ++lastId;
+    let settled = false;
+    const transaction: EditTransaction = {
+      opId, kind, onInterrupt, requestId,
+      complete(status, dirtyLayers = [], reason, completingRequestId = requestId) {
+        if (settled) {
+          return;
+        }
+
+        release();
+        const receipt: EditReceipt = {
+          opId, kind, status, revision: revision(), dirtyLayers,
+          ...(reason === undefined ? {} : { reason }),
+          ...(completingRequestId === undefined ? {} : { requestId: completingRequestId })
+        };
+        const hash = captureHash?.();
+        if (!hash) {
+          publish(opId, receipt);
+          return;
+        }
+
+        const pending = Promise.resolve().then(hash).then(
+          (documentHash) => publish(opId, { ...receipt, documentHash }),
+          () => publish(opId, receipt)
+        ).finally(() => hashes.delete(pending));
+        hashes.add(pending);
+      },
+      skip() {
+        if (!settled) {
+          release();
+          publish(opId, null);
+        }
+      }
+    };
+    return transaction;
+
+    function release() {
+      settled = true;
+      if (active?.transaction === transaction) {
+        active = undefined;
+      }
+    }
+  }
+
+  /** Reports a command's rejection even when the error is also returned over RPC. */
+  async function run<T>(kind: EditTransaction['kind'], action: (op: EditTransaction) => T | Promise<T>,
+    requestId?: string, onInterrupt?: InterruptPolicy) {
+    const op = start(kind, requestId, onInterrupt);
+    try {
+      const result = await action(op);
+      if (active?.transaction !== op) {
+        op.complete('committed');
+      }
+      return result;
+    } catch (error) {
+      op.complete('rejected', [], errorMessage(error));
+      throw error;
+    }
+  }
+
+  function activate(transaction: EditTransaction, interaction: Omit<Interaction, 'transaction'>) {
+    if (active) {
+      throw new Error(`Transaction ${active.transaction.opId} is still active.`);
+    }
+    active = { transaction, ...interaction };
+  }
+
+  function interrupt(reason: EditInterrupt, owner?: string): void | Promise<void> {
+    const session = active;
+    if (!session || (owner !== undefined && owner === session.owner)) {
+      return;
+    }
+
+    const { transaction } = session;
+    const policy = interruptionPolicy(transaction, reason);
+    if (policy === undefined) {
+      return;
+    }
+    if (policy === 'block') {
+      throw new Error(reason === 'brush-command'
+        ? 'Lift the pen before changing the brush load.'
+        : `Finish the active ${transaction.kind} before running ${reason}.`);
+    }
+
+    if (policy === 'commit') {
+      return finish(session);
+    }
+
+    try {
+      session.rollback(reason);
+      transaction.complete('rolled-back', [], reason);
+    } catch (error) {
+      throw rolledBack(error);
+    }
+
+    async function finish(interaction: Interaction) {
+      try {
+        await interaction.commit?.(reason);
+        transaction.complete('committed', [], reason);
+      } catch (error) {
+        throw rolledBack(error);
+      }
+    }
+
+    function rolledBack(error: unknown) {
+      transaction.complete('rolled-back', [], errorMessage(error));
+      return error;
+    }
+  }
+
+  function publish(opId: number, receipt: EditReceipt | null) {
+    ready.set(opId, receipt);
+    while (ready.has(nextReceipt)) {
+      const next = ready.get(nextReceipt);
+      ready.delete(nextReceipt++);
+      if (next) {
+        post(next);
+      }
+    }
+  }
+}
+
+/** Strokes commit for ordinary interruptions, with overrides for history, brush load and lifecycle commands. */
+function interruptionPolicy({ kind, onInterrupt }: EditTransaction, reason: EditInterrupt): InterruptPolicy | undefined {
+  switch (reason) {
+    case 'replace-drawing':
+    case 'terminate':
+      return 'rollback';
+    case 'undo':
+    case 'redo':
+      return kind === 'stroke' ? 'rollback' : onInterrupt;
+    case 'cancel':
+    case 'replace-stroke':
+    case 'stroke-failed':
+    case 'gpu-loss':
+    case 'recover':
+      return kind === 'stroke' ? 'rollback' : undefined;
+    case 'brush-command':
+      return kind === 'stroke' ? 'block' : undefined;
+    case 'end':
+    case 'checkpoint':
+    case 'save':
+    case 'download':
+    case 'png':
+    case 'psd':
+    case 'pick-color':
+    case 'feature':
+    case 'history-source':
+      return kind === 'stroke' ? onInterrupt : undefined;
+    case 'stale-preview':
+      return kind === 'edit' ? 'rollback' : undefined;
+    default:
+      return onInterrupt;
+  }
+}
+

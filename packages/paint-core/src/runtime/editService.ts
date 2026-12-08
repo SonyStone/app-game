@@ -9,23 +9,23 @@ import { siblingBelow } from '../layerTree';
 import type { SelectionMask } from '../selectionMask';
 import { unpackTile, type TileData } from '../tilePixels';
 import type { Command, RuntimeContext } from './context';
+import { dirtyDocumentLayers } from './receiptDocument';
 import type { createStorageService } from './storageService';
+import type { EditInterrupt, EditTransaction } from './transactions';
 import type { createViewportService } from './viewportService';
 
 type EditDependencies = {
   viewport: Pick<ReturnType<typeof createViewportService>,
-    'renderer' | 'lost' | 'draw' | 'scheduleDraw' | 'redraw' | 'maskPaint' | 'showMaskOverlay'>;
+    'renderer' | 'lost' | 'draw' | 'scheduleDraw' | 'redraw' | 'maskPaint' | 'showMaskOverlay' | 'syncBlending' | 'status'>;
   storage: Pick<ReturnType<typeof createStorageService>, 'requireStore' | 'changed' | 'loadTile' | 'stage'>;
   selection: () => SelectionMask;
   changeSelection: (mask: SelectionMask) => void;
-  finishStroke: () => Promise<void>;
-  cancelStroke: () => void;
 };
 
 /** Runs document edits and owns their interactive state, floating pixels and tile previews. */
 export function createEditService(
-  { document, modules, post }: RuntimeContext,
-  { viewport, storage, selection, changeSelection, finishStroke, cancelStroke }: EditDependencies
+  { document, modules, post, transactions }: RuntimeContext,
+  { viewport, storage, selection, changeSelection }: EditDependencies
 ) {
   const { loadTile, changed } = storage;
   const { draw, scheduleDraw } = viewport;
@@ -49,7 +49,7 @@ export function createEditService(
   let shown: { layers: Layer[]; revision: number; preview: typeof tilePreview; result: Layer[] } | undefined;
 
   return {
-    edit, undoRedo, layer, reset, attach, shownLayers, dropPreview, dropStalePreview, withoutPreview,
+    edit, undoRedo, layer, setHistorySource, setBlending, reset, attach, shownLayers, dropStalePreview, withoutPreview,
     /** Versions staged by a layer edit are live until its command finishes. */
     stagedTiles: () => stagedLayerTiles.values()
   };
@@ -71,12 +71,12 @@ export function createEditService(
   /** A preview is readable only at the revision it was made for. */
   function dropStalePreview() {
     if (tilePreview && tilePreview.revision !== document.revision) {
-      dropPreview();
+      return transactions.interrupt('stale-preview');
     }
   }
 
   async function edit(command: Command<'edit'>) {
-    const result = await attempt(() => runEdit(command));
+    const result = await attempt(() => transactions.run('edit', (op) => runEdit(command, op), command.requestId, 'rollback'));
     if (command.requestId !== undefined) {
       post({
         type: 'edited',
@@ -88,18 +88,50 @@ export function createEditService(
     }
   }
 
-  async function undoRedo(command: Command<'undo' | 'redo'>) {
-    cancelStroke();
-    const restored = command.type === 'undo' ? document.undo() : document.redo();
-    changed();
-    if (restored) {
-      viewport.renderer?.restore(restored, document.layers);
-      await viewport.renderer?.prepareOverview(document.layers);
-    }
+  function undoRedo(command: Command<'undo' | 'redo'>) {
+    return transactions.run('history', async (op) => {
+      await transactions.interrupt(command.type);
+      const before = document.nodes;
+      const restored = command.type === 'undo' ? document.undo() : document.redo();
+      op.complete('committed', dirtyDocumentLayers(before, document.nodes, restored));
+      changed();
+      if (restored) {
+        viewport.renderer?.restore(restored, document.layers);
+        await viewport.renderer?.prepareOverview(document.layers);
+      }
+    });
   }
 
-  async function layer(command: Command<'layer'>) {
-    await finishStroke();
+  function setHistorySource(command: Command<'history-source'>) {
+    return transactions.run('history', async (op) => {
+      await transactions.interrupt('history-source');
+      document.selectHistorySource(command.id);
+      op.complete('committed');
+      viewport.status();
+    });
+  }
+
+  function setBlending(command: Command<'blending'>) {
+    return transactions.run('edit', (op) => {
+      const before = document.revision;
+      document.setLinearBlending(command.linear);
+      if (document.revision !== before) {
+        op.complete('committed');
+      } else {
+        op.skip();
+      }
+      viewport.syncBlending();
+      changed();
+    });
+  }
+
+  function layer(command: Command<'layer'>) {
+    return transactions.run('layer', (op) => changeLayer(command, op));
+  }
+
+  async function changeLayer(command: Command<'layer'>, op: EditTransaction) {
+    await transactions.interrupt('layer');
+    const previousNodes = document.nodes;
     const before = document.layers.map((layer) => layer.id);
     let merged: TileChange[] | undefined;
     try {
@@ -114,6 +146,7 @@ export function createEditService(
     if (command.action.type !== 'merge-down' && command.action.type !== 'apply-mask') {
       document.changeLayer(command.action);
     }
+    op.complete('committed', dirtyDocumentLayers(previousNodes, document.nodes, merged));
 
     // A new mask is painted at once, with its red overlay.
     if (command.action.type === 'add-mask') {
@@ -139,15 +172,18 @@ export function createEditService(
   }
 
   /** Runs a module edit, committing or amending its undo step; returns the edit's reply. */
-  async function runEdit(command: Command<'edit'>) {
+  async function runEdit(command: Command<'edit'>, op: EditTransaction) {
     const edit = modules.edits.find((candidate) => candidate.id === command.edit);
     if (!edit) {
       throw new Error(`Document edit "${command.edit}" is not installed.`);
     }
-    await finishStroke();
+    await transactions.interrupt('edit', edit.id);
     if (viewport.lost || !viewport.renderer) {
       throw new Error('Restore the renderer before editing the drawing.');
     }
+    const interaction = transactions.current('edit', edit.id);
+    const before = document.nodes;
+    const revision = document.revision;
     /** The edit asked to stop showing its floating pixels once its changes are committed. */
     let clearFloating = false;
     /** The edit showed a preview, or asked to stop showing it once its changes are committed. */
@@ -243,6 +279,12 @@ export function createEditService(
       if (clearPreview) {
         dropPreview();
       }
+      if (!interaction && (tilePreview || floating)) {
+        rollbackPreview(edit.id);
+      }
+      if (interaction && !tilePreview && !floating) {
+        interaction.complete('rolled-back', [], 'edit-failed');
+      }
       throw error;
     }
 
@@ -259,24 +301,12 @@ export function createEditService(
     }
 
     const restored = [...reverted, ...result.changes];
-    if (restored.length || result.layer) {
-      changed();
-    }
-
-    if (restored.length || result.layer || previewed.length) {
-      viewport.renderer.restore([...restored, ...previewed], document.layers);
-    }
-
-    if (restored.length || result.layer) {
-      await viewport.renderer.prepareOverview(document.layers);
-    } else if (previewed.length) {
-      scheduleDraw();
-    }
-
-    // After `restore`, which drops held frames: the presented frame stays until the result has loaded.
-    hideFloating(restored.length > 0);
-    if (previewed.length && restored.length) {
-      viewport.renderer.holdPresented();
+    const committed = document.revision !== revision;
+    if (committed) {
+      (interaction ?? op).complete('committed', dirtyDocumentLayers(before, document.nodes, restored), undefined, command.requestId);
+      if (interaction) {
+        op.skip();
+      }
     }
 
     // A preview shown by a command that also committed describes the document after its changes.
@@ -284,11 +314,69 @@ export function createEditService(
       tilePreview.revision = document.revision;
     }
 
-    if (result.selection) {
-      changeSelection(result.selection);
+    if ((floating && !clearFloating) || tilePreview) {
+      if (interaction && !committed) {
+        op.skip();
+      } else {
+        const preview = committed ? transactions.start('edit', undefined, 'rollback') : op;
+        transactions.activate(preview, { owner: edit.id, rollback: (reason) => rollbackPreview(edit.id, reason) });
+      }
+    } else if (interaction && !committed) {
+      interaction.complete('rolled-back', [], 'preview-cleared', command.requestId);
+      op.skip();
+    }
+
+    try {
+      if (restored.length || result.layer) {
+        changed();
+      }
+
+      if (restored.length || result.layer || previewed.length) {
+        viewport.renderer.restore([...restored, ...previewed], document.layers);
+      }
+
+      if (restored.length || result.layer) {
+        await viewport.renderer.prepareOverview(document.layers);
+      } else if (previewed.length) {
+        scheduleDraw();
+      }
+
+      // After `restore`, which drops held frames: the presented frame stays until the result has loaded.
+      hideFloating(restored.length > 0);
+      if (previewed.length && restored.length) {
+        viewport.renderer.holdPresented();
+      }
+
+      if (result.selection) {
+        changeSelection(result.selection);
+      }
+    } catch (error) {
+      hideFloating(false);
+      if (transactions.current('edit', edit.id) === op) {
+        rollbackPreview(edit.id);
+      }
+      throw error;
     }
 
     return result.reply;
+  }
+
+  /** Drops the rendered preview. Keep tile-preview state so an edit can report that its source revision went stale. */
+  function rollbackPreview(owner: string, reason?: EditInterrupt) {
+    if (reason === 'terminate' || reason === 'dispose') {
+      floating = undefined;
+      tilePreview = undefined;
+      return;
+    }
+
+    if (floating) {
+      editStates.delete(owner);
+      floating = undefined;
+      viewport.renderer?.setFloating(undefined);
+      scheduleDraw();
+    }
+
+    dropPreview();
   }
 
   /**

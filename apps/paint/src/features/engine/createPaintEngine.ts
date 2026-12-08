@@ -7,7 +7,7 @@ import { createDocument } from '@app-game/paint-core/document';
 import type { DebugProbe } from '@app-game/paint-core/debugProtocol';
 import type { DocumentRect } from '@app-game/paint-core/layersInView';
 import type { LiveListing, LiveTileBytes } from '@app-game/paint-core/liveDrawing';
-import type { CheckpointedEvent, ObserverCommand, ObserverEvent, PaintEvent, SelectionEvent, StateEvent } from '@app-game/paint-core/protocol';
+import type { CheckpointedEvent, EditReceipt, ObserverCommand, ObserverEvent, PaintEvent, SelectionEvent, StateEvent } from '@app-game/paint-core/protocol';
 import { emptySummary } from '@app-game/paint-core/selectionMask';
 import { gpuError } from '@app-game/solid-gpu/errors';
 import type { WorkerFailure } from '@app-game/solid-gpu/worker/workerProtocol';
@@ -17,6 +17,7 @@ import { createEffect, createSignal, latest, onCleanup, untrack, type Accessor }
 import { createImmediateSignal } from '../../shared/createImmediateSignal';
 import { downloadBlob } from '../../shared/downloadBlob';
 import { brushError, engineError, type PaintError } from '../../shared/errors';
+import { ring } from '../debug/paintTrace';
 import { createEngineRpc } from './createEngineRpc';
 import {
   openPaintTransport,
@@ -73,6 +74,7 @@ export function createPaintEngine(options: {
   debug?: EngineDebugObserver;
 }) {
   const debug = paintDebugEnabled ? options.debug : undefined;
+  const receipts = debug ? ring<EditReceipt>(100) : undefined;
   /** One mounted engine; a new object, even with the same mode, remounts the canvas and starts a new engine. */
   const [session, setSession] = createSignal<{ mode: ExecutionMode }>({ mode: initialMode() });
   const mode = () => session().mode;
@@ -210,7 +212,9 @@ export function createPaintEngine(options: {
     liveRead,
     exportFile,
     importFile,
-    debug: debug && {
+    debug: receipts && {
+      receipts: receipts.items,
+      clearReceipts: receipts.clear,
       // Concurrent settlement calls can share the idle condition without waiting on one another's fences.
       pendingRequests: () => rpc.pendingCount() - rpc.pendingCount('settle'),
       probe: (probe: DebugProbe, signal = new AbortController().signal) =>
@@ -288,6 +292,9 @@ export function createPaintEngine(options: {
 
     function receive(event: PaintEvent) {
       if (phase !== 'closed') {
+        if (event.type === 'receipt') {
+          receipts?.push(event.receipt);
+        }
         debug?.event(event);
       }
 
@@ -308,6 +315,7 @@ export function createPaintEngine(options: {
       }
 
       switch (event.type) {
+        case 'receipt':
         case 'debug-progress':
           break;
         case 'checkpointed':
