@@ -22,7 +22,7 @@ import {
   type Intent,
   type Outcome,
   type PaletteEntry
-} from '@app-game/paint/features/commands/index.ts';
+} from '../../features/commands';
 import {
   createPaintSession,
   PaintEditor,

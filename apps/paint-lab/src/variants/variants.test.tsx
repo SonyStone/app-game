@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import type { PaintEvent } from '@app-game/paint-core/protocol';
+import type { EngineHandlers, EngineInit, ExecutionMode } from '@app-game/paint/features/engine/openPaintTransport.ts';
 import { render } from '@solidjs/web';
 import { ok } from 'neverthrow';
 import { flush } from 'solid-js';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
-import { featureDemos, paintVariants } from '.';
-import type { EngineHandlers, EngineInit, ExecutionMode } from '@app-game/paint/features/engine/openPaintTransport.ts';
+import { paintVariants as allVariants, featureDemos } from '.';
 
 const transports = vi.hoisted(() => ({ opened: [] as FakeTransport[] }));
 vi.mock('@app-game/paint/features/engine/openPaintTransport.ts', () => ({
@@ -15,6 +15,9 @@ vi.mock('@app-game/paint/features/engine/openPaintTransport.ts', () => ({
     return ok(transport);
   }
 }));
+
+/** LEGO's session features are checked in `apps/paint/src/variants/lego/sessionFeatures.test.tsx`. */
+const paintVariants = allVariants.filter(({ id }) => id !== 'lego');
 
 type FakeTransport = {
   canvas: HTMLCanvasElement;
@@ -155,51 +158,48 @@ it.each(
   [...paintVariants, ...featureDemos.filter((demo) => demo.id === 'demo-symmetry')].map(
     (variant) => [variant.name, variant] as const
   )
-)(
-  '%s turns a stroke held at its end into a shape',
-  async (_, variant) => {
-    const Variant = await variant.load();
-    dispose = render(() => <Variant />, document.body);
-    flush();
-    await vi.waitFor(() => expect(transports.opened).toHaveLength(1));
-    const transport = transports.opened[0]!;
-    reply(transport, { type: 'ready' });
-    // Ready once the presets are restored, which sends the view.
-    await vi.waitFor(() => expect(transport.post).toHaveBeenCalled());
-    flush();
-    const canvas = transport.canvas;
-    canvas.setPointerCapture = () => {};
-    canvas.hasPointerCapture = () => true;
+)('%s turns a stroke held at its end into a shape', async (_, variant) => {
+  const Variant = await variant.load();
+  dispose = render(() => <Variant />, document.body);
+  flush();
+  await vi.waitFor(() => expect(transports.opened).toHaveLength(1));
+  const transport = transports.opened[0]!;
+  reply(transport, { type: 'ready' });
+  // Ready once the presets are restored, which sends the view.
+  await vi.waitFor(() => expect(transport.post).toHaveBeenCalled());
+  flush();
+  const canvas = transport.canvas;
+  canvas.setPointerCapture = () => {};
+  canvas.hasPointerCapture = () => true;
 
-    vi.useFakeTimers();
-    try {
-      // jsdom stamps events of the same millisecond alike; input samples have increasing times.
-      let time = 0;
-      const at = (type: string, x: number, y: number) => {
-        const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0, buttons: 1 });
-        for (const [key, value] of Object.entries({ pointerType: 'mouse', pointerId: 1, timeStamp: ++time })) {
-          Object.defineProperty(event, key, { value });
-        }
-
-        canvas.dispatchEvent(event);
-        flush();
-      };
-      at('pointerdown', 100, 100);
-      for (let x = 120; x <= 400; x += 20) {
-        at('pointermove', x, 100);
+  vi.useFakeTimers();
+  try {
+    // jsdom stamps events of the same millisecond alike; input samples have increasing times.
+    let time = 0;
+    const at = (type: string, x: number, y: number) => {
+      const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0, buttons: 1 });
+      for (const [key, value] of Object.entries({ pointerType: 'mouse', pointerId: 1, timeStamp: ++time })) {
+        Object.defineProperty(event, key, { value });
       }
 
-      vi.advanceTimersByTime(500);
+      canvas.dispatchEvent(event);
       flush();
-      const sent = transport.post.mock.calls.map(([command]) => (command as { type: string }).type);
-      expect(sent).toContain('begin');
-      expect(sent).toContain('replace-stroke');
-      expect(document.querySelector('[role="status"] strong')?.textContent).toBe('Line');
-    } finally {
-      vi.useRealTimers();
+    };
+    at('pointerdown', 100, 100);
+    for (let x = 120; x <= 400; x += 20) {
+      at('pointermove', x, 100);
     }
+
+    vi.advanceTimersByTime(500);
+    flush();
+    const sent = transport.post.mock.calls.map(([command]) => (command as { type: string }).type);
+    expect(sent).toContain('begin');
+    expect(sent).toContain('replace-stroke');
+    expect(document.querySelector('[role="status"] strong')?.textContent).toBe('Line');
+  } finally {
+    vi.useRealTimers();
   }
-);
+});
 
 // Puck's cluster, which holds its tools, does not open under jsdom; its opener is checked in a browser.
 it.each(paintVariants.filter(({ id }) => id !== 'puck').map((variant) => [variant.name, variant] as const))(
@@ -238,7 +238,6 @@ const localUndoOpeners: Record<string, () => void | Promise<void>> = {
     flush();
   },
   desktop: () => click('nav[aria-label="Tools"] button[aria-label="Local undo"]'),
-  lego: () => click('button[aria-label="Local undo"]'),
   zen() {
     const pebble = document.querySelector<HTMLElement>('[aria-label^="Tools · drag to move"]')!;
     for (const type of ['pointerdown', 'pointerup']) {

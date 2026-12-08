@@ -1,7 +1,7 @@
 import type { JSX } from '@solidjs/web';
 import { Show } from 'solid-js';
 import type { PaintSession } from '@app-game/paint/features/session/index.ts';
-import { SideMenu, SideMenuGroup, SideMenuItem } from '@app-game/paint/features/side-menu/index.ts';
+import { SideMenu, SideMenuGroup, SideMenuItem } from '../../features/side-menu';
 
 /**
  * The Puck variant's drawing menu: what the cluster under the pen leaves out, as it is not for drawing. Opening,

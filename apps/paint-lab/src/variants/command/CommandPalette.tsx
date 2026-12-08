@@ -1,6 +1,6 @@
 import type { JSX } from '@solidjs/web';
 import { createSignal, For, Match, Show, Switch } from 'solid-js';
-import type { Intent, PaletteEntry } from '@app-game/paint/features/commands/index.ts';
+import type { Intent, PaletteEntry } from '../../features/commands';
 import { SketchIcon, type SketchIconName } from '@app-game/paint/shared/ui/SketchIcon.tsx';
 import styles from './CommandPalette.module.css';
 

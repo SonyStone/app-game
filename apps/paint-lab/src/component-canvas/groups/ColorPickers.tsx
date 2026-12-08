@@ -16,7 +16,7 @@ import { ColorDisc } from '@app-game/paint/features/color/ColorDisc.tsx';
 import { mergeSimilar } from '@app-game/paint/features/color/mergeSimilar.ts';
 import { CoolorusWheel, defaultCoolorusSettings, type CoolorusSettings } from '@app-game/paint/features/coolorus-wheel/index.ts';
 import { HueTriangle } from '@app-game/paint/features/hue-triangle/index.ts';
-import { LightingOrb, type OrbChip, type OrbPoint } from '@app-game/paint/features/lighting-orb/index.ts';
+import { LightingOrb, type OrbChip, type OrbPoint } from '../../features/lighting-orb';
 import { ColorPanel as DesktopColorPanel } from '../../variants/desktop/ColorPanel';
 import { ColorPanel as InfiniteColorPanel } from '../../variants/infinite/ColorPanel';
 import {

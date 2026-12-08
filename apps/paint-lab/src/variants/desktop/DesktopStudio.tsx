@@ -9,7 +9,7 @@ import {
   createTypeAhead,
   TypeAhead,
   type KeyContextId
-} from '@app-game/paint/features/commands/index.ts';
+} from '../../features/commands';
 import {
   createPaintSession,
   PaintEditor,

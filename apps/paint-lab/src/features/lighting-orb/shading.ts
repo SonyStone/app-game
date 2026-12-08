@@ -1,4 +1,4 @@
-import { hexToHsv, hsvToHex } from '../color/hsv';
+import { hexToHsv, hsvToHex } from '@app-game/paint/features/color/hsv.ts';
 
 /**
  * The Lighting Orb's setup: a sphere of the `base` color lit by a main light of the `light` color from the upper right,
