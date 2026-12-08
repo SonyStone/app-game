@@ -16,6 +16,8 @@ import type { PaintError } from '../../shared/errors';
 import type { PaintTool } from '../brush';
 import type { PaintEngine } from '../engine/createPaintEngine';
 import type { ExecutionMode } from '../engine/openPaintTransport';
+import type { InputRecording } from '../recording/inputRecording';
+import { dispatchRecording } from './dispatchRecording';
 import type { createPaintTrace, PaintTrace, PaintTraceError } from './paintTrace';
 
 /** Developer and test access to the editor's primary drawing session. */
@@ -38,6 +40,8 @@ export type PaintDebugApi = {
   clearTrace(): void;
   /** Defaults to pen. Resolves after the editor posts `end` and rejects if input takes a non-drawing path. */
   synthStroke(stroke: PaintDebugStroke): Promise<void>;
+  /** Replays input against the current drawing and returns the number of engine commands it posted. */
+  replayRecording(recording: InputRecording): Promise<number>;
   /** Arms one storage write failure or triggers a native GPU fault and waits for its report. */
   injectFault(fault: PaintDebugFault): Promise<void>;
   /** Returns the editor's portable .paint file as base64. */
@@ -64,6 +68,8 @@ export type PaintDebugState = {
   activeId: string;
   activeTarget: 'layer' | 'mask';
   activePaintable: boolean;
+  /** Whether the document composites layers in linear light. */
+  linearBlending: boolean;
   canUndo: boolean;
   canRedo: boolean;
   tool: PaintTool;
@@ -153,6 +159,18 @@ export function installPaintDebug(
         throw new Error('The canvas did not post a stroke end. Check the active tool, layer and pointer type.');
       }
     },
+    async replayRecording(recording) {
+      await waitSettled();
+      const canvas = untrack(session.canvas);
+      if (!canvas) {
+        throw new Error('The drawing canvas is unavailable.');
+      }
+
+      const start = trace.watermark();
+      await dispatchRecording(canvas, recording, lifetime.signal);
+      await waitSettled();
+      return trace.watermark() - start;
+    },
     async injectFault(fault) {
       await probe({ kind: 'inject-fault', fault });
     },
@@ -188,6 +206,7 @@ export function installPaintDebug(
         activeId: document.activeId,
         activeTarget: document.activeTarget.type === 'mask' ? 'mask' : 'layer',
         activePaintable: document.activePaintable,
+        linearBlending: document.linearBlending,
         canUndo: document.canUndo,
         canRedo: document.canRedo,
         tool: session.tool(),

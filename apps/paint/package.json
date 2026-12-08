@@ -8,6 +8,7 @@
     "build": "vite build",
     "preview": "vite preview --port 4030",
     "test": "vitest run",
+    "test:e2e": "playwright test",
     "test:browser": "node tests/browser/verifications.browser.mjs",
     "test:performance": "node --test scripts/compare-brush-performance.test.mjs",
     "bench:brushes": "node scripts/brush-performance.mjs",
