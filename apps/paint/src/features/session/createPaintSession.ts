@@ -309,7 +309,7 @@ export function createPaintSession(options: {
   const penPressure = createPenPressureProbe();
   const viewOptions = createViewOptions({ ready: engine.canEdit, send: engine.send });
   const drawingFolder = createDrawingFolder({
-    status: () => engine.paging().storage?.folder,
+    status: engine.folder,
     send: edit,
     onError: setError
   });
@@ -956,6 +956,7 @@ const allowedWhileTransforming = new Set<EditCommand['type']>([
   'live-tail',
   'adaptive-quality',
   'diagnostics',
+  'telemetry',
   'download',
   'png',
   'cancel'

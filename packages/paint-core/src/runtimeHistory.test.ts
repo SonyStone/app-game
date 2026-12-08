@@ -20,7 +20,7 @@ afterEach(() => {
 it('undoes and redoes committed strokes through the runtime, and a new stroke discards the redo branch', async () => {
   let changes: TileChange[] = [];
   const renderer = createRendererDouble({ finish: vi.fn(async () => changes) });
-  const { send, init, next } = startStudioRuntime({ renderer, storage: createStorageDouble() });
+  const { send, init, next, events } = startStudioRuntime({ renderer, storage: createStorageDouble() });
   await init();
   const stroke = async (key: string, red: number, before?: Uint8Array) => {
     const pixels = new Uint8Array(256 * 256 * 4);
@@ -63,9 +63,10 @@ it('undoes and redoes committed strokes through the runtime, and a new stroke di
   await stroke('1,0', 200);
   expect(await document()).toEqual({ '0,0': 100, '1,0': 200 });
   send({ type: 'redo' });
+  send({ type: 'telemetry', enabled: true });
   send({ type: 'debug', enabled: true });
-  const state = await next((event) => event.type === 'state' && event.debugTiles !== undefined);
-  expect((state as Extract<PaintEvent, { type: 'state' }>).document).toMatchObject({ canRedo: false });
+  await next((event) => event.type === 'telemetry' && event.debugTiles !== undefined);
+  expect(lastState(events).document).toMatchObject({ canRedo: false });
   expect(await document()).toEqual({ '0,0': 100, '1,0': 200 });
 });
 

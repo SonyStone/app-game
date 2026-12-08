@@ -51,8 +51,9 @@ it('presents the first pen contact before a queued release can wait on readback'
     expect(renderer.paint.mock.calls[0]![0][0]!.flow).toBeGreaterThan(defaultBrush().flow);
   } finally {
     release();
+    send({ type: 'telemetry', enabled: true });
     send({ type: 'debug', enabled: true });
-    await next((event) => event.type === 'state' && event.debugTiles !== undefined);
+    await next((event) => event.type === 'telemetry' && event.debugTiles !== undefined);
   }
 });
 

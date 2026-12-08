@@ -704,10 +704,7 @@ it('disables symmetry until the restored document accepts commands, including af
     camera: defaultCamera(),
     features: { symmetry: { ...defaultPaintSymmetry(), mode: 'mandala' } },
     saved: true,
-    saveState: 'saved',
-    gpuBytes: 0,
-    residentTiles: 0,
-    renderMs: 0
+    saveState: 'saved'
   });
   flush();
   expect(session.engine.state().layers).toHaveLength(1);

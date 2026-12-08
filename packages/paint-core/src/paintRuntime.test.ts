@@ -986,3 +986,110 @@ it('saves a layer change when overview preparation fails', async () => {
   await waitFor(() => storage.save.mock.calls.length > 0);
   expect(storage.save.mock.lastCall![0].layers).toHaveLength(2);
 });
+
+it('keeps state events free of diagnostics and publishes telemetry only while enabled, coalesced per task', async () => {
+  const { runtime, renderer, events, waitFor } = await start({ debugBridge: true });
+  const statsSpy = vi.spyOn(renderer, 'stats');
+  const debugTilesSpy = vi.spyOn(renderer, 'debugTiles');
+  const debugPagesSpy = vi.spyOn(renderer, 'debugPages');
+  const states = () => events.filter((event) => event.type === 'state');
+  const telemetries = () => events.filter((event) => event.type === 'telemetry');
+
+  // By default telemetry is disabled: state events carry no diagnostic fields and renderer stats are skipped.
+  expect(states().length).toBeGreaterThan(0);
+  expect(telemetries()).toHaveLength(0);
+  for (const state of states()) {
+    for (const key of [
+      'gpuBytes', 'residentTiles', 'renderMs', 'storage', 'rasterDraws',
+      'readback', 'virtual', 'debugTiles', 'debugPages', 'debugPendingSaves'
+    ]) {
+      expect(state).not.toHaveProperty(key);
+    }
+  }
+
+  runtime.send({ type: 'debug', enabled: true });
+  const beforeDebugStates = states().length;
+  await waitFor(() => states().length > beforeDebugStates);
+  expect(telemetries()).toHaveLength(0);
+  expect(statsSpy).not.toHaveBeenCalled();
+  expect(debugTilesSpy).not.toHaveBeenCalled();
+  expect(debugPagesSpy).not.toHaveBeenCalled();
+
+  // Enabling telemetry publishes diagnostics, coalescing multiple status emissions in one task.
+  runtime.send({ type: 'telemetry', enabled: true });
+  runtime.send({ type: 'watch-regions', regions: {} });
+  runtime.send({ type: 'watch-regions', regions: {} });
+  await Promise.resolve();
+  expect(telemetries()).toHaveLength(1);
+  expect(telemetries()[0]).toMatchObject({
+    type: 'telemetry',
+    gpuBytes: 0,
+    residentTiles: 0,
+    debugPendingSaves: 0,
+    debugTiles: [],
+    debugPages: [],
+    rasterDraws: { preview: 0, committed: 0 }
+  });
+  expect(statsSpy).toHaveBeenCalledTimes(1);
+
+  // Disabling telemetry stops further diagnostic computation and publication.
+  const count = telemetries().length;
+  statsSpy.mockClear();
+  runtime.send({ type: 'telemetry', enabled: false });
+  const beforeWatchStates = states().length;
+  runtime.send({ type: 'watch-regions', regions: {} });
+  expect(states().length).toBeGreaterThan(beforeWatchStates);
+  await Promise.resolve();
+  expect(telemetries()).toHaveLength(count);
+  expect(statsSpy).not.toHaveBeenCalled();
+});
+
+it('reports the active stroke transaction on state and clears it after end', async () => {
+  const { runtime, events, waitFor } = await start({
+    engine: () => ({
+      async add() {},
+      preview() {},
+      finish: async () => [],
+      cancel() {}
+    })
+  });
+  const states = () => events.filter((event) => event.type === 'state');
+
+  expect(states().at(-1)?.transaction).toBeUndefined();
+
+  runtime.send({
+    type: 'begin',
+    brush: { ...defaultBrush(), stroke: { ...defaultBrush().stroke, mode: 'none' } },
+    samples: [{ x: 10, y: 10, pressure: 1, time: 1 }]
+  });
+  await waitFor(() => states().at(-1)?.transaction !== undefined);
+  expect(states().at(-1)?.transaction).toEqual({ opId: 1, kind: 'stroke' });
+
+  runtime.send({ type: 'end' });
+  await waitFor(() => states().at(-1)?.transaction === undefined);
+  expect(states().at(-1)).not.toHaveProperty('transaction');
+});
+
+it('reports top-level folder status and missingTiles on state without telemetry', async () => {
+  const folder = { name: 'Sketch', access: 'prompt' as const, writing: false, pending: 0 };
+  const openStorage = async () => {
+    const base = await createMemoryStorage()('folder-test');
+    return {
+      ...base,
+      folder: {
+        save: async () => {},
+        open: async () => { throw new Error('unused'); },
+        unlink: async () => {},
+        access: async () => {},
+        detach: () => {},
+        idle: async () => {},
+        status: () => folder
+      },
+      stats: () => ({ ...base.stats(), missingTiles: 3 })
+    };
+  };
+  const { events } = await start({ openStorage });
+  const latest = events.findLast((event) => event.type === 'state');
+  expect(latest).toMatchObject({ folder, missingTiles: 3 });
+  expect(events.some((event) => event.type === 'telemetry')).toBe(false);
+});

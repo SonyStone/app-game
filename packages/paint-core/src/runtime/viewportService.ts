@@ -68,6 +68,8 @@ export function createViewportService(
   let renderTimer: ReturnType<typeof setTimeout> | undefined;
   let previousFrame: Promise<Result<void>> | undefined;
   let diagnostics = false;
+  let telemetry = false;
+  let telemetryPending = false;
   let documentState = document.state();
   let inView = { signature: '', ids: [] as string[] };
   let watched: { regions: Record<string, DocumentRect>; revision: number; layers: Record<string, string[]> } = {
@@ -77,7 +79,10 @@ export function createViewportService(
   };
   const warmup = createViewportWarmup(context, drawIdleFrame);
 
-  onCleanup(() => clearTimeout(renderTimer));
+  onCleanup(() => {
+    clearTimeout(renderTimer);
+    telemetryPending = false;
+  });
 
   return {
     get renderer() { return renderer; },
@@ -91,7 +96,7 @@ export function createViewportService(
     get maskPaint() { return maskPaint; },
     get warming() { return warmup.warming; },
     initialize, setTarget, view, immediateView, draw, scheduleDraw, status, syncBlending,
-    setMaskOverlay, setMaskPaint, watchRegions, setDiagnostics, setDebug, setPixelView, warmGpu: warmup.warmGpu,
+    setMaskOverlay, setMaskPaint, watchRegions, setDiagnostics, setTelemetry, setDebug, setPixelView, warmGpu: warmup.warmGpu,
     updateSurface, pickColor, recover, startRenderer,
     /** Restores the stored camera during drawing replacement without saving it as navigation input. */
     restoreCamera(next: Camera) { camera = next; },
@@ -114,6 +119,7 @@ export function createViewportService(
 
   function initialize(command: Command<'init'>) {
     diagnostics = command.diagnostics ?? false;
+    telemetry = command.telemetry ?? false;
     canvas = command.canvas;
     size = command.size;
     dpr = command.dpr;
@@ -163,6 +169,15 @@ export function createViewportService(
 
   function setDiagnostics(command: Command<'diagnostics'>) {
     diagnostics = command.enabled;
+  }
+
+  /** Enables or disables on-demand telemetry; turning it on publishes a coalesced snapshot once ready. */
+  function setTelemetry(command: Command<'telemetry'>) {
+    const was = telemetry;
+    telemetry = command.enabled;
+    if (telemetry && !was && (renderer || deps.getStore())) {
+      scheduleTelemetry();
+    }
   }
 
   function setDebug(command: Command<'debug'>) {
@@ -441,12 +456,10 @@ export function createViewportService(
         )
       };
     }
-    const sendDebug = debug && performance.now() >= debugAt;
-    if (sendDebug) {
-      debugAt = performance.now() + 100;
-    }
-    const stats = renderer?.stats();
     const tileStore = deps.getStore();
+    const folder = tileStore?.folder?.status();
+    const missingTiles = tileStore?.stats()?.missingTiles ?? 0;
+    const transaction = transactions.active;
     post({
       type: 'state',
       document: documentState,
@@ -458,8 +471,43 @@ export function createViewportService(
       features: deps.reportedFeatures(),
       saved: deps.isSaved(),
       saveState: deps.saveState(),
+      ...(folder ? { folder } : {}),
+      ...(missingTiles > 0 ? { missingTiles } : {}),
+      ...(transaction ? { transaction } : {})
+    });
 
-      // Frame and storage diagnostics share this event with the editor's state.
+    if (telemetry) {
+      scheduleTelemetry();
+    }
+  }
+
+  /** Coalesces telemetry emissions triggered within the same task so at most one snapshot goes out per turn. */
+  function scheduleTelemetry() {
+    if (!telemetry || telemetryPending) {
+      return;
+    }
+
+    telemetryPending = true;
+    queueMicrotask(() => {
+      telemetryPending = false;
+      if (!telemetry || !lifetime.active) {
+        return;
+      }
+
+      postTelemetry();
+    });
+  }
+
+  function postTelemetry() {
+    const sendDebug = debug && performance.now() >= debugAt;
+    if (sendDebug) {
+      debugAt = performance.now() + 100;
+    }
+
+    const stats = renderer?.stats();
+    const tileStore = deps.getStore();
+    post({
+      type: 'telemetry',
       ...(sendDebug
         ? { debugTiles: renderer?.debugTiles(document.layers) ?? [], debugPages: renderer?.debugPages(canvas) ?? [] }
         : {}),
@@ -469,7 +517,7 @@ export function createViewportService(
       ...(paintDebugEnabled && deps.debugEnabled() ? { debugPendingSaves: deps.pendingSaves() } : {}),
       renderMs,
       gpuBytes: stats?.gpuBytes ?? 0,
-      storage: tileStore && { ...tileStore.stats(), folder: tileStore.folder?.status() },
+      storage: tileStore?.stats(),
       residentTiles: stats?.residentTiles ?? 0
     });
   }

@@ -96,8 +96,8 @@ export function createDrawingFolder(options: {
 /** The drawing folder: its state and commands; see `createDrawingFolder`. */
 export type DrawingFolderControl = ReturnType<typeof createDrawingFolder>;
 
-/** The folder the engine reports; see the state event's `storage.folder`. */
-export type FolderStatus = NonNullable<NonNullable<StateEvent['storage']>['folder']>;
+/** The folder the engine reports; see the state event's `folder`. */
+export type FolderStatus = NonNullable<StateEvent['folder']>;
 
 /** Folder picking of the File System Access API, which TypeScript's DOM library leaves out as Chromium-only. */
 type FolderPicker = {

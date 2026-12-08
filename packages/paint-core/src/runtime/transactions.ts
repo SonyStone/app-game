@@ -44,6 +44,10 @@ export function createEditTransactions({ revision, captureHash, post }: {
 
   return {
     start, run, activate, interrupt,
+    /** The active interaction's identity, if one currently holds a preview. */
+    get active(): { opId: number; kind: EditReceipt['kind'] } | undefined {
+      return active ? { opId: active.transaction.opId, kind: active.transaction.kind } : undefined;
+    },
     /** The current preview, scoped to its registered edit when an owner is supplied. */
     current(kind: EditTransaction['kind'], owner?: string) {
       return active?.transaction.kind === kind && (owner === undefined || active.owner === owner)

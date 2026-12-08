@@ -7,13 +7,13 @@ import { createDocument } from '@app-game/paint-core/document';
 import type { DebugProbe } from '@app-game/paint-core/debugProtocol';
 import type { DocumentRect } from '@app-game/paint-core/layersInView';
 import type { LiveListing, LiveTileBytes } from '@app-game/paint-core/liveDrawing';
-import type { CheckpointedEvent, EditReceipt, ObserverCommand, ObserverEvent, PaintEvent, SelectionEvent, StateEvent } from '@app-game/paint-core/protocol';
+import type { CheckpointedEvent, EditReceipt, ObserverCommand, ObserverEvent, PaintEvent, SelectionEvent, StateEvent, TelemetryEvent } from '@app-game/paint-core/protocol';
 import { emptySummary } from '@app-game/paint-core/selectionMask';
 import { gpuError } from '@app-game/solid-gpu/errors';
 import type { WorkerFailure } from '@app-game/solid-gpu/worker/workerProtocol';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { err, ok, type Result } from 'neverthrow';
-import { createEffect, createSignal, latest, onCleanup, untrack, type Accessor } from 'solid-js';
+import { createEffect, createMemo, createSignal, latest, onCleanup, onSettled, untrack, type Accessor } from 'solid-js';
 import { createImmediateSignal } from '../../shared/createImmediateSignal';
 import { downloadBlob } from '../../shared/downloadBlob';
 import { brushError, engineError, type PaintError } from '../../shared/errors';
@@ -82,8 +82,26 @@ export function createPaintEngine(options: {
   const [ready, setReady] = createSignal(false);
   const [state, setState] = createSignal(createDocument().state());
   const [saveState, setSaveState] = createSignal<StateEvent['saveState']>('saved');
+  const [folder, setFolder] = createSignal<StateEvent['folder']>(undefined, {
+    equals: (a, b) =>
+      a === b ||
+      (!!a &&
+        !!b &&
+        a.name === b.name &&
+        a.access === b.access &&
+        a.writing === b.writing &&
+        a.pending === b.pending &&
+        a.error === b.error)
+  });
+  const [missingTiles, setMissingTiles] = createSignal(0);
+  const [transaction, setTransaction] = createSignal<StateEvent['transaction']>(undefined, {
+    equals: (a, b) => a === b || (!!a && !!b && a.opId === b.opId && a.kind === b.kind)
+  });
   const [metrics, setMetrics] = createSignal({ tiles: 0, gpu: 0, ms: 0 });
   const [paging, setPaging] = createSignal<EnginePaging>({});
+  /** Demand releases run during subtree disposal, including disposal inside an owned computation. */
+  const [telemetrySubscribers, setTelemetrySubscribers] = createSignal(0, { ownedWrite: true });
+  const telemetryEnabled = createMemo(() => telemetrySubscribers() > 0);
   const [maskView, setMaskView] = createSignal<MaskView>(
     { overlay: false, paint: 'reveal' },
     { equals: (a, b) => a.overlay === b.overlay && a.paint === b.paint }
@@ -136,6 +154,7 @@ export function createPaintEngine(options: {
   syncWhenEditable(options.settings.adaptiveQuality, (enabled) => ({ type: 'adaptive-quality', enabled }));
   syncWhenEditable(options.settings.liveTail, (enabled) => ({ type: 'live-tail', enabled }));
   syncWhenEditable(options.settings.debug, (enabled) => ({ type: 'debug', enabled }));
+  syncWhenEditable(telemetryEnabled, (enabled) => ({ type: 'telemetry', enabled }));
 
   if (options.frames) {
     syncWhenEditable(options.frames.enabled, (enabled) => ({ type: 'diagnostics', enabled }));
@@ -169,10 +188,21 @@ export function createPaintEngine(options: {
     state,
     /** Autosave progress: completed changes are `saving` until written, a stroke in progress is `unsaved`. */
     saveState,
-    /** GPU cache bytes, resident tiles and the last frame's CPU submission time. */
+    /** Drawing-folder status reported on `state`, if the drawing is kept in a folder on disk. */
+    folder,
+    /** Count of tiles the drawing refers to that storage lost; reported on `state` so notices need no telemetry. */
+    missingTiles,
+    /** Active edit transaction holding a preview (e.g. a stroke or transform); undefined when idle. */
+    transaction,
+    /** GPU cache bytes, resident tiles and the last frame's CPU submission time; updated while telemetry is subscribed. */
     metrics,
-    /** Storage, virtual texture and readback statistics for the canvas wireframe. */
+    /** Storage, virtual texture and readback statistics for the canvas wireframe; updated while telemetry is subscribed. */
     paging,
+    /**
+     * Subscribes the caller's Solid owner to on-demand `telemetry` events (ref-counted across subscribers and re-sent
+     * on engine replacement). Returns an idempotent early-release function. Must be called within a Solid owner.
+     */
+    subscribeTelemetry,
     /**
      * How masks are painted, as the engine last reported: whether the red overlay shows (`mask-overlay`) and whether
      * strokes and fills on a mask reveal or hide (`mask-paint`).
@@ -345,6 +375,9 @@ export function createPaintEngine(options: {
         case 'state':
           update(event);
           break;
+        case 'telemetry':
+          updateTelemetry(event);
+          break;
         case 'error':
           options.onError(runtimeError(event));
           if (event.background) {
@@ -418,8 +451,12 @@ export function createPaintEngine(options: {
       close();
       connection = undefined;
       setReady(false);
+      setFolder(undefined);
+      setMissingTiles(0);
+      setTransaction(undefined);
       setDebugTiles([]);
       setPaging({});
+      setMetrics({ tiles: 0, gpu: 0, ms: 0 });
       options.onSelection(emptySelection);
       setSession({ mode: target });
     }
@@ -453,17 +490,6 @@ export function createPaintEngine(options: {
         setRestored({ camera: event.camera, features: event.features ?? {} });
       }
 
-      setPaging((previous) => ({
-        storage: event.storage,
-        virtual: event.virtual,
-        rasterDraws: event.rasterDraws,
-        readback: event.readback,
-        debugPages: event.debugPages ?? previous.debugPages
-      }));
-      if (event.debugTiles) {
-        setDebugTiles(event.debugTiles);
-      }
-
       if (firstState || event.document.revision !== latest(state).revision) {
         setState(event.document);
       }
@@ -482,8 +508,25 @@ export function createPaintEngine(options: {
         requestPersistentStorage();
       }
 
-      setMetrics({ tiles: event.residentTiles, gpu: event.gpuBytes, ms: event.renderMs });
+      setFolder(event.folder);
+      setMissingTiles(event.missingTiles ?? 0);
+      setTransaction(event.transaction);
       firstState = false;
+    }
+
+    function updateTelemetry(event: TelemetryEvent) {
+      setPaging((previous) => ({
+        storage: event.storage,
+        virtual: event.virtual,
+        rasterDraws: event.rasterDraws,
+        readback: event.readback,
+        debugPages: event.debugPages ?? previous.debugPages
+      }));
+      if (event.debugTiles) {
+        setDebugTiles(event.debugTiles);
+      }
+
+      setMetrics({ tiles: event.residentTiles, gpu: event.gpuBytes, ms: event.renderMs });
     }
 
     /**
@@ -499,6 +542,7 @@ export function createPaintEngine(options: {
       options.onSelection(emptySelection);
       // The failed engine discarded any stroke in progress; the next pen-down must start a new one.
       drawing = false;
+      setTransaction(undefined);
       endSwitchWait();
       setSwitchTarget(undefined);
       setReady(false);
@@ -778,6 +822,30 @@ export function createPaintEngine(options: {
     return false;
   }
 
+  function subscribeTelemetry() {
+    let active = false;
+    let cancelled = false;
+    const release = () => {
+      cancelled = true;
+      if (!active) {
+        return;
+      }
+
+      active = false;
+      setTelemetrySubscribers((count) => count - 1);
+    };
+    onSettled(() => {
+      if (cancelled) {
+        return;
+      }
+
+      active = true;
+      setTelemetrySubscribers((count) => count + 1);
+      return release;
+    });
+    return release;
+  }
+
   /** Sends `value` whenever the engine becomes editable and whenever the value changes. */
   function syncWhenEditable<T>(value: Accessor<T>, command: (value: T) => EngineCommand) {
     createEffect(
@@ -811,8 +879,8 @@ export type EngineObserver = {
 };
 
 
-/** Storage, virtual texture and readback statistics from the latest state event. */
-export type EnginePaging = Pick<StateEvent, 'storage' | 'virtual' | 'debugPages' | 'rasterDraws' | 'readback'>;
+/** Storage, virtual texture and readback statistics from the latest telemetry event. */
+export type EnginePaging = Pick<TelemetryEvent, 'storage' | 'virtual' | 'debugPages' | 'rasterDraws' | 'readback'>;
 
 /** View state stored with the document: its camera and the data of the engine's document features. */
 export type RestoredView = {

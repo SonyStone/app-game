@@ -32,6 +32,8 @@ export type PaintCommand =
       storageName?: string;
       /** Opt-in frame/input timing for diagnostic clients; disabled in the editor by default. */
       diagnostics?: boolean;
+      /** Opt-in GPU, storage and wireframe telemetry events; disabled in the editor by default. */
+      telemetry?: boolean;
       /** Enables test probes on this connection in builds that include the debug bridge. */
       debugBridge?: boolean;
       tools?: RendererToolState;
@@ -56,6 +58,8 @@ export type PaintCommand =
   /** Enables commit-time hashes in builds that include the Paint debug bridge. Off by default. */
   | { type: 'receipts'; hash: boolean }
   | { type: 'diagnostics'; enabled: boolean }
+  /** Enables or disables on-demand `telemetry` events (GPU, storage and wireframe diagnostics). Off by default. */
+  | { type: 'telemetry'; enabled: boolean }
   | { type: 'debug-probe'; requestId: string; probe: DebugProbe }
   /** Changes the data of a document feature registered with `DocumentFeatures`; see `defineDocumentFeature`. */
   | { type: 'feature'; feature: string; command: unknown }
@@ -229,6 +233,18 @@ export type PaintEvent =
       saved: boolean;
       /** Active strokes are unsaved; saving means a completed checkpoint is being written. */
       saveState: 'saved' | 'unsaved' | 'saving';
+      /**
+       * The folder the drawing is kept in: its name, whether the browser allows using it (`prompt` until the user
+       * is asked again), whether it is being written and how many versions are left, and the last failure writing it.
+       */
+      folder?: { name: string; access: 'granted' | 'prompt'; writing: boolean; pending: number; error?: string };
+      /** Tiles the drawing refers to that storage lost; omitted when zero so the editor can warn without telemetry. */
+      missingTiles?: number;
+      /** The edit transaction currently holding an active preview, such as a stroke or transform; absent when idle. */
+      transaction?: { opId: number; kind: EditReceipt['kind'] };
+    }
+  | {
+      type: 'telemetry';
       /** Checkpoints in flight, reported while the dev bridge is enabled. */
       debugPendingSaves?: number;
       gpuBytes: number;
@@ -244,11 +260,6 @@ export type PaintEvent =
         overviewDirtyBytes: number;
         /** Tiles the drawing refers to that storage lost; they read as transparent. */
         missingTiles: number;
-        /**
-         * The folder the drawing is kept in: its name, whether the browser allows using it (`prompt` until the user
-         * is asked again), whether it is being written and how many versions are left, and the last failure writing it.
-         */
-        folder?: { name: string; access: 'granted' | 'prompt'; writing: boolean; pending: number; error?: string };
       };
       /** Last submitted frame's individual tile draws; virtual page draws are reported separately. */
       rasterDraws?: { preview: number; committed: number };
@@ -319,8 +330,11 @@ export type PaintEvent =
   /** An exported file; `requestId` repeats the one of the `download` or `png` command that asked for it, if any. */
   | { type: 'download'; blob: Blob; name: string; requestId?: string };
 
-/** Document, storage and performance status posted after changes and frames. */
+/** Document, view and save status posted after changes and frames. */
 export type StateEvent = Extract<PaintEvent, { type: 'state' }>;
+
+/** Opt-in GPU, storage and wireframe diagnostics posted while telemetry is enabled. */
+export type TelemetryEvent = Extract<PaintEvent, { type: 'telemetry' }>;
 
 /** The selection's summary and clipboard availability, after the selection changed or a selection command. */
 export type SelectionEvent = Extract<PaintEvent, { type: 'selection' }>;

@@ -97,6 +97,7 @@ it('reports primary debug pages from status after a secondary render', async () 
   });
   await waitFor(() => renderer.render.mock.lastCall?.[5] === secondary);
   const pages = vi.spyOn(renderer, 'debugPages');
+  runtime.send({ type: 'telemetry', enabled: true });
   runtime.send({ type: 'debug', enabled: true });
   await waitFor(() => pages.mock.calls.length > 0);
   expect(pages).toHaveBeenLastCalledWith(primary);

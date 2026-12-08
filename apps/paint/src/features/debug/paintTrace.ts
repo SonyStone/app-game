@@ -83,7 +83,7 @@ export function createPaintTrace(capacity = 500) {
       notify();
     },
     event(event) {
-      if (event.type === 'state' && event.debugPendingSaves !== undefined) {
+      if (event.type === 'telemetry' && event.debugPendingSaves !== undefined) {
         pendingSaves = event.debugPendingSaves;
       }
 
@@ -102,7 +102,7 @@ export function createPaintTrace(capacity = 500) {
         recordError({ message: event.result.error }, false);
       }
 
-      if (event.type !== 'state' && event.type !== 'frame') {
+      if (event.type !== 'state' && event.type !== 'telemetry' && event.type !== 'frame') {
         events.push({ ...stamp(), type: event.type, details: eventDetails(event) });
       }
 
