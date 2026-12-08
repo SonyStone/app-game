@@ -40,9 +40,7 @@ export function SessionNotices(props: { session: PaintSession }) {
           />
         )}
       </Show>
-      <Show
-        when={(engine.paging().storage?.missingTiles ?? 0) !== missingSeen() && engine.paging().storage?.missingTiles}
-      >
+      <Show when={engine.missingTiles() !== missingSeen() && engine.missingTiles()}>
         {(count) => <MissingTilesNotice count={count()} size={size()} onDismiss={() => setMissingSeen(count())} />}
       </Show>
       <Show when={freshTab.offered()}>

@@ -646,26 +646,31 @@ export function PaintStudio(props: {
           )}
         </Show>
       </div>      <Show when={developerOpen()}>
-        <DeveloperDialog
-          settings={developer}
-          ready={ready()}
-          workerEnabled={engine.mode() === 'worker'}
-          switching={engine.switching()}
-          metrics={engine.metrics()}
-          onWorkerEnabledChange={session.setWorkerEnabled}
-          onRecordInput={
-            import.meta.env.DEV
-              ? () => {
-                  setDeveloperOpen(false);
-                  recorder.start();
-                }
-              : undefined
-          }
-          close={() => {
-            setDeveloperOpen(false);
-            launcher?.focus({ preventScroll: true });
-          }}
-        />
+        {(_open) => {
+          engine.subscribeTelemetry();
+          return (
+            <DeveloperDialog
+              settings={developer}
+              ready={ready()}
+              workerEnabled={engine.mode() === 'worker'}
+              switching={engine.switching()}
+              metrics={engine.metrics()}
+              onWorkerEnabledChange={session.setWorkerEnabled}
+              onRecordInput={
+                import.meta.env.DEV
+                  ? () => {
+                      setDeveloperOpen(false);
+                      recorder.start();
+                    }
+                  : undefined
+              }
+              close={() => {
+                setDeveloperOpen(false);
+                launcher?.focus({ preventScroll: true });
+              }}
+            />
+          );
+        }}
       </Show>
     </PaintEditor>
   );

@@ -7,7 +7,7 @@ import type { PaintEvent } from '@app-game/paint-core/protocol';
 import { defaultPaintSymmetry } from '@app-game/paint-core/symmetry';
 import { render } from '@solidjs/web';
 import { ok } from 'neverthrow';
-import { createSignal, flush, Show } from 'solid-js';
+import { createRoot, createSignal, flush, Show } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { PaintError } from '../../shared/errors';
 import { sampledPreset } from '../../../tests/sampledPreset';
@@ -513,18 +513,81 @@ it('refuses to switch during a stroke and saves pending changes when the page is
   expect(transport.post).not.toHaveBeenCalledWith({ type: 'save' });
 });
 
-function stateEvent(saveState: Extract<PaintEvent, { type: 'state' }>['saveState']): PaintEvent {
+it('ref-counts telemetry subscriptions across owners and re-enables telemetry after engine replacement', async () => {
+  const { engine } = await mount();
+  const first = transports.opened[0]!;
+  const telemetryCommands = (transport: FakeTransport) =>
+    transport.post.mock.calls.flatMap(([command]) => (command.type === 'telemetry' ? [command.enabled] : []));
+
+  reply(first, { type: 'ready' });
+  expect(telemetryCommands(first)).toEqual([false]);
+
+  const disposeFirst = createRoot((stop) => {
+    engine.subscribeTelemetry();
+    return stop;
+  });
+  flush();
+  expect(telemetryCommands(first)).toEqual([false, true]);
+
+  const disposeSecond = createRoot((stop) => {
+    engine.subscribeTelemetry();
+    return stop;
+  });
+  flush();
+  // Adding a second subscriber does not re-send `telemetry: true`.
+  expect(telemetryCommands(first)).toEqual([false, true]);
+
+  // Removing one subscriber while another remains active keeps telemetry enabled.
+  disposeFirst();
+  flush();
+  expect(telemetryCommands(first)).toEqual([false, true]);
+
+  // Telemetry events update metrics, paging and debugTiles; state events update folder, missingTiles and transaction.
+  reply(first, {
+    type: 'telemetry',
+    gpuBytes: 4096,
+    residentTiles: 3,
+    renderMs: 2.5,
+    debugTiles: ['0,0'],
+    rasterDraws: { preview: 1, committed: 2 }
+  });
+  reply(first, {
+    ...stateEvent('unsaved'),
+    folder: { name: 'Art', access: 'granted', writing: false, pending: 0 },
+    missingTiles: 2,
+    transaction: { opId: 4, kind: 'stroke' }
+  });
+  expect(engine.metrics()).toEqual({ tiles: 3, gpu: 4096, ms: 2.5 });
+  expect(engine.debugTiles()).toEqual(['0,0']);
+  expect(engine.paging().rasterDraws).toEqual({ preview: 1, committed: 2 });
+  expect(engine.folder()).toEqual({ name: 'Art', access: 'granted', writing: false, pending: 0 });
+  expect(engine.missingTiles()).toBe(2);
+  expect(engine.transaction()).toEqual({ opId: 4, kind: 'stroke' });
+
+  // Switching to a replacement engine re-sends `telemetry: true` once editable.
+  expect(engine.switchMode('main')).toBe(true);
+  flush();
+  reply(first, { type: 'checkpointed' });
+  reply(first, { type: 'disposed' });
+  const second = transports.opened[1]!;
+  reply(second, { type: 'ready' });
+  expect(telemetryCommands(second)).toEqual([true]);
+
+  // Disposing the last subscriber turns telemetry off.
+  disposeSecond();
+  flush();
+  expect(telemetryCommands(second)).toEqual([true, false]);
+});
+
+function stateEvent(saveState: Extract<PaintEvent, { type: 'state' }>['saveState']): Extract<PaintEvent, { type: 'state' }> {
   return {
     type: 'state',
     document: createDocument().state(),
     saveState,
     camera: defaultCamera(),
     features: { symmetry: defaultPaintSymmetry() },
-    saved: saveState === 'saved',
-    residentTiles: 0,
-    gpuBytes: 0,
-    renderMs: 0
-  } as PaintEvent;
+    saved: saveState === 'saved'
+  };
 }
 
 /**

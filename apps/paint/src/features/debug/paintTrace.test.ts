@@ -15,8 +15,16 @@ it('keeps bounded ordered traffic, abbreviates payloads and retains GPU errors s
   trace.observer.event({ type: 'download', name: 'drawing.paint', blob: new Blob(['abcd']) });
   trace.observer.event({ type: 'disposed' });
   trace.observer.event({ type: 'frame', renderMs: 0, queueWaitMs: 0 });
+  trace.observer.event({
+    type: 'telemetry',
+    gpuBytes: 0,
+    residentTiles: 0,
+    renderMs: 0,
+    debugPendingSaves: 2
+  });
 
   const result = trace.read();
+  expect(trace.pendingSaves()).toBe(2);
   expect(result.commands.map(({ type }) => type)).toEqual(['redo', 'end', 'samples']);
   expect(result.commands[2]?.details.samples).toMatchObject({ count: 1000, first: { x: 0 }, last: { x: 999 } });
   expect(result.events.map(({ type }) => type)).toEqual(['ready', 'download', 'disposed']);

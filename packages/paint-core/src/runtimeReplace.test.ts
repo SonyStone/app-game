@@ -67,8 +67,10 @@ it('records nothing when the stroke is cancelled after a replacement, and ignore
   send({ type: 'cancel' });
   send({ type: 'replace-stroke', samples: [sample(10, 10), sample(90, 10)] });
   send({ type: 'end' });
+  send({ type: 'telemetry', enabled: true });
   send({ type: 'debug', enabled: true });
-  const state = await next<StateEvent>((event) => event.type === 'state' && event.debugTiles !== undefined);
+  await next((event) => event.type === 'telemetry' && event.debugTiles !== undefined);
+  const state = events.findLast((event): event is StateEvent => event.type === 'state')!;
 
   expect(renderer.begin).toHaveBeenCalledTimes(2);
   expect(renderer.cancel).toHaveBeenCalledTimes(2);

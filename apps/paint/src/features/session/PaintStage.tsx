@@ -216,15 +216,22 @@ export function StageDiagnostics(props: { session: PaintSession }) {
   return (
     <>
       <Show when={developer.debug()}>
-        <PalmRejectionDebug palm={palm} />
-        <CanvasDebug
-          tiles={engine.debugTiles()}
-          paging={engine.paging()}
-          camera={camera.camera()}
-          size={size()}
-          document={engine.state()}
-          gpuBytes={engine.metrics().gpu}
-        />
+        {(_enabled) => {
+          engine.subscribeTelemetry();
+          return (
+            <>
+              <PalmRejectionDebug palm={palm} />
+              <CanvasDebug
+                tiles={engine.debugTiles()}
+                paging={engine.paging()}
+                camera={camera.camera()}
+                size={size()}
+                document={engine.state()}
+                gpuBytes={engine.metrics().gpu}
+              />
+            </>
+          );
+        }}
       </Show>
       <Show when={developer.performanceMonitor()}>
         <PerformancePanel samples={monitor.samples()} idle={monitor.idle()} />

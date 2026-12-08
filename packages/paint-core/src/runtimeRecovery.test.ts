@@ -42,8 +42,9 @@ it.each(['paint', 'finish'] as const)(
     const begin = async () => {
       send({ type: 'begin', brush: defaultBrush(), samples: [{ x: 128, y: 128, pressure: 1, time: 0 }] });
       // The queued debug response confirms begin and initial painting have completed.
+      send({ type: 'telemetry', enabled: true });
       send({ type: 'debug', enabled: true });
-      await wait((event) => event.type === 'state' && event.debugTiles !== undefined);
+      await wait((event) => event.type === 'telemetry' && event.debugTiles !== undefined);
       send({ type: 'debug', enabled: false });
       await wait((event) => event.type === 'state');
     };
@@ -198,8 +199,9 @@ it('reports device loss as a recoverable session error and Recover restarts the 
 
   // Pen input is ignored while the renderer is lost. Commands run in order, so the debug reply proves begin was handled.
   send({ type: 'begin', brush: defaultBrush(), samples: [{ x: 20, y: 20, pressure: 1, time: 1 }] });
+  send({ type: 'telemetry', enabled: true });
   send({ type: 'debug', enabled: true });
-  await next((event) => event.type === 'state' && event.debugTiles !== undefined);
+  await next((event) => event.type === 'telemetry' && event.debugTiles !== undefined);
   expect(sessions[0]!.renderer.begin).toHaveBeenCalledOnce();
 
   send({ type: 'recover' });

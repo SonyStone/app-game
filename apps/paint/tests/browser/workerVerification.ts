@@ -14,18 +14,28 @@ export async function verifyWorker(report: (message: string) => void) {
   const storageName = `paint-studio-qa-${crypto.randomUUID()}`;
   let worker = new Worker();
   let latest: Extract<PaintEvent, { type: 'state' }> | undefined;
+  let latestTelemetry: Extract<PaintEvent, { type: 'telemetry' }> | undefined;
   const events = createPaintEvents();
   const wait = (predicate: (event: PaintEvent) => boolean) => events.waitFor(predicate);
   const send = (command: PaintCommand) => worker.postMessage(command);
   const init = async () => {
     latest = undefined;
+    latestTelemetry = undefined;
     events.attach(worker);
     worker.addEventListener('message', (event: MessageEvent<PaintEvent>) => {
       if (event.data.type === 'state') latest = event.data;
+      if (event.data.type === 'telemetry') latestTelemetry = event.data;
     });
     const ready = wait((e) => e.type === 'ready');
     const canvas = new OffscreenCanvas(400, 300);
-    const command: PaintCommand = { type: 'init', canvas, size: { width: 400, height: 300 }, dpr: 1, storageName };
+    const command: PaintCommand = {
+      type: 'init',
+      canvas,
+      size: { width: 400, height: 300 },
+      dpr: 1,
+      storageName,
+      telemetry: true
+    };
     worker.postMessage(command, [canvas]);
     await ready;
     await verifyBrushResourceTransport(async (command) => {
@@ -157,7 +167,7 @@ export async function verifyWorker(report: (message: string) => void) {
     worker = new Worker();
     await init();
     assert(
-      latest?.storage?.reads === 0 && (latest?.storage?.overviewReads ?? 0) > 0,
+      latestTelemetry?.storage?.reads === 0 && (latestTelemetry?.storage?.overviewReads ?? 0) > 0,
       'Worker reopened far zoom by decoding high-resolution pixels'
     );
     assert(await equalFiles(await download(), checkpoint), 'Restart did not restore saved document and camera');

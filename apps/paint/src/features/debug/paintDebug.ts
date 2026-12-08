@@ -213,6 +213,7 @@ export function installPaintDebug(
     }
   };
   window.__paintDebug = api;
+  engine.subscribeTelemetry();
   createEffect(() => [engine.ready(), engine.switching(), engine.session()], trace.notify);
   onCleanup(() => {
     lifetime.abort(new Error('The Paint debug session was disposed.'));

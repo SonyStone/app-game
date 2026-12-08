@@ -194,6 +194,7 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
         case 'mask-overlay': return viewport.setMaskOverlay(command);
         case 'watch-regions': return viewport.watchRegions(command);
         case 'diagnostics': return viewport.setDiagnostics(command);
+        case 'telemetry': return viewport.setTelemetry(command);
         case 'view':
           if (viewport.immediateView(command)) {
             return;
@@ -383,7 +384,7 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
   });
 }
 
-type ImmediateType = 'selection-view' | 'warm' | 'mask-overlay' | 'watch-regions' | 'diagnostics';
+type ImmediateType = 'selection-view' | 'warm' | 'mask-overlay' | 'watch-regions' | 'diagnostics' | 'telemetry';
 type QueuedType = Exclude<PaintRuntimeCommand, ObserverCommand>['type'];
 type QueuedHandlers = {
   [Type in Exclude<QueuedType, ImmediateType>]:
