@@ -1,11 +1,12 @@
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createElementSize } from '@solid-primitives/resize-observer';
 import type { JSX } from '@solidjs/web';
-import { createSignal, Match, Show, Switch } from 'solid-js';
+import { createSignal, Match, Show, Switch, useContext } from 'solid-js';
 import type { PaintVariantProps } from '..';
 import { AbrViewerDialog } from '../../features/abr';
 import { brushSettingName } from '../../features/brush-editor/brushSettingName';
 import { BrushStudioDialog } from '../../features/brush/BrushStudioDialog';
+import { PaintDebugHost } from '../../features/debug/paintDebug';
 import {
   createPaintSession,
   PaintEditor,
@@ -86,8 +87,7 @@ export function LegoStudio(
   const [popupElement, setPopupElement] = createSignal<HTMLElement>();
   const popupSize = createElementSize(popupElement);
   const session = createPaintSession({
-    // The standalone shell supplies application controls. Embedded editors and previews keep their own sessions.
-    debugBridge: 'applicationControls' in props,
+    debugBridge: (import.meta.env.DEV || import.meta.env.VITE_PAINT_DEBUG === '1') && useContext(PaintDebugHost),
     panel: () => {
       const open = popup()?.popup;
 

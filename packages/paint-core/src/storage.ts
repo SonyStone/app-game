@@ -323,7 +323,8 @@ export function decodeDocument(text: string): ReturnType<typeof restoreDocument>
   return restoreDocument(value, true);
 }
 
-function toBase64(pixels: Uint8Array): string {
+/** Encodes bytes in chunks to stay within the JavaScript argument limit. */
+export function toBase64(pixels: Uint8Array | Uint8ClampedArray): string {
   let text = '';
   for (let i = 0; i < pixels.length; i += 8192) text += String.fromCharCode(...pixels.subarray(i, i + 8192));
   return btoa(text);

@@ -51,6 +51,7 @@ export function createVirtualTexture(
   const demand = createPageRequests<VirtualPage>();
   const views = new Set<ReturnType<typeof createView>>();
   const inflight = new Set<string>();
+  let idleWaiters: (() => void)[] | undefined;
   let free = Array.from({ length: capacity }, (_, i) => i),
     frame = 0,
     disposed = false;
@@ -142,6 +143,11 @@ export function createVirtualTexture(
           inflight.delete(key);
           setTimeout(pump, 0);
         });
+    }
+
+    if (idleWaiters && !inflight.size && !demand.pending()) {
+      idleWaiters.forEach((resolve) => resolve());
+      idleWaiters = undefined;
     }
   };
   const sync = (layers: Layer[]) => {
@@ -378,6 +384,17 @@ export function createVirtualTexture(
       coverageLayers = undefined;
       pages.invalidate();
     },
+    /** Waits for the current targets' queued and in-flight page work. */
+    whenIdle() {
+      if (disposed || (!inflight.size && !demand.pending())) {
+        return Promise.resolve();
+      }
+
+      return new Promise<void>((resolve) => {
+        (idleWaiters ??= []).push(resolve);
+        pump();
+      });
+    },
     stats: () => ({
       ...pages.stats(),
       ...work.stats(),
@@ -394,6 +411,8 @@ export function createVirtualTexture(
     uploadedBytes: () => uploaded,
     destroy() {
       disposed = true;
+      idleWaiters?.forEach((resolve) => resolve());
+      idleWaiters = undefined;
       work.dispose();
       demand.clear();
       pages.clear();

@@ -198,6 +198,32 @@ it.each([false, true])(
   }
 );
 
+it('correlates debug replies by ID and observes the transport traffic', async () => {
+  const observer = { command: vi.fn(), event: vi.fn(), error: vi.fn() };
+  const { engine } = await mount(observer);
+  const transport = transports.opened[0]!;
+  reply(transport, { type: 'ready' });
+  expect(transport.init.debugBridge).toBe(true);
+
+  const hash = engine.debug!.probe({ kind: 'document-hash' });
+  const tiles = engine.debug!.probe({ kind: 'layer-tile-hashes' });
+  const requests = transport.post.mock.calls.flatMap(([command]) => command.type === 'debug-probe' ? [command] : []);
+  const [first, second] = requests;
+  expect(requests).toHaveLength(2);
+  expect(first?.requestId).not.toBe(second?.requestId);
+  const tileReply: PaintEvent = {
+    type: 'debug-probed', requestId: second!.requestId, result: { ok: true, value: { kind: 'layer-tile-hashes', hashes: {} } }
+  };
+  reply(transport, tileReply);
+  reply(transport, {
+    type: 'debug-probed', requestId: first!.requestId, result: { ok: true, value: { kind: 'document-hash', hash: '1234' } }
+  });
+  expect(await tiles).toEqual(ok({ kind: 'layer-tile-hashes', hashes: {} }));
+  expect(await hash).toEqual(ok({ kind: 'document-hash', hash: '1234' }));
+  expect(observer.command).toHaveBeenCalledWith(first);
+  expect(observer.event).toHaveBeenCalledWith(tileReply);
+});
+
 it('pauses on a renderer failure and resets the camera and symmetry from a restored document', async () => {
   const { engine, error, symmetry } = await mount();
   const transport = transports.opened[0]!;
@@ -447,10 +473,10 @@ function stateEvent(saveState: Extract<PaintEvent, { type: 'state' }>['saveState
  * Assembles the engine with the UI state that must survive an engine replacement, as the studio does, and waits for
  * the brush state to load, so that the engine becomes ready on its first `ready` event.
  */
-async function mount() {
+async function mount(debug?: Parameters<typeof createPaintEngine>[0]['debug']) {
   let editor!: ReturnType<typeof assemble>;
   dispose = render(() => {
-    editor = assemble();
+    editor = assemble(debug);
     return (
       <div>
         <Show when={editor.engine.session()} keyed>
@@ -478,7 +504,7 @@ async function mount() {
   return editor;
 }
 
-function assemble() {
+function assemble(debug?: Parameters<typeof createPaintEngine>[0]['debug']) {
   const [error, setError] = createSignal<PaintError>();
   const onSelection = vi.fn<Parameters<typeof createPaintEngine>[0]['onSelection']>();
   const developer = createDeveloperSettings();
@@ -488,7 +514,8 @@ function assemble() {
     settings: developer,
     onError: setError,
     onSelection,
-    prepare: () => uploads.restore()
+    prepare: () => uploads.restore(),
+    debug
   });
   const symmetry = createSymmetry({
     restored: () => engine.restored()?.features,

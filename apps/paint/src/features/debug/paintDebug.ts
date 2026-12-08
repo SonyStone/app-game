@@ -1,0 +1,369 @@
+import type { Camera, ViewSize } from '@app-game/paint-core/camera';
+import type {
+  DebugProbe,
+  DebugProbePhase,
+  DebugProbeReply,
+  LayerTileHashes,
+  PaintDebugFault,
+  PixelReadout,
+  PixelRect
+} from '@app-game/paint-core/debugProtocol';
+import type { StateEvent } from '@app-game/paint-core/protocol';
+import { toBase64 } from '@app-game/paint-core/storage';
+import type { Result } from 'neverthrow';
+import { createContext, createEffect, onCleanup, untrack } from 'solid-js';
+import type { PaintError } from '../../shared/errors';
+import type { PaintTool } from '../brush';
+import type { PaintEngine } from '../engine/createPaintEngine';
+import type { ExecutionMode } from '../engine/openPaintTransport';
+import type { createPaintTrace, PaintTrace, PaintTraceError } from './paintTrace';
+
+/** Developer and test access to the editor's primary drawing session. */
+export type PaintDebugApi = {
+  /** Returns a synchronous snapshot of editor state. */
+  getState(): PaintDebugState;
+  /** Waits for rendering, observers and, by default, the IndexedDB checkpoint. Defaults to 30 seconds. */
+  waitSettled(options?: { persisted?: boolean; timeoutMs?: number }): Promise<PaintDebugState>;
+  /** Hashes committed pixels and ordered layer metadata. Layer positions stand in for session-specific IDs. */
+  getDocumentHash(): Promise<string>;
+  /** Hashes committed tiles keyed by raster layer or mask ID, then by tile key. Omits implicit tiles. */
+  getLayerTileHashes(): Promise<LayerTileHashes>;
+  /** Reads the primary canvas in device pixels, including paper and GPU overlays. Defaults to the whole frame. */
+  readPresentedPixels(rect?: PixelRect): Promise<PixelReadout>;
+  /** Reads premultiplied RGBA or stored mask coverage at document coordinates. Empty bounds return a 0×0 readout. */
+  readLayerPixels(layerId: string, rect?: PixelRect, options?: { target?: 'pixels' | 'mask' }): Promise<PixelReadout>;
+  /** Returns recent commands, events and errors in bounded logs. */
+  getTrace(): PaintTrace;
+  /** Clears the recorded traffic and errors. */
+  clearTrace(): void;
+  /** Defaults to pen. Resolves after the editor posts `end` and rejects if input takes a non-drawing path. */
+  synthStroke(stroke: PaintDebugStroke): Promise<void>;
+  /** Arms one storage write failure or triggers a native GPU fault and waits for its report. */
+  injectFault(fault: PaintDebugFault): Promise<void>;
+  /** Returns the editor's portable .paint file as base64. */
+  exportPaintFile(): Promise<string>;
+  /** Imports a base64 .paint file, then waits for the replacement drawing to settle. */
+  loadPaintFile(base64: string): Promise<void>;
+  /** The execution mode of the current connection. */
+  executionMode(): ExecutionMode;
+};
+
+/** Cloneable editor state, including the most recent runtime queue observations. */
+export type PaintDebugState = {
+  revision: number;
+  layers: {
+    id: string;
+    name: string;
+    kind: 'raster' | 'group';
+    visible: boolean;
+    opacity: number;
+    blend: StateEvent['document']['nodes'][number]['blend'];
+    hasMask: boolean;
+    maskId?: string;
+  }[];
+  activeId: string;
+  activeTarget: 'layer' | 'mask';
+  activePaintable: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
+  tool: PaintTool;
+  brush: { id: string; name?: string; size: number; color: string };
+  camera: Camera;
+  /** Primary canvas size in CSS pixels. */
+  canvas: ViewSize;
+  saveState: StateEvent['saveState'];
+  ready: boolean;
+  switching: boolean;
+  executionMode: ExecutionMode;
+  queue: {
+    outstandingRequests: number;
+    /** Successful posts since the last acknowledged settlement fence. Some may already be applied. */
+    commandsSinceProbe: number;
+    drawing: boolean;
+    pendingSaves: number;
+    runtimePhase?: DebugProbePhase;
+  };
+  recentErrors: PaintTraceError[];
+  error?: { kind: PaintError['kind']; code?: string; message: string };
+};
+
+/** Pointer samples in CSS pixels, relative to the canvas by default. Time is the event timestamp in milliseconds. */
+export type PaintDebugStroke = {
+  points: { x: number; y: number; pressure: number; tiltX?: number; tiltY?: number; time: number }[];
+  pointerType?: 'pen' | 'mouse' | 'touch';
+  coordinates?: 'canvas' | 'viewport';
+};
+
+declare global {
+  interface Window {
+    __paintDebug?: PaintDebugApi;
+  }
+}
+
+/** Opts the standalone editor tree in to the bridge. Its primary LEGO session consumes this. */
+export const PaintDebugHost = createContext(false);
+
+/** Installs the bridge for the explicitly selected editor owner and cleans it up at disposal. */
+export function installPaintDebug(
+  trace: ReturnType<typeof createPaintTrace>,
+  session: {
+    engine: PaintEngine;
+    canvas: () => HTMLCanvasElement | undefined;
+    camera: () => Camera;
+    size: () => ViewSize;
+    tool: () => PaintTool;
+    brush: () => PaintDebugState['brush'];
+    error: () => PaintError | undefined;
+  }
+) {
+  const { engine } = session;
+  const debug = engine.debug;
+  if (!debug) {
+    throw new Error('Paint debug needs an observed editor connection.');
+  }
+
+  const { pendingRequests, probe: sendProbe, importFile } = debug;
+  const lifetime = new AbortController();
+  const api: PaintDebugApi = {
+    getState,
+    waitSettled,
+    async getDocumentHash() {
+      return (await probe({ kind: 'document-hash' })).hash;
+    },
+    async getLayerTileHashes() {
+      return (await probe({ kind: 'layer-tile-hashes' })).hashes;
+    },
+    async readPresentedPixels(rect) {
+      return (await probe({ kind: 'presented-pixels', rect })).pixels;
+    },
+    async readLayerPixels(layerId, rect, options) {
+      return (await probe({ kind: 'layer-pixels', layerId, rect, target: options?.target ?? 'pixels' })).pixels;
+    },
+    getTrace: trace.read,
+    clearTrace: trace.clear,
+    async synthStroke(stroke) {
+      const canvas = untrack(session.canvas);
+      if (!canvas || !untrack(engine.canEdit) || engine.isDrawing()) {
+        throw new Error('The drawing canvas is busy or unavailable.');
+      }
+
+      const ending = trace.endCount();
+      dispatchStroke(canvas, stroke);
+      if (trace.endCount() === ending) {
+        throw new Error('The canvas did not post a stroke end. Check the active tool, layer and pointer type.');
+      }
+    },
+    async injectFault(fault) {
+      await probe({ kind: 'inject-fault', fault });
+    },
+    async exportPaintFile() {
+      const file = unwrap(await engine.exportFile('document'));
+      return toBase64(new Uint8Array(await file.arrayBuffer()));
+    },
+    async loadPaintFile(base64) {
+      const bytes = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
+      unwrap(await importFile(new Blob([bytes])));
+      await waitSettled();
+    },
+    executionMode: () => untrack(engine.mode)
+  };
+  window.__paintDebug = api;
+  createEffect(() => [engine.ready(), engine.switching(), engine.session()], trace.notify);
+  onCleanup(() => {
+    lifetime.abort(new Error('The Paint debug session was disposed.'));
+    if (window.__paintDebug === api) {
+      delete window.__paintDebug;
+    }
+  });
+
+  function getState(): PaintDebugState {
+    return untrack(() => {
+      const document = engine.state();
+      const error = session.error();
+      return {
+        revision: document.revision,
+        layers: document.nodes.map(({ id, name, kind, visible, opacity, blend, mask }) => ({
+          id, name, kind, visible, opacity, blend, hasMask: !!mask, maskId: mask?.id
+        })),
+        activeId: document.activeId,
+        activeTarget: document.activeTarget.type === 'mask' ? 'mask' : 'layer',
+        activePaintable: document.activePaintable,
+        canUndo: document.canUndo,
+        canRedo: document.canRedo,
+        tool: session.tool(),
+        brush: session.brush(),
+        camera: { ...session.camera() },
+        canvas: { ...session.size() },
+        saveState: engine.saveState(),
+        ready: engine.ready(),
+        switching: engine.switching(),
+        executionMode: engine.mode(),
+        queue: {
+          outstandingRequests: pendingRequests(),
+          commandsSinceProbe: trace.unacknowledged(),
+          drawing: engine.isDrawing(),
+          pendingSaves: trace.pendingSaves(),
+          runtimePhase: trace.phase()
+        },
+        recentErrors: trace.recentErrors(),
+        ...(error && { error: { kind: error.kind, code: 'code' in error ? error.code : undefined, message: error.message } })
+      };
+    });
+  }
+
+  async function waitSettled({ persisted = true, timeoutMs = 30_000 } = {}) {
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2 ** 31 - 1) {
+      throw new Error('timeoutMs must be positive and at most 2,147,483,647.');
+    }
+
+    let stage = 'editor readiness';
+    const deadline = new AbortController();
+    const signal = AbortSignal.any([lifetime.signal, deadline.signal]);
+    const timer = setTimeout(() => {
+      const state = getState();
+      deadline.abort(new Error(
+        `Paint did not settle within ${timeoutMs} ms waiting for ${state.queue.runtimePhase ?? stage} ` +
+        `(ready=${state.ready}, switching=${state.switching}, requests=${state.queue.outstandingRequests}, ` +
+        `commandsSinceProbe=${state.queue.commandsSinceProbe}, drawing=${state.queue.drawing}, ` +
+        `saveState=${state.saveState}, pendingSaves=${state.queue.pendingSaves}` +
+        `${state.error ? `, lastError=${state.error.message}` : ''}).`
+      ));
+    }, timeoutMs);
+    try {
+      signal.throwIfAborted();
+      const aborted = new Promise<never>((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      });
+      return await Promise.race([settle(), aborted]);
+    } finally {
+      clearTimeout(timer);
+      deadline.abort();
+    }
+
+    async function settle(): Promise<PaintDebugState> {
+      while (true) {
+        signal.throwIfAborted();
+        if (!uiIdle()) {
+          stage = 'editor readiness, input or engine requests';
+          await trace.change(signal);
+          continue;
+        }
+
+        const connection = untrack(engine.session);
+        const through = trace.watermark();
+        stage = 'runtime command queue';
+        let reply: Extract<DebugProbeReply, { kind: 'settle' }>;
+        try {
+          reply = await probe({ kind: 'settle', persisted });
+        } catch (error) {
+          if (connection !== untrack(engine.session) || !untrack(engine.canEdit)) {
+            continue;
+          }
+
+          throw error;
+        }
+
+        signal.throwIfAborted();
+        trace.acknowledged(through);
+        stage = 'the next editor animation frame';
+        await nextFrame(signal);
+        if (through !== trace.watermark() || !uiIdle()) {
+          continue;
+        }
+
+        if (reply.drawing) {
+          stage = 'the runtime stroke to end';
+          await trace.change(signal);
+          continue;
+        }
+
+        const state = getState();
+        if (persisted && (reply.pendingSaves || state.saveState !== 'saved')) {
+          throw new Error(`The Paint checkpoint is ${state.saveState}, with ${reply.pendingSaves} saves pending.`);
+        }
+
+        return state;
+      }
+    }
+  }
+
+  function uiIdle() {
+    return untrack(engine.canEdit) && !engine.isDrawing() && pendingRequests() === 0;
+  }
+
+  async function probe<Kind extends DebugProbe['kind']>(request: Extract<DebugProbe, { kind: Kind }>) {
+    lifetime.signal.throwIfAborted();
+    const reply = unwrap(await sendProbe(request));
+    if (!matches(reply, request.kind)) {
+      throw new Error(`Paint returned "${reply.kind}" for a "${request.kind}" probe.`);
+    }
+
+    return reply;
+  }
+}
+
+function matches<Kind extends DebugProbeReply['kind']>(
+  reply: DebugProbeReply,
+  kind: Kind
+): reply is Extract<DebugProbeReply, { kind: Kind }> {
+  return reply.kind === kind;
+}
+
+function unwrap<Value>(result: Result<Value, PaintError>): Value {
+  if (result.isErr()) {
+    throw new Error(result.error.message, { cause: result.error });
+  }
+
+  return result.value;
+}
+
+function nextFrame(signal: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    const frame = requestAnimationFrame(() => {
+      signal.removeEventListener('abort', cancel);
+      resolve();
+    });
+    const cancel = () => cancelAnimationFrame(frame);
+    signal.addEventListener('abort', cancel, { once: true });
+  });
+}
+
+/** Sends the same events as native input. The editor decides whether a pointer paints, navigates, or uses a tool. */
+function dispatchStroke(canvas: HTMLCanvasElement, { points, pointerType = 'pen', coordinates = 'canvas' }: PaintDebugStroke) {
+  const first = points[0];
+  const last = points.at(-1);
+  if (!first || !last || points.some((point, index) =>
+    ![point.x, point.y, point.time, point.pressure, point.tiltX ?? 0, point.tiltY ?? 0].every(Number.isFinite) ||
+    point.pressure < 0 || point.pressure > 1 || (index > 0 && point.time < points[index - 1]!.time)
+  )) {
+    throw new Error('A stroke needs finite points in time order, with pressure between zero and one.');
+  }
+
+  const { left, top } = coordinates === 'canvas' ? canvas.getBoundingClientRect() : { left: 0, top: 0 };
+  dispatch('pointerdown', first);
+  for (const point of points.slice(1)) {
+    dispatch('pointermove', point);
+  }
+
+  dispatch('pointerup', last);
+
+  function dispatch(type: 'pointerdown' | 'pointermove' | 'pointerup', point: PaintDebugStroke['points'][number]) {
+    const event = new PointerEvent(type, {
+      pointerId: 2_147_483_647,
+      pointerType,
+      isPrimary: true,
+      bubbles: true,
+      composed: true,
+      cancelable: true,
+      clientX: left + point.x,
+      clientY: top + point.y,
+      pressure: type === 'pointerup' ? 0 : point.pressure,
+      tiltX: point.tiltX,
+      tiltY: point.tiltY,
+      button: type === 'pointermove' ? -1 : 0,
+      buttons: type === 'pointerup' ? 0 : 1
+    });
+    Object.defineProperty(event, 'timeStamp', { value: point.time });
+    canvas.dispatchEvent(event);
+  }
+}

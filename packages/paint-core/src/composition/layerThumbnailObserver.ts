@@ -29,6 +29,7 @@ export const layerThumbnailObserver = {
 
     return {
       changed: thumbnails.changed,
+      whenIdle: thumbnails.whenIdle,
       dispose: thumbnails.dispose,
       receive(command) {
         if (command.type === 'layer-thumbnails') {

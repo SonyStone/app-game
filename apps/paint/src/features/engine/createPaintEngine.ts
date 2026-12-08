@@ -3,6 +3,7 @@ import type { Brush } from '@app-game/paint-core/brush';
 import type { Camera, Point } from '@app-game/paint-core/camera';
 import type { ColorSample, PickedColor } from '@app-game/paint-core/colorSample';
 import { createDocument } from '@app-game/paint-core/document';
+import type { DebugProbe, DebugProbeReply } from '@app-game/paint-core/debugProtocol';
 import type { DocumentRect } from '@app-game/paint-core/layersInView';
 import type { LiveListing, LiveTileBytes } from '@app-game/paint-core/liveDrawing';
 import type { CheckpointedEvent, ObserverCommand, ObserverEvent, PaintEvent, SelectionEvent, StateEvent } from '@app-game/paint-core/protocol';
@@ -67,7 +68,10 @@ export function createPaintEngine(options: {
    * tab that the drawing is being moved to (see `moveOut`), while the old tab writes the last changes.
    */
   storageWaitMs?: number;
+  /** Observes the primary editor connection when a debug build opts in. */
+  debug?: EngineDebugObserver;
 }) {
+  const debug = import.meta.env.DEV || import.meta.env.VITE_PAINT_DEBUG === '1' ? options.debug : undefined;
   /** One mounted engine; a new object, even with the same mode, remounts the canvas and starts a new engine. */
   const [session, setSession] = createSignal<{ mode: ExecutionMode }>({ mode: initialMode() });
   const mode = () => session().mode;
@@ -128,6 +132,20 @@ export function createPaintEngine(options: {
   const commands = createEngineRequests<void>({
     timeoutMs: requestTimeoutMs,
     failure: (message) => brushError('command', message)
+  });
+  const requests = [resources, colors, edits, liveListings, liveTiles, exports, commands];
+  const probes = debug && createEngineRequests<DebugProbeReply>({
+    timeoutMs: requestTimeoutMs,
+    failure: (message) => engineError('failed', message)
+  });
+  // Concurrent settlement calls can share the idle condition without waiting on one another's fences.
+  const settlements = debug && createEngineRequests<DebugProbeReply>({
+    timeoutMs: requestTimeoutMs,
+    failure: (message) => engineError('failed', message)
+  });
+  const imports = debug && createEngineRequests<void>({
+    timeoutMs: requestTimeoutMs,
+    failure: (message) => engineError('failed', message)
   });
   /** Resource ids resident in the current connection's cache; a new engine starts empty. */
   const resident = new Set<string>();
@@ -224,7 +242,17 @@ export function createPaintEngine(options: {
     runEdit,
     liveList,
     liveRead,
-    exportFile
+    exportFile,
+    debug: probes && settlements && imports && {
+      pendingRequests: () => requests.reduce(
+        (count, request) => count + request.pendingCount(), imports.pendingCount() + probes.pendingCount()
+      ),
+      probe: (probe: DebugProbe) => {
+        const manager = probe.kind === 'settle' ? settlements : probes;
+        return manager.request((requestId) => post({ type: 'debug-probe', requestId, probe }));
+      },
+      importFile: (file: Blob) => imports.request((requestId) => post({ type: 'import', requestId, file }))
+    }
   };
 
   /**
@@ -233,13 +261,7 @@ export function createPaintEngine(options: {
    * closes the transport when it has, or after `disposeGraceMs`.
    */
   function connect(canvas: HTMLCanvasElement, executionMode: ExecutionMode): () => void {
-    resources.disconnect();
-    commands.disconnect();
-    colors.disconnect();
-    edits.disconnect();
-    liveListings.disconnect();
-    liveTiles.disconnect();
-    exports.disconnect();
+    disconnectRequests();
     resident.clear();
     drawing = false;
     options.onError(undefined);
@@ -252,29 +274,28 @@ export function createPaintEngine(options: {
     /** Advances on every `ready` and recoverable error, so a slow `prepare` cannot mark a newer state ready. */
     let readiness = 0;
     let graceTimer: ReturnType<typeof setTimeout> | undefined;
-    const opened = openPaintTransport(
-      executionMode,
-      canvas,
-      {
-        size: { width: canvas.clientWidth, height: canvas.clientHeight },
-        dpr: devicePixelRatio,
-        ...handoff,
-        ...(options.storageName ? { storageName: options.storageName } : {}),
-        ...(takeOver ? { takeOver } : {}),
-        ...(storageWaitMs === undefined ? {} : { storageWaitMs })
-      },
-      { message: receive, error: fail }
-    );
+    const init: EngineInit = {
+      size: { width: canvas.clientWidth, height: canvas.clientHeight },
+      dpr: devicePixelRatio,
+      ...handoff,
+      ...(debug ? { debugBridge: true } : {}),
+      ...(options.storageName ? { storageName: options.storageName } : {}),
+      ...(takeOver ? { takeOver } : {}),
+      ...(storageWaitMs === undefined ? {} : { storageWaitMs })
+    };
+    const opened = openPaintTransport(executionMode, canvas, init, { message: receive, error: fail });
     if (opened.isErr()) {
       // A replacement engine that cannot start ends the switch, so the editor is not left waiting for it.
       endSwitchWait();
       setSwitchTarget(undefined);
       options.onError(opened.error);
+      debug?.error(opened.error);
       return () => {};
     }
 
     const transport = opened.value;
     connection = transport;
+    debug?.command({ type: 'init', ...init });
     expireSwitch = stall;
     storageWaitMs = undefined;
     /** Settles the promise of a `handOver` in progress with whether the engine disposed. */
@@ -299,6 +320,10 @@ export function createPaintEngine(options: {
     return disconnect;
 
     function receive(event: PaintEvent) {
+      if (phase !== 'closed') {
+        debug?.event(event);
+      }
+
       if (phase === 'closing') {
         if (event.type === 'disposed' || event.type === 'error') {
           close(event.type === 'disposed');
@@ -312,6 +337,15 @@ export function createPaintEngine(options: {
       }
 
       switch (event.type) {
+        case 'debug-probed':
+          probes?.receive(event.requestId, event.result);
+          settlements?.receive(event.requestId, event.result);
+          break;
+        case 'debug-progress':
+          break;
+        case 'imported':
+          imports?.receive(event.requestId, event.result);
+          break;
         case 'brush-resources':
           resources.receive(event.requestId, event.result);
           break;
@@ -406,7 +440,7 @@ export function createPaintEngine(options: {
 
       handoff = { tools: event.tools, historySource: event.historySource };
       retiring = true;
-      transport.post({ type: 'dispose' });
+      postCommand(transport, { type: 'dispose' });
     }
 
     /** No reply within the switch budget: keep a live engine, or replace one that was already told to dispose. */
@@ -512,31 +546,23 @@ export function createPaintEngine(options: {
         return;
       }
 
-      resources.disconnect();
-      commands.disconnect();
-      colors.disconnect();
-      edits.disconnect();
-      liveListings.disconnect();
-      liveTiles.disconnect();
+      disconnectRequests();
       options.onSelection(emptySelection);
       // The failed engine discarded any stroke in progress; the next pen-down must start a new one.
       drawing = false;
       endSwitchWait();
       setSwitchTarget(undefined);
       setReady(false);
-      options.onError(engineError('stopped', transportFailureMessage(failure), failure));
+      const error = engineError('stopped', transportFailureMessage(failure), failure);
+      options.onError(error);
+      debug?.error(error);
     }
 
     /** With `handoff`, the engine saves its undo history for the next engine; see `moveOut`. */
     function disconnect(handoff = false) {
       if (connection === transport) {
         connection = undefined;
-        resources.disconnect();
-        commands.disconnect();
-        colors.disconnect();
-        edits.disconnect();
-        liveListings.disconnect();
-        liveTiles.disconnect();
+        disconnectRequests();
       }
 
       if (phase !== 'active') {
@@ -544,7 +570,7 @@ export function createPaintEngine(options: {
       }
 
       phase = 'closing';
-      transport.post(handoff ? { type: 'dispose', handoff } : { type: 'dispose' });
+      postCommand(transport, handoff ? { type: 'dispose', handoff } : { type: 'dispose' });
       graceTimer = setTimeout(close, disposeGraceMs);
     }
 
@@ -574,7 +600,9 @@ export function createPaintEngine(options: {
       drawing = false;
     }
 
-    connection?.post(command).mapErr(options.onError);
+    if (connection) {
+      postCommand(connection, command).mapErr(options.onError);
+    }
   }
 
   /**
@@ -757,7 +785,29 @@ export function createPaintEngine(options: {
       return err(engineError('disconnected', 'Wait for the drawing engine to finish preparing.'));
     }
 
-    return connection.post(command);
+    return postCommand(connection, command);
+  }
+
+  function postCommand(transport: PaintTransport, command: EngineCommand) {
+    const sent = transport.post(command);
+    if (sent.isOk()) {
+      debug?.command(command);
+    } else {
+      const error = sent.error;
+      debug?.error(error);
+    }
+
+    return sent;
+  }
+
+  function disconnectRequests() {
+    for (const request of requests) {
+      request.disconnect();
+    }
+
+    probes?.disconnect();
+    settlements?.disconnect();
+    imports?.disconnect();
   }
 
   /** Sends `value` whenever the engine becomes editable and whenever the value changes. */
@@ -775,6 +825,13 @@ export function createPaintEngine(options: {
 
 /** The engine API used by editor features. */
 export type PaintEngine = ReturnType<typeof createPaintEngine>;
+
+/** Diagnostics hooks for one connection owner, including mode changes and native transport errors. */
+export type EngineDebugObserver = {
+  command: (command: EngineCommand | ({ type: 'init' } & EngineInit)) => void;
+  event: (event: PaintEvent) => void;
+  error: (error: PaintError) => void;
+};
 
 /** A frame's engine timing, sent while frame timing is enabled. */
 export type FrameEvent = Extract<PaintEvent, { type: 'frame' }>;

@@ -111,6 +111,8 @@ export type DocumentObserver = {
   }): {
     receive: (command: ObserverCommand) => void;
     changed: () => void;
+    /** Resolves when scheduled and running work for the current document is complete. */
+    whenIdle?: () => Promise<void>;
     dispose: () => void;
   };
 };

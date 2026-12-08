@@ -70,6 +70,7 @@ export function createLayerThumbnailer(options: {
   let dirty = false;
   let running = false;
   let disposed = false;
+  let idleWaiters: (() => void)[] | undefined;
 
   return {
     /**
@@ -93,6 +94,14 @@ export function createLayerThumbnailer(options: {
     },
     /** The document changed: schedules an update while thumbnails are on. Cheap; call after every change. */
     changed,
+    /** Waits until the latest scheduled thumbnail update has finished or thumbnails are off. */
+    whenIdle() {
+      if (!running && (size === undefined || !dirty || disposed)) {
+        return Promise.resolve();
+      }
+
+      return new Promise<void>((resolve) => (idleWaiters ??= []).push(resolve));
+    },
     /** Stops updates and releases cached pages. */
     dispose() {
       disposed = true;
@@ -121,6 +130,7 @@ export function createLayerThumbnailer(options: {
     sent.clear();
     sentLayout = '';
     pages.clear();
+    resolveIdle();
   }
 
   /** Runs one update unless one is running or drawing goes on; either way, a later attempt follows while dirty. */
@@ -154,6 +164,15 @@ export function createLayerThumbnailer(options: {
       if (dirty && size !== undefined && !disposed && timer === undefined) {
         timer = setTimeout(update, delayMs);
       }
+
+      resolveIdle();
+    }
+  }
+
+  function resolveIdle() {
+    if (!running && (size === undefined || !dirty || disposed)) {
+      idleWaiters?.forEach((resolve) => resolve());
+      idleWaiters = undefined;
     }
   }
 

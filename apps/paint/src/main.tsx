@@ -1,6 +1,7 @@
 import { render } from '@solidjs/web';
 import { lazy } from 'solid-js';
 import 'uno.css';
+import { PaintDebugHost } from './features/debug/paintDebug';
 import { PaintApp } from './features/pwa/PaintApp';
 
 /** Standalone entry: mounts the same editor that the playground embeds at /paint/lego, plus the PWA shell. */
@@ -12,5 +13,19 @@ if (!element) {
 const PartsShowcase = lazy(() =>
   import('./variants/lego/PartsShowcase').then(({ PartsShowcase }) => ({ default: PartsShowcase }))
 );
-render(() => (/^\/paint\/lego\/parts\/?$/.test(location.pathname) ? <PartsShowcase /> : <PaintApp />), element);
+render(() => {
+  if (/^\/paint\/lego\/parts\/?$/.test(location.pathname)) {
+    return <PartsShowcase />;
+  }
+
+  if (import.meta.env.DEV || import.meta.env.VITE_PAINT_DEBUG === '1') {
+    return (
+      <PaintDebugHost value={true}>
+        <PaintApp />
+      </PaintDebugHost>
+    );
+  }
+
+  return <PaintApp />;
+}, element);
 document.body.classList.add('app-utilities');

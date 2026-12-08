@@ -9,6 +9,7 @@ import type { ColorSample, PickedColor } from './colorSample';
 import type { BrushEngine } from './composition/contracts';
 import type { HistorySource, LayerAction, createDocument } from './document';
 import type { DocumentRect } from './layersInView';
+import type { DebugProbe, DebugProbePhase, DebugProbeReply } from './debugProtocol';
 import type { LiveListing, LiveState, LiveTileBytes } from './liveDrawing';
 import type { SelectionPreview, SelectionSummary } from './selectionMask';
 
@@ -31,6 +32,8 @@ export type PaintCommand =
       storageName?: string;
       /** Opt-in frame/input timing for diagnostic clients; disabled in the editor by default. */
       diagnostics?: boolean;
+      /** Enables test probes on this connection in builds that include the debug bridge. */
+      debugBridge?: boolean;
       tools?: RendererToolState;
       historySource?: HistorySource;
       /**
@@ -51,6 +54,7 @@ export type PaintCommand =
     ))
   | { type: 'debug'; enabled: boolean }
   | { type: 'diagnostics'; enabled: boolean }
+  | { type: 'debug-probe'; requestId: string; probe: DebugProbe }
   /** Changes the data of a document feature registered with `DocumentFeatures`; see `defineDocumentFeature`. */
   | { type: 'feature'; feature: string; command: unknown }
   | { type: 'history-source'; id: number }
@@ -156,9 +160,9 @@ export type PaintCommand =
   | { type: 'selection'; action: SelectionAction; offset?: Point; layerId: string; revision: number }
   /** Runs a pixel edit registered with `DocumentFeatures`, such as a bucket fill; see `defineDocumentEdit`. */
   | { type: 'edit'; edit: string; command: unknown; requestId?: string }
-  | { type: 'import'; text: string }
+  | { type: 'import'; text: string; requestId?: string }
   /** A `.paint` file, a legacy JSON drawing, or a Photoshop document, recognized by its contents. */
-  | { type: 'import'; file: Blob }
+  | { type: 'import'; file: Blob; requestId?: string }
   /**
    * Keeps the drawing in a folder on disk: `save` keeps the current drawing in `directory`, `open` opens the drawing
    * kept there; either links the folder, so later checkpoints are written there too. `unlink` stops that, and
@@ -208,6 +212,8 @@ export type PaintEvent =
       saved: boolean;
       /** Active strokes are unsaved; saving means a completed checkpoint is being written. */
       saveState: 'saved' | 'unsaved' | 'saving';
+      /** Checkpoints in flight, reported while the dev bridge is enabled. */
+      debugPendingSaves?: number;
       gpuBytes: number;
       storage?: {
         ramBytes: number;
@@ -264,6 +270,10 @@ export type PaintEvent =
       >;
     }
   | { type: 'ready' }
+  | { type: 'debug-probed'; requestId: string; result: Result<DebugProbeReply, string> }
+  | { type: 'debug-progress'; requestId: string; phase: DebugProbePhase }
+  /** Result of replacing the drawing with a file, when the caller requested an acknowledgment. */
+  | { type: 'imported'; requestId: string; result: Result<void, string> }
   | { type: 'brush-command'; requestId: string; result: Result<void, string> }
   /** Outcome of an `edit` command that carried a `requestId`, with the edit's `reply`. */
   | { type: 'edited'; requestId: string; result: Result<unknown, string> }

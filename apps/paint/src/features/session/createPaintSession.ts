@@ -32,6 +32,8 @@ import { createColorWheelSettings } from '../color-wheel';
 import { createRecentColors } from '../color/createRecentColors';
 import { createCoolorusSettings } from '../coolorus-wheel/createCoolorusSettings';
 import { createDeveloperSettings } from '../developer';
+import { installPaintDebug } from '../debug/paintDebug';
+import { createPaintTrace } from '../debug/paintTrace';
 import { createDrawingFolder } from '../drawing-folder';
 import { createPaintEngine } from '../engine';
 import { createFill } from '../fill';
@@ -83,6 +85,8 @@ export function createPaintSession(options: {
    * name of its own, so trying it never touches the user's drawing.
    */
   storageName?: string;
+  /** The primary standalone editor may expose its dev/test bridge. */
+  debugBridge?: boolean;
 } = {}) {
   const [editor, setEditor] = createSignal<HTMLElement>();
   const [stage, setStage] = createSignal<HTMLElement>();
@@ -100,6 +104,9 @@ export function createPaintSession(options: {
     clear: (brush) => (brush.engine?.id === 'abr' ? clearAbrBrush(brush) : clearRoundBrush(brush))
   });
   const layerThumbnails = createLayerThumbnails();
+  const trace = (import.meta.env.DEV || import.meta.env.VITE_PAINT_DEBUG === '1') && options.debugBridge
+    ? createPaintTrace()
+    : undefined;
   const engine = createPaintEngine({
     settings: developer,
     onError: setError,
@@ -107,6 +114,7 @@ export function createPaintSession(options: {
     prepare: () => uploads.restore(),
     frames: { enabled: developer.performanceMonitor, receive: (event) => monitor.record(event) },
     observers: [layerThumbnails.observer],
+    debug: trace?.observer,
     storageName: options.storageName,
     storageWaitMs: arrivalStorageWaitMs(),
     save: (blob, name) =>
@@ -408,6 +416,17 @@ export function createPaintSession(options: {
 
   const { brush, tool } = tools;
   const { ready } = engine;
+  if ((import.meta.env.DEV || import.meta.env.VITE_PAINT_DEBUG === '1') && trace) {
+    installPaintDebug(trace, {
+      engine, canvas, error, size, tool,
+      camera: camera.current,
+      brush: () => {
+        const id = tools.preset();
+        const { size, color } = brush();
+        return { id, name: library.find(id)?.name, size, color };
+      }
+    });
+  }
 
   return {
     /** Binds the element that holds the whole variant: fullscreen and the pointer type attribute apply to it. */
