@@ -28,6 +28,8 @@ export function createEngineRequests<Value>(options: {
     busy: () => waiting() > 0,
     /** Like `busy`, including requests started earlier in the current event; for synchronous guards. */
     isBusy: () => currentlyWaiting() > 0,
+    /** Number of posted requests still awaiting a reply, including callers that timed out. */
+    pendingCount: () => outstanding.size,
     request,
     receive,
     disconnect

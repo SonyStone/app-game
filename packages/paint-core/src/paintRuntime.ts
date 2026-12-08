@@ -18,6 +18,8 @@ import { readPaintFile, writePaintFile } from './paintFile';
 import { isPsdFile, psdExportLayers, readPsdFile, writePsdFile } from './psdFile';
 import srgbProfileUrl from './assets/sRGB.icc?url';
 import type { PaintEvent, PaintRuntimeCommand } from './protocol';
+import type { DebugProbe, DebugProbePhase, DebugProbeReply } from './debugProtocol';
+import { checkPixelRect, debugDocumentHash, debugLayerPixels, debugLayerTileHashes, pixelReadout } from './debugDocument';
 import { coverageReader } from './layerMask';
 import { maskStrokeBrush, maskStrokeRefusal } from './maskStroke';
 import { maskPlane } from './gpu/maskPlane';
@@ -69,6 +71,11 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
     let saveVersion = 0;
     let savedVersion = 0;
     let pendingSaves = 0;
+    const autosaves = import.meta.env.DEV || import.meta.env.VITE_PAINT_DEBUG === '1'
+      ? new Set<Promise<void>>()
+      : undefined;
+    let debugBridge = false;
+    let reportGpuFault: (() => void) | undefined;
     let camera = defaultCamera();
     /** Data of the document's features by feature ID, including features this runtime does not have. */
     let featureData = restoreFeatureData(modules.features);
@@ -181,6 +188,9 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
         features: reportedFeatures(),
         saved,
         saveState: strokeSession ? 'unsaved' : pendingSaves > 0 ? 'saving' : saved ? 'saved' : 'unsaved',
+        ...((import.meta.env.DEV || import.meta.env.VITE_PAINT_DEBUG === '1') && debugBridge
+          ? { debugPendingSaves: pendingSaves }
+          : {}),
         renderMs,
         gpuBytes: stats?.gpuBytes ?? 0,
         storage: tileStore && { ...tileStore.stats(), folder: tileStore.folder?.status() },
@@ -536,7 +546,7 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
       return result.reply;
     };
     const background = (action: () => Promise<unknown>) => {
-      void attempt(action).then((result) => {
+      return attempt(action).then((result) => {
         if (!result.ok) failure(result.error, false, undefined, true);
       });
     };
@@ -715,7 +725,13 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
       clearTimeout(saveTimer);
       saveTimer = setTimeout(() => {
         enqueue(async () => {
-          background(save);
+          if (!saved) {
+            const pending = background(save);
+            if (debugBridge && autosaves) {
+              autosaves.add(pending);
+              void pending.then(() => autosaves.delete(pending));
+            }
+          }
         });
       }, saveDelay);
     };
@@ -879,11 +895,13 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
             true,
             code
           );
+          reportGpuFault?.();
         },
         {
           readTile: tileStore.read,
           overviewStorage: tileStore.overviews,
           virtualTexture: true,
+          ...((import.meta.env.DEV || import.meta.env.VITE_PAINT_DEBUG === '1') && debugBridge ? { debugBridge } : {}),
           onRefine: scheduleDraw,
           onPaintProgress: async () => {
             // One pointer segment can contain hundreds of dependent sampling dabs.
@@ -896,6 +914,7 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
         }
       );
       lost = false;
+      previousFrame = undefined;
       renderer.setSelection(selection, selectionAnimate);
       renderer.previewSelection(selectionPreview);
       renderer.setFloating(floating);
@@ -1009,6 +1028,10 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
             break;
           case 'init': {
             diagnostics = command.diagnostics ?? false;
+            if (import.meta.env.DEV || import.meta.env.VITE_PAINT_DEBUG === '1') {
+              debugBridge = command.debugBridge === true;
+            }
+
             canvas = command.canvas;
             storageName = command.storageName ?? 'paint-studio';
             size = command.size;
@@ -1053,6 +1076,19 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
             post({ type: 'ready' });
             break;
           }
+          case 'debug-probe':
+            if ((import.meta.env.DEV || import.meta.env.VITE_PAINT_DEBUG === '1') && debugBridge) {
+              const result = await attempt(() => runDebugProbe(command.probe, (phase) => {
+                post({ type: 'debug-progress', requestId: command.requestId, phase });
+              }));
+              post({
+                type: 'debug-probed',
+                requestId: command.requestId,
+                result: result.ok ? result : { ok: false, error: result.error.message }
+              });
+            }
+
+            break;
           case 'brush-resources': {
             const result = await attempt(() => {
               const evicted = command.action === 'put' ? resources.put(command.resource) : [];
@@ -1539,23 +1575,17 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
             break;
           }
           case 'import': {
-            importing = true;
-            clearTimeout(collectTimer);
-            try {
-              const next =
-                'file' in command
-                  ? (await isPsdFile(command.file))
-                    ? await readPsdFile(command.file, size, stage)
-                    : await readPaintFile(command.file, stage)
-                  : decodeDocument(command.text);
-              await tileStore.flush();
-              // The opened drawing is not the one kept in a folder, if any.
-              tileStore.folder?.detach();
-              await replaceDrawing(next);
-            } finally {
-              importing = false;
-              if (!saved) scheduleSave();
+            const result = await attempt(() => importDrawing(command));
+            if (command.requestId !== undefined) {
+              post({
+                type: 'imported',
+                requestId: command.requestId,
+                result: result.ok ? result : { ok: false, error: result.error.message }
+              });
+            } else {
+              unwrapResult(result);
             }
+
             break;
           }
           case 'folder': {
@@ -1629,6 +1659,146 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
         }
       });
     };
+
+    /** Opens a portable drawing using the normal import pipeline. */
+    async function importDrawing(command: Extract<PaintRuntimeCommand, { type: 'import' }>) {
+      importing = true;
+      clearTimeout(collectTimer);
+      try {
+        const next =
+          'file' in command
+            ? (await isPsdFile(command.file))
+              ? await readPsdFile(command.file, size, stage)
+              : await readPaintFile(command.file, stage)
+            : decodeDocument(command.text);
+        await tileStore.flush();
+        // The opened drawing is not the one kept in a folder, if any.
+        tileStore.folder?.detach();
+        await replaceDrawing(next);
+      } finally {
+        importing = false;
+        if (!saved) {
+          scheduleSave();
+        }
+      }
+    }
+
+    /** Handles probes from inside the command queue, with the same ordering in both execution modes. */
+    async function runDebugProbe(probe: DebugProbe, progress: (phase: DebugProbePhase) => void): Promise<DebugProbeReply> {
+      if (!tileStore) {
+        throw new Error('The drawing store is still opening.');
+      }
+
+      switch (probe.kind) {
+        case 'settle': {
+          if (strokeSession) {
+            return { kind: probe.kind, drawing: true, pendingSaves };
+          }
+
+          await settleDebugFrame(progress);
+          progress('observers');
+          await Promise.all([...observers.values()].map((observer) => observer.whenIdle?.()));
+          await settleDebugFrame(progress);
+          if (probe.persisted) {
+            progress('checkpoint');
+            await Promise.all(autosaves ?? []);
+            if (!saved) {
+              clearTimeout(saveTimer);
+              try {
+                await save();
+              } catch (error) {
+                failure(error, false, undefined, true);
+                throw error;
+              }
+            }
+          }
+
+          status();
+          return { kind: probe.kind, drawing: false, pendingSaves };
+        }
+        case 'document-hash':
+          return { kind: probe.kind, hash: await debugDocumentHash(document.nodes, document.linearBlending(), tileStore.read) };
+        case 'layer-tile-hashes':
+          return { kind: probe.kind, hashes: await debugLayerTileHashes(document.nodes, tileStore.read) };
+        case 'presented-pixels': {
+          if (probe.rect) {
+            checkPixelRect(probe.rect);
+          }
+
+          await settleDebugFrame(progress);
+          if (!primaryAttached || !renderer?.readDebugPresented) {
+            throw new Error('Attach the primary canvas before reading its pixels.');
+          }
+
+          const { width, height, data } = await renderer.readDebugPresented(shownLayers(), camera, size, dpr, probe.rect);
+          renderer.drawSurfaces?.(canvas);
+          return { kind: probe.kind, pixels: pixelReadout({ x: probe.rect?.x ?? 0, y: probe.rect?.y ?? 0, width, height }, 4, data) };
+        }
+        case 'layer-pixels': {
+          const node = document.node(probe.layerId);
+          if (!node) {
+            throw new Error(`Unknown layer "${probe.layerId}".`);
+          }
+
+          return { kind: probe.kind, pixels: await debugLayerPixels(node, probe.target, tileStore.read, probe.rect) };
+        }
+        case 'inject-fault': {
+          if (probe.fault === 'storage-error') {
+            if (!tileStore.injectWriteFailure) {
+              throw new Error('This drawing store does not support fault injection.');
+            }
+
+            tileStore.injectWriteFailure();
+          } else {
+            if (lost || !renderer?.injectGpuFault) {
+              throw new Error('A ready WebGPU renderer is required to inject this fault.');
+            }
+
+            const reported = new Promise<void>((resolve) => (reportGpuFault = resolve));
+            try {
+              await renderer.injectGpuFault(probe.fault);
+              await reported;
+            } finally {
+              reportGpuFault = undefined;
+            }
+          }
+
+          return { kind: probe.kind };
+        }
+      }
+    }
+
+    /** Runs a deferred draw immediately because the timer's task might be queued behind this probe. */
+    async function settleDebugFrame(progress: (phase: DebugProbePhase) => void) {
+      const current = renderer;
+      if (!current || lost) {
+        throw new Error('The renderer is waiting for recovery.');
+      }
+
+      do {
+        progress('draw');
+        if (redraw) {
+          redraw = false;
+          await draw();
+        } else if (renderTimer !== undefined) {
+          current.drawSurfaces?.(canvas);
+        }
+
+        progress('overview');
+        await current.whenOverviewIdle?.();
+      } while (redraw && !lost);
+
+      progress('gpu');
+      if (previousFrame) {
+        unwrapResult(await previousFrame);
+      }
+
+      await current.submitted();
+      if (lost) {
+        throw new Error('The renderer was lost while waiting for GPU work.');
+      }
+    }
+
     return {
       send,
       /** Serializes reactive attachment with input/GPU work. Removing a target releases only its view resources. */

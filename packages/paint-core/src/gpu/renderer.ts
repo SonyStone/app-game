@@ -7,6 +7,7 @@ import { makeGpuResources, type KeepGpuResource } from '@app-game/solid-gpu/gpu/
 import { tgpu } from 'typegpu';
 import { TILE_SIZE, dabTiles, type Brush, type Dab } from '../brush';
 import type { Camera, Point, ViewSize } from '../camera';
+import type { PixelRect } from '../debugProtocol';
 import type { Layer, LayerMask, TileChange } from '../document';
 import type { ShownLayer } from '../layerTree';
 import { unpackTile, type TileData } from '../tilePixels';
@@ -89,6 +90,8 @@ export type PaintRendererOptions = {
   readTile?: (pixels: TileData) => Promise<Uint8Array>;
   /** Streams committed pixels through a sparse virtual texture instead of drawing every visible tile. */
   virtualTexture?: boolean;
+  /** Allows an opted-in primary canvas to copy its final WebGPU frame for debug pixel reads. */
+  debugBridge?: boolean;
   /** Called when streamed pages become resident and a redraw would refine the view. */
   onRefine?: () => void;
   /** Awaited between complete sampling dabs, after their GPU writes are submitted.
@@ -127,45 +130,69 @@ async function assemblePaintRenderer(
    */
   async function readPresented(
     target: OffscreenCanvas | HTMLCanvasElement = canvas,
-    region?: { x: number; y: number; width: number; height: number }
+    region?: PixelRect
   ): Promise<{ width: number; height: number; data: Uint8ClampedArray<ArrayBuffer> }> {
     const view = targets.get(target)?.view;
     if (!view) throw new Error('Render the canvas before reading its colors.');
-    const { x, y, width, height } = region ?? { x: 0, y: 0, width: view.width, height: view.height };
-    // Rows of a texture copy are 256-byte aligned.
-    const bytesPerRow = Math.ceil((width * 4) / 256) * 256;
-    const buffer = device.createBuffer({
-      size: bytesPerRow * height,
-      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ
-    });
+    const encoder = device.createCommandEncoder();
+    const readback = encodeReadback(root.unwrap(view.composed), encoder, region);
     try {
-      const encoder = device.createCommandEncoder();
-      encoder.copyTextureToBuffer({ texture: root.unwrap(view.composed), origin: [x, y] }, { buffer, bytesPerRow }, [
-        width,
-        height
-      ]);
       device.queue.submit([encoder.finish()]);
-      await buffer.mapAsync(GPUMapMode.READ);
-      const mapped = new Uint8Array(buffer.getMappedRange());
-      const data = new Uint8ClampedArray(width * height * 4);
-      const paper = paperColor.map((channel) => channel * 255);
-      for (let row = 0; row < height; row++) {
-        for (let column = 0; column < width; column++) {
-          const from = row * bytesPerRow + column * 4,
-            to = (row * width + column) * 4;
-          // Composed pixels are premultiplied; the presented frame adds the paper under their transparency.
-          const cover = 1 - mapped[from + 3]! / 255;
-          data[to] = mapped[from]! + paper[0]! * cover;
-          data[to + 1] = mapped[from + 1]! + paper[1]! * cover;
-          data[to + 2] = mapped[from + 2]! + paper[2]! * cover;
-          data[to + 3] = 255;
-        }
+      const result = await readback.read();
+      const { data } = result;
+      const [red, green, blue] = paperColor.map((channel) => channel * 255);
+      for (let pixel = 0; pixel < data.length; pixel += 4) {
+        // Composed pixels are premultiplied; the presented frame adds the paper under their transparency.
+        const cover = 1 - data[pixel + 3]! / 255;
+        data[pixel] = data[pixel]! + red! * cover;
+        data[pixel + 1] = data[pixel + 1]! + green! * cover;
+        data[pixel + 2] = data[pixel + 2]! + blue! * cover;
+        data[pixel + 3] = 255;
       }
 
-      return { width, height, data };
+      return result;
     } finally {
-      buffer.destroy();
+      readback.destroy();
     }
+  }
+
+  /** Encodes the copy while its source texture is available. Reads only after the encoder was submitted. */
+  function encodeReadback(texture: GPUTexture, encoder: GPUCommandEncoder, rect?: PixelRect) {
+    const { x, y, width, height } = rect ?? { x: 0, y: 0, width: texture.width, height: texture.height };
+    if (x < 0 || y < 0 || x + width > texture.width || y + height > texture.height) {
+      throw new Error(`Pixel rectangle is outside the ${texture.width}×${texture.height} presented frame.`);
+    }
+
+    const bytesPerRow = Math.ceil((width * 4) / 256) * 256;
+    const buffer = width && height ? device.createBuffer({
+      size: bytesPerRow * height,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ
+    }) : undefined;
+    if (buffer) {
+      try {
+        encoder.copyTextureToBuffer({ texture, origin: [x, y] }, { buffer, bytesPerRow }, [width, height]);
+      } catch (error) {
+        buffer.destroy();
+        throw error;
+      }
+    }
+
+    return {
+      async read() {
+        const data = new Uint8ClampedArray(width * height * 4);
+        if (buffer) {
+          await buffer.mapAsync(GPUMapMode.READ);
+          const mapped = new Uint8Array(buffer.getMappedRange());
+          for (let row = 0; row < height; row++) {
+            const offset = row * bytesPerRow;
+            data.set(mapped.subarray(offset, offset + width * 4), row * width * 4);
+          }
+        }
+
+        return { width, height, data };
+      },
+      destroy: () => buffer?.destroy()
+    };
   }
   const format = navigator.gpu.getPreferredCanvasFormat();
   const primaryContext = canvas.getContext('webgpu');
@@ -173,7 +200,11 @@ async function assemblePaintRenderer(
     throw rendererError(gpuError('canvas', 'The canvas could not start WebGPU.'));
   }
 
-  primaryContext.configure({ device, format, alphaMode: 'opaque' });
+  const captureFrame = (import.meta.env.DEV || import.meta.env.VITE_PAINT_DEBUG === '1') && options.debugBridge;
+  primaryContext.configure({
+    device, format, alphaMode: 'opaque',
+    ...(captureFrame ? { usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC } : {})
+  });
   resources.keep({ destroy: () => primaryContext.unconfigure() });
   watchDeviceFailures(device, () => disposed, onLost, resources.keep);
 
@@ -618,6 +649,60 @@ async function assemblePaintRenderer(
     async submitted() {
       await device.queue.onSubmittedWorkDone();
     },
+    ...(import.meta.env.DEV || import.meta.env.VITE_PAINT_DEBUG === '1' ? {
+      /** Presents and copies the configured primary canvas, including its WebGPU overlays, as RGBA. */
+      async readDebugPresented(layers: ShownLayer[], camera: Camera, size: ViewSize, dpr: number, rect?: PixelRect) {
+        const target = targets.get(canvas);
+        if (!captureFrame || !target) {
+          throw new Error('The primary canvas is not configured for debug frame capture.');
+        }
+
+        let readback: ReturnType<typeof encodeReadback> | undefined;
+        try {
+          const changed = await composer.render(target, layers, camera, size, dpr, false, (texture, encoder) => {
+            readback = encodeReadback(texture, encoder, rect);
+          });
+          if (surfaces && changed) {
+            recomposed.add(canvas);
+          }
+
+          if (!readback) {
+            throw new Error('The renderer is still holding the previous frame while its overview loads.');
+          }
+
+          const result = await readback.read();
+          if (format === 'bgra8unorm') {
+            const { data } = result;
+            for (let pixel = 0; pixel < data.length; pixel += 4) {
+              const blue = data[pixel]!;
+              data[pixel] = data[pixel + 2]!;
+              data[pixel + 2] = blue;
+            }
+          }
+
+          return result;
+        } finally {
+          readback?.destroy();
+        }
+      },
+      /** Finishes asynchronous page refinement for the views drawn so far. */
+      whenOverviewIdle: () => virtual?.whenIdle() ?? Promise.resolve(),
+      /** Triggers the native WebGPU event handled by the renderer's device failure listener. */
+      async injectGpuFault(fault: 'device-lost' | 'renderer-error') {
+        if (fault === 'device-lost') {
+          device.destroy();
+        } else {
+          const buffer = device.createBuffer({ label: 'Paint debug validation fault', size: 4, usage: GPUBufferUsage.COPY_SRC });
+          try {
+            // Writing to a buffer without COPY_DST is a WebGPU validation error. Flush it even on an idle canvas.
+            device.queue.writeBuffer(buffer, 0, new Uint32Array([0]));
+            await device.queue.onSubmittedWorkDone();
+          } finally {
+            buffer.destroy();
+          }
+        }
+      }
+    } : {}),
     /** Releases this device and all resources. Does not modify committed document snapshots. */
     destroy() {
       stroke.tiles.clear();

@@ -150,7 +150,8 @@ export function createFrameComposer(
       camera: Camera,
       size: ViewSize,
       dpr: number,
-      exact: boolean
+      exact: boolean,
+      capture?: (texture: GPUTexture, encoder: GPUCommandEncoder) => void
     ) {
       const scale = renderScale(size, dpr, device.limits.maxTextureDimension2D);
       const width = Math.max(1, Math.round(size.width * scale)),
@@ -177,7 +178,8 @@ export function createFrameComposer(
       const frame = commandBatch(device);
       const present = () => {
         // Both passes target the same swapchain texture. The cached artwork never contains the outline.
-        const swapchain = target.context.getCurrentTexture().createView();
+        const texture = target.context.getCurrentTexture();
+        const swapchain = texture.createView();
         const encoder = frame.encoder();
         const pass = encoder.beginRenderPass({
           colorAttachments: [{ view: swapchain, loadOp: 'clear', storeOp: 'store' }]
@@ -210,6 +212,10 @@ export function createFrameComposer(
               deps.animateSelection() ? performance.now() / 1000 : 0,
               encoder
             );
+        }
+
+        if (import.meta.env.DEV || import.meta.env.VITE_PAINT_DEBUG === '1') {
+          capture?.(texture, encoder);
         }
       };
 

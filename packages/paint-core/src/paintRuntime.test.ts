@@ -28,6 +28,51 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('settles an ordered debug probe after the new frame, observers and checkpoint complete', async () => {
+  let finishObservers!: () => void;
+  const observersIdle = new Promise<void>((resolve) => { finishObservers = resolve; });
+  const { runtime, events, renderer, storage, waitFor } = await start({
+    debugBridge: true,
+    observers: [{
+      id: 'layer-thumbnails',
+      open: () => ({
+        receive() {},
+        changed() {},
+        dispose() {},
+        whenIdle: () => observersIdle
+      })
+    }]
+  });
+  let finishSave!: () => void;
+  storage.save.mockImplementationOnce(() => new Promise<void>((resolve) => { finishSave = resolve; }));
+  const reply = (requestId: string) =>
+    events.find((event) => event.type === 'debug-probed' && event.requestId === requestId);
+
+  const before = renderer.render.mock.calls.length;
+  runtime.send({ type: 'layer', action: { type: 'add' } });
+  runtime.send({ type: 'debug-probe', requestId: 'settled', probe: { kind: 'settle', persisted: true } });
+  runtime.send({ type: 'debug-probe', requestId: 'hashes', probe: { kind: 'layer-tile-hashes' } });
+  await waitFor(() => events.some((event) => event.type === 'debug-progress' && event.phase === 'observers'));
+  expect(renderer.render.mock.calls.length).toBeGreaterThan(before);
+  expect(reply('settled')).toBeUndefined();
+  expect(reply('hashes')).toBeUndefined();
+  expect(storage.save).not.toHaveBeenCalled();
+  finishObservers();
+
+  await waitFor(() => storage.save.mock.calls.length === 1);
+  expect(reply('settled')).toBeUndefined();
+  finishSave();
+  await waitFor(() => reply('hashes') !== undefined);
+  expect(reply('settled')).toMatchObject({
+    result: { ok: true, value: { kind: 'settle', drawing: false, pendingSaves: 0 } }
+  });
+  expect(reply('hashes')).toMatchObject({ result: { ok: true, value: { hashes: { 'layer-1': {} } } } });
+  const hashes = reply('hashes');
+  if (hashes?.type === 'debug-probed' && hashes.result.ok && hashes.result.value.kind === 'layer-tile-hashes') {
+    expect(Object.keys(hashes.result.value.hashes)).toHaveLength(2);
+  }
+});
+
 it('persists navigation in the view record without a full checkpoint', async () => {
   const { runtime, storage, waitFor } = await start();
   const camera = { ...defaultCamera(), x: 120, zoom: 2 };
@@ -688,6 +733,7 @@ async function start(
     edits?: readonly DocumentEdit[];
     observers?: PaintModules['observers'];
     openStorage?: ReturnType<typeof createMemoryStorage>;
+    debugBridge?: boolean;
   } = {}
 ) {
   const openStorage = options.openStorage ?? createMemoryStorage();
@@ -728,7 +774,10 @@ async function start(
 
     expect(condition()).toBe(true);
   };
-  runtime.send({ type: 'init', canvas: {} as OffscreenCanvas, size: { width: 256, height: 256 }, dpr: 1 });
+  runtime.send({
+    type: 'init', canvas: {} as OffscreenCanvas, size: { width: 256, height: 256 }, dpr: 1,
+    debugBridge: options.debugBridge
+  });
   await waitFor(() => events.some((event) => event.type === 'ready'));
   // Renderer start writes one full checkpoint; tests measure what happens afterwards.
   storage.save.mockClear();

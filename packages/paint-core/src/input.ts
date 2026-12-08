@@ -325,6 +325,16 @@ export function attachInput(
     if (gesture?.kind === 'action') options.canvasAction?.end?.(cancelled);
     gesture = undefined;
   };
+  /** Capture is available only while the browser has an active pointer with this ID. */
+  const capture = (pointerId: number) => {
+    try {
+      canvas.setPointerCapture(pointerId);
+    } catch (error) {
+      if (!(error instanceof DOMException) || error.name !== 'NotFoundError') {
+        throw error;
+      }
+    }
+  };
   canvas.addEventListener(
     'pointerdown',
     (event) => {
@@ -332,7 +342,7 @@ export function attachInput(
       const point = local(event);
       canvas.focus({ preventScroll: true });
       if (!gesture && !touches.size && event.button === 0 && options.adjust?.enabled(event)) {
-        canvas.setPointerCapture(event.pointerId);
+        capture(event.pointerId);
         gesture = { kind: 'adjust', id: event.pointerId };
         options.cursor(undefined);
         options.adjust.begin(point);
@@ -340,7 +350,7 @@ export function attachInput(
         return;
       }
       if (!gesture && !touches.size && event.button === 0 && options.canvasAction?.enabled(event)) {
-        canvas.setPointerCapture(event.pointerId);
+        capture(event.pointerId);
         gesture = { kind: 'action', id: event.pointerId };
         options.canvasAction.run(screenToWorld(point, options.camera(), options.size()), canvasContact(event));
         event.preventDefault();
@@ -353,7 +363,7 @@ export function attachInput(
         }
 
         if (gesture?.kind === 'draw' || gesture?.kind === 'select' || gesture?.kind === 'action') return;
-        canvas.setPointerCapture(event.pointerId);
+        capture(event.pointerId);
         if (!touches.size) {
           stopHold();
           touchSession = {
@@ -390,7 +400,7 @@ export function attachInput(
       }
       if (gesture || event.button === 2) return;
       const eraser = event.pointerType === 'pen' && event.button === 5 ? options.eraser : undefined;
-      canvas.setPointerCapture(event.pointerId);
+      capture(event.pointerId);
       if (event.button === 1) {
         gesture = { kind: 'pan', id: event.pointerId, previous: point };
         return;
