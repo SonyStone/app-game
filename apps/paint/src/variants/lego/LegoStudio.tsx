@@ -2,7 +2,6 @@ import { createEventListener } from '@solid-primitives/event-listener';
 import { createElementSize } from '@solid-primitives/resize-observer';
 import type { JSX } from '@solidjs/web';
 import { createSignal, Match, Show, Switch, useContext } from 'solid-js';
-import type { PaintVariantProps } from '..';
 import { AbrViewerDialog } from '../../features/abr';
 import { brushSettingName } from '../../features/brush-editor/brushSettingName';
 import { BrushStudioDialog } from '../../features/brush/BrushStudioDialog';
@@ -67,7 +66,9 @@ import { createWorkspaces, type WorkspaceControls } from './workspaces';
  * among them the grid size, which every plate and part follows at once.
  */
 export function LegoStudio(
-  props: PaintVariantProps & {
+  props: {
+    /** Link back to the embedding playground's experiments; omitted on the standalone page. */
+    experimentsHref?: string;
     /**
      * The grid's cell edge in CSS pixels while the user has not chosen one: the grid size the user picks in Options,
      * kept on the device, wins over it, and without either the device's default (`deviceCell`) applies. A

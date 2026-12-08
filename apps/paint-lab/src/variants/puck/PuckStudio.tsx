@@ -11,7 +11,7 @@ import {
   StageHint,
   StageOverlays
 } from '@app-game/paint/features/session/index.ts';
-import { createEdgePull, menuGeometry } from '@app-game/paint/features/side-menu/index.ts';
+import { createEdgePull, menuGeometry } from '../../features/side-menu';
 import { Cluster } from './Cluster';
 import { createSummon, ringDelay } from './createSummon';
 import { createViewDrag } from './createViewDrag';

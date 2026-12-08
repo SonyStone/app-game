@@ -1,7 +1,7 @@
 import { createSignal, For, Match, Show, Switch } from 'solid-js';
 import { hexToHsv, hsvToHex, type Hsv } from '@app-game/paint/features/color/hsv.ts';
 import { toneGray } from '@app-game/paint/features/color/toneLock.ts';
-import { LightingOrb } from '@app-game/paint/features/lighting-orb/index.ts';
+import { LightingOrb } from '../../features/lighting-orb';
 import styles from './ColorPanel.module.css';
 import { ColorSliders } from './ColorSliders';
 import { createColorCoordinates } from './createColorCoordinates';

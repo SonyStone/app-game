@@ -1,10 +1,10 @@
 import type { BlendMode } from '@app-game/paint-core/document';
 import type { SelectionAction } from '@app-game/paint-core/protocol';
 import type { PaintSymmetry } from '@app-game/paint-core/symmetry';
-import { maximumDelay, minimumDelay } from '../quickshape';
-import type { SelectionTool } from '../selection';
+import { maximumDelay, minimumDelay } from '@app-game/paint/features/quickshape/index.ts';
+import type { SelectionTool } from '@app-game/paint/features/selection/index.ts';
 import { parseColor } from './colorNames';
-import { clamp } from '../../shared/numbers';
+import { clamp } from '@app-game/paint/shared/numbers.ts';
 
 /**
  * One thing the palette can do, as plain data: what a typed or spoken command means, what a palette row runs and

@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
-import { hexToRgb, labDistance } from '../color/colorModels';
-import { tone } from '../color/toneLock';
+import { hexToRgb, labDistance } from '@app-game/paint/features/color/colorModels.ts';
+import { tone } from '@app-game/paint/features/color/toneLock.ts';
 import { orbColor, type OrbLights } from './shading';
 
 const lights: OrbLights = { base: '#808080', light: '#f0c030', shadow: '#3050f0', contrast: 1 };

@@ -1,5 +1,5 @@
 import { createSignal } from 'solid-js';
-import { createEdgePull, menuGeometry, SideMenu, SideMenuGroup, SideMenuItem } from '@app-game/paint/features/side-menu/index.ts';
+import { createEdgePull, menuGeometry, SideMenu, SideMenuGroup, SideMenuItem } from '../../features/side-menu';
 import { TryButton } from '../Screen';
 import { CanvasGroup, CanvasRow, Specimen } from '../Specimen';
 import styles from './SideMenus.module.css';

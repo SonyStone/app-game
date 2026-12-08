@@ -1,4 +1,4 @@
-import { intentKey, type Intent } from '@app-game/paint/features/commands/index.ts';
+import { intentKey, type Intent } from '../../features/commands';
 import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSignal.ts';
 
 /**
