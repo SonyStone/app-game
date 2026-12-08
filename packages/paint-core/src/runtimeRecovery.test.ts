@@ -169,7 +169,7 @@ it('reports device loss as a recoverable session error and Recover restarts the 
   const sessions: { renderer: ReturnType<typeof createRendererDouble>; loseDevice: (info: { message: string }) => void }[] = [];
   const pixels = new Uint8Array(256 * 256 * 4);
   pixels.set([90, 0, 0, 255]);
-  const { send, init, next } = startStudioRuntime({
+  const { send, init, next, events } = startStudioRuntime({
     // Each renderer reports its device's `lost` promise the way the WebGPU renderer does.
     renderer: async (_canvas, onLost) => {
       let loseDevice!: (info: { message: string }) => void;
@@ -192,6 +192,8 @@ it('reports device loss as a recoverable session error and Recover restarts the 
   send({ type: 'end' });
   await next((event) => event.type === 'state' && event.document.revision === 1);
 
+  send({ type: 'begin', brush: defaultBrush(), samples: [{ x: 15, y: 15, pressure: 1, time: 1 }] });
+  await vi.waitFor(() => expect(sessions[0]!.renderer.begin).toHaveBeenCalledTimes(2));
   sessions[0]!.loseDevice({ message: 'The GPU process crashed.' });
   const lost = await next((event) => event.type === 'error');
   expect(lost).toMatchObject({ recoverable: true, code: 'lost' });
@@ -202,7 +204,7 @@ it('reports device loss as a recoverable session error and Recover restarts the 
   send({ type: 'telemetry', enabled: true });
   send({ type: 'debug', enabled: true });
   await next((event) => event.type === 'telemetry' && event.debugTiles !== undefined);
-  expect(sessions[0]!.renderer.begin).toHaveBeenCalledOnce();
+  expect(sessions[0]!.renderer.begin).toHaveBeenCalledTimes(2);
 
   send({ type: 'recover' });
   await next((event) => event.type === 'ready');
@@ -217,4 +219,10 @@ it('reports device loss as a recoverable session error and Recover restarts the 
   await next((event) => event.type === 'state' && event.document.revision === 2);
   expect(sessions[1]!.renderer.begin).toHaveBeenCalledOnce();
   expect(sessions[1]!.renderer.finish).toHaveBeenCalledOnce();
+  expect(events.flatMap((event) => event.type === 'receipt' ? [event.receipt] : [])).toMatchObject([
+    { kind: 'stroke', opId: 1, status: 'committed', revision: 1, dirtyLayers: ['layer-1'] },
+    { kind: 'stroke', opId: 2, status: 'rolled-back', revision: 1, dirtyLayers: [], reason: 'gpu-loss' },
+    { kind: 'stroke', opId: 3, status: 'rejected', revision: 1, dirtyLayers: [] },
+    { kind: 'stroke', opId: 4, status: 'committed', revision: 2, dirtyLayers: ['layer-1'] }
+  ]);
 });

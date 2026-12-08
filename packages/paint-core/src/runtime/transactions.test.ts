@@ -63,3 +63,17 @@ it('publishes captured revisions in operation order even when a later hash resol
     { opId: 3, kind: 'layer', status: 'committed', revision: 2, documentHash: 'after', dirtyLayers: [] }
   ]);
 });
+
+it('allows an open preview but identifies a forgotten transaction at the receipt fence', async () => {
+  const transactions = createEditTransactions({ revision: () => 0, post: vi.fn() });
+  const preview = transactions.start('edit', undefined, 'rollback');
+  transactions.activate(preview, { rollback: vi.fn() });
+  const forgotten = transactions.start('layer');
+  transactions.start('history').complete('rejected');
+  await expect(transactions.whenHashed()).rejects.toThrow('Edit transaction 2 did not complete or skip.');
+
+  forgotten.skip();
+  await transactions.whenHashed();
+  await transactions.interrupt('dispose');
+  await transactions.whenHashed();
+});

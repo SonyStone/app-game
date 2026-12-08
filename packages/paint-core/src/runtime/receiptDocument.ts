@@ -4,14 +4,26 @@ import { documentHash } from '../tileHash';
 import { paintDebugEnabled } from '../paintDebugEnabled';
 
 /** Captures hash input before the next command can mutate its tile maps. */
-export function createReceiptHashes(document: ReturnType<typeof createDocument>, store: () => PaintStorage | undefined) {
+export function createReceiptHashes(
+  document: ReturnType<typeof createDocument>, store: () => PaintStorage | undefined, lifetime: { readonly active: boolean }
+) {
   let enabled = false;
   const pending = new Set<readonly DocumentNode[]>();
+  const timers = new Map<ReturnType<typeof setTimeout>, () => void>();
   return {
     enable(value: boolean) { enabled = value; },
+    /** Releases the deferred tasks so they can unpin their tiles without reading from storage. */
+    cancel() {
+      for (const [timer, resolve] of timers) {
+        clearTimeout(timer);
+        resolve();
+      }
+
+      timers.clear();
+    },
     capture() {
       const storage = store();
-      if (!paintDebugEnabled || !enabled || !storage) {
+      if (!paintDebugEnabled || !enabled || !lifetime.active || !storage) {
         return;
       }
 
@@ -24,9 +36,20 @@ export function createReceiptHashes(document: ReturnType<typeof createDocument>,
       pending.add(state.nodes);
       return async () => {
         try {
+          checkActive();
           // Hashing resident pixels can be CPU-heavy too. Let the command and its reply finish first.
-          await new Promise<void>((resolve) => setTimeout(resolve, 0));
-          return await documentHash(state, storage.read);
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(() => {
+              timers.delete(timer);
+              resolve();
+            }, 0);
+            timers.set(timer, resolve);
+          });
+          checkActive();
+          return await documentHash(state, (tile) => {
+            checkActive();
+            return storage.read(tile);
+          });
         } finally {
           pending.delete(state.nodes);
         }
@@ -41,6 +64,12 @@ export function createReceiptHashes(document: ReturnType<typeof createDocument>,
       }
     }
   };
+
+  function checkActive() {
+    if (!lifetime.active) {
+      throw new Error('Receipt hashing stopped with the runtime.');
+    }
+  }
 }
 
 /** Includes changed properties and order, along with the affected pixel or mask planes. */

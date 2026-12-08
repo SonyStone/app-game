@@ -29,11 +29,15 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
     const lifetime = { active: true };
     const failure = createFailureReporter(post);
     const stopTimers: (() => void)[] = [];
-    const receiptHashes = paintDebugEnabled ? createReceiptHashes(document, () => storage.store) : undefined;
+    const receiptHashes = paintDebugEnabled ? createReceiptHashes(document, () => storage.store, lifetime) : undefined;
     const transactions = createEditTransactions({
       revision: () => document.revision,
       captureHash: receiptHashes?.capture,
-      post: (receipt) => post({ type: 'receipt', receipt })
+      post(receipt) {
+        if (lifetime.active) {
+          post({ type: 'receipt', receipt });
+        }
+      }
     });
     const context: RuntimeContext = {
       document, modules, transactions, post, enqueue, background, failure, lifetime,
@@ -117,6 +121,7 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
     }
     onCleanup(() => {
       lifetime.active = false;
+      receiptHashes?.cancel();
       storage.releaseLock();
       // Timers stop before any observer or engine resources are released.
       for (const stop of stopTimers.reverse()) {
@@ -269,8 +274,8 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
           throw new Error(`Document feature "${command.feature}" does not accept commands.`);
         }
 
-        const next = feature.apply(featureData[feature.id], command.command);
         await transactions.interrupt('feature');
+        const next = feature.apply(featureData[feature.id], command.command);
         featureData = { ...featureData, [feature.id]: next };
         op.complete('committed');
         storage.changed();

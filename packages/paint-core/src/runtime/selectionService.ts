@@ -120,8 +120,13 @@ export function createSelectionService(
       });
       await storage.requireStore().flush();
       const addedInfo = added ? { ...properties, id: added.id, name: added.name } : undefined;
-      document.commit(changes, addedInfo);
-      op.complete('committed', [...new Set(changes.map(({ layerId }) => layerId))]);
+      if (changes.length) {
+        document.commit(changes, addedInfo);
+        op.complete('committed', [...new Set(changes.map(({ layerId }) => layerId))]);
+      } else {
+        op.skip();
+      }
+
       if (command.action === 'cut') {
         clipboard = selected;
       }
@@ -131,6 +136,10 @@ export function createSelectionService(
           : command.action === 'move'
             ? translateSelection(selected.mask, command.offset ?? { x: 0, y: 0 })
             : selected.mask;
+      if (!changes.length) {
+        return;
+      }
+
       renderer.restore(changes, document.layers);
       // Mark the committed edit dirty even if preparing derived GPU pages fails.
       storage.changed();
