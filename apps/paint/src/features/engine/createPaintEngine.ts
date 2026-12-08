@@ -1,10 +1,10 @@
 import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
-import type { BrushResource, createBrushResources } from '@app-game/abr-paint/resources';
+import type { BrushResource } from '@app-game/abr-paint/resources';
 import type { Brush } from '@app-game/paint-core/brush';
 import type { Camera, Point } from '@app-game/paint-core/camera';
 import type { ColorSample, PickedColor } from '@app-game/paint-core/colorSample';
 import { createDocument } from '@app-game/paint-core/document';
-import type { DebugProbe, DebugProbeReply } from '@app-game/paint-core/debugProtocol';
+import type { DebugProbe } from '@app-game/paint-core/debugProtocol';
 import type { DocumentRect } from '@app-game/paint-core/layersInView';
 import type { LiveListing, LiveTileBytes } from '@app-game/paint-core/liveDrawing';
 import type { CheckpointedEvent, ObserverCommand, ObserverEvent, PaintEvent, SelectionEvent, StateEvent } from '@app-game/paint-core/protocol';
@@ -17,7 +17,7 @@ import { createEffect, createSignal, latest, onCleanup, untrack, type Accessor }
 import { createImmediateSignal } from '../../shared/createImmediateSignal';
 import { downloadBlob } from '../../shared/downloadBlob';
 import { brushError, engineError, type PaintError } from '../../shared/errors';
-import { createEngineRequests } from './createEngineRequests';
+import { createEngineRpc } from './createEngineRpc';
 import {
   openPaintTransport,
   type EngineCommand,
@@ -106,47 +106,12 @@ export function createPaintEngine(options: {
   const switching = () => switchTarget() !== undefined;
   const canEdit = () => ready() && !switching();
 
-  const resources = createEngineRequests<ResourceReply>({
+  const rpc = createEngineRpc<EngineReplies>({
     timeoutMs: requestTimeoutMs,
-    failure: (message) => brushError('upload', message)
-  });
-  const colors = createEngineRequests<PickedColor>({
-    timeoutMs: requestTimeoutMs,
-    failure: (message) => engineError('failed', message)
-  });
-  const edits = createEngineRequests<unknown>({
-    timeoutMs: requestTimeoutMs,
-    failure: (message) => engineError('failed', message)
-  });
-  const liveListings = createEngineRequests<LiveListing>({
-    timeoutMs: requestTimeoutMs,
-    failure: (message) => engineError('failed', message)
-  });
-  const liveTiles = createEngineRequests<LiveTileBytes[]>({
-    timeoutMs: requestTimeoutMs,
-    failure: (message) => engineError('failed', message)
-  });
-  const exports = createEngineRequests<Blob>({
-    timeoutMs: requestTimeoutMs,
-    failure: (message) => engineError('failed', message)
-  });
-  const commands = createEngineRequests<void>({
-    timeoutMs: requestTimeoutMs,
-    failure: (message) => brushError('command', message)
-  });
-  const imports = createEngineRequests<void>({
-    timeoutMs: importTimeoutMs,
-    failure: (message) => engineError('failed', message)
-  });
-  const requests = [resources, colors, edits, liveListings, liveTiles, exports, commands, imports];
-  const probes = debug && createEngineRequests<DebugProbeReply>({
-    timeoutMs: requestTimeoutMs,
-    failure: (message) => engineError('failed', message)
-  });
-  // Concurrent settlement calls can share the idle condition without waiting on one another's fences.
-  const settlements = debug && createEngineRequests<DebugProbeReply>({
-    timeoutMs: requestTimeoutMs,
-    failure: (message) => engineError('failed', message)
+    failures: {
+      resources: (message) => brushError('upload', message),
+      command: (message) => brushError('command', message)
+    }
   });
   /** Resource ids resident in the current connection's cache; a new engine starts empty. */
   const resident = new Set<string>();
@@ -228,9 +193,9 @@ export function createPaintEngine(options: {
     /** Whether a stroke is in progress, including `begin` sent earlier in the current event. */
     isDrawing,
     /** Whether a brush command is waiting for the engine. */
-    commandBusy: commands.busy,
+    commandBusy: () => rpc.busy('command'),
     /** Like `commandBusy`, including a command started earlier in the current event. */
-    isCommandBusy: commands.isBusy,
+    isCommandBusy: () => rpc.isBusy('command'),
     connect,
     send,
     switchMode,
@@ -245,14 +210,15 @@ export function createPaintEngine(options: {
     liveRead,
     exportFile,
     importFile,
-    debug: probes && settlements && {
-      pendingRequests: () => requests.reduce(
-        (count, request) => count + request.pendingCount(), probes.pendingCount()
-      ),
-      probe: (probe: DebugProbe, signal = new AbortController().signal) => {
-        const manager = probe.kind === 'settle' ? settlements : probes;
-        return manager.request((requestId) => post({ type: 'debug-probe', requestId, probe }), { signal });
-      }
+    debug: debug && {
+      // Concurrent settlement calls can share the idle condition without waiting on one another's fences.
+      pendingRequests: () => rpc.pendingCount() - rpc.pendingCount('settle'),
+      probe: (probe: DebugProbe, signal = new AbortController().signal) =>
+        rpc.request(
+          probe.kind === 'settle' ? 'settle' : 'probe',
+          (requestId) => post({ type: 'debug-probe', requestId, probe }),
+          { signal }
+        )
     }
   };
 
@@ -262,7 +228,7 @@ export function createPaintEngine(options: {
    * closes the transport when it has, or after `disposeGraceMs`.
    */
   function connect(canvas: HTMLCanvasElement, executionMode: ExecutionMode): () => void {
-    disconnectRequests();
+    rpc.disconnect();
     resident.clear();
     drawing = false;
     options.onError(undefined);
@@ -337,33 +303,12 @@ export function createPaintEngine(options: {
         return;
       }
 
+      if (receiveReply(event)) {
+        return;
+      }
+
       switch (event.type) {
-        case 'debug-probed':
-          probes?.receive(event.requestId, event.result);
-          settlements?.receive(event.requestId, event.result);
-          break;
         case 'debug-progress':
-          break;
-        case 'imported':
-          imports.receive(event.requestId, event.result);
-          break;
-        case 'brush-resources':
-          resources.receive(event.requestId, event.result);
-          break;
-        case 'brush-command':
-          commands.receive(event.requestId, event.result);
-          break;
-        case 'picked-color':
-          colors.receive(event.requestId, event.result);
-          break;
-        case 'edited':
-          edits.receive(event.requestId, event.result);
-          break;
-        case 'live-listed':
-          liveListings.receive(event.requestId, event.result);
-          break;
-        case 'live-tiles':
-          liveTiles.receive(event.requestId, event.result);
           break;
         case 'checkpointed':
           retire(event);
@@ -415,12 +360,7 @@ export function createPaintEngine(options: {
 
           break;
         case 'download':
-          if (event.requestId === undefined) {
-            (options.save ?? downloadBlob)(event.blob, event.name);
-          } else {
-            exports.receive(event.requestId, { ok: true, value: event.blob });
-          }
-
+          (options.save ?? downloadBlob)(event.blob, event.name);
           break;
         case 'frame':
           options.frames?.receive(event);
@@ -547,7 +487,7 @@ export function createPaintEngine(options: {
         return;
       }
 
-      disconnectRequests();
+      rpc.disconnect();
       options.onSelection(emptySelection);
       // The failed engine discarded any stroke in progress; the next pen-down must start a new one.
       drawing = false;
@@ -563,7 +503,7 @@ export function createPaintEngine(options: {
     function disconnect(handoff = false) {
       if (connection === transport) {
         connection = undefined;
-        disconnectRequests();
+        rpc.disconnect();
       }
 
       if (phase !== 'active') {
@@ -724,7 +664,8 @@ export function createPaintEngine(options: {
       return ok();
     }
 
-    const uploaded = await resources.request(
+    const uploaded = await rpc.request(
+      'resources',
       (requestId) => post({ type: 'brush-resources', requestId, action: 'put', resource }),
       {
         key: resource.id,
@@ -739,7 +680,7 @@ export function createPaintEngine(options: {
 
   /** Runs an engine-specific brush command, such as loading a Mixer Brush, with the given brush. Never rejects. */
   function runBrushCommand(brush: Brush, command: unknown): Promise<Result<void, PaintError>> {
-    return commands.request((requestId) => post({ type: 'brush-command', requestId, brush, command }));
+    return rpc.request('command', (requestId) => post({ type: 'brush-command', requestId, brush, command }));
   }
 
   /**
@@ -747,7 +688,7 @@ export function createPaintEngine(options: {
    * `defineDocumentEdit`. The edit's errors resolve as `failed` errors instead of reaching `onError`.
    */
   function runEdit(command: Omit<Extract<EngineCommand, { type: 'edit' }>, 'requestId'>) {
-    return edits.request((requestId) => post({ ...command, requestId }));
+    return rpc.request('edit', (requestId) => post({ ...command, requestId }));
   }
 
   /**
@@ -755,12 +696,12 @@ export function createPaintEngine(options: {
    * `listLiveTiles`. Never rejects.
    */
   function liveList(region: DocumentRect, limit: number): Promise<Result<LiveListing, PaintError>> {
-    return liveListings.request((requestId) => post({ type: 'live-list', requestId, region, limit }));
+    return rpc.request('liveList', (requestId) => post({ type: 'live-list', requestId, region, limit }));
   }
 
   /** Reads the compressed pixels of `versions` from the latest `liveList`. Never rejects. */
   function liveRead(versions: string[]): Promise<Result<LiveTileBytes[], PaintError>> {
-    return liveTiles.request((requestId) => post({ type: 'live-read', requestId, versions }));
+    return rpc.request('liveTiles', (requestId) => post({ type: 'live-read', requestId, versions }));
   }
 
   /**
@@ -769,7 +710,7 @@ export function createPaintEngine(options: {
    * pick; `sample.loupe` adds the presented pixels around the point. Never rejects.
    */
   function pickColor(point: Point, sample?: ColorSample): Promise<Result<PickedColor, PaintError>> {
-    return colors.request((requestId) =>
+    return rpc.request('color', (requestId) =>
       post({ type: 'pick-color', requestId, point, ...(sample === undefined ? {} : { sample }) })
     );
   }
@@ -779,7 +720,7 @@ export function createPaintEngine(options: {
    * instead of downloading it. The engine commits a stroke in progress first. Never rejects.
    */
   function exportFile(kind: 'document' | 'view'): Promise<Result<Blob, PaintError>> {
-    return exports.request((requestId) => post({ type: kind === 'document' ? 'download' : 'png', requestId }));
+    return rpc.request('export', (requestId) => post({ type: kind === 'document' ? 'download' : 'png', requestId }));
   }
 
   /** Imports a drawing and resolves once the engine accepts or rejects it. Never rejects. */
@@ -788,7 +729,9 @@ export function createPaintEngine(options: {
       return Promise.resolve(err(engineError('disconnected', 'Wait for the drawing engine to finish switching.')));
     }
 
-    return imports.request((requestId) => post({ type: 'import', requestId, file }));
+    return rpc.request('import', (requestId) => post({ type: 'import', requestId, file }), {
+      timeoutMs: importTimeoutMs
+    });
   }
 
   /** Posts to the connected engine regardless of the switch; request replies and the switch handshake use this. */
@@ -812,13 +755,19 @@ export function createPaintEngine(options: {
     return sent;
   }
 
-  function disconnectRequests() {
-    for (const request of requests) {
-      request.disconnect();
+  /** Routes protocol reply events to `rpc`; returns true when the event was consumed as a reply. */
+  function receiveReply(event: PaintEvent): event is RpcReplyEvent {
+    if ('result' in event && 'requestId' in event) {
+      rpc.receive(event.requestId, event.result);
+      return true;
     }
 
-    probes?.disconnect();
-    settlements?.disconnect();
+    if (event.type === 'download' && event.requestId !== undefined) {
+      rpc.receive(event.requestId, { ok: true, value: event.blob });
+      return true;
+    }
+
+    return false;
   }
 
   /** Sends `value` whenever the engine becomes editable and whenever the value changes. */
@@ -864,8 +813,30 @@ export type RestoredView = {
   features: Readonly<Record<string, unknown>>;
 };
 
-/** Acknowledgement of a resource upload. */
-type ResourceReply = { evicted: string[]; stats: ReturnType<ReturnType<typeof createBrushResources>['stats']> };
+/** Extracts the success payload type of a protocol reply event. */
+type WireReply<Type extends PaintEvent['type']> = Extract<
+  Extract<PaintEvent, { type: Type; result: unknown }>['result'],
+  { ok: true }
+>['value'];
+
+/** Reply payload of each request kind handled by the engine's RPC client. */
+type EngineReplies = {
+  resources: WireReply<'brush-resources'>;
+  color: WireReply<'picked-color'>;
+  edit: WireReply<'edited'>;
+  liveList: WireReply<'live-listed'>;
+  liveTiles: WireReply<'live-tiles'>;
+  export: Blob;
+  command: WireReply<'brush-command'>;
+  import: WireReply<'imported'>;
+  probe: WireReply<'debug-probed'>;
+  settle: WireReply<'debug-probed'>;
+};
+
+/** Protocol events that resolve an outstanding RPC request (downloads only when carrying a `requestId`). */
+type RpcReplyEvent =
+  | Extract<PaintEvent, { requestId: string; result: unknown }>
+  | (Extract<PaintEvent, { type: 'download' }> & { requestId: string });
 
 /** A resource upload or brush command waits this long before the caller may retry. */
 const requestTimeoutMs = 30_000;

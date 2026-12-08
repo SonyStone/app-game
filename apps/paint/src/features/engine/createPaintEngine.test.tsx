@@ -225,6 +225,63 @@ it('correlates debug replies by ID and observes the transport traffic', async ()
   expect(observer.event).toHaveBeenCalledWith(tileReply);
 });
 
+it('tracks commandBusy independently, routes correlated downloads, and excludes settle probes from pendingRequests', async () => {
+  const observer = { command: vi.fn(), event: vi.fn(), error: vi.fn() };
+  const { engine, save } = await mount(observer);
+  const transport = transports.opened[0]!;
+  reply(transport, { type: 'ready' });
+
+  const settling = engine.debug!.probe({ kind: 'settle', persisted: false });
+  expect(engine.debug!.pendingRequests()).toBe(0);
+
+  const hash = engine.debug!.probe({ kind: 'document-hash' });
+  const exporting = engine.exportFile('document');
+  expect(engine.debug!.pendingRequests()).toBe(2);
+  expect(engine.isCommandBusy()).toBe(false);
+
+  const command = engine.runBrushCommand(defaultBrush(), { action: 'load' });
+  expect(engine.isCommandBusy()).toBe(true);
+  flush();
+  expect(engine.commandBusy()).toBe(true);
+  expect(engine.debug!.pendingRequests()).toBe(3);
+
+  const blob = new Blob(['paint']);
+  const exportCommand = transport.post.mock.calls.map(([cmd]) => cmd).find((cmd) => cmd.type === 'download');
+  reply(transport, { type: 'download', requestId: exportCommand!.type === 'download' ? exportCommand!.requestId : '', blob, name: 'doc.paint' });
+  expect(await exporting).toEqual(ok(blob));
+  expect(save).not.toHaveBeenCalled();
+
+  const browserDownload = new Blob(['view']);
+  reply(transport, { type: 'download', blob: browserDownload, name: 'view.png' });
+  expect(save).toHaveBeenCalledExactlyOnceWith(browserDownload, 'view.png');
+
+  const brushCommand = transport.post.mock.calls.map(([cmd]) => cmd).find((cmd) => cmd.type === 'brush-command');
+  reply(transport, {
+    type: 'brush-command',
+    requestId: brushCommand!.type === 'brush-command' ? brushCommand!.requestId : '',
+    result: { ok: true, value: undefined }
+  });
+  expect(await command).toEqual(ok(undefined));
+  flush();
+  expect(engine.commandBusy()).toBe(false);
+  expect(engine.debug!.pendingRequests()).toBe(1);
+
+  const probes = transport.post.mock.calls.flatMap(([cmd]) => (cmd.type === 'debug-probe' ? [cmd] : []));
+  reply(transport, {
+    type: 'debug-probed',
+    requestId: probes[0]!.requestId,
+    result: { ok: true, value: { kind: 'settle', drawing: false, pendingSaves: 0 } }
+  });
+  reply(transport, {
+    type: 'debug-probed',
+    requestId: probes[1]!.requestId,
+    result: { ok: true, value: { kind: 'document-hash', hash: 'abcd' } }
+  });
+  expect(await settling).toEqual(ok({ kind: 'settle', drawing: false, pendingSaves: 0 }));
+  expect(await hash).toEqual(ok({ kind: 'document-hash', hash: 'abcd' }));
+  expect(engine.debug!.pendingRequests()).toBe(0);
+});
+
 it('pauses on a renderer failure and resets the camera and symmetry from a restored document', async () => {
   const { engine, error, symmetry } = await mount();
   const transport = transports.opened[0]!;
@@ -508,6 +565,7 @@ async function mount(debug?: Parameters<typeof createPaintEngine>[0]['debug']) {
 function assemble(debug?: Parameters<typeof createPaintEngine>[0]['debug']) {
   const [error, setError] = createSignal<PaintError>();
   const onSelection = vi.fn<Parameters<typeof createPaintEngine>[0]['onSelection']>();
+  const save = vi.fn<(blob: Blob, name: string) => void>();
   const developer = createDeveloperSettings();
   const library = createBrushLibrary({});
   const tools = createBrushTools({ library });
@@ -515,6 +573,7 @@ function assemble(debug?: Parameters<typeof createPaintEngine>[0]['debug']) {
     settings: developer,
     onError: setError,
     onSelection,
+    save,
     prepare: () => uploads.restore(),
     debug
   });
@@ -557,6 +616,7 @@ function assemble(debug?: Parameters<typeof createPaintEngine>[0]['debug']) {
     developer,
     error,
     onSelection,
+    save,
     clearError: () => setError(undefined)
   };
 }

@@ -188,7 +188,7 @@ Sampled-tip documents use the ABR renderer. Paint stores their grayscale coverag
 
 `@app-game/abr-paint/preset` creates a snapshot of the full preset and its resources for `abrBrush`. The shared library `packages/abr-brush` is also used by the viewer: settings, dynamics, smoothing, procedural tips, and coverage effects. Paint applies size up to 5000 px, spacing up to 1000%, roundness/flips, scatter, transfer, color dynamics, texture, and dual tip. Flow/Opacity, blend mode, and pressure overrides come from the saved tool options. None bypasses the preset's smoothing. Detailed limitations and Photoshop comparison status: [ABR painting engine](../../../packages/abr-paint/README.md). A single tip is limited to 8192 px / 32 MiB; the whole preset to 48 MiB CPU / 64 MiB GPU with mipmaps.
 
-A preset is applied only after `brush-resources` confirmation (`createPresetUploads`). Imported presets are stored in the brush library with their resources, so the chosen preset survives a reload; the brush and the eraser keep separate presets (`src/features/brush/createBrushTools.ts`). When switching main/worker, all resources of the selected preset are loaded before input is enabled. A waiting upload times out after 30 seconds; the request stays outstanding until a response or disconnect, because the timeout does not cancel the sent command, and a retry of the same resource joins it instead of posting a duplicate (`src/features/engine/createEngineRequests.ts`). Successful responses update residency, accounting for evictions.
+A preset is applied only after `brush-resources` confirmation (`createPresetUploads`). Imported presets are stored in the brush library with their resources, so the chosen preset survives a reload; the brush and the eraser keep separate presets (`src/features/brush/createBrushTools.ts`). When switching main/worker, all resources of the selected preset are loaded before input is enabled. A waiting upload times out after 30 seconds; the request stays outstanding until a response or disconnect, because the timeout does not cancel the sent command, and a retry of the same resource joins it instead of posting a duplicate (`src/features/engine/createEngineRpc.ts`). Successful responses update residency, accounting for evictions.
 
 `.abr` files are imported in the embedded ABR viewer workspace (`src/features/abr/AbrViewerDialog.tsx`); the former compact tip-only importer was removed because no screen rendered it.
 
@@ -214,7 +214,7 @@ Multiplayer requires a separate document operations protocol: ordering of stroke
 
 Unit tests referenced below by bare file name are in `apps/paint/src/composition/`.
 
-- `src/features/abr/createAbrPresets.test.tsx` and `src/features/engine/createEngineRequests.test.ts`: upload confirmation before selection, restore on a replacement engine, errors, late response, timeout without duplicate uploads, and disposal.
+- `src/features/abr/createAbrPresets.test.tsx` and `src/features/engine/createEngineRpc.test.ts`: upload confirmation before selection, restore on a replacement engine, errors, late response, timeout without duplicate uploads, and disposal.
 - `PaintApplication.test.tsx`: engine/processor selection at the stroke boundary, signals for replacing and removing targets, unknown ID.
 - `packages/abr-paint/src/resources.test.ts`: budget, LRU, and atomicity of cache errors; `brushResources.test.ts`: resource release on engine failure.
 - `memoryStorage.test.ts`: isolation, immutable snapshots, restore, atomic failure, undo preservation during collect.
