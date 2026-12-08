@@ -111,11 +111,6 @@ export function createTestServices() {
       case 'mask-paint':
         spies.maskPaint(command.paint);
         break;
-      case 'import':
-        if ('file' in command) {
-          spies.fileImport(command.file);
-        }
-        break;
       case 'download':
         spies.fileDownload();
         break;
@@ -162,6 +157,7 @@ export function createTestServices() {
       setTool: vi.fn()
     },
     edit,
+    importFile: (file: Blob) => spies.fileImport(file),
     camera: {
       camera: () => ({ x: 0, y: 0, zoom: view().zoom, angle: view().angle, mirrored: false }),
       zoomBy: vi.fn(),
@@ -309,6 +305,8 @@ export function createTestServices() {
       canClear: () => true,
       erasesWithBrush: () => false
     },
+    history: { canUndo, canRedo },
+    files: { ready },
     windows: { isOpen: () => false },
     pen: {
       curve: () => penCurve() ?? identityPressureCurve,

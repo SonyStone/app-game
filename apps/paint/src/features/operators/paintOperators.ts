@@ -20,6 +20,7 @@ import type { createFullscreenToggle } from '../session/createFullscreenToggle';
 import type { createSessionWindows } from '../session/createSessionWindows';
 import type { createSymmetry } from '../symmetry';
 import type { createTransform } from '../transform';
+import type { OperatorUnavailable } from './createOperatorRegistry';
 import { defineOperator, type AnyOperator } from './defineOperator';
 
 /** The slice of a drawing session read and invoked by session-level operators. */
@@ -35,7 +36,8 @@ export type PaintOperatorSession = {
     ReturnType<typeof createSelection>,
     'isBusy' | 'drawing' | 'action' | 'selectAll' | 'clear' | 'invert' | 'finish' | 'cancel' | 'setTool'
   >;
-  edit: PaintEngine['send'];
+  edit: (...args: Parameters<PaintEngine['send']>) => void | OperatorUnavailable;
+  importFile: (file: Blob) => void | OperatorUnavailable | Promise<void>;
   camera: Pick<
     ReturnType<typeof createPaintCamera>,
     'camera' | 'zoomBy' | 'resetZoom' | 'resetRotation' | 'toggleMirror' | 'reset' | 'navigation'
@@ -43,7 +45,7 @@ export type PaintOperatorSession = {
   symmetry: ReturnType<typeof createSymmetry>;
   mixer: Pick<ReturnType<typeof createMixerBrush>, 'cancelPick'>;
   colorPicker: Pick<ReturnType<typeof createCanvasColorPicker>, 'cancel'>;
-  images: ReturnType<typeof createImagePlacement>;
+  images: ReturnType<typeof createImagePlacement<void | OperatorUnavailable>>;
   transform: Pick<ReturnType<typeof createTransform>, 'active' | 'end' | 'cancel'>;
   localUndo: Pick<ReturnType<typeof createLocalUndo>, 'open' | 'apply' | 'cancel'>;
   fullscreen: ReturnType<typeof createFullscreenToggle>;
@@ -61,8 +63,8 @@ export type PaintOperatorSession = {
   loadColor: (color: string) => void;
   setColor: (color: string) => void;
   toggleTool: (next: 'eraser' | 'lasso' | 'fill' | 'local-undo') => boolean;
-  undo: () => void;
-  redo: () => void;
+  undo: () => void | OperatorUnavailable;
+  redo: () => void | OperatorUnavailable;
   canUpdateSymmetry: () => boolean;
   selectionTool: () => 'lasso' | 'fill' | 'gradient' | undefined;
 };
@@ -180,7 +182,6 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       category: 'tool',
       description: 'Switches to the specified paint tool.',
       params: z.object({ tool: paintToolSchema }),
-      when: (s) => !s.selection.isBusy(),
       run: (s, { tool }) => s.chooseTool(tool)
     }),
     defineOperator<PaintOperatorSession, z.ZodObject<{ tool: typeof toggleToolSchema }>, boolean>({
@@ -189,7 +190,6 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       category: 'tool',
       description: 'Toggles a tool back to the previous brush slot; returns false when Fill needs a selection.',
       params: z.object({ tool: toggleToolSchema }),
-      when: (s) => !s.selection.isBusy(),
       run: (s, { tool }) => s.toggleTool(tool)
     }),
     defineOperator<PaintOperatorSession>({
@@ -197,7 +197,6 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       label: 'Magic wand',
       category: 'tool',
       description: 'Selects the magic wand selection tool and switches to the lasso tool.',
-      when: (s) => !s.selection.isBusy(),
       run: (s) => {
         s.selection.setTool('wand');
         s.chooseTool('lasso');
@@ -259,7 +258,6 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       label: 'Deselect',
       category: 'selection',
       description: 'Clears the active selection and ends any selection gesture.',
-      when: (s) => s.engine.canEdit() && !s.selection.isBusy(),
       run: (s) => s.selection.clear()
     }),
     defineOperator<PaintOperatorSession>({
@@ -301,7 +299,6 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       label: 'Undo',
       category: 'history',
       description: 'Undoes the last edit, or cancels an active transform or local undo session.',
-      when: (s) => (s.engine.state().canUndo && s.ready()) || s.localUndo.open() || s.transform.active(),
       run: (s) => s.undo()
     }),
     defineOperator<PaintOperatorSession>({
@@ -309,7 +306,6 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       label: 'Redo',
       category: 'history',
       description: 'Redoes the last undone edit.',
-      when: (s) => s.engine.state().canRedo && s.ready(),
       run: (s) => s.redo()
     }),
 
@@ -339,9 +335,9 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       category: 'layer',
       description: 'Duplicates the active or specified layer.',
       params: z.object({ id: z.string().optional() }).optional(),
-      when: (s) => !layerCommand('duplicate', s.engine.state(), s.ready()).disabled,
+      when: (s, params) => !layerCommand('duplicate', s.engine.state(), s.ready(), params?.id).disabled,
       run: (s, params) =>
-        s.edit({ type: 'layer', action: { type: 'duplicate', id: params?.id ?? s.engine.state().activeId } })
+        s.edit({ type: 'layer', action: layerCommand('duplicate', s.engine.state(), s.ready(), params?.id).action })
     }),
     defineOperator<PaintOperatorSession, z.ZodOptional<z.ZodObject<{ id: z.ZodOptional<z.ZodString> }>>>({
       id: 'layer.delete',
@@ -349,9 +345,9 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       category: 'layer',
       description: 'Deletes the active or specified layer while keeping at least one raster layer.',
       params: z.object({ id: z.string().optional() }).optional(),
-      when: (s) => !layerCommand('delete', s.engine.state(), s.ready()).disabled,
+      when: (s, params) => !layerCommand('delete', s.engine.state(), s.ready(), params?.id).disabled,
       run: (s, params) =>
-        s.edit({ type: 'layer', action: { type: 'delete', id: params?.id ?? s.engine.state().activeId } })
+        s.edit({ type: 'layer', action: layerCommand('delete', s.engine.state(), s.ready(), params?.id).action })
     }),
     defineOperator<PaintOperatorSession, z.ZodOptional<z.ZodObject<{ id: z.ZodOptional<z.ZodString> }>>>({
       id: 'layer.mergeDown',
@@ -359,9 +355,9 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       category: 'layer',
       description: 'Merges the active or specified visible raster layer into the visible layer below it.',
       params: z.object({ id: z.string().optional() }).optional(),
-      when: (s) => !layerCommand('merge-down', s.engine.state(), s.ready()).disabled,
+      when: (s, params) => !layerCommand('merge-down', s.engine.state(), s.ready(), params?.id).disabled,
       run: (s, params) =>
-        s.edit({ type: 'layer', action: { type: 'merge-down', id: params?.id ?? s.engine.state().activeId } })
+        s.edit({ type: 'layer', action: layerCommand('merge-down', s.engine.state(), s.ready(), params?.id).action })
     }),
     defineOperator<PaintOperatorSession>({
       id: 'layer.moveUp',
@@ -424,7 +420,6 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       category: 'layer',
       description: 'Sets opacity (0 to 1) on the active or specified layer.',
       params: z.object({ id: z.string().optional(), opacity: z.number().min(0).max(1) }),
-      when: (s) => s.ready(),
       run: (s, { id, opacity }) =>
         s.edit({ type: 'layer', action: { type: 'update', id: id ?? s.engine.state().activeId, patch: { opacity } } })
     }),
@@ -437,7 +432,6 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       category: 'layer',
       description: 'Sets the blend mode on the active or specified layer.',
       params: z.object({ id: z.string().optional(), blend: layerBlendSchema }),
-      when: (s) => s.ready(),
       run: (s, { id, blend }) =>
         s.edit({ type: 'layer', action: { type: 'update', id: id ?? s.engine.state().activeId, patch: { blend } } })
     }),
@@ -681,7 +675,6 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       label: 'Reset zoom',
       category: 'camera',
       description: 'Resets the canvas zoom to 100% around the viewport center.',
-      when: (s) => Math.abs(s.camera.camera().zoom - 1) >= 0.005,
       run: (s) => s.camera.resetZoom()
     }),
     defineOperator<PaintOperatorSession>({
@@ -689,7 +682,6 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       label: 'Reset rotation',
       category: 'camera',
       description: 'Resets the canvas rotation to 0 degrees.',
-      when: (s) => Math.abs(s.camera.camera().angle) > 0.005,
       run: (s) => s.camera.resetRotation()
     }),
     defineOperator<PaintOperatorSession>({
@@ -764,7 +756,6 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       label: 'Local undo',
       category: 'local-undo',
       description: 'Chooses the local undo tool and opens its settings window.',
-      when: (s) => !s.selection.isBusy(),
       run: (s) => s.chooseLocalUndo()
     }),
     defineOperator<PaintOperatorSession>({
@@ -800,15 +791,13 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       category: 'file',
       description: 'Imports a `.paint` or `.psd` drawing file.',
       params: z.object({ file: z.instanceof(Blob) }),
-      when: (s) => s.ready(),
-      run: (s, { file }) => s.edit({ type: 'import', file })
+      run: (s, { file }) => s.importFile(file)
     }),
     defineOperator<PaintOperatorSession>({
       id: 'file.download',
       label: 'Save drawing',
       category: 'file',
       description: 'Downloads the drawing as a `.paint` file.',
-      when: (s) => s.ready(),
       run: (s) => s.edit({ type: 'download' })
     }),
     defineOperator<PaintOperatorSession>({
@@ -816,7 +805,6 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       label: 'Export picture',
       category: 'file',
       description: 'Exports the visible canvas as a PNG image.',
-      when: (s) => s.ready(),
       run: (s) => s.edit({ type: 'png' })
     }),
     defineOperator<PaintOperatorSession>({
@@ -824,7 +812,6 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       label: 'Export layers',
       category: 'file',
       description: 'Exports the drawing layers as a PSD file.',
-      when: (s) => s.ready(),
       run: (s) => s.edit({ type: 'psd' })
     }),
     defineOperator<PaintOperatorSession, z.ZodObject<{ file: z.ZodCustom<File> }>>({
@@ -833,7 +820,6 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       category: 'file',
       description: 'Places an image file as a new layer centered in the current view.',
       params: z.object({ file: z.instanceof(File) }),
-      when: (s) => s.ready(),
       run: (s, { file }) => s.images.place(file)
     }),
 

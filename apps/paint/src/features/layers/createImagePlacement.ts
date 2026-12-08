@@ -12,12 +12,12 @@ import { createEventListener } from '@solid-primitives/event-listener';
  * engine decodes the image and centers it in the view, scaled down to fit. Must be created within a Solid owner, which
  * removes the listeners on disposal.
  */
-export function createImagePlacement(options: {
+export function createImagePlacement<Outcome>(options: {
   /** Whether a layer can be added now; a paste or drop at another time is left to the browser. */
   canPlace: () => boolean;
   /** The view's center in document pixels and its size in document pixels, where the image goes. */
   view: () => { center: Point; fit: ViewSize };
-  send: (command: Extract<PaintCommand, { type: 'edit' }>) => void;
+  send: (command: Extract<PaintCommand, { type: 'edit' }>) => Outcome;
 }) {
   createEventListener(window, 'paste', (event: ClipboardEvent) => {
     if (editable(event.target) || (event.target instanceof Element && event.target.closest('dialog[open]'))) {
@@ -57,7 +57,7 @@ export function createImagePlacement(options: {
   /** Places `file` as a new layer named after it, without its extension. */
   function place(file: File) {
     const name = file.name.replace(/\.[^.]+$/, '') || 'Image';
-    options.send(placeImageEdit.command({ file, name, ...options.view() }));
+    return options.send(placeImageEdit.command({ file, name, ...options.view() }));
   }
 }
 

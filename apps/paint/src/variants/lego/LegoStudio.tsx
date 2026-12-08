@@ -198,10 +198,17 @@ export function LegoStudio(
   const onBoard = (kind: string) =>
     board.board().panels.some((panel) => panel.parts.some((part) => currentKind(part.kind) === kind));
   const kits = createKits(reportSavingError);
+  /** Workspace cards in Parts & Options switch through the same operator as the board part. */
+  const sheetWorkspaces: WorkspaceControls = {
+    ...workspaceControls,
+    switchTo(id) {
+      void services.operators.dispatch('workspace.switch', { id }, { source: 'menu' });
+    }
+  };
   /** The file commands of Parts & Options' File section, dispatched through the session operator registry. */
   const files: FileCommandSet = {
     get ready() {
-      return services.operators.canRun('file.download');
+      return services.files.ready();
     },
     import: (file) => services.operators.dispatch('file.import', { file }, { source: 'menu' }),
     download: () => services.operators.dispatch('file.download', undefined, { source: 'menu' }),
@@ -321,7 +328,7 @@ export function LegoStudio(
                 <FileApplicationControls value={props.applicationControls ? () => props.applicationControls : null}>
                   <BoardView
                     board={board}
-                    workspaces={workspaceControls}
+                    workspaces={sheetWorkspaces}
                     kits={kits}
                     session={session}
                     editing={editing()}
@@ -329,7 +336,9 @@ export function LegoStudio(
                     files={files}
                     onOpenCatalog={setCatalog}
                     onCloseCatalog={() => setCatalog(undefined)}
-                    onEnterEdit={enterEdit}
+                    onEnterEdit={() => {
+                      void services.operators.dispatch('studio.editLayout', undefined, { source: 'menu' });
+                    }}
                     onExitEdit={exitEdit}
                     openPanel={openPanel()}
                     onOpenPanel={setOpenPanel}

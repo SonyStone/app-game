@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
+import { createDocument } from '@app-game/paint-core/document';
 import { render } from '@solidjs/web';
+import { runInNewContext } from 'node:vm';
 import { createMemo, createRoot, createSignal, flush } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -8,6 +10,7 @@ import { createLegoOperators } from '../../variants/lego/legoOperators';
 import { PartFrame } from '../../variants/lego/PartFrame';
 import { partDefinitions } from '../../variants/lego/parts';
 import { createTestServices } from '../../variants/lego/testServices';
+import { createPaintTrace } from '../debug/paintTrace';
 import { paintKeymap } from '../session/createPaintShortcuts';
 import {
   createOperatorDispatcher,
@@ -211,6 +214,117 @@ it('tracks list() reactively and removes host-registered operators when the host
     status: 'unknown-operator',
     id: 'studio.openOptions'
   });
+});
+
+it('isolates throwing observers and traces only validated params for sync and async dispatches', async () => {
+  const failure = new Error('observer failed');
+  const onError = vi.fn();
+  const broken = vi.fn(() => {
+    throw failure;
+  });
+  const later = vi.fn();
+  const trace = createPaintTrace();
+  const dispatcher = owned(() => {
+    const params = z.object({ count: z.number().default(2) });
+    const registry = createOperatorRegistry([
+      defineOperator({ id: 'sync', label: 'Sync', params, run: (_ctx, { count }) => count }),
+      defineOperator({ id: 'async', label: 'Async', params, run: async (_ctx, { count }) => count })
+    ]);
+    const dispatcher = createOperatorDispatcher(undefined, registry, { onError });
+    dispatcher.observe(broken);
+    dispatcher.observe(trace.recordOperator);
+    dispatcher.observe(later);
+    return dispatcher;
+  });
+  const params = {
+    get stripped() {
+      throw new Error('stripped getter');
+    }
+  };
+  for (const id of ['sync', 'async']) {
+    expect(await dispatcher.dispatch(id, params)).toEqual({ status: 'ok', value: 2 });
+  }
+
+  expect(broken).toHaveBeenCalledTimes(2);
+  expect(onError.mock.calls).toEqual([[failure], [failure]]);
+  expect(later.mock.calls.map(([event]) => event.params)).toEqual([{ count: 2 }, { count: 2 }]);
+  expect(trace.read().operators.map(({ id, params }) => [id, params])).toEqual([
+    ['sync', { count: 2 }],
+    ['async', { count: 2 }]
+  ]);
+});
+
+it('returns failed outcomes for throwing validators, throwing preconditions and cross-realm rejections', async () => {
+  const onError = vi.fn();
+  const observe = vi.fn();
+  const dispatcher = owned(() => {
+    const registry = createOperatorRegistry([
+      defineOperator({
+        id: 'validation',
+        label: 'Validation',
+        params: z.string().refine(() => {
+          throw new Error('refinement threw');
+        }),
+        run: () => {}
+      }),
+      defineOperator({
+        id: 'precondition',
+        label: 'Precondition',
+        when: () => {
+          throw new Error('precondition threw');
+        },
+        run: () => {}
+      }),
+      defineOperator({
+        id: 'foreign',
+        label: 'Foreign',
+        run: () => runInNewContext(`Promise.resolve().then(() => { throw new Error('foreign rejection'); })`)
+      })
+    ]);
+    const dispatcher = createOperatorDispatcher(undefined, registry, { onError });
+    dispatcher.observe(observe);
+    return dispatcher;
+  });
+
+  expect(dispatcher.dispatch('validation', 'valid')).toEqual({
+    status: 'failed', id: 'validation', message: 'refinement threw'
+  });
+  expect(dispatcher.dispatch('precondition')).toEqual({
+    status: 'failed', id: 'precondition', message: 'precondition threw'
+  });
+  expect(await dispatcher.dispatch('foreign')).toEqual({
+    status: 'failed', id: 'foreign', message: 'foreign rejection'
+  });
+  expect(onError).toHaveBeenCalledTimes(3);
+  expect(observe.mock.calls.map(([event]) => event.outcome.status)).toEqual(['failed', 'failed', 'failed']);
+});
+
+it('checks and runs duplicate, delete and merge down against the requested layer', () => {
+  const { services: { operators }, setLayerState, spies } = owned(createTestServices);
+  const doc = createDocument();
+  const bottom = doc.state().activeId;
+  doc.changeLayer({ type: 'add' });
+  const top = doc.state().activeId;
+  doc.changeLayer({ type: 'select', id: bottom });
+  setLayerState(doc.state());
+  flush();
+
+  expect(operators.canRun('layer.mergeDown')).toBe(false);
+  expect(operators.canRun('layer.mergeDown', { id: top })).toBe(true);
+  expect(operators.dispatch('layer.mergeDown', { id: top })).toMatchObject({ status: 'ok' });
+  expect(spies.layerAction).toHaveBeenLastCalledWith({ type: 'merge-down', id: top });
+  expect(operators.dispatch('layer.duplicate', { id: 'missing' })).toMatchObject({ status: 'disabled' });
+
+  doc.changeLayer({ type: 'group', ids: [bottom, top] });
+  const folder = doc.state().activeId;
+  doc.changeLayer({ type: 'select', id: top });
+  setLayerState(doc.state());
+  flush();
+
+  expect(operators.canRun('layer.delete', { id: folder })).toBe(false);
+  expect(operators.dispatch('layer.delete', { id: folder })).toMatchObject({ status: 'disabled' });
+  expect(operators.dispatch('layer.delete', { id: bottom })).toMatchObject({ status: 'ok' });
+  expect(spies.layerAction).toHaveBeenLastCalledWith({ type: 'delete', id: bottom });
 });
 
 it('dispatches the registered operator with source "part" when a LEGO action part is pressed', () => {

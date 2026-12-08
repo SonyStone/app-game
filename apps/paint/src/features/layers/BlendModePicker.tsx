@@ -107,22 +107,18 @@ export function BlendModePicker(props: {
           }}
         >
           <SettingsRows role="listbox" label="Layer blend modes">
-            <For each={modes} keyed={(mode) => mode.id}>
-              {(item) => {
-                const mode = item();
-
-                return (
-                  <SettingsRow
-                    id={mode.id}
-                    role="option"
-                    label={mode.name}
-                    title={mode.description}
-                    selected={props.mode === mode.id}
-                    tile={<Preview mode={mode.id} linear={props.linear} />}
-                    onSelect={() => choose(mode.id)}
-                  />
-                );
-              }}
+            <For each={modes}>
+              {(mode) => (
+                <SettingsRow
+                  id={mode.id}
+                  role="option"
+                  label={mode.name}
+                  title={mode.description}
+                  selected={props.mode === mode.id}
+                  tile={<Preview mode={mode.id} linear={props.linear} />}
+                  onSelect={() => choose(mode.id)}
+                />
+              )}
             </For>
           </SettingsRows>
         </div>

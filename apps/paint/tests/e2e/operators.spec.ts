@@ -25,8 +25,9 @@ test('operator debug bridge lists operators, validates params, switches tools, a
     expect(typeof byId.get(id)!.enabled).toBe('boolean');
   }
 
-  expect(byId.get('history.undo')!.enabled).toBe(false);
+  expect(byId.get('history.undo')!.enabled).toBe(true);
   expect(byId.get('tool.choose')!.enabled).toBe(true);
+  expect(byId.get('workspace.switch')!.enabled).toBe(true);
 
   // Valid dispatch updates editor tool state.
   const chooseEraser = await page.evaluate(() => window.__paintDebug!.dispatch('tool.choose', { tool: 'eraser' }));
@@ -84,4 +85,37 @@ test('operator debug bridge lists operators, validates params, switches tools, a
   );
 
   await paint.assertNoUnexpectedErrors();
+});
+
+test('Ctrl+Z cancels the first stroke while undo history is empty', async ({ paint }) => {
+  const { page } = paint;
+  await paint.goto();
+  const baseline = await page.evaluate(() => window.__paintDebug!.getDocumentHash());
+  await page.mouse.move(380, 320);
+  await page.mouse.down();
+  await page.mouse.move(520, 340, { steps: 4 });
+  expect(await page.evaluate(() => window.__paintDebug!.getState())).toMatchObject({
+    canUndo: false, queue: { drawing: true }
+  });
+
+  await page.keyboard.press('Control+z');
+  await page.mouse.up();
+  await paint.waitSettled();
+  expect(await page.evaluate(() => window.__paintDebug!.getDocumentHash())).toBe(baseline);
+});
+
+test('debug import reports a corrupt drawing as failed', async ({ paint }) => {
+  const { page } = paint;
+  await paint.goto();
+  const baseline = await page.evaluate(() => window.__paintDebug!.getDocumentHash());
+  const outcome = await page.evaluate(() =>
+    window.__paintDebug!.dispatch('file.import', { file: new Blob(['corrupt drawing']) })
+  );
+  expect(outcome).toMatchObject({ id: 'file.import', status: 'failed', message: expect.any(String) });
+  if (outcome.status === 'failed') {
+    paint.expectErrors([{ message: outcome.message }]);
+  }
+
+  await paint.waitSettled();
+  expect(await page.evaluate(() => window.__paintDebug!.getDocumentHash())).toBe(baseline);
 });

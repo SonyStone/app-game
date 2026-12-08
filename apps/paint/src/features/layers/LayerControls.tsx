@@ -104,65 +104,64 @@ export type LayerCommand = 'add' | 'duplicate' | 'delete' | 'merge-down' | 'up' 
 
 /**
  * Resolves a layer command's availability, toggle state and undoable action from the current document. Commands act on
- * the active node: duplicate, delete and moves on a folder take its contents along; merge down, lock and clip need a
- * raster layer, and are disabled while a folder is active. Moves stay among the node's siblings.
+ * the supplied node or default to the active node. Duplicate, delete and moves on a folder take its contents along.
+ * Merge down, lock and clip need a raster layer. Moves stay among the node's siblings.
  */
-export function layerCommand(command: LayerCommand, state: DocumentState, ready: boolean) {
-  /** The active raster layer; undefined while a folder is active. */
-  const selected = state.layers.find((layer) => layer.id === state.activeId);
-  const node = state.nodes.find((candidate) => candidate.id === state.activeId);
+export function layerCommand(command: LayerCommand, state: DocumentState, ready: boolean, id = state.activeId) {
+  const selected = state.layers.find((layer) => layer.id === id);
+  const node = state.nodes.find((candidate) => candidate.id === id);
   const siblings = state.nodes.filter((candidate) => candidate.parentId === node?.parentId);
-  const position = siblings.findIndex((candidate) => candidate.id === state.activeId);
-  /** The raster layer right below the active one in its folder, which Merge down merges into. */
-  const sibling = siblingBelow(state.nodes, state.activeId);
+  const position = siblings.findIndex((candidate) => candidate.id === id);
+  /** The raster layer right below the target in its folder, which Merge down merges into. */
+  const sibling = siblingBelow(state.nodes, id);
   const below = state.layers.find((layer) => layer.id === sibling?.id);
-  const removed = new Set(subtreeIds(state.nodes, state.activeId));
+  const removed = new Set(subtreeIds(state.nodes, id));
   const details = {
     add: { label: 'Add layer', icon: 'plus', disabled: !ready, action: { type: 'add' } },
     duplicate: {
       label: 'Duplicate layer',
       icon: 'copy',
-      disabled: !ready,
-      action: { type: 'duplicate', id: state.activeId }
+      disabled: !ready || !node,
+      action: { type: 'duplicate', id }
     },
     delete: {
       label: 'Delete layer',
       icon: 'trash',
       // A drawing keeps a raster layer.
-      disabled: !ready || state.layers.every((layer) => removed.has(layer.id)),
-      action: { type: 'delete', id: state.activeId }
+      disabled: !ready || !node || state.layers.every((layer) => removed.has(layer.id)),
+      action: { type: 'delete', id }
     },
     'merge-down': {
       label: 'Merge down',
       icon: 'mergeDown',
       disabled: !ready || !selected?.visible || !below?.visible,
-      action: { type: 'merge-down', id: state.activeId }
+      action: { type: 'merge-down', id }
     },
     up: {
       label: 'Move layer up',
       icon: 'up',
       disabled: !ready || position < 0 || position === siblings.length - 1,
-      action: { type: 'move', id: state.activeId, direction: 1 }
+      action: { type: 'move', id, direction: 1 }
     },
     down: {
       label: 'Move layer down',
       icon: 'down',
       disabled: !ready || position <= 0,
-      action: { type: 'move', id: state.activeId, direction: -1 }
+      action: { type: 'move', id, direction: -1 }
     },
     lock: {
       label: 'Lock transparent pixels',
       icon: selected?.alphaLock ? 'alphaLock' : 'alphaUnlock',
       disabled: !selected,
       pressed: !!selected?.alphaLock,
-      action: { type: 'update', id: state.activeId, patch: { alphaLock: !selected?.alphaLock } }
+      action: { type: 'update', id, patch: { alphaLock: !selected?.alphaLock } }
     },
     clip: {
       label: 'Clip to layer below',
       icon: 'clip',
       disabled: !selected,
       pressed: !!selected?.clipping,
-      action: { type: 'update', id: state.activeId, patch: { clipping: !selected?.clipping } }
+      action: { type: 'update', id, patch: { clipping: !selected?.clipping } }
     }
   } satisfies Record<
     LayerCommand,

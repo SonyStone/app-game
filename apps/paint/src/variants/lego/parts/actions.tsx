@@ -40,7 +40,7 @@ export const actionParts = [
     {
       needs: (s, f) => ({
         get ready() {
-          return s.operators.canRun('file.download');
+          return s.files.ready();
         },
         import: f.command((file: File) => s.operators.dispatch('file.import', { file }, { source: 'part' })),
         download: f.command(() => s.operators.dispatch('file.download', undefined, { source: 'part' })),
@@ -200,7 +200,7 @@ export const actionParts = [
       return `${Math.round(s.view.zoom() * 100)}%`;
     },
     get disabled() {
-      return !s.operators.canRun('camera.resetZoom');
+      return Math.abs(s.view.zoom() - 1) < 0.005;
     },
     onPress: f.command(() => s.operators.dispatch('camera.resetZoom', undefined, { source: 'part' }))
   })),
@@ -209,7 +209,7 @@ export const actionParts = [
       return `${Math.round((s.view.angle() * 180) / Math.PI)}°`;
     },
     get disabled() {
-      return !s.operators.canRun('camera.resetRotation');
+      return Math.abs(s.view.angle()) <= 0.005;
     },
     onPress: f.command(() => s.operators.dispatch('camera.resetRotation', undefined, { source: 'part' }))
   })),
@@ -234,13 +234,13 @@ export const actionParts = [
   })),
   action('undo', 'history', 'Undo', 'undo', (s, f) => ({
     get disabled() {
-      return !s.operators.canRun('history.undo');
+      return !s.history.canUndo();
     },
     onPress: f.command(() => s.operators.dispatch('history.undo', undefined, { source: 'part' }))
   })),
   action('redo', 'history', 'Redo', 'redo', (s, f) => ({
     get disabled() {
-      return !s.operators.canRun('history.redo');
+      return !s.history.canRedo();
     },
     onPress: f.command(() => s.operators.dispatch('history.redo', undefined, { source: 'part' }))
   })),

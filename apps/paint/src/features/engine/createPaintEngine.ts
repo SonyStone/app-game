@@ -134,17 +134,17 @@ export function createPaintEngine(options: {
     timeoutMs: requestTimeoutMs,
     failure: (message) => brushError('command', message)
   });
-  const requests = [resources, colors, edits, liveListings, liveTiles, exports, commands];
+  const imports = createEngineRequests<void>({
+    timeoutMs: importTimeoutMs,
+    failure: (message) => engineError('failed', message)
+  });
+  const requests = [resources, colors, edits, liveListings, liveTiles, exports, commands, imports];
   const probes = debug && createEngineRequests<DebugProbeReply>({
     timeoutMs: requestTimeoutMs,
     failure: (message) => engineError('failed', message)
   });
   // Concurrent settlement calls can share the idle condition without waiting on one another's fences.
   const settlements = debug && createEngineRequests<DebugProbeReply>({
-    timeoutMs: requestTimeoutMs,
-    failure: (message) => engineError('failed', message)
-  });
-  const imports = debug && createEngineRequests<void>({
     timeoutMs: requestTimeoutMs,
     failure: (message) => engineError('failed', message)
   });
@@ -244,15 +244,15 @@ export function createPaintEngine(options: {
     liveList,
     liveRead,
     exportFile,
-    debug: probes && settlements && imports && {
+    importFile,
+    debug: probes && settlements && {
       pendingRequests: () => requests.reduce(
-        (count, request) => count + request.pendingCount(), imports.pendingCount() + probes.pendingCount()
+        (count, request) => count + request.pendingCount(), probes.pendingCount()
       ),
       probe: (probe: DebugProbe, signal = new AbortController().signal) => {
         const manager = probe.kind === 'settle' ? settlements : probes;
         return manager.request((requestId) => post({ type: 'debug-probe', requestId, probe }), { signal });
-      },
-      importFile: (file: Blob) => imports.request((requestId) => post({ type: 'import', requestId, file }))
+      }
     }
   };
 
@@ -345,7 +345,7 @@ export function createPaintEngine(options: {
         case 'debug-progress':
           break;
         case 'imported':
-          imports?.receive(event.requestId, event.result);
+          imports.receive(event.requestId, event.result);
           break;
         case 'brush-resources':
           resources.receive(event.requestId, event.result);
@@ -782,6 +782,15 @@ export function createPaintEngine(options: {
     return exports.request((requestId) => post({ type: kind === 'document' ? 'download' : 'png', requestId }));
   }
 
+  /** Imports a drawing and resolves once the engine accepts or rejects it. Never rejects. */
+  function importFile(file: Blob): Promise<Result<void, PaintError>> {
+    if (untrack(requestedSwitch) !== undefined) {
+      return Promise.resolve(err(engineError('disconnected', 'Wait for the drawing engine to finish switching.')));
+    }
+
+    return imports.request((requestId) => post({ type: 'import', requestId, file }));
+  }
+
   /** Posts to the connected engine regardless of the switch; request replies and the switch handshake use this. */
   function post(command: EngineCommand): Result<void, PaintError> {
     if (!connection) {
@@ -810,7 +819,6 @@ export function createPaintEngine(options: {
 
     probes?.disconnect();
     settlements?.disconnect();
-    imports?.disconnect();
   }
 
   /** Sends `value` whenever the engine becomes editable and whenever the value changes. */
@@ -861,6 +869,12 @@ type ResourceReply = { evicted: string[]; stats: ReturnType<ReturnType<typeof cr
 
 /** A resource upload or brush command waits this long before the caller may retry. */
 const requestTimeoutMs = 30_000;
+
+/**
+ * An opened drawing waits this long for the engine's reply. The engine always replies or is replaced, so this only bounds
+ * a hung engine; large PSDs on tablets take far longer than other requests to decode.
+ */
+const importTimeoutMs = 10 * 60_000;
 
 /** A mode switch waits this long for the checkpoint and the dispose replies. Large documents can take seconds to save. */
 const switchTimeoutMs = 60_000;

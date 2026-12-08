@@ -2,25 +2,18 @@ import type { PaintCommand } from '@app-game/paint-core/protocol';
 import type { Selection } from './createSelection';
 
 /**
- * Wraps engine commands so document edits respect the selection: while a selection change or pixel command applies,
- * only view, selection and setting commands pass. The selection outlasts drawing, history, layer and module edits, as
- * in Photoshop, so the fill and the gradient can keep working inside it; opening a drawing, which removes it in the
- * engine, or recovering the renderer first ends a selection gesture in progress.
+ * Returns a reason if a pending selection change or pixel command blocks an edit. View, selection and debug commands
+ * can still proceed. Opening a drawing or recovering the renderer ends any selection gesture before proceeding.
  */
-export function guardEdits<Command extends Pick<PaintCommand, 'type'>>(
-  selection: Pick<Selection, 'isBusy' | 'cancel'>,
-  send: (command: Command) => void
-) {
-  return (command: Command) => {
-    if (selection.isBusy() && !allowedWhileApplying.has(command.type)) {
-      return;
+export function guardEdits(selection: Pick<Selection, 'isBusy' | 'cancel'>) {
+  return (type: PaintCommand['type']): string | undefined => {
+    if (selection.isBusy() && !allowedWhileApplying.has(type)) {
+      return 'Wait for the selection edit to finish.';
     }
 
-    if (endsGesture.has(command.type)) {
+    if (endsGesture.has(type)) {
       selection.cancel();
     }
-
-    send(command);
   };
 }
 

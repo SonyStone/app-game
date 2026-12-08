@@ -11,8 +11,13 @@ export type DispatchResult<Value = unknown> =
   | { readonly status: 'ok'; readonly value: Value }
   | { readonly status: 'unknown-operator'; readonly id: string }
   | { readonly status: 'invalid-params'; readonly id: string; readonly message: string }
-  | { readonly status: 'disabled'; readonly id: string }
+  | { readonly status: 'disabled'; readonly id: string; readonly message?: string }
   | { readonly status: 'failed'; readonly id: string; readonly message: string };
+
+/** Return from `run` when the command's own guard prevents execution. */
+export class OperatorUnavailable {
+  constructor(readonly message: string) {}
+}
 
 /** Serializable descriptor of one registered operator and its current enabled state. */
 export type OperatorDescriptor = {
@@ -27,6 +32,7 @@ export type OperatorDescriptor = {
 /** Event delivered to observers on every dispatch. */
 export type OperatorDispatchEvent = {
   readonly id: string;
+  /** Parsed arguments, or undefined if validation did not produce any. */
   readonly params: unknown;
   readonly outcome: DispatchResult;
   readonly source?: OperatorSource;
@@ -110,7 +116,7 @@ export function createOperatorDispatcher<Context>(
   ctx: Context,
   registry: OperatorRegistry<Context>,
   options: {
-    /** Receives any sync throw or rejected promise from an operator's `run` or guarded callback. */
+    /** Receives unexpected validation, execution, observer and guarded callback errors. Defaults to console.error. */
     onError?: (cause: unknown) => void;
   } = {}
 ) {
@@ -118,7 +124,8 @@ export function createOperatorDispatcher<Context>(
 
   return {
     /**
-     * Returns serializable descriptors for every registered operator with live `enabled` flags.
+     * Returns serializable descriptors with live preconditions evaluated against default arguments, where available.
+     * Use `canRun` with explicit arguments to check availability for a particular target.
      * Reactive when called inside a tracking scope; wrap in `untrack` for one-off imperative reads.
      */
     list(): OperatorDescriptor[] {
@@ -127,7 +134,7 @@ export function createOperatorDispatcher<Context>(
         label: operator.label,
         category: operator.category,
         ...(operator.description !== undefined ? { description: operator.description } : {}),
-        enabled: operator.when ? operator.when(ctx) : true,
+        enabled: !operator.when || checkAvailability(operator, undefined, false),
         ...(operator.paramsSchema !== undefined ? { params: operator.paramsSchema } : {})
       }));
     },
@@ -137,15 +144,7 @@ export function createOperatorDispatcher<Context>(
      */
     canRun(id: string, params?: unknown): boolean {
       const operator = registry.get(id);
-      if (!operator) {
-        return false;
-      }
-
-      if (!validateParams(operator, params).ok) {
-        return false;
-      }
-
-      return operator.when ? operator.when(ctx) : true;
+      return operator !== undefined && checkAvailability(operator, params, true);
     },
     /** Reports whether an operator with `id` is registered. Reactive when read in a tracking scope. */
     has(id: string): boolean {
@@ -177,9 +176,7 @@ export function createOperatorDispatcher<Context>(
      * Reports an unexpected command failure through the dispatcher's error sink.
      * Used by UI boundaries guarding non-operator callbacks such as popups.
      */
-    reportError(cause: unknown): void {
-      options.onError?.(cause);
-    },
+    reportError,
     /**
      * Validates `params`, checks `when`, executes the operator, and reports sync or async throws through `onError`.
      * Returns a `DispatchResult` synchronously for sync operators and a `Promise<DispatchResult>` for async ones.
@@ -190,53 +187,77 @@ export function createOperatorDispatcher<Context>(
       dispatchOptions?: { source?: OperatorSource }
     ): DispatchResult | Promise<DispatchResult> {
       const source = dispatchOptions?.source;
-      const operator = untrack(() => registry.get(id));
-      if (!operator) {
-        return finish({ status: 'unknown-operator', id }, id, params, source);
-      }
-
-      const validated = validateParams(operator, params);
-      if (!validated.ok) {
-        return finish({ status: 'invalid-params', id, message: validated.message }, id, params, source);
-      }
-
-      const enabled = untrack(() => (operator.when ? operator.when(ctx) : true));
-      if (!enabled) {
-        return finish({ status: 'disabled', id }, id, params, source);
-      }
-
-      try {
-        const result = untrack(() => operator.run(ctx, validated.value as never));
-        if (result instanceof Promise) {
-          return result.then(
-            (value) => finish({ status: 'ok', value }, id, params, source),
-            (cause: unknown) => {
-              options.onError?.(cause);
-              return finish({ status: 'failed', id, message: errorMessage(cause) }, id, params, source);
-            }
-          );
+      let parsed: unknown;
+      const finish = (outcome: DispatchResult) => {
+        const event: OperatorDispatchEvent = { id, params: parsed, outcome, ...(source !== undefined ? { source } : {}) };
+        for (const listener of [...listeners]) {
+          try {
+            untrack(() => listener(event));
+          } catch (cause) {
+            reportError(cause);
+          }
         }
 
-        return finish({ status: 'ok', value: result }, id, params, source);
+        return outcome;
+      };
+      const succeed = (value: unknown) =>
+        finish(
+          value instanceof OperatorUnavailable
+            ? { status: 'disabled', id, message: value.message }
+            : { status: 'ok', value }
+        );
+      const fail = (cause: unknown) => {
+        reportError(cause);
+        return finish({ status: 'failed', id, message: errorMessage(cause) });
+      };
+
+      try {
+        return untrack(() => {
+          const operator = registry.get(id);
+          if (!operator) {
+            return finish({ status: 'unknown-operator', id });
+          }
+
+          const validated = validateParams(operator, params);
+          if (!validated.ok) {
+            return finish({ status: 'invalid-params', id, message: validated.message });
+          }
+
+          parsed = validated.value;
+          if (operator.when && !operator.when(ctx, parsed as never)) {
+            return finish({ status: 'disabled', id });
+          }
+
+          const result = operator.run(ctx, parsed as never);
+          return isThenable(result) ? Promise.resolve(result).then(succeed, fail) : succeed(result);
+        });
       } catch (cause) {
-        options.onError?.(cause);
-        return finish({ status: 'failed', id, message: errorMessage(cause) }, id, params, source);
+        return fail(cause);
       }
     }
   };
 
-  function finish<T extends DispatchResult>(
-    outcome: T,
-    id: string,
-    params: unknown,
-    source: OperatorSource | undefined
-  ): T {
-    const event: OperatorDispatchEvent = { id, params, outcome, ...(source !== undefined ? { source } : {}) };
-    for (const listener of [...listeners]) {
-      listener(event);
-    }
+  function checkAvailability(operator: CompiledOperator<Context>, params: unknown, requireValidParams: boolean): boolean {
+    try {
+      const validated = validateParams(operator, params);
+      if (!validated.ok && requireValidParams) {
+        return false;
+      }
 
-    return outcome;
+      return !operator.when || operator.when(ctx, (validated.ok ? validated.value : undefined) as never);
+    } catch {
+      // Availability probes stay side-effect-free. Dispatch reports an unexpected failure to the caller.
+      return false;
+    }
+  }
+
+  /** Reports one failure without letting the sink interrupt dispatch or later observers. */
+  function reportError(cause: unknown): void {
+    try {
+      (options.onError ?? console.error)(cause);
+    } catch (sinkError) {
+      console.error('Paint operator error reporting failed', sinkError);
+    }
   }
 }
 
@@ -247,6 +268,13 @@ type CompiledOperator<Context> = AnyOperator<Context> & {
   readonly category: string;
   readonly paramsSchema?: Record<string, unknown>;
 };
+
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return (
+    ((typeof value === 'object' && value !== null) || typeof value === 'function') &&
+    typeof Reflect.get(value, 'then') === 'function'
+  );
+}
 
 function compileInitial<Context>(initial: readonly AnyOperator<Context>[]) {
   const map = new Map<string, CompiledOperator<Context>>();

@@ -53,6 +53,7 @@ import {
   createOperatorDispatcher,
   createOperatorRegistry,
   createPaintOperators,
+  OperatorUnavailable,
   type PaintOperatorSession
 } from '../operators';
 import { createPalmRejection, createPalmRejectionSettings } from '../palm-rejection';
@@ -154,14 +155,16 @@ export function createPaintSession(options: {
     ready: engine.canEdit,
     send: engine.send
   });
-  /** Sends document commands, respecting a pending selection edit and clearing the outline where needed. */
-  const guarded = guardEdits(selection, engine.send);
+  const selectionGuard = guardEdits(selection);
   /**
    * Sends document commands. Undo during a local undo session cancels the session instead. While transforming, Undo
    * cancels the transform and other document changes wait for it to be applied or cancelled, so the transform stays
-   * one undo step.
+   * one undo step. Returns a refusal when a command is blocked.
    */
-  const edit: typeof guarded = (command) => {
+  const edit = (command: EditCommand) => applyEdit(command, engine.send);
+
+  /** Shares session guards and recording between posted edits and edits that wait for an engine reply. */
+  function applyEdit<Outcome>(command: EditCommand, send: (command: EditCommand) => Outcome) {
     recorder.command(command);
     if (localUndo.open() && command.type === 'undo') {
       void localUndo.cancel();
@@ -171,15 +174,17 @@ export function createPaintSession(options: {
     if (transform.active()) {
       if (command.type === 'undo') {
         void transform.cancel();
+        return;
       }
 
       if (!allowedWhileTransforming.has(command.type)) {
-        return;
+        return new OperatorUnavailable('Apply or cancel the transform before making this edit.');
       }
     }
 
-    guarded(command);
-  };
+    const refusal = selectionGuard(command.type);
+    return refusal ? new OperatorUnavailable(refusal) : send(command);
+  }
   const size = createViewSize(stage);
   const monitor = createPerformanceMonitor({ enabled: developer.performanceMonitor, label: engine.mode, size });
   const camera = createPaintCamera({
@@ -432,6 +437,13 @@ export function createPaintSession(options: {
     engine,
     selection,
     edit,
+    importFile: (file) =>
+      applyEdit({ type: 'import', file }, async () => {
+        const imported = await engine.importFile(file);
+        if (imported.isErr()) {
+          throw new Error(imported.error.message, { cause: imported.error });
+        }
+      }),
     camera,
     symmetry,
     mixer,
@@ -934,8 +946,10 @@ export function createPaintSession(options: {
 /** A drawing session; see `createPaintSession`. */
 export type PaintSession = ReturnType<typeof createPaintSession>;
 
+type EditCommand = Parameters<ReturnType<typeof createPaintEngine>['send']>[0];
+
 /** Commands that pass while a transform is in progress: view, settings and the transform's own edits. */
-const allowedWhileTransforming = new Set<Parameters<ReturnType<typeof guardEdits>>[0]['type']>([
+const allowedWhileTransforming = new Set<EditCommand['type']>([
   'view',
   'selection-view',
   'debug',

@@ -76,7 +76,7 @@ export function createLegoServices(
   const layers = layerPanelServices(session);
 
   return {
-    /** Session and LEGO-host operator dispatcher; every part action executes and checks availability through it. */
+    /** Session and LEGO-host operator dispatcher for part actions. */
     operators: session.operators,
     brushEditor: settings,
     brush: { size, opacity, maxSize },
@@ -107,6 +107,13 @@ export function createLegoServices(
       canClear: session.tools.canClear,
       erasesWithBrush: session.tools.erasesWithBrush
     },
+    /** History buttons reflect the latest engine report. Shortcuts can post before the next report arrives. */
+    history: {
+      canUndo: () => session.ready() && session.engine.state().canUndo,
+      canRedo: () => session.ready() && session.engine.state().canRedo
+    },
+    /** The File menu and sheet enable their document commands after engine preparation. */
+    files: { ready: session.ready },
     windows: { isOpen: session.windows.isOpen },
     /**
      * The pen's pressure curve state: the device's calibration curve (straight while uncalibrated), the raw pressure of
