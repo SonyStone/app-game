@@ -2,6 +2,7 @@ import { createRoot, onCleanup } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createTaskQueue } from '../asyncResult';
 import { defaultCamera } from '../camera';
+import type { PaintStorage } from '../composition/contracts';
 import { createMemoryStorage } from '../composition/memoryStorage';
 import { createDocument } from '../document';
 import { snapshotDocument } from '../storage';
@@ -10,6 +11,7 @@ import { createEditTransactions } from './transactions';
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 it('debounces checkpoints and keeps edits made during a write unsaved until the next checkpoint', async () => {
@@ -70,7 +72,7 @@ it('reschedules the dirty checkpoint after an import has finished', async () => 
 it('postpones collection while drawing and stops every clock on disposal', async () => {
   vi.useFakeTimers();
   let drawing = true;
-  const { storage, save, collect, finishFirstWrite, dispose, disposeRoot } = await start({ isDrawing: () => drawing });
+  const { storage, save, saveView, collect, finishFirstWrite, dispose, disposeRoot } = await start({ isDrawing: () => drawing });
   try {
     storage.scheduleCollect();
     await vi.advanceTimersByTimeAsync(5000);
@@ -87,9 +89,63 @@ it('postpones collection while drawing and stops every clock on disposal', async
     disposeRoot();
     await vi.advanceTimersByTimeAsync(10_000);
     expect(save).not.toHaveBeenCalled();
+    expect(saveView).not.toHaveBeenCalled();
     expect(collect).toHaveBeenCalledTimes(1);
+
+    storage.viewChanged();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(saveView).not.toHaveBeenCalled();
   } finally {
     finishFirstWrite();
+    await dispose();
+  }
+});
+
+it.each(['disposal', 'lease loss'] as const)('keeps storage clocks stopped when an in-flight save resolves after %s', async (end) => {
+  vi.useFakeTimers();
+  const loseLease = fakeStorageLock();
+  const { storage, save, saveView, collect, folder, status, post, finishFirstWrite, dispose, disposeRoot } = await start();
+  try {
+    storage.changed();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(save).toHaveBeenCalledOnce();
+    expect(storage.pendingSaves).toBe(1);
+
+    if (end === 'disposal') {
+      disposeRoot();
+    } else {
+      loseLease();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(post).toHaveBeenLastCalledWith({ type: 'storage-lock', state: 'lost' });
+    }
+
+    status.mockClear();
+    storage.scheduleSave();
+    storage.scheduleCollect();
+    storage.viewChanged();
+    finishFirstWrite();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(storage.pendingSaves).toBe(0);
+    expect(status).not.toHaveBeenCalled();
+    expect(folder.status).not.toHaveBeenCalled();
+    expect(save).toHaveBeenCalledOnce();
+    expect(saveView).not.toHaveBeenCalled();
+    expect(collect).not.toHaveBeenCalled();
+  } finally {
+    finishFirstWrite();
+    await dispose();
+  }
+});
+
+it('guards writes when a busy lease leaves the store unopened', async () => {
+  vi.stubGlobal('navigator', { locks: { request: () => Promise.reject(new Error('Storage busy')) } });
+  const { storage, post, opened, dispose } = await start();
+  try {
+    expect(opened).toBe(false);
+    expect(post).toHaveBeenLastCalledWith({ type: 'storage-lock', state: 'busy' });
+    expect(storage.store).toBeUndefined();
+    expect(() => storage.writeInitialCheckpoint()).toThrow('Paint storage is used before it was opened.');
+  } finally {
     await dispose();
   }
 });
@@ -104,6 +160,15 @@ async function start(options: { isDrawing?: () => boolean } = {}) {
     await memory.save(snapshot, handoff);
   });
   const collect = vi.fn(memory.collect);
+  const saveView = vi.fn(memory.saveView);
+  const status = vi.fn();
+  const post = vi.fn();
+  const folder = {
+    open: async () => { throw new Error('No directory was linked.'); },
+    save: vi.fn(), unlink: vi.fn(), access: vi.fn(), detach: vi.fn(),
+    status: vi.fn(() => ({ name: 'Drawing', access: 'granted' as const, writing: true, pending: 1 })),
+    idle: () => new Promise<void>(() => {})
+  } satisfies NonNullable<PaintStorage['folder']>;
   const document = createDocument();
   const camera = defaultCamera();
   const queue = createTaskQueue();
@@ -113,11 +178,11 @@ async function start(options: { isDrawing?: () => boolean } = {}) {
       document,
       transactions: createEditTransactions({ revision: () => document.revision, post: vi.fn() }),
       onCleanup,
-      post: vi.fn(),
+      post,
       enqueue: (action) => { void queue.run(action); },
       background: async (action) => { await action(); }
     }, {
-      openStorage: async () => ({ ...memory, save, collect }),
+      openStorage: async () => ({ ...memory, save, saveView, collect, folder }),
       camera: () => camera,
       snapshot: () => snapshotDocument(document.nodes, document.activeId, camera),
       renderer: () => undefined,
@@ -125,21 +190,34 @@ async function start(options: { isDrawing?: () => boolean } = {}) {
       isEditingSelection: () => false,
       extraLiveTiles: () => [],
       replaceDrawing: vi.fn(async () => {}),
-      status: vi.fn(),
+      status,
       scheduleDraw: vi.fn(),
       notifyChanged: vi.fn(),
       debugEnabled: () => false
     })
   }));
-  await storage.open({});
+  const opened = await storage.open({});
   return {
-    storage, save, collect, document, finishFirstWrite,
+    storage, save, saveView, collect, document, finishFirstWrite, folder, status, post, opened,
     /** Ends the service's owner, as runtime teardown does, without closing storage. */
     disposeRoot: dispose,
     async dispose() {
       dispose();
       storage.releaseLock();
-      await storage.requireStore().close();
+      await storage.store?.close();
     }
   };
+}
+
+/** Rejects the lock request after the callback acquired it, as a takeover does in the browser. */
+function fakeStorageLock() {
+  let lose!: (reason: Error) => void;
+  vi.stubGlobal('navigator', { locks: {
+    request: (_name: string, _options: LockOptions, hold: () => Promise<void>) =>
+      new Promise<void>((resolve, reject) => {
+        lose = reject;
+        void hold().then(resolve, reject);
+      })
+  } });
+  return () => lose(new Error('Storage taken over'));
 }

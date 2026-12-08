@@ -13,7 +13,7 @@ import { createMemoryStorage } from './composition/memoryStorage';
 import { symmetryFeature } from './composition/symmetryFeature';
 import { createDocument, type Layer, type TileChange } from './document';
 import { createPaintRuntime } from './paintRuntime';
-import type { PaintEvent } from './protocol';
+import type { PaintEvent, PaintRuntimeCommand } from './protocol';
 import { polygonSelection, selectionBounds, type SelectionMask } from './selectionMask';
 import { encodeDocument, snapshotDocument } from './storage';
 import { defaultPaintSymmetry } from './symmetry';
@@ -487,6 +487,162 @@ it('receipts correlate strokes and history, including interruption and a blocked
   await stop(paint);
 });
 
+it.each(['begin', 'layer', 'checkpoint', 'dispose', 'blending'] as const)(
+  'reports the dirty layer when %s commits an active stroke',
+  async (reason) => {
+    const paint = await start({ engine: pixelStroke(), debugBridge: true });
+    const { runtime, events, waitFor } = paint;
+    const commands = {
+      begin: beginPixelStroke(),
+      layer: { type: 'layer', action: { type: 'add' } },
+      checkpoint: { type: 'checkpoint' },
+      dispose: { type: 'dispose' },
+      blending: { type: 'blending', linear: false }
+    } satisfies Record<typeof reason, PaintRuntimeCommand>;
+    runtime.send(beginPixelStroke());
+    runtime.send(commands[reason]);
+    if (reason === 'begin') {
+      runtime.send({ type: 'cancel' });
+    }
+
+    if (reason === 'dispose') {
+      await waitFor(() => events.some(({ type }) => type === 'disposed'));
+    } else {
+      await stop(paint);
+    }
+
+    expect(receiptsFrom(events)[0]).toMatchObject({
+      kind: 'stroke', status: 'committed', reason, revision: 1, dirtyLayers: ['layer-1'],
+      documentHash: expect.any(String)
+    });
+    if (reason === 'blending') {
+      expect(receiptsFrom(events)[1]).toMatchObject({ kind: 'edit', status: 'committed', revision: 2 });
+      expect(receiptsFrom(events)[1]?.documentHash).not.toBe(receiptsFrom(events)[0]?.documentHash);
+    }
+  }
+);
+
+it.each(['history-source', 'feature'] as const)('rolls a preview back before applying %s', async (reason) => {
+  const preview = receiptPreview();
+  const paint = await start({ edits: [preview], features: [symmetryFeature], debugBridge: true });
+  const { runtime, renderer, events, document, storage, waitFor } = paint;
+  runtime.send({ type: 'layer', action: { type: 'add' } });
+  await waitFor(() => receiptsFrom(events).length === 1);
+  const before = receiptsFrom(events)[0];
+  runtime.send(preview.command(reason === 'history-source' ? 'tile' : 'floating', 'preview'));
+  runtime.send(reason === 'history-source'
+    ? { type: 'history-source', id: document.latestHistoryId! }
+    : symmetryFeature.command({ ...defaultPaintSymmetry(), mode: 'radial' }));
+  runtime.send({ type: 'checkpoint' });
+  await waitFor(() => events.some(({ type }) => type === 'checkpointed'));
+  await vi.advanceTimersByTimeAsync(10);
+
+  expect(receiptsFrom(events).slice(1)).toMatchObject([
+    { opId: 2, status: 'rolled-back', reason, revision: before?.revision, documentHash: before?.documentHash },
+    { opId: 3, status: 'committed', kind: reason === 'feature' ? 'edit' : 'history', revision: document.revision }
+  ]);
+  if (reason === 'feature') {
+    expect(renderer.setFloating).toHaveBeenLastCalledWith(undefined);
+    expect(storage.save.mock.lastCall?.[0].features?.symmetry).toMatchObject({ mode: 'radial' });
+  } else {
+    expect(renderer.render.mock.lastCall?.[0]).toBe(document.layers);
+    expect(document.historySourceSnapshot().id).toBe(document.latestHistoryId);
+  }
+  await stop(paint);
+});
+
+it('rolls back the newly opened preview when overview preparation fails after commit', async () => {
+  const preview = receiptPreview();
+  const paint = await start({ edits: [preview] });
+  const { runtime, renderer, events, waitFor } = paint;
+  renderer.prepareOverview.mockRejectedValueOnce(new Error('Overview failed'));
+  runtime.send(preview.command('commit-and-preview', 'open'));
+  await waitFor(() => events.some(({ type }) => type === 'edited'));
+  expect(events.find(({ type }) => type === 'edited')).toMatchObject({
+    requestId: 'open', result: { ok: false, error: 'Overview failed' }
+  });
+  expect(renderer.setFloating).toHaveBeenLastCalledWith(undefined);
+  expect(receiptsFrom(events)).toMatchObject([
+    { opId: 1, status: 'committed', dirtyLayers: ['layer-1'] },
+    { opId: 2, status: 'rolled-back', reason: 'edit-failed', dirtyLayers: [] }
+  ]);
+
+  runtime.send({ type: 'layer', action: { type: 'add' } });
+  await stop(paint);
+  expect(receiptsFrom(events).at(-1)).toMatchObject({ opId: 3, kind: 'layer', status: 'committed' });
+});
+
+it('skips empty history, unchanged layers and registered edits with no changes', async () => {
+  const preview = receiptPreview();
+  const paint = await start({ edits: [preview] });
+  const { runtime, document, events } = paint;
+  runtime.send({ type: 'undo' });
+  runtime.send({ type: 'redo' });
+  runtime.send({ type: 'history-source', id: document.historySourceSnapshot().id });
+  runtime.send({ type: 'layer', action: { type: 'delete', id: document.activeId } });
+  runtime.send({ type: 'layer', action: { type: 'update', id: document.activeId, patch: { name: document.active.name } } });
+  runtime.send({ type: 'layer', action: { type: 'select', id: 'missing' } });
+  runtime.send(preview.command('noop', 'noop'));
+  runtime.send({ type: 'layer', action: { type: 'add' } });
+  await stop(paint);
+
+  expect(events.find(({ type }) => type === 'edited')).toMatchObject({ requestId: 'noop', result: { ok: true } });
+  expect(receiptsFrom(events)).toMatchObject([{ opId: 8, kind: 'layer', revision: 1 }]);
+});
+
+it('skips a completed stroke that returned no changed tiles', async () => {
+  const engine: BrushEngine = () => ({ add: async () => {}, preview() {}, cancel() {}, finish: async () => [] });
+  const paint = await start({ engine });
+  const { runtime, events } = paint;
+  runtime.send(beginPixelStroke());
+  runtime.send({ type: 'end' });
+  runtime.send({ type: 'layer', action: { type: 'add' } });
+  await stop(paint);
+
+  expect(receiptsFrom(events)).toMatchObject([{ opId: 2, kind: 'layer', revision: 1 }]);
+});
+
+it.each(['dispose', 'terminate'] as const)('%s handles pending receipt hashes and an active preview', async (mode) => {
+  const preview = receiptPreview();
+  const paint = await start({ edits: [preview], debugBridge: true });
+  const { runtime, storage, events, waitFor } = paint;
+  runtime.send(preview.command('commit-and-preview', 'open'));
+  if (mode === 'dispose') {
+    await stop(paint);
+    expect(receiptsFrom(events)).toMatchObject([
+      { opId: 1, status: 'committed', documentHash: expect.any(String) },
+      { opId: 2, status: 'rolled-back', reason: 'dispose', documentHash: expect.any(String) }
+    ]);
+    expect(events.slice(-2).map(({ type }) => type)).toEqual(['receipt', 'disposed']);
+    expect(storage.read.mock.invocationCallOrder[0]).toBeLessThan(storage.close.mock.invocationCallOrder[0]!);
+  } else {
+    runtime.terminate();
+    await waitFor(() => storage.close.mock.calls.length === 1);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(receiptsFrom(events)).toEqual([]);
+    expect(storage.read).not.toHaveBeenCalled();
+  }
+});
+
+it('publishes the import receipt after rolling back the interrupted stroke', async () => {
+  const paint = await start({ engine: pixelStroke(), debugBridge: true });
+  const { runtime, events } = paint;
+  const imported = createDocument();
+  imported.changeLayer({ type: 'add' });
+  runtime.send(beginPixelStroke());
+  runtime.send({
+    type: 'import', requestId: 'import',
+    text: encodeDocument(snapshotDocument(imported.nodes, imported.activeId, defaultCamera()))
+  });
+  await stop(paint);
+
+  expect(receiptsFrom(events)).toMatchObject([
+    { opId: 1, kind: 'stroke', status: 'rolled-back', reason: 'replace-drawing', revision: 0, dirtyLayers: [] },
+    { opId: 2, kind: 'import', status: 'committed', requestId: 'import', revision: 1,
+      dirtyLayers: [imported.activeId], documentHash: expect.any(String) }
+  ]);
+});
+
 it('shows floating pixels of an edit and clears them after its result, keeping the frame until it has loaded', async () => {
   // `lift` shows a tile's worth of pixels, `move` moves them, `drop` commits a tile and `fail` throws after clearing.
   const float = defineDocumentEdit({
@@ -705,6 +861,7 @@ it('keeps the selection that edits return, shows it, hands it to the next edit a
   expect(events.find((event) => event.type === 'edited')).toMatchObject({
     result: { ok: true, value: { left: 0, top: 0, right: 10, bottom: 10 } }
   });
+  expect(receiptsFrom(events)).toEqual([]);
 
   runtime.send({ type: 'selection-view', animate: false, preview: { kind: 'hidden' } });
   expect(renderer.previewSelection).toHaveBeenLastCalledWith({ kind: 'hidden' });
@@ -843,6 +1000,42 @@ async function stop({ runtime, events, waitFor }: Awaited<ReturnType<typeof star
   await waitFor(() => events.some((event) => event.type === 'disposed'));
 }
 
+function receiptsFrom(events: readonly PaintEvent[]) {
+  return events.flatMap((event) => event.type === 'receipt' ? [event.receipt] : []);
+}
+
+function beginPixelStroke(): Extract<PaintRuntimeCommand, { type: 'begin' }> {
+  return { type: 'begin', brush: defaultBrush(), samples: [{ x: 0, y: 0, pressure: 1, time: 0 }] };
+}
+
+function pixelStroke(): BrushEngine {
+  return ({ layer }) => ({
+    add: async () => {}, preview() {}, cancel() {},
+    finish: async () => [{ layerId: layer.id, key: '0,0', before: undefined, after: new Uint8Array(TILE_BYTES).fill(255) }]
+  });
+}
+
+function receiptPreview() {
+  return defineDocumentEdit({
+    id: 'receipt-preview',
+    parse: (input: unknown) => input as 'tile' | 'floating' | 'commit-and-preview' | 'noop',
+    async run({ active, floating, preview }, command) {
+      if (command === 'tile') {
+        preview.show([{ layerId: active!.id, key: '0,0', pixels: new Uint8Array(TILE_BYTES).fill(128) }]);
+      } else if (command !== 'noop') {
+        floating.show({
+          layerId: active!.id, bounds: { left: 0, top: 0, right: 1, bottom: 1 }, pixels: new Uint8Array(4),
+          matrix: [1, 0, 0, 0, 1, 0, 0, 0, 1], interpolation: 'smooth'
+        });
+      }
+
+      return { changes: command === 'commit-and-preview'
+        ? [{ layerId: active!.id, key: '0,0', before: undefined, after: new Uint8Array(TILE_BYTES).fill(255) }]
+        : [] };
+    }
+  });
+}
+
 /**
  * Starts a runtime with volatile storage and a renderer double, then waits until it is ready. Runtimes sharing
  * `openStorage` share their documents by storage name.
@@ -865,13 +1058,15 @@ async function start(
   let storage!: PaintStorage & {
     save: ReturnType<typeof vi.fn<PaintStorage['save']>>;
     saveView: ReturnType<typeof vi.fn<PaintStorage['saveView']>>;
+    read: ReturnType<typeof vi.fn<PaintStorage['read']>>;
+    close: ReturnType<typeof vi.fn<PaintStorage['close']>>;
   };
   const modules: PaintModules = {
     document: () => document,
     resources: () => createBrushResources(),
     storage: async (name) => {
       const inner = await openStorage(name);
-      storage = { ...inner, save: vi.fn(inner.save), saveView: vi.fn(inner.saveView) };
+      storage = { ...inner, save: vi.fn(inner.save), saveView: vi.fn(inner.saveView), read: vi.fn(inner.read), close: vi.fn(inner.close) };
       return storage;
     },
     renderer: (async () => renderer) as unknown as PaintModules['renderer'],

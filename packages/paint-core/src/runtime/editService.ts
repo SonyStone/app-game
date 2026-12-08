@@ -93,33 +93,44 @@ export function createEditService(
       await transactions.interrupt(command.type);
       const before = document.nodes;
       const restored = command.type === 'undo' ? document.undo() : document.redo();
+      if (!restored) {
+        op.skip();
+        return;
+      }
+
       op.complete('committed', dirtyDocumentLayers(before, document.nodes, restored));
       changed();
-      if (restored) {
-        viewport.renderer?.restore(restored, document.layers);
-        await viewport.renderer?.prepareOverview(document.layers);
-      }
+      viewport.renderer?.restore(restored, document.layers);
+      await viewport.renderer?.prepareOverview(document.layers);
     });
   }
 
   function setHistorySource(command: Command<'history-source'>) {
     return transactions.run('history', async (op) => {
       await transactions.interrupt('history-source');
+      const before = document.revision;
       document.selectHistorySource(command.id);
+      if (document.revision === before) {
+        op.skip();
+        return;
+      }
+
       op.complete('committed');
       viewport.status();
     });
   }
 
   function setBlending(command: Command<'blending'>) {
-    return transactions.run('edit', (op) => {
+    return transactions.run('edit', async (op) => {
+      await transactions.interrupt('blending');
       const before = document.revision;
       document.setLinearBlending(command.linear);
-      if (document.revision !== before) {
-        op.complete('committed');
-      } else {
+      if (document.revision === before) {
         op.skip();
+        return;
       }
+
+      op.complete('committed');
       viewport.syncBlending();
       changed();
     });
@@ -131,6 +142,7 @@ export function createEditService(
 
   async function changeLayer(command: Command<'layer'>, op: EditTransaction) {
     await transactions.interrupt('layer');
+    const revision = document.revision;
     const previousNodes = document.nodes;
     const before = document.layers.map((layer) => layer.id);
     let merged: TileChange[] | undefined;
@@ -146,6 +158,11 @@ export function createEditService(
     if (command.action.type !== 'merge-down' && command.action.type !== 'apply-mask') {
       document.changeLayer(command.action);
     }
+    if (document.revision === revision) {
+      op.skip();
+      return;
+    }
+
     op.complete('committed', dirtyDocumentLayers(previousNodes, document.nodes, merged));
 
     // A new mask is painted at once, with its red overlay.
@@ -315,27 +332,24 @@ export function createEditService(
     }
 
     if ((floating && !clearFloating) || tilePreview) {
-      if (interaction && !committed) {
-        op.skip();
-      } else {
+      if (!interaction || committed) {
         const preview = committed ? transactions.start('edit', undefined, 'rollback') : op;
         transactions.activate(preview, { owner: edit.id, rollback: (reason) => rollbackPreview(edit.id, reason) });
       }
     } else if (interaction && !committed) {
       interaction.complete('rolled-back', [], 'preview-cleared', command.requestId);
-      op.skip();
     }
 
     try {
-      if (restored.length || result.layer) {
+      if (committed) {
         changed();
       }
 
-      if (restored.length || result.layer || previewed.length) {
+      if (committed || previewed.length) {
         viewport.renderer.restore([...restored, ...previewed], document.layers);
       }
 
-      if (restored.length || result.layer) {
+      if (committed) {
         await viewport.renderer.prepareOverview(document.layers);
       } else if (previewed.length) {
         scheduleDraw();
@@ -352,10 +366,21 @@ export function createEditService(
       }
     } catch (error) {
       hideFloating(false);
-      if (transactions.current('edit', edit.id) === op) {
-        rollbackPreview(edit.id);
+      const preview = transactions.current('edit', edit.id);
+      if (preview) {
+        try {
+          rollbackPreview(edit.id);
+        } finally {
+          if (preview !== op) {
+            preview.complete('rolled-back', [], 'edit-failed');
+          }
+        }
       }
       throw error;
+    }
+
+    if (!committed && transactions.current('edit', edit.id) !== op) {
+      op.skip();
     }
 
     return result.reply;

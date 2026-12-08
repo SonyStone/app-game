@@ -3,7 +3,7 @@ import type { RendererToolState } from '@app-game/abr-paint/gpu/toolState';
 import { defaultBrush } from '@app-game/paint-core/brush';
 import { defaultCamera } from '@app-game/paint-core/camera';
 import { createDocument } from '@app-game/paint-core/document';
-import type { PaintEvent } from '@app-game/paint-core/protocol';
+import type { EditReceipt, PaintEvent } from '@app-game/paint-core/protocol';
 import { defaultPaintSymmetry } from '@app-game/paint-core/symmetry';
 import { render } from '@solidjs/web';
 import { ok } from 'neverthrow';
@@ -223,6 +223,54 @@ it('correlates debug replies by ID and observes the transport traffic', async ()
   expect(await hash).toEqual(ok({ kind: 'document-hash', hash: '1234' }));
   expect(observer.command).toHaveBeenCalledWith(first);
   expect(observer.event).toHaveBeenCalledWith(tileReply);
+});
+
+it('keeps the newest 100 edit receipts and clears them on request', async () => {
+  const { engine } = await mount({ command: vi.fn(), event: vi.fn(), error: vi.fn() });
+  const transport = transports.opened[0]!;
+  reply(transport, { type: 'ready' });
+  const receipts = Array.from({ length: 105 }, (_, index) => testReceipt(index + 1));
+  for (const receipt of receipts) {
+    reply(transport, { type: 'receipt', receipt });
+  }
+
+  expect(engine.debug!.receipts()).toEqual(receipts.slice(5));
+  engine.debug!.clearReceipts();
+  expect(engine.debug!.receipts()).toEqual([]);
+});
+
+it('receives edit receipts across worker and main engine switches', async () => {
+  const { engine } = await mount({ command: vi.fn(), event: vi.fn(), error: vi.fn() });
+  const worker = transports.opened[0]!;
+  const workerReceipt = testReceipt(1, 'worker-before');
+  reply(worker, { type: 'ready' });
+  reply(worker, { type: 'receipt', receipt: workerReceipt });
+
+  expect(engine.switchMode('main')).toBe(true);
+  flush();
+  reply(worker, { type: 'checkpointed' });
+  const lastWorkerReceipt = testReceipt(2, 'worker-dispose');
+  reply(worker, { type: 'receipt', receipt: lastWorkerReceipt });
+  reply(worker, { type: 'disposed' });
+  reply(worker, { type: 'receipt', receipt: testReceipt(3, 'closed-worker') });
+
+  const main = transports.opened[1]!;
+  expect(main.init.debugBridge).toBe(true);
+  const mainReceipt = testReceipt(1, 'main');
+  reply(main, { type: 'ready' });
+  reply(main, { type: 'receipt', receipt: mainReceipt });
+
+  expect(engine.switchMode('worker')).toBe(true);
+  flush();
+  reply(main, { type: 'checkpointed' });
+  reply(main, { type: 'disposed' });
+  const resumed = transports.opened[2]!;
+  expect(resumed.init.debugBridge).toBe(true);
+  const resumedReceipt = testReceipt(1, 'worker-after');
+  reply(resumed, { type: 'ready' });
+  reply(resumed, { type: 'receipt', receipt: resumedReceipt });
+
+  expect(engine.debug!.receipts()).toEqual([workerReceipt, lastWorkerReceipt, mainReceipt, resumedReceipt]);
 });
 
 it('tracks commandBusy independently, routes correlated downloads, and excludes settle probes from pendingRequests', async () => {
@@ -588,6 +636,10 @@ function stateEvent(saveState: Extract<PaintEvent, { type: 'state' }>['saveState
     features: { symmetry: defaultPaintSymmetry() },
     saved: saveState === 'saved'
   };
+}
+
+function testReceipt(opId: number, requestId?: string): EditReceipt {
+  return { opId, requestId, kind: 'edit', status: 'committed', revision: opId, dirtyLayers: ['layer-1'] };
 }
 
 /**

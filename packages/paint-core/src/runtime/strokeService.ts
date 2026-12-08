@@ -250,7 +250,11 @@ export function createStrokeService(
       try {
         document.persist(storage.requireStore().capture);
       } finally {
-        op.complete('committed', [...new Set(changes.map(({ layerId }) => layerId))], reason);
+        if (changes.length) {
+          op.complete('committed', [...new Set(changes.map(({ layerId }) => layerId))], reason);
+        } else {
+          op.skip();
+        }
       }
       await viewport.renderer.prepareOverview(document.layers);
     } catch (error) {

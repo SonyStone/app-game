@@ -1,4 +1,5 @@
 import { errorMessage } from '@app-game/solid-gpu/errors';
+import { paintDebugEnabled } from '../paintDebugEnabled';
 import type { EditReceipt } from '../protocol';
 
 type InterruptPolicy = 'commit' | 'rollback' | 'block';
@@ -19,7 +20,7 @@ export type EditTransaction = {
 export type EditInterrupt =
   | 'begin' | 'end' | 'cancel' | 'replace-stroke' | 'stroke-failed' | 'brush-command'
   | 'undo' | 'redo' | 'layer' | 'edit' | 'selection' | 'live-apply' | 'stale-preview'
-  | 'checkpoint' | 'save' | 'download' | 'png' | 'psd' | 'pick-color' | 'feature' | 'history-source'
+  | 'checkpoint' | 'save' | 'download' | 'png' | 'psd' | 'pick-color' | 'feature' | 'history-source' | 'blending'
   | 'replace-drawing' | 'gpu-loss' | 'recover' | 'dispose' | 'terminate';
 
 type Interaction = {
@@ -54,8 +55,20 @@ export function createEditTransactions({ revision, captureHash, post }: {
         ? active.transaction : undefined;
     },
     /** Diagnostic fence for hashes already captured, even if an open interaction delays publication. */
-    whenHashed: () => Promise.all(hashes)
+    whenHashed
   };
+
+  async function whenHashed() {
+    await Promise.all(hashes);
+    if (paintDebugEnabled && lastId - nextReceipt + 1 > ready.size + Number(active !== undefined)) {
+      let missing = nextReceipt;
+      while (ready.has(missing) || missing === active?.transaction.opId) {
+        missing++;
+      }
+
+      throw new Error(`Edit transaction ${missing} did not complete or skip.`);
+    }
+  }
 
   function start(kind: EditTransaction['kind'], requestId?: string, onInterrupt: InterruptPolicy = 'commit'): EditTransaction {
     const opId = ++lastId;
@@ -204,8 +217,6 @@ function interruptionPolicy({ kind, onInterrupt }: EditTransaction, reason: Edit
     case 'png':
     case 'psd':
     case 'pick-color':
-    case 'feature':
-    case 'history-source':
       return kind === 'stroke' ? onInterrupt : undefined;
     case 'stale-preview':
       return kind === 'edit' ? 'rollback' : undefined;
