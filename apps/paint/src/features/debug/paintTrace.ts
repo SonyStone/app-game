@@ -1,13 +1,26 @@
 import type { DebugProbePhase } from '@app-game/paint-core/debugProtocol';
 import type { PaintEvent } from '@app-game/paint-core/protocol';
 import type { EngineDebugObserver } from '../engine/createPaintEngine';
+import type { DispatchResult, OperatorDispatchEvent } from '../operators';
 
 /** Recent editor traffic, with GPU errors retained separately from command and event traffic. */
 export type PaintTrace = {
   commands: PaintTraceMessage[];
   events: PaintTraceMessage[];
+  operators: PaintTraceOperator[];
   errors: PaintTraceError[];
   gpuErrors: PaintTraceError[];
+};
+
+/** One operator dispatch recorded in the bounded trace log. */
+export type PaintTraceOperator = {
+  sequence: number;
+  time: number;
+  id: string;
+  source?: string;
+  status: DispatchResult['status'];
+  params?: TraceValue;
+  message?: string;
 };
 
 /** One abbreviated command or event. Sequence numbers correlate traffic across the trace arrays. */
@@ -34,6 +47,7 @@ export type PaintTraceError = {
 export function createPaintTrace(capacity = 500) {
   const commands = ring<PaintTraceMessage>(capacity);
   const events = ring<PaintTraceMessage>(capacity);
+  const operators = ring<PaintTraceOperator>(capacity);
   const errors = ring<PaintTraceError>(capacity);
   const gpuErrors = ring<PaintTraceError>(capacity);
   const changes = new EventTarget();
@@ -117,13 +131,27 @@ export function createPaintTrace(capacity = 500) {
       return structuredClone({
         commands: commands.items(),
         events: events.items(),
+        operators: operators.items(),
         errors: errors.items(),
         gpuErrors: gpuErrors.items()
       });
     },
+    /** Records one operator dispatch in the bounded log. */
+    recordOperator(event: OperatorDispatchEvent) {
+      operators.push({
+        ...stamp(),
+        id: event.id,
+        ...(event.source !== undefined ? { source: event.source } : {}),
+        status: event.outcome.status,
+        ...(event.params !== undefined ? { params: summarize(event.params, 3) } : {}),
+        ...('message' in event.outcome ? { message: event.outcome.message } : {})
+      });
+      notify();
+    },
     clear() {
       commands.clear();
       events.clear();
+      operators.clear();
       errors.clear();
       gpuErrors.clear();
     }

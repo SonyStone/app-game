@@ -93,14 +93,14 @@ const channels = [
     write: (s, value) => {
       const layer = activeRaster(s);
       if (layer) {
-        s.layers.action({ type: 'update', id: layer.id, patch: { opacity: value / 100 } });
+        s.operators.dispatch('layer.setOpacity', { id: layer.id, opacity: value / 100 }, { source: 'part' });
       }
     },
     capture: (s) => {
       const id = activeRaster(s)?.id;
       return (value) => {
         if (id) {
-          s.layers.action({ type: 'update', id, patch: { opacity: value / 100 } });
+          s.operators.dispatch('layer.setOpacity', { id, opacity: value / 100 }, { source: 'part' });
         }
       };
     },
@@ -117,7 +117,7 @@ const channels = [
     min: 1,
     max: (s) => s.brush.maxSize(),
     read: (s) => s.brush.size(),
-    write: (s, value) => s.brush.update({ size: value }),
+    write: (s, value) => s.operators.dispatch('brush.setSize', { size: value }, { source: 'part' }),
     colored: false,
     scale: 'log',
     format: (value) => `${Math.round(value)}`,
@@ -133,7 +133,7 @@ const channels = [
     min: 1,
     max: () => 100,
     read: (s) => s.brush.opacity() * 100,
-    write: (s, value) => s.brush.update({ opacity: value / 100 }),
+    write: (s, value) => s.operators.dispatch('brush.setOpacity', { opacity: value / 100 }, { source: 'part' }),
     colored: false,
     toFraction: (value, max) => value / max,
     fromFraction: (fraction) => 1 + fraction * 99
@@ -147,7 +147,8 @@ const channels = [
     min: 0,
     max: () => 360,
     read: (s) => s.color.hsv().h,
-    write: (s, value, hsv) => s.color.set(hsvToHex({ ...hsv, h: value % 360 })),
+    write: (s, value, hsv) =>
+      s.operators.dispatch('color.set', { color: hsvToHex({ ...hsv, h: value % 360 }) }, { source: 'part' }),
     colored: true,
     wrap: true,
     fromFraction: (fraction) => Math.min(359.9, fraction * 360),
@@ -162,7 +163,8 @@ const channels = [
     min: 0,
     max: () => 100,
     read: (s) => s.color.hsv().s * 100,
-    write: (s, value, hsv) => s.color.set(hsvToHex({ ...hsv, s: value / 100 })),
+    write: (s, value, hsv) =>
+      s.operators.dispatch('color.set', { color: hsvToHex({ ...hsv, s: value / 100 }) }, { source: 'part' }),
     colored: true,
     track: (s) => gradient([0, 1].map((v) => hsvToHex({ ...s.color.hsv(), s: v })))
   },
@@ -175,7 +177,8 @@ const channels = [
     min: 0,
     max: () => 100,
     read: (s) => s.color.hsv().v * 100,
-    write: (s, value, hsv) => s.color.set(hsvToHex({ ...hsv, v: value / 100 })),
+    write: (s, value, hsv) =>
+      s.operators.dispatch('color.set', { color: hsvToHex({ ...hsv, v: value / 100 }) }, { source: 'part' }),
     colored: true,
     track: (s) => gradient([0, 1].map((v) => hsvToHex({ ...s.color.hsv(), v })))
   },
@@ -712,7 +715,9 @@ function valueNeeds(services: LegoServices, frame: PartBinding, channel: ValueCh
     captured = undefined;
     if (channel.colored) {
       // A typed value writes the color in this same event, and the color reads its old value until it settles.
-      onSettled(() => color.recent.remember(color.value()));
+      onSettled(() => {
+        void services.operators.dispatch('color.remember', { color: color.value() }, { source: 'part' });
+      });
     }
   };
 
@@ -793,7 +798,7 @@ function valueNeeds(services: LegoServices, frame: PartBinding, channel: ValueCh
         captured = undefined;
       } else if (channel.colored) {
         channel.cancel?.(services, start.value);
-        color.restore(start.color);
+        services.operators.dispatch('color.restore', { color: start.color }, { source: 'part' });
       } else {
         write(start.value, start.hsv);
       }

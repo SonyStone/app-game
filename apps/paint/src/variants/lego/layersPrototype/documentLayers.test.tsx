@@ -898,7 +898,7 @@ describe('layers parts', () => {
   it.each(['layers:strip', 'layers:opener'])(
     '%s acquires thumbnails only outside previews and edits through the guarded command',
     (kind) => {
-      const { services } = owned(createTestServices);
+      const { services, spies } = owned(createTestServices);
       const release = vi.fn();
       services.layers.wantThumbnails = vi.fn(() => release);
       const [mode, setMode] = createSignal<PartMode>('preview');
@@ -919,7 +919,7 @@ describe('layers parts', () => {
       setMode('preview');
       flush();
       expect(release).toHaveBeenCalledOnce();
-      expect(services.layers.action).not.toHaveBeenCalled();
+      expect(spies.layerAction).not.toHaveBeenCalled();
     }
   );
 
@@ -946,7 +946,7 @@ function seeded(layers = fourLayers, thumbnails: () => boolean = () => false, re
   const drawing = seededDocument(layers);
   const [state, setState] = createSignal(drawing.state());
   const [maskView, setMaskView] = createSignal<MaskView>({ overlay: false, paint: 'reveal' });
-  const fake: LegoServices['layers'] = {
+  const fake = {
     state,
     ready: createMemo(ready),
     wantThumbnails: vi.fn(() => () => {}),
@@ -964,7 +964,7 @@ function seeded(layers = fourLayers, thumbnails: () => boolean = () => false, re
     }),
     blending: vi.fn(),
     maskView,
-    maskCommand: vi.fn((command: Parameters<LegoServices['layers']['maskCommand']>[0]) =>
+    maskCommand: vi.fn((command: Parameters<Parameters<typeof createDocumentLayers>[0]['view']>[0]) =>
       setMaskView((view) =>
         command.type === 'mask-overlay' ? { ...view, overlay: command.enabled } : { ...view, paint: command.paint }
       )

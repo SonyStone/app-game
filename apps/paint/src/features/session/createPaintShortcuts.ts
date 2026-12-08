@@ -1,50 +1,146 @@
 import { editable } from '@app-game/paint-core/input';
-import type { SelectionAction } from '@app-game/paint-core/protocol';
 import { createEventListener } from '@solid-primitives/event-listener';
-import type { PaintTool } from '../brush';
+import { untrack } from 'solid-js';
+import type { OperatorDispatcher } from '../operators';
+
+/** Normalized key press passed to declarative shortcut matchers. */
+export type ShortcutPress = {
+  readonly event: KeyboardEvent;
+  /** Lower-case key name, falling back to physical key on non-Latin layouts for letters and brackets. */
+  readonly key: string;
+  /** True when Ctrl or Meta (Cmd) is held. */
+  readonly modifier: boolean;
+  /** True when no Ctrl, Meta, Alt, or IME composition is active. */
+  readonly plain: boolean;
+};
+
+/** One declarative keyboard shortcut binding in priority order. */
+export type ShortcutBinding = {
+  /** Whether the key press matches this binding's keys and modifiers. */
+  readonly match: (press: ShortcutPress) => boolean;
+  /** Operator id to dispatch when matched. */
+  readonly operator: string;
+  /** Static parameters passed to the operator, if any. */
+  readonly params?: unknown;
+  /** Prevents the browser's default action when matched. */
+  readonly preventDefault?: boolean;
+  /**
+   * Matches only while `operators.canRun(operator, params)` holds. Used so browser defaults (such as copying text
+   * with Ctrl+C when no selection tool is active) stay intact.
+   */
+  readonly requireEnabled?: boolean;
+};
 
 /**
- * Editor keyboard shortcuts on `window`. Escape closes an open menu or panel, even from its own controls, and then
- * does nothing else; only an Escape with no panel open cancels work in progress. Shortcuts, including that cancel, are ignored in
- * open dialogs and text or form fields. Single-key tool and brush shortcuts ignore presses with Ctrl, Cmd or Alt and
- * IME composition. Letters and brackets typed on non-Latin layouts match by physical key. Ctrl or Cmd with `=`/`+`,
- * `-` and `0` zoom the canvas instead of the page. Must be created within a Solid owner, which removes the listener on
- * disposal.
+ * Default declarative keymap for the Paint editor, evaluated in priority order.
+ *
+ * Selection copy/cut/paste/delete use `requireEnabled` so their `when` precondition (an active selection tool) decides
+ * both execution and `preventDefault`. Browser-conflicting shortcuts (undo, redo, save, zoom, select all, deselect,
+ * invert, transform) always prevent default so the browser does not hijack them.
  */
-export function createPaintShortcuts(actions: {
-  /** Closes the open side panel, if any; returns whether one was open. */
+export const paintKeymap: readonly ShortcutBinding[] = [
+  {
+    match: ({ modifier, key }) => modifier && key === 'c',
+    operator: 'selection.copy',
+    preventDefault: true,
+    requireEnabled: true
+  },
+  {
+    match: ({ modifier, key }) => modifier && key === 'x',
+    operator: 'selection.cut',
+    preventDefault: true,
+    requireEnabled: true
+  },
+  {
+    match: ({ modifier, key }) => modifier && key === 'v',
+    operator: 'selection.paste',
+    preventDefault: true,
+    requireEnabled: true
+  },
+  { match: ({ modifier, key }) => modifier && key === 'd', operator: 'selection.deselect', preventDefault: true },
+  {
+    match: ({ modifier, event, key }) => modifier && !event.shiftKey && key === 'a',
+    operator: 'selection.selectAll',
+    preventDefault: true
+  },
+  {
+    match: ({ modifier, event, key }) => modifier && event.shiftKey && key === 'i',
+    operator: 'selection.invert',
+    preventDefault: true
+  },
+  { match: ({ modifier, key }) => modifier && key === 't', operator: 'transform.toggle', preventDefault: true },
+  { match: ({ event }) => event.key === 'Enter', operator: 'session.confirm' },
+  {
+    match: ({ key }) => key === 'delete' || key === 'backspace',
+    operator: 'selection.delete',
+    preventDefault: true,
+    requireEnabled: true
+  },
+  {
+    match: ({ modifier, event, key }) => modifier && !event.altKey && !event.isComposing && event.shiftKey && key === 'z',
+    operator: 'history.redo',
+    preventDefault: true
+  },
+  {
+    match: ({ modifier, event, key }) =>
+      modifier && !event.altKey && !event.isComposing && !event.shiftKey && key === 'z',
+    operator: 'history.undo',
+    preventDefault: true
+  },
+  {
+    match: ({ modifier, event, key }) => modifier && !event.shiftKey && key === 'y',
+    operator: 'history.redo',
+    preventDefault: true
+  },
+  { match: ({ modifier, key }) => modifier && key === 's', operator: 'file.download', preventDefault: true },
+  {
+    match: ({ modifier, key }) => modifier && (key === '=' || key === '+'),
+    operator: 'camera.zoomBy',
+    params: { factor: 1.25 },
+    preventDefault: true
+  },
+  {
+    match: ({ modifier, key }) => modifier && key === '-',
+    operator: 'camera.zoomBy',
+    params: { factor: 0.8 },
+    preventDefault: true
+  },
+  { match: ({ modifier, key }) => modifier && key === '0', operator: 'camera.resetZoom', preventDefault: true },
+  { match: ({ plain, key }) => plain && key === 'b', operator: 'tool.choose', params: { tool: 'brush' } },
+  { match: ({ plain, key }) => plain && key === 'e', operator: 'tool.choose', params: { tool: 'eraser' } },
+  { match: ({ plain, key }) => plain && key === 'l', operator: 'tool.choose', params: { tool: 'lasso' } },
+  { match: ({ plain, key }) => plain && key === 'g', operator: 'tool.choose', params: { tool: 'fill' } },
+  // Y is Photoshop's History Brush, the nearest relative of the local undo.
+  { match: ({ plain, key }) => plain && key === 'y', operator: 'tool.choose', params: { tool: 'local-undo' } },
+  { match: ({ plain, key }) => plain && key === 'w', operator: 'tool.chooseWand' },
+  { match: ({ plain, event, key }) => plain && !event.repeat && key === 'x', operator: 'color.swap' },
+  { match: ({ plain, key }) => plain && key === 'd', operator: 'color.reset' },
+  { match: ({ event }) => event.key === 'Escape', operator: 'session.cancel' },
+  { match: ({ plain, key }) => plain && key === '[', operator: 'brush.scaleSize', params: { factor: 0.8 } },
+  { match: ({ plain, key }) => plain && key === ']', operator: 'brush.scaleSize', params: { factor: 1.25 } }
+];
+
+/**
+ * Editor keyboard shortcuts on `window`, backed by the operator dispatcher. Escape closes an open menu or panel, even
+ * from its own controls, and then does nothing else; only an Escape with no panel open cancels work in progress.
+ * Shortcuts, including that cancel, are ignored in open dialogs and text or form fields. Single-key tool and brush
+ * shortcuts ignore presses with Ctrl, Cmd or Alt and IME composition. Letters and brackets typed on non-Latin layouts
+ * match by physical key. Ctrl or Cmd with `=`/`+`, `-` and `0` zoom the canvas instead of the page. Must be created
+ * within a Solid owner, which removes the listener on disposal.
+ */
+export function createPaintShortcuts(options: {
+  /** Closes the open side panel or popover, if any; returns whether one was open. */
   closePanel: () => boolean;
-  tool: () => PaintTool;
-  chooseTool: (tool: PaintTool) => void;
-  /** Runs a selection command; only used while a tool working with the selection is active. */
-  selectionAction: (action: SelectionAction) => void;
-  deselect: () => void;
-  selectAll: () => void;
-  invertSelection: () => void;
-  /** Chooses the magic wand. */
-  chooseWand: () => void;
-  undo: () => void;
-  redo: () => void;
-  save: () => void;
-  swapColors: () => void;
-  resetColors: () => void;
-  scaleBrush: (factor: number) => void;
-  /** Zooms the canvas around the viewport center by `factor`. */
-  zoomBy: (factor: number) => void;
-  resetZoom: () => void;
-  /** Starts transforming the selection or the active layer, or applies the transform in progress. */
-  transform: () => void;
-  /**
-   * Applies the work in progress that Enter confirms, such as a transform or a polygon selection; returns whether
-   * there was any.
-   */
-  confirm: () => boolean;
-  /** Cancels the stroke, Mixer Brush pick, puck, outline and transform in progress. */
-  cancel: () => void;
+  /** Operator dispatcher executing matched shortcuts with source `'shortcut'`. */
+  operators: Pick<OperatorDispatcher<never>, 'canRun' | 'dispatch'>;
+  /** Declarative bindings in priority order; defaults to `paintKeymap`. */
+  keymap?: readonly ShortcutBinding[];
 }) {
+  const keymap = options.keymap ?? paintKeymap;
+
   createEventListener(window, 'keydown', (event) => {
     // The browser closes an open menu, such as a selection bar's, on Escape; nothing else happens then.
-    if (event.key === 'Escape' && (openMenu() || actions.closePanel())) {
+    if (event.key === 'Escape' && (openMenu() || options.closePanel())) {
       return;
     }
 
@@ -61,77 +157,44 @@ export function createPaintShortcuts(actions: {
       return;
     }
 
-    const shortcut = match(event, selectionTools.has(actions.tool()));
-    if (!shortcut) {
+    const binding = matchShortcut(event, options.operators, keymap);
+    if (!binding) {
       return;
     }
 
-    if (shortcut.preventDefault) {
+    if (binding.preventDefault) {
       event.preventDefault();
     }
 
-    shortcut.run(actions);
+    void options.operators.dispatch(binding.operator, binding.params, { source: 'shortcut' });
   });
 }
 
-type ShortcutActions = Parameters<typeof createPaintShortcuts>[0];
-
-/** One shortcut: whether it matches the key press, and its command. */
-type Shortcut = { when: boolean; preventDefault?: boolean; run: (actions: ShortcutActions) => void };
-
-/** Finds the shortcut for a key press, in priority order; `lasso` enables the selection commands. */
-function match(event: KeyboardEvent, lasso: boolean) {
+/** Finds the first matching shortcut binding in `keymap` for `event`. */
+function matchShortcut(
+  event: KeyboardEvent,
+  operators: Pick<OperatorDispatcher<never>, 'canRun'>,
+  keymap: readonly ShortcutBinding[]
+) {
   const modifier = event.ctrlKey || event.metaKey;
-  const key = shortcutKey(event);
-  const plain = !modifier && !event.altKey && !event.isComposing;
-  const shortcuts: Shortcut[] = [
-    {
-      when: modifier && lasso && (key === 'c' || key === 'x' || key === 'v'),
-      preventDefault: true,
-      run: (actions) => actions.selectionAction(key === 'c' ? 'copy' : key === 'x' ? 'cut' : 'paste')
-    },
-    { when: modifier && key === 'd', preventDefault: true, run: (actions) => actions.deselect() },
-    {
-      when: modifier && !event.shiftKey && key === 'a',
-      preventDefault: true,
-      run: (actions) => actions.selectAll()
-    },
-    {
-      when: modifier && event.shiftKey && key === 'i',
-      preventDefault: true,
-      run: (actions) => actions.invertSelection()
-    },
-    { when: modifier && key === 't', preventDefault: true, run: (actions) => actions.transform() },
-    { when: event.key === 'Enter', run: (actions) => actions.confirm() },
-    {
-      when: lasso && (key === 'delete' || key === 'backspace'),
-      preventDefault: true,
-      run: (actions) => actions.selectionAction('delete')
-    },
-    {
-      when: modifier && !event.altKey && !event.isComposing && key === 'z',
-      preventDefault: true,
-      run: (actions) => (event.shiftKey ? actions.redo() : actions.undo())
-    },
-    { when: modifier && !event.shiftKey && key === 'y', preventDefault: true, run: (actions) => actions.redo() },
-    { when: modifier && key === 's', preventDefault: true, run: (actions) => actions.save() },
-    { when: modifier && (key === '=' || key === '+'), preventDefault: true, run: (actions) => actions.zoomBy(1.25) },
-    { when: modifier && key === '-', preventDefault: true, run: (actions) => actions.zoomBy(0.8) },
-    { when: modifier && key === '0', preventDefault: true, run: (actions) => actions.resetZoom() },
-    { when: plain && key === 'b', run: (actions) => actions.chooseTool('brush') },
-    { when: plain && key === 'e', run: (actions) => actions.chooseTool('eraser') },
-    { when: plain && key === 'l', run: (actions) => actions.chooseTool('lasso') },
-    { when: plain && key === 'g', run: (actions) => actions.chooseTool('fill') },
-    // Y is Photoshop's History Brush, the nearest relative of the local undo.
-    { when: plain && key === 'y', run: (actions) => actions.chooseTool('local-undo') },
-    { when: plain && key === 'w', run: (actions) => actions.chooseWand() },
-    { when: plain && !event.repeat && key === 'x', run: (actions) => actions.swapColors() },
-    { when: plain && key === 'd', run: (actions) => actions.resetColors() },
-    { when: event.key === 'Escape', run: (actions) => actions.cancel() },
-    { when: plain && key === '[', run: (actions) => actions.scaleBrush(0.8) },
-    { when: plain && key === ']', run: (actions) => actions.scaleBrush(1.25) }
-  ];
-  return shortcuts.find((shortcut) => shortcut.when);
+  const press: ShortcutPress = {
+    event,
+    key: shortcutKey(event),
+    modifier,
+    plain: !modifier && !event.altKey && !event.isComposing
+  };
+
+  return keymap.find((binding) => {
+    if (!binding.match(press)) {
+      return false;
+    }
+
+    if (!binding.requireEnabled) {
+      return true;
+    }
+
+    return untrack(() => operators.canRun(binding.operator, binding.params));
+  });
 }
 
 /**
@@ -155,8 +218,5 @@ function openMenu() {
     return false;
   }
 }
-
-/** Tools showing the selection actions, whose shortcuts they enable. */
-const selectionTools = new Set<PaintTool>(['lasso', 'fill', 'gradient']);
 
 const physicalKeys: Record<string, string> = { BracketLeft: '[', BracketRight: ']' };

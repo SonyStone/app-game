@@ -69,7 +69,7 @@ export const colorParts = [
           wheel: s.color.oklch.wheel,
           settings: s.color.oklch.settings,
           edit: f.command(s.color.oklch.edit),
-          settle: f.command(s.color.oklch.settle),
+          settle: f.command(() => s.operators.dispatch('color.remember', { color: s.color.value() }, { source: 'part' })),
           update: f.command(s.color.oklch.update)
         },
         coolorus: { settings: s.color.coolorus.settings, update: f.command(s.color.coolorus.update) }
@@ -92,7 +92,7 @@ export const colorParts = [
         get span() {
           return f.span;
         },
-        swap: f.command(s.color.swap)
+        swap: f.command(() => s.operators.dispatch('color.swap', undefined, { source: 'part' }))
       };
     },
     View: PairPart
@@ -172,8 +172,8 @@ function colorInput(s: LegoServices, f: PartBinding) {
     get color() {
       return s.color.value();
     },
-    onInput: f.command(s.color.set),
-    onCommit: f.command(s.color.recent.remember)
+    onInput: f.command((color: string) => s.operators.dispatch('color.set', { color }, { source: 'part' })),
+    onCommit: f.command((color: string) => s.operators.dispatch('color.remember', { color }, { source: 'part' }))
   };
 }
 

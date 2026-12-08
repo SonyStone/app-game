@@ -3,7 +3,6 @@ import { createContext, Show, useContext } from 'solid-js';
 import { SettingsRow, SettingsRows } from '../../shared/ui/SettingsList';
 import type { SketchIconName } from '../../shared/ui/SketchIcon';
 import appStyles from './FileMenu.module.css';
-import type { LegoServices } from './LegoServices';
 import styles from './LegoStudio.module.css';
 
 /** Optional host content for the last File menu group; embedded studios leave it empty. */
@@ -18,9 +17,9 @@ export const FileApplicationControls = createContext<(() => JSX.Element) | null>
 export function FileMenu(
   props: FileCommandSet & {
     /** Enters LEGO layout edit mode. */
-    editLayout: LegoServices['options']['editLayout'];
+    editLayout: () => unknown;
     /** Opens the Options sheet. */
-    options: LegoServices['options']['open'];
+    options: () => unknown;
     onDone: () => void;
   }
 ) {
@@ -117,8 +116,8 @@ export function FileCommands(props: { commands: FileCommandSet; onDone: () => vo
 }
 
 /**
- * What `FileCommands` runs: whether the engine is ready, and the commands, each already guarded by the host (a part's
- * `frame.command`, or `services.run`) so failures reach the session's error notice.
+ * What `FileCommands` runs: whether the engine is ready, and the commands, each dispatched through the operator
+ * dispatcher (and guarded by `frame.command` in live/preview part popups) so failures reach the session's error notice.
  */
 export type FileCommandSet = {
   readonly ready: boolean;

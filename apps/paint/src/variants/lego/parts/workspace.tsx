@@ -34,7 +34,7 @@ export const workspacePart = definePart({
         return current()?.short;
       },
       get disabled() {
-        return !s.options.workspaces;
+        return !s.operators.canRun('workspace.switch', { id: 'custom' });
       },
       onPress: (anchor: Element) => f.onPopup(anchor, { kind: 'part', partKind: f.kind })
     };
@@ -46,7 +46,7 @@ export const workspacePart = definePart({
         return s.options.workspaces;
       },
       onSwitch: f.command((id: Parameters<NonNullable<typeof s.options.workspaces>['switchTo']>[0]) =>
-        s.options.workspaces?.switchTo(id)
+        s.operators.dispatch('workspace.switch', { id }, { source: 'part' })
       ),
       onDone: f.onDone
     }),

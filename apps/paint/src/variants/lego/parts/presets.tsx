@@ -133,6 +133,6 @@ function presetNeeds(services: LegoServices, frame: PartBinding) {
       );
     },
     resources: services.presets.resources,
-    choose: frame.command(() => services.presets.choose(id()))
+    choose: frame.command(() => services.operators.dispatch('brush.choosePreset', { id: id() }, { source: 'part' }))
   };
 }

@@ -16,6 +16,7 @@ import { createBrushTools } from '../brush';
 import { createBrushLibrary, createPresetUploads } from '../brush-library';
 import { PaintCanvas } from '../canvas';
 import { createDeveloperSettings } from '../developer';
+import { createOperatorDispatcher, createOperatorRegistry, defineOperator } from '../operators';
 import { createPaintShortcuts } from '../session/createPaintShortcuts';
 import { createSymmetry } from '../symmetry';
 import { createPaintEngine } from './createPaintEngine';
@@ -536,26 +537,16 @@ function assemble(debug?: Parameters<typeof createPaintEngine>[0]['debug']) {
     choose: (preset) => uploads.choose(preset, tools.slot()),
     canChange: () => engine.canEdit() && !engine.isDrawing() && !uploads.isBusy()
   });
+  const shortcuts = createOperatorDispatcher(
+    undefined,
+    createOperatorRegistry([
+      defineOperator({ id: 'color.swap', label: 'Swap colors', run: () => tools.swapColors() }),
+      defineOperator({ id: 'color.reset', label: 'Reset colors', run: () => tools.resetColors() })
+    ])
+  );
   createPaintShortcuts({
     closePanel: () => false,
-    tool: tools.tool,
-    chooseTool: tools.chooseTool,
-    selectionAction: () => {},
-    deselect: () => {},
-    selectAll: () => {},
-    invertSelection: () => {},
-    chooseWand: () => {},
-    undo: () => {},
-    redo: () => {},
-    save: () => {},
-    swapColors: tools.swapColors,
-    resetColors: tools.resetColors,
-    scaleBrush: tools.scaleSize,
-    zoomBy: () => {},
-    resetZoom: () => {},
-    transform: () => {},
-    confirm: () => false,
-    cancel: () => {}
+    operators: shortcuts
   });
   return {
     engine,

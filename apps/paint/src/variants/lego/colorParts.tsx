@@ -36,7 +36,7 @@ export type ColorInputProps = {
 
 /** Controlled color picker inputs. Commands are supplied by the binding, never by a session read. */
 export type PickerProps = ColorInputProps & {
-  oklch: Pick<LegoServices['color']['oklch'], 'wheel' | 'edit' | 'settle' | 'settings' | 'update'>;
+  oklch: Pick<LegoServices['color']['oklch'], 'wheel' | 'edit' | 'settings' | 'update'> & { settle: () => void };
   coolorus: LegoServices['color']['coolorus'];
 };
 
