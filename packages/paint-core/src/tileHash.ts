@@ -73,10 +73,18 @@ type ReadTile = (tile: TileData) => Promise<Uint8Array>;
 type TileMap = ReadonlyMap<string, TileData>;
 type Plane = { hash: string; entries: [string, string][] };
 
-/** Capture every plane's versions before yielding to storage, including planes that need no I/O. */
+/**
+ * Captures every plane's versions before the first read, so edits made while storage reads cannot change what is
+ * hashed. Reads run one at a time: a reader may hand back one reused scratch buffer.
+ */
 async function readPlanes(nodes: readonly DocumentNode[], read: ReadTile) {
-  const pending = mapPlanes(nodes, async (tiles, outside) => digestPlane(tiles, outside, read));
-  return new Map(await Promise.all(pending.map(async ([id, plane]) => [id, await plane] as const)));
+  const captured = mapPlanes(nodes, (tiles, outside) => ({ tiles, versions: new Map(tiles), outside }));
+  const planes = new Map<string, Plane>();
+  for (const [id, { tiles, versions, outside }] of captured) {
+    planes.set(id, await digestPlane(tiles, outside, read, versions));
+  }
+
+  return planes;
 }
 
 function mapPlanes<T>(nodes: readonly DocumentNode[], visit: (tiles: TileMap, outside?: number) => T) {
@@ -95,15 +103,16 @@ function mapPlanes<T>(nodes: readonly DocumentNode[], visit: (tiles: TileMap, ou
 }
 
 function digestPlane(tiles: TileMap, outside?: number): Plane;
-function digestPlane(tiles: TileMap, outside: number | undefined, read: ReadTile): Plane | Promise<Plane>;
-function digestPlane(tiles: TileMap, outside?: number, read?: ReadTile): Plane | Promise<Plane> {
+function digestPlane(tiles: TileMap, outside: number | undefined, read: ReadTile, versions: TileMap): Plane | Promise<Plane>;
+/** `versions` is the plane's content as captured; the cache stays keyed by the live map, which it re-validates. */
+function digestPlane(tiles: TileMap, outside?: number, read?: ReadTile, versions: TileMap = tiles): Plane | Promise<Plane> {
   const leaves = leafCache(outside);
   const previous = planeCache.get(tiles);
-  if (previous && previous.outside === outside && sameLeaves(tiles, previous.byKey, leaves)) {
+  if (previous && previous.outside === outside && sameLeaves(versions, previous.byKey, leaves)) {
     return previous.plane;
   }
 
-  const finish = (versions: TileMap, fallbacks?: Map<TileReference, Leaf>) => {
+  const finish = (fallbacks?: Map<TileReference, Leaf>) => {
     const entries: Plane['entries'] = [];
     const byKey = new Map<string, Leaf>();
     for (const [key, tile] of versions) {
@@ -126,19 +135,18 @@ function digestPlane(tiles: TileMap, outside?: number, read?: ReadTile): Plane |
 
   if (read) {
     const cold = new Set<TileReference>();
-    for (const tile of tiles.values()) {
+    for (const tile of versions.values()) {
       if (!(tile instanceof Uint8Array) && !leaves.has(tile)) {
         cold.add(tile);
       }
     }
 
     if (cold.size) {
-      const versions = new Map(tiles);
-      return readLeaves(cold, outside, leaves, read).then((fallbacks) => finish(versions, fallbacks));
+      return readLeaves(cold, outside, leaves, read).then(finish);
     }
   }
 
-  return finish(tiles);
+  return finish();
 }
 
 /** Tile maps mutate on commit and undo. Retaining only digests lets storage evict the corresponding pixel buffers. */
@@ -159,12 +167,8 @@ function sameLeaves(tiles: TileMap, byKey: ReadonlyMap<string, Leaf>, leaves: Le
 
 const planeCache = new WeakMap<TileMap, { byKey: Map<string, Leaf>; outside?: number; plane: Plane }>();
 
-/**
- * Every plane's versions are captured before the first read, so a reader that yields to other work cannot change
- * what is hashed. Leaves are cached on the reference only: a reader may hand back a reused scratch buffer.
- */
+/** Leaves are cached on the reference only: a reader may hand back a reused scratch buffer. */
 async function readLeaves(cold: Set<TileReference>, outside: number | undefined, leaves: LeafCache, read: ReadTile) {
-  await undefined;
   const fallbacks = new Map<TileReference, Leaf>();
   for (const ref of cold) {
     if (leaves.has(ref)) {
