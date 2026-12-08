@@ -1,0 +1,40 @@
+import type { PaintDocument, PaintModules } from '../composition/contracts';
+import type { PaintEvent, PaintRuntimeCommand } from '../protocol';
+import { errorMessage, type GpuError } from '@app-game/solid-gpu/errors';
+
+/** Shared document, transport and queue for one runtime. Services own their mutable state. */
+export type RuntimeContext = {
+  document: PaintDocument;
+  modules: PaintModules;
+  post: (event: PaintEvent) => void;
+  lifetime: Readonly<{ active: boolean }>;
+  /** Stops service timers during root disposal, before observer or engine resources are released. */
+  onCleanup: (cleanup: () => void) => void;
+  enqueue: (action: () => void | Promise<void>) => void;
+  background: (action: () => Promise<unknown>) => Promise<void>;
+  failure: ReturnType<typeof createFailureReporter>;
+};
+
+/** Selects commands even when several discriminants share the same protocol member. */
+export type Command<Type extends PaintRuntimeCommand['type'], Message = PaintRuntimeCommand> =
+  Message extends { type: infer Kind } ? Type extends Kind ? Message & { type: Type } : never : never;
+
+/** Reports command and background failures through the same transport. */
+export function createFailureReporter(post: RuntimeContext['post']) {
+  return (error: unknown, recoverable = false, code = rendererErrorCode(error), background = false) =>
+    post({
+      type: 'error',
+      message: errorMessage(error),
+      recoverable,
+      ...(code ? { code } : {}),
+      ...(background ? { background } : {})
+    });
+}
+
+/** Reads the GPU error carried in the cause of a renderer failure. */
+function rendererErrorCode(error: unknown): GpuError['code'] | undefined {
+  const cause = error instanceof Error ? error.cause : undefined;
+  return typeof cause === 'object' && cause !== null && 'kind' in cause && cause.kind === 'gpu' && 'code' in cause
+    ? (cause.code as GpuError['code'])
+    : undefined;
+}
