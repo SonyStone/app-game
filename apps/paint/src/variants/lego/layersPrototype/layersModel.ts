@@ -98,8 +98,7 @@ export type LayerGroups = {
    * Folders blend but have nothing else a layer has: a blend mode, Pass Through too, and an opacity, and they can be
    * the clipping base of the layers right above them (a clip drop onto a folder), but they have no locks, mask or
    * clipping of their own and cannot merge. The properties popover then offers a folder its blending and visibility in
-   * place of the layer toggles, and Ungroup in place of Merge. Without it a folder has everything a layer has, as in the
-   * prototype.
+   * place of the layer toggles, and Ungroup in place of Merge. Otherwise the folder offers the same properties as a layer.
    */
   blendOnly?: boolean;
   /** The groups the narrow strip has entered, outermost first. */

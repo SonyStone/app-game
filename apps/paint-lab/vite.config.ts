@@ -26,6 +26,7 @@ export default defineConfig({
     rolldownOptions: {
       input: {
         variants: fileURLToPath(new URL('./variants.html', import.meta.url)),
+        layersPrototype: fileURLToPath(new URL('./layers-prototype.html', import.meta.url)),
         mockup: fileURLToPath(new URL('./mockup.html', import.meta.url)),
         puckGallery: fileURLToPath(new URL('./puck-gallery.html', import.meta.url))
       }

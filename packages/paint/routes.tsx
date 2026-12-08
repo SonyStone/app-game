@@ -127,6 +127,14 @@ export const restRoutes: Routes[] = [
     component: lazy(() => import('./offscreen-canvas-paint/offscreen-canvas-paint'))
   },
   {
+    path: '/layers-prototype',
+    name: 'Paint · Layers prototype',
+    Preview: (props) => <Thumbnail href={props.path} name={props.name} />,
+    component: lazy(() =>
+      import('@app-game/paint-lab/layers-prototype').then(({ LayersPrototype }) => ({ default: LayersPrototype }))
+    )
+  },
+  {
     path: '/tile-cluster',
     name: 'Paint · Tile cluster mockup',
     Preview: (props) => <Thumbnail href={props.path} name={props.name} />,

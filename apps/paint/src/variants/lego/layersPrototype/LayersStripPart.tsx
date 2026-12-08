@@ -16,8 +16,7 @@ import {
 import styles from './LayersPrototype.module.css';
 
 /**
- * The layers strip shows its model in two
- * adaptive looks:
+ * Displays the layer tree in the look selected by the host.
  *
  * - `strip` (width < 160 px, 2–3 cells): compact thumbnail tiles, group drill-in (`‹ GroupName`), mask toggle in
  *   the tile's bottom-right corner (or swipe left), and a pinned Paper row at the bottom.

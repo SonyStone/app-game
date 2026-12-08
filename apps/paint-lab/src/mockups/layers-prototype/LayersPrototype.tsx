@@ -1,5 +1,5 @@
 import { Show } from 'solid-js';
-import { LayersStripPart } from '../../../../paint/src/variants/lego/layersPrototype/LayersStripPart';
+import { LayersStripPart, layersStripTheme } from '@app-game/paint/lego/layers-strip';
 import { createMockLayers, prototypeLayersModel } from './mockLayers';
 import styles from './LayersPrototype.module.css';
 
@@ -9,11 +9,13 @@ export function LayersPrototype() {
   const model = prototypeLayersModel(layers);
 
   return (
-    <>
-      <LayersStripPart model={model} wide interactive />
+    <div class={`${layersStripTheme} ${styles.stage}`}>
+      <div class={styles.panel}>
+        <LayersStripPart model={model} wide interactive />
+      </div>
       <Show when={layers.target() === 'mask' && layers.maskOverlay()}>
         <div class={styles.rubylithOverlay} data-rubylith-overlay="" aria-hidden="true" />
       </Show>
-    </>
+    </div>
   );
 }

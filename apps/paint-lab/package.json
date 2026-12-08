@@ -41,6 +41,7 @@
   "exports": {
     "./variants": "./src/variants/index.ts",
     "./component-canvas": "./src/component-canvas/ComponentCanvas.tsx",
+    "./layers-prototype": "./src/mockups/layers-prototype/LayersPrototype.tsx",
     "./tile-cluster-mockup": "./src/mockups/tile-cluster/TileClusterMockup.tsx",
     "./puck-gallery": "./src/mockups/puck-gallery/PuckGallery.tsx"
   }

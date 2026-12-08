@@ -10,7 +10,7 @@ import { CanvasGroup, CanvasRow, Specimen } from '../Specimen';
 
 /**
  * Whole UIs, each opened full screen from the canvas: Paint's variants and feature demos on the drawing session, as
- * their pages show them, the two mockup pages, and every Puck gallery variant on a mock studio. They cannot sit on the
+ * their pages show them, the mockup pages, and every Puck gallery variant on a mock studio. They cannot sit on the
  * canvas themselves: a variant opens the drawing session, with its engine and the saved drawing that every variant
  * shares, and the gallery's variants listen to the whole window; so only one runs at a time.
  */
@@ -50,6 +50,13 @@ export function WholeUis() {
             name="Puck gallery"
             text="Nine Puck and cluster designs on one drawing, switched from its bar; Space, the pen's side button or a long press summons the chosen one."
           />
+        </Specimen>
+        <Specimen
+          id="whole-uis/mockups/layers-prototype"
+          label="Layers prototype"
+          below={<TryButton label="Open full screen" title="Layers prototype" render={() => <LayersPrototypePage />} />}
+        >
+          <UiCard name="Layers prototype" text="Explore layer groups, masks and blend modes on a simulated PSD layer tree." />
         </Specimen>
         <Specimen
           id="whole-uis/mockups/tile-cluster"
@@ -137,6 +144,10 @@ function UiCard(props: { name: string; text: string; from?: string; children?: J
 
 const PuckGalleryPage = lazy(() =>
   import('../../mockups/puck-gallery/PuckGallery').then(({ PuckGallery }) => ({ default: PuckGallery }))
+);
+
+const LayersPrototypePage = lazy(() =>
+  import('../../mockups/layers-prototype/LayersPrototype').then(({ LayersPrototype }) => ({ default: LayersPrototype }))
 );
 
 const TileClusterPage = lazy(() =>
