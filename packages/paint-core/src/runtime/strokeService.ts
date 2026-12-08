@@ -14,21 +14,21 @@ import type { Command, RuntimeContext } from './context';
 import { paintTarget } from './paintTarget';
 import type { createStorageService } from './storageService';
 import type { createViewportService } from './viewportService';
+import type { EditInterrupt, EditTransaction } from './transactions';
 
 type StrokeDependencies = {
   viewport: Pick<ReturnType<typeof createViewportService>,
     'renderer' | 'lost' | 'camera' | 'size' | 'dpr' | 'maskPaint' | 'draw' | 'scheduleDraw'>;
   storage: Pick<ReturnType<typeof createStorageService>, 'requireStore' | 'markUnsaved' | 'changed' | 'saved' | 'scheduleSave'>;
   selection: () => SelectionMask;
-  dropPreview: () => void;
   resources: ReturnType<PaintModules['resources']>;
   featureData: () => Readonly<Record<string, unknown>>;
 };
 
 /** Owns input batching and the pinned engine, processor and resources for each active stroke. */
 export function createStrokeService(
-  { document, modules, post, enqueue, lifetime, failure, onCleanup }: RuntimeContext,
-  { viewport, storage, selection, dropPreview, featureData, resources }: StrokeDependencies
+  { document, modules, post, enqueue, lifetime, failure, onCleanup, transactions }: RuntimeContext,
+  { viewport, storage, selection, featureData, resources }: StrokeDependencies
 ) {
   const { draw, scheduleDraw } = viewport;
   const { changed } = storage;
@@ -57,7 +57,7 @@ export function createStrokeService(
   return {
     /** Whether a stroke currently owns an engine session. */
     get drawing() { return strokeSession !== undefined; },
-    batch, begin, samples, replace, end, cancel, abandonLostStroke, stopIdle, disposeSession,
+    batch, begin, samples, replace, stopIdle,
     brushResources, brushCommand, setLiveTail, frameTiming, paintProgress,
     /** Releases the decoded brush cache after the stroke and renderer have released their pins. */
     disposeResources() { resources.dispose(); },
@@ -121,19 +121,22 @@ export function createStrokeService(
     }
   }
 
-  async function begin(command: Command<'begin'>) {
+  function begin(command: Command<'begin'>) {
+    return transactions.run('stroke', (op) => startStroke(command, op));
+  }
+
+  async function startStroke(command: Command<'begin'>, op: EditTransaction) {
     processedInputTime = undefined;
     prediction = [];
     // A stroke needs a target that shows, a raster layer's pixels or a mask; otherwise it is ignored, and the
     // editor reads why from `activePaintable`. A tool that cannot paint a mask throws, telling the user.
     const resolved = viewport.renderer && !viewport.lost ? strokeTarget(command.brush, command.modifiers) : undefined;
     if (!viewport.renderer || !resolved) {
+      op.complete('rejected', [], 'There is no visible paint target on a ready renderer.');
       return;
     }
     const { layer: target, brush } = resolved;
-    await end();
-    // Strokes paint over the layer's own resident tiles.
-    dropPreview();
+    await transactions.interrupt('begin');
     const engineId = brush.engine?.id ?? modules.selectEngine(brush);
     const processorId = modules.selectProcessor(brush);
     const engine = Object.hasOwn(modules.engines, engineId) ? modules.engines[engineId] : undefined;
@@ -182,11 +185,16 @@ export function createStrokeService(
         processor: withPrediction(processor(brush, zoom), () => prediction)
       })
     );
+    activateStroke(op);
     storage.markUnsaved();
-    await addSamples(command.samples);
-    // Present contact before a queued release can start readback/overview preparation.
-    // Movement also presents directly, with pending packets batched behind GPU completion.
-    await draw();
+    try {
+      await addSamples(command.samples);
+      // Present contact before a queued release can start readback/overview preparation.
+      await draw();
+    } catch (error) {
+      await transactions.interrupt('cancel');
+      throw error;
+    }
   }
 
   async function samples(command: Command<'samples'>) {
@@ -210,13 +218,26 @@ export function createStrokeService(
     }
 
     if (strokeSession && strokeStart && viewport.renderer && !viewport.lost) {
-      await replaceStroke(strokeStart, command.samples);
-      await draw();
+      const start = strokeStart;
+      await transactions.run('stroke', async (op) => {
+        await transactions.interrupt('replace-stroke');
+        await replaceStroke(start, command.samples, op);
+        try {
+          await draw();
+        } catch (error) {
+          await transactions.interrupt('cancel');
+          throw error;
+        }
+      });
     }
   }
 
+  function activateStroke(op: EditTransaction) {
+    transactions.activate(op, { commit: (reason) => finishStroke(op, reason), rollback: rollbackStroke });
+  }
+
   /** Finishes the stroke and commits its immutable tiles before notifying the rest of the runtime. */
-  async function end() {
+  async function finishStroke(op: EditTransaction, reason: EditInterrupt) {
     stopIdle();
     if (!strokeSession || !viewport.renderer) {
       return;
@@ -226,7 +247,11 @@ export function createStrokeService(
       // otherwise every later begin/save retries the same rejected stroke.
       const changes = await strokeSession.finish();
       document.commit(changes);
-      document.persist(storage.requireStore().capture);
+      try {
+        document.persist(storage.requireStore().capture);
+      } finally {
+        op.complete('committed', [...new Set(changes.map(({ layerId }) => layerId))], reason);
+      }
       await viewport.renderer.prepareOverview(document.layers);
     } catch (error) {
       const cancellation = await attempt(() => strokeSession?.cancel());
@@ -242,39 +267,36 @@ export function createStrokeService(
     changed();
   }
 
-  /** Discards the stroke and resumes any checkpoint that was waiting on it. */
-  function cancel() {
+  /** Releases the pinned session. Only an ordinary cancellation wakes saves and the renderer. */
+  function rollbackStroke(reason: EditInterrupt) {
     stopIdle();
-    try {
-      strokeSession?.cancel();
-    } finally {
-      strokeSession = undefined;
+    const abandoned = strokeSession;
+    strokeSession = undefined;
+    abandoned?.cancel();
+    if (reason === 'stroke-failed') {
+      viewport.renderer?.reset();
+      changed();
+      return;
     }
+
+    if (reason === 'gpu-loss' || reason === 'terminate' || reason === 'replace-stroke') {
+      return;
+    }
+
     if (!storage.saved) {
       storage.scheduleSave();
     }
     scheduleDraw();
   }
 
-  /** GPU loss cancels after the in-flight command returns, without scheduling work on the lost renderer. */
-  function abandonLostStroke() {
-    const abandoned = strokeSession;
-    strokeSession = undefined;
-    abandoned?.cancel();
-  }
-
-  /** Releases the active stroke's pins before the renderer is destroyed. */
-  function disposeSession() {
-    try {
-      strokeSession?.cancel();
-    } finally {
-      strokeSession = undefined;
-    }
-  }
-
-  function setLiveTail(command: Command<'live-tail'>) {
+  async function setLiveTail(command: Command<'live-tail'>) {
     liveTail = command.enabled;
-    updatePreview();
+    try {
+      strokeSession?.preview(liveTail);
+    } catch (error) {
+      await transactions.interrupt('stroke-failed');
+      throw error;
+    }
     scheduleDraw();
   }
 
@@ -294,14 +316,12 @@ export function createStrokeService(
   }
 
   async function brushCommand(command: Command<'brush-command'>) {
-    const result = await attempt(async () => {
+    const result = await attempt(() => transactions.run('edit', async (op) => {
       const { renderer, lost } = viewport;
       if (!renderer || lost) {
         throw new Error('The drawing engine is not ready.');
       }
-      if (strokeSession) {
-        throw new Error('Lift the pen before changing the brush load.');
-      }
+      await transactions.interrupt('brush-command');
       const id = command.brush.engine?.id ?? modules.selectEngine(command.brush);
       const engine = Object.hasOwn(modules.engines, id) ? modules.engines[id] : undefined;
       if (!engine?.command) {
@@ -322,7 +342,8 @@ export function createStrokeService(
       } finally {
         scope.release();
       }
-    });
+      op.skip();
+    }, command.requestId));
     post({
       type: 'brush-command',
       requestId: command.requestId,
@@ -360,22 +381,6 @@ export function createStrokeService(
     return { layer: maskPlane(mask) as Layer, brush: maskStrokeBrush(brush, mask, viewport.maskPaint === 'reveal' ? 255 : 0) };
   }
 
-  /** Drops a stroke whose engine failed; the session already cancelled itself and released its pins. */
-  function abandonStroke() {
-    strokeSession = undefined;
-    viewport.renderer?.reset();
-    changed();
-  }
-
-  function updatePreview() {
-    try {
-      strokeSession?.preview(liveTail);
-    } catch (error) {
-      abandonStroke();
-      throw error;
-    }
-  }
-
   async function addSamples(samples: Parameters<BrushSession['add']>[0]) {
     stopIdle();
     try {
@@ -395,7 +400,7 @@ export function createStrokeService(
       strokeSession?.preview(liveTail);
       scheduleIdle();
     } catch (error) {
-      abandonStroke();
+      await transactions.interrupt('stroke-failed');
       throw error;
     }
   }
@@ -426,8 +431,7 @@ export function createStrokeService(
             await draw();
             scheduleIdle(now);
           } catch (error) {
-            stopIdle();
-            abandonStroke();
+            await transactions.interrupt('stroke-failed');
             throw error;
           }
         });
@@ -442,18 +446,15 @@ export function createStrokeService(
    * bypassing smoothing; see the `replace-stroke` command. The prediction shown ahead of the old stroke goes with it.
    * Nothing is presented in between, so the old stroke does not flash away.
    */
-  async function replaceStroke(start: NonNullable<typeof strokeStart>, samples: Parameters<BrushSession['add']>[0]) {
-    stopIdle();
+  async function replaceStroke(start: NonNullable<typeof strokeStart>, samples: Parameters<BrushSession['add']>[0], op: EditTransaction) {
     prediction = [];
-    const previous = strokeSession;
-    strokeSession = undefined;
-    previous?.cancel();
     strokeReplaced = true;
     replacing = true;
     try {
       strokeSession = createResourceSession(resources, (resources) =>
         start.engine({ ...start.context, resources, processor: createReplacementProcessor() })
       );
+      activateStroke(op);
       await addSamples(samples);
     } finally {
       replacing = false;

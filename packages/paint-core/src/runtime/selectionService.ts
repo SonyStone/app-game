@@ -5,18 +5,18 @@ import { emptySelection, summarizeSelection, translateSelection, type SelectionM
 import type { Command, RuntimeContext } from './context';
 import { paintTarget } from './paintTarget';
 import type { createStorageService } from './storageService';
+import type { EditTransaction } from './transactions';
 import type { createViewportService } from './viewportService';
 
 type SelectionDependencies = {
   viewport: Pick<ReturnType<typeof createViewportService>, 'renderer' | 'lost' | 'scheduleDraw'>;
   storage: Pick<ReturnType<typeof createStorageService>, 'requireStore' | 'stage' | 'changed' | 'pauseCollect' | 'scheduleCollect'>;
-  finishStroke: () => Promise<void>;
 };
 
 /** Owns selection and clipboard state, pixel edits and the marching-ants timer. */
 export function createSelectionService(
-  { document, post, onCleanup }: Pick<RuntimeContext, 'document' | 'post' | 'onCleanup'>,
-  { viewport, storage, finishStroke }: SelectionDependencies
+  { document, post, onCleanup, transactions }: Pick<RuntimeContext, 'document' | 'post' | 'onCleanup' | 'transactions'>,
+  { viewport, storage }: SelectionDependencies
 ) {
   let clipboard: SelectionPixels | undefined;
   let editingSelection = false;
@@ -69,12 +69,16 @@ export function createSelectionService(
     viewport.scheduleDraw();
   }
 
-  async function edit(command: Command<'selection'>) {
+  function edit(command: Command<'selection'>) {
+    return transactions.run('selection', (op) => editPixels(command, op));
+  }
+
+  async function editPixels(command: Command<'selection'>, op: EditTransaction) {
     let next = selection;
     editingSelection = true;
     storage.pauseCollect();
     try {
-      await finishStroke();
+      await transactions.interrupt('selection');
       const { renderer, lost } = viewport;
       if (lost || !renderer) {
         throw new Error('Restore the renderer before editing a selection.');
@@ -95,6 +99,7 @@ export function createSelectionService(
       if (command.action === 'copy') {
         await storage.requireStore().flush();
         clipboard = selected;
+        op.skip();
         return;
       }
       // A layer made from the selection takes the active layer's own properties, not those it shows with.
@@ -116,6 +121,7 @@ export function createSelectionService(
       await storage.requireStore().flush();
       const addedInfo = added ? { ...properties, id: added.id, name: added.name } : undefined;
       document.commit(changes, addedInfo);
+      op.complete('committed', [...new Set(changes.map(({ layerId }) => layerId))]);
       if (command.action === 'cut') {
         clipboard = selected;
       }

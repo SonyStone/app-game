@@ -8,7 +8,7 @@ import type {
   PixelReadout,
   PixelRect
 } from '@app-game/paint-core/debugProtocol';
-import type { StateEvent } from '@app-game/paint-core/protocol';
+import type { EditReceipt, StateEvent } from '@app-game/paint-core/protocol';
 import { toBase64 } from '@app-game/paint-core/storage';
 import type { Result } from 'neverthrow';
 import { createContext, createEffect, onCleanup, untrack } from 'solid-js';
@@ -42,6 +42,8 @@ export type PaintDebugApi = {
   readLayerPixels(layerId: string, rect?: PixelRect, options?: { target?: 'pixels' | 'mask' }): Promise<PixelReadout>;
   /** Returns recent commands, events and errors in bounded logs. */
   getTrace(): PaintTrace;
+  /** Returns the most recent published receipt, if one has arrived since clearing the trace. */
+  getLastReceipt(): EditReceipt | undefined;
   /** Clears the recorded traffic and errors. */
   clearTrace(): void;
   /** Defaults to pen. Resolves after the editor posts `end` and rejects if input takes a non-drawing path. */
@@ -156,8 +158,12 @@ export function installPaintDebug(
     async readLayerPixels(layerId, rect, options) {
       return (await probe({ kind: 'layer-pixels', layerId, rect, target: options?.target ?? 'pixels' })).pixels;
     },
-    getTrace: trace.read,
-    clearTrace: trace.clear,
+    getTrace: () => trace.read(debug.receipts()),
+    getLastReceipt: () => structuredClone(debug.receipts().at(-1)),
+    clearTrace() {
+      trace.clear();
+      debug.clearReceipts();
+    },
     async synthStroke(stroke) {
       const canvas = untrack(session.canvas);
       if (!canvas || !untrack(engine.canEdit) || engine.isDrawing()) {

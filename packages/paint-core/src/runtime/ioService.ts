@@ -10,26 +10,26 @@ import { decodeDocument, type restoreDocument, type snapshotDocument } from '../
 import type { Command, RuntimeContext } from './context';
 import type { createEditService } from './editService';
 import type { createStorageService } from './storageService';
+import type { EditTransaction } from './transactions';
 import type { createViewportService } from './viewportService';
 
 type IoDependencies = {
   viewport: Pick<ReturnType<typeof createViewportService>, 'primaryAttached' | 'size' | 'renderer' | 'canvas' | 'draw'>;
   storage: Pick<ReturnType<typeof createStorageService>, 'requireStore' | 'beginImport' | 'endImport' | 'stage'>;
   edit: Pick<ReturnType<typeof createEditService>, 'withoutPreview'>;
-  finishStroke: () => Promise<void>;
   snapshot: () => ReturnType<typeof snapshotDocument>;
-  replaceDrawing: (next: ReturnType<typeof restoreDocument>) => Promise<void>;
+  replaceDrawing: (next: ReturnType<typeof restoreDocument>, op: EditTransaction) => Promise<void>;
 };
 
 /** Opens and exports portable drawings and exports renderer views. */
 export function createIoService(
-  { document, post }: RuntimeContext,
-  { viewport, storage, edit, finishStroke, snapshot, replaceDrawing }: IoDependencies
+  { document, post, transactions }: RuntimeContext,
+  { viewport, storage, edit, snapshot, replaceDrawing }: IoDependencies
 ) {
   return { download, png, psd, open };
 
   async function download(command: Command<'download'>) {
-    await finishStroke();
+    await transactions.interrupt('download');
     post({
       type: 'download',
       blob: await writePaintFile(snapshot(), storage.requireStore().read),
@@ -42,7 +42,7 @@ export function createIoService(
     if (!viewport.primaryAttached) {
       throw new Error('Attach a primary canvas before exporting the view.');
     }
-    await finishStroke();
+    await transactions.interrupt('png');
     // An edit preview is not part of the drawing.
     await edit.withoutPreview(async () => {
       if (command.region) {
@@ -66,7 +66,7 @@ export function createIoService(
   }
 
   async function psd(command: Command<'psd'>) {
-    await finishStroke();
+    await transactions.interrupt('psd');
     const name = command.name ?? 'drawing.psd';
     const profileResponse = await fetch(srgbProfileUrl);
     if (!profileResponse.ok) {
@@ -131,7 +131,7 @@ export function createIoService(
   }
 
   async function open(command: Command<'import'>) {
-    const result = await attempt(() => importDrawing(command));
+    const result = await attempt(() => transactions.run('import', (op) => importDrawing(command, op), command.requestId));
     if (command.requestId !== undefined) {
       post({
         type: 'imported',
@@ -144,7 +144,7 @@ export function createIoService(
   }
 
   /** Opens a portable drawing using the normal import pipeline. */
-  async function importDrawing(command: Command<'import'>) {
+  async function importDrawing(command: Command<'import'>, op: EditTransaction) {
     storage.beginImport();
     try {
       const next =
@@ -156,7 +156,7 @@ export function createIoService(
       await storage.requireStore().flush();
       // The opened drawing is not the one kept in a folder, if any.
       storage.requireStore().folder?.detach();
-      await replaceDrawing(next);
+      await replaceDrawing(next, op);
     } finally {
       storage.endImport();
     }

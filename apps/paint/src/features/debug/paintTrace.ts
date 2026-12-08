@@ -1,5 +1,5 @@
 import type { DebugProbePhase } from '@app-game/paint-core/debugProtocol';
-import type { PaintEvent } from '@app-game/paint-core/protocol';
+import type { EditReceipt, PaintEvent } from '@app-game/paint-core/protocol';
 import type { EngineDebugObserver } from '../engine/createPaintEngine';
 import type { DispatchResult, OperatorDispatchEvent } from '../operators';
 
@@ -10,6 +10,7 @@ export type PaintTrace = {
   operators: PaintTraceOperator[];
   errors: PaintTraceError[];
   gpuErrors: PaintTraceError[];
+  receipts: EditReceipt[];
 };
 
 /** One operator dispatch recorded in the bounded trace log. */
@@ -127,13 +128,14 @@ export function createPaintTrace(capacity = 500) {
     phase: () => phase,
     pendingSaves: () => pendingSaves,
     recentErrors: () => errors.items().slice(-10).map((entry) => ({ ...entry })),
-    read(): PaintTrace {
+    read(receipts: EditReceipt[] = []): PaintTrace {
       return structuredClone({
         commands: commands.items(),
         events: events.items(),
         operators: operators.items(),
         errors: errors.items(),
-        gpuErrors: gpuErrors.items()
+        gpuErrors: gpuErrors.items(),
+        receipts
       });
     },
     /** Records one operator dispatch in the bounded log. */
@@ -219,7 +221,7 @@ function summarize(value: unknown, depth: number): TraceValue {
 }
 
 /** Keeps the latest entries up to capacity and reads them in insertion order. */
-function ring<T>(capacity: number) {
+export function ring<T>(capacity: number) {
   if (!Number.isSafeInteger(capacity) || capacity < 1) {
     throw new Error('Trace capacity must be a positive integer.');
   }

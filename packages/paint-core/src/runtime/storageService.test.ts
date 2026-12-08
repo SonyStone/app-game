@@ -6,6 +6,7 @@ import { createMemoryStorage } from '../composition/memoryStorage';
 import { createDocument } from '../document';
 import { snapshotDocument } from '../storage';
 import { createStorageService } from './storageService';
+import { createEditTransactions } from './transactions';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -110,6 +111,7 @@ async function start(options: { isDrawing?: () => boolean } = {}) {
     dispose,
     storage: createStorageService({
       document,
+      transactions: createEditTransactions({ revision: () => document.revision, post: vi.fn() }),
       onCleanup,
       post: vi.fn(),
       enqueue: (action) => { void queue.run(action); },
@@ -122,7 +124,6 @@ async function start(options: { isDrawing?: () => boolean } = {}) {
       isDrawing: options.isDrawing ?? (() => false),
       isEditingSelection: () => false,
       extraLiveTiles: () => [],
-      finishStroke: vi.fn(async () => {}),
       replaceDrawing: vi.fn(async () => {}),
       status: vi.fn(),
       scheduleDraw: vi.fn(),

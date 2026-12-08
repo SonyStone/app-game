@@ -25,7 +25,7 @@ it('replaces a stroke in progress with new samples as one undo step, without the
   const renderer = createRendererDouble({
     finish: vi.fn(async (): Promise<TileChange[]> => [{ layerId: 'layer-1', key: '0,0', before: undefined, after: pixels }])
   });
-  const { send, init, next } = startStudioRuntime({ renderer, storage: createStorageDouble() });
+  const { send, init, next, events } = startStudioRuntime({ renderer, storage: createStorageDouble() });
   await init();
 
   send({ type: 'begin', brush: defaultBrush(), samples: [sample(10, 200)] });
@@ -47,6 +47,10 @@ it('replaces a stroke in progress with new samples as one undo step, without the
   expect(replaced.every((dab) => dab.y === 10 && dab.x >= 10 && dab.x <= 120)).toBe(true);
   expect(renderer.finish).toHaveBeenCalledTimes(1);
   expect(state.document.canUndo).toBe(true);
+  expect(events.flatMap((event) => event.type === 'receipt' ? [event.receipt] : [])).toMatchObject([
+    { opId: 1, kind: 'stroke', status: 'rolled-back', reason: 'replace-stroke', revision: 0, dirtyLayers: [] },
+    { opId: 2, kind: 'stroke', status: 'committed', reason: 'end', revision: 1, dirtyLayers: ['layer-1'] }
+  ]);
 
   send({ type: 'undo' });
   await next<StateEvent>((event) => event.type === 'state' && !event.document.canUndo && event.document.canRedo);

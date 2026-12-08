@@ -23,9 +23,6 @@ type ViewportDependencies = {
   pendingSaves: () => number;
   reportedFeatures: () => StateEvent['features'];
   isDrawing: () => boolean;
-  finishStroke: () => Promise<void>;
-  cancelStroke: () => void;
-  abandonLostStroke: () => void;
   stopIdle: () => void;
   getPaintProgress: () => () => Promise<void>;
   frameTiming: (renderMs: number) => {
@@ -38,7 +35,7 @@ type ViewportDependencies = {
   animateSelection: (renderer: PaintRenderer | undefined, lost: boolean) => void;
   attachSelection: (renderer: PaintRenderer) => void;
   attachEdit: (renderer: PaintRenderer) => void;
-  dropStalePreview: () => void;
+  dropStalePreview: () => void | Promise<void>;
   shownLayers: () => Layer[];
   debugEnabled: () => boolean;
   reportGpuFault: () => void;
@@ -49,7 +46,7 @@ export function createViewportService(
   context: RuntimeContext,
   deps: ViewportDependencies
 ) {
-  const { document, modules, post, enqueue, failure, lifetime, onCleanup } = context;
+  const { document, modules, post, enqueue, failure, lifetime, onCleanup, transactions } = context;
   let renderer: PaintRenderer | undefined;
   let canvas: CanvasTargetValue['canvas'];
   const targets = new Map<string, CanvasTargetValue>();
@@ -188,7 +185,7 @@ export function createViewportService(
   }
 
   async function recover() {
-    deps.cancelStroke();
+    await transactions.interrupt('recover');
     await startRenderer();
     await draw();
     post({ type: 'ready' });
@@ -249,7 +246,10 @@ export function createViewportService(
       return;
     }
     // An edit preview describes the document it was made for; anything else that changed the document ends it.
-    deps.dropStalePreview();
+    const stalePreview = deps.dropStalePreview();
+    if (stalePreview) {
+      await stalePreview;
+    }
     // The overlay follows the mask being painted, which edits replace with new objects.
     renderer.setMaskOverlay(maskOverlay ? document.activeMask : undefined);
     const layers = deps.shownLayers();
@@ -353,7 +353,7 @@ export function createViewportService(
         deps.stopIdle();
         // A paint command may be suspended inside the session. Cancelling here would release its
         // renderer stroke mid-await, so the abandoned session is cancelled after that command ends.
-        enqueue(async () => { deps.abandonLostStroke(); });
+        enqueue(() => transactions.interrupt('gpu-loss'));
         const code = error?.code ?? 'lost';
         failure(
           new Error(`${rendererFailureMessage(code, message)} Your completed strokes are preserved. Restore the renderer to continue.`),
@@ -396,7 +396,7 @@ export function createViewportService(
         throw new Error('The drawing engine is not ready.');
       }
       if (sample.exact) {
-        await deps.finishStroke();
+        await transactions.interrupt('pick-color');
       }
       if (sample.exact && sample.source === 'view') {
         await draw(true);

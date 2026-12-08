@@ -53,6 +53,8 @@ export type PaintCommand =
       | { action: 'stats' }
     ))
   | { type: 'debug'; enabled: boolean }
+  /** Enables commit-time hashes in builds that include the Paint debug bridge. Off by default. */
+  | { type: 'receipts'; hash: boolean }
   | { type: 'diagnostics'; enabled: boolean }
   | { type: 'debug-probe'; requestId: string; probe: DebugProbe }
   /** Changes the data of a document feature registered with `DocumentFeatures`; see `defineDocumentFeature`. */
@@ -180,8 +182,23 @@ export type PaintRuntimeCommand =
   | SurfaceCommand<OffscreenCanvas | HTMLCanvasElement>
   | (Omit<InitCommand, 'canvas'> & { canvas: OffscreenCanvas | HTMLCanvasElement });
 
+/** A completed document operation, ordered by its per-runtime operation ID. */
+export type EditReceipt = {
+  opId: number;
+  kind: 'stroke' | 'edit' | 'selection' | 'layer' | 'import' | 'live' | 'history';
+  status: 'committed' | 'rolled-back' | 'rejected';
+  revision: number;
+  /** A content hash of the committed document at completion, when requested. */
+  documentHash?: string;
+  /** IDs of the layer, group or mask planes changed by the operation. */
+  dirtyLayers: readonly string[];
+  reason?: string;
+  requestId?: string;
+};
+
 /** Lightweight status; pixel payloads are limited to explicit downloads and requested tool handoffs. */
 export type PaintEvent =
+  | { type: 'receipt'; receipt: EditReceipt }
   | {
       type: 'frame';
       /** Original input-clock timestamp of the last fully processed sample batch, if any. */
