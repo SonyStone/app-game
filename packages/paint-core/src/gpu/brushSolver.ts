@@ -4,7 +4,7 @@ import type { Point } from '../camera';
 import type { Layer } from '../document';
 import type { CheckpointedEvent } from '../protocol';
 import type { PaintBounds } from './paintBounds';
-import type { PaintRendererOptions } from './renderer';
+import type { PaintRendererOptions, RendererComparisons } from './renderer';
 import type { createStrokeRaster, StrokeRaster } from './strokeRaster';
 import type { createMipmapEnsurer, StrokeScratch } from './tileTextures';
 
@@ -117,7 +117,7 @@ export type BrushSolverFactory = ((
   host: Parameters<typeof createStrokeRaster>[1] & {
     ensureMipmaps: ReturnType<typeof createMipmapEnsurer>;
     linearBlending(): boolean;
-    options: PaintRendererOptions;
+    options: PaintRendererOptions & RendererComparisons;
   }
 ) => BrushSolver | Promise<BrushSolver>) & {
   /** Stroke-only factories can compile after assembly. Idle services must be ready when assembly finishes. */

@@ -6,6 +6,7 @@ import { abrBrush } from '@app-game/paint-core/composition/abrBrushEngine';
 import { createResourceSession } from '@app-game/paint-core/testing/composition/resourceSession';
 import { createDocument } from '@app-game/paint-core/document';
 import { createPaintRenderer } from '@app-game/paint-core/gpu/renderer';
+import { createPaintRendererForVerification } from '@app-game/paint-core/testing/gpu/rendererVerification';
 import { createRawProcessor } from '@app-game/paint-core/strokeProcessors';
 import { unpackTile } from '@app-game/paint-core/tilePixels';
 import { verifyAbrEraser } from './abrEraserVerification';
@@ -77,7 +78,7 @@ export async function verifyAbrBrush(
     const resources = createBrushResources();
     textures.forEach((resource) => resources.put(resource));
     const errors: string[] = [];
-    const renderer = await createPaintRenderer(new OffscreenCanvas(800, 400), (error) => errors.push(error), {
+    const renderer = await createPaintRendererForVerification(new OffscreenCanvas(800, 400), (error) => errors.push(error), {
       cacheTiles: capacity,
       batchSampledMasks,
       onPaintProgress: options.progress ? async () => {} : undefined

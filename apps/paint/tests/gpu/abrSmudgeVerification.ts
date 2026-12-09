@@ -7,6 +7,7 @@ import { abrBrush } from '@app-game/paint-core/composition/abrBrushEngine';
 import { createResourceSession } from '@app-game/paint-core/testing/composition/resourceSession';
 import { createDocument } from '@app-game/paint-core/document';
 import { createPaintRenderer } from '@app-game/paint-core/gpu/renderer';
+import { createPaintRendererForVerification } from '@app-game/paint-core/testing/gpu/rendererVerification';
 import { createRawProcessor } from '@app-game/paint-core/strokeProcessors';
 import { unpackTile } from '@app-game/paint-core/tilePixels';
 import { verifySmudgePickup } from './smudgePickupVerification';
@@ -74,7 +75,7 @@ export async function verifyAbrSmudge(report: (message: string) => void, adaptiv
     const errors: string[] = [];
     let progressFrames = 0;
     let renderer: Awaited<ReturnType<typeof createPaintRenderer>>;
-    renderer = await createPaintRenderer(new OffscreenCanvas(512, 256), (message) => errors.push(message), {
+    renderer = await createPaintRendererForVerification(new OffscreenCanvas(512, 256), (message) => errors.push(message), {
       cacheTiles: capacity,
       directSmudge,
       batchSmudgePasses: directSmudge,

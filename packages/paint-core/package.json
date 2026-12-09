@@ -63,6 +63,7 @@
     "./testing/gpu/maskPlane": "./src/gpu/maskPlane.ts",
     "./testing/gpu/readbackQueue": "./src/gpu/readbackQueue.ts",
     "./testing/gpu/renderGraph": "./src/gpu/renderGraph.ts",
+    "./testing/gpu/rendererVerification": "./src/gpu/rendererVerification.ts",
     "./testing/gpu/selectionOverlay": "./src/gpu/selectionOverlay.ts",
     "./testing/gpu/shaders": "./src/gpu/shaders.ts",
     "./testing/gpu/virtualTexture": "./src/gpu/virtualTexture.ts",

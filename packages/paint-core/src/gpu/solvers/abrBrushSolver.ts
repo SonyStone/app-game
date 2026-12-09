@@ -10,7 +10,7 @@ import { dabIntersectsTile, dabTiles, TILE_SIZE, type Brush, type Dab } from '..
 import type { Layer } from '../../document';
 import { isEmptyPackedTile, unpackTile } from '../../tilePixels';
 import { openSolverPass, type BrushCommands, type BrushSolverStroke, type SolverTile } from '../brushSolver';
-import type { PaintRendererOptions } from '../renderer';
+import type { PaintRendererOptions, RendererComparisons } from '../renderer';
 import type { createStrokeRaster, StrokeRaster } from '../strokeRaster';
 import {
   historyTexture,
@@ -31,7 +31,7 @@ export function createAbrBrushSolver(
     ensureMipmaps: ReturnType<typeof createMipmapEnsurer>;
     linearBlending(): boolean;
   },
-  options: PaintRendererOptions
+  options: PaintRendererOptions & RendererComparisons
 ) {
   const { residency, stroke, displayCache, allowsTile } = deps;
   const device = root.device;
@@ -186,7 +186,6 @@ export function createAbrBrushSolver(
           residency.sharedScratch &&
           !deps.paintBounds &&
           !deps.clip.active() &&
-          options.batchSmudgeTiles !== false &&
           residency.residentLimit >= 8 &&
           !settings.historySource &&
           abr.canBatchDirect()
@@ -369,20 +368,15 @@ export function createAbrBrushSolver(
           return undefined;
         }
 
-        const beforeInvalidate = options.batchPickupUploads === false ? () => flush() : flush;
-        tile = displayCache.find(id, source, 1, beforeInvalidate);
+        // Only destruction of an encoded source requires submission; fresh uploads can stay in the batch.
+        tile = displayCache.find(id, source, 1, flush);
         if (!tile) {
-          // Only destruction of an encoded source requires submission; fresh uploads can stay in the batch.
-          if (options.batchPickupUploads === false) {
-            flush();
-          }
-
           const pixels = (await residency.readTile(source))!;
           if (isEmptyPackedTile(pixels)) {
             return undefined;
           }
 
-          tile = displayCache.get(id, pixels, 1, source, beforeInvalidate);
+          tile = displayCache.get(id, pixels, 1, source, flush);
         }
       }
 
