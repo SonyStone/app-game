@@ -22,12 +22,18 @@ for (const mode of ['worker', 'main'] as const) {
     const drawn = await paint.waitSettled();
     const stroke = await page.evaluate(async () => {
       const debug = window.__paintDebug!;
-      return { receipt: debug.getLastReceipt(), hash: await debug.getDocumentHash() };
+      return { receipt: debug.getLastReceipt(), hash: await debug.getDocumentHash(), events: debug.getTrace().events };
     });
     expect(stroke.receipt).toMatchObject({
       kind: 'stroke', status: 'committed', revision: drawn.revision,
       dirtyLayers: [drawn.activeId], documentHash: stroke.hash
     });
+    const strokeMilestones = stroke.events.filter(({ type, details }) => type === 'milestone' && details.opId === stroke.receipt?.opId);
+    const strokeStages = strokeMilestones.map(({ details }) => details.milestone);
+    expect(strokeStages[0]).toBe('accepted');
+    expect(strokeStages[1]).toBe('committed');
+    expect(strokeStages).toEqual(expect.arrayContaining(['hashed', 'presented', 'durable']));
+    expect(new Set(strokeMilestones.map(({ details }) => details.generation)).size).toBe(1);
 
     const dispatch = (id: string) => page.evaluate((operator) => window.__paintDebug!.dispatch(operator), id);
     expect(await dispatch('history.undo')).toMatchObject({ status: 'ok' });
@@ -43,9 +49,9 @@ for (const mode of ['worker', 'main'] as const) {
     // The editor routes Undo to the open Transform instead of stepping back in history.
     expect(await dispatch('history.undo')).toMatchObject({ status: 'ok' });
     await paint.waitSettled();
-    const { last, receipts } = await page.evaluate(() => {
+    const { last, receipts, events } = await page.evaluate(() => {
       const debug = window.__paintDebug!;
-      return { last: debug.getLastReceipt(), receipts: debug.getTrace().receipts };
+      return { last: debug.getLastReceipt(), ...debug.getTrace() };
     });
     expect(last).toMatchObject({
       kind: 'edit', status: 'rolled-back', revision: redone.revision, dirtyLayers: [], documentHash: stroke.hash
@@ -53,6 +59,8 @@ for (const mode of ['worker', 'main'] as const) {
     expect(receipts).toHaveLength(4);
     expect(receipts.at(-1)).toEqual(last);
     expect(receipts.map(({ opId }) => opId)).toEqual(receipts.map(({ opId }) => opId).toSorted((a, b) => a - b));
+    expect(events.filter(({ type, details }) => type === 'milestone' && details.opId === last?.opId)
+      .map(({ details }) => details.milestone)).toEqual(['accepted', 'rolled-back']);
     await paint.assertNoUnexpectedErrors();
   });
 }

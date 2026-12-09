@@ -1,6 +1,6 @@
 import { untrack } from 'solid-js';
 import type { DebugProbePhase } from '@app-game/paint-core/debugProtocol';
-import type { EditReceipt, PaintEvent, TelemetryEvent } from '@app-game/paint-core/protocol';
+import type { EditReceipt, PaintConnectionEvent, PaintEvent, TelemetryEvent } from '@app-game/paint-core/protocol';
 import type { EngineDebugObserver } from '../engine';
 import type { DispatchResult, OperatorDispatchEvent } from '../operators';
 import { ring } from '../../shared/ring';
@@ -89,7 +89,7 @@ export function createPaintTrace(capacity = 500, breadcrumbs = false) {
       }
 
       if (command.type === 'init') {
-        generation++;
+        generation = command.generation ?? generation + 1;
         acknowledged = posted - 1;
         phase = undefined;
         pendingSaves = 0;
@@ -142,7 +142,11 @@ export function createPaintTrace(capacity = 500, breadcrumbs = false) {
       }
 
       if (event.type !== 'state' && event.type !== 'telemetry') {
-        events.push({ ...stamp(), type: event.type, details: eventDetails(event) });
+        if (event.type === 'receipt' && 'lifecycle' in event) {
+          events.push({ ...stamp(), type: 'milestone', details: summarizeFields(event.lifecycle, 2) });
+        } else {
+          events.push({ ...stamp(), type: event.type, details: eventDetails(event) });
+        }
       }
 
       notify();
@@ -210,14 +214,19 @@ export function createPaintTrace(capacity = 500, breadcrumbs = false) {
     }
   };
 
-  function recordActivity(event: PaintEvent) {
+  function recordActivity(event: PaintConnectionEvent) {
     if (event.type === 'debug-progress') {
       emitPaintBreadcrumb({ kind: 'phase', generation, requestId: event.requestId, phase: event.phase });
     } else if (event.type === 'ready' || event.type === 'disposed') {
       emitPaintBreadcrumb({ kind: 'phase', generation, phase: event.type });
     } else if (event.type === 'receipt') {
-      const { opId, requestId, status } = event.receipt;
-      emitPaintBreadcrumb({ kind: 'receipt', generation, opId, requestId, detail: status });
+      if ('lifecycle' in event) {
+        const { generation, opId, requestId, milestone } = event.lifecycle;
+        emitPaintBreadcrumb({ kind: 'milestone', generation, opId, requestId, milestone });
+      } else {
+        const { opId, requestId, status } = event.receipt;
+        emitPaintBreadcrumb({ kind: 'receipt', generation, opId, requestId, detail: status });
+      }
     } else if ('requestId' in event) {
       if (event.requestId !== undefined) {
         emitPaintBreadcrumb({ kind: 'reply', generation, requestId: event.requestId, detail: event.type });

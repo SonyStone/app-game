@@ -6,7 +6,7 @@ import type { ColorSample, PickedColor } from '@app-game/paint-core/colorSample'
 import type { DebugProbe } from '@app-game/paint-core/debugProtocol';
 import type { DocumentRect } from '@app-game/paint-core/layersInView';
 import type { LiveListing, LiveTileBytes } from '@app-game/paint-core/liveDrawing';
-import type { ObserverCommand, ObserverEvent, PaintEvent, TelemetryEvent } from '@app-game/paint-core/protocol';
+import type { ObserverCommand, ObserverEvent, PaintConnectionEvent, PaintEvent, TelemetryEvent } from '@app-game/paint-core/protocol';
 import { err, ok, type Result } from 'neverthrow';
 import { createEffect, untrack, type Accessor } from 'solid-js';
 import { brushError, engineError, type PaintError } from '../../shared/errors';
@@ -61,7 +61,7 @@ export function createPaintEngine(options: {
   });
   /** Resource ids resident in the current connection's cache; a new engine starts empty. */
   const resident = new Set<string>();
-  const events = createEngineEvents(options, debug, rpc.receive);
+  const events = createEngineEvents(options, debug, rpc.receive, rpc.receivePreview);
 
   const {
     onPrepare,
@@ -247,11 +247,13 @@ export function createPaintEngine(options: {
    * Runs a module edit and resolves its reply, for edits that report back, such as a transform's bounds; see
    * `defineDocumentEdit`. The result also carries the ID of the surviving preview transaction, if any.
    * The edit's errors resolve as `failed` errors instead of reaching `onError`.
+   * `onPreviewAccepted` runs in the receive turn when the command opens a preview.
    */
   async function runEdit(
-    command: Omit<Extract<EngineCommand, { type: 'edit' }>, 'requestId'>
+    command: Omit<Extract<EngineCommand, { type: 'edit' }>, 'requestId'>,
+    onPreviewAccepted?: (opId: number) => void
   ): Promise<Result<unknown, PaintError> & { previewOpId?: number }> {
-    const result = await rpc.request('edit', (requestId) => post({ ...command, requestId }));
+    const result = await rpc.request('edit', (requestId) => post({ ...command, requestId }), { onPreviewAccepted });
     if (result.isErr()) {
       return err(result.error);
     }
@@ -321,8 +323,8 @@ export type PaintEngine = ReturnType<typeof createPaintEngine>;
 
 /** Diagnostics hooks for one connection owner, including mode changes and native transport errors. */
 export type EngineDebugObserver = {
-  command: (command: EngineCommand | ({ type: 'init' } & EngineInit)) => void;
-  event: (event: PaintEvent) => void;
+  command: (command: EngineCommand | ({ type: 'init'; generation?: number } & EngineInit)) => void;
+  event: (event: PaintConnectionEvent) => void;
   error: (error: PaintError) => void;
 };
 
