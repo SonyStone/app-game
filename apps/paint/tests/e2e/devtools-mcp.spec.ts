@@ -19,7 +19,7 @@ type Session = { sessionId: string; url: string; title: string; visibility: stri
 type Capture = { path: string; width: number; height: number; hash: string };
 type Trace = PaintTrace & { sessionId: string; breadcrumbs: PaintBreadcrumb[] };
 
-test('MCP server drives the live editor through the dev bridge', async ({ paint, baseURL }) => {
+test('MCP server drives the live editor through the dev bridge', async ({ paint, baseURL }, testInfo) => {
   if (!baseURL) {
     throw new Error('Playwright baseURL is required.');
   }
@@ -133,6 +133,14 @@ test('MCP server drives the live editor through the dev bridge', async ({ paint,
 
     expect(await mcp.call('paint_dispatch', { id: 'history.redo' })).toEqual({ status: 'ok' });
     await mcp.call('paint_wait_settled');
+    expect(await mcp.call('paint_document_hash')).toBe(painted);
+
+    const tape = await mcp.call<{ path: string; inputs: number }>('paint_export_intents', {
+      path: testInfo.outputPath('mcp.paint-intents.json')
+    });
+    expect(tape.inputs).toBeGreaterThan(0);
+    const replay = await mcp.call<{ documentHash: string }>('paint_replay', { path: tape.path });
+    expect(replay.documentHash).toBe(painted);
     expect(await mcp.call('paint_document_hash')).toBe(painted);
 
     const trace = await mcp.call<{ commands: unknown[] }>('paint_trace', {});

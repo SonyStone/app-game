@@ -48,15 +48,21 @@ export async function replayPaintIntents(
   const historySource = await decoder.decode(header.historySource) as Init['historySource'];
   const timeline = createIntentClock();
   const readInput = async (entry: Extract<IntentEntry, { kind: 'input' }>) => {
-    const message = await decoder.decode(entry.message);
-    const decoded = decodePaintInput(message, (type) => modules.observers?.some(({ id }) => id === type) ?? false);
+    const payload = await decoder.decode(entry.message);
+    const decoded = decodePaintInput(payload, (type) => modules.observers?.some(({ id }) => id === type) ?? false);
     if (!decoded || decoded.seq !== undefined || decoded.command.type === 'init' ||
         decoded.command.type === 'dispose' || decoded.command.type === 'folder' ||
         (decoded.command.type === 'debug-probe' && isIntentProbe(decoded.command.probe.kind))) {
       throw new Error(`Invalid Paint intent input ${entry.seq}.`);
     }
 
-    return { ...entry, message: decoded.command };
+    const command = decoded.command;
+    // Keep the original queue fence for read-only probes without running another diagnostic readback.
+    const message: PaintRuntimeCommand = command.type === 'debug-probe' &&
+      command.probe.kind !== 'settle' && command.probe.kind !== 'inject-fault'
+      ? { type: 'receipts', hash: false }
+      : command;
+    return { ...entry, message };
   };
   // A malformed resource or command fails before the renderer or queue is created.
   const schedule = await Promise.all(body.map((entry) => entry.kind === 'input' ? readInput(entry) : entry));
@@ -73,6 +79,8 @@ export async function replayPaintIntents(
   const memory = createMemoryStorage();
   const runtime = createPaintRuntime(receiveEvent, () => {}, {
     ...modules,
+    // Observer output is external to the drawing. Preserve command admission, without waiting for UI thumbnails.
+    observers: modules.observers?.map(({ id }) => ({ id, open: () => ({ receive() {}, changed() {}, dispose() {} }) })),
     async storage(name) {
       return replayStorage(await memory(name), baseline, header.restored, history);
     }

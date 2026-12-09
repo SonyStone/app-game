@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { captureScreenshot, comparePngs, exportPaintFile, loadPaintFile } from './artifacts.mjs';
+import { captureScreenshot, comparePngs, exportPaintFile, exportPaintIntents, loadPaintFile, replayPaintInput } from './artifacts.mjs';
 import {
   encodedPixelBytes,
   maxBridgeTimeoutMs,
@@ -207,15 +207,21 @@ export const devtoolsTools = [
   ),
   tool(
     'paint_replay',
-    'Replays an input recording on the current document and returns how many engine commands it posted.',
+    'Replays a legacy DOM recording or a paint-intents tape. A tape starts from its own baseline and returns committed hashes.',
     z.strictObject({
       recording: z.looseObject({
         version: z.literal(1),
         id: z.string().min(1),
         events: z.array(z.unknown())
-      }).describe('Version 1 input recording. Extra fields are passed through to the editor.')
+      }).optional().describe('Version 1 DOM input recording for the open drawing.'),
+      tape: z.looseObject({ header: z.looseObject({ schema: z.literal('paint-intents') }), body: z.array(z.unknown()) })
+        .optional().describe('Inline paint-intents tape.'),
+      path: path.describe('Path to a paint-intents JSON file.'),
+      apply: z.boolean().optional().describe('Import the replayed drawing into the open editor. Defaults to true for tapes.')
+    }).refine(({ recording, tape, path }) => [recording, tape, path].filter(Boolean).length === 1, {
+      message: 'Supply one of recording, tape or path.'
     }),
-    (args, invoke) => invoke('replayRecording', [args.recording], 120_000)
+    replayPaintInput
   ),
   tool('paint_sessions', 'Lists connected Paint tabs. A sessionId filters the list.', z.strictObject({}),
     (_args, invoke) => invoke('sessions')),
@@ -236,6 +242,11 @@ export const devtoolsTools = [
     'paint_inject_fault', 'Triggers a native GPU fault or fails the next persisted settlement checkpoint.',
     z.strictObject({ fault: z.enum(['device-lost', 'renderer-error', 'storage-error']) }),
     (args, invoke) => invoke('injectFault', [args.fault])
+  ),
+  tool(
+    'paint_export_intents',
+    'Writes the current engine generation to a paint-intents JSON file and returns its path, size and input count.',
+    z.strictObject({ path, seed: z.number().int().min(0).max(0xffff_ffff).optional() }), exportPaintIntents
   ),
   tool(
     'paint_export_file',
