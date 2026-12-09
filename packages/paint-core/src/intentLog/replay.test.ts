@@ -59,7 +59,10 @@ it('captures normalized v1 ingress and replays identical tile bytes, idle work a
   const events: PaintConnectionEvent[] = [];
   const admitted: number[] = [];
   const source = createPaintRuntime(() => {}, () => {}, modules, {
-    clock: timeline.clock,
+    clock: {
+      ...timeline.clock,
+      setTimeout: (run, delay) => timeline.clock.setTimeout(run, delay === 16 ? 19 : delay)
+    },
     postEnvelope: ({ payload }) => events.push(payload),
     onAdmission: ({ seq }) => admitted.push(seq)
   });
@@ -88,8 +91,8 @@ it('captures normalized v1 ingress and replays identical tile bytes, idle work a
     begin(3);
     await next(() => calls.length === 1);
     await probe('active', { kind: 'settle', persisted: false });
-    await timeline.advanceTo(16_000);
-    expect(calls[0]?.idle).toEqual([16]);
+    await timeline.advanceTo(19_000);
+    expect(calls[0]?.idle).toEqual([19]);
     send({ type: 'end' });
 
     send({ type: 'layer', action: { type: 'add' } });

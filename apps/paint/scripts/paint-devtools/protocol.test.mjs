@@ -63,6 +63,7 @@ test('initialize, tools/list, and ping', async () => {
     'paint_read_composed',
     'paint_last_receipt',
     'paint_inject_fault',
+    'paint_export_intents',
     'paint_export_file',
     'paint_load_file',
     'paint_execution_mode',
@@ -181,6 +182,9 @@ test('tool failures are isError results and recordings keep unknown fields', asy
       if (method === 'replayRecording') {
         return args[0];
       }
+      if (method === 'replayIntents') {
+        return args;
+      }
 
       throw new Error('Paint dev server not reachable at http://127.0.0.1:3030; start it with pnpm --filter @app-game/paint dev');
     }
@@ -200,6 +204,19 @@ test('tool failures are isError results and recordings keep unknown fields', asy
     }
   });
   assert.equal(JSON.parse(replayed.result.content[0].text).note, 'kept');
+
+  const tape = { header: { schema: 'paint-intents', version: 1, seed: 4 }, body: [] };
+  const result = await session.handle({
+    jsonrpc: '2.0', id: 4, method: 'tools/call',
+    params: { name: 'paint_replay', arguments: { tape, apply: false } }
+  });
+  assert.deepEqual(JSON.parse(result.result.content[0].text), [tape, { apply: false }]);
+
+  const ambiguous = await session.handle({
+    jsonrpc: '2.0', id: 5, method: 'tools/call',
+    params: { name: 'paint_replay', arguments: { tape, path: 'recording.json' } }
+  });
+  assert.equal(ambiguous.error.code, -32602);
 });
 
 test('newline and Content-Length frames round-trip, including parse errors', async () => {

@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { decodePaintInput, decodePaintOutput, encodePaintInput, encodePaintOutput } from './envelope';
+import { filterPaintSamples } from './validate';
 
 it('routes shared wire tags by action and keeps binary payloads intact', () => {
   const stats = encodePaintInput({ type: 'brush-resources', requestId: 'stats', action: 'stats' }, 1, 2);
@@ -22,10 +23,20 @@ it('routes shared wire tags by action and keeps binary payloads intact', () => {
 it('rejects malformed input before coalescing or invoking an unregistered observer', () => {
   const input = { type: 'samples', samples: [{ x: 0, y: -10, pressure: 1, time: 20, tiltY: 30 }] } as const;
   expect(decodePaintInput(input, () => false)).toEqual({ command: input });
-  expect(decodePaintInput({ ...input, predicted: [{ ...input.samples[0], tiltX: NaN }] }, () => false)).toBeUndefined();
+  expect(decodePaintInput({ ...input, predicted: 20 }, () => false)).toBeUndefined();
   expect(decodePaintInput({ type: 'selection', action: 'cut', layerId: 'x', revision: '2' }, () => false)).toBeUndefined();
   expect(decodePaintInput({ type: 'layer', action: { type: 'update', id: 'x', patch: { visible: null } } }, () => false)).toBeUndefined();
   expect(decodePaintInput({ type: 'layer-thumbnails', size: 48 }, () => false)).toBeUndefined();
   expect(decodePaintInput({ type: 'layer-thumbnails', size: NaN }, () => true)).toBeUndefined();
   expect(decodePaintInput({ type: 'layer-thumbnails', size: 48 }, () => true)).toBeDefined();
+});
+
+it('retains an admitted sample packet while dropping a malformed prediction', () => {
+  const samples = [{ x: 0, y: -10, pressure: 1, time: 20, tiltY: 30 }];
+  const packet = encodePaintInput({ type: 'samples', samples, predicted: [{ ...samples[0]!, tiltX: NaN }] }, 3, 2);
+  const input = decodePaintInput(packet, () => false);
+  expect(input).toMatchObject({ generation: 3, seq: 2 });
+  const counts: number[] = [];
+  expect(filterPaintSamples(input!.command, (count) => counts.push(count))).toEqual({ type: 'samples', samples, predicted: [] });
+  expect(counts).toEqual([1]);
 });

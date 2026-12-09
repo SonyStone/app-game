@@ -3,13 +3,13 @@ import { createBrushResources } from '@app-game/abr-paint/resources';
 import { createMemoryStorage } from '@app-game/paint-core/composition/memoryStorage';
 import { createDocument, TILE_BYTES } from '@app-game/paint-core/document';
 import { createPaintRuntime } from '@app-game/paint-core/paintRuntime';
-import { encodePaintInput, type EditReceipt, type PaintRuntimeCommand } from '@app-game/paint-core/protocol';
+import { encodePaintInput, type EditReceipt, type PaintEvent, type PaintRuntimeCommand } from '@app-game/paint-core/protocol';
 import { render } from '@solidjs/web';
-import { ok } from 'neverthrow';
+import { err, ok } from 'neverthrow';
 import { createSignal, flush } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createRendererDouble } from '../../../../../packages/paint-core/tests/fixtures/rendererDouble';
-import { createEngineRpc } from '../engine/createEngineRpc';
+import { engineError } from '../../shared/errors';
 import { createLocalUndo } from './createLocalUndo';
 import { localUndoEdit, type LocalUndoCommand, type LocalUndoReply } from './localUndoEdit';
 
@@ -99,11 +99,12 @@ it('uses real runtime acceptance to close a Local Undo preview before its caller
   drawing.commit([{ layerId: drawing.activeId, key: '0,0', before: undefined, after: new Uint8Array(TILE_BYTES).fill(255) }]);
   const host = document.body.appendChild(document.createElement('div'));
   const canvas = host.appendChild(document.createElement('canvas'));
-  const engineError = vi.fn();
+  const onError = vi.fn();
   const accepted = vi.fn();
   const received = vi.fn();
   let localUndo!: ReturnType<typeof createLocalUndo>;
-  let rpc!: ReturnType<typeof createEngineRpc<{ edit: unknown }>>;
+  let acceptPreview: ((opId: number) => void) | undefined;
+  let reply: ((result: Extract<PaintEvent, { type: 'edited' }>['result']) => void) | undefined;
   let receipt: ((receipt: EditReceipt) => void) | undefined;
   let ready = false;
   let seq = 0;
@@ -126,18 +127,17 @@ it('uses real runtime acceptance to close a Local Undo preview before its caller
       } else if (payload.type === 'receipt' && payload.lifecycle.milestone === 'accepted' &&
           payload.lifecycle.preview && payload.lifecycle.requestId !== undefined) {
         accepted(payload.lifecycle.opId);
-        rpc.receivePreview(payload.lifecycle.requestId, payload.lifecycle.opId);
+        acceptPreview?.(payload.lifecycle.opId);
       } else if (payload.type === 'edited') {
         replyOpId = payload.previewOpId;
         received(payload.result);
-        rpc.receive(payload.requestId, payload.result);
+        reply?.(payload.result);
       }
     }
   });
   const send = (command: PaintRuntimeCommand) => runtime.receive(encodePaintInput(command, 1, ++seq));
   const engineSession = {};
   dispose = render(() => {
-    rpc = createEngineRpc({ timeoutMs: 5_000 });
     localUndo = createLocalUndo({
       active: () => true,
       canStart: () => true,
@@ -146,14 +146,15 @@ it('uses real runtime acceptance to close a Local Undo preview before its caller
         receipt = listener;
         return () => { receipt = undefined; };
       },
-      onError: engineError,
+      onError,
       async run(command, onPreviewAccepted) {
-        const result = await rpc.request('edit', (requestId) => {
-          send({ ...command, requestId });
-          return ok();
-        }, { onPreviewAccepted });
+        acceptPreview = onPreviewAccepted;
+        const result = await new Promise<Extract<PaintEvent, { type: 'edited' }>['result']>((resolve) => {
+          reply = resolve;
+          send({ ...command, requestId: 'local-undo' });
+        });
         await held;
-        return Object.assign(result, { previewOpId: replyOpId });
+        return Object.assign(result.ok ? ok(result.value) : err(engineError('failed', result.error)), { previewOpId: replyOpId });
       }
     });
     return <div />;
@@ -178,7 +179,7 @@ it('uses real runtime acceptance to close a Local Undo preview before its caller
     release();
     await settle();
     expect(localUndo.shown()).toBeUndefined();
-    expect(engineError).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
   } finally {
     release();
     await runtime.terminate();
