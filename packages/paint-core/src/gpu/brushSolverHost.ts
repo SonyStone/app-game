@@ -2,7 +2,7 @@ import { isEmptyPackedTile } from '../tilePixels';
 import type { BrushSolverHost } from './brushSolver';
 import type { createDisplayCache } from './displayCache';
 import type { PaintBounds } from './paintBounds';
-import type { RendererComparisons } from './renderer';
+import type { RendererComparisons } from './rendererAssembly';
 import type { StrokeClip } from './strokeClip';
 import type { StrokeRaster } from './strokeRaster';
 import type { StrokeData } from './strokeState';
@@ -26,7 +26,8 @@ export function createBrushSolverHost(deps: {
   onPaintProgress: (() => Promise<void>) | undefined;
   comparisons: RendererComparisons;
 }): Omit<BrushSolverHost, 'capture'> {
-  const { stroke, residency, displayCache, raster, comparisons } = deps;
+  const { stroke, residency, displayCache, raster } = deps;
+  const comparisons = Object.freeze({ ...deps.comparisons });
 
   return {
     paint: raster.paint,

@@ -1,6 +1,7 @@
 import { attempt } from '../asyncResult';
 import type { Brush, Sample } from '../brush';
-import type { BrushEngine, BrushSession, BrushStrokeRenderer, PaintModules, PaintRenderer } from '../composition/contracts';
+import { brushStrokeRenderer } from '../composition/brushStrokeRenderer';
+import type { BrushEngine, BrushSession, PaintModules } from '../composition/contracts';
 import { createResourceSession } from '../composition/resourceSession';
 import { nodeShows, type Layer } from '../document';
 import { maskPlane } from '../gpu/maskPlane';
@@ -164,7 +165,7 @@ export function createStrokeService(
     const observedRenderer =
       paintDebugEnabled && debugEnabled?.()
         ? {
-            ...strokeRenderer,
+            ...brushStrokeRenderer(strokeRenderer),
             begin(
               layer: Parameters<typeof strokeRenderer.begin>[0],
               beginBrush: Parameters<typeof strokeRenderer.begin>[1],
@@ -494,24 +495,6 @@ export function createStrokeService(
       replacing = false;
     }
   }
-}
-
-/**
- * The engine's view of `renderer`: only the members of `BrushStrokeRenderer`, so an engine cannot reach residency,
- * targets or viewport operations even by widening the type. Selection clipping and LOD stay in this service.
- */
-function brushStrokeRenderer(renderer: PaintRenderer): BrushStrokeRenderer {
-  return {
-    supportsPaintRound: renderer.supportsPaintRound,
-    begin: renderer.begin,
-    paint: renderer.paint,
-    preview: renderer.preview,
-    finish: renderer.finish,
-    cancel: renderer.cancel,
-    readCommittedPixel: renderer.readCommittedPixel,
-    mixerCommand: renderer.mixerCommand,
-    loadMixerFromCanvas: renderer.loadMixerFromCanvas
-  };
 }
 
 /** Extracts the resolved tip resource ID from ABR raster settings when available (dev bridge only). */

@@ -198,7 +198,8 @@
         output.textContent = 'Measuring dense smudge…\n';
         try {
           await verifySmudgePerformance((message) => (output.textContent += message + '\n'), {
-            compareReference: true
+            compareReference: true,
+            present: true
           });
         } catch (error) {
           output.textContent += 'FAIL: ' + (error.stack ?? error);

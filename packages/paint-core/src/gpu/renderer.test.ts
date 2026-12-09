@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { createPaintRenderer, presentedSampleRect } from './renderer';
+import { createPaintRenderer } from './renderer';
+import { presentedSampleRect } from './rendererAssembly';
 
 const initFromDevice = vi.hoisted(() => vi.fn());
 vi.mock('typegpu', async (importOriginal) => {
