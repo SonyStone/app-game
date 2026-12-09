@@ -1,7 +1,8 @@
+import type { Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import type { PaintBreadcrumb } from '../../src/features/debug/paintBreadcrumbs';
 import { paintBlackboxSoFar, writePaintBlackbox } from './support/blackbox';
-import { expect, test, type PaintPage } from './support/fixtures';
+import { attachFailureBundle, expect, test, type PaintPage } from './support/fixtures';
 
 test('records console errors, page errors, failed requests, and worker messages', async ({ paint }, testInfo) => {
   const { page } = paint;
@@ -43,6 +44,19 @@ test('records console errors, page errors, failed requests, and worker messages'
   releaseObservedErrors(paint);
 });
 
+test('records the editor request and reply for a document hash', async ({ paint }) => {
+  await paint.goto();
+  const lastSeq = paintBlackboxSoFar(paint.page).breadcrumbs.at(-1)?.seq ?? 0;
+  await paint.page.evaluate(() => window.__paintDebug!.getDocumentHash());
+  await expect.poll(() => {
+    const { breadcrumbs, outstandingRequestIds } = paintBlackboxSoFar(paint.page);
+    const request = breadcrumbs.find((event) => event.seq > lastSeq && event.kind === 'request' && event.detail === 'document-hash');
+    return !!request?.requestId && breadcrumbs.some((event) =>
+      event.kind === 'reply' && event.requestId === request.requestId && event.seq > request.seq
+    ) && !outstandingRequestIds.includes(request.requestId);
+  }).toBe(true);
+});
+
 test('records breadcrumbs sent through the page sink', async ({ paint }, testInfo) => {
   const { page } = paint;
   await paint.goto();
@@ -51,6 +65,11 @@ test('records breadcrumbs sent through the page sink', async ({ paint }, testInf
     if (!sink) {
       throw new Error('missing __paintBreadcrumbSink');
     }
+
+    await sink({ seq: 1_000, t: 1_000, kind: 'request', requestId: 'blackbox-open', detail: 'open' });
+    await sink({ seq: 1_001, t: 1_001, kind: 'receipt', requestId: 'blackbox-open', detail: 'receipt' });
+    await sink({ seq: 1_002, t: 1_002, kind: 'request', requestId: 'blackbox-done', detail: 'done' });
+    await sink({ seq: 1_003, t: 1_003, kind: 'reply', requestId: 'blackbox-done', detail: 'done' });
 
     for (let seq = 0; seq < 520; seq += 1) {
       const event: PaintBreadcrumb = {
@@ -62,11 +81,6 @@ test('records breadcrumbs sent through the page sink', async ({ paint }, testInf
       };
       await sink(event);
     }
-
-    await sink({ seq: 1_000, t: 1_000, kind: 'request', requestId: 'blackbox-open', detail: 'open' });
-    await sink({ seq: 1_001, t: 1_001, kind: 'receipt', requestId: 'blackbox-open', detail: 'receipt' });
-    await sink({ seq: 1_002, t: 1_002, kind: 'request', requestId: 'blackbox-done', detail: 'done' });
-    await sink({ seq: 1_003, t: 1_003, kind: 'reply', requestId: 'blackbox-done', detail: 'done' });
   });
 
   const bundle = await writePaintBlackbox(page, testInfo);
@@ -103,29 +117,45 @@ test('writes a black box while the main thread is wedged', async ({ paint }, tes
       detail: 'blackbox-before-wedge'
     });
   });
-  const wedge = page.evaluate(() => {
-    const end = Date.now() + 8_000;
-    while (Date.now() < end) {
-      // Keep the main thread busy so a later page.evaluate cannot run.
+  const wedge = wedgeRenderer(page);
+  await wedge.started;
+
+  const started = performance.now();
+  const writing = attachFailureBundle(paint, testInfo);
+  await expect.poll(async () => {
+    const contents = await readFile(testInfo.outputPath('paint-blackbox.json'), 'utf8').catch(() => '');
+    return contents.includes('blackbox-before-wedge') && contents.includes('"evaluateTimedOut": false');
+  }, { timeout: 2_000 }).toBe(true);
+  await writing;
+  expect(performance.now() - started).toBeLessThan(10_000);
+
+  const bundle = JSON.parse(await readFile(testInfo.outputPath('paint-blackbox.json'), 'utf8'));
+  expect(bundle).toMatchObject({ evaluateTimedOut: true, snapshot: null });
+  expect(bundle.breadcrumbs).toContainEqual(expect.objectContaining({ detail: 'blackbox-before-wedge' }));
+  const failure = JSON.parse(await readFile(testInfo.outputPath('failure-bundle.json'), 'utf8'));
+  expect(failure.evaluateTimedOut).toBe(true);
+  await wedge.finished;
+});
+
+test('collects diagnostics after a test fails on a wedged renderer', async ({ paint }) => {
+  await wedgeRenderer(paint.page).started;
+  test.fail();
+  throw new Error('Deliberate failure while the renderer is wedged');
+});
+
+/** Signals Node from inside the renderer task so the test starts timing after the wedge begins. */
+function wedgeRenderer(page: Page) {
+  const started = page.waitForEvent('console', (entry) => entry.text() === 'wedged');
+  const finished = page.evaluate(() => {
+    console.log('wedged');
+    const end = performance.now() + 12_000;
+    while (performance.now() < end) {
+      // Keep evaluate and screenshot pending beyond the failure bundle deadline.
     }
   });
-  wedge.catch(() => {});
-  await new Promise((resolve) => setTimeout(resolve, 300));
-
-  const started = Date.now();
-  const bundle = await writePaintBlackbox(page, testInfo);
-  expect(Date.now() - started).toBeLessThan(6_000);
-  expect(bundle.evaluateTimedOut).toBe(true);
-  expect(bundle.snapshot).toBeNull();
-  expect(bundle.breadcrumbs.some((event) => event.detail === 'blackbox-before-wedge')).toBe(true);
-
-  const saved = JSON.parse(await readFile(testInfo.outputPath('paint-blackbox.json'), 'utf8')) as {
-    evaluateTimedOut: boolean;
-    breadcrumbs: { detail?: string }[];
-  };
-  expect(saved.evaluateTimedOut).toBe(true);
-  expect(saved.breadcrumbs.some((event) => event.detail === 'blackbox-before-wedge')).toBe(true);
-});
+  void finished.catch(() => {});
+  return { started, finished };
+}
 
 /** Drops errors from the end-of-test check. The black box keeps the copies it already wrote. */
 function releaseObservedErrors(paint: PaintPage) {

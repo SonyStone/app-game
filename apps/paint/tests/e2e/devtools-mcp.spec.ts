@@ -10,7 +10,7 @@ import type { PaintBreadcrumb } from '../../src/features/debug/paintBreadcrumbs'
 import type { PaintDebugState } from '../../src/features/debug/paintDebug';
 import type { PaintTrace, PaintTraceError } from '../../src/features/debug/paintTrace';
 import type { LegoUiActionResult, LegoUiHitTestResult, LegoUiState } from '../../src/variants/lego/debug/legoDebug';
-import { expect, test } from './support/fixtures';
+import { expect, observePaintPage, test } from './support/fixtures';
 
 const script = fileURLToPath(new URL('../../scripts/paint-devtools-mcp.mjs', import.meta.url));
 
@@ -266,10 +266,11 @@ test('reports real viewport pass resources and timestamps when the GPU can measu
   }
 });
 
-test('captures console, window, Solid, and renderer failures in the MCP trace', async ({ browser, baseURL }) => {
+test('captures console, window, Solid, and renderer failures in the MCP trace', async ({ browser, baseURL }, testInfo) => {
   // This page deliberately emits errors. Keep it independent of the fixture's unexpected-error assertions.
   const page = await browser.newPage({ baseURL });
   try {
+    await observePaintPage(page, testInfo);
     await page.goto('/');
     await page.waitForFunction(() => window.__paintDebug?.getState().ready);
     const mcp = await connectMcp(baseURL);
@@ -341,12 +342,12 @@ test('requires a sessionId when two tabs are connected', async ({ paint, baseURL
   }
 });
 
-test('streams breadcrumbs through the binding and bridge while page RPCs are hung', async ({ browser, baseURL }) => {
+test('streams breadcrumbs through the binding and bridge while page RPCs are hung', async ({ browser, baseURL }, testInfo) => {
   const page = await browser.newPage({ baseURL });
   const bound: PaintBreadcrumb[] = [];
   let mcp: Awaited<ReturnType<typeof connectMcp>> | undefined;
   try {
-    await page.exposeBinding('__paintBreadcrumbSink', (_source, event: PaintBreadcrumb) => { bound.push(event); });
+    await observePaintPage(page, testInfo, (event) => { bound.push(event); });
     await page.goto('/');
     await page.waitForFunction(() => window.__paintDebug?.getState().ready);
     const opened = await page.evaluate(() => window.__paintDebug!.waitSettled());

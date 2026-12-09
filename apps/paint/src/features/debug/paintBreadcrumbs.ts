@@ -19,7 +19,7 @@ declare global {
 }
 
 /**
- * Sends errors and requests before returning. Other events batch on a timer
+ * Sends requests, replies and errors before returning. Other events batch on a timer
  * and can be lost if the page hangs before it runs. A crash or transport
  * failure can still prevent delivery of a batch handed to the socket or sink.
  */
@@ -29,7 +29,7 @@ export function emitPaintBreadcrumb(event: Omit<PaintBreadcrumb, 'seq' | 't'>) {
   }
 
   batch.push({ seq: ++sequence, t: performance.now(), ...event, detail: event.detail?.slice(0, 512) });
-  if (event.kind === 'error' || event.kind === 'request') {
+  if (event.kind === 'error' || event.kind === 'request' || event.kind === 'reply') {
     flush();
   } else {
     pendingFlush ??= setTimeout(flush, 0);
