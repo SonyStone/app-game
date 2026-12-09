@@ -1,10 +1,8 @@
 import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import { createEffect, For, onCleanup, Show, useContext } from 'solid-js';
 import type { PaintSession } from '../../features/session';
-import type { Panel, Part, Point, Rect, Span } from './board';
+import type { Span } from './board';
 import { BoardSelectionOverlay, DiscardCapsule, EditBar } from './boardView/BoardEditChrome';
-import type { BoardViewMetrics, VisiblePanelEntry } from './boardView/boardGeometry';
-import type { BoardInteractionEvent, BoardInteractionResult, Drag, SpawnState } from './boardView/boardInteraction';
 import { BoardPanel } from './boardView/BoardPanel';
 import { createBoardInteraction } from './boardView/createBoardInteraction';
 import { DragGhost } from './boardView/DragGhost';
@@ -81,35 +79,30 @@ export function BoardView(props: {
     }
   );
 
+  const openLooksPopup = () => {
+    const id = interaction.sizable()?.part.id;
+    const scope = paintDebugEnabled ? interaction.debug?.layer() : undefined;
+    const element = id
+      ? ((scope ?? document).querySelector(`[data-part="${CSS.escape(id)}"]`) ??
+        document.querySelector(`[data-part="${CSS.escape(id)}"]`))
+      : undefined;
+    if (id && element && interaction.canChooseLooks()) {
+      props.onPopup(element, { kind: 'looks', id });
+      return true;
+    }
+
+    return false;
+  };
+
   props.ref?.({
     lift: interaction.liftExternalPart,
     place: interaction.placeExternalPart,
     carrying: () => interaction.lifted()?.carried === true,
-    ...(paintDebugEnabled
+    ...(paintDebugEnabled && interaction.debug
       ? {
           debug: {
-            visible: interaction.visible,
-            view: interaction.view,
-            overlay: interaction.overlay,
-            selection: interaction.selection,
-            boardSelectionRect: interaction.boardSelectionRect,
-            sizable: interaction.sizable,
-            spawn: interaction.spawn,
-            editBarPos: interaction.editBarPos,
-            editBarRect: interaction.editBarRect,
-            editBarSize: interaction.editBarSize,
-            boardSafeArea: interaction.boardSafeArea,
-            drag: interaction.drag,
-            isCarried: interaction.isCarried,
-            canChooseLooks: interaction.canChooseLooks,
-            dockAction: interaction.dockAction,
-            flashKit: interaction.flashKit,
-            band: interaction.band,
-            layer: interaction.layer,
-            editBar: interaction.editBar,
-            discardZone: interaction.discardZone,
-            dispatch: interaction.dispatch,
-            setSelected: interaction.setSelected
+            ...interaction.debug,
+            openLooksPopup
           }
         }
       : {})
@@ -128,14 +121,6 @@ export function BoardView(props: {
     }
 
     return undefined;
-  };
-
-  const openLooksPopup = () => {
-    const id = interaction.sizable()?.part.id;
-    const element = id ? document.querySelector(`[data-part="${CSS.escape(id)}"]`) : undefined;
-    if (id && element) {
-      props.onPopup(element, { kind: 'looks', id });
-    }
   };
 
   return (
@@ -303,27 +288,7 @@ export type BoardControls = {
 };
 
 /** Dev-only live accessors into `createBoardInteraction`, reading existing state without duplicating signals. */
-export type BoardDebugBridge = {
-  visible: () => readonly VisiblePanelEntry[];
-  view: () => BoardViewMetrics;
-  overlay: () => Point;
-  selection: () => ReadonlySet<string>;
-  boardSelectionRect: () => Rect | undefined;
-  sizable: () => { panel: Panel; part: Part } | undefined;
-  spawn: () => SpawnState | undefined;
-  editBarPos: () => Point | undefined;
-  editBarRect: () => Rect | undefined;
-  editBarSize: () => { width: number; height: number };
-  boardSafeArea: () => Rect;
-  drag: () => Drag | undefined;
-  isCarried: (id: string) => boolean;
-  canChooseLooks: () => boolean;
-  dockAction: () => 'dock' | 'undock' | undefined;
-  flashKit: () => string | undefined;
-  band: () => Rect | undefined;
-  layer: () => HTMLElement | undefined;
-  editBar: () => HTMLElement | undefined;
-  discardZone: () => HTMLElement | undefined;
-  dispatch: (event: BoardInteractionEvent) => BoardInteractionResult;
-  setSelected: (ids: ReadonlySet<string>) => void;
+export type BoardDebugBridge = NonNullable<ReturnType<typeof createBoardInteraction>['debug']> & {
+  /** Opens the Look chooser popup for the single selected look-capable part, matching `SelectionBar`'s Look button. */
+  openLooksPopup: () => boolean;
 };

@@ -1,3 +1,4 @@
+import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createElementSize } from '@solid-primitives/resize-observer';
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js';
@@ -471,30 +472,32 @@ export function createBoardInteraction(options: BoardInteractionOptions) {
     flashTimer = setTimeout(() => setFlashKit(undefined), flashTime);
   }
 
+  const panelDrag = () => {
+    const current = drag();
+    return current?.type === 'panel' ? current : undefined;
+  };
+  const band = () => activeBandRect(drag());
+  const boardSelectionRect = () => (lifted() ? undefined : selectionRect(visible(), selection(), grid.pitch()));
+  const dockAction = () => dockActionForPanel(options.board.board(), wholeSelected(), view(), grid.pitch(), partStretch);
+  const canChooseLooks = () => {
+    const found = sizable();
+    return found !== undefined && !found.part[partData]?.invalid && partLooks(found.part.kind) !== undefined;
+  };
+  const isCarried = (id: string) => isPartCarried(drag(), id);
+
   return {
     /** Ref for the board layer, whose page position `view` reads. */
     setLayer,
-    /** The mounted board layer element, if any. */
-    layer,
     /** Ref for the discard capsule, over which a drop puts parts away. */
     setDiscardZone,
-    /** The mounted discard capsule element, if any. */
-    discardZone,
     /** Ref for the floating Edit bar, whose measured size keeps it inside the view. */
     setEditBar,
-    /** The mounted Edit bar element, if any. */
-    editBar,
-    /** Current Edit bar footprint in CSS pixels (measured or fallback). */
-    editBarSize,
     /** The active drag of a part, panel, resize handle or selection band. */
     drag,
     /** The active part drag, if a part or block is lifted. */
     lifted,
     /** The active panel drag, if a panel is moved. */
-    panelDrag: () => {
-      const current = drag();
-      return current?.type === 'panel' ? current : undefined;
-    },
+    panelDrag,
     /** The panels shown with the active drag's preview, where they show. */
     visible,
     /** The board area panels leave free, which the selection bar keeps to. */
@@ -504,7 +507,7 @@ export function createBoardInteraction(options: BoardInteractionOptions) {
       () => new Set(options.board.board().panels.flatMap((panel) => panel.parts.map((part) => currentKind(part.kind))))
     ),
     /** The selection band in view pixels while one is dragged. */
-    band: () => activeBandRect(drag()),
+    band,
     /** The selected parts, including those a dragged band touches. */
     selection,
     /** The one selected part and its panel, which shows resize handles, while nothing is dragged. */
@@ -515,7 +518,7 @@ export function createBoardInteraction(options: BoardInteractionOptions) {
       return found && joinsAttribute(partJoins(found.panel.parts, partGroup).get(found.part.id));
     },
     /** The outline around the selection in view pixels, hidden while a part is lifted. */
-    boardSelectionRect: () => (lifted() ? undefined : selectionRect(visible(), selection(), grid.pitch())),
+    boardSelectionRect,
     /** The swatches whose panels are open: the open one and the folders it lies in. */
     chain,
     /** The panel a drag waits to merge into. */
@@ -540,18 +543,15 @@ export function createBoardInteraction(options: BoardInteractionOptions) {
     /** The kit lit for a moment after the selection was kept as, or matched, it. */
     flashKit,
     /** Whether the selection bar offers to dock or undock the wholly selected panel. */
-    dockAction: () => dockActionForPanel(options.board.board(), wholeSelected(), view(), grid.pitch(), partStretch),
+    dockAction,
     /** Whether the sizable part has looks to choose from. */
-    canChooseLooks: () => {
-      const found = sizable();
-      return found !== undefined && !found.part[partData]?.invalid && partLooks(found.part.kind) !== undefined;
-    },
+    canChooseLooks,
     /** The view's size and where the board lies on the page. */
     view,
     /** Where the overlay layer holding the ghost, Edit bar and menus starts on the page. */
     overlay,
     /** Whether part `id` is carried and shows only as its landing slot. */
-    isCarried: (id: string) => isPartCarried(drag(), id),
+    isCarried,
     /** Whether a drop at page `point` would land on the discard capsule. */
     isPointOverDiscard: (point: Point) =>
       isOverDiscard(point, drag(), options.editing(), options.catalog() !== undefined, discardRect()),
@@ -662,10 +662,36 @@ export function createBoardInteraction(options: BoardInteractionOptions) {
         dispatch({ type: 'toggle-dock', panelId: host.id });
       }
     },
-    /** Dispatches an event through `reduceBoardInteraction` and executes its host effects. */
-    dispatch,
-    /** Replaces the edit-mode selected part ids directly. */
-    setSelected
+    /** Dev-only live board inspection accessors and reducer dispatch; omitted in production builds. */
+    ...(paintDebugEnabled
+      ? {
+          debug: {
+            shown,
+            visible,
+            view,
+            overlay,
+            selection,
+            boardSelectionRect,
+            sizable,
+            spawn,
+            editBarPos,
+            editBarSize,
+            boardSafeArea,
+            drag,
+            isBusy: () => untrack(drag) !== undefined || press !== undefined || editBarDrag !== undefined,
+            isCarried,
+            canChooseLooks,
+            dockAction,
+            flashKit,
+            band,
+            layer,
+            editBar,
+            discardZone,
+            dispatch,
+            setSelected
+          }
+        }
+      : {})
   };
 }
 

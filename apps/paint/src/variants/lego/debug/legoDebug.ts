@@ -4,20 +4,13 @@ import type { ExecutionMode } from '../../../features/engine/openPaintTransport'
 import type { PaintSession } from '../../../features/session';
 import {
   cellGap,
-  dockedRoom,
   findPart,
   freeSpot,
   maxSpan,
-  newId,
-  panelFrame,
+  ownedPanel,
   panelPadding,
   partData,
   partsBounds,
-  pinPanels,
-  placePart,
-  pruneOwned,
-  putPanel,
-  replacePanel,
   safeArea,
   type Board,
   type Cell,
@@ -35,16 +28,202 @@ import {
   type BoardViewMetrics,
   type VisiblePanelEntry
 } from '../boardView/boardGeometry';
-import { pinnedOrigins, type Drag } from '../boardView/boardInteraction';
+import {
+  pinnedOrigins,
+  tapDistance,
+  type BoardInteractionEvent,
+  type BoardInteractionResult,
+  type Drag
+} from '../boardView/boardInteraction';
 import type { BoardControls, BoardDebugBridge } from '../BoardView';
 import { partJoins, type Joins } from '../fusion';
 import { plateRadius, type createGrid } from '../grid';
-import { unpackKit, type createKits } from '../kits';
-import { kindLabel, lookOf, partDefaultSpan, partDefinition, partGroup, partLooks, partStretch } from '../parts';
+import type { createKits } from '../kits';
+import { kindLabel, lookOf, partDefaultSpan, partDefinition, partGroup, partStretch } from '../parts';
 import type { Popup } from '../parts/definition';
 import type { CatalogTarget } from '../PartsTray';
-import { canDropParts, openChain, visiblePanels } from '../windows';
+import { openChain, visiblePanels } from '../windows';
 import type { WorkspaceId, Workspaces } from '../workspaces';
+
+declare global {
+  var __paintLegoDebug: LegoDebugApi | undefined;
+}
+
+/**
+ * Installs the dev-only LEGO UI introspection surface on `globalThis.__paintLegoDebug` under the current Solid
+ * owner, maintaining a stack of live studio mounts so disposing a newer mount restores the previous active studio.
+ * Creates no signals or effects; all reads execute inside `untrack(..., false)`.
+ */
+export function installLegoDebugSurface(host: LegoDebugHost): LegoDebugApi {
+  let disposed = false;
+  const lifetime = new AbortController();
+
+  const api: LegoDebugApi = {
+    getUiState,
+    hitTest,
+    act
+  };
+
+  installedSurfaces.push(api);
+  globalThis.__paintLegoDebug = api;
+  onCleanup(() => {
+    disposed = true;
+    lifetime.abort(new Error('The LEGO debug surface was disposed.'));
+    const index = installedSurfaces.lastIndexOf(api);
+    if (index !== -1) {
+      installedSurfaces.splice(index, 1);
+    }
+
+    if (globalThis.__paintLegoDebug === api) {
+      const previous = installedSurfaces.at(-1);
+      if (previous) {
+        globalThis.__paintLegoDebug = previous;
+      } else {
+        delete globalThis.__paintLegoDebug;
+      }
+    }
+  });
+
+  return api;
+
+  function getUiState(): LegoUiState {
+    return untrack(() => buildUiState(host), false);
+  }
+
+  function hitTest(point: Point): LegoUiHitTestResult {
+    return untrack(() => performHitTest(host, point), false);
+  }
+
+  async function act(action: LegoUiAction): Promise<LegoUiActionResult> {
+    if (disposed) {
+      return { ok: false, error: { code: 'disposed', message: 'The LEGO debug surface has been disposed.' } };
+    }
+
+    if (!action || typeof action !== 'object' || typeof (action as { type?: unknown }).type !== 'string') {
+      return {
+        ok: false,
+        error: { code: 'invalid_action', message: 'Action must be an object with a string `type`.' },
+        state: getUiState()
+      };
+    }
+
+    const outcome = await untrack(() => executeAction(host, action), false);
+    if (!outcome.ok) {
+      return {
+        ok: false,
+        error: outcome.error,
+        state: disposed ? undefined : getUiState()
+      };
+    }
+
+    const settled = await settleAction(host, outcome.waitForReady, lifetime.signal);
+    if (disposed) {
+      return { ok: false, error: { code: 'disposed', message: 'The LEGO debug surface was disposed during action.' } };
+    }
+
+    return {
+      ok: true,
+      settled,
+      state: getUiState(),
+      ...(outcome.createdPartId !== undefined ? { createdPartId: outcome.createdPartId } : {}),
+      ...(outcome.createdPanelId !== undefined ? { createdPanelId: outcome.createdPanelId } : {})
+    };
+  }
+}
+
+/** Dev-only LEGO UI introspection and action surface registered on `globalThis.__paintLegoDebug`. */
+export type LegoDebugApi = {
+  /** Returns an untracked, JSON-serializable snapshot of the live LEGO board, parts, workspace, and overlays. */
+  getUiState(): LegoUiState;
+  /**
+   * Returns the topmost overlay, part, panel, or board area at client coordinate `{ x, y }` with local coordinates.
+   *
+   * In a real browser with laid-out DOM, hit order comes directly from `document.elementsFromPoint` mapped back via
+   * `data-lego-overlay`, modal dialog labels, `data-part`, and `data-panel`. In headless DOM environments without
+   * layout (such as jsdom), it falls back to geometric hit-testing over overlays (in modal stack and z-index order)
+   * and visible panels (in CSS z-index and paint order).
+   */
+  hitTest(point: Point): LegoUiHitTestResult;
+  /**
+   * Runs one UI action through the same operator, reducer, or host opener a user uses, refusing unreachable states
+   * with a typed error instead of bypassing UI rules.
+   *
+   * Overlay open/close and edit-mode actions await DOM mount/unmount readiness (including lazy ABR viewer content) and
+   * report `settled: 'ready'`; board layout mutations flush Solid and await one animation frame, reporting
+   * `settled: 'layout'` while CSS transitions (such as `.part`'s 120 ms slide) may still be animating.
+   */
+  act(action: LegoUiAction): Promise<LegoUiActionResult>;
+};
+
+/** Modal dialog identifiers tracked in bottom-to-top browser top-layer order. */
+export type LegoModalName = 'catalog' | 'abrViewer' | 'brushStudio';
+
+/** Live studio state accessors and callbacks supplied by `LegoStudio` to `installLegoDebugSurface`. */
+export type LegoDebugHost = {
+  session: Pick<PaintSession, 'size' | 'library' | 'developer' | 'engine' | 'operators'>;
+  workspaces: Pick<Workspaces, 'list' | 'active' | 'board' | 'edited'>;
+  grid: ReturnType<typeof createGrid>;
+  kits: Pick<ReturnType<typeof createKits>, 'findSame'>;
+  boardControls: () => BoardControls | undefined;
+  editing: () => boolean;
+  exitEdit: () => void;
+  catalog: () => CatalogTarget | undefined;
+  openCatalog: (target: CatalogTarget) => void;
+  closeCatalog: () => void;
+  openPanel: () => string | undefined;
+  setOpenPanel: (owner: string | undefined) => void;
+  popup: () => { popup: Popup; rect: DOMRect } | undefined;
+  setPopup: (next: { popup: Popup; rect: DOMRect } | undefined) => void;
+  popupElement: () => HTMLElement | undefined;
+  popupPlace: () => Point | undefined;
+  popupSize: { readonly width: number | null; readonly height: number | null };
+  studioOpen: () => boolean;
+  studioOnPen: () => boolean;
+  penMeasuring: () => boolean;
+  closeStudio: () => void;
+  abrViewer: () => 'open' | 'closed' | undefined;
+  closeAbrViewer: () => void;
+  /** Currently open modal dialogs in bottom-to-top stacking order. */
+  modalOrder: () => readonly LegoModalName[];
+  /** Runs the studio's Escape / Back close chain, returning whether an overlay or mode was closed. */
+  closeTopmostOverlay: () => boolean;
+};
+
+/** JSON-serializable snapshot of the live LEGO studio UI. */
+export type LegoUiState = {
+  board: LegoUiBoardGeometry;
+  panels: LegoUiPanel[];
+  parts: LegoUiPart[];
+  workspace: {
+    id: WorkspaceId;
+    name: string;
+    edited: boolean;
+    available: { id: WorkspaceId; name: string; edited: boolean }[];
+  };
+  editing: boolean;
+  overlays: LegoUiOverlay[];
+  selection: {
+    partIds: string[];
+    rect: LegoUiRect | null;
+    sizablePartId: string | null;
+    openPanelOwner: string | null;
+  };
+  focus: {
+    activeElement: {
+      tag: string;
+      role: string | null;
+      ariaLabel: string | null;
+      partId: string | null;
+    } | null;
+  };
+  theme: {
+    name: string;
+    colorScheme: 'light' | 'dark';
+    faceMode: FaceMode;
+    plateRadius: number;
+  };
+  executionMode: ExecutionMode | null;
+};
 
 /** Rectangle in client CSS pixels. */
 export type LegoUiRect = {
@@ -136,48 +315,12 @@ export type LegoUiOverlayType =
   | 'abrViewer'
   | 'brushStudio';
 
-/** Open overlay descriptor in bottom-to-top paint order. */
+/** Open overlay descriptor in bottom-to-top stacking order. */
 export type LegoUiOverlay = {
   name: LegoUiOverlayType;
   kind: 'bar' | 'menu' | 'popup' | 'modal';
   rect: LegoUiRect | null;
   props: Record<string, unknown>;
-};
-
-/** JSON-serializable snapshot of the live LEGO studio UI. */
-export type LegoUiState = {
-  board: LegoUiBoardGeometry;
-  panels: LegoUiPanel[];
-  parts: LegoUiPart[];
-  workspace: {
-    id: WorkspaceId;
-    name: string;
-    edited: boolean;
-    available: { id: WorkspaceId; name: string; edited: boolean }[];
-  };
-  editing: boolean;
-  overlays: LegoUiOverlay[];
-  selection: {
-    partIds: string[];
-    rect: LegoUiRect | null;
-    sizablePartId: string | null;
-    openPanelOwner: string | null;
-  };
-  focus: {
-    activeElement: {
-      tag: string;
-      role: string | null;
-      ariaLabel: string | null;
-      partId: string | null;
-    } | null;
-  };
-  theme: {
-    name: string;
-    colorScheme: 'light' | 'dark';
-    faceMode: FaceMode;
-    plateRadius: number;
-  };
-  executionMode: ExecutionMode | null;
 };
 
 /** Result of hit-testing a client coordinate `{ x, y }` against overlays, parts, panels, and the board. */
@@ -243,7 +386,7 @@ export type LegoUiAction =
       target?: CatalogTarget;
       /** Anchor point in client CSS pixels when opening `spawnMenu`. Defaults to the center of `safeArea`. */
       at?: Point;
-      /** Target part id when opening a look chooser (`popup`) or swatch folder (`swatchPanel`). */
+      /** Target part id when opening a look chooser (`popup`), part popup, or swatch folder (`swatchPanel`). */
       partId?: string;
       /** Target part kind when opening a part `popup` (e.g. `'action:brushes'`, `'action:file'`). */
       partKind?: string;
@@ -254,7 +397,7 @@ export type LegoUiAction =
     }
   | {
       type: 'closeOverlay';
-      /** Overlay to close; omit to close the topmost open overlay (same as Escape / Back). */
+      /** Overlay to close; omit to close the actual topmost open overlay (same as Escape / Back). */
       overlay?: LegoUiOverlayName;
     }
   | {
@@ -265,7 +408,7 @@ export type LegoUiAction =
       type: 'selectPart';
       /** Part id to select, or `null` to clear selection. */
       partId: string | null;
-      /** Optional multiple part ids to select together (overrides `partId` when supplied). */
+      /** Optional multiple visible part ids to select together (overrides `partId` when supplied). */
       partIds?: readonly string[];
     }
   | {
@@ -275,7 +418,7 @@ export type LegoUiAction =
       cell: Cell;
       /** Optional destination panel id; defaults to the part's current panel. */
       panelId?: string;
-      /** Optional new span applied along with the move. */
+      /** Optional new span applied after the move when the part is eligible to resize. */
       span?: Span;
     }
   | {
@@ -289,7 +432,7 @@ export type LegoUiAction =
       kind: string;
       /** Optional span; defaults to `partDefaultSpan(kind)`. */
       span?: Span;
-      /** Optional destination panel id; omit to place on a new panel at `freeSpot`. */
+      /** Optional destination visible panel id; omit to place on a new panel at `freeSpot`. */
       panelId?: string;
       /** Target cell when `panelId` is specified; defaults to `{ column: 0, row: 0 }`. */
       cell?: Cell;
@@ -303,7 +446,7 @@ export type LegoUiAction =
       workspaceId: WorkspaceId;
     };
 
-/** Typed error codes returned by `act()` for invalid, unknown, or disallowed actions. */
+/** Typed error codes returned by `act()` for invalid, unknown, busy, or disallowed actions. */
 export type LegoUiErrorCode =
   | 'unknown_action'
   | 'invalid_action'
@@ -312,6 +455,7 @@ export type LegoUiErrorCode =
   | 'unknown_panel'
   | 'unknown_kind'
   | 'unknown_workspace'
+  | 'busy'
   | 'precondition_failed'
   | 'disposed';
 
@@ -321,10 +465,14 @@ export type LegoUiActionError = {
   message: string;
 };
 
-/** Result returned by `act()` after flushing Solid updates and waiting one frame to settle. */
+/** Readiness level reached when `act()` resolves: `'ready'` for awaited overlay DOM readiness, `'layout'` for one committed frame. */
+export type LegoUiSettledMode = 'ready' | 'layout';
+
+/** Result returned by `act()` after flushing Solid updates and settling. */
 export type LegoUiActionResult =
   | {
       ok: true;
+      settled: LegoUiSettledMode;
       state: LegoUiState;
       createdPartId?: string;
       createdPanelId?: string;
@@ -335,126 +483,19 @@ export type LegoUiActionResult =
       state?: LegoUiState;
     };
 
-/** Dev-only LEGO UI introspection and action surface registered on `globalThis.__paintLegoDebug`. */
-export type LegoDebugApi = {
-  /** Returns an untracked, JSON-serializable snapshot of the live LEGO board, parts, workspace, and overlays. */
-  getUiState(): LegoUiState;
-  /** Returns the topmost overlay, part, panel, or board area at client coordinate `{ x, y }` with local coordinates. */
-  hitTest(point: Point): LegoUiHitTestResult;
-  /**
-   * Runs one UI action through the same operator, reducer, or host path a user uses.
-   * Flushes Solid's reactive queue and awaits one animation frame (or a microtask when `requestAnimationFrame` is
-   * absent) before reading and returning the settled `getUiState()`. CSS transitions (such as `.part`'s 120 ms slide)
-   * may still be animating while `getUiState()` reports the committed target layout.
-   */
-  act(action: LegoUiAction): Promise<LegoUiActionResult>;
+type BoardLayoutSnapshot = {
+  debug: BoardDebugBridge | undefined;
+  board: Board;
+  editing: boolean;
+  openPanelOwner: string | undefined;
+  cellSize: number;
+  pitch: number;
+  view: BoardViewMetrics;
+  overlayOrigin: Point;
+  visible: readonly VisiblePanelEntry[];
+  area: Rect;
+  drag: Drag | undefined;
 };
-
-/** Live studio state accessors and callbacks supplied by `LegoStudio` to `installLegoDebugSurface`. */
-export type LegoDebugHost = {
-  session: Pick<PaintSession, 'size' | 'library' | 'developer' | 'engine' | 'operators'>;
-  workspaces: Pick<Workspaces, 'list' | 'active' | 'board' | 'edited'>;
-  grid: ReturnType<typeof createGrid>;
-  kits: Pick<ReturnType<typeof createKits>, 'findSame'>;
-  boardControls: () => BoardControls | undefined;
-  editing: () => boolean;
-  exitEdit: () => void;
-  catalog: () => CatalogTarget | undefined;
-  openCatalog: (target: CatalogTarget) => void;
-  closeCatalog: () => void;
-  openPanel: () => string | undefined;
-  setOpenPanel: (owner: string | undefined) => void;
-  popup: () => { popup: Popup; rect: DOMRect } | undefined;
-  setPopup: (next: { popup: Popup; rect: DOMRect } | undefined) => void;
-  popupElement: () => HTMLElement | undefined;
-  popupPlace: () => Point | undefined;
-  popupSize: { readonly width: number | null; readonly height: number | null };
-  studioOpen: () => boolean;
-  studioOnPen: () => boolean;
-  penMeasuring: () => boolean;
-  closeStudio: () => void;
-  abrViewer: () => 'open' | 'closed' | undefined;
-  closeAbrViewer: () => void;
-  /** Runs the studio's Escape / Back close chain, returning whether an overlay or mode was closed. */
-  closeTopmostOverlay: () => boolean;
-};
-
-declare global {
-  var __paintLegoDebug: LegoDebugApi | undefined;
-}
-
-/**
- * Installs the dev-only LEGO UI introspection surface on `globalThis.__paintLegoDebug` under the current Solid
- * owner, and removes it on disposal. Creates no signals or effects; all reads execute inside `untrack(..., false)`.
- */
-export function installLegoDebugSurface(host: LegoDebugHost): LegoDebugApi {
-  let disposed = false;
-  const lifetime = new AbortController();
-
-  const api: LegoDebugApi = {
-    getUiState,
-    hitTest,
-    act
-  };
-
-  globalThis.__paintLegoDebug = api;
-  onCleanup(() => {
-    disposed = true;
-    lifetime.abort(new Error('The LEGO debug surface was disposed.'));
-    if (globalThis.__paintLegoDebug === api) {
-      delete globalThis.__paintLegoDebug;
-    }
-  });
-
-  return api;
-
-  function getUiState(): LegoUiState {
-    return untrack(() => buildUiState(host), false);
-  }
-
-  function hitTest(point: Point): LegoUiHitTestResult {
-    return untrack(() => performHitTest(host, point), false);
-  }
-
-  async function act(action: LegoUiAction): Promise<LegoUiActionResult> {
-    if (disposed) {
-      return { ok: false, error: { code: 'disposed', message: 'The LEGO debug surface has been disposed.' } };
-    }
-
-    if (!action || typeof action !== 'object' || typeof (action as { type?: unknown }).type !== 'string') {
-      return {
-        ok: false,
-        error: { code: 'invalid_action', message: 'Action must be an object with a string `type`.' },
-        state: getUiState()
-      };
-    }
-
-    const outcome = await untrack(() => executeAction(host, action), false);
-    if (!outcome.ok) {
-      return {
-        ok: false,
-        error: outcome.error,
-        state: disposed ? undefined : getUiState()
-      };
-    }
-
-    await settleUi(lifetime.signal);
-    if (disposed) {
-      return { ok: false, error: { code: 'disposed', message: 'The LEGO debug surface was disposed during action.' } };
-    }
-
-    return {
-      ok: true,
-      state: getUiState(),
-      ...(outcome.createdPartId !== undefined ? { createdPartId: outcome.createdPartId } : {}),
-      ...(outcome.createdPanelId !== undefined ? { createdPanelId: outcome.createdPanelId } : {})
-    };
-  }
-}
-
-type ActionExecutionOutcome =
-  | { ok: true; createdPartId?: string; createdPanelId?: string }
-  | { ok: false; error: LegoUiActionError };
 
 /** Builds a complete, JSON-serializable snapshot of the live LEGO UI without tracking reactive reads. */
 function buildUiState(host: LegoDebugHost): LegoUiState {
@@ -572,16 +613,518 @@ function buildUiState(host: LegoDebugHost): LegoUiState {
   };
 }
 
-/** Hit-tests client coordinate `point` against overlays, visible parts, visible panels, and the board viewport. */
+function readBoardLayout(host: LegoDebugHost): BoardLayoutSnapshot {
+  const debug = host.boardControls()?.debug;
+  const board = host.workspaces.board.board();
+  const editing = host.editing();
+  const openPanelOwner = host.openPanel();
+  const cellSize = host.grid.cell();
+  const pitch = host.grid.pitch();
+  const view: BoardViewMetrics = debug ? debug.view() : { left: 0, top: 0, ...host.session.size() };
+  const overlayOrigin: Point = debug ? debug.overlay() : { x: view.left, y: view.top };
+  const visible = debug
+    ? debug.visible()
+    : visiblePanels(pitch, board, openPanelOwner, editing, view, undefined, partStretch);
+  const area = debug ? debug.boardSafeArea() : safeArea(pitch, board, view, editing, partStretch);
+  const drag = debug?.drag();
+
+  return { debug, board, editing, openPanelOwner, cellSize, pitch, view, overlayOrigin, visible, area, drag };
+}
+
+function collectPanelAndParts(
+  panel: Panel,
+  entry: VisiblePanelEntry | undefined,
+  view: BoardViewMetrics,
+  pitch: number,
+  grid: ReturnType<typeof createGrid>,
+  kits: Pick<ReturnType<typeof createKits>, 'findSame'>,
+  presets: ReturnType<PaintSession['library']['presets']>,
+  faceMode: FaceMode,
+  editing: boolean,
+  selectedSet: ReadonlySet<string>,
+  pinned: ReadonlyMap<string, Point> | undefined,
+  debug: BoardDebugBridge | undefined,
+  panels: LegoUiPanel[],
+  parts: LegoUiPart[]
+) {
+  const panelBounds = partsBounds(panel.parts);
+  const kitId = kits.findSame(panel.parts, panel.floating)?.id;
+  const isPinned = panel.dock !== undefined || pinned?.has(panel.id) === true;
+
+  panels.push({
+    id: panel.id,
+    rect: entry
+      ? {
+          left: view.left + entry.frame.rect.left,
+          top: view.top + entry.frame.rect.top,
+          width: entry.frame.rect.width,
+          height: entry.frame.rect.height
+        }
+      : null,
+    origin: entry ? { x: view.left + entry.frame.origin.x, y: view.top + entry.frame.origin.y } : null,
+    bounds: {
+      column: panelBounds.column || 0,
+      row: panelBounds.row || 0,
+      columns: panelBounds.columns,
+      rows: panelBounds.rows
+    },
+    partIds: panel.parts.map((part) => part.id),
+    floating: panel.floating === true,
+    ...(panel.dock !== undefined ? { dock: panel.dock } : {}),
+    pinned: isPinned,
+    visible: entry !== undefined,
+    ...(panel.owner !== undefined ? { owner: panel.owner } : {}),
+    ...(kitId !== undefined ? { kit: kitId } : {})
+  });
+
+  const joins = entry ? computePanelJoins(panel.parts, debug) : undefined;
+  for (const part of panel.parts) {
+    const rect = entry
+      ? computePartClientRect(view, entry, panelBounds, part, pitch, grid.length, joins?.get(part.id))
+      : null;
+    parts.push({
+      id: part.id,
+      panelId: panel.id,
+      kind: part.kind,
+      label: kindLabel(part.kind, presets),
+      ...(kitId !== undefined ? { kit: kitId } : {}),
+      cell: {
+        column: part.cell.column || 0,
+        row: part.cell.row || 0,
+        columns: part.span.columns,
+        rows: part.span.rows
+      },
+      rect,
+      look: lookOf(part, grid.room(part.span)) ?? null,
+      faceMode,
+      floating: panel.floating === true,
+      ...(panel.dock !== undefined ? { dock: panel.dock } : {}),
+      pinned: isPinned,
+      visible: entry !== undefined,
+      selected: editing && selectedSet.has(part.id),
+      carried: debug ? debug.isCarried(part.id) : false,
+      ...(panel.owner !== undefined ? { owner: panel.owner } : {})
+    });
+  }
+}
+
+/** Computes fusion join flags for a panel's non-carried valid parts, matching `BoardPanel`. */
+function computePanelJoins(parts: readonly Part[], debug: BoardDebugBridge | undefined) {
+  const fusing = parts.filter((part) => !(debug?.isCarried(part.id) ?? false) && !part[partData]?.invalid);
+  return partJoins(fusing, partGroup);
+}
+
+/**
+ * Computes a visible part's client rectangle using `BoardPanel`'s exact inline geometry plus CSS `data-joins`
+ * fusion extensions (1 px left/top margin+padding, 2 px right/bottom padding; see `LegoStudio.module.css`).
+ */
+function computePartClientRect(
+  view: BoardViewMetrics,
+  entry: VisiblePanelEntry,
+  panelBounds: ReturnType<typeof partsBounds>,
+  part: Part,
+  pitch: number,
+  length: (cells: number) => number,
+  joins?: Joins
+): LegoUiRect {
+  const leftInset = joins?.left ? 1 : 0;
+  const topInset = joins?.top ? 1 : 0;
+  const rightOutset = joins?.right ? 2 : 0;
+  const bottomOutset = joins?.bottom ? 2 : 0;
+  return {
+    left: view.left + entry.frame.origin.x + part.cell.column * pitch - leftInset,
+    top: view.top + entry.frame.origin.y + part.cell.row * pitch - topInset,
+    width: length(part.span.columns) + leftInset + rightOutset,
+    height:
+      partHeightPx(part, entry.panel, entry.frame.rect.height, panelBounds, pitch, partStretch) +
+      topInset +
+      bottomOutset
+  };
+}
+
+/** Collects every open overlay in bottom-to-top stacking order, matching CSS z-index and browser top-layer modal order. */
+function collectOverlays(
+  host: LegoDebugHost,
+  layout: BoardLayoutSnapshot,
+  viewport: LegoUiRect
+): LegoUiOverlay[] {
+  const { debug, editing, overlayOrigin, drag } = layout;
+  const overlays: LegoUiOverlay[] = [];
+  const catalogTarget = host.catalog();
+  const carrying = host.boardControls()?.carrying() === true;
+  const boardLayer = debug?.layer();
+  const uiContainer = boardLayer?.parentElement ?? document;
+  const lifted = drag?.type === 'part' ? drag : undefined;
+  const panelDrag = drag?.type === 'panel' ? drag : undefined;
+
+  // 1. SelectionBar (inside .board, z-index 6)
+  const selectedIds = debug ? [...debug.selection()] : [];
+  if (editing && !debug?.band() && debug?.boardSelectionRect() && !drag && selectedIds.length > 0) {
+    const barElement = boardLayer?.querySelector<HTMLElement>('[data-lego-overlay="selectionBar"]');
+    overlays.push({
+      name: 'selectionBar',
+      kind: 'bar',
+      rect: readElementRect(barElement),
+      props: {
+        selectedIds,
+        looks: debug?.canChooseLooks() ?? false,
+        dock: debug?.dockAction() ?? null,
+        kept: debug?.flashKit() !== undefined
+      }
+    });
+  }
+
+  // 2. EditBar (z-index 930)
+  const editBarPos = debug?.editBarPos();
+  if (editing && catalogTarget === undefined && !drag && editBarPos) {
+    const editBarSize = debug!.editBarSize();
+    const fallbackRect: LegoUiRect = {
+      left: overlayOrigin.x + editBarPos.x,
+      top: overlayOrigin.y + editBarPos.y,
+      width: editBarSize.width,
+      height: editBarSize.height
+    };
+    overlays.push({
+      name: 'editBar',
+      kind: 'bar',
+      rect: readElementRect(debug?.editBar()) ?? fallbackRect,
+      props: { pos: { x: editBarPos.x, y: editBarPos.y } }
+    });
+  }
+
+  // 3. SpawnMenu (z-index 940)
+  const spawn = debug?.spawn();
+  if (editing && spawn) {
+    overlays.push({
+      name: 'spawnMenu',
+      kind: 'menu',
+      rect: readSpawnMenuRect(uiContainer, spawn.at),
+      props: {
+        at: { x: spawn.at.x, y: spawn.at.y },
+        hidden: carrying,
+        held: spawn.held !== undefined
+      }
+    });
+  }
+
+  // 4. Popup / FileMenu (z-index 950)
+  const openPopup = host.popup();
+  if (openPopup) {
+    const place = host.popupPlace();
+    const width = host.popupSize.width ?? 0;
+    const height = host.popupSize.height ?? 0;
+    const fallbackRect: LegoUiRect | null =
+      place && width > 0 && height > 0
+        ? { left: overlayOrigin.x + place.x, top: overlayOrigin.y + place.y, width, height }
+        : null;
+    const rect = readElementRect(host.popupElement()) ?? fallbackRect;
+    const spec = openPopup.popup;
+
+    if (spec.kind === 'part' && spec.partKind === 'action:file') {
+      overlays.push({
+        name: 'fileMenu',
+        kind: 'popup',
+        rect,
+        props: { popupKind: 'part', partKind: 'action:file' }
+      });
+    } else if (spec.kind === 'part') {
+      overlays.push({
+        name: 'popup',
+        kind: 'popup',
+        rect,
+        props: { popupKind: 'part', partKind: spec.partKind }
+      });
+    } else if (spec.kind === 'looks') {
+      overlays.push({
+        name: 'popup',
+        kind: 'popup',
+        rect,
+        props: { popupKind: 'looks', partId: spec.id }
+      });
+    } else {
+      overlays.push({
+        name: 'popup',
+        kind: 'popup',
+        rect,
+        props: { popupKind: 'note', text: spec.text }
+      });
+    }
+  }
+
+  // 5. DiscardCapsule (z-index 955)
+  const hasDiscard =
+    ((editing || catalogTarget !== undefined || lifted?.fromBox) && lifted?.carried) ||
+    (editing && panelDrag?.carried && !panelDrag.owned);
+  if (hasDiscard) {
+    overlays.push({
+      name: 'discardCapsule',
+      kind: 'bar',
+      rect: readElementRect(debug?.discardZone()),
+      props: { fromBox: lifted?.fromBox === true }
+    });
+  }
+
+  // 6. Top-layer modal dialogs in actual open order (bottom-to-top).
+  for (const modalName of orderedOpenModals(host)) {
+    if (modalName === 'catalog' && catalogTarget !== undefined) {
+      const dialog = queryDialog(uiContainer, 'Parts and Options');
+      const fallbackRect = viewport.width > 0 && viewport.height > 0 ? viewport : null;
+      overlays.push({
+        name: 'catalog',
+        kind: 'modal',
+        rect: readElementRect(dialog) ?? fallbackRect,
+        props: { target: catalogTarget, away: carrying }
+      });
+    } else if (modalName === 'abrViewer' && host.abrViewer() === 'open') {
+      const dialog = queryDialog(uiContainer, 'ABR brush editor');
+      overlays.push({
+        name: 'abrViewer',
+        kind: 'modal',
+        rect: readElementRect(dialog) ?? centeredModalFallback(viewport),
+        props: {}
+      });
+    } else if (modalName === 'brushStudio' && host.studioOpen()) {
+      const dialog = queryDialog(uiContainer, 'Brush studio');
+      const fallbackRect = viewport.width > 0 && viewport.height > 0 ? viewport : null;
+      overlays.push({
+        name: 'brushStudio',
+        kind: 'modal',
+        rect: readElementRect(dialog) ?? fallbackRect,
+        props: {
+          startOnPen: host.studioOnPen(),
+          measuring: host.penMeasuring(),
+          away: carrying
+        }
+      });
+    }
+  }
+
+  return overlays;
+}
+
+/** Returns currently open modal names in bottom-to-top browser top-layer order. */
+function orderedOpenModals(host: LegoDebugHost): LegoModalName[] {
+  const isOpen = (name: LegoModalName): boolean => {
+    if (name === 'catalog') {
+      return host.catalog() !== undefined;
+    }
+
+    if (name === 'abrViewer') {
+      return host.abrViewer() === 'open';
+    }
+
+    return host.studioOpen();
+  };
+
+  const ordered: LegoModalName[] = [];
+  for (const name of host.modalOrder()) {
+    if (isOpen(name) && !ordered.includes(name)) {
+      ordered.push(name);
+    }
+  }
+
+  for (const fallback of modalNames) {
+    if (isOpen(fallback) && !ordered.includes(fallback)) {
+      ordered.push(fallback);
+    }
+  }
+
+  return ordered;
+}
+
+/**
+ * Hit-tests client coordinate `point` against overlays, visible parts, visible panels, and the board viewport.
+ * Uses `document.elementsFromPoint` when the DOM is laid out in a browser, falling back to geometry in jsdom.
+ */
 function performHitTest(host: LegoDebugHost, point: Point): LegoUiHitTestResult {
-  if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) {
-    return { hit: false, target: 'none', point: { x: point?.x ?? NaN, y: point?.y ?? NaN }, local: null };
+  if (!isValidPoint(point)) {
+    const raw = point as { x?: unknown; y?: unknown } | null | undefined;
+    return {
+      hit: false,
+      target: 'none',
+      point: { x: typeof raw?.x === 'number' ? raw.x : NaN, y: typeof raw?.y === 'number' ? raw.y : NaN },
+      local: null
+    };
   }
 
   const layout = readBoardLayout(host);
-  const { view, visible, pitch, drag } = layout;
-  const viewport: LegoUiRect = { left: view.left, top: view.top, width: view.width, height: view.height };
+  const viewport: LegoUiRect = {
+    left: layout.view.left,
+    top: layout.view.top,
+    width: layout.view.width,
+    height: layout.view.height
+  };
   const overlays = collectOverlays(host, layout, viewport);
+
+  const domResult = hitTestDomElements(host, layout, overlays, viewport, point);
+  if (domResult !== undefined) {
+    return domResult;
+  }
+
+  return hitTestGeometryFallback(host, layout, overlays, viewport, point);
+}
+
+/**
+ * Browser DOM hit-test using `document.elementsFromPoint`, returning `undefined` when DOM layout is absent (jsdom).
+ */
+function hitTestDomElements(
+  host: LegoDebugHost,
+  layout: BoardLayoutSnapshot,
+  overlays: readonly LegoUiOverlay[],
+  viewport: LegoUiRect,
+  point: Point
+): LegoUiHitTestResult | undefined {
+  if (typeof document === 'undefined' || typeof document.elementsFromPoint !== 'function') {
+    return undefined;
+  }
+
+  const boardLayer = layout.debug?.layer();
+  const boardRect = readElementRect(boardLayer);
+  if (!boardLayer || !boardRect) {
+    return undefined;
+  }
+
+  const studioRoot = boardLayer.parentElement ?? undefined;
+  const elements = document.elementsFromPoint(point.x, point.y);
+
+  for (const element of elements) {
+    if (studioRoot && !studioRoot.contains(element)) {
+      continue;
+    }
+
+    const overlayMatch = matchOverlayElement(element, studioRoot);
+    if (overlayMatch) {
+      const matched = overlays.find((candidate) => candidate.name === overlayMatch.name);
+      if (matched && matched.props.away !== true && matched.props.hidden !== true) {
+        const rect = matched.rect ?? readElementRect(overlayMatch.element) ?? viewport;
+        return {
+          hit: true,
+          target: 'overlay',
+          point: { x: point.x, y: point.y },
+          local: { x: point.x - rect.left, y: point.y - rect.top },
+          overlay: matched
+        };
+      }
+
+      continue;
+    }
+
+    const partEl = element.closest<HTMLElement>('[data-part]');
+    if (partEl && boardLayer.contains(partEl)) {
+      const found = findVisiblePart(layout.visible, partEl.dataset.part);
+      if (found) {
+        const { entry, part } = found;
+        const originClient = { x: layout.view.left + entry.frame.origin.x, y: layout.view.top + entry.frame.origin.y };
+        const rect =
+          readElementRect(partEl) ??
+          computePartClientRect(
+            layout.view,
+            entry,
+            partsBounds(entry.panel.parts),
+            part,
+            layout.pitch,
+            host.grid.length,
+            computePanelJoins(entry.panel.parts, layout.debug).get(part.id)
+          );
+        return {
+          hit: true,
+          target: 'part',
+          point: { x: point.x, y: point.y },
+          local: { x: point.x - rect.left, y: point.y - rect.top },
+          cell: {
+            column: Math.floor((point.x - originClient.x) / layout.pitch),
+            row: Math.floor((point.y - originClient.y) / layout.pitch)
+          },
+          partId: part.id,
+          panelId: entry.panel.id,
+          kind: part.kind,
+          rect
+        };
+      }
+    }
+
+    const panelEl = element.closest<HTMLElement>('[data-panel]');
+    if (panelEl && boardLayer.contains(panelEl)) {
+      const entry = layout.visible.find((candidate) => candidate.panel.id === panelEl.dataset.panel);
+      if (entry) {
+        const originClient = { x: layout.view.left + entry.frame.origin.x, y: layout.view.top + entry.frame.origin.y };
+        const rect = readElementRect(panelEl) ?? {
+          left: layout.view.left + entry.frame.rect.left,
+          top: layout.view.top + entry.frame.rect.top,
+          width: entry.frame.rect.width,
+          height: entry.frame.rect.height
+        };
+        return {
+          hit: true,
+          target: 'panel',
+          point: { x: point.x, y: point.y },
+          local: { x: point.x - rect.left, y: point.y - rect.top },
+          cell: {
+            column: Math.floor((point.x - originClient.x) / layout.pitch),
+            row: Math.floor((point.y - originClient.y) / layout.pitch)
+          },
+          panelId: entry.panel.id,
+          rect
+        };
+      }
+    }
+  }
+
+  if (insideRect(point, viewport)) {
+    return {
+      hit: true,
+      target: 'board',
+      point: { x: point.x, y: point.y },
+      local: { x: point.x - viewport.left, y: point.y - viewport.top },
+      rect: viewport
+    };
+  }
+
+  return { hit: false, target: 'none', point: { x: point.x, y: point.y }, local: null };
+}
+
+/** Maps a DOM element inside `studioRoot` to its nearest enclosing LEGO overlay descriptor, if any. */
+function matchOverlayElement(
+  element: Element,
+  studioRoot: HTMLElement | undefined
+): { name: LegoUiOverlayType; element: Element } | undefined {
+  const matched = element.closest(overlaySelector);
+  if (!matched || (studioRoot && !studioRoot.contains(matched))) {
+    return undefined;
+  }
+
+  const declared = matched.getAttribute('data-lego-overlay');
+  if (declared && isOverlayType(declared)) {
+    return { name: declared, element: matched };
+  }
+
+  if (matched.tagName === 'DIALOG') {
+    const label = matched.getAttribute('aria-label');
+    if (label === 'Brush studio') {
+      return { name: 'brushStudio', element: matched };
+    }
+
+    if (label === 'ABR brush editor') {
+      return { name: 'abrViewer', element: matched };
+    }
+
+    if (label === 'Parts and Options') {
+      return { name: 'catalog', element: matched };
+    }
+  }
+
+  return undefined;
+}
+
+/** Geometric hit-test fallback used in headless environments (jsdom) where DOM layout rects are zero. */
+function hitTestGeometryFallback(
+  host: LegoDebugHost,
+  layout: BoardLayoutSnapshot,
+  overlays: readonly LegoUiOverlay[],
+  viewport: LegoUiRect,
+  point: Point
+): LegoUiHitTestResult {
+  const { view, visible, pitch, drag } = layout;
 
   for (let index = overlays.length - 1; index >= 0; index -= 1) {
     const overlay = overlays[index]!;
@@ -600,7 +1143,6 @@ function performHitTest(host: LegoDebugHost, point: Point): LegoUiHitTestResult 
     }
   }
 
-  // A panel being moved sits at z-index 3 above every other panel; remaining panels hit-test in reverse paint order.
   const movingPanelId = drag?.type === 'panel' ? drag.panel : undefined;
   const ordered = orderPanelsTopFirst(visible, movingPanelId);
 
@@ -665,27 +1207,71 @@ function performHitTest(host: LegoDebugHost, point: Point): LegoUiHitTestResult 
   return { hit: false, target: 'none', point: { x: point.x, y: point.y }, local: null };
 }
 
-/** Dispatches one `LegoUiAction` through the studio's existing operators, reducer, and board commit paths. */
+/**
+ * Orders visible panels topmost-first for geometric fallback hit-testing, matching CSS z-index tiers in
+ * `LegoStudio.module.css` (`.owned` = 5, `.panel[data-moving]` = 3, `.panel[data-floating]` = 2, regular = 0)
+ * and reverse DOM paint order within the same tier.
+ */
+function orderPanelsTopFirst(
+  visible: readonly VisiblePanelEntry[],
+  movingPanelId: string | undefined
+): VisiblePanelEntry[] {
+  const panelTier = (panel: Panel): number => {
+    if (panel.id === movingPanelId) {
+      return 3;
+    }
+
+    if (panel.owner !== undefined) {
+      return 5;
+    }
+
+    if (panel.floating) {
+      return 2;
+    }
+
+    return 0;
+  };
+
+  return [...visible]
+    .map((entry, index) => ({ entry, index, tier: panelTier(entry.panel) }))
+    .sort((a, b) => (b.tier !== a.tier ? b.tier - a.tier : b.index - a.index))
+    .map((item) => item.entry);
+}
+
+type ReadinessPredicate = () => boolean;
+
+type ActionExecutionOutcome =
+  | { ok: true; createdPartId?: string; createdPanelId?: string; waitForReady?: ReadinessPredicate }
+  | { ok: false; error: LegoUiActionError };
+
+/** Dispatches one `LegoUiAction` through the studio's existing operators, reducer, and host paths. */
 async function executeAction(host: LegoDebugHost, action: LegoUiAction): Promise<ActionExecutionOutcome> {
   switch (action.type) {
     case 'openOverlay':
       return openOverlayAction(host, action);
 
     case 'closeOverlay':
-      return closeOverlayAction(host, action.overlay);
+      return closeOverlayAction(host, action);
 
-    case 'setEditing':
+    case 'setEditing': {
       if (typeof action.editing !== 'boolean') {
         return fail('invalid_action', '`setEditing` requires a boolean `editing` field.');
       }
 
       if (action.editing) {
-        await host.session.operators.dispatch('studio.editLayout', undefined, { source: 'debug' });
+        const outcome = await host.session.operators.dispatch('studio.editLayout', undefined, { source: 'debug' });
+        if (outcome.status !== 'ok') {
+          return fail('precondition_failed', `Could not enter edit mode (${outcome.status}).`);
+        }
       } else {
         host.exitEdit();
       }
 
-      return { ok: true };
+      return {
+        ok: true,
+        waitForReady: overlayReadyPredicate(host, 'editLayout', action.editing)
+      };
+    }
 
     case 'selectPart':
       return selectPartAction(host, action);
@@ -700,10 +1286,10 @@ async function executeAction(host: LegoDebugHost, action: LegoUiAction): Promise
       return spawnPartAction(host, action);
 
     case 'removePart':
-      return removePartAction(host, action.partId);
+      return removePartAction(host, action);
 
     case 'switchWorkspace':
-      return switchWorkspaceAction(host, action.workspaceId);
+      return switchWorkspaceAction(host, action);
 
     default:
       return fail('unknown_action', `Unknown UI action "${String((action as { type?: unknown }).type)}".`);
@@ -714,6 +1300,30 @@ async function openOverlayAction(
   host: LegoDebugHost,
   action: Extract<LegoUiAction, { type: 'openOverlay' }>
 ): Promise<ActionExecutionOutcome> {
+  if (!isNonEmptyString(action.overlay)) {
+    return fail('invalid_action', '`openOverlay` requires a non-empty string `overlay`.');
+  }
+
+  if (action.partId !== undefined && !isNonEmptyString(action.partId)) {
+    return fail('invalid_action', '`partId` must be a non-empty string when provided.');
+  }
+
+  if (action.partKind !== undefined && !isNonEmptyString(action.partKind)) {
+    return fail('invalid_action', '`partKind` must be a non-empty string when provided.');
+  }
+
+  if (action.at !== undefined && !isValidPoint(action.at)) {
+    return fail('invalid_action', '`at` must be an object with finite numeric `x` and `y`.');
+  }
+
+  if (action.startOnPen !== undefined && typeof action.startOnPen !== 'boolean') {
+    return fail('invalid_action', '`startOnPen` must be a boolean when provided.');
+  }
+
+  if (action.measure !== undefined && typeof action.measure !== 'boolean') {
+    return fail('invalid_action', '`measure` must be a boolean when provided.');
+  }
+
   switch (action.overlay) {
     case 'catalog': {
       const target = action.target ?? 'parts';
@@ -722,26 +1332,31 @@ async function openOverlayAction(
       }
 
       if (target === 'interface') {
-        await host.session.operators.dispatch('studio.openOptions', undefined, { source: 'debug' });
+        const outcome = await host.session.operators.dispatch('studio.openOptions', undefined, { source: 'debug' });
+        if (outcome.status !== 'ok') {
+          return fail('precondition_failed', `Could not open Options catalog (${outcome.status}).`);
+        }
       } else {
         host.openCatalog('parts');
       }
 
-      return { ok: true };
+      return { ok: true, waitForReady: overlayReadyPredicate(host, 'catalog', true) };
     }
 
     case 'brushStudio': {
-      if (action.startOnPen || action.measure) {
-        await host.session.operators.dispatch(
-          'studio.openPen',
-          { measure: Boolean(action.measure) },
-          { source: 'debug' }
-        );
-      } else {
-        await host.session.operators.dispatch('studio.openBrushEditor', undefined, { source: 'debug' });
+      const outcome =
+        action.startOnPen || action.measure
+          ? await host.session.operators.dispatch(
+              'studio.openPen',
+              { measure: Boolean(action.measure) },
+              { source: 'debug' }
+            )
+          : await host.session.operators.dispatch('studio.openBrushEditor', undefined, { source: 'debug' });
+      if (outcome.status !== 'ok') {
+        return fail('precondition_failed', `Could not open Brush studio (${outcome.status}).`);
       }
 
-      return { ok: true };
+      return { ok: true, waitForReady: overlayReadyPredicate(host, 'brushStudio', true) };
     }
 
     case 'abrViewer': {
@@ -750,29 +1365,54 @@ async function openOverlayAction(
         return fail('precondition_failed', `Could not open ABR viewer (${outcome.status}).`);
       }
 
-      return { ok: true };
+      return { ok: true, waitForReady: overlayReadyPredicate(host, 'abrViewer', true) };
     }
 
     case 'editLayout': {
-      await host.session.operators.dispatch('studio.editLayout', undefined, { source: 'debug' });
-      return { ok: true };
+      const outcome = await host.session.operators.dispatch('studio.editLayout', undefined, { source: 'debug' });
+      if (outcome.status !== 'ok') {
+        return fail('precondition_failed', `Could not enter edit mode (${outcome.status}).`);
+      }
+
+      return { ok: true, waitForReady: overlayReadyPredicate(host, 'editLayout', true) };
     }
 
     case 'fileMenu': {
-      const anchor = findPartAnchorRect(host, undefined, 'action:file');
-      host.setPopup({ popup: { kind: 'part', partKind: 'action:file' }, rect: anchor });
-      return { ok: true };
+      if (host.editing()) {
+        return fail('precondition_failed', 'File menu cannot be opened while editing layout.');
+      }
+
+      const resolved = resolveVisiblePartForPopup(host, 'action:file', action.partId);
+      if (!resolved.ok) {
+        return resolved;
+      }
+
+      host.setPopup({ popup: { kind: 'part', partKind: 'action:file' }, rect: resolved.anchor });
+      return { ok: true, waitForReady: overlayReadyPredicate(host, 'fileMenu', true) };
     }
 
     case 'popup': {
       if (action.partKind !== undefined) {
-        if (!partDefinition(action.partKind)) {
+        const definition = partDefinition(action.partKind);
+        if (!definition) {
           return fail('unknown_kind', `Unknown part kind "${action.partKind}".`);
         }
 
-        const anchor = findPartAnchorRect(host, action.partId, action.partKind);
-        host.setPopup({ popup: { kind: 'part', partKind: action.partKind }, rect: anchor });
-        return { ok: true };
+        if (!definition.hasPopup) {
+          return fail('precondition_failed', `Part kind "${action.partKind}" does not have a popup.`);
+        }
+
+        if (host.editing()) {
+          return fail('precondition_failed', 'Part popups cannot be opened while editing layout.');
+        }
+
+        const resolved = resolveVisiblePartForPopup(host, action.partKind, action.partId);
+        if (!resolved.ok) {
+          return resolved;
+        }
+
+        host.setPopup({ popup: { kind: 'part', partKind: action.partKind }, rect: resolved.anchor });
+        return { ok: true, waitForReady: overlayReadyPredicate(host, 'popup', true) };
       }
 
       if (action.partId !== undefined) {
@@ -781,16 +1421,38 @@ async function openOverlayAction(
           return fail('unknown_part', `Unknown part "${action.partId}".`);
         }
 
-        if (!partLooks(found.part.kind)) {
+        if (!host.editing()) {
+          return fail('precondition_failed', 'Look chooser requires edit mode with the part selected.');
+        }
+
+        const debug = host.boardControls()?.debug;
+        if (!debug) {
+          return fail('precondition_failed', 'Board controls are not mounted.');
+        }
+
+        if (debug.isBusy()) {
+          return fail('busy', 'Cannot open look chooser while a board gesture is active.');
+        }
+
+        if (debug.sizable()?.part.id !== action.partId) {
+          return fail(
+            'precondition_failed',
+            `Part "${action.partId}" must be the single selected part to open its look chooser.`
+          );
+        }
+
+        if (!debug.canChooseLooks()) {
           return fail('precondition_failed', `Part "${action.partId}" (${found.part.kind}) has no look chooser.`);
         }
 
-        const anchor = findPartAnchorRect(host, action.partId, found.part.kind);
-        host.setPopup({ popup: { kind: 'looks', id: action.partId }, rect: anchor });
-        return { ok: true };
+        if (!debug.openLooksPopup()) {
+          return fail('precondition_failed', `Could not open look chooser for part "${action.partId}".`);
+        }
+
+        return { ok: true, waitForReady: overlayReadyPredicate(host, 'popup', true) };
       }
 
-      return fail('invalid_action', 'Opening `popup` requires `partKind` or a look-capable `partId`.');
+      return fail('invalid_action', 'Opening `popup` requires `partKind` or a selected look-capable `partId`.');
     }
 
     case 'spawnMenu': {
@@ -803,29 +1465,54 @@ async function openOverlayAction(
         return fail('precondition_failed', 'Board controls are not mounted.');
       }
 
+      if (debug.isBusy()) {
+        return fail('busy', 'Cannot open spawn menu while a board gesture is active.');
+      }
+
       const area = debug.boardSafeArea();
       const view = debug.view();
       const point = action.at ?? { x: view.left + area.left + area.width / 2, y: view.top + area.top + area.height / 2 };
-      if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) {
-        return fail('invalid_action', 'Spawn menu `at` coordinates must be finite numbers.');
+      const viewport: LegoUiRect = { left: view.left, top: view.top, width: view.width, height: view.height };
+      if (viewport.width > 0 && viewport.height > 0 && !insideRect(point, viewport)) {
+        return fail('precondition_failed', 'Spawn menu point lies outside the board viewport.');
       }
 
-      debug.dispatch({ type: 'open-spawn-menu', point });
-      return { ok: true };
+      const opened = dispatchChecked(debug, { type: 'open-spawn-menu', point });
+      if (!opened.handled) {
+        return fail('precondition_failed', 'Board interaction refused to open the spawn menu.');
+      }
+
+      return { ok: true, waitForReady: overlayReadyPredicate(host, 'spawnMenu', true) };
     }
 
     case 'swatchPanel': {
       if (!action.partId) {
-        return fail('invalid_action', 'Opening `swatchPanel` requires `partId`.');
+        return fail('invalid_action', 'Opening `swatchPanel` requires a non-empty `partId`.');
       }
 
-      const found = findPart(host.workspaces.board.latest(), action.partId);
+      const board = host.workspaces.board.latest();
+      const found = findPart(board, action.partId);
       if (!found) {
         return fail('unknown_part', `Unknown part "${action.partId}".`);
       }
 
+      const hasOwnedPanel = ownedPanel(board, action.partId) !== undefined;
+      const supportsOwned = hasOwnedPanel || partDefinition(found.part.kind)?.owned !== undefined;
+      if (!supportsOwned || found.part[partData]?.invalid) {
+        return fail('precondition_failed', `Part "${action.partId}" (${found.part.kind}) does not own a swatch panel.`);
+      }
+
+      const layout = readBoardLayout(host);
+      if (!findVisiblePart(layout.visible, action.partId)) {
+        return fail('precondition_failed', `Part "${action.partId}" is not currently visible.`);
+      }
+
+      if (!host.editing() && !hasOwnedPanel) {
+        return fail('precondition_failed', `Part "${action.partId}" has no owned panel to open outside edit mode.`);
+      }
+
       host.setOpenPanel(action.partId);
-      return { ok: true };
+      return { ok: true, waitForReady: overlayReadyPredicate(host, 'swatchPanel', true, action.partId) };
     }
 
     default:
@@ -835,39 +1522,69 @@ async function openOverlayAction(
 
 function closeOverlayAction(
   host: LegoDebugHost,
-  overlay: LegoUiOverlayName | undefined
+  action: Extract<LegoUiAction, { type: 'closeOverlay' }>
 ): ActionExecutionOutcome {
-  if (overlay === undefined) {
-    const debug = host.boardControls()?.debug;
-    if (host.abrViewer() === 'open') {
-      host.closeAbrViewer();
-      return { ok: true };
-    }
-
-    if (host.editing() && debug?.spawn()) {
-      debug.dispatch({ type: 'close-spawn-menu' });
-      return { ok: true };
-    }
-
-    host.closeTopmostOverlay();
-    return { ok: true };
+  if (action.overlay !== undefined && !isNonEmptyString(action.overlay)) {
+    return fail('invalid_action', '`closeOverlay` requires a non-empty string `overlay` when provided.');
   }
 
+  const overlay = action.overlay;
+  if (overlay === undefined) {
+    const topmost = resolveTopmostOverlay(host);
+    if (!topmost) {
+      return { ok: true };
+    }
+
+    return closeNamedOverlay(host, topmost);
+  }
+
+  return closeNamedOverlay(host, overlay);
+}
+
+/** Identifies the actual topmost open overlay or mode in browser stacking order. */
+function resolveTopmostOverlay(host: LegoDebugHost): LegoUiOverlayName | undefined {
+  const topModal = orderedOpenModals(host).at(-1);
+  if (topModal) {
+    return topModal;
+  }
+
+  const currentPopup = host.popup()?.popup;
+  if (currentPopup) {
+    return currentPopup.kind === 'part' && currentPopup.partKind === 'action:file' ? 'fileMenu' : 'popup';
+  }
+
+  const debug = host.boardControls()?.debug;
+  if (host.editing() && debug?.spawn()) {
+    return 'spawnMenu';
+  }
+
+  if (host.openPanel() !== undefined) {
+    return 'swatchPanel';
+  }
+
+  if (host.editing()) {
+    return 'editLayout';
+  }
+
+  return undefined;
+}
+
+function closeNamedOverlay(host: LegoDebugHost, overlay: LegoUiOverlayName): ActionExecutionOutcome {
   switch (overlay) {
     case 'catalog':
       host.closeCatalog();
-      return { ok: true };
+      return { ok: true, waitForReady: overlayReadyPredicate(host, 'catalog', false) };
 
     case 'brushStudio':
       host.closeStudio();
-      return { ok: true };
+      return { ok: true, waitForReady: overlayReadyPredicate(host, 'brushStudio', false) };
 
     case 'abrViewer':
       if (host.abrViewer() === 'open') {
         host.closeAbrViewer();
       }
 
-      return { ok: true };
+      return { ok: true, waitForReady: overlayReadyPredicate(host, 'abrViewer', false) };
 
     case 'fileMenu': {
       const current = host.popup()?.popup;
@@ -875,24 +1592,24 @@ function closeOverlayAction(
         host.setPopup(undefined);
       }
 
-      return { ok: true };
+      return { ok: true, waitForReady: overlayReadyPredicate(host, 'fileMenu', false) };
     }
 
     case 'popup':
       host.setPopup(undefined);
-      return { ok: true };
+      return { ok: true, waitForReady: overlayReadyPredicate(host, 'popup', false) };
 
     case 'spawnMenu':
       host.boardControls()?.debug?.dispatch({ type: 'close-spawn-menu' });
-      return { ok: true };
+      return { ok: true, waitForReady: overlayReadyPredicate(host, 'spawnMenu', false) };
 
     case 'swatchPanel':
       host.setOpenPanel(undefined);
-      return { ok: true };
+      return { ok: true, waitForReady: overlayReadyPredicate(host, 'swatchPanel', false) };
 
     case 'editLayout':
       host.exitEdit();
-      return { ok: true };
+      return { ok: true, waitForReady: overlayReadyPredicate(host, 'editLayout', false) };
 
     default:
       return fail('unknown_overlay', `Unknown overlay "${String(overlay)}".`);
@@ -903,38 +1620,54 @@ function selectPartAction(
   host: LegoDebugHost,
   action: Extract<LegoUiAction, { type: 'selectPart' }>
 ): ActionExecutionOutcome {
+  let rawIds: readonly string[];
+  if (action.partIds !== undefined) {
+    if (!Array.isArray(action.partIds) || !action.partIds.every(isNonEmptyString)) {
+      return fail('invalid_action', '`selectPart` `partIds` must be an array of non-empty strings.');
+    }
+
+    rawIds = action.partIds;
+  } else if (action.partId === null) {
+    rawIds = [];
+  } else if (isNonEmptyString(action.partId)) {
+    rawIds = [action.partId];
+  } else {
+    return fail('invalid_action', '`selectPart` requires a non-empty string `partId`, `null`, or string[] `partIds`.');
+  }
+
+  const idle = requireIdleBoard(host, 'select parts');
+  if (!idle.ok) {
+    return idle;
+  }
+
   if (!host.editing()) {
     return fail('precondition_failed', 'Cannot select parts outside edit mode. Enter edit mode first.');
   }
 
-  const debug = host.boardControls()?.debug;
-  if (!debug) {
-    return fail('precondition_failed', 'Board controls are not mounted.');
-  }
-
-  const ids = action.partIds !== undefined ? [...action.partIds] : action.partId === null ? [] : [action.partId];
+  const debug = idle.debug;
+  const ids = [...new Set(rawIds)];
   if (ids.length === 0) {
     debug.setSelected(new Set<string>());
     return { ok: true };
   }
 
   const board = host.workspaces.board.latest();
+  const visible = debug.visible();
   for (const id of ids) {
-    if (typeof id !== 'string' || !findPart(board, id)) {
-      return fail('unknown_part', `Unknown part "${String(id)}".`);
+    if (!findPart(board, id)) {
+      return fail('unknown_part', `Unknown part "${id}".`);
+    }
+
+    if (!findVisiblePart(visible, id)) {
+      return fail('precondition_failed', `Part "${id}" is not currently visible.`);
     }
   }
 
   // Single-part selection routes through the board reducer's exact press-part + pointer-up tap sequence.
   if (ids.length === 1) {
     const id = ids[0]!;
-    const visible = debug.visible();
-    const entry = visible.find((candidate) => candidate.panel.parts.some((part) => part.id === id));
-    const part = entry?.panel.parts.find((candidate) => candidate.id === id);
-    if (!entry || !part) {
-      return fail('precondition_failed', `Part "${id}" is not currently visible.`);
-    }
-
+    const found = findVisiblePart(visible, id)!;
+    const { entry, part } = found;
     const view = debug.view();
     const pitch = host.grid.pitch();
     const joins = computePanelJoins(entry.panel.parts, debug);
@@ -949,24 +1682,29 @@ function selectPartAction(
     );
     const center = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
 
-    flush(() =>
-      debug.dispatch({
-        type: 'press-part',
-        pointer: debugPointerId,
-        point: center,
-        panel: entry.panel,
-        part,
-        origin: entry.frame.origin,
-        elementRect: rect
-      })
-    );
-    flush(() =>
-      debug.dispatch({
-        type: 'pointer-up',
-        pointer: debugPointerId,
-        point: center
-      })
-    );
+    const pressed = dispatchChecked(debug, {
+      type: 'press-part',
+      pointer: debugPointerId,
+      point: center,
+      panel: entry.panel,
+      part,
+      origin: entry.frame.origin,
+      elementRect: rect
+    });
+    if (!pressed.handled || pressed.state.drag?.pointer !== debugPointerId) {
+      return fail('precondition_failed', `Selection press for "${id}" was refused by the board interaction.`);
+    }
+
+    const released = dispatchChecked(debug, {
+      type: 'pointer-up',
+      pointer: debugPointerId,
+      point: center
+    });
+    if (!released.handled) {
+      dispatchChecked(debug, { type: 'escape' });
+      return fail('precondition_failed', `Selection release for "${id}" was refused by the board interaction.`);
+    }
+
     return { ok: true };
   }
 
@@ -978,14 +1716,28 @@ function movePartAction(
   host: LegoDebugHost,
   action: Extract<LegoUiAction, { type: 'movePart' }>
 ): ActionExecutionOutcome {
+  if (!isNonEmptyString(action.partId)) {
+    return fail('invalid_action', '`movePart` requires a non-empty string `partId`.');
+  }
+
   if (!isValidCell(action.cell)) {
     return fail('invalid_action', '`movePart` requires integer `cell.column` and `cell.row`.');
+  }
+
+  if (action.panelId !== undefined && !isNonEmptyString(action.panelId)) {
+    return fail('invalid_action', '`panelId` must be a non-empty string when provided.');
   }
 
   if (action.span !== undefined && !isValidSpan(action.span)) {
     return fail('invalid_action', `\`span\` must have integer \`columns\` and \`rows\` between 1 and ${maxSpan}.`);
   }
 
+  const idle = requireIdleBoard(host, 'move parts');
+  if (!idle.ok) {
+    return idle;
+  }
+
+  const debug = idle.debug;
   const board = host.workspaces.board.latest();
   const found = findPart(board, action.partId);
   if (!found) {
@@ -993,57 +1745,155 @@ function movePartAction(
   }
 
   const targetPanelId = action.panelId ?? found.panel.id;
-  const targetPanel = board.panels.find((panel) => panel.id === targetPanelId);
-  if (!targetPanel) {
+  if (!board.panels.some((panel) => panel.id === targetPanelId)) {
     return fail('unknown_panel', `Unknown panel "${targetPanelId}".`);
   }
 
-  if (!canDropParts(board, targetPanel, new Set([action.partId]))) {
-    return fail('precondition_failed', `Cannot drop part "${action.partId}" into its own owned panel "${targetPanelId}".`);
+  if (!host.editing()) {
+    return fail('precondition_failed', 'Cannot move parts outside edit mode. Enter edit mode first.');
   }
 
-  const layout = readBoardLayout(host);
-  const origins = collectPanelOrigins(board, layout);
-  const movedPart: Part = {
-    ...found.part,
-    cell: { column: action.cell.column, row: action.cell.row },
-    ...(action.span ? { span: { columns: action.span.columns, rows: action.span.rows } } : {})
-  };
+  const visible = debug.visible();
+  const source = findVisiblePart(visible, action.partId);
+  if (!source) {
+    return fail('precondition_failed', `Part "${action.partId}" is not currently visible.`);
+  }
 
-  let nextBoard: Board;
-  if (targetPanel.id === found.panel.id) {
-    const remaining = targetPanel.parts.filter((part) => part.id !== action.partId);
-    const room = targetPanel.dock
-      ? dockedRoom(remaining, movedPart.cell, movedPart.span, partStretch)
-      : { parts: remaining, cell: movedPart.cell };
-    const placed = placePart(room.parts, { ...movedPart, cell: room.cell });
-    nextBoard = replacePanel(board, targetPanel.id, { ...targetPanel, parts: placed });
-  } else {
-    const withoutSource = {
-      ...board,
-      panels: board.panels.flatMap((panel) => {
-        if (panel.id !== found.panel.id) {
-          return [panel];
-        }
+  const targetEntry = visible.find((entry) => entry.panel.id === targetPanelId);
+  if (!targetEntry) {
+    return fail('precondition_failed', `Target panel "${targetPanelId}" is not currently visible.`);
+  }
 
-        const parts = panel.parts.filter((part) => part.id !== action.partId);
-        return parts.length === 0 && (!panel.floating || panel.removeWhenEmpty) ? [] : [{ ...panel, parts }];
-      })
+  const selected = debug.selection();
+  if (selected.size > 1 && selected.has(action.partId)) {
+    return fail(
+      'precondition_failed',
+      `Part "${action.partId}" belongs to a multi-part selection; clear selection before moving a single part.`
+    );
+  }
+
+  const sameSpot =
+    targetPanelId === source.entry.panel.id &&
+    action.cell.column === source.part.cell.column &&
+    action.cell.row === source.part.cell.row;
+
+  if (!sameSpot) {
+    const view = debug.view();
+    const cellSize = host.grid.cell();
+    const pitch = host.grid.pitch();
+    const joins = computePanelJoins(source.entry.panel.parts, debug);
+    const partRect = computePartClientRect(
+      view,
+      source.entry,
+      partsBounds(source.entry.panel.parts),
+      source.part,
+      pitch,
+      host.grid.length,
+      joins.get(source.part.id)
+    );
+    const startPoint: Point = {
+      x: partRect.left + Math.min(cellSize / 2, partRect.width / 2),
+      y: partRect.top + Math.min(cellSize / 2, partRect.height / 2)
     };
-    const dest = withoutSource.panels.find((panel) => panel.id === targetPanel.id);
-    if (!dest) {
-      return fail('unknown_panel', `Destination panel "${targetPanel.id}" is no longer present.`);
+
+    // Route movement through the reducer's exact press-part -> pointer-move -> dwell-timeout -> pointer-up path.
+    const pressed = dispatchChecked(debug, {
+      type: 'press-part',
+      pointer: debugPointerId,
+      point: startPoint,
+      panel: source.entry.panel,
+      part: source.part,
+      origin: source.entry.frame.origin,
+      elementRect: partRect
+    });
+    const startedDrag = pressed.state.drag;
+    if (!pressed.handled || !startedDrag || startedDrag.pointer !== debugPointerId) {
+      return fail('precondition_failed', `Move press for "${action.partId}" was refused by the board interaction.`);
     }
 
-    const room = dest.dock
-      ? dockedRoom(dest.parts, movedPart.cell, movedPart.span, partStretch)
-      : { parts: dest.parts, cell: movedPart.cell };
-    const placed = placePart(room.parts, { ...movedPart, cell: room.cell });
-    nextBoard = putPanel(withoutSource, { ...dest, parts: placed });
+    if (startedDrag.type !== 'part' && startedDrag.type !== 'panel') {
+      dispatchChecked(debug, { type: 'escape' });
+      return fail('precondition_failed', `Unexpected drag mode "${startedDrag.type}" for moving "${action.partId}".`);
+    }
+
+    const targetOrigin = startedDrag.pinned.get(targetPanelId) ?? targetEntry.frame.origin;
+    const dropPoint: Point = {
+      x: view.left + targetOrigin.x + action.cell.column * pitch + startedDrag.grab.x,
+      y: view.top + targetOrigin.y + action.cell.row * pitch + startedDrag.grab.y
+    };
+
+    if (Math.hypot(dropPoint.x - startPoint.x, dropPoint.y - startPoint.y) < tapDistance) {
+      dispatchChecked(debug, { type: 'escape' });
+      return fail(
+        'precondition_failed',
+        `Destination (${action.cell.column}, ${action.cell.row}) on "${targetPanelId}" overlaps the start point within tap distance.`
+      );
+    }
+
+    const moved = dispatchChecked(debug, {
+      type: 'pointer-move',
+      pointer: debugPointerId,
+      point: dropPoint
+    });
+    const settledStep = completeDwellIfPending(debug, moved);
+    const activeDrag = settledStep.state.drag;
+
+    if (activeDrag?.type === 'panel') {
+      if (targetPanelId === source.entry.panel.id) {
+        dispatchChecked(debug, { type: 'escape' });
+        return fail(
+          'precondition_failed',
+          `Cannot move single-part panel "${source.entry.panel.id}" to another cell within itself.`
+        );
+      }
+
+      if (activeDrag.joined?.targetId !== targetPanelId) {
+        dispatchChecked(debug, { type: 'escape' });
+        return fail(
+          'precondition_failed',
+          `Panel "${source.entry.panel.id}" cannot join target panel "${targetPanelId}" at (${action.cell.column}, ${action.cell.row}).`
+        );
+      }
+    } else if (activeDrag?.type === 'part') {
+      const preview = debug.shown();
+      if (findPart(preview, action.partId)?.panel.id !== targetPanelId) {
+        dispatchChecked(debug, { type: 'escape' });
+        return fail(
+          'precondition_failed',
+          `Destination cell (${action.cell.column}, ${action.cell.row}) on panel "${targetPanelId}" is unreachable.`
+        );
+      }
+    } else {
+      dispatchChecked(debug, { type: 'escape' });
+      return fail('precondition_failed', `Drag for "${action.partId}" did not stay active.`);
+    }
+
+    const released = dispatchChecked(debug, {
+      type: 'pointer-up',
+      pointer: debugPointerId,
+      point: dropPoint
+    });
+    if (!released.handled) {
+      dispatchChecked(debug, { type: 'escape' });
+      return fail('precondition_failed', `Move release for "${action.partId}" was refused by the board interaction.`);
+    }
   }
 
-  const committed = pruneOwned(pinPanels(layout.pitch, nextBoard, origins, layout.view));
-  host.workspaces.board.set(committed);
+  if (action.span !== undefined) {
+    const afterMove = findPart(host.workspaces.board.latest(), action.partId);
+    if (
+      afterMove &&
+      (afterMove.part.span.columns !== action.span.columns || afterMove.part.span.rows !== action.span.rows)
+    ) {
+      const selectedResult = selectPartAction(host, { type: 'selectPart', partId: action.partId });
+      if (!selectedResult.ok) {
+        return selectedResult;
+      }
+
+      return resizePartAction(host, { type: 'resizePart', partId: action.partId, span: action.span });
+    }
+  }
+
   return { ok: true };
 }
 
@@ -1051,49 +1901,72 @@ function resizePartAction(
   host: LegoDebugHost,
   action: Extract<LegoUiAction, { type: 'resizePart' }>
 ): ActionExecutionOutcome {
+  if (!isNonEmptyString(action.partId)) {
+    return fail('invalid_action', '`resizePart` requires a non-empty string `partId`.');
+  }
+
   if (!isValidSpan(action.span)) {
     return fail('invalid_action', `\`resizePart\` requires integer \`columns\` and \`rows\` between 1 and ${maxSpan}.`);
   }
 
+  const idle = requireIdleBoard(host, 'resize parts');
+  if (!idle.ok) {
+    return idle;
+  }
+
+  const debug = idle.debug;
   const board = host.workspaces.board.latest();
   const found = findPart(board, action.partId);
   if (!found) {
     return fail('unknown_part', `Unknown part "${action.partId}".`);
   }
 
-  const debug = host.boardControls()?.debug;
-  if (!debug) {
-    return fail('precondition_failed', 'Board controls are not mounted.');
+  if (!host.editing()) {
+    return fail('precondition_failed', 'Cannot resize parts outside edit mode. Enter edit mode first.');
+  }
+
+  // Enforce the exact UI eligibility of `BoardPanel`'s corner resize handle: single selected visible part.
+  const sizable = debug.sizable();
+  if (!sizable || sizable.part.id !== action.partId) {
+    return fail(
+      'precondition_failed',
+      `Part "${action.partId}" has no resize handle; select it alone in edit mode first.`
+    );
+  }
+
+  const visiblePart = findVisiblePart(debug.visible(), action.partId);
+  if (!visiblePart) {
+    return fail('precondition_failed', `Part "${action.partId}" is not currently visible.`);
   }
 
   const pitch = host.grid.pitch();
-  const rendered = debug
-    .visible()
-    .find((entry) => entry.panel.id === found.panel.id)
-    ?.panel.parts.find((part) => part.id === action.partId);
-  const startSpan = rendered?.span ?? found.part.span;
+  const startSpan = visiblePart.part.span;
 
-  // Routes through the reducer's exact start-resize + pointer-up transition (preserving dock/pin rules).
-  flush(() =>
-    debug.dispatch({
-      type: 'start-resize',
-      pointer: debugPointerId,
-      point: { x: 0, y: 0 },
-      panel: found.panel.id,
-      id: action.partId,
-      span: startSpan
-    })
-  );
-  flush(() =>
-    debug.dispatch({
-      type: 'pointer-up',
-      pointer: debugPointerId,
-      point: {
-        x: (action.span.columns - startSpan.columns) * pitch,
-        y: (action.span.rows - startSpan.rows) * pitch
-      }
-    })
-  );
+  const started = dispatchChecked(debug, {
+    type: 'start-resize',
+    pointer: debugPointerId,
+    point: { x: 0, y: 0 },
+    panel: visiblePart.entry.panel.id,
+    id: action.partId,
+    span: startSpan
+  });
+  if (!started.handled || started.state.drag?.pointer !== debugPointerId) {
+    return fail('precondition_failed', `Resize press for "${action.partId}" was refused by the board interaction.`);
+  }
+
+  const released = dispatchChecked(debug, {
+    type: 'pointer-up',
+    pointer: debugPointerId,
+    point: {
+      x: (action.span.columns - startSpan.columns) * pitch,
+      y: (action.span.rows - startSpan.rows) * pitch
+    }
+  });
+  if (!released.handled) {
+    dispatchChecked(debug, { type: 'escape' });
+    return fail('precondition_failed', `Resize release for "${action.partId}" was refused by the board interaction.`);
+  }
+
   return { ok: true };
 }
 
@@ -1101,8 +1974,20 @@ function spawnPartAction(
   host: LegoDebugHost,
   action: Extract<LegoUiAction, { type: 'spawnPart' }>
 ): ActionExecutionOutcome {
-  if (typeof action.kind !== 'string' || action.kind.length === 0) {
-    return fail('invalid_action', '`spawnPart` requires a non-empty `kind`.');
+  if (!isNonEmptyString(action.kind)) {
+    return fail('invalid_action', '`spawnPart` requires a non-empty string `kind`.');
+  }
+
+  if (action.span !== undefined && !isValidSpan(action.span)) {
+    return fail('invalid_action', `\`span\` must have integer \`columns\` and \`rows\` between 1 and ${maxSpan}.`);
+  }
+
+  if (action.panelId !== undefined && !isNonEmptyString(action.panelId)) {
+    return fail('invalid_action', '`panelId` must be a non-empty string when provided.');
+  }
+
+  if (action.cell !== undefined && !isValidCell(action.cell)) {
+    return fail('invalid_action', '`cell` must have integer `column` and `row`.');
   }
 
   if (action.kind !== 'floating' && !partDefinition(action.kind)) {
@@ -1114,89 +1999,200 @@ function spawnPartAction(
     return fail('invalid_action', `\`span\` must have integer \`columns\` and \`rows\` between 1 and ${maxSpan}.`);
   }
 
-  if (action.cell !== undefined && !isValidCell(action.cell)) {
-    return fail('invalid_action', '`cell` must have integer `column` and `row`.');
+  const idle = requireIdleBoard(host, 'spawn parts');
+  if (!idle.ok) {
+    return idle;
   }
 
-  const layout = readBoardLayout(host);
+  const debug = idle.debug;
   const board = host.workspaces.board.latest();
-
-  if (action.kind === 'floating') {
-    const panelId = newId('panel');
-    const at = freeSpot(layout.pitch, board, layout.view, span, 16, partStretch);
-    const next = putPanel(board, { id: panelId, at, floating: true, parts: [] });
-    host.workspaces.board.set(next);
-    if (host.catalog() !== undefined) {
-      host.closeCatalog();
-    }
-
-    return { ok: true, createdPanelId: panelId };
-  }
-
-  const partId = newId('part');
-  let panelId: string;
-  let nextBoard: Board;
+  const visible = debug.visible();
+  const view = debug.view();
+  const area = debug.boardSafeArea();
+  const cellSize = host.grid.cell();
+  const pitch = host.grid.pitch();
+  const fullWidth = span.columns * pitch - cellGap;
+  const fullHeight = span.rows * pitch - cellGap;
+  const grab = { x: cellSize / 2, y: cellSize / 2 };
 
   if (action.panelId !== undefined) {
-    const dest = board.panels.find((panel) => panel.id === action.panelId);
-    if (!dest) {
+    if (!board.panels.some((panel) => panel.id === action.panelId)) {
       return fail('unknown_panel', `Unknown panel "${action.panelId}".`);
     }
 
-    panelId = dest.id;
-    const origins = collectPanelOrigins(board, layout);
+    const targetEntry = visible.find((entry) => entry.panel.id === action.panelId);
+    if (!targetEntry) {
+      return fail('precondition_failed', `Target panel "${action.panelId}" is not currently visible.`);
+    }
+
     const wanted = action.cell ?? { column: 0, row: 0 };
-    const room = dest.dock
-      ? dockedRoom(dest.parts, wanted, span, partStretch)
-      : { parts: dest.parts, cell: wanted };
-    const placed = placePart(room.parts, { id: partId, kind: action.kind, cell: room.cell, span });
-    nextBoard = pinPanels(layout.pitch, putPanel(board, { ...dest, parts: placed }), origins, layout.view);
-  } else {
-    panelId = newId('panel');
-    const at = freeSpot(layout.pitch, board, layout.view, span, 16, partStretch);
-    nextBoard = putPanel(board, {
-      id: panelId,
-      at,
-      parts: [{ id: partId, kind: action.kind, cell: { column: 0, row: 0 }, span }]
+    const initialDrop: Point = {
+      x: view.left + targetEntry.frame.origin.x + wanted.column * pitch + grab.x,
+      y: view.top + targetEntry.frame.origin.y + wanted.row * pitch + grab.y
+    };
+    const startPoint = pointAwayFrom(initialDrop, view);
+    const elementRect: Rect = {
+      left: startPoint.x - grab.x,
+      top: startPoint.y - grab.y,
+      width: fullWidth,
+      height: fullHeight
+    };
+
+    const started = dispatchChecked(debug, {
+      type: 'start-new-part',
+      pointer: debugPointerId,
+      point: startPoint,
+      kind: action.kind,
+      span,
+      elementRect
     });
-  }
+    const startedDrag = started.state.drag;
+    if (!started.handled || startedDrag?.type !== 'part' || startedDrag.pointer !== debugPointerId) {
+      return fail('precondition_failed', `Spawn press for "${action.kind}" was refused by the board interaction.`);
+    }
 
-  // Attach the default owned panel for swatches/openers, matching `endPartDrag` in `boardInteraction.ts`.
-  const ownedDefaults = partDefinition(action.kind)?.owned;
-  if (ownedDefaults) {
-    nextBoard = putPanel(nextBoard, {
-      id: newId('panel'),
-      at: { x: 0, y: 0 },
-      owner: partId,
-      parts: unpackKit({ parts: ownedDefaults.parts, owned: [] }).parts
+    const targetOrigin = startedDrag.pinned.get(action.panelId) ?? targetEntry.frame.origin;
+    const dropPoint: Point = {
+      x: view.left + targetOrigin.x + wanted.column * pitch + startedDrag.grab.x,
+      y: view.top + targetOrigin.y + wanted.row * pitch + startedDrag.grab.y
+    };
+
+    const moved = dispatchChecked(debug, {
+      type: 'pointer-move',
+      pointer: debugPointerId,
+      point: dropPoint
     });
+    completeDwellIfPending(debug, moved);
+
+    const preview = debug.shown();
+    if (action.kind === 'floating' || findPart(preview, startedDrag.id)?.panel.id !== action.panelId) {
+      dispatchChecked(debug, { type: 'escape' });
+      return fail(
+        'precondition_failed',
+        `Cannot spawn "${action.kind}" onto panel "${action.panelId}" at (${wanted.column}, ${wanted.row}).`
+      );
+    }
+
+    const released = dispatchChecked(debug, {
+      type: 'pointer-up',
+      pointer: debugPointerId,
+      point: dropPoint
+    });
+    if (!released.handled) {
+      dispatchChecked(debug, { type: 'escape' });
+      return fail('precondition_failed', `Spawn release for "${action.kind}" was refused by the board interaction.`);
+    }
+
+    return { ok: true, createdPartId: startedDrag.id, createdPanelId: action.panelId };
   }
 
-  host.workspaces.board.set(nextBoard);
-  if (host.catalog() !== undefined) {
-    host.closeCatalog();
+  // Spawn onto a new panel using `freeSpot` clear of other panels' halos, routed through `start-new-part`.
+  const haloMargin = Math.max(16, Math.ceil(pitch / 2) + panelPadding + 2);
+  const at = freeSpot(pitch, board, view, span, haloMargin, partStretch);
+  let dropPoint: Point = {
+    x: view.left + at.x * view.width + grab.x,
+    y: view.top + at.y * view.height + grab.y
+  };
+  const startPoint = pointAwayFrom(dropPoint, view);
+  const elementRect: Rect = {
+    left: startPoint.x - grab.x,
+    top: startPoint.y - grab.y,
+    width: fullWidth,
+    height: fullHeight
+  };
+
+  const started = dispatchChecked(debug, {
+    type: 'start-new-part',
+    pointer: debugPointerId,
+    point: startPoint,
+    kind: action.kind,
+    span,
+    elementRect
+  });
+  const startedDrag = started.state.drag;
+  if (!started.handled || startedDrag?.type !== 'part' || startedDrag.pointer !== debugPointerId) {
+    return fail('precondition_failed', `Spawn press for "${action.kind}" was refused by the board interaction.`);
   }
 
-  return { ok: true, createdPartId: partId, createdPanelId: panelId };
+  dropPoint = {
+    x: view.left + at.x * view.width + startedDrag.grab.x,
+    y: view.top + at.y * view.height + startedDrag.grab.y
+  };
+  dispatchChecked(debug, { type: 'pointer-move', pointer: debugPointerId, point: dropPoint });
+
+  const isFloating = action.kind === 'floating';
+  const placedInPreview = () =>
+    isFloating
+      ? debug.shown().panels.some((panel) => panel.id === startedDrag.newPanel && panel.floating === true)
+      : findPart(debug.shown(), startedDrag.id) !== undefined;
+
+  // If `freeSpot` happened to sit under the top discard capsule, nudge below it before releasing.
+  if (!placedInPreview()) {
+    dropPoint = {
+      x: view.left + area.left + area.width / 2,
+      y: view.top + Math.max(area.top + 88, area.height / 2)
+    };
+    dispatchChecked(debug, { type: 'pointer-move', pointer: debugPointerId, point: dropPoint });
+  }
+
+  if (!placedInPreview()) {
+    dispatchChecked(debug, { type: 'escape' });
+    return fail('precondition_failed', `Could not place new "${action.kind}" on the board.`);
+  }
+
+  const released = dispatchChecked(debug, {
+    type: 'pointer-up',
+    pointer: debugPointerId,
+    point: dropPoint
+  });
+  if (!released.handled) {
+    dispatchChecked(debug, { type: 'escape' });
+    return fail('precondition_failed', `Spawn release for "${action.kind}" was refused by the board interaction.`);
+  }
+
+  if (isFloating) {
+    return { ok: true, createdPanelId: startedDrag.newPanel };
+  }
+
+  const landed = findPart(host.workspaces.board.latest(), startedDrag.id);
+  return { ok: true, createdPartId: startedDrag.id, createdPanelId: landed?.panel.id ?? startedDrag.newPanel };
 }
 
-function removePartAction(host: LegoDebugHost, partId: string): ActionExecutionOutcome {
-  const board = host.workspaces.board.latest();
-  if (typeof partId !== 'string' || !findPart(board, partId)) {
-    return fail('unknown_part', `Unknown part "${String(partId)}".`);
+function removePartAction(
+  host: LegoDebugHost,
+  action: Extract<LegoUiAction, { type: 'removePart' }>
+): ActionExecutionOutcome {
+  if (!isNonEmptyString(action.partId)) {
+    return fail('invalid_action', '`removePart` requires a non-empty string `partId`.');
   }
 
-  const next = putAwaySelectedBoard(board, new Set([partId]));
+  const idle = requireIdleBoard(host, 'remove parts');
+  if (!idle.ok) {
+    return idle;
+  }
+
+  const debug = idle.debug;
+  const board = host.workspaces.board.latest();
+  if (!findPart(board, action.partId)) {
+    return fail('unknown_part', `Unknown part "${action.partId}".`);
+  }
+
+  if (!host.editing()) {
+    return fail('precondition_failed', 'Cannot remove parts outside edit mode. Enter edit mode first.');
+  }
+
+  if (!findVisiblePart(debug.visible(), action.partId)) {
+    return fail('precondition_failed', `Part "${action.partId}" is not currently visible.`);
+  }
+
+  const next = putAwaySelectedBoard(board, new Set([action.partId]));
   host.workspaces.board.set(next);
 
-  const debug = host.boardControls()?.debug;
-  if (debug) {
-    const selected = debug.selection();
-    if (selected.has(partId)) {
-      const remaining = new Set(selected);
-      remaining.delete(partId);
-      debug.setSelected(remaining);
-    }
+  const selected = debug.selection();
+  if (selected.has(action.partId)) {
+    const remaining = new Set(selected);
+    remaining.delete(action.partId);
+    debug.setSelected(remaining);
   }
 
   const openOwner = host.openPanel();
@@ -1209,509 +2205,284 @@ function removePartAction(host: LegoDebugHost, partId: string): ActionExecutionO
 
 async function switchWorkspaceAction(
   host: LegoDebugHost,
-  workspaceId: WorkspaceId
+  action: Extract<LegoUiAction, { type: 'switchWorkspace' }>
 ): Promise<ActionExecutionOutcome> {
-  if (!host.workspaces.list.some((entry) => entry.id === workspaceId)) {
-    return fail('unknown_workspace', `Unknown workspace "${String(workspaceId)}".`);
+  if (!isNonEmptyString(action.workspaceId)) {
+    return fail('invalid_action', '`switchWorkspace` requires a non-empty string `workspaceId`.');
   }
 
-  await host.session.operators.dispatch('workspace.switch', { id: workspaceId }, { source: 'debug' });
+  if (!host.workspaces.list.some((entry) => entry.id === action.workspaceId)) {
+    return fail('unknown_workspace', `Unknown workspace "${action.workspaceId}".`);
+  }
+
+  const outcome = await host.session.operators.dispatch(
+    'workspace.switch',
+    { id: action.workspaceId },
+    { source: 'debug' }
+  );
+  if (outcome.status !== 'ok') {
+    return fail('precondition_failed', `Could not switch workspace (${outcome.status}).`);
+  }
+
   return { ok: true };
 }
 
-type BoardLayoutSnapshot = {
-  debug: BoardDebugBridge | undefined;
-  board: Board;
-  editing: boolean;
-  openPanelOwner: string | undefined;
-  cellSize: number;
-  pitch: number;
-  view: BoardViewMetrics;
-  overlayOrigin: Point;
-  visible: readonly VisiblePanelEntry[];
-  area: Rect;
-  drag: Drag | undefined;
-};
-
-function readBoardLayout(host: LegoDebugHost): BoardLayoutSnapshot {
+/** Verifies that board controls are mounted and no pointer drag, long press, or Edit bar drag owns the board. */
+function requireIdleBoard(
+  host: LegoDebugHost,
+  verb: string
+): { ok: true; debug: BoardDebugBridge } | { ok: false; error: LegoUiActionError } {
   const debug = host.boardControls()?.debug;
-  const board = host.workspaces.board.board();
-  const editing = host.editing();
-  const openPanelOwner = host.openPanel();
-  const cellSize = host.grid.cell();
-  const pitch = host.grid.pitch();
-  const view: BoardViewMetrics = debug ? debug.view() : { left: 0, top: 0, ...host.session.size() };
-  const overlayOrigin: Point = debug ? debug.overlay() : { x: view.left, y: view.top };
-  const visible = debug
-    ? debug.visible()
-    : visiblePanels(pitch, board, openPanelOwner, editing, view, undefined, partStretch);
-  const area = debug ? debug.boardSafeArea() : safeArea(pitch, board, view, editing, partStretch);
-  const drag = debug?.drag();
-
-  return { debug, board, editing, openPanelOwner, cellSize, pitch, view, overlayOrigin, visible, area, drag };
-}
-
-function collectPanelAndParts(
-  panel: Panel,
-  entry: VisiblePanelEntry | undefined,
-  view: BoardViewMetrics,
-  pitch: number,
-  grid: ReturnType<typeof createGrid>,
-  kits: Pick<ReturnType<typeof createKits>, 'findSame'>,
-  presets: ReturnType<PaintSession['library']['presets']>,
-  faceMode: FaceMode,
-  editing: boolean,
-  selectedSet: ReadonlySet<string>,
-  pinned: ReadonlyMap<string, Point> | undefined,
-  debug: BoardDebugBridge | undefined,
-  panels: LegoUiPanel[],
-  parts: LegoUiPart[]
-) {
-  const panelBounds = partsBounds(panel.parts);
-  const kitId = kits.findSame(panel.parts, panel.floating)?.id;
-  const isPinned = panel.dock !== undefined || pinned?.has(panel.id) === true;
-
-  panels.push({
-    id: panel.id,
-    rect: entry
-      ? {
-          left: view.left + entry.frame.rect.left,
-          top: view.top + entry.frame.rect.top,
-          width: entry.frame.rect.width,
-          height: entry.frame.rect.height
-        }
-      : null,
-    origin: entry ? { x: view.left + entry.frame.origin.x, y: view.top + entry.frame.origin.y } : null,
-    bounds: {
-      column: panelBounds.column,
-      row: panelBounds.row,
-      columns: panelBounds.columns,
-      rows: panelBounds.rows
-    },
-    partIds: panel.parts.map((part) => part.id),
-    floating: panel.floating === true,
-    ...(panel.dock !== undefined ? { dock: panel.dock } : {}),
-    pinned: isPinned,
-    visible: entry !== undefined,
-    ...(panel.owner !== undefined ? { owner: panel.owner } : {}),
-    ...(kitId !== undefined ? { kit: kitId } : {})
-  });
-
-  const joins = entry ? computePanelJoins(panel.parts, debug) : undefined;
-  for (const part of panel.parts) {
-    const rect = entry
-      ? computePartClientRect(view, entry, panelBounds, part, pitch, grid.length, joins?.get(part.id))
-      : null;
-    parts.push({
-      id: part.id,
-      panelId: panel.id,
-      kind: part.kind,
-      label: kindLabel(part.kind, presets),
-      ...(kitId !== undefined ? { kit: kitId } : {}),
-      cell: {
-        column: part.cell.column,
-        row: part.cell.row,
-        columns: part.span.columns,
-        rows: part.span.rows
-      },
-      rect,
-      look: lookOf(part, grid.room(part.span)) ?? null,
-      faceMode,
-      floating: panel.floating === true,
-      ...(panel.dock !== undefined ? { dock: panel.dock } : {}),
-      pinned: isPinned,
-      visible: entry !== undefined,
-      selected: editing && selectedSet.has(part.id),
-      carried: debug ? debug.isCarried(part.id) : false,
-      ...(panel.owner !== undefined ? { owner: panel.owner } : {})
-    });
+  if (!debug) {
+    return fail('precondition_failed', 'Board controls are not mounted.');
   }
+
+  if (debug.isBusy()) {
+    return fail('busy', `Cannot ${verb} while another board gesture is active.`);
+  }
+
+  return { ok: true, debug };
 }
 
-/** Computes fusion join flags for a panel's non-carried valid parts, matching `BoardPanel`. */
-function computePanelJoins(parts: readonly Part[], debug: BoardDebugBridge | undefined) {
-  const fusing = parts.filter((part) => !(debug?.isCarried(part.id) ?? false) && !part[partData]?.invalid);
-  return partJoins(fusing, partGroup);
+function dispatchChecked(debug: BoardDebugBridge, event: BoardInteractionEvent): BoardInteractionResult {
+  return flush(() => debug.dispatch(event));
 }
 
-/**
- * Computes a visible part's client rectangle using `BoardPanel`'s exact inline geometry plus CSS `data-joins`
- * fusion extensions (1 px left/top margin+padding, 2 px right/bottom padding; see `LegoStudio.module.css`).
- */
-function computePartClientRect(
-  view: BoardViewMetrics,
-  entry: VisiblePanelEntry,
-  panelBounds: ReturnType<typeof partsBounds>,
-  part: Part,
-  pitch: number,
-  length: (cells: number) => number,
-  joins?: Joins
-): LegoUiRect {
-  const leftInset = joins?.left ? 1 : 0;
-  const topInset = joins?.top ? 1 : 0;
-  const rightOutset = joins?.right ? 2 : 0;
-  const bottomOutset = joins?.bottom ? 2 : 0;
+/** Advances a reducer-armed join or reorder dwell timer synchronously so programmatic drags obey dwell rules. */
+function completeDwellIfPending(debug: BoardDebugBridge, result: BoardInteractionResult): BoardInteractionResult {
+  let current = result;
+  for (let steps = 0; steps < 2 && current.state.pending; steps += 1) {
+    current = dispatchChecked(debug, { type: 'dwell-timeout', key: current.state.pending.key });
+  }
+
+  return current;
+}
+
+/** Picks a drag start coordinate safely beyond `tapDistance` from `target`. */
+function pointAwayFrom(target: Point, view: BoardViewMetrics): Point {
+  const offset = tapDistance + 24;
   return {
-    left: view.left + entry.frame.origin.x + part.cell.column * pitch - leftInset,
-    top: view.top + entry.frame.origin.y + part.cell.row * pitch - topInset,
-    width: length(part.span.columns) + leftInset + rightOutset,
-    height:
-      partHeightPx(part, entry.panel, entry.frame.rect.height, panelBounds, pitch, partStretch) +
-      topInset +
-      bottomOutset
+    x: target.x - offset >= view.left ? target.x - offset : target.x + offset,
+    y: target.y
   };
 }
 
-/** Collects every open overlay in bottom-to-top paint order with client rects and key properties. */
-function collectOverlays(
+/** Finds a currently visible part on the board matching `partKind` (and optional `partId`) and resolves its anchor rect. */
+function resolveVisiblePartForPopup(
+  host: LegoDebugHost,
+  partKind: string,
+  partId?: string
+): { ok: true; anchor: DOMRect } | { ok: false; error: LegoUiActionError } {
+  const layout = readBoardLayout(host);
+  const board = host.workspaces.board.latest();
+
+  if (partId !== undefined) {
+    const found = findPart(board, partId);
+    if (!found) {
+      return fail('unknown_part', `Unknown part "${partId}".`);
+    }
+
+    if (found.part.kind !== partKind) {
+      return fail('precondition_failed', `Part "${partId}" is "${found.part.kind}", not "${partKind}".`);
+    }
+
+    const visible = findVisiblePart(layout.visible, partId);
+    if (!visible) {
+      return fail('precondition_failed', `Part "${partId}" is not currently visible.`);
+    }
+
+    return { ok: true, anchor: visiblePartAnchorRect(host, layout, visible) };
+  }
+
+  for (const entry of layout.visible) {
+    const part = entry.panel.parts.find((candidate) => candidate.kind === partKind && !candidate[partData]?.invalid);
+    if (part) {
+      return { ok: true, anchor: visiblePartAnchorRect(host, layout, { entry, part }) };
+    }
+  }
+
+  return fail('precondition_failed', `No visible "${partKind}" part is on the board.`);
+}
+
+function visiblePartAnchorRect(
   host: LegoDebugHost,
   layout: BoardLayoutSnapshot,
-  viewport: LegoUiRect
-): LegoUiOverlay[] {
-  const { debug, editing, overlayOrigin, drag } = layout;
-  const overlays: LegoUiOverlay[] = [];
-  const catalogTarget = host.catalog();
-  const carrying = host.boardControls()?.carrying() === true;
-  const boardLayer = debug?.layer();
-  const uiContainer = boardLayer?.parentElement ?? document;
-  const lifted = drag?.type === 'part' ? drag : undefined;
-  const panelDrag = drag?.type === 'panel' ? drag : undefined;
-
-  // 1. SelectionBar (inside .board, z-index 6)
-  const selectedIds = debug ? [...debug.selection()] : [];
-  if (editing && !debug?.band() && debug?.boardSelectionRect() && !drag && selectedIds.length > 0) {
-    const barElement = boardLayer?.querySelector<HTMLElement>('[role="toolbar"][aria-label="Selected parts"]');
-    overlays.push({
-      name: 'selectionBar',
-      kind: 'bar',
-      rect: readElementRect(barElement),
-      props: {
-        selectedIds,
-        looks: debug?.canChooseLooks() ?? false,
-        dock: debug?.dockAction() ?? null,
-        kept: debug?.flashKit() !== undefined
-      }
-    });
-  }
-
-  // 2. EditBar (z-index 930)
-  const editBarPos = debug?.editBarPos();
-  if (editing && catalogTarget === undefined && !drag && editBarPos) {
-    const editBarSize = debug!.editBarSize();
-    const fallbackRect: LegoUiRect = {
-      left: overlayOrigin.x + editBarPos.x,
-      top: overlayOrigin.y + editBarPos.y,
-      width: editBarSize.width,
-      height: editBarSize.height
-    };
-    overlays.push({
-      name: 'editBar',
-      kind: 'bar',
-      rect: readElementRect(debug?.editBar()) ?? fallbackRect,
-      props: { pos: { x: editBarPos.x, y: editBarPos.y } }
-    });
-  }
-
-  // 3. DiscardCapsule
-  const hasDiscard =
-    ((editing || catalogTarget !== undefined || lifted?.fromBox) && lifted?.carried) ||
-    (editing && panelDrag?.carried && !panelDrag.owned);
-  if (hasDiscard) {
-    overlays.push({
-      name: 'discardCapsule',
-      kind: 'bar',
-      rect: readElementRect(debug?.discardZone()),
-      props: { fromBox: lifted?.fromBox === true }
-    });
-  }
-
-  // 4. SpawnMenu (z-index 940)
-  const spawn = debug?.spawn();
-  if (editing && spawn) {
-    overlays.push({
-      name: 'spawnMenu',
-      kind: 'menu',
-      rect: readSpawnMenuRect(uiContainer, boardLayer, spawn.at),
-      props: {
-        at: { x: spawn.at.x, y: spawn.at.y },
-        hidden: carrying,
-        held: spawn.held !== undefined
-      }
-    });
-  }
-
-  // 5. Popup / FileMenu (z-index 950)
-  const openPopup = host.popup();
-  if (openPopup) {
-    const place = host.popupPlace();
-    const width = host.popupSize.width ?? 0;
-    const height = host.popupSize.height ?? 0;
-    const fallbackRect: LegoUiRect | null =
-      place && width > 0 && height > 0
-        ? { left: overlayOrigin.x + place.x, top: overlayOrigin.y + place.y, width, height }
-        : null;
-    const rect = readElementRect(host.popupElement()) ?? fallbackRect;
-    const spec = openPopup.popup;
-
-    if (spec.kind === 'part' && spec.partKind === 'action:file') {
-      overlays.push({
-        name: 'fileMenu',
-        kind: 'popup',
-        rect,
-        props: { popupKind: 'part', partKind: 'action:file' }
-      });
-    } else if (spec.kind === 'part') {
-      overlays.push({
-        name: 'popup',
-        kind: 'popup',
-        rect,
-        props: { popupKind: 'part', partKind: spec.partKind }
-      });
-    } else if (spec.kind === 'looks') {
-      overlays.push({
-        name: 'popup',
-        kind: 'popup',
-        rect,
-        props: { popupKind: 'looks', partId: spec.id }
-      });
-    } else {
-      overlays.push({
-        name: 'popup',
-        kind: 'popup',
-        rect,
-        props: { popupKind: 'note', text: spec.text }
-      });
-    }
-  }
-
-  // 6. Parts & Options catalog modal
-  if (catalogTarget !== undefined) {
-    const dialog = queryDialog(uiContainer, 'Parts and Options');
-    const fallbackRect = viewport.width > 0 && viewport.height > 0 ? viewport : null;
-    overlays.push({
-      name: 'catalog',
-      kind: 'modal',
-      rect: readElementRect(dialog) ?? fallbackRect,
-      props: { target: catalogTarget, away: carrying }
-    });
-  }
-
-  // 7. ABR viewer modal
-  if (host.abrViewer() === 'open') {
-    const dialog = queryDialog(uiContainer, 'ABR brush editor');
-    overlays.push({
-      name: 'abrViewer',
-      kind: 'modal',
-      rect: readElementRect(dialog) ?? centeredModalFallback(viewport),
-      props: {}
-    });
-  }
-
-  // 8. Brush studio modal
-  if (host.studioOpen()) {
-    const dialog = queryDialog(uiContainer, 'Brush studio');
-    const fallbackRect = viewport.width > 0 && viewport.height > 0 ? viewport : null;
-    overlays.push({
-      name: 'brushStudio',
-      kind: 'modal',
-      rect: readElementRect(dialog) ?? fallbackRect,
-      props: {
-        startOnPen: host.studioOnPen(),
-        measuring: host.penMeasuring(),
-        away: carrying
-      }
-    });
-  }
-
-  return overlays;
-}
-
-/** Returns panels ordered topmost-first for hit-testing, lifting an actively dragged panel to the top. */
-function orderPanelsTopFirst(
-  visible: readonly VisiblePanelEntry[],
-  movingPanelId: string | undefined
-): VisiblePanelEntry[] {
-  const reversed = [...visible].reverse();
-  if (!movingPanelId) {
-    return reversed;
-  }
-
-  const index = reversed.findIndex((entry) => entry.panel.id === movingPanelId);
-  if (index <= 0) {
-    return reversed;
-  }
-
-  const [moving] = reversed.splice(index, 1);
-  reversed.unshift(moving!);
-  return reversed;
-}
-
-/** Collects current view-local cell (0, 0) origins for every panel so moves preserve panel placement. */
-function collectPanelOrigins(board: Board, layout: BoardLayoutSnapshot): Map<string, Point> {
-  const origins = new Map<string, Point>();
-  for (const entry of layout.visible) {
-    origins.set(entry.panel.id, entry.frame.origin);
-  }
-
-  for (const panel of board.panels) {
-    if (!origins.has(panel.id) && panel.owner === undefined) {
-      origins.set(
-        panel.id,
-        panelFrame(layout.pitch, panel, layout.view, layout.editing, layout.area, partStretch).origin
-      );
-    }
-  }
-
-  return origins;
-}
-
-/** Resolves a popup anchor `DOMRect` from a matching part element, its computed geometry, or the center of `safeArea`. */
-function findPartAnchorRect(host: LegoDebugHost, partId?: string, partKind?: string): DOMRect {
-  const layout = readBoardLayout(host);
+  found: { entry: VisiblePanelEntry; part: Part }
+): DOMRect {
   const boardLayer = layout.debug?.layer();
-
-  if (partId) {
-    const element = boardLayer?.querySelector<HTMLElement>(`[data-part="${CSS.escape(partId)}"]`);
-    const domRect = readElementRect(element);
-    if (domRect) {
-      return toDomRect(domRect);
-    }
-
-    const entry = layout.visible.find((candidate) => candidate.panel.parts.some((part) => part.id === partId));
-    const part = entry?.panel.parts.find((candidate) => candidate.id === partId);
-    if (entry && part) {
-      const joins = computePanelJoins(entry.panel.parts, layout.debug);
-      return toDomRect(
-        computePartClientRect(
-          layout.view,
-          entry,
-          partsBounds(entry.panel.parts),
-          part,
-          layout.pitch,
-          host.grid.length,
-          joins.get(part.id)
-        )
-      );
-    }
+  const element = boardLayer?.querySelector<HTMLElement>(`[data-part="${CSS.escape(found.part.id)}"]`);
+  const domRect = readElementRect(element);
+  if (domRect) {
+    return toDomRect(domRect);
   }
 
-  if (partKind) {
-    const entry = layout.visible.find((candidate) => candidate.panel.parts.some((part) => part.kind === partKind));
-    const part = entry?.panel.parts.find((candidate) => candidate.kind === partKind);
-    if (entry && part) {
-      const joins = computePanelJoins(entry.panel.parts, layout.debug);
-      return toDomRect(
-        computePartClientRect(
-          layout.view,
-          entry,
-          partsBounds(entry.panel.parts),
-          part,
-          layout.pitch,
-          host.grid.length,
-          joins.get(part.id)
-        )
-      );
-    }
-  }
-
-  const centerX = layout.view.left + layout.area.left + layout.area.width / 2;
-  const centerY = layout.view.top + layout.area.top + layout.area.height / 2;
-  return toDomRect({ left: centerX, top: centerY, width: layout.cellSize, height: layout.cellSize });
-}
-
-function toDomRect(rect: LegoUiRect): DOMRect {
-  if (typeof DOMRect === 'function') {
-    return new DOMRect(rect.left, rect.top, rect.width, rect.height);
-  }
-
-  return {
-    x: rect.left,
-    y: rect.top,
-    left: rect.left,
-    top: rect.top,
-    width: rect.width,
-    height: rect.height,
-    right: rect.left + rect.width,
-    bottom: rect.top + rect.height,
-    toJSON: () => rect
-  } as DOMRect;
-}
-
-function readElementRect(element: Element | null | undefined): LegoUiRect | null {
-  if (!element) {
-    return null;
-  }
-
-  const rect = element.getBoundingClientRect();
-  if (rect.width <= 0 || rect.height <= 0) {
-    return null;
-  }
-
-  return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
-}
-
-function queryDialog(container: ParentNode, ariaLabel: string): HTMLDialogElement | null {
-  const selector = `dialog[aria-label="${ariaLabel}"]`;
-  return container.querySelector<HTMLDialogElement>(selector) ?? document.querySelector<HTMLDialogElement>(selector);
-}
-
-/** Computes the union rect of visible spawn menu buttons/cards, falling back to the pie ring box in jsdom. */
-function readSpawnMenuRect(
-  uiContainer: ParentNode,
-  boardLayer: HTMLElement | undefined,
-  at: Point
-): LegoUiRect {
-  const buttons = [...uiContainer.querySelectorAll<HTMLElement>('button[aria-pressed]')].filter(
-    (element) => !boardLayer?.contains(element)
+  const joins = computePanelJoins(found.entry.panel.parts, layout.debug);
+  return toDomRect(
+    computePartClientRect(
+      layout.view,
+      found.entry,
+      partsBounds(found.entry.panel.parts),
+      found.part,
+      layout.pitch,
+      host.grid.length,
+      joins.get(found.part.id)
+    )
   );
-  const spawnRoot = buttons[0]?.closest<HTMLElement>('[data-keeps-panel]');
-  const boxes: LegoUiRect[] = [];
+}
 
-  if (spawnRoot) {
-    for (const child of spawnRoot.children) {
-      const childRect = readElementRect(child);
-      if (childRect) {
-        boxes.push(childRect);
-      }
-    }
+function findVisiblePart(
+  visible: readonly VisiblePanelEntry[],
+  partId: string | undefined
+): { entry: VisiblePanelEntry; part: Part } | undefined {
+  if (!partId) {
+    return undefined;
+  }
 
-    for (const button of buttons) {
-      const buttonRect = readElementRect(button);
-      if (buttonRect) {
-        boxes.push(buttonRect);
-      }
+  for (const entry of visible) {
+    const part = entry.panel.parts.find((candidate) => candidate.id === partId);
+    if (part) {
+      return { entry, part };
     }
   }
 
-  if (boxes.length > 0) {
-    const left = Math.min(...boxes.map((box) => box.left));
-    const top = Math.min(...boxes.map((box) => box.top));
-    const right = Math.max(...boxes.map((box) => box.left + box.width));
-    const bottom = Math.max(...boxes.map((box) => box.top + box.height));
-    return { left, top, width: right - left, height: bottom - top };
+  return undefined;
+}
+
+/** Flushes Solid updates and either awaits explicit overlay readiness or settles one animation frame for layout. */
+async function settleAction(
+  host: LegoDebugHost,
+  waitForReady: ReadinessPredicate | undefined,
+  signal: AbortSignal
+): Promise<LegoUiSettledMode> {
+  if (!waitForReady) {
+    await settleUi(signal);
+    return 'layout';
   }
 
-  return {
-    left: at.x - spawnRingFallbackRadius,
-    top: at.y - spawnRingFallbackRadius,
-    width: spawnRingFallbackRadius * 2,
-    height: spawnRingFallbackRadius * 2
+  const ready = await waitForCondition(host, waitForReady, signal, overlayReadyTimeoutMs);
+  await settleUi(signal);
+  return ready ? 'ready' : 'layout';
+}
+
+/** Builds a DOM readiness predicate for opening or closing `overlay`. */
+function overlayReadyPredicate(
+  host: LegoDebugHost,
+  overlay: LegoUiOverlayName,
+  expectOpen: boolean,
+  ownerId?: string
+): ReadinessPredicate {
+  return () => {
+    const boardLayer = host.boardControls()?.debug?.layer();
+    const uiContainer = boardLayer?.parentElement ?? document;
+
+    switch (overlay) {
+      case 'catalog': {
+        const dialog = queryDialog(uiContainer, 'Parts and Options');
+        return expectOpen ? Boolean(dialog && dialog.open) : !dialog || !dialog.open;
+      }
+
+      case 'brushStudio': {
+        const dialog = queryDialog(uiContainer, 'Brush studio');
+        return expectOpen ? Boolean(dialog && dialog.open) : !dialog || !dialog.open;
+      }
+
+      case 'abrViewer': {
+        const dialog = queryDialog(uiContainer, 'ABR brush editor');
+        if (!expectOpen) {
+          return !dialog || !dialog.open;
+        }
+
+        // Stop waiting if the region boundary caught an error or the viewer closed while loading.
+        if (host.abrViewer() !== 'open' || uiContainer.querySelector('[aria-label="The brush file viewer failed"]')) {
+          return true;
+        }
+
+        // Wait until the lazy `<Viewer>` subtree mounts beside `<header>` inside `<dialog>`.
+        return Boolean(dialog && dialog.open && dialog.children.length > 1);
+      }
+
+      case 'fileMenu': {
+        const element = uiContainer.querySelector('[data-lego-overlay="fileMenu"]');
+        return expectOpen ? element !== null : element === null;
+      }
+
+      case 'popup': {
+        const element = uiContainer.querySelector('[data-lego-overlay="popup"], [data-lego-overlay="fileMenu"]');
+        return expectOpen ? element !== null : element === null;
+      }
+
+      case 'spawnMenu': {
+        const element = uiContainer.querySelector('[data-lego-overlay="spawnMenu"]');
+        return expectOpen ? element !== null : element === null;
+      }
+
+      case 'editLayout': {
+        const element = uiContainer.querySelector('[data-lego-overlay="editBar"]');
+        return expectOpen ? element !== null : element === null;
+      }
+
+      case 'swatchPanel': {
+        if (!expectOpen) {
+          return host.openPanel() === undefined && (boardLayer?.querySelector('[data-panel][data-owned]') ?? null) === null;
+        }
+
+        const expectedOwner = ownerId ?? host.openPanel();
+        const visible = host.boardControls()?.debug?.visible() ?? [];
+        const hasVisibleOwned = visible.some((entry) => entry.panel.owner === expectedOwner);
+        return hasVisibleOwned && (boardLayer?.querySelector('[data-panel][data-owned]') ?? null) !== null;
+      }
+    }
   };
 }
 
-function centeredModalFallback(viewport: LegoUiRect): LegoUiRect | null {
-  if (viewport.width <= 0 || viewport.height <= 0) {
-    return null;
+async function waitForCondition(
+  _host: LegoDebugHost,
+  predicate: ReadinessPredicate,
+  signal: AbortSignal,
+  timeoutMs: number
+): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  flush();
+  await Promise.resolve();
+
+  while (!signal.aborted) {
+    if (untrack(predicate, false)) {
+      return true;
+    }
+
+    if (Date.now() >= deadline) {
+      return false;
+    }
+
+    await settleUi(signal);
   }
 
-  const width = Math.min(1200, Math.max(0, viewport.width - 24));
-  const height = Math.max(0, viewport.height - 40);
-  return {
-    left: viewport.left + (viewport.width - width) / 2,
-    top: viewport.top + (viewport.height - height) / 2,
-    width,
-    height
-  };
+  return false;
+}
+
+/** Flushes Solid updates synchronously and waits one animation frame (or microtask when RAF is unavailable). */
+async function settleUi(signal: AbortSignal): Promise<void> {
+  flush();
+  await Promise.resolve();
+  if (signal.aborted) {
+    return;
+  }
+
+  if (typeof requestAnimationFrame === 'function') {
+    await new Promise<void>((resolve) => {
+      const frame = requestAnimationFrame(() => {
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      });
+      const onAbort = () => {
+        cancelAnimationFrame(frame);
+        resolve();
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+
+  flush();
 }
 
 function describeActiveElement(): LegoUiState['focus']['activeElement'] {
@@ -1761,61 +2532,166 @@ function readExecutionMode(engine: PaintSession['engine']): ExecutionMode | null
   }
 }
 
-/** Flushes Solid updates synchronously and waits one animation frame (or microtask when RAF is unavailable). */
-async function settleUi(signal: AbortSignal): Promise<void> {
-  flush();
-  await Promise.resolve();
-  if (signal.aborted) {
-    return;
+function readElementRect(element: Element | null | undefined): LegoUiRect | null {
+  if (!element) {
+    return null;
   }
 
-  if (typeof requestAnimationFrame === 'function') {
-    await new Promise<void>((resolve) => {
-      const frame = requestAnimationFrame(() => {
-        signal.removeEventListener('abort', onAbort);
-        resolve();
-      });
-      const onAbort = () => {
-        cancelAnimationFrame(frame);
-        resolve();
-      };
-      signal.addEventListener('abort', onAbort, { once: true });
-    });
+  const rect = element.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) {
+    return null;
   }
 
-  flush();
+  return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
 }
 
-function isValidCell(cell: Cell | undefined): cell is Cell {
+function queryDialog(container: ParentNode, ariaLabel: string): HTMLDialogElement | null {
+  const selector = `dialog[aria-label="${ariaLabel}"]`;
+  return container.querySelector<HTMLDialogElement>(selector) ?? document.querySelector<HTMLDialogElement>(selector);
+}
+
+/** Computes the union rect of visible spawn menu buttons/cards, falling back to the pie ring box in jsdom. */
+function readSpawnMenuRect(uiContainer: ParentNode, at: Point): LegoUiRect {
+  const spawnRoot = uiContainer.querySelector<HTMLElement>('[data-lego-overlay="spawnMenu"]');
+  const boxes: LegoUiRect[] = [];
+
+  if (spawnRoot) {
+    for (const child of spawnRoot.children) {
+      const childRect = readElementRect(child);
+      if (childRect) {
+        boxes.push(childRect);
+      }
+    }
+
+    for (const button of spawnRoot.querySelectorAll<HTMLElement>('button[aria-pressed]')) {
+      const buttonRect = readElementRect(button);
+      if (buttonRect) {
+        boxes.push(buttonRect);
+      }
+    }
+  }
+
+  if (boxes.length > 0) {
+    const left = Math.min(...boxes.map((box) => box.left));
+    const top = Math.min(...boxes.map((box) => box.top));
+    const right = Math.max(...boxes.map((box) => box.left + box.width));
+    const bottom = Math.max(...boxes.map((box) => box.top + box.height));
+    return { left, top, width: right - left, height: bottom - top };
+  }
+
+  return {
+    left: at.x - spawnRingFallbackRadius,
+    top: at.y - spawnRingFallbackRadius,
+    width: spawnRingFallbackRadius * 2,
+    height: spawnRingFallbackRadius * 2
+  };
+}
+
+function centeredModalFallback(viewport: LegoUiRect): LegoUiRect | null {
+  if (viewport.width <= 0 || viewport.height <= 0) {
+    return null;
+  }
+
+  const width = Math.min(1200, Math.max(0, viewport.width - 24));
+  const height = Math.max(0, viewport.height - 40);
+  return {
+    left: viewport.left + (viewport.width - width) / 2,
+    top: viewport.top + (viewport.height - height) / 2,
+    width,
+    height
+  };
+}
+
+function toDomRect(rect: LegoUiRect): DOMRect {
+  if (typeof DOMRect === 'function') {
+    return new DOMRect(rect.left, rect.top, rect.width, rect.height);
+  }
+
+  return {
+    x: rect.left,
+    y: rect.top,
+    left: rect.left,
+    top: rect.top,
+    width: rect.width,
+    height: rect.height,
+    right: rect.left + rect.width,
+    bottom: rect.top + rect.height,
+    toJSON: () => rect
+  } as DOMRect;
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0;
+}
+
+function isValidPoint(value: unknown): value is Point {
   return (
-    cell !== undefined &&
-    typeof cell === 'object' &&
-    Number.isInteger(cell.column) &&
-    Number.isInteger(cell.row)
+    value !== null &&
+    typeof value === 'object' &&
+    typeof (value as Point).x === 'number' &&
+    typeof (value as Point).y === 'number' &&
+    Number.isFinite((value as Point).x) &&
+    Number.isFinite((value as Point).y)
   );
 }
 
-function isValidSpan(span: Span | undefined): span is Span {
+function isValidCell(value: unknown): value is Cell {
   return (
-    span !== undefined &&
-    typeof span === 'object' &&
-    Number.isInteger(span.columns) &&
-    Number.isInteger(span.rows) &&
-    span.columns >= 1 &&
-    span.columns <= maxSpan &&
-    span.rows >= 1 &&
-    span.rows <= maxSpan
+    value !== null &&
+    typeof value === 'object' &&
+    Number.isInteger((value as Cell).column) &&
+    Number.isInteger((value as Cell).row)
   );
 }
 
-function fail(code: LegoUiErrorCode, message: string): ActionExecutionOutcome {
+function isValidSpan(value: unknown): value is Span {
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    Number.isInteger((value as Span).columns) &&
+    Number.isInteger((value as Span).rows) &&
+    (value as Span).columns >= 1 &&
+    (value as Span).columns <= maxSpan &&
+    (value as Span).rows >= 1 &&
+    (value as Span).rows <= maxSpan
+  );
+}
+
+function isOverlayType(value: string): value is LegoUiOverlayType {
+  return overlayTypes.has(value as LegoUiOverlayType);
+}
+
+function fail(code: LegoUiErrorCode, message: string): { ok: false; error: LegoUiActionError } {
   return { ok: false, error: { code, message } };
 }
 
+/** Stack of mounted debug surfaces so disposing a newer mount restores the previous live studio. */
+const installedSurfaces: LegoDebugApi[] = [];
+
 const emptyIdSet: ReadonlySet<string> = new Set();
+
+const modalNames: readonly LegoModalName[] = ['catalog', 'abrViewer', 'brushStudio'];
+
+const overlayTypes: ReadonlySet<LegoUiOverlayType> = new Set<LegoUiOverlayType>([
+  'selectionBar',
+  'editBar',
+  'discardCapsule',
+  'spawnMenu',
+  'fileMenu',
+  'popup',
+  'catalog',
+  'abrViewer',
+  'brushStudio'
+]);
+
+const overlaySelector =
+  '[data-lego-overlay], dialog[aria-label="Brush studio"], dialog[aria-label="ABR brush editor"], dialog[aria-label="Parts and Options"]';
 
 /** Synthetic pointer id reserved for programmatic reducer dispatches so it never collides with real pointers. */
 const debugPointerId = 2_147_483_646;
 
-/** Fallback hit-box radius around `SpawnMenu`'s anchor (`ringRadius = 64` plus button half-width) when unlaid-out. */
+/** Fallback hit-box radius around `SpawnMenu`'s anchor when unlaid-out in jsdom. */
 const spawnRingFallbackRadius = 84;
+
+/** Maximum milliseconds `act()` waits for an overlay (including lazy dialogs) to reach DOM readiness. */
+const overlayReadyTimeoutMs = 5000;
