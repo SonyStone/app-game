@@ -14,6 +14,7 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { getBrushSetting } from '../../features/brush-editor';
 import { hexToWheel } from '../../features/color';
 import type { EngineCommand, EngineHandlers } from '../../features/engine';
+import type { OperatorDispatchEvent } from '../../features/operators';
 import type { PaintSession } from '../../features/session';
 import { settingsKeys, settingsStorageName, workspaceBoardKey } from '../../shared/settings/settingsStore';
 import type { LegoServices } from './LegoServices';
@@ -500,6 +501,116 @@ it('resets zoom and rotation precisely while the LEGO readouts are disabled with
   expect(session.camera.camera()).toMatchObject({ zoom: 1, angle: 0 });
 });
 
+it.each([
+  { key: 'size', input: '9999', value: 512, initial: 18, invalid: 0, outsideUI: 6000 },
+  { key: 'opacity', input: '0', value: 0.01, initial: 0.5, invalid: 1.01, outsideUI: 0 }
+] as const)('sends LEGO and debug $key edits to the same brush writer', (spec) => {
+  const kind = `value:${spec.key}`;
+  storeParts([kind]);
+  const saved = JSON.parse(localStorage.getItem(boardStorageName)!);
+  saved.board.panels[0].parts[0].span = { columns: 6, rows: 1 };
+  localStorage.setItem(boardStorageName, JSON.stringify(saved));
+  mount();
+  const session = wiring.session!;
+  const writer = vi.spyOn(session.tools, 'updateBrush');
+  const events: OperatorDispatchEvent[] = [];
+  session.operators.observe((event) => events.push(event));
+  const id = spec.key === 'size' ? 'brush.setSize' : 'brush.setOpacity';
+  const args = (value: number) => ({ [spec.key]: value });
+  const edit = (value: number) => session.operators.dispatch(id, args(value), { source: 'debug' });
+  const part = document.querySelector<HTMLElement>(`[data-part-kind="${kind}"]`)!;
+
+  typeValue(part, spec.input);
+  expect(session.brush()[spec.key]).toBe(spec.value);
+  expect(writer).toHaveBeenCalledExactlyOnceWith(args(spec.value));
+
+  edit(spec.initial);
+  flush();
+  writer.mockClear();
+  expect(edit(spec.value)).toMatchObject({ status: 'ok' });
+  flush();
+  expect(session.brush()[spec.key]).toBe(spec.value);
+  expect(writer).toHaveBeenCalledExactlyOnceWith(args(spec.value));
+
+  expect(edit(spec.invalid)).toMatchObject({ status: 'invalid-params' });
+  expect(writer).toHaveBeenCalledTimes(1);
+  expect(edit(spec.outsideUI)).toMatchObject({ status: 'ok' });
+  flush();
+  expect(session.brush()[spec.key]).toBe(spec.outsideUI);
+  expect(events.map(({ id, source, params, outcome }) => [id, source, params, outcome.status])).toEqual([
+    [id, 'part', args(spec.value), 'ok'],
+    [id, 'debug', args(spec.initial), 'ok'],
+    [id, 'debug', args(spec.value), 'ok'],
+    [id, 'debug', undefined, 'invalid-params'],
+    [id, 'debug', args(spec.outsideUI), 'ok']
+  ]);
+});
+
+it('scales the eraser slot through the bracket shortcut without moving brush opacity into that slot', () => {
+  mount();
+  const session = wiring.session!;
+  session.chooseTool('eraser');
+  session.tools.setEraserMode('clear');
+  flush();
+  const events: OperatorDispatchEvent[] = [];
+  session.operators.observe((event) => events.push(event));
+  session.operators.dispatch('brush.setSize', { size: 500 }, { source: 'debug' });
+  session.operators.dispatch('brush.setOpacity', { opacity: 0.41 }, { source: 'debug' });
+  flush();
+  expect(session.tools.erasesWithBrush()).toBe(true);
+  expect(session.brush()).toMatchObject({ size: 500, opacity: 0.41 });
+  pressShortcut(']', { code: 'BracketRight' });
+  expect(session.tools.eraser().size).toBe(512);
+  expect(events.at(-1)).toMatchObject({ id: 'brush.scaleSize', params: { factor: 1.25 }, source: 'shortcut' });
+  session.tools.setEraserMode('preset');
+  flush();
+  expect(session.brush().opacity).not.toBe(0.41);
+  session.chooseTool('brush');
+  flush();
+  expect(session.brush().size).not.toBe(512);
+  expect(session.brush().opacity).toBe(0.41);
+});
+
+it('uses the same camera commands for readout presses, zoom shortcuts and debug dispatches', () => {
+  storeParts(['action:zoom', 'action:rotation']);
+  mount();
+  const session = wiring.session!;
+  const initial = { x: 40, y: -15, zoom: 2, angle: Math.PI / 6, mirrored: true };
+  const events: OperatorDispatchEvent[] = [];
+  session.operators.observe((event) => events.push(event));
+  const reset = (key: 'Zoom' | 'Rotation') => {
+    session.camera.navigate(initial);
+    flush();
+    const id = `camera.reset${key}`;
+    const owner = vi.spyOn(session.camera, key === 'Zoom' ? 'resetZoom' : 'resetRotation');
+    document.querySelector<HTMLButtonElement>(`button[title="Reset ${key.toLowerCase()}"]`)!.click();
+    flush();
+    const viaPart = session.camera.camera();
+    expect(owner).toHaveBeenCalledTimes(1);
+    session.camera.navigate(initial);
+    flush();
+    session.operators.dispatch(id, undefined, { source: 'debug' });
+    flush();
+    expect(owner).toHaveBeenCalledTimes(2);
+    expect(session.camera.camera()).toEqual(viaPart);
+    expect(events.splice(0).map(({ id, source, outcome }) => [id, source, outcome.status])).toEqual([
+      [id, 'part', 'ok'],
+      [id, 'debug', 'ok']
+    ]);
+    return viaPart;
+  };
+
+  expect(reset('Zoom')).toEqual({ ...initial, zoom: 1 });
+  expect(reset('Rotation')).toEqual({ ...initial, angle: 0 });
+  expect(pressShortcut('=', { ctrlKey: true }).defaultPrevented).toBe(true);
+  expect(session.camera.camera()).toEqual({ ...initial, angle: 0, zoom: 2.5 });
+  expect(events.at(-1)).toMatchObject({ id: 'camera.zoomBy', source: 'shortcut', params: { factor: 1.25 } });
+  session.operators.dispatch('camera.toggleMirror', undefined, { source: 'debug' });
+  flush();
+  expect(session.camera.camera()).toEqual({ ...initial, angle: 0, zoom: 2.5, mirrored: false });
+  expect(events.at(-1)).toMatchObject({ id: 'camera.toggleMirror', source: 'debug', outcome: { status: 'ok' } });
+});
+
 it('returns a disabled outcome when a pending selection blocks layer edits and import', async () => {
   mount();
   await readyEngine();
@@ -748,6 +859,49 @@ it('disables symmetry until the restored document accepts commands, including af
   for (const button of buttons) {
     expect(button.disabled).toBe(true);
   }
+});
+
+it('applies a centered Mandala through the LEGO selector and debug with one feature command each', async () => {
+  storeParts(['action:symmetry']);
+  const saved = JSON.parse(localStorage.getItem(boardStorageName)!);
+  saved.board.panels[0].parts[0].span = { columns: 3, rows: 2 };
+  localStorage.setItem(boardStorageName, JSON.stringify(saved));
+  mount();
+  const session = wiring.session!;
+  const chooser = document.querySelector<HTMLSelectElement>('[aria-label="Paint symmetry mode"]')!;
+  const events: OperatorDispatchEvent[] = [];
+  session.operators.observe((event) => events.push(event));
+  const edit = () => session.operators.dispatch('symmetry.setMode', { mode: 'mandala' }, { source: 'debug' });
+  expect(chooser.disabled).toBe(true);
+  expect(edit()).toEqual({ id: 'symmetry.setMode', status: 'disabled' });
+  expect(wiring.posted.filter(({ type }) => type === 'feature')).toHaveLength(0);
+
+  await readyEngine();
+  session.camera.navigate({ ...defaultCamera(), x: 25, y: -40 });
+  const start = { ...defaultPaintSymmetry(), x: 10, y: 20, segments: 12 };
+  session.symmetry.update(start);
+  flush();
+  const sent = () => wiring.posted.filter(({ type }) => type === 'feature').length;
+  const before = sent();
+  chooser.value = 'mandala';
+  chooser.dispatchEvent(new Event('change', { bubbles: true }));
+  flush();
+  const viaPart = session.symmetry.symmetry();
+  expect(viaPart).toMatchObject({ mode: 'mandala', segments: 10, x: 25, y: -40 });
+  expect(sent()).toBe(before + 1);
+  expect(document.querySelector('[aria-label="Paint symmetry guide"]')).not.toBeNull();
+
+  session.symmetry.update(start);
+  flush();
+  expect(edit()).toEqual({ status: 'ok', value: true });
+  flush();
+  expect(session.symmetry.symmetry()).toEqual(viaPart);
+  expect(sent()).toBe(before + 3);
+  expect(events.map(({ id, source, outcome }) => [id, source, outcome.status])).toEqual([
+    ['symmetry.setMode', 'debug', 'disabled'],
+    ['symmetry.setMode', 'part', 'ok'],
+    ['symmetry.setMode', 'debug', 'ok']
+  ]);
 });
 
 it.each(['file', 'brushes'])('records the actual %s part popup name', (name) => {
