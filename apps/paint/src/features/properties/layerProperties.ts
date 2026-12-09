@@ -1,4 +1,5 @@
 import type { LayerAction, LayerInfo } from '@app-game/paint-core/document';
+import { getOwner, runWithOwner } from 'solid-js';
 import { z } from 'zod';
 import { bindProperty, type PropertyDefinition, type PropertyScope, type PropertyValue } from './defineProperty';
 
@@ -7,8 +8,9 @@ import { bindProperty, type PropertyDefinition, type PropertyScope, type Propert
  * `.clipping`. Each handle captures its layer ID when it is created, so an edit that began on one layer stays on it
  * if the selection moves. Writes are `layer.action` updates, one document undo step each.
  *
- * Create once under the caller's Solid owner; `layer(id)` hands out handles for one layer, each bound under the owner
- * that first reads it, so a caller that needs one property of many layers creates only that one.
+ * Create once under the caller's Solid owner; `layer(id)` hands out handles for one layer, each created on first use but
+ * bound under the owner that called `layer(id)`, so it lives as long as that owner whoever reads it first and a caller
+ * that needs one property of many layers creates only that one.
  */
 export function createLayerProperties(owners: LayerPropertyOwners) {
   return {
@@ -16,6 +18,8 @@ export function createLayerProperties(owners: LayerPropertyOwners) {
     layer(layerId: string) {
       const target = { kind: 'layerId', layerId } as const;
       const definitions = layerPropertyDefinitions;
+      const owner = getOwner();
+      const once = <Handle>(bind: () => Handle) => lazily(() => runWithOwner(owner, bind) as Handle);
       const name = once(() => bindProperty(definitions.name, owners, target));
       const visible = once(() => bindProperty(definitions.visible, owners, target));
       const opacity = once(() => bindProperty(definitions.opacity, owners, target));
@@ -116,8 +120,10 @@ export const layerPropertyDefinitions = {
     available: (s, target) => !!nodeOf(s, target),
     write: {
       operator: 'layer.action',
-      params: (opacity, { layerId }) => update(layerId, { opacity: wholePercent(opacity) / 100 }),
-      isNoop: (opacity, current, s, target) => !nodeOf(s, target) || wholePercent(opacity) === wholePercent(current)
+      // Exact: the schema accepts any fraction of 0..1 and the engine keeps it. A control that works in whole percents
+      // snaps its value before it asks for a command.
+      params: (opacity, { layerId }) => update(layerId, { opacity }),
+      isNoop: (opacity, current, s, target) => !nodeOf(s, target) || opacity === current
     },
     persistence: 'document',
     undo: 'document-step',
@@ -181,8 +187,8 @@ export const layerPropertyDefinitions = {
   } satisfies LayerPropertyDefinition<'layer[id].clipping', typeof clippingSchema>
 };
 
-/** Runs `bind` on the first call, under the owner of that call, and keeps its result. */
-function once<Handle>(bind: () => Handle) {
+/** Runs `bind` on the first call and keeps its result. */
+function lazily<Handle>(bind: () => Handle) {
   let handle: Handle | undefined;
   return () => (handle ??= bind());
 }
@@ -193,9 +199,4 @@ function nodeOf(owners: LayerPropertyOwners, { layerId }: LayerTarget) {
 
 function update(id: string, patch: LayerUpdate['patch']): LayerUpdate {
   return { type: 'update', id, patch };
-}
-
-/** Opacity as the whole percent the engine and the layers UI keep, within `0..100`. */
-function wholePercent(opacity: number) {
-  return Math.max(0, Math.min(100, Math.round(opacity * 100)));
 }

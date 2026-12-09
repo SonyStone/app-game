@@ -204,10 +204,25 @@ describe('reduceLegoUi', () => {
     { rule: 'exiting edit mode while live', from: ui(), event: { type: 'exitEdit' } },
     { rule: 'a workspace switch with nothing to clear', from: ui({ modals: [catalog()] }), event: { type: 'switchWorkspace' } },
     { rule: 'closing an absent popup', from: ui(), event: { type: 'closePopup' } },
+    {
+      rule: 'showing the open popup again from fresh objects',
+      from: ui({ popup }),
+      event: { type: 'showPopup', popup: { popup: { ...popup.popup }, rect: { ...popup.rect } as DOMRect } }
+    },
     { rule: 'reopening the same swatch panel', from: ui({ openPanel: 'a' }), event: { type: 'setOpenPanel', owner: 'a' } }
   ])('returns the same state for a no-op: $rule', ({ from, event }) => {
     // Escape falls through to the session's cancel, and Back opens Interface, only when nothing changed.
     expect(reduceLegoUi(from, event)).toBe(from);
+  });
+
+  it('replaces the popup for another payload or another anchor rectangle', () => {
+    const from = ui({ popup });
+    const moved = reduceLegoUi(from, { type: 'showPopup', popup: { ...popup, rect: { ...popup.rect, left: 9 } as DOMRect } });
+    expect(moved.popup?.rect.left).toBe(9);
+    const other = reduceLegoUi(from, { type: 'showPopup', popup: { ...popup, popup: { kind: 'note', text: 'Bye' } } });
+    expect(other.popup?.popup).toEqual({ kind: 'note', text: 'Bye' });
+    const kind = reduceLegoUi(from, { type: 'showPopup', popup: { ...popup, popup: { kind: 'part', partKind: 'x' } } });
+    expect(kind.popup?.popup).toEqual({ kind: 'part', partKind: 'x' });
   });
 
   it('finds an open modal with its payload', () => {

@@ -44,9 +44,11 @@ export function createDocumentLayers(options: {
   /** Sends how masks are painted, the red overlay or Reveal and Hide: the part's guarded mask operator dispatch. */
   view: (command: Extract<PaintCommand, { type: 'mask-overlay' | 'mask-paint' }>) => void;
   thumbnails: () => boolean;
+  /** The session's keyed layer properties, when it owns them; the model binds its own over the layers' state without. */
+  layerProperties?: Pick<ReturnType<typeof createLayerProperties>, 'layer'>;
 }): LayersModel {
   const { layers: document, send, view } = options;
-  const layerProperties = createLayerProperties({ state: document.state });
+  const layerProperties = options.layerProperties ?? createLayerProperties({ state: document.state });
   /** The engine's layer tree in canonical order: every folder right after its children, siblings bottom first. */
   const engineNodes = () => document.state().nodes;
   const byId = createMemo(() => new Map(engineNodes().map((node) => [node.id, node])));
@@ -166,7 +168,15 @@ export function createDocumentLayers(options: {
           const { opacity } = handles;
           return {
             read: () => Math.round(opacity.read() * 100),
-            set: (percent: number) => commit(opacity.command(percent / 100))
+            set(percent: number) {
+              // The slider works in whole percents, so a value that rounds to what it shows is no change, however
+              // fine the stored fraction is; the property itself keeps exact values.
+              const whole = Math.max(0, Math.min(100, Math.round(percent)));
+              const node = document.state().nodes.find((candidate) => candidate.id === id);
+              if (node && whole !== Math.round(node.opacity * 100)) {
+                commit(opacity.command(whole / 100));
+              }
+            }
           };
         },
         get blend() {

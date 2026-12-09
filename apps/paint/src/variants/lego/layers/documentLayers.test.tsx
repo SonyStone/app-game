@@ -941,6 +941,14 @@ describe('layer properties in the popover and the strip', () => {
     return slider;
   };
 
+  /** Moves the open popover to layer `id` named `name`, as a second tap on its tile does. */
+  const switchPopoverTo = (model: LayersModel, id: string, name: string) => {
+    model.select(id);
+    flush();
+    document.querySelector<HTMLButtonElement>(`[aria-label="Layer properties for ${name}"]`)!.click();
+    flush();
+  };
+
   const button = (popover: HTMLElement, text: string) =>
     [...popover.querySelectorAll<HTMLButtonElement>('button')].find(
       (candidate) => candidate.textContent?.trim() === text
@@ -968,6 +976,77 @@ describe('layer properties in the popover and the strip', () => {
     pointer(window, 'pointermove', { x: 60, y: 17 });
     pointer(window, 'pointerup', { x: 60, y: 17 });
     expect(layers.action).toHaveBeenCalledExactlyOnceWith({ type: 'update', id: ids.ink, patch: { opacity: 0.3 } });
+  });
+
+  it('commits a drag to the layer it began on after the popover follows the selection to another', () => {
+    const { popover, model, layers, ids } = openInk();
+    // Flat colors already holds the value the drag reaches: a check against the popover's layer would drop the edit.
+    layers.action({ type: 'update', id: ids.flat, patch: { opacity: 0.5 } });
+    vi.mocked(layers.action).mockClear();
+    const slider = opacitySlider(popover);
+
+    pointer(slider, 'pointerdown', { x: 200, y: 17 });
+    pointer(window, 'pointermove', { x: 100, y: 17 });
+    switchPopoverTo(model, ids.flat, 'Flat colors');
+    expect(document.querySelector('[role="dialog"][aria-label="Layer properties: Flat colors"]')).toBe(popover);
+    vi.mocked(layers.action).mockClear();
+    pointer(window, 'pointerup', { x: 100, y: 17 });
+    expect(layers.action).toHaveBeenCalledExactlyOnceWith({ type: 'update', id: ids.ink, patch: { opacity: 0.5 } });
+  });
+
+  it('sends nothing for a drag whose layer was set to its value meanwhile, even once the popover moved on', () => {
+    const { popover, model, layers, ids } = openInk();
+    const slider = opacitySlider(popover);
+
+    pointer(slider, 'pointerdown', { x: 200, y: 17 });
+    pointer(window, 'pointermove', { x: 100, y: 17 });
+    switchPopoverTo(model, ids.flat, 'Flat colors');
+    layers.action({ type: 'update', id: ids.ink, patch: { opacity: 0.5 } });
+    flush();
+    vi.mocked(layers.action).mockClear();
+    pointer(window, 'pointerup', { x: 100, y: 17 });
+    expect(layers.action).not.toHaveBeenCalled();
+  });
+
+  it('drops a drag whose layer was deleted mid-drag without an error or an edit', () => {
+    const { popover, model, layers, ids } = openInk();
+    const slider = opacitySlider(popover);
+
+    pointer(slider, 'pointerdown', { x: 200, y: 17 });
+    pointer(window, 'pointermove', { x: 100, y: 17 });
+    model.delete(ids.ink);
+    flush();
+    expect(layers.action).toHaveBeenCalledExactlyOnceWith({ type: 'delete', id: ids.ink });
+    expect(() => pointer(window, 'pointerup', { x: 100, y: 17 })).not.toThrow();
+    expect(layers.action).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the active slider, its drag and the name draft when another field changes underneath', () => {
+    const { popover, layers, ids } = openInk();
+    const slider = opacitySlider(popover);
+    slider.focus();
+    pointer(slider, 'pointerdown', { x: 200, y: 17 });
+    pointer(window, 'pointermove', { x: 100, y: 17 });
+
+    layers.action({ type: 'update', id: ids.ink, patch: { blend: 'multiply', alphaLock: false } });
+    flush();
+    expect(opacitySlider(popover)).toBe(slider);
+    expect(document.activeElement).toBe(slider);
+    expect(slider.getAttribute('aria-valuenow')).toBe('50');
+    pointer(window, 'pointerup', { x: 100, y: 17 });
+    expect(layers.action).toHaveBeenLastCalledWith({ type: 'update', id: ids.ink, patch: { opacity: 0.5 } });
+
+    button(popover, 'Ink').click();
+    flush();
+    const input = popover.querySelector<HTMLInputElement>('[aria-label="Layer name"]')!;
+    input.focus();
+    input.value = 'Lines';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    layers.action({ type: 'update', id: ids.ink, patch: { opacity: 0.8, clipping: true } });
+    flush();
+    expect(popover.querySelector('[aria-label="Layer name"]')).toBe(input);
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe('Lines');
   });
 
   it('changes the opacity by 5 percent per arrow key and sends nothing at the ends', () => {

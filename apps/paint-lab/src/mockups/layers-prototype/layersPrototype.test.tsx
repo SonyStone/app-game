@@ -233,6 +233,44 @@ describe('controls the prototype plugs into the layers strip', () => {
     expect(popover.querySelector('[role="slider"][aria-label="Opacity"]')).not.toBeNull();
   });
 
+  /** Moves the open popover to Curves, as a second tap on its tile does. */
+  const switchToCurves = (layers: ReturnType<typeof createTestLayers>) => {
+    layers.select('layer-curves', 'layer');
+    flush();
+    document.querySelector<HTMLButtonElement>('[aria-label="Layer properties for Curves"]')!.click();
+    flush();
+  };
+
+  it('keeps a Fill drag on the layer it began on when the popover switches layers', () => {
+    const { layers, popover, glow } = openGlow();
+    click(popover, 'Open blend modes');
+    const fill = popover.querySelector<HTMLElement>('[role="slider"][aria-label="Fill"]')!;
+    fill.getBoundingClientRect = () => new DOMRect(0, 0, 34, 200);
+    const curvesFill = findNode(layers.layers(), 'layer-curves')!.fill;
+
+    pointer(fill, 'pointerdown', { x: 17, y: 50 });
+    switchToCurves(layers);
+    expect(document.querySelector('[role="dialog"][aria-label="Layer properties: Curves"]')).toBe(popover);
+    pointer(window, 'pointerup', { x: 17, y: 50 });
+    expect(glow().fill).toBe(75);
+    expect(findNode(layers.layers(), 'layer-curves')!.fill).toBe(curvesFill);
+  });
+
+  it('keeps a Blend If drag on the layer it began on when the popover switches layers', () => {
+    const { layers, popover, glow } = openGlow();
+    click(popover, 'Open Blend If');
+    const handle = popover.querySelector<HTMLElement>('[aria-label="This Layer black handle"]')!;
+    const curvesBlendIf = findNode(layers.layers(), 'layer-curves')!.blendIf;
+
+    pointer(handle, 'pointerdown', { x: 0, y: 0 });
+    pointer(window, 'pointermove', { x: 40, y: 0 });
+    switchToCurves(layers);
+    pointer(window, 'pointermove', { x: 90, y: 0 });
+    pointer(window, 'pointerup', { x: 90, y: 0 });
+    expect(glow().blendIf!.thisLayer).toEqual([90, 90, 255, 255]);
+    expect(findNode(layers.layers(), 'layer-curves')!.blendIf).toEqual(curvesBlendIf);
+  });
+
   it('toggles the extra locks and Reference on a Locks page, shown on the row and the tile', () => {
     const { popover, glow } = openGlow();
     const row = popover.querySelector<HTMLButtonElement>('[aria-label="Open Locks"]')!;
