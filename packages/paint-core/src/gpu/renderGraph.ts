@@ -42,6 +42,9 @@ export type GraphPass<Context, Resource extends string> = {
 /** Optional frame profiler. Starting and ending a pass may encode work in its command batch. */
 export type GraphProfiler = { start: (pass: string) => () => void };
 
+/** Resources read and produced by one pass, in execution order when collected. */
+export type RenderGraphPass = Pick<GraphPass<unknown, string>, 'name' | 'inputs' | 'outputs'>;
+
 /**
  * Compiles reusable plans for the requested outputs and damage state of a frame. Plans choose the highest
  * priority ready pass, with declaration order breaking ties. The thumbnail tier is available to graph clients.
@@ -114,6 +117,8 @@ export function createRenderGraph<Context, Resource extends string>(
           damage: RenderClip | undefined,
           options?: {
             profiler?: GraphProfiler;
+            /** Observes only passes that execute, in dependency order. */
+            onPass?: (pass: RenderGraphPass) => void;
             /** Called immediately before a ready, deferrable pass. False leaves its work pending. */
             admit?: (pass: Pick<GraphPass<Context, Resource>, 'name' | 'priority'>) => boolean;
           }
@@ -138,6 +143,7 @@ export function createRenderGraph<Context, Resource extends string>(
                   }
                 }
 
+                options?.onPass?.(pass);
                 const end = options?.profiler?.start(pass.name);
                 try {
                   const work = pass.run(context, pass.clip === 'damage' ? damage ?? viewport : viewport);

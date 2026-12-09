@@ -1,6 +1,7 @@
 import { WebSocket as TransportWebSocket } from 'ws';
 import { readDevtoolsCredential } from './credential.mjs';
 import {
+  breadcrumbCapacity,
   clientTimerDelay,
   devtoolsClientProtocolPrefix,
   devtoolsInstanceProtocolPrefix,
@@ -9,6 +10,16 @@ import {
 
 /** Must match `paintDevtoolsSocketPath` in src/features/debug/devtoolsPath.ts. */
 export const paintDevtoolsSocketPath = '/__paint_devtools_ws';
+
+/** A failed bridge request with the last activity received before the failure. */
+export class DevtoolsBridgeError extends Error {
+  constructor(message, code, sessionId, breadcrumbs) {
+    super(message);
+    this.code = code;
+    this.sessionId = sessionId;
+    this.breadcrumbs = breadcrumbs;
+  }
+}
 
 /**
  * @param {string} url Dev server origin, for example `http://127.0.0.1:3030`.
@@ -54,37 +65,43 @@ export function createPaintBridge(options) {
   /** @type {Promise<WebSocket> | undefined} */
   let opening;
   let sequence = 0;
-  /** @type {Map<string, { resolve: (value: unknown) => void, reject: (error: Error) => void, timer: ReturnType<typeof setTimeout> }>} */
+  /** @type {Map<string, { method: string, sessionId?: string, selected?: (id: string) => void, resolve: (value: unknown) => void, reject: (error: Error) => void, timer: ReturnType<typeof setTimeout> }>} */
   const pending = new Map();
+  /** @type {Map<string, unknown[]>} */
+  const breadcrumbs = new Map();
 
-  return { call, close };
+  return { call, sessions, close };
+
+  /** Lists registered tabs or filters by an exact tab id. */
+  function sessions(sessionId) {
+    return request('sessions', { type: 'client.sessions', sessionId }, openTimeoutMs);
+  }
 
   /**
    * @param {string} method
    * @param {unknown[]} [args]
    * @param {number} [timeoutMs]
    * @param {string} [sessionId]
+   * @param {(id: string) => void} [selected] Reports the resolved tab so a multi-step tool can keep using it.
    */
-  async function call(method, args = [], timeoutMs = 30_000, sessionId) {
+  function call(method, args = [], timeoutMs = 30_000, sessionId, selected) {
+    return request(method, { type: 'client.call', method, args, timeoutMs, sessionId }, timeoutMs, selected);
+  }
+
+  async function request(method, message, timeoutMs, selected) {
     const ws = await open();
     const id = `c${++sequence}`;
 
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
+        const tab = pending.get(id)?.sessionId;
         pending.delete(id);
-        reject(new Error(`Timed out after ${timeoutMs} ms waiting for ${method}.`));
+        reject(failure(`Timed out after ${timeoutMs} ms waiting for ${method}.`, 'timeout', tab));
       }, clientTimerDelay(timeoutMs));
-      pending.set(id, { resolve, reject, timer });
-
-      /** @type {Record<string, unknown>} */
-      const message = { type: 'client.call', id, method, args, timeoutMs };
-
-      if (sessionId !== undefined) {
-        message.sessionId = sessionId;
-      }
+      pending.set(id, { method, sessionId: message.sessionId, selected, resolve, reject, timer });
 
       try {
-        ws.send(JSON.stringify(message));
+        ws.send(JSON.stringify({ ...message, id }));
       } catch (error) {
         clearTimeout(timer);
         pending.delete(id);
@@ -97,6 +114,7 @@ export function createPaintBridge(options) {
     socket?.close();
     socket = undefined;
     failPending(new Error('Paint DevTools connection closed.'));
+    breadcrumbs.clear();
   }
 
   function open() {
@@ -166,14 +184,14 @@ export function createPaintBridge(options) {
         clearTimeout(openTimer);
         opening = undefined;
         socket = ws;
-        ws.send(JSON.stringify({ type: 'client.hello' }));
         ws.addEventListener('message', onMessage);
+        ws.send(JSON.stringify({ type: 'client.hello' }));
         ws.addEventListener('close', () => {
           if (socket === ws) {
             socket = undefined;
+            failPending(new Error('Paint DevTools connection closed.'));
+            breadcrumbs.clear();
           }
-
-          failPending(new Error('Paint DevTools connection closed.'));
         });
         resolve(ws);
       });
@@ -219,7 +237,22 @@ export function createPaintBridge(options) {
       return;
     }
 
-    if (!message || message.type !== 'bridge.result' || typeof message.id !== 'string') {
+    if (!message) {
+      return;
+    }
+
+    if (message.type === 'bridge.breadcrumbs' && typeof message.sessionId === 'string' && Array.isArray(message.events)) {
+      const earlier = message.replace ? [] : breadcrumbs.get(message.sessionId) ?? [];
+      breadcrumbs.set(message.sessionId, [...earlier, ...message.events].slice(-breadcrumbCapacity));
+      return;
+    }
+
+    if (message.type === 'bridge.tab-disconnected' && typeof message.sessionId === 'string') {
+      breadcrumbs.delete(message.sessionId);
+      return;
+    }
+
+    if (typeof message.id !== 'string') {
       return;
     }
 
@@ -229,11 +262,30 @@ export function createPaintBridge(options) {
       return;
     }
 
+    if (message.type === 'bridge.selected' && typeof message.sessionId === 'string') {
+      call.sessionId = message.sessionId;
+      call.selected?.(message.sessionId);
+      return;
+    }
+
+    if (message.type !== 'bridge.result' && message.type !== 'bridge.sessions') {
+      return;
+    }
+
     clearTimeout(call.timer);
     pending.delete(message.id);
 
+    if (message.type === 'bridge.sessions') {
+      call.resolve(message.sessions);
+      return;
+    }
+
     if (message.ok === true) {
-      call.resolve(message.result);
+      const { result } = message;
+      const { sessionId } = call;
+      call.resolve(call.method === 'getTrace' && sessionId && result && typeof result === 'object'
+        ? { ...result, sessionId, breadcrumbs: breadcrumbs.get(sessionId) ?? [] }
+        : result);
       return;
     }
 
@@ -242,7 +294,11 @@ export function createPaintBridge(options) {
       return;
     }
 
-    call.reject(new Error(typeof message.error === 'string' ? message.error : 'Paint DevTools call failed.'));
+    call.reject(failure(typeof message.error === 'string' ? message.error : 'Paint DevTools call failed.', message.code, call.sessionId));
+  }
+
+  function failure(message, code, sessionId) {
+    return new DevtoolsBridgeError(message, code, sessionId, breadcrumbs.get(sessionId) ?? []);
   }
 
   /** @param {Error} error */

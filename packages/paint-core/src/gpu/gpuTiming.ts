@@ -20,8 +20,9 @@ export function createGpuTimer(device: GPUDevice, passCapacity: number, publish:
   let publishedInitial = false;
 
   return {
-    /** Publishes CPU-only frames when timestamps are unavailable. A full ring keeps its pending GPU samples. */
-    begin(frame: ReturnType<typeof commandBatch>): GraphProfiler & { finish: () => void } {
+    /** Finishing returns CPU timings. An optional callback receives GPU timings for this exact frame. */
+    begin(frame: ReturnType<typeof commandBatch>, onGpuSample?: (sample: PassTiming[]) => void):
+      GraphProfiler & { finish: () => PassTiming[] } {
       const id = ++sequence;
       const timings: PassTiming[] = [];
       let slot: TimingSlot | undefined;
@@ -63,7 +64,7 @@ export function createGpuTimer(device: GPUDevice, passCapacity: number, publish:
             post(id, timings);
           }
 
-          return;
+          return timings;
         }
 
         const used = slot;
@@ -75,7 +76,7 @@ export function createGpuTimer(device: GPUDevice, passCapacity: number, publish:
               destroySlot(used);
             }
           });
-          return;
+          return timings;
         }
 
         // Publish CPU data while waiting for the first GPU sample. Subsequent events can report the latest resolved frame.
@@ -89,7 +90,8 @@ export function createGpuTimer(device: GPUDevice, passCapacity: number, publish:
         const encoder = frame.encoder();
         encoder.resolveQuerySet(slot.queries, 0, count, slot.resolve, 0);
         encoder.copyBufferToBuffer(slot.resolve, 0, slot.read, 0, bytes);
-        frame.afterSubmit(() => readTimings(used, id, timings, bytes));
+        frame.afterSubmit(() => readTimings(used, id, timings, bytes, onGpuSample));
+        return timings;
       }
     },
 
@@ -116,7 +118,9 @@ export function createGpuTimer(device: GPUDevice, passCapacity: number, publish:
     }
   }
 
-  function readTimings(slot: TimingSlot, id: number, timings: PassTiming[], bytes: number) {
+  function readTimings(
+    slot: TimingSlot, id: number, timings: PassTiming[], bytes: number, onGpuSample?: (sample: PassTiming[]) => void
+  ) {
     if (closed) {
       destroySlot(slot);
       return;
@@ -138,6 +142,7 @@ export function createGpuTimer(device: GPUDevice, passCapacity: number, publish:
         });
         slot.read.unmap();
         post(id, measured);
+        onGpuSample?.(measured);
       })
       .catch(() => {
         // A rejected map can follow device loss. Leave the last resolved sample and its sequence intact.

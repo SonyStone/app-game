@@ -6,6 +6,7 @@ import type { Brush, Sample } from './brush';
 import type { Camera, Point, ViewSize } from './camera';
 import type { ColorSample, PickedColor } from './colorSample';
 import type { BrushEngine } from './composition/contracts';
+import type { RenderGraphSnapshot } from './gpu/frameComposer';
 import type { HistorySource, LayerAction, createDocument } from './document';
 import type { PassTiming } from './gpu/gpuTiming';
 import type { DocumentRect } from './layersInView';
@@ -283,6 +284,8 @@ export type PaintEvent =
       rasterDraws?: { preview: number; committed: number };
       /** Latest available timings for viewport passes, with null GPU durations while pending or unavailable. */
       passTimings?: PassTiming[];
+      /** Execution order, resource names, and frame-correlated timings for the debug viewport. */
+      renderGraph?: RenderGraphSnapshot;
       /** Bounded staging memory for asynchronous eviction snapshots, included in gpuBytes. */
       readback?: { buffers: number; pending: number; bytes: number; batches: number; capacityWaits: number };
       residentTiles: number;

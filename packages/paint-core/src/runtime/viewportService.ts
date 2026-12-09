@@ -70,6 +70,7 @@ export function createViewportService(
   let telemetry = false;
   let telemetryPending = false;
   let telemetrySequence = 0;
+  let renderGraph: import('../gpu/frameComposer').RenderGraphSnapshot | undefined;
   let documentState = document.state();
   let inView = { signature: '', ids: [] as string[] };
   let watched: { regions: Record<string, DocumentRect>; revision: number; layers: Record<string, string[]> } = {
@@ -186,8 +187,18 @@ export function createViewportService(
   }
 
   function configurePassTiming() {
+    renderGraph = undefined;
     renderer?.setPassTiming(
-      telemetry ? { target: () => (primaryAttached ? canvas : undefined), onSample: scheduleTelemetry } : undefined
+      telemetry ? {
+        target: () => (primaryAttached ? canvas : undefined),
+        onSample: scheduleTelemetry,
+        ...(paintDebugEnabled && deps.debugEnabled() && {
+          onGraph(snapshot: NonNullable<typeof renderGraph>) {
+            renderGraph = snapshot;
+            scheduleTelemetry();
+          }
+        })
+      } : undefined
     );
   }
 
@@ -519,7 +530,8 @@ export function createViewportService(
         ? {
             debugPendingSaves: deps.pendingSaves(),
             debugRevision: document.revision,
-            debugSequence: ++telemetrySequence
+            debugSequence: ++telemetrySequence,
+            ...(renderGraph && { renderGraph })
           }
         : {}),
       renderMs,

@@ -1,6 +1,9 @@
 import { z } from 'zod';
+import { DevtoolsBridgeError } from './bridgeClient.mjs';
+import { captureScreenshot, comparePngs, exportPaintFile, loadPaintFile } from './artifacts.mjs';
 import {
   encodedPixelBytes,
+  maxBridgeTimeoutMs,
   maxEditorTimeoutMs,
   maxPayloadBytes,
   pixelFrameOverheadBytes,
@@ -34,13 +37,23 @@ export class DevtoolsOperatorError extends Error {
 }
 
 const defaultTimeoutMs = 30_000;
+const sessionId = z.string().min(1).max(200).regex(/^[^\u0000-\u001f]+$/).optional()
+  .describe('Tab ID from paint_sessions. Required when several tabs are connected.');
+const bridgeTimeout = z.number().int().positive().max(maxBridgeTimeoutMs).optional();
+const path = z.string().min(1).optional();
+const captureOptions = {
+  target: z.enum(['presented', 'composed', 'layer']).default('presented')
+    .describe('Presented canvas, transparent composition, or one stored layer.'),
+  layerId: z.string().min(1).optional(),
+  outputDir: path
+};
 
 const rect = z.strictObject({
   x: z.number(),
   y: z.number(),
   width: z.number(),
   height: z.number()
-}).describe('Pixel rectangle. Omit it to read the whole presented frame or the layer bounds the editor uses.');
+}).describe('Pixel rectangle. Omit for the whole frame or stored layer bounds.');
 
 const stroke = z.strictObject({
   points: z.array(z.strictObject({
@@ -112,8 +125,8 @@ export const devtoolsTools = [
   tool(
     'paint_document_hash',
     'Hashes committed pixels and ordered layer metadata. Compare it before and after a stroke or undo.',
-    z.strictObject({}),
-    (_args, invoke) => invoke('getDocumentHash')
+    z.strictObject({ timeoutMs: bridgeTimeout }),
+    (args, invoke) => invoke('getDocumentHash', [], args.timeoutMs)
   ),
   tool(
     'paint_read_pixels',
@@ -170,17 +183,15 @@ export const devtoolsTools = [
   ),
   tool(
     'paint_trace',
-    'Returns recent commands, events, operator dispatches, and errors. Set clear to drop them first.',
+    'Reads the page trace and cached breadcrumbs. Use breadcrumbsOnly during a hang.',
     z.strictObject({
-      clear: z.boolean().optional().describe('When true, clears the trace and then returns the empty log.')
+      clear: z.boolean().optional().describe('Clears the page trace before reading it.'),
+      breadcrumbsOnly: z.boolean().optional().describe('Reads cached activity without calling the page.'),
+      timeoutMs: bridgeTimeout.describe('Page reply budget in milliseconds. Defaults to 2000.')
+    }).refine(({ clear, breadcrumbsOnly }) => !(clear && breadcrumbsOnly), {
+      path: ['clear'], message: 'Clearing the trace requires a page reply.'
     }),
-    async (args, invoke) => {
-      if (args.clear === true) {
-        await invoke('clearTrace');
-      }
-
-      return invoke('getTrace');
-    }
+    readTrace
   ),
   tool(
     'paint_replay',
@@ -193,25 +204,103 @@ export const devtoolsTools = [
       }).describe('Version 1 input recording. Extra fields are passed through to the editor.')
     }),
     (args, invoke) => invoke('replayRecording', [args.recording], 120_000)
+  ),
+  tool('paint_sessions', 'Lists connected Paint tabs. A sessionId filters the list.', z.strictObject({}),
+    (_args, invoke) => invoke('sessions')),
+  tool('paint_telemetry', 'Enables telemetry and reads its latest sample, or null while pending.', z.strictObject({}),
+    (_args, invoke) => invoke('getTelemetry')),
+  tool('paint_layer_tile_hashes', 'Hashes committed tiles by layer or mask ID.', z.strictObject({}),
+    (_args, invoke) => invoke('getLayerTileHashes')),
+  tool(
+    'paint_read_composed', 'Reads premultiplied RGBA before paper and overlays.', z.strictObject({ rect: rect.optional() }),
+    (args, invoke) => {
+      assertPixelRect(args);
+      return invoke('readComposedPixels', args.rect === undefined ? [] : [args.rect]);
+    }
+  ),
+  tool('paint_last_receipt', 'Reads the latest edit receipt, or null.', z.strictObject({}),
+    (_args, invoke) => invoke('getLastReceipt')),
+  tool(
+    'paint_inject_fault', 'Triggers a native GPU fault or fails the next persisted settlement checkpoint.',
+    z.strictObject({ fault: z.enum(['device-lost', 'renderer-error', 'storage-error']) }),
+    (args, invoke) => invoke('injectFault', [args.fault])
+  ),
+  tool('paint_export_file', 'Writes a .paint file and returns its path, byte size, and document hash.', z.strictObject({ path }),
+    exportPaintFile),
+  tool('paint_load_file', 'Loads and settles a .paint file from disk.', z.strictObject({ path: path.unwrap() }),
+    loadPaintFile),
+  tool('paint_execution_mode', 'Reads the current engine execution mode.', z.strictObject({}),
+    (_args, invoke) => invoke('executionMode')),
+  tool(
+    'paint_screenshot', 'Writes a PNG of the canvas, composition, or a layer.',
+    z.strictObject(captureOptions).superRefine(validateCaptureOptions), captureScreenshot
+  ),
+  tool(
+    'paint_visual_diff', 'Compares a reference PNG with a PNG on disk or a fresh capture.',
+    z.strictObject({
+      ...captureOptions,
+      target: captureOptions.target.unwrap().optional(),
+      expectedPath: path.unwrap(),
+      actualPath: path.describe('Omit to capture the current canvas or layer.'),
+      threshold: z.number().int().min(0).max(255).default(0).describe('Ignore per-channel differences up to this value.')
+    }).superRefine((args, ctx) => {
+      validateCaptureOptions(args, ctx);
+      if (args.actualPath && (args.target || args.layerId)) {
+        ctx.addIssue({ code: 'custom', path: ['actualPath'], message: 'target and layerId require a fresh capture.' });
+      }
+    }),
+    comparePngs
+  ),
+  tool(
+    'paint_render_graph', 'Reads the last viewport frame’s pass order, resources, and available GPU timings.',
+    z.strictObject({}), (_args, invoke) => invoke('getRenderGraph')
   )
 ];
 
 /**
  * @param {string} name
  * @param {string} description
- * @param {import('zod').ZodType} schema
+ * @param {import('zod').ZodObject} schema
  * @param {(args: Record<string, unknown>, invoke: ToolInvoke) => Promise<unknown>} run
  * @returns {DevtoolsTool}
  */
 function tool(name, description, schema, run) {
+  const input = schema.safeExtend({ sessionId });
   return {
     name,
     description,
-    inputSchema: jsonSchema(schema),
-    schema,
+    inputSchema: jsonSchema(input),
+    schema: input,
     run,
     timeoutMs: () => defaultTimeoutMs
   };
+}
+
+function validateCaptureOptions({ target, layerId }, ctx) {
+  if ((target === 'layer') !== (layerId !== undefined)) {
+    ctx.addIssue({ code: 'custom', path: ['layerId'], message: 'layerId is required for a layer capture and valid only there.' });
+  }
+}
+
+async function readTrace(args, invoke) {
+  const timeout = args.timeoutMs ?? 2_000;
+  if (args.breadcrumbsOnly) {
+    return invoke('getBreadcrumbs', [], timeout);
+  }
+
+  if (args.clear) {
+    await invoke('clearTrace', [], timeout);
+  }
+
+  try {
+    return await invoke('getTrace', [], timeout);
+  } catch (error) {
+    if (error instanceof DevtoolsBridgeError && error.code === 'timeout' && error.sessionId) {
+      return { error: error.message, sessionId: error.sessionId, breadcrumbs: error.breadcrumbs };
+    }
+
+    throw error;
+  }
 }
 
 /** Object schema. Source-specific requirements stay in the refinement so the MCP root stays `type: object`. */

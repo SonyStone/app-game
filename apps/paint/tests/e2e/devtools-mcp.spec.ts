@@ -1,11 +1,20 @@
 import { spawn } from 'node:child_process';
+import { stat } from 'node:fs/promises';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
 import { paintDevtoolsSocketPath } from '../../src/features/debug/devtoolsPath';
+import type { PaintBreadcrumb } from '../../src/features/debug/paintBreadcrumbs';
+import type { PaintDebugState } from '../../src/features/debug/paintDebug';
+import type { PaintTrace, PaintTraceError } from '../../src/features/debug/paintTrace';
 import { expect, test } from './support/fixtures';
 
 const script = fileURLToPath(new URL('../../scripts/paint-devtools-mcp.mjs', import.meta.url));
+
+type Session = { sessionId: string; url: string; title: string; visibility: string; executionMode: string; connectedAt: number; lastSeen: number };
+type Capture = { path: string; width: number; height: number; hash: string };
+type Trace = PaintTrace & { sessionId: string; breadcrumbs: PaintBreadcrumb[] };
 
 test('MCP server drives the live editor through the dev bridge', async ({ paint, baseURL }) => {
   if (!baseURL) {
@@ -98,6 +107,254 @@ test('MCP server drives the live editor through the dev bridge', async ({ paint,
   }
 });
 
+test('exports and reloads the painted document and reports its receipt, tile hashes, and execution mode', async ({ paint, baseURL }, testInfo) => {
+  const opened = await paint.goto();
+  const mcp = await connectMcp(baseURL);
+  try {
+    expect(await mcp.call('paint_execution_mode')).toBe('worker');
+    const before = await mcp.call<string>('paint_document_hash');
+    const beforeTiles = await mcp.call('paint_layer_tile_hashes');
+    await drawCenterStroke(mcp, opened.canvas);
+    await mcp.call('paint_wait_settled');
+    const painted = await mcp.call<string>('paint_document_hash');
+    expect(painted).not.toBe(before);
+    expect(await mcp.call('paint_layer_tile_hashes')).not.toEqual(beforeTiles);
+    expect(await mcp.call('paint_last_receipt')).toMatchObject({
+      kind: 'stroke', status: 'committed', dirtyLayers: [opened.activeId], documentHash: painted
+    });
+
+    const path = join(testInfo.outputPath('devtools'), 'drawing.paint');
+    const saved = await mcp.call<{ path: string; size: number; documentHash: string }>('paint_export_file', { path });
+    expect(saved).toEqual({ path, size: (await stat(path)).size, documentHash: painted });
+    expect(saved.size).toBeGreaterThan(0);
+    await mcp.call('paint_dispatch', { id: 'history.undo' });
+    await mcp.call('paint_wait_settled');
+    expect(await mcp.call('paint_document_hash')).toBe(before);
+
+    expect(await mcp.call('paint_load_file', { path })).toEqual({ path, size: saved.size });
+    expect(await mcp.call('paint_document_hash')).toBe(painted);
+  } finally {
+    await mcp.close();
+  }
+});
+
+test('captures GPU canvas pixels and diffs a stroke against the blank canvas', async ({ paint, baseURL }, testInfo) => {
+  const opened = await paint.goto();
+  const mcp = await connectMcp(baseURL);
+  const outputDir = testInfo.outputPath('devtools');
+  try {
+    const blank = await mcp.call<Capture>('paint_screenshot', { outputDir });
+    const { width, height } = opened.canvas;
+    const rect = { x: Math.round(blank.width / 2) - 2, y: Math.round(blank.height / 2) - 2, width: 4, height: 4 };
+    expect(await mcp.call('paint_read_composed', { rect })).toMatchObject({ ...rect, nonZero: 0 });
+
+    await drawCenterStroke(mcp, { width, height });
+    await mcp.call('paint_wait_settled');
+    const composed = await mcp.call<{ nonZero: number }>('paint_read_composed', { rect });
+    expect(composed.nonZero).toBeGreaterThan(0);
+    const captured = await mcp.call<Capture>('paint_screenshot', { outputDir });
+    expect(captured).toMatchObject({ width: blank.width, height: blank.height });
+    expect(captured.hash).not.toBe(blank.hash);
+    const composition = await mcp.call<Capture>('paint_screenshot', { target: 'composed', outputDir });
+    expect(composition).toMatchObject({ width: blank.width, height: blank.height });
+    expect(composition.hash).not.toBe(captured.hash);
+    const layer = await mcp.call<Capture>('paint_screenshot', { target: 'layer', layerId: opened.activeId, outputDir });
+    expect(layer.width).toBeGreaterThan(60);
+    expect(layer.width).toBeLessThan(composition.width);
+
+    const diff = await mcp.call<{
+      diffPath: string; expectedPath: string; actualPath: string; mismatchRatio: number; mismatchedPixels: number;
+      bbox: { x: number; y: number; width: number; height: number };
+    }>('paint_visual_diff', { expectedPath: blank.path, outputDir, threshold: 2 });
+    const left = blank.width * (0.5 - 40 / width);
+    const right = blank.width * (0.5 + 40 / width);
+    expect(diff.bbox.x).toBeLessThanOrEqual(left + 2);
+    expect(diff.bbox.x).toBeGreaterThan(left - 35);
+    expect(diff.bbox.x + diff.bbox.width).toBeGreaterThanOrEqual(right - 2);
+    expect(diff.bbox.x + diff.bbox.width).toBeLessThan(right + 35);
+    expect(diff.bbox.y).toBeLessThan(blank.height / 2);
+    expect(diff.bbox.y + diff.bbox.height).toBeGreaterThan(blank.height / 2);
+    expect(diff.bbox.height).toBeLessThan(70);
+    expect(diff.mismatchedPixels).toBeGreaterThan(0);
+    expect(diff.mismatchRatio).toBeLessThan(0.02);
+    for (const path of [diff.expectedPath, diff.actualPath, diff.diffPath]) {
+      expect((await stat(path)).size).toBeGreaterThan(8);
+    }
+  } finally {
+    await mcp.close();
+  }
+});
+
+test('reports real viewport pass resources and timestamps when the GPU can measure them', async ({ paint, baseURL }, testInfo) => {
+  await paint.goto();
+  const mcp = await connectMcp(baseURL);
+  try {
+    const timestampQueries = await paint.page.evaluate(async () => (await navigator.gpu.requestAdapter())!.features.has('timestamp-query'));
+    await expect.poll(() => mcp.call('paint_telemetry')).toMatchObject({
+      gpuBytes: expect.any(Number), residentTiles: expect.any(Number), debugSequence: expect.any(Number)
+    });
+    const graph = () => mcp.call<{
+      frame: number; timingsAvailable: boolean; passes: { name: string; inputs: string[]; outputs: string[]; gpuMs: number | null }[];
+    }>('paint_render_graph');
+    await expect.poll(async () => {
+      const snapshot = await graph();
+      return snapshot?.passes.find((pass) => pass.name === 'present-viewport');
+    }).toMatchObject({ name: 'present-viewport', inputs: ['composed'], outputs: ['swapchain'], cpuMs: expect.any(Number),
+      gpuMs: timestampQueries ? expect.any(Number) : null });
+
+    const snapshot = await graph();
+    expect(snapshot.frame).toBeGreaterThan(0);
+    expect(snapshot.timingsAvailable).toBe(timestampQueries);
+    await mcp.call('paint_screenshot', { outputDir: testInfo.outputPath('devtools') });
+    const captured = await graph();
+    const present = captured.passes.findIndex((pass) => pass.name === 'present-viewport');
+    const copy = captured.passes.findIndex((pass) => pass.name === 'copy-presented-pixels');
+    expect(present).toBeGreaterThanOrEqual(0);
+    expect(copy).toBeGreaterThan(present);
+    expect(captured.passes[copy]).toMatchObject({ inputs: ['swapchain'], outputs: ['capture'] });
+  } finally {
+    await mcp.close();
+  }
+});
+
+test('captures console, window, Solid, and renderer failures in the MCP trace', async ({ browser, baseURL }) => {
+  // This page deliberately emits errors. Keep it independent of the fixture's unexpected-error assertions.
+  const page = await browser.newPage({ baseURL });
+  try {
+    await page.goto('/');
+    await page.waitForFunction(() => window.__paintDebug?.getState().ready);
+    const mcp = await connectMcp(baseURL);
+    try {
+      await mcp.call('paint_trace', { clear: true });
+      await page.evaluate(() => {
+        console.error(new Error('mcp-console-error'));
+        console.error(new Error('mcp-console-error'));
+        console.warn('mcp-console-warn');
+        console.warn('STRICT_READ_UNTRACKED mcp-solid-warning');
+        setTimeout(() => { throw new Error('mcp-window-error'); }, 0);
+        void Promise.reject(new Error('mcp-unhandled-rejection'));
+      });
+      await expect.poll(async () => (await mcp.call<Trace>('paint_trace')).errors).toEqual(expect.arrayContaining([
+        diagnostic('console.error', 'mcp-console-error', 2), diagnostic('console.warn', 'mcp-console-warn'),
+        diagnostic('solid-strict-read', 'mcp-solid-warning'), diagnostic('window.error', 'mcp-window-error'),
+        diagnostic('unhandledrejection', 'mcp-unhandled-rejection')
+      ]));
+
+      await mcp.call('paint_inject_fault', { fault: 'renderer-error' });
+      const trace = await mcp.call<Trace>('paint_trace');
+      expect(trace.gpuErrors).toEqual(expect.arrayContaining([
+        expect.objectContaining({ source: 'webgpu', code: 'validation' })
+      ]));
+    } finally {
+      await mcp.close();
+    }
+  } finally {
+    await page.close();
+  }
+});
+
+test('requires a sessionId when two tabs are connected', async ({ paint, baseURL }) => {
+  await paint.goto();
+  const mcp = await connectMcp(baseURL);
+  try {
+    const [worker] = await mcp.call<Session[]>('paint_sessions');
+    expect(worker).toMatchObject({ executionMode: 'worker', visibility: 'visible', title: expect.any(String) });
+    expect(await mcp.call('paint_execution_mode')).toBe('worker');
+    const second = await paint.newIsolatedPage();
+    await second.goto('main');
+    await expect.poll(async () => (await mcp.call<Session[]>('paint_sessions')).length).toBe(2);
+    const sessions = await mcp.call<Session[]>('paint_sessions');
+    const main = sessions.find((session) => session.executionMode === 'main')!;
+    expect(main.url).toContain('paintThread=main');
+    expect(main.lastSeen).toBeGreaterThanOrEqual(main.connectedAt);
+
+    const missing = await mcp.toolResult('paint_state');
+    expect(missing).toMatchObject({ isError: true, value: { code: 'ambiguous-session', error: expect.stringContaining(worker!.sessionId) } });
+    expect(JSON.stringify(missing.value)).toContain(main.sessionId);
+    expect(await mcp.call('paint_execution_mode', { sessionId: main.sessionId })).toBe('main');
+    expect(await mcp.call('paint_execution_mode', { sessionId: worker!.sessionId })).toBe('worker');
+  } finally {
+    await mcp.close();
+  }
+});
+
+test('streams breadcrumbs through the binding and bridge while page RPCs are hung', async ({ paint, baseURL }) => {
+  const bound: PaintBreadcrumb[] = [];
+  await paint.page.exposeBinding('__paintBreadcrumbSink', (_source, event: PaintBreadcrumb) => { bound.push(event); });
+  const opened = await paint.goto();
+  const mcp = await connectMcp(baseURL);
+  try {
+    await drawCenterStroke(mcp, opened.canvas);
+    await mcp.call('paint_wait_settled');
+    await expect.poll(() => bound.map((event) => event.kind)).toEqual(expect.arrayContaining(['request', 'reply', 'receipt', 'frame', 'phase']));
+    const previousSeq = bound.at(-1)!.seq;
+
+    // Native injected faults reply or recover. Hold the page RPC open after a real engine query completes.
+    await paint.page.evaluate(() => {
+      const api = window.__paintDebug!;
+      const hash = api.getDocumentHash;
+      api.getDocumentHash = async () => {
+        await hash();
+        return new Promise<string>(() => {});
+      };
+    });
+    const timedOut = mcp.toolResult('paint_document_hash', { timeoutMs: 5_000 });
+    await expect.poll(() => bound.find((event) => event.seq > previousSeq && event.detail === 'document-hash')).toMatchObject({
+      kind: 'request', requestId: expect.any(String), generation: expect.any(Number)
+    });
+    const request = bound.find((event) => event.seq > previousSeq && event.detail === 'document-hash')!;
+    await expect.poll(async () => (await mcp.call<Trace>('paint_trace', { breadcrumbsOnly: true })).breadcrumbs).toEqual(
+      expect.arrayContaining([request, expect.objectContaining({ kind: 'reply', requestId: request.requestId })])
+    );
+
+    // Block the real trace reply at the WebSocket boundary, leaving the fixture's direct page trace usable.
+    await paint.page.evaluate(() => {
+      const original = window.WebSocket.prototype.send;
+      window.WebSocket.prototype.send = function (data) {
+        if (this.url.endsWith('/__paint_devtools_ws') && typeof data === 'string' && data.includes('"type":"tab.result"')) {
+          return;
+        }
+        original.call(this, data);
+      };
+    });
+    expect(await mcp.call('paint_trace', { timeoutMs: 150 })).toMatchObject({
+      error: expect.stringContaining('getTrace'), breadcrumbs: expect.arrayContaining([request])
+    });
+    expect(await timedOut).toMatchObject({ isError: true, value: {
+      code: 'timeout', error: expect.stringContaining('getDocumentHash'), breadcrumbs: expect.arrayContaining([request])
+    } });
+  } finally {
+    await mcp.close();
+  }
+});
+
+function diagnostic(source: PaintTraceError['source'], message: string, count = 1) {
+  return expect.objectContaining({ source, message: expect.stringContaining(message), count, time: expect.any(Number), stack: expect.any(String) });
+}
+
+function drawCenterStroke(mcp: ReturnType<typeof startDevtoolsMcp>, { width, height }: PaintDebugState['canvas']) {
+  return mcp.call('paint_synth_stroke', { stroke: { points: [-40, 0, 40].map((dx, i) => ({
+    x: width / 2 + dx, y: height / 2, time: i * 50, pressure: 1
+  })) } });
+}
+
+async function connectMcp(baseURL: string | undefined) {
+  if (!baseURL) {
+    throw new Error('Playwright baseURL is required.');
+  }
+
+  const mcp = startDevtoolsMcp(baseURL);
+  try {
+    await mcp.request('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'paint-e2e', version: '0' } });
+    mcp.notify('notifications/initialized');
+    await expect.poll(async () => (await mcp.call<Session[]>('paint_sessions')).length).toBeGreaterThan(0);
+    return mcp;
+  } catch (error) {
+    await mcp.close();
+    throw error;
+  }
+}
+
 test('rejects an unauthenticated client and a tab from the wrong origin', async ({ baseURL }) => {
   if (!baseURL) {
     throw new Error('Playwright baseURL is required.');
@@ -178,7 +435,7 @@ function startDevtoolsMcp(url: string) {
     }
   });
 
-  return { request, notify, call, close };
+  return { request, notify, call, toolResult, close };
 
   function notify(method: string, params?: unknown) {
     child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method, ...(params === undefined ? {} : { params }) })}\n`);
@@ -208,20 +465,21 @@ function startDevtoolsMcp(url: string) {
   }
 
   async function call<Result>(name: string, args: Record<string, unknown> = {}, timeoutMs = 60_000) {
+    const { isError, value, text } = await toolResult(name, args, timeoutMs);
+    if (isError) {
+      const message = value && typeof value === 'object' && 'error' in value ? String(value.error) : text;
+      throw new Error(withStderr(message));
+    }
+
+    return value as Result;
+  }
+
+  async function toolResult(name: string, args: Record<string, unknown> = {}, timeoutMs = 60_000) {
     const result = await request<{ content?: { text: string }[]; isError?: boolean }>(
       'tools/call', { name, arguments: args }, timeoutMs
     );
     const text = result.content?.[0]?.text ?? '';
-    const value = JSON.parse(text) as Result;
-
-    if (result.isError) {
-      const message = value && typeof value === 'object' && 'error' in value
-        ? String((value as { error: unknown }).error)
-        : text;
-      throw new Error(withStderr(message));
-    }
-
-    return value;
+    return { isError: result.isError, value: JSON.parse(text) as unknown, text };
   }
 
   async function close() {
