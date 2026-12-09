@@ -145,6 +145,7 @@ export function createPlan(tiers, files, hasLab = existsSync(join(root, 'apps/pa
   add('devtools-node', 'fast', 'paint', paint, ['node', '--test', '--test-reporter=tap', 'scripts/paint-devtools/*.test.mjs']);
   add('scripts-node', 'fast', 'paint', paint, ['node', '--test', '--test-reporter=tap', 'scripts/*.test.mjs']);
   add('gpu', 'gpu', 'paint', paint, ['pnpm', 'test:browser'], { PAINT_BROWSER_CHANNEL: process.env.PAINT_BROWSER_CHANNEL ?? 'chrome' });
+  add('session', 'gpu', 'paint', paint, ['node', '--test', '--test-reporter=tap', 'tests/gpu/paint-session.test.mjs']);
   // Playwright empties its --output directory at startup. Keep the runner logs outside it.
   const fullE2e = ['*', 'paint', 'e2e'].some(target => targets.has(target));
   if (e2eSpecs.length && !fullE2e) {
