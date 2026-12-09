@@ -4,3 +4,4 @@ export * from './createSessionWindows';
 export * from './PaintStage';
 export * from './SessionNotices';
 export * from './SessionWindows';
+export { createFullscreenToggle } from './createFullscreenToggle';

@@ -1,6 +1,6 @@
 import { defaultPaintSymmetry } from '@app-game/paint-core/symmetry';
-import { createPaintSession } from '@app-game/paint/features/session/index.ts';
-import { SymmetryPanel } from '@app-game/paint/features/symmetry/index.ts';
+import { createPaintSession } from '@app-game/paint/features/session';
+import { SymmetryPanel } from '@app-game/paint/features/symmetry';
 import type { PaintVariantProps } from '..';
 import { createDemoStart } from './createDemoStart';
 import { FeatureDemo } from './FeatureDemo';

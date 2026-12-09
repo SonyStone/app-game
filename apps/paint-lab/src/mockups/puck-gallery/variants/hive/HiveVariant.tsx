@@ -1,6 +1,6 @@
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createMemo, createSignal, For, onCleanup, Show, untrack, type Accessor, type Setter } from 'solid-js';
-import { HueTriangle } from '@app-game/paint/features/hue-triangle/index.ts';
+import { HueTriangle } from '@app-game/paint/features/hue-triangle';
 import { tools } from '../../kit/catalog';
 import { blendLabel, type Point } from '../../kit/createSketchCanvas';
 import { LayerThumb } from '../../kit/LayerThumb';

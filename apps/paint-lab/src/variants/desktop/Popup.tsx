@@ -1,7 +1,7 @@
 import type { JSX } from '@solidjs/web';
 import { createEffect, createSignal, For, untrack } from 'solid-js';
-import { maxFeatherRadius } from '@app-game/paint/features/selection/index.ts';
-import type { PaintSession } from '@app-game/paint/features/session/index.ts';
+import { maxFeatherRadius } from '@app-game/paint/features/selection';
+import type { PaintSession } from '@app-game/paint/features/session';
 import { ScrubNumber } from '@app-game/paint/shared/ui/ScrubNumber.tsx';
 import { TextButton } from './controls';
 import type { Command, Menu } from './createDesktopCommands';

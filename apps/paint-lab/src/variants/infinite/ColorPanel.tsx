@@ -1,6 +1,5 @@
 import { createSignal, For, Match, Show, Switch } from 'solid-js';
-import { hexToHsv, hsvToHex, type Hsv } from '@app-game/paint/features/color/hsv.ts';
-import { toneGray } from '@app-game/paint/features/color/toneLock.ts';
+import { hexToHsv, hsvToHex, type Hsv, toneGray } from '@app-game/paint/features/color';
 import { LightingOrb } from '../../features/lighting-orb';
 import styles from './ColorPanel.module.css';
 import { ColorSliders } from './ColorSliders';

@@ -4,10 +4,9 @@ import { encodeDocument, snapshotDocument } from '@app-game/paint-core/storage';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createEffect, createSignal, Errored, For, Match, onSettled, Show, Switch, untrack } from 'solid-js';
 import type { PaintVariantProps } from '..';
-import { AbrViewerDialog } from '@app-game/paint/features/abr/index.ts';
-import { maxBrushSize } from '@app-game/paint/features/brush/index.ts';
-import { hexToHsv, hsvToHex, type Hsv } from '@app-game/paint/features/color/hsv.ts';
-import { mergeSimilar } from '@app-game/paint/features/color/mergeSimilar.ts';
+import { AbrViewerDialog } from '@app-game/paint/features/abr';
+import { maxBrushSize } from '@app-game/paint/features/brush';
+import { hexToHsv, hsvToHex, type Hsv, mergeSimilar } from '@app-game/paint/features/color';
 import {
   createPaintSession,
   PaintEditor,
@@ -15,7 +14,7 @@ import {
   SessionNotices,
   StageGuides,
   StageOverlays
-} from '@app-game/paint/features/session/index.ts';
+} from '@app-game/paint/features/session';
 import { geometricFraction, geometricValue } from '@app-game/paint/shared/sliderScale.ts';
 import { watchTapTargets } from '@app-game/paint/shared/ui/watchTapTargets.ts';
 import { Anchored } from './Anchored';

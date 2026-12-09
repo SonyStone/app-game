@@ -1,7 +1,7 @@
 import { stabilizerLabel } from '@app-game/paint-core/stabilizerStroke';
 import { For, Show } from 'solid-js';
-import { hexToHsv, hsvToHex, parseHex } from '@app-game/paint/features/color/hsv.ts';
-import { HueTriangle } from '@app-game/paint/features/hue-triangle/index.ts';
+import { hexToHsv, hsvToHex, parseHex } from '@app-game/paint/features/color';
+import { HueTriangle } from '@app-game/paint/features/hue-triangle';
 import { SketchIcon, type SketchIconName } from '@app-game/paint/shared/ui/SketchIcon.tsx';
 import { ChoiceButton } from './ChoiceButton';
 import styles from './mockup.module.css';

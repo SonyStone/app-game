@@ -1,7 +1,7 @@
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createSignal, For, onCleanup, Show } from 'solid-js';
-import { BrushAdjustHud } from '@app-game/paint/features/brush/index.ts';
-import { createPalmRejection } from '@app-game/paint/features/palm-rejection/createPalmRejection.ts';
+import { BrushAdjustHud } from '@app-game/paint/features/brush';
+import { createPalmRejection } from '@app-game/paint/features/palm-rejection';
 import { ClusterActions } from './clusterActions';
 import { createMockCanvas } from './createMockCanvas';
 import { createPuckNavigation } from './createPuckNavigation';

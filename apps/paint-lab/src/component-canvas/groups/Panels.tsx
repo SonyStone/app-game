@@ -1,8 +1,8 @@
 import type { PaintSymmetry } from '@app-game/paint-core/symmetry';
 import { createSignal } from 'solid-js';
 import { parsedEntry, searchPalette, suggestions, type PaletteContext } from '../../features/commands';
-import type { QuickShapePreferences } from '@app-game/paint/features/quickshape/index.ts';
-import { createFullscreenToggle } from '@app-game/paint/features/session/createFullscreenToggle.ts';
+import type { QuickShapePreferences } from '@app-game/paint/features/quickshape';
+import { createFullscreenToggle } from '@app-game/paint/features/session';
 import { DrawingMenu } from '../../variants/studio/DrawingMenu';
 import { StudioPanel } from '../../variants/studio/StudioPanel';
 import { ViewControls } from '../../variants/studio/ViewControls';

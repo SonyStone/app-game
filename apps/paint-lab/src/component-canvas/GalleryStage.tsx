@@ -1,6 +1,6 @@
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createSignal, Errored, Loading, onSettled, untrack } from 'solid-js';
-import { createPalmRejectionSettings } from '@app-game/paint/features/palm-rejection/index.ts';
+import { createPalmRejectionSettings } from '@app-game/paint/features/palm-rejection';
 import { createStudio } from '../mockups/puck-gallery/kit/createStudio';
 import type { Point } from '../mockups/puck-gallery/kit/createSketchCanvas';
 import { markScreen, ScreenContext, type VariantScreen } from '../mockups/puck-gallery/kit/screen';

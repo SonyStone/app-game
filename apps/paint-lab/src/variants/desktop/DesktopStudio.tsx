@@ -2,7 +2,7 @@ import { NavigationPuck } from '@app-game/navigation-puck';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createSignal, Errored, Show } from 'solid-js';
 import type { PaintVariantProps } from '..';
-import { AbrViewerDialog } from '@app-game/paint/features/abr/index.ts';
+import { AbrViewerDialog } from '@app-game/paint/features/abr';
 import {
   createCommandRunner,
   createPaletteContext,
@@ -17,7 +17,7 @@ import {
   SessionNotices,
   StageGuides,
   StageOverlays
-} from '@app-game/paint/features/session/index.ts';
+} from '@app-game/paint/features/session';
 import { BrushList } from './BrushList';
 import { ColorPanel } from './ColorPanel';
 import { IconButton } from './controls';

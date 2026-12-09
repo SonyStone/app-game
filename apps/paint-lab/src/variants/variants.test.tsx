@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { PaintEvent } from '@app-game/paint-core/protocol';
-import type { EngineHandlers, EngineInit, ExecutionMode } from '@app-game/paint/features/engine/openPaintTransport.ts';
+import type { EngineHandlers, EngineInit, ExecutionMode } from '@app-game/paint/features/engine';
 import { settingsKeys, settingsStorageName } from '@app-game/paint/shared/settings/settingsStore.ts';
 import { render } from '@solidjs/web';
 import { ok } from 'neverthrow';

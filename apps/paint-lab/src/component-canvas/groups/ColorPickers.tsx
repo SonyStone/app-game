@@ -3,7 +3,13 @@ import type { Point } from '@app-game/paint-core/camera';
 import { averageOpaque } from '@app-game/paint-core/colorSample';
 import type { JSX } from '@solidjs/web';
 import { createMemo, createSignal, For, untrack } from 'solid-js';
-import { ColorPanel, ColorPickerLoupe, type PickerPreview } from '@app-game/paint/features/color/index.ts';
+import {
+  ColorPanel,
+  ColorPickerLoupe,
+  type PickerPreview,
+  ColorDisc,
+  mergeSimilar
+} from '@app-game/paint/features/color';
 import {
   ColorWheel,
   gamutMasks,
@@ -11,11 +17,9 @@ import {
   type ColorWheelSettings,
   type GamutMask,
   type Harmony
-} from '@app-game/paint/features/color-wheel/index.ts';
-import { ColorDisc } from '@app-game/paint/features/color/ColorDisc.tsx';
-import { mergeSimilar } from '@app-game/paint/features/color/mergeSimilar.ts';
-import { CoolorusWheel, defaultCoolorusSettings, type CoolorusSettings } from '@app-game/paint/features/coolorus-wheel/index.ts';
-import { HueTriangle } from '@app-game/paint/features/hue-triangle/index.ts';
+} from '@app-game/paint/features/color-wheel';
+import { CoolorusWheel, defaultCoolorusSettings, type CoolorusSettings } from '@app-game/paint/features/coolorus-wheel';
+import { HueTriangle } from '@app-game/paint/features/hue-triangle';
 import { LightingOrb, type OrbChip, type OrbPoint } from '../../features/lighting-orb';
 import { ColorPanel as DesktopColorPanel } from '../../variants/desktop/ColorPanel';
 import { ColorPanel as InfiniteColorPanel } from '../../variants/infinite/ColorPanel';

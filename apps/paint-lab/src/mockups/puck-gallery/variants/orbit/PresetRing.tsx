@@ -1,5 +1,5 @@
 import { createMemo, createUniqueId, For } from 'solid-js';
-import { luminance } from '@app-game/paint/features/color/hsv.ts';
+import { luminance } from '@app-game/paint/features/color';
 import { presets, type Preset } from '../../kit/catalog';
 import type { Studio } from '../../kit/createStudio';
 import { galleryUi } from '../../kit/variant';

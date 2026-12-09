@@ -2,7 +2,7 @@ import { For, Show } from 'solid-js';
 import { createHoverHints } from '@app-game/paint/shared/ui/createHoverHints.ts';
 import { HintCard } from '@app-game/paint/shared/ui/HintCard.tsx';
 import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon.tsx';
-import type { PaintTool } from '@app-game/paint/features/brush/index.ts';
+import type { PaintTool } from '@app-game/paint/features/brush';
 import styles from './PaintStudio.module.css';
 import type { PanelId } from './StudioPanel';
 import { toolHints } from './toolHints';

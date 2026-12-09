@@ -1,8 +1,7 @@
 import type { BrushResource } from '@app-game/abr-paint/resources';
 import type { Result } from 'neverthrow';
 import { createSignal, For, Show, untrack } from 'solid-js';
-import type { BrushPreset } from '@app-game/paint/features/brush-library/index.ts';
-import { StrokePreview } from '@app-game/paint/features/brush-library/StrokePreview.tsx';
+import { type BrushPreset, StrokePreview } from '@app-game/paint/features/brush-library';
 import { brushSets, setOf, type BrushSet } from '../desktop/brushSets';
 import styles from './BrushSelector.module.css';
 import { InfiniteIcon, type InfiniteIconName } from './icons';

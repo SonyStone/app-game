@@ -1,9 +1,9 @@
 import { defaultBrush, type Brush } from '@app-game/paint-core/brush';
 import { createSignal, For, Show, useContext } from 'solid-js';
-import type { PaintTool } from '@app-game/paint/features/brush/index.ts';
-import { builtInPresets } from '@app-game/paint/features/brush-library/index.ts';
-import type { ColorWheelSettings } from '@app-game/paint/features/color-wheel/index.ts';
-import { defaultCoolorusSettings, type CoolorusSettings } from '@app-game/paint/features/coolorus-wheel/index.ts';
+import type { PaintTool } from '@app-game/paint/features/brush';
+import { builtInPresets } from '@app-game/paint/features/brush-library';
+import type { ColorWheelSettings } from '@app-game/paint/features/color-wheel';
+import { defaultCoolorusSettings, type CoolorusSettings } from '@app-game/paint/features/coolorus-wheel';
 import { layoutId, parsePageLayout, type PageLayout } from '../../variants/layout';
 import { layoutParts, type PartContext } from '../../variants/layout/parts';
 import styles from '../ComponentCanvas.module.css';

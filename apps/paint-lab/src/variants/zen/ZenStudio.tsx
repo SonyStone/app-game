@@ -2,9 +2,9 @@ import { NavigationPuck } from '@app-game/navigation-puck';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createEffect, createMemo, createSignal, Errored, Match, onCleanup, Show, Switch } from 'solid-js';
 import type { PaintVariantProps } from '..';
-import { AbrViewerDialog } from '@app-game/paint/features/abr/index.ts';
-import { maxBrushSize } from '@app-game/paint/features/brush/index.ts';
-import { ColorDisc, discSize } from '@app-game/paint/features/color/ColorDisc.tsx';
+import { AbrViewerDialog } from '@app-game/paint/features/abr';
+import { maxBrushSize } from '@app-game/paint/features/brush';
+import { ColorDisc, discSize } from '@app-game/paint/features/color';
 import {
   createPaintSession,
   PaintEditor,
@@ -13,7 +13,7 @@ import {
   StageGuides,
   StageHint,
   StageOverlays
-} from '@app-game/paint/features/session/index.ts';
+} from '@app-game/paint/features/session';
 import { watchTapTargets } from '@app-game/paint/shared/ui/watchTapTargets.ts';
 import { createPebble } from './createPebble';
 import { createRewind } from './createRewind';

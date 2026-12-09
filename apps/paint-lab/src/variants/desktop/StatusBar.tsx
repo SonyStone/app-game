@@ -1,6 +1,6 @@
 import { screenToWorld } from '@app-game/paint-core/camera';
 import { Show } from 'solid-js';
-import type { PaintSession } from '@app-game/paint/features/session/index.ts';
+import type { PaintSession } from '@app-game/paint/features/session';
 import { ScrubNumber } from '@app-game/paint/shared/ui/ScrubNumber.tsx';
 import type { DesktopTool } from './createDesktopTools';
 import styles from './StatusBar.module.css';

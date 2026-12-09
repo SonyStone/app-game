@@ -3,7 +3,7 @@ import { createDocument } from '@app-game/paint-core/document';
 import { render } from '@solidjs/web';
 import { createSignal, flush } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
-import controlStyles from '@app-game/paint/features/layers/LayerControls.module.css';
+import { layerControlStyles as controlStyles } from '@app-game/paint/features/layers';
 import { LayersPanel } from './LayersPanel';
 
 let dispose: (() => void) | undefined;
