@@ -1,29 +1,17 @@
 // @vitest-environment jsdom
-import { createSignal, flush } from 'solid-js';
+import { createBrushResources } from '@app-game/abr-paint/resources';
 import { afterEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { createRendererDouble } from '../../tests/fixtures/rendererDouble';
-import { defaultBrush } from '../brush';
-import { defaultCamera } from '../camera';
-import { createDocument } from '../document';
-import type { PaintEvent } from '../protocol';
-import { createRawProcessor } from '../strokeProcessors';
-import { createBrushResources } from '@app-game/abr-paint/resources';
-import { CanvasTarget } from './CanvasTarget';
-import type { BrushEngine } from './contracts';
-import { defineBrushEngine } from './defineBrushEngine';
-import { createMemoryStorage } from './memoryStorage';
-import {
-  BrushEngines,
-  BrushResources,
-  createPaintApplication,
-  Document,
-  PaintRuntime,
-  Renderer,
-  Storage,
-  StrokeProcessor,
-  type RuntimeBinding
-} from './PaintApplication';
+import { createRendererDouble } from '../tests/fixtures/rendererDouble';
+import { defaultBrush } from './brush';
+import { defaultCamera } from './camera';
+import type { BrushEngine, PaintModules } from './composition/contracts';
+import { defineBrushEngine } from './composition/defineBrushEngine';
+import { createMemoryStorage } from './composition/memoryStorage';
+import { createDocument } from './document';
+import { createPaintRuntime } from './paintRuntime';
+import type { PaintEvent } from './protocol';
+import { createRawProcessor } from './strokeProcessors';
 
 const cleanup: (() => void)[] = [];
 afterEach(async () => {
@@ -31,7 +19,7 @@ afterEach(async () => {
   await new Promise((resolve) => setTimeout(resolve, 10));
 });
 
-it('uses the JSX recipe and captures the selected processor/engine until stroke completion', async () => {
+it('uses the module registries and captures the selected processor/engine until stroke completion', async () => {
   let selected = 'first';
   const first = engine(),
     second = engine();
@@ -98,7 +86,7 @@ it('runs held-stroke catch-up serially, suspends at rest and stops on release, c
   expect(idle).toHaveBeenCalledTimes(calls);
 });
 
-it('routes explicit presets through the JSX registry and rejects invalid settings without dirtying the document', async () => {
+it('routes explicit presets through the engine registry and rejects invalid settings without dirtying the document', async () => {
   const create = engine();
   const custom = defineBrushEngine({
     id: 'custom',
@@ -237,15 +225,12 @@ it('drops the resource session when a live-tail toggle fails', async () => {
   expect(setup.events.filter((e) => e.type === 'error')).toHaveLength(1);
 });
 
-it('reactively replaces and removes targets on one renderer without recreating the document', async () => {
+it('replaces and removes targets on one renderer without recreating the document', async () => {
   const first = document.createElement('canvas'),
     replacement = document.createElement('canvas');
-  const [canvas, setCanvas] = createSignal<HTMLCanvasElement | undefined>(first);
-  const [size, setSize] = createSignal({ width: 80, height: 60 });
-  const setup = mount({}, () => (
-    <CanvasTarget id="preview" canvas={canvas()} camera={defaultCamera()} size={size()} dpr={1} />
-  ));
+  const setup = mount();
   await setup.ready();
+  setup.runtime.setTarget('preview', { canvas: first, camera: defaultCamera(), size: { width: 80, height: 60 }, dpr: 1 });
   await vi.waitFor(() =>
     expect(setup.renderer.render).toHaveBeenCalledWith(
       expect.anything(),
@@ -256,9 +241,12 @@ it('reactively replaces and removes targets on one renderer without recreating t
       first
     )
   );
-  setCanvas(replacement);
-  setSize({ width: 120, height: 100 });
-  flush();
+  setup.runtime.setTarget('preview', {
+    canvas: replacement,
+    camera: defaultCamera(),
+    size: { width: 120, height: 100 },
+    dpr: 1
+  });
   await vi.waitFor(() => expect(setup.renderer.releaseTarget).toHaveBeenCalledWith(first));
   await vi.waitFor(() =>
     expect(setup.renderer.render).toHaveBeenCalledWith(
@@ -270,8 +258,7 @@ it('reactively replaces and removes targets on one renderer without recreating t
       replacement
     )
   );
-  setCanvas(undefined);
-  flush();
+  setup.runtime.setTarget('preview', undefined);
   await vi.waitFor(() => expect(setup.renderer.releaseTarget).toHaveBeenCalledWith(replacement));
   expect(setup.createRenderer).toHaveBeenCalledOnce();
   expect(setup.events.filter((e) => e.type === 'error')).toEqual([]);
@@ -280,11 +267,15 @@ it('reactively replaces and removes targets on one renderer without recreating t
 it('defers replacing the primary canvas until an in-flight render finishes', async () => {
   const first = document.createElement('canvas'),
     replacement = document.createElement('canvas');
-  const [canvas, setCanvas] = createSignal(first);
-  const setup = mount({}, () => (
-    <CanvasTarget id="main" canvas={canvas()} camera={defaultCamera()} size={{ width: 100, height: 100 }} dpr={1} />
-  ));
+  const main = (canvas: HTMLCanvasElement) => ({
+    canvas,
+    camera: defaultCamera(),
+    size: { width: 100, height: 100 },
+    dpr: 1
+  });
+  const setup = mount();
   await setup.ready();
+  setup.runtime.setTarget('main', main(first));
   await vi.waitFor(() =>
     expect(setup.renderer.render).toHaveBeenCalledWith(
       expect.anything(),
@@ -307,8 +298,7 @@ it('defers replacing the primary canvas until an in-flight render finishes', asy
   });
   setup.runtime.send({ type: 'begin', brush: defaultBrush(), samples: [] });
   await vi.waitFor(() => expect(started).toBe(true));
-  setCanvas(replacement);
-  flush();
+  setup.runtime.setTarget('main', main(replacement));
   try {
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(setup.renderer.releaseTarget).not.toHaveBeenCalled();
@@ -330,15 +320,13 @@ it('defers replacing the primary canvas until an in-flight render finishes', asy
   expect(setup.events.filter((event) => event.type === 'error')).toEqual([]);
 });
 
-it('saves camera changes supplied by the reactive primary target', async () => {
+it('saves camera changes supplied by the primary target', async () => {
   const canvas = document.createElement('canvas');
-  const [camera, setCamera] = createSignal(defaultCamera());
-  const setup = mount({}, () => (
-    <CanvasTarget id="main" canvas={canvas} camera={camera()} size={{ width: 100, height: 100 }} dpr={1} />
-  ));
+  const main = (camera: ReturnType<typeof defaultCamera>) => ({ canvas, camera, size: { width: 100, height: 100 }, dpr: 1 });
+  const setup = mount();
   await setup.ready();
-  setCamera({ ...defaultCamera(), x: 123, zoom: 0.5 });
-  flush();
+  setup.runtime.setTarget('main', main(defaultCamera()));
+  setup.runtime.setTarget('main', main({ ...defaultCamera(), x: 123, zoom: 0.5 }));
   setup.runtime.send({ type: 'checkpoint' });
   await vi.waitFor(() => expect(setup.events).toContainEqual({ type: 'checkpointed' }));
   expect((await (await setup.storage('paint-studio')).load())!.camera).toMatchObject({ x: 123, zoom: 0.5 });
@@ -404,44 +392,27 @@ function engine() {
   }));
 }
 
-function mount(
-  overrides: Partial<Parameters<typeof BrushEngines>[0] & Parameters<typeof StrokeProcessor>[0]> = {},
-  children?: () => import('solid-js').Element
-) {
+/** Starts a runtime over a renderer double, memory storage and an 8-byte resource cache, and sends `init`. */
+function mount(overrides: Partial<Pick<PaintModules, 'engines' | 'selectEngine' | 'processors' | 'selectProcessor'>> = {}) {
   const renderer = createRendererDouble();
   const createRenderer = vi.fn(async () => renderer);
   const storage = createMemoryStorage();
   const resources = createBrushResources({ maxBytes: 8 });
   const events: PaintEvent[] = [];
-  const recipe = (binding: RuntimeBinding) => (
-    <Document document={() => createDocument({ paged: true })}>
-      <Storage storage={storage}>
-        <Renderer renderer={createRenderer}>
-          <StrokeProcessor
-            processors={overrides.processors ?? { none: createRawProcessor }}
-            selectProcessor={overrides.selectProcessor ?? (() => 'none')}
-          >
-            <BrushEngines
-              engines={overrides.engines ?? { test: engine() }}
-              selectEngine={overrides.selectEngine ?? (() => 'test')}
-            >
-              <BrushResources resources={() => resources}>
-                <PaintRuntime {...binding}>{children?.()}</PaintRuntime>
-              </BrushResources>
-            </BrushEngines>
-          </StrokeProcessor>
-        </Renderer>
-      </Storage>
-    </Document>
-  );
-  const runtime = createPaintApplication(
-    recipe,
-    (event) => events.push(event),
-    () => {}
-  );
+  const runtime = createPaintRuntime((event) => events.push(event), () => {}, {
+    document: () => createDocument({ paged: true }),
+    storage,
+    renderer: createRenderer,
+    processors: overrides.processors ?? { none: createRawProcessor },
+    selectProcessor: overrides.selectProcessor ?? (() => 'none'),
+    engines: overrides.engines ?? { test: engine() },
+    selectEngine: overrides.selectEngine ?? (() => 'test'),
+    resources: () => resources,
+    features: [],
+    edits: []
+  });
   cleanup.push(runtime.terminate);
   runtime.send({ type: 'init', canvas: document.createElement('canvas'), size: { width: 256, height: 256 }, dpr: 1 });
-  flush();
   return {
     runtime,
     renderer,
