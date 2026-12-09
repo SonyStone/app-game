@@ -7,35 +7,28 @@
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync } from 'node:fs';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { connect } from 'node:net';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const script = fileURLToPath(new URL('../../scripts/paint-session.mjs', import.meta.url));
 
-test('serves Paint in Chrome and stops Chrome and Vite on SIGINT', {
-  timeout: 180_000,
-  skip: chromeInstalled() ? false : 'Google Chrome is not installed'
-}, async (t) => {
-  const child = spawn(process.execPath, [script], {
-    cwd: fileURLToPath(new URL('../..', import.meta.url)),
-    stdio: ['ignore', 'pipe', 'pipe'],
-    env: process.env
-  });
-  let stderr = '';
-  child.stderr.on('data', (chunk) => {
-    stderr += chunk;
-  });
+const gpuTest = { timeout: 180_000, skip: chromeInstalled() ? false : 'Google Chrome is not installed' };
 
-  try {
-    const ready = await readReady(child, () => stderr);
-    if (ready.exitCode === 3) {
-      t.skip(ready.stderr.trim() || 'WebGPU adapter is unavailable');
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  test(`serves Paint in Chrome and stops Chrome and Vite on ${signal}`, gpuTest, async (t) => {
+    const run = await launchSession(t);
+    const session = await readReady(run, t);
+    if (!session) {
       return;
     }
 
-    const session = ready.session;
     assert.equal(session.ready, true);
     assert.match(session.url, /^http:\/\/127\.0\.0\.1:\d+\//);
     assert.match(session.cdpEndpoint, /^http:\/\/127\.0\.0\.1:\d+$/);
@@ -64,75 +57,145 @@ test('serves Paint in Chrome and stops Chrome and Vite on SIGINT', {
 
     assert.equal(await listed(session.pid), true, 'disconnecting CDP closed Chrome');
     assert.equal(await listed(session.vitePid), true, 'disconnecting CDP closed Vite');
-    const started = [...await family(session.pid), ...await family(session.vitePid)];
-    child.kill('SIGINT');
-    const outcome = await waitForExit(child, 20_000);
-    assert.equal(outcome.code, 0, stderr);
+    const started = await family(run.child.pid);
+    run.child.kill(signal);
+    const outcome = await waitForExit(run.child, 20_000);
+    assert.equal(outcome.code, 0, run.stderr());
+    await run.closed;
+    const [line, ...trailing] = run.stdout().split('\n');
+    assert.deepEqual(trailing, [''], 'expected exactly one newline-terminated stdout line');
+    assert.deepEqual(JSON.parse(line), session);
+    await assertProfileRemoved(run);
     for (const pid of started) {
       assert.equal(await gone(pid), true, `process ${pid} is still running`);
     }
-  } finally {
-    if (child.exitCode === null && child.signalCode === null) {
-      child.kill('SIGKILL');
-      await waitForExit(child, 5_000).catch(() => undefined);
+  });
+}
+
+test('releases the Vite port when the session is killed', gpuTest, async (t) => {
+  const run = await launchSession(t);
+  const session = await readReady(run, t);
+  if (!session) {
+    return;
+  }
+
+  const { hostname, port } = new URL(session.url);
+  assert.equal(await listening(hostname, Number(port)), true);
+  run.child.kill('SIGKILL');
+  assert.equal((await waitForExit(run.child, 5_000)).signal, 'SIGKILL');
+  assert.equal(await gone(session.vitePid), true, 'Vite survived the session');
+  assert.equal(await listening(hostname, Number(port)), false);
+  assert.equal(await gone(session.pid), true, 'Chrome survived the session');
+  await assertProfileRemoved(run);
+});
+
+test('reports unavailable adapters and startup errors before waiting for readiness', gpuTest, async (t) => {
+  const pages = {
+    '/adapter': "Object.defineProperty(navigator, 'gpu', { value: { requestAdapter: () => null } }); throw Error('renderer failed')",
+    '/pageerror': "throw Error('startup page error')",
+    '/trace': "window.__paintDebug = { getState: () => ({ ready: false, recentErrors: [{ message: 'startup trace error' }] }) }"
+  };
+  const server = createServer((request, response) => {
+    response.setHeader('content-type', 'text/html');
+    response.end(`<script>${pages[request.url] ?? ''}</script>`);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+
+  for (const [path, code, message] of [
+    ['/adapter', 3, /did not return a WebGPU adapter/],
+    ['/pageerror', 1, /Paint startup failed: startup page error/],
+    ['/trace', 1, /Paint startup failed: startup trace error/]
+  ]) {
+    const run = await launchSession(t, ['--url', `http://127.0.0.1:${server.address().port}${path}`]);
+    const outcome = await waitForExit(run.child, 15_000);
+    await run.closed;
+    if (outcome.code === 3 && path !== '/adapter') {
+      t.skip(run.stderr());
+      return;
     }
+
+    assert.equal(outcome.code, code, run.stderr());
+    assert.match(run.stderr(), message);
+    assert.equal(run.stdout(), '');
+    await assertProfileRemoved(run);
   }
 });
 
-function readReady(child, stderr) {
+test('handles SIGHUP during navigation', gpuTest, async (t) => {
+  const server = createServer();
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const navigating = once(server, 'request', { signal: AbortSignal.timeout(15_000) });
+  const run = await launchSession(t, ['--url', `http://127.0.0.1:${server.address().port}/`]);
+  await navigating;
+  run.child.kill('SIGHUP');
+  assert.equal((await waitForExit(run.child, 8_000)).code, 0, run.stderr());
+  await assertProfileRemoved(run);
+});
+
+/** A private temp directory lets the test inspect cleanup and reclaim files after SIGKILL. */
+async function launchSession(t, args = []) {
+  const temp = await mkdtemp(join(tmpdir(), 'paint-session-test-'));
+  const child = spawn(process.execPath, [script, ...args], {
+    cwd: fileURLToPath(new URL('../..', import.meta.url)),
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, TMPDIR: temp }
+  });
+  const closed = once(child, 'close');
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', (chunk) => { stdout += chunk; });
+  child.stderr.on('data', (chunk) => { stderr += chunk; });
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill('SIGKILL');
+      await waitForExit(child, 5_000);
+    }
+
+    await rm(temp, { recursive: true, force: true, maxRetries: 3 });
+  });
+  return { child, closed, temp, stdout: () => stdout, stderr: () => stderr };
+}
+
+async function assertProfileRemoved(run) {
+  const profiles = (await readdir(run.temp)).filter((name) => name.startsWith('paint-session-chrome-'));
+  assert.deepEqual(profiles, []);
+}
+
+async function readReady(run, t) {
+  const signal = AbortSignal.timeout(120_000);
+  while (!run.stdout().includes('\n')) {
+    if (run.child.exitCode !== null || run.child.signalCode !== null) {
+      if (run.child.exitCode === 3) {
+        t.skip(run.stderr().trim());
+        return;
+      }
+
+      throw new Error(`paint-session exited before readiness.\n${run.stderr()}`);
+    }
+
+    await Promise.race([once(run.child.stdout, 'data', { signal }), run.closed]);
+  }
+
+  return JSON.parse(run.stdout().split('\n')[0]);
+}
+
+function listening(host, port) {
   return new Promise((resolve, reject) => {
-    let buffer = '';
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (settled) {
-        return;
-      }
-
-      settled = true;
-      reject(new Error(`paint-session did not print a ready line.\n${stderr()}`));
-    }, 120_000);
-    child.stdout.on('data', (chunk) => {
-      buffer += chunk;
-      const lines = buffer.split('\n');
-      buffer = lines.pop() ?? '';
-      for (const line of lines) {
-        if (!line.trim()) {
-          continue;
-        }
-
-        let session;
-        try {
-          session = JSON.parse(line);
-        } catch {
-          continue;
-        }
-
-        if (session?.ready !== true) {
-          continue;
-        }
-
-        if (settled) {
-          return;
-        }
-
-        settled = true;
-        clearTimeout(timer);
-        resolve({ session });
-      }
+    const socket = connect({ host, port });
+    socket.once('connect', () => {
+      socket.destroy();
+      resolve(true);
     });
-    child.once('exit', (code) => {
-      if (settled) {
-        return;
+    socket.once('error', (error) => {
+      if (error.code === 'ECONNREFUSED') {
+        resolve(false);
+      } else {
+        reject(error);
       }
-
-      settled = true;
-      clearTimeout(timer);
-      if (code === 3) {
-        resolve({ exitCode: 3, stderr: stderr() });
-        return;
-      }
-
-      reject(new Error(`paint-session exited ${code} before it was ready.\n${stderr()}`));
     });
   });
 }

@@ -1,41 +1,73 @@
+import * as timers from 'node:timers';
 import { writeFile } from 'node:fs/promises';
 import type { Page, TestInfo } from '@playwright/test';
 import type { PaintDebugApi, PaintDebugState } from '../../../src/features/debug/paintDebug';
 import type { PaintTrace } from '../../../src/features/debug/paintTrace';
+import type { PaintBreadcrumb } from '../../../src/features/debug/paintBreadcrumbs';
 
-/** How long a wedged page may stall the in-page snapshot before the bundle is written anyway. */
-const evaluateLimitMs = 3_000;
+export type { PaintBreadcrumb } from '../../../src/features/debug/paintBreadcrumbs';
 
-/** Breadcrumbs kept per page. The editor coalesces frames before they reach this sink. */
-const breadcrumbLimit = 500;
+/**
+ * Buffers console, page, worker, crash, request, and breadcrumb events for `page`.
+ * Install this before navigation. The returned promise resolves once `__paintBreadcrumbSink` is exposed.
+ * The first call may also subscribe to each delivered breadcrumb. Later calls reuse the binding.
+ */
+export function observeBlackbox(page: Page, onBreadcrumb?: (event: PaintBreadcrumb) => void) {
+  const existing = sessions.get(page);
+  if (existing) {
+    return existing.ready;
+  }
 
-const bufferLimits = {
-  console: 300,
-  pageErrors: 100,
-  crashes: 20,
-  workers: 200,
-  requestFailed: 100
-};
+  const session = startBlackbox(page, onBreadcrumb);
+  sessions.set(page, session);
+  return session.ready;
+}
 
-const breadcrumbKinds = new Set(['request', 'reply', 'receipt', 'frame', 'phase', 'error']);
+/** A copy of the buffers collected so far. Does not call into the page. */
+export function paintBlackboxSoFar(page: Page) {
+  const session = sessionFor(page);
+  return {
+    url: page.url(),
+    console: session.console.slice(),
+    pageErrors: session.pageErrors.slice(),
+    crashes: session.crashes.slice(),
+    workers: session.workers.slice(),
+    requestFailed: session.requestFailed.slice(),
+    breadcrumbs: session.breadcrumbs.slice(),
+    outstandingRequestIds: [...session.openRequests]
+  };
+}
 
-/** One editor breadcrumb, matching the page sink payload. */
-export type PaintBreadcrumb = {
-  seq: number;
-  t: number;
-  kind: 'request' | 'reply' | 'receipt' | 'frame' | 'phase' | 'error';
-  requestId?: string;
-  opId?: number;
-  generation?: number;
-  phase?: string;
-  frame?: number;
-  detail?: string;
-};
+/**
+ * Saves the Node buffers before contacting the page, then updates and attaches the bundle.
+ * A wedged renderer gets three seconds to return its trace and hashes.
+ */
+export async function writePaintBlackbox(page: Page, testInfo: TestInfo): Promise<PaintBlackbox> {
+  const bundle: PaintBlackbox = { ...paintBlackboxSoFar(page), evaluateTimedOut: false, snapshot: null };
+  const bundlePath = testInfo.outputPath('paint-blackbox.json');
+  await writeFile(bundlePath, JSON.stringify(bundle, null, 2));
 
-type ConsoleEntry = { type: string; text: string };
-type CrashEntry = { url: string };
-type WorkerEntry = { url: string; event: 'open' | 'console' | 'close'; type?: string; text?: string };
-type FailedRequest = { url: string; method: string; errorText: string };
+  const snapshot = await withPageDeadline(page.evaluate(readPageDiagnostics).catch(() => null), 3_000);
+  Object.assign(bundle, paintBlackboxSoFar(page), { evaluateTimedOut: snapshot === undefined, snapshot: snapshot ?? null });
+  await writeFile(bundlePath, JSON.stringify(bundle, null, 2));
+  await testInfo.attach('paint-blackbox', { path: bundlePath, contentType: 'application/json' });
+  return bundle;
+}
+
+/** Returns undefined when a page call outlives its Node timer. A late rejection is consumed by the race. */
+export async function withPageDeadline<T>(operation: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: ReturnType<typeof timers.setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      operation,
+      new Promise<undefined>((resolve) => {
+        timer = timers.setTimeout(() => resolve(undefined), ms);
+      })
+    ]);
+  } finally {
+    timers.clearTimeout(timer);
+  }
+}
 
 /** In-page trace and hashes. Null when the debug bridge is absent. */
 export type PaintFailureSnapshot = {
@@ -59,81 +91,30 @@ export type PaintBlackbox = {
   breadcrumbs: PaintBreadcrumb[];
   /** `request` ids that never received a `reply`. Receipts do not close a request. */
   outstandingRequestIds: string[];
-  /** True when the in-page snapshot did not return within {@link evaluateLimitMs}. */
+  /** True when the in-page snapshot did not return within three seconds. */
   evaluateTimedOut: boolean;
   snapshot: PaintFailureSnapshot | null;
 };
 
-type BlackboxSession = {
-  ready: Promise<void>;
-  console: ConsoleEntry[];
-  pageErrors: string[];
-  crashes: CrashEntry[];
-  workers: WorkerEntry[];
-  requestFailed: FailedRequest[];
-  breadcrumbs: PaintBreadcrumb[];
-};
+type ConsoleEntry = { type: string; text: string };
+type CrashEntry = { url: string };
+type WorkerEntry = { url: string; event: 'open' | 'console' | 'close'; type?: string; text?: string };
+type FailedRequest = { url: string; method: string; errorText: string };
+
+type BlackboxSession = ReturnType<typeof startBlackbox>;
 
 const sessions = new WeakMap<Page, BlackboxSession>();
+const breadcrumbLimit = 500;
 
-/**
- * Writes `paint-blackbox.json` and attaches it.
- * The in-page snapshot is limited to 3 seconds, so a wedged main thread still produces a file.
- * `evaluateTimedOut` is true when that snapshot does not return in time.
- */
-export async function writePaintBlackbox(page: Page, testInfo: TestInfo): Promise<PaintBlackbox> {
-  const session = sessionFor(page);
-  const evaluated = await readSnapshot(page);
-  const breadcrumbs = session.breadcrumbs.slice();
-  const bundle: PaintBlackbox = {
-    url: page.url(),
-    console: session.console.slice(),
-    pageErrors: session.pageErrors.slice(),
-    crashes: session.crashes.slice(),
-    workers: session.workers.slice(),
-    requestFailed: session.requestFailed.slice(),
-    breadcrumbs,
-    outstandingRequestIds: outstandingRequestIds(breadcrumbs),
-    evaluateTimedOut: evaluated.evaluateTimedOut,
-    snapshot: evaluated.snapshot
-  };
-  const bundlePath = testInfo.outputPath('paint-blackbox.json');
-  await writeFile(bundlePath, JSON.stringify(bundle, null, 2));
-  await testInfo.attach('paint-blackbox', { path: bundlePath, contentType: 'application/json' });
-  return bundle;
-}
+const bufferLimits = {
+  console: 300,
+  pageErrors: 100,
+  crashes: 20,
+  workers: 200,
+  requestFailed: 100
+};
 
-/**
- * Buffers console, page, worker, crash, request, and breadcrumb events for `page`.
- * Install this before navigation. The returned promise resolves once `__paintBreadcrumbSink` is exposed.
- * Safe to call again on the same page.
- */
-export function observeBlackbox(page: Page) {
-  const existing = sessions.get(page);
-  if (existing) {
-    return existing.ready;
-  }
-
-  const session = startBlackbox(page);
-  sessions.set(page, session);
-  return session.ready;
-}
-
-/** A copy of the buffers collected so far. Does not call into the page. */
-export function paintBlackboxSoFar(page: Page) {
-  const session = sessionFor(page);
-  const breadcrumbs = session.breadcrumbs.slice();
-  return {
-    url: page.url(),
-    console: session.console.slice(),
-    pageErrors: session.pageErrors.slice(),
-    crashes: session.crashes.slice(),
-    workers: session.workers.slice(),
-    requestFailed: session.requestFailed.slice(),
-    breadcrumbs,
-    outstandingRequestIds: outstandingRequestIds(breadcrumbs)
-  };
-}
+const breadcrumbKinds = new Set(['request', 'reply', 'receipt', 'frame', 'phase', 'error']);
 
 function sessionFor(page: Page) {
   const session = sessions.get(page);
@@ -144,13 +125,14 @@ function sessionFor(page: Page) {
   return session;
 }
 
-function startBlackbox(page: Page): BlackboxSession {
+function startBlackbox(page: Page, onBreadcrumb?: (event: PaintBreadcrumb) => void) {
   const consoleMessages: ConsoleEntry[] = [];
   const pageErrors: string[] = [];
   const crashes: CrashEntry[] = [];
   const workers: WorkerEntry[] = [];
   const requestFailed: FailedRequest[] = [];
   const breadcrumbs: PaintBreadcrumb[] = [];
+  const openRequests = new Set<string>();
 
   page.on('console', (entry) => {
     remember(consoleMessages, { type: entry.type(), text: entry.text() }, bufferLimits.console);
@@ -181,38 +163,18 @@ function startBlackbox(page: Page): BlackboxSession {
   const ready = page.exposeBinding('__paintBreadcrumbSink', (_source, event: unknown) => {
     const breadcrumb = normalizeBreadcrumb(event);
     if (breadcrumb) {
+      if (breadcrumb.requestId && breadcrumb.kind === 'request') {
+        openRequests.add(breadcrumb.requestId);
+      } else if (breadcrumb.requestId && breadcrumb.kind === 'reply') {
+        openRequests.delete(breadcrumb.requestId);
+      }
+
       remember(breadcrumbs, breadcrumb, breadcrumbLimit);
+      onBreadcrumb?.(breadcrumb);
     }
   }).then(() => undefined);
 
-  return { ready, console: consoleMessages, pageErrors, crashes, workers, requestFailed, breadcrumbs };
-}
-
-/** Request ids with no later reply. A receipt leaves the request outstanding. */
-function outstandingRequestIds(breadcrumbs: readonly PaintBreadcrumb[]) {
-  const open: string[] = [];
-  for (const event of breadcrumbs) {
-    const requestId = event.requestId;
-    if (!requestId) {
-      continue;
-    }
-
-    if (event.kind === 'request') {
-      if (!open.includes(requestId)) {
-        open.push(requestId);
-      }
-      continue;
-    }
-
-    if (event.kind === 'reply') {
-      const index = open.indexOf(requestId);
-      if (index !== -1) {
-        open.splice(index, 1);
-      }
-    }
-  }
-
-  return open;
+  return { ready, console: consoleMessages, pageErrors, crashes, workers, requestFailed, breadcrumbs, openRequests };
 }
 
 function normalizeBreadcrumb(value: unknown): PaintBreadcrumb | undefined {
@@ -240,23 +202,6 @@ function normalizeBreadcrumb(value: unknown): PaintBreadcrumb | undefined {
     ...(typeof event.frame === 'number' ? { frame: event.frame } : {}),
     ...(typeof event.detail === 'string' ? { detail: event.detail.slice(0, 512) } : {})
   };
-}
-
-async function readSnapshot(page: Page) {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const pending = page.evaluate(readPageDiagnostics).then(
-    (snapshot) => ({ snapshot, evaluateTimedOut: false as const }),
-    () => ({ snapshot: null, evaluateTimedOut: false as const })
-  );
-  const timeout = new Promise<{ snapshot: null; evaluateTimedOut: true }>((resolve) => {
-    timer = setTimeout(() => resolve({ snapshot: null, evaluateTimedOut: true }), evaluateLimitMs);
-  });
-  const result = await Promise.race([pending, timeout]);
-  if (timer) {
-    clearTimeout(timer);
-  }
-
-  return result;
 }
 
 /** Reads the debug bridge. Hash reads give up after 2 seconds so a slow GPU does not eat the outer limit. */

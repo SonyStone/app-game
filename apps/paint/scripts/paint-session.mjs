@@ -1,6 +1,6 @@
 /**
  * Opens a Paint tab in Chrome with WebGPU, prints one JSON line, and holds
- * the processes until SIGINT or SIGTERM.
+ * the processes until SIGINT, SIGTERM or SIGHUP.
  *
  * Vite listens on a free loopback port unless `--url` names a server that is
  * already running. Chrome is headless unless `--headed` is set. `--path` is
@@ -13,12 +13,12 @@
  *
  * Stdout is one JSON object and nothing else:
  * `{ url, cdpEndpoint, wsEndpoint, pid, vitePid, adapter, ready }`.
- * `pid` is Chrome. `vitePid` is omitted when `--url` is used. `adapter` is
+ * `pid` is Chrome. `vitePid` is the Vite child and is omitted with `--url`. `adapter` is
  * `{ vendor, architecture }` from `navigator.gpu.requestAdapter()`. `ready`
  * is true only after `window.__paintDebug.getState().ready`.
  *
  * Attach from Playwright. `browser.close()` disconnects and leaves Chrome up.
- * This process closes Chrome and Vite on SIGINT or SIGTERM.
+ * This process removes its Chrome profile and closes its Vite server on shutdown.
  *
  *   import { chromium } from '@playwright/test';
  *   const browser = await chromium.connectOverCDP(session.cdpEndpoint);
@@ -35,29 +35,34 @@
  * exits 1.
  */
 import { chromium } from '@playwright/test';
-import { execFile, spawn } from 'node:child_process';
+import { execFile, fork } from 'node:child_process';
+import { once } from 'node:events';
 import { createServer } from 'node:net';
-import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 const paintRoot = fileURLToPath(new URL('../', import.meta.url));
-const require = createRequire(new URL('../package.json', import.meta.url));
-const viteBin = join(dirname(require.resolve('vite/package.json')), 'bin/vite.js');
-
 const children = {
-  vite: undefined,
-  browser: undefined,
+  host: undefined,
+  hostClosed: undefined,
+  context: undefined,
   chromePid: undefined
 };
 
-await main();
+if (process.send && process.argv[2] === '--session-host') {
+  await hostUntilDisconnect(process.argv[3] !== '--profile-only');
+} else {
+  await main();
+}
 
 async function main() {
   const stop = new AbortController();
   process.on('SIGINT', () => stop.abort());
   process.on('SIGTERM', () => stop.abort());
+  process.on('SIGHUP', () => stop.abort());
   let code = 0;
   try {
     await run(parseOptions(process.argv.slice(2)), stop.signal);
@@ -74,14 +79,16 @@ async function main() {
 }
 
 async function run(options, signal) {
-  const origin = options.url ?? await startVite(signal);
+  const stopped = waitForStop(signal);
+  const resources = await Promise.race([startHost(options.url), stopped]);
   if (signal.aborted) {
     return;
   }
 
+  const origin = options.url ?? resources.origin;
   const url = options.path ? new URL(options.path, origin).href : origin;
   const cdpPort = await freePort();
-  children.browser = await chromium.launch({
+  children.context = await chromium.launchPersistentContext(resources.profile, {
     channel: 'chrome',
     headless: !options.headed,
     handleSIGINT: false,
@@ -103,47 +110,57 @@ async function run(options, signal) {
     return;
   }
 
-  const page = await children.browser.newPage();
-  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+  children.chromePid = await chromePid(cdpPort);
+  const page = children.context.pages()[0] ?? await children.context.newPage();
+  const adapter = await Promise.race([openEditor(page, url), stopped]);
   if (signal.aborted) {
     return;
   }
-
-  await page.waitForFunction(() => window.__paintDebug?.getState?.().ready === true, undefined, { timeout: 60_000 });
-  const adapter = await page.evaluate(async () => {
-    const gpu = navigator.gpu;
-    if (!gpu) {
-      return null;
-    }
-
-    const current = await gpu.requestAdapter();
-    if (!current) {
-      return null;
-    }
-
-    return {
-      vendor: current.info?.vendor ?? '',
-      architecture: current.info?.architecture ?? ''
-    };
-  });
-  if (!adapter) {
-    throw exitError('Chrome did not return a WebGPU adapter.', 3);
-  }
-
-  const pid = await chromePid(cdpPort);
-  children.chromePid = pid;
 
   const report = {
     url,
     cdpEndpoint: cdp.cdpEndpoint,
     wsEndpoint: cdp.wsEndpoint,
-    pid,
-    ...(children.vite?.pid ? { vitePid: children.vite.pid } : {}),
+    pid: children.chromePid,
+    ...(!options.url ? { vitePid: children.host.pid } : {}),
     adapter,
     ready: true
   };
   process.stdout.write(`${JSON.stringify(report)}\n`);
-  await waitForStop(signal);
+  await stopped;
+}
+
+async function openEditor(page, url) {
+  // Latch errors during navigation, but give the missing-adapter result precedence.
+  const pageError = new Promise((resolve) => page.once('pageerror', resolve));
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+  const adapter = await page.evaluate(async () => {
+    const current = await navigator.gpu?.requestAdapter();
+    if (!current) {
+      return null;
+    }
+
+    return { vendor: current.info?.vendor ?? '', architecture: current.info?.architecture ?? '' };
+  });
+  if (!adapter) {
+    throw exitError('Chrome did not return a WebGPU adapter.', 3);
+  }
+
+  await Promise.race([
+    pageError.then((error) => {
+      throw new Error(`Paint startup failed: ${error.message}`);
+    }),
+    page.waitForFunction(() => {
+      const state = window.__paintDebug?.getState();
+      const error = state?.recentErrors?.[0];
+      if (error) {
+        throw new Error(`Paint startup failed: ${error.message}`);
+      }
+
+      return state?.ready === true;
+    }, undefined, { timeout: 60_000 })
+  ]);
+  return adapter;
 }
 
 function parseOptions(args) {
@@ -162,41 +179,51 @@ function parseOptions(args) {
   return values;
 }
 
-async function startVite(signal) {
-  const port = await freePort();
-  const origin = `http://127.0.0.1:${port}/`;
-  const vite = spawn(process.execPath, [
-    viteBin, '--host', '127.0.0.1', '--port', String(port), '--strictPort'
-  ], {
+async function startHost(externalUrl) {
+  const args = externalUrl ? ['--session-host', '--profile-only'] : ['--session-host'];
+  const host = fork(fileURLToPath(import.meta.url), args, {
     cwd: paintRoot,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    env: process.env
+    // Deliver terminal signals to the session. Vite installs its own SIGTERM exit handler.
+    detached: true,
+    stdio: ['ignore', 2, 2, 'ipc']
   });
-  children.vite = vite;
-  const tail = collectTail(vite.stdout, vite.stderr);
-  const deadline = Date.now() + 60_000;
-  while (Date.now() < deadline) {
-    if (signal.aborted) {
-      return origin;
+  children.host = host;
+  children.hostClosed = once(host, 'exit');
+  const [resources] = await Promise.race([
+    once(host, 'message'),
+    children.hostClosed.then(([code, signal]) => {
+      throw new Error(`Session host exited during startup (${signal ?? code}).`);
+    })
+  ]);
+  return resources;
+}
+
+/** Owns the profile and optional Vite server. IPC disconnect also fires when the session is killed. */
+async function hostUntilDisconnect(servePaint) {
+  const disconnected = once(process, 'disconnect');
+  const profile = await mkdtemp(join(tmpdir(), 'paint-session-chrome-'));
+  let server;
+  try {
+    if (servePaint) {
+      const { createServer } = await import('vite');
+      server = await createServer({
+        root: paintRoot,
+        server: { host: '127.0.0.1', port: await freePort(), strictPort: true }
+      });
+      await server.listen();
     }
 
-    if (vite.exitCode !== null) {
-      throw exitError(`Vite exited ${vite.exitCode}.\n${tail()}`, 1);
+    if (process.connected) {
+      await new Promise((resolve, reject) => {
+        process.send({ profile, origin: server?.resolvedUrls.local[0] }, (error) => error ? reject(error) : resolve());
+      });
+      await disconnected;
     }
-
-    try {
-      const response = await fetch(origin, { signal: AbortSignal.timeout(1_000) });
-      if (response.ok) {
-        return origin;
-      }
-    } catch {
-      // The server is still booting.
-    }
-
-    await delay(200);
+  } finally {
+    await rm(profile, { recursive: true, force: true, maxRetries: 3 });
+    await Promise.race([server?.close(), delay(3_000)]);
   }
-
-  throw exitError(`Vite did not serve ${origin}.\n${tail()}`, 1);
+  process.exit(0);
 }
 
 async function waitForCdp(port, signal) {
@@ -239,46 +266,23 @@ function waitForStop(signal) {
 }
 
 async function stopChildren() {
-  const browser = children.browser;
-  const vite = children.vite;
-  children.browser = undefined;
-  children.vite = undefined;
-  await Promise.allSettled([
-    browser ? closeBrowser(browser) : Promise.resolve(),
-    vite ? stopProcess(vite) : Promise.resolve()
-  ]);
+  try {
+    if (children.context) {
+      await closeChrome(children.context);
+    }
+  } finally {
+    if (children.host?.connected) {
+      children.host.disconnect();
+    }
+    await children.hostClosed;
+  }
 }
 
-async function closeBrowser(browser) {
+async function closeChrome(context) {
   const pid = children.chromePid;
   const tree = pid ? await processTree(pid).catch(() => [pid]) : [];
-  await Promise.race([
-    browser.close().catch(() => undefined),
-    delay(5_000)
-  ]);
+  await Promise.race([context.close().catch(() => undefined), delay(5_000)]);
   signalTree(tree, 'SIGKILL');
-}
-
-function stopProcess(child) {
-  const pid = child.pid;
-  return new Promise((resolve) => {
-    if (child.exitCode !== null || child.signalCode) {
-      resolve();
-      return;
-    }
-
-    const timer = setTimeout(() => {
-      if (pid) {
-        signalTree([pid], 'SIGKILL');
-      }
-      resolve();
-    }, 3_000);
-    child.once('exit', () => {
-      clearTimeout(timer);
-      resolve();
-    });
-    child.kill('SIGTERM');
-  });
 }
 
 async function processTree(root) {
@@ -313,17 +317,6 @@ function signalTree(pids, signal) {
       }
     }
   }
-}
-
-function collectTail(...streams) {
-  let tail = '';
-  for (const stream of streams) {
-    stream?.on('data', (chunk) => {
-      tail = `${tail}${chunk}`.slice(-8_000);
-    });
-  }
-
-  return () => tail;
 }
 
 async function chromePid(port) {
