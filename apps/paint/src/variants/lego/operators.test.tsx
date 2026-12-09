@@ -429,7 +429,7 @@ it('maps every LEGO action/layer part kind and every Paint shortcut to registere
     'layer:down': ['layer.moveDown'],
     'layer:lock': ['layer.toggleAlphaLock'],
     'layer:clip': ['layer.toggleClip'],
-    'layers:blend': ['layer.setBlend'],
+    'layers:blend': ['layer.action'],
     'layers:smooth-color': ['layer.toggleLinearBlending'],
     'layers:list': ['layer.action'],
     'layers:name': ['layer.action'],

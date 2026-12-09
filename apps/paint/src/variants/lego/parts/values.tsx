@@ -65,8 +65,11 @@ export type ValueChannel = {
   group: Extract<PartGroup, 'color-channels' | 'brush-values' | 'layer-props' | 'interface'>;
   /** On-release edits hold input locally and send one command at gesture completion. Defaults to live. */
   commit?: PropertyDescriptor['commit'];
-  /** Captures the target identity at gesture start, so a selection change cannot redirect a pending edit. */
-  capture?: (services: LegoServices) => (value: number, hsv: Hsv) => void;
+  /**
+   * Captures the target identity at gesture start, so a selection change cannot redirect a pending edit. `read` is the
+   * captured target's live value, which a release compares with; `write` is one edit of it.
+   */
+  capture?: (services: LegoServices) => { read: () => number; write: (value: number, hsv: Hsv) => void };
   section?: 'Layers';
   scale?: 'log';
   wrap?: boolean;
@@ -96,14 +99,17 @@ const channels = [
     write: (s, value) => {
       const layer = activeRaster(s);
       if (layer) {
-        s.operators.dispatch('layer.setOpacity', { id: layer.id, opacity: value / 100 }, { source: 'part' });
+        writeLayerOpacity(s, layer.id, value);
       }
     },
     capture: (s) => {
       const id = activeRaster(s)?.id;
-      return (value) => {
-        if (id) {
-          s.operators.dispatch('layer.setOpacity', { id, opacity: value / 100 }, { source: 'part' });
+      return {
+        read: () => (id ? s.properties.layer(id).opacity.read() * 100 : 100),
+        write: (value) => {
+          if (id) {
+            writeLayerOpacity(s, id, value);
+          }
         }
       };
     },
@@ -717,8 +723,8 @@ function valueNeeds(services: LegoServices, frame: PartBinding, channel: ValueCh
   };
   const commit = (next = draft()) => {
     setDraft(undefined);
-    if (commitsOnRelease && next !== undefined && next !== (captured ? start.value : channel.read(services))) {
-      (captured ?? ((value: number, hsv: Hsv) => channel.write(services, value, hsv)))(next, color.hsv());
+    if (commitsOnRelease && next !== undefined && next !== (captured ? captured.read() : channel.read(services))) {
+      (captured?.write ?? ((value: number, hsv: Hsv) => channel.write(services, value, hsv)))(next, color.hsv());
     }
 
     captured = undefined;
@@ -865,6 +871,11 @@ function gradient(stops: readonly string[]) {
 export function roundedValue(value: number, step = 1) {
   const decimals = (String(step).split('.')[1] ?? '').length;
   return Number((Math.round(value / step) * step).toFixed(decimals));
+}
+
+/** Sets layer `id`'s opacity to `percent` through the property registry: one undo step, none for the value it has. */
+function writeLayerOpacity(s: LegoServices, id: string, percent: number) {
+  dispatchPropertyWrite(s.operators, s.properties.layer(id).opacity, percent / 100, 'part');
 }
 
 /** The active raster layer; undefined while a folder is active. */

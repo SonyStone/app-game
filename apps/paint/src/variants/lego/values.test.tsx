@@ -66,6 +66,43 @@ it('defers scrub commands until release and ignores unchanged or cancelled gestu
   expect(spies.layerAction).not.toHaveBeenCalled();
 });
 
+it('lands a scrubbed opacity on the layer the scrub began on, however the selection moves meanwhile', () => {
+  const { input, doc, spies, sync } = mountOpacity();
+  const [first] = doc.state().layers;
+  doc.changeLayer({ type: 'add' });
+  sync();
+  const second = doc.state().activeId;
+  spies.layerAction.mockClear();
+  pointer(input, 'pointerdown', 120);
+  pointer(input, 'pointermove', 60);
+  doc.changeLayer({ type: 'select', id: first!.id });
+  sync();
+  pointer(input, 'pointerup', 60);
+  expect(spies.layerAction).toHaveBeenCalledTimes(1);
+  expect(spies.layerAction).toHaveBeenCalledWith({ type: 'update', id: second, patch: { opacity: 0.75 } });
+});
+
+it('sends nothing on release when the captured layer already holds the value, and ignores a folder', () => {
+  const { input, doc, spies, sync } = mountOpacity();
+  const id = doc.state().activeId;
+  spies.layerAction.mockClear();
+  pointer(input, 'pointerdown', 120);
+  pointer(input, 'pointermove', 60);
+  // Another input, such as the layers popover, sets the same value while the scrub is under way.
+  doc.changeLayer({ type: 'update', id, patch: { opacity: 0.75 } });
+  sync();
+  pointer(input, 'pointerup', 60);
+  expect(spies.layerAction).not.toHaveBeenCalled();
+
+  doc.changeLayer({ type: 'add-group' });
+  sync();
+  expect(doc.state().nodes.find((node) => node.id === doc.state().activeId)?.kind).toBe('group');
+  pointer(input, 'pointerdown', 120);
+  pointer(input, 'pointermove', 60);
+  pointer(input, 'pointerup', 60);
+  expect(spies.layerAction).not.toHaveBeenCalled();
+});
+
 /** Mounts the real number part against a reactive document, without engine resources. */
 function mountOpacity() {
   const created = createRoot((dispose) => {
@@ -95,7 +132,7 @@ function mountOpacity() {
   const input = host.querySelector('input')!;
   input.setPointerCapture = vi.fn();
   input.hasPointerCapture = vi.fn(() => true);
-  return { services, spies, input };
+  return { services, spies, input, doc, sync: () => (created.setLayerState(doc.state()), flush()) };
 }
 
 /** Flushes between real pointer events, preserving Solid 2's event-local write timing. */
