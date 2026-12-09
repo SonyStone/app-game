@@ -141,7 +141,21 @@ export const layerParts = [
         get pictured() {
           const node = s.layers.state().nodes.find((candidate) => candidate.id === s.layers.state().activeId);
           return !fits(node?.name ?? '', nameStyle, f.width - nameChrome);
-        }
+        },
+        // LayerName names the layer it shows at the change; the rename goes through that layer's name property.
+        onAction: f.command(
+          (action: Parameters<typeof LayerName>[0]['onAction'] extends (a: infer A) => void ? A : never) => {
+            if (
+              action.type === 'update' &&
+              typeof action.patch.name === 'string' &&
+              Object.keys(action.patch).length === 1
+            ) {
+              dispatchPropertyWrite(s.operators, s.properties.layer(action.id).name, action.patch.name, 'part');
+            } else {
+              s.operators.dispatch('layer.action', action, { source: 'part' });
+            }
+          }
+        )
       }),
     View: (props) => (
       <div class={styles.nameField} data-pictured={props.pictured ? '' : undefined}>
@@ -370,8 +384,9 @@ function layerNeeds(services: LegoServices, frame: PartBinding) {
     get ready() {
       return services.layers.ready();
     },
-    onAction: frame.command((action: Parameters<typeof LayerList>[0]['onAction'] extends (a: infer A) => void ? A : never) =>
-      services.operators.dispatch('layer.action', action, { source: 'part' })
+    onAction: frame.command(
+      (action: Parameters<typeof LayerList>[0]['onAction'] extends (a: infer A) => void ? A : never) =>
+        services.operators.dispatch('layer.action', action, { source: 'part' })
     )
   };
 }
