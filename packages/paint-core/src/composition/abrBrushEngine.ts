@@ -1,6 +1,7 @@
 import { abrBrushSettings, createAbrStroke, runAbrBrushCommand } from '@app-game/abr-paint';
 import { abrBrushCommand } from '@app-game/abr-paint/commands';
 import type { AbrBrushSettings } from '@app-game/abr-paint/engine';
+import { brushStrokeRenderer } from './brushStrokeRenderer';
 import type { BrushEngine } from './contracts';
 import { defineBrushEngine } from './defineBrushEngine';
 
@@ -20,14 +21,7 @@ export function beginAbrStroke(context: Parameters<BrushEngine>[0] & { settings:
   return createAbrStroke({
     ...context,
     renderer: {
-      supportsPaintRound: renderer.supportsPaintRound,
-      paint: renderer.paint,
-      preview: renderer.preview,
-      finish: renderer.finish,
-      cancel: renderer.cancel,
-      readCommittedPixel: renderer.readCommittedPixel,
-      mixerCommand: renderer.mixerCommand,
-      loadMixerFromCanvas: renderer.loadMixerFromCanvas,
+      ...brushStrokeRenderer(renderer),
       begin(layer, brush, _tip, settings) {
         if (settings.coverage === 'paint-round-v1') {
           renderer.begin(
