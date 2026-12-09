@@ -14,6 +14,14 @@ if (!element) {
 const PartsShowcase = lazy(() =>
   import('./variants/lego/PartsShowcase').then(({ PartsShowcase }) => ({ default: PartsShowcase }))
 );
+
+// Dev-only. Production builds drop this import, and the connector module with it.
+if (import.meta.env.DEV) {
+  void import('./features/debug/devtoolsConnector').then(({ connectPaintDevtools }) => {
+    connectPaintDevtools();
+  });
+}
+
 render(() => {
   if (/^\/paint\/lego\/parts\/?$/.test(location.pathname)) {
     return <PartsShowcase />;

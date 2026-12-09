@@ -1,0 +1,201 @@
+import { readFileSync } from 'node:fs';
+import { expect, it } from 'vitest';
+import type { PaintDebugApi } from './paintDebug';
+import { answerDevtoolsCall } from './devtoolsConnector';
+import { paintDevtoolsSocketPath } from './devtoolsPath';
+import { createDevtoolsRouter, type DevtoolsPeer } from './devtoolsRouter';
+
+it('forwards an allowlisted call and encodes undefined as null', async () => {
+  const api = {
+    getState: () => ({ revision: 3 }),
+    clearTrace: () => undefined
+  } as unknown as PaintDebugApi;
+
+  const state = await answerDevtoolsCall(api, { type: 'bridge.call', id: 'a', method: 'getState', args: [] });
+  expect(JSON.parse(state!)).toEqual({ type: 'tab.result', id: 'a', ok: true, result: { revision: 3 } });
+
+  const cleared = await answerDevtoolsCall(api, { type: 'bridge.call', id: 'b', method: 'clearTrace' });
+  expect(JSON.parse(cleared!)).toEqual({ type: 'tab.result', id: 'b', ok: true, result: null });
+});
+
+it('rejects methods outside the allowlist and methods this build does not have', async () => {
+  const api = { getState: () => ({}) } as unknown as PaintDebugApi;
+  const denied = await answerDevtoolsCall(api, { type: 'bridge.call', id: '1', method: 'eval', args: ['1'] });
+  expect(JSON.parse(denied!).error).toMatch(/not allowed/);
+
+  const missing = await answerDevtoolsCall(api, {
+    type: 'bridge.call', id: '2', method: 'inspectPixel', args: [{ x: 1, y: 2 }]
+  });
+  expect(JSON.parse(missing!).error).toMatch(/not available/);
+  expect(await answerDevtoolsCall(undefined, { type: 'bridge.call', id: '3', method: 'getState' }))
+    .toContain('not installed');
+});
+
+it('serializes thrown errors and refuses non-JSON results', async () => {
+  const api = {
+    dispatch: () => {
+      throw new Error('The canvas is busy.');
+    },
+    getState: () => {
+      const cycle: { self?: unknown } = {};
+      cycle.self = cycle;
+      return cycle;
+    }
+  } as unknown as PaintDebugApi;
+
+  expect(JSON.parse((await answerDevtoolsCall(api, call('dispatch')))!).error).toBe('The canvas is busy.');
+  expect(JSON.parse((await answerDevtoolsCall(api, call('getState')))!).error).toMatch(/not JSON-serializable/);
+  expect(await answerDevtoolsCall(api, { type: 'tab.hello' })).toBeUndefined();
+  expect(await answerDevtoolsCall(api, { type: 'bridge.call', method: 'getState' })).toBeUndefined();
+});
+
+it('keeps the socket path and call names aligned across the bridge', () => {
+  const connector = readFileSync(new URL('./devtoolsConnector.ts', import.meta.url), 'utf8');
+  const pathSource = readFileSync(new URL('./devtoolsPath.ts', import.meta.url), 'utf8');
+  const router = readFileSync(new URL('./devtoolsRouter.ts', import.meta.url), 'utf8');
+  const client = readFileSync(new URL('../../../scripts/paint-devtools/bridgeClient.mjs', import.meta.url), 'utf8');
+
+  expect(pathSource).toContain(`'${paintDevtoolsSocketPath}'`);
+  expect(connector).toContain('paintDevtoolsSocketPath');
+  expect(client).toContain(paintDevtoolsSocketPath);
+
+  for (const token of ['tab.hello', 'tab.active', 'tab.result', 'bridge.call']) {
+    expect(connector).toContain(`'${token}'`);
+    expect(router).toContain(`'${token}'`);
+  }
+
+  for (const token of ['client.hello', 'client.call', 'bridge.result', 'no-tab']) {
+    expect(client).toContain(`'${token}'`);
+    expect(router).toContain(`'${token}'`);
+  }
+});
+
+it('routes to the most recently active tab, honors a session id, and times out once', () => {
+  const { router, timers, fire } = manualRouter();
+  const first = peer();
+  const second = peer();
+  const client = peer();
+  router.receive(first, hello('tab-a', 'http://a', 'A'));
+  router.receive(second, hello('tab-b', 'http://b', 'B'));
+  router.receive(client, JSON.stringify({ type: 'client.hello' }));
+
+  router.receive(client, callMessage('1', 'getState'));
+  expect(second.sent.at(-1)).toMatchObject({ type: 'bridge.call', method: 'getState', args: [] });
+  expect(first.sent).toEqual([]);
+
+  router.receive(first, JSON.stringify({ type: 'tab.active', url: 'http://a/next', title: 'A2' }));
+  router.receive(client, callMessage('2', 'listOperators'));
+  expect(first.sent.at(-1)).toMatchObject({ type: 'bridge.call', method: 'listOperators' });
+
+  router.receive(client, callMessage('3', 'getTrace', 'tab-b'));
+  expect(second.sent.at(-1)).toMatchObject({ type: 'bridge.call', method: 'getTrace' });
+
+  const pending = second.sent.at(-1) as { id: string };
+  expect(timers.at(-1)?.ms).toBe(30_000);
+  fire();
+  expect(client.sent.at(-1)).toMatchObject({
+    type: 'bridge.result', id: '3', ok: false, code: 'timeout'
+  });
+
+  router.receive(second, JSON.stringify({ type: 'tab.result', id: pending.id, ok: true, result: { late: true } }));
+  expect(client.sent.filter((message) => (message as { id?: string }).id === '3')).toHaveLength(1);
+  expect(router.sessions()[0]).toMatchObject({ sessionId: 'tab-a', active: true, title: 'A2' });
+});
+
+it('fails in-flight calls when the tab disconnects or reconnects', () => {
+  const { router } = manualRouter();
+  const tab = peer();
+  const client = peer();
+  router.receive(tab, hello('tab-a', 'http://a', 'A'));
+  router.receive(client, JSON.stringify({ type: 'client.hello' }));
+  router.receive(client, callMessage('1', 'getState'));
+  router.receive(client, callMessage('2', 'getTrace'));
+
+  const replacement = peer();
+  router.receive(replacement, hello('tab-a', 'http://a', 'A'));
+  expect(tab.closed).toBe(true);
+  expect(client.sent.map((message) => (message as { id?: string }).id)).toEqual(['1', '2']);
+  expect(client.sent[0]).toMatchObject({ ok: false, code: 'tab-reconnected' });
+
+  router.receive(client, callMessage('3', 'getState'));
+  expect(replacement.sent.at(-1)).toMatchObject({ type: 'bridge.call', method: 'getState' });
+  const bridgeId = (replacement.sent.at(-1) as { id: string }).id;
+  router.receive(replacement, JSON.stringify({ type: 'tab.result', id: bridgeId, ok: true, result: { revision: 4 } }));
+  expect(client.sent.at(-1)).toEqual({ type: 'bridge.result', id: '3', ok: true, result: { revision: 4 } });
+
+  router.disconnect(replacement);
+  router.receive(client, callMessage('4', 'getState'));
+  expect(client.sent.at(-1)).toMatchObject({ id: '4', ok: false, code: 'no-tab' });
+  router.disconnect(client);
+  router.disconnect(client);
+});
+
+it('reports a missing session and a call that arrives before hello', () => {
+  const { router } = manualRouter();
+  const client = peer();
+  router.receive(client, '{');
+  expect(client.sent.at(-1)).toMatchObject({ type: 'bridge.error' });
+
+  router.receive(client, JSON.stringify({ type: 'client.call', id: '1', method: 'getState' }));
+  expect(client.sent.at(-1)).toMatchObject({ type: 'bridge.error' });
+
+  router.receive(client, JSON.stringify({ type: 'client.hello' }));
+  router.receive(client, callMessage('9', 'getState', 'missing'));
+  expect(client.sent.at(-1)).toMatchObject({ id: '9', ok: false, code: 'unknown-session' });
+});
+
+function call(method: string) {
+  return { type: 'bridge.call', id: '1', method, args: [] };
+}
+
+function hello(sessionId: string, url: string, title: string) {
+  return JSON.stringify({ type: 'tab.hello', sessionId, url, title });
+}
+
+function callMessage(id: string, method: string, sessionId?: string) {
+  return JSON.stringify({ type: 'client.call', id, method, ...(sessionId ? { sessionId } : {}) });
+}
+
+function manualRouter() {
+  const timers: { callback: () => void; ms: number; cancelled: boolean }[] = [];
+  const router = createDevtoolsRouter({
+    schedule(callback, ms) {
+      const timer = { callback, ms, cancelled: false };
+      timers.push(timer);
+      return {
+        cancel() {
+          timer.cancelled = true;
+        }
+      };
+    }
+  });
+
+  return {
+    router,
+    timers,
+    fire(index = timers.length - 1) {
+      const timer = timers[index];
+
+      if (!timer || timer.cancelled) {
+        throw new Error('No pending timer.');
+      }
+
+      timer.callback();
+    }
+  };
+}
+
+function peer() {
+  const sent: unknown[] = [];
+  const handle: DevtoolsPeer & { sent: unknown[]; closed: boolean } = {
+    sent,
+    closed: false,
+    send(payload) {
+      sent.push(JSON.parse(payload));
+    },
+    close() {
+      handle.closed = true;
+    }
+  };
+  return handle;
+}
