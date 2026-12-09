@@ -8,8 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { createIntrospectionServer } from './paint-introspect.mjs';
 
 const cli = fileURLToPath(new URL('./paint-introspect.mjs', import.meta.url));
+const timeout = 60_000;
 
-test('stdout is one JSON document with definitions from the runtime registries', { timeout: 15_000 }, async () => {
+test('stdout is one JSON document with definitions from the runtime registries', { timeout }, async () => {
   const { properties, operators, features, renderGraph, parts, ...extra } = JSON.parse(run());
   assert.deepEqual(extra, {});
 
@@ -35,7 +36,13 @@ test('stdout is one JSON document with definitions from the runtime registries',
     const host = new Proxy({}, { get: () => assert.fail('Reading a host callback while building definitions') });
     const runtimeOperators = [...createPaintOperators(), ...createLegoOperators(host)];
     assert.deepEqual(operators.map(({ id }) => id), runtimeOperators.map(({ id }) => id));
-    assert.equal(new Set(operators.map(({ id }) => id)).size, operators.length);
+    const operatorIds = new Set(operators.map(({ id }) => id));
+    assert.equal(operatorIds.size, operators.length);
+    for (const { key, writeOperator } of properties) {
+      if (writeOperator !== undefined) {
+        assert.ok(operatorIds.has(writeOperator), `${key} writes through unlisted operator ${writeOperator}`);
+      }
+    }
     for (const [index, definition] of runtimeOperators.entries()) {
       assert.equal(operators[index].availability, definition.when ? 'dynamic' : 'always');
       assert.equal(Object.hasOwn(operators[index], 'params'), definition.params !== undefined);
@@ -58,6 +65,9 @@ test('stdout is one JSON document with definitions from the runtime registries',
       }
     }
 
+    const passesPath = fileURLToPath(new URL('../../../packages/paint-core/src/gpu/frameComposerPasses.ts', import.meta.url));
+    const { frameComposerPasses } = await runner.import(passesPath);
+    assert.deepEqual(renderGraph, frameComposerPasses);
     assert.deepEqual(renderGraph.map(({ name }) => name), [
       'clear-composition', 'compose-layers', 'resolve-viewport', 'present-viewport',
       'schedule-present-callback', 'upload-virtual-pages', 'copy-presented-pixels'
@@ -91,7 +101,31 @@ test('stdout is one JSON document with definitions from the runtime registries',
   }
 });
 
-test('filters a section and pretty-prints to stdout or a file', (t) => {
+test('keeps import and serialization logs off stdout', { timeout }, () => {
+  const result = spawnSync(process.execPath, ['--input-type=module', '--eval', `
+    import { runPaintIntrospection, createIntrospectionServer } from ${JSON.stringify(new URL('./paint-introspect.mjs', import.meta.url).href)};
+    await runPaintIntrospection(['--section=renderGraph'], async () => {
+      const server = await createIntrospectionServer();
+      const runner = server.environments.ssr.runner;
+      const load = runner.import.bind(runner);
+      runner.import = async (path) => {
+        await import('data:text/javascript,' + encodeURIComponent('console.log("from a module"); console.info("info"); console.debug("debug");'));
+        const { frameComposerPasses } = await load(path);
+        const toJSON = () => {
+          console.log('while serializing');
+          return frameComposerPasses;
+        };
+        return { frameComposerPasses: { toJSON } };
+      };
+      return server;
+    });
+  `], { encoding: 'utf8', timeout });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), JSON.parse(run('--section=renderGraph')));
+  assert.match(result.stderr, /from a module\ninfo\ndebug\nwhile serializing/);
+});
+
+test('filters a section and pretty-prints to stdout or a file', { timeout }, (t) => {
   const formatted = run('--section', 'renderGraph', '--pretty');
   assert.match(formatted, /^\{\n {2}"renderGraph": \[/);
   const expected = JSON.parse(formatted);
@@ -105,8 +139,8 @@ test('filters a section and pretty-prints to stdout or a file', (t) => {
   assert.equal(readFileSync(file, 'utf8'), formatted);
 });
 
-test('reports invalid sections on stderr and documents pnpm invocation in help', () => {
-  const result = spawnSync(process.execPath, [cli, '--section', 'browser'], { encoding: 'utf8', timeout: 15_000 });
+test('reports invalid sections on stderr and documents pnpm invocation in help', { timeout }, () => {
+  const result = spawnSync(process.execPath, [cli, '--section', 'browser'], { encoding: 'utf8', timeout });
   assert.equal(result.status, 1);
   assert.equal(result.stdout, '');
   assert.match(result.stderr, /Expected --section properties\|operators\|features\|renderGraph\|parts/);
@@ -114,5 +148,5 @@ test('reports invalid sections on stderr and documents pnpm invocation in help',
 });
 
 function run(...args) {
-  return execFileSync(process.execPath, [cli, ...args], { encoding: 'utf8', timeout: 15_000 });
+  return execFileSync(process.execPath, [cli, ...args], { encoding: 'utf8', timeout });
 }

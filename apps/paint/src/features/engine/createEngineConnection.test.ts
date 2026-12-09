@@ -93,6 +93,35 @@ it.each(['disposed', 'error', 'timeout'] as const)('settles a storage handoff on
   expect(transports[1]!.init).not.toHaveProperty('storageWaitMs');
 });
 
+it('keeps the first preparation handler until its owner is disposed', () => {
+  const { connection } = mount();
+  const first = vi.fn(() => undefined);
+  const second = vi.fn(() => undefined);
+  const release = createRoot((stop) => {
+    connection.onPrepare(first);
+    return stop;
+  });
+  try {
+    expect(() => connection.onPrepare(second)).toThrow('Engine preparation already has an owner');
+    transports[0]!.handlers.message({ type: 'ready' });
+    expect(first).toHaveBeenCalledOnce();
+    expect(second).not.toHaveBeenCalled();
+  } finally {
+    release();
+  }
+
+  const releaseSecond = createRoot((stop) => {
+    connection.onPrepare(second);
+    return stop;
+  });
+  try {
+    transports[0]!.handlers.message({ type: 'ready' });
+    expect(second).toHaveBeenCalledOnce();
+  } finally {
+    releaseSecond();
+  }
+});
+
 it('awaits preparation after recovery and reconnection, ignoring superseded ready handshakes', async () => {
   const prepare = vi.fn(() => Promise.withResolvers<Result<void, PaintError>>());
   const { connection } = mount(() => prepare().promise);
