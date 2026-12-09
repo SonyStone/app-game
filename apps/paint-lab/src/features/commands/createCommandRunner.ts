@@ -1,3 +1,4 @@
+import { documentOperations, type OperationOutcome } from '@app-game/paint-core/operations/document';
 import type { PaintSymmetry } from '@app-game/paint-core/symmetry';
 import { createMemo, latest } from 'solid-js';
 import { maxBrushSize } from '@app-game/paint/features/brush';
@@ -7,7 +8,12 @@ import { describeIntent, type CommandContext, type Intent } from './commands';
 import { clamp, formatSize } from '@app-game/paint/shared/numbers';
 
 /** What running a command did, in a few words for the toast; `ok` is false when it could not run. */
-export type Outcome = { ok: boolean; message: string };
+export type Outcome = {
+  ok: boolean;
+  message: string;
+  /** Correlated settlements in execution order, including each step of a repeated Undo. */
+  operations?: readonly OperationOutcome[];
+};
 
 /**
  * Runs palette intents on the drawing session. Each intent checks what it needs first (a selection for Copy, a layer
@@ -40,7 +46,8 @@ export function createCommandRunner(options: {
       const outcomes: Outcome[] = [];
       for (const intent of intents) {
         const revision = latest(engine.state).revision;
-        outcomes.push(runOne(intent));
+        const outcome = runOne(intent);
+        outcomes.push(outcome instanceof Promise ? await outcome : outcome);
         if (intents.length > 1 && changesLayers(intent)) {
           await documentChange(revision);
         }
@@ -50,7 +57,7 @@ export function createCommandRunner(options: {
     }
   };
 
-  function runOne(intent: Intent): Outcome {
+  function runOne(intent: Intent): Outcome | Promise<Outcome> {
     const done = (message = describeIntent(intent, options.context())): Outcome => ({ ok: true, message });
     const refuse = (message: string): Outcome => ({ ok: false, message });
 
@@ -130,7 +137,25 @@ export function createCommandRunner(options: {
         edit({ type: 'layer', action: { type: 'update', id: layer.id, patch: { [intent.flag]: value } } });
         return done(describeIntent({ ...intent, value }, options.context()));
       }
-      case 'layer-opacity':
+      case 'layer-opacity': {
+        const layer = layerAt(intent.layer);
+        if (!layer) {
+          return refuse(missingLayer(intent.layer));
+        }
+
+        return Promise.resolve(session.operators.dispatch(
+          documentOperations.opacity.id, { id: layer.id, opacity: intent.value }, { source: 'lab' }
+        )).then((outcome) => {
+          if (!('requestId' in outcome)) {
+            return refuse(outcome.status);
+          }
+
+          const display = outcome.status === 'committed' ? done()
+            : outcome.status === 'noop' ? done(outcome.reason)
+            : refuse(outcome.reason);
+          return { ...display, operations: [outcome] };
+        });
+      }
       case 'layer-blend':
       case 'layer-rename': {
         const layer = layerAt(intent.layer);
@@ -138,12 +163,7 @@ export function createCommandRunner(options: {
           return refuse(missingLayer(intent.layer));
         }
 
-        const patch =
-          intent.type === 'layer-opacity'
-            ? { opacity: intent.value }
-            : intent.type === 'layer-blend'
-              ? { blend: intent.blend }
-              : { name: intent.name };
+        const patch = intent.type === 'layer-blend' ? { blend: intent.blend } : { name: intent.name };
         edit({ type: 'layer', action: { type: 'update', id: layer.id, patch } });
         return done();
       }
@@ -191,9 +211,12 @@ export function createCommandRunner(options: {
         return done(enabled ? 'QuickShape on · hold the pen at the end of a stroke' : 'QuickShape off');
       }
       case 'history': {
-        const can = intent.action === 'undo' ? latest(engine.state).canUndo : latest(engine.state).canRedo;
-        if (!can) {
-          return refuse(intent.action === 'undo' ? 'Nothing to undo.' : 'Nothing to redo.');
+        if (intent.action === 'undo') {
+          return runUndo(intent.count, done, refuse);
+        }
+
+        if (!latest(engine.state).canRedo) {
+          return refuse('Nothing to redo.');
         }
 
         for (let step = 0; step < intent.count; step++) {
@@ -386,6 +409,33 @@ export function createCommandRunner(options: {
   }
 
   /** The layer with number `index` from 1 at the bottom, or the active layer. */
+  async function runUndo(count: number, done: (message?: string) => Outcome, refuse: (message: string) => Outcome) {
+    const operations: OperationOutcome[] = [];
+    for (let step = 0; step < count; step++) {
+      const outcome = await session.operators.dispatch(documentOperations.undo.id, undefined, { source: 'lab' });
+      if (!('requestId' in outcome)) {
+        return { ...refuse(outcome.status), operations };
+      }
+
+      operations.push(outcome);
+      if (outcome.status === 'committed') {
+        continue;
+      }
+
+      if (outcome.status === 'rolled-back') {
+        return { ...done(outcome.reason), operations };
+      }
+
+      if (outcome.status === 'noop' && step > 0) {
+        break;
+      }
+
+      return { ...refuse(outcome.reason), operations };
+    }
+
+    return { ...done(), operations };
+  }
+
   function layerAt(index: number | undefined) {
     const state = latest(engine.state);
     return index === undefined ? state.layers.find((layer) => layer.id === state.activeId) : state.layers[index - 1];
@@ -440,7 +490,7 @@ export function summarize(outcomes: readonly Outcome[], heard?: string): Outcome
 
 /** Intents after which the next one may address a different layer, once the engine has applied them. */
 function changesLayers(intent: Intent) {
-  return intent.type === 'layer' || intent.type === 'history';
+  return intent.type === 'layer' || (intent.type === 'history' && intent.action === 'redo');
 }
 
 function missingLayer(index: number | undefined) {
