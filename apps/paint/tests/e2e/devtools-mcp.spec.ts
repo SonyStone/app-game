@@ -104,13 +104,13 @@ test('rejects an unauthenticated client and a tab from the wrong origin', async 
   }
 
   const url = socketUrl(baseURL);
-  const unauthenticated = await closedSocket(url);
-  expect(unauthenticated.code).toBe(1008);
-  expect(unauthenticated.reason).toMatch(/token|Origin/);
+  const unauthenticated = await rejectedSocket(url);
+  expect(unauthenticated.status).toBe(403);
+  expect(unauthenticated.body).toMatch(/token|Origin/);
 
-  const wrongOrigin = await closedSocket(url, 'https://evil.example');
-  expect(wrongOrigin.code).toBe(1008);
-  expect(wrongOrigin.reason).toMatch(/Origin/);
+  const wrongOrigin = await rejectedSocket(url, 'https://evil.example');
+  expect(wrongOrigin.status).toBe(403);
+  expect(wrongOrigin.body).toMatch(/Origin/);
 });
 
 function socketUrl(baseURL: string) {
@@ -122,19 +122,30 @@ function socketUrl(baseURL: string) {
   return parsed.href;
 }
 
-function closedSocket(url: string, origin?: string) {
-  return new Promise<{ code: number; reason: string }>((resolve, reject) => {
+function rejectedSocket(url: string, origin?: string) {
+  return new Promise<{ status: number; body: string }>((resolve, reject) => {
     const ws = new WebSocket(url, { handshakeTimeout: 5_000, origin });
     const timer = setTimeout(() => {
       ws.terminate();
-      reject(new Error('Timed out waiting for the DevTools socket to close.'));
+      reject(new Error('Timed out waiting for the DevTools upgrade to be rejected.'));
     }, 5_000);
     ws.on('error', () => {
-      // The close event carries the code.
+      // unexpected-response carries the HTTP status.
     });
-    ws.on('close', (code, reason) => {
+    ws.on('unexpected-response', (_request, response) => {
+      const chunks: Buffer[] = [];
+      response.on('data', (chunk: Buffer | string) => {
+        chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+      });
+      response.on('end', () => {
+        clearTimeout(timer);
+        resolve({ status: response.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') });
+      });
+    });
+    ws.on('open', () => {
       clearTimeout(timer);
-      resolve({ code, reason: reason.toString() });
+      ws.terminate();
+      reject(new Error('DevTools upgrade opened.'));
     });
   });
 }

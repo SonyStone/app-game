@@ -1,4 +1,12 @@
-import type { PaintDebugApi } from './paintDebug';
+import {
+  devtoolsPairFragmentKey,
+  devtoolsPairProtocolPrefix,
+  encodedPixelBytes,
+  maxPayloadBytes,
+  pixelFrameOverheadBytes,
+  pixelRectFits
+} from '../../../scripts/paint-devtools/limits.mjs';
+import type { PaintDebugApi, PaintDebugState } from './paintDebug';
 import { paintDevtoolsSocketPath } from './devtoolsPath';
 
 /**
@@ -66,6 +74,14 @@ export async function answerDevtoolsCall(api: PaintDebugApi | undefined, message
     return result(id, false, 'Paint debug API is not installed.');
   }
 
+  if (call.method === 'readPresentedPixels') {
+    const refusal = refusePresentedRead(api, Array.isArray(call.args) ? call.args[0] : undefined);
+
+    if (refusal) {
+      return result(id, false, refusal);
+    }
+  }
+
   const method = call.method as DevtoolsMethod;
   const fn = (api as unknown as Record<DevtoolsMethod, unknown>)[method];
 
@@ -94,6 +110,7 @@ export const devtoolsHostPollMs = 100;
  * document reuses the id. `stop` tears the connector down.
  */
 export function connectPaintDevtools() {
+  takePairToken();
   const host = window as Window & { paintDevtoolsConnector?: { stop(): void; sessionId: string } };
   const sessionId = host.paintDevtoolsConnector?.sessionId ?? createSessionId();
   host.paintDevtoolsConnector?.stop();
@@ -148,7 +165,8 @@ export function connectPaintDevtools() {
     let opened: WebSocket;
 
     try {
-      opened = new WebSocket(socketUrl());
+      const protocols = pairProtocols();
+      opened = protocols ? new WebSocket(socketUrl(), protocols) : new WebSocket(socketUrl());
     } catch {
       scheduleReconnect();
       return;
@@ -161,7 +179,7 @@ export function connectPaintDevtools() {
         return;
       }
 
-      attempt = 0;
+      // Backoff resets only after `bridge.registered`. A rejected handshake never opens.
       send(opened, {
         type: 'tab.hello',
         sessionId,
@@ -199,6 +217,11 @@ export function connectPaintDevtools() {
     try {
       message = JSON.parse(await textData(data));
     } catch {
+      return;
+    }
+
+    if (message && typeof message === 'object' && !Array.isArray(message) && (message as { type?: unknown }).type === 'bridge.registered') {
+      attempt = 0;
       return;
     }
 
@@ -282,6 +305,109 @@ export function connectPaintDevtools() {
 function socketUrl() {
   const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${protocol}//${location.host}${paintDevtoolsSocketPath}`;
+}
+
+const pairStorageKey = 'paint-devtools-pair';
+const pairProtocolToken = /^[!#$%&'*+\-.0-9A-Z^_`|a-z~]+$/;
+
+/**
+ * Reads `#paint-devtools-pair=<token>` once, stores it for this tab, and removes
+ * the fragment so the token does not stay in the address bar or a copied link.
+ * Later connections reuse sessionStorage. Returns the subprotocol, if any.
+ */
+function takePairToken() {
+  const hash = location.hash.startsWith('#') ? location.hash.slice(1) : location.hash;
+  const prefix = `${devtoolsPairFragmentKey}=`;
+
+  if (hash.startsWith(prefix)) {
+    const raw = hash.slice(prefix.length).split('&')[0] ?? '';
+    let value = '';
+
+    try {
+      value = decodeURIComponent(raw);
+    } catch {
+      value = '';
+    }
+
+    if (value) {
+      sessionStorage.setItem(pairStorageKey, value);
+    }
+
+    try {
+      history.replaceState(history.state, '', `${location.pathname}${location.search}`);
+    } catch {
+      location.hash = '';
+    }
+  }
+}
+
+function pairProtocols() {
+  takePairToken();
+  const token = sessionStorage.getItem(pairStorageKey);
+
+  if (!token) {
+    return undefined;
+  }
+
+  const protocol = `${devtoolsPairProtocolPrefix}${token}`;
+
+  if (!pairProtocolToken.test(protocol)) {
+    return undefined;
+  }
+
+  return [protocol];
+}
+
+function refusePresentedRead(api: PaintDebugApi, rect: unknown) {
+  if (isPixelRect(rect)) {
+    if (!pixelRectFits(rect.width, rect.height, 4)) {
+      return pixelBudgetError(rect.width, rect.height, 'rect');
+    }
+
+    return undefined;
+  }
+
+  if (rect !== undefined) {
+    return undefined;
+  }
+
+  const frame = presentedSize(api.getState());
+
+  if (!frame) {
+    return 'paint_state did not report the presented frame size, so the whole frame was not read.';
+  }
+
+  if (!pixelRectFits(frame.width, frame.height, 4)) {
+    return pixelBudgetError(frame.width, frame.height, 'presented frame');
+  }
+
+  return undefined;
+}
+
+function presentedSize(state: PaintDebugState) {
+  const presented = state.presented;
+
+  if (!presented || !Number.isFinite(presented.width) || !Number.isFinite(presented.height)) {
+    return undefined;
+  }
+
+  return presented;
+}
+
+function isPixelRect(value: unknown): value is { width: number; height: number } {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+
+  const rect = value as { width?: unknown; height?: unknown };
+  return typeof rect.width === 'number' && typeof rect.height === 'number';
+}
+
+function pixelBudgetError(width: number, height: number, label: string) {
+  const encoded = encodedPixelBytes(width, height, 4);
+  const budget = maxPayloadBytes - pixelFrameOverheadBytes;
+  const size = Number.isFinite(encoded) ? String(encoded) : 'too many';
+  return `paint_read_pixels ${label} ${width}×${height} encodes to about ${size} bytes, above the ${budget}-byte budget. Request a smaller rect.`;
 }
 
 function createSessionId() {

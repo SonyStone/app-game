@@ -4,6 +4,12 @@ import { maxBridgeTimeoutMs } from '../../../scripts/paint-devtools/limits.mjs';
  * Pairs Paint browser tabs with DevTools clients on one WebSocket endpoint.
  * Clients address a tab by `sessionId` or, when they omit it, reach the tab
  * that most recently connected or reported activity.
+ *
+ * The role is fixed by {@link DevtoolsRouter.bind} at upgrade time and does not
+ * change. `client.*` frames require the client role. `tab.*` frames require the
+ * tab role. A socket that is closing or has been replaced is retired: its
+ * later frames are dropped, so it cannot register as the other role while `ws`
+ * is still delivering messages.
  */
 
 /** One socket. The router identifies peers by object identity. */
@@ -43,8 +49,8 @@ export type DevtoolsRouterOptions = {
 export type DevtoolsRouter = {
   receive(peer: DevtoolsPeer, raw: string): void;
   /**
-   * Locks the role chosen at the WebSocket upgrade. A locked tab cannot send
-   * `client.hello`, and a locked client cannot send `tab.hello`.
+   * Locks the role chosen at the WebSocket upgrade. A second call is ignored,
+   * including one that asks for the other role.
    */
   bind(peer: DevtoolsPeer, role: 'client' | 'tab'): void;
   disconnect(peer: DevtoolsPeer): void;
@@ -62,6 +68,8 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
   const schedule = options.schedule ?? defaultSchedule;
   const fallbackTimeout = options.defaultTimeoutMs ?? defaultTimeoutMs;
   const roles = new WeakMap<DevtoolsPeer, Role>();
+  const sessionsByPeer = new WeakMap<DevtoolsPeer, string>();
+  const retired = new WeakSet<DevtoolsPeer>();
   const tabs = new Map<string, TabRecord>();
   const pending = new Map<string, PendingCall>();
   let activity = 0;
@@ -70,6 +78,10 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
   return { receive, bind, disconnect, sessions };
 
   function receive(peer: DevtoolsPeer, raw: string) {
+    if (retired.has(peer)) {
+      return;
+    }
+
     let parsed: unknown;
 
     try {
@@ -85,7 +97,28 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
     }
 
     const message = parsed as Record<string, unknown>;
+
+    if (typeof message.type !== 'string') {
+      reply(peer, { type: 'bridge.error', error: 'Message type must be a string.' });
+      return;
+    }
+
     const role = roles.get(peer);
+
+    if (!role) {
+      reply(peer, { type: 'bridge.error', error: 'This connection has no DevTools role.' });
+      return;
+    }
+
+    if (message.type.startsWith('client.') && role.kind !== 'client') {
+      reply(peer, { type: 'bridge.error', error: 'This connection is a Paint tab.' });
+      return;
+    }
+
+    if (message.type.startsWith('tab.') && role.kind !== 'tab') {
+      reply(peer, { type: 'bridge.error', error: 'This connection is a DevTools client.' });
+      return;
+    }
 
     if (message.type === 'tab.hello') {
       registerTab(peer, message);
@@ -93,17 +126,11 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
     }
 
     if (message.type === 'client.hello') {
-      registerClient(peer);
-      return;
-    }
-
-    if (!role) {
-      reply(peer, { type: 'bridge.error', error: 'Send tab.hello or client.hello before other messages.' });
       return;
     }
 
     if (role.kind === 'tab' && message.type === 'tab.active') {
-      noteActive(role.sessionId, message);
+      noteActive(peer, message);
       return;
     }
 
@@ -129,25 +156,29 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
       return;
     }
 
-    reply(peer, { type: 'bridge.error', error: `Unexpected message "${String(message.type)}".` });
+    reply(peer, { type: 'bridge.error', error: `Unexpected message "${message.type}".` });
   }
 
   function bind(peer: DevtoolsPeer, role: 'client' | 'tab') {
-    if (roles.has(peer)) {
+    if (roles.has(peer) || retired.has(peer)) {
       return;
     }
 
-    roles.set(peer, role === 'client' ? { kind: 'client' } : { kind: 'tab', sessionId: '' });
+    roles.set(peer, { kind: role });
   }
 
   function disconnect(peer: DevtoolsPeer) {
+    if (retired.has(peer)) {
+      return;
+    }
+
     const role = roles.get(peer);
+    const sessionId = sessionsByPeer.get(peer);
+    retire(peer);
 
     if (!role) {
       return;
     }
-
-    roles.delete(peer);
 
     if (role.kind === 'client') {
       for (const [bridgeId, call] of pending) {
@@ -160,13 +191,13 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
       return;
     }
 
-    const tab = tabs.get(role.sessionId);
+    const tab = sessionId ? tabs.get(sessionId) : undefined;
 
-    if (tab?.peer !== peer) {
+    if (!sessionId || tab?.peer !== peer) {
       return;
     }
 
-    tabs.delete(role.sessionId);
+    tabs.delete(sessionId);
     failTab(peer, 'tab-disconnected', 'The Paint tab disconnected before answering.');
   }
 
@@ -184,13 +215,6 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
   }
 
   function registerTab(peer: DevtoolsPeer, message: Record<string, unknown>) {
-    const previousRole = roles.get(peer);
-
-    if (previousRole?.kind === 'client') {
-      reply(peer, { type: 'bridge.error', error: 'This connection is a DevTools client.' });
-      return;
-    }
-
     const sessionId = readId(message.sessionId);
     const url = readText(message.url, 2_000);
     const title = readText(message.title, 500);
@@ -200,11 +224,13 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
       return;
     }
 
-    if (previousRole?.kind === 'tab' && previousRole.sessionId !== sessionId) {
-      const owned = tabs.get(previousRole.sessionId);
+    const previousSession = sessionsByPeer.get(peer);
+
+    if (previousSession && previousSession !== sessionId) {
+      const owned = tabs.get(previousSession);
 
       if (owned?.peer === peer) {
-        tabs.delete(previousRole.sessionId);
+        tabs.delete(previousSession);
         failTab(peer, 'tab-reconnected', 'The Paint tab reconnected before answering.');
       }
     }
@@ -215,38 +241,29 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
       previous.url = url;
       previous.title = title;
       touch(previous);
+      registered(peer, sessionId);
       return;
     }
 
     const record: TabRecord = { peer, sessionId, url, title, lastActive: 0 };
     touch(record);
     tabs.set(sessionId, record);
-    roles.set(peer, { kind: 'tab', sessionId });
+    sessionsByPeer.set(peer, sessionId);
 
-    if (!previous) {
-      return;
+    if (previous) {
+      retire(previous.peer);
+      failTab(previous.peer, 'tab-reconnected', 'The Paint tab reconnected before answering.');
+      previous.peer.close();
     }
 
-    failTab(previous.peer, 'tab-reconnected', 'The Paint tab reconnected before answering.');
-    roles.delete(previous.peer);
-    previous.peer.close();
+    registered(peer, sessionId);
   }
 
-  function registerClient(peer: DevtoolsPeer) {
-    const previous = roles.get(peer);
+  function noteActive(peer: DevtoolsPeer, message: Record<string, unknown>) {
+    const sessionId = sessionsByPeer.get(peer);
+    const tab = sessionId ? tabs.get(sessionId) : undefined;
 
-    if (previous?.kind === 'tab') {
-      reply(peer, { type: 'bridge.error', error: 'This connection is a Paint tab.' });
-      return;
-    }
-
-    roles.set(peer, { kind: 'client' });
-  }
-
-  function noteActive(sessionId: string, message: Record<string, unknown>) {
-    const tab = tabs.get(sessionId);
-
-    if (!tab) {
+    if (!sessionId || !tab || tab.peer !== peer) {
       return;
     }
 
@@ -392,7 +409,20 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
     tab.lastActive = activity;
   }
 
+  function retire(peer: DevtoolsPeer) {
+    retired.add(peer);
+    sessionsByPeer.delete(peer);
+  }
+
+  function registered(peer: DevtoolsPeer, sessionId: string) {
+    reply(peer, { type: 'bridge.registered', sessionId });
+  }
+
   function reply(peer: DevtoolsPeer, message: unknown) {
+    if (retired.has(peer)) {
+      return;
+    }
+
     try {
       peer.send(JSON.stringify(message));
     } catch {
@@ -409,9 +439,7 @@ type TabRecord = {
   lastActive: number;
 };
 
-type Role =
-  | { kind: 'tab'; sessionId: string }
-  | { kind: 'client' };
+type Role = { kind: 'tab' } | { kind: 'client' };
 
 type PendingCall = {
   client: DevtoolsPeer;

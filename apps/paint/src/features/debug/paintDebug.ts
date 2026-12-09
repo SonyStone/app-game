@@ -103,6 +103,8 @@ export type PaintDebugState = {
   camera: Camera;
   /** Primary canvas size in CSS pixels. */
   canvas: ViewSize;
+  /** Presented canvas size in device pixels. Whole-frame reads budget against this. */
+  presented: ViewSize;
   saveState: StateEvent['saveState'];
   ready: boolean;
   switching: boolean;
@@ -253,6 +255,7 @@ export function installPaintDebug(
     return untrack(() => {
       const document = engine.state();
       const error = session.error();
+      const surface = session.canvas();
       return {
         revision: document.revision,
         layers: document.nodes.map(({ id, name, kind, visible, opacity, blend, mask }) => ({
@@ -268,6 +271,7 @@ export function installPaintDebug(
         brush: session.brush(),
         camera: { ...session.camera() },
         canvas: { ...session.size() },
+        presented: { width: surface?.width ?? 0, height: surface?.height ?? 0 },
         saveState: engine.saveState(),
         ready: engine.ready(),
         switching: engine.switching(),

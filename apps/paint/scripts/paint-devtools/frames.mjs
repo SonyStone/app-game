@@ -13,17 +13,25 @@ const maxFrameBytes = 64 * 1024 * 1024;
 /** Incremental decoder. `push` returns the frames completed by this chunk. */
 export function createFrameDecoder() {
   let buffer = Buffer.alloc(0);
+  /** Bytes still to discard after an over-long Content-Length, so the next request is not stuck behind it. */
+  let skipRemaining = 0;
 
   return {
     /** @param {Buffer | Uint8Array | string} chunk @returns {DevtoolsFrame[]} */
     push(chunk) {
-      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-      buffer = Buffer.concat([buffer, bytes]);
+      let bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
 
-      if (buffer.length > maxFrameBytes) {
-        buffer = Buffer.alloc(0);
-        throw new Error('Paint DevTools frame exceeded 64MB.');
+      if (skipRemaining > 0) {
+        if (bytes.length <= skipRemaining) {
+          skipRemaining -= bytes.length;
+          return [];
+        }
+
+        bytes = bytes.subarray(skipRemaining);
+        skipRemaining = 0;
       }
+
+      buffer = Buffer.concat([buffer, bytes]);
 
       /** @type {DevtoolsFrame[]} */
       const frames = [];
@@ -36,6 +44,14 @@ export function createFrameDecoder() {
         }
 
         frames.push(frame);
+      }
+
+      // An unfinished frame may not grow without bound. A finished header whose
+      // declared length is over the cap has already been rejected and skipped.
+      if (buffer.length > maxFrameBytes) {
+        buffer = Buffer.alloc(0);
+        skipRemaining = 0;
+        throw new Error('Paint DevTools frame exceeded 64MB.');
       }
 
       return frames;
@@ -99,15 +115,21 @@ export function createFrameDecoder() {
     }
 
     const header = buffer.subarray(0, separator).toString('latin1');
-    const match = /content-length:\s*(\d+)/i.exec(header);
+    const length = contentLengthOf(header);
+    const start = separator + 4;
 
-    if (!match) {
-      buffer = buffer.subarray(separator + 4);
-      return { framing: 'content-length', text: '', error: 'Missing Content-Length header.' };
+    if (length === undefined) {
+      buffer = buffer.subarray(start);
+      return { framing: 'content-length', text: '', error: 'Invalid Content-Length header.' };
     }
 
-    const length = Number(match[1]);
-    const start = separator + 4;
+    if (!Number.isSafeInteger(length) || length > maxFrameBytes) {
+      const available = buffer.length - start;
+      const consume = Math.min(Math.max(available, 0), Number.isSafeInteger(length) ? length : available);
+      buffer = buffer.subarray(start + consume);
+      skipRemaining = Number.isSafeInteger(length) ? length - consume : 0;
+      return { framing: 'content-length', text: '', error: 'Content-Length exceeds the 64MB decoder limit.' };
+    }
 
     if (buffer.length < start + length) {
       return null;
@@ -140,6 +162,42 @@ export function encodeFrame(message, framing) {
   }
 
   return `${json}\n`;
+}
+
+/**
+ * The Content-Length value, or `undefined` when a header line is missing or
+ * has trailing junk. Each line must be `Content-Length: <digits>`.
+ *
+ * @param {string} header
+ * @returns {number | undefined}
+ */
+function contentLengthOf(header) {
+  /** @type {string | undefined} */
+  let digits;
+
+  for (const line of header.split('\r\n')) {
+    if (!line || !/^content-length:/i.test(line)) {
+      continue;
+    }
+
+    const match = /^Content-Length: *(\d+)\r?$/i.exec(line);
+
+    if (!match || digits !== undefined) {
+      return undefined;
+    }
+
+    digits = match[1];
+  }
+
+  if (digits === undefined) {
+    return undefined;
+  }
+
+  if (digits.length > 15) {
+    return Number.MAX_SAFE_INTEGER;
+  }
+
+  return Number(digits);
 }
 
 const contentLengthHeader = 'content-length:';

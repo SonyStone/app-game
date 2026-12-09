@@ -60,7 +60,7 @@ it('keeps the socket path and call names aligned across the bridge', () => {
   expect(connector).toContain('paintDevtoolsSocketPath');
   expect(client).toContain(paintDevtoolsSocketPath);
 
-  for (const token of ['tab.hello', 'tab.active', 'tab.result', 'bridge.call']) {
+  for (const token of ['tab.hello', 'tab.active', 'tab.result', 'bridge.call', 'bridge.registered']) {
     expect(connector).toContain(`'${token}'`);
     expect(router).toContain(`'${token}'`);
   }
@@ -76,13 +76,16 @@ it('routes to the most recently active tab, honors a session id, and times out o
   const first = peer();
   const second = peer();
   const client = peer();
+  router.bind(first, 'tab');
+  router.bind(second, 'tab');
+  router.bind(client, 'client');
   router.receive(first, hello('tab-a', 'http://a', 'A'));
   router.receive(second, hello('tab-b', 'http://b', 'B'));
   router.receive(client, JSON.stringify({ type: 'client.hello' }));
 
   router.receive(client, callMessage('1', 'getState'));
   expect(second.sent.at(-1)).toMatchObject({ type: 'bridge.call', method: 'getState', args: [] });
-  expect(first.sent).toEqual([]);
+  expect(first.sent).toEqual([{ type: 'bridge.registered', sessionId: 'tab-a' }]);
 
   router.receive(first, JSON.stringify({ type: 'tab.active', url: 'http://a/next', title: 'A2' }));
   router.receive(client, callMessage('2', 'listOperators'));
@@ -107,12 +110,15 @@ it('fails in-flight calls when the tab disconnects or reconnects', () => {
   const { router } = manualRouter();
   const tab = peer();
   const client = peer();
+  router.bind(tab, 'tab');
+  router.bind(client, 'client');
   router.receive(tab, hello('tab-a', 'http://a', 'A'));
   router.receive(client, JSON.stringify({ type: 'client.hello' }));
   router.receive(client, callMessage('1', 'getState'));
   router.receive(client, callMessage('2', 'getTrace'));
 
   const replacement = peer();
+  router.bind(replacement, 'tab');
   router.receive(replacement, hello('tab-a', 'http://a', 'A'));
   expect(tab.closed).toBe(true);
   expect(client.sent.map((message) => (message as { id?: string }).id)).toEqual(['1', '2']);
@@ -135,6 +141,8 @@ it('caps call timeouts at the shared bridge limit', () => {
   const { router, timers } = manualRouter();
   const tab = peer();
   const client = peer();
+  router.bind(tab, 'tab');
+  router.bind(client, 'client');
   router.receive(tab, hello('tab-a', 'http://a', 'A'));
   router.receive(client, JSON.stringify({ type: 'client.hello' }));
   router.receive(client, JSON.stringify({
@@ -160,18 +168,52 @@ it('keeps an upgrade role from becoming the other role', () => {
   expect(tab.sent.at(-1)).toMatchObject({ type: 'bridge.call', method: 'getState' });
 });
 
-it('reports a missing session and a call that arrives before hello', () => {
+it('reports a missing session and a call that arrives before a role', () => {
   const { router } = manualRouter();
   const client = peer();
   router.receive(client, '{');
   expect(client.sent.at(-1)).toMatchObject({ type: 'bridge.error' });
 
+  expect(() => router.receive(client, JSON.stringify({ type: { bad: true } }))).not.toThrow();
+  expect(client.sent.at(-1)).toMatchObject({ type: 'bridge.error', error: expect.stringMatching(/string/) });
+  router.receive(client, JSON.stringify({ type: null }));
+  expect(client.sent.at(-1)).toMatchObject({ type: 'bridge.error' });
+
   router.receive(client, JSON.stringify({ type: 'client.call', id: '1', method: 'getState' }));
   expect(client.sent.at(-1)).toMatchObject({ type: 'bridge.error' });
 
+  router.bind(client, 'client');
   router.receive(client, JSON.stringify({ type: 'client.hello' }));
   router.receive(client, callMessage('9', 'getState', 'missing'));
   expect(client.sent.at(-1)).toMatchObject({ id: '9', ok: false, code: 'unknown-session' });
+});
+
+it('drops client frames from a tab that is closing and does not grant that tab the client role', () => {
+  const { router } = manualRouter();
+  const tab = peer();
+  const client = peer();
+  router.bind(tab, 'tab');
+  router.bind(client, 'client');
+  router.receive(tab, hello('tab-a', 'http://a', 'A'));
+  router.receive(tab, callMessage('8', 'getState'));
+  expect(tab.sent.at(-1)).toMatchObject({ type: 'bridge.error', error: expect.stringMatching(/Paint tab/) });
+
+  const replacement = peer();
+  router.bind(replacement, 'tab');
+  router.receive(replacement, hello('tab-a', 'http://a', 'A'));
+  expect(tab.closed).toBe(true);
+
+  const clientCount = client.sent.length;
+  const tabCount = tab.sent.length;
+  router.receive(tab, JSON.stringify({ type: 'client.hello' }));
+  router.receive(tab, callMessage('9', 'getState'));
+  router.receive(tab, hello('other', 'http://a', 'A'));
+  expect(client.sent).toHaveLength(clientCount);
+  expect(tab.sent).toHaveLength(tabCount);
+
+  router.receive(client, callMessage('2', 'getState'));
+  expect(replacement.sent.at(-1)).toMatchObject({ type: 'bridge.call', method: 'getState' });
+  expect(tab.sent.some((message) => (message as { type?: string }).type === 'bridge.call')).toBe(false);
 });
 
 function call(method: string) {

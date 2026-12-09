@@ -1,5 +1,4 @@
 import { createPaintBridge } from './bridgeClient.mjs';
-import { readDevtoolsToken } from './credential.mjs';
 import { createFrameDecoder, encodeFrame } from './frames.mjs';
 import { createMcpSession, parseErrorResponse } from './protocol.mjs';
 
@@ -16,10 +15,11 @@ import { createMcpSession, parseErrorResponse } from './protocol.mjs';
  */
 export function startPaintDevtoolsMcp(io) {
   const url = readDevtoolsUrl(io.argv ?? [], io.env ?? {});
+  // The token is read on each connection inside the bridge. A missing dev server
+  // must not exit this process: the next tool call tries again.
   const bridge = (io.createBridge ?? ((target) => createPaintBridge({
     url: target,
-    env: io.env,
-    token: readDevtoolsToken(target, io.env ?? {})
+    env: io.env
   })))(url);
   const session = createMcpSession({
     invoke: (method, args, timeoutMs) => bridge.call(method, args, timeoutMs)

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { statSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { sep } from 'node:path';
+import { join, sep } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { createPaintBridge, devServerUnreachable, noPaintTab } from './bridgeClient.mjs';
@@ -30,7 +30,7 @@ test('initialize, tools/list, and ping', async () => {
     jsonrpc: '2.0',
     id: 2,
     method: 'initialize',
-    params: { protocolVersion: '2025-06-18', clientInfo: { name: 'test', version: '0' } }
+    params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '0' } }
   });
   assert.equal(initialized.result.protocolVersion, '2025-06-18');
   assert.equal(initialized.result.capabilities.tools.listChanged, false);
@@ -79,7 +79,7 @@ test('argument errors, unknown tools, and unknown methods do not call the editor
       return { method, args };
     }
   });
-  await session.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' } });
+  await session.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: initParams('2024-11-05') });
 
   const missing = await session.handle({
     jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'paint_dispatch', arguments: {} }
@@ -128,7 +128,7 @@ test('tool failures are isError results and recordings keep unknown fields', asy
       throw new Error('Paint dev server not reachable at http://127.0.0.1:3030; start it with pnpm --filter @app-game/paint dev');
     }
   });
-  await session.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' } });
+  await session.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: initParams('2024-11-05') });
   const failed = await session.handle({
     jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'paint_state', arguments: {} }
   });
@@ -185,7 +185,7 @@ test('newline and Content-Length frames round-trip, including parse errors', asy
   const frames = readFrames(output, 4);
   input.write('not json\n');
   input.write('COOKIES\r\n');
-  input.write(encodeFrame({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' } }, 'ndjson'));
+  input.write(encodeFrame({ jsonrpc: '2.0', id: 1, method: 'initialize', params: initParams('2024-11-05') }, 'ndjson'));
   input.write(encodeFrame({ jsonrpc: '2.0', id: 2, method: 'ping' }, 'content-length'));
   const [bad, cookies, ready, pong] = await frames;
   input.destroy();
@@ -254,14 +254,14 @@ test('initialize validates params and negotiates to the latest supported revisio
   assert.equal(blocked.error.code, -32600);
 
   const batch = await session.handle([
-    { jsonrpc: '2.0', id: 3, method: 'initialize', params: { protocolVersion: '2025-06-18' } }
+    { jsonrpc: '2.0', id: 3, method: 'initialize', params: initParams('2025-06-18') }
   ]);
   assert.equal(batch.error.code, -32600);
   const stillBlocked = await session.handle({ jsonrpc: '2.0', id: 4, method: 'tools/list' });
   assert.equal(stillBlocked.error.code, -32600);
 
   const negotiated = await session.handle({
-    jsonrpc: '2.0', id: 5, method: 'initialize', params: { protocolVersion: '2025-03-26' }
+    jsonrpc: '2.0', id: 5, method: 'initialize', params: initParams('2025-03-26')
   });
   assert.equal(negotiated.error, undefined);
   assert.equal(negotiated.result.protocolVersion, '2025-06-18');
@@ -271,7 +271,7 @@ test('initialize validates params and negotiates to the latest supported revisio
 
   const echoed = createMcpSession({ async invoke() { return null; } });
   const old = await echoed.handle({
-    jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' }
+    jsonrpc: '2.0', id: 1, method: 'initialize', params: initParams('2024-11-05')
   });
   assert.equal(old.result.protocolVersion, '2024-11-05');
 });
@@ -300,7 +300,7 @@ test('failed operator outcomes are tool errors and huge pixel rects are rejected
       return { ok: true };
     }
   });
-  await session.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } });
+  await session.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: initParams('2025-06-18') });
 
   const unknown = await session.handle({
     jsonrpc: '2.0', id: 2, method: 'tools/call',
@@ -375,6 +375,7 @@ test('failed operator outcomes are tool errors and huge pixel rects are rejected
 test('credential file is private, outside the project, and overrides via the environment', async () => {
   const path = devtoolsCredentialPath(9);
   assert.equal(path.startsWith(tmpdir()), true);
+  assert.match(path, new RegExp(`paint-devtools-${process.getuid()}`));
   assert.equal(path.includes(`${sep}apps${sep}paint${sep}`), false);
 
   const held = createServer();
@@ -445,6 +446,244 @@ test('logs go to stderr and stdout stays empty until a frame is written', async 
   output.destroy();
   error.destroy();
 });
+
+test('initialize requires capabilities and clientInfo, and request ids are strings or integers', async () => {
+  const session = createMcpSession({ async invoke() { return null; } });
+  const missingInfo = await session.handle({
+    jsonrpc: '2.0', id: 1, method: 'initialize',
+    params: { protocolVersion: '2025-06-18', capabilities: {} }
+  });
+  assert.equal(missingInfo.error.code, -32602);
+  assert.match(missingInfo.error.message, /clientInfo/);
+
+  const badCapabilities = await session.handle({
+    jsonrpc: '2.0', id: 2, method: 'initialize',
+    params: { protocolVersion: '2025-06-18', capabilities: [], clientInfo: { name: 't', version: '1' } }
+  });
+  assert.equal(badCapabilities.error.code, -32602);
+  assert.match(badCapabilities.error.message, /capabilities/);
+
+  const badInfo = await session.handle({
+    jsonrpc: '2.0', id: 3, method: 'initialize',
+    params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 1, version: '1' } }
+  });
+  assert.equal(badInfo.error.code, -32602);
+
+  const fraction = await session.handle({
+    jsonrpc: '2.0', id: 1.5, method: 'initialize', params: initParams('2025-06-18')
+  });
+  assert.equal(fraction.error.code, -32600);
+  assert.equal(fraction.id, null);
+
+  const nil = await session.handle({ jsonrpc: '2.0', id: null, method: 'ping' });
+  assert.equal(nil.error.code, -32600);
+  assert.equal(nil.id, null);
+
+  const stillBlocked = await session.handle({ jsonrpc: '2.0', id: 4, method: 'tools/list' });
+  assert.equal(stillBlocked.error.code, -32600);
+
+  const ready = await session.handle({
+    jsonrpc: '2.0', id: 'boot', method: 'initialize', params: initParams('2025-06-18')
+  });
+  assert.equal(ready.error, undefined);
+  assert.equal(ready.id, 'boot');
+  assert.equal(ready.result.protocolVersion, '2025-06-18');
+});
+
+test('Content-Length trailing junk and an over-long length do not stall the next frame', () => {
+  const junk = createFrameDecoder();
+  const frames = junk.push('Content-Length: 2 extra\r\n\r\n{"a":1}\n');
+  assert.equal(frames[0].error !== undefined, true);
+  assert.equal(frames.at(-1).text, '{"a":1}');
+
+  const over = createFrameDecoder();
+  const declared = 64 * 1024 * 1024 + 10;
+  const first = over.push(`Content-Length: ${declared}\r\n\r\nHELLO`);
+  assert.match(first[0].error, /64MB/);
+  assert.deepEqual(over.push('{"b":2}\n'), []);
+});
+
+test('a whole presented frame is budgeted from paint_state', async () => {
+  /** @type {{ width: number, height: number }} */
+  let presented = { width: 5120, height: 4096 };
+  /** @type {string[]} */
+  const seen = [];
+  const session = createMcpSession({
+    async invoke(method) {
+      seen.push(method);
+
+      if (method === 'getState') {
+        return { presented };
+      }
+
+      return { width: presented.width, height: presented.height };
+    }
+  });
+  await session.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: initParams('2025-06-18') });
+  const huge = await session.handle({
+    jsonrpc: '2.0', id: 2, method: 'tools/call',
+    params: { name: 'paint_read_pixels', arguments: { source: 'presented' } }
+  });
+  assert.equal(huge.result.isError, true);
+  assert.match(huge.result.content[0].text, /presented frame/);
+  assert.match(huge.result.content[0].text, /smaller rect/);
+  assert.deepEqual(seen, ['getState']);
+
+  presented = { width: 2, height: 2 };
+  const small = await session.handle({
+    jsonrpc: '2.0', id: 3, method: 'tools/call',
+    params: { name: 'paint_read_pixels', arguments: { source: 'presented' } }
+  });
+  assert.equal(small.result.isError, undefined);
+  assert.deepEqual(seen, ['getState', 'getState', 'readPresentedPixels']);
+});
+
+test('refuses a symlinked credential, a loose mode, and a directory others can read', () => {
+  const root = mkdtempSync(join(tmpdir(), 'paint-devtools-credential-'));
+
+  try {
+    const real = join(root, 'real');
+    mkdirSync(real, { mode: 0o700 });
+    chmodSync(real, 0o700);
+    const link = join(root, 'link');
+    symlinkSync(real, link);
+    assert.throws(() => writeDevtoolsCredential(1, credential(1), link), /not a real directory/);
+
+    const loose = join(root, 'loose');
+    mkdirSync(loose, { mode: 0o755 });
+    chmodSync(loose, 0o755);
+    assert.throws(() => writeDevtoolsCredential(1, credential(1), loose), /group or others/);
+
+    const dir = join(root, 'dir');
+    mkdirSync(dir, { mode: 0o700 });
+    chmodSync(dir, 0o700);
+    const file = writeDevtoolsCredential(4, credential(4, process.pid), dir);
+    assert.equal(lstatSync(file).isSymbolicLink(), false);
+    assert.equal(lstatSync(file).uid, process.getuid());
+    const other = join(dir, 'other.json');
+    writeFileSync(other, `${JSON.stringify(credential(4, process.pid))}\n`, { mode: 0o600 });
+    unlinkSync(file);
+    symlinkSync(other, file);
+    assert.throws(() => readDevtoolsToken('http://127.0.0.1:4', {}, dir), /symlink/);
+
+    unlinkSync(file);
+    writeFileSync(file, `${JSON.stringify(credential(4, process.pid))}\n`, { mode: 0o644 });
+    assert.throws(() => readDevtoolsToken('http://127.0.0.1:4', {}, dir), /0600/);
+
+    writeDevtoolsCredential(4, credential(4, deadPid()), dir);
+    assert.throws(() => readDevtoolsToken('http://127.0.0.1:4', {}, dir), /not running/);
+
+    writeDevtoolsCredential(4, { url: 'http://localhost:4', token: 'other', pid: process.pid }, dir);
+    assert.throws(() => readDevtoolsToken('http://127.0.0.1:4', {}, dir), /localhost:4/);
+    assert.throws(() => readDevtoolsToken('http://192.168.1.8:4', {}, dir), /will not read/);
+    assert.equal(readDevtoolsToken('http://192.168.1.8:4', { PAINT_DEVTOOLS_TOKEN: 'override' }, dir), 'override');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('reads the credential on each connection and does not exit while Vite is down', async () => {
+  const held = createServer();
+  await new Promise((resolve) => held.listen(0, '127.0.0.1', resolve));
+  const port = /** @type {import('node:net').AddressInfo} */ (held.address()).port;
+  const url = `http://127.0.0.1:${port}`;
+  /** @type {string[]} */
+  const seen = [];
+  const bridge = createPaintBridge({
+    url,
+    env: {},
+    openTimeoutMs: 50,
+    WebSocket: class extends EventTarget {
+      static OPEN = 1;
+      constructor(_url, protocols) {
+        super();
+        seen.push(protocols?.[0]);
+        queueMicrotask(() => {
+          this.dispatchEvent(new Event('error'));
+          this.dispatchEvent(new Event('close'));
+        });
+      }
+      send() {}
+      close() {}
+    }
+  });
+
+  try {
+    await assert.rejects(bridge.call('getState'), /not reachable/);
+    assert.equal(seen.length, 0);
+    writeDevtoolsCredential(port, credential(port, deadPid()));
+    await assert.rejects(bridge.call('getState'), /not reachable/);
+    assert.equal(seen.length, 0);
+    writeDevtoolsCredential(port, credential(port, process.pid, 'fresh'));
+    await assert.rejects(bridge.call('getState'), /not reachable/);
+    assert.equal(seen.at(-1), `${devtoolsClientProtocolPrefix}fresh`);
+  } finally {
+    removeDevtoolsCredential(port);
+    held.close();
+  }
+
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const error = new PassThrough();
+  let exits = 0;
+  startPaintDevtoolsMcp({
+    argv: ['--url', 'http://127.0.0.1:9'],
+    env: {},
+    input,
+    output,
+    error,
+    exit() {
+      exits += 1;
+    }
+  });
+  const frames = readFrames(output, 2);
+  input.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: initParams('2025-06-18') })}\n`);
+  input.write(`${JSON.stringify({
+    jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'paint_state', arguments: {} }
+  })}\n`);
+  const [ready, failed] = await frames;
+  input.destroy();
+  output.destroy();
+  error.destroy();
+  assert.equal(exits, 0);
+  assert.equal(JSON.parse(ready.text).result.serverInfo.name, 'paint-devtools');
+  assert.equal(JSON.parse(failed.text).result.isError, true);
+  assert.match(JSON.parse(failed.text).result.content[0].text, /not reachable/);
+});
+
+/**
+ * @param {string} protocolVersion
+ */
+function initParams(protocolVersion) {
+  return {
+    protocolVersion,
+    capabilities: {},
+    clientInfo: { name: 'test', version: '0' }
+  };
+}
+
+/**
+ * @param {number} port
+ * @param {number} [pid]
+ * @param {string} [token]
+ */
+function credential(port, pid = process.pid, token = 'abc') {
+  return { url: `http://127.0.0.1:${port}`, token, pid };
+}
+
+function deadPid() {
+  for (let pid = 1_000_000; pid < 1_002_000; pid += 1) {
+    try {
+      process.kill(pid, 0);
+    } catch (error) {
+      if (error && typeof error === 'object' && 'code' in error && error.code === 'ESRCH') {
+        return pid;
+      }
+    }
+  }
+
+  throw new Error('Could not find an unused pid.');
+}
 
 function scriptedSocket(result) {
   return class extends EventTarget {
