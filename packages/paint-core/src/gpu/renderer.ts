@@ -6,18 +6,18 @@ import { makeGpuResources, type KeepGpuResource } from '@app-game/solid-gpu/gpu/
 import { tgpu } from 'typegpu';
 import { TILE_SIZE, type Brush } from '../brush';
 import type { Camera, Point, ViewSize } from '../camera';
-import type { HalfRounding } from '../layerStack';
 import type { PixelRect } from '../debugProtocol';
 import type { Layer, LayerMask, TileChange } from '../document';
+import type { HalfRounding } from '../layerStack';
 import type { ShownLayer } from '../layerTree';
 import { unpackTile, type TileData } from '../tilePixels';
 import { viewLod, type OverviewStorage } from '../virtualPages';
 import { createDisplayCache } from './displayCache';
 import { createFloatingPixels, type FloatingPixels } from './floatingPixels';
 import { createStrokeClip } from './strokeClip';
-import { detectHalfRounding } from './halfRounding';
 import { createFrameComposer, renderScale } from './frameComposer';
 import { timingFeatures } from './gpuTiming';
+import { detectHalfRounding } from './halfRounding';
 import type { SelectionMask, SelectionPreview } from '../selectionMask';
 import { createSelectionOverlay } from './selectionOverlay';
 import { capturePaintBounds, clipPaintBounds, type PaintBounds } from './paintBounds';
@@ -201,9 +201,9 @@ async function assemblePaintRenderer(
   if (!primaryContext) {
     throw rendererError(gpuError('canvas', 'The canvas could not start WebGPU.'));
   }
-  let halfRounding: Promise<HalfRounding> | undefined;
 
   const captureFrame = paintDebugEnabled && options.debugBridge;
+  let halfRounding: Promise<HalfRounding> | undefined;
   primaryContext.configure({
     device,
     format,
@@ -639,6 +639,12 @@ async function assemblePaintRenderer(
               data[pixel + 2] = blue;
             }
           }
+
+          return result;
+        } finally {
+          readback?.destroy();
+        }
+      },
       /**
        * Renders the primary canvas and copies its 8-bit composed image in backing pixels, as `composeStack` stores it:
        * premultiplied, before paper and overlays. Also returns the composed image's size.
@@ -668,12 +674,6 @@ async function assemblePaintRenderer(
       },
       /** How this device rounds writes to the 16-bit float composition levels; measured once. */
       debugHalfRounding: () => (halfRounding ??= detectHalfRounding(device)),
-
-          return result;
-        } finally {
-          readback?.destroy();
-        }
-      },
       /** Finishes asynchronous page refinement for the views drawn so far. */
       whenOverviewIdle: () => virtual?.whenIdle() ?? Promise.resolve(),
       /** Triggers the native WebGPU event handled by the renderer's device failure listener. */
