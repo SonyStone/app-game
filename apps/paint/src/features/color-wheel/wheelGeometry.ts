@@ -1,4 +1,4 @@
-import type { WheelColor } from './oklch';
+import type { WheelColor } from '../color';
 
 /** A point of the wheel's unit disk in screen orientation: hue 0 at the top, increasing clockwise; y grows down. */
 export type DiskPoint = { x: number; y: number };

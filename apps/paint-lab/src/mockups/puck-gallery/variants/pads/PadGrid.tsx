@@ -1,5 +1,5 @@
 import { createSignal } from 'solid-js';
-import { SketchIcon, type SketchIconName } from '@app-game/paint/shared/ui/SketchIcon.tsx';
+import { SketchIcon, type SketchIconName } from '@app-game/paint/shared/ui/SketchIcon';
 import { tools, type ToolId } from '../../kit/catalog';
 import type { Studio } from '../../kit/createStudio';
 import { pressHandlers } from '../../kit/pressHandlers';

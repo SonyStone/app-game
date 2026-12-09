@@ -11,15 +11,17 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createEffect, createSignal, flush, untrack } from 'solid-js';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
-import { getBrushSetting } from '../../features/brush-editor/schema';
-import { hexToWheel } from '../../features/color-wheel';
-import type { EngineCommand, EngineHandlers } from '../../features/engine/openPaintTransport';
+import { getBrushSetting } from '../../features/brush-editor';
+import { hexToWheel, hsvToHex } from '../../features/color';
+import type { EngineCommand, EngineHandlers } from '../../features/engine';
+import type { OperatorDispatchEvent } from '../../features/operators';
 import type { PaintSession } from '../../features/session';
 import { settingsKeys, settingsStorageName, workspaceBoardKey } from '../../shared/settings/settingsStore';
 import type { LegoServices } from './LegoServices';
 import { LegoStudio } from './LegoStudio';
 import { createGrid, defaultCell } from './grid';
 import { boxSections, partDefaultSpan, partDefinition } from './parts';
+import { valueParts } from './parts/values';
 
 const boardStorageName = settingsStorageName(settingsKeys.workspace.board);
 const choiceStorageName = settingsStorageName(settingsKeys.workspace.choice);
@@ -36,11 +38,12 @@ const wiring = vi.hoisted(() => ({
   posted: [] as EngineCommand[],
   panel: undefined as (() => string | undefined) | undefined,
   partMounts: 0,
+  invalidations: 0,
   colorReads: 0,
   recentInstances: 0,
   sampleUpdates: vi.fn(),
   /** The region whose component throws as it mounts, for the boundary tests. */
-  failing: undefined as 'board' | 'studio' | 'catalog' | undefined
+  failing: undefined as 'board' | 'studio' | 'catalog' | 'abr' | undefined
 }));
 
 /** Replaces `name` of `module` with a stand-in that throws while `wiring.failing` is `region`. */
@@ -62,18 +65,46 @@ function failingIn<T extends Record<string, unknown>>(
   };
 }
 
+// jsdom has no WebGPU: the face host takes layouts and draws nothing.
+vi.mock('../../features/gpu-faces', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../features/gpu-faces')>()),
+  createFaceHost: () => ({ update: vi.fn() })
+}));
+// Counts the face layout checks the studio asks for.
+vi.mock('./GpuFace', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./GpuFace')>();
+  return {
+    ...actual,
+    createFaceBoard: (...args: Parameters<typeof actual.createFaceBoard>) => {
+      const board = actual.createFaceBoard(...args);
+      const invalidate = board.invalidate;
+      board.invalidate = () => {
+        wiring.invalidations += 1;
+        invalidate();
+      };
+      return board;
+    }
+  };
+});
 vi.mock('./BoardView', async (importOriginal) =>
   failingIn(await importOriginal<typeof import('./BoardView')>(), 'BoardView', 'board')
 );
+// jsdom has no modal dialogs, and the viewer's editor is heavy: a bare dialog that follows `open` is enough here.
+vi.mock('../../features/abr', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../features/abr')>()),
+  AbrViewerDialog: (props: { open: boolean }) => {
+    if (wiring.failing === 'abr') {
+      throw new Error('AbrViewerDialog failed in the test');
+    }
+
+    return <dialog aria-label="ABR brush editor" open={props.open} />;
+  }
+}));
 vi.mock('./PartsTray', async (importOriginal) =>
   failingIn(await importOriginal<typeof import('./PartsTray')>(), 'PartsTray', 'catalog')
 );
-vi.mock('../../features/brush/BrushStudioDialog', async (importOriginal) =>
-  failingIn(
-    await importOriginal<typeof import('../../features/brush/BrushStudioDialog')>(),
-    'BrushStudioDialog',
-    'studio'
-  )
+vi.mock('../../features/brush', async (importOriginal) =>
+  failingIn(await importOriginal<typeof import('../../features/brush')>(), 'BrushStudioDialog', 'studio')
 );
 
 // Keep the real session and its signal setters; only replace the GPU transport unavailable in jsdom.
@@ -114,9 +145,10 @@ vi.mock('./colorParts', async (importOriginal) => {
     }
   };
 });
-vi.mock('../../features/color/createRecentColors', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../features/color/createRecentColors')>();
+vi.mock('../../features/color', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../features/color')>();
   return {
+    ...actual,
     createRecentColors: () => {
       wiring.recentInstances += 1;
       return actual.createRecentColors();
@@ -498,6 +530,117 @@ it('resets zoom and rotation precisely while the LEGO readouts are disabled with
   expect(session.camera.camera()).toMatchObject({ zoom: 1, angle: 0 });
 });
 
+it.each([
+  // A size above the brush's maximum is refused outside the UI too; an opacity under the UI's 1% is not.
+  { key: 'size', input: '9999', value: 512, initial: 18, invalid: 0, outsideUI: 6000, outcome: 'disabled', kept: 512 },
+  { key: 'opacity', input: '0', value: 0.01, initial: 0.5, invalid: 1.01, outsideUI: 0, outcome: 'ok', kept: 0 }
+] as const)('sends LEGO and debug $key edits to the same brush writer', (spec) => {
+  const kind = `value:${spec.key}`;
+  storeParts([kind]);
+  const saved = JSON.parse(localStorage.getItem(boardStorageName)!);
+  saved.board.panels[0].parts[0].span = { columns: 6, rows: 1 };
+  localStorage.setItem(boardStorageName, JSON.stringify(saved));
+  mount();
+  const session = wiring.session!;
+  const writer = vi.spyOn(session.tools, 'updateBrush');
+  const events: OperatorDispatchEvent[] = [];
+  session.operators.observe((event) => events.push(event));
+  const id = spec.key === 'size' ? 'brush.setSize' : 'brush.setOpacity';
+  const args = (value: number) => ({ [spec.key]: value });
+  const edit = (value: number) => session.operators.dispatch(id, args(value), { source: 'debug' });
+  const part = document.querySelector<HTMLElement>(`[data-part-kind="${kind}"]`)!;
+
+  typeValue(part, spec.input);
+  expect(session.brush()[spec.key]).toBe(spec.value);
+  expect(writer).toHaveBeenCalledExactlyOnceWith(args(spec.value));
+
+  edit(spec.initial);
+  flush();
+  writer.mockClear();
+  expect(edit(spec.value)).toMatchObject({ status: 'ok' });
+  flush();
+  expect(session.brush()[spec.key]).toBe(spec.value);
+  expect(writer).toHaveBeenCalledExactlyOnceWith(args(spec.value));
+
+  expect(edit(spec.invalid)).toMatchObject({ status: 'invalid-params' });
+  expect(writer).toHaveBeenCalledTimes(1);
+  expect(edit(spec.outsideUI)).toMatchObject({ status: spec.outcome });
+  flush();
+  expect(session.brush()[spec.key]).toBe(spec.kept);
+  expect(events.map(({ id, source, params, outcome }) => [id, source, params, outcome.status])).toEqual([
+    [id, 'part', args(spec.value), 'ok'],
+    [id, 'debug', args(spec.initial), 'ok'],
+    [id, 'debug', args(spec.value), 'ok'],
+    [id, 'debug', undefined, 'invalid-params'],
+    [id, 'debug', args(spec.outsideUI), spec.outcome]
+  ]);
+});
+
+it('scales the eraser slot through the bracket shortcut without moving brush opacity into that slot', () => {
+  mount();
+  const session = wiring.session!;
+  session.chooseTool('eraser');
+  session.tools.setEraserMode('clear');
+  flush();
+  const events: OperatorDispatchEvent[] = [];
+  session.operators.observe((event) => events.push(event));
+  session.operators.dispatch('brush.setSize', { size: 500 }, { source: 'debug' });
+  session.operators.dispatch('brush.setOpacity', { opacity: 0.41 }, { source: 'debug' });
+  flush();
+  expect(session.tools.erasesWithBrush()).toBe(true);
+  expect(session.brush()).toMatchObject({ size: 500, opacity: 0.41 });
+  pressShortcut(']', { code: 'BracketRight' });
+  expect(session.tools.eraser().size).toBe(512);
+  expect(events.at(-1)).toMatchObject({ id: 'brush.scaleSize', params: { factor: 1.25 }, source: 'shortcut' });
+  session.tools.setEraserMode('preset');
+  flush();
+  expect(session.brush().opacity).not.toBe(0.41);
+  session.chooseTool('brush');
+  flush();
+  expect(session.brush().size).not.toBe(512);
+  expect(session.brush().opacity).toBe(0.41);
+});
+
+it('uses the same camera commands for readout presses, zoom shortcuts and debug dispatches', () => {
+  storeParts(['action:zoom', 'action:rotation']);
+  mount();
+  const session = wiring.session!;
+  const initial = { x: 40, y: -15, zoom: 2, angle: Math.PI / 6, mirrored: true };
+  const events: OperatorDispatchEvent[] = [];
+  session.operators.observe((event) => events.push(event));
+  const reset = (key: 'Zoom' | 'Rotation') => {
+    session.camera.navigate(initial);
+    flush();
+    const id = `camera.reset${key}`;
+    const owner = vi.spyOn(session.camera, key === 'Zoom' ? 'resetZoom' : 'resetRotation');
+    document.querySelector<HTMLButtonElement>(`button[title="Reset ${key.toLowerCase()}"]`)!.click();
+    flush();
+    const viaPart = session.camera.camera();
+    expect(owner).toHaveBeenCalledTimes(1);
+    session.camera.navigate(initial);
+    flush();
+    session.operators.dispatch(id, undefined, { source: 'debug' });
+    flush();
+    expect(owner).toHaveBeenCalledTimes(2);
+    expect(session.camera.camera()).toEqual(viaPart);
+    expect(events.splice(0).map(({ id, source, outcome }) => [id, source, outcome.status])).toEqual([
+      [id, 'part', 'ok'],
+      [id, 'debug', 'ok']
+    ]);
+    return viaPart;
+  };
+
+  expect(reset('Zoom')).toEqual({ ...initial, zoom: 1 });
+  expect(reset('Rotation')).toEqual({ ...initial, angle: 0 });
+  expect(pressShortcut('=', { ctrlKey: true }).defaultPrevented).toBe(true);
+  expect(session.camera.camera()).toEqual({ ...initial, angle: 0, zoom: 2.5 });
+  expect(events.at(-1)).toMatchObject({ id: 'camera.zoomBy', source: 'shortcut', params: { factor: 1.25 } });
+  session.operators.dispatch('camera.toggleMirror', undefined, { source: 'debug' });
+  flush();
+  expect(session.camera.camera()).toEqual({ ...initial, angle: 0, zoom: 2.5, mirrored: false });
+  expect(events.at(-1)).toMatchObject({ id: 'camera.toggleMirror', source: 'debug', outcome: { status: 'ok' } });
+});
+
 it('returns a disabled outcome when a pending selection blocks layer edits and import', async () => {
   mount();
   await readyEngine();
@@ -665,7 +808,60 @@ it('uses the session wheel settings and preserves OKLCH intent through black wit
   expect(color.oklch.wheel()).toBe(black);
   color.oklch.edit({ ...black, l: red.l });
   flush();
-  expect(color.value()).toBe('#e0703a');
+  expect(wiring.services!.properties.get('color.value').read()).toBe('#e0703a');
+});
+
+it('keeps the hue and saturation through black, remembers a settled color, and Cancel restores the color', () => {
+  mount();
+  const session = wiring.session!;
+  const services = wiring.services!;
+  const frame = (kind: string) => ({
+    width: 140,
+    height: 44,
+    open: false,
+    kind,
+    span: { columns: 3, rows: 1 },
+    look: 'slider',
+    mode: 'live' as const,
+    command:
+      <Args extends unknown[]>(command: (...args: Args) => unknown) =>
+      (...args: Args) => {
+        command(...args);
+      },
+    onPopup: vi.fn(),
+    onOpen: vi.fn(),
+    onDone: vi.fn()
+  });
+  const part = (kind: string) => valueParts.find((definition) => definition.kind === kind)!.needs(services, frame(kind));
+  const hue = part('value:hue');
+  const brightness = part('value:brightness');
+  session.setColor('#ff0000');
+  flush();
+
+  hue.onStart();
+  hue.onNumberCommit(200);
+  flush();
+  expect(session.brush().color).toBe(hsvToHex({ h: 200, s: 1, v: 1 }));
+  brightness.onStart();
+  brightness.onNumberCommit(0);
+  flush();
+  expect(session.brush().color).toBe('#000000');
+  expect(hue.number).toBe(200);
+  brightness.onStart();
+  brightness.onNumberCommit(100);
+  flush();
+  expect(session.brush().color).toBe(hsvToHex({ h: 200, s: 1, v: 1 }));
+  expect(session.recentColors.colors().slice(0, 3)).toEqual([hsvToHex({ h: 200, s: 1, v: 1 }), '#000000']);
+
+  // A live drag cancelled mid-way puts back the color it started from.
+  hue.onStart();
+  hue.onInput(0.5);
+  flush();
+  expect(session.brush().color).not.toBe(hsvToHex({ h: 200, s: 1, v: 1 }));
+  hue.onCancel();
+  flush();
+  expect(session.brush().color).toBe(hsvToHex({ h: 200, s: 1, v: 1 }));
+  expect(hue.number).toBe(200);
 });
 
 it('session color commands keep picker and mixing-palette policies distinct', () => {
@@ -746,6 +942,49 @@ it('disables symmetry until the restored document accepts commands, including af
   for (const button of buttons) {
     expect(button.disabled).toBe(true);
   }
+});
+
+it('applies a centered Mandala through the LEGO selector and debug with one feature command each', async () => {
+  storeParts(['action:symmetry']);
+  const saved = JSON.parse(localStorage.getItem(boardStorageName)!);
+  saved.board.panels[0].parts[0].span = { columns: 3, rows: 2 };
+  localStorage.setItem(boardStorageName, JSON.stringify(saved));
+  mount();
+  const session = wiring.session!;
+  const chooser = document.querySelector<HTMLSelectElement>('[aria-label="Paint symmetry mode"]')!;
+  const events: OperatorDispatchEvent[] = [];
+  session.operators.observe((event) => events.push(event));
+  const edit = () => session.operators.dispatch('symmetry.setMode', { mode: 'mandala' }, { source: 'debug' });
+  expect(chooser.disabled).toBe(true);
+  expect(edit()).toEqual({ id: 'symmetry.setMode', status: 'disabled' });
+  expect(wiring.posted.filter(({ type }) => type === 'feature')).toHaveLength(0);
+
+  await readyEngine();
+  session.camera.navigate({ ...defaultCamera(), x: 25, y: -40 });
+  const start = { ...defaultPaintSymmetry(), x: 10, y: 20, segments: 12 };
+  session.symmetry.update(start);
+  flush();
+  const sent = () => wiring.posted.filter(({ type }) => type === 'feature').length;
+  const before = sent();
+  chooser.value = 'mandala';
+  chooser.dispatchEvent(new Event('change', { bubbles: true }));
+  flush();
+  const viaPart = session.symmetry.symmetry();
+  expect(viaPart).toMatchObject({ mode: 'mandala', segments: 10, x: 25, y: -40 });
+  expect(sent()).toBe(before + 1);
+  expect(document.querySelector('[aria-label="Paint symmetry guide"]')).not.toBeNull();
+
+  session.symmetry.update(start);
+  flush();
+  expect(edit()).toEqual({ status: 'ok', value: true });
+  flush();
+  expect(session.symmetry.symmetry()).toEqual(viaPart);
+  expect(sent()).toBe(before + 3);
+  expect(events.map(({ id, source, outcome }) => [id, source, outcome.status])).toEqual([
+    ['symmetry.setMode', 'debug', 'disabled'],
+    ['symmetry.setMode', 'part', 'ok'],
+    ['symmetry.setMode', 'debug', 'ok']
+  ]);
 });
 
 it.each(['file', 'brushes'])('records the actual %s part popup name', (name) => {
@@ -1440,6 +1679,41 @@ it('opens Options from its part and from the File menu, and closes it with Done,
   expect(document.querySelector('[aria-label="Edit layout"]')).toBeNull();
 });
 
+it('closes the ABR viewer with Back instead of opening the catalog over it', () => {
+  storeParts(['action:undo']);
+  mount();
+  wiring.services!.operators.dispatch('studio.openAbrViewer');
+  flush();
+  const viewer = document.querySelector<HTMLDialogElement>('dialog[aria-label="ABR brush editor"]')!;
+  expect(viewer.open).toBe(true);
+
+  // A press arms the page's back guard; the browser's Back then lands on it as `popstate`.
+  window.dispatchEvent(new Event('pointerdown'));
+  window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+  flush();
+
+  expect(viewer.open).toBe(false);
+  expect(optionsSheet()).toBeNull();
+});
+
+it('closes the topmost modal first on Escape: the studio opened over the catalog, then the catalog', () => {
+  storeParts(['action:options', 'action:brush-editor']);
+  mount();
+  const catalog = openOptions();
+  expect(catalog.open).toBe(true);
+  wiring.services!.operators.dispatch('studio.openBrushEditor');
+  flush();
+  const studio = document.querySelector<HTMLDialogElement>('dialog[aria-label="Brush studio"]')!;
+  expect(studio.open).toBe(true);
+
+  pressShortcut('Escape');
+  expect(document.querySelector('dialog[aria-label="Brush studio"]')).toBeNull();
+  expect(optionsSheet()).toBe(catalog);
+
+  pressShortcut('Escape');
+  expect(optionsSheet()).toBeNull();
+});
+
 it("lays the grid out anew at once as Options' grid size changes, and keeps the size on the device", () => {
   storeParts(['action:options']);
   mount();
@@ -1606,7 +1880,7 @@ function category(dialog: HTMLElement, name: string) {
 
 /** Makes the brush `size` px through the open studio's document, as its Size row does, and waits for the edit. */
 async function studioSize(size: number) {
-  const editor = wiring.services!.brushEditor;
+  const editor = wiring.session!.brushSettings;
   expect(await editor.update(getBrushSetting('size')!.write(editor.view()!, size as never))).toBe(true);
   flush();
 }
@@ -2310,7 +2584,7 @@ it('redraws a brush tile with the brush as edited in the studio, marked modified
   const painted = wiring.sampleUpdates.mock.calls.length;
 
   const dialog = openStudio();
-  const editor = wiring.services!.brushEditor;
+  const editor = wiring.session!.brushSettings;
   expect(await editor.update(getBrushSetting('flow')!.write(editor.view()!, 20 as never))).toBe(true);
   flush();
   click('Done');
@@ -2524,4 +2798,221 @@ it("cancels a part lifted from the studio's row on the top capsule, without Edit
   expect(document.querySelector('[data-panel] [data-part-kind="value:brush:flow"]')).toBeNull();
   expect(dialog.hasAttribute('data-away')).toBe(false);
   expect(dialog.querySelector('[aria-label="Put Flow on the board"]')).not.toBeNull();
+});
+
+it('opens Interface on a Back with nothing open, and lets an Escape with nothing open through', () => {
+  storeParts(['action:undo']);
+  mount();
+  const dispatched: string[] = [];
+  wiring.session!.operators.observe((event) => dispatched.push(event.id));
+  pressShortcut('Escape');
+  expect(dispatched).toEqual(['session.cancel']);
+  expect(optionsSheet()).toBeNull();
+
+  pressBack();
+  expect(optionsSheet()?.querySelector('section[data-section="interface"]')).not.toBeNull();
+});
+
+it('closes the popup on Escape, and edit mode on Back, one at a time', () => {
+  storeParts(['action:file', 'color:swatch']);
+  mount();
+  document.querySelector<HTMLButtonElement>('[data-part-kind="action:file"] button')!.click();
+  flush();
+  expect(document.querySelector('[role="menu"]')).not.toBeNull();
+  pressShortcut('Escape');
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+  expect(optionsSheet()).toBeNull();
+
+  enterEdit();
+  expect(document.querySelector('[aria-label="Edit layout"]')).not.toBeNull();
+  pressBack();
+  expect(document.querySelector('[aria-label="Edit layout"]')).toBeNull();
+  expect(optionsSheet()).toBeNull();
+});
+
+it('does not ask the faces to lay out again when the open popup is opened again from its part', () => {
+  storeParts(['action:file']);
+  mount();
+  /** A real press on the part: the pointer events, then the click they end in. */
+  const open = () => {
+    const opener = document.querySelector<HTMLButtonElement>('[data-part-kind="action:file"] button')!;
+    pointer(opener, 'pointerdown', 0, 0);
+    pointer(opener, 'pointerup', 0, 0);
+    opener.click();
+    flush();
+  };
+
+  open();
+  const menu = document.querySelector('[role="menu"]');
+  expect(menu).not.toBeNull();
+  const before = wiring.invalidations;
+  open();
+  expect(document.querySelector('[role="menu"]')).toBe(menu);
+  expect(wiring.invalidations).toBe(before);
+});
+
+it('dismisses the popup on a press outside it and lets the press go on', () => {
+  storeParts(['action:file']);
+  mount();
+  document.querySelector<HTMLButtonElement>('[data-part-kind="action:file"] button')!.click();
+  flush();
+  const menu = document.querySelector('[role="menu"]')!;
+  const inside = new MouseEvent('pointerdown', { bubbles: true, cancelable: true });
+  menu.dispatchEvent(inside);
+  flush();
+  expect(document.querySelector('[role="menu"]')).toBe(menu);
+
+  const outside = new MouseEvent('pointerdown', { bubbles: true, cancelable: true });
+  document.body.dispatchEvent(outside);
+  flush();
+  expect(outside.defaultPrevented).toBe(false);
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+});
+
+it('closes a note popup on a press of its own control, which is no opener to exempt', async () => {
+  storeParts(['action:fill']);
+  mount();
+  await readyEngine();
+  const fill = document.querySelector<HTMLButtonElement>('button[aria-label="Fill"]')!;
+  fill.click();
+  flush();
+  expect(document.body.textContent).toContain('Fill paints inside a selection');
+
+  fill.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }));
+  flush();
+  expect(document.body.textContent).not.toContain('Fill paints inside a selection');
+});
+
+it('closes the popup as Options or the ABR viewer opens', () => {
+  storeParts(['action:file']);
+  mount();
+  for (const operator of ['studio.openOptions', 'studio.openAbrViewer']) {
+    document.querySelector<HTMLButtonElement>('[data-part-kind="action:file"] button')!.click();
+    flush();
+    expect(document.querySelector('[role="menu"]')).not.toBeNull();
+    wiring.services!.operators.dispatch(operator);
+    flush();
+    expect(document.querySelector('[role="menu"]'), operator).toBeNull();
+    pressShortcut('Escape');
+  }
+});
+
+it('keeps the closed ABR viewer mounted, and unmounts it when its failure card is closed', () => {
+  storeParts(['action:undo']);
+  mount();
+  const viewer = () => document.querySelector<HTMLDialogElement>('dialog[aria-label="ABR brush editor"]');
+  wiring.services!.operators.dispatch('studio.openAbrViewer');
+  flush();
+  const first = viewer()!;
+  expect(first.open).toBe(true);
+  pressShortcut('Escape');
+  expect(viewer()).toBe(first);
+  expect(first.open).toBe(false);
+  wiring.services!.operators.dispatch('studio.openAbrViewer');
+  flush();
+  expect(viewer()).toBe(first);
+  expect(first.open).toBe(true);
+  pressShortcut('Escape');
+
+  wiring.failing = 'abr';
+  dispose!();
+  document.body.replaceChildren();
+  mount();
+  wiring.services!.operators.dispatch('studio.openAbrViewer');
+  flush();
+  expect(document.querySelector('[aria-label="The brush file viewer failed"]')).not.toBeNull();
+  wiring.failing = undefined;
+  click('Close');
+  expect(document.querySelector('[aria-label="The brush file viewer failed"]')).toBeNull();
+  expect(viewer()).toBeNull();
+  // Escape has nothing left to close, and the viewer opens afresh.
+  const dispatched: string[] = [];
+  wiring.session!.operators.observe((event) => dispatched.push(event.id));
+  pressShortcut('Escape');
+  expect(dispatched).toEqual(['session.cancel']);
+  wiring.services!.operators.dispatch('studio.openAbrViewer');
+  flush();
+  expect(viewer()?.open).toBe(true);
+});
+
+it('sees each UI transition at once: modals opened in one event close topmost first in that event', () => {
+  storeParts(['action:options', 'action:brush-editor']);
+  mount();
+  // No flush between the opens and the Escape: each reads the state the previous one left.
+  wiring.services!.operators.dispatch('studio.openOptions');
+  wiring.services!.operators.dispatch('studio.openBrushEditor');
+  const escape = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+  window.dispatchEvent(escape);
+  flush();
+  expect(document.querySelector('dialog[aria-label="Brush studio"]')).toBeNull();
+  expect(optionsSheet()?.open).toBe(true);
+
+  // Entering edit mode and pressing Back in one event leaves edit mode again.
+  wiring.services!.operators.dispatch('studio.editLayout');
+  window.dispatchEvent(new Event('pointerdown'));
+  window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+  flush();
+  expect(optionsSheet()).toBeNull();
+  expect(document.querySelector('[aria-label="Edit layout"]')).toBeNull();
+});
+
+/** A browser Back as the page's guard receives it: a press arms the guard, then `popstate` lands on it. */
+function pressBack() {
+  window.dispatchEvent(new Event('pointerdown'));
+  window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+  flush();
+}
+
+it('measures the GPU faces after each UI transition, never for a no-op, and never in DOM face mode', () => {
+  storeParts(['action:options', 'action:brush-editor']);
+  const frames = new Map<number, FrameRequestCallback>();
+  let frameId = 0;
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    frames.set(++frameId, callback);
+    return frameId;
+  });
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id));
+  // The face layout's coalesced frame callback is its `measure`.
+  const measures = () => [...frames.values()].filter((callback) => callback.name === 'measure').length;
+  const settle = () => {
+    for (let round = 0; round < 5 && frames.size > 0; round++) {
+      const pending = [...frames.values()];
+      frames.clear();
+      pending.forEach((callback) => callback(0));
+      flush();
+    }
+  };
+  mount();
+  const operators = wiring.services!.operators;
+  const steps: [string, () => void][] = [
+    ['open Options', () => operators.dispatch('studio.openOptions')],
+    ['open the studio over it', () => operators.dispatch('studio.openBrushEditor')],
+    ['measure in the open studio', () => operators.dispatch('studio.openPen', { measure: true })],
+    ['Escape the studio', () => pressShortcut('Escape')],
+    ['Escape Options', () => pressShortcut('Escape')],
+    ['open the ABR viewer', () => operators.dispatch('studio.openAbrViewer')],
+    ['Escape the viewer', () => pressShortcut('Escape')]
+  ];
+
+  expect(wiring.session!.developer.faceMode()).toBe('dom');
+  for (const [step, run] of steps) {
+    run();
+    flush();
+    expect(measures(), step).toBe(0);
+    settle();
+  }
+
+  wiring.session!.developer.setFaceMode('gpu-canvas');
+  flush();
+  settle();
+  for (const [step, run] of steps) {
+    run();
+    flush();
+    expect(measures(), step).toBe(1);
+    settle();
+  }
+
+  // Nothing to close: no transition, no measure.
+  pressShortcut('Escape');
+  expect(measures()).toBe(0);
 });

@@ -6,9 +6,10 @@ import { createBrushResources } from '@app-game/abr-paint/resources';
 import { initAbr, percent, pixels } from '@app-game/abr-parser';
 import { defaultBrush } from '@app-game/paint-core/brush';
 import { abrBrush } from '@app-game/paint-core/composition/abrBrushEngine';
-import { createResourceSession } from '@app-game/paint-core/composition/resourceSession';
+import { createResourceSession } from '@app-game/paint-core/testing/composition/resourceSession';
 import { createDocument } from '@app-game/paint-core/document';
 import { createPaintRenderer } from '@app-game/paint-core/gpu/renderer';
+import { createPaintRendererForVerification } from '@app-game/paint-core/testing/gpu/rendererVerification';
 import { createRawProcessor } from '@app-game/paint-core/strokeProcessors';
 import { unpackTile } from '@app-game/paint-core/tilePixels';
 import { tgpu } from 'typegpu';
@@ -130,14 +131,13 @@ export async function verifySmudgePerformance(
         frameGaps.push(now - lastPresented);
         lastPresented = now;
       };
-      renderer = await createPaintRenderer(new OffscreenCanvas(512, 256), (message) => errors.push(message), {
+      renderer = await createPaintRendererForVerification(new OffscreenCanvas(512, 256), (message) => errors.push(message), {
         device: root.device,
         cacheTiles: options.cacheTiles,
         directSmudge: true,
         batchSmudgeDabs: !options.compareMultiDab || run >= 0,
         batchSmudgePasses: !options.compareDabBatch || run >= 0,
         sharedScratch: true,
-        batchPickupUploads: true,
         adaptiveMipmaps:
           options.compareMultiDab ||
           options.compareDabBatch ||

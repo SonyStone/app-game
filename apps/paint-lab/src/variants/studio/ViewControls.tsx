@@ -1,6 +1,6 @@
 import { Show } from 'solid-js';
-import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon.tsx';
-import type { createFullscreenToggle } from '@app-game/paint/features/session/createFullscreenToggle.ts';
+import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon';
+import type { createFullscreenToggle } from '@app-game/paint/features/session';
 import styles from './PaintStudio.module.css';
 
 /** Top-center view strip: fullscreen, zoom steps and the zoom level, and a rotation reset while the view is rotated. */

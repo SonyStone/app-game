@@ -1,5 +1,5 @@
 import { createSignal, For, Show, type Accessor } from 'solid-js';
-import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon.tsx';
+import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon';
 import type { DebugOptions } from './debugOptions';
 import styles from './mockup.module.css';
 

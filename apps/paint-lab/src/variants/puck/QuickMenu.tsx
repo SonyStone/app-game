@@ -1,9 +1,9 @@
 import { createSignal, For, onCleanup, Show } from 'solid-js';
-import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon.tsx';
+import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon';
 import { TapButton, tapProps, wheelSteps } from './controls';
 import type { ViewDrag } from './createViewDrag';
 import type { Box, Point } from './layout';
-import { pressHandlers } from '@app-game/paint/shared/ui/pressHandlers.ts';
+import { pressHandlers } from '@app-game/paint/shared/ui/pressHandlers';
 import css from './QuickMenu.module.css';
 import { slots, type Slot, type SlotId } from './slots';
 

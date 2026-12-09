@@ -1,41 +1,5 @@
-import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
-import type { Point } from '@app-game/paint-core/camera';
-import type { SelectionEvent } from '@app-game/paint-core/protocol';
-import { errorMessage } from '@app-game/solid-gpu/errors';
-import { createSignal } from 'solid-js';
-import { brushError, engineError, type PaintError } from '../../shared/errors';
-import { clearAbrBrush } from '../abr';
-import { clearRoundBrush, createBrushTools } from '../brush';
-import { createBrushLibrary, createBrushStorage } from '../brush-library';
-import { createPaintCamera, createViewSize } from '../camera';
-import { createColorWheelSettings } from '../color-wheel';
-import { createRecentColors } from '../color/createRecentColors';
-import { createCoolorusSettings } from '../coolorus-wheel/createCoolorusSettings';
-import { installPaintDebug } from '../debug/paintDebug';
-import { createPaintTrace } from '../debug/paintTrace';
-import { createDeveloperSettings } from '../developer';
-import { createPaintEngine, type FrameEvent } from '../engine';
-import { arrivalStorageWaitMs } from '../fresh-tab';
-import { createLayerThumbnails } from '../layer-thumbnails';
-import { saveFile } from '../native-shell';
-import {
-  createOperatorDispatcher,
-  createOperatorRegistry,
-  createPaintOperators,
-  type PaintOperatorSession
-} from '../operators';
-import { createPerformanceMonitor } from '../performance';
-import { createPenPressureProbe, createPressureCalibration } from '../pressure-calibration';
-import { radialLayout } from '../radial-menu';
-import { createAutoRestore } from './createAutoRestore';
-import { createCanvasInput } from './createCanvasInput';
-import { createDeviceGuards } from './createDeviceGuards';
-import { boundsCorners, createDocumentFeatures, visibleAreaOf } from './createDocumentFeatures';
-import { createEditGate } from './createEditGate';
-import { createPaintShortcuts } from './createPaintShortcuts';
-import { createSessionOverlays } from './createSessionOverlays';
-import { createSessionTools, type SessionTools } from './createSessionTools';
-import { createSessionWindows } from './createSessionWindows';
+import { boundsCorners } from './createDocumentFeatures';
+import { assemblePaintFeatures, type PaintSessionOptions } from './sessionRecipe';
 
 /**
  * One open drawing without any layout: the engine, camera, brushes, tools, selection, layers, frames and the other
@@ -50,208 +14,13 @@ import { createSessionWindows } from './createSessionWindows';
  * variant's open panel (see `createNativeShell`). Must be created within a Solid owner; disposing the owner stops the
  * engine.
  */
-export function createPaintSession(options: {
-  /** The variant's open panel, recorded with input recordings; omitted when the variant has none. */
-  panel?: () => string | undefined;
-  /**
-   * The saved drawing to open, `paint-studio` by default: the one every variant shares. A feature demo passes a
-   * name of its own, so trying it never touches the user's drawing.
-   */
-  storageName?: string;
-  /** The primary standalone editor may expose its dev/test bridge. */
-  debugBridge?: boolean;
-} = {}) {
-  const [editor, setEditor] = createSignal<HTMLElement>();
-  const [stage, setStage] = createSignal<HTMLElement>();
-  const [canvas, setCanvas] = createSignal<HTMLCanvasElement>();
-  const [error, setError] = createSignal<PaintError>();
-  const [cursor, setCursor] = createSignal<Point>();
-
-  const size = createViewSize(stage);
-  const developer = createDeveloperSettings();
-  const brushStorage = createBrushStorage({ onError: setError });
-  const library = createBrushLibrary({ storage: brushStorage, onError: setError });
-  const tools = createBrushTools({
-    library,
-    onError: (message) => setError(brushError('restore', message)),
-    storage: brushStorage,
-    clear: (brush) => (brush.engine?.id === 'abr' ? clearAbrBrush(brush) : clearRoundBrush(brush))
-  });
-  const layerThumbnails = createLayerThumbnails();
-  const trace = paintDebugEnabled && options.debugBridge ? createPaintTrace() : undefined;
-
-  // Engine lifecycle hooks are bound explicitly once their target controllers exist below.
-  let onSelectionEvent: ((event: SelectionEvent) => void) | undefined;
-  let onPrepareEngine: (() => ReturnType<SessionTools['uploads']['restore']>) | undefined;
-  let onFrameEvent: ((event: FrameEvent) => void) | undefined;
-
-  const engine = createPaintEngine({
-    settings: developer,
-    onError: setError,
-    onSelection: (event) => onSelectionEvent?.(event),
-    prepare: () => onPrepareEngine?.(),
-    frames: { enabled: developer.performanceMonitor, receive: (event) => onFrameEvent?.(event) },
-    observers: [layerThumbnails.observer],
-    debug: trace?.observer,
-    storageName: options.storageName,
-    storageWaitMs: arrivalStorageWaitMs(),
-    save: (blob, name) =>
-      void saveFile(blob, name).catch((cause: unknown) =>
-        setError(engineError('failed', `${name} could not be saved: ${errorMessage(cause)}`, cause))
-      )
-  });
-
-  const monitor = createPerformanceMonitor({ enabled: developer.performanceMonitor, label: engine.mode, size });
-  onFrameEvent = (event) => monitor.record(event);
-
-  const camera = createPaintCamera({
-    restored: () => engine.restored()?.camera,
-    size,
-    ready: engine.canEdit,
-    send: engine.send,
-    bounds: () => canvas()?.getBoundingClientRect(),
-    puck: { size: radialLayout.puck, reach: radialLayout.reach }
-  });
-
-  const visibleArea = () => visibleAreaOf(camera.current(), size());
-
-  const { selection, transform, localUndo, canStartEdit } = createSessionOverlays({
-    engine,
-    camera,
-    size,
-    cursor,
-    tool: tools.tool,
-    visibleArea,
-    onError: setError
-  });
-  onSelectionEvent = (event) => selection.receive(event);
-
-  const colorWheel = createColorWheelSettings();
-  const recentColors = createRecentColors();
-  const coolorus = createCoolorusSettings();
-  const windows = createSessionWindows();
-  const pressureCalibration = createPressureCalibration();
-  const penPressure = createPenPressureProbe();
-
-  const guards = createDeviceGuards({
-    editor,
-    canvas,
-    engine,
-    tools,
-    camera,
-    transform,
-    localUndo,
-    selection,
-    developer,
-    pressureCalibration,
-    error,
-    onError: setError,
-    panel: () => options.panel?.()
-  });
-
-  const editGate = createEditGate({
-    engine,
-    selection,
-    transform,
-    localUndo,
-    recorder: guards.recorder
-  });
-
-  /** Clears the failure and restarts the renderer, which repeats the ready handshake and the preset upload. */
-  const restoreRenderer = () => {
-    setError(undefined);
-    editGate.edit({ type: 'recover' });
-  };
-  createAutoRestore({ error, restore: restoreRenderer });
-
-  const toolset = createSessionTools({
-    engine,
-    camera,
-    size,
-    cursor,
-    visibleArea,
-    selection,
-    transform,
-    localUndo,
-    windows,
-    library,
-    tools,
-    edit: editGate.edit,
-    onError: setError
-  });
-  onPrepareEngine = () => toolset.uploads.restore();
-
-  const documentFeatures = createDocumentFeatures({
-    engine,
-    camera,
-    size,
-    cursor,
-    selection,
-    tools,
-    canStartEdit,
-    edit: editGate.edit,
-    onError: setError
-  });
-
-  const canvasInput = createCanvasInput({
-    camera,
-    size,
-    stage,
-    tools,
-    engine,
-    selection,
-    transform,
-    localUndo,
-    toolset,
-    guards,
-    developer,
-    pressureCalibration,
-    edit: editGate.edit,
-    setCursor
-  });
-
-  const operatorContext: PaintOperatorSession = {
-    ...editGate,
-    ...toolset,
-    ...documentFeatures,
-    ready: engine.ready,
-    tool: tools.tool,
-    tools,
-    engine,
-    selection,
-    camera,
-    transform,
-    localUndo,
-    fullscreen: guards.fullscreen,
-    recentColors,
-    windows,
-    pressureCalibration,
-    developer,
-    library
-  };
-  const operators = createOperatorDispatcher(operatorContext, createOperatorRegistry(createPaintOperators()), {
-    onError: (cause) => setError(engineError('failed', errorMessage(cause), cause))
-  });
-  if (trace) {
-    operators.observe(trace.recordOperator);
-  }
-
-  if (paintDebugEnabled && trace) {
-    installPaintDebug(trace, {
-      engine,
-      canvas,
-      error,
-      size,
-      tool: tools.tool,
-      camera: camera.current,
-      brush: () => {
-        const id = tools.preset();
-        const { size: brushSize, color } = tools.brush();
-        return { id, name: library.find(id)?.name, size: brushSize, color };
-      },
-      operators
-    });
-  }
+export function createPaintSession(options: PaintSessionOptions = {}) {
+  const {
+    setEditor, stage, setStage, canvas, setCanvas, error, setError, cursor, setCursor,
+    developer, library, tools, brushSettings, engine, selection, editGate, size, monitor, camera, toolset, documentFeatures,
+    transform, localUndo, guards, colorWheel, recentColors, coolorus, layerThumbnails, windows,
+    pressureCalibration, penPressure, properties, operators, canvasInput, restoreRenderer, visibleArea, createShortcuts
+  } = assemblePaintFeatures(options);
 
   return {
     /** Binds the element that holds the whole variant: fullscreen and the pointer type attribute apply to it. */
@@ -265,12 +34,16 @@ export function createPaintSession(options: {
     /** The latest failure to show, until dismissed or restored; see `SessionNotices`. */
     error,
     setError,
-    /** The hovering or drawing pointer in canvas CSS pixels, while over the canvas. */
+    /** The hovering or drawing pointer in canvas CSS pixels, while over the canvas; canvas input sets it. */
     cursor,
-    setCursor,
     developer,
     library,
     tools,
+    /**
+     * The session's one editor of the current brush's document, which the brush studio and the
+     * `brush.setting[<id>]` properties share; see `createBrushSettingsEditor`.
+     */
+    brushSettings,
     brush: tools.brush,
     tool: tools.tool,
     engine,
@@ -316,6 +89,8 @@ export function createPaintSession(options: {
     pressureCalibration,
     /** The pen's raw pressure on the canvases where the curve is edited, such as the brush studio's drawing pad. */
     penPressure,
+    /** Live scalar and keyed layer properties shared by the variant and debug tools. */
+    properties,
     /** Self-describing operator registry and dispatcher shared by shortcuts, UI hosts, and debug tools. */
     operators,
     canvasInput,
@@ -327,33 +102,6 @@ export function createPaintSession(options: {
     visibleArea,
     boundsCorners
   };
-
-  /**
-   * The editor's keyboard shortcuts for this session; see `createPaintShortcuts`. `closePanel` closes the variant's
-   * open panel or popover and returns whether one was open, so Escape closes it before cancelling work; the Android
-   * shell's back button closes it too.
-   */
-  function createShortcuts(variant: {
-    closePanel: () => boolean;
-    /**
-     * Opens the variant's menu. With it, a Back that finds nothing to close opens the menu, so the menu stays in
-     * reach whatever is on screen: in the browser and in the Android shell app alike, where the Back then counts as
-     * handled and the shell does not offer to exit. Without it the shell offers to exit, as before.
-     */
-    openMenu?: () => void;
-  }) {
-    const back = () => {
-      if (variant.closePanel()) {
-        return true;
-      }
-
-      variant.openMenu?.();
-      return variant.openMenu !== undefined;
-    };
-    guards.nativeShell.onBack(back);
-    guards.setPageBack(back);
-    createPaintShortcuts({ closePanel: variant.closePanel, operators });
-  }
 
   /**
    * Switches the execution mode unless a selection edit, preset upload or brush command must finish first. An engine

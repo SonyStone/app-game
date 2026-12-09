@@ -5,6 +5,8 @@ export const maxTimerDelayMs: number;
 export const maxEditorTimeoutMs: number;
 export const maxPayloadBytes: number;
 export const pixelFrameOverheadBytes: number;
+export const maxArtifactBytes: number;
+export const breadcrumbCapacity: number;
 export const devtoolsClientProtocolPrefix: string;
 export const devtoolsInstanceProtocolPrefix: string;
 

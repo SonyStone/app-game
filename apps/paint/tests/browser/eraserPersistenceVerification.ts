@@ -4,7 +4,7 @@ import { unwrapResult } from '@app-game/paint-core/asyncResult';
 import { defaultBrush, type Brush, type Sample } from '@app-game/paint-core/brush';
 import { defaultCamera } from '@app-game/paint-core/camera';
 import { createDocument } from '@app-game/paint-core/document';
-import { readPaintFile, writePaintFile } from '@app-game/paint-core/paintFile';
+import { readPaintFile, writePaintFile } from '@app-game/paint-core/testing/paintFile';
 import type { PaintEvent } from '@app-game/paint-core/protocol';
 import { snapshotDocument } from '@app-game/paint-core/storage';
 import { packTile, unpackTile } from '@app-game/paint-core/tilePixels';

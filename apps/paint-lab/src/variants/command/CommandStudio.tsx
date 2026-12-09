@@ -4,8 +4,8 @@ import type { PaintSymmetry } from '@app-game/paint-core/symmetry';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createEffect, createMemo, createSignal, Errored, onCleanup, Show } from 'solid-js';
 import type { PaintVariantProps } from '..';
-import { AbrViewerDialog } from '@app-game/paint/features/abr/index.ts';
-import type { PaintTool } from '@app-game/paint/features/brush/index.ts';
+import { AbrViewerDialog } from '@app-game/paint/features/abr';
+import type { PaintTool } from '@app-game/paint/features/brush';
 import {
   createCommandRunner,
   createPaletteContext,
@@ -30,14 +30,14 @@ import {
   SessionNotices,
   StageGuides,
   StageOverlays
-} from '@app-game/paint/features/session/index.ts';
-import { pressHandlers } from '@app-game/paint/shared/ui/pressHandlers.ts';
+} from '@app-game/paint/features/session';
+import { pressHandlers } from '@app-game/paint/shared/ui/pressHandlers';
 import { CommandPalette, type RunVia } from './CommandPalette';
 import styles from './CommandStudio.module.css';
 import { createRecentCommands } from './createRecentCommands';
 import { createTwoFingerHold } from './createTwoFingerHold';
 import { createVoice } from './createVoice';
-import { formatSize } from '@app-game/paint/shared/numbers.ts';
+import { formatSize } from '@app-game/paint/shared/numbers';
 
 /**
  * The Command variant: no buttons. The screen is the drawing, one small button in the top corner away from the pen

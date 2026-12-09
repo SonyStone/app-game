@@ -1,7 +1,7 @@
 import { createGpuRoot, type GpuRoot } from '@app-game/solid-gpu/gpu';
 import { makeTimer } from '@solid-primitives/timer';
 import { createEffect, createMemo, createRoot, untrack, type Accessor } from 'solid-js';
-import type { FaceMode } from '../developer/createDeveloperSettings';
+import type { FaceMode } from '../developer';
 import type { Face, FaceRecipe } from './defineFaceRecipe';
 import { faceRecipes } from './faceRecipes';
 import { overviewInterval } from './observeOverviewCanvas';

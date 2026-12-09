@@ -7,11 +7,12 @@ export { createRawProcessor, createStudioProcessor, studioProcessors } from '../
 export type { StrokeProcessorFactory, StrokeProcessor as StrokeProcessorSession } from '../strokeProcessors';
 export { createTileStore } from '../tileStore';
 export { CanvasTarget } from './CanvasTarget';
-export type { CanvasTargetValue } from './CanvasTarget';
 export type {
   BrushCommandContext,
   BrushEngine,
   BrushSession,
+  BrushStrokeRenderer,
+  CanvasTargetValue,
   PaintDocument,
   PaintModules,
   PaintRenderer,

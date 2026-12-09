@@ -1,7 +1,7 @@
 import { createDocument } from '@app-game/paint-core/document';
 import { createPaintRenderer } from '@app-game/paint-core/gpu/renderer';
 import { composeStack, quantized, tileSources } from '@app-game/paint-core/layerStack';
-import { inspectPixel } from '@app-game/paint-core/pixelProvenance';
+import { inspectPixel } from '@app-game/paint-core/testing/pixelProvenance';
 import { addLayer, addMask, scenarios, type Doc } from './layerMaskVerification';
 
 /**

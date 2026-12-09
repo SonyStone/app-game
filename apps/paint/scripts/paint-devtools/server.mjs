@@ -9,7 +9,7 @@ import { createMcpSession, parseErrorResponse } from './protocol.mjs';
  *   input: NodeJS.ReadableStream,
  *   output: NodeJS.WritableStream,
  *   error?: NodeJS.WritableStream,
- *   createBridge?: (url: string) => { call: (method: string, args: unknown[], timeoutMs: number) => Promise<unknown>, close?: () => void },
+ *   createBridge?: (url: string) => Pick<ReturnType<typeof createPaintBridge>, 'call'> & Partial<Pick<ReturnType<typeof createPaintBridge>, 'sessions' | 'close'>>,
  *   exit?: (code: number) => void
  * }} io
  */
@@ -22,10 +22,13 @@ export function startPaintDevtoolsMcp(io) {
     env: io.env
   })))(url);
   const session = createMcpSession({
-    invoke: (method, args, timeoutMs) => bridge.call(method, args, timeoutMs)
+    invoke: (method, args, timeoutMs, sessionId, selected) => method === 'sessions' && bridge.sessions
+      ? bridge.sessions(sessionId)
+      : bridge.call(method, args, timeoutMs, sessionId, selected)
   });
   const decoder = createFrameDecoder();
   let queue = Promise.resolve();
+  let initialization = queue;
   // stdout is reserved for protocol frames. Logs stay on stderr.
   io.error?.write(`Paint DevTools MCP at ${url}\n`);
 
@@ -41,9 +44,7 @@ export function startPaintDevtoolsMcp(io) {
     }
 
     for (const frame of frames) {
-      queue = queue.then(() => handleFrame(frame)).catch((error) => {
-        io.error?.write(`${error instanceof Error ? error.message : String(error)}\n`);
-      });
+      enqueueFrame(frame);
     }
   });
   io.input.on('end', () => {
@@ -54,31 +55,40 @@ export function startPaintDevtoolsMcp(io) {
   return { url };
 
   /** @param {ReturnType<typeof decoder.push>[number]} frame */
-  async function handleFrame(frame) {
-    if (frame.error) {
-      write(parseErrorResponse(), frame.framing);
+  function enqueueFrame(frame) {
+    let message;
+    try {
+      message = frame.error ? undefined : JSON.parse(frame.text);
+    } catch {
+      // Report the parse error in order with the regular RPC responses.
+    }
 
-      if (frame.fatal) {
-        io.error?.write(`${frame.error}\n`);
+    const run = async () => {
+      if (message === undefined) {
+        write(parseErrorResponse(), frame.framing);
+        if (frame.fatal) {
+          io.error?.write(`${frame.error}\n`);
+        }
+
+        return;
       }
 
+      const response = await session.handle(message);
+      if (response) {
+        write(response, frame.framing);
+      }
+    };
+    const report = (error) => io.error?.write(`${error instanceof Error ? error.message : String(error)}\n`);
+
+    // A stuck editor call must not delay a read of out-of-band diagnostics.
+    if (isDiagnosticRead(message)) {
+      void initialization.then(run).catch(report);
       return;
     }
 
-    /** @type {unknown} */
-    let message;
-
-    try {
-      message = JSON.parse(frame.text);
-    } catch {
-      write(parseErrorResponse(), frame.framing);
-      return;
-    }
-
-    const response = await session.handle(message);
-
-    if (response) {
-      write(response, frame.framing);
+    queue = queue.then(run).catch(report);
+    if (message?.method === 'initialize') {
+      initialization = queue;
     }
   }
 
@@ -86,6 +96,14 @@ export function startPaintDevtoolsMcp(io) {
   function write(message, framing) {
     io.output.write(encodeFrame(message, framing));
   }
+}
+
+function isDiagnosticRead(message) {
+  if (message?.method !== 'tools/call') {
+    return false;
+  }
+
+  return message.params?.name === 'paint_trace' && message.params.arguments?.breadcrumbsOnly === true;
 }
 
 /**

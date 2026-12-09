@@ -1,8 +1,9 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js';
 import { createPickerPixels } from '../../shared/ui/createPickerPixels';
+import guideStyles from '../../shared/ui/PickerGuides.module.css';
 import styles from './ColorWheel.module.css';
 import type { ColorWheelSettings } from './createColorWheelSettings';
-import { hexToWheel, wheelToHex, type WheelColor } from './oklch';
+import { hexToWheel, wheelToHex, type WheelColor } from '../color';
 import { paintDisk } from './paintDisk';
 import {
   clampToPolygon,
@@ -60,7 +61,7 @@ export function ColorWheel(props: {
         onSettings={props.onSettings}
       />
       <WheelLightness wheel={wheel()} color={props.color} onEdit={edit} onSettle={props.onSettle} />
-      <div class={styles.guides}>
+      <div class={guideStyles.guides}>
         <HarmonyField settings={props.settings} onSettings={props.onSettings} />
         <MaskField settings={props.settings} onSettings={props.onSettings} />
       </div>

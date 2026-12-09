@@ -2,11 +2,11 @@ import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createElementSize } from '@solid-primitives/resize-observer';
 import type { JSX } from '@solidjs/web';
-import { createEffect, createSignal, Match, Show, Switch, useContext } from 'solid-js';
+import { createEffect, createMemo, createSignal, Match, Show, Switch, untrack, useContext } from 'solid-js';
 import { AbrViewerDialog } from '../../features/abr';
-import { brushSettingName } from '../../features/brush-editor/brushSettingName';
-import { BrushStudioDialog } from '../../features/brush/BrushStudioDialog';
-import { PaintDebugHost } from '../../features/debug/paintDebug';
+import { brushSettingName } from '../../features/brush-editor';
+import { BrushStudioDialog } from '../../features/brush';
+import { PaintDebugHost } from '../../features/debug';
 import {
   createPaintSession,
   PaintEditor,
@@ -18,10 +18,12 @@ import {
 import { SketchIcon } from '../../shared/ui/SketchIcon';
 import { besideRect, findPart, safeArea, type Span } from './board';
 import { BoardView, type BoardControls } from './BoardView';
+import { installLegoDebugSurface } from './debug/legoDebug';
 import { FileApplicationControls, type FileCommandSet } from './FileMenu';
 import { createFaceBoard, FaceBoardContext } from './GpuFace';
 import { cellGap, createGrid, GridContext, plateRadius, referenceCell } from './grid';
 import { createKits } from './kits';
+import { initialLegoUi, openLegoModal, reduceLegoUi, type LegoUiEvent } from './legoUiState';
 import { createLegoServices, LegoServicesContext } from './LegoServices';
 import styles from './LegoStudio.module.css';
 import { LookChooser } from './LookChooser';
@@ -33,10 +35,10 @@ import { brushSettingKind } from './parts/brushChannels';
 import type { Popup } from './parts/definition';
 import { penPressureKind, pressureCurveSpan } from './parts/pressureCurve';
 import { namedSliderSpan } from './parts/values';
-import type { CatalogTarget } from './PartsTray';
 import { RegionBoundary } from './RegionBoundary';
 import { StudioSettingRow } from './StudioSettingRow';
 import { createWorkspaces, type WorkspaceControls } from './workspaces';
+import { createImmediateSignal } from '../../shared/createImmediateSignal';
 import { pinHintSeen, settingsStore } from '../../shared/settings/settingsStore';
 
 /**
@@ -80,16 +82,27 @@ export function LegoStudio(
     applicationControls?: JSX.Element;
   }
 ) {
-  const [editing, setEditing] = createSignal(false);
+  /**
+   * The studio's UI state, one value changed only through `send` (see `reduceLegoUi`). `latestUi` returns the last
+   * state sent at once, so a second event in the same task, such as an Escape right after an open, builds on it.
+   */
+  const [ui, setUi, latestUi] = createImmediateSignal(initialLegoUi);
+  const editing = createMemo(() => ui().layout === 'editing');
   /** Which section the unified Options & Parts dialog is open on, or `undefined` while closed. */
-  const [catalog, setCatalog] = createSignal<CatalogTarget>();
+  const catalog = createMemo(() => openLegoModal(ui(), 'catalog')?.target);
+  /** The brush studio while it covers the screen, with its Pen page start and calibration. */
+  const studio = createMemo(() => openLegoModal(ui(), 'brushStudio'));
+  const abrOpen = createMemo(() => openLegoModal(ui(), 'abrViewer') !== undefined);
+  const abrMounted = createMemo(() => ui().abrMounted);
   /** The swatch whose panel is open; see `BoardView`. */
-  const [openPanel, setOpenPanel] = createSignal<string>();
-  const [popup, setPopup] = createSignal<{ popup: Popup; rect: DOMRect }>();
+  const openPanel = createMemo(() => ui().openPanel);
+  const popup = createMemo(() => ui().popup);
   const [popupElement, setPopupElement] = createSignal<HTMLElement>();
   const popupSize = createElementSize(popupElement);
+
+  const debugHost = paintDebugEnabled && useContext(PaintDebugHost);
   const session = createPaintSession({
-    debugBridge: paintDebugEnabled && useContext(PaintDebugHost),
+    debugBridge: debugHost,
     panel: () => {
       const open = popup()?.popup;
 
@@ -97,12 +110,8 @@ export function LegoStudio(
     }
   });
   const faceBoard = createFaceBoard(session);
-  /** Whether the brush studio, opened by the "Brush settings" part, covers the screen. */
-  const [studioOpen, setStudioOpen] = createSignal(false);
-  /** Whether the studio opens on its Pen page, as the pressure parts open it. */
-  const [studioOnPen, setStudioOnPen] = createSignal(false);
   /** The board's commands, which the studio's rows lift new parts with; set by the board as it is made. */
-  const [boardControls, setBoardControls] = createSignal<BoardControls | undefined>(undefined, { ownedWrite: true });
+  const [boardControls, setBoardControls] = createSignal<BoardControls | undefined>(undefined);
   const reportSavingError = (message: string) =>
     session.setError((current) => current ?? { kind: 'lego', code: 'storage', message });
   /** The workspaces on this device; the board shown and edited is the active one's. */
@@ -112,17 +121,27 @@ export function LegoStudio(
   const options = createLegoOptions();
   /** The cell: the user's choice, else the host's, else the device's default. */
   const grid = createGrid(() => options.cell() ?? validCell(props.cellSize) ?? deviceCell());
-  /** Whether the studio's Pen page runs the calibration steps. */
-  const [penMeasuring, setPenMeasuring] = createSignal(false);
-  const [abrViewer, setAbrViewer] = createSignal<'open' | 'closed'>();
-  createEffect(
-    () => [
-      workspaces.active(), board.board(), grid.pitch(), editing(), catalog(), openPanel(), popup(),
-      popupSize.width, popupSize.height, studioOpen(), studioOnPen(), penMeasuring(), abrViewer(),
-      boardControls()?.carrying()
-    ],
-    faceBoard.invalidate
-  );
+
+  /**
+   * Applies a UI transition and reports whether it changed anything. Every UI event and `__paintLegoDebug.act` comes
+   * through here. A change asks the GPU faces for one layout check, which runs on the next frame, once the DOM shows
+   * the new state; in DOM face mode it does nothing.
+   */
+  const send = (event: LegoUiEvent) => {
+    const current = untrack(latestUi);
+    const next = reduceLegoUi(current, event);
+    if (next === current) {
+      return false;
+    }
+
+    setUi(next);
+    faceBoard.invalidate();
+    return true;
+  };
+
+  // The popup is placed by its measured size, so the faces in it move once it is measured.
+  createEffect(() => [popupSize.width, popupSize.height], () => faceBoard.invalidate());
+
   /** Whether the user has put a setting on the board from the studio once, which retires the studio's pin hint. */
   const [pinHinted, setPinHinted] = createSignal(readPinHinted());
   const learnPin = () => {
@@ -146,62 +165,26 @@ export function LegoStudio(
     view: session.size,
     stretch: partStretch,
     switchTo(id) {
-      setPopup(undefined);
-      setOpenPanel(undefined);
+      send({ type: 'switchWorkspace' });
       workspaces.switchTo(id);
     }
   };
 
-  const enterEdit = () => {
-    setPopup(undefined);
-    setOpenPanel(undefined);
-    setCatalog(undefined);
-    setEditing(true);
-  };
-  const exitEdit = () => {
-    setPopup(undefined);
-    setOpenPanel(undefined);
-    setCatalog(undefined);
-    setEditing(false);
-  };
-
   const services = createLegoServices(
     session,
-    () => {
-      setStudioOnPen(false);
-      setStudioOpen(true);
-    },
-    (measure) => {
-      if (measure) {
-        setPenMeasuring(true);
-      }
-
-      if (!studioOpen()) {
-        setStudioOnPen(true);
-        setStudioOpen(true);
-      }
-    },
-    () => {
-      setPopup(undefined);
-      setAbrViewer('open');
-    },
+    () => send({ type: 'openBrushStudio' }),
+    (measure) => send({ type: 'openPen', measure }),
+    () => send({ type: 'openAbrViewer' }),
     {
       cell: grid.cell,
       setCell: options.setCell,
-      open: () => {
-        setPopup(undefined);
-        setCatalog('interface');
-      },
-      editLayout: enterEdit,
+      open: () => send({ type: 'openOptions' }),
+      editLayout: () => send({ type: 'enterEdit' }),
       workspaces: workspaceControls
     }
   );
   /** A setting's part as it leaves the studio: a slider with room for its full name and value. */
   const liftedSpan = (kind: string) => namedSliderSpan(kind, services, grid.minimumSpan) ?? studioPartSpan;
-  const closeStudio = () => {
-    setPenMeasuring(false);
-    setStudioOpen(false);
-  };
   /** Whether a part of `kind` lies on the board. */
   const onBoard = (kind: string) =>
     board.board().panels.some((panel) => panel.parts.some((part) => currentKind(part.kind) === kind));
@@ -225,48 +208,27 @@ export function LegoStudio(
     place: (file) => services.operators.dispatch('file.placeImage', { file }, { source: 'menu' })
   };
 
+  /** Escape and the Android back gesture close the topmost dialog first, keeping its changes, as Done does. */
+  const closePanel = () => send({ type: 'closeTopmost' });
+
   session.createShortcuts({
     // A Back with nothing to close opens Parts & Options, which leads to Edit layout: the way in on an empty board.
-    openMenu: () => setCatalog('interface'),
-    closePanel() {
-      // Escape and the Android back gesture close a dialog first, keeping its changes, as Done does.
-      if (catalog() !== undefined) {
-        setCatalog(undefined);
-        return true;
-      }
-
-      if (studioOpen()) {
-        closeStudio();
-        return true;
-      }
-
-      if (popup()) {
-        setPopup(undefined);
-        return true;
-      }
-
-      if (openPanel()) {
-        setOpenPanel(undefined);
-        return true;
-      }
-
-      if (editing()) {
-        exitEdit();
-        return true;
-      }
-
-      return false;
-    }
+    openMenu: () => send({ type: 'openCatalog', target: 'interface' }),
+    closePanel
   });
 
-  // A press anywhere but in the popup closes it; the press goes on to draw or to press a part.
+  // A press anywhere but in the popup or on the control that opened it closes the popup; the press goes on to draw or to
+  // press a part. The opener is exempt because pressing it again asks for the same popup, so it must not close it first.
   createEventListener(
     window,
     'pointerdown',
     (event) => {
       const element = popupElement();
-      if (popup() && !(event.target instanceof Node && element?.contains(event.target))) {
-        setPopup(undefined);
+      const inside = (container: Node | undefined) =>
+        event.target instanceof Node && !!container?.contains(event.target);
+      const open = untrack(latestUi).popup;
+      if (open && !inside(element) && !inside(open.opener)) {
+        send({ type: 'closePopup' });
       }
     },
     { capture: true }
@@ -298,6 +260,21 @@ export function LegoStudio(
     );
   };
 
+  if (paintDebugEnabled && debugHost) {
+    installLegoDebugSurface({
+      session,
+      workspaces,
+      grid,
+      kits,
+      boardControls,
+      ui: latestUi,
+      send,
+      popupElement,
+      popupPlace,
+      popupSize
+    });
+  }
+
   return (
     <GridContext value={grid}>
       <FaceBoardContext value={faceBoard}>
@@ -324,7 +301,7 @@ export function LegoStudio(
                     type="button"
                     class={styles.editButton}
                     onClick={() => {
-                      exitEdit();
+                      send({ type: 'exitEdit' });
                       board.reset();
                       retry();
                     }}
@@ -342,25 +319,31 @@ export function LegoStudio(
                     editing={editing()}
                     catalog={catalog()}
                     files={files}
-                    onOpenCatalog={setCatalog}
-                    onCloseCatalog={() => setCatalog(undefined)}
+                    onOpenCatalog={(target) => send({ type: 'openCatalog', target })}
+                    onCloseCatalog={() => send({ type: 'closeCatalog' })}
                     onEnterEdit={() => {
                       void services.operators.dispatch('studio.editLayout', undefined, { source: 'menu' });
                     }}
-                    onExitEdit={exitEdit}
+                    onExitEdit={() => send({ type: 'exitEdit' })}
                     openPanel={openPanel()}
-                    onOpenPanel={setOpenPanel}
-                    onPopup={(anchor, next) => setPopup({ popup: next, rect: anchor.getBoundingClientRect() })}
+                    onOpenPanel={(owner) => send({ type: 'setOpenPanel', owner })}
+                    onPopup={(anchor, next) => {
+                      // Only a part's own control asks for the same popup again; a note's control may do something
+                      // else, and a looks popup's anchor is the whole part, which a press starts dragging.
+                      const opener = next.kind === 'part' ? anchor : undefined;
+                      send({ type: 'showPopup', popup: { popup: next, rect: anchor.getBoundingClientRect(), opener } });
+                    }}
                     ref={setBoardControls}
                   />
                 </FileApplicationControls>
               </RegionBoundary>
-              <RegionBoundary name="The popup" onClose={() => setPopup(undefined)}>
+              <RegionBoundary name="The popup" onClose={() => send({ type: 'closePopup' })}>
                 <Show when={popup() && popupPlace()}>
                   {(place) => (
                     <div
                       ref={setPopupElement}
                       class={styles.popup}
+                      data-lego-overlay={paintDebugEnabled ? popupOverlay(popup()?.popup) : undefined}
                       data-keeps-panel
                       style={{
                         left: `${place().x}px`,
@@ -394,7 +377,7 @@ export function LegoStudio(
                               <PartFrame
                                 kind={(open() as Extract<Popup, { kind: 'part' }>).partKind}
                                 popup
-                                onDone={() => setPopup(undefined)}
+                                onDone={() => send({ type: 'closePopup' })}
                               />
                             </FileApplicationControls>
                           )}
@@ -418,23 +401,23 @@ export function LegoStudio(
                   </a>
                 )}
               </Show>
-              <Show when={abrViewer() !== undefined}>
-                <RegionBoundary name="The brush file viewer" onClose={() => setAbrViewer(undefined)}>
+              <Show when={abrMounted()}>
+                <RegionBoundary name="The brush file viewer" onClose={() => send({ type: 'abrViewerFailed' })}>
                   <AbrViewerDialog
-                    open={abrViewer() === 'open'}
-                    close={() => setAbrViewer('closed')}
+                    open={abrOpen()}
+                    close={() => send({ type: 'closeAbrViewer' })}
                     mixing={session.brush().mixing}
                     onMixingChange={(mixing) => session.tools.updateBrush({ mixing })}
                     onUseBrush={session.presets.useBrush}
                   />
                 </RegionBoundary>
               </Show>
-              <Show when={studioOpen()}>
-                <RegionBoundary name="The brush studio" onClose={closeStudio}>
+              <Show when={studio()}>
+                <RegionBoundary name="The brush studio" onClose={() => send({ type: 'closeBrushStudio' })}>
                   <BrushStudioDialog
                     class={styles.brushStudio}
                     session={session}
-                    editor={services.brushEditor}
+                    editor={session.brushSettings}
                     away={boardControls()?.carrying() ?? false}
                     hostRow={(setting, category) => {
                       const kind = brushSettingKind(setting.id);
@@ -480,10 +463,10 @@ export function LegoStudio(
                         onPlace={() => boardControls()?.place(penPressureKind, pressureCurveSpan)}
                       />
                     }
-                    startOnPen={studioOnPen()}
-                    measuring={penMeasuring()}
-                    onMeasuring={setPenMeasuring}
-                    onClose={closeStudio}
+                    startOnPen={studio()?.startOnPen ?? false}
+                    measuring={studio()?.measuring ?? false}
+                    onMeasuring={(measuring) => send({ type: 'setMeasuring', measuring })}
+                    onClose={() => send({ type: 'closeBrushStudio' })}
                   />
                 </RegionBoundary>
               </Show>
@@ -496,6 +479,11 @@ export function LegoStudio(
       </FaceBoardContext>
     </GridContext>
   );
+}
+
+/** The `data-lego-overlay` name the debug surface finds an open popup by. */
+function popupOverlay(open: Popup | undefined) {
+  return open?.kind === 'part' && open.partKind === 'action:file' ? 'fileMenu' : 'popup';
 }
 
 /** Whether the studio's pin hint was learned on this device: a setting was put on the board from the studio once. */

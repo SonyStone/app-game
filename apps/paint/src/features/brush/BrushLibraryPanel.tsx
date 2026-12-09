@@ -2,6 +2,7 @@ import type { Brush } from '@app-game/paint-core/brush';
 import { createSignal, For, Show } from 'solid-js';
 import { defaultPresetGroups, type BrushPreset, type PresetGroup } from '../brush-library';
 import { BrushAdvancedControls, BrushDailyControls } from './BrushPanel';
+import panelStyles from '../../shared/ui/ToolPanel.module.css';
 import styles from './BrushPanel.module.css';
 import type { EraserMode } from './createBrushTools';
 
@@ -50,7 +51,7 @@ export function BrushLibraryPanel(props: {
           <section>
             <fieldset class={styles.eraserMode}>
               <legend>Erase with</legend>
-              <label class={styles.check}>
+              <label class={panelStyles.check}>
                 <input
                   type="radio"
                   name="eraser-mode"
@@ -59,7 +60,7 @@ export function BrushLibraryPanel(props: {
                 />
                 The brush (Clear mode)
               </label>
-              <label class={styles.check}>
+              <label class={panelStyles.check}>
                 <input
                   type="radio"
                   name="eraser-mode"
@@ -69,7 +70,7 @@ export function BrushLibraryPanel(props: {
                 Its own eraser brush
               </label>
             </fieldset>
-            <p class={styles.panelNote}>
+            <p class={panelStyles.panelNote}>
               {eraser().mode === 'clear' && eraser().canClear
                 ? 'Choosing a brush below gives the eraser its own brush.'
                 : eraser().mode === 'clear'
@@ -122,7 +123,7 @@ export function BrushLibraryPanel(props: {
       </Show>
       <BrushDailyControls brush={props.brush} onChange={props.onChange} />
       <section>
-        <label class={styles.check}>
+        <label class={panelStyles.check}>
           <input
             type="checkbox"
             checked={props.sharedSize}
@@ -217,7 +218,7 @@ function PresetActions(props: {
             <legend>Save with the brush</legend>
             <For each={groupChoices}>
               {(choice) => (
-                <label class={styles.check}>
+                <label class={panelStyles.check}>
                   <input
                     type="checkbox"
                     checked={choice.group === 'tip' || groups().includes(choice.group)}

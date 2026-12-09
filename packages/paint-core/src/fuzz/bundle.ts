@@ -1,4 +1,5 @@
 import type { LayerTileHashes } from '../debugProtocol';
+import { parseIntentTape, type PaintIntentTape } from '../intentLog/tape';
 import type { GremlinAction, GremlinStrokeAction, GremlinViolation } from './gremlin';
 
 /** Version of the `actions` extension carried on {@link GremlinFailureBundle}. */
@@ -43,6 +44,8 @@ export type GremlinFailureBundle = {
   readonly startDocument?: string;
   /** Genuine Phase 0 `InputRecording` (`version: 1`) reproducing pointer input only via `readRecording` / `replayRecording`. */
   readonly recording: GremlinRecordingSnapshot;
+  /** Engine inputs captured from the failing run. Source actions still drive shrinking. */
+  readonly tape?: PaintIntentTape;
   /** Complete, lossless versioned gremlin action sequence (dispatches, engine switches, strokes, faults) replayed by `replayGremlinBundle`. */
   readonly actions: GremlinFailureActions;
 };
@@ -146,6 +149,7 @@ export type BuildFailureBundleOptions = {
   readonly violations: readonly GremlinViolation[];
   readonly shrinkSteps?: number;
   readonly diagnostics?: GremlinBundleDiagnostics;
+  readonly tape?: PaintIntentTape;
   /** Base64-encoded `.paint` starting document restored before replaying `sequence` or `recording`. */
   readonly startDocument?: string;
   /** Canvas origin in viewport CSS pixels (`canvas.getBoundingClientRect()`); defaults to `{ left: 0, top: 0 }`. */
@@ -173,6 +177,7 @@ export function buildFailureBundle(options: BuildFailureBundleOptions): GremlinF
     violations,
     shrinkSteps = 0,
     diagnostics = {},
+    tape,
     startDocument,
     canvasOffset = defaultCanvasOffset,
     canvasTarget = defaultCanvasTarget,
@@ -210,6 +215,7 @@ export function buildFailureBundle(options: BuildFailureBundleOptions): GremlinF
     pageErrors: diagnostics.pageErrors ? [...diagnostics.pageErrors] : [],
     consoleErrors: diagnostics.consoleErrors ? [...diagnostics.consoleErrors] : [],
     ...(startDocument !== undefined ? { startDocument } : {}),
+    ...(tape && { tape }),
     recording: {
       version: gremlinRecordingVersion,
       id,
@@ -254,6 +260,9 @@ export function parseFailureBundle(json: string): GremlinFailureBundle {
 
   if (parsed.startDocument !== undefined && typeof parsed.startDocument !== 'string') {
     throw new Error('Malformed gremlin failure bundle: startDocument must be a base64 string when present.');
+  }
+  if (parsed.tape !== undefined) {
+    parsed.tape = parseIntentTape(parsed.tape);
   }
 
   return parsed as unknown as GremlinFailureBundle;

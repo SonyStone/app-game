@@ -4,6 +4,7 @@ import { coverageReader, effectiveCoverage, isMaskTile, maskPixels, maskRgba, un
 import type { DocumentRect } from './layersInView';
 import { shownMask } from './layerTree';
 import { createPageWork, ObsoletePageError } from './pageWork';
+import { systemClock, type RuntimeClock } from './runtime/context';
 import { unpackTile, type TileData } from './tilePixels';
 import { createVirtualPages, MAX_LEVEL, type OverviewStorage } from './virtualPages';
 
@@ -42,10 +43,15 @@ export function createLayerThumbnailer(options: {
   encode?: (pixels: Uint8ClampedArray<ArrayBuffer>, width: number, height: number) => Promise<Blob>;
   /** Pause after the latest change before an update starts, in milliseconds; 400 by default. */
   delayMs?: number;
+  /** Supplies timers and the CPU budget clock. Defaults to the host clock. */
+  clock?: RuntimeClock;
 }) {
-  const { delayMs = 400, encode = encodeThumbnailPng } = options;
+  const { delayMs = 400, encode = encodeThumbnailPng, clock = systemClock } = options;
   // A smaller CPU slice than the renderer's: a pen-down arriving mid-update waits for at most one slice.
-  const work = createPageWork({ cpuMs: 2 });
+  const work = createPageWork({
+    cpuMs: 2, now: () => clock.now(),
+    wait: (delay) => new Promise<void>((resolve) => clock.setTimeout(resolve, delay))
+  });
   // Mask tiles enter the pyramid as opaque grey, their stored coverage; see `coverageImage`.
   const pages = createVirtualPages(
     async (data) => {
@@ -63,7 +69,7 @@ export function createLayerThumbnailer(options: {
   /** The signature of each layer's posted image, and the frame and layer order last posted. */
   const sent = new Map<string, string>();
   let sentLayout = '';
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timer: ReturnType<typeof clock.setTimeout> | undefined;
   /** Advances on every change, so an update that started earlier is abandoned. */
   let generation = 0;
   /** Something changed since the latest completed update. */
@@ -117,14 +123,14 @@ export function createLayerThumbnailer(options: {
       return;
     }
 
-    clearTimeout(timer);
-    timer = setTimeout(update, delayMs);
+    clock.clearTimeout(timer);
+    timer = clock.setTimeout(update, delayMs);
   }
 
   function stop() {
     generation++;
     dirty = false;
-    clearTimeout(timer);
+    clock.clearTimeout(timer);
     timer = undefined;
     rendered.clear();
     sent.clear();
@@ -141,7 +147,7 @@ export function createLayerThumbnailer(options: {
     }
 
     if (!options.idle()) {
-      timer = setTimeout(update, delayMs);
+      timer = clock.setTimeout(update, delayMs);
       return;
     }
 
@@ -162,7 +168,7 @@ export function createLayerThumbnailer(options: {
     } finally {
       running = false;
       if (dirty && size !== undefined && !disposed && timer === undefined) {
-        timer = setTimeout(update, delayMs);
+        timer = clock.setTimeout(update, delayMs);
       }
 
       resolveIdle();

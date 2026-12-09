@@ -4,7 +4,7 @@ import type { Result } from 'neverthrow';
 import { createEffect, createSignal, untrack } from 'solid-js';
 import { createImmediateSignal } from '../../shared/createImmediateSignal';
 import type { PaintError } from '../../shared/errors';
-import { paintBuild } from '../pwa/buildInfo';
+import { paintBuild } from '../pwa';
 import {
   abbreviate,
   readEnvironment,

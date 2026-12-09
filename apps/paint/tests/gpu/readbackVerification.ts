@@ -3,7 +3,7 @@ import { defaultBrush, TILE_SIZE } from '@app-game/paint-core/brush';
 import { defaultCamera } from '@app-game/paint-core/camera';
 import { createDocument, type TileChange } from '@app-game/paint-core/document';
 import { TILE_BYTES, unpackTile } from '@app-game/paint-core/tilePixels';
-import { createReadbackQueue } from '@app-game/paint-core/gpu/readbackQueue';
+import { createReadbackQueue } from '@app-game/paint-core/testing/gpu/readbackQueue';
 import { createPaintRenderer } from '@app-game/paint-core/gpu/renderer';
 import { until, within } from '../waits';
 

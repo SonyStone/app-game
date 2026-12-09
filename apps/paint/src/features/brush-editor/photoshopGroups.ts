@@ -1,6 +1,6 @@
 import type { BrushFormValues } from '@app-game/abr-brush/form';
 import { featureFields, settingGroups, type SettingField } from '@app-game/abr-brush/settings-fields';
-import { patchFormValues } from '../brush-library/documentSettings';
+import { patchFormValues } from '../brush-library';
 import type { BrushView } from './brushView';
 import type { BrushCategory, BrushSetting } from './schema';
 

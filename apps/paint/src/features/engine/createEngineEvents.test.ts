@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { defaultCamera } from '@app-game/paint-core/camera';
+import { emptySummary } from '@app-game/paint-core/selectionMask';
 import { createDocument } from '@app-game/paint-core/document';
 import type { StateEvent, TelemetryEvent } from '@app-game/paint-core/protocol';
 import { createRoot, flush } from 'solid-js';
@@ -91,6 +92,30 @@ it('classifies runtime errors and forwards only foreground failures to the conne
   expect(lifecycle.runtimeError.mock.calls).toEqual([[false], [true]]);
 });
 
+it('delivers selection, replacement resets and frame timing until the subscribing owner disposes', () => {
+  const { events, receive } = setup();
+  const selection = vi.fn();
+  const frame = vi.fn();
+  const unsubscribe = createRoot((stop) => {
+    events.on('selection', selection);
+    events.on('frame', frame);
+    return stop;
+  });
+  const selected = { type: 'selection', selection: emptySummary, hasClipboard: true } as const;
+  const timing = { type: 'frame', renderMs: 2, queueWaitMs: 5 } as const;
+  receive(selected);
+  receive(timing);
+  events.resetForReplacement();
+  expect(selection.mock.calls).toEqual([[selected], [{ ...selected, hasClipboard: false }]]);
+  expect(frame.mock.calls).toEqual([[timing]]);
+
+  unsubscribe();
+  events.resetSelection();
+  receive(timing);
+  expect(selection).toHaveBeenCalledTimes(2);
+  expect(frame).toHaveBeenCalledOnce();
+});
+
 function setup() {
   return createRoot((stop) => {
     dispose = stop;
@@ -98,8 +123,7 @@ function setup() {
     const events = createEngineEvents(
       {
         settings: { debug: () => false, liveTail: () => false, adaptiveQuality: () => false },
-        onError,
-        onSelection: vi.fn()
+        onError
       },
       undefined,
       vi.fn()

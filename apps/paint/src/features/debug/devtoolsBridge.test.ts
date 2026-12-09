@@ -88,13 +88,31 @@ it('writes a private credential and rejects unauthenticated or foreign-origin up
   expect(() => statSync(file)).toThrow();
 });
 
-async function startBridge() {
+it('drops a client socket that stops answering pings, and keeps one that answers', async () => {
+  const bridge = await startBridge({ clientPingMs: 40 });
+  const credential = JSON.parse(readFileSync(devtoolsCredentialPath(bridge.port), 'utf8')) as { token: string; instance: string };
+  const protocols = [`${devtoolsClientProtocolPrefix}${credential.token}`, `${devtoolsInstanceProtocolPrefix}${credential.instance}`];
+  const responsive = new WebSocket(socketUrl(bridge.port), protocols);
+  const hung = new WebSocket(socketUrl(bridge.port), protocols, { autoPong: false });
+  const tab = new WebSocket(socketUrl(bridge.port), { origin: `http://127.0.0.1:${bridge.port}`, autoPong: false });
+  await Promise.all([opened(responsive), opened(hung), opened(tab)]);
+  tab.send(JSON.stringify({ type: 'tab.hello', sessionId: 'tab-1', url: `http://127.0.0.1:${bridge.port}/`, title: 'Paint' }));
+  await delay(300);
+
+  expect(hung.readyState).toBe(WebSocket.CLOSED);
+  expect(responsive.readyState).toBe(WebSocket.OPEN);
+  expect(tab.readyState).toBe(WebSocket.OPEN);
+  responsive.close();
+  tab.close();
+});
+
+async function startBridge(options: Parameters<typeof devtoolsBridge>[0] = {}) {
   const httpServer = createServer();
   await new Promise<void>((resolve) => {
     httpServer.listen(0, '127.0.0.1', () => resolve());
   });
   const address = httpServer.address() as AddressInfo;
-  configureBridge(devtoolsBridge(), {
+  configureBridge(devtoolsBridge(options), {
     httpServer,
     config: {
       logger: { info() {}, warn() {}, error(message: string) { throw new Error(message); } },

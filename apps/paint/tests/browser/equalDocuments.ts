@@ -1,4 +1,4 @@
-import { readPaintFile } from '@app-game/paint-core/paintFile';
+import { readPaintFile } from '@app-game/paint-core/testing/paintFile';
 import { unpackTile } from '@app-game/paint-core/tilePixels';
 
 /** Undo may change PSD edit timestamps and tile insertion order. Compare drawing state and pixels by tile key. */

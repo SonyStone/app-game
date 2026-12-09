@@ -1,5 +1,5 @@
 import { createSignal, For, onCleanup, Show } from 'solid-js';
-import { SketchIcon, type SketchIconName } from '@app-game/paint/shared/ui/SketchIcon.tsx';
+import { SketchIcon, type SketchIconName } from '@app-game/paint/shared/ui/SketchIcon';
 import type { Point } from '../../kit/createSketchCanvas';
 import type { Studio } from '../../kit/createStudio';
 import type { NavigationKind } from '../../kit/navigationDrag';

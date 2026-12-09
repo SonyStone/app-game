@@ -1,6 +1,6 @@
 import type { ObserverCommand, ObserverEvent } from '../protocol';
 import type { Brush, Sample } from '../brush';
-import type { Camera } from '../camera';
+import type { Camera, ViewSize } from '../camera';
 import type { createDocument, Layer, TileChange } from '../document';
 import type { createPaintRenderer } from '../gpu/renderer';
 import type { StrokeProcessor, StrokeProcessorFactory } from '../strokeProcessors';
@@ -8,6 +8,7 @@ import type { createTileStore } from '../tileStore';
 import type { BrushResourceReader, BrushResourcesFactory } from '@app-game/abr-paint/resources';
 import type { DocumentEdit } from './documentEdit';
 import type { DocumentFeature } from './documentFeature';
+import type { RuntimeClock } from '../runtime/context';
 
 /** Raster document operations shared by tools, persistence, history and selection. */
 export type PaintDocument = ReturnType<typeof createDocument>;
@@ -15,6 +16,23 @@ export type PaintDocument = ReturnType<typeof createDocument>;
 export type PaintRenderer = Awaited<ReturnType<typeof createPaintRenderer>>;
 /** Renderer creation is scoped to a runtime/device lifetime, never to an individual target or stroke. */
 export type RendererFactory = typeof createPaintRenderer;
+/**
+ * The part of the renderer a brush engine borrows for one stroke or idle command: the five stroke operations, plus
+ * the committed-pixel read and Mixer services of canvas-sampling tools. Residency, targets, viewport and frame
+ * composition stay with the runtime, which also clips the stroke to the selection and picks its LOD before contact.
+ */
+export type BrushStrokeRenderer = Pick<
+  PaintRenderer,
+  | 'begin'
+  | 'paint'
+  | 'preview'
+  | 'finish'
+  | 'cancel'
+  | 'supportsPaintRound'
+  | 'readCommittedPixel'
+  | 'mixerCommand'
+  | 'loadMixerFromCanvas'
+>;
 
 /** Immutable tile versions plus atomic checkpoints. Adapters must preserve undo references during collect,
  * reading its `live` callback when collection actually runs rather than when it is requested.
@@ -22,6 +40,8 @@ export type RendererFactory = typeof createPaintRenderer;
  * Replication requires a separate ordered document-operation protocol, not just a storage adapter.
  */
 export type PaintStorage = Omit<TileStore, 'folder'> & {
+  /** Memory checkpoints support reopening within the adapter's lifetime. Other adapters persist checkpoints by default. */
+  durability?: 'memory' | 'persistent';
   /** Keeping the drawing in a folder on disk, where the storage supports it; see the tile store's `folder`. */
   folder?: TileStore['folder'];
 };
@@ -69,7 +89,7 @@ export type BrushEngine = ((context: {
    */
   seed?: number;
   processor: StrokeProcessor;
-  renderer: PaintRenderer;
+  renderer: BrushStrokeRenderer;
 }) => BrushSession) & {
   /** Optional idle tool action. Ordered with strokes; must not modify document pixels or history. */
   command?: (context: BrushCommandContext) => void | Promise<void>;
@@ -80,7 +100,8 @@ export type BrushCommandContext = Omit<Parameters<BrushEngine>[0], 'processor'> 
 
 /** Explicit dependencies of the ordered runtime. Engines resolve at pen-down or for an idle command. */
 export type PaintModules = {
-  document: () => PaintDocument;
+  /** Constructs the document. Pass the allocator through to preserve new layer and mask IDs during replay. */
+  document: (options: { allocateId: () => string }) => PaintDocument;
   /** Creates the runtime-owned decoded brush cache, independent of document storage. */
   resources: BrushResourcesFactory;
   storage: StorageFactory;
@@ -99,10 +120,30 @@ export type PaintModules = {
   edits: readonly DocumentEdit[];
 };
 
+/** Checks each module namespace before any runtime resources are opened. */
+export function validatePaintModules(modules: Pick<PaintModules, 'features' | 'edits' | 'observers'>) {
+  for (const list of [modules.features, modules.edits, modules.observers ?? []]) {
+    const ids = list.map((module) => module.id);
+    if (new Set(ids).size !== ids.length) {
+      throw new Error('Document feature and edit IDs must be unique.');
+    }
+  }
+}
+
+/** Presentation target at the time it is assigned. The runtime snapshots its camera and size. */
+export type CanvasTargetValue = {
+  canvas: HTMLCanvasElement | OffscreenCanvas;
+  camera: Camera;
+  size: ViewSize;
+  dpr: number;
+};
+
 /** Derived document views run between edits, without writing history or checkpoints. */
 export type DocumentObserver = {
   id: ObserverCommand['type'];
   open(context: {
+    /** Schedules observer work on the owning runtime's clock. */
+    clock: RuntimeClock;
     document: Pick<PaintDocument, 'layers' | 'nodes'>;
     storage: () => Pick<PaintStorage, 'read' | 'overviews'>;
     idle: () => boolean;

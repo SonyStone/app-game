@@ -1,28 +1,31 @@
-import type { PaintRuntimeCommand } from '@app-game/paint-core/protocol';
+import type { PaintInputEnvelope, PaintRuntimeCommand } from '@app-game/paint-core/protocol';
 import { ok, Result } from 'neverthrow';
 import { engineError } from '../../shared/errors';
-import type { EngineCommand, EngineHandlers, EngineInit, PaintTransport } from './openPaintTransport';
-import { notifyPaintCanvas } from './paintCanvasUpdates';
-import type { createStudioRuntime } from './StudioApplication';
+import type { EngineCommand, EngineHandlers, EngineInit, PaintTransport, PaintWireClient } from './openPaintTransport';
+import { notifyPaintCanvas } from '../../shared/paintCanvasUpdates';
+import type { createStudioRuntime } from './studioRuntime';
 
 /**
  * Runs the Studio engine on the main thread, drawing into the DOM canvas without a Worker or OffscreenCanvas. The
  * engine module loads on demand, so commands posted before it loads, including `init`, are queued in order. Messages
  * are cloned in both directions, as at a worker boundary, so UI and document state never alias.
  */
-export function openLocalEngine(canvas: HTMLCanvasElement, init: EngineInit, handlers: EngineHandlers): PaintTransport {
+export function openLocalEngine(
+  canvas: HTMLCanvasElement, init: EngineInit, handlers: EngineHandlers, wire: PaintWireClient
+): PaintTransport {
   let runtime: ReturnType<typeof createStudioRuntime> | undefined;
   let closed = false;
-  const queued: PaintRuntimeCommand[] = [];
+  const queued: PaintInputEnvelope[] = [];
   deliver({ type: 'init', canvas, ...structuredClone(init) });
   // `catch` also reports a runtime that throws while starting, not only a module that fails to load.
-  void import('./StudioApplication').then(start).catch((cause: unknown) => {
+  void import('./studioRuntime').then(start).catch((cause: unknown) => {
     if (!closed) {
       handlers.error({ kind: 'create', cause });
     }
   });
 
   return {
+    generation: wire.generation,
     post(command: EngineCommand) {
       if (closed) {
         return ok();
@@ -36,21 +39,21 @@ export function openLocalEngine(canvas: HTMLCanvasElement, init: EngineInit, han
     close
   };
 
-  function start({ createStudioRuntime }: typeof import('./StudioApplication')) {
+  function start({ createStudioRuntime }: typeof import('./studioRuntime')) {
     if (closed) {
       return;
     }
 
-    const started = createStudioRuntime(postEvent, close, notifyPresentedCanvas);
+    const started = createStudioRuntime(() => {}, close, notifyPresentedCanvas, {
+      postEnvelope(event) {
+        if (!closed) {
+          wire.receive(structuredClone(event));
+        }
+      }
+    });
     runtime = started;
     for (const command of queued.splice(0)) {
-      started.send(command);
-    }
-  }
-
-  function postEvent(event: Parameters<EngineHandlers['message']>[0]) {
-    if (!closed) {
-      handlers.message(structuredClone(event));
+      started.receive(command);
     }
   }
 
@@ -68,10 +71,11 @@ export function openLocalEngine(canvas: HTMLCanvasElement, init: EngineInit, han
   }
 
   function deliver(command: PaintRuntimeCommand) {
+    const message = wire.encode(command);
     if (runtime) {
-      runtime.send(command);
+      runtime.receive(message);
     } else {
-      queued.push(command);
+      queued.push(message);
     }
   }
 

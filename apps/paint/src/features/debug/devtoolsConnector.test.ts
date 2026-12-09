@@ -2,6 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { PaintDebugApi } from './paintDebug';
 import { answerDevtoolsCall, connectPaintDevtools, devtoolsHostPollMs } from './devtoolsConnector';
+import { paintFrameBreadcrumbsEnabled } from './paintBreadcrumbs';
 
 class FakeSocket extends EventTarget {
   static OPEN = 1;
@@ -70,18 +71,40 @@ it('does not register until a Paint debug host exists, and ignores a copied sess
   expect(again.sessionId).toBe(hello.sessionId);
 });
 
-it('drops the socket when the debug host is removed', async () => {
+it('makes frame breadcrumbs follow the attached DevTools clients and drops the socket when the debug host is removed', async () => {
   vi.stubGlobal('WebSocket', FakeSocket);
   vi.useFakeTimers();
   window.__paintDebug = {} as PaintDebugApi;
   connectPaintDevtools();
   await flush();
   expect(sockets).toHaveLength(1);
+  expect(paintFrameBreadcrumbsEnabled()).toBe(false);
+  const tell = (message: object) => {
+    sockets[0]!.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(message) }));
+    return flush();
+  };
+  await tell({ type: 'bridge.registered', clients: 0 });
+  expect(paintFrameBreadcrumbsEnabled()).toBe(false);
+  await tell({ type: 'bridge.clients', clients: 1 });
+  expect(paintFrameBreadcrumbsEnabled()).toBe(true);
+  await tell({ type: 'bridge.clients', clients: 0 });
+  expect(paintFrameBreadcrumbsEnabled()).toBe(false);
+  await tell({ type: 'bridge.clients', clients: 2 });
+  expect(paintFrameBreadcrumbsEnabled()).toBe(true);
 
   delete window.__paintDebug;
   await vi.advanceTimersByTimeAsync(devtoolsHostPollMs);
   expect(sockets[0]!.readyState).toBe(FakeSocket.CLOSED);
   expect(sockets).toHaveLength(1);
+  expect(paintFrameBreadcrumbsEnabled()).toBe(false);
+  vi.stubGlobal('__paintBreadcrumbSink', vi.fn());
+  expect(paintFrameBreadcrumbsEnabled()).toBe(true);
+});
+
+it('returns a structured unavailable error when a tab has no LEGO debug host', async () => {
+  vi.stubGlobal('__paintLegoDebug', undefined);
+  const call = { type: 'bridge.call', id: 'ui', method: 'getUiState' };
+  expect(JSON.parse((await answerDevtoolsCall(undefined, call))!)).toMatchObject({ ok: false, code: 'unavailable' });
 });
 
 it('does not log a rejected handshake more than once per reconnect', async () => {

@@ -95,7 +95,7 @@ const sheets = [
   'FileMenu',
   'PartsShowcase',
   'PartsTray',
-  'layersPrototype/LayersPrototype'
+  'layers/LayersStrip'
 ];
 
 it('leaves no fixed corner radius in the LEGO stylesheets but circles and pills', () => {

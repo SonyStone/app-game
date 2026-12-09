@@ -1,3 +1,4 @@
+import type { Point } from '@app-game/paint-core/camera';
 import { symmetryFeature } from '@app-game/paint-core/composition/symmetryFeature';
 import type { PaintCommand } from '@app-game/paint-core/protocol';
 import { defaultPaintSymmetry, type PaintSymmetry } from '@app-game/paint-core/symmetry';
@@ -5,8 +6,8 @@ import { createSignal, latest, type Accessor } from 'solid-js';
 
 /**
  * The UI half of the paint symmetry feature: guides and mirrored stroke copies, whose engine half is `symmetryFeature`
- * in the drawing engine's recipe. It resets to the symmetry of a document the engine loads, and otherwise changes
- * only through `update`. Must be created within a Solid owner.
+ * in the drawing engine's recipe. It resets to the symmetry of a document the engine loads. Must be created within
+ * a Solid owner.
  */
 export function createSymmetry(options: {
   /** Feature data of the loaded document; without symmetry data the current settings stay. */
@@ -18,22 +19,54 @@ export function createSymmetry(options: {
   const [symmetry, setSymmetry] = createSignal<PaintSymmetry>(
     (previous) => symmetryFeature.read(options.restored()) ?? previous ?? defaultPaintSymmetry()
   );
+  let lastEnabledMode: Exclude<PaintSymmetry['mode'], 'off'> = 'vertical';
 
   return {
     symmetry,
-    /**
-     * Validates and applies new settings; they are saved with the document but are not an undo step. Returns false,
-     * leaving the guide unchanged, while document commands are suspended.
-     */
-    update(settings: PaintSymmetry): boolean {
-      if (!latest(options.canUpdate)) {
-        return false;
+    update,
+    setMode,
+    /** Enables the remembered mode at the view center, or remembers the current mode and turns it off. */
+    toggle(viewCenter: Point): boolean {
+      const mode = latest(symmetry).mode;
+      if (mode !== 'off' && latest(options.canUpdate)) {
+        lastEnabledMode = mode;
       }
 
-      const command = symmetryFeature.command(settings);
-      setSymmetry(command.command);
-      options.send(command);
-      return true;
+      return setMode(mode === 'off' ? lastEnabledMode : 'off', viewCenter);
     }
   };
+
+  /** Changes modes, recenters when currently off, and remembers accepted non-off selections. */
+  function setMode(mode: PaintSymmetry['mode'], viewCenter: Point): boolean {
+    const current = latest(symmetry);
+    const center = current.mode === 'off' ? viewCenter : current;
+    const accepted = update({
+      ...current,
+      x: center.x,
+      y: center.y,
+      mode,
+      segments: mode === 'mandala' ? Math.max(3, Math.min(10, current.segments)) : current.segments
+    });
+
+    if (accepted && mode !== 'off') {
+      lastEnabledMode = mode;
+    }
+
+    return accepted;
+  }
+
+  /**
+   * Validates and saves settings with the document without creating an undo step. Returns false when document
+   * commands are suspended. Only mode selection and toggling change the remembered mode.
+   */
+  function update(settings: PaintSymmetry): boolean {
+    if (!latest(options.canUpdate)) {
+      return false;
+    }
+
+    const command = symmetryFeature.command(settings);
+    setSymmetry(command.command);
+    options.send(command);
+    return true;
+  }
 }

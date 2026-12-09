@@ -3,12 +3,15 @@ import { defaultCamera } from '@app-game/paint-core/camera';
 import { render } from '@solidjs/web';
 import { flush, Show, createSignal } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { FaceMode } from '../../features/developer/createDeveloperSettings';
+import type { FaceMode } from '../../features/developer';
 import { createFaceBoard, FaceBoardContext, GpuFace } from './GpuFace';
 import styles from './LegoStudio.module.css';
 
 const update = vi.hoisted(() => vi.fn());
-vi.mock('../../features/gpu-faces/createFaceHost', () => ({ createFaceHost: () => ({ update }) }));
+vi.mock('../../features/gpu-faces', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../features/gpu-faces')>()),
+  createFaceHost: () => ({ update })
+}));
 
 afterEach(() => {
   document.body.replaceChildren();
@@ -116,6 +119,51 @@ it('omits overlay faces on overlap with chrome or a higher plate, including poin
       expect(update.mock.lastCall?.[0].get(host).faces).toHaveLength(1);
       occluder.remove();
     }
+  } finally {
+    dispose();
+  }
+});
+
+it('does no face work in DOM mode: no anchor, observer, frame or host update, however often it is invalidated', () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const { frames, resize, intersection } = stubLayoutObservers();
+  const observers = vi.fn();
+  vi.stubGlobal('ResizeObserver', observers);
+  vi.stubGlobal('IntersectionObserver', observers);
+  let board!: ReturnType<typeof createFaceBoard>;
+  const dispose = render(() => {
+    const [faceMode] = createSignal<FaceMode>('dom');
+    const [canvas] = createSignal<HTMLCanvasElement>();
+    board = createFaceBoard({
+      developer: { faceMode, setFaceMode: vi.fn() },
+      canvas,
+      camera: { current: defaultCamera },
+      size: () => ({ width: 200, height: 100 }),
+      engine: { mode: () => 'worker' as const, switching: () => false, send: vi.fn() },
+      setWorkerEnabled: vi.fn()
+    });
+    return (
+      <FaceBoardContext value={board}>
+        <GpuFace recipe="studio.swatch" data="#d03060" />
+      </FaceBoardContext>
+    );
+  }, host);
+
+  try {
+    flush();
+    for (let transition = 0; transition < 5; transition++) {
+      board.invalidate();
+    }
+
+    flush();
+    expect(board.enabled()).toBe(false);
+    expect(host.querySelector('[data-gpu-face]')).toBeNull();
+    expect(frames.size).toBe(0);
+    expect(observers).not.toHaveBeenCalled();
+    expect(resize.observe).not.toHaveBeenCalled();
+    expect(intersection.observe).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
   } finally {
     dispose();
   }

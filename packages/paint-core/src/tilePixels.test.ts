@@ -128,7 +128,8 @@ describe('lossless sparse tiles', () => {
     }
     expect(() => unpackTile(new Uint8Array(8))).toThrow();
   });
-  it('commits a single 2048-tile doodle with undo, redo and portable persistence', () => {
+  // Packs and persists 2048 tiles: about 1 s alone, several seconds when the CPU-bound suites run in parallel.
+  it('commits a single 2048-tile doodle with undo, redo and portable persistence', { timeout: 30_000 }, () => {
     const doc = createDocument();
     const pixels = packTile(diagonal());
     doc.commit(

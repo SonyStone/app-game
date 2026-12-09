@@ -2,6 +2,7 @@ import { createDocument } from '@app-game/paint-core/document';
 import type {
   CheckpointedEvent,
   EditReceipt,
+  PaintConnectionEvent,
   PaintEvent,
   SelectionEvent,
   StateEvent,
@@ -9,11 +10,11 @@ import type {
 } from '@app-game/paint-core/protocol';
 import { emptySummary } from '@app-game/paint-core/selectionMask';
 import { gpuError } from '@app-game/solid-gpu/errors';
-import { createEventBus } from '@solid-primitives/event-bus';
+import { createEmitter, createEventBus } from '@solid-primitives/event-bus';
 import { createMemo, createSignal, latest, onSettled } from 'solid-js';
 import { downloadBlob } from '../../shared/downloadBlob';
 import { engineError, type PaintError } from '../../shared/errors';
-import { ring } from '../debug/paintTrace';
+import { ring } from '../../shared/ring';
 import type { EngineDebugObserver, EnginePaging, MaskView, RestoredView, createPaintEngine } from './createPaintEngine';
 
 /**
@@ -21,10 +22,15 @@ import type { EngineDebugObserver, EnginePaging, MaskView, RestoredView, createP
  * events even during graceful disposal. The connection decides which events can still update editor state.
  */
 export function createEngineEvents(
-  options: Pick<Parameters<typeof createPaintEngine>[0], 'settings' | 'onError' | 'onSelection' | 'frames' | 'observers' | 'save'>,
+  options: Pick<Parameters<typeof createPaintEngine>[0], 'settings' | 'onError' | 'observers' | 'save'>,
   debug: EngineDebugObserver | undefined,
-  receiveRpc: (requestId: string, result: RpcResult) => void
+  receiveRpc: (requestId: string, result: RpcResult) => void,
+  receivePreview?: (requestId: string, opId: number) => void
 ) {
+  const lifecycleEvents = createEmitter<{
+    selection: SelectionEvent;
+    frame: Extract<PaintEvent, { type: 'frame' }>;
+  }>();
   const receipts = debug ? ring<EditReceipt>(100) : undefined;
   const receiptEvents = createEventBus<EditReceipt>();
   const [state, setState] = createSignal(createDocument().state());
@@ -70,6 +76,7 @@ export function createEngineEvents(
 
   return {
     receipts,
+    on: lifecycleEvents.on,
     onReceipt: receiptEvents.listen,
     state,
     saveState,
@@ -103,16 +110,24 @@ export function createEngineEvents(
     let firstState = true;
     return receive;
 
-    function receive(event: PaintEvent) {
+    function receive(event: PaintConnectionEvent) {
       if (receiveReply(event)) {
         return;
       }
 
       switch (event.type) {
         case 'receipt':
-          receiptEvents.emit(event.receipt);
+          if ('receipt' in event) {
+            receiptEvents.emit(event.receipt);
+          } else {
+            const { lifecycle } = event;
+            if (lifecycle.milestone === 'accepted' && lifecycle.preview && lifecycle.requestId !== undefined) {
+              receivePreview?.(lifecycle.requestId, lifecycle.opId);
+            }
+          }
           break;
         case 'debug-progress':
+        case 'ingress-warning':
           break;
         case 'checkpointed':
           lifecycle.checkpointed(event);
@@ -121,7 +136,7 @@ export function createEngineEvents(
           lifecycle.disposed();
           break;
         case 'selection':
-          options.onSelection(event);
+          lifecycleEvents.emit('selection', event);
           break;
         case 'storage-lock':
           lifecycle.storageLock(event.state);
@@ -150,7 +165,7 @@ export function createEngineEvents(
           (options.save ?? downloadBlob)(event.blob, event.name);
           break;
         case 'frame':
-          options.frames?.receive(event);
+          lifecycleEvents.emit('frame', event);
           break;
         default:
           for (const observer of options.observers ?? []) {
@@ -191,12 +206,12 @@ export function createEngineEvents(
   }
 
   /** Records events before checking the transport's phase, including its final receipts while closing. */
-  function observe(event: PaintEvent) {
-    if (event.type === 'receipt') {
+  function observe(event: PaintConnectionEvent, generation: number) {
+    if (event.type === 'receipt' && 'receipt' in event) {
       receipts?.push(event.receipt);
     }
 
-    debug?.event(event);
+    debug?.event(event, generation);
   }
 
   /** Clears transient state owned by a switch's retired engine. */
@@ -212,7 +227,7 @@ export function createEngineEvents(
 
   /** Clears selection and clipboard state when the drawing engine is replaced or stops. */
   function resetSelection() {
-    options.onSelection(emptySelection);
+    lifecycleEvents.emit('selection', emptySelection);
   }
 
   /** Releases the reported transaction when its engine can no longer complete it. */
@@ -246,7 +261,7 @@ export function createEngineEvents(
   }
 
   /** Routes protocol replies to the RPC client; returns true when the event was consumed as a reply. */
-  function receiveReply(event: PaintEvent): event is RpcReplyEvent {
+  function receiveReply(event: PaintConnectionEvent): event is RpcReplyEvent {
     if (event.type === 'edited') {
       receiveRpc(event.requestId, event.result.ok
         ? { ok: true, value: { reply: event.result.value, previewOpId: event.previewOpId } }

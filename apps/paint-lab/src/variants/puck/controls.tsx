@@ -2,7 +2,7 @@ import type { JSX } from '@solidjs/web';
 import { createSignal, For } from 'solid-js';
 import css from './cluster.module.css';
 import { placed, type Box } from './layout';
-import { pressHandlers, type Press } from '@app-game/paint/shared/ui/pressHandlers.ts';
+import { pressHandlers, type Press } from '@app-game/paint/shared/ui/pressHandlers';
 import { formatValue, fractionOf, stepPreset, valueAt, type NumberSetting } from './values';
 
 /**

@@ -1,4 +1,6 @@
-import { createEffect, For, onCleanup, Show, useContext } from 'solid-js';
+import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
+import { createEffect, createSignal, For, onSettled, Show, useContext } from 'solid-js';
+import { isViewMeasured } from '../../features/camera';
 import type { PaintSession } from '../../features/session';
 import type { Span } from './board';
 import { BoardSelectionOverlay, DiscardCapsule, EditBar } from './boardView/BoardEditChrome';
@@ -78,12 +80,58 @@ export function BoardView(props: {
     }
   );
 
-  props.ref?.({
-    lift: interaction.liftExternalPart,
-    place: interaction.placeExternalPart,
-    carrying: () => interaction.lifted()?.carried === true
+  // Laid out from the unmeasured stage, docked parts take placeholder sizes: the board stays hidden then, and its
+  // parts slide and resize with transitions only from the frame after its first measured one, which so shows them
+  // where they belong instead of growing into place (see `data-view` in LegoStudio.module.css).
+  const measured = () => isViewMeasured(props.session.size());
+  const [settled, setSettled] = createSignal(false);
+  createEffect(measured, (ready) => {
+    if (!ready) {
+      setSettled(false);
+      return;
+    }
+
+    // The first frame is styled with transitions off; the second turns them on with nothing left to animate.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => setSettled(true));
+    });
+    return () => cancelAnimationFrame(frame);
   });
-  onCleanup(() => props.ref?.(undefined));
+  const viewState = () => (!measured() ? 'unmeasured' : settled() ? undefined : 'settling');
+
+  const openLooksPopup = () => {
+    const id = interaction.sizable()?.part.id;
+    const scope = paintDebugEnabled ? interaction.debug?.layer() : undefined;
+    const element = id
+      ? ((scope ?? document).querySelector(`[data-part="${CSS.escape(id)}"]`) ??
+        document.querySelector(`[data-part="${CSS.escape(id)}"]`))
+      : undefined;
+    if (id && element && interaction.canChooseLooks()) {
+      props.onPopup(element, { kind: 'looks', id });
+      return true;
+    }
+
+    return false;
+  };
+
+  // Handed out once the board has settled, not while it renders: the host keeps the controls in a signal.
+  onSettled(() => {
+    props.ref?.({
+      lift: interaction.liftExternalPart,
+      place: interaction.placeExternalPart,
+      carrying: () => interaction.lifted()?.carried === true,
+      ...(paintDebugEnabled && interaction.debug
+        ? {
+            debug: {
+              ...interaction.debug,
+              openLooksPopup
+            }
+          }
+        : {})
+    });
+
+    return () => props.ref?.(undefined);
+  });
 
   const discardDrag = () => {
     const lifted = interaction.lifted();
@@ -99,19 +147,12 @@ export function BoardView(props: {
     return undefined;
   };
 
-  const openLooksPopup = () => {
-    const id = interaction.sizable()?.part.id;
-    const element = id ? document.querySelector(`[data-part="${CSS.escape(id)}"]`) : undefined;
-    if (id && element) {
-      props.onPopup(element, { kind: 'looks', id });
-    }
-  };
-
   return (
     <>
       <div
         ref={interaction.setLayer}
         class={styles.board}
+        data-view={viewState()}
         data-editing={props.editing ? '' : undefined}
         data-carrying={interaction.lifted()?.carried ? '' : undefined}
       >
@@ -267,4 +308,12 @@ export type BoardControls = {
   place: (kind: string, span?: Span) => void;
   /** Whether a lifted part is being carried, having moved off where it was pressed; reactive. */
   carrying: () => boolean;
+  /** Dev-only live board inspection accessors and reducer dispatch; omitted in production builds. */
+  debug?: BoardDebugBridge;
+};
+
+/** Dev-only live accessors into `createBoardInteraction`, reading existing state without duplicating signals. */
+export type BoardDebugBridge = NonNullable<ReturnType<typeof createBoardInteraction>['debug']> & {
+  /** Opens the Look chooser popup for the single selected look-capable part, matching `SelectionBar`'s Look button. */
+  openLooksPopup: () => boolean;
 };

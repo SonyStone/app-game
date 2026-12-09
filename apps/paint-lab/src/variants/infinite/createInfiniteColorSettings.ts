@@ -1,5 +1,5 @@
 import type { OrbChip, OrbLights, OrbPoint } from '../../features/lighting-orb';
-import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSignal.ts';
+import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSignal';
 import { infinitePalettes } from './palettes';
 
 /**

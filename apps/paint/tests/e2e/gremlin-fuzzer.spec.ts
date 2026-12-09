@@ -18,7 +18,7 @@ import {
   type GremlinStrokeOutcome,
   type GremlinTarget,
   type GremlinTargetState
-} from '@app-game/paint-core/fuzz/index';
+} from '@app-game/paint-core/testing/fuzz';
 import { writeArchive } from '@app-game/paint-core/paintbrush/archive';
 import { assetId, encodePng } from '@app-game/paint-core/paintbrush/asset';
 import { TILE_BYTES } from '@app-game/paint-core/tilePixels';
@@ -28,11 +28,59 @@ import { prepareRecordingReplay, readRecording } from './support/recordingReplay
 
 const gremlinSeeds = [1001, 2002] as const;
 
+test('a multi-chunk sampled ABR stroke replays from a warmed brush cache', async ({ paint }) => {
+  await paint.goto('worker');
+  const { presets } = await setupBrowserEngines(paint);
+  const result = await paint.page.evaluate(async (preset) => {
+    const debug = window.__paintDebug!;
+    await debug.dispatch('brush.choosePreset', { id: preset });
+    const { width, height } = debug.getState().canvas;
+    const stroke = (y: number) => debug.synthStroke({ points: Array.from({ length: 65 }, (_, index) => ({
+      x: width / 2 - 120 + index * 4, y, time: index * 3, pressure: 0.8
+    })) });
+    // Warm the sampled tip before starting so replay must restore the cache from the baseline.
+    await stroke(height / 2 - 40);
+    await debug.startIntents();
+    await stroke(height / 2);
+    await debug.waitSettled();
+    const receipt = debug.getLastReceipt();
+    const hash = await debug.getDocumentHash();
+    const tape = await debug.exportIntents();
+    const replay = await debug.replayIntents(tape);
+    return { tape, hash, replay: replay.documentHash, solver: receipt?.stroke?.solverId };
+  }, presets.abr);
+  expect(result.solver).toBe('abr');
+  expect(result.tape.header.progress?.length).toBeGreaterThan(0);
+  const sampleInputs = new Set<number>();
+  const batchSizes: number[] = [];
+  let waitingSamples = 0;
+  for (const entry of result.tape.body) {
+    if (entry.kind === 'input' && entry.message && typeof entry.message === 'object' &&
+        'type' in entry.message && entry.message.type === 'samples' &&
+        'samples' in entry.message && Array.isArray(entry.message.samples)) {
+      sampleInputs.add(entry.seq);
+      waitingSamples += entry.message.samples.length;
+    } else if (entry.kind === 'dispatch' && sampleInputs.has(entry.seq)) {
+      batchSizes.push(waitingSamples);
+      waitingSamples = 0;
+    }
+  }
+  expect(Math.max(...batchSizes)).toBeGreaterThan(16);
+  expect(result.tape.body).toEqual(expect.arrayContaining([expect.objectContaining({
+    kind: 'input', message: expect.objectContaining({ type: 'begin', lod: expect.any(Number) })
+  })]));
+  expect(result.replay).toBe(result.hash);
+});
+
 for (const seed of gremlinSeeds) {
-  test(`gremlin fuzzer preserves all invariants on GPU (seed=${seed})`, async ({ paint }) => {
+  test(`gremlin fuzzer preserves all invariants on GPU (seed=${seed})`, async ({ paint }, testInfo) => {
     await paint.goto('worker');
+    await paint.page.evaluate((seed) => window.__paintDebug!.startIntents({ seed }), seed);
     const setup = await setupBrowserEngines(paint);
-    const target = await createBrowserGremlinTarget(paint, setup.presets);
+    const target = {
+      ...await createBrowserGremlinTarget(paint, setup.presets),
+      captureIntents: () => paint.page.evaluate(() => window.__paintDebug!.exportIntents())
+    };
     const canvas = await paint.page.evaluate(() => window.__paintDebug!.getState().canvas);
 
     const result = await runGremlinSession(target, {
@@ -70,6 +118,13 @@ for (const seed of gremlinSeeds) {
     expect(result.strokeStats.unappliedSettingsStrokes).toBe(0);
     expect(result.memory.gpuBytes).toBeGreaterThan(0);
     expect(result.documentHash).toMatch(/^[0-9a-f]{16}$/);
+    expect(result.tape?.header.seed).toBe(seed);
+    const tapePath = testInfo.outputPath('gremlin.paint-intents.json');
+    await mkdir(testInfo.outputDir, { recursive: true });
+    await writeFile(tapePath, JSON.stringify(result.tape));
+    await testInfo.attach('gremlin intent tape', { path: tapePath, contentType: 'application/json' });
+    const replay = await paint.page.evaluate((json) => window.__paintDebug!.replayIntents(JSON.parse(json)), JSON.stringify(result.tape));
+    expect(replay.documentHash).toBe(result.documentHash);
 
     // Verify unknown engine IDs fail strictly rather than mapping to the round solver.
     const unknownEngine = await target.stroke({

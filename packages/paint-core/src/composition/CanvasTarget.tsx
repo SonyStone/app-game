@@ -1,17 +1,14 @@
 import { createEffect, onCleanup } from 'solid-js';
-import type { Camera, ViewSize } from '../camera';
+import type { CanvasTargetValue } from './contracts';
 import { usePaintRuntime } from './PaintApplication';
 
 /** Reactive presentation target. Changing canvas/view props queues a replacement on the same renderer.
  * Each physical canvas may belong to one target. Use id="main" to replace the primary/export target.
  * HTML canvases stay local; transfer an OffscreenCanvas to its worker once before assigning it there.
  */
-export function CanvasTarget(props: {
+export function CanvasTarget(props: Omit<CanvasTargetValue, 'canvas'> & {
   id: string;
-  canvas: HTMLCanvasElement | OffscreenCanvas | undefined;
-  camera: Camera;
-  size: ViewSize;
-  dpr: number;
+  canvas: CanvasTargetValue['canvas'] | undefined;
 }) {
   const runtime = usePaintRuntime();
   const id = props.id;
@@ -25,11 +22,3 @@ export function CanvasTarget(props: {
   onCleanup(() => runtime.setTarget(id, undefined));
   return null;
 }
-
-/** Snapshot used by runtime scheduling. Updating a signal never mutates an in-flight draw's target. */
-export type CanvasTargetValue = {
-  canvas: HTMLCanvasElement | OffscreenCanvas;
-  camera: Camera;
-  size: ViewSize;
-  dpr: number;
-};

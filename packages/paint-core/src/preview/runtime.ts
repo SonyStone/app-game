@@ -4,6 +4,7 @@ import { syntheticPath, type PreviewPoint } from '@app-game/abr-brush/stroke';
 import { createBrushResources } from '@app-game/abr-paint/resources';
 import { initAbr } from '@app-game/abr-parser';
 import { TILE_SIZE, type Sample } from '../brush';
+import { brushStrokeRenderer } from '../composition/brushStrokeRenderer';
 import type { BrushSession, PaintModules } from '../composition/contracts';
 import { createResourceSession } from '../composition/resourceSession';
 import type { Layer } from '../document';
@@ -109,7 +110,7 @@ export function createPreviewRuntime(rendererFactory = createPaintRenderer) {
               brush,
               settings: brush.engine?.settings,
               resources,
-              renderer: renderer!,
+              renderer: brushStrokeRenderer(renderer!),
               layer,
               layers,
               historySource,

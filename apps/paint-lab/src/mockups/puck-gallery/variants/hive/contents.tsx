@@ -1,6 +1,6 @@
 import { Match, Show, Switch } from 'solid-js';
-import { luminance } from '@app-game/paint/features/color/hsv.ts';
-import { SketchIcon, type SketchIconName } from '@app-game/paint/shared/ui/SketchIcon.tsx';
+import { luminance } from '@app-game/paint/features/color';
+import { SketchIcon, type SketchIconName } from '@app-game/paint/shared/ui/SketchIcon';
 import { tools, type Setting } from '../../kit/catalog';
 import { blendLabel, type BlendMode } from '../../kit/createSketchCanvas';
 import type { Studio } from '../../kit/createStudio';

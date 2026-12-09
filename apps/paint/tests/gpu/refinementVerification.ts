@@ -2,7 +2,7 @@ import { tgpu } from 'typegpu';
 import { defaultCamera } from '@app-game/paint-core/camera';
 import { createDocument } from '@app-game/paint-core/document';
 import { unpackTile } from '@app-game/paint-core/tilePixels';
-import { createVirtualTexture } from '@app-game/paint-core/gpu/virtualTexture';
+import { createVirtualTexture } from '@app-game/paint-core/testing/gpu/virtualTexture';
 import { createRefinements, drawUntil } from '../waits';
 
 /** Real shader regression: one ready fine page beside cropped coarse fallback at negative coordinates. */

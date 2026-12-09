@@ -1,4 +1,4 @@
-import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSignal.ts';
+import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSignal';
 
 /**
  * The brushes marked with the brush selector's heart, newest first, kept in `localStorage` under

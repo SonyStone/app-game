@@ -2,7 +2,7 @@ import { defaultBrush } from '@app-game/paint-core/brush';
 import { createSaiFilter, saiCode } from '@app-game/paint-core/stabilizerStroke';
 import { normalizeStrokeSettings, type StrokeSettings } from '@app-game/paint-core/strokeSettings';
 import { describe, expect, it } from 'vitest';
-import { roundDocumentText } from '../brush-library/documentSettings';
+import { roundDocumentText } from '../brush-library';
 import { brushView, type BrushView } from './brushView';
 import { getBrushSetting, type NumberSetting, type ToggleSetting } from './schema';
 import { maxSmoothing, smoothingLevel, smoothingTrail, withSmoothing } from './smoothing';

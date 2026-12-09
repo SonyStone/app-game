@@ -5,7 +5,7 @@ import { attachInput } from '@app-game/paint-core/input';
 import type { PaintCommand } from '@app-game/paint-core/protocol';
 import { flush } from 'solid-js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createPaintNavigation as createNavigationPuck } from '../camera/paintNavigation';
+import { createPaintNavigation as createNavigationPuck } from '../camera';
 
 const disposals: (() => void)[] = [];
 afterEach(() => {

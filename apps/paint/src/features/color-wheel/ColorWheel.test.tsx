@@ -4,7 +4,7 @@ import { createSignal, flush } from 'solid-js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ColorWheel } from './ColorWheel';
 import { createColorWheelSettings } from './createColorWheelSettings';
-import { hexToWheel } from './oklch';
+import { hexToWheel } from '../color';
 import { contains, maskPolygon, toDisk } from './wheelGeometry';
 
 beforeEach(() => {

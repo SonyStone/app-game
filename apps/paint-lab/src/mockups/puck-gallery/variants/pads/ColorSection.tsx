@@ -1,5 +1,5 @@
 import { For } from 'solid-js';
-import { luminance } from '@app-game/paint/features/color/hsv.ts';
+import { luminance } from '@app-game/paint/features/color';
 import { palette } from '../../kit/catalog';
 import type { Studio } from '../../kit/createStudio';
 import { galleryUi } from '../../kit/variant';

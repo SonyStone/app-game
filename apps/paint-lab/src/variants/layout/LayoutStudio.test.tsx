@@ -3,13 +3,13 @@ import { render } from '@solidjs/web';
 import { ok } from 'neverthrow';
 import { flush } from 'solid-js';
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
-import type { EngineHandlers, EngineInit, ExecutionMode } from '@app-game/paint/features/engine/openPaintTransport.ts';
+import type { EngineHandlers, EngineInit, ExecutionMode } from '@app-game/paint/testing/features/engine';
 import { LayoutStudio } from './LayoutStudio';
 import type { PageLayout } from './pageLayout';
 import { layoutParts } from './parts';
 
 const transports = vi.hoisted(() => ({ opened: [] as unknown[] }));
-vi.mock('@app-game/paint/features/engine/openPaintTransport.ts', () => ({
+vi.mock('@app-game/paint/testing/features/engine/openPaintTransport', () => ({
   openPaintTransport: (mode: ExecutionMode, canvas: HTMLCanvasElement, init: EngineInit, handlers: EngineHandlers) => {
     const transport = { mode, canvas, init, handlers, post: vi.fn(() => ok()), close: vi.fn() };
     transports.opened.push(transport);

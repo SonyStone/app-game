@@ -1,10 +1,15 @@
 import { readFileSync } from 'node:fs';
-import { expect, it } from 'vitest';
-import { maxBridgeTimeoutMs } from '../../../scripts/paint-devtools/limits.mjs';
+import { expect, it, vi } from 'vitest';
+import { breadcrumbCapacity, maxBridgeTimeoutMs } from '../../../scripts/paint-devtools/limits.mjs';
 import type { PaintDebugApi } from './paintDebug';
 import { answerDevtoolsCall } from './devtoolsConnector';
 import { paintDevtoolsSocketPath } from './devtoolsPath';
-import { createDevtoolsRouter, type DevtoolsPeer } from './devtoolsRouter';
+import { createDevtoolsRouter, frameDemandLeaseMs, type DevtoolsPeer } from './devtoolsRouter';
+
+function matchesResult(message: unknown, id?: string) {
+  const result = message as { type?: string; id?: string };
+  return result.type === 'bridge.result' && (id === undefined || result.id === id);
+}
 
 it('forwards an allowlisted call and encodes undefined as null', async () => {
   const api = {
@@ -60,7 +65,7 @@ it('keeps the socket path and call names aligned across the bridge', () => {
   expect(connector).toContain('paintDevtoolsSocketPath');
   expect(client).toContain(paintDevtoolsSocketPath);
 
-  for (const token of ['tab.hello', 'tab.active', 'tab.result', 'bridge.call', 'bridge.registered']) {
+  for (const token of ['tab.hello', 'tab.active', 'tab.result', 'bridge.call', 'bridge.registered', 'bridge.clients']) {
     expect(connector).toContain(`'${token}'`);
     expect(router).toContain(`'${token}'`);
   }
@@ -71,7 +76,7 @@ it('keeps the socket path and call names aligned across the bridge', () => {
   }
 });
 
-it('routes to the most recently active tab, honors a session id, and times out once', () => {
+it('requires a tab id when several are present, lists metadata, and ignores late replies', () => {
   const { router, timers, fire } = manualRouter();
   const first = peer();
   const second = peer();
@@ -84,11 +89,17 @@ it('routes to the most recently active tab, honors a session id, and times out o
   router.receive(client, JSON.stringify({ type: 'client.hello' }));
 
   router.receive(client, callMessage('1', 'getState'));
-  expect(second.sent.at(-1)).toMatchObject({ type: 'bridge.call', method: 'getState', args: [] });
-  expect(first.sent).toEqual([{ type: 'bridge.registered', sessionId: 'tab-a' }]);
+  expect(client.sent.at(-1)).toMatchObject({ type: 'bridge.result', code: 'ambiguous-session', error: expect.stringMatching(/tab-a, tab-b/) });
+  expect(first.sent).toEqual([{ type: 'bridge.registered', sessionId: 'tab-a', clients: 0 }]);
+  expect(second.sent).toEqual([{ type: 'bridge.registered', sessionId: 'tab-b', clients: 0 }]);
 
-  router.receive(first, JSON.stringify({ type: 'tab.active', url: 'http://a/next', title: 'A2' }));
-  router.receive(client, callMessage('2', 'listOperators'));
+  router.receive(first, JSON.stringify({ type: 'tab.active', url: 'http://a/next', title: 'A2', visibility: 'hidden', executionMode: 'main' }));
+  router.receive(client, JSON.stringify({ type: 'client.sessions', id: 'list', sessionId: 'tab-a' }));
+  expect(client.sent.at(-1)).toMatchObject({ type: 'bridge.sessions', id: 'list', sessions: [{
+    sessionId: 'tab-a', url: 'http://a/next', title: 'A2', visibility: 'hidden', executionMode: 'main',
+    connectedAt: expect.any(Number), lastSeen: expect.any(Number)
+  }] });
+  router.receive(client, callMessage('2', 'listOperators', 'tab-a'));
   expect(first.sent.at(-1)).toMatchObject({ type: 'bridge.call', method: 'listOperators' });
 
   router.receive(client, callMessage('3', 'getTrace', 'tab-b'));
@@ -102,8 +113,181 @@ it('routes to the most recently active tab, honors a session id, and times out o
   });
 
   router.receive(second, JSON.stringify({ type: 'tab.result', id: pending.id, ok: true, result: { late: true } }));
-  expect(client.sent.filter((message) => (message as { id?: string }).id === '3')).toHaveLength(1);
-  expect(router.sessions()[0]).toMatchObject({ sessionId: 'tab-a', active: true, title: 'A2' });
+  expect(client.sent.filter((message) => matchesResult(message, '3'))).toHaveLength(1);
+});
+
+it('wakes only the tab a client addresses, and sleeps it when the client detaches or goes quiet', () => {
+  const { router, timers } = manualRouter();
+  const tabA = peer();
+  const tabB = peer();
+  const client = peer();
+  const second = peer();
+  router.bind(tabA, 'tab');
+  router.bind(tabB, 'tab');
+  router.bind(client, 'client');
+  router.bind(second, 'client');
+  router.receive(tabA, hello('tab-a', 'http://a', 'A'));
+  router.receive(tabB, hello('tab-b', 'http://b', 'B'));
+  router.receive(client, JSON.stringify({ type: 'client.hello' }));
+  router.receive(client, JSON.stringify({ type: 'client.sessions', id: 'list' }));
+  expect(tabA.sent).toEqual([{ type: 'bridge.registered', sessionId: 'tab-a', clients: 0 }]);
+  expect(tabB.sent).toEqual([{ type: 'bridge.registered', sessionId: 'tab-b', clients: 0 }]);
+
+  router.receive(client, callMessage('1', 'getState', 'tab-a'));
+  router.receive(client, callMessage('2', 'getState', 'tab-a'));
+  router.receive(second, JSON.stringify({ type: 'client.hello' }));
+  router.receive(second, callMessage('3', 'getState', 'tab-a'));
+  expect(demandAnnouncements(tabA)).toEqual([1, 2]);
+  expect(demandAnnouncements(tabB)).toEqual([]);
+
+  router.disconnect(client);
+  router.disconnect(second);
+  expect(demandAnnouncements(tabA)).toEqual([1, 2, 1, 0]);
+  expect(demandAnnouncements(tabB)).toEqual([]);
+
+  const later = peer();
+  const attached = peer();
+  router.bind(attached, 'client');
+  router.bind(later, 'tab');
+  router.receive(attached, callMessage('4', 'getState', 'tab-a'));
+  router.disconnect(tabA);
+  router.receive(later, hello('tab-a', 'http://a', 'A'));
+  expect(later.sent).toEqual([{ type: 'bridge.registered', sessionId: 'tab-a', clients: 1 }]);
+});
+
+it('renews a client lease on each call and drops it when the lease expires', () => {
+  const { router, timers } = manualRouter();
+  const tab = peer();
+  const client = peer();
+  router.bind(tab, 'tab');
+  router.bind(client, 'client');
+  router.receive(tab, hello('tab-a', 'http://a', 'A'));
+  const leases = () => timers.filter(({ ms }) => ms === frameDemandLeaseMs);
+
+  router.receive(client, callMessage('1', 'getState'));
+  answer(router, tab, 0);
+  expect(leases()).toHaveLength(1);
+
+  router.receive(client, callMessage('2', 'getState'));
+  answer(router, tab, 1);
+  expect(leases()).toHaveLength(2);
+  expect(leases()[0]?.cancelled).toBe(true);
+  expect(demandAnnouncements(tab)).toEqual([1]);
+
+  leases()[1]?.callback();
+  expect(demandAnnouncements(tab)).toEqual([1, 0]);
+  leases()[1]?.callback();
+  expect(demandAnnouncements(tab)).toEqual([1, 0]);
+});
+
+it('holds the lease while a call outlives frameDemandLeaseMs and expires it after the call finishes', () => {
+  vi.useFakeTimers();
+
+  try {
+    const router = createDevtoolsRouter();
+    const tab = peer();
+    const client = peer();
+    router.bind(tab, 'tab');
+    router.bind(client, 'client');
+    router.receive(tab, hello('tab-a', 'http://a', 'A'));
+
+    router.receive(client, JSON.stringify({ type: 'client.call', id: 'long', method: 'replay', timeoutMs: 600_000 }));
+    router.receive(client, callMessage('short', 'getState'));
+    answer(router, tab, 1);
+    vi.advanceTimersByTime(frameDemandLeaseMs * 3);
+    expect(demandAnnouncements(tab)).toEqual([1]);
+
+    answer(router, tab, 0);
+    vi.advanceTimersByTime(frameDemandLeaseMs - 1);
+    expect(demandAnnouncements(tab)).toEqual([1]);
+    vi.advanceTimersByTime(1);
+    expect(demandAnnouncements(tab)).toEqual([1, 0]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('starts the lease expiry when a pending call times out or the client detaches', () => {
+  const { router, timers, fire } = manualRouter();
+  const tab = peer();
+  const client = peer();
+  router.bind(tab, 'tab');
+  router.bind(client, 'client');
+  router.receive(tab, hello('tab-a', 'http://a', 'A'));
+  const leases = () => timers.filter(({ ms }) => ms === frameDemandLeaseMs);
+
+  router.receive(client, callMessage('1', 'getState'));
+  expect(leases()).toHaveLength(0);
+  fire(0);
+  expect(client.sent.at(-1)).toMatchObject({ type: 'bridge.result', id: '1', code: 'timeout' });
+  expect(leases()).toHaveLength(1);
+
+  router.receive(client, callMessage('2', 'getState'));
+  expect(leases()[0]?.cancelled).toBe(true);
+  router.disconnect(client);
+  expect(demandAnnouncements(tab)).toEqual([1, 0]);
+});
+
+it('renews an existing lease on a breadcrumb read of a connected tab without creating one', () => {
+  const { router, timers } = manualRouter();
+  const tab = peer();
+  const client = peer();
+  const poller = peer();
+  router.bind(tab, 'tab');
+  router.bind(client, 'client');
+  router.bind(poller, 'client');
+  router.receive(tab, hello('tab-a', 'http://a', 'A'));
+  const leases = () => timers.filter(({ ms }) => ms === frameDemandLeaseMs);
+
+  router.receive(poller, callMessage('1', 'getBreadcrumbs'));
+  expect(leases()).toHaveLength(0);
+  expect(demandAnnouncements(tab)).toEqual([]);
+
+  router.receive(client, callMessage('1', 'getState'));
+  answer(router, tab, 0);
+  expect(leases()).toHaveLength(1);
+
+  router.receive(client, callMessage('2', 'getBreadcrumbs'));
+  expect(leases()).toHaveLength(2);
+  expect(leases()[0]?.cancelled).toBe(true);
+  expect(leases()[1]?.cancelled).toBe(false);
+  expect(demandAnnouncements(tab)).toEqual([1]);
+});
+
+it('creates no demand for breadcrumb reads of a disconnected tab', () => {
+  const { router, timers } = manualRouter();
+  const tab = peer();
+  const client = peer();
+  router.bind(tab, 'tab');
+  router.bind(client, 'client');
+  router.receive(tab, hello('tab-a', 'http://a', 'A'));
+  router.disconnect(tab);
+  router.receive(client, callMessage('1', 'getBreadcrumbs', 'tab-a'));
+  expect(timers.filter(({ ms }) => ms === frameDemandLeaseMs)).toHaveLength(0);
+});
+
+it('pushes bounded per-tab breadcrumbs and serves them before a stuck tab replies', () => {
+  const { router } = manualRouter();
+  const tab = peer();
+  const client = peer();
+  const late = peer();
+  router.bind(tab, 'tab');
+  router.bind(client, 'client');
+  router.bind(late, 'client');
+  router.receive(client, JSON.stringify({ type: 'client.hello' }));
+  router.receive(tab, hello('tab-a', 'http://a', 'A'));
+  const events = Array.from({ length: breadcrumbCapacity + 1 }, (_, i) => ({ seq: i + 1, t: i, kind: 'phase', phase: 'settle' }));
+  router.receive(tab, JSON.stringify({ type: 'tab.breadcrumbs', events: events.slice(0, -1) }));
+  router.receive(tab, JSON.stringify({ type: 'tab.breadcrumbs', events: events.slice(-2) }));
+  expect(client.sent.at(-1)).toMatchObject({ type: 'bridge.breadcrumbs', sessionId: 'tab-a', events: events.slice(-1) });
+
+  router.receive(late, JSON.stringify({ type: 'client.hello' }));
+  expect(late.sent.at(-1)).toMatchObject({ type: 'bridge.breadcrumbs', sessionId: 'tab-a', replace: true, events: events.slice(1) });
+  router.receive(client, callMessage('hung', 'getState'));
+  const lastTabMessage = tab.sent.at(-1);
+  router.receive(client, callMessage('diagnostics', 'getBreadcrumbs'));
+  expect(tab.sent.at(-1)).toBe(lastTabMessage);
+  expect(client.sent.at(-1)).toMatchObject({ id: 'diagnostics', result: { sessionId: 'tab-a', breadcrumbs: events.slice(1) } });
 });
 
 it('fails in-flight calls when the tab disconnects or reconnects', () => {
@@ -121,8 +305,10 @@ it('fails in-flight calls when the tab disconnects or reconnects', () => {
   router.bind(replacement, 'tab');
   router.receive(replacement, hello('tab-a', 'http://a', 'A'));
   expect(tab.closed).toBe(true);
-  expect(client.sent.map((message) => (message as { id?: string }).id)).toEqual(['1', '2']);
-  expect(client.sent[0]).toMatchObject({ ok: false, code: 'tab-reconnected' });
+  expect(client.sent.filter((message) => matchesResult(message))).toEqual([
+    expect.objectContaining({ id: '1', ok: false, code: 'tab-reconnected' }),
+    expect.objectContaining({ id: '2', ok: false, code: 'tab-reconnected' })
+  ]);
 
   router.receive(client, callMessage('3', 'getState'));
   expect(replacement.sent.at(-1)).toMatchObject({ type: 'bridge.call', method: 'getState' });
@@ -135,6 +321,55 @@ it('fails in-flight calls when the tab disconnects or reconnects', () => {
   expect(client.sent.at(-1)).toMatchObject({ id: '4', ok: false, code: 'no-tab' });
   router.disconnect(client);
   router.disconnect(client);
+});
+
+it('keeps disconnected breadcrumbs within the retention limit and continues the history on reconnect', () => {
+  vi.useFakeTimers({ now: 1_000 });
+  try {
+    const { router } = manualRouter();
+    const client = peer();
+    router.bind(client, 'client');
+    router.receive(client, JSON.stringify({ type: 'client.hello' }));
+    const attach = (id: string, timeOrigin: number) => {
+      const tab = peer();
+      router.bind(tab, 'tab');
+      router.receive(tab, hello(id, 'http://a', 'A'));
+      router.receive(tab, JSON.stringify({
+        type: 'tab.breadcrumbs', timeOrigin, events: [{ seq: 1, t: 0, kind: 'phase' }]
+      }));
+      return tab;
+    };
+
+    for (let i = 0; i < 5; i++) {
+      router.disconnect(attach(`tab-${i}`, 21));
+    }
+
+    const read = (sessionId: string) => {
+      router.receive(client, callMessage('history', 'getBreadcrumbs', sessionId));
+      return client.sent.at(-1);
+    };
+
+    expect(read('tab-0')).toMatchObject({ code: 'unknown-session' });
+    expect(read('tab-1')).toMatchObject({ result: {
+      disconnectedAt: 1_000, breadcrumbs: [{ seq: 1, t: 0, connectionGeneration: 1 }]
+    } });
+
+    const sameDocument = attach('tab-1', 21);
+    expect(read('tab-1')).toMatchObject({ ok: true, result: {
+      breadcrumbs: [{ seq: 1, t: 0, connectionGeneration: 1 }]
+    } });
+
+    router.disconnect(sameDocument);
+    attach('tab-1', 25);
+    expect(read('tab-1')).toMatchObject({ ok: true, result: { breadcrumbs: [
+      { seq: 1, t: 0, connectionGeneration: 1 }, { seq: 1, t: 0, connectionGeneration: 3 }
+    ] } });
+
+    vi.setSystemTime(1_000 + 5 * 60_000);
+    expect(read('tab-2')).toMatchObject({ code: 'unknown-session' });
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('caps call timeouts at the shared bridge limit', () => {
@@ -215,6 +450,18 @@ it('drops client frames from a tab that is closing and does not grant that tab t
   expect(replacement.sent.at(-1)).toMatchObject({ type: 'bridge.call', method: 'getState' });
   expect(tab.sent.some((message) => (message as { type?: string }).type === 'bridge.call')).toBe(false);
 });
+
+/** Answers the `index`th `bridge.call` the tab received. */
+function answer(router: ReturnType<typeof createDevtoolsRouter>, tab: ReturnType<typeof peer>, index: number) {
+  const calls = tab.sent.filter((message) => (message as { type?: string }).type === 'bridge.call') as { id: string }[];
+  router.receive(tab, JSON.stringify({ type: 'tab.result', id: calls[index]?.id, ok: true, result: null }));
+}
+
+function demandAnnouncements(tab: { sent: unknown[] }) {
+  return tab.sent
+    .filter((message): message is { type: 'bridge.clients'; clients: number } => (message as { type?: string }).type === 'bridge.clients')
+    .map(({ clients }) => clients);
+}
 
 function call(method: string) {
   return { type: 'bridge.call', id: '1', method, args: [] };

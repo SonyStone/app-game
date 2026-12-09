@@ -1,6 +1,6 @@
 import { createDocument, TILE_BYTES, type BlendMode, type GroupBlendMode } from '@app-game/paint-core/document';
 import { createPaintRenderer } from '@app-game/paint-core/gpu/renderer';
-import { paperColor } from '@app-game/paint-core/gpu/shaders';
+import { paperColor } from '@app-game/paint-core/testing/gpu/shaders';
 import { MASK_TILE_PIXELS, type MaskPatch } from '@app-game/paint-core/layerMask';
 import { composeStack, quantized, tileSources } from '@app-game/paint-core/layerStack';
 import type { ShownLayer } from '@app-game/paint-core/layerTree';

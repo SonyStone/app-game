@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
-import { notifyPaintCanvas } from '../engine/paintCanvasUpdates';
+import { notifyPaintCanvas } from '../../shared/paintCanvasUpdates';
 import { observeMainCanvas, overviewInterval } from './observeOverviewCanvas';
 
 afterEach(() => {

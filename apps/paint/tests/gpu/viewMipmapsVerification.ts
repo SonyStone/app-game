@@ -1,7 +1,7 @@
 import type { TgpuRoot } from 'typegpu';
 import { defaultBrush } from '@app-game/paint-core/brush';
 import { createDocument } from '@app-game/paint-core/document';
-import { createPaintRenderer } from '@app-game/paint-core/gpu/renderer';
+import { createPaintRendererForVerification } from '@app-game/paint-core/testing/gpu/rendererVerification';
 
 /** Compares displayed pixels across zoom, rotation, live edits, tails, commit and cold coarse-cache promotion. */
 export async function verifyViewMipmaps(root: TgpuRoot) {
@@ -20,7 +20,7 @@ export async function verifyViewMipmaps(root: TgpuRoot) {
   const run = async (adaptiveMipmaps: boolean, batchedMipmaps: boolean, batchViewMipmaps = true, cacheTiles?: number) => {
     const canvas = new OffscreenCanvas(317, 239);
     const errors: string[] = [];
-    const renderer = await createPaintRenderer(canvas, (error) => errors.push(error), {
+    const renderer = await createPaintRendererForVerification(canvas, (error) => errors.push(error), {
       device: root.device,
       adaptiveMipmaps,
       batchedMipmaps,

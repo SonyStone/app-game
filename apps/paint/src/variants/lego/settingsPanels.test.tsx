@@ -3,8 +3,7 @@ import { defaultBrush } from '@app-game/paint-core/brush';
 import { render } from '@solidjs/web';
 import { createRoot, createSignal, flush } from 'solid-js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { builtInPresets, type BrushPreset } from '../../features/brush-library';
-import { BrushLibrary } from '../../features/brush-library/BrushLibrary';
+import { BrushLibraryView, type BrushPreset, builtInPresets } from '../../features/brush-library';
 import { settingsKeys, settingsStorageName } from '../../shared/settings/settingsStore';
 import { createBoard } from './createBoard';
 import { createKits } from './kits';
@@ -387,7 +386,7 @@ it('shows the brush sets as a sidebar in LEGO and as pills in Procreate, the cho
 
   document.body.replaceChildren();
   mount(() => (
-    <BrushLibrary
+    <BrushLibraryView
       title="Brush Library"
       presets={[brush!]}
       recent={[]}

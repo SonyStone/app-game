@@ -1,7 +1,7 @@
-export { compositeLayout, compositeFragment } from '@app-game/abr-paint/gpu/layerComposite';
-import { decodePremultiplied, encodePremultiplied, mixPremultiplied } from '@app-game/abr-brush/effects';
+export { compositeLayout, compositeFragment } from '@app-game/paint-gpu/layerComposite';
+import { decodePremultiplied, encodePremultiplied, mixPremultiplied } from '@app-game/paint-gpu/colorMixing';
 import { d, std, tgpu } from 'typegpu';
-export { brushLayout, stampLayout, stampVertex, stampFragment, strokeLayout, fullscreenVertex, strokeFragment } from '@app-game/abr-paint/gpu/paintRound';
+export { brushLayout, stampLayout, stampVertex, stampFragment, strokeLayout, fullscreenVertex, strokeFragment } from '@app-game/paint-gpu/paintRound';
 
 /**
  * Camera uses tile positions relative to the view center to preserve precision far from the origin. `sharp` set draws

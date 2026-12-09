@@ -1,6 +1,6 @@
 import { createEventListener } from '@solid-primitives/event-listener';
 import type { JSX } from '@solidjs/web';
-import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js';
 import styles from '../LegoStudio.module.css';
 
 /**
@@ -127,7 +127,7 @@ export function NumberKeypad(props: {
   const step = () => props.step ?? 1;
   const decimal = () => !Number.isInteger(step());
   const signed = () => props.min < 0;
-  const [draft, setDraft] = createSignal(String(props.value));
+  const [draft, setDraft] = createSignal(untrack(() => String(props.value)));
   /** Whether the value shown is still the one the keypad opened with, which the first digit replaces. */
   const [fresh, setFresh] = createSignal(true);
   const typed = createMemo(() => parseDraft(draft()));

@@ -195,6 +195,18 @@
   box-shadow: 0 2px 0 rgb(0 0 0 / 0.25);
 }
 
+/*
+ * Until the stage is measured, the board's layout is a placeholder: hidden, and no first frame to slide from. On its
+ * first measured frame parts take their places at once; transitions return from the next frame (see `BoardView`).
+ */
+.board[data-view='unmeasured'] {
+  visibility: hidden;
+}
+
+.board[data-view] .part {
+  transition: none;
+}
+
 /* Where the lifted part will land. */
 .part[data-lifted] {
   background: var(--lego-plate-raise);

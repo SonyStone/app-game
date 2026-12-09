@@ -1,5 +1,5 @@
 import { createSignal, For, Show } from 'solid-js';
-import { hexToHsv, hsvToHex, type Hsv } from '@app-game/paint/features/color/hsv.ts';
+import { hexToHsv, hsvToHex, type Hsv } from '@app-game/paint/features/color';
 import type { Point } from '../../kit/createSketchCanvas';
 import { pressHandlers, type Press } from '../../kit/pressHandlers';
 import { listenOnScreen, useScreen } from '../../kit/screen';

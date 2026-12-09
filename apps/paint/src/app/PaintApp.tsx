@@ -1,6 +1,5 @@
 import { registerSW } from 'virtual:pwa-register';
-import { createPwa } from '../features/pwa/createPwa';
-import { PwaControls } from '../features/pwa/PwaControls';
+import { createPwa, PwaControls } from '../features/pwa';
 import { LegoStudio } from '../variants/lego/LegoStudio';
 import styles from './PaintApp.module.css';
 

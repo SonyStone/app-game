@@ -5,10 +5,11 @@ import { readArchive } from '@app-game/paint-core/paintbrush/archive';
 import 'fake-indexeddb/auto';
 import { createRoot, flush } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
-import { createBrushLibrary, createBrushStorage, createRecentPresets } from '../brush-library';
-import { exportPaintbrush } from '../brush-library/paintbrushFile';
+import { createBrushLibrary, createBrushStorage, createRecentPresets, loadPaintbrushFile } from '../brush-library';
 import { createBrushTools } from './createBrushTools';
 import { createOwnBrushes } from './createOwnBrushes';
+
+const { exportPaintbrush } = await loadPaintbrushFile();
 
 const disposers: (() => void)[] = [];
 afterEach(() => {

@@ -11,21 +11,28 @@ import type {
   PixelRect
 } from '@app-game/paint-core/debugProtocol';
 import type { EditReceipt, StateEvent, TelemetryEvent } from '@app-game/paint-core/protocol';
+import type { PaintIntentTape } from '@app-game/paint-core/intentLog';
+import type { PaintIntentReplay } from '@app-game/paint-core/intentLog/replay';
 import { toBase64 } from '@app-game/paint-core/storage';
 import type { Result } from 'neverthrow';
 import { createContext, createEffect, getOwner, onCleanup, runWithOwner, untrack } from 'solid-js';
+import { z } from 'zod';
+import { maxArtifactBytes } from '../../../scripts/paint-devtools/limits.mjs';
 import type { PaintError } from '../../shared/errors';
 import type { PaintTool } from '../brush';
-import type { PaintEngine } from '../engine/createPaintEngine';
-import type { ExecutionMode } from '../engine/openPaintTransport';
+import type { ExecutionMode, PaintEngine } from '../engine';
 import type { DispatchResult, OperatorDescriptor, OperatorDispatcher } from '../operators';
-import type { InputRecording } from '../recording/inputRecording';
+import type { createPaintProperties, PaintPropertyFilter } from '../properties';
+import type { InputRecording } from '../recording';
 import { dispatchRecording } from './dispatchRecording';
 import type { createPaintTrace, PaintTrace, PaintTraceError } from './paintTrace';
 
-/** Cloneable dispatch outcome returned by `PaintDebugApi.dispatch`. */
+/**
+ * Cloneable dispatch outcome returned by `PaintDebugApi.dispatch`. `setProperty` adds `changed: false` for a value
+ * the property already holds, which runs no operator.
+ */
 export type PaintDebugDispatchResult =
-  | { status: 'ok'; value?: unknown }
+  | { status: 'ok'; value?: unknown; changed?: false }
   | Exclude<DispatchResult, { status: 'ok' }>;
 
 /** Developer and test access to the editor's primary drawing session. */
@@ -34,6 +41,12 @@ export type PaintDebugApi = {
   getState(): PaintDebugState;
   /** Enables telemetry for this debug session. Returns the latest event, or undefined before the first sample. */
   getTelemetry(): TelemetryEvent | undefined;
+  /**
+   * Returns the latest presented frame's render graph. The viewport builds graphs only while one is wanted, so the
+   * first call arms them for {@link renderGraphArmMs} (each call renews it) and may answer `{ pending: true }`
+   * before a frame has presented; call again for the data.
+   */
+  getRenderGraph(): Promise<NonNullable<TelemetryEvent['renderGraph']> | { pending: true }>;
   /** Waits for rendering, observers and, by default, the IndexedDB drawing and camera writes. Defaults to 30 seconds. */
   waitSettled(options?: { persisted?: boolean; timeoutMs?: number }): Promise<PaintDebugState>;
   /** Hashes committed pixels and ordered layer metadata. Layer positions stand in for session-specific IDs. */
@@ -64,16 +77,36 @@ export type PaintDebugApi = {
   synthStroke(stroke: PaintDebugStroke): Promise<void>;
   /** Replays input against the current drawing and returns the number of engine commands it posted. */
   replayRecording(recording: InputRecording): Promise<number>;
+  /** Seals the current drawing and starts recording input. Include existing undo/redo history only when requested. */
+  startIntents(options?: { history?: boolean; seed?: number }): Promise<void>;
+  /** Ends recording at the current queue boundary and retains the tape for export. */
+  stopIntents(): Promise<void>;
+  /** Stops recording if active and exports its portable baseline and input. */
+  exportIntents(): Promise<PaintIntentTape>;
+  /** Replays in isolation. Apply replaces the open drawing and autosave persists it. Defaults to false. */
+  replayIntents(tape: unknown, options?: { presented?: PixelRect; apply?: boolean }): Promise<PaintIntentReplay>;
   /** Fails the next persisted settlement's checkpoint, or triggers a native GPU fault and waits for its report. */
   injectFault(fault: PaintDebugFault): Promise<void>;
   /** Returns the editor's portable .paint file as base64. */
   exportPaintFile(): Promise<string>;
+  /** Takes a settled .paint snapshot with the hash of its committed document. */
+  exportPaintFileWithHash(): Promise<{ data: string; documentHash: string }>;
   /** Imports a base64 .paint file, then waits for the replacement drawing to settle. */
   loadPaintFile(base64: string): Promise<void>;
   /** The execution mode of the current connection. */
   executionMode(): ExecutionMode;
   /** Lists all registered operators (session and host-extended) with live enabled flags. */
   listOperators(): OperatorDescriptor[];
+  /**
+   * Lists live session properties and keyed templates by default. Select a layer ID or concrete keys for live
+   * layer values. Throws a ZodError if the filter has an invalid shape.
+   */
+  listProperties(filter?: PaintPropertyFilter): ReturnType<ReturnType<typeof createPaintProperties>['describe']>;
+  /**
+   * Dispatches the property's setter operator. A write that changes nothing runs no operator and reports
+   * `changed: false`; a value the target refuses, such as Pass Through on a raster layer, reports `disabled` and why.
+   */
+  setProperty(key: string, value: unknown): Promise<PaintDebugDispatchResult>;
   /** Dispatches an operator by id with optional params and resolves to its cloneable outcome. */
   dispatch(id: string, params?: unknown): Promise<PaintDebugDispatchResult>;
 };
@@ -99,7 +132,7 @@ export type PaintDebugState = {
   canUndo: boolean;
   canRedo: boolean;
   tool: PaintTool;
-  brush: { id: string; name?: string; size: number; color: string };
+  brush: { id: string; name?: string; size: number; opacity?: number; color: string };
   camera: Camera;
   /** Primary canvas size in CSS pixels. */
   canvas: ViewSize;
@@ -141,6 +174,9 @@ declare global {
   }
 }
 
+/** How long one `getRenderGraph` call keeps the viewport building render graph snapshots. */
+export const renderGraphArmMs = 10_000;
+
 /** Opts the standalone editor tree in to the bridge. Its primary LEGO session consumes this. */
 export const PaintDebugHost = createContext(false);
 
@@ -156,24 +192,33 @@ export function installPaintDebug(
     brush: () => PaintDebugState['brush'];
     error: () => PaintError | undefined;
     operators: Pick<OperatorDispatcher<never>, 'list' | 'dispatch'>;
+    /** Session registry used for property descriptors and brush opacity in snapshots. */
+    properties?: Pick<ReturnType<typeof createPaintProperties>, 'describe' | 'get' | 'prepareWrite'>;
   }
 ) {
-  const { engine } = session;
+  const { engine, properties } = session;
   const debug = engine.debug;
   if (!debug) {
     throw new Error('Paint debug needs an observed editor connection.');
   }
 
-  const { pendingRequests, probe: sendProbe } = debug;
+  const { pendingRequests, probe: sendProbe, armRenderGraph: sendRenderGraphArmed } = debug;
   const lifetime = new AbortController();
   const owner = getOwner();
   let releaseTelemetry: (() => void) | undefined;
+  /** Telemetry subscription held only while render graphs are armed, so one graph read does not keep profiling on. */
+  let releaseGraphTelemetry: (() => void) | undefined;
+  let disarmRenderGraph: ReturnType<typeof setTimeout> | undefined;
   const api: PaintDebugApi = {
     getState,
-    getTelemetry() {
-      lifetime.signal.throwIfAborted();
-      releaseTelemetry ??= runWithOwner(owner, engine.subscribeTelemetry);
-      return structuredClone(trace.telemetry());
+    getTelemetry,
+    async getRenderGraph() {
+      if (armRenderGraph() || !trace.telemetry()?.renderGraph) {
+        await waitSettled({ persisted: false });
+      }
+
+      const graph = trace.telemetry()?.renderGraph;
+      return graph ? structuredClone(graph) : { pending: true };
     },
     waitSettled,
     async getDocumentHash() {
@@ -224,12 +269,47 @@ export function installPaintDebug(
       await waitSettled();
       return trace.watermark() - start;
     },
+    async startIntents({ history, seed } = {}) {
+      await waitSettled({ persisted: false });
+      await probe({ kind: 'start-intents', history, seed });
+    },
+    async stopIntents() {
+      await probe({ kind: 'stop-intents' });
+    },
+    async exportIntents() {
+      return (await probe({ kind: 'export-intents' })).tape;
+    },
+    async replayIntents(tape, { presented, apply = false } = {}) {
+      const { replay } = await probe({ kind: 'replay-intents', tape, presented, document: apply });
+      if (apply && replay.document) {
+        await api.loadPaintFile(replay.document);
+      }
+      const { document: _portable, ...result } = replay;
+      return result;
+    },
     async injectFault(fault) {
       await probe({ kind: 'inject-fault', fault });
     },
     async exportPaintFile() {
       const file = unwrap(await engine.exportFile('document'));
       return toBase64(new Uint8Array(await file.arrayBuffer()));
+    },
+    async exportPaintFileWithHash() {
+      await waitSettled({ persisted: false });
+      const connection = untrack(engine.session);
+      const revision = untrack(() => engine.state().revision);
+      const documentHash = await api.getDocumentHash();
+      const file = unwrap(await engine.exportFile('document'));
+      if (file.size > maxArtifactBytes) {
+        throw new Error(`The .paint file exceeds the ${maxArtifactBytes}-byte DevTools bridge limit.`);
+      }
+
+      const after = await api.getDocumentHash();
+      if (documentHash !== after || revision !== untrack(() => engine.state().revision) || connection !== untrack(engine.session)) {
+        throw new Error('The drawing changed during export. Retry after the editor settles.');
+      }
+
+      return { data: toBase64(new Uint8Array(await file.arrayBuffer())), documentHash };
     },
     async loadPaintFile(base64) {
       const bytes = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
@@ -238,6 +318,14 @@ export function installPaintDebug(
     },
     executionMode: () => untrack(engine.mode),
     listOperators: () => structuredClone(untrack(() => session.operators.list())),
+    listProperties(filter) {
+      const parsed = propertyFilterSchema.parse(filter);
+      return structuredClone(untrack(() => propertyRegistry().describe(parsed)));
+    },
+    async setProperty(key, value) {
+      const write = untrack(() => propertyRegistry().prepareWrite(key, value));
+      return write.status === 'dispatch' ? api.dispatch(write.id, write.params) : write;
+    },
     async dispatch(id, params) {
       const outcome = await untrack(() => session.operators.dispatch(id, params, { source: 'debug' }));
       if (outcome.status === 'ok') {
@@ -252,17 +340,59 @@ export function installPaintDebug(
   createEffect(() => [engine.ready(), engine.switching(), engine.session()], trace.notify);
   onCleanup(() => {
     releaseTelemetry?.();
+    releaseGraphTelemetry?.();
+    clearTimeout(disarmRenderGraph);
     lifetime.abort(new Error('The Paint debug session was disposed.'));
     if (window.__paintDebug === api) {
       delete window.__paintDebug;
     }
   });
 
+  function propertyRegistry() {
+    if (!properties) {
+      throw new Error('The Paint property registry is not installed.');
+    }
+
+    return properties;
+  }
+
+  function enableTelemetry() {
+    lifetime.signal.throwIfAborted();
+    releaseTelemetry ??= runWithOwner(owner, engine.subscribeTelemetry);
+  }
+
+  /**
+   * Asks the viewport for render graphs, and holds a telemetry subscription for them, for the next
+   * {@link renderGraphArmMs}; true when none were wanted before.
+   */
+  function armRenderGraph() {
+    lifetime.signal.throwIfAborted();
+    const fresh = disarmRenderGraph === undefined;
+    clearTimeout(disarmRenderGraph);
+    releaseGraphTelemetry ??= runWithOwner(owner, engine.subscribeTelemetry);
+    disarmRenderGraph = setTimeout(() => {
+      disarmRenderGraph = undefined;
+      releaseGraphTelemetry?.();
+      releaseGraphTelemetry = undefined;
+      sendRenderGraphArmed(false);
+    }, renderGraphArmMs);
+    // Sent every time: a replaced engine starts disarmed while the timer is still running.
+    sendRenderGraphArmed(true);
+    return fresh;
+  }
+
+  function getTelemetry() {
+    enableTelemetry();
+    return structuredClone(trace.telemetry());
+  }
+
   function getState(): PaintDebugState {
     return untrack(() => {
       const document = engine.state();
       const error = session.error();
       const surface = session.canvas();
+      const brush = session.brush();
+      const opacity = properties?.get('brush.opacity').read();
       return {
         revision: document.revision,
         layers: document.nodes.map(({ id, name, kind, visible, opacity, blend, mask }) => ({
@@ -275,7 +405,7 @@ export function installPaintDebug(
         canUndo: document.canUndo,
         canRedo: document.canRedo,
         tool: session.tool(),
-        brush: session.brush(),
+        brush: opacity === undefined ? brush : { ...brush, opacity },
         camera: { ...session.camera() },
         canvas: { ...session.size() },
         presented: { width: surface?.width ?? 0, height: surface?.height ?? 0 },
@@ -403,6 +533,14 @@ function matches<Kind extends DebugProbeReply['kind']>(
 ): reply is Extract<DebugProbeReply, { kind: Kind }> {
   return reply.kind === kind;
 }
+
+/** The filter of `listProperties`, as the devtools tool takes it: no unknown keys, no empty keys or layer IDs. */
+const propertyFilterSchema = z
+  .strictObject({
+    keys: z.array(z.string().min(1)).optional(),
+    layerId: z.string().min(1).optional()
+  })
+  .optional() satisfies z.ZodType<PaintPropertyFilter | undefined>;
 
 function unwrap<Value>(result: Result<Value, PaintError>): Value {
   if (result.isErr()) {

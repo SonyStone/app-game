@@ -2,22 +2,26 @@ import type { PaintStorage } from '../composition/contracts';
 import { planes, type DocumentNode, type TileChange, type createDocument } from '../document';
 import { documentHash } from '../tileHash';
 import { paintDebugEnabled } from '../paintDebugEnabled';
+import { systemClock, type RuntimeClock } from './context';
 
 /** Captures hash input before the next command can mutate its tile maps. */
 export function createReceiptHashes(
-  document: ReturnType<typeof createDocument>, store: () => PaintStorage | undefined, lifetime: { readonly active: boolean }
+  document: ReturnType<typeof createDocument>,
+  store: () => PaintStorage | undefined,
+  lifetime: { readonly active: boolean },
+  clock: RuntimeClock = systemClock
 ) {
   let enabled = false;
   let cancelled = false;
   const pending = new Set<readonly DocumentNode[]>();
-  const timers = new Map<ReturnType<typeof setTimeout>, () => void>();
+  const timers = new Map<ReturnType<typeof clock.setTimeout>, () => void>();
   return {
     enable(value: boolean) { enabled = value; },
     /** Releases the deferred tasks so they can unpin their tiles without reading from storage. */
     cancel() {
       cancelled = true;
       for (const [timer, resolve] of timers) {
-        clearTimeout(timer);
+        clock.clearTimeout(timer);
         resolve();
       }
 
@@ -41,7 +45,7 @@ export function createReceiptHashes(
           checkActive();
           // Hashing resident pixels can be CPU-heavy too. Let the command and its reply finish first.
           await new Promise<void>((resolve) => {
-            const timer = setTimeout(() => {
+            const timer = clock.setTimeout(() => {
               timers.delete(timer);
               resolve();
             }, 0);

@@ -1,9 +1,7 @@
 import { patch } from '@app-game/paint-core/paintbrush/document';
-import { nativeId } from '../brush-library/nativeDocument';
+import { maxBrushSize, nativeId, patchFormValues, writeHost } from '../brush-library';
 import { brushSizeCurve, brushSpacingCurve, type SliderCurve } from '@app-game/abr-brush/sliderCurves';
 import { normalizeStrokeSettings } from '@app-game/paint-core/strokeSettings';
-import { patchFormValues, writeHost } from '../brush-library/documentSettings';
-import { maxBrushSize } from '../brush/createBrushTools';
 import type { BrushView } from './brushView';
 import {
   photoshopCategory,

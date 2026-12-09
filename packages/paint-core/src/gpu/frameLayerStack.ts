@@ -1,4 +1,4 @@
-import type { commandBatch } from '@app-game/abr-paint/gpu/commandBatch';
+import type { commandBatch } from '@app-game/paint-gpu/commandBatch';
 import { d, type TgpuRoot } from 'typegpu';
 import type { BlendMode, Layer } from '../document';
 import type { LayerMask } from '../layerMask';

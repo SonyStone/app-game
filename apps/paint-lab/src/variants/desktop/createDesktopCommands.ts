@@ -1,7 +1,7 @@
 import type { LayerAction } from '@app-game/paint-core/document';
 import { editable } from '@app-game/paint-core/input';
 import { createEventListener } from '@solid-primitives/event-listener';
-import type { PaintSession } from '@app-game/paint/features/session/index.ts';
+import type { PaintSession } from '@app-game/paint/features/session';
 import type { DesktopTools } from './createDesktopTools';
 import type { Workspace } from './createWorkspace';
 import { isApple, matchesKeys } from './keys';

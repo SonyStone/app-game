@@ -3,8 +3,10 @@ import { defaultBrush } from '@app-game/paint-core/brush';
 import { createDocument, type Layer } from '@app-game/paint-core/document';
 import { packTile } from '@app-game/paint-core/tilePixels';
 import { createCanvasPickup } from '@app-game/abr-paint/gpu/canvasPickup';
-import { commandBatch } from '@app-game/abr-paint/gpu/commandBatch';
+// Paint's batch, as the renderer hands it to ABR canvas pickup.
+import { commandBatch } from '@app-game/paint-gpu/commandBatch';
 import { createPaintRenderer } from '@app-game/paint-core/gpu/renderer';
+import { createPaintRendererForVerification } from '@app-game/paint-core/testing/gpu/rendererVerification';
 import { verifyViewMipmaps } from './viewMipmapsVerification';
 
 /** Actual cache integration: GPU pickup spans tile seams and observes real ink, not disposable previews. */
@@ -135,7 +137,7 @@ export async function verifyCanvasPickup(report: (message: string) => void) {
 async function verifyPickupMipLevels(root: TgpuRoot) {
   const errors: string[] = [];
   const run = async (optimized: boolean) => {
-    const renderer = await createPaintRenderer(new OffscreenCanvas(32, 32), (error) => errors.push(error), {
+    const renderer = await createPaintRendererForVerification(new OffscreenCanvas(32, 32), (error) => errors.push(error), {
       device: root.device,
       batchedMipmaps: optimized,
       adaptivePickupMipmaps: optimized

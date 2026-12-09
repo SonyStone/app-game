@@ -1,9 +1,9 @@
-import { maxBridgeTimeoutMs } from '../../../scripts/paint-devtools/limits.mjs';
+import { breadcrumbCapacity, maxBridgeTimeoutMs } from '../../../scripts/paint-devtools/limits.mjs';
+import { readPaintBreadcrumb, type PaintBreadcrumb } from './paintBreadcrumbSchema';
 
 /**
  * Pairs Paint browser tabs with DevTools clients on one WebSocket endpoint.
- * Clients address a tab by `sessionId` or, when they omit it, reach the tab
- * that most recently connected or reported activity.
+ * Clients address a tab by `sessionId`, which can be omitted for a single connected tab.
  *
  * The role is fixed by {@link DevtoolsRouter.bind} at upgrade time and does not
  * change. `client.*` frames require the client role. `tab.*` frames require the
@@ -25,8 +25,11 @@ export type DevtoolsSession = {
   sessionId: string;
   url: string;
   title: string;
-  /** True for the tab a call reaches when it does not name a session. */
-  active: boolean;
+  visibility?: 'visible' | 'hidden';
+  executionMode?: 'main' | 'worker';
+  /** Server wall-clock time, in milliseconds since the Unix epoch. */
+  connectedAt: number;
+  lastSeen: number;
 };
 
 /** Cancels a pending call timeout. */
@@ -45,7 +48,18 @@ export type DevtoolsRouterOptions = {
   defaultTimeoutMs?: number;
 };
 
-/** Routes tab and client frames. `disconnect` is safe to call more than once. */
+/**
+ * Routes tab and client frames. `disconnect` is safe to call more than once.
+ *
+ * A tab produces per-frame diagnostics only while some client reads it. A call routed to a tab starts a lease for its
+ * client. The lease is held while that client has any call pending on the tab, then lasts {@link frameDemandLeaseMs}
+ * after the last one finishes (answered, timed out, or failed), so a long `paint_replay` keeps its frames. A breadcrumb
+ * read (`paint_trace` with `breadcrumbsOnly`) of a connected tab renews an existing lease but never starts one: an
+ * agent that called the tab once keeps its frames while it polls more often than {@link frameDemandLeaseMs}, and
+ * reads without an earlier call create no demand. A detaching client releases every lease at once.
+ * Attaching, listing sessions, and reading a disconnected tab's breadcrumbs create no demand. The tab learns its reader
+ * count from `bridge.registered` and `bridge.clients`.
+ */
 export type DevtoolsRouter = {
   receive(peer: DevtoolsPeer, raw: string): void;
   /**
@@ -54,11 +68,9 @@ export type DevtoolsRouter = {
    */
   bind(peer: DevtoolsPeer, role: 'client' | 'tab'): void;
   disconnect(peer: DevtoolsPeer): void;
-  /** Connected tabs, most recently active first. */
+  /** Connected tabs, in connection order. */
   sessions(): DevtoolsSession[];
 };
-
-const defaultTimeoutMs = 30_000;
 
 /**
  * Creates a router. Pass `schedule` in tests; production uses `setTimeout`.
@@ -70,9 +82,12 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
   const roles = new WeakMap<DevtoolsPeer, Role>();
   const sessionsByPeer = new WeakMap<DevtoolsPeer, string>();
   const retired = new WeakSet<DevtoolsPeer>();
+  const clients = new Set<DevtoolsPeer>();
+  /** Per session id, the clients that called it recently and each client's lease. Survives a tab reconnect. */
+  const frameReaders = new Map<string, Map<DevtoolsPeer, FrameLease>>();
   const tabs = new Map<string, TabRecord>();
+  const disconnected = new Map<string, BreadcrumbHistory & { disconnectedAt: number }>();
   const pending = new Map<string, PendingCall>();
-  let activity = 0;
   let sequence = 0;
 
   return { receive, bind, disconnect, sessions };
@@ -103,6 +118,7 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
       return;
     }
 
+    pruneBreadcrumbs();
     const role = roles.get(peer);
 
     if (!role) {
@@ -126,6 +142,11 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
     }
 
     if (message.type === 'client.hello') {
+      clients.add(peer);
+
+      for (const history of [...tabs.values(), ...disconnected.values()]) {
+        reply(peer, breadcrumbMessage(history, history.breadcrumbs, true));
+      }
       return;
     }
 
@@ -139,6 +160,11 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
       return;
     }
 
+    if (role.kind === 'tab' && message.type === 'tab.breadcrumbs') {
+      acceptBreadcrumbs(peer, message);
+      return;
+    }
+
     if (role.kind === 'client' && message.type === 'client.sessions') {
       const id = readId(message.id);
 
@@ -147,7 +173,14 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
         return;
       }
 
-      reply(peer, { type: 'bridge.sessions', id, sessions: sessions() });
+      const requested = message.sessionId;
+      const sessionId = readId(requested);
+      if (requested !== undefined && !sessionId) {
+        finishClient(peer, id, { ok: false, code: 'invalid-request', error: 'Invalid sessionId.' });
+        return;
+      }
+
+      reply(peer, { type: 'bridge.sessions', id, sessions: sessions().filter((tab) => !sessionId || tab.sessionId === sessionId) });
       return;
     }
 
@@ -181,6 +214,12 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
     }
 
     if (role.kind === 'client') {
+      clients.delete(peer);
+
+      for (const sessionId of [...frameReaders.keys()]) {
+        releaseFrameReader(peer, sessionId);
+      }
+
       for (const [bridgeId, call] of pending) {
         if (call.client === peer) {
           call.timer.cancel();
@@ -198,20 +237,15 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
     }
 
     tabs.delete(sessionId);
+    retainBreadcrumbs(tab);
     failTab(peer, 'tab-disconnected', 'The Paint tab disconnected before answering.');
   }
 
   function sessions(): DevtoolsSession[] {
-    const activeId = newestTab()?.sessionId;
-
-    return [...tabs.values()]
-      .sort((left, right) => right.lastActive - left.lastActive)
-      .map((tab) => ({
-        sessionId: tab.sessionId,
-        url: tab.url,
-        title: tab.title,
-        active: tab.sessionId === activeId
-      }));
+    return [...tabs.values()].map(({
+      peer: _peer, breadcrumbs: _breadcrumbs, connectionGeneration: _connectionGeneration,
+      breadcrumbTimeOrigin: _breadcrumbTimeOrigin, ...tab
+    }) => tab);
   }
 
   function registerTab(peer: DevtoolsPeer, message: Record<string, unknown>) {
@@ -231,6 +265,7 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
 
       if (owned?.peer === peer) {
         tabs.delete(previousSession);
+        retainBreadcrumbs(owned);
         failTab(peer, 'tab-reconnected', 'The Paint tab reconnected before answering.');
       }
     }
@@ -238,17 +273,23 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
     const previous = tabs.get(sessionId);
 
     if (previous?.peer === peer) {
-      previous.url = url;
-      previous.title = title;
-      touch(previous);
+      noteActive(peer, message);
       registered(peer, sessionId);
       return;
     }
 
-    const record: TabRecord = { peer, sessionId, url, title, lastActive: 0 };
-    touch(record);
+    const now = Date.now();
+    const history = previous ?? disconnected.get(sessionId);
+    disconnected.delete(sessionId);
+    const record: TabRecord = {
+      peer, sessionId, url, title, connectedAt: now, lastSeen: now,
+      breadcrumbs: history?.breadcrumbs ?? [],
+      connectionGeneration: (history?.connectionGeneration ?? 0) + 1,
+      breadcrumbTimeOrigin: history?.breadcrumbTimeOrigin
+    };
     tabs.set(sessionId, record);
     sessionsByPeer.set(peer, sessionId);
+    noteActive(peer, message);
 
     if (previous) {
       retire(previous.peer);
@@ -256,14 +297,13 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
       previous.peer.close();
     }
 
+    broadcastBreadcrumbs(record, record.breadcrumbs, true);
     registered(peer, sessionId);
   }
 
   function noteActive(peer: DevtoolsPeer, message: Record<string, unknown>) {
-    const sessionId = sessionsByPeer.get(peer);
-    const tab = sessionId ? tabs.get(sessionId) : undefined;
-
-    if (!sessionId || !tab || tab.peer !== peer) {
+    const tab = tabFor(peer);
+    if (!tab) {
       return;
     }
 
@@ -288,7 +328,83 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
       tab.title = title;
     }
 
-    touch(tab);
+    if (message.visibility === 'hidden' || message.visibility === 'visible') {
+      tab.visibility = message.visibility;
+    }
+
+    if (message.executionMode === 'main' || message.executionMode === 'worker') {
+      tab.executionMode = message.executionMode;
+    }
+
+    tab.lastSeen = Date.now();
+  }
+
+  function acceptBreadcrumbs(peer: DevtoolsPeer, { events: payload, timeOrigin }: Record<string, unknown>) {
+    const tab = tabFor(peer);
+    if (!tab || !Array.isArray(payload) || payload.length > breadcrumbCapacity) {
+      return;
+    }
+
+    const previous = tab.breadcrumbs.at(-1);
+    let last = previous?.connectionGeneration === tab.connectionGeneration ? previous.seq : 0;
+    const pageTimeOrigin = typeof timeOrigin === 'number' && Number.isFinite(timeOrigin) ? timeOrigin : undefined;
+    // A reconnect can replay old events from the same document. A new document
+    // can also start from the same relative timestamp and sequence.
+    const sameDocument = pageTimeOrigin !== undefined && pageTimeOrigin === tab.breadcrumbTimeOrigin;
+    const replayThrough = last > 0 || !sameDocument ? -1 : payload.findIndex((value) => {
+      const event = readPaintBreadcrumb(value);
+      return event && event.seq === previous?.seq && event.t === previous.t;
+    });
+
+    const events: RoutedBreadcrumb[] = [];
+    for (const value of payload.slice(replayThrough + 1)) {
+      const event = readPaintBreadcrumb(value);
+      if (event && event.seq > last) {
+        events.push({ ...event, connectionGeneration: tab.connectionGeneration });
+        last = event.seq;
+      }
+    }
+
+    if (events.length) {
+      tab.breadcrumbs = [...tab.breadcrumbs, ...events].slice(-breadcrumbCapacity);
+      tab.breadcrumbTimeOrigin = pageTimeOrigin;
+      tab.lastSeen = Date.now();
+      broadcastBreadcrumbs(tab, events);
+    }
+  }
+
+  function tabFor(peer: DevtoolsPeer) {
+    const id = sessionsByPeer.get(peer);
+    const tab = id ? tabs.get(id) : undefined;
+    return tab?.peer === peer ? tab : undefined;
+  }
+
+  function broadcastBreadcrumbs(history: BreadcrumbHistory, events: RoutedBreadcrumb[], replace = false) {
+    for (const client of clients) {
+      reply(client, breadcrumbMessage(history, events, replace));
+    }
+  }
+
+  function retainBreadcrumbs(tab: TabRecord) {
+    const { sessionId, breadcrumbs, connectionGeneration, breadcrumbTimeOrigin } = tab;
+    const history = { sessionId, breadcrumbs, connectionGeneration, breadcrumbTimeOrigin, disconnectedAt: Date.now() };
+    disconnected.set(sessionId, history);
+    broadcastBreadcrumbs(history, [], false);
+    pruneBreadcrumbs();
+  }
+
+  function pruneBreadcrumbs() {
+    for (const [sessionId, history] of disconnected) {
+      if (Date.now() - history.disconnectedAt < disconnectedBreadcrumbGraceMs &&
+        disconnected.size <= disconnectedBreadcrumbCapacity) {
+        break;
+      }
+
+      disconnected.delete(sessionId);
+      for (const client of clients) {
+        reply(client, { type: 'bridge.breadcrumbs-forgotten', sessionId });
+      }
+    }
   }
 
   function acceptCall(peer: DevtoolsPeer, message: Record<string, unknown>) {
@@ -320,7 +436,28 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
       }
     }
 
-    const tab = sessionId ? tabs.get(sessionId) : newestTab();
+    if (!sessionId && tabs.size > 1) {
+      finishClient(peer, id, {
+        ok: false, code: 'ambiguous-session', error: `Choose a sessionId: ${[...tabs.keys()].join(', ')}.`
+      });
+      return;
+    }
+
+    const tab = sessionId ? tabs.get(sessionId) : tabs.values().next().value;
+
+    if (method === 'getBreadcrumbs') {
+      const history = tab ?? (sessionId ? disconnected.get(sessionId) : undefined);
+      if (history) {
+        if (tab) {
+          renewFrameReader(peer, tab.sessionId);
+        }
+
+        const { sessionId, breadcrumbs, disconnectedAt } = history;
+        reply(peer, { type: 'bridge.selected', id, sessionId });
+        finishClient(peer, id, { ok: true, result: { sessionId, breadcrumbs, disconnectedAt } });
+        return;
+      }
+    }
 
     if (!tab) {
       const missing = sessionId
@@ -330,6 +467,8 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
       return;
     }
 
+    reply(peer, { type: 'bridge.selected', id, sessionId: tab.sessionId });
+
     const bridgeId = `b${++sequence}`;
     const timer = schedule(() => {
       finish(bridgeId, {
@@ -338,7 +477,8 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
         error: `Timed out after ${timeoutMs} ms waiting for ${method}.`
       });
     }, timeoutMs);
-    pending.set(bridgeId, { client: peer, clientId: id, tab: tab.peer, timer });
+    pending.set(bridgeId, { client: peer, clientId: id, sessionId: tab.sessionId, tab: tab.peer, timer });
+    leaseFrameReader(peer, tab.sessionId);
     reply(tab.peer, { type: 'bridge.call', id: bridgeId, method, args });
   }
 
@@ -350,13 +490,18 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
       return;
     }
 
+    const tab = tabFor(peer);
+    if (tab) {
+      tab.lastSeen = Date.now();
+    }
+
     if (message.ok === true) {
       finish(id, { ok: true, result: message.result === undefined ? null : message.result });
       return;
     }
 
     if (message.ok === false && typeof message.error === 'string') {
-      finish(id, { ok: false, code: 'call-failed', error: message.error });
+      finish(id, { ok: false, code: message.code === 'unavailable' ? 'unavailable' : 'call-failed', error: message.error });
       return;
     }
 
@@ -372,6 +517,7 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
 
     call.timer.cancel();
     pending.delete(bridgeId);
+    renewFrameReader(call.client, call.sessionId);
     finishClient(call.client, call.clientId, outcome);
   }
 
@@ -392,30 +538,81 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
     }
   }
 
-  function newestTab() {
-    let selected: TabRecord | undefined;
-
-    for (const tab of tabs.values()) {
-      if (!selected || tab.lastActive > selected.lastActive) {
-        selected = tab;
-      }
-    }
-
-    return selected;
-  }
-
-  function touch(tab: TabRecord) {
-    activity += 1;
-    tab.lastActive = activity;
-  }
-
   function retire(peer: DevtoolsPeer) {
     retired.add(peer);
     sessionsByPeer.delete(peer);
   }
 
+  /** Tells a tab how many clients read it, so it produces per-frame diagnostics only while one can use them. */
   function registered(peer: DevtoolsPeer, sessionId: string) {
-    reply(peer, { type: 'bridge.registered', sessionId });
+    reply(peer, { type: 'bridge.registered', sessionId, clients: frameReaders.get(sessionId)?.size ?? 0 });
+  }
+
+  /** Starts or renews `client`'s lease on `sessionId`; a new reader is announced to the tab. */
+  function leaseFrameReader(client: DevtoolsPeer, sessionId: string) {
+    const readers = frameReaders.get(sessionId) ?? new Map<DevtoolsPeer, FrameLease>();
+    const lease = readers.get(client) ?? {};
+    const created = !readers.has(client);
+    readers.set(client, lease);
+    frameReaders.set(sessionId, readers);
+    armLease(client, sessionId, lease);
+
+    if (created) {
+      announceReaders(sessionId);
+    }
+  }
+
+  /** Renews `client`'s lease on `sessionId` if it has one. It never starts a lease. */
+  function renewFrameReader(client: DevtoolsPeer, sessionId: string) {
+    const lease = frameReaders.get(sessionId)?.get(client);
+
+    if (lease) {
+      armLease(client, sessionId, lease);
+    }
+  }
+
+  /** Restarts the expiry, which only runs while `client` has no call pending on the tab. */
+  function armLease(client: DevtoolsPeer, sessionId: string, lease: FrameLease) {
+    lease.expiry?.cancel();
+    lease.expiry = holdsCall(client, sessionId)
+      ? undefined
+      : schedule(() => releaseFrameReader(client, sessionId), frameDemandLeaseMs);
+  }
+
+  function holdsCall(client: DevtoolsPeer, sessionId: string) {
+    for (const call of pending.values()) {
+      if (call.client === client && call.sessionId === sessionId) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  function releaseFrameReader(client: DevtoolsPeer, sessionId: string) {
+    const readers = frameReaders.get(sessionId);
+    const lease = readers?.get(client);
+
+    if (!readers || !lease) {
+      return;
+    }
+
+    lease.expiry?.cancel();
+    readers.delete(client);
+
+    if (!readers.size) {
+      frameReaders.delete(sessionId);
+    }
+
+    announceReaders(sessionId);
+  }
+
+  function announceReaders(sessionId: string) {
+    const tab = tabs.get(sessionId);
+
+    if (tab) {
+      reply(tab.peer, { type: 'bridge.clients', clients: frameReaders.get(sessionId)?.size ?? 0 });
+    }
   }
 
   function reply(peer: DevtoolsPeer, message: unknown) {
@@ -431,19 +628,36 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
   }
 }
 
-type TabRecord = {
+type TabRecord = DevtoolsSession & BreadcrumbHistory & {
   peer: DevtoolsPeer;
-  sessionId: string;
-  url: string;
-  title: string;
-  lastActive: number;
 };
 
+type RoutedBreadcrumb = PaintBreadcrumb & { connectionGeneration: number };
+
+type BreadcrumbHistory = {
+  sessionId: string;
+  breadcrumbs: RoutedBreadcrumb[];
+  connectionGeneration: number;
+  breadcrumbTimeOrigin?: number;
+  disconnectedAt?: number;
+};
+
+/** How long a client keeps a tab producing frame diagnostics after its last pending call to that tab finishes. */
+export const frameDemandLeaseMs = 60_000;
+
+const defaultTimeoutMs = 30_000;
+const disconnectedBreadcrumbCapacity = 4;
+const disconnectedBreadcrumbGraceMs = 5 * 60_000;
+
 type Role = { kind: 'tab' } | { kind: 'client' };
+
+/** One client's claim on a tab's frames. `expiry` is unset while the client has a call pending on that tab. */
+type FrameLease = { expiry?: DevtoolsTimer };
 
 type PendingCall = {
   client: DevtoolsPeer;
   clientId: string;
+  sessionId: string;
   tab: DevtoolsPeer;
   timer: DevtoolsTimer;
 };
@@ -484,6 +698,10 @@ function readText(value: unknown, max: number) {
   }
 
   return value;
+}
+
+function breadcrumbMessage(history: BreadcrumbHistory, events: RoutedBreadcrumb[], replace: boolean) {
+  return { type: 'bridge.breadcrumbs', sessionId: history.sessionId, events, replace, disconnectedAt: history.disconnectedAt };
 }
 
 function readArgs(value: unknown) {

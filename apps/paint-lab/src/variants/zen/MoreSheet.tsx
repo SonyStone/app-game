@@ -1,9 +1,8 @@
 import type { LayerAction } from '@app-game/paint-core/document';
 import { For, Show } from 'solid-js';
-import type { DocumentState } from '@app-game/paint/features/layers/index.ts';
-import { layerCommand } from '@app-game/paint/features/layers/LayerControls.tsx';
-import type { QuickShapePreferences } from '@app-game/paint/features/quickshape/index.ts';
-import { SketchIcon, type SketchIconName } from '@app-game/paint/shared/ui/SketchIcon.tsx';
+import { type DocumentState, layerCommand } from '@app-game/paint/features/layers';
+import type { QuickShapePreferences } from '@app-game/paint/features/quickshape';
+import { SketchIcon, type SketchIconName } from '@app-game/paint/shared/ui/SketchIcon';
 import type { Hand } from './createZenSettings';
 import styles from './ZenStudio.module.css';
 

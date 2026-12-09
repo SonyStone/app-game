@@ -1,11 +1,11 @@
 import { defaultBrush } from '@app-game/paint-core/brush';
 import { createSignal } from 'solid-js';
-import { maxBrushSize } from '@app-game/paint/features/brush/index.ts';
-import { BrushSizeGrid } from '@app-game/paint/features/brush-size/index.ts';
+import { maxBrushSize } from '@app-game/paint/features/brush';
+import { BrushSizeGrid } from '@app-game/paint/features/brush-size';
 import { ClusterActions } from '../../mockups/tile-cluster/clusterActions';
 import { ValueButton } from '../../mockups/tile-cluster/ValueButton';
-import { geometricFraction, geometricValue, linearFraction, linearValue, minOpacity } from '@app-game/paint/shared/sliderScale.ts';
-import { ScrubNumber } from '@app-game/paint/shared/ui/ScrubNumber.tsx';
+import { geometricFraction, geometricValue, linearFraction, linearValue, minOpacity } from '@app-game/paint/shared/sliderScale';
+import { ScrubNumber } from '@app-game/paint/shared/ui/ScrubNumber';
 import { ScrubField, Segmented as DesktopSegmented, Toggle } from '../../variants/desktop/controls';
 import procreate from '../../variants/procreate/ProcreateStudio.module.css';
 import { BrushPreview, SidebarSlider } from '../../variants/procreate/Sidebar';

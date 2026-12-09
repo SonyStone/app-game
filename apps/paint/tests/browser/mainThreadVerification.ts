@@ -3,7 +3,7 @@ import { prepareAbrBrush } from '@app-game/abr-paint/preset';
 import { degrees, initAbr, percent, pixels } from '@app-game/abr-parser';
 import { defaultBrush, type Brush } from '@app-game/paint-core/brush';
 import { sampledFixture } from '../gpu/sampledFixture';
-import { readPaintFile } from '@app-game/paint-core/paintFile';
+import { readPaintFile } from '@app-game/paint-core/testing/paintFile';
 import type { PaintEvent, PaintRuntimeCommand } from '@app-game/paint-core/protocol';
 import { unpackTile } from '@app-game/paint-core/tilePixels';
 import { verifyBrushResourceTransport } from './resourceVerification';

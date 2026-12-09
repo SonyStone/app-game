@@ -14,6 +14,8 @@
     "wasm": "wasm-pack build ./wasm_game_of_life --target web",
     "start": "pnpm --filter @app-game/web dev",
     "test": "pnpm run test:solid",
+    "verify:paint": "node apps/paint/scripts/verify-paint.mjs",
+    "paint:introspect": "node apps/paint/scripts/paint-introspect.mjs",
     "test:solid": "pnpm --filter solid-dnd --filter solid-nest --filter @app-game/solid-props-proxy --filter @app-game/solid-virtual --filter @app-game/solid-svg-editor test",
     "dev": "pnpm --filter @app-game/web dev",
     "dev:tablet": "node ./scripts/dev-tablet.mjs",

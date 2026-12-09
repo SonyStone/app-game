@@ -1,7 +1,7 @@
 import type { JSX } from '@solidjs/web';
 import { createSignal, For, Match, Show, Switch } from 'solid-js';
 import type { Intent, PaletteEntry } from '../../features/commands';
-import { SketchIcon, type SketchIconName } from '@app-game/paint/shared/ui/SketchIcon.tsx';
+import { SketchIcon, type SketchIconName } from '@app-game/paint/shared/ui/SketchIcon';
 import styles from './CommandPalette.module.css';
 
 /** How a palette row was chosen: a tap or click keeps the palette open for repeatable commands such as Undo. */

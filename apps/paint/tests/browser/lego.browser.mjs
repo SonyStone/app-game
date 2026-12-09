@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, URL } from 'node:url';
 import { createServer } from 'vite';
+import { verifyLegoDebug } from './legoDebug.mjs';
 import { enterEdit, exitEdit, openParts, storeBoard, waitForBoard } from './legoEditing.mjs';
 import { verifyLegoFeatures } from './legoFeaturesVerification.mjs';
 
@@ -242,6 +243,7 @@ try {
     'PASS registry showcase: minimum sizes, 25 size pairs, three modes, missing/broken tiles, displayed backing sizes'
   );
   await verifyLegoFeatures(browser, url, output);
+  await verifyLegoDebug(browser, url);
   console.log(`Screenshots: ${output}`);
 } catch (error) {
   await page?.screenshot({ path: path.join(output, 'failure.png') }).catch(() => {});

@@ -1,10 +1,15 @@
 // @vitest-environment jsdom
 import { defaultBrush } from '@app-game/paint-core/brush';
 import { render } from '@solidjs/web';
-import { createRoot, flush } from 'solid-js';
-import { expect, it } from 'vitest';
-import { brushSettingName } from '../../features/brush-editor/brushSettingName';
-import { brushCategories, numberSettings, replacedSettings } from '../../features/brush-editor/schema';
+import { createEffect, createRoot, flush } from 'solid-js';
+import { expect, it, vi } from 'vitest';
+import {
+  brushCategories,
+  brushSettingName,
+  getBrushSetting,
+  numberSettings,
+  replacedSettings
+} from '../../features/brush-editor';
 import { removePart, type Board } from './board';
 import { createBoard } from './createBoard';
 import { LegoServicesContext } from './LegoServices';
@@ -33,7 +38,7 @@ it('generates unique names across the registry, keeping the names parts had', ()
 
 it('uses the registry’s ranges, units, curves and writes, for a round brush and its Photoshop groups', async () => {
   let dispose!: () => void;
-  const { services, brush } = createRoot((stop) => {
+  const { services, brush, brushSettings } = createRoot((stop) => {
     dispose = stop;
     return createTestServices();
   });
@@ -52,7 +57,7 @@ it('uses the registry’s ranges, units, curves and writes, for a round brush an
     expect(angle.active!(services)).toBe(false);
     await angle.write(services, 45, hsv);
     flush();
-    expect(services.brushEditor.view()!.values.angle).toBe(0);
+    expect(brushSettings.view()!.values.angle).toBe(0);
     expect(brush().engine).toBeUndefined();
     const roundness = brushChannels.find((s) => s.id === 'brush:abr-tip-roundness')!;
     await roundness.write(services, 50, hsv);
@@ -70,7 +75,7 @@ it('uses the registry’s ranges, units, curves and writes, for a round brush an
     expect(scatter.active!(services)).toBe(false);
     await scatter.write(services, 120, hsv);
     flush();
-    expect(services.brushEditor.view()!.values.scattering.scatter).toBe(0);
+    expect(brushSettings.view()!.values.scattering.scatter).toBe(0);
   } finally {
     dispose();
   }
@@ -286,3 +291,129 @@ it('puts a space between a value and a unit that is a word, and none before a sy
   expect(fade.format!(80)).toBe('80\u00a0marks');
   expect(brushChannels.find((channel) => channel.id === 'brush:flow')!.format!(35)).toBe('35%');
 });
+
+it('edits a setting from a part and from outside the UI through the same brush.setSetting operator', async () => {
+  let dispose!: () => void;
+  const { services, brush } = createRoot((stop) => {
+    dispose = stop;
+    return createTestServices();
+  });
+  try {
+    const events: { id: string; params: unknown; source?: string; status: string }[] = [];
+    services.operators.observe(({ id, params, source, outcome }) => events.push({ id, params, source, status: outcome.status }));
+    const flow = brushChannels.find((channel) => channel.id === 'brush:flow')!;
+    // The default brush's flow is 35%, so writing it again is no edit.
+    expect(flow.write(services, 35, { h: 0, s: 1, v: 1 })).toBeUndefined();
+    await flow.write(services, 45, { h: 0, s: 1, v: 1 });
+    flush();
+
+    const write = services.properties.prepareWrite('brush.setting[flow]', 60);
+    expect(write).toEqual({ status: 'dispatch', id: 'brush.setSetting', params: { id: 'flow', value: 60 } });
+    if (write.status === 'dispatch') {
+      await services.operators.dispatch(write.id, write.params, { source: 'debug' });
+    }
+    flush();
+    expect(brush().flow).toBeCloseTo(0.6);
+    expect(services.properties.brushSetting('flow')!.read()).toBe(60);
+    expect(events).toEqual([
+      { id: 'brush.setSetting', params: { id: 'flow', value: 45 }, source: 'part', status: 'ok' },
+      { id: 'brush.setSetting', params: { id: 'flow', value: 60 }, source: 'debug', status: 'ok' }
+    ]);
+
+    // The value it already has, a switched-off group, an unknown row and a value of the wrong kind send nothing.
+    expect(services.properties.prepareWrite('brush.setting[flow]', 60)).toEqual({ status: 'ok', changed: false });
+    expect(services.properties.prepareWrite('brush.setting[abr-scattering-scatter]', 120)).toMatchObject({ status: 'disabled' });
+    expect(services.properties.prepareWrite('brush.setting[nope]', 1)).toMatchObject({ status: 'invalid-params' });
+    expect(services.properties.prepareWrite('brush.setting[flow]', true)).toMatchObject({ status: 'invalid-params' });
+    expect(await services.operators.dispatch('brush.setSetting', { id: 'flow', value: 'x' })).toMatchObject({
+      status: 'invalid-params'
+    });
+    expect(events).toHaveLength(3);
+  } finally {
+    dispose();
+  }
+});
+
+it.each([
+  { order: 'flow, then spacing', writes: [['flow', 45], ['spacing', 30]] },
+  { order: 'spacing, then flow', writes: [['spacing', 30], ['flow', 45]] },
+  { order: 'a toggle, then a number', writes: [['abr-scattering-useScattering', true], ['flow', 45]] },
+  { order: 'a number, then a toggle', writes: [['flow', 45], ['abr-scattering-useScattering', true]] }
+] as const)('keeps every setting written in one turn: $order', async ({ writes }) => {
+  let dispose!: () => void;
+  const { services } = createRoot((stop) => {
+    dispose = stop;
+    return createTestServices();
+  });
+  try {
+    // No flush between the writes: the second edits the document the first left, not the one reactive reads show.
+    const outcomes = writes.map(([id, value]) => services.operators.dispatch('brush.setSetting', { id, value }));
+    expect(await Promise.all(outcomes)).toEqual(writes.map(() => expect.objectContaining({ status: 'ok' })));
+    flush();
+    for (const [id, value] of writes) {
+      expect(services.properties.brushSetting(id)!.read(), id).toBe(value);
+    }
+  } finally {
+    dispose();
+  }
+});
+
+it('drags a setting with one dispatch and one document patch per changed move, and publishes the last edit', async () => {
+  let dispose!: () => void;
+  const { services, brush } = createRoot((stop) => {
+    dispose = stop;
+    return createTestServices();
+  });
+  const host = document.createElement('div');
+  document.body.append(host);
+  const unmount = render(
+    () => (
+      <LegoServicesContext value={services}>
+        <PartFrame kind="value:brush:flow" span={{ columns: 2, rows: 1 }} look="number" />
+      </LegoServicesContext>
+    ),
+    host
+  );
+  const write = vi.spyOn(getBrushSetting('flow')!, 'write');
+  try {
+    // Scattering puts the brush on the ABR renderer, whose edits resolve after the turn they are made in.
+    await services.operators.dispatch('brush.setSetting', { id: 'abr-scattering-useScattering', value: true });
+    flush();
+    let publications = 0;
+    createRoot(() => createEffect(() => brush().flow, () => void publications++));
+    flush();
+    publications = 0;
+    write.mockClear();
+    const outcomes: unknown[] = [];
+    services.operators.observe(({ outcome }) => outcomes.push(outcome.status === 'ok' ? outcome.value : outcome));
+    const input = host.querySelector('input')!;
+    input.setPointerCapture = vi.fn();
+    input.hasPointerCapture = vi.fn(() => true);
+    pointer(input, 'pointerdown', 100);
+    for (let move = 1; move <= 20; move++) {
+      pointer(input, 'pointermove', 100 + move * 4);
+    }
+    pointer(input, 'pointerup', 180);
+
+    // Each move echoes at once; every edit but the last is overtaken before it resolves.
+    await vi.waitFor(() => expect(outcomes).toHaveLength(20));
+    flush();
+    expect(write).toHaveBeenCalledTimes(20);
+    expect(outcomes).toEqual([...Array<string>(19).fill('superseded'), 'published']);
+    expect(publications).toBe(1);
+    expect(brush().flow).toBeCloseTo((services.properties.brushSetting('flow')!.read() as number) / 100);
+  } finally {
+    write.mockRestore();
+    unmount();
+    host.remove();
+    dispose();
+  }
+});
+
+/** Flushes between real pointer events, preserving Solid 2's event-local write timing. */
+function pointer(input: HTMLInputElement, type: string, x: number) {
+  const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x });
+  Object.defineProperties(event, { pointerId: { value: 1 }, pointerType: { value: 'pen' } });
+  input.dispatchEvent(event);
+  flush();
+}

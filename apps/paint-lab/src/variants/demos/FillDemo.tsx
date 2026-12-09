@@ -1,5 +1,5 @@
-import { FillPanel } from '@app-game/paint/features/fill/index.ts';
-import { createPaintSession } from '@app-game/paint/features/session/index.ts';
+import { FillPanel } from '@app-game/paint/features/fill';
+import { createPaintSession } from '@app-game/paint/features/session';
 import type { PaintVariantProps } from '..';
 import { createDemoStart } from './createDemoStart';
 import { createKeptTool } from './createKeptTool';

@@ -1,5 +1,5 @@
 import { intentKey, type Intent } from '../../features/commands';
-import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSignal.ts';
+import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSignal';
 
 /**
  * Commands run from the palette, newest first and without repeats, kept in `localStorage` so that the palette offers

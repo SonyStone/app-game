@@ -2,7 +2,7 @@
 import { render } from '@solidjs/web';
 import { createSignal, flush } from 'solid-js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { hexToWheel } from '../color-wheel/oklch';
+import { hexToWheel } from '../color';
 import { CoolorusWheel, type CoolorusSettings } from './CoolorusWheel';
 
 beforeEach(() => {

@@ -1,12 +1,12 @@
 import type { Point } from '@app-game/paint-core/camera';
 import type { CanvasContact } from '@app-game/paint-core/input';
-import type { EditReceipt } from '@app-game/paint-core/protocol';
+import type { EditReceipt, PaintCommand } from '@app-game/paint-core/protocol';
 import type { StrokePoint } from '@app-game/paint-core/selectionMask';
+import type { Result } from 'neverthrow';
 import { createEffect, createSignal, getOwner, isDisposed, onCleanup, untrack } from 'solid-js';
 import { createImmediateSignal } from '../../shared/createImmediateSignal';
 import { createStoredSettings } from '../../shared/createStoredSettings';
 import type { PaintError } from '../../shared/errors';
-import type { PaintEngine } from '../engine';
 import { localUndoEdit, type LocalUndoCommand, type LocalUndoReply } from './localUndoEdit';
 import { jsonSetting, settingsKeys } from '../../shared/settings/settingsStore';
 
@@ -25,14 +25,17 @@ import { jsonSetting, settingsKeys } from '../../shared/settings/settingsStore';
 export function createLocalUndo(options: {
   /** The local undo tool is active. */
   active: () => boolean;
-  /** Runs an edit and resolves its reply; see `PaintEngine.runEdit`. */
-  run: PaintEngine['runEdit'];
+  /** Binds a new preview before its receipt can arrive, then resolves the edit reply. */
+  run: (
+    command: Omit<Extract<PaintCommand, { type: 'edit' }>, 'requestId'>,
+    onPreviewAccepted: (opId: number) => void
+  ) => Promise<Result<unknown, PaintError> & { previewOpId?: number }>;
   /** Whether a session can start or continue: the engine accepts edits and no stroke or other edit runs. */
   canStart: () => boolean;
   /** Observes completed engine operations, including same-revision preview rollbacks. */
-  onReceipt: PaintEngine['onReceipt'];
+  onReceipt: (listener: (receipt: EditReceipt) => void) => () => void;
   /** Identifies the engine instance, since operation IDs start over on replacement. */
-  engineSession: PaintEngine['session'];
+  engineSession: () => EngineSession;
   onError: (error: PaintError) => void;
 }) {
   const owner = getOwner()!;
@@ -47,8 +50,6 @@ export function createLocalUndo(options: {
   let chain = Promise.resolve();
   /** The session that owns or is opening a preview, even if Apply or Cancel has already hidden its UI. */
   let runningSession: UndoSession | undefined;
-  /** Receipts delivered before the opening request resumes with its preview ID. */
-  let pendingReceipts: Set<number> | undefined;
   /** The brush stroke in progress: dabs not sent yet, the last one sent, whether it erases and has ended. */
   let brushing: { pending: StrokePoint[]; last?: StrokePoint; erase: boolean; ended?: boolean } | undefined;
   let lassoing: { points: Point[]; mode: 'replace' | 'add' | 'subtract' } | undefined;
@@ -235,8 +236,6 @@ export function createLocalUndo(options: {
 
     if (current.opId === receipt.opId) {
       interrupt(current);
-    } else if (current.opId === undefined) {
-      pendingReceipts?.add(receipt.opId);
     }
   }
 
@@ -320,11 +319,12 @@ export function createLocalUndo(options: {
 
     // The finish command closes its own preview, so release ownership before posting it.
     runningSession = finishing ? undefined : current;
-    const earlyReceipts = previewOpId === undefined ? new Set<number>() : undefined;
-    pendingReceipts = earlyReceipts;
     const edit = localUndoEdit.command(command);
-    const result = await options.run(previewOpId === undefined ? edit : { ...edit, previewOpId });
-    pendingReceipts = undefined;
+    const result = await options.run(previewOpId === undefined ? edit : { ...edit, previewOpId }, (opId) => {
+      if (runningSession === current && current.engine === options.engineSession() && !isDisposed(owner)) {
+        current.opId = opId;
+      }
+    });
     if (current.interrupted || isDisposed(owner) || current.engine !== options.engineSession()) {
       return;
     }
@@ -339,7 +339,7 @@ export function createLocalUndo(options: {
     }
 
     const opId = result.previewOpId;
-    if (opId === undefined || earlyReceipts?.has(opId)) {
+    if (opId === undefined) {
       interrupt(current);
       return;
     }
@@ -351,9 +351,12 @@ export function createLocalUndo(options: {
   }
 }
 
+/** The mounted engine instance (`PaintEngine.session`), compared by identity only. */
+type EngineSession = object;
+
 /** Identity captured by queued work for one UI session, scoped to the engine that can own its preview. */
 type UndoSession = {
-  engine: ReturnType<PaintEngine['session']>;
+  engine: EngineSession;
   opId?: number;
   interrupted?: boolean;
   queuedDepth?: number;

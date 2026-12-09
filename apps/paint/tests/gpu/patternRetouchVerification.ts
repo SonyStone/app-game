@@ -3,9 +3,9 @@ import { createBrushResources } from '@app-game/abr-paint/resources';
 import { percent, pixels } from '@app-game/abr-parser';
 import { defaultBrush } from '@app-game/paint-core/brush';
 import { abrBrush } from '@app-game/paint-core/composition/abrBrushEngine';
-import { createResourceSession } from '@app-game/paint-core/composition/resourceSession';
+import { createResourceSession } from '@app-game/paint-core/testing/composition/resourceSession';
 import { createDocument } from '@app-game/paint-core/document';
-import { createPaintRenderer } from '@app-game/paint-core/gpu/renderer';
+import { createPaintRendererForVerification } from '@app-game/paint-core/testing/gpu/rendererVerification';
 import { createRawProcessor } from '@app-game/paint-core/strokeProcessors';
 import { unpackTile } from '@app-game/paint-core/tilePixels';
 
@@ -74,7 +74,7 @@ async function render(type: 'SmTl' | 'BlTl', eachTip: boolean, optimized: boolea
     pixels: Uint8Array.from({ length: 56 }, (_, i) => (i * 67) % 256)
   });
   const errors: string[] = [];
-  const renderer = await createPaintRenderer(new OffscreenCanvas(512, 256), (error) => errors.push(error), {
+  const renderer = await createPaintRendererForVerification(new OffscreenCanvas(512, 256), (error) => errors.push(error), {
     cacheTiles: optimized ? 1 : 16,
     directSmudge: optimized,
     batchSmudgePasses: optimized,

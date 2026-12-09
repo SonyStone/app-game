@@ -1,5 +1,5 @@
-import { BRUSH_SIZE_PRESETS } from '@app-game/paint/features/brush-size/index.ts';
-import type { SketchIconName } from '@app-game/paint/shared/ui/SketchIcon.tsx';
+import { BRUSH_SIZE_PRESETS } from '@app-game/paint/features/brush-size';
+import type { SketchIconName } from '@app-game/paint/shared/ui/SketchIcon';
 
 /**
  * What the gallery's mock editor offers, shared by every variant: tools, each tool's settings, brush presets and a

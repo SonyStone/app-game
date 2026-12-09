@@ -1,4 +1,4 @@
-import { hexToWheel, wheelToHex } from '../color-wheel/oklch';
+import { hexToWheel, wheelToHex } from './oklch';
 import { hexToHsv, hsvToHex } from './hsv';
 
 /*

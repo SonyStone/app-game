@@ -1,4 +1,4 @@
-import { replacedSettings } from '../../features/brush-editor/schema';
+import { replacedSettings } from '../../features/brush-editor';
 import type { Part, Span } from './board';
 import type { Room } from './grid';
 import type { LegoServices } from './LegoServices';
@@ -51,7 +51,7 @@ export function partDefinition(kind: string): PartDefinition | undefined {
  * Parts outside the box: a part per brush number setting, which enter the board from the studio, and the grid size,
  * which shows on the Options sheet.
  */
-const outsideParts: readonly PartDefinition[] = [...brushValueParts, gridSizePart];
+export const outsideParts: readonly PartDefinition[] = [...brushValueParts, gridSizePart];
 
 /**
  * Kinds of parts the brush studio once offered, by the kind that replaced them. The stabilizer's level and Leonardo's
@@ -60,7 +60,7 @@ const outsideParts: readonly PartDefinition[] = [...brushValueParts, gridSizePar
  * Hardness, Opacity and Flow became the rows every brush shares, in the same units (`replacedSettings`): its Size
  * and Opacity are the board's Size and Opacity.
  */
-const replacedKinds: Readonly<Record<string, string>> = {
+export const replacedKinds: Readonly<Record<string, string>> = {
   'value:brush:stabilizer-level': 'value:brush:smoothing',
   'value:brush:stabilization': 'value:brush:smoothing',
   'value:brush:pressure-curve': penPressureKind,

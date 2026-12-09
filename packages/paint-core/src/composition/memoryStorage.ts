@@ -37,6 +37,7 @@ export function createMemoryStorage(): StorageFactory {
       return ref;
     };
     return {
+      durability: 'memory',
       capture,
       async read(data) {
         check();

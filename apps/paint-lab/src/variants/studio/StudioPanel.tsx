@@ -1,5 +1,5 @@
 import type { JSX } from '@solidjs/web';
-import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon.tsx';
+import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon';
 import styles from './PaintStudio.module.css';
 
 /**

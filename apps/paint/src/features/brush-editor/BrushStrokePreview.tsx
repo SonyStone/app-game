@@ -2,8 +2,7 @@ import type { AbrBrushSettings } from '@app-game/abr-paint/engine';
 import type { Brush } from '@app-game/paint-core/brush';
 import type { PressureCurve } from '@app-game/paint-core/pressureCurve';
 import { createMemo } from 'solid-js';
-import { sampleStrokeThickness } from '../brush-library/DabPresetStroke';
-import { StrokePreview } from '../brush-library/StrokePreview';
+import { sampleStrokeThickness, StrokePreview } from '../brush-library';
 import styles from './BrushEditor.module.css';
 
 /**

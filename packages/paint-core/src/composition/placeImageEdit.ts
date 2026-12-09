@@ -16,7 +16,7 @@ export const placeImageEdit = defineDocumentEdit({
 
     return command as PlaceImageCommand;
   },
-  async run(_context, command) {
+  async run({ allocateId = () => crypto.randomUUID() }, command) {
     const bitmap = await createImageBitmap(command.file).catch(() => {
       throw new Error('This file is not an image Paint can read.');
     });
@@ -27,7 +27,7 @@ export const placeImageEdit = defineDocumentEdit({
     context.drawImage(bitmap, 0, 0, place.width, place.height);
     bitmap.close();
     const pixels = context.getImageData(0, 0, place.width, place.height).data;
-    const id = crypto.randomUUID();
+    const id = allocateId();
     const changes = [...imageTiles(pixels, place.width, place.height, place.left, place.top)].map(([key, after]) => ({
       layerId: id,
       key,

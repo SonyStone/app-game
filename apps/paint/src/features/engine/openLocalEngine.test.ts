@@ -1,24 +1,27 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { openLocalEngine } from './openLocalEngine';
-import * as canvasUpdates from './paintCanvasUpdates';
-import type { createStudioRuntime } from './StudioApplication';
+import { createPaintWireClient, type EngineHandlers, type EngineInit } from './openPaintTransport';
+import { encodePaintOutput, type PaintConnectionEvent, type PaintInputEnvelope } from '@app-game/paint-core/protocol';
+import * as canvasUpdates from '../../shared/paintCanvasUpdates';
+import type { createStudioRuntime } from './studioRuntime';
 
 const runtime = vi.hoisted(() => ({
   failStart: false,
-  sent: [] as unknown[],
+  sent: [] as PaintInputEnvelope[],
   terminate: vi.fn(),
-  emit: undefined as ((event: unknown) => void) | undefined,
+  emit: undefined as ((event: PaintConnectionEvent) => void) | undefined,
   present: undefined as Parameters<typeof createStudioRuntime>[2]
 }));
-vi.mock('./StudioApplication', () => ({
-  createStudioRuntime: (post: (event: unknown) => void, _close: () => void, onPresent: typeof runtime.present) => {
+vi.mock('./studioRuntime', () => ({
+  createStudioRuntime: (...[, , onPresent, options]: Parameters<typeof createStudioRuntime>) => {
     if (runtime.failStart) {
       throw new Error('No adapter');
     }
 
-    runtime.emit = post;
+    let seq = 0;
+    runtime.emit = (event) => options?.postEnvelope?.(encodePaintOutput(event, runtime.sent[0]!.generation, ++seq));
     runtime.present = onPresent;
-    return { send: (command: unknown) => runtime.sent.push(command), terminate: runtime.terminate };
+    return { receive: (command: PaintInputEnvelope) => runtime.sent.push(command), terminate: runtime.terminate };
   }
 }));
 
@@ -34,17 +37,17 @@ afterEach(() => {
 it('queues commands, including init, until the engine module loads, and clones messages both ways', async () => {
   const handlers = { message: vi.fn(), error: vi.fn() };
   const canvas = {} as HTMLCanvasElement;
-  const transport = openLocalEngine(canvas, { size: { width: 10, height: 10 }, dpr: 1 }, handlers);
+  const transport = open(canvas, { size: { width: 10, height: 10 }, dpr: 1 }, handlers);
   const command = { type: 'undo' } as const;
   transport.post(command);
   expect(runtime.sent).toEqual([]);
 
   await vi.waitFor(() => expect(runtime.sent).toHaveLength(2));
-  expect(runtime.sent[0]).toMatchObject({ type: 'init', canvas });
-  expect(runtime.sent[1]).toEqual(command);
-  expect(runtime.sent[1]).not.toBe(command);
+  expect(runtime.sent[0]).toMatchObject({ payload: { type: 'init', canvas }, seq: 1, generation: transport.generation });
+  expect(runtime.sent[1]?.payload).toEqual(command);
+  expect(runtime.sent[1]?.payload).not.toBe(command);
 
-  const event = { type: 'ready' };
+  const event = { type: 'ready' } as const;
   runtime.emit!(event);
   expect(handlers.message).toHaveBeenCalledWith(event);
   expect(handlers.message.mock.calls[0]![0]).not.toBe(event);
@@ -58,12 +61,12 @@ it('queues commands, including init, until the engine module loads, and clones m
 it('reports a runtime that throws while starting, but not after the transport closed', async () => {
   runtime.failStart = true;
   const handlers = { message: vi.fn(), error: vi.fn() };
-  openLocalEngine({} as HTMLCanvasElement, { size: { width: 1, height: 1 }, dpr: 1 }, handlers);
+  open({} as HTMLCanvasElement, { size: { width: 1, height: 1 }, dpr: 1 }, handlers);
   await vi.waitFor(() => expect(handlers.error).toHaveBeenCalledOnce());
   expect(handlers.error.mock.calls[0]![0]).toMatchObject({ kind: 'create', cause: expect.any(Error) });
 
   const closed = { message: vi.fn(), error: vi.fn() };
-  openLocalEngine({} as HTMLCanvasElement, { size: { width: 1, height: 1 }, dpr: 1 }, closed).close();
+  open({} as HTMLCanvasElement, { size: { width: 1, height: 1 }, dpr: 1 }, closed).close();
   await new Promise((resolve) => setTimeout(resolve));
   expect(closed.error).not.toHaveBeenCalled();
 });
@@ -81,7 +84,7 @@ it('only publishes its own canvas while open and isolates a failing listener', a
   canvasUpdates.observePaintCanvas(canvas, remaining);
   canvasUpdates.observePaintCanvas(otherCanvas, otherListener);
 
-  const transport = openLocalEngine(canvas, { size: { width: 10, height: 10 }, dpr: 1 }, handlers);
+  const transport = open(canvas, { size: { width: 10, height: 10 }, dpr: 1 }, handlers);
   await vi.waitFor(() => expect(runtime.present).toBeDefined());
   const present = runtime.present!;
   present(otherCanvas);
@@ -106,10 +109,14 @@ it('guards the submit task if publishing itself throws', async () => {
   vi.spyOn(canvasUpdates, 'notifyPaintCanvas').mockImplementationOnce(() => { throw error; });
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   const canvas = {} as HTMLCanvasElement;
-  const transport = openLocalEngine(canvas, { size: { width: 10, height: 10 }, dpr: 1 }, { message: vi.fn(), error: vi.fn() });
+  const transport = open(canvas, { size: { width: 10, height: 10 }, dpr: 1 }, { message: vi.fn(), error: vi.fn() });
   await vi.waitFor(() => expect(runtime.present).toBeDefined());
 
   expect(() => runtime.present!(canvas)).not.toThrow();
   expect(warn).toHaveBeenCalledExactlyOnceWith(expect.any(String), error);
   transport.close();
 });
+
+function open(canvas: HTMLCanvasElement, init: EngineInit, handlers: EngineHandlers) {
+  return openLocalEngine(canvas, init, handlers, createPaintWireClient(handlers.message));
+}
