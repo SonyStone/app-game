@@ -155,7 +155,7 @@ describe('feature boundaries', () => {
       return (
         Object.keys(manifest.exports)
           // A package root is its primary public contract, even without a workspace importer.
-          .filter((entry) => entry !== '.' && !entry.startsWith('./testing/'))
+          .filter((entry) => entry !== '.' && !/^\.\/testing(?:\/|$)/.test(entry))
           .map((entry) => manifest.name + entry.slice(1))
           .filter((specifier) => ![...(importers.get(specifier) ?? [])].some((file) => !file.startsWith(root + sep)))
       );

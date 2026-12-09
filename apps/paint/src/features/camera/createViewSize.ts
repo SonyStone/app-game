@@ -15,7 +15,10 @@ export function createViewSize(stage: Accessor<HTMLElement | undefined>): Access
       element.clientWidth && element.clientHeight
         ? { width: element.clientWidth, height: element.clientHeight }
         : unmeasuredViewSize,
-    { equals: (a, b) => a.width === b.width && a.height === b.height }
+    {
+      // A real 1×1 box and the 1×1 placeholder differ: compare measuredness too, or the stage would stay unmeasured.
+      equals: (a, b) => isViewMeasured(a) === isViewMeasured(b) && a.width === b.width && a.height === b.height
+    }
   );
 }
 
