@@ -45,6 +45,7 @@ export function createEngineConnection(
   const [storageLock, setStorageLock] = createSignal<'busy' | 'lost' | 'moved'>();
   /** The next engine takes the drawing's storage from the one holding it; see `takeOver`. */
   let takeOverNext = false;
+  let prepare = options.prepare;
   const switching = () => switchTarget() !== undefined;
   const canEdit = () => ready() && !switching();
 
@@ -81,6 +82,7 @@ export function createEngineConnection(
     storageLock,
     isDrawing,
     isSwitchRequested,
+    onPrepare,
     connect,
     send,
     switchMode,
@@ -89,6 +91,21 @@ export function createEngineConnection(
     moveOut,
     post
   };
+
+  /**
+   * Binds the session's preparation step before its first canvas connects. Every ready handshake waits for its
+   * result, including recovery on the same transport. Only one owner may supply preparation at a time.
+   */
+  function onPrepare(handler: NonNullable<typeof options.prepare>) {
+    if (prepare) {
+      throw new Error('Engine preparation already has an owner.');
+    }
+
+    prepare = handler;
+    onCleanup(() => {
+      prepare = undefined;
+    });
+  }
 
   /**
    * Opens an engine for the mounted `canvas` in `executionMode`, normally the current `mode`, and returns its
@@ -249,7 +266,7 @@ export function createEngineConnection(
 
     async function finishReady() {
       const current = ++readiness;
-      const preparing = options.prepare?.();
+      const preparing = prepare?.();
       if (preparing) {
         setReady(false);
         const prepared = await preparing;
@@ -280,6 +297,7 @@ export function createEngineConnection(
         return;
       }
 
+      readiness++;
       disconnectRequests();
       events.resetSelection();
       // The failed engine discarded any stroke in progress; the next pen-down must start a new one.
