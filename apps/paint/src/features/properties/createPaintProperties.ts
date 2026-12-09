@@ -13,6 +13,7 @@ import {
   type PropertyScope,
   type PropertyValue
 } from './defineProperty';
+import { brushSettingDefinition, brushSettingDefinitions, type BrushSettingsOwner } from './brushSettingProperties';
 import { createLayerProperties, layerPropertyDefinitions, type LayerPropertyOwners } from './layerProperties';
 
 /** Filters live descriptors by exact property keys, a layer ID, or both. */
@@ -30,6 +31,7 @@ export function createPaintProperties(owners: PaintPropertyOwners, layers: Layer
     [symmetryMode.key]: bindRegistryProperty(symmetryMode, owners, paintPropertyScope)
   };
   const byKey = new Map(Object.entries(handles));
+  const brushSetting = createBrushSettingLookup(owners);
   const liveLayer = createLiveLayerLookup(layers);
   const missingLayer = createLayerProperties(layers).layer;
 
@@ -38,12 +40,18 @@ export function createPaintProperties(owners: PaintPropertyOwners, layers: Layer
     get<Key extends keyof typeof handles>(key: Key) {
       return handles[key];
     },
+    /**
+     * The handle of brush setting `id`, `brush.setting[<id>]`, bound under the registry's owner on first use and then
+     * shared; undefined for an ID the family lacks (see `brushSettingDefinitions`).
+     */
+    brushSetting,
     /** Shares handles for an existing layer. Looking up a missing layer gives uncached handles with neutral reads. */
     layer(layerId: string) {
       return liveLayer(layerId) ?? missingLayer(layerId);
     },
     /**
-     * With no filter, returns live session values and keyed templates. A layer ID selects that layer's live values.
+     * With no filter, returns live session values, the brush settings, and keyed templates. A layer ID selects that
+     * layer's live values.
      * Exact keys alone can select session values, live layer values or templates in the order requested.
      */
     describe({ keys, layerId }: PaintPropertyFilter = {}): (PropertyDescriptor | PropertyFacts)[] {
@@ -59,7 +67,11 @@ export function createPaintProperties(owners: PaintPropertyOwners, layers: Layer
 
       const templates = describeKeyedProperties();
       if (keys === undefined) {
-        return [...Object.values(handles).map((handle) => handle.describe()), ...templates];
+        return [
+          ...Object.values(handles).map((handle) => handle.describe()),
+          ...brushSettingDefinitions.map(({ setting }) => brushSetting(setting.id)!.describe()),
+          ...templates
+        ];
       }
 
       return [...new Set(keys)].flatMap((key) => {
@@ -79,6 +91,11 @@ export function createPaintProperties(owners: PaintPropertyOwners, layers: Layer
       return scalar;
     }
 
+    const [, settingId] = /^brush\.setting\[(.*)\]$/s.exec(key) ?? [];
+    if (settingId !== undefined) {
+      return brushSetting(settingId);
+    }
+
     const [, id, field] = /^layer\[(.*)\]\.([^.]+)$/s.exec(key) ?? [];
     const layer = id === undefined ? undefined : liveLayer(id);
     return layer && isLayerField(field) ? layer[field] : undefined;
@@ -91,7 +108,11 @@ export function createPaintProperties(owners: PaintPropertyOwners, layers: Layer
  * Runs without a DOM, a GPU or a Solid owner.
  */
 export function describePaintProperties(): PropertyFacts[] {
-  return [...Object.values(paintPropertyDefinitions), ...Object.values(layerPropertyDefinitions)].map(describePropertyFacts);
+  return [
+    ...Object.values(paintPropertyDefinitions),
+    ...brushSettingDefinitions,
+    ...Object.values(layerPropertyDefinitions)
+  ].map(describePropertyFacts);
 }
 
 /**
@@ -229,12 +250,39 @@ function describeKeyedProperties() {
   return Object.values(layerPropertyDefinitions).map(describePropertyFacts);
 }
 
+/** Binds each brush setting's handle the first time it is looked up, so a session pays only for the rows shown. */
+function createBrushSettingLookup(owners: PaintPropertyOwners) {
+  const owner = getOwner();
+  const bound = new Map<string, ReturnType<typeof bindBrushSetting>>();
+
+  return (id: string) => {
+    const definition = brushSettingDefinition(id);
+    if (!definition) {
+      return undefined;
+    }
+
+    let handle = bound.get(id);
+    if (!handle) {
+      handle = runWithOwner(owner, () => bindBrushSetting(definition));
+      bound.set(id, handle);
+    }
+
+    return handle;
+  };
+
+  function bindBrushSetting(definition: NonNullable<ReturnType<typeof brushSettingDefinition>>) {
+    return bindRegistryProperty(definition, owners, paintPropertyScope);
+  }
+}
+
 /** Existing session capabilities used by the scalar properties. */
 export type PaintPropertyOwners = {
   tools: { brush: () => Brush; updateBrush: (patch: Partial<Brush>) => void };
   camera: { camera: () => Camera };
   symmetry: { symmetry: () => PaintSymmetry; setMode: (mode: PaintSymmetry['mode'], viewCenter: Point) => boolean };
   canUpdateSymmetry: () => boolean;
+  /** The session's one brush settings editor, which the `brush.setting[<id>]` properties read and edit. */
+  brushSettings: BrushSettingsOwner;
 };
 
 /** Target shared by the session property handles and their operators. */

@@ -17,7 +17,7 @@ import { assemblePaintFeatures, type PaintSessionOptions } from './sessionRecipe
 export function createPaintSession(options: PaintSessionOptions = {}) {
   const {
     setEditor, stage, setStage, canvas, setCanvas, error, setError, cursor, setCursor,
-    developer, library, tools, engine, selection, editGate, size, monitor, camera, toolset, documentFeatures,
+    developer, library, tools, brushSettings, engine, selection, editGate, size, monitor, camera, toolset, documentFeatures,
     transform, localUndo, guards, colorWheel, recentColors, coolorus, layerThumbnails, windows,
     pressureCalibration, penPressure, properties, operators, canvasInput, restoreRenderer, visibleArea, createShortcuts
   } = assemblePaintFeatures(options);
@@ -40,6 +40,11 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
     developer,
     library,
     tools,
+    /**
+     * The session's one editor of the current brush's document, which the brush studio and the
+     * `brush.setting[<id>]` properties share; see `createBrushSettingsEditor`.
+     */
+    brushSettings,
     brush: tools.brush,
     tool: tools.tool,
     engine,

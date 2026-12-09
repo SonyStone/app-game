@@ -6,6 +6,7 @@ import { defaultPaintSymmetry } from '@app-game/paint-core/symmetry';
 import { createRoot, createSignal, flush } from 'solid-js';
 import { expect, it, vi } from 'vitest';
 import { z } from 'zod';
+import { brushSettingDefinitions } from './brushSettingProperties';
 import { createPaintProperties } from './createPaintProperties';
 import { bindProperty, type PropertyDefinition } from './defineProperty';
 
@@ -19,7 +20,8 @@ it('shares keyed handles across callers and releases them when a layer is delete
       tools: { brush: defaultBrush, updateBrush: vi.fn() },
       camera: { camera: defaultCamera },
       symmetry: { symmetry: defaultPaintSymmetry, setMode: vi.fn(() => true) },
-      canUpdateSymmetry: () => true
+      canUpdateSymmetry: () => true,
+      brushSettings: { view: () => undefined, update: vi.fn(async () => true) }
     }, { state }),
     dispose
   }));
@@ -65,14 +67,19 @@ it('describes the six session properties and the keyed templates in stable JSON 
         tools: { brush, updateBrush },
         camera: { camera },
         symmetry: { symmetry: defaultPaintSymmetry, setMode },
-        canUpdateSymmetry
+        canUpdateSymmetry,
+        brushSettings: { view: () => undefined, update: vi.fn(async () => true) }
       }, { state: () => ({ nodes: [] }) });
 
       const description = properties.describe();
       const serialized = JSON.stringify(description);
       expect(JSON.parse(serialized)).toEqual(description);
       expect(JSON.stringify(properties.describe())).toBe(serialized);
-      expect(description.slice(6).map((entry) => entry.key)).toEqual([
+      // The brush settings follow the session values: without a brush document they read neutral and are unavailable.
+      const settings = description.slice(6, 6 + brushSettingDefinitions.length);
+      expect(settings.map((entry) => entry.key)).toEqual(brushSettingDefinitions.map((definition) => definition.key));
+      expect(settings.every((entry) => 'value' in entry && entry.available === false)).toBe(true);
+      expect(description.slice(6 + brushSettingDefinitions.length).map((entry) => entry.key)).toEqual([
         'layer[id].name',
         'layer[id].visible',
         'layer[id].opacity',
@@ -80,7 +87,9 @@ it('describes the six session properties and the keyed templates in stable JSON 
         'layer[id].alphaLock',
         'layer[id].clipping'
       ]);
-      expect(description.slice(6).every((entry) => !('value' in entry) && entry.scope.kind === 'layerId')).toBe(true);
+      expect(
+        description.slice(6 + brushSettingDefinitions.length).every((entry) => !('value' in entry) && entry.scope.kind === 'layerId')
+      ).toBe(true);
       expect(description.slice(0, 6)).toMatchInlineSnapshot(`
         [
           {
@@ -338,6 +347,7 @@ function owners() {
     tools: { brush: defaultBrush, updateBrush: vi.fn() },
     camera: { camera: defaultCamera },
     symmetry: { symmetry: defaultPaintSymmetry, setMode: vi.fn(() => true) },
-    canUpdateSymmetry: () => true
+    canUpdateSymmetry: () => true,
+    brushSettings: { view: () => undefined, update: vi.fn(async () => true) }
   };
 }

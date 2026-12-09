@@ -4,7 +4,7 @@ import { errorMessage } from '@app-game/solid-gpu/errors';
 import { createSignal, onCleanup } from 'solid-js';
 import { brushError, engineError, type PaintError } from '../../shared/errors';
 import { clearAbrBrush } from '../abr';
-import { clearRoundBrush, createBrushTools } from '../brush';
+import { clearRoundBrush, createBrushSettingsEditor, createBrushTools } from '../brush';
 import { createBrushLibrary, createBrushStorage } from '../brush-library';
 import { createPaintCamera, createViewSize } from '../camera';
 import { createColorWheelSettings } from '../color-wheel';
@@ -157,6 +157,14 @@ function definePaintFeatures(options: PaintSessionOptions) {
       }
     }),
     defineFeature({
+      id: 'brush-settings',
+      provides: ['brushSettings'],
+      requires: ['tools', 'library', 'engine'],
+      init: ({ tools, library, engine }) => ({
+        brushSettings: createBrushSettingsEditor({ tools, brush: tools.brush, library, engine })
+      })
+    }),
+    defineFeature({
       id: 'performance',
       provides: ['monitor'],
       requires: ['developer', 'engine', 'size'],
@@ -284,10 +292,10 @@ function definePaintFeatures(options: PaintSessionOptions) {
     defineFeature({
       id: 'property-owners',
       provides: ['propertyOwners'],
-      requires: ['tools', 'camera', 'documentFeatures'],
-      init({ tools, camera, documentFeatures }) {
+      requires: ['tools', 'camera', 'documentFeatures', 'brushSettings'],
+      init({ tools, camera, documentFeatures, brushSettings }) {
         const { symmetry, canUpdateSymmetry } = documentFeatures;
-        return { propertyOwners: { tools, camera, symmetry, canUpdateSymmetry } };
+        return { propertyOwners: { tools, camera, symmetry, canUpdateSymmetry, brushSettings } };
       }
     }),
     defineFeature({
@@ -394,6 +402,7 @@ export type SessionOwners = ReturnType<typeof createHostRefs> & ReturnType<typeo
   brushStorage: ReturnType<typeof createBrushStorage>;
   library: ReturnType<typeof createBrushLibrary>;
   tools: ReturnType<typeof createBrushTools>;
+  brushSettings: ReturnType<typeof createBrushSettingsEditor>;
   layerThumbnails: ReturnType<typeof createLayerThumbnails>;
   trace: ReturnType<typeof createPaintTrace> | undefined;
   engine: ReturnType<typeof createPaintEngine>;
@@ -412,7 +421,7 @@ export type SessionOwners = ReturnType<typeof createHostRefs> & ReturnType<typeo
   canvasInput: ReturnType<typeof createCanvasInput>;
   visibleArea: () => ReturnType<typeof visibleAreaOf>;
   restoreRenderer: () => void;
-  propertyOwners: Pick<SessionOwners, 'tools' | 'camera'> &
+  propertyOwners: Pick<SessionOwners, 'tools' | 'camera' | 'brushSettings'> &
     Pick<SessionOwners['documentFeatures'], 'symmetry' | 'canUpdateSymmetry'>;
   properties: ReturnType<typeof createPaintProperties>;
   operators: OperatorDispatcher<PaintOperatorSession>;

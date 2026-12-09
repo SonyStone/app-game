@@ -3,12 +3,7 @@ import { createEventListener } from '@solid-primitives/event-listener';
 import { createMemo, createSignal, For, Show, untrack } from 'solid-js';
 import type { PaintVariantProps } from '..';
 import { AbrViewerDialog } from '@app-game/paint/features/abr';
-import {
-  BrushLibraryPanel,
-  BrushStudioDialog,
-  SessionStrokePreview,
-  createBrushSettingsEditor
-} from '@app-game/paint/features/brush';
+import { BrushLibraryPanel, BrushStudioDialog, SessionStrokePreview } from '@app-game/paint/features/brush';
 import { BrushEditor } from '@app-game/paint/features/brush-editor';
 import { loadAbrConversion, type BrushLibrary } from '@app-game/paint/features/brush-library';
 import {
@@ -68,7 +63,7 @@ export function BrushEditorDemo(props: PaintVariantProps) {
   });
   // The preset's id alone: the tool state it is read from changes with every edit, which must keep the baseline.
   const preset = createMemo(() => tools.preset());
-  const editor = createBrushSettingsEditor(session);
+  const editor = session.brushSettings;
   const { view, editError, update: updateEditor } = editor;
   // What Cancel changes returns to: the brush when the panel opens and whenever another preset is chosen.
   const baseline = createMemo(() => {

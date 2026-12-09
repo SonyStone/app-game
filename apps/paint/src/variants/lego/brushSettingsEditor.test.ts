@@ -22,6 +22,13 @@ import {
 } from '../../features/brush-library';
 import type { PaintSession } from '../../features/session';
 import { createBrushSettingsEditor, createBrushTools } from '../../features/brush';
+import {
+  createOperatorDispatcher,
+  createOperatorRegistry,
+  createPaintOperators,
+  type PaintOperatorSession
+} from '../../features/operators';
+import { createPaintProperties } from '../../features/properties';
 
 const { convertAbr } = await loadAbrConversion();
 const { exportPaintbrush, importPaintbrush } = await loadPaintbrushFile();
@@ -55,10 +62,12 @@ function open(name: string) {
     const tools = createBrushTools({ library, storage });
     const engine = { putResources: vi.fn(async () => ok(undefined)) };
     const editor = createBrushSettingsEditor({ tools, brush: tools.brush, library, engine } as unknown as PaintSession);
-    // What the board's parts read and write: its own Size and Opacity, and the studio's settings through the editor.
+    // What the board's parts read and write: the studio's settings as properties over the editor, edited through
+    // the session's brush.setSetting operator.
+    const owners = { tools, brushSettings: editor } as unknown as PaintOperatorSession;
     const services = {
-      brushEditor: editor,
-      brush: { size: () => tools.brush().size, opacity: () => tools.brush().opacity, update: tools.updateBrush }
+      properties: createPaintProperties(owners, { state: () => ({ nodes: [] }) }),
+      operators: createOperatorDispatcher(owners, createOperatorRegistry(createPaintOperators()))
     } as unknown as LegoServices;
     return { storage, library, tools, editor, services, onError, engine };
   });

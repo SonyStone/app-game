@@ -1,5 +1,5 @@
 import { createContext, createMemo, createSignal } from 'solid-js';
-import { createBrushSettingsEditor, createOwnBrushes } from '../../features/brush';
+import { createOwnBrushes } from '../../features/brush';
 import { type BrushPreset, drawnResources } from '../../features/brush-library';
 import { hexToHsv, hexToWheel, type Hsv, hsvToHex, wheelToHex, type WheelColor } from '../../features/color';
 import type { PaintSession } from '../../features/session';
@@ -64,14 +64,15 @@ export function createLegoServices(
     return kept && wheelToHex(kept) === hex ? kept : hexToWheel(hex, kept);
   });
 
-  const settings = createBrushSettingsEditor(session);
   const own = createOwnBrushes({ library: session.library, tools: session.tools, choose: session.usePreset });
   const layers = layerPanelServices(session);
 
   return {
     /** Session and LEGO-host operator dispatcher for part actions. */
     operators: session.operators,
-    brushEditor: settings,
+    /** The session's one property registry: scalar, brush setting and layer properties. */
+    properties: session.properties,
+    brushEditor: session.brushSettings,
     brush: properties.brush,
     color: {
       value: color,

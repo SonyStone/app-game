@@ -530,8 +530,9 @@ it('resets zoom and rotation precisely while the LEGO readouts are disabled with
 });
 
 it.each([
-  { key: 'size', input: '9999', value: 512, initial: 18, invalid: 0, outsideUI: 6000 },
-  { key: 'opacity', input: '0', value: 0.01, initial: 0.5, invalid: 1.01, outsideUI: 0 }
+  // A size above the brush's maximum is refused outside the UI too; an opacity under the UI's 1% is not.
+  { key: 'size', input: '9999', value: 512, initial: 18, invalid: 0, outsideUI: 6000, outcome: 'disabled', kept: 512 },
+  { key: 'opacity', input: '0', value: 0.01, initial: 0.5, invalid: 1.01, outsideUI: 0, outcome: 'ok', kept: 0 }
 ] as const)('sends LEGO and debug $key edits to the same brush writer', (spec) => {
   const kind = `value:${spec.key}`;
   storeParts([kind]);
@@ -562,15 +563,15 @@ it.each([
 
   expect(edit(spec.invalid)).toMatchObject({ status: 'invalid-params' });
   expect(writer).toHaveBeenCalledTimes(1);
-  expect(edit(spec.outsideUI)).toMatchObject({ status: 'ok' });
+  expect(edit(spec.outsideUI)).toMatchObject({ status: spec.outcome });
   flush();
-  expect(session.brush()[spec.key]).toBe(spec.outsideUI);
+  expect(session.brush()[spec.key]).toBe(spec.kept);
   expect(events.map(({ id, source, params, outcome }) => [id, source, params, outcome.status])).toEqual([
     [id, 'part', args(spec.value), 'ok'],
     [id, 'debug', args(spec.initial), 'ok'],
     [id, 'debug', args(spec.value), 'ok'],
     [id, 'debug', undefined, 'invalid-params'],
-    [id, 'debug', args(spec.outsideUI), 'ok']
+    [id, 'debug', args(spec.outsideUI), spec.outcome]
   ]);
 });
 

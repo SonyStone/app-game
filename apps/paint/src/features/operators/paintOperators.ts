@@ -11,7 +11,14 @@ import type { PaintEngine } from '../engine';
 import { type createImagePlacement, layerCommand } from '../layers';
 import type { createLocalUndo } from '../local-undo';
 import type { createPressureCalibration } from '../pressure-calibration';
-import { layerBlendSchema, paintPropertyDefinitions, paintPropertyScope, type PaintPropertyOwners } from '../properties';
+import {
+  brushSettingDefinition,
+  brushSettingParams,
+  layerBlendSchema,
+  paintPropertyDefinitions,
+  paintPropertyScope,
+  type PaintPropertyOwners
+} from '../properties';
 import type { createQuickShape } from '../quickshape';
 import type { createSelection } from '../selection';
 import type { createSymmetry } from '../symmetry';
@@ -505,6 +512,17 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
         const rejection = brushSize.write.rejects(size, s);
         return rejection === undefined ? brushSize.write.apply(s, size) : new OperatorUnavailable(rejection);
       }
+    }),
+    defineOperator<PaintOperatorSession, typeof brushSettingParams, Promise<boolean> | undefined>({
+      id: 'brush.setSetting',
+      label: 'Set brush setting',
+      category: 'brush',
+      description:
+        'Sets brush studio setting `id` (`brush.setting[<id>]` in paint_properties) to `value`, rounded to its step ' +
+        'and clamped to its bounds. Resolves once the edited brush is published; false when the edit failed.',
+      params: brushSettingParams,
+      when: (s, params) => !params || brushSettingDefinition(params.id)?.available?.(s, paintPropertyScope) !== false,
+      run: (s, { id, value }) => brushSettingDefinition(id)!.write.apply(s, value) as Promise<boolean> | undefined
     }),
     defineOperator<PaintOperatorSession, z.ZodObject<{ factor: z.ZodNumber }>>({
       id: 'brush.scaleSize',

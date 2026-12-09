@@ -123,7 +123,9 @@ export function createTestServices() {
     }
   };
 
+  const brushSettings = createBrushEditor(brush, setBrush);
   const fakeSession = {
+    brushSettings,
     ready,
     tool: () => 'brush' as const,
     tools: {
@@ -278,7 +280,8 @@ export function createTestServices() {
   const properties = legoPropertyServices(propertyRegistry);
   const services: LegoServices = {
     operators,
-    brushEditor: createBrushEditor(brush, setBrush),
+    properties: propertyRegistry,
+    brushEditor: brushSettings,
     brush: properties.brush,
     color: {
       value,

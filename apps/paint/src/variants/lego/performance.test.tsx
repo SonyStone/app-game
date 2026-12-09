@@ -129,8 +129,12 @@ it.each([undefined, true] as const)(
       createLegoServices({
         ...session,
         engine: { ...session.engine, state: layerState },
-        properties: createPaintProperties({ ...session, tools: fixture.tools }, { state: layerState }),
+        properties: createPaintProperties(
+          { ...session, tools: fixture.tools, brushSettings: fixture.brushSettings },
+          { state: layerState }
+        ),
         tools: fixture.tools,
+        brushSettings: fixture.brushSettings,
         brush: fixture.tools.brush,
         library: fixture.library,
         setColor: (color) => fixture.tools.updateBrush({ color })
