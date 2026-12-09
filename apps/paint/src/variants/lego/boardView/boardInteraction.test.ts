@@ -1,14 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { cellGap, findPart, safeArea, type Board, type Panel, type Part, type Rect } from '../board';
+import { findPart, safeArea, type Board, type Panel, type Part, type Rect } from '../board';
 import { visiblePanels } from '../windows';
 import {
   activeSelection,
   carriedPartIds,
-  createInitialInteractionState,
   isPartCarried,
   joinDelay,
   joinHoverTarget,
-  longPressDelay,
   reduceBoardInteraction,
   reorderDelay,
   shownBoard,
@@ -32,11 +30,7 @@ function makePanel(id: string, x: number, y: number, parts: Part[], extra?: Part
   return { id, at: { x, y }, parts, ...extra };
 }
 
-function makeContext(
-  board: Board,
-  overrides: Partial<BoardInteractionContext> = {}
-): BoardInteractionContext {
-  let seq = 0;
+function makeContext(board: Board, overrides: Partial<BoardInteractionContext> = {}): BoardInteractionContext {
   const stretch = overrides.policy?.stretch;
   return {
     board,
@@ -49,26 +43,32 @@ function makeContext(
     discardRect,
     safeArea: safeArea(pitch, board, view, overrides.editing ?? true, stretch),
     editBarSize: { width: 210, height: 56 },
-    minimumSpan: (room) => ({
-      columns: Math.max(1, Math.ceil((room.width + cellGap) / pitch)),
-      rows: Math.max(1, Math.ceil((room.height + cellGap) / pitch))
-    }),
-    createId: (prefix) => `${prefix}-${++seq}`,
     ...overrides
   };
 }
 
-function step(
-  state: BoardInteractionState,
-  event: BoardInteractionEvent,
-  ctx: BoardInteractionContext
-) {
+/** An idle state, with `selected` parts and other fields as given. */
+function idle(overrides: Partial<BoardInteractionState> = {}): BoardInteractionState {
+  return {
+    drag: undefined,
+    pending: undefined,
+    press: undefined,
+    selected: new Set<string>(),
+    spawn: undefined,
+    editBarPos: undefined,
+    editBarDrag: undefined,
+    ...overrides
+  };
+}
+
+function step(state: BoardInteractionState, event: BoardInteractionEvent, ctx: BoardInteractionContext) {
   return reduceBoardInteraction(state, event, ctx);
 }
 
 function committedBoard(effects: BoardInteractionEffect[]): Board | undefined {
-  const effect = effects.find((candidate): candidate is Extract<BoardInteractionEffect, { type: 'commit-board' }> =>
-    candidate.type === 'commit-board'
+  const effect = effects.find(
+    (candidate): candidate is Extract<BoardInteractionEffect, { type: 'commit-board' }> =>
+      candidate.type === 'commit-board'
   );
   return effect?.board;
 }
@@ -77,14 +77,11 @@ describe('boardInteraction state machine', () => {
   it('lifts a board part to a new panel and restores the original board on Escape mid-drag', () => {
     const board: Board = {
       panels: [
-        makePanel('p1', 0.1, 0.1, [
-          makePart('a', 'action:undo', 0, 0, 1, 1),
-          makePart('b', 'action:redo', 1, 0, 1, 1)
-        ])
+        makePanel('p1', 0.1, 0.1, [makePart('a', 'action:undo', 0, 0, 1, 1), makePart('b', 'action:redo', 1, 0, 1, 1)])
       ]
     };
     const ctx = makeContext(board);
-    let state = createInitialInteractionState();
+    let state = idle();
 
     // Start dragging part 'a' off multi-part panel p1.
     const start = step(
@@ -128,10 +125,7 @@ describe('boardInteraction state machine', () => {
   it('removes a dragged board part or panel when dropped over the discard zone', () => {
     const board: Board = {
       panels: [
-        makePanel('p1', 0.1, 0.1, [
-          makePart('a', 'action:undo', 0, 0, 1, 1),
-          makePart('b', 'action:redo', 1, 0, 1, 1)
-        ]),
+        makePanel('p1', 0.1, 0.1, [makePart('a', 'action:undo', 0, 0, 1, 1), makePart('b', 'action:redo', 1, 0, 1, 1)]),
         makePanel('p2', 0.5, 0.4, [makePart('c', 'action:fill', 0, 0, 1, 1)])
       ]
     };
@@ -139,7 +133,7 @@ describe('boardInteraction state machine', () => {
 
     // 1) Drop part 'a' on discard capsule -> removes only 'a'.
     let state = step(
-      createInitialInteractionState(),
+      idle(),
       {
         type: 'press-part',
         pointer: 1,
@@ -161,7 +155,7 @@ describe('boardInteraction state machine', () => {
     const entries = visiblePanels(pitch, board, undefined, true, view);
     const p2Entry = entries.find((entry) => entry.panel.id === 'p2')!;
     let panelState = step(
-      createInitialInteractionState(),
+      idle(),
       {
         type: 'press-part',
         pointer: 2,
@@ -194,8 +188,15 @@ describe('boardInteraction state machine', () => {
 
     // 1) Shrinking way past zero clamps to 1x1.
     let state = step(
-      createInitialInteractionState(),
-      { type: 'start-resize', pointer: 1, point: { x: 300, y: 300 }, panel: 'free', id: 'box', span: { columns: 2, rows: 2 } },
+      idle(),
+      {
+        type: 'start-resize',
+        pointer: 1,
+        point: { x: 300, y: 300 },
+        panel: 'free',
+        id: 'box',
+        span: { columns: 2, rows: 2 }
+      },
       ctx
     ).state;
     state = step(state, { type: 'pointer-move', pointer: 1, point: { x: 50, y: 50 } }, ctx).state;
@@ -204,8 +205,15 @@ describe('boardInteraction state machine', () => {
 
     // 2) Docked row-stretchable part dragged horizontally keeps dock and stored rows.
     let dockState = step(
-      createInitialInteractionState(),
-      { type: 'start-resize', pointer: 2, point: { x: 100, y: 700 }, panel: 'docked', id: 'strip', span: { columns: 3, rows: 20 } },
+      idle(),
+      {
+        type: 'start-resize',
+        pointer: 2,
+        point: { x: 100, y: 700 },
+        panel: 'docked',
+        id: 'strip',
+        span: { columns: 3, rows: 20 }
+      },
       ctx
     ).state;
     dockState = step(dockState, { type: 'pointer-move', pointer: 2, point: { x: 100 + pitch, y: 700 } }, ctx).state;
@@ -237,7 +245,7 @@ describe('boardInteraction state machine', () => {
 
     // Start dragging tall panel over target panel.
     let state = step(
-      createInitialInteractionState(),
+      idle(),
       {
         type: 'start-panel-drag',
         pointer: 1,
@@ -256,14 +264,14 @@ describe('boardInteraction state machine', () => {
     const hovered = step(state, { type: 'pointer-move', pointer: 1, point: overTarget }, ctx);
     state = hovered.state;
     expect(joinHoverTarget(state.drag)).toBe('target');
-    expect(hovered.effects).toContainEqual({ type: 'schedule-dwell', key: 'panel-join:target', delayMs: joinDelay });
+    expect(state.pending).toMatchObject({ key: 'panel-join:target', delayMs: joinDelay });
     // Target is NOT yet exploded before dwell elapses.
     expect(shownBoard(board, state.drag, ctx).panels).toHaveLength(2);
 
     // Move onward to right edge without dwelling -> cancels dwell and previews right dock.
     const edgeMove = step(state, { type: 'pointer-move', pointer: 1, point: { x: 1000, y: 290 } }, ctx);
     state = edgeMove.state;
-    expect(edgeMove.effects).toContainEqual({ type: 'cancel-dwell' });
+    expect(state.pending).toBeUndefined();
     expect(state.drag?.type === 'panel' && state.drag.dockPreview).toBe('right');
 
     const docked = step(state, { type: 'pointer-up', pointer: 1, point: { x: 1000, y: 290 } }, ctx);
@@ -272,7 +280,7 @@ describe('boardInteraction state machine', () => {
 
     // Toggle-dock undocks the docked panel.
     const undocked = step(
-      createInitialInteractionState(),
+      idle(),
       { type: 'toggle-dock', panelId: 'tall' },
       makeContext(dockedBoard, { policy: stretchPolicy })
     );
@@ -281,7 +289,7 @@ describe('boardInteraction state machine', () => {
 
     // Deliberate dwell over target merges after dwell-timeout fires.
     let mergeState = step(
-      createInitialInteractionState(),
+      idle(),
       {
         type: 'start-panel-drag',
         pointer: 2,
@@ -302,10 +310,7 @@ describe('boardInteraction state machine', () => {
   it('delays intra-panel part reordering by reorderDelay before pushing sibling parts aside', () => {
     const board: Board = {
       panels: [
-        makePanel('p1', 0.2, 0.2, [
-          makePart('a', 'action:undo', 0, 0, 1, 1),
-          makePart('b', 'action:redo', 1, 0, 1, 1)
-        ])
+        makePanel('p1', 0.2, 0.2, [makePart('a', 'action:undo', 0, 0, 1, 1), makePart('b', 'action:redo', 1, 0, 1, 1)])
       ]
     };
     const ctx = makeContext(board);
@@ -313,31 +318,36 @@ describe('boardInteraction state machine', () => {
     const origin = entries[0]!.frame.origin;
 
     let state = step(
-      createInitialInteractionState(),
+      idle(),
       {
-        type: 'start-part-drag',
+        type: 'press-part',
         pointer: 1,
         point: { x: origin.x + 10, y: origin.y + 10 },
+        panel: board.panels[0]!,
         part: board.panels[0]!.parts[0]!,
+        origin,
         elementRect: { left: origin.x, top: origin.y, width: 28, height: 28 }
       },
       ctx
     ).state;
 
-    // Move directly over sibling part 'b' -> schedules reorderDelay without moving 'b' yet.
+    // Move directly over sibling part 'b' -> waits reorderDelay without moving 'b' yet.
     const overB = { x: origin.x + pitch + 10, y: origin.y + 10 };
     const moved = step(state, { type: 'pointer-move', pointer: 1, point: overB }, ctx);
     state = moved.state;
-    const schedule = moved.effects.find((effect) => effect.type === 'schedule-dwell');
-    expect(schedule).toMatchObject({ type: 'schedule-dwell', delayMs: reorderDelay });
+    expect(state.pending).toMatchObject({ delayMs: reorderDelay });
     expect(findPart(shownBoard(board, state.drag, ctx), 'b')?.part.cell).toEqual({ column: 1, row: 0 });
 
+    // Resting on the same spot keeps the running wait rather than restarting it.
+    const rested = step(state, { type: 'pointer-move', pointer: 1, point: { x: overB.x + 1, y: overB.y } }, ctx);
+    expect(rested.state.pending).toBe(state.pending);
+
     // Once reorderDelay fires, settled catches up and pushes 'b'.
-    const settled = step(state, { type: 'dwell-timeout', key: schedule!.key }, ctx);
+    const settled = step(state, { type: 'dwell-timeout', key: state.pending!.key }, ctx);
     expect(findPart(shownBoard(board, settled.state.drag, ctx), 'b')?.part.cell).not.toEqual({ column: 1, row: 0 });
   });
 
-  it('supports band multi-select, toggle-select, and clearing selection on bare tap', () => {
+  it('supports band multi-select, selecting a tapped part alone, and clearing selection on bare tap', () => {
     const board: Board = {
       panels: [
         makePanel('p1', 0.1, 0.1, [
@@ -353,7 +363,7 @@ describe('boardInteraction state machine', () => {
 
     // Band drag covering 'a' and 'b'.
     let state = step(
-      createInitialInteractionState(),
+      idle(),
       { type: 'press-board', pointer: 1, button: 0, point: { x: origin.x - 10, y: origin.y - 10 } },
       ctx
     ).state;
@@ -372,11 +382,23 @@ describe('boardInteraction state machine', () => {
     ).state;
     expect([...state.selected]).toEqual(['a', 'b']);
 
-    // Toggle-select adds 'c' and removes 'a'.
-    state = step(state, { type: 'toggle-select', partId: 'c' }, ctx).state;
-    expect([...state.selected]).toEqual(['a', 'b', 'c']);
-    state = step(state, { type: 'toggle-select', partId: 'a' }, ctx).state;
-    expect([...state.selected]).toEqual(['b', 'c']);
+    // A tap on unselected 'c' selects it alone.
+    const onC = { x: origin.x + pitch * 2 + 10, y: origin.y + 10 };
+    state = step(
+      state,
+      {
+        type: 'press-part',
+        pointer: 3,
+        point: onC,
+        panel: board.panels[0]!,
+        part: board.panels[0]!.parts[2]!,
+        origin,
+        elementRect: { left: origin.x + pitch * 2, top: origin.y, width: 28, height: 28 }
+      },
+      ctx
+    ).state;
+    state = step(state, { type: 'pointer-up', pointer: 3, point: onC }, ctx).state;
+    expect([...state.selected]).toEqual(['c']);
 
     // Tap on bare drawing clears selection and closes open swatch panel.
     state = step(state, { type: 'press-board', pointer: 2, button: 0, point: { x: 800, y: 600 } }, ctx).state;
@@ -390,16 +412,11 @@ describe('boardInteraction state machine', () => {
     const ctx = makeContext(board);
 
     // Press bare board -> arms long press.
-    const pressed = step(
-      createInitialInteractionState(),
-      { type: 'press-board', pointer: 1, button: 0, point: { x: 300, y: 240 } },
-      ctx
-    );
-    expect(pressed.effects).toContainEqual({ type: 'schedule-long-press', pointer: 1, delayMs: longPressDelay });
+    const pressed = step(idle(), { type: 'press-board', pointer: 1, button: 0, point: { x: 300, y: 240 } }, ctx);
+    expect(pressed.state.press).toEqual({ pointer: 1, start: { x: 300, y: 240 } });
 
     // Moving >= tapDistance cancels long press.
     const moved = step(pressed.state, { type: 'pointer-move', pointer: 1, point: { x: 320, y: 240 } }, ctx);
-    expect(moved.effects).toContainEqual({ type: 'cancel-long-press' });
     expect(moved.state.press).toBeUndefined();
 
     // Stationary hold opens spawn menu and drops the band drag.
@@ -432,14 +449,10 @@ describe('boardInteraction state machine', () => {
     expect(rightClicked.state.spawn).toEqual({ at: { x: 400, y: 300 }, held: 1 });
   });
 
-  it('positions, drags, clamps, persists, and cancels the floating Edit bar', () => {
+  it('drags, clamps, persists, and cancels the floating Edit bar', () => {
     const board: Board = { panels: [] };
     const ctx = makeContext(board);
-
-    // Enter edit with stored fraction -> positioned at stored fraction.
-    let state = step(createInitialInteractionState(), { type: 'enter-edit', storedEditBar: { x: 0.25, y: 0.25 } }, ctx)
-      .state;
-    expect(state.editBarPos).toEqual({ x: 256, y: 192 });
+    let state = idle({ editBarPos: { x: 256, y: 192 } });
 
     // Drag edit bar toward top-left -> clamps inside safeArea with 8px margin.
     state = step(state, { type: 'start-edit-bar-drag', pointer: 1, button: 0, point: { x: 300, y: 200 } }, ctx).state;
@@ -453,8 +466,11 @@ describe('boardInteraction state machine', () => {
     expect(cancelled.effects).toEqual([]);
 
     // Drag and release saves normalized fraction.
-    state = step(cancelled.state, { type: 'start-edit-bar-drag', pointer: 2, button: 0, point: { x: 300, y: 200 } }, ctx)
-      .state;
+    state = step(
+      cancelled.state,
+      { type: 'start-edit-bar-drag', pointer: 2, button: 0, point: { x: 300, y: 200 } },
+      ctx
+    ).state;
     state = step(state, { type: 'pointer-move', pointer: 2, point: { x: 460, y: 320 } }, ctx).state;
     const finished = step(state, { type: 'pointer-up', pointer: 2, point: { x: 460, y: 320 } }, ctx);
     expect(finished.state.editBarPos).toEqual({ x: 416, y: 312 });
@@ -470,7 +486,7 @@ describe('boardInteraction state machine', () => {
 
     // Lift flow setting from Brush Studio -> drop over discard cancels cleanly.
     let state = step(
-      createInitialInteractionState(),
+      idle(),
       {
         type: 'start-new-part',
         pointer: 1,
@@ -488,7 +504,7 @@ describe('boardInteraction state machine', () => {
 
     // Lift again -> drop on board commits new panel with the lifted part and closes catalog.
     state = step(
-      createInitialInteractionState(),
+      idle(),
       {
         type: 'start-new-part',
         pointer: 2,
@@ -507,54 +523,76 @@ describe('boardInteraction state machine', () => {
     expect(next.panels[0]!.parts[0]).toMatchObject({ kind: 'value:brush:flow', span: { columns: 4, rows: 1 } });
   });
 
-  it('cancels active drag, timers, selection, and spawn menu on workspace switch mid-drag', () => {
+  it('reopens the swatch panel a carried swatch closed when Escape cancels the drag', () => {
     const board: Board = {
       panels: [
-        makePanel('p1', 0.1, 0.1, [
-          makePart('a', 'action:undo', 0, 0, 1, 1),
+        makePanel('main', 0.1, 0.1, [
+          makePart('swatch-1', 'color:swatch', 0, 0, 1, 1),
           makePart('b', 'action:redo', 1, 0, 1, 1)
-        ])
+        ]),
+        makePanel('owned-1', 0, 0, [makePart('hex-1', 'color:hex', 0, 0, 2, 1)], { owner: 'swatch-1' })
       ]
     };
-    const ctx = makeContext(board);
+    const open = makeContext(board, { openPanel: 'swatch-1' });
+    const origin = visiblePanels(pitch, board, 'swatch-1', true, view).find((entry) => entry.panel.id === 'main')!.frame
+      .origin;
 
-    let state = step(createInitialInteractionState(), { type: 'set-selected', ids: new Set(['a']) }, ctx).state;
-    state = step(
-      state,
+    let state = step(
+      idle(),
       {
-        type: 'press-board',
+        type: 'press-part',
         pointer: 1,
-        button: 0,
-        point: { x: 500, y: 500 }
+        point: { x: origin.x + 10, y: origin.y + 10 },
+        panel: board.panels[0]!,
+        part: board.panels[0]!.parts[0]!,
+        origin,
+        elementRect: { left: origin.x, top: origin.y, width: 28, height: 28 }
+      },
+      open
+    ).state;
+    const carried = step(state, { type: 'pointer-move', pointer: 1, point: { x: 600, y: 450 } }, open);
+    expect(carried.effects).toContainEqual({ type: 'open-panel', owner: undefined });
+    state = carried.state;
+
+    const escaped = step(state, { type: 'escape' }, makeContext(board, { openPanel: undefined }));
+    expect(escaped.handled).toBe(true);
+    expect(escaped.state.drag).toBeUndefined();
+    expect(escaped.effects).toEqual([{ type: 'open-panel', owner: 'swatch-1' }]);
+  });
+
+  it('closes the spawn menu a part came from when Escape cancels its drag', () => {
+    const ctx = makeContext({ panels: [] });
+    const at = { x: 300, y: 240 };
+    let state = step(
+      idle({ spawn: { at } }),
+      {
+        type: 'start-new-part',
+        pointer: 2,
+        point: { x: 360, y: 280 },
+        kind: 'action:undo',
+        elementRect: { left: 340, top: 260, width: 40, height: 40 },
+        spawnAt: at
       },
       ctx
     ).state;
-    expect(state.drag).toBeDefined();
-    expect(state.press).toBeDefined();
+    state = step(state, { type: 'pointer-move', pointer: 2, point: { x: 600, y: 450 } }, ctx).state;
 
-    const switched = step(state, { type: 'workspace-switch' }, ctx);
-    expect(switched.state.drag).toBeUndefined();
-    expect(switched.state.press).toBeUndefined();
-    expect(switched.state.pending).toBeUndefined();
-    expect(switched.state.selected.size).toBe(0);
-    expect(switched.state.spawn).toBeUndefined();
-    expect(switched.effects).toContainEqual({ type: 'cancel-long-press' });
-    expect(committedBoard(switched.effects)).toBeUndefined();
+    const escaped = step(state, { type: 'escape' }, ctx);
+    expect(escaped.state.drag).toBeUndefined();
+    expect(escaped.state.spawn).toBeUndefined();
+    expect(escaped.effects).toEqual([]);
   });
 
   it('ignores a second pointer attempting to hijack an active drag', () => {
     const board: Board = {
       panels: [
-        makePanel('p1', 0.1, 0.1, [
-          makePart('a', 'action:undo', 0, 0, 1, 1),
-          makePart('b', 'action:redo', 1, 0, 1, 1)
-        ])
+        makePanel('p1', 0.1, 0.1, [makePart('a', 'action:undo', 0, 0, 1, 1), makePart('b', 'action:redo', 1, 0, 1, 1)])
       ]
     };
     const ctx = makeContext(board);
 
     let state = step(
-      createInitialInteractionState(),
+      idle(),
       {
         type: 'press-part',
         pointer: 1,
@@ -599,7 +637,7 @@ describe('boardInteraction state machine', () => {
     const ownedEntry = entries.find((entry) => entry.panel.id === 'owned-1')!;
 
     let state = step(
-      createInitialInteractionState(),
+      idle(),
       {
         type: 'press-panel-rim',
         pointer: 1,
@@ -615,7 +653,11 @@ describe('boardInteraction state machine', () => {
 
     state = step(
       state,
-      { type: 'pointer-move', pointer: 1, point: { x: ownedEntry.frame.origin.x + 2 + pitch * 3, y: ownedEntry.frame.origin.y + 2 + pitch } },
+      {
+        type: 'pointer-move',
+        pointer: 1,
+        point: { x: ownedEntry.frame.origin.x + 2 + pitch * 3, y: ownedEntry.frame.origin.y + 2 + pitch }
+      },
       ctx
     ).state;
 
@@ -627,7 +669,11 @@ describe('boardInteraction state machine', () => {
     // Dragging and releasing commits the updated cell offset on the owned panel.
     const dropped = step(
       state,
-      { type: 'pointer-up', pointer: 1, point: { x: ownedEntry.frame.origin.x + 2 + pitch * 3, y: ownedEntry.frame.origin.y + 2 + pitch } },
+      {
+        type: 'pointer-up',
+        pointer: 1,
+        point: { x: ownedEntry.frame.origin.x + 2 + pitch * 3, y: ownedEntry.frame.origin.y + 2 + pitch }
+      },
       ctx
     );
     const updatedOwned = committedBoard(dropped.effects)!.panels.find((panel) => panel.id === 'owned-1')!;
@@ -650,30 +696,32 @@ describe('boardInteraction state machine', () => {
     const foreignEntry = entries.find((entry) => entry.panel.id === 'foreign')!;
 
     let state = step(
-      createInitialInteractionState(),
+      idle(),
       {
-        type: 'start-part-drag',
+        type: 'press-part',
         pointer: 1,
         point: { x: sourceOrigin.x + 10, y: sourceOrigin.y + 10 },
+        panel: board.panels[0]!,
         part: board.panels[0]!.parts[0]!,
+        origin: sourceOrigin,
         elementRect: { left: sourceOrigin.x, top: sourceOrigin.y, width: 28, height: 28 }
       },
       ctx
     ).state;
 
-    // Move onto foreign panel -> schedules part-join dwell and highlights foreign panel without merging yet.
+    // Move onto foreign panel -> waits on a part-join dwell and highlights foreign panel without merging yet.
     const hover1 = { x: foreignEntry.frame.rect.left + 8, y: foreignEntry.frame.rect.top + 8 };
     const firstMove = step(state, { type: 'pointer-move', pointer: 1, point: hover1 }, ctx);
     state = firstMove.state;
     expect(joinHoverTarget(state.drag)).toBe('foreign');
-    expect(firstMove.effects).toContainEqual({ type: 'schedule-dwell', key: 'part-join:foreign', delayMs: joinDelay });
+    expect(state.pending).toMatchObject({ key: 'part-join:foreign', delayMs: joinDelay });
 
-    // Drifting >= 0.5 * pitch restarts the dwell timer.
+    // Drifting >= 0.5 * pitch restarts the dwell: a new wait from the new point.
     const hover2 = { x: hover1.x + pitch * 0.6, y: hover1.y };
     const drifted = step(state, { type: 'pointer-move', pointer: 1, point: hover2 }, ctx);
     state = drifted.state;
-    expect(drifted.effects).toContainEqual({ type: 'cancel-dwell' });
-    expect(drifted.effects).toContainEqual({ type: 'schedule-dwell', key: 'part-join:foreign', delayMs: joinDelay });
+    expect(state.pending).not.toBe(firstMove.state.pending);
+    expect(state.pending).toMatchObject({ key: 'part-join:foreign', origin: hover2 });
 
     // Firing dwell-timeout unlocks the foreign panel join and commits on drop.
     state = step(state, { type: 'dwell-timeout', key: 'part-join:foreign' }, ctx).state;
@@ -697,9 +745,8 @@ describe('boardInteraction state machine', () => {
     const origin = entries[0]!.frame.origin;
 
     // Select subset {'a', 'b'} and press 'a' to carry the selection block.
-    let state = step(createInitialInteractionState(), { type: 'set-selected', ids: new Set(['a', 'b']) }, ctx).state;
-    state = step(
-      state,
+    let state = step(
+      idle({ selected: new Set(['a', 'b']) }),
       {
         type: 'press-part',
         pointer: 1,

@@ -189,7 +189,7 @@ export function overlap(a: Rect, b: Rect): number {
 }
 
 /** `rect` with `by` CSS pixels more on every side. */
-export function grow(rect: Rect, by: number): Rect {
+function grow(rect: Rect, by: number): Rect {
   return { left: rect.left - by, top: rect.top - by, width: rect.width + by * 2, height: rect.height + by * 2 };
 }
 
