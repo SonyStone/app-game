@@ -1,9 +1,24 @@
 import assert from 'node:assert/strict';
+import { statSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { sep } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { createPaintBridge, devServerUnreachable, noPaintTab } from './bridgeClient.mjs';
+import { devtoolsCredentialPath, readDevtoolsToken, removeDevtoolsCredential, writeDevtoolsCredential } from './credential.mjs';
 import { createFrameDecoder, encodeFrame } from './frames.mjs';
-import { createMcpSession } from './protocol.mjs';
+import {
+  bridgeClientGraceMs,
+  clientTimerDelay,
+  devtoolsClientProtocolPrefix,
+  maxBridgeTimeoutMs,
+  maxEditorTimeoutMs,
+  maxPayloadBytes,
+  maxTimerDelayMs,
+  toolGraceMs
+} from './limits.mjs';
+import { createMcpSession, supportedProtocolVersions } from './protocol.mjs';
 import { readDevtoolsUrl, startPaintDevtoolsMcp } from './server.mjs';
 
 test('initialize, tools/list, and ping', async () => {
@@ -15,9 +30,9 @@ test('initialize, tools/list, and ping', async () => {
     jsonrpc: '2.0',
     id: 2,
     method: 'initialize',
-    params: { protocolVersion: '2025-03-26', clientInfo: { name: 'test', version: '0' } }
+    params: { protocolVersion: '2025-06-18', clientInfo: { name: 'test', version: '0' } }
   });
-  assert.equal(initialized.result.protocolVersion, '2025-03-26');
+  assert.equal(initialized.result.protocolVersion, '2025-06-18');
   assert.equal(initialized.result.capabilities.tools.listChanged, false);
   assert.deepEqual(initialized.result.serverInfo, { name: 'paint-devtools', version: '0.0.0' });
   assert.equal(await session.handle({ jsonrpc: '2.0', method: 'notifications/initialized' }), null);
@@ -44,6 +59,7 @@ test('initialize, tools/list, and ping', async () => {
     assert.equal(typeof tool.description, 'string');
     assert.ok(tool.inputSchema && typeof tool.inputSchema === 'object');
     assert.equal(tool.inputSchema.$schema, undefined);
+    assert.equal(tool.inputSchema.type, 'object', tool.name);
   }
 
   const dispatch = listed.result.tools.find((tool) => tool.name === 'paint_dispatch');
@@ -63,7 +79,7 @@ test('argument errors, unknown tools, and unknown methods do not call the editor
       return { method, args };
     }
   });
-  await session.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
+  await session.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' } });
 
   const missing = await session.handle({
     jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'paint_dispatch', arguments: {} }
@@ -112,7 +128,7 @@ test('tool failures are isError results and recordings keep unknown fields', asy
       throw new Error('Paint dev server not reachable at http://127.0.0.1:3030; start it with pnpm --filter @app-game/paint dev');
     }
   });
-  await session.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
+  await session.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' } });
   const failed = await session.handle({
     jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'paint_state', arguments: {} }
   });
@@ -137,6 +153,14 @@ test('newline and Content-Length frames round-trip, including parse errors', asy
     { framing: 'ndjson', text: '{"b":2}' }
   ]);
   assert.deepEqual(decoder.push('COOKIES\n'), [{ framing: 'ndjson', text: 'COOKIES' }]);
+  const crlf = createFrameDecoder();
+  assert.deepEqual(crlf.push('COOKIES\r\n{"jsonrpc":"2.0","id":1,"method":"ping"}\n'), [
+    { framing: 'ndjson', text: 'COOKIES' },
+    { framing: 'ndjson', text: '{"jsonrpc":"2.0","id":1,"method":"ping"}' }
+  ]);
+  const partialHeader = createFrameDecoder();
+  assert.deepEqual(partialHeader.push('Content-Len'), []);
+  assert.equal(partialHeader.push('gth: 2\r\n\r\n{}')[0].framing, 'content-length');
 
   const body = '{"jsonrpc":"2.0","id":1,"method":"ping"}';
   const encoded = encodeFrame(JSON.parse(body), 'content-length');
@@ -158,16 +182,19 @@ test('newline and Content-Length frames round-trip, including parse errors', asy
       return { async call() { throw new Error('unreachable in this test'); } };
     }
   });
-  const frames = readFrames(output, 3);
+  const frames = readFrames(output, 4);
   input.write('not json\n');
+  input.write('COOKIES\r\n');
   input.write(encodeFrame({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' } }, 'ndjson'));
   input.write(encodeFrame({ jsonrpc: '2.0', id: 2, method: 'ping' }, 'content-length'));
-  const [bad, ready, pong] = await frames;
+  const [bad, cookies, ready, pong] = await frames;
   input.destroy();
   output.destroy();
   error.destroy();
   assert.equal(JSON.parse(bad.text).error.code, -32700);
   assert.equal(bad.framing, 'ndjson');
+  assert.equal(JSON.parse(cookies.text).error.code, -32700);
+  assert.equal(cookies.framing, 'ndjson');
   assert.equal(JSON.parse(ready.text).result.serverInfo.name, 'paint-devtools');
   assert.equal(pong.framing, 'content-length');
   assert.deepEqual(JSON.parse(pong.text).result, {});
@@ -185,6 +212,7 @@ test('reads the dev server URL and reports when it cannot be opened', async () =
 
   const failing = createPaintBridge({
     url: 'http://127.0.0.1:9',
+    token: 'test-token',
     openTimeoutMs: 50,
     WebSocket: class extends EventTarget {
       static OPEN = 1;
@@ -206,15 +234,216 @@ test('reads the dev server URL and reports when it cannot be opened', async () =
 });
 
 test('maps a missing tab to the browser message and returns a call result', async () => {
-  const bridge = createPaintBridge({ url: 'http://127.0.0.1:3030', WebSocket: scriptedSocket() });
+  const bridge = createPaintBridge({ url: 'http://127.0.0.1:3030', token: 'test-token', WebSocket: scriptedSocket() });
   await assert.rejects(bridge.call('getState', []), (error) => {
     assert.equal(error.message, noPaintTab('http://127.0.0.1:3030'));
     return true;
   });
 
-  const again = createPaintBridge({ url: 'http://127.0.0.1:3030', WebSocket: scriptedSocket({ ok: true, result: { revision: 2 } }) });
+  const again = createPaintBridge({ url: 'http://127.0.0.1:3030', token: 'test-token', WebSocket: scriptedSocket({ ok: true, result: { revision: 2 } }) });
   assert.deepEqual(await again.call('getState'), { revision: 2 });
   again.close();
+});
+
+test('initialize validates params and negotiates to the latest supported revision', async () => {
+  assert.deepEqual(supportedProtocolVersions, ['2024-11-05', '2025-06-18']);
+  const session = createMcpSession({ async invoke() { return null; } });
+  const empty = await session.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
+  assert.equal(empty.error.code, -32602);
+  const blocked = await session.handle({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+  assert.equal(blocked.error.code, -32600);
+
+  const batch = await session.handle([
+    { jsonrpc: '2.0', id: 3, method: 'initialize', params: { protocolVersion: '2025-06-18' } }
+  ]);
+  assert.equal(batch.error.code, -32600);
+  const stillBlocked = await session.handle({ jsonrpc: '2.0', id: 4, method: 'tools/list' });
+  assert.equal(stillBlocked.error.code, -32600);
+
+  const negotiated = await session.handle({
+    jsonrpc: '2.0', id: 5, method: 'initialize', params: { protocolVersion: '2025-03-26' }
+  });
+  assert.equal(negotiated.error, undefined);
+  assert.equal(negotiated.result.protocolVersion, '2025-06-18');
+  assert.deepEqual(await session.handle({ jsonrpc: '2.0', id: 6, method: 'ping' }), {
+    jsonrpc: '2.0', id: 6, result: {}
+  });
+
+  const echoed = createMcpSession({ async invoke() { return null; } });
+  const old = await echoed.handle({
+    jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' }
+  });
+  assert.equal(old.result.protocolVersion, '2024-11-05');
+});
+
+test('failed operator outcomes are tool errors and huge pixel rects are rejected', async () => {
+  const seen = [];
+  const session = createMcpSession({
+    async invoke(method, args, timeoutMs) {
+      seen.push({ method, args, timeoutMs });
+      if (method === 'dispatch' && args[0] === 'missing.op') {
+        return { status: 'unknown-operator', id: 'missing.op' };
+      }
+
+      if (method === 'dispatch' && args[0] === 'file.import') {
+        return { status: 'failed', id: 'file.import', message: 'Corrupt drawing' };
+      }
+
+      if (method === 'dispatch' && args[0] === 'history.redo') {
+        return { status: 'ok' };
+      }
+
+      if (method === 'dispatch') {
+        return { status: 'disabled', id: args[0], message: 'Nothing to undo.' };
+      }
+
+      return { ok: true };
+    }
+  });
+  await session.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } });
+
+  const unknown = await session.handle({
+    jsonrpc: '2.0', id: 2, method: 'tools/call',
+    params: { name: 'paint_dispatch', arguments: { id: 'missing.op' } }
+  });
+  assert.equal(unknown.result.isError, true);
+  assert.deepEqual(JSON.parse(unknown.result.content[0].text), { status: 'unknown-operator', id: 'missing.op' });
+
+  const failed = await session.handle({
+    jsonrpc: '2.0', id: 3, method: 'tools/call',
+    params: { name: 'paint_dispatch', arguments: { id: 'file.import' } }
+  });
+  assert.equal(failed.result.isError, true);
+  assert.deepEqual(JSON.parse(failed.result.content[0].text), {
+    status: 'failed', id: 'file.import', message: 'Corrupt drawing'
+  });
+
+  const disabled = await session.handle({
+    jsonrpc: '2.0', id: 4, method: 'tools/call',
+    params: { name: 'paint_dispatch', arguments: { id: 'history.undo' } }
+  });
+  assert.equal(disabled.result.isError, true);
+  assert.match(JSON.parse(disabled.result.content[0].text).message, /undo/);
+
+  const ok = await session.handle({
+    jsonrpc: '2.0', id: 5, method: 'tools/call',
+    params: { name: 'paint_dispatch', arguments: { id: 'history.redo' } }
+  });
+  assert.equal(ok.result.isError, undefined);
+  assert.deepEqual(JSON.parse(ok.result.content[0].text), { status: 'ok' });
+
+  const tooSlow = await session.handle({
+    jsonrpc: '2.0', id: 6, method: 'tools/call',
+    params: { name: 'paint_wait_settled', arguments: { timeoutMs: maxEditorTimeoutMs + 1 } }
+  });
+  assert.equal(tooSlow.error.code, -32602);
+
+  const waited = await session.handle({
+    jsonrpc: '2.0', id: 7, method: 'tools/call',
+    params: { name: 'paint_wait_settled', arguments: { timeoutMs: maxEditorTimeoutMs } }
+  });
+  assert.equal(waited.result.isError, undefined);
+  const waitCall = seen.find((call) => call.method === 'waitSettled');
+  assert.equal(waitCall.timeoutMs, maxEditorTimeoutMs + toolGraceMs);
+  assert.ok(waitCall.timeoutMs + bridgeClientGraceMs <= maxBridgeTimeoutMs);
+  assert.equal(clientTimerDelay(maxTimerDelayMs), maxTimerDelayMs);
+  assert.equal(clientTimerDelay(waitCall.timeoutMs), waitCall.timeoutMs + bridgeClientGraceMs);
+
+  const before = seen.length;
+  const huge = await session.handle({
+    jsonrpc: '2.0', id: 8, method: 'tools/call',
+    params: {
+      name: 'paint_read_pixels',
+      arguments: { source: 'presented', rect: { x: 0, y: 0, width: 20_000, height: 20_000 } }
+    }
+  });
+  assert.equal(huge.result.isError, true);
+  assert.match(huge.result.content[0].text, /smaller rect/);
+  assert.equal(seen.length, before);
+
+  const small = await session.handle({
+    jsonrpc: '2.0', id: 9, method: 'tools/call',
+    params: {
+      name: 'paint_read_pixels',
+      arguments: { source: 'presented', rect: { x: 0, y: 0, width: 2, height: 2 } }
+    }
+  });
+  assert.equal(small.result.isError, undefined);
+  assert.equal(seen.length, before + 1);
+});
+
+test('credential file is private, outside the project, and overrides via the environment', async () => {
+  const path = devtoolsCredentialPath(9);
+  assert.equal(path.startsWith(tmpdir()), true);
+  assert.equal(path.includes(`${sep}apps${sep}paint${sep}`), false);
+
+  const held = createServer();
+  await new Promise((resolve) => held.listen(0, '127.0.0.1', resolve));
+  const port = /** @type {import('node:net').AddressInfo} */ (held.address()).port;
+  const file = writeDevtoolsCredential(port, { url: `http://127.0.0.1:${port}`, token: 'abc', pid: process.pid });
+
+  try {
+    assert.equal(statSync(file).mode & 0o777, 0o600);
+    assert.equal(readDevtoolsToken(`http://127.0.0.1:${port}`, {}), 'abc');
+    assert.equal(readDevtoolsToken(`http://127.0.0.1:${port}`, { PAINT_DEVTOOLS_TOKEN: 'override' }), 'override');
+  } finally {
+    removeDevtoolsCredential(port);
+    held.close();
+  }
+});
+
+test('the MCP client sends the token subprotocol and the shared payload cap', async () => {
+  /** @type {{ url?: string, protocols?: string[], options?: { maxPayload?: number } }} */
+  const seen = {};
+  const bridge = createPaintBridge({
+    url: 'http://127.0.0.1:9',
+    token: 'abc',
+    openTimeoutMs: 50,
+    WebSocket: class extends EventTarget {
+      static OPEN = 1;
+      constructor(url, protocols, options) {
+        super();
+        seen.url = url;
+        seen.protocols = protocols;
+        seen.options = options;
+        queueMicrotask(() => {
+          this.dispatchEvent(new Event('error'));
+          this.dispatchEvent(new Event('close'));
+        });
+      }
+      send() {}
+      close() {}
+    }
+  });
+  await assert.rejects(bridge.call('getState'), /not reachable/);
+  assert.equal(seen.protocols?.[0], `${devtoolsClientProtocolPrefix}abc`);
+  assert.equal(seen.options?.maxPayload, maxPayloadBytes);
+});
+
+test('logs go to stderr and stdout stays empty until a frame is written', async () => {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const error = new PassThrough();
+  let stdout = '';
+  let stderr = '';
+  output.setEncoding('utf8');
+  error.setEncoding('utf8');
+  output.on('data', (chunk) => { stdout += chunk; });
+  error.on('data', (chunk) => { stderr += chunk; });
+  startPaintDevtoolsMcp({
+    input,
+    output,
+    error,
+    createBridge() {
+      return { async call() { return null; } };
+    }
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(stderr, /Paint DevTools MCP/);
+  assert.equal(stdout, '');
+  input.destroy();
+  output.destroy();
+  error.destroy();
 });
 
 function scriptedSocket(result) {

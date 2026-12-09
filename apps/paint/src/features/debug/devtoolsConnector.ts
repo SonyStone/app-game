@@ -81,20 +81,31 @@ export async function answerDevtoolsCall(api: PaintDebugApi | undefined, message
   }
 }
 
+/** How often a dev page checks that `window.__paintDebug` is still installed. */
+export const devtoolsHostPollMs = 100;
+
 /**
- * Connects this tab to the Vite dev server and reconnects with backoff until `stop` runs.
- * A hot reload replaces the previous connection. The session id stays in `sessionStorage`.
+ * Connects this document to the Vite dev server once `window.__paintDebug` exists,
+ * and drops the socket when that API is removed. Routes without a Paint debug host,
+ * including the parts showcase, never register a tab.
+ *
+ * The session id lives on this document's connector. A window opened from this one
+ * does not inherit it, so the two tabs do not evict each other. A hot reload of this
+ * document reuses the id. `stop` tears the connector down.
  */
 export function connectPaintDevtools() {
-  const host = window as Window & { paintDevtoolsConnector?: { stop(): void } };
+  const host = window as Window & { paintDevtoolsConnector?: { stop(): void; sessionId: string } };
+  const sessionId = host.paintDevtoolsConnector?.sessionId ?? createSessionId();
   host.paintDevtoolsConnector?.stop();
 
-  const sessionId = readSessionId();
   let socket: WebSocket | undefined;
   let generation = 0;
   let attempt = 0;
   let stopped = false;
+  let linked = false;
+  let listening = false;
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+  let watchTimer: ReturnType<typeof setInterval> | undefined;
 
   const onVisible = () => {
     if (document.visibilityState === 'visible') {
@@ -102,29 +113,34 @@ export function connectPaintDevtools() {
     }
   };
   const onFocus = () => announce();
-  document.addEventListener('visibilitychange', onVisible);
-  window.addEventListener('focus', onFocus);
 
-  host.paintDevtoolsConnector = {
-    stop() {
-      stopped = true;
-      generation += 1;
+  const stop = () => {
+    stopped = true;
+    linked = false;
+    generation += 1;
 
-      if (reconnectTimer !== undefined) {
-        clearTimeout(reconnectTimer);
-        reconnectTimer = undefined;
-      }
-
-      document.removeEventListener('visibilitychange', onVisible);
-      window.removeEventListener('focus', onFocus);
-      socket?.close();
-      socket = undefined;
+    if (reconnectTimer !== undefined) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = undefined;
     }
+
+    if (watchTimer !== undefined) {
+      clearInterval(watchTimer);
+      watchTimer = undefined;
+    }
+
+    unlisten();
+    socket?.close();
+    socket = undefined;
   };
-  connect();
+
+  host.paintDevtoolsConnector = { stop, sessionId };
+  watchTimer = setInterval(syncHost, devtoolsHostPollMs);
+  syncHost();
+  return stop;
 
   function connect() {
-    if (stopped) {
+    if (stopped || !linked) {
       return;
     }
 
@@ -200,7 +216,7 @@ export function connectPaintDevtools() {
   }
 
   function scheduleReconnect() {
-    if (stopped || reconnectTimer !== undefined) {
+    if (stopped || !linked || reconnectTimer !== undefined) {
       return;
     }
 
@@ -211,6 +227,56 @@ export function connectPaintDevtools() {
       connect();
     }, delay);
   }
+
+  function syncHost() {
+    if (stopped) {
+      return;
+    }
+
+    const present = window.__paintDebug != null;
+
+    if (present && !linked) {
+      linked = true;
+      listen();
+      connect();
+      return;
+    }
+
+    if (!present && linked) {
+      linked = false;
+      generation += 1;
+      attempt = 0;
+
+      if (reconnectTimer !== undefined) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = undefined;
+      }
+
+      unlisten();
+      socket?.close();
+      socket = undefined;
+    }
+  }
+
+  function listen() {
+    if (listening) {
+      return;
+    }
+
+    listening = true;
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onFocus);
+  }
+
+  function unlisten() {
+    if (!listening) {
+      return;
+    }
+
+    listening = false;
+    document.removeEventListener('visibilitychange', onVisible);
+    window.removeEventListener('focus', onFocus);
+  }
 }
 
 function socketUrl() {
@@ -218,22 +284,29 @@ function socketUrl() {
   return `${protocol}//${location.host}${paintDevtoolsSocketPath}`;
 }
 
-function readSessionId() {
-  const key = 'paint-devtools-session';
+function createSessionId() {
+  const cryptoApi = globalThis.crypto;
 
-  try {
-    const existing = sessionStorage.getItem(key);
-
-    if (existing) {
-      return existing;
+  if (cryptoApi && typeof cryptoApi.randomUUID === 'function') {
+    try {
+      return cryptoApi.randomUUID();
+    } catch {
+      // Plain HTTP on a LAN host is not a secure context, so randomUUID throws.
     }
-
-    const created = crypto.randomUUID();
-    sessionStorage.setItem(key, created);
-    return created;
-  } catch {
-    return crypto.randomUUID();
   }
+
+  if (!cryptoApi?.getRandomValues) {
+    throw new Error('crypto.getRandomValues is required to identify this Paint tab.');
+  }
+
+  const bytes = new Uint8Array(16);
+  cryptoApi.getRandomValues(bytes);
+  const sixth = bytes[6] ?? 0;
+  const eighth = bytes[8] ?? 0;
+  bytes[6] = (sixth & 0x0f) | 0x40;
+  bytes[8] = (eighth & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 function send(socket: WebSocket, message: unknown) {

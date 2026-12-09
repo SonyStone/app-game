@@ -1,11 +1,22 @@
 #!/usr/bin/env node
 /**
- * Paint DevTools MCP server.
+ * Paint DevTools MCP server (stdio JSON-RPC).
  *
- * Speaks JSON-RPC 2.0 on stdio so an agent can drive the live editor. Frames are
- * newline-delimited JSON. Clients that send LSP Content-Length headers get
- * Content-Length responses. The dev server URL comes from `--url` or
- * `PAINT_DEVTOOLS_URL`, otherwise `http://127.0.0.1:3030`.
+ * MCP clients must launch this file directly:
+ *
+ *   node apps/paint/scripts/paint-devtools-mcp.mjs
+ *
+ * `pnpm --filter @app-game/paint mcp:devtools` is for a human at a terminal.
+ * pnpm writes its script banner to stdout, and that banner is not JSON-RPC, so
+ * an MCP client that launches the pnpm script will fail to parse the stream.
+ * This process writes protocol frames to stdout and every log line to stderr.
+ *
+ * Frames are newline-delimited JSON. Clients that send LSP Content-Length
+ * headers get Content-Length responses. The dev server URL comes from `--url`
+ * or `PAINT_DEVTOOLS_URL`, otherwise `http://127.0.0.1:3030`. The bridge token
+ * is read from `os.tmpdir()/paint-devtools/<port>.json`, or from
+ * `PAINT_DEVTOOLS_TOKEN` when that is set. The client connects from loopback
+ * and sends the token as the `paint-devtools.<token>` subprotocol.
  */
 import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';

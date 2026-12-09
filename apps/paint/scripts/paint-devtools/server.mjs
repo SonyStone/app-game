@@ -1,4 +1,5 @@
 import { createPaintBridge } from './bridgeClient.mjs';
+import { readDevtoolsToken } from './credential.mjs';
 import { createFrameDecoder, encodeFrame } from './frames.mjs';
 import { createMcpSession, parseErrorResponse } from './protocol.mjs';
 
@@ -15,12 +16,17 @@ import { createMcpSession, parseErrorResponse } from './protocol.mjs';
  */
 export function startPaintDevtoolsMcp(io) {
   const url = readDevtoolsUrl(io.argv ?? [], io.env ?? {});
-  const bridge = (io.createBridge ?? ((target) => createPaintBridge({ url: target })))(url);
+  const bridge = (io.createBridge ?? ((target) => createPaintBridge({
+    url: target,
+    env: io.env,
+    token: readDevtoolsToken(target, io.env ?? {})
+  })))(url);
   const session = createMcpSession({
     invoke: (method, args, timeoutMs) => bridge.call(method, args, timeoutMs)
   });
   const decoder = createFrameDecoder();
   let queue = Promise.resolve();
+  // stdout is reserved for protocol frames. Logs stay on stderr.
   io.error?.write(`Paint DevTools MCP at ${url}\n`);
 
   io.input.on('data', (chunk) => {

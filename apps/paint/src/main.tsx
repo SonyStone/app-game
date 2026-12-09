@@ -16,6 +16,8 @@ const PartsShowcase = lazy(() =>
 );
 
 // Dev-only. Production builds drop this import, and the connector module with it.
+// The connector opens a socket only while the Paint debug host is mounted, so a
+// route without one (the parts showcase) does not register a tab.
 if (import.meta.env.DEV) {
   void import('./features/debug/devtoolsConnector').then(({ connectPaintDevtools }) => {
     connectPaintDevtools();

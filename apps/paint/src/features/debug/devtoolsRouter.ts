@@ -1,3 +1,5 @@
+import { maxBridgeTimeoutMs } from '../../../scripts/paint-devtools/limits.mjs';
+
 /**
  * Pairs Paint browser tabs with DevTools clients on one WebSocket endpoint.
  * Clients address a tab by `sessionId` or, when they omit it, reach the tab
@@ -40,36 +42,21 @@ export type DevtoolsRouterOptions = {
 /** Routes tab and client frames. `disconnect` is safe to call more than once. */
 export type DevtoolsRouter = {
   receive(peer: DevtoolsPeer, raw: string): void;
+  /**
+   * Locks the role chosen at the WebSocket upgrade. A locked tab cannot send
+   * `client.hello`, and a locked client cannot send `tab.hello`.
+   */
+  bind(peer: DevtoolsPeer, role: 'client' | 'tab'): void;
   disconnect(peer: DevtoolsPeer): void;
   /** Connected tabs, most recently active first. */
   sessions(): DevtoolsSession[];
 };
 
 const defaultTimeoutMs = 30_000;
-const maxTimeoutMs = 10 * 60 * 1000;
-
-type TabRecord = {
-  peer: DevtoolsPeer;
-  sessionId: string;
-  url: string;
-  title: string;
-  lastActive: number;
-};
-
-type Role =
-  | { kind: 'tab'; sessionId: string }
-  | { kind: 'client' };
-
-type PendingCall = {
-  client: DevtoolsPeer;
-  clientId: string;
-  tab: DevtoolsPeer;
-  timer: DevtoolsTimer;
-};
 
 /**
  * Creates a router. Pass `schedule` in tests; production uses `setTimeout`.
- * Call timeouts are capped at 10 minutes.
+ * Call timeouts are capped at {@link maxBridgeTimeoutMs} (10 minutes).
  */
 export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): DevtoolsRouter {
   const schedule = options.schedule ?? defaultSchedule;
@@ -80,7 +67,7 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
   let activity = 0;
   let sequence = 0;
 
-  return { receive, disconnect, sessions };
+  return { receive, bind, disconnect, sessions };
 
   function receive(peer: DevtoolsPeer, raw: string) {
     let parsed: unknown;
@@ -143,6 +130,14 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
     }
 
     reply(peer, { type: 'bridge.error', error: `Unexpected message "${String(message.type)}".` });
+  }
+
+  function bind(peer: DevtoolsPeer, role: 'client' | 'tab') {
+    if (roles.has(peer)) {
+      return;
+    }
+
+    roles.set(peer, role === 'client' ? { kind: 'client' } : { kind: 'tab', sessionId: '' });
   }
 
   function disconnect(peer: DevtoolsPeer) {
@@ -406,6 +401,25 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
   }
 }
 
+type TabRecord = {
+  peer: DevtoolsPeer;
+  sessionId: string;
+  url: string;
+  title: string;
+  lastActive: number;
+};
+
+type Role =
+  | { kind: 'tab'; sessionId: string }
+  | { kind: 'client' };
+
+type PendingCall = {
+  client: DevtoolsPeer;
+  clientId: string;
+  tab: DevtoolsPeer;
+  timer: DevtoolsTimer;
+};
+
 type CallOutcome =
   | { ok: true; result: unknown }
   | { ok: false; code: string; error: string };
@@ -466,5 +480,5 @@ function readTimeout(value: unknown, fallback: number) {
     return undefined;
   }
 
-  return Math.min(value, maxTimeoutMs);
+  return Math.min(value, maxBridgeTimeoutMs);
 }
