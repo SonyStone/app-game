@@ -4,7 +4,7 @@ import type { Span } from '../board';
 import { useGrid } from '../grid';
 import { fitText, type TextStyle } from '../textFit';
 import { blendModeInfo, type LayersModel } from './layersModel';
-import styles from './LayersPrototype.module.css';
+import styles from './LayersStrip.module.css';
 
 /**
  * Layers swatch button (`layers:opener`) owning a customizable LEGO panel (initialized with a `layers:strip`):

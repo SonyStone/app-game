@@ -17,7 +17,7 @@ import {
   type LayersModel,
   type PsdBlendMode
 } from './layersModel';
-import styles from './LayersPrototype.module.css';
+import styles from './LayersStrip.module.css';
 
 type PopoverPage = 'main' | 'blending' | 'mask' | 'locks' | 'color' | 'blendif';
 

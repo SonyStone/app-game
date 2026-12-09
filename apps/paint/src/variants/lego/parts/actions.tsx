@@ -4,7 +4,7 @@ import { SketchIcon, type SketchIconName } from '../../../shared/ui/SketchIcon';
 import type { Span } from '../board';
 import { FileMenu } from '../FileMenu';
 import { useGrid } from '../grid';
-import { FolderButtonPart } from '../layersPrototype/LayerOpenerPart';
+import { FolderButtonPart } from '../layers/LayerOpenerPart';
 import type { LegoServices } from '../LegoServices';
 import styles from '../LegoStudio.module.css';
 import { anyRoom, lookFits, type LookSpec } from '../looks';
