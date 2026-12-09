@@ -13,8 +13,7 @@ import { abrBrush } from '@app-game/paint-core/composition/abrBrushEngine';
 import { roundBrush } from '@app-game/paint-core/composition/roundBrushEngine';
 import { createRawProcessor } from '@app-game/paint-core/strokeProcessors';
 import { createAbrProcessor } from '@app-game/paint-core/composition/abrStrokeProcessor';
-import { BrushEngines, BrushResources, Document, PaintRuntime, Renderer, Storage, StrokeProcessor,
-  createPaintApplication } from '@app-game/paint-core/composition/PaintApplication';
+import { createPaintRuntime } from '@app-game/paint-core/paintRuntime';
 import type { PaintCommand, PaintEvent } from '@app-game/paint-core/protocol';
 import { makeResizeObserver } from '@solid-primitives/resize-observer';
 import { createEffect, createSignal, onCleanup, untrack } from 'solid-js';
@@ -91,7 +90,7 @@ export function BrushPreview(props: {
   let backdrop: string | undefined;
   const recipe = untrack(() => props.recipe) ?? defaultRecipe;
   let canvas!: HTMLCanvasElement;
-  let runtime: ReturnType<typeof createPaintApplication> | undefined;
+  let runtime: ReturnType<typeof createPaintRuntime> | undefined;
   let selected: Brush | undefined;
   let stopped = false, generation = 0;
   const [ready, setReady] = createSignal(false, { ownedWrite: true });
@@ -202,22 +201,20 @@ export function BrushPreview(props: {
   const updateView = () => runtime?.send({ type: 'view', camera: camera(), size: size(), dpr: devicePixelRatio });
   const resize = makeResizeObserver(updateView);
   createEffect(() => undefined, () => {
-    const storage = createMemoryStorage();
-    runtime = createPaintApplication(binding => (
-      <Document document={createDocument}>
-        <Storage storage={storage}>
-          <Renderer renderer={(target, lost, options) => createPaintRenderer(target, lost, {
-            ...options, brushSolvers: recipe.brushSolvers, bounds: { x: 0, y: 0, width, height }
-          })}>
-            <StrokeProcessor processors={recipe.processors} selectProcessor={recipe.selectProcessor}>
-              <BrushEngines engines={recipe.engines} selectEngine={recipe.selectEngine}>
-                <BrushResources resources={createBrushResources}><PaintRuntime {...binding} /></BrushResources>
-              </BrushEngines>
-            </StrokeProcessor>
-          </Renderer>
-        </Storage>
-      </Document>
-    ), receive, () => undefined);
+    runtime = createPaintRuntime(receive, () => undefined, {
+      document: createDocument,
+      storage: createMemoryStorage(),
+      renderer: (target, lost, options) => createPaintRenderer(target, lost, {
+        ...options, brushSolvers: recipe.brushSolvers, bounds: { x: 0, y: 0, width, height }
+      }),
+      processors: recipe.processors,
+      selectProcessor: recipe.selectProcessor,
+      engines: recipe.engines,
+      selectEngine: recipe.selectEngine,
+      resources: createBrushResources,
+      features: [],
+      edits: []
+    });
     runtime.send({ type: 'init', canvas, size: size(), dpr: devicePixelRatio, storageName: 'preview' });
     updateView();
     resize.observe(canvas);
@@ -287,6 +284,7 @@ export function BrushPreview(props: {
     for (const request of pending.values()) request.reject(new Error('Preview disposed.'));
     pending.clear();
     runtime?.terminate();
+    runtime = undefined;
   });
   const edit = (change: 'undo' | 'redo' | 'clear') => {
     if (!redrawing) return runtime?.send({ type: change === 'redo' ? 'redo' : 'undo' });
