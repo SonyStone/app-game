@@ -149,7 +149,8 @@ it('never polls the engine while captures keep failing between natural presents'
     throw new Error('copy failed');
   });
   const requestFrame = vi.fn(() => present(source));
-  const observation = observeMainCanvas(source, vi.fn(), () => ({ width: 500, height: 400 }), requestFrame);
+  const receive = vi.fn();
+  const observation = observeMainCanvas(source, receive, () => ({ width: 500, height: 400 }), requestFrame);
   for (let index = 0; index < 10; index++) {
     vi.advanceTimersByTime(100);
     notifyPaintCanvas(source);
@@ -157,11 +158,22 @@ it('never polls the engine while captures keep failing between natural presents'
 
   vi.runAllTimers();
   expect(requestFrame.mock.calls.length).toBeLessThanOrEqual(2);
+  expect(receive).not.toHaveBeenCalled();
 
   context.drawImage.mockImplementation(() => {});
   vi.advanceTimersByTime(100);
   notifyPaintCanvas(source);
-  expect(context.drawImage).toHaveBeenCalled();
+  expect(receive).toHaveBeenCalledOnce();
+
+  // The recovery ended the streak, so the next failure earns one fresh retry.
+  const requests = requestFrame.mock.calls.length;
+  context.drawImage.mockImplementation(() => {
+    throw new Error('copy failed');
+  });
+  vi.advanceTimersByTime(100);
+  notifyPaintCanvas(source);
+  vi.runAllTimers();
+  expect(requestFrame).toHaveBeenCalledTimes(requests + 1);
   observation.stop();
 });
 
