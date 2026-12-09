@@ -73,7 +73,7 @@ export function reduceLegoUi(state: LegoUi, event: LegoUiEvent): LegoUi {
       return withoutPanel(withoutPopup(state));
 
     case 'showPopup':
-      return { ...state, popup: event.popup };
+      return state.popup === event.popup ? state : { ...state, popup: event.popup };
 
     case 'closePopup':
       return withoutPopup(state);

@@ -52,3 +52,34 @@ it('tells a measured one-pixel stage from the unmeasured size', () => {
   expect(isViewMeasured({ width: 1, height: 1 })).toBe(true);
   expect(isViewMeasured(unmeasuredViewSize)).toBe(false);
 });
+
+it('switches between the unmeasured size and a real one-pixel box in both directions', () => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(0);
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(1);
+  const [stage, setStage] = createSignal<HTMLElement | undefined>(document.createElement('div'));
+  const { size, dispose } = createRoot((dispose) => ({ size: createViewSize(stage), dispose }));
+  try {
+    flush();
+    expect(isViewMeasured(size())).toBe(false);
+
+    width.mockReturnValue(1);
+    setStage(document.createElement('div'));
+    flush();
+    expect(size()).toEqual({ width: 1, height: 1 });
+    expect(isViewMeasured(size())).toBe(true);
+
+    setStage(undefined);
+    flush();
+    expect(size()).toBe(unmeasuredViewSize);
+  } finally {
+    dispose();
+  }
+});
