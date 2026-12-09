@@ -21,10 +21,13 @@ export type PaintPropertyFilter = { readonly keys?: readonly string[]; readonly 
 
 /** Creates the registry under the session's Solid owner and releases live bindings when their layers leave. */
 export function createPaintProperties(owners: PaintPropertyOwners, layers: LayerPropertyOwners) {
-  const { brushSize, brushOpacity, viewZoom, viewAngle, viewMirrored, symmetryMode } = paintPropertyDefinitions;
+  const { brushSize, brushOpacity, colorValue, colorBackground, viewZoom, viewAngle, viewMirrored, symmetryMode } =
+    paintPropertyDefinitions;
   const handles = {
     [brushSize.key]: bindRegistryProperty(brushSize, owners, paintPropertyScope),
     [brushOpacity.key]: bindRegistryProperty(brushOpacity, owners, paintPropertyScope),
+    [colorValue.key]: bindRegistryProperty(colorValue, owners, paintPropertyScope),
+    [colorBackground.key]: bindRegistryProperty(colorBackground, owners, paintPropertyScope),
     [viewZoom.key]: bindRegistryProperty(viewZoom, owners, paintPropertyScope),
     [viewAngle.key]: bindRegistryProperty(viewAngle, owners, paintPropertyScope),
     [viewMirrored.key]: bindRegistryProperty(viewMirrored, owners, paintPropertyScope),
@@ -297,6 +300,7 @@ type PaintPropertyDefinition<Key extends string, Schema extends z.ZodType<Proper
 
 const sizeSchema = z.number().min(1);
 const opacitySchema = z.number().min(0).max(1);
+const colorSchema = z.string().min(1);
 const zoomSchema = z.number().positive();
 const angleSchema = z.number();
 const mirroredSchema = z.boolean();
@@ -349,6 +353,29 @@ export const paintPropertyDefinitions = {
     commit: 'live',
     ui: { label: 'Opacity', short: 'Op', unit: '%', min: 1, max: 100, format: 'percent' }
   } satisfies PaintPropertyDefinition<'brush.opacity', typeof opacitySchema>,
+  colorValue: {
+    key: 'color.value',
+    scope: 'session',
+    schema: colorSchema,
+    read: (s) => s.tools.brush().color,
+    // `color.set` leaves only the eraser for the brush, so writing the color the brush has is still a command.
+    // A picker's hue or chroma through black and white is its own intent, kept beside this value, not in it.
+    write: { operator: 'color.set', params: (color) => ({ color }) },
+    persistence: 'brush-tools',
+    undo: 'none',
+    commit: 'live',
+    ui: { label: 'Color' }
+  } satisfies PaintPropertyDefinition<'color.value', typeof colorSchema>,
+  colorBackground: {
+    key: 'color.background',
+    scope: 'session',
+    schema: colorSchema,
+    read: (s) => s.tools.brush().backgroundColor ?? '#ffffff',
+    persistence: 'brush-tools',
+    undo: 'none',
+    commit: 'live',
+    ui: { label: 'Background color' }
+  } satisfies PaintPropertyDefinition<'color.background', typeof colorSchema>,
   viewZoom: {
     key: 'view.zoom',
     scope: 'session',

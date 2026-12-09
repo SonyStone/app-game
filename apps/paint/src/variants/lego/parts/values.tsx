@@ -152,8 +152,7 @@ const channels = [
     min: 0,
     max: () => 360,
     read: (s) => s.color.hsv().h,
-    write: (s, value, hsv) =>
-      s.operators.dispatch('color.set', { color: hsvToHex({ ...hsv, h: value % 360 }) }, { source: 'part' }),
+    write: (s, value, hsv) => writeColor(s, hsvToHex({ ...hsv, h: value % 360 })),
     colored: true,
     wrap: true,
     fromFraction: (fraction) => Math.min(359.9, fraction * 360),
@@ -168,8 +167,7 @@ const channels = [
     min: 0,
     max: () => 100,
     read: (s) => s.color.hsv().s * 100,
-    write: (s, value, hsv) =>
-      s.operators.dispatch('color.set', { color: hsvToHex({ ...hsv, s: value / 100 }) }, { source: 'part' }),
+    write: (s, value, hsv) => writeColor(s, hsvToHex({ ...hsv, s: value / 100 })),
     colored: true,
     track: (s) => gradient([0, 1].map((v) => hsvToHex({ ...s.color.hsv(), s: v })))
   },
@@ -182,8 +180,7 @@ const channels = [
     min: 0,
     max: () => 100,
     read: (s) => s.color.hsv().v * 100,
-    write: (s, value, hsv) =>
-      s.operators.dispatch('color.set', { color: hsvToHex({ ...hsv, v: value / 100 }) }, { source: 'part' }),
+    write: (s, value, hsv) => writeColor(s, hsvToHex({ ...hsv, v: value / 100 })),
     colored: true,
     track: (s) => gradient([0, 1].map((v) => hsvToHex({ ...s.color.hsv(), v })))
   },
@@ -203,6 +200,11 @@ const channels = [
     cancel: (s, value) => s.color.oklch.edit({ ...s.color.oklch.wheel(), l: value / 100 })
   }
 ] as const satisfies readonly ValueChannel[];
+
+/** Writes the brush color a color channel made, through the `color.value` property's operator. */
+function writeColor(s: LegoServices, color: string) {
+  return dispatchPropertyWrite(s.operators, s.properties.get('color.value'), color, 'part');
+}
 
 /** Static definitions and their full-slider popups are generated from the same channel specs. */
 export const valueParts = channels.map(defineValuePart);
@@ -681,6 +683,7 @@ function LevelTicks(props: { levels: readonly (ValueLevel & { fraction: number }
 /** Selects one channel's observations and guarded edits, preserving exact gesture cancellation. */
 function valueNeeds(services: LegoServices, frame: PartBinding, channel: ValueChannel) {
   const { color } = services;
+  const colorValue = services.properties.get('color.value').read;
   const [draft, setDraft] = createSignal<number>();
   const active = createMemo(() => channel.active?.(services) ?? true);
   const min = createMemo(() => channel.minimum?.(services) ?? channel.min);
@@ -722,7 +725,7 @@ function valueNeeds(services: LegoServices, frame: PartBinding, channel: ValueCh
     if (channel.colored) {
       // A typed value writes the color in this same event, and the color reads its old value until it settles.
       onSettled(() => {
-        void services.operators.dispatch('color.remember', { color: color.value() }, { source: 'part' });
+        void services.operators.dispatch('color.remember', { color: colorValue() }, { source: 'part' });
       });
     }
   };
@@ -779,7 +782,7 @@ function valueNeeds(services: LegoServices, frame: PartBinding, channel: ValueCh
       return valueTexts(channel, active() ? [value(), min(), max()] : undefined);
     },
     get color() {
-      return channel.colored ? color.value() : undefined;
+      return channel.colored ? colorValue() : undefined;
     },
     get track() {
       return channel.track?.(services);
@@ -787,7 +790,7 @@ function valueNeeds(services: LegoServices, frame: PartBinding, channel: ValueCh
     onStart: frame.command(() => {
       setDraft(undefined);
       captured = channel.capture?.(services);
-      start = { value: value(), hsv: color.hsv(), color: color.value() };
+      start = { value: value(), hsv: color.hsv(), color: colorValue() };
     }),
     onInput: frame.command((next: number) =>
       write(snap(channel.fromFraction?.(next, max(), services) ?? min() + next * (max() - min())), start.hsv)

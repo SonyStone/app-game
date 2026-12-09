@@ -12,6 +12,8 @@ it('describes the session properties and the keyed templates without owners, DOM
   expect(facts.map((entry) => entry.key)).toEqual([
     'brush.size',
     'brush.opacity',
+    'color.value',
+    'color.background',
     'view.zoom',
     'view.angle',
     'view.mirrored',

@@ -136,7 +136,7 @@ it('remembers a settled color after its number field echoes input live', () => {
   pointer(input, 'pointermove', 20);
   expect(localStorage.getItem(recentColorsStorageName)).toBeNull();
   pointer(input, 'pointerup', 20);
-  expect(JSON.parse(localStorage.getItem(recentColorsStorageName)!)).toEqual([services.color.value()]);
+  expect(JSON.parse(localStorage.getItem(recentColorsStorageName)!)).toEqual([services.properties.get('color.value').read()]);
 });
 
 it.each(['knob', 'slider', 'number'] as const)('restores the exact brush opacity when a %s loses capture', (look) => {

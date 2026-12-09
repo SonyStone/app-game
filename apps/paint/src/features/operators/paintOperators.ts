@@ -146,7 +146,7 @@ export const layerActionSchema: z.ZodType<LayerAction> = z.union([
 
 /** Builds the session-scoped operator set over `PaintOperatorSession`. */
 export function createPaintOperators(): readonly AnyOperator<PaintOperatorSession>[] {
-  const { brushSize, brushOpacity, symmetryMode } = paintPropertyDefinitions;
+  const { brushSize, brushOpacity, colorValue, symmetryMode } = paintPropertyDefinitions;
 
   return [
     // Tools
@@ -603,11 +603,11 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
 
     // Color
     defineOperator<PaintOperatorSession, z.ZodObject<{ color: z.ZodString }>>({
-      id: 'color.set',
+      id: colorValue.write.operator,
       label: 'Set color',
       category: 'color',
       description: 'Sets the painting foreground color, leaving only the eraser for the brush.',
-      params: z.object({ color: z.string().min(1) }),
+      params: z.object({ color: colorValue.schema }),
       run: (s, { color }) => s.setColor(color)
     }),
     defineOperator<PaintOperatorSession, z.ZodObject<{ color: z.ZodString }>>({

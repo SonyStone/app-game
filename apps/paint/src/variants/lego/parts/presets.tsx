@@ -119,7 +119,7 @@ function presetNeeds(services: LegoServices, frame: PartBinding) {
       return services.presets.modified(id());
     },
     get color() {
-      return services.color.value();
+      return services.properties.get('color.value').read();
     },
     get span() {
       return frame.span;

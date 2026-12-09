@@ -2,6 +2,7 @@ import { createContext, createMemo, createSignal } from 'solid-js';
 import { createOwnBrushes } from '../../features/brush';
 import { type BrushPreset, drawnResources } from '../../features/brush-library';
 import { hexToHsv, hexToWheel, type Hsv, hsvToHex, wheelToHex, type WheelColor } from '../../features/color';
+import { dispatchPropertyWrite } from '../../features/operators';
 import type { PaintSession } from '../../features/session';
 import { layerPanelServices } from './layerPanelServices';
 import { createLegoOperators } from './legoOperators';
@@ -48,8 +49,8 @@ export function createLegoServices(
     })
   );
 
-  const color = createMemo(() => session.brush().color);
-  const background = createMemo(() => session.brush().backgroundColor ?? '#ffffff');
+  const colorValue = session.properties.get('color.value');
+  const color = colorValue.read;
   const properties = legoPropertyServices(session.properties);
   const tool = createMemo(session.tool);
   const preset = createMemo(session.tools.preset);
@@ -74,18 +75,20 @@ export function createLegoServices(
     properties: session.properties,
     brushEditor: session.brushSettings,
     brush: properties.brush,
+    /**
+     * The pickers' own state beside the `color.value` property: the HSV and OKLCH colors they show, which keep their
+     * hue and chroma through black and white where the hex color has none, the recent colors and the wheel settings.
+     */
     color: {
-      value: color,
-      background,
       hsv,
       recent: session.recentColors,
       coolorus: session.coolorus,
       oklch: {
         wheel,
-        /** Preserves OKLCH hue/chroma intent across black/white while dispatching `color.set`. */
+        /** Preserves OKLCH hue/chroma intent across black/white while writing the `color.value` property. */
         edit(next: WheelColor) {
           setIntent(next);
-          void session.operators.dispatch('color.set', { color: wheelToHex(next) }, { source: 'part' });
+          void dispatchPropertyWrite(session.operators, colorValue, wheelToHex(next), 'part');
         },
         ...session.colorWheel
       }
