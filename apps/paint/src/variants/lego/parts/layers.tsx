@@ -387,7 +387,7 @@ function WantThumbnails(props: { want: LegoServices['layers']['wantThumbnails'] 
 function documentLayersModel(services: LegoServices, frame: PartBinding) {
   return createDocumentLayers({
     layers: services.layers,
-    layerProperties: services.layers.properties,
+    layerProperties: services.properties,
     send: frame.command((action) => services.operators.dispatch('layer.action', action, { source: 'part' })),
     view: frame.command((command) =>
       command.type === 'mask-overlay'

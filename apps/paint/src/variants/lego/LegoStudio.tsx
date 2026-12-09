@@ -217,11 +217,8 @@ export function LegoStudio(
     closePanel
   });
 
-  /** The part the open popup came from. Pressing it again asks for the same popup, so it must not close it first. */
-  let popupOpener: Element | undefined;
-
-  // A press anywhere but in the popup or on the part that opened it closes the popup; the press goes on to draw or to
-  // press a part.
+  // A press anywhere but in the popup or on the control that opened it closes the popup; the press goes on to draw or to
+  // press a part. The opener is exempt because pressing it again asks for the same popup, so it must not close it first.
   createEventListener(
     window,
     'pointerdown',
@@ -229,7 +226,8 @@ export function LegoStudio(
       const element = popupElement();
       const inside = (container: Node | undefined) =>
         event.target instanceof Node && !!container?.contains(event.target);
-      if (untrack(latestUi).popup && !inside(element) && !inside(popupOpener)) {
+      const open = untrack(latestUi).popup;
+      if (open && !inside(element) && !inside(open.opener)) {
         send({ type: 'closePopup' });
       }
     },
@@ -330,8 +328,10 @@ export function LegoStudio(
                     openPanel={openPanel()}
                     onOpenPanel={(owner) => send({ type: 'setOpenPanel', owner })}
                     onPopup={(anchor, next) => {
-                      popupOpener = anchor;
-                      send({ type: 'showPopup', popup: { popup: next, rect: anchor.getBoundingClientRect() } });
+                      // Only a part's own control asks for the same popup again; a note's control may do something
+                      // else, and a looks popup's anchor is the whole part, which a press starts dragging.
+                      const opener = next.kind === 'part' ? anchor : undefined;
+                      send({ type: 'showPopup', popup: { popup: next, rect: anchor.getBoundingClientRect(), opener } });
                     }}
                     ref={setBoardControls}
                   />

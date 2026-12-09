@@ -115,7 +115,16 @@ export type LegoModal =
 export type LegoModalName = LegoModal['kind'];
 
 /** An open popup and the client rectangle of the part it opened from. */
-export type LegoPopup = { popup: Popup; rect: DOMRect };
+export type LegoPopup = {
+  popup: Popup;
+  rect: DOMRect;
+  /**
+   * The control that opened the popup, when pressing it again asks for the same popup: an outside press on it does not
+   * close the popup first. It lives and dies with the popup, so a later popup never inherits it. Absent for popups
+   * opened without a control, such as by the debug host.
+   */
+  opener?: Element;
+};
 
 /** What can happen to the LEGO studio's UI; see `reduceLegoUi`. */
 export type LegoUiEvent =
@@ -187,12 +196,13 @@ function sameModal(a: LegoModal, b: LegoModal) {
   return Object.entries(b).every(([key, value]) => fields[key] === value);
 }
 
-/** Whether two popups hold the same payload over the same client rectangle, by value. */
+/** Whether two popups hold the same payload, opener and client rectangle, by value. */
 function samePopup(a: LegoPopup | undefined, b: LegoPopup) {
   return (
     a !== undefined &&
     (a === b ||
       (samePayload(a.popup, b.popup) &&
+        a.opener === b.opener &&
         a.rect.left === b.rect.left &&
         a.rect.top === b.rect.top &&
         a.rect.width === b.rect.width &&

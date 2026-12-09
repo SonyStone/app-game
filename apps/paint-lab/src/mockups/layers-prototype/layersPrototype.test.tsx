@@ -161,6 +161,36 @@ describe('mockLayers', () => {
     expect(service.canUndo()).toBe(false);
   });
 
+  it('treats an update that changes nothing, or names a deleted layer, as no edit', () => {
+    const service = createTestLayers();
+    service.update('layer-glow', { name: 'Glow 2' });
+    service.undo();
+    flush();
+    expect(service.canRedo()).toBe(true);
+    const past = service.canUndo();
+
+    service.update('layer-glow', { opacity: 75 });
+    service.update('layer-glow', { opacity: 75.2, blend: 'screen', locks: { alpha: false } });
+    service.update('no-such-layer', { opacity: 10 });
+    flush();
+    expect(service.canUndo()).toBe(past);
+    expect(service.canRedo()).toBe(true);
+  });
+
+  it('keeps an unchanged opacity out of the history and the redo stack', () => {
+    const service = createTestLayers();
+    const opacity = prototypeLayersModel(service).properties('layer-glow').opacity;
+    opacity.set(40);
+    service.undo();
+    flush();
+    expect(service.canRedo()).toBe(true);
+
+    opacity.set(opacity.read());
+    opacity.set(75);
+    expect(service.canRedo()).toBe(true);
+    expect(service.canUndo()).toBe(false);
+  });
+
   it('caps local Undo history at 30 steps', () => {
     const service = createTestLayers();
     for (let i = 0; i < 35; i += 1) {
@@ -300,6 +330,39 @@ describe('controls the prototype plugs into the layers strip', () => {
     expect(glow().fill).toBe(100);
   });
 
+  it('writes nothing for a Fill or Blend If drag whose layer was deleted meanwhile', () => {
+    const { layers, popover } = openGlow();
+    click(popover, 'Open blend modes');
+    const fill = popover.querySelector<HTMLElement>('[role="slider"][aria-label="Fill"]')!;
+    fill.getBoundingClientRect = () => new DOMRect(0, 0, 34, 200);
+
+    pointer(fill, 'pointerdown', { x: 17, y: 0 });
+    layers.delete(['layer-glow']);
+    flush();
+    pointer(window, 'pointermove', { x: 17, y: 100 });
+    pointer(window, 'pointerup', { x: 17, y: 100 });
+    layers.undo();
+    flush();
+    expect(findNode(layers.layers(), 'layer-glow')).toBeDefined();
+    expect(layers.canUndo()).toBe(false);
+  });
+
+  it('writes nothing for a Blend If drag whose layer was deleted meanwhile', () => {
+    const { layers, popover } = openGlow();
+    click(popover, 'Open Blend If');
+    const handle = popover.querySelector<HTMLElement>('[aria-label="This Layer black handle"]')!;
+
+    pointer(handle, 'pointerdown', { x: 0, y: 0 });
+    layers.delete(['layer-glow']);
+    flush();
+    pointer(window, 'pointermove', { x: 40, y: 0 });
+    pointer(window, 'pointerup', { x: 40, y: 0 });
+    layers.undo();
+    flush();
+    expect(findNode(layers.layers(), 'layer-glow')).toBeDefined();
+    expect(layers.canUndo()).toBe(false);
+  });
+
   it('does not split a handle on the click that ends a drag, nor on the layer the popover moved to', () => {
     const { layers, popover, glow } = openGlow();
     click(popover, 'Open Blend If');
@@ -315,6 +378,24 @@ describe('controls the prototype plugs into the layers strip', () => {
     flush();
     expect(findNode(layers.layers(), 'layer-curves')!.blendIf).toEqual(curvesBlendIf);
     expect(glow().blendIf!.thisLayer).toEqual([90, 90, 255, 255]);
+    expect(popover.querySelector('[aria-label="This Layer black low"]')).toBeNull();
+  });
+
+  it('does not split a handle on the click that ends its drag after a keyboard click on the other handle', () => {
+    const { popover, glow } = openGlow();
+    click(popover, 'Open Blend If');
+    const black = () => popover.querySelector<HTMLElement>('[aria-label="This Layer black handle"]')!;
+
+    pointer(black(), 'pointerdown', { x: 0, y: 0 });
+    pointer(window, 'pointermove', { x: 40, y: 0 });
+    // A keyboard click on the other handle of the same scale, in the middle of the drag.
+    popover.querySelector<HTMLElement>('[aria-label="This Layer white handle"]')!.click();
+    flush();
+    pointer(window, 'pointermove', { x: 90, y: 0 });
+    pointer(window, 'pointerup', { x: 90, y: 0 });
+    black().click();
+    flush();
+    expect(glow().blendIf!.thisLayer.slice(0, 2)).toEqual([90, 90]);
     expect(popover.querySelector('[aria-label="This Layer black low"]')).toBeNull();
   });
 

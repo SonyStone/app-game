@@ -2869,6 +2869,20 @@ it('dismisses the popup on a press outside it and lets the press go on', () => {
   expect(document.querySelector('[role="menu"]')).toBeNull();
 });
 
+it('closes a note popup on a press of its own control, which is no opener to exempt', async () => {
+  storeParts(['action:fill']);
+  mount();
+  await readyEngine();
+  const fill = document.querySelector<HTMLButtonElement>('button[aria-label="Fill"]')!;
+  fill.click();
+  flush();
+  expect(document.body.textContent).toContain('Fill paints inside a selection');
+
+  fill.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }));
+  flush();
+  expect(document.body.textContent).not.toContain('Fill paints inside a selection');
+});
+
 it('closes the popup as Options or the ABR viewer opens', () => {
   storeParts(['action:file']);
   mount();

@@ -48,10 +48,12 @@ export function createMockLayers() {
   /** Commits a state update, optionally pushing the previous snapshot onto the local undo stack. */
   const commit = (update: (current: PrototypeSnapshot) => PrototypeSnapshot, recordUndo = true) => {
     const current = latestState();
-    const next = normalizeSnapshot(update(current));
-    if (next === current) {
+    const edited = update(current);
+    if (edited === current) {
       return;
     }
+
+    const next = normalizeSnapshot(edited);
 
     if (recordUndo) {
       setPast([...latestPast().slice(-(maxUndoSteps - 1)), current]);
@@ -261,21 +263,24 @@ export function createMockLayers() {
       }));
     },
 
-    /** Updates properties (name, visibility, blend, opacity, fill, locks, clipping, reference, tag, blendIf). */
+    /**
+     * Updates properties (name, visibility, blend, opacity, fill, locks, clipping, reference, tag, blendIf). A patch
+     * that changes nothing, or names a layer that is gone, is no edit: it adds no undo step and keeps the redo history.
+     */
     update(id: string, patch: LayerPatch) {
-      commit((current) => ({
-        ...current,
-        layers: mapNode(current.layers, id, (node) => {
-          const nextLocks = patch.locks ? { ...node.locks, ...patch.locks } : node.locks;
-          return {
-            ...node,
-            ...patch,
-            opacity: patch.opacity !== undefined ? clamp(Math.round(patch.opacity), 0, 100) : node.opacity,
-            fill: patch.fill !== undefined ? clamp(Math.round(patch.fill), 0, 100) : node.fill,
-            locks: nextLocks
-          };
-        })
-      }));
+      commit((current) => {
+        const node = findNode(current.layers, id) as MockLayerNode | undefined;
+        if (!node) {
+          return current;
+        }
+
+        const next = patchedNode(node, patch);
+        if (!patchChangesNode(node, next)) {
+          return current;
+        }
+
+        return { ...current, layers: mapNode(current.layers, id, () => next) };
+      });
     },
 
     /** Adds a reveal-all mask to `id` and immediately targets it with Rubylith enabled. */
@@ -697,6 +702,33 @@ function prototypeProperties(mock: Pick<MockLayersService, 'layers' | 'update'>,
     alphaLock: { read: () => !!node()?.locks?.alpha, set: (alpha) => mock.update(id, { locks: { alpha } }) },
     clipping: { read: () => !!node()?.clipping, set: (clipping) => mock.update(id, { clipping }) }
   };
+}
+
+/** `node` with `patch` applied: opacity and fill rounded into 0-100, `locks` merged over the existing ones. */
+function patchedNode(node: MockLayerNode, patch: LayerPatch): MockLayerNode {
+  return {
+    ...node,
+    ...patch,
+    opacity: patch.opacity !== undefined ? clamp(Math.round(patch.opacity), 0, 100) : node.opacity,
+    fill: patch.fill !== undefined ? clamp(Math.round(patch.fill), 0, 100) : node.fill,
+    locks: patch.locks ? { ...node.locks, ...patch.locks } : node.locks
+  };
+}
+
+/** Whether `next` differs from `node` in a property a patch can set; `blendIf` and `locks` compare by value. */
+function patchChangesNode(node: MockLayerNode, next: MockLayerNode) {
+  const keys = new Set([...Object.keys(node), ...Object.keys(next)]) as Set<keyof MockLayerNode>;
+  for (const key of keys) {
+    if (key === 'locks' || key === 'blendIf') {
+      if (JSON.stringify(node[key]) !== JSON.stringify(next[key])) {
+        return true;
+      }
+    } else if (node[key] !== next[key]) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 const maxUndoSteps = 30;

@@ -506,10 +506,13 @@ function matches<Kind extends DebugProbeReply['kind']>(
   return reply.kind === kind;
 }
 
-const propertyFilterSchema = z.object({
-  keys: z.array(z.string()).optional(),
-  layerId: z.string().optional()
-}).optional() satisfies z.ZodType<PaintPropertyFilter | undefined>;
+/** The filter of `listProperties`, as the devtools tool takes it: no unknown keys, no empty keys or layer IDs. */
+const propertyFilterSchema = z
+  .strictObject({
+    keys: z.array(z.string().min(1)).optional(),
+    layerId: z.string().min(1).optional()
+  })
+  .optional() satisfies z.ZodType<PaintPropertyFilter | undefined>;
 
 function unwrap<Value>(result: Result<Value, PaintError>): Value {
   if (result.isErr()) {
