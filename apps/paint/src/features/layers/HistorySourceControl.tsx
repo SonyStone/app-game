@@ -1,6 +1,6 @@
 import { For } from 'solid-js';
 import styles from './HistorySourceControl.module.css';
-import type { DocumentState } from './LayersPanel';
+import type { DocumentState } from './LayerControls';
 
 /** Selects the immutable source used by ABR Erase to History without moving the undo cursor. */
 export function HistorySourceControl(props: {

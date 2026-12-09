@@ -1,9 +1,16 @@
-import type { createDocument, LayerAction } from '@app-game/paint-core/document';
+import type { LayerAction } from '@app-game/paint-core/document';
+import { BlendModePicker } from '@app-game/paint/features/layers/BlendModePicker.tsx';
+import controlStyles from '@app-game/paint/features/layers/LayerControls.module.css';
+import {
+  layerCommand,
+  LayerList,
+  LayerName,
+  type DocumentState,
+  type LayerCommand
+} from '@app-game/paint/features/layers/LayerControls.tsx';
+import { ScrubNumber } from '@app-game/paint/shared/ui/ScrubNumber.tsx';
+import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon.tsx';
 import { Show } from 'solid-js';
-import { ScrubNumber } from '../../shared/ui/ScrubNumber';
-import { SketchIcon } from '../../shared/ui/SketchIcon';
-import { BlendModePicker } from './BlendModePicker';
-import { layerCommand, LayerList, LayerName, type LayerCommand } from './LayerControls';
 import styles from './LayersPanel.module.css';
 
 /**
@@ -40,6 +47,14 @@ export function LayersPanel(props: {
   const selected = () => props.state.layers.find((item) => item.id === props.state.activeId);
   /** The active node, a folder too, whose name the name field edits. */
   const active = () => props.state.nodes.find((item) => item.id === props.state.activeId)!;
+  const listClasses = () =>
+    props.fillContainer
+      ? {
+          ...controlStyles,
+          layerList: `${controlStyles.layerList} ${styles.fillLayerList}`,
+          layerSelect: `${controlStyles.layerSelect} ${styles.fillLayerSelect}`
+        }
+      : undefined;
 
   return (
     <section class={['paint-layers', { [styles.fillContainer!]: props.fillContainer }]}>
@@ -60,7 +75,11 @@ export function LayersPanel(props: {
             <SketchIcon name="plus" size={18} />
           </button>
         </div>
-        <LayerName layer={active()} onAction={props.onAction} />
+        <LayerName
+          layer={active()}
+          class={props.fillContainer ? `${controlStyles.layerName} ${styles.fillLayerName}` : undefined}
+          onAction={props.onAction}
+        />
         <Show when={props.fillContainer}>
           <details class={styles.moreSettings}>
             <summary aria-label="Layer settings" title="Layer settings">
@@ -120,6 +139,7 @@ export function LayersPanel(props: {
         thumbnail={props.thumbnail}
         onAction={props.onAction}
         shown={props.filter?.shown}
+        classes={listClasses()}
       />
       <Show when={props.filter && props.filter.offScreen > 0 && props.filter}>
         {(filter) => (
@@ -183,6 +203,3 @@ function SmoothColor(props: { linear: boolean; onChange: (linear: boolean) => vo
     </label>
   );
 }
-
-/** Layers, history and the active layer as reported by the engine. */
-export type DocumentState = ReturnType<ReturnType<typeof createDocument>['state']>;
