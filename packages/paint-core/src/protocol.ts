@@ -1,3 +1,4 @@
+import type { OperationCommand, OperationReply } from './operations/documentOperations';
 import type { RendererToolState } from '@app-game/abr-paint/gpu/toolState';
 import type { BrushResource, createBrushResources } from '@app-game/abr-paint/resources';
 import type { GpuError } from '@app-game/solid-gpu/errors';
@@ -169,6 +170,7 @@ export type PaintCommand =
    */
   | { type: 'psd'; requestId?: string; region?: DocumentRect; name?: string }
   | { type: 'layer'; action: LayerAction }
+  | OperationCommand
   /**
    * For a live session's author: lists the layers and the versions of at most `limit` tiles in `region`; see
    * `listLiveTiles`. `live-read` then reads versions of the latest listing.
@@ -337,6 +339,7 @@ export type PaintEvent =
       >;
     }
   | { type: 'ready' }
+  | OperationReply
   | { type: 'debug-probed'; requestId: string; result: Result<DebugProbeReply, string> }
   | { type: 'debug-progress'; requestId: string; phase: DebugProbePhase }
   /** Result of replacing the drawing with a file, when the caller requested an acknowledgment. */

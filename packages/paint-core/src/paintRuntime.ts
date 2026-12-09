@@ -227,6 +227,7 @@ export function createPaintRuntime(
     undo: edit.undoRedo,
     redo: edit.undoRedo,
     layer: edit.layer,
+    operation: edit.operate,
     selection: selection.edit,
     checkpoint: storage.checkpoint,
     save: storage.saveCommand,

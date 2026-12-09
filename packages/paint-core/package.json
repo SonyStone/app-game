@@ -40,6 +40,8 @@
     "./layersInView": "./src/layersInView.ts",
     "./liveDrawing": "./src/liveDrawing.ts",
     "./paintDebugEnabled": "./src/paintDebugEnabled.ts",
+    "./operations/document": "./src/operations/documentOperations.ts",
+    "./operations/layers": "./src/operations/layerAction.ts",
     "./paintRuntime": "./src/paintRuntime.ts",
     "./paintbrush/archive": "./src/paintbrush/archive.ts",
     "./paintbrush/asset": "./src/paintbrush/asset.ts",

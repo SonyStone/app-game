@@ -135,6 +135,18 @@ it('captures normalized v1 ingress and replays identical tile bytes, idle work a
     await probe('replaced', { kind: 'settle', persisted: false });
     await timeline.advanceTo(48_000);
     send({ type: 'end' });
+    const added = events.findLast((event) => event.type === 'state' && event.document.nodes.length === 2);
+    if (added?.type !== 'state') {
+      throw new Error('Paint did not report the new layer.');
+    }
+
+    send({ type: 'operation', requestId: 'opacity', operation: {
+      id: 'layer.setOpacity', params: { id: added.document.activeId, opacity: 0.6 }
+    } });
+    expect(await next((event) => event.type === 'operated' && event.requestId === 'opacity')).toMatchObject({
+      result: { ok: true, value: { status: 'committed' } }
+    });
+
     const actual = await probe('hash', { kind: 'document-hash' });
     const tiles = await probe('tiles', { kind: 'layer-tile-hashes' });
     const exported = await probe('tape', { kind: 'export-intents' });

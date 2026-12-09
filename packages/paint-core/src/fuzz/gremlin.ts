@@ -1,3 +1,5 @@
+import type { z } from 'zod';
+import { documentOperations, type OperationOutcome } from '../operations/documentOperations';
 import {
   buildFailureBundle,
   type GremlinBundleDiagnostics,
@@ -105,7 +107,7 @@ export type GremlinTargetState = {
 };
 
 /** Outcome returned by {@link GremlinTarget.dispatch}. */
-export type GremlinDispatchOutcome = {
+export type GremlinDispatchOutcome = OperationOutcome | {
   readonly status: 'ok' | 'unknown-operator' | 'invalid-params' | 'disabled' | 'failed';
   readonly message?: string;
   readonly value?: unknown;
@@ -762,14 +764,17 @@ async function executeAction(
     );
 
     // `disabled` is benign during shrinking when earlier setup actions have been removed.
-    if (outcome.status === 'ok' || outcome.status === 'disabled') {
+    if (outcome.status === 'ok' || outcome.status === 'disabled' || outcome.status === 'committed' ||
+        outcome.status === 'noop' || outcome.status === 'refused' ||
+        (outcome.status === 'rolled-back' && action.id === documentOperations.undo.id)) {
       return undefined;
     }
 
+    const reason = 'reason' in outcome ? outcome.reason : 'message' in outcome ? outcome.message : undefined;
     return {
       kind: 'dispatch-error',
-      message: `Step ${step}: operator "${action.id}" returned ${outcome.status}${outcome.message ? ` (${outcome.message})` : ''}.`,
-      details: { step, id: action.id, status: outcome.status, message: outcome.message }
+      message: `Step ${step}: operator "${action.id}" returned ${outcome.status}${reason ? ` (${reason})` : ''}.`,
+      details: { step, id: action.id, status: outcome.status, message: reason }
     };
   }
 
@@ -1059,10 +1064,11 @@ function buildDispatchCandidates(
     id: 'layer.setVisibility',
     params: { visible: rng.bool(0.75) }
   }));
-  allow('layer.setOpacity', 3, true, (rng) => ({
+  const opacity = documentOperations.opacity;
+  allow(opacity.id, 3, true, (rng) => ({
     kind: 'dispatch',
-    id: 'layer.setOpacity',
-    params: { opacity: pickOpacity(rng) }
+    id: opacity.id,
+    params: { opacity: pickOpacity(rng) } satisfies z.input<typeof opacity.params>
   }));
   allow('layer.setBlend', 3, true, (rng) => ({
     kind: 'dispatch',
@@ -1114,7 +1120,7 @@ function buildDispatchCandidates(
   allow('transform.cancel', 4, !state || Boolean(state.transformActive));
 
   // History
-  allow('history.undo', 4, !state || state.canUndo !== false);
+  allow(documentOperations.undo.id, 4, !state || state.transformActive || state.canUndo !== false);
   allow('history.redo', 3, !state || state.canRedo !== false);
 
   // Brush, color, camera, symmetry

@@ -1,3 +1,4 @@
+import { errorMessage } from '@app-game/solid-gpu/errors';
 import { attempt } from '../asyncResult';
 import type { PaintRenderer } from '../composition/contracts';
 import type { PreviewTile } from '../composition/documentEdit';
@@ -6,6 +7,9 @@ import type { FloatingPixels } from '../gpu/floatingPixels';
 import { coverageReader } from '../layerMask';
 import { appliedMaskTiles, mergeDownTiles } from '../layerMerge';
 import { siblingBelow } from '../layerTree';
+import {
+  documentOperations, opacityUpdateParams, modalEditPolicy, type OperationSettlement
+} from '../operations/documentOperations';
 import type { SelectionMask } from '../selectionMask';
 import { unpackTile, type TileData } from '../tilePixels';
 import type { Command, RuntimeContext } from './context';
@@ -49,7 +53,7 @@ export function createEditService(
   let shown: { layers: Layer[]; revision: number; preview: typeof tilePreview; result: Layer[] } | undefined;
 
   return {
-    edit, undoRedo, layer, setHistorySource, setBlending, reset, attach, shownLayers, dropStalePreview, withoutPreview,
+    operate, edit, undoRedo, layer, setHistorySource, setBlending, reset, attach, shownLayers, dropStalePreview, withoutPreview,
     /** Versions staged by a layer edit are live until its command finishes. */
     stagedTiles: () => stagedLayerTiles.values()
   };
@@ -90,33 +94,81 @@ export function createEditService(
     }
   }
 
-  function undoRedo(command: Command<'undo' | 'redo'>) {
-    return transactions.run('history', async (op) => {
-      // With an empty stack, undo and redo still cancel an active stroke but leave an open edit preview alone: the
-      // redo shortcut does not check the stack first.
-      const { canUndo, canRedo } = document.state();
-      if (!(command.type === 'undo' ? canUndo : canRedo)) {
-        if (transactions.current('stroke')) {
-          await transactions.interrupt(command.type);
-        }
+  /** Applies one correlated operation and replies after its mutation and state publication. */
+  async function operate({ operation, requestId }: Command<'operation'>) {
+    let committed = false;
+    const markCommitted = () => { committed = true; };
+    let outcome: OperationSettlement;
+    try {
+      outcome = await runOperation();
+    } catch (cause) {
+      post({
+        type: 'operated',
+        requestId,
+        result: { ok: true, value: committed ? { status: 'committed' } : { status: 'rolled-back', reason: errorMessage(cause) } }
+      });
+      throw cause;
+    }
 
-        skipUnchanged(op);
-        return;
+    post({ type: 'operated', requestId, result: { ok: true, value: outcome } });
+
+    async function runOperation(): Promise<OperationSettlement> {
+      const modal = modalEditPolicy(operation.id, {
+        localUndo: transactions.current('edit', 'local-undo') !== undefined,
+        transform: transactions.current('edit', 'transform') !== undefined
+      });
+      if (modal.action === 'cancel') {
+        await transactions.interrupt('undo');
+        return { status: 'rolled-back', reason: modal.reason };
       }
 
-      await transactions.interrupt(command.type);
-      const before = document.nodes;
-      const restored = command.type === 'undo' ? document.undo() : document.redo();
-      if (!restored) {
-        skipUnchanged(op);
-        return;
+      if (modal.action === 'refuse') {
+        return { status: 'refused', reason: modal.reason };
       }
 
-      op.complete('committed', dirtyDocumentLayers(before, document.nodes, restored));
-      changed();
-      viewport.renderer?.restore(restored, document.layers);
-      await viewport.renderer?.prepareOverview(document.layers);
-    });
+      if (operation.id === documentOperations.undo.id) {
+        return transactions.run('history', (op) => changeHistory('undo', op, markCommitted), requestId);
+      }
+
+      const action = operation.id === documentOperations.layer.id
+        ? operation.params
+        : { type: 'update', id: operation.params.id, patch: { opacity: operation.params.opacity } } as const;
+
+      return transactions.run('layer', (op) => changeLayer({ type: 'layer', action }, op, markCommitted), requestId);
+    }
+  }
+
+  async function undoRedo(command: Command<'undo' | 'redo'>) {
+    await transactions.run('history', (op) => changeHistory(command.type, op));
+  }
+
+  async function changeHistory(type: 'undo' | 'redo', op: EditTransaction, markCommitted?: () => void): Promise<OperationSettlement> {
+    const unchanged = { status: 'noop', reason: type === 'undo' ? 'Nothing to undo.' : 'Nothing to redo.' } as const;
+    // With an empty stack, undo and redo still cancel an active stroke but leave a non-modal edit preview alone.
+    const { canUndo, canRedo } = document.state();
+    if (!(type === 'undo' ? canUndo : canRedo)) {
+      if (transactions.current('stroke')) {
+        await transactions.interrupt(type);
+      }
+
+      skipUnchanged(op);
+      return unchanged;
+    }
+
+    await transactions.interrupt(type);
+    const before = document.nodes;
+    const restored = type === 'undo' ? document.undo() : document.redo();
+    if (!restored) {
+      skipUnchanged(op);
+      return unchanged;
+    }
+
+    markCommitted?.();
+    op.complete('committed', dirtyDocumentLayers(before, document.nodes, restored));
+    changed();
+    viewport.renderer?.restore(restored, document.layers);
+    await viewport.renderer?.prepareOverview(document.layers);
+    return { status: 'committed' };
   }
 
   function setHistorySource(command: Command<'history-source'>) {
@@ -161,11 +213,27 @@ export function createEditService(
     });
   }
 
-  function layer(command: Command<'layer'>) {
-    return transactions.run('layer', (op) => changeLayer(command, op));
+  async function layer(command: Command<'layer'>) {
+    await transactions.run('layer', (op) => changeLayer(command, op));
   }
 
-  async function changeLayer(command: Command<'layer'>, op: EditTransaction) {
+  async function changeLayer(
+    command: Command<'layer'>, op: EditTransaction, markCommitted?: () => void
+  ): Promise<OperationSettlement> {
+    const { action } = command;
+    if (op.requestId !== undefined && action.type === 'update') {
+      const target = document.nodes.find((node) => node.id === action.id);
+      if (!target) {
+        skipUnchanged(op);
+        return { status: 'refused', reason: `Layer ${action.id} does not exist.` };
+      }
+
+      if (opacityUpdateParams(action)?.opacity === target.opacity) {
+        skipUnchanged(op);
+        return { status: 'noop', reason: 'The layer already has that opacity.' };
+      }
+    }
+
     await transactions.interrupt('layer');
     const revision = document.revision;
     const previousNodes = document.nodes;
@@ -185,9 +253,10 @@ export function createEditService(
     }
     if (document.revision === revision) {
       skipUnchanged(op);
-      return;
+      return { status: 'noop', reason: 'The layer edit changed nothing.' };
     }
 
+    markCommitted?.();
     // The preview's rollback receipt precedes the layer change's, at the revision that invalidated it.
     await transactions.interrupt('layer-changed');
     op.complete('committed', dirtyDocumentLayers(previousNodes, document.nodes, merged));
@@ -213,6 +282,8 @@ export function createEditService(
       viewport.renderer.recomposite();
       await viewport.renderer.prepareOverview(document.layers);
     }
+
+    return { status: 'committed' };
   }
 
   /**
