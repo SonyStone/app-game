@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { test } from 'node:test';
-import { checkBundle, createPlan, gitChanges, verify } from './verify-paint.mjs';
+import { createPlan, executeStep, gitChanges, verify } from './verify-paint.mjs';
 
-test('tiers include the optional lab, deduplicate suites, and reserve the bundle gate for all', () => {
+test('tiers include the optional lab, deduplicate suites, and expose the bundle gate in build and all', () => {
   const ids = plan => plan.map(step => step.id);
   assert.deepEqual(ids(createPlan(['fast'], undefined, true)), [
     'paint-core-typecheck', 'paint-core-unit', 'brush-preview-typecheck', 'brush-preview-unit',
@@ -14,6 +14,7 @@ test('tiers include the optional lab, deduplicate suites, and reserve the bundle
   ]);
   assert.deepEqual(ids(createPlan(['fast'], undefined, false)), ids(createPlan(['fast'], undefined, true)).filter(id => !id.startsWith('paint-lab')));
   assert.deepEqual(ids(createPlan(['gpu', 'lego', 'gpu'])), ['gpu', 'lego']);
+  assert.deepEqual(ids(createPlan(['build'])), ['build']);
   assert.deepEqual(ids(createPlan(['all'])).slice(-4), ['gpu', 'e2e', 'lego', 'build']);
 });
 
@@ -24,6 +25,9 @@ test('affected paths select downstream consumers and narrow only devtools-only e
   assert.deepEqual(affected('packages/paint-core/src/tiles.ts'), createPlan(['all'], undefined, true));
   assert.deepEqual(affected('pnpm-lock.yaml'), createPlan(['all'], undefined, true));
   assert.deepEqual(affected('apps/paint-lab/src/variants.ts').map(step => step.id), ['paint-lab-typecheck', 'paint-lab-unit']);
+  for (const path of ['apps/paint-lab/docs/component-choices.json', 'apps/paint-lab/src/docs/icon.svg']) {
+    assert.deepEqual(affected(path).map(step => step.id), ['paint-lab-typecheck', 'paint-lab-unit']);
+  }
 
   const protocol = 'apps/paint/scripts/paint-devtools/protocol.mjs';
   const plan = affected(protocol);
@@ -72,7 +76,31 @@ test('list prints filtered executable commands, defaults to fast/master, and wri
   await verify(['--tier', 'e2e,gpu', '--tier', 'fast', '--list', '--affected'], options);
   assert.deepEqual(lines.slice(1), ['e2e  pnpm test:e2e --output=test-results/playwright devtools-mcp.spec.ts', '2 steps planned.']);
   assert.equal(existsSync(options.resultsDir), false);
-  await assert.rejects(verify(['--tier', 'build'], options), /Expected --tier/);
+  await assert.rejects(verify(['--tier', 'unknown'], options), /Expected --tier/);
+});
+
+test('a CLI launched through a symlink prints the JSON plan on stdout and progress on stderr', t => {
+  const scripts = join(tempDirectory(t), 'scripts');
+  symlinkSync(import.meta.dirname, scripts, 'dir');
+  const result = spawnSync(process.execPath, [join(scripts, 'verify-paint.mjs'), '--list', '--tier', 'build', '--json'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout).steps.map(step => step.id), ['build']);
+  assert.match(result.stderr, /1 steps planned/);
+});
+
+test('an empty affected plan records the skip in the default file, stdout and human output', async t => {
+  const resultsDir = tempDirectory(t);
+  const lines = [];
+  const json = [];
+  const code = await verify(['--affected', '--json'], {
+    resultsDir, print: line => lines.push(line), stdout: line => json.push(line), changedFiles: () => ['README.md']
+  });
+  assert.equal(code, 0);
+  const summary = JSON.parse(readFileSync(join(resultsDir, 'verify-summary.json')));
+  assert.deepEqual(json.map(line => JSON.parse(line)), [summary]);
+  assert.deepEqual(summary.steps, []);
+  assert.equal(summary.skipped, 'no affected steps');
+  assert.ok(lines.some(line => line.includes(summary.skipped)));
 });
 
 test('a failed step preserves its code and log, subsequent success cannot mask it', async t => {
@@ -80,7 +108,7 @@ test('a failed step preserves its code and log, subsequent success cannot mask i
   const output = join(resultsDir, 'custom', 'summary.json');
   const lines = [];
   const files = ['apps/paint/scripts/paint-devtools/server.mjs'];
-  const exitCode = await verify(['--affected', 'origin/main', '--tier', 'all', '--json', output], {
+  const exitCode = await verify(['--affected', 'origin/main', '--tier', 'all', '--json-file', output], {
     resultsDir, print: line => lines.push(line),
     changedFiles(base) {
       assert.equal(base, 'origin/main');
@@ -154,17 +182,63 @@ test('parallel fast steps finish before each exclusive suite, counts require cur
   assert.deepEqual(summary.steps.filter(step => step.counts).map(step => step.id), ['paint-unit']);
 });
 
-test('bundle gate checks nested output for each forbidden marker and fails on missing JS', t => {
+test('a real command preserves exit code 3 as a failed step', async t => {
+  const run = fixtureRunner(tempDirectory(t));
+  const result = await run('unit', 'process.exit(3)');
+  assert.equal(result.exitCode, 3);
+  assert.equal(result.ok, false);
+});
+
+test('aborting a real command removes its detached grandchild', async t => {
   const directory = tempDirectory(t);
-  mkdirSync(join(directory, 'assets'));
-  assert.throws(() => checkBundle(directory), /No built JavaScript/);
-  writeFileSync(join(directory, 'assets', 'editor.js'), 'self.editor = true;');
-  checkBundle(directory);
-  for (const marker of ['__paintDebug', 'mockLayers']) {
-    writeFileSync(join(directory, 'assets', 'worker.js'), 'self.' + marker);
-    assert.throws(() => checkBundle(directory), new RegExp(marker));
+  const run = fixtureRunner(directory);
+  const controller = new AbortController();
+  const grandchild = "require('node:fs').writeFileSync('grandchild.pid', String(process.pid)); setTimeout(() => {}, 15000)";
+  const script = "require('node:child_process').spawn(process.execPath, ['-e', " + JSON.stringify(grandchild) + "], { detached: true })";
+  const result = run('abort', script, { signal: controller.signal });
+  let pid;
+  try {
+    pid = await t.waitFor(() => {
+      const value = Number(readFileSync(join(directory, 'grandchild.pid'), 'utf8'));
+      assert.ok(Number.isInteger(value) && value > 0);
+      return value;
+    });
+  } finally {
+    controller.abort();
+    assert.equal((await result).ok, false);
+  }
+  await t.waitFor(() => {
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+  });
+});
+
+test('a successful build command must produce JavaScript and pass each marker check', async t => {
+  const directory = tempDirectory(t);
+  const run = fixtureRunner(directory);
+  const distDir = join(directory, 'dist');
+  const assets = join(distDir, 'assets');
+  mkdirSync(assets, { recursive: true });
+  const build = () => run('build', 'process.exit(0)', { distDir });
+  const missing = await build();
+  assert.equal(missing.ok, false);
+  assert.match(readFileSync(missing.logPath, 'utf8'), /No built JavaScript/);
+  writeFileSync(join(assets, 'editor.js'), 'self.editor = true;');
+  assert.equal((await build()).ok, true);
+  for (const marker of ['__paintDebug', 'mockLayers', '__paintLegoDebug', '__paintBreadcrumbSink']) {
+    writeFileSync(join(assets, 'worker.js'), 'self.' + marker);
+    const result = await build();
+    assert.equal(result.ok, false);
+    assert.match(readFileSync(result.logPath, 'utf8'), new RegExp(marker));
   }
 });
+
+/** Runs a Node snippet with the same command, logging and post-build checks as the CLI. */
+function fixtureRunner(directory) {
+  return (id, script, { distDir, signal } = {}) => executeStep(
+    { id, argv: [process.execPath, '-e', script], cwd: directory, distDir },
+    { logDir: directory, resultsDir: directory, print() {}, signal }
+  );
+}
 
 function tempDirectory(t) {
   const path = mkdtempSync(join(tmpdir(), 'verify-paint-test-'));

@@ -31,9 +31,14 @@ jobs:
       - run: pnpm --filter @app-game/abr-paint typecheck
       - run: pnpm --filter @app-game/abr-paint test
       - run: pnpm verify:paint --tier fast
+      - run: pnpm verify:paint --tier build
       - run: pnpm --filter @app-game/navigation-puck typecheck
       - run: pnpm --filter @app-game/navigation-puck test
       - run: pnpm --filter @app-game/brush-preview-demo build
-      - run: pnpm --filter @app-game/paint test:performance
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: paint-verification-logs
+          path: apps/paint/test-results/verify/**
       # GPU verifications (`pnpm --filter @app-game/paint test:browser`) need a real WebGPU adapter, and GPU timings run on
       # the reference tablet, not GitHub's virtual GPU.

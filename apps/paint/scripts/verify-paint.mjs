@@ -1,7 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import {
   appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync,
-  readFileSync, statSync, writeFileSync
+  readFileSync, realpathSync, statSync, writeFileSync
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,22 +10,40 @@ import { parseArgs, stripVTControlCharacters } from 'node:util';
 const paint = fileURLToPath(new URL('../', import.meta.url));
 const root = resolve(paint, '../..');
 
-/** Runs tiers sequentially by default. Returns 0 for success, 1 for failure, or 130 for interruption. */
+/**
+ * Runs selected tiers sequentially by default. Returns 0 for success, 1 for failure, or 130 for interruption.
+ * @param {string[]} args CLI flags, excluding the executable and script.
+ * @param {object} [options] Overrides for programmatic callers.
+ * @param {typeof runCommand} [options.runStep] Runs one command and resolves to its exit code.
+ * @param {(line: string) => void} [options.print] Receives progress. Defaults to stderr in JSON mode and stdout otherwise.
+ * @param {(line: string) => void} [options.stdout] Receives the serialized summary in JSON mode.
+ * @param {typeof gitChanges} [options.changedFiles] Lists affected repository-relative paths for the given base.
+ * @param {string} [options.resultsDir] Parent of the logs and default summary, normally apps/paint/test-results.
+ * @param {AbortSignal} [options.signal] Cancels active commands and prevents new steps from starting.
+ */
 export async function verify(args, {
-  runStep = runCommand, print = console.log, changedFiles = gitChanges,
+  runStep = runCommand, print, stdout = console.log, changedFiles = gitChanges,
   resultsDir = join(paint, 'test-results'), signal
 } = {}) {
   const options = parseOptions(args);
+  print ??= options.json ? console.error : console.log;
   const files = options.base ? changedFiles(options.base) : [];
   const affected = { base: options.base, files };
   const plan = createPlan(options.tiers, options.base ? files : undefined);
+  const selection = { tiers: options.tiers, affected };
+  if (!plan.length) {
+    selection.skipped = 'no affected steps';
+    print('Skipped: no affected steps.');
+  }
 
   if (options.list) {
     for (const step of plan) {
-      const check = step.id === 'build' ? ' (check bundle for __paintDebug and mockLayers)' : '';
+      const check = step.id === 'build' ? ` (check bundle for ${forbiddenMarkers.join(', ')})` : '';
       print(`${step.id}  ${describe(step)}${check}`);
     }
     print(`${plan.length} steps planned.`);
+    const summary = { ok: true, ...selection, steps: plan };
+    outputSummary(summary, options, stdout);
     return 0;
   }
 
@@ -46,27 +64,40 @@ export async function verify(args, {
   }
 
   const ok = !signal?.aborted && steps.every(step => step.ok);
-  const summary = { ok, tiers: options.tiers, affected, steps };
-  const output = options.json ?? join(resultsDir, 'verify-summary.json');
-  mkdirSync(dirname(output), { recursive: true });
-  writeFileSync(output, JSON.stringify(summary) + '\n');
+  const summary = { ok, ...selection, steps };
+  const output = options['json-file'] ?? join(resultsDir, 'verify-summary.json');
+  outputSummary(summary, options, stdout, output);
   print(`${steps.filter(step => step.ok).length}/${steps.length} steps passed. Summary: ${output}`);
   return signal?.aborted ? 130 : Number(!ok);
 }
 
+/** Writes a requested list report or execution summary and optionally echoes it to stdout. */
+function outputSummary(summary, options, stdout, path = options['json-file']) {
+  const json = JSON.stringify(summary);
+  if (path) {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, json + '\n');
+  }
+  if (options.json) {
+    stdout(json);
+  }
+}
+
+/** Normalizes repeated/comma-separated tiers and treats a bare --affected as a comparison to master. */
 function parseOptions(args) {
   const { values } = parseArgs({
     args: args.filter(arg => arg !== '--').map((arg, i, flags) =>
       arg === '--affected' && (!flags[i + 1] || flags[i + 1].startsWith('-')) ? '--affected=master' : arg
     ),
     options: {
-      tier: { type: 'string', multiple: true }, affected: { type: 'string' }, json: { type: 'string' },
+      tier: { type: 'string', multiple: true }, affected: { type: 'string' },
+      json: { type: 'boolean' }, 'json-file': { type: 'string' },
       list: { type: 'boolean' }, parallel: { type: 'boolean' }, bail: { type: 'boolean' }
     }
   });
   const tiers = [...new Set((values.tier ?? ['fast']).flatMap(value => value.split(',')))];
-  if (tiers.some(tier => !['fast', 'gpu', 'e2e', 'lego', 'all'].includes(tier))) {
-    throw new Error('Expected --tier fast|gpu|e2e|lego|all (repeatable or comma-separated).');
+  if (tiers.some(tier => !['fast', 'gpu', 'e2e', 'lego', 'build', 'all'].includes(tier))) {
+    throw new Error('Expected --tier fast|gpu|e2e|lego|build|all (repeatable or comma-separated).');
   }
   return { ...values, tiers, base: values.affected ?? null };
 }
@@ -88,17 +119,16 @@ export function gitChanges(base, cwd = root) {
 
 /** Intersects tiers with the union of affected steps. An omitted file list selects the whole tier. */
 export function createPlan(tiers, files, hasLab = existsSync(join(root, 'apps/paint-lab/package.json'))) {
-  const targets = new Set(files?.flatMap(file => affectedPaths.find(([pattern]) => pattern.test(file))?.[1] ?? ['*']) ?? ['*']);
+  const matches = files?.map(file => affectedPaths.find(({ pattern }) => pattern.test(file)));
+  const targets = new Set(matches?.flatMap(match => match?.targets ?? ['*']) ?? ['*']);
+  const e2eSpecs = [...new Set(matches?.flatMap(match => match?.e2eSpec ? [match.e2eSpec] : []))];
   const steps = [];
   function add(id, tier, group, cwd, argv, env) {
     if (!tiers.includes('all') && !tiers.includes(tier)) {
       return;
     }
     if (!targets.has('*') && !targets.has(group) && !targets.has(id)) {
-      if (id !== 'e2e' || !targets.has('devtools-e2e')) {
-        return;
-      }
-      argv.push('devtools-mcp.spec.ts');
+      return;
     }
     steps.push({ id, tier, cwd, argv, env });
   }
@@ -116,13 +146,18 @@ export function createPlan(tiers, files, hasLab = existsSync(join(root, 'apps/pa
   add('scripts-node', 'fast', 'paint', paint, ['node', '--test', '--test-reporter=tap', 'scripts/*.test.mjs']);
   add('gpu', 'gpu', 'paint', paint, ['pnpm', 'test:browser'], { PAINT_BROWSER_CHANNEL: process.env.PAINT_BROWSER_CHANNEL ?? 'chrome' });
   // Playwright empties its --output directory at startup. Keep the runner logs outside it.
-  add('e2e', 'e2e', 'paint', paint, ['pnpm', 'test:e2e', '--output=test-results/playwright']);
+  const fullE2e = ['*', 'paint', 'e2e'].some(target => targets.has(target));
+  if (e2eSpecs.length && !fullE2e) {
+    targets.add('e2e');
+  }
+  add('e2e', 'e2e', 'paint', paint, ['pnpm', 'test:e2e', '--output=test-results/playwright', ...(fullE2e ? [] : e2eSpecs)]);
   add('lego', 'lego', 'paint', paint, ['pnpm', 'test:lego']);
-  add('build', 'all', 'paint', root, ['pnpm', '--filter', '@app-game/paint', 'build']);
+  add('build', 'build', 'paint', root, ['pnpm', '--filter', '@app-game/paint', 'build']);
   return steps;
 }
 
-async function executeStep(step, { runStep, logDir, resultsDir, print, signal }) {
+/** Captures a command's log, duration, exit code and any test counts, including diagnostics on failure. */
+export async function executeStep(step, { runStep = runCommand, logDir, resultsDir, print, signal }) {
   const started = performance.now();
   const logPath = join(logDir, `${step.id}.log`);
   const command = describe(step);
@@ -160,13 +195,14 @@ async function executeStep(step, { runStep, logDir, resultsDir, print, signal })
   return { id: step.id, command, cwd: step.cwd, ok, exitCode, durationMs, logPath, ...(counts && { counts }) };
 }
 
+/** Formats a command and its environment overrides for the plan, log and summary. */
 function describe(step) {
   const env = Object.entries(step.env ?? {}).map(([key, value]) => `${key}=${value}`);
   return [...env, ...step.argv].join(' ');
 }
 
 /** Redirects both streams to the same file. Each command owns a process group for cancellation. */
-async function runCommand({ id, argv, cwd, env }, logPath, signal) {
+async function runCommand({ id, argv, cwd, env, distDir = join(paint, 'dist') }, logPath, signal) {
   signal?.throwIfAborted();
   const fd = openSync(logPath, 'a');
   let child;
@@ -186,8 +222,8 @@ async function runCommand({ id, argv, cwd, env }, logPath, signal) {
       child.once('close', code => resolveExit(code ?? 1));
     });
     if (id === 'build' && exitCode === 0) {
-      checkBundle(join(paint, 'dist'));
-      appendFileSync(logPath, '\nBundle passed the __paintDebug and mockLayers check.\n');
+      checkBundle(distDir);
+      appendFileSync(logPath, `\nBundle passed the check for ${forbiddenMarkers.join(', ')}.\n`);
     }
     return exitCode;
   } finally {
@@ -205,8 +241,13 @@ function killTree(pid) {
     return;
   }
   const children = new Map();
-  const processes = execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' });
-  for (const row of processes.trim().split('\n')) {
+  let processes = '';
+  try {
+    processes = execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' });
+  } catch {
+    // The command's process group can still be killed when ps is unavailable.
+  }
+  for (const row of processes.trim().split('\n').filter(Boolean)) {
     const [child, parent] = row.trim().split(/\s+/).map(Number);
     if (!children.has(parent)) {
       children.set(parent, []);
@@ -228,7 +269,7 @@ function killTree(pid) {
   }
 }
 
-/** Rejects missing JS output and either forbidden string anywhere in the distributed files. */
+/** Rejects missing JS output and dev-only markers anywhere in the distributed files. */
 export function checkBundle(directory) {
   const entries = readdirSync(directory, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile());
   if (!entries.some(entry => entry.name.endsWith('.js'))) {
@@ -237,7 +278,7 @@ export function checkBundle(directory) {
   for (const entry of entries) {
     const path = join(entry.parentPath, entry.name);
     const contents = readFileSync(path);
-    for (const marker of ['__paintDebug', 'mockLayers']) {
+    for (const marker of forbiddenMarkers) {
       if (contents.includes(marker)) {
         throw new Error(`Built bundle contains ${marker} in ${path}`);
       }
@@ -245,6 +286,9 @@ export function checkBundle(directory) {
   }
 }
 
+const forbiddenMarkers = ['__paintDebug', 'mockLayers', '__paintLegoDebug', '__paintBreadcrumbSink'];
+
+/** Extracts counts only from complete TAP or Vitest summaries, leaving unknown counts unset. */
 function parseCounts({ id }, log) {
   if (id.endsWith('-node')) {
     const values = ['pass', 'fail', 'skipped', 'todo'].map(label => log.match(new RegExp(`^# ${label} (\\d+)$`, 'm'))?.[1]);
@@ -265,26 +309,29 @@ function parseCounts({ id }, log) {
   }
 }
 
-// First match wins. Unknown inputs (workspace configs, shared packages, fixtures) exercise the entire requested tier.
+/** First match wins. Unknown paths select the whole tier. A full e2e target overrides individual specs. */
 const affectedPaths = [
-  [/(?:^|\/)docs\/|\.(?:md|rst)$/i, []],
-  [/^apps\/paint\/scripts\/verify-paint\.mjs$/, ['*']],
-  [/^apps\/paint\/scripts\/verify-paint\.test\.mjs$/, ['scripts-node']],
-  [/^apps\/paint\/(?:tests\/e2e\/|playwright\.config\.ts$)/, ['paint-typecheck', 'e2e']],
-  [/^apps\/paint\/scripts\/paint-devtools\/(?:limits|credential)\.(?:mjs|d\.mts)$/, ['paint', 'paint-lab']],
-  [/^apps\/paint\/scripts\/paint-devtools\/bridgeClient\.mjs$/, ['devtools-node', 'paint-unit', 'devtools-e2e']],
-  [/^apps\/paint\/scripts\/paint-devtools(?:\/|-mcp\.mjs$)/, ['devtools-node', 'devtools-e2e']],
-  [/^apps\/paint\/scripts\/compare-brush-performance/, ['scripts-node']],
-  [/^apps\/paint-lab\//, ['paint-lab']],
-  [/^apps\/paint\//, ['paint', 'paint-lab']],
-  [/^packages\/brush-preview\//, ['brush-preview', 'paint', 'paint-lab']],
-  [/^packages\/paint-core\//, ['paint-core', 'brush-preview', 'paint', 'paint-lab']]
+  { pattern: /\.(?:md|rst)$/i, targets: [] },
+  { pattern: /^(?!(?:.*\/)?src\/).*\.(?:avif|bmp|gif|ico|jpe?g|png|svg|tiff?|webp)$/i, targets: [] },
+  { pattern: /^apps\/paint\/scripts\/verify-paint\.mjs$/, targets: ['*'] },
+  { pattern: /^apps\/paint\/scripts\/verify-paint\.test\.mjs$/, targets: ['scripts-node'] },
+  { pattern: /^apps\/paint\/(?:tests\/e2e\/|playwright\.config\.ts$)/, targets: ['paint-typecheck', 'e2e'] },
+  { pattern: /^apps\/paint\/scripts\/paint-devtools\/(?:limits|credential)\.(?:mjs|d\.mts)$/, targets: ['paint', 'paint-lab'] },
+  { pattern: /^apps\/paint\/scripts\/paint-devtools\/bridgeClient\.mjs$/, targets: ['devtools-node', 'paint-unit'], e2eSpec: 'devtools-mcp.spec.ts' },
+  { pattern: /^apps\/paint\/scripts\/paint-devtools(?:\/|-mcp\.mjs$)/, targets: ['devtools-node'], e2eSpec: 'devtools-mcp.spec.ts' },
+  { pattern: /^apps\/paint\/scripts\/compare-brush-performance/, targets: ['scripts-node'] },
+  { pattern: /^apps\/paint-lab\//, targets: ['paint-lab'] },
+  { pattern: /^apps\/paint\//, targets: ['paint', 'paint-lab'] },
+  { pattern: /^packages\/brush-preview\//, targets: ['brush-preview', 'paint', 'paint-lab'] },
+  { pattern: /^packages\/paint-core\//, targets: ['paint-core', 'brush-preview', 'paint', 'paint-lab'] }
 ];
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(new URL(import.meta.url))) {
   const controller = new AbortController();
-  process.once('SIGINT', () => controller.abort());
-  process.once('SIGTERM', () => controller.abort());
+  const shutdown = () => controller.abort();
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+    process.on(signal, shutdown);
+  }
   try {
     process.exitCode = await verify(process.argv.slice(2), { signal: controller.signal });
   } catch (error) {
