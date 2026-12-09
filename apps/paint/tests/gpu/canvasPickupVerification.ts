@@ -3,7 +3,8 @@ import { defaultBrush } from '@app-game/paint-core/brush';
 import { createDocument, type Layer } from '@app-game/paint-core/document';
 import { packTile } from '@app-game/paint-core/tilePixels';
 import { createCanvasPickup } from '@app-game/abr-paint/gpu/canvasPickup';
-import { commandBatch } from '@app-game/abr-paint/gpu/commandBatch';
+// Paint's batch, as the renderer hands it to ABR canvas pickup.
+import { commandBatch } from '@app-game/paint-gpu/commandBatch';
 import { createPaintRenderer } from '@app-game/paint-core/gpu/renderer';
 import { verifyViewMipmaps } from './viewMipmapsVerification';
 

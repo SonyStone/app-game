@@ -59,6 +59,40 @@ export const stampVertex = tgpu.vertexFn({
   };
 });
 
+/** Tile edge in pixels; `stampVertex` maps tile coordinates to clip space over this extent. */
+export const roundTileSize = 256;
+
+/**
+ * Integer tile-local damage bounds of round stamps, clipped to the tile, or undefined when none falls inside.
+ * Mirrors the quad `stampVertex` draws (radius + 1, the antialiasing fringe of `stampFragment`): widen both together.
+ * Outside these bounds the accumulated transmittance has not changed, so earlier stroke output stays valid.
+ */
+export function roundStampBounds(
+  dabs: readonly { x: number; y: number; radius: number }[],
+  tileX: number,
+  tileY: number
+) {
+  let left = roundTileSize;
+  let top = roundTileSize;
+  let right = 0;
+  let bottom = 0;
+  for (const dab of dabs) {
+    const x = dab.x - tileX * roundTileSize;
+    const y = dab.y - tileY * roundTileSize;
+    const extent = dab.radius + 1;
+    left = Math.min(left, Math.floor(x - extent));
+    top = Math.min(top, Math.floor(y - extent));
+    right = Math.max(right, Math.ceil(x + extent));
+    bottom = Math.max(bottom, Math.ceil(y + extent));
+  }
+
+  const x = Math.max(0, left);
+  const y = Math.max(0, top);
+  const width = Math.min(roundTileSize, right) - x;
+  const height = Math.min(roundTileSize, bottom) - y;
+  return width > 0 && height > 0 ? { x, y, width, height } : undefined;
+}
+
 /** Antialiases the outer pixel and blends smoothly from the selected hardness radius. */
 export const stampFragment = tgpu.fragmentFn({ in: { local: d.vec2f, radius: d.f32, flow: d.f32 }, out: d.vec4f })((
   input
