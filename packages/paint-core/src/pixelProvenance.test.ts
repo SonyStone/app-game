@@ -6,6 +6,7 @@ import { MASK_TILE_PIXELS, packMaskTile } from './layerMask';
 import { composeStack, quantized, tileSources, type HalfRounding } from './layerStack';
 import { checkPixelPoint, deviceHalfRounding, inspectPixel, replayPixelRepro } from './pixelProvenance';
 import { packTile, type TileData } from './tilePixels';
+import { tileHash } from './tileHash';
 
 type Doc = ReturnType<typeof createDocument>;
 
@@ -376,6 +377,10 @@ describe('inspectPixel', () => {
 
     expect(reused.layers).toEqual(expected.layers);
     expect(reused.repro).toEqual(expected.repro);
+    // Both inspections share the digest cache, so check the hashes against copies the cache has never seen.
+    const node = doc.node(layer) as unknown as { tiles: Map<string, Uint8Array>; mask: { tiles: Map<string, Uint8Array>; outside: number } };
+    expect(reused.layers[0]!.tileHash).toBe(tileHash(node.tiles.get('0,0')!.slice()));
+    expect(reused.layers[0]!.maskTileHash).toBe(tileHash(node.mask.tiles.get('0,0')!.slice(), node.mask.outside));
   });
 
   it('carries the transient state it was given', async () => {
