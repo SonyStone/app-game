@@ -1,0 +1,291 @@
+import { TILE_SIZE } from './brush';
+import type {
+  PixelProvenance,
+  PixelProvenanceLayer,
+  PixelRepro,
+  PixelReproLayer,
+  PixelTransient,
+  Rgba8
+} from './debugProtocol';
+import type { BlendMode, DocumentNode, Layer, LayerGroup } from './document';
+import { effectiveCoverage, maskCoverage, type LayerMask } from './layerMask';
+import { composeStack, quantized, type StackEvent } from './layerStack';
+import { clipBases, shownLayers, type ShownLayer } from './layerTree';
+import { readTileHash } from './tileHash';
+import { unpackTile, type TileData } from './tilePixels';
+
+/** What {@link inspectPixel} reads of the document; the committed state between edits. */
+export type PixelInspection = {
+  nodes: readonly DocumentNode[];
+  linearBlending: boolean;
+  revision: number;
+  documentHash: string;
+  transient: PixelTransient | null;
+};
+
+/**
+ * Explains the composite at document pixel `point`: reads what every node stores there and composites the stack on the
+ * CPU with `composeStack`, the compositor every CPU composite shares and that the GPU verifications compare with the
+ * screen. Throws for a point that is not an integer; one beyond the safe integer range is out of bounds, not an error.
+ * `read` loads a tile version from storage.
+ */
+export async function inspectPixel(
+  { nodes, linearBlending, revision, documentHash, transient }: PixelInspection,
+  point: { x: number; y: number },
+  read: (tile: TileData) => Promise<Uint8Array>
+): Promise<PixelProvenance> {
+  if (!Number.isFinite(point.x) || !Number.isFinite(point.y) || !Number.isInteger(point.x) || !Number.isInteger(point.y)) {
+    throw new Error('A pixel needs integer document coordinates.');
+  }
+
+  const inBounds = Number.isSafeInteger(point.x) && Number.isSafeInteger(point.y);
+  const tile = tileAt(point.x, point.y);
+  const slices = inBounds ? await readSlices(nodes, tile, read) : [];
+  const { composite, steps } = await composeSlices(slices, linearBlending);
+  const clips = clipBases(nodes);
+  const hashes = new Map<string, { tile: string | null; mask: string | null }>();
+  if (inBounds) {
+    for (const node of nodes) {
+      hashes.set(node.id, await readHashes(node, tile, read));
+    }
+  }
+
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  /** Whether `node` and every folder around it are visible. */
+  const shows = (node: DocumentNode | undefined): boolean => !node || (node.visible && shows(byId.get(node.parentId!)));
+  const finalRgba = rgba8(composite);
+  const layers = nodes.flatMap((node, index): PixelProvenanceLayer[] => {
+    const slice = slices[index];
+    return slice
+      ? [layerProvenance(node, slice, steps.get(node.id)!, clips.get(node.id), shows(node), hashes.get(node.id)!)]
+      : [];
+  });
+  return {
+    revision,
+    documentHash,
+    point: { x: point.x, y: point.y },
+    inBounds,
+    tile,
+    layers,
+    transient,
+    finalRgba,
+    repro: {
+      format: 'paint-pixel-repro',
+      version: 1,
+      document: { extent: 'unbounded', tileSize: TILE_SIZE, linearBlending },
+      point: { x: point.x, y: point.y },
+      tile,
+      layers: slices,
+      finalRgba
+    }
+  };
+}
+
+/**
+ * Composites a {@link PixelRepro} again, with the same compositor, and returns the pixel it gives: `finalRgba` of the
+ * probe that made it. Shows what a bug report's stack does without the document it came from.
+ */
+export async function replayPixelRepro(repro: PixelRepro): Promise<Rgba8> {
+  return rgba8((await composeSlices(repro.layers, repro.document.linearBlending)).composite);
+}
+
+/** A node's tile coordinates for the pixel and its offset in the tile. */
+function tileAt(x: number, y: number) {
+  const tx = Math.floor(x / TILE_SIZE);
+  const ty = Math.floor(y / TILE_SIZE);
+  return { tx, ty, lx: x - tx * TILE_SIZE, ly: y - ty * TILE_SIZE };
+}
+
+/** What each node stores at the pixel; a node with no tile there reads as transparent or as its mask's outside. */
+async function readSlices(
+  nodes: readonly DocumentNode[],
+  { tx, ty, lx, ly }: PixelProvenance['tile'],
+  read: (tile: TileData) => Promise<Uint8Array>
+): Promise<PixelReproLayer[]> {
+  const key = `${tx},${ty}`;
+  const offset = ly * TILE_SIZE + lx;
+  const slices: PixelReproLayer[] = [];
+  for (const node of nodes) {
+    const data = node.kind === 'group' ? undefined : node.tiles.get(key);
+    const pixels = data && unpackTile(await read(data));
+    const maskData = node.mask?.tiles.get(key);
+    const coverage = node.mask && maskCoverage(maskData && (await read(maskData)), node.mask.outside);
+    slices.push({
+      id: node.id,
+      parentId: node.parentId ?? null,
+      kind: node.kind === 'group' ? 'group' : 'raster',
+      name: node.name,
+      visible: node.visible,
+      opacity: node.opacity,
+      blendMode: node.blend,
+      clipping: !!node.clipping,
+      alphaLock: node.kind !== 'group' && !!node.alphaLock,
+      rgba: node.kind === 'group' ? null : pixels ? [...pixels.subarray(offset * 4, offset * 4 + 4)] as Rgba8 : [0, 0, 0, 0],
+      hasTile: !!pixels,
+      mask: node.mask
+        ? {
+            id: node.mask.id,
+            enabled: node.mask.enabled,
+            linked: node.mask.linked,
+            inverted: node.mask.inverted,
+            outside: node.mask.outside,
+            coverage: coverage![offset]!
+          }
+        : null
+    });
+  }
+
+  return slices;
+}
+
+/** The tile hashes of a node's pixels and mask at the pixel's tile. */
+async function readHashes(node: DocumentNode, { tx, ty }: PixelProvenance['tile'], read: (tile: TileData) => Promise<Uint8Array>) {
+  const key = `${tx},${ty}`;
+  const data = node.kind === 'group' ? undefined : node.tiles.get(key);
+  const maskData = node.mask?.tiles.get(key);
+  return {
+    tile: data ? await readTileHash(data, undefined, read) : null,
+    mask: node.mask && maskData ? await readTileHash(maskData, node.mask.outside, read) : null
+  };
+}
+
+/** The result of one node's step, as `composeStack` traced it; absent for a node the compositor never visited. */
+type Step = { effective: Float32Array; image: Float32Array; drawn: boolean };
+
+/**
+ * Composites the one-pixel stack `slices` and records each node's step. Rebuilds the nodes without tiles and serves the
+ * stored values from the slices, so a probe and a replay run the same code on the same facts.
+ */
+async function composeSlices(slices: readonly PixelReproLayer[], linear: boolean) {
+  const nodes = slices.map(sliceNode);
+  const values = new Map(slices.map((slice) => [slice.id, slice]));
+  const coverage = new Map(slices.flatMap(({ mask }) => (mask ? [[mask.id, mask.coverage] as const] : [])));
+  const events: StackEvent[] = [];
+  const composite = await composeStack(
+    shownLayers(nodes) as readonly ShownLayer[],
+    1,
+    (layer) => {
+      const slice = values.get(layer.id)!;
+      return slice.hasTile ? Uint8Array.from(slice.rgba!) : undefined;
+    },
+    linear,
+    undefined,
+    (mask) => Uint8Array.of(coverage.get(mask.id)!),
+    (event) => events.push(event)
+  );
+  return { composite, steps: levelSteps(nodes, events) };
+}
+
+/** A node of the stack with no tiles; its mask is looked up by id. */
+function sliceNode(slice: PixelReproLayer): DocumentNode {
+  const mask: LayerMask | undefined = slice.mask
+    ? { ...slice.mask, tiles: new Map() }
+    : undefined;
+  const common = {
+    id: slice.id,
+    name: slice.name,
+    visible: slice.visible,
+    opacity: slice.opacity,
+    ...(slice.parentId === null ? {} : { parentId: slice.parentId }),
+    ...(slice.clipping ? { clipping: true } : {}),
+    ...(mask ? { mask } : {})
+  };
+  if (slice.kind === 'group') {
+    return { ...common, kind: 'group', blend: slice.blendMode } satisfies LayerGroup;
+  }
+
+  return {
+    ...common,
+    blend: slice.blendMode as BlendMode,
+    ...(slice.alphaLock ? { alphaLock: true } : {}),
+    tiles: new Map()
+  } satisfies Layer;
+}
+
+/**
+ * Each node's step, in the order of `nodes`. A node the compositor did not visit shows the level it sits in as the
+ * compositor had left it, and adds nothing: the level of a folder that composites on its own, or the root.
+ */
+function levelSteps(nodes: readonly DocumentNode[], events: readonly StackEvent[]): Map<string, Step> {
+  const zero = new Float32Array(4);
+  const byNode = new Map<string, Exclude<StackEvent, { type: 'enter' }>>();
+  const entries = new Map<string, Float32Array>();
+  for (const event of events) {
+    if (event.type === 'enter') {
+      entries.set(event.group.id, event.image);
+    } else {
+      byNode.set(event.type === 'layer' ? event.layer.id : event.group.id, event);
+    }
+  }
+
+  const parents = new Map(nodes.map((node) => [node.id, node.parentId]));
+  /** The nearest folder around `parentId`, itself included, that composited on its own level. */
+  const levelOf = (parentId: string | undefined): string | undefined => {
+    for (let id = parentId; id !== undefined; id = parents.get(id)) {
+      if (entries.has(id)) {
+        return id;
+      }
+    }
+
+    return undefined;
+  };
+  const running = new Map<string | undefined, Float32Array>();
+  const current = (level: string | undefined): Float32Array => {
+    return running.get(level) ?? (level === undefined ? zero : entries.get(level)!);
+  };
+  /** Folders with a drawn node inside, which is how a Pass Through folder, with no step of its own, draws. */
+  const filled = new Set<string>();
+  const steps = new Map<string, Step>();
+  for (const node of nodes) {
+    const event = byNode.get(node.id);
+    const level = levelOf(node.parentId);
+    if (event) {
+      // A folder's own level ended before its step; what it left behind is the level around the folder.
+      running.set(level, event.image);
+    }
+
+    const drawn = event ? event.type === 'layer' || event.drew : filled.has(node.id);
+    if (drawn && node.parentId !== undefined) {
+      filled.add(node.parentId);
+    }
+
+    steps.set(node.id, { effective: event?.effective ?? zero, image: event?.image ?? current(level), drawn });
+  }
+
+  return steps;
+}
+
+function layerProvenance(
+  node: DocumentNode,
+  slice: PixelReproLayer,
+  step: Step,
+  base: DocumentNode | undefined,
+  shown: boolean,
+  hashes: { tile: string | null; mask: string | null }
+): PixelProvenanceLayer {
+  return {
+    layerId: node.id,
+    parentId: node.parentId ?? null,
+    name: node.name,
+    kind: slice.kind,
+    visible: node.visible,
+    shown,
+    opacity: node.opacity,
+    blendMode: node.blend,
+    alphaLock: slice.alphaLock,
+    clippingBaseId: node.clipping && base ? base.id : null,
+    tileHash: hashes.tile,
+    rawRgba: slice.rgba && [...slice.rgba],
+    maskId: slice.mask?.id ?? null,
+    maskTileHash: hashes.mask,
+    maskAlpha: slice.mask?.enabled ? effectiveCoverage(slice.mask.coverage, slice.mask.inverted) : null,
+    effectiveRgba: rgba8(step.effective),
+    compositedRgba: rgba8(step.image),
+    drawn: step.drawn
+  };
+}
+
+/** The first pixel of premultiplied 0–1 `image` as the renderer's 8-bit composed image stores it. */
+function rgba8(image: Float32Array): Rgba8 {
+  return [...quantized(image.subarray(0, 4))] as Rgba8;
+}

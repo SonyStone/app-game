@@ -5,6 +5,7 @@ import type {
   DebugProbeReply,
   LayerTileHashes,
   PaintDebugFault,
+  PixelProvenance,
   PixelReadout,
   PixelRect
 } from '@app-game/paint-core/debugProtocol';
@@ -40,6 +41,11 @@ export type PaintDebugApi = {
   readPresentedPixels(rect?: PixelRect): Promise<PixelReadout>;
   /** Reads premultiplied RGBA or stored mask coverage at document coordinates. Empty bounds return a 0×0 readout. */
   readLayerPixels(layerId: string, rect?: PixelRect, options?: { target?: 'pixels' | 'mask' }): Promise<PixelReadout>;
+  /**
+   * Explains document pixel (x, y): what every layer and folder stores there, what each adds, the running composite and
+   * the final committed color (`finalRgba`: premultiplied encoded sRGB, without paper), plus a JSON repro bundle.
+   */
+  inspectPixel(point: { x: number; y: number }): Promise<PixelProvenance>;
   /** Returns recent commands, events and errors in bounded logs. */
   getTrace(): PaintTrace;
   /** Returns the most recent published receipt, if one has arrived since clearing the trace. */
@@ -157,6 +163,9 @@ export function installPaintDebug(
     },
     async readLayerPixels(layerId, rect, options) {
       return (await probe({ kind: 'layer-pixels', layerId, rect, target: options?.target ?? 'pixels' })).pixels;
+    },
+    async inspectPixel({ x, y }) {
+      return (await probe({ kind: 'inspect-pixel', x, y })).provenance;
     },
     getTrace: () => trace.read(debug.receipts()),
     getLastReceipt: () => structuredClone(debug.receipts().at(-1)),

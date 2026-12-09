@@ -2,6 +2,7 @@ import { attempt, unwrapResult } from '../asyncResult';
 import { checkPixelRect, debugLayerPixels, debugLayerTileHashes, pixelReadout } from '../debugDocument';
 import type { DebugProbe, DebugProbePhase, DebugProbeReply } from '../debugProtocol';
 import type { Layer } from '../document';
+import { inspectPixel } from '../pixelProvenance';
 import { documentHash } from '../tileHash';
 import type { Command, RuntimeContext } from './context';
 import type { createStorageService } from './storageService';
@@ -14,13 +15,14 @@ type DebugDependencies = {
     'renderer' | 'lost' | 'camera' | 'size' | 'dpr' | 'canvas' | 'primaryAttached' | 'debugFrame' | 'status'>;
   shownLayers: () => Layer[];
   isDrawing: () => boolean;
+  isEditingSelection: () => boolean;
   observersIdle: () => Promise<unknown>;
 };
 
 /** Coordinates opt-in probes on the same ordered queue as the document commands. */
 export function createDebugService(
   { document, post, failure, transactions }: RuntimeContext,
-  { viewport, storage, shownLayers, isDrawing, observersIdle }: DebugDependencies
+  { viewport, storage, shownLayers, isDrawing, isEditingSelection, observersIdle }: DebugDependencies
 ) {
   let enabled = false;
   let injectSettledCheckpointFailure: (() => void) | undefined;
@@ -136,6 +138,30 @@ export function createDebugService(
         return {
           kind: probe.kind,
           pixels: await wait(debugLayerPixels(node, probe.target, tileStore.read, probe.rect), 'the layer pixels')
+        };
+      }
+      case 'inspect-pixel': {
+        const { nodes } = document;
+        const linearBlending = document.linearBlending();
+        const transaction = transactions.active;
+        const editingSelection = isEditingSelection();
+        const hash = await wait(documentHash({
+          nodes,
+          activeId: document.activeId,
+          maskTarget: document.activeTarget.type === 'mask',
+          linearBlending
+        }, tileStore.read), 'the document hash');
+        return {
+          kind: probe.kind,
+          provenance: await wait(inspectPixel({
+            nodes,
+            linearBlending,
+            revision: document.revision,
+            documentHash: hash,
+            transient: transaction || isDrawing() || editingSelection
+              ? { ...(transaction && { transaction }), drawing: isDrawing(), editingSelection }
+              : null
+          }, probe, tileStore.read), 'the pixel provenance')
         };
       }
       case 'inject-fault': {
