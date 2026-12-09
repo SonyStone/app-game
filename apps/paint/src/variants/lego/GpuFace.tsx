@@ -1,10 +1,13 @@
 import { makeEventListener } from '@solid-primitives/event-listener';
 import { makeIntersectionObserver } from '@solid-primitives/intersection-observer';
 import { makeResizeObserver } from '@solid-primitives/resize-observer';
-import { createContext, createEffect, createRoot, onCleanup, Show, useContext } from 'solid-js';
+import { createContext, createEffect, createRoot, onCleanup, Show, untrack, useContext } from 'solid-js';
+import { observePaintCanvas } from '../../features/engine/paintCanvasUpdates';
 import { createFaceHost, type FaceLayout } from '../../features/gpu-faces/createFaceHost';
 import { faceRect } from '../../features/gpu-faces/faceRect';
+import { observeMainCanvas } from '../../features/gpu-faces/observeMainCanvas';
 import type { PaintSession } from '../../features/session';
+import styles from './LegoStudio.module.css';
 
 /** Registers decorative faces with the surrounding LEGO board. */
 export const FaceBoardContext = createContext<ReturnType<typeof createFaceBoard> | null>(null);
@@ -57,7 +60,15 @@ export function createFaceBoard(session: Pick<PaintSession, 'canvas' | 'setWorke
   engine: Pick<PaintSession['engine'], 'mode' | 'switching'>;
 }) {
   const mode = session.developer.faceMode;
-  const host = createFaceHost({ mode, source: session.canvas });
+  const host = createFaceHost({
+    mode,
+    source: session.canvas,
+    observeSource(canvas, receive) {
+      return untrack(session.engine.mode) === 'main'
+        ? observeMainCanvas(canvas, receive)
+        : observePaintCanvas(canvas, () => receive(canvas));
+    }
+  });
   const faces = new Set<Anchor>();
   let schedule = () => {};
 
@@ -66,51 +77,57 @@ export function createFaceBoard(session: Pick<PaintSession, 'canvas' | 'setWorke
       return;
     }
 
-    const overlay = current === 'gpu-overlay';
     return createRoot((dispose) => {
       schedule = observeFaceLayout(faces, layout);
       schedule();
       return () => {
         schedule = () => {};
         dispose();
-        host.update(new Map(), overlay);
+        host.update(new Map());
       };
     });
 
     function layout(visible: ReadonlyMap<Element, boolean>) {
       const dpr = window.devicePixelRatio;
       const viewport = { width: window.innerWidth, height: window.innerHeight };
-      const width = Math.round(viewport.width * dpr);
-      const height = Math.round(viewport.height * dpr);
       const layouts = new Map<HTMLElement, FaceLayout>();
+      const boards = new Map<HTMLElement, DOMRect>();
       for (const { anchor, recipe, data, id, revision } of faces) {
         if (!visible.get(anchor) || !anchor.checkVisibility({ visibilityProperty: true, opacityProperty: true })) {
           continue;
         }
 
         const bounds = anchor.getBoundingClientRect();
-        const rect = faceRect(bounds, viewport, dpr, overlay);
-        if (!rect || (overlay && !uncovered(anchor, bounds))) {
+        // Previews outside the board follow their own stacking and clipping, even in shared-canvas mode.
+        const board = current === 'gpu-overlay' ? anchor.closest<HTMLElement>(boardSelector) : null;
+        let area = viewport;
+        let relative = bounds;
+        if (board) {
+          const frame = boards.get(board) ?? board.getBoundingClientRect();
+          boards.set(board, frame);
+          area = frame;
+          relative = new DOMRect(bounds.left - frame.left, bounds.top - frame.top, bounds.width, bounds.height);
+        }
+
+        const rect = faceRect(relative, area, dpr, !!board);
+        if (!rect || (board && !uncovered(board, anchor, bounds))) {
           continue;
         }
 
-        const parent = overlay ? (document.fullscreenElement ?? document.body) : anchor;
-        if (!(parent instanceof HTMLElement)) {
-          continue;
-        }
-
+        const parent = board ?? anchor;
         const layout = layouts.get(parent) ?? {
           faces: [],
           signature: '',
-          width: overlay ? width : rect.width,
-          height: overlay ? height : rect.height
+          overlay: !!board,
+          width: board ? Math.round(area.width * dpr) : rect.width,
+          height: board ? Math.round(area.height * dpr) : rect.height
         };
         layout.faces.push({ recipe, props: data, ...rect });
         layout.signature += `${id},${revision},${rect.x},${rect.y},${rect.width},${rect.height}|`;
         layouts.set(parent, layout);
       }
 
-      host.update(layouts, overlay);
+      host.update(layouts);
     }
   });
 
@@ -206,11 +223,14 @@ function observeFaceLayout(faces: ReadonlySet<Anchor>, layout: (visible: Readonl
   }
 }
 
-/** Hide the overlay face if another plate or menu covers a sampled point. The DOM face remains underneath. */
-function uncovered(anchor: HTMLElement, rect: DOMRect) {
-  return hitPoints.every(([x, y]) =>
-    anchor.parentElement?.contains(document.elementFromPoint(rect.left + rect.width * x, rect.top + rect.height * y))
-  );
+/** Hide the shared-canvas face when another board element covers it. CSS stacks everything outside the board. */
+function uncovered(board: HTMLElement, anchor: HTMLElement, rect: DOMRect) {
+  return hitPoints.every(([x, y]) => {
+    const hit = document.elementsFromPoint(rect.left + rect.width * x, rect.top + rect.height * y)
+      .find((element) => element.closest(boardSelector) === board);
+    return !hit || anchor.parentElement?.contains(hit);
+  });
 }
 
+const boardSelector = `.${styles.board}`;
 const hitPoints = [[0.5, 0.5], [0.05, 0.05], [0.95, 0.05], [0.05, 0.95], [0.95, 0.95]] as const;

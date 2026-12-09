@@ -26,13 +26,6 @@ const swatchFragment = tgpu.fragmentFn({ in: { uv: d.vec2f }, out: d.vec4f })(({
   return d.vec4f(d.vec3f(0.25 + uv.x * 0.75), 1);
 });
 
-const imageLayout = tgpu.bindGroupLayout({ image: { texture: d.texture2d() }, sampler: { sampler: 'filtering' } });
-const overviewFragment = tgpu.fragmentFn({ in: { uv: d.vec2f }, out: d.vec4f })(({ uv }) => {
-  'use gpu';
-  const color = std.textureSample(imageLayout.$.image, imageLayout.$.sampler, uv);
-  return d.vec4f(std.add(color.rgb, std.mul(d.vec3f(0.98, 0.974, 0.957), 1 - color.a)), 1);
-});
-
 /** Samples the displayed primary canvas, including in-progress brush marks. */
 const overview = defineFaceRecipe({
   id: 'studio.overview',
@@ -60,6 +53,13 @@ const overview = defineFaceRecipe({
       pipeline.with(pass).with(group).draw(3);
     };
   }
+});
+
+const imageLayout = tgpu.bindGroupLayout({ image: { texture: d.texture2d() }, sampler: { sampler: 'filtering' } });
+const overviewFragment = tgpu.fragmentFn({ in: { uv: d.vec2f }, out: d.vec4f })(({ uv }) => {
+  'use gpu';
+  const color = std.textureSample(imageLayout.$.image, imageLayout.$.sampler, uv);
+  return d.vec4f(std.add(color.rgb, std.mul(d.vec3f(0.98, 0.974, 0.957), 1 - color.a)), 1);
 });
 
 /** Face recipes installed by the Studio UI. */

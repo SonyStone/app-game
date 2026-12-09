@@ -64,13 +64,6 @@ export function createTileResidency(
   let settledSnapshots = 0;
 
   return {
-    /** Borrows an already-resident mip without loading or extending the tile's lifetime. */
-    borrowView(layerId: string, key: string, mip: number) {
-      const tile = cache.get(tileId(layerId, key));
-      if (tile && Number.isInteger(mip) && mip >= 0 && mip <= tile.mipLevelReady) {
-        return mip === 0 ? tile.render : root.unwrap(tile.texture).createView({ baseMipLevel: mip, mipLevelCount: 1 });
-      }
-    },
     /** Evicts least-recently-used tiles. Active mask readback occurs only when the cache is full.
      * `batch` is flushed before victims are recycled and receives transparent clears. `pinned` ids are loaded
      * members of an undrawn render batch; they are never evicted to make room.

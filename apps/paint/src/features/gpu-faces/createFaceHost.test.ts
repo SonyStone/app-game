@@ -3,7 +3,7 @@ import { createRoot, createSignal, flush } from 'solid-js';
 import tgpu from 'typegpu';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { FaceMode } from '../developer/createDeveloperSettings';
-import { createFaceHost } from './createFaceHost';
+import { createFaceHost, type FaceLayout } from './createFaceHost';
 import { defineFaceRecipe } from './defineFaceRecipe';
 import { faceRect } from './faceRect';
 
@@ -14,6 +14,7 @@ const owners: (() => void)[] = [];
 afterEach(() => {
   owners.splice(0).forEach((dispose) => dispose());
   document.body.replaceChildren();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -42,7 +43,7 @@ it('creates no device in DOM mode and reuses its device when moving faces to the
 
   owner.setMode('gpu-overlay');
   flush();
-  owner.host.update(layout(document.body), true);
+  owner.host.update(layout(document.body, { overlay: true }));
   expect(canvas?.isConnected).toBe(false);
   expect(document.body.querySelector('canvas[data-gpu-faces="overlay"]')).toBeInstanceOf(HTMLCanvasElement);
   expect(requestDevice).toHaveBeenCalledOnce();
@@ -73,8 +74,8 @@ it('recreates the canvas and recipe on device loss and releases them on owner di
   expect(anchor.querySelector('canvas')).toBeNull();
 });
 
-it('samples the displayed canvas on the face device only while a live face is present', async () => {
-  const { owner, anchor, source, first, runFrame } = setup({ live: true });
+it('coalesces new presentations at 15 Hz and releases the sample when the last live face is removed', async () => {
+  const { owner, anchor, source, first, notify } = setup({ live: true });
   owner.setMode('gpu-canvas');
   await settle();
   expect(first.device.queue.copyExternalImageToTexture).toHaveBeenCalledOnce();
@@ -83,32 +84,120 @@ it('samples the displayed canvas on the face device only while a live face is pr
     { source: expect.any(HTMLCanvasElement) }, { texture: first.texture, premultipliedAlpha: true }, { width: 24, height: 12 }
   );
 
-  const start = performance.now();
-  runFrame(start);
+  expect(vi.getTimerCount()).toBe(0);
+  owner.host.update(layout(anchor, { signature: 'moved' }));
+  await vi.advanceTimersByTimeAsync(100);
   expect(first.device.queue.copyExternalImageToTexture).toHaveBeenCalledOnce();
-  runFrame(start + 100);
-  expect(first.device.queue.copyExternalImageToTexture).toHaveBeenCalledTimes(2);
 
-  owner.host.update(new Map(), false);
+  notify(source);
+  await vi.advanceTimersByTimeAsync(20);
+  expect(first.device.queue.copyExternalImageToTexture).toHaveBeenCalledTimes(2);
+  notify(source);
+  notify(source);
+  await vi.advanceTimersByTimeAsync(50);
+  expect(first.device.queue.copyExternalImageToTexture).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(35);
+  expect(first.device.queue.copyExternalImageToTexture).toHaveBeenCalledTimes(3);
+  expect(vi.getTimerCount()).toBe(0);
+
+  owner.host.update(new Map());
   expect(anchor.querySelector('canvas')).toBeNull();
   expect(first.texture.destroy).toHaveBeenCalledOnce();
-  expect(runFrame(start + 200)).toBe(0);
+  notify(source);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('pauses pending work while hidden and resumes with the replacement canvas', async () => {
+  const { owner, anchor, source, first, notify } = setup({ live: true });
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  owner.setMode('gpu-canvas');
+  await settle();
+  const { copyExternalImageToTexture, submit } = first.device.queue;
+  notify(source);
+
+  hidden.mockReturnValue(true);
+  document.dispatchEvent(new Event('visibilitychange'));
+  const replacement = document.createElement('canvas');
+  document.body.append(replacement);
+  owner.setSource(replacement);
+  flush();
+  notify(replacement);
+  owner.host.update(layout(anchor, { signature: 'moved' }));
+  await vi.advanceTimersByTimeAsync(200);
+  expect(vi.getTimerCount()).toBe(0);
+  expect(copyExternalImageToTexture).toHaveBeenCalledOnce();
+  expect(submit).toHaveBeenCalledOnce();
+
+  hidden.mockReturnValue(false);
+  document.dispatchEvent(new Event('visibilitychange'));
+  await settle();
+  expect(copyExternalImageToTexture).toHaveBeenCalledTimes(2);
+  expect(owner.context2d.drawImage).toHaveBeenLastCalledWith(replacement, 0, 0, 24, 12);
+  notify(source);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('recovers from a synchronous configure error during initialization and cleans up the next canvas', async () => {
+  const { owner, anchor, canvasContext } = setup();
+  const error = new Error('configure');
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  canvasContext.configure.mockImplementationOnce(() => { throw error; });
+  owner.setMode('gpu-canvas');
+  await settle();
+  expect(warn).toHaveBeenCalledWith('Could not present GPU faces.', error);
+  expect(anchor.querySelector('canvas')).toBeNull();
+
+  owner.host.update(layout(anchor));
+  await settle();
+  expect(anchor.querySelector('canvas')).not.toBeNull();
+  owner.dispose();
+  expect(anchor.querySelector('canvas')).toBeNull();
+});
+
+it.each(['createCommandEncoder', 'getCurrentTexture', 'submit'] as const)(
+  'reports a synchronous %s error and retries the pending draw', async (method) => {
+    const { owner, canvasContext, source, first, notify } = setup({ live: true });
+    const mocks = { ...canvasContext, ...first.device, ...first.device.queue };
+    const error = new Error(method);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    mocks[method].mockImplementationOnce(() => { throw error; });
+    owner.setMode('gpu-canvas');
+    await settle();
+    expect(warn).toHaveBeenCalledWith('Could not present GPU faces.', error);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(mocks[method]).toHaveBeenCalledTimes(2);
+    const { copyExternalImageToTexture } = first.device.queue;
+    expect(copyExternalImageToTexture).toHaveBeenCalledOnce();
+
+    notify(source);
+    await settle();
+    expect(copyExternalImageToTexture).toHaveBeenCalledTimes(2);
+  }
+);
+
+it('skips invalid rectangles before binding or issuing GPU viewport and scissor calls', async () => {
+  const { owner, anchor, first, draw } = setup();
+  const valid = { recipe: 'test-face', props: undefined, x: 11, y: 5, width: 13, height: 7 };
+  const invalid = [
+    { x: -1 }, { y: -1 }, { x: 0.5 }, { y: Infinity }, { x: Number.MAX_SAFE_INTEGER + 1 },
+    { x: 12 }, { y: 6 }, { width: 0 }, { height: -1 }, { width: 1.5 }, { height: NaN }
+  ];
+  owner.host.update(layout(anchor, { faces: [...invalid.map((rect) => ({ ...valid, ...rect })), valid] }));
+  owner.setMode('gpu-canvas');
+  await settle();
+  expect(draw).toHaveBeenCalledOnce();
+  expect(first.pass.setViewport.mock.calls).toEqual([[11, 5, 13, 7, 0, 1]]);
+  expect(first.pass.setScissorRect.mock.calls).toEqual([[11, 5, 13, 7]]);
 });
 
 function setup({ live = false } = {}) {
-  const canvasContext = { configure: vi.fn(), unconfigure: vi.fn(), getCurrentTexture: () => ({ createView: vi.fn() }) };
+  vi.useFakeTimers();
+  const canvasContext = { configure: vi.fn(), unconfigure: vi.fn(), getCurrentTexture: vi.fn(() => ({ createView: vi.fn() })) };
   const context2d = { drawImage: vi.fn(), clearRect: vi.fn() };
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation((kind: string) =>
     (kind === '2d' ? context2d : canvasContext) as unknown as GPUCanvasContext
   );
   vi.stubGlobal('GPUTextureUsage', { TEXTURE_BINDING: 4, COPY_DST: 2, RENDER_ATTACHMENT: 16 });
-  const frames = new Map<number, FrameRequestCallback>();
-  let sequence = 0;
-  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
-    frames.set(++sequence, callback);
-    return sequence;
-  });
-  vi.stubGlobal('cancelAnimationFrame', (frame: number) => frames.delete(frame));
   const first = fakeDevice();
   const second = fakeDevice();
   const requestDevice = vi.fn().mockResolvedValueOnce(first.device).mockResolvedValueOnce(second.device);
@@ -123,29 +212,31 @@ function setup({ live = false } = {}) {
   const draw = vi.fn();
   const prepare = vi.fn(() => draw);
   const recipe = defineFaceRecipe({ id: 'test-face', live, parse: () => undefined, prepare });
+  const observers = new Map<HTMLCanvasElement, () => void>();
   const owner = createRoot((dispose) => {
     owners.push(dispose);
     const [mode, setMode] = createSignal<FaceMode>('dom');
-    const host = createFaceHost({ mode, source: () => source, recipes: [recipe] });
-    host.update(layout(anchor), false);
+    const [currentSource, setSource] = createSignal(source);
+    const host = createFaceHost({
+      mode, source: currentSource, recipes: [recipe],
+      observeSource(canvas, notify) {
+        observers.set(canvas, () => notify(canvas));
+        return () => observers.delete(canvas);
+      }
+    });
+    host.update(layout(anchor));
     flush();
-    return { host, setMode, dispose, context2d };
+    return { host, setMode, setSource, dispose, context2d };
   });
 
-  return { owner, anchor, source, canvasContext, requestDevice, first, second, draw, prepare, runFrame };
-
-  function runFrame(time: number) {
-    const pending = [...frames.values()];
-    frames.clear();
-    pending.forEach((callback) => callback(time));
-    return pending.length;
-  }
+  return { owner, anchor, source, canvasContext, requestDevice, first, second, draw, prepare,
+    notify: (canvas: HTMLCanvasElement) => observers.get(canvas)?.() };
 }
 
-function layout(anchor: HTMLElement) {
+function layout(anchor: HTMLElement, overrides?: Partial<FaceLayout>): ReadonlyMap<HTMLElement, FaceLayout> {
   return new Map([[anchor, {
-    width: 24, height: 12, signature: 'test-face',
-    faces: [{ recipe: 'test-face', props: undefined, x: 0, y: 0, width: 24, height: 12 }]
+    width: 24, height: 12, overlay: false, signature: 'test-face',
+    faces: [{ recipe: 'test-face', props: undefined, x: 0, y: 0, width: 24, height: 12 }], ...overrides
   }]]);
 }
 
@@ -157,14 +248,14 @@ function fakeDevice() {
     destroy: vi.fn(), lost: loss.promise, limits: { maxTextureDimension2D: 4096 },
     queue: { submit: vi.fn(), copyExternalImageToTexture: vi.fn() },
     createTexture: vi.fn(() => texture),
-    createCommandEncoder: () => ({ beginRenderPass: () => pass, finish: vi.fn() })
+    createCommandEncoder: vi.fn(() => ({ beginRenderPass: () => pass, finish: vi.fn() }))
   });
 
-  return { device, texture, lose: loss.resolve };
+  return { device, pass, texture, lose: loss.resolve };
 }
 
 async function settle() {
   flush();
-  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  await vi.advanceTimersByTimeAsync(20);
   flush();
 }

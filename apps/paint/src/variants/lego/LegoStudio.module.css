@@ -121,7 +121,13 @@
 .board {
   position: absolute;
   inset: 0;
+  z-index: 0;
   pointer-events: none !important;
+
+  /* Above the board's plates and selection, within the board's stacking context. */
+  > canvas[data-gpu-faces='overlay'] {
+    z-index: 7;
+  }
 }
 
 /* A panel: a dark plate the parts lie on. In edit mode its studs show between and under the parts. */

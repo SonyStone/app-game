@@ -4,8 +4,7 @@ import type { DeveloperSettings, FaceMode } from './createDeveloperSettings';
 import styles from './FaceModeSelect.module.css';
 
 /**
- * Custom styled dropdown for selecting how the drawing engine presents LEGO part faces on this device. Shows a clear
- * description for each rendering mode inside the menu and keeps `Escape` scoped to closing the dropdown when open.
+ * Selects how the LEGO interface presents part faces on this device. Escape closes an open dropdown.
  */
 export function FaceModeSelect(props: {
   settings: Pick<DeveloperSettings, 'faceMode' | 'setFaceMode'>;
@@ -181,8 +180,8 @@ const faceModeOptions: readonly {
     value: 'gpu-overlay',
     label: 'Shared GPU overlay',
     badge: 'Fastest for many parts',
-    summary: 'Single WebGPU pass over the UI',
+    summary: 'Single WebGPU pass over the board',
     description:
-      'Draws the GPU faces in one shared transparent canvas on the UI device. Covered faces fall back to their DOM appearance.'
+      'Draws GPU faces on the board in a shared transparent canvas. Previews outside the board use their own canvases.'
   }
 ];
