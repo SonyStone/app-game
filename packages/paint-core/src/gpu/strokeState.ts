@@ -1,46 +1,31 @@
-import type { AbrRasterSettings, createAbrStamps } from '@app-game/abr-paint/gpu/abrStamps';
-import type { AbrCoverageSnapshot } from '@app-game/abr-paint/gpu/coverage';
-import type { createAbrRetouch } from '@app-game/abr-paint/gpu/retouch';
+import type { BrushSolverStroke, BrushMark } from './brushSolver';
 import type { Result } from '../asyncResult';
-import { dabTiles, type Brush, type Dab } from '../brush';
 import type { Layer, TileChange } from '../document';
 import { coverageFromRgba, coverageTile } from '../layerMask';
 import { tileHasAlpha, unpackTile, type TileData } from '../tilePixels';
 import type { createDisplayCache } from './displayCache';
 import { isMaskPlane } from './maskPlane';
-import type { StrokeRaster } from './strokeRaster';
 import type { TargetViews } from './targetView';
 import type { TileResidency } from './tileResidency';
 
 /**
  * Mutable state of the renderer's current stroke, shared by residency (eviction snapshots), rasterization and
- * frame composition. Brush-mode fields describe the most recently begun stroke and persist after it ends.
+ * frame composition. The prepared solver lives until commit or cancellation.
  */
 export type StrokeData = {
   /** The stroke being painted, until finish/cancel/reset. */
-  current: { layer: Layer; brush: Brush } | undefined;
-  /** Prepared ABR rasterizer when the stroke uses ABR stamps; undefined for round brushes. */
-  abr: ReturnType<typeof createAbrStamps> | undefined;
-  /** Smudge transports pixels between dabs. */
-  smudge: boolean;
-  /** The stroke is a Mixer Brush gesture; like Smudge, each dab composites straight into its tiles. */
-  mixer: boolean;
-  /** Sampling tools replace coverage at every stamp; only dual-brush coverage persists. */
-  transientCoverage: boolean;
-  /** Immutable history state restored by the history eraser. */
-  historySource: Layer | undefined;
+  current: { layer: Layer; solver: BrushSolverStroke } | undefined;
   /** Snapshot per touched tile id: the committed version before the stroke and any evicted output. */
   tiles: Map<string, StrokeTileSnapshot>;
   /** Display-only preview stamps per tile key; never committed. */
-  tail: Map<string, Dab[]>;
+  tail: Map<string, BrushMark[]>;
 };
 
 /** Committed tile before the stroke plus the evicted stroke output and coverage needed to resume painting it. */
 export type StrokeTileSnapshot = {
   before: TileData | undefined;
-  /** Round-brush transmittance as raw r16float bytes. */
-  transmittance?: Uint8Array;
-  coverage?: AbrCoverageSnapshot;
+  /** Solver-owned coverage channels, in the same order as its GPU readback sources. */
+  coverage?: readonly Uint8Array[];
   output?: Uint8Array;
   /** Pending eviction readback; failed results stay attached until finish or a revisit observes them. */
   pending?: Promise<Result<void>>;
@@ -49,11 +34,6 @@ export type StrokeTileSnapshot = {
 export function createStrokeData(): StrokeData {
   return {
     current: undefined,
-    abr: undefined,
-    smudge: false,
-    mixer: false,
-    transientCoverage: false,
-    historySource: undefined,
     tiles: new Map(),
     tail: new Map()
   };
@@ -68,8 +48,6 @@ export function createStrokeState(
   data: StrokeData,
   deps: {
     residency: TileResidency;
-    raster: StrokeRaster;
-    retouch: ReturnType<typeof createAbrRetouch<Layer>>;
     targets: TargetViews;
     displayCache: ReturnType<typeof createDisplayCache>;
     /** Invalidates virtual-texture coverage after committed pixels change. */
@@ -80,33 +58,17 @@ export function createStrokeState(
     sharedScratch?: boolean;
   }
 ) {
-  const { residency, raster, retouch, targets } = deps;
+  const { residency, targets } = deps;
 
   return {
     /** Captures the target and brush until the stroke finishes or is cancelled. */
-    begin(layer: Layer, brush: Brush, abr?: AbrRasterSettings<Layer>) {
+    begin(layer: Layer, prepare: () => BrushSolverStroke) {
       if (data.current) {
         throw new Error('Finish the current stroke before beginning another.');
       }
 
-      // The ABR engine supplies nominal round instances for this footprint. Use the shared
-      // transmittance scratch, including its eviction snapshots and disposable tail copies.
-      if (abr?.coverage === 'paint-round-v1') {
-        brush = {
-          ...brush,
-          hardness: abr.values.hardness / 100,
-          opacity: abr.compositeOpacity ?? 1,
-          tool: abr.values.tool.type === 'ErTl' ? 'eraser' : 'brush'
-        };
-        abr = undefined;
-      }
-
-      data.abr = abr ? raster.prepareAbr({ ...abr, alphaLock: layer.alphaLock }) : undefined;
-      data.smudge = !!abr?.smudge;
-      data.mixer = !!abr?.mixer;
-      data.transientCoverage = !!(abr?.smudge || abr?.filter || abr?.mixer) && !(abr?.values.useDualBrush && abr.dual);
-      residency.configure(data.transientCoverage && deps.sharedScratch !== false);
-      data.historySource = abr?.historySource;
+      const solver = prepare();
+      residency.configure(!!solver.transient && deps.sharedScratch !== false);
       setTail([]);
       for (const target of targets.all()) {
         // Without a complete view to reproject, a streaming target must rebuild before the stroke shows.
@@ -117,13 +79,11 @@ export function createStrokeState(
         target.dropFallback();
       }
 
-      data.current = { layer, brush: { ...brush } };
-      raster.prepareBrush(brush, layer.alphaLock);
-      retouch.begin(abr, brush.color, residency.sharedScratch);
+      data.current = { layer, solver };
     },
 
     /** Replaces display-only stamps; these never enter readback, history or saved tiles. */
-    preview(dabs: readonly Dab[]) {
+    preview(dabs: readonly BrushMark[]) {
       setTail(data.current ? dabs : []);
     },
 
@@ -173,8 +133,7 @@ export function createStrokeState(
       }
 
       data.tiles.clear();
-      retouch.finish();
-      end();
+      end(true);
       deps.invalidateOverview();
       for (const target of targets.all()) {
         target.holdPreview();
@@ -193,7 +152,6 @@ export function createStrokeState(
 
     /** Discards preview pixels and restores the committed document on the next render. */
     cancel() {
-      retouch.cancel();
       setTail([]);
       for (const target of targets.all()) {
         if (data.tiles.size) {
@@ -212,12 +170,11 @@ export function createStrokeState(
 
       data.tiles.clear();
       residency.cancelReadbacks();
-      end();
+      end(false);
     },
 
     /** Invalidates cached pixels after undo, redo or import. */
     reset() {
-      retouch.cancel();
       setTail([]);
       for (const target of targets.all()) {
         target.dropFallback();
@@ -228,7 +185,7 @@ export function createStrokeState(
       targets.invalidate();
       residency.clear();
       data.tiles.clear();
-      end();
+      end(false);
     },
 
     /** Occupied tile keys of the active stroke on `layer`, for the debug wireframe. */
@@ -241,22 +198,21 @@ export function createStrokeState(
     }
   };
 
-  /** Clears the stroke and its per-stroke history tiles; brush-mode fields persist until the next begin. */
-  function end() {
+  function end(committed: boolean) {
+    const current = data.current;
     data.current = undefined;
-    data.historySource = undefined;
-    raster.releaseHistoryTiles();
+    current?.solver.release?.(committed);
   }
 
   /** Replaces the disposable tail, damaging both the old and the new tail tiles on every target. */
-  function setTail(dabs: readonly Dab[]) {
+  function setTail(dabs: readonly BrushMark[]) {
     for (const key of data.tail.keys()) {
       targets.mark(key);
     }
 
     data.tail.clear();
     for (const dab of dabs) {
-      for (const key of dabTiles(dab)) {
+      for (const key of data.current!.solver.tiles(dab)) {
         if (!deps.allowsTile(key)) {
           continue;
         }

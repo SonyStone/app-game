@@ -22,6 +22,7 @@ import { verifyPatternRetouch } from '../gpu/patternRetouchVerification';
 import { verifyPersistentOverview } from '../gpu/persistentOverviewVerification';
 import { verifyPressureSpacing } from '../gpu/pressureVerification';
 import { verifyReadbackQueue } from '../gpu/readbackVerification';
+import { verifyRibbonBrush } from '../gpu/ribbonBrushVerification';
 import { verifyRefinement } from '../gpu/refinementVerification';
 import { verifySelection } from '../gpu/selectionVerification';
 import { verifyStreaming } from '../gpu/streamingVerification';
@@ -66,6 +67,7 @@ async function verifyAbrMaskBatches(report: Report) {
 export const verifications = {
   'soft-round-comparison': compareSoftRound,
   gpu: verifyGpu,
+  'ribbon-brush': verifyRibbonBrush,
   readback: verifyReadbackQueue,
   'brush-batches': verifyBrushBatches,
   'active-preview': verifyActivePreview,

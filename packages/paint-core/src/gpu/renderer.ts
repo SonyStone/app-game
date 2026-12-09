@@ -1,10 +1,12 @@
 import { paintDebugEnabled } from '../paintDebugEnabled';
-import type { AbrRasterSettings } from '@app-game/abr-paint/gpu/abrStamps';
-import { createAbrRetouch } from '@app-game/abr-paint/gpu/retouch';
+import { createBrushSolverRegistry, type BrushSolverFactory } from './brushSolver';
+import { createAbrBrushSolver, analyticRoundBrush, type AbrStrokeSettings } from './solvers/abrBrushSolver';
+import { createRoundBrushSolver } from './solvers/roundBrushSolver';
+import { createRibbonBrushSolver } from './solvers/ribbonBrushSolver';
 import { gpuError, type GpuError } from '@app-game/solid-gpu/errors';
 import { makeGpuResources, type KeepGpuResource } from '@app-game/solid-gpu/gpu/resources';
 import { tgpu } from 'typegpu';
-import { TILE_SIZE, dabTiles, type Brush, type Dab } from '../brush';
+import { TILE_SIZE, type Brush, type Dab } from '../brush';
 import type { Camera, Point, ViewSize } from '../camera';
 import type { PixelRect } from '../debugProtocol';
 import type { Layer, LayerMask, TileChange } from '../document';
@@ -51,6 +53,8 @@ export async function createPaintRenderer(
 /** Renderer configuration. Verification-only switches default to the production behavior. */
 export type PaintRendererOptions = {
   device?: GPUDevice;
+  /** Additional or replacement device-local solvers. The ABR adapter owns the reserved abr ID and idle tool state. */
+  brushSolvers?: Readonly<Record<string, BrushSolverFactory>>;
   /** Fixed write extent, including live previews and retouch tools. Omit for infinite drawing. */
   bounds?: PaintBounds;
   /** Hard pixel-tile limit for constrained devices and eviction verification. */
@@ -247,39 +251,19 @@ async function assemblePaintRenderer(
   const displayCache = resources.keep(createDisplayCache(root, sampler, generateMipmaps));
   const stroke = createStrokeData();
   const residency = resources.keep(createTileResidency(root, sampler, stroke, options));
-  const raster = resources.keep(
-    createStrokeRaster(
-      root,
-      {
-        stroke,
-        residency,
-        displayCache,
-        targets,
-        sampler,
-        ensureMipmaps,
-        paintBounds,
-        allowsTile,
-        linearBlending: () => linearBlending,
-        clip
-      },
-      options
-    )
+  const rasterDeps = { stroke, residency, displayCache, targets, sampler, paintBounds, allowsTile, clip };
+  const raster = resources.keep(createStrokeRaster(root, rasterDeps));
+  const abr = createAbrBrushSolver(
+    root, raster, { ...rasterDeps, ensureMipmaps, linearBlending: () => linearBlending }, options
   );
-  const retouch = resources.keep(
-    createAbrRetouch<Layer>(
-      root,
-      {
-        capture: raster.captureRegion,
-        deposit: raster.paintStamps,
-        tileKeys: (dab) => dabTiles(dab).filter(allowsTile)
-      },
-      options
-    )
-  );
+  const solvers = resources.keep(createBrushSolverRegistry<BrushSolverFactory>(
+    { round: createRoundBrushSolver, ribbon: createRibbonBrushSolver, ...options.brushSolvers },
+    (factory) => factory(root, raster, abr.captureRegion),
+    { abr }
+  ));
+  const { retouch } = abr;
   const strokes = createStrokeState(stroke, {
     residency,
-    raster,
-    retouch,
     targets,
     displayCache,
     invalidateOverview: () => virtual?.invalidate(),
@@ -451,7 +435,6 @@ async function assemblePaintRenderer(
     stats() {
       const virtualStats = virtual?.stats();
       const tiles = residency.stats();
-      const brush = raster.stats();
       const frame = composer.stats();
       return {
         residentTiles: tiles.residentTiles,
@@ -464,16 +447,16 @@ async function assemblePaintRenderer(
         scratchTextures: frame.scratchTextures,
         virtual: virtualStats,
         displayTiles: displayCache.stats().tiles,
-        brushTextures: brush.brushTextures,
+        brushTextures: abr.textureStats(),
         gpuBytes:
-          brush.bytes +
+          raster.bytes() +
+          solvers.bytes() +
           tiles.bytes +
           selection.bytes() +
           floating.bytes() +
           (virtualStats?.gpuBytes ?? 0) +
           targets.bytes() +
-          displayCache.stats().bytes +
-          retouch.bytes()
+          displayCache.stats().bytes
       };
     },
     /** Virtual-texture pages for `target`, defaulting to the primary canvas even after secondary renders. */
@@ -497,16 +480,20 @@ async function assemblePaintRenderer(
 
       return [...keys];
     },
-    /** The shared ABR renderer contract passes its raster settings in the fourth argument. */
     supportsPaintRound: true,
-    begin(layer: Layer, brush: Brush, _reserved?: undefined, abr?: AbrRasterSettings<Layer>) {
-      strokes.begin(layer, brush, abr);
+    /** Engines select their solver at contact. The synced ABR engine supplies its prepared resources separately. */
+    begin(layer: Layer, brush: Brush, solverId = 'round', settings?: AbrStrokeSettings) {
+      const analytic = settings && analyticRoundBrush(brush, settings);
+      const input = analytic ?? brush;
+      const id = settings && !analytic ? 'abr' : solverId;
+      const payload = settings ?? brush.engine?.settings;
+      strokes.begin(layer, () => solvers.get(id).prepare(layer, input, payload));
     },
     /** Samples current pixels for canvas-dependent tools, excluding disposable previews.
      * The borrowed GPU patch remains valid until the next capture or renderer disposal.
      * Call only between submitted paint operations; all renderer operations are serialized by the runtime.
      */
-    captureRegion: raster.captureRegion,
+    captureRegion: abr.captureRegion,
     /** Reads one committed active-layer pixel, excluding display/background and uncommitted stroke pixels.
      * Resolves cold tile references through storage; does not introduce a GPU readback.
      */
@@ -531,21 +518,11 @@ async function assemblePaintRenderer(
     readPresented,
     /** Paint accumulates by tile; canvas-sampling tools transport pixels in stamp order. */
     async paint(dabs: readonly Dab[]) {
-      if (retouch.active) {
-        await retouch.paint(dabs);
-        return;
-      }
-
-      if (!stroke.abr || !options.onPaintProgress) {
-        return raster.paintStamps(dabs);
-      }
-
-      // Small sampled tips can share more upload/submission work without a large GPU workload.
-      // Larger stamps retain the smaller progress batches.
-      const batchSize = stroke.abr.paintBatchSize(dabs);
-      for (let offset = 0; offset < dabs.length; offset += batchSize) {
-        await raster.paintStamps(dabs.slice(offset, offset + batchSize));
-        await options.onPaintProgress();
+      const solver = stroke.current?.solver;
+      if (solver?.paint) {
+        await solver.paint(dabs);
+      } else {
+        await raster.paint(dabs);
       }
     },
     /** Commits touched pixels in bounded readback chunks; retains reusable GPU resources for subsequent strokes. */
@@ -686,8 +663,13 @@ async function assemblePaintRenderer(
     } : {}),
     /** Releases this device and all resources. Does not modify committed document snapshots. */
     destroy() {
-      stroke.tiles.clear();
-      resources.destroy();
+      try {
+        stroke.current?.solver.release?.(false);
+      } finally {
+        stroke.current = undefined;
+        stroke.tiles.clear();
+        resources.destroy();
+      }
     }
   };
 }

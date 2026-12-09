@@ -3,7 +3,7 @@ import { commandSlots } from '@app-game/abr-paint/gpu/commandSlots';
 import type { TgpuRoot } from 'typegpu';
 import { attempt, unwrapResult, type Result } from '../asyncResult';
 import type { Layer } from '../document';
-import { tileHasAlpha, unpackTile, type TileData } from '../tilePixels';
+import { tileHasAlpha, type TileData } from '../tilePixels';
 import { evictionVictims } from './evictionVictims';
 import { planePixels } from './maskPlane';
 import { createReadbackQueue } from './readbackQueue';
@@ -16,9 +16,7 @@ import {
   MAX_RESIDENT_TILES,
   prepareStroke,
   replacePixels,
-  replaceTransmittance,
   scratchBytes,
-  STAMP_CAPACITY,
   tileBytes,
   tileId,
   type PaintTile,
@@ -100,18 +98,10 @@ export function createTileResidency(
         tile.used = ++frame;
         if (active && !sharedScratch) {
           const scratch = prepareStroke(root, tile);
-          if (!stroke.transientCoverage) {
+          const solver = stroke.current!.solver;
+          if (!solver.transient) {
             replacePixels(device, root.unwrap(scratch.base), planePixels(layer, await readTile(active.before)), batch);
-            if (!stroke.abr) {
-              replaceTransmittance(device, root.unwrap(scratch.transmittance), active.transmittance, batch);
-            }
-          }
-
-          if (stroke.abr) {
-            scratch.abr ??= stroke.abr.createTile(scratch.base, scratch.mask, STAMP_CAPACITY);
-            if (!stroke.transientCoverage) {
-              scratch.abr.coverage.restore(active.coverage, unpackTile, batch);
-            }
+            solver.restoreCoverage(scratch, active.coverage ?? [], batch);
           }
         }
 
@@ -312,20 +302,14 @@ export function createTileResidency(
     // back again makes large smudge footprints thrash the CPU/GPU boundary.
     const active = victims.filter(([id, tile]) => stroke.tiles.has(id) && tile.strokeDirty);
     if (active.length) {
-      const coverage = stroke.abr?.coveragePlan(stroke.transientCoverage);
-      const roundMask = !stroke.abr && !stroke.transientCoverage;
-      const channels = 1 + (coverage?.count ?? Number(roundMask));
+      const solver = stroke.current!.solver;
       const snapshots = active.map(([id]) => ({ id, snapshot: stroke.tiles.get(id)! }));
-      const job = await readbacks.capture(
-        active.flatMap(([, tile]) => [
-          root.unwrap(tile.texture),
-          ...(coverage?.count
-            ? coverage.sources(tile.scratch!.abr!.coverage)
-            : roundMask
-              ? [root.unwrap(tile.scratch!.transmittance)]
-              : [])
-        ])
-      );
+      const sources = active.map(([, tile]) => [
+        root.unwrap(tile.texture),
+        ...(solver.transient ? [] : solver.coverageSources(tile.scratch!))
+      ]);
+      const channels = sources[0]!.length;
+      const job = await readbacks.capture(sources.flat());
       const pending = attempt(async () => {
         const result = await job.ready;
         settledSnapshots++;
@@ -347,8 +331,7 @@ export function createTileResidency(
 
           const at = index * channels;
           snapshot.output = pixels[at]!;
-          snapshot.transmittance = roundMask ? pixels[at + 1] : undefined;
-          snapshot.coverage = coverage?.snapshot(pixels, at + 1);
+          snapshot.coverage = pixels.slice(at + 1, at + channels);
           snapshot.pending = undefined;
         });
       });
