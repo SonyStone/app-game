@@ -9,7 +9,7 @@ import { roundBrush } from './roundBrushEngine';
 
 /**
  * Studio's stroke processors and brush engines: the part of its recipe that decides how a brush draws. Shared by the
- * canvas (`StudioApplication`) and by brush previews, such as the pressure calibration's test canvas, so that a
+ * canvas (`studioRuntime`) and by brush previews, such as the pressure calibration's test canvas, so that a
  * preview draws the current brush exactly as the canvas does.
  */
 export const studioBrushRecipe = {

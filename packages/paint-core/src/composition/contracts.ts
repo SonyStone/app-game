@@ -8,6 +8,7 @@ import type { createTileStore } from '../tileStore';
 import type { BrushResourceReader, BrushResourcesFactory } from '@app-game/abr-paint/resources';
 import type { DocumentEdit } from './documentEdit';
 import type { DocumentFeature } from './documentFeature';
+import type { RuntimeClock } from '../runtime/context';
 
 /** Raster document operations shared by tools, persistence, history and selection. */
 export type PaintDocument = ReturnType<typeof createDocument>;
@@ -138,6 +139,8 @@ export type CanvasTargetValue = {
 export type DocumentObserver = {
   id: ObserverCommand['type'];
   open(context: {
+    /** Schedules observer work on the owning runtime's clock. */
+    clock: RuntimeClock;
     document: Pick<PaintDocument, 'layers' | 'nodes'>;
     storage: () => Pick<PaintStorage, 'read' | 'overviews'>;
     idle: () => boolean;

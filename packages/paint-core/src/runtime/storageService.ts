@@ -44,7 +44,8 @@ export function createStorageService(
   let saveTimer: ReturnType<typeof clock.setTimeout> | undefined;
   let viewTimer: ReturnType<typeof clock.setTimeout> | undefined;
   let collectTimer: ReturnType<typeof clock.setTimeout> | undefined;
-  let folderTimer: ReturnType<typeof setInterval> | undefined;
+  type FolderPoll = { timer?: ReturnType<typeof clock.setTimeout> };
+  let folderPoll: FolderPoll | undefined;
   const pendingWrites = paintDebugEnabled ? new Set<Promise<void>>() : undefined;
 
   onCleanup(stop);
@@ -176,8 +177,8 @@ export function createStorageService(
     clock.clearTimeout(viewTimer);
     viewTimer = undefined;
     pauseCollect();
-    clearInterval(folderTimer);
-    folderTimer = undefined;
+    clock.clearTimeout(folderPoll?.timer);
+    folderPoll = undefined;
   }
 
   /** Captures pixels of a large edit, flushing about every 8 MiB to bound retained RAM. */
@@ -304,22 +305,30 @@ export function createStorageService(
     }
 
     const folder = requireStore().folder;
-    if (!folder?.status()?.writing || folderTimer) {
+    if (!folder?.status()?.writing || folderPoll) {
       return;
     }
 
-    const timer = setInterval(status, 1000);
-    folderTimer = timer;
+    const poll: FolderPoll = {};
+    folderPoll = poll;
+    poll.timer = clock.setTimeout(tick, 1000);
     void folder.idle().then(() => {
       // Disposal and lease loss clear the timer; a stopped runtime posts no more state.
-      if (folderTimer !== timer) {
+      if (folderPoll !== poll) {
         return;
       }
 
-      clearInterval(timer);
-      folderTimer = undefined;
+      clock.clearTimeout(poll.timer);
+      folderPoll = undefined;
       status();
     });
+
+    function tick() {
+      if (folderPoll === poll) {
+        poll.timer = clock.setTimeout(tick, 1000);
+        status();
+      }
+    }
   }
 
   /** Collects unreachable tile versions after edits settle; strokes, imports and selection edits postpone it. */

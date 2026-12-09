@@ -15,11 +15,7 @@ export function tileId(layerId: string, key: string) {
   return `${layerId}/${key}`;
 }
 
-/** Parses a tile key `x,y` into integer tile coordinates. */
-export function tileCoordinates(key: string): [number, number] {
-  const [x, y] = key.split(',').map(Number);
-  return [x!, y!];
-}
+export { tileCoordinates } from '../tilePixels';
 
 /** A resident, mipmapped document tile with its display binding and optional per-tile brush scratch. */
 export type PaintTile = ReturnType<typeof createTile>;
