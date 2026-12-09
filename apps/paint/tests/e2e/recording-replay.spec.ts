@@ -50,6 +50,7 @@ test('a worker intent tape replays committed pixels in worker and main-thread mo
   await paint.goto('worker');
   const { tape, documentHash, tiles, presented, rect } = await paint.page.evaluate(async () => {
     const debug = window.__paintDebug!;
+    await debug.startIntents();
     const { width, height } = debug.getState().canvas;
     const center = { x: width / 2, y: height / 2 };
     const stroke = () => debug.synthStroke({ points: [

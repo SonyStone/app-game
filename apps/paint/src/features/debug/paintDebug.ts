@@ -11,7 +11,8 @@ import type {
   PixelRect
 } from '@app-game/paint-core/debugProtocol';
 import type { EditReceipt, StateEvent, TelemetryEvent } from '@app-game/paint-core/protocol';
-import type { PaintIntentReplay, PaintIntentTape } from '@app-game/paint-core/intentLog';
+import type { PaintIntentTape } from '@app-game/paint-core/intentLog';
+import type { PaintIntentReplay } from '@app-game/paint-core/intentLog/replay';
 import { toBase64 } from '@app-game/paint-core/storage';
 import type { Result } from 'neverthrow';
 import { createContext, createEffect, getOwner, onCleanup, runWithOwner, untrack } from 'solid-js';
@@ -76,9 +77,13 @@ export type PaintDebugApi = {
   synthStroke(stroke: PaintDebugStroke): Promise<void>;
   /** Replays input against the current drawing and returns the number of engine commands it posted. */
   replayRecording(recording: InputRecording): Promise<number>;
-  /** Exports the admitted input of this engine generation with its starting drawing. */
-  exportIntents(seed?: number): Promise<PaintIntentTape>;
-  /** Replays against the captured baseline in this execution mode. Apply imports the finished drawing into the editor. */
+  /** Seals the current drawing and starts recording input. Include existing undo/redo history only when requested. */
+  startIntents(options?: { history?: boolean; seed?: number }): Promise<void>;
+  /** Ends recording at the current queue boundary and retains the tape for export. */
+  stopIntents(): Promise<void>;
+  /** Stops recording if active and exports its portable baseline and input. */
+  exportIntents(): Promise<PaintIntentTape>;
+  /** Replays in isolation. Apply replaces the open drawing and autosave persists it. Defaults to false. */
   replayIntents(tape: unknown, options?: { presented?: PixelRect; apply?: boolean }): Promise<PaintIntentReplay>;
   /** Fails the next persisted settlement's checkpoint, or triggers a native GPU fault and waits for its report. */
   injectFault(fault: PaintDebugFault): Promise<void>;
@@ -264,12 +269,17 @@ export function installPaintDebug(
       await waitSettled();
       return trace.watermark() - start;
     },
-    async exportIntents(seed) {
+    async startIntents({ history, seed } = {}) {
       await waitSettled({ persisted: false });
-      return (await probe({ kind: 'export-intents', seed })).tape;
+      await probe({ kind: 'start-intents', history, seed });
+    },
+    async stopIntents() {
+      await probe({ kind: 'stop-intents' });
+    },
+    async exportIntents() {
+      return (await probe({ kind: 'export-intents' })).tape;
     },
     async replayIntents(tape, { presented, apply = false } = {}) {
-      await waitSettled({ persisted: false });
       const { replay } = await probe({ kind: 'replay-intents', tape, presented, document: apply });
       if (apply && replay.document) {
         await api.loadPaintFile(replay.document);

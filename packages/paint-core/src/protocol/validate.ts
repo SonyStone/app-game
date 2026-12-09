@@ -35,6 +35,7 @@ export function validInput(
     case 'selection-view': return bool(value.animate) && optional(value.preview, selectionPreview);
     case 'begin':
       return validBrush(value.brush) && Array.isArray(value.samples) && optional(value.zoom, positive) && optional(value.seed, uint32) &&
+        optional(value.lod, counter) &&
         optional(value.modifiers, (modifiers) => record(modifiers) && bool(modifiers.altKey));
     case 'replace-stroke': return Array.isArray(value.samples);
     case 'brush-resources':
@@ -135,7 +136,8 @@ export function filterPaintSamples(command: PaintRuntimeCommand, discarded: (cou
 
 function filterSamples(samples: Sample[]) {
   let valid: Sample[] | undefined;
-  for (const [index, sample] of samples.entries()) {
+  for (let index = 0; index < samples.length; index++) {
+    const sample = samples[index]!;
     if (!validSample(sample)) {
       valid ??= samples.slice(0, index);
     } else {
@@ -216,7 +218,8 @@ function debugProbe(value: unknown) {
     counter(input.width) && counter(input.height);
   switch (value.kind) {
     case 'settle': return bool(value.persisted);
-    case 'export-intents': return optional(value.seed, uint32);
+    case 'start-intents': return optional(value.history, bool) && optional(value.seed, uint32);
+    case 'stop-intents': case 'export-intents': return true;
     case 'replay-intents': return record(value.tape) && optional(value.presented, pixelRect) && optional(value.document, bool);
     case 'document-hash': case 'layer-tile-hashes': return true;
     case 'inject-fault': return oneOf(value.fault, ['device-lost', 'renderer-error', 'storage-error']);

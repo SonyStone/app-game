@@ -98,6 +98,7 @@ async function assemblePaintRenderer(
   const allowsTile = (key: string) =>
     (!paintBounds || !!clipPaintBounds(paintBounds, ...tileCoordinates(key))) && clip.allows(key);
   const device = await openDevice(options.device, resources.keep);
+  watchDeviceFailures(device, () => disposed, onLost, resources.keep);
   const root = resources.keep(tgpu.initFromDevice({ device }));
   const clip = resources.keep(createStrokeClip(root));
 
@@ -187,7 +188,6 @@ async function assemblePaintRenderer(
     ...(captureFrame ? { usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC } : {})
   });
   resources.keep({ destroy: () => primaryContext.unconfigure() });
-  watchDeviceFailures(device, () => disposed, onLost, resources.keep);
 
   const selection = resources.keep(createSelectionOverlay(root, format));
   let animateSelection = true;
@@ -253,6 +253,7 @@ async function assemblePaintRenderer(
     )
   );
   const { retouch } = solvers;
+  type MixerCommand = Parameters<NonNullable<typeof retouch>['mixerCommand']>;
   let pendingContact: symbol | undefined;
   const strokes = createStrokeState(stroke, {
     residency,
@@ -292,7 +293,10 @@ async function assemblePaintRenderer(
       linearBlending: () => linearBlending,
       overlay: () => maskOverlay
     },
-    { ...comparisons, cacheTiles: options.cacheTiles, onPresent: options.onPresent }
+    {
+      ...comparisons, cacheTiles: options.cacheTiles, onPresent: options.onPresent,
+      shouldNotifyPresent: options.shouldNotifyPresent
+    }
   );
   resources.keep(composer);
 
@@ -306,6 +310,10 @@ async function assemblePaintRenderer(
   }
 
   return {
+    /** The source renderer's limits relevant to presentation and stroke diagnostics. */
+    get deviceLimits() {
+      return { maxTextureDimension2D: device.limits.maxTextureDimension2D, maxTextureArrayLayers: device.limits.maxTextureArrayLayers };
+    },
     /** Captures transient tool paint for a planned renderer replacement, never for document autosave. */
     async snapshotTools(): ReturnType<NonNullable<typeof retouch>['snapshot']> {
       if (stroke.current) {
@@ -323,8 +331,8 @@ async function assemblePaintRenderer(
       retouch?.restore(input);
     },
     /** Changes idle Mixer wells without starting a stroke or touching document/history state. */
-    mixerCommand(...args: Parameters<NonNullable<typeof retouch>['mixerCommand']>) {
-      retouch?.mixerCommand(...args);
+    mixerCommand(action: MixerCommand[0], key: MixerCommand[1], color: MixerCommand[2], settings: MixerCommand[3]) {
+      retouch?.mixerCommand(action, key, color, settings);
     },
     /** Loads a single document pixel or a brush-sized color patch; presentation/background pixels are excluded. */
     async loadMixerFromCanvas(load: Parameters<NonNullable<typeof retouch>['loadMixerFromCanvas']>[0]) {

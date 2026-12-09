@@ -49,8 +49,7 @@ export function createViewportService(
   const { lifecycle } = transactions;
   let renderer: PaintRenderer | undefined;
   let rendererEpoch = 0;
-  let primarySubmissionCanvas: CanvasTargetValue['canvas'] | undefined;
-  let primarySubmitted = false;
+  let primarySubmission: { canvas: CanvasTargetValue['canvas']; notify: () => void } | undefined;
   let canvas: CanvasTargetValue['canvas'];
   const targets = new Map<string, CanvasTargetValue>();
   // Camera/size updates cannot revive a failed canvas. A replacement canvas may attach.
@@ -103,6 +102,10 @@ export function createViewportService(
     get maskPaint() { return maskPaint; },
     get warming() { return warmup.warming; },
     initialize, setTarget, view, immediateView, draw, scheduleDraw, status, syncBlending,
+    intentControls: () => ({ pixelView, maskOverlay, maskPaint }),
+    restoreIntentControls(next: { pixelView: typeof pixelView; maskOverlay: boolean; maskPaint: typeof maskPaint }) {
+      ({ pixelView, maskOverlay, maskPaint } = next);
+    },
     setMaskOverlay, setMaskPaint, watchRegions, setDiagnostics, setTelemetry, setDebug, setPixelView, warmGpu: warmup.warmGpu,
     pickColor, recover, startRenderer,
     /** Restores the stored camera during drawing replacement without saving it as navigation input. */
@@ -228,9 +231,12 @@ export function createViewportService(
 
   async function recover() {
     await transactions.interrupt('recover');
-    await startRenderer();
-    await draw();
-    post({ type: 'ready' });
+    if (await startRenderer()) {
+      await draw();
+      if (!lost) {
+        post({ type: 'ready' });
+      }
+    }
   }
 
   /** Serializes reactive attachment with input/GPU work. Removing a target releases only its view resources. */
@@ -299,20 +305,33 @@ export function createViewportService(
     const start = clock.now();
     const revision = document.revision;
     const epoch = rendererEpoch;
-    let presented: ReturnType<NonNullable<typeof lifecycle>['frame']>;
+    const frameRenderer = renderer;
+    let primaryFence: Promise<void> | undefined;
     if (primaryAttached) {
-      primarySubmissionCanvas = canvas;
-      primarySubmitted = false;
+      if (lifecycle?.needsPresentation) {
+        primarySubmission = {
+          canvas,
+          notify() {
+            const presented = lifecycle.frame(revision, epoch);
+            if (presented) {
+              // Capture the submitted primary work before rendering any optional targets.
+              primaryFence = frameRenderer.submitted();
+              void primaryFence.then(
+                () => presented(lost || epoch !== rendererEpoch ? 'device-lost' : undefined),
+                () => presented(lost || epoch !== rendererEpoch ? 'device-lost' : 'failed')
+              );
+            }
+          }
+        };
+      }
+
       try {
-        await renderer.render(layers, camera, size, dpr, exact, canvas);
-        if (primarySubmitted && !lost) {
-          presented = lifecycle?.frame(revision, epoch);
-        }
+        await frameRenderer.render(layers, camera, size, dpr, exact, canvas);
       } catch (error) {
         lifecycle?.noPresentation(lost ? 'device-lost' : 'failed', revision);
         throw error;
       } finally {
-        primarySubmissionCanvas = undefined;
+        primarySubmission = undefined;
       }
     } else {
       lifecycle?.noPresentation('no-primary', revision);
@@ -321,6 +340,7 @@ export function createViewportService(
     // Present and report the editing view before optional targets can wait or fail.
     renderMs = clock.now() - start;
     status();
+    const primaryOnly = exact || targets.size === 0;
     if (!exact) {
       for (const [id, target] of targets) {
         try {
@@ -340,15 +360,8 @@ export function createViewportService(
 
     const waitStart = clock.now();
     const timing = deps.frameTiming(renderMs);
-    const frameRenderer = renderer;
     const completion = attempt(async () => {
-      try {
-        await frameRenderer.submitted();
-      } catch (error) {
-        presented?.(lost || epoch !== rendererEpoch ? 'device-lost' : 'failed');
-        throw error;
-      }
-      presented?.(lost || epoch !== rendererEpoch ? 'device-lost' : undefined);
+      await (primaryOnly && primaryFence ? primaryFence : frameRenderer.submitted());
       if (diagnostics && lifetime.active && renderer === frameRenderer) {
         post({ type: 'frame', ...timing, queueWaitMs: clock.now() - waitStart });
       }
@@ -409,58 +422,77 @@ export function createViewportService(
     renderer?.destroy();
     // A failed restart must not leave the destroyed renderer reachable by draw, recover or cleanup.
     renderer = undefined;
-    renderer = await modules.renderer(
-      canvas,
-      (message, error) => {
-        if (lost || !lifetime.active || epoch !== rendererEpoch) {
-          return;
-        }
-        lost = true;
-        lifecycle?.noPresentation('device-lost');
-        deps.stopIdle();
-        // A paint command may be suspended inside the session. Cancelling here would release its
-        // renderer stroke mid-await, so the abandoned session is cancelled after that command ends.
-        enqueue(() => transactions.interrupt('gpu-loss'));
-        const code = error?.code ?? 'lost';
-        failure(
-          new Error(`${rendererFailureMessage(code, message)} Your completed strokes are preserved. Restore the renderer to continue.`),
-          true,
-          code
-        );
-        if (paintDebugEnabled) {
-          deps.reportGpuFault();
-        }
-      },
-      {
+    let epochFailed = false;
+    try {
+      renderer = await modules.renderer(canvas, reportLoss, {
         readTile: deps.requireStore().read,
         overviewStorage: deps.requireStore().overviews,
         virtualTexture: true,
         ...(paintDebugEnabled && deps.debugEnabled() ? { debugBridge: true } : {}),
         onRefine: scheduleDraw,
         onPaintProgress: deps.getPaintProgress(),
+        shouldNotifyPresent: (target) => primarySubmission?.canvas === target && !lost && epoch === rendererEpoch,
         onPresent(target) {
-          if (primarySubmissionCanvas === target && epoch === rendererEpoch) {
-            primarySubmitted = true;
+          if (primarySubmission?.canvas === target && !lost && epoch === rendererEpoch) {
+            primarySubmission.notify();
           }
         },
         onError: failure
+      });
+      if (epochFailed) {
+        return false;
       }
-    );
-    lost = false;
-    previousFrame = undefined;
-    if (telemetry) {
-      configurePassTiming();
+
+      lost = false;
+      previousFrame = undefined;
+      if (telemetry) {
+        configurePassTiming();
+      }
+      deps.attachSelection(renderer);
+      deps.attachEdit(renderer);
+      rendererLinear = false;
+      syncBlending();
+      // A new renderer starts smooth and without a grid.
+      if (!pixelView.smooth || pixelView.grid) {
+        renderer.setPixelView(pixelView);
+      }
+      await renderer.prepareOverview(document.layers);
+      if (!epochFailed) {
+        await deps.writeInitialCheckpoint();
+      }
+      return !epochFailed;
+    } catch (error) {
+      if (!epochFailed) {
+        throw error;
+      }
+      return false;
+    } finally {
+      if (epochFailed) {
+        renderer?.destroy();
+        renderer = undefined;
+      }
     }
-    deps.attachSelection(renderer);
-    deps.attachEdit(renderer);
-    rendererLinear = false;
-    syncBlending();
-    // A new renderer starts smooth and without a grid.
-    if (!pixelView.smooth || pixelView.grid) {
-      renderer.setPixelView(pixelView);
+
+    function reportLoss(message: string, error: GpuError) {
+      if (epochFailed || !lifetime.active || epoch !== rendererEpoch) {
+        return;
+      }
+      epochFailed = true;
+      lost = true;
+      lifecycle?.noPresentation('device-lost');
+      deps.stopIdle();
+      // Cancel after the current paint command returns, so it can release the stroke safely.
+      enqueue(() => transactions.interrupt('gpu-loss'));
+      const code = error?.code ?? 'lost';
+      failure(
+        new Error(`${rendererFailureMessage(code, message)} Your completed strokes are preserved. Restore the renderer to continue.`),
+        true,
+        code
+      );
+      if (paintDebugEnabled) {
+        deps.reportGpuFault();
+      }
     }
-    await renderer.prepareOverview(document.layers);
-    await deps.writeInitialCheckpoint();
   }
 
   async function pickColor(command: Command<'pick-color'>) {

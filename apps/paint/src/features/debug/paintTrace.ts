@@ -107,41 +107,41 @@ export function createPaintTrace(capacity = 500, breadcrumbs = false) {
       commands.push({ ...stamp(), type, details: summarizeFields(payload, 3) });
       notify();
     },
-    event(event) {
+    event(event, sourceGeneration = generation) {
       if (event.type === 'frame') {
         // The performance monitor can make the engine emit frames while no client or sink wants breadcrumbs for them.
         if (breadcrumbs && untrack(paintFrameBreadcrumbsEnabled)) {
-          recordActivity(event);
+          recordActivity(event, sourceGeneration);
         }
 
         return;
       }
 
-      if (event.type === 'telemetry') {
+      if (event.type === 'telemetry' && sourceGeneration === generation) {
         telemetry = event;
         pendingSaves = event.debugPendingSaves ?? pendingSaves;
       }
 
-      if (event.type === 'debug-progress') {
+      if (event.type === 'debug-progress' && sourceGeneration === generation) {
         phase = event.phase;
       }
 
-      if (event.type === 'debug-probed') {
+      if (event.type === 'debug-probed' && sourceGeneration === generation) {
         phase = undefined;
       }
 
       if (breadcrumbs) {
-        recordActivity(event);
+        recordActivity(event, sourceGeneration);
       }
 
       if (event.type === 'error') {
         const { message, code, recoverable, background } = event;
-        recordError({ source: code ? 'webgpu' : 'engine', message, code, recoverable, background });
+        recordError({ source: code ? 'webgpu' : 'engine', message, code, recoverable, background }, sourceGeneration);
       } else if (event.type === 'ingress-warning') {
         const detail = event.reason === 'invalid-samples' ? `Dropped ${event.discarded} invalid stroke samples` : event.reason;
         recordError({ source: 'engine', message: `Input ${event.generation}/${event.seq}: ${detail}`, warning: true });
       } else if ('result' in event && !event.result.ok) {
-        recordError({ source: 'engine', message: event.result.error });
+        recordError({ source: 'engine', message: event.result.error }, sourceGeneration);
       }
 
       if (event.type !== 'state' && event.type !== 'telemetry') {
@@ -217,7 +217,7 @@ export function createPaintTrace(capacity = 500, breadcrumbs = false) {
     }
   };
 
-  function recordActivity(event: PaintConnectionEvent) {
+  function recordActivity(event: PaintConnectionEvent, generation: number) {
     if (event.type === 'debug-progress') {
       emitPaintBreadcrumb({ kind: 'phase', generation, requestId: event.requestId, phase: event.phase });
     } else if (event.type === 'ready' || event.type === 'disposed') {
@@ -248,12 +248,12 @@ export function createPaintTrace(capacity = 500, breadcrumbs = false) {
     stack, warning, fallbackStack, ...error
   }: Omit<PaintTraceError, 'sequence' | 'time' | 'lastTime' | 'count' | 'stack'> & {
     stack?: string; warning?: true; fallbackStack?: () => string | undefined
-  }) {
+  }, sourceGeneration = generation) {
     const { source } = error;
     const message = error.message.slice(0, 2_048);
     const isWarning = warning || source === 'console.warn';
     if (breadcrumbs && !isWarning) {
-      emitPaintBreadcrumb({ kind: 'error', generation, detail: `${source}: ${message}` });
+      emitPaintBreadcrumb({ kind: 'error', generation: sourceGeneration, detail: `${source}: ${message}` });
     }
 
     const log = isWarning ? warnings : errors;

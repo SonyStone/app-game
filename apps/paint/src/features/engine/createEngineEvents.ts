@@ -206,12 +206,12 @@ export function createEngineEvents(
   }
 
   /** Records events before checking the transport's phase, including its final receipts while closing. */
-  function observe(event: PaintConnectionEvent) {
+  function observe(event: PaintConnectionEvent, generation: number) {
     if (event.type === 'receipt' && 'receipt' in event) {
       receipts?.push(event.receipt);
     }
 
-    debug?.event(event);
+    debug?.event(event, generation);
   }
 
   /** Clears transient state owned by a switch's retired engine. */

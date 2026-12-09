@@ -15,6 +15,9 @@ const entry = z.discriminatedUnion('kind', [
 /** Separately versioned engine semantics. Bump when a tape needs a different runtime to replay faithfully. */
 export const intentEngineVersion = 1;
 
+/** Maximum encoded tape size. Leaves room for the DevTools transport envelope. */
+export const maxIntentTapeBytes = 64 * 1024 * 1024;
+
 const tapeSchema = z.object({
   header: z.object({
     schema: z.literal('paint-intents'),
@@ -30,11 +33,15 @@ const tapeSchema = z.object({
       size: z.object({ width: z.number().nonnegative(), height: z.number().nonnegative() }),
       dpr: z.number().positive()
     }),
+    /** Optional scenario label, or zero. Each recorded begin carries its own actual stroke seed. */
     seed: count.max(0xffff_ffff),
     endUs: count,
     /** Allocations are ordered across document, import and feature edit code. */
     ids: z.array(z.string().uuid()),
     idleElapsedMs: z.array(z.number().nonnegative()),
+    progress: z.array(z.boolean()).optional(),
+    deviceLimits: z.object({ maxTextureDimension2D: count, maxTextureArrayLayers: count }).optional(),
+    controls: z.json().optional(),
     tools: z.json(),
     history: z.json(),
     historySource: z.json(),
@@ -43,8 +50,13 @@ const tapeSchema = z.object({
   body: z.array(entry)
 });
 
-/** Portable engine input tape. Dispatch and completion fences share the ingress timeline. */
+/**
+ * Portable engine input tape. It includes a baseline .paint drawing, imported files, brush resources, clipboard, and tool
+ * state. Existing undo/redo history and its selected source are included only by explicit request. Commands after
+ * the baseline can contain pixels or other private data. Dispatch and completion share the ingress timeline.
+ */
 export type PaintIntentTape = z.infer<typeof tapeSchema>;
+/** An admitted command, queue fence, or stroke idle timer at its recorded time. */
 export type IntentEntry = PaintIntentTape['body'][number];
 type ResourceManifest = PaintIntentTape['header']['resources'];
 type EncodedValue = z.infer<ReturnType<typeof z.json>>;

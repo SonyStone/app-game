@@ -207,7 +207,7 @@ export const devtoolsTools = [
   ),
   tool(
     'paint_replay',
-    'Replays a legacy DOM recording or a paint-intents tape. A tape starts from its own baseline and returns committed hashes.',
+    'Replays a legacy DOM recording or runs a paint-intents tape in isolation against its own baseline. Tape replay returns committed hashes. Setting apply replaces the open drawing and autosave persists it.',
     z.strictObject({
       recording: z.looseObject({
         version: z.literal(1),
@@ -217,7 +217,7 @@ export const devtoolsTools = [
       tape: z.looseObject({ header: z.looseObject({ schema: z.literal('paint-intents') }), body: z.array(z.unknown()) })
         .optional().describe('Inline paint-intents tape.'),
       path: path.describe('Path to a paint-intents JSON file.'),
-      apply: z.boolean().optional().describe('Import the replayed drawing into the open editor. Defaults to true for tapes.')
+      apply: z.boolean().optional().describe('Replace the open drawing with the tape result and autosave it. Defaults to false.')
     }).refine(({ recording, tape, path }) => [recording, tape, path].filter(Boolean).length === 1, {
       message: 'Supply one of recording, tape or path.'
     }),
@@ -244,9 +244,21 @@ export const devtoolsTools = [
     (args, invoke) => invoke('injectFault', [args.fault])
   ),
   tool(
+    'paint_start_intents',
+    'Starts recording Paint input after capturing the current drawing and tool state. The tape may contain private drawing pixels, imported files, and brush pack resources. Existing undo/redo history is opt-in.',
+    z.strictObject({
+      history: z.boolean().optional().describe('Include existing undo/redo history and its selected source. Defaults to false.'),
+      seed: z.number().int().min(0).max(0xffff_ffff).optional().describe('Optional scenario label stored on the tape.')
+    }),
+    async (args, invoke) => {
+      await invoke('startIntents', [args], 120_000);
+      return { recording: true };
+    }
+  ),
+  tool(
     'paint_export_intents',
-    'Writes the current engine generation to a paint-intents JSON file and returns its path, size and input count.',
-    z.strictObject({ path, seed: z.number().int().min(0).max(0xffff_ffff).optional() }), exportPaintIntents
+    'Stops an explicit recording and writes a paint-intents JSON file. The tape contains a baseline .paint drawing, tool and clipboard state, imported files, brush pack resources, and existing undo/redo history if requested at start. An incomplete recording fails export.',
+    z.strictObject({ path }), exportPaintIntents
   ),
   tool(
     'paint_export_file',
