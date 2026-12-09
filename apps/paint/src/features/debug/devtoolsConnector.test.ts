@@ -84,15 +84,43 @@ it('drops the socket when the debug host is removed', async () => {
   expect(sockets).toHaveLength(1);
 });
 
-it('stores a LAN pairing token from the fragment and offers it as a subprotocol', async () => {
-  vi.stubGlobal('WebSocket', FakeSocket);
-  window.location.hash = '#paint-devtools-pair=abc123';
+it('does not log a rejected handshake more than once per reconnect', async () => {
+  vi.useFakeTimers();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const created: ManualSocket[] = [];
+
+  class ManualSocket extends EventTarget {
+    static OPEN = 1;
+    static CLOSED = 3;
+    readyState = 0;
+
+    constructor(public url: string) {
+      super();
+      created.push(this);
+    }
+
+    close() {
+      this.readyState = ManualSocket.CLOSED;
+      this.dispatchEvent(new Event('close'));
+    }
+  }
+
+  vi.stubGlobal('WebSocket', ManualSocket);
   window.__paintDebug = {} as PaintDebugApi;
   connectPaintDevtools();
   await flush();
-  expect(sessionStorage.getItem('paint-devtools-pair')).toBe('abc123');
-  expect(window.location.hash).toBe('');
-  expect(sockets[0]!.protocols).toEqual(['paint-devtools-pair.abc123']);
+  expect(created).toHaveLength(1);
+  created[0]!.dispatchEvent(new Event('error'));
+  created[0]!.dispatchEvent(new Event('error'));
+  created[0]!.readyState = ManualSocket.CLOSED;
+  created[0]!.dispatchEvent(new Event('close'));
+  await vi.advanceTimersByTimeAsync(299);
+  expect(created).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(created).toHaveLength(2);
+  expect(errorSpy).not.toHaveBeenCalled();
+  expect(warn).not.toHaveBeenCalled();
 });
 
 it('does not reset reconnect backoff until the tab is registered', async () => {

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
@@ -12,6 +13,7 @@ import {
   bridgeClientGraceMs,
   clientTimerDelay,
   devtoolsClientProtocolPrefix,
+  devtoolsInstanceProtocolPrefix,
   maxBridgeTimeoutMs,
   maxEditorTimeoutMs,
   maxPayloadBytes,
@@ -381,14 +383,18 @@ test('credential file is private, outside the project, and overrides via the env
   const held = createServer();
   await new Promise((resolve) => held.listen(0, '127.0.0.1', resolve));
   const port = /** @type {import('node:net').AddressInfo} */ (held.address()).port;
-  const file = writeDevtoolsCredential(port, { url: `http://127.0.0.1:${port}`, token: 'abc', pid: process.pid });
+  const file = writeDevtoolsCredential(port, {
+    url: `http://127.0.0.1:${port}`, token: 'abc', pid: process.pid, instance: 'instance'
+  });
 
   try {
     assert.equal(statSync(file).mode & 0o777, 0o600);
     assert.equal(readDevtoolsToken(`http://127.0.0.1:${port}`, {}), 'abc');
+    assert.equal(readDevtoolsToken(`http://localhost:${port}`, {}), 'abc');
+    assert.equal(readDevtoolsToken(`http://[::1]:${port}`, {}), 'abc');
     assert.equal(readDevtoolsToken(`http://127.0.0.1:${port}`, { PAINT_DEVTOOLS_TOKEN: 'override' }), 'override');
   } finally {
-    removeDevtoolsCredential(port);
+    removeDevtoolsCredential(port, 'instance');
     held.close();
   }
 });
@@ -399,6 +405,7 @@ test('the MCP client sends the token subprotocol and the shared payload cap', as
   const bridge = createPaintBridge({
     url: 'http://127.0.0.1:9',
     token: 'abc',
+    instance: 'inst',
     openTimeoutMs: 50,
     WebSocket: class extends EventTarget {
       static OPEN = 1;
@@ -417,7 +424,10 @@ test('the MCP client sends the token subprotocol and the shared payload cap', as
     }
   });
   await assert.rejects(bridge.call('getState'), /not reachable/);
-  assert.equal(seen.protocols?.[0], `${devtoolsClientProtocolPrefix}abc`);
+  assert.deepEqual(seen.protocols, [
+    `${devtoolsClientProtocolPrefix}abc`,
+    `${devtoolsInstanceProtocolPrefix}inst`
+  ]);
   assert.equal(seen.options?.maxPayload, maxPayloadBytes);
 });
 
@@ -501,6 +511,40 @@ test('Content-Length trailing junk and an over-long length do not stall the next
   const first = over.push(`Content-Length: ${declared}\r\n\r\nHELLO`);
   assert.match(first[0].error, /64MB/);
   assert.deepEqual(over.push('{"b":2}\n'), []);
+
+  const sameChunk = createFrameDecoder();
+  const line = Buffer.alloc(64 * 1024 * 1024 + 1, 0x61);
+  const accepted = sameChunk.push(Buffer.concat([line, Buffer.from('\n{"ok":1}\n')]));
+  assert.match(accepted[0].error, /64MB/);
+  assert.equal(accepted[0].text, '');
+  assert.equal(accepted[1].text, '{"ok":1}');
+
+  const split = createFrameDecoder();
+  assert.deepEqual(split.push(Buffer.alloc(64 * 1024 * 1024 + 1, 0x62)), []);
+  const resumed = split.push(Buffer.from('zz\n{"ok":2}\n'));
+  assert.match(resumed[0].error, /64MB/);
+  assert.equal(resumed[1].text, '{"ok":2}');
+
+  const zeros = createFrameDecoder();
+  const padded = zeros.push(`Content-Length: ${'0'.repeat(20)}2\r\n\r\n{}\n{"b":2}\n`);
+  assert.equal(padded[0].text, '{}');
+  assert.equal(padded[1].text, '{"b":2}');
+
+  const exact = createFrameDecoder();
+  const declaredBody = 64 * 1024 * 1024 + 8;
+  const header = `Content-Length: ${'0'.repeat(12)}${declaredBody}\r\n\r\n`;
+  const rejected = exact.push(header);
+  assert.match(rejected[0].error, /64MB/);
+  assert.equal(rejected[0].fatal, undefined);
+  exact.push(Buffer.alloc(declaredBody - 1));
+  const after = exact.push(Buffer.concat([Buffer.from('Z'), Buffer.from('{"b":2}\n')]));
+  assert.equal(after[0].text, '{"b":2}');
+
+  const unbounded = createFrameDecoder();
+  const fatal = unbounded.push(`Content-Length: ${'9'.repeat(20)}\r\n\r\n{"b":2}\n`);
+  assert.equal(fatal[0].fatal, true);
+  assert.match(fatal[0].error, /bounded decimal/);
+  assert.deepEqual(unbounded.push('{"c":3}\n'), []);
 });
 
 test('a whole presented frame is budgeted from paint_state', async () => {
@@ -573,8 +617,11 @@ test('refuses a symlinked credential, a loose mode, and a directory others can r
     writeDevtoolsCredential(4, credential(4, deadPid()), dir);
     assert.throws(() => readDevtoolsToken('http://127.0.0.1:4', {}, dir), /not running/);
 
-    writeDevtoolsCredential(4, { url: 'http://localhost:4', token: 'other', pid: process.pid }, dir);
-    assert.throws(() => readDevtoolsToken('http://127.0.0.1:4', {}, dir), /localhost:4/);
+    writeDevtoolsCredential(4, { url: 'http://127.0.0.1:4', token: 'other', pid: process.pid, instance: 'instance' }, dir);
+    assert.equal(readDevtoolsToken('http://localhost:4', {}, dir), 'other');
+    assert.equal(readDevtoolsToken('http://[::1]:4', {}, dir), 'other');
+    writeDevtoolsCredential(4, { url: 'http://127.0.0.1:9', token: 'other', pid: process.pid, instance: 'instance' }, dir);
+    assert.throws(() => readDevtoolsToken('http://localhost:4', {}, dir), /127\.0\.0\.1:9/);
     assert.throws(() => readDevtoolsToken('http://192.168.1.8:4', {}, dir), /will not read/);
     assert.equal(readDevtoolsToken('http://192.168.1.8:4', { PAINT_DEVTOOLS_TOKEN: 'override' }, dir), 'override');
   } finally {
@@ -582,12 +629,71 @@ test('refuses a symlinked credential, a loose mode, and a directory others can r
   }
 });
 
+test('refuses a symlinked credential directory, a fifo, and another server instance', () => {
+  const root = mkdtempSync(join(tmpdir(), 'paint-devtools-credential-edge-'));
+
+  try {
+    const real = join(root, 'real');
+    mkdirSync(real, { mode: 0o700 });
+    chmodSync(real, 0o700);
+    const file = writeDevtoolsCredential(4, credential(4), real);
+    const link = join(root, 'link');
+    symlinkSync(real, link);
+    assert.throws(() => readDevtoolsToken('http://127.0.0.1:4', {}, link), /not a real directory/);
+    assert.throws(() => removeDevtoolsCredential(4, 'instance', link), /not a real directory/);
+    assert.equal(existsSync(file), true);
+
+    removeDevtoolsCredential(4, 'other-instance', real);
+    assert.equal(existsSync(file), true);
+    removeDevtoolsCredential(4, 'instance', real);
+    assert.equal(existsSync(file), false);
+
+    const fifoDir = join(root, 'fifo-dir');
+    mkdirSync(fifoDir, { mode: 0o700 });
+    chmodSync(fifoDir, 0o700);
+    const fifo = join(fifoDir, '4.json');
+
+    if (!tryMkfifo(fifo)) {
+      return;
+    }
+
+    const started = Date.now();
+    assert.throws(() => readDevtoolsToken('http://127.0.0.1:4', {}, fifoDir), /not a regular file/);
+    assert.throws(() => removeDevtoolsCredential(4, 'instance', fifoDir), /not a regular file/);
+    assert.ok(Date.now() - started < 2_000);
+    assert.equal(existsSync(fifo), true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('an unbounded Content-Length is reported on stderr and drops later frames', async () => {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const error = new PassThrough();
+  let stderr = '';
+  error.setEncoding('utf8');
+  error.on('data', (chunk) => { stderr += chunk; });
+  startPaintDevtoolsMcp({ input, output, error });
+  const frames = readFrames(output, 1);
+  input.write(`Content-Length: ${'9'.repeat(20)}\r\n\r\n{"a":1}\n`);
+  input.write('{"jsonrpc":"2.0","id":1,"method":"ping"}\n');
+  const [only] = await frames;
+  await new Promise((resolve) => setImmediate(resolve));
+  input.destroy();
+  output.destroy();
+  error.destroy();
+  assert.equal(JSON.parse(only.text).error.code, -32700);
+  assert.equal(only.framing, 'content-length');
+  assert.match(stderr, /bounded decimal/);
+});
+
 test('reads the credential on each connection and does not exit while Vite is down', async () => {
   const held = createServer();
   await new Promise((resolve) => held.listen(0, '127.0.0.1', resolve));
   const port = /** @type {import('node:net').AddressInfo} */ (held.address()).port;
   const url = `http://127.0.0.1:${port}`;
-  /** @type {string[]} */
+  /** @type {string[][]} */
   const seen = [];
   const bridge = createPaintBridge({
     url,
@@ -597,7 +703,7 @@ test('reads the credential on each connection and does not exit while Vite is do
       static OPEN = 1;
       constructor(_url, protocols) {
         super();
-        seen.push(protocols?.[0]);
+        seen.push(protocols);
         queueMicrotask(() => {
           this.dispatchEvent(new Event('error'));
           this.dispatchEvent(new Event('close'));
@@ -609,16 +715,20 @@ test('reads the credential on each connection and does not exit while Vite is do
   });
 
   try {
-    await assert.rejects(bridge.call('getState'), /not reachable/);
+    await assert.rejects(bridge.call('getState'), /token file not found/);
     assert.equal(seen.length, 0);
     writeDevtoolsCredential(port, credential(port, deadPid()));
-    await assert.rejects(bridge.call('getState'), /not reachable/);
+    await assert.rejects(bridge.call('getState'), /not running/);
     assert.equal(seen.length, 0);
-    writeDevtoolsCredential(port, credential(port, process.pid, 'fresh'));
+    writeDevtoolsCredential(port, credential(port, process.pid, 'fresh', 'fresh-instance'));
     await assert.rejects(bridge.call('getState'), /not reachable/);
-    assert.equal(seen.at(-1), `${devtoolsClientProtocolPrefix}fresh`);
+    assert.deepEqual(seen.at(-1), [
+      `${devtoolsClientProtocolPrefix}fresh`,
+      `${devtoolsInstanceProtocolPrefix}fresh-instance`
+    ]);
   } finally {
-    removeDevtoolsCredential(port);
+    removeDevtoolsCredential(port, 'instance');
+    removeDevtoolsCredential(port, 'fresh-instance');
     held.close();
   }
 
@@ -648,7 +758,7 @@ test('reads the credential on each connection and does not exit while Vite is do
   assert.equal(exits, 0);
   assert.equal(JSON.parse(ready.text).result.serverInfo.name, 'paint-devtools');
   assert.equal(JSON.parse(failed.text).result.isError, true);
-  assert.match(JSON.parse(failed.text).result.content[0].text, /not reachable/);
+  assert.match(JSON.parse(failed.text).result.content[0].text, /token file not found/);
 });
 
 /**
@@ -666,9 +776,20 @@ function initParams(protocolVersion) {
  * @param {number} port
  * @param {number} [pid]
  * @param {string} [token]
+ * @param {string} [instance]
  */
-function credential(port, pid = process.pid, token = 'abc') {
-  return { url: `http://127.0.0.1:${port}`, token, pid };
+function credential(port, pid = process.pid, token = 'abc', instance = 'instance') {
+  return { url: `http://127.0.0.1:${port}`, token, pid, instance };
+}
+
+/** @param {string} path */
+function tryMkfifo(path) {
+  try {
+    execFileSync('mkfifo', [path], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function deadPid() {

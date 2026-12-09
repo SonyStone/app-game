@@ -174,3 +174,24 @@ export type PixelReproLayer = {
   hasTile: boolean;
   mask: { id: string; enabled: boolean; linked: boolean; inverted: boolean; outside: number; coverage: number } | null;
 };
+
+/**
+ * Largest RGBA byte count a debug presented readback may allocate.
+ * Base64 of this many bytes, plus a 64 KiB envelope, fits in a 100 MiB DevTools payload.
+ */
+export const maxPresentedReadbackBytes = 78_594_048;
+
+/** Raw RGBA bytes of a presented readback. Non-finite or negative sizes do not fit. */
+export function presentedReadbackBytes(width: number, height: number) {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width < 0 || height < 0) {
+    return Number.POSITIVE_INFINITY;
+  }
+
+  const bytes = width * height * 4;
+  return Number.isFinite(bytes) ? bytes : Number.POSITIVE_INFINITY;
+}
+
+/** Whether `width`×`height` RGBA bytes stay within {@link maxPresentedReadbackBytes}. */
+export function presentedReadbackFits(width: number, height: number) {
+  return presentedReadbackBytes(width, height) <= maxPresentedReadbackBytes;
+}

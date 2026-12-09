@@ -1,6 +1,4 @@
 import {
-  devtoolsPairFragmentKey,
-  devtoolsPairProtocolPrefix,
   encodedPixelBytes,
   maxPayloadBytes,
   pixelFrameOverheadBytes,
@@ -110,7 +108,6 @@ export const devtoolsHostPollMs = 100;
  * document reuses the id. `stop` tears the connector down.
  */
 export function connectPaintDevtools() {
-  takePairToken();
   const host = window as Window & { paintDevtoolsConnector?: { stop(): void; sessionId: string } };
   const sessionId = host.paintDevtoolsConnector?.sessionId ?? createSessionId();
   host.paintDevtoolsConnector?.stop();
@@ -165,8 +162,7 @@ export function connectPaintDevtools() {
     let opened: WebSocket;
 
     try {
-      const protocols = pairProtocols();
-      opened = protocols ? new WebSocket(socketUrl(), protocols) : new WebSocket(socketUrl());
+      opened = new WebSocket(socketUrl());
     } catch {
       scheduleReconnect();
       return;
@@ -193,6 +189,10 @@ export function connectPaintDevtools() {
       }
 
       void respond(opened, event.data);
+    });
+    opened.addEventListener('error', () => {
+      // A 401 or 403 fails the handshake. The browser reports that once.
+      // `close` schedules the single backoff retry; this listener does not log again.
     });
     opened.addEventListener('close', () => {
       if (stopped || current !== generation) {
@@ -307,57 +307,6 @@ function socketUrl() {
   return `${protocol}//${location.host}${paintDevtoolsSocketPath}`;
 }
 
-const pairStorageKey = 'paint-devtools-pair';
-const pairProtocolToken = /^[!#$%&'*+\-.0-9A-Z^_`|a-z~]+$/;
-
-/**
- * Reads `#paint-devtools-pair=<token>` once, stores it for this tab, and removes
- * the fragment so the token does not stay in the address bar or a copied link.
- * Later connections reuse sessionStorage. Returns the subprotocol, if any.
- */
-function takePairToken() {
-  const hash = location.hash.startsWith('#') ? location.hash.slice(1) : location.hash;
-  const prefix = `${devtoolsPairFragmentKey}=`;
-
-  if (hash.startsWith(prefix)) {
-    const raw = hash.slice(prefix.length).split('&')[0] ?? '';
-    let value = '';
-
-    try {
-      value = decodeURIComponent(raw);
-    } catch {
-      value = '';
-    }
-
-    if (value) {
-      sessionStorage.setItem(pairStorageKey, value);
-    }
-
-    try {
-      history.replaceState(history.state, '', `${location.pathname}${location.search}`);
-    } catch {
-      location.hash = '';
-    }
-  }
-}
-
-function pairProtocols() {
-  takePairToken();
-  const token = sessionStorage.getItem(pairStorageKey);
-
-  if (!token) {
-    return undefined;
-  }
-
-  const protocol = `${devtoolsPairProtocolPrefix}${token}`;
-
-  if (!pairProtocolToken.test(protocol)) {
-    return undefined;
-  }
-
-  return [protocol];
-}
-
 function refusePresentedRead(api: PaintDebugApi, rect: unknown) {
   if (isPixelRect(rect)) {
     if (!pixelRectFits(rect.width, rect.height, 4)) {
@@ -417,7 +366,7 @@ function createSessionId() {
     try {
       return cryptoApi.randomUUID();
     } catch {
-      // Plain HTTP on a LAN host is not a secure context, so randomUUID throws.
+      // randomUUID is missing outside a secure context.
     }
   }
 

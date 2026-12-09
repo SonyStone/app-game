@@ -57,6 +57,11 @@ export function startPaintDevtoolsMcp(io) {
   async function handleFrame(frame) {
     if (frame.error) {
       write(parseErrorResponse(), frame.framing);
+
+      if (frame.fatal) {
+        io.error?.write(`${frame.error}\n`);
+      }
+
       return;
     }
 

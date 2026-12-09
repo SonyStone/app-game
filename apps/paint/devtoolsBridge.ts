@@ -1,11 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
-import { networkInterfaces } from 'node:os';
 import type { Duplex } from 'node:stream';
 import type { Plugin } from 'vite';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import { removeDevtoolsCredential, writeDevtoolsCredential } from './scripts/paint-devtools/credential.mjs';
-import { devtoolsPairFragmentKey, maxPayloadBytes } from './scripts/paint-devtools/limits.mjs';
+import { maxPayloadBytes } from './scripts/paint-devtools/limits.mjs';
 import { authorizeDevtoolsUpgrade, devtoolsTokensEqual, parseWebSocketProtocols, tokenFromProtocols } from './src/features/debug/devtoolsAuth';
 import { paintDevtoolsSocketPath } from './src/features/debug/devtoolsPath';
 import { createDevtoolsRouter, type DevtoolsPeer } from './src/features/debug/devtoolsRouter';
@@ -16,20 +15,22 @@ const protocolToken = /^[!#$%&'*+\-.0-9A-Z^_`|a-z~]+$/;
  * Dev-only WebSocket bridge at {@link paintDevtoolsSocketPath}. Browser tabs and the
  * stdio MCP server meet here. `apply: 'serve'` keeps it out of `vite build`.
  *
- * On listen, writes `{ url, token, pid }` to `os.tmpdir()/paint-devtools-<uid>/<port>.json`
- * with mode 0600 and deletes that file when the server closes. The directory is
- * 0700. The file is outside Vite's served tree. MCP clients connect from loopback
- * and offer `paint-devtools.<token>` as a WebSocket subprotocol (`PAINT_DEVTOOLS_TOKEN`
- * overrides the file for the client). The token is not accepted from the query
- * string, and the `Host` header is not used to authorize an `Origin`.
+ * On listen, writes `{ url, token, pid, instance }` to
+ * `os.tmpdir()/paint-devtools-<uid>/<port>.json` with mode 0600. On close, that
+ * file is removed only when it still holds this server's `instance`, so a new
+ * server on the same port keeps its own credential. The directory is 0700 and
+ * lives outside Vite's served tree. MCP clients connect from loopback and offer
+ * `paint-devtools.<token>` plus `paint-devtools-instance.<instance>`
+ * (`PAINT_DEVTOOLS_TOKEN` overrides the token, not the instance). The token is
+ * not accepted from the query string, and the `Host` header is not used to
+ * authorize an `Origin`.
  *
- * Loopback tabs must send an `Origin` of `localhost`, `127.0.0.1`, or `[::1]` on
- * this port, or Vite's `server.origin` when that is set. Set `PAINT_DEVTOOLS_LAN=1`
- * to also accept tabs from other machines. The terminal then prints
- * `http://<lan-ip>:<port>/#paint-devtools-pair=<token>`. The page stores that token
- * and offers it as `paint-devtools-pair.<token>`. LAN tabs without it are rejected.
- * Clients stay loopback-only. Rejected upgrades get HTTP 401 or 403 before the
- * WebSocket handshake. A socket's role is fixed at upgrade time.
+ * Tabs and clients must connect from loopback. A tab's `Origin` must be
+ * `localhost`, `127.0.0.1`, or `[::1]` on this port, or Vite's `server.origin`
+ * when that is set. A phone or tablet on a USB cable can still attach as that
+ * loopback tab: `adb reverse tcp:<port> tcp:<port>`, then open
+ * `http://localhost:<port>` on the device. Rejected upgrades get HTTP 401 or
+ * 403 before the WebSocket handshake. A socket's role is fixed at upgrade time.
  */
 export function devtoolsBridge(): Plugin {
   return {
@@ -46,8 +47,7 @@ export function devtoolsBridge(): Plugin {
       }
 
       const token = randomBytes(32).toString('hex');
-      const pairToken = randomBytes(32).toString('hex');
-      const allowLanTabs = process.env.PAINT_DEVTOOLS_LAN === '1';
+      const instance = randomBytes(16).toString('hex');
       const router = createDevtoolsRouter();
       const sockets = new WebSocketServer({
         noServer: true,
@@ -72,28 +72,10 @@ export function devtoolsBridge(): Plugin {
         const url = `${https ? 'https' : 'http'}://127.0.0.1:${port}`;
 
         try {
-          writeDevtoolsCredential(port, { url, token, pid: process.pid });
+          writeDevtoolsCredential(port, { url, token, pid: process.pid, instance });
         } catch (error) {
           server.config.logger.error(
             `Paint DevTools could not write its credential file: ${error instanceof Error ? error.message : String(error)}`
-          );
-        }
-
-        if (!allowLanTabs) {
-          return;
-        }
-
-        const hosts = devtoolsLanHosts();
-
-        if (hosts.length === 0) {
-          server.config.logger.warn('Paint DevTools LAN mode is on, but no LAN address was found to print a pairing URL.');
-          return;
-        }
-
-        for (const host of hosts) {
-          const scheme = https ? 'https' : 'http';
-          server.config.logger.info(
-            `Paint DevTools LAN pairing: ${scheme}://${host}:${port}/#${devtoolsPairFragmentKey}=${pairToken}`
           );
         }
       };
@@ -118,13 +100,10 @@ export function devtoolsBridge(): Plugin {
           encrypted: socketIsEncrypted(request),
           port,
           configuredOrigin: typeof server.config.server.origin === 'string' ? server.config.server.origin : undefined,
-          allowedHosts: server.config.server.allowedHosts,
-          lanHosts: allowLanTabs ? devtoolsLanHosts() : [],
           remoteAddress: request.socket.remoteAddress,
           protocols: parseWebSocketProtocols(request.headers['sec-websocket-protocol']),
           token,
-          pairToken,
-          allowLanTabs
+          instance
         });
 
         if (!decision.ok) {
@@ -150,7 +129,7 @@ export function devtoolsBridge(): Plugin {
           credentialPort = undefined;
 
           try {
-            removeDevtoolsCredential(port);
+            removeDevtoolsCredential(port, instance);
           } catch (error) {
             server.config.logger.error(
               `Paint DevTools could not remove its credential file: ${error instanceof Error ? error.message : String(error)}`
@@ -273,26 +252,4 @@ function rejectUpgrade(socket: Duplex, status: 401 | 403, reason: string) {
     clearTimeout(force);
     fail();
   });
-}
-
-/** Non-internal IPv4 addresses, for the LAN pairing URL. */
-function devtoolsLanHosts() {
-  const hosts: string[] = [];
-  const interfaces = networkInterfaces();
-
-  for (const entries of Object.values(interfaces)) {
-    for (const entry of entries ?? []) {
-      const family = entry.family as string | number;
-
-      if (entry.internal || (family !== 'IPv4' && family !== 4)) {
-        continue;
-      }
-
-      if (!hosts.includes(entry.address)) {
-        hosts.push(entry.address);
-      }
-    }
-  }
-
-  return hosts;
 }
