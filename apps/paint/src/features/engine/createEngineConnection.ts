@@ -21,7 +21,7 @@ import {
  * does on unmount), or the transport is never disposed.
  */
 export function createEngineConnection(
-  options: Pick<Parameters<typeof createPaintEngine>[0], 'onError' | 'prepare' | 'storageName' | 'storageWaitMs'>,
+  options: Pick<Parameters<typeof createPaintEngine>[0], 'onError' | 'storageName' | 'storageWaitMs'>,
   { debug, events, disconnectRequests, clearResources }: {
     /** Observes outgoing commands and transport failures when the debug bridge is enabled. */
     debug?: EngineDebugObserver;
@@ -45,7 +45,7 @@ export function createEngineConnection(
   const [storageLock, setStorageLock] = createSignal<'busy' | 'lost' | 'moved'>();
   /** The next engine takes the drawing's storage from the one holding it; see `takeOver`. */
   let takeOverNext = false;
-  let prepare = options.prepare;
+  let preparation: { run: Parameters<typeof onPrepare>[0] } | undefined;
   const switching = () => switchTarget() !== undefined;
   const canEdit = () => ready() && !switching();
 
@@ -93,17 +93,16 @@ export function createEngineConnection(
   };
 
   /**
-   * Binds the session's preparation step before its first canvas connects. Every ready handshake waits for its
-   * result, including recovery on the same transport. Only one owner may supply preparation at a time.
+   * Each ready handshake waits for the current handler before enabling edits. Returning undefined skips the wait.
+   * A new registration replaces the previous one. Disposing its owner removes the current registration.
    */
-  function onPrepare(handler: NonNullable<typeof options.prepare>) {
-    if (prepare) {
-      throw new Error('Engine preparation already has an owner.');
-    }
-
-    prepare = handler;
+  function onPrepare(handler: () => Promise<Result<void, PaintError>> | undefined) {
+    const registration = { run: handler };
+    preparation = registration;
     onCleanup(() => {
-      prepare = undefined;
+      if (preparation === registration) {
+        preparation = undefined;
+      }
     });
   }
 
@@ -122,7 +121,7 @@ export function createEngineConnection(
     takeOverNext = false;
     let phase: 'active' | 'closing' | 'closed' = 'active';
     let retiring = false;
-    /** Advances on every `ready` and recoverable error, so a slow `prepare` cannot mark a newer state ready. */
+    /** Invalidates pending preparation on a new handshake, transport failure, renderer pause, or storage handoff. */
     let readiness = 0;
     let graceTimer: ReturnType<typeof setTimeout> | undefined;
     const init: EngineInit = {
@@ -266,7 +265,7 @@ export function createEngineConnection(
 
     async function finishReady() {
       const current = ++readiness;
-      const preparing = prepare?.();
+      const preparing = preparation?.run();
       if (preparing) {
         setReady(false);
         const prepared = await preparing;

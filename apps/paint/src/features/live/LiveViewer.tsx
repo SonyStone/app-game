@@ -18,7 +18,6 @@ export function LiveViewer(props: { room: string; url: string }) {
   const engine = createPaintEngine({
     settings: { debug: () => false, liveTail: () => true, adaptiveQuality: () => true },
     onError: setError,
-    onSelection: () => {},
     // Every viewer tab keeps its own copy, in memory.
     storageName: `live:${props.room}:${crypto.randomUUID().slice(0, 8)}`
   });

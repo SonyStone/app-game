@@ -62,6 +62,13 @@ export function assemblePaintFeatures(options: PaintSessionOptions) {
       requires: [],
       init: () => ({ options, ...createHostRefs() })
     }),
+    ...defineSessionFeatures()
+  ]);
+}
+
+/** Session options enter these initializers through their declared dependencies. */
+function defineSessionFeatures() {
+  return [
     defineFeature({
       id: 'view-size',
       provides: ['size'],
@@ -129,10 +136,8 @@ export function assemblePaintFeatures(options: PaintSessionOptions) {
         const engine = createPaintEngine({
           settings: developer,
           onError: setError,
-          frames: {
-            enabled: () =>
-              developer.performanceMonitor() || (import.meta.env.DEV && !!trace && paintFrameBreadcrumbsEnabled())
-          },
+          framesEnabled: () =>
+            developer.performanceMonitor() || (import.meta.env.DEV && !!trace && paintFrameBreadcrumbsEnabled()),
           observers: [layerThumbnails.observer],
           debug: trace?.observer,
           storageName: options.storageName,
@@ -355,7 +360,7 @@ export function assemblePaintFeatures(options: PaintSessionOptions) {
         };
       }
     })
-  ]);
+  ];
 }
 
 /** Values that depend on host elements or are shared between input, error reporting, and the UI. */

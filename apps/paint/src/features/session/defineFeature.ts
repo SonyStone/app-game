@@ -2,7 +2,11 @@ import type { SessionOwners } from './sessionRecipe';
 
 type Key = keyof SessionOwners;
 
-/** Declares the session values a feature creates and the earlier values its initializer can read. */
+/**
+ * Supplies only the `requires` keys to `init` and publishes only the `provides` keys it returns.
+ * This check applies to the initializer's argument. Read session dependencies there because closed-over values
+ * bypass the check.
+ */
 export function defineFeature<const Id extends string, Provides extends Key, Requires extends Key>(feature: {
   id: Id;
   provides: readonly Provides[];
