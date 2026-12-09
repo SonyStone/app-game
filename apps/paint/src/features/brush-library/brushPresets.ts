@@ -2,8 +2,8 @@ import { record } from '@app-game/abr-brush/form';
 import type { BrushAsset } from '@app-game/abr-brush/library';
 import { defaultBrush, type Brush } from '@app-game/paint-core/brush';
 
-import { ribbonBrush } from '@app-game/paint-core/composition/ribbonBrushEngine';
-import { readRoundPreset } from './nativeDocument';
+import { ribbonBrush, ribbonSettings } from '@app-game/paint-core/composition/ribbonBrushEngine';
+import { readNativePreset } from './nativeDocument';
 
 /**
  * A named brush: its engine and the settings groups it carries, and the ids of the images its engine needs. The images
@@ -28,7 +28,7 @@ export type BrushPreset = {
    * and round brushes with Photoshop groups, switched on (drawn by the ABR renderer) or dormant (drawn round).
    */
   abrDocument?: string;
-  /** Saved round-brush document. Settings are its runtime projection and legacy fallback. */
+  /** Saved native brush document. Settings are its runtime projection and legacy fallback. */
   nativeDocument?: string;
   assetIds?: readonly string[];
   /** Single-brush manifest and opaque companions retained on Photoshop archive import. */
@@ -85,8 +85,14 @@ export function presetSettings(brush: Brush, groups: readonly PresetGroup[]): Pa
  */
 export function presetChanges(preset: BrushPreset, brush: Brush, skip: readonly (keyof Brush)[] = []): Partial<Brush> {
   const changes: Partial<Brush> = {};
+  const editableNib = brush.engine?.id === 'ribbon' && preset.settings.engine?.id === 'ribbon';
   for (const key of Object.keys(preset.settings) as (keyof Brush)[]) {
-    if (fixedKeys.has(key) || skip.includes(key) || sameValue(brush[key], preset.settings[key])) {
+    if (
+      key === 'tool' ||
+      (key === 'engine' && !editableNib) ||
+      skip.includes(key) ||
+      sameValue(brush[key], preset.settings[key])
+    ) {
       continue;
     }
 
@@ -113,6 +119,12 @@ export function applyPreset(
   }
 
   next.engine = preset.settings.engine;
+  if (next.engine?.id === 'ribbon' && changes.engine?.id === 'ribbon') {
+    const nib = ribbonSettings.safeParse(changes.engine.settings);
+    if (nib.success) {
+      next.engine = ribbonBrush.select(nib.data);
+    }
+  }
   next.tool = preset.settings.tool ?? 'brush';
   return next;
 }
@@ -132,21 +144,21 @@ export function presetErases(preset: Pick<BrushPreset, 'settings'>) {
 
 /** Presets that ship with Paint, before the user's own presets. */
 export const builtInPresets: readonly BrushPreset[] = [
-  readRoundPreset({
+  readNativePreset({
     id: 'builtin:soft-round',
     name: 'Soft round',
     settings: presetSettings(defaultBrush(), defaultPresetGroups),
     resourceIds: [],
     builtIn: true
   }),
-  readRoundPreset({
+  readNativePreset({
     id: 'builtin:eraser',
     name: 'Eraser',
     settings: presetSettings({ ...defaultBrush(), tool: 'eraser' }, defaultPresetGroups),
     resourceIds: [],
     builtIn: true
   }),
-  {
+  readNativePreset({
     id: 'builtin:ribbon',
     name: 'Ribbon ink',
     settings: presetSettings(
@@ -158,11 +170,8 @@ export const builtInPresets: readonly BrushPreset[] = [
     ),
     resourceIds: [],
     builtIn: true
-  }
+  })
 ];
-
-/** Tip identity, replaced only by choosing another preset. */
-const fixedKeys = new Set<keyof Brush>(['engine', 'tool']);
 
 /** Structural equality of brush setting values: primitives, arrays and plain objects such as stroke settings. */
 function sameValue(left: unknown, right: unknown): boolean {

@@ -7,7 +7,7 @@ import { syncAbrPreset } from './abrHost';
 import { builtInPresets, type BrushPreset } from './brushPresets';
 import type { BrushStorage, StoredPreset } from './createBrushStorage';
 import { roundFamily, writeSettings } from './documentSettings';
-import { legacySampledId, readRoundPreset, restoreSampledProjection } from './nativeDocument';
+import { legacySampledId, readNativePreset, restoreSampledProjection } from './nativeDocument';
 import { linearCoveragePrefix, paintSampledCoverage } from './sampledCoverage';
 
 /**
@@ -267,7 +267,7 @@ export function createBrushLibrary(options: {
   }
 
   function preparePreset<T extends BrushPreset>(preset: T, saveHost = false): T {
-    if (!isRound(preset)) {
+    if (!isNative(preset)) {
       // A round brush's document keeps Paint's settings in its own sections, where its round renderer reads them.
       const round = saveHost && preset.abrDocument && roundFamily(parseDocument(preset.abrDocument, brushSchema));
       const synced = syncAbrPreset(preset, saveHost && !round);
@@ -280,7 +280,7 @@ export function createBrushLibrary(options: {
       return next;
     }
     try {
-      return readRoundPreset(preset);
+      return readNativePreset(preset);
     } catch (cause) {
       reportConversion(preset, cause);
       const fallback = { ...preset };
@@ -306,7 +306,7 @@ export function createBrushLibrary(options: {
     }
     if (record.nativeDocument) {
       try {
-        remember(readRoundPreset(record, record.nativeDocument));
+        remember(readNativePreset(record, record.nativeDocument));
       } catch (cause) {
         reportConversion(record, cause);
         const fallback = { ...record };
@@ -320,7 +320,7 @@ export function createBrushLibrary(options: {
     }
     if (
       record.abrSource ||
-      isRound(record) ||
+      isNative(record) ||
       record.settings.engine?.id === 'abr' ||
       record.settings.engine?.id === legacySampledId
     ) {
@@ -371,7 +371,7 @@ export function createBrushLibrary(options: {
         delete converted.unavailable;
         resources = item.resources;
       } else {
-        converted = readRoundPreset(record);
+        converted = readNativePreset(record);
       }
       if (removed.has(record.id) || latestKnown().has(record.id)) {
         return;
@@ -505,6 +505,10 @@ function createImageCache(budget: number) {
   }
 }
 
-function isRound(preset: BrushPreset) {
-  return !preset.abrSource && !preset.abrDocument && (!preset.settings.engine || preset.settings.engine.id === 'round');
+function isNative(preset: BrushPreset) {
+  return (
+    !preset.abrSource &&
+    !preset.abrDocument &&
+    (!preset.settings.engine || ['round', 'ribbon'].includes(preset.settings.engine.id))
+  );
 }

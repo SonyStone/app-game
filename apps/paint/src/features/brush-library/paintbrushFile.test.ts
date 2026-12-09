@@ -1,4 +1,6 @@
-import { createStrokeSampler, defaultBrush } from '@app-game/paint-core/brush';
+import { createRibbonSampler } from '@app-game/paint-core/composition/ribbonGeometry';
+import { ribbonSettings } from '@app-game/paint-core/composition/ribbonBrushEngine';
+import { createStrokeSampler, defaultBrush, type Brush } from '@app-game/paint-core/brush';
 import { readArchive, writeArchive } from '@app-game/paint-core/paintbrush/archive';
 import { brushSchema, parseDocument, patch } from '@app-game/paint-core/paintbrush/document';
 import 'fake-indexeddb/auto';
@@ -25,7 +27,7 @@ it('matches the built-in soft round fixture exactly', () => {
 });
 
 it.each([
-  ...builtInPresets.filter((preset) => !!preset.nativeDocument),
+  ...builtInPresets,
   {
     id: 'user',
     name: 'Fine',
@@ -42,13 +44,17 @@ it.each([
   }
   const host = { ...defaultBrush(), color: '#77aacc', opacity: 0.72 };
   const resolved = await resolveDocument(archive.brushes[0]!.view, archive.assets, host);
-  expect(resolved.path).toBe('round');
+  expect(resolved.path).toBe(preset.settings.engine?.id ?? 'round');
   if (!resolved.brush) {
     throw new Error(resolved.reasons.join(', '));
   }
   expect(resolved.settings).toEqual(preset.settings);
-  const before = createStrokeSampler(applyPreset(host, preset));
-  const after = createStrokeSampler(resolved.brush);
+  const sample = (brush: Brush) =>
+    brush.engine?.id === 'ribbon'
+      ? createRibbonSampler(brush, ribbonSettings.parse(brush.engine.settings))
+      : createStrokeSampler(brush);
+  const before = sample(applyPreset(host, preset));
+  const after = sample(resolved.brush);
   const samples = Array.from({ length: 5 }, (_, i) => ({ x: i * 5, y: i, pressure: 0.04 + i * 0.01, time: i * 10 }));
   expect(after.add(samples.slice(0, 1)).concat(after.add(samples.slice(1, 3)))).toEqual(
     before.add(samples.slice(0, 3))

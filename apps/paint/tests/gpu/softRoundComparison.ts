@@ -87,7 +87,9 @@ export async function compareSoftRound(report: (message: string) => void) {
       }
     }
     const legacy = softRoundCandidate();
-    for (const preset of builtInPresets.filter((preset) => !!preset.nativeDocument)) {
+    for (const preset of builtInPresets.filter(
+      (preset) => !preset.settings.engine || preset.settings.engine.id === 'round'
+    )) {
       for (const mode of ['studio', 'none', 'normal', 'smooth', 'stabilizer'] as const) {
         for (const prediction of [false, true]) {
           const label = [preset.name, mode, prediction ? 'predicted' : 'real'].join(' ');

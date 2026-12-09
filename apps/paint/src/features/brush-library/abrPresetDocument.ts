@@ -127,7 +127,7 @@ export async function resolveAbrText(text: string, images: readonly BrushResourc
 export async function resolveDraft(text: string, images: readonly BrushResource[]) {
   const document = parseDocument(text, brushSchema);
   const slot = chooseRenderPath(document);
-  if (slot.path === 'round') {
+  if (slot.path !== 'abr') {
     // Keep editable slot settings sparse. The studio recipe resolves live controls at pen-down.
     return { engine: slot.settings.engine, resources: [] };
   }

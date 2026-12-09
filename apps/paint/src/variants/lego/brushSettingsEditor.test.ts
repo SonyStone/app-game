@@ -95,6 +95,30 @@ async function rendered(s: ReturnType<typeof open>) {
   };
 }
 
+it('edits both ribbon nib controls and preserves them in a saved and exported copy', async () => {
+  const s = open(crypto.randomUUID());
+  await s.tools.loaded;
+  s.tools.selectPreset('builtin:ribbon', 'brush');
+  flush();
+  const checkpoint = s.editor.checkpoint();
+  expect(row(s, 'ribbon-nib-angle')).toBe(-35);
+  expect(row(s, 'ribbon-nib-aspect')).toBe(15);
+  await studio(s, 'ribbon-nib-angle', 71);
+  await studio(s, 'ribbon-nib-aspect', 6);
+  const selection = { id: 'ribbon', settings: { nibAngle: 71, nibAspect: 0.06 } };
+  expect((await rendered(s)).brush.engine).toEqual(selection);
+  s.tools.selectPreset('builtin:soft-round', 'brush');
+  s.tools.selectPreset('builtin:ribbon', 'brush');
+  flush();
+  expect(s.tools.brush().engine).toEqual(selection);
+  expect(await s.editor.saveAs('Fine ribbon', checkpoint)).toBe(true);
+  const copy = s.library.find(s.tools.preset())!;
+  expect(copy.settings.engine).toEqual(selection);
+  const target = open(crypto.randomUUID());
+  expect(await importPaintbrush(await exportPaintbrush(copy, []), target.library)).toEqual([]);
+  expect(target.library.find(copy.id)?.settings.engine).toEqual(selection);
+});
+
 it('keeps the shared settings of a round brush and a Photoshop preset as one value in the studio, on the board and for the renderer', async () => {
   const s = open(crypto.randomUUID());
   await s.tools.loaded;
