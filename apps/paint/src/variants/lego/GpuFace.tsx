@@ -66,7 +66,13 @@ export function createFaceBoard(session: Pick<PaintSession, 'canvas' | 'size' | 
     observeSource(canvas, receive, size) {
       return untrack(session.engine.mode) === 'main'
         ? observeMainCanvas(canvas, receive, size, () => untrack(() => {
+          // The connection drops commands while it switches; report that so the overview asks again later.
+          if (session.engine.switching()) {
+            return false;
+          }
+
           session.engine.send({ type: 'view', camera: session.camera.current(), size: session.size(), dpr: devicePixelRatio });
+          return true;
         }))
         : { stop: observeWorkerCanvas(canvas, receive) };
     }

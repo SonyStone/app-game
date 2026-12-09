@@ -5,12 +5,18 @@ import { observePaintCanvas, paintCanvasVersion } from '../engine/paintCanvasUpd
 /**
  * Samples before the main canvas's swapchain expires. Replays the cache on attach and requests a frame if stale
  * or empty. If a burst ends on a skipped present, requests one more frame after the burst.
+ *
+ * `requestFrame` returns `false` when the engine could not take the request (for example while it switches); the
+ * request is then retried after another interval. A failed capture retries once per failure streak, so a canvas that
+ * cannot be sampled never turns into steady engine traffic. Known lag: after pen-up the renderer holds its preview
+ * while pages refine and a same-camera redraw does not present, so the overview can trail the canvas by up to one
+ * interval until refinement presents.
  */
 export function observeMainCanvas(
   source: HTMLCanvasElement,
   receive: (frame: HTMLCanvasElement) => void,
   size: () => ViewSize,
-  requestFrame: () => void
+  requestFrame: () => boolean
 ) {
   let sample = mainSamples.get(source);
   if (!sample) {
@@ -26,6 +32,8 @@ export function observeMainCanvas(
 
   const cached = sample;
   let cancelFrameRequest: (() => void) | undefined;
+  /** Whether the current streak of failed captures already asked for one more frame. */
+  let retriedFailure = false;
   const unsubscribe = observePaintCanvas(source, onPresent);
   if (cached.version !== undefined) {
     receive(cached.canvas);
@@ -33,7 +41,9 @@ export function observeMainCanvas(
 
   if (cached.version !== paintCanvasVersion(source) || needsResize()) {
     if (performance.now() >= cached.nextCapture) {
-      requestFrame();
+      if (!requestFrame()) {
+        scheduleFrame();
+      }
     } else {
       scheduleFrame();
     }
@@ -62,7 +72,14 @@ export function observeMainCanvas(
     cancelFrameRequest = undefined;
     cached.nextCapture = now + overviewInterval;
     if (capture(source, cached, version, sampleDimensions(source, size()))) {
+      retriedFailure = false;
       receive(cached.canvas);
+      return;
+    }
+
+    if (!retriedFailure) {
+      retriedFailure = true;
+      scheduleFrame();
     }
   }
 
@@ -71,7 +88,9 @@ export function observeMainCanvas(
     cancelFrameRequest?.();
     cancelFrameRequest = makeTimer(() => {
       cancelFrameRequest = undefined;
-      requestFrame();
+      if (!requestFrame()) {
+        scheduleFrame();
+      }
     }, Math.ceil(overviewInterval), setTimeout);
   }
 
