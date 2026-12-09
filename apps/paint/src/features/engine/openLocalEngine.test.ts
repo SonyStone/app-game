@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { openLocalEngine } from './openLocalEngine';
 import * as canvasUpdates from '../../shared/paintCanvasUpdates';
-import type { createStudioRuntime } from './StudioApplication';
+import type { createStudioRuntime } from './studioRuntime';
 
 const runtime = vi.hoisted(() => ({
   failStart: false,
@@ -10,7 +10,7 @@ const runtime = vi.hoisted(() => ({
   emit: undefined as ((event: unknown) => void) | undefined,
   present: undefined as Parameters<typeof createStudioRuntime>[2]
 }));
-vi.mock('./StudioApplication', () => ({
+vi.mock('./studioRuntime', () => ({
   createStudioRuntime: (post: (event: unknown) => void, _close: () => void, onPresent: typeof runtime.present) => {
     if (runtime.failStart) {
       throw new Error('No adapter');

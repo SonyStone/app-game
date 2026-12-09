@@ -1,4 +1,3 @@
-import { makeTimer } from '@solid-primitives/timer';
 import { attempt } from '../asyncResult';
 import type { Brush, Sample } from '../brush';
 import type { BrushEngine, BrushSession, PaintModules } from '../composition/contracts';
@@ -29,7 +28,7 @@ type StrokeDependencies = {
 
 /** Owns input batching and the pinned engine, processor and resources for each active stroke. */
 export function createStrokeService(
-  { document, modules, post, enqueue, lifetime, failure, onCleanup, transactions }: RuntimeContext,
+  { document, modules, post, enqueue, lifetime, failure, onCleanup, transactions, clock }: RuntimeContext,
   { viewport, storage, selection, featureData, resources, debugEnabled }: StrokeDependencies
 ) {
   const { draw, scheduleDraw } = viewport;
@@ -48,9 +47,9 @@ export function createStrokeService(
   let pendingReplace: Command<'replace-stroke'> | undefined;
   let pendingSamples: Command<'samples'> | undefined;
   let prediction: readonly Sample[] = [];
-  let clearIdle: (() => void) | undefined;
+  let idleTimer: ReturnType<typeof clock.setTimeout> | undefined;
   let idleGeneration = 0;
-  let presentedAt = performance.now();
+  let presentedAt = clock.now();
   let oldestInputTime: number | undefined;
   let processedInputTime: number | undefined;
   let receivedInputTime: number | undefined;
@@ -65,7 +64,7 @@ export function createStrokeService(
     /** Releases the decoded brush cache after the stroke and renderer have released their pins. */
     disposeResources() { resources.dispose(); },
     setAdaptiveQuality(command: Command<'adaptive-quality'>) { adaptiveQuality = command.enabled; },
-    didPresent() { presentedAt = performance.now(); }
+    didPresent() { presentedAt = clock.now(); }
   }
 
   /** Coalesces consecutive waiting input packets without dropping real samples or crossing a queued command. */
@@ -119,7 +118,7 @@ export function createStrokeService(
 
   /** One pointer segment may contain hundreds of dabs. Present between whole dabs without re-entering the queue. */
   async function paintProgress() {
-    if (strokeSession && !replacing && lifetime.active && !viewport.lost && performance.now() - presentedAt >= progressFrameInterval) {
+    if (strokeSession && !replacing && lifetime.active && !viewport.lost && clock.now() - presentedAt >= progressFrameInterval) {
       await draw();
     }
   }
@@ -389,8 +388,8 @@ export function createStrokeService(
 
   function stopIdle() {
     idleGeneration++;
-    clearIdle?.();
-    clearIdle = undefined;
+    clock.clearTimeout(idleTimer);
+    idleTimer = undefined;
   }
 
   /**
@@ -422,15 +421,15 @@ export function createStrokeService(
     try {
       // Backpressure can merge many pointer packets. Present progress between
       // bounded chunks instead of hiding the whole stroke until that backlog ends.
-      presentedAt = performance.now();
+      presentedAt = clock.now();
       for (let offset = 0; offset < samples.length; offset += 16) {
         oldestInputTime ??= samples[offset]?.time;
         await strokeSession?.add(samples.slice(offset, offset + 16));
         processedInputTime = samples[Math.min(samples.length, offset + 16) - 1]?.time;
-        if (!replacing && offset + 16 < samples.length && performance.now() - presentedAt >= progressFrameInterval) {
+        if (!replacing && offset + 16 < samples.length && clock.now() - presentedAt >= progressFrameInterval) {
           strokeSession?.preview(liveTail);
           await draw();
-          presentedAt = performance.now();
+          presentedAt = clock.now();
         }
       }
       strokeSession?.preview(liveTail);
@@ -442,39 +441,35 @@ export function createStrokeService(
   }
 
   /** At most one idle operation is queued. Input/end invalidates even a timer already waiting in the GPU queue. */
-  function scheduleIdle(previousTime = performance.now()) {
+  function scheduleIdle(previousTime = clock.now()) {
     const session = strokeSession;
     if (!session?.idle || strokeReplaced || !lifetime.active || viewport.lost) {
       return;
     }
     const generation = idleGeneration;
-    clearIdle = makeTimer(
-      () => {
-        clearIdle = undefined;
-        enqueue(async () => {
+    idleTimer = clock.setTimeout(() => {
+      idleTimer = undefined;
+      enqueue(async () => {
+        if (generation !== idleGeneration || strokeSession !== session || viewport.lost) {
+          return;
+        }
+        const now = clock.now();
+        try {
+          if (!(await session.idle!(now - previousTime))) {
+            return;
+          }
           if (generation !== idleGeneration || strokeSession !== session || viewport.lost) {
             return;
           }
-          const now = performance.now();
-          try {
-            if (!(await session.idle!(now - previousTime))) {
-              return;
-            }
-            if (generation !== idleGeneration || strokeSession !== session || viewport.lost) {
-              return;
-            }
-            session.preview(liveTail);
-            await draw();
-            scheduleIdle(now);
-          } catch (error) {
-            await transactions.interrupt('stroke-failed');
-            throw error;
-          }
-        });
-      },
-      16,
-      setTimeout
-    );
+          session.preview(liveTail);
+          await draw();
+          scheduleIdle(now);
+        } catch (error) {
+          await transactions.interrupt('stroke-failed');
+          throw error;
+        }
+      });
+    }, 16);
   }
 
   /**

@@ -41,11 +41,6 @@ export function DocumentFeatures(props: {
   edits?: readonly DocumentEdit[];
   children?: Element;
 }) {
-  for (const list of [props.features ?? [], props.edits ?? [], props.observers ?? []]) {
-    const ids = list.map((module) => module.id);
-    if (new Set(ids).size !== ids.length) throw new Error('Document feature and edit IDs must be unique.');
-  }
-
   return createComponent(FeaturesContext, {
     get value() {
       return { observers: props.observers, features: props.features ?? [], edits: props.edits ?? [] };
@@ -68,8 +63,8 @@ export function PaintRuntime(props: RuntimeBinding & { children?: Element }) {
     ...useResourcesFactory(),
     ...useContext(FeaturesContext)
   });
-  props.ready(runtime);
   onCleanup(() => runtime.terminate());
+  props.ready(runtime);
   return createComponent(RuntimeContext, {
     value: runtime,
     get children() {

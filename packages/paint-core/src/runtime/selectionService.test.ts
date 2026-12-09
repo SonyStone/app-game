@@ -8,6 +8,7 @@ import * as selectionPixels from '../selection';
 import { areaSelection, emptySelection, summarizeSelection, type SelectionPreview } from '../selectionMask';
 import { TILE_BYTES } from '../tilePixels';
 import { createSelectionService } from './selectionService';
+import { systemClock } from './context';
 import { createEditTransactions } from './transactions';
 
 afterEach(() => {
@@ -102,7 +103,7 @@ async function start() {
   const transactions = createEditTransactions({ revision: () => document.revision, post: receipt });
   const { selection, dispose } = createRoot((dispose) => ({
     dispose,
-    selection: createSelectionService({ document, post, onCleanup, transactions }, {
+    selection: createSelectionService({ document, post, onCleanup, transactions, clock: systemClock }, {
       viewport: { renderer, lost: false, scheduleDraw },
       storage: {
         requireStore: () => store,

@@ -6,6 +6,7 @@ import type { PaintStorage } from '../composition/contracts';
 import { createMemoryStorage } from '../composition/memoryStorage';
 import { createDocument } from '../document';
 import { snapshotDocument } from '../storage';
+import { systemClock } from './context';
 import { createStorageService } from './storageService';
 import { createEditTransactions } from './transactions';
 
@@ -178,6 +179,7 @@ async function start(options: { isDrawing?: () => boolean } = {}) {
       document,
       transactions: createEditTransactions({ revision: () => document.revision, post: vi.fn() }),
       onCleanup,
+      clock: systemClock,
       post,
       enqueue: (action) => { void queue.run(action); },
       background: async (action) => { await action(); }

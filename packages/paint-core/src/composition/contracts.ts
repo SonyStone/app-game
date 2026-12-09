@@ -1,6 +1,6 @@
 import type { ObserverCommand, ObserverEvent } from '../protocol';
 import type { Brush, Sample } from '../brush';
-import type { Camera } from '../camera';
+import type { Camera, ViewSize } from '../camera';
 import type { createDocument, Layer, TileChange } from '../document';
 import type { createPaintRenderer } from '../gpu/renderer';
 import type { StrokeProcessor, StrokeProcessorFactory } from '../strokeProcessors';
@@ -97,6 +97,24 @@ export type PaintModules = {
   observers?: readonly DocumentObserver[];
   /** Pixel edits of feature modules, such as a bucket fill; see `defineDocumentEdit`. */
   edits: readonly DocumentEdit[];
+};
+
+/** Checks each module namespace before any runtime resources are opened. */
+export function validatePaintModules(modules: Pick<PaintModules, 'features' | 'edits' | 'observers'>) {
+  for (const list of [modules.features, modules.edits, modules.observers ?? []]) {
+    const ids = list.map((module) => module.id);
+    if (new Set(ids).size !== ids.length) {
+      throw new Error('Document feature and edit IDs must be unique.');
+    }
+  }
+}
+
+/** Presentation target at the time it is assigned. The runtime snapshots its camera and size. */
+export type CanvasTargetValue = {
+  canvas: HTMLCanvasElement | OffscreenCanvas;
+  camera: Camera;
+  size: ViewSize;
+  dpr: number;
 };
 
 /** Derived document views run between edits, without writing history or checkpoints. */

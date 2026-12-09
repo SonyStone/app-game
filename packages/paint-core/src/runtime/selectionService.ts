@@ -15,7 +15,7 @@ type SelectionDependencies = {
 
 /** Owns selection and clipboard state, pixel edits and the marching-ants timer. */
 export function createSelectionService(
-  { document, post, onCleanup, transactions }: Pick<RuntimeContext, 'document' | 'post' | 'onCleanup' | 'transactions'>,
+  { document, post, onCleanup, transactions, clock }: Pick<RuntimeContext, 'document' | 'post' | 'onCleanup' | 'transactions' | 'clock'>,
   { viewport, storage }: SelectionDependencies
 ) {
   let clipboard: SelectionPixels | undefined;
@@ -23,7 +23,7 @@ export function createSelectionService(
   let selection: SelectionMask = emptySelection;
   let selectionPreview: SelectionPreview | undefined;
   let selectionAnimate = true;
-  let selectionTimer: ReturnType<typeof setTimeout> | undefined;
+  let selectionTimer: ReturnType<typeof clock.setTimeout> | undefined;
 
   onCleanup(stopAnimation);
 
@@ -53,12 +53,12 @@ export function createSelectionService(
   function framePresented(renderer: PaintRenderer | undefined, lost: boolean) {
     stopAnimation();
     if (renderer?.showsSelection() && selectionAnimate && !lost) {
-      selectionTimer = setTimeout(viewport.scheduleDraw, 33);
+      selectionTimer = clock.setTimeout(viewport.scheduleDraw, 33);
     }
   }
 
   function stopAnimation() {
-    clearTimeout(selectionTimer);
+    clock.clearTimeout(selectionTimer);
   }
 
   /** Replaces the selection, outlines it and tells the editor. */

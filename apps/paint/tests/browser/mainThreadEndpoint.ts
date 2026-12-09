@@ -1,6 +1,6 @@
 import { attempt } from '@app-game/paint-core/asyncResult';
 import type { PaintEvent, PaintRuntimeCommand } from '@app-game/paint-core/protocol';
-import type { createStudioRuntime } from '../../src/features/engine/StudioApplication';
+import type { createStudioRuntime } from '../../src/features/engine/studioRuntime';
 
 /**
  * Worker-shaped message surface used by the browser checks, so one harness drives both execution modes. The editor
@@ -40,7 +40,7 @@ export function createMainThreadEndpoint(): PaintEndpoint {
     }
   };
   void attempt(async () => {
-    const { createStudioRuntime } = await import('../../src/features/engine/StudioApplication');
+    const { createStudioRuntime } = await import('../../src/features/engine/studioRuntime');
     if (closed) return;
     runtime = createStudioRuntime(
       (event) => {
