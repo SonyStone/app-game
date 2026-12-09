@@ -144,7 +144,14 @@ export function createPaintBridge(options) {
         settled = true;
         clearTimeout(openTimer);
         opening = undefined;
-        reject(new Error(refusedUpgrade(event) ? credentialRejected(httpUrl) : devServerUnreachable(httpUrl)));
+        const refused = refusedUpgrade(event);
+        reject(new Error(
+          refused === 401
+            ? credentialRejected(httpUrl)
+            : refused === 403
+              ? `Paint dev server at ${httpUrl} refused the DevTools connection: only loopback clients may connect`
+              : devServerUnreachable(httpUrl)
+        ));
       };
       openTimer = setTimeout(fail, openTimeoutMs);
       ws.addEventListener('error', fail);
@@ -250,15 +257,17 @@ export function createPaintBridge(options) {
 }
 
 /**
- * Whether a WebSocket error event reports the bridge refusing the upgrade (HTTP 401 or 403): the server is up but the
- * credential does not match it, as after a restart that replaced the token file.
+ * The HTTP status with which the bridge refused the upgrade, from a WebSocket error event: 401 when the credential does
+ * not match the server (as after a restart that replaced the token file), 403 for a peer that is not loopback.
  *
  * @param {unknown} event
+ * @returns {401 | 403 | undefined}
  */
 function refusedUpgrade(event) {
   const error = /** @type {{ message?: unknown, error?: { message?: unknown } } | undefined} */ (event);
   const message = String(error?.error?.message ?? error?.message ?? '');
-  return /Unexpected server response: 40[13]\b/.test(message);
+  const status = /Unexpected server response: (40[13])\b/.exec(message)?.[1];
+  return status === '401' ? 401 : status === '403' ? 403 : undefined;
 }
 
 /** @param {string} url */

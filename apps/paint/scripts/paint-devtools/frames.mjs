@@ -3,7 +3,7 @@
  * A client that sends LSP `Content-Length` headers, including Cursor and Claude
  * Desktop, is answered in that framing.
  *
- * A frame is at most 64 MiB, counted before the bytes are decoded. An NDJSON
+ * A frame is at most 64 MiB, counted before the bytes are decoded and including the spaces that precede it. An NDJSON
  * line longer than that, and a `Content-Length` whose value is above it, produce
  * an error frame. The decoder then discards exactly that frame: the line through
  * its newline, or the declared body. Leading zeros on `Content-Length` are not
@@ -61,6 +61,8 @@ export function createFrameDecoder() {
           break;
         }
 
+        // The skipped spaces belonged to this frame, whichever framing it used.
+        leading = 0;
         frames.push(frame);
       }
 
@@ -84,7 +86,6 @@ export function createFrameDecoder() {
       const header = headerNameMatch(buffer);
 
       if (header === 'exact') {
-        leading = 0;
         return takeContentLength();
       }
 
@@ -154,7 +155,7 @@ export function createFrameDecoder() {
     // The header name matched, but this line uses LF only. Treat it as NDJSON
     // so a malformed line cannot wait forever for a blank CRLF line.
     if (newline >= 0 && (separator < 0 || newline < separator) && !buffer.subarray(0, newline).includes(0x0d)) {
-      if (newline > maxFrameBytes) {
+      if (newline + leading > maxFrameBytes) {
         buffer = buffer.subarray(newline + 1);
         return oversizedLine();
       }
@@ -163,14 +164,14 @@ export function createFrameDecoder() {
     }
 
     if (separator < 0) {
-      if (buffer.length > maxFrameBytes) {
+      if (buffer.length + leading > maxFrameBytes) {
         return stopStream('Paint DevTools frame exceeded 64MB.');
       }
 
       return null;
     }
 
-    if (separator > maxFrameBytes) {
+    if (separator + leading > maxFrameBytes) {
       return stopStream('Paint DevTools frame exceeded 64MB.');
     }
 
