@@ -4,8 +4,9 @@ import {
   pixelFrameOverheadBytes,
   pixelRectFits
 } from '../../../scripts/paint-devtools/limits.mjs';
-import type { PaintDebugApi, PaintDebugState } from './paintDebug';
 import { paintDevtoolsSocketPath } from './devtoolsPath';
+import { observePaintBreadcrumbs, recentPaintBreadcrumbs } from './paintBreadcrumbs';
+import type { PaintDebugApi, PaintDebugState } from './paintDebug';
 
 /**
  * Forwards DevTools bridge calls to `window.__paintDebug`.
@@ -16,10 +17,12 @@ import { paintDevtoolsSocketPath } from './devtoolsPath';
 const devtoolsMethods = [
   'getState',
   'getTelemetry',
+  'getRenderGraph',
   'waitSettled',
   'getDocumentHash',
   'getLayerTileHashes',
   'readPresentedPixels',
+  'readComposedPixels',
   'readLayerPixels',
   'inspectPixel',
   'getTrace',
@@ -29,6 +32,7 @@ const devtoolsMethods = [
   'replayRecording',
   'injectFault',
   'exportPaintFile',
+  'exportPaintFileWithHash',
   'loadPaintFile',
   'executionMode',
   'listOperators',
@@ -113,6 +117,7 @@ export function connectPaintDevtools() {
   host.paintDevtoolsConnector?.stop();
 
   let socket: WebSocket | undefined;
+  let registered: WebSocket | undefined;
   let generation = 0;
   let attempt = 0;
   let stopped = false;
@@ -121,12 +126,9 @@ export function connectPaintDevtools() {
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   let watchTimer: ReturnType<typeof setInterval> | undefined;
 
-  const onVisible = () => {
-    if (document.visibilityState === 'visible') {
-      announce();
-    }
-  };
-  const onFocus = () => announce();
+  const onMetadataChange = () => announce();
+  const stopBreadcrumbs = observePaintBreadcrumbs((events) => forwardBreadcrumbs(events));
+  let lastAnnouncement = 0;
 
   const stop = () => {
     stopped = true;
@@ -144,8 +146,10 @@ export function connectPaintDevtools() {
     }
 
     unlisten();
+    stopBreadcrumbs();
     socket?.close();
     socket = undefined;
+    registered = undefined;
   };
 
   host.paintDevtoolsConnector = { stop, sessionId };
@@ -179,8 +183,7 @@ export function connectPaintDevtools() {
       send(opened, {
         type: 'tab.hello',
         sessionId,
-        url: location.href,
-        title: document.title
+        ...metadata()
       });
     });
     opened.addEventListener('message', (event) => {
@@ -199,16 +202,33 @@ export function connectPaintDevtools() {
         return;
       }
 
+      registered = undefined;
       scheduleReconnect();
     });
   }
 
   function announce() {
-    if (!socket || socket.readyState !== WebSocket.OPEN) {
+    if (!registered) {
       return;
     }
 
-    send(socket, { type: 'tab.active', url: location.href, title: document.title });
+    lastAnnouncement = Date.now();
+    send(registered, { type: 'tab.active', ...metadata() });
+  }
+
+  function metadata() {
+    return {
+      url: location.href.slice(0, 2_000),
+      title: document.title.slice(0, 500),
+      visibility: document.visibilityState,
+      executionMode: window.__paintDebug?.executionMode?.()
+    };
+  }
+
+  function forwardBreadcrumbs(events: ReturnType<typeof recentPaintBreadcrumbs>) {
+    if (registered && events.length && (registered.bufferedAmount ?? 0) < 1024 * 1024) {
+      send(registered, { type: 'tab.breadcrumbs', events });
+    }
   }
 
   async function respond(opened: WebSocket, data: unknown) {
@@ -220,8 +240,15 @@ export function connectPaintDevtools() {
       return;
     }
 
+    if (stopped || socket !== opened || opened.readyState !== WebSocket.OPEN) {
+      return;
+    }
+
     if (message && typeof message === 'object' && !Array.isArray(message) && (message as { type?: unknown }).type === 'bridge.registered') {
       attempt = 0;
+      registered = opened;
+      lastAnnouncement = Date.now();
+      forwardBreadcrumbs(recentPaintBreadcrumbs());
       return;
     }
 
@@ -278,6 +305,11 @@ export function connectPaintDevtools() {
       unlisten();
       socket?.close();
       socket = undefined;
+      registered = undefined;
+    }
+
+    if (present && Date.now() - lastAnnouncement >= 5_000) {
+      announce();
     }
   }
 
@@ -287,8 +319,8 @@ export function connectPaintDevtools() {
     }
 
     listening = true;
-    document.addEventListener('visibilitychange', onVisible);
-    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onMetadataChange);
+    window.addEventListener('focus', onMetadataChange);
   }
 
   function unlisten() {
@@ -297,8 +329,8 @@ export function connectPaintDevtools() {
     }
 
     listening = false;
-    document.removeEventListener('visibilitychange', onVisible);
-    window.removeEventListener('focus', onFocus);
+    document.removeEventListener('visibilitychange', onMetadataChange);
+    window.removeEventListener('focus', onMetadataChange);
   }
 }
 

@@ -1,9 +1,9 @@
-import { maxBridgeTimeoutMs } from '../../../scripts/paint-devtools/limits.mjs';
+import { breadcrumbCapacity, maxBridgeTimeoutMs } from '../../../scripts/paint-devtools/limits.mjs';
+import type { PaintBreadcrumb } from './paintBreadcrumbs';
 
 /**
  * Pairs Paint browser tabs with DevTools clients on one WebSocket endpoint.
- * Clients address a tab by `sessionId` or, when they omit it, reach the tab
- * that most recently connected or reported activity.
+ * Clients address a tab by `sessionId`, which can be omitted for a single connected tab.
  *
  * The role is fixed by {@link DevtoolsRouter.bind} at upgrade time and does not
  * change. `client.*` frames require the client role. `tab.*` frames require the
@@ -25,8 +25,11 @@ export type DevtoolsSession = {
   sessionId: string;
   url: string;
   title: string;
-  /** True for the tab a call reaches when it does not name a session. */
-  active: boolean;
+  visibility?: 'visible' | 'hidden';
+  executionMode?: 'main' | 'worker';
+  /** Server wall-clock time, in milliseconds since the Unix epoch. */
+  connectedAt: number;
+  lastSeen: number;
 };
 
 /** Cancels a pending call timeout. */
@@ -54,7 +57,7 @@ export type DevtoolsRouter = {
    */
   bind(peer: DevtoolsPeer, role: 'client' | 'tab'): void;
   disconnect(peer: DevtoolsPeer): void;
-  /** Connected tabs, most recently active first. */
+  /** Connected tabs, in connection order. */
   sessions(): DevtoolsSession[];
 };
 
@@ -70,9 +73,9 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
   const roles = new WeakMap<DevtoolsPeer, Role>();
   const sessionsByPeer = new WeakMap<DevtoolsPeer, string>();
   const retired = new WeakSet<DevtoolsPeer>();
+  const clients = new Set<DevtoolsPeer>();
   const tabs = new Map<string, TabRecord>();
   const pending = new Map<string, PendingCall>();
-  let activity = 0;
   let sequence = 0;
 
   return { receive, bind, disconnect, sessions };
@@ -126,6 +129,10 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
     }
 
     if (message.type === 'client.hello') {
+      clients.add(peer);
+      for (const tab of tabs.values()) {
+        reply(peer, breadcrumbMessage(tab, tab.breadcrumbs, true));
+      }
       return;
     }
 
@@ -139,6 +146,11 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
       return;
     }
 
+    if (role.kind === 'tab' && message.type === 'tab.breadcrumbs') {
+      acceptBreadcrumbs(peer, message.events);
+      return;
+    }
+
     if (role.kind === 'client' && message.type === 'client.sessions') {
       const id = readId(message.id);
 
@@ -147,7 +159,14 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
         return;
       }
 
-      reply(peer, { type: 'bridge.sessions', id, sessions: sessions() });
+      const requested = message.sessionId;
+      const sessionId = readId(requested);
+      if (requested !== undefined && !sessionId) {
+        finishClient(peer, id, { ok: false, code: 'invalid-request', error: 'Invalid sessionId.' });
+        return;
+      }
+
+      reply(peer, { type: 'bridge.sessions', id, sessions: sessions().filter((tab) => !sessionId || tab.sessionId === sessionId) });
       return;
     }
 
@@ -181,6 +200,7 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
     }
 
     if (role.kind === 'client') {
+      clients.delete(peer);
       for (const [bridgeId, call] of pending) {
         if (call.client === peer) {
           call.timer.cancel();
@@ -199,19 +219,11 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
 
     tabs.delete(sessionId);
     failTab(peer, 'tab-disconnected', 'The Paint tab disconnected before answering.');
+    forgetBreadcrumbs(sessionId);
   }
 
   function sessions(): DevtoolsSession[] {
-    const activeId = newestTab()?.sessionId;
-
-    return [...tabs.values()]
-      .sort((left, right) => right.lastActive - left.lastActive)
-      .map((tab) => ({
-        sessionId: tab.sessionId,
-        url: tab.url,
-        title: tab.title,
-        active: tab.sessionId === activeId
-      }));
+    return [...tabs.values()].map(({ peer: _peer, breadcrumbs: _breadcrumbs, ...tab }) => tab);
   }
 
   function registerTab(peer: DevtoolsPeer, message: Record<string, unknown>) {
@@ -232,23 +244,23 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
       if (owned?.peer === peer) {
         tabs.delete(previousSession);
         failTab(peer, 'tab-reconnected', 'The Paint tab reconnected before answering.');
+        forgetBreadcrumbs(previousSession);
       }
     }
 
     const previous = tabs.get(sessionId);
 
     if (previous?.peer === peer) {
-      previous.url = url;
-      previous.title = title;
-      touch(previous);
+      noteActive(peer, message);
       registered(peer, sessionId);
       return;
     }
 
-    const record: TabRecord = { peer, sessionId, url, title, lastActive: 0 };
-    touch(record);
+    const now = Date.now();
+    const record: TabRecord = { peer, sessionId, url, title, connectedAt: now, lastSeen: now, breadcrumbs: [] };
     tabs.set(sessionId, record);
     sessionsByPeer.set(peer, sessionId);
+    noteActive(peer, message);
 
     if (previous) {
       retire(previous.peer);
@@ -256,14 +268,13 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
       previous.peer.close();
     }
 
+    broadcastBreadcrumbs(record, [], true);
     registered(peer, sessionId);
   }
 
   function noteActive(peer: DevtoolsPeer, message: Record<string, unknown>) {
-    const sessionId = sessionsByPeer.get(peer);
-    const tab = sessionId ? tabs.get(sessionId) : undefined;
-
-    if (!sessionId || !tab || tab.peer !== peer) {
+    const tab = tabFor(peer);
+    if (!tab) {
       return;
     }
 
@@ -288,7 +299,56 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
       tab.title = title;
     }
 
-    touch(tab);
+    if (message.visibility === 'hidden' || message.visibility === 'visible') {
+      tab.visibility = message.visibility;
+    }
+
+    if (message.executionMode === 'main' || message.executionMode === 'worker') {
+      tab.executionMode = message.executionMode;
+    }
+
+    tab.lastSeen = Date.now();
+  }
+
+  function acceptBreadcrumbs(peer: DevtoolsPeer, payload: unknown) {
+    const tab = tabFor(peer);
+    if (!tab || !Array.isArray(payload) || payload.length > breadcrumbCapacity) {
+      return;
+    }
+
+    let last = tab.breadcrumbs.at(-1)?.seq ?? 0;
+    const events: PaintBreadcrumb[] = [];
+    for (const value of payload) {
+      const event = readBreadcrumb(value);
+      if (event && event.seq > last) {
+        events.push(event);
+        last = event.seq;
+      }
+    }
+
+    if (events.length) {
+      tab.breadcrumbs = [...tab.breadcrumbs, ...events].slice(-breadcrumbCapacity);
+      tab.lastSeen = Date.now();
+      broadcastBreadcrumbs(tab, events);
+    }
+  }
+
+  function tabFor(peer: DevtoolsPeer) {
+    const id = sessionsByPeer.get(peer);
+    const tab = id ? tabs.get(id) : undefined;
+    return tab?.peer === peer ? tab : undefined;
+  }
+
+  function broadcastBreadcrumbs(tab: TabRecord, events: PaintBreadcrumb[], replace = false) {
+    for (const client of clients) {
+      reply(client, breadcrumbMessage(tab, events, replace));
+    }
+  }
+
+  function forgetBreadcrumbs(sessionId: string) {
+    for (const client of clients) {
+      reply(client, { type: 'bridge.tab-disconnected', sessionId });
+    }
   }
 
   function acceptCall(peer: DevtoolsPeer, message: Record<string, unknown>) {
@@ -320,13 +380,26 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
       }
     }
 
-    const tab = sessionId ? tabs.get(sessionId) : newestTab();
+    if (!sessionId && tabs.size > 1) {
+      finishClient(peer, id, {
+        ok: false, code: 'ambiguous-session', error: `Choose a sessionId: ${[...tabs.keys()].join(', ')}.`
+      });
+      return;
+    }
+
+    const tab = sessionId ? tabs.get(sessionId) : tabs.values().next().value;
 
     if (!tab) {
       const missing = sessionId
         ? { code: 'unknown-session', error: `No Paint tab "${sessionId}" is connected.` }
         : { code: 'no-tab', error: 'No Paint browser tab is connected.' };
       finishClient(peer, id, { ok: false, ...missing });
+      return;
+    }
+
+    reply(peer, { type: 'bridge.selected', id, sessionId: tab.sessionId });
+    if (method === 'getBreadcrumbs') {
+      finishClient(peer, id, { ok: true, result: { sessionId: tab.sessionId, breadcrumbs: tab.breadcrumbs } });
       return;
     }
 
@@ -348,6 +421,11 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
 
     if (!id || !call || call.tab !== peer) {
       return;
+    }
+
+    const tab = tabFor(peer);
+    if (tab) {
+      tab.lastSeen = Date.now();
     }
 
     if (message.ok === true) {
@@ -392,23 +470,6 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
     }
   }
 
-  function newestTab() {
-    let selected: TabRecord | undefined;
-
-    for (const tab of tabs.values()) {
-      if (!selected || tab.lastActive > selected.lastActive) {
-        selected = tab;
-      }
-    }
-
-    return selected;
-  }
-
-  function touch(tab: TabRecord) {
-    activity += 1;
-    tab.lastActive = activity;
-  }
-
   function retire(peer: DevtoolsPeer) {
     retired.add(peer);
     sessionsByPeer.delete(peer);
@@ -431,12 +492,9 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
   }
 }
 
-type TabRecord = {
+type TabRecord = DevtoolsSession & {
   peer: DevtoolsPeer;
-  sessionId: string;
-  url: string;
-  title: string;
-  lastActive: number;
+  breadcrumbs: PaintBreadcrumb[];
 };
 
 type Role = { kind: 'tab' } | { kind: 'client' };
@@ -484,6 +542,34 @@ function readText(value: unknown, max: number) {
   }
 
   return value;
+}
+
+function breadcrumbMessage(tab: TabRecord, events: PaintBreadcrumb[], replace: boolean) {
+  return { type: 'bridge.breadcrumbs', sessionId: tab.sessionId, events, replace };
+}
+
+function readBreadcrumb(value: unknown): PaintBreadcrumb | undefined {
+  if (!value || typeof value !== 'object') {
+    return;
+  }
+
+  const { seq, t, kind, requestId, opId, generation, phase, frame, detail } = value as Record<string, unknown>;
+  if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || typeof t !== 'number' || !Number.isFinite(t)) {
+    return;
+  }
+
+  if (kind !== 'request' && kind !== 'reply' && kind !== 'receipt' && kind !== 'frame' && kind !== 'phase' && kind !== 'error') {
+    return;
+  }
+
+  return {
+    seq, t, kind, requestId: readId(requestId), phase: readText(phase, 100), detail: readText(detail, 512),
+    opId: readCounter(opId), generation: readCounter(generation), frame: readCounter(frame)
+  };
+}
+
+function readCounter(value: unknown) {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
 function readArgs(value: unknown) {

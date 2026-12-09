@@ -47,3 +47,19 @@ it('keeps bounded ordered traffic, abbreviates payloads and retains GPU errors s
   expect(trace.read()).toEqual({ commands: [], events: [], operators: [], errors: [], gpuErrors: [], receipts: [] });
   expect(trace.unacknowledged()).toBe(0);
 });
+
+it('deduplicates recent errors by source and message, counts repeats, and bounds details', () => {
+  const trace = createPaintTrace(2);
+  trace.recordPageError({ source: 'console.warn', message: 'repeat', stack: 's'.repeat(5_000) });
+  trace.recordPageError({ source: 'window.error', message: 'repeat' });
+  trace.recordPageError({ source: 'console.warn', message: 'repeat' });
+  const [warn, thrown] = trace.read().errors;
+  expect(warn).toMatchObject({ source: 'console.warn', count: 2, stack: 's'.repeat(4_096) });
+  expect(warn!.lastTime).toBeGreaterThanOrEqual(warn!.time);
+  expect(thrown).toMatchObject({ source: 'window.error', count: 1 });
+
+  trace.recordPageError({ source: 'unhandledrejection', message: 'x'.repeat(3_000) });
+  expect(trace.read().errors.map(({ source, message }) => [source, message])).toEqual([
+    ['window.error', 'repeat'], ['unhandledrejection', 'x'.repeat(2_048)]
+  ]);
+});

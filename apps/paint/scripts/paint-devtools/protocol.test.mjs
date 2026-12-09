@@ -54,7 +54,19 @@ test('initialize, tools/list, and ping', async () => {
     'paint_synth_stroke',
     'paint_inspect_pixel',
     'paint_trace',
-    'paint_replay'
+    'paint_replay',
+    'paint_sessions',
+    'paint_telemetry',
+    'paint_layer_tile_hashes',
+    'paint_read_composed',
+    'paint_last_receipt',
+    'paint_inject_fault',
+    'paint_export_file',
+    'paint_load_file',
+    'paint_execution_mode',
+    'paint_screenshot',
+    'paint_visual_diff',
+    'paint_render_graph'
   ]);
 
   for (const tool of listed.result.tools) {
@@ -62,6 +74,7 @@ test('initialize, tools/list, and ping', async () => {
     assert.ok(tool.inputSchema && typeof tool.inputSchema === 'object');
     assert.equal(tool.inputSchema.$schema, undefined);
     assert.equal(tool.inputSchema.type, 'object', tool.name);
+    assert.equal(tool.inputSchema.properties.sessionId.type, 'string', tool.name);
   }
 
   const dispatch = listed.result.tools.find((tool) => tool.name === 'paint_dispatch');
@@ -71,6 +84,37 @@ test('initialize, tools/list, and ping', async () => {
   const pixels = listed.result.tools.find((tool) => tool.name === 'paint_read_pixels');
   assert.match(JSON.stringify(pixels.inputSchema), /presented/);
   assert.match(JSON.stringify(pixels.inputSchema), /layerId/);
+});
+
+test('routes supported queries and faults to the selected tab and validates capture arguments', async () => {
+  const session = createMcpSession({
+    async invoke(method, args, timeoutMs, sessionId) {
+      return { method, args, timeoutMs, sessionId };
+    }
+  });
+  await session.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: initParams('2024-11-05') });
+  const call = (name, args = {}) => session.handle({
+    jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: { ...args, sessionId: 'tab-a' } }
+  });
+  const rect = { x: 15, y: 20, width: 6, height: 7 };
+  for (const [tool, method, args, forwarded] of [
+    ['sessions', 'sessions', {}, []],
+    ['telemetry', 'getTelemetry', {}, []],
+    ['layer_tile_hashes', 'getLayerTileHashes', {}, []],
+    ['read_composed', 'readComposedPixels', { rect }, [rect]],
+    ['last_receipt', 'getLastReceipt', {}, []],
+    ['inject_fault', 'injectFault', { fault: 'device-lost' }, ['device-lost']],
+    ['execution_mode', 'executionMode', {}, []],
+    ['render_graph', 'getRenderGraph', {}, []]
+  ]) {
+    const result = await call(`paint_${tool}`, args);
+    assert.deepEqual(JSON.parse(result.result.content[0].text), { method, args: forwarded, timeoutMs: 30_000, sessionId: 'tab-a' });
+  }
+
+  assert.equal((await call('paint_execution_mode', { mode: 'main' })).error.code, -32602);
+  assert.equal((await call('paint_inject_fault', { fault: 'unknown' })).error.code, -32602);
+  assert.equal((await call('paint_screenshot', { target: 'layer' })).error.code, -32602);
+  assert.equal((await call('paint_visual_diff', { expectedPath: 'a.png', threshold: 256 })).error.code, -32602);
 });
 
 test('argument errors, unknown tools, and unknown methods do not call the editor', async () => {

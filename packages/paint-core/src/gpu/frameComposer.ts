@@ -8,7 +8,7 @@ import { createFrameLayerDraw } from './frameLayerDraw';
 import { createFrameLayerStack } from './frameLayerStack';
 import { createGpuTimer, type PassTiming } from './gpuTiming';
 import { createPixelGrid } from './pixelGrid';
-import { createRenderGraph, type GraphPass, type RenderClip } from './renderGraph';
+import { createRenderGraph, type GraphPass, type RenderClip, type RenderGraphPass } from './renderGraph';
 import * as shader from './shaders';
 import type { TargetView, ViewTexture, ViewTextures } from './targetView';
 import type { DamagePlan } from './viewDamage';
@@ -23,6 +23,15 @@ type FrameComposerOptions = Parameters<typeof createFrameLayerDraw>[2] & {
 type TimingSubscription = {
   target: () => TargetView['canvas'] | undefined;
   onSample: () => void;
+  /** Observes the most recently presented frame and later timestamps for that frame. */
+  onGraph?: (snapshot: RenderGraphSnapshot) => void;
+};
+
+/** Passes actually encoded for one presented viewport frame. GPU durations can still be pending. */
+export type RenderGraphSnapshot = {
+  frame: number;
+  timingsAvailable: boolean;
+  passes: (RenderGraphPass & { gpuMs: number | null; cpuMs: number })[];
 };
 
 /** Graph values for composition, presentation and work that follows the viewport draw. */
@@ -215,6 +224,7 @@ export function createFrameComposer(
   const damagedCapture = paintDebugEnabled ? graph.plan([...outputs, 'capture'], true) : undefined;
   const cachedCapture = paintDebugEnabled ? graph.plan([...outputs, 'capture'], false) : undefined;
   let timing: { subscription: TimingSubscription; timer: ReturnType<typeof createGpuTimer> } | undefined;
+  let graphFrame = 0;
 
   return {
     /** Draw counters, damage and the latest available timings for the subscribed target. */
@@ -263,7 +273,16 @@ export function createFrameComposer(
     // Resource recycling and helpers that submit their own work can flush this shared batch early.
     const frame = commandBatch(device);
     const execution = region ? (capture && damagedCapture) || damaged : (capture && cachedCapture) || cached;
-    const profile = timing?.subscription.target() === target.canvas ? timing.timer.begin(frame) : undefined;
+    const activeTiming = timing?.subscription.target() === target.canvas ? timing : undefined;
+    const onGraph = activeTiming?.subscription.onGraph;
+    const passes = onGraph ? [] as RenderGraphPass[] : undefined;
+    let frameNumber: number | undefined;
+    let cpuTimings: PassTiming[] | undefined;
+    const profile = activeTiming?.timer.begin(frame, onGraph ? (sample) => {
+      if (frameNumber === graphFrame && timing === activeTiming) {
+        publishGraph(sample);
+      }
+    } : undefined);
     const state: FrameState = {
       target,
       layers,
@@ -287,10 +306,13 @@ export function createFrameComposer(
 
     const endFrame = deps.virtual?.beginFrame();
     try {
-      await execution.run(state, { x: 0, y: 0, width, height }, region, { profiler: profile });
+      await execution.run(state, { x: 0, y: 0, width, height }, region, {
+        profiler: profile,
+        onPass: passes && (({ name, inputs, outputs }) => { passes.push({ name, inputs, outputs }); })
+      });
     } finally {
       try {
-        profile?.finish();
+        cpuTimings = profile?.finish();
       } finally {
         // Mip passes already advanced tile state. Submit them even when the frame stops early or fails.
         try {
@@ -304,6 +326,20 @@ export function createFrameComposer(
     if (state.swapchain) {
       target.damage.presented(plan);
       state.afterSubmit?.();
+      if (onGraph && timing === activeTiming && cpuTimings) {
+        frameNumber = ++graphFrame;
+        publishGraph(cpuTimings);
+      }
+    }
+
+    function publishGraph(sample: PassTiming[]) {
+      if (frameNumber !== undefined && onGraph && passes) {
+        onGraph({
+          frame: frameNumber,
+          timingsAvailable: device.features.has('timestamp-query'),
+          passes: sample.map(({ cpuMs, gpuMs }, index) => ({ ...passes[index]!, cpuMs, gpuMs }))
+        });
+      }
     }
   }
 

@@ -1,10 +1,15 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
-import { maxBridgeTimeoutMs } from '../../../scripts/paint-devtools/limits.mjs';
+import { breadcrumbCapacity, maxBridgeTimeoutMs } from '../../../scripts/paint-devtools/limits.mjs';
 import type { PaintDebugApi } from './paintDebug';
 import { answerDevtoolsCall } from './devtoolsConnector';
 import { paintDevtoolsSocketPath } from './devtoolsPath';
 import { createDevtoolsRouter, type DevtoolsPeer } from './devtoolsRouter';
+
+function matchesResult(message: unknown, id?: string) {
+  const result = message as { type?: string; id?: string };
+  return result.type === 'bridge.result' && (id === undefined || result.id === id);
+}
 
 it('forwards an allowlisted call and encodes undefined as null', async () => {
   const api = {
@@ -71,7 +76,7 @@ it('keeps the socket path and call names aligned across the bridge', () => {
   }
 });
 
-it('routes to the most recently active tab, honors a session id, and times out once', () => {
+it('requires a tab id when several are present, lists metadata, and ignores late replies', () => {
   const { router, timers, fire } = manualRouter();
   const first = peer();
   const second = peer();
@@ -84,11 +89,17 @@ it('routes to the most recently active tab, honors a session id, and times out o
   router.receive(client, JSON.stringify({ type: 'client.hello' }));
 
   router.receive(client, callMessage('1', 'getState'));
-  expect(second.sent.at(-1)).toMatchObject({ type: 'bridge.call', method: 'getState', args: [] });
+  expect(client.sent.at(-1)).toMatchObject({ type: 'bridge.result', code: 'ambiguous-session', error: expect.stringMatching(/tab-a, tab-b/) });
   expect(first.sent).toEqual([{ type: 'bridge.registered', sessionId: 'tab-a' }]);
+  expect(second.sent).toEqual([{ type: 'bridge.registered', sessionId: 'tab-b' }]);
 
-  router.receive(first, JSON.stringify({ type: 'tab.active', url: 'http://a/next', title: 'A2' }));
-  router.receive(client, callMessage('2', 'listOperators'));
+  router.receive(first, JSON.stringify({ type: 'tab.active', url: 'http://a/next', title: 'A2', visibility: 'hidden', executionMode: 'main' }));
+  router.receive(client, JSON.stringify({ type: 'client.sessions', id: 'list', sessionId: 'tab-a' }));
+  expect(client.sent.at(-1)).toMatchObject({ type: 'bridge.sessions', id: 'list', sessions: [{
+    sessionId: 'tab-a', url: 'http://a/next', title: 'A2', visibility: 'hidden', executionMode: 'main',
+    connectedAt: expect.any(Number), lastSeen: expect.any(Number)
+  }] });
+  router.receive(client, callMessage('2', 'listOperators', 'tab-a'));
   expect(first.sent.at(-1)).toMatchObject({ type: 'bridge.call', method: 'listOperators' });
 
   router.receive(client, callMessage('3', 'getTrace', 'tab-b'));
@@ -102,8 +113,31 @@ it('routes to the most recently active tab, honors a session id, and times out o
   });
 
   router.receive(second, JSON.stringify({ type: 'tab.result', id: pending.id, ok: true, result: { late: true } }));
-  expect(client.sent.filter((message) => (message as { id?: string }).id === '3')).toHaveLength(1);
-  expect(router.sessions()[0]).toMatchObject({ sessionId: 'tab-a', active: true, title: 'A2' });
+  expect(client.sent.filter((message) => matchesResult(message, '3'))).toHaveLength(1);
+});
+
+it('pushes bounded per-tab breadcrumbs and serves them before a stuck tab replies', () => {
+  const { router } = manualRouter();
+  const tab = peer();
+  const client = peer();
+  const late = peer();
+  router.bind(tab, 'tab');
+  router.bind(client, 'client');
+  router.bind(late, 'client');
+  router.receive(client, JSON.stringify({ type: 'client.hello' }));
+  router.receive(tab, hello('tab-a', 'http://a', 'A'));
+  const events = Array.from({ length: breadcrumbCapacity + 1 }, (_, i) => ({ seq: i + 1, t: i, kind: 'phase', phase: 'settle' }));
+  router.receive(tab, JSON.stringify({ type: 'tab.breadcrumbs', events: events.slice(0, -1) }));
+  router.receive(tab, JSON.stringify({ type: 'tab.breadcrumbs', events: events.slice(-2) }));
+  expect(client.sent.at(-1)).toMatchObject({ type: 'bridge.breadcrumbs', sessionId: 'tab-a', events: events.slice(-1) });
+
+  router.receive(late, JSON.stringify({ type: 'client.hello' }));
+  expect(late.sent.at(-1)).toMatchObject({ type: 'bridge.breadcrumbs', sessionId: 'tab-a', replace: true, events: events.slice(1) });
+  router.receive(client, callMessage('hung', 'getState'));
+  const lastTabMessage = tab.sent.at(-1);
+  router.receive(client, callMessage('diagnostics', 'getBreadcrumbs'));
+  expect(tab.sent.at(-1)).toBe(lastTabMessage);
+  expect(client.sent.at(-1)).toMatchObject({ id: 'diagnostics', result: { sessionId: 'tab-a', breadcrumbs: events.slice(1) } });
 });
 
 it('fails in-flight calls when the tab disconnects or reconnects', () => {
@@ -121,8 +155,10 @@ it('fails in-flight calls when the tab disconnects or reconnects', () => {
   router.bind(replacement, 'tab');
   router.receive(replacement, hello('tab-a', 'http://a', 'A'));
   expect(tab.closed).toBe(true);
-  expect(client.sent.map((message) => (message as { id?: string }).id)).toEqual(['1', '2']);
-  expect(client.sent[0]).toMatchObject({ ok: false, code: 'tab-reconnected' });
+  expect(client.sent.filter((message) => matchesResult(message))).toEqual([
+    expect.objectContaining({ id: '1', ok: false, code: 'tab-reconnected' }),
+    expect.objectContaining({ id: '2', ok: false, code: 'tab-reconnected' })
+  ]);
 
   router.receive(client, callMessage('3', 'getState'));
   expect(replacement.sent.at(-1)).toMatchObject({ type: 'bridge.call', method: 'getState' });

@@ -2,7 +2,7 @@ import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import type { Point } from '@app-game/paint-core/camera';
 import type { SelectionEvent } from '@app-game/paint-core/protocol';
 import { errorMessage } from '@app-game/solid-gpu/errors';
-import { createSignal } from 'solid-js';
+import { createSignal, onCleanup } from 'solid-js';
 import { brushError, engineError, type PaintError } from '../../shared/errors';
 import { clearAbrBrush } from '../abr';
 import { clearRoundBrush, createBrushTools } from '../brush';
@@ -11,6 +11,7 @@ import { createPaintCamera, createViewSize } from '../camera';
 import { createColorWheelSettings } from '../color-wheel';
 import { createRecentColors } from '../color/createRecentColors';
 import { createCoolorusSettings } from '../coolorus-wheel/createCoolorusSettings';
+import { capturePaintErrors } from '../debug/capturePaintErrors';
 import { installPaintDebug } from '../debug/paintDebug';
 import { createPaintTrace } from '../debug/paintTrace';
 import { createDeveloperSettings } from '../developer';
@@ -78,7 +79,10 @@ export function createPaintSession(options: {
     clear: (brush) => (brush.engine?.id === 'abr' ? clearAbrBrush(brush) : clearRoundBrush(brush))
   });
   const layerThumbnails = createLayerThumbnails();
-  const trace = paintDebugEnabled && options.debugBridge ? createPaintTrace() : undefined;
+  const trace = paintDebugEnabled && options.debugBridge ? createPaintTrace(500, import.meta.env.DEV) : undefined;
+  if (import.meta.env.DEV && trace) {
+    onCleanup(capturePaintErrors(window, trace.recordPageError));
+  }
 
   // Engine lifecycle hooks are bound explicitly once their target controllers exist below.
   let onSelectionEvent: ((event: SelectionEvent) => void) | undefined;
@@ -90,7 +94,10 @@ export function createPaintSession(options: {
     onError: setError,
     onSelection: (event) => onSelectionEvent?.(event),
     prepare: () => onPrepareEngine?.(),
-    frames: { enabled: developer.performanceMonitor, receive: (event) => onFrameEvent?.(event) },
+    frames: {
+      enabled: () => (import.meta.env.DEV && !!trace) || developer.performanceMonitor(),
+      receive: (event) => onFrameEvent?.(event)
+    },
     observers: [layerThumbnails.observer],
     debug: trace?.observer,
     storageName: options.storageName,

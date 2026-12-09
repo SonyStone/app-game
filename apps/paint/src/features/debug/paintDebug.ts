@@ -14,6 +14,7 @@ import type { EditReceipt, StateEvent, TelemetryEvent } from '@app-game/paint-co
 import { toBase64 } from '@app-game/paint-core/storage';
 import type { Result } from 'neverthrow';
 import { createContext, createEffect, getOwner, onCleanup, runWithOwner, untrack } from 'solid-js';
+import { maxArtifactBytes } from '../../../scripts/paint-devtools/limits.mjs';
 import type { PaintError } from '../../shared/errors';
 import type { PaintTool } from '../brush';
 import type { PaintEngine } from '../engine/createPaintEngine';
@@ -34,6 +35,8 @@ export type PaintDebugApi = {
   getState(): PaintDebugState;
   /** Enables telemetry for this debug session. Returns the latest event, or undefined before the first sample. */
   getTelemetry(): TelemetryEvent | undefined;
+  /** Returns the latest presented frame's render graph after enabling telemetry. */
+  getRenderGraph(): Promise<TelemetryEvent['renderGraph']>;
   /** Waits for rendering, observers and, by default, the IndexedDB drawing and camera writes. Defaults to 30 seconds. */
   waitSettled(options?: { persisted?: boolean; timeoutMs?: number }): Promise<PaintDebugState>;
   /** Hashes committed pixels and ordered layer metadata. Layer positions stand in for session-specific IDs. */
@@ -68,6 +71,8 @@ export type PaintDebugApi = {
   injectFault(fault: PaintDebugFault): Promise<void>;
   /** Returns the editor's portable .paint file as base64. */
   exportPaintFile(): Promise<string>;
+  /** Takes a settled .paint snapshot with the hash of its committed document. */
+  exportPaintFileWithHash(): Promise<{ data: string; documentHash: string }>;
   /** Imports a base64 .paint file, then waits for the replacement drawing to settle. */
   loadPaintFile(base64: string): Promise<void>;
   /** The execution mode of the current connection. */
@@ -170,10 +175,14 @@ export function installPaintDebug(
   let releaseTelemetry: (() => void) | undefined;
   const api: PaintDebugApi = {
     getState,
-    getTelemetry() {
-      lifetime.signal.throwIfAborted();
-      releaseTelemetry ??= runWithOwner(owner, engine.subscribeTelemetry);
-      return structuredClone(trace.telemetry());
+    getTelemetry,
+    async getRenderGraph() {
+      enableTelemetry();
+      if (!trace.telemetry()?.renderGraph) {
+        await waitSettled({ persisted: false });
+      }
+
+      return structuredClone(trace.telemetry()?.renderGraph);
     },
     waitSettled,
     async getDocumentHash() {
@@ -231,6 +240,23 @@ export function installPaintDebug(
       const file = unwrap(await engine.exportFile('document'));
       return toBase64(new Uint8Array(await file.arrayBuffer()));
     },
+    async exportPaintFileWithHash() {
+      await waitSettled({ persisted: false });
+      const connection = untrack(engine.session);
+      const revision = untrack(() => engine.state().revision);
+      const documentHash = await api.getDocumentHash();
+      const file = unwrap(await engine.exportFile('document'));
+      if (file.size > maxArtifactBytes) {
+        throw new Error(`The .paint file exceeds the ${maxArtifactBytes}-byte DevTools bridge limit.`);
+      }
+
+      const after = await api.getDocumentHash();
+      if (documentHash !== after || revision !== untrack(() => engine.state().revision) || connection !== untrack(engine.session)) {
+        throw new Error('The drawing changed during export. Retry after the editor settles.');
+      }
+
+      return { data: toBase64(new Uint8Array(await file.arrayBuffer())), documentHash };
+    },
     async loadPaintFile(base64) {
       const bytes = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
       unwrap(await engine.importFile(new Blob([bytes])));
@@ -257,6 +283,16 @@ export function installPaintDebug(
       delete window.__paintDebug;
     }
   });
+
+  function enableTelemetry() {
+    lifetime.signal.throwIfAborted();
+    releaseTelemetry ??= runWithOwner(owner, engine.subscribeTelemetry);
+  }
+
+  function getTelemetry() {
+    enableTelemetry();
+    return structuredClone(trace.telemetry());
+  }
 
   function getState(): PaintDebugState {
     return untrack(() => {
