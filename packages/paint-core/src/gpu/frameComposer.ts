@@ -58,6 +58,7 @@ export function createFrameComposer(
     displayCache?: boolean;
     adaptiveMipmaps?: boolean;
     batchViewMipmaps?: boolean;
+    onPresent?: (canvas: TargetView['canvas']) => void;
   }
 ) {
   const grid = createPixelGrid(root, format);
@@ -218,13 +219,15 @@ export function createFrameComposer(
         if (paintDebugEnabled) {
           capture?.(texture, encoder);
         }
+
+        frame.flush();
+        target.damage.presented(plan);
+        options.onPresent?.(target.canvas);
       };
 
       try {
         if (!region) {
           present();
-          frame.flush();
-          target.damage.presented(plan);
           return;
         }
 
@@ -386,8 +389,6 @@ export function createFrameComposer(
         }
 
         present();
-        frame.flush();
-        target.damage.presented(plan);
       } finally {
         // Encoded mip passes already advanced tile state; submit them even when the frame stops early or fails.
         frame.flush();

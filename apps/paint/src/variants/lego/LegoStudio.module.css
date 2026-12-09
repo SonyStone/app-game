@@ -124,7 +124,7 @@
   z-index: 0;
   pointer-events: none !important;
 
-  /* Above the board's plates and selection, within the board's stacking context. */
+  /* Within the board's stacking context. Faces covered by another plate or chrome fall back to their DOM tiles. */
   > canvas[data-gpu-faces='overlay'] {
     z-index: 7;
   }

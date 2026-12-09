@@ -22,7 +22,11 @@ export function openPaintTransport(
     return err(engineError('unsupported', noWebGpuMessage));
   }
 
-  if (mode === 'worker' && !canvas.transferControlToOffscreen) {
+  if (mode === 'main') {
+    return ok(openLocalEngine(canvas, init, handlers));
+  }
+
+  if (!canvas.transferControlToOffscreen) {
     return err(engineError('unsupported', noOffscreenCanvasMessage));
   }
 
@@ -35,7 +39,7 @@ export function openPaintTransport(
       }
     }
   };
-  return mode === 'worker' ? openPaintWorker(canvas, init, observed) : ok(openLocalEngine(canvas, init, observed));
+  return openPaintWorker(canvas, init, observed);
 }
 
 /** Where the drawing engine runs. Both modes execute the same recipe; `main` avoids Worker and OffscreenCanvas. */

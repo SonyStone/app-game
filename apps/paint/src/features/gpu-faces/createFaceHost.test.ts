@@ -55,11 +55,13 @@ it('creates no device in DOM mode and reuses its device when moving faces to the
   expect(first.device.destroy).toHaveBeenCalledOnce();
 });
 
-it('recreates the canvas and recipe on device loss and releases them on owner disposal', async () => {
-  const { owner, anchor, canvasContext, first, second, prepare } = setup();
+it('recreates on device loss and disposes each source, target and pending draw once', async () => {
+  const { owner, anchor, canvasContext, first, second, prepare, source, notify, stop } = setup({ live: true });
   owner.setMode('gpu-canvas');
   await settle();
   const previous = anchor.querySelector('canvas');
+  notify(source);
+  expect(vi.getTimerCount()).toBe(1);
   first.lose({ reason: 'unknown', message: 'Device lost' });
   await settle();
   expect(first.device.destroy).toHaveBeenCalledOnce();
@@ -67,10 +69,15 @@ it('recreates the canvas and recipe on device loss and releases them on owner di
   expect(anchor.querySelector('canvas')).not.toBeNull();
   expect(canvasContext.configure).toHaveBeenLastCalledWith(expect.objectContaining({ device: second.device }));
   expect(prepare).toHaveBeenCalledTimes(2);
+  expect(first.device.queue.submit).toHaveBeenCalledOnce();
+  expect(first.texture.destroy).toHaveBeenCalledOnce();
+  expect(stop).toHaveBeenCalledOnce();
 
   owner.dispose();
   expect(second.device.destroy).toHaveBeenCalledOnce();
   expect(canvasContext.unconfigure).toHaveBeenCalledTimes(2);
+  expect(stop).toHaveBeenCalledTimes(2);
+  expect(vi.getTimerCount()).toBe(0);
   expect(anchor.querySelector('canvas')).toBeNull();
 });
 
@@ -94,7 +101,7 @@ it('coalesces new presentations at 15 Hz and releases the sample when the last l
   expect(first.device.queue.copyExternalImageToTexture).toHaveBeenCalledTimes(2);
   notify(source);
   notify(source);
-  await vi.advanceTimersByTimeAsync(50);
+  await vi.advanceTimersByTimeAsync(45);
   expect(first.device.queue.copyExternalImageToTexture).toHaveBeenCalledTimes(2);
   await vi.advanceTimersByTimeAsync(35);
   expect(first.device.queue.copyExternalImageToTexture).toHaveBeenCalledTimes(3);
@@ -104,6 +111,52 @@ it('coalesces new presentations at 15 Hz and releases the sample when the last l
   expect(anchor.querySelector('canvas')).toBeNull();
   expect(first.texture.destroy).toHaveBeenCalledOnce();
   notify(source);
+  expect(vi.getTimerCount()).toBe(0);
+  expect(first.device.queue.copyExternalImageToTexture).toHaveBeenCalledTimes(3);
+
+  owner.host.update(layout(anchor));
+  await settle();
+  expect(first.device.queue.copyExternalImageToTexture).toHaveBeenCalledTimes(4);
+});
+
+it('draws dirty layout immediately even with a trailing overview upload scheduled', async () => {
+  const { owner, anchor, source, first, notify } = setup({ live: true });
+  const { copyExternalImageToTexture, submit } = first.device.queue;
+  owner.setMode('gpu-overlay');
+  await settle();
+
+  notify(source);
+  owner.host.update(layout(anchor, { signature: 'moved' }));
+  await vi.advanceTimersByTimeAsync(1);
+  expect(submit).toHaveBeenCalledTimes(2);
+  expect(copyExternalImageToTexture).toHaveBeenCalledOnce();
+
+  await vi.advanceTimersByTimeAsync(70);
+  expect(submit).toHaveBeenCalledTimes(3);
+  expect(copyExternalImageToTexture).toHaveBeenCalledTimes(2);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('runs an urgent layout update during retry backoff and restores the retry budget after drawing', async () => {
+  const { owner, anchor, first } = setup();
+  const { submit } = first.device.queue;
+  const error = new Error('submit');
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  submit.mockImplementationOnce(() => { throw error; });
+  owner.setMode('gpu-overlay');
+  await settle();
+  expect(submit).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(1);
+
+  owner.host.update(layout(anchor, { signature: 'moved' }));
+  await vi.advanceTimersByTimeAsync(1);
+  expect(submit).toHaveBeenCalledTimes(2);
+  expect(vi.getTimerCount()).toBe(0);
+
+  submit.mockImplementationOnce(() => { throw error; });
+  owner.host.update(layout(anchor, { signature: 'moved again' }));
+  await vi.advanceTimersByTimeAsync(80);
+  expect(submit).toHaveBeenCalledTimes(4);
   expect(vi.getTimerCount()).toBe(0);
 });
 
@@ -213,6 +266,7 @@ function setup({ live = false } = {}) {
   const prepare = vi.fn(() => draw);
   const recipe = defineFaceRecipe({ id: 'test-face', live, parse: () => undefined, prepare });
   const observers = new Map<HTMLCanvasElement, () => void>();
+  const stop = vi.fn((canvas: HTMLCanvasElement) => observers.delete(canvas));
   const owner = createRoot((dispose) => {
     owners.push(dispose);
     const [mode, setMode] = createSignal<FaceMode>('dom');
@@ -221,7 +275,8 @@ function setup({ live = false } = {}) {
       mode, source: currentSource, recipes: [recipe],
       observeSource(canvas, notify) {
         observers.set(canvas, () => notify(canvas));
-        return () => observers.delete(canvas);
+        notify(canvas);
+        return () => stop(canvas);
       }
     });
     host.update(layout(anchor));
@@ -229,7 +284,7 @@ function setup({ live = false } = {}) {
     return { host, setMode, setSource, dispose, context2d };
   });
 
-  return { owner, anchor, source, canvasContext, requestDevice, first, second, draw, prepare,
+  return { owner, anchor, source, canvasContext, requestDevice, first, second, draw, prepare, stop,
     notify: (canvas: HTMLCanvasElement) => observers.get(canvas)?.() };
 }
 

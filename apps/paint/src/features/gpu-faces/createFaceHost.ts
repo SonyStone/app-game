@@ -18,8 +18,8 @@ export type FaceLayout = {
 export function createFaceHost(options: {
   mode: Accessor<FaceMode>;
   source: Accessor<HTMLCanvasElement | undefined>;
-  /** Subscribes to updates of the displayed source and returns a disposer. */
-  observeSource: (canvas: HTMLCanvasElement, receive: (frame: HTMLCanvasElement | HTMLVideoElement) => void) => () => void;
+  /** Supplies the worker's displayed canvas or a stable main-thread snapshot. Returns a disposer. */
+  observeSource: (canvas: HTMLCanvasElement, receive: (frame: HTMLCanvasElement) => void) => () => void;
   recipes?: readonly FaceRecipe[];
 }) {
   let layouts: ReadonlyMap<HTMLElement, FaceLayout> = new Map();
@@ -80,17 +80,21 @@ function createPresentation(gpu: GpuRoot, { observeSource, recipes = faceRecipes
   const prepared = new Map<string, ReturnType<FaceRecipe['prepare']>>();
   const targets = new Map<HTMLElement, Target>();
   const image = createOverviewImage(device);
-  let cancelDraw: (() => void) | undefined;
+  let pendingDraw: { deadline: number; cancel: () => void } | undefined;
   let stopObserving: (() => void) | undefined;
   let source: HTMLCanvasElement | undefined;
-  let sampleSource: HTMLCanvasElement | HTMLVideoElement | undefined;
+  let sampleSource: HTMLCanvasElement | undefined;
   let sampleSize = { width: 0, height: 0 };
   let samplePending = false;
   let nextSample = 0;
   let retry = true;
-  let stopped = signal.aborted;
-  signal.addEventListener('abort', destroy, { once: true });
-  document.addEventListener('visibilitychange', visibilityChanged);
+  let stopped = false;
+  if (signal.aborted) {
+    destroy();
+  } else {
+    signal.addEventListener('abort', destroy, { once: true });
+    document.addEventListener('visibilitychange', visibilityChanged);
+  }
 
   return { update, setSource, destroy };
 
@@ -181,14 +185,16 @@ function createPresentation(gpu: GpuRoot, { observeSource, recipes = faceRecipes
       return;
     }
 
+    stopSource();
     source = canvas;
-    sampleSource = canvas;
-    observeCurrentSource();
+    sampleSource = undefined;
+    nextSample = 0;
+    image.destroy();
     for (const target of targets.values()) {
       target.dirty ||= target.live;
     }
 
-    image.destroy();
+    observeCurrentSource();
     requestSample();
   }
 
@@ -208,25 +214,20 @@ function createPresentation(gpu: GpuRoot, { observeSource, recipes = faceRecipes
       return;
     }
 
-    const wasLive = sampleSize.width > 0;
     sampleSize = { width, height };
-    if (wasLive !== (width > 0)) {
-      observeCurrentSource();
-    }
-
     if (width > 0) {
+      observeCurrentSource();
       requestSample();
     } else {
       samplePending = false;
-      sampleSource = source;
+      nextSample = 0;
       image.destroy();
     }
   }
 
+  // Keep the observer during occlusion so the cache can pick up strokes made while a face is covered.
   function observeCurrentSource() {
-    stopObserving?.();
-    stopObserving = undefined;
-    if (source && sampleSize.width > 0) {
+    if (!stopObserving && source && sampleSize.width > 0) {
       try {
         stopObserving = observeSource(source, (frame) => {
           sampleSource = frame;
@@ -238,16 +239,21 @@ function createPresentation(gpu: GpuRoot, { observeSource, recipes = faceRecipes
     }
   }
 
+  function stopSource() {
+    const stop = stopObserving;
+    stopObserving = undefined;
+    stop?.();
+  }
+
   function requestSample() {
-    samplePending = !!source && sampleSize.width > 0;
+    samplePending = !!sampleSource && sampleSize.width > 0;
     retry = true;
     schedule();
   }
 
   function visibilityChanged() {
     if (document.hidden) {
-      cancelDraw?.();
-      cancelDraw = undefined;
+      cancelDraw();
     } else {
       retry = true;
       schedule();
@@ -261,44 +267,37 @@ function createPresentation(gpu: GpuRoot, { observeSource, recipes = faceRecipes
 
     const dirty = Array.from(targets.values()).some((target) => target.dirty);
     if (!dirty && !samplePending) {
-      cancelDraw?.();
-      cancelDraw = undefined;
+      cancelDraw();
       return;
     }
 
-    if (cancelDraw) {
+    const now = performance.now();
+    const deadline = Math.max(now + retryDelay, dirty ? now : nextSample);
+    if (pendingDraw && pendingDraw.deadline <= deadline) {
       return;
     }
 
-    const delay = dirty ? 0 : Math.ceil(nextSample - performance.now());
-    cancelDraw = makeTimer(drawWhenPresented, Math.max(retryDelay, delay), setTimeout);
+    cancelDraw();
+    pendingDraw = { deadline, cancel: makeTimer(draw, Math.ceil(deadline - now), setTimeout) };
   }
 
-  function drawWhenPresented() {
-    if (!samplePending || sampleSource instanceof HTMLVideoElement || performance.now() < nextSample) {
-      draw();
-      return;
-    }
-
-    // A status message can run before the browser publishes the new canvas image. Sample after a rendering turn.
-    const frame = requestAnimationFrame(() => {
-      cancelDraw = makeTimer(draw, 0, setTimeout);
-    });
-    cancelDraw = () => cancelAnimationFrame(frame);
+  function cancelDraw() {
+    const pending = pendingDraw;
+    pendingDraw = undefined;
+    pending?.cancel();
   }
 
   function draw() {
-    cancelDraw = undefined;
+    pendingDraw = undefined;
     if (stopped || document.hidden) {
       return;
     }
 
-    let failed = false;
     try {
       const now = performance.now();
-      if (samplePending && now >= nextSample) {
+      if (samplePending && sampleSource && now >= nextSample) {
+        image.copy(sampleSource, sampleSource === source ? sampleSize : undefined);
         nextSample = now + overviewInterval;
-        image.copy(sampleSource, sampleSize.width, sampleSize.height);
         samplePending = false;
         for (const target of targets.values()) {
           target.dirty ||= target.live;
@@ -306,13 +305,11 @@ function createPresentation(gpu: GpuRoot, { observeSource, recipes = faceRecipes
       }
 
       render();
+      retry = true;
+      schedule();
     } catch (error) {
       reportError(error);
-      failed = true;
-    } finally {
-      if (!failed) {
-        schedule();
-      } else if (retry) {
+      if (retry) {
         // A temporary canvas or device failure gets one retry. New layout or source updates can retry again.
         retry = false;
         schedule(Math.ceil(overviewInterval));
@@ -365,11 +362,15 @@ function createPresentation(gpu: GpuRoot, { observeSource, recipes = faceRecipes
   }
 
   function destroy() {
+    if (stopped) {
+      return;
+    }
+
     stopped = true;
     signal.removeEventListener('abort', destroy);
     document.removeEventListener('visibilitychange', visibilityChanged);
-    cancelDraw?.();
-    stopObserving?.();
+    cancelDraw();
+    stopSource();
     image.destroy();
     for (const target of targets.values()) {
       releaseCanvas(target);
@@ -447,31 +448,37 @@ function createOverviewImage(device: GPUDevice) {
   let view: GPUTextureView | undefined;
   return { copy, view: () => view, destroy };
 
-  function copy(frame: HTMLCanvasElement | HTMLVideoElement | undefined, faceWidth: number, faceHeight: number) {
-    const canvas = frame instanceof HTMLCanvasElement ? frame : undefined;
-    const video = frame instanceof HTMLVideoElement ? frame : undefined;
-    const frameWidth = video?.videoWidth ?? canvas?.width ?? 0;
-    const frameHeight = video?.videoHeight ?? canvas?.height ?? 0;
-    if (!frame || (canvas && !canvas.isConnected) || !frameWidth || !frameHeight) {
+  function copy(frame: HTMLCanvasElement, workerSize?: { width: number; height: number }) {
+    if ((workerSize && !frame.isConnected) || !frame.width || !frame.height) {
       destroy();
       return;
     }
 
-    // The 2D snapshot bridges devices at the overview's backing resolution, including frames from a worker canvas.
-    snapshot ??= document.createElement('canvas');
-    context ??= snapshot.getContext('2d');
-    if (!context) {
-      return;
+    const width = Math.min(workerSize?.width ?? frame.width, frame.width);
+    const height = Math.min(workerSize?.height ?? frame.height, frame.height);
+    let sample = frame;
+    if (workerSize) {
+      // Downsample at upload time because the worker placeholder keeps its published pixels.
+      snapshot ??= document.createElement('canvas');
+      context ??= snapshot.getContext('2d');
+      if (!context) {
+        return;
+      }
+
+      if (snapshot.width !== width || snapshot.height !== height) {
+        snapshot.width = width;
+        snapshot.height = height;
+      }
+
+      context.globalCompositeOperation = 'copy';
+      context.drawImage(frame, 0, 0, width, height);
+      sample = snapshot;
     }
 
-    const width = Math.min(faceWidth, frameWidth);
-    const height = Math.min(faceHeight, frameHeight);
     const size = { width, height };
     if (texture?.width !== width || texture.height !== height) {
       texture?.destroy();
       texture = view = undefined;
-      snapshot.width = width;
-      snapshot.height = height;
       texture = device.createTexture({
         size,
         format: 'rgba8unorm',
@@ -479,9 +486,7 @@ function createOverviewImage(device: GPUDevice) {
       });
     }
 
-    context.clearRect(0, 0, width, height);
-    context.drawImage(frame, 0, 0, width, height);
-    device.queue.copyExternalImageToTexture({ source: snapshot }, { texture, premultipliedAlpha: true }, size);
+    device.queue.copyExternalImageToTexture({ source: sample }, { texture, premultipliedAlpha: true }, size);
     view ??= texture.createView();
   }
 
