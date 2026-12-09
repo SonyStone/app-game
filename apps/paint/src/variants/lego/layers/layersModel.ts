@@ -1,3 +1,5 @@
+import type { Accessor } from 'solid-js';
+
 /**
  * What the layers strip (`LayersStripPart`), its properties popover and the Layers button show and edit: a stack of
  * layers, top layer first, and the commands on it. The drawing and Paint Lab's PSD-like prototype both use this API.
@@ -24,8 +26,12 @@ export type LayersModel = {
   totalCount: () => number;
   /** Makes `id` the active layer, painting on its pixels (not its mask). */
   select: (id: string) => void;
-  /** Changes properties of `id`; fields the model does not keep (see `capabilities`) are ignored. */
-  update: (id: string, patch: LayerPatch) => void;
+  /**
+   * The editable properties of layer or folder `id`, bound to it for the life of the caller's owner: a control calls
+   * it where it starts an interaction, so the edit lands on that layer even if the selection moves meanwhile. Each
+   * field's `set` is one change of the model; call this under a component's owner, not in an event handler.
+   */
+  properties: (id: string) => LayerProperties;
   /** Adds an empty layer and makes it active. */
   addLayer: () => void;
   /** Adds a copy of `id` right above it and makes the copy active. */
@@ -172,11 +178,26 @@ export type LayerNode = {
   children?: readonly LayerNode[];
 };
 
-/** The properties `LayersModel.update` changes; `locks` merges into the current ones. */
-export type LayerPatch = Partial<
-  Pick<LayerNode, 'name' | 'visible' | 'blend' | 'opacity' | 'fill' | 'clipping' | 'reference' | 'colorTag' | 'blendIf'>
-> & {
-  locks?: Partial<LayerLocks>;
+/**
+ * One layer property as the layers UI reads and edits it. `set` commits the value and does nothing for one that
+ * changes nothing or that the layer cannot take.
+ */
+export type LayerField<Value> = {
+  read: Accessor<Value>;
+  set: (value: Value) => void;
+};
+
+/** The properties every layers model lets the UI edit: what a drawing's layer and folder keep. */
+export type LayerProperties = {
+  /** Committed as given, trimmed; an empty name changes nothing. */
+  name: LayerField<string>;
+  visible: LayerField<boolean>;
+  /** In percent, `0..100`, as `LayerNode.opacity`. */
+  opacity: LayerField<number>;
+  blend: LayerField<PsdBlendMode>;
+  /** The lock on transparent pixels. */
+  alphaLock: LayerField<boolean>;
+  clipping: LayerField<boolean>;
 };
 
 /** Where a dragged tile lands relative to the tile under it. */

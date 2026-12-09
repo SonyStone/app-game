@@ -7,21 +7,41 @@ import { bindProperty, type PropertyDefinition, type PropertyScope, type Propert
  * `.clipping`. Each handle captures its layer ID when it is created, so an edit that began on one layer stays on it
  * if the selection moves. Writes are `layer.action` updates, one document undo step each.
  *
- * Create once under the caller's Solid owner; `layer(id)` binds one layer's handles under the owner it is called in.
+ * Create once under the caller's Solid owner; `layer(id)` hands out handles for one layer, each bound under the owner
+ * that first reads it, so a caller that needs one property of many layers creates only that one.
  */
 export function createLayerProperties(owners: LayerPropertyOwners) {
   return {
     /** Binds the properties of layer or folder `layerId`. Reads fall back to neutral values once it is gone. */
     layer(layerId: string) {
       const target = { kind: 'layerId', layerId } as const;
-      const { name, visible, opacity, blend, alphaLock, clipping } = layerPropertyDefinitions;
+      const definitions = layerPropertyDefinitions;
+      const name = once(() => bindProperty(definitions.name, owners, target));
+      const visible = once(() => bindProperty(definitions.visible, owners, target));
+      const opacity = once(() => bindProperty(definitions.opacity, owners, target));
+      const blend = once(() => bindProperty(definitions.blend, owners, target));
+      const alphaLock = once(() => bindProperty(definitions.alphaLock, owners, target));
+      const clipping = once(() => bindProperty(definitions.clipping, owners, target));
+
       return {
-        name: bindProperty(name, owners, target),
-        visible: bindProperty(visible, owners, target),
-        opacity: bindProperty(opacity, owners, target),
-        blend: bindProperty(blend, owners, target),
-        alphaLock: bindProperty(alphaLock, owners, target),
-        clipping: bindProperty(clipping, owners, target)
+        get name() {
+          return name();
+        },
+        get visible() {
+          return visible();
+        },
+        get opacity() {
+          return opacity();
+        },
+        get blend() {
+          return blend();
+        },
+        get alphaLock() {
+          return alphaLock();
+        },
+        get clipping() {
+          return clipping();
+        }
       };
     }
   };
@@ -65,7 +85,7 @@ export const layerPropertyDefinitions = {
     write: {
       operator: 'layer.action',
       params: (name, { layerId }) => update(layerId, { name: name.trim() }),
-      isNoop: (name, current) => name.trim() === '' || name.trim() === current
+      isNoop: (name, current, s, target) => !nodeOf(s, target) || name.trim() === '' || name.trim() === current
     },
     persistence: 'document',
     undo: 'document-step',
@@ -81,7 +101,7 @@ export const layerPropertyDefinitions = {
     write: {
       operator: 'layer.action',
       params: (visible, { layerId }) => update(layerId, { visible }),
-      isNoop: (visible, current) => visible === current
+      isNoop: (visible, current, s, target) => !nodeOf(s, target) || visible === current
     },
     persistence: 'document',
     undo: 'document-step',
@@ -97,7 +117,7 @@ export const layerPropertyDefinitions = {
     write: {
       operator: 'layer.action',
       params: (opacity, { layerId }) => update(layerId, { opacity: wholePercent(opacity) / 100 }),
-      isNoop: (opacity, current) => wholePercent(opacity) === wholePercent(current)
+      isNoop: (opacity, current, s, target) => !nodeOf(s, target) || wholePercent(opacity) === wholePercent(current)
     },
     persistence: 'document',
     undo: 'document-step',
@@ -115,7 +135,7 @@ export const layerPropertyDefinitions = {
       params: (blend, { layerId }) => update(layerId, { blend }),
       // Pass Through is a folder's only; the engine rejects it on a raster layer.
       isNoop: (blend, current, s, target) =>
-        blend === current || (blend === 'pass-through' && nodeOf(s, target)?.kind !== 'group')
+        !nodeOf(s, target) || blend === current || (blend === 'pass-through' && nodeOf(s, target)?.kind !== 'group')
     },
     persistence: 'document',
     undo: 'document-step',
@@ -134,7 +154,8 @@ export const layerPropertyDefinitions = {
     write: {
       operator: 'layer.action',
       params: (alphaLock, { layerId }) => update(layerId, { alphaLock }),
-      isNoop: (alphaLock, current) => alphaLock === current
+      // A folder cannot be locked.
+      isNoop: (alphaLock, current, s, target) => nodeOf(s, target)?.kind !== 'raster' || alphaLock === current
     },
     persistence: 'document',
     undo: 'document-step',
@@ -150,7 +171,8 @@ export const layerPropertyDefinitions = {
     write: {
       operator: 'layer.action',
       params: (clipping, { layerId }) => update(layerId, { clipping }),
-      isNoop: (clipping, current) => clipping === current
+      // A folder cannot be clipped.
+      isNoop: (clipping, current, s, target) => nodeOf(s, target)?.kind !== 'raster' || clipping === current
     },
     persistence: 'document',
     undo: 'document-step',
@@ -158,6 +180,12 @@ export const layerPropertyDefinitions = {
     ui: { label: 'Clip to layer below' }
   } satisfies LayerPropertyDefinition<'layer[id].clipping', typeof clippingSchema>
 };
+
+/** Runs `bind` on the first call, under the owner of that call, and keeps its result. */
+function once<Handle>(bind: () => Handle) {
+  let handle: Handle | undefined;
+  return () => (handle ??= bind());
+}
 
 function nodeOf(owners: LayerPropertyOwners, { layerId }: LayerTarget) {
   return owners.state().nodes.find((node) => node.id === layerId);

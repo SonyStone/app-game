@@ -96,12 +96,13 @@ describe('createDocumentLayers', () => {
     const action = vi.mocked(layers.action);
 
     model.select(ids.ink);
-    model.update(ids.ink, { visible: false });
-    model.update(ids.ink, { opacity: 42.4 });
-    model.update(ids.ink, { blend: 'multiply' });
-    model.update(ids.ink, { locks: { alpha: false } });
-    model.update(ids.ink, { clipping: true });
-    model.update(ids.ink, { name: '  Lines  ' });
+    const ink = model.properties(ids.ink);
+    ink.visible.set(false);
+    ink.opacity.set(42.4);
+    ink.blend.set('multiply');
+    ink.alphaLock.set(false);
+    ink.clipping.set(true);
+    ink.name.set('  Lines  ');
     expect(action.mock.calls.map(([sent]) => sent)).toEqual([
       { type: 'select', id: ids.ink },
       { type: 'update', id: ids.ink, patch: { visible: false } },
@@ -115,10 +116,23 @@ describe('createDocumentLayers', () => {
     action.mockClear();
     flush();
     model.select(ids.ink);
-    model.update(ids.ink, { visible: false, opacity: 42, blend: 'multiply', clipping: true, name: 'Lines' });
-    model.update(ids.ink, { name: '   ' });
-    model.update(ids.ink, { blend: 'color-dodge', fill: 10, colorTag: 'red', reference: true, locks: { all: true } });
+    ink.visible.set(false);
+    ink.opacity.set(42);
+    ink.blend.set('multiply');
+    ink.alphaLock.set(false);
+    ink.clipping.set(true);
+    ink.name.set('Lines');
+    ink.name.set('   ');
+    // Modes the engine has no blend for, and Pass Through on a raster layer, change nothing.
+    ink.blend.set('color-dodge');
+    ink.blend.set('pass-through');
     expect(action).not.toHaveBeenCalled();
+    expect([ink.visible.read(), ink.opacity.read(), ink.blend.read(), ink.name.read()]).toEqual([
+      false,
+      42,
+      'multiply',
+      'Lines'
+    ]);
 
     model.addLayer();
     model.duplicate(ids.ink);
@@ -451,7 +465,10 @@ describe('folders on the drawing', () => {
     expect(model.totalCount()).toBe(5);
     expect(model.activeLayer()?.id).toBe(folder);
     expect(model.layers()[1]!.children![0]!.id).toBe(ids.ink);
-    model.update(folder, { blend: 'screen', opacity: 35 });
+    const group = model.properties(folder);
+    group.blend.set('screen');
+    flush();
+    group.opacity.set(35);
     flush();
     expect(model.layers()[1]).toMatchObject({ blend: 'screen', opacity: 35 });
   });
@@ -462,16 +479,24 @@ describe('folders on the drawing', () => {
     const groups = model.groups!;
     const innerFolder = () => model.layers()[1]!.children!.find((child) => child.name === 'Group 2')?.id;
 
-    model.update(folder, { clipping: true, locks: { alpha: true }, blend: 'pass-through', opacity: 100 });
-    model.update(folder, { blend: 'color-dodge' });
+    const group = model.properties(folder);
+    group.clipping.set(true);
+    group.alphaLock.set(true);
+    group.blend.set('pass-through');
+    group.opacity.set(100);
+    group.blend.set('color-dodge');
     expect(layers.action).not.toHaveBeenCalled();
     // Commands come from separate events, each after the state of the one before.
     for (const command of [
-      () => model.update(folder, { opacity: 40, blend: 'multiply', clipping: true, locks: { alpha: true } }),
-      () => model.update(folder, { blend: 'pass-through' }),
-      () => model.update(ids.ink, { blend: 'pass-through' }),
-      () => model.update(folder, { name: ' Lines ', visible: false }),
-      () => model.update(folder, { visible: true }),
+      () => group.opacity.set(40),
+      () => group.blend.set('multiply'),
+      () => group.clipping.set(true),
+      () => group.alphaLock.set(true),
+      () => group.blend.set('pass-through'),
+      () => model.properties(ids.ink).blend.set('pass-through'),
+      () => group.name.set(' Lines '),
+      () => group.visible.set(false),
+      () => group.visible.set(true),
       () => model.select(ids.ink),
       () => groups.add(),
       () => model.addLayer()
@@ -480,10 +505,12 @@ describe('folders on the drawing', () => {
       flush();
     }
     expect(sent()).toEqual([
-      { type: 'update', id: folder, patch: { opacity: 0.4, blend: 'multiply' } },
+      { type: 'update', id: folder, patch: { opacity: 0.4 } },
+      { type: 'update', id: folder, patch: { blend: 'multiply' } },
       { type: 'update', id: folder, patch: { blend: 'pass-through' } },
-      // A layer cannot be Pass Through, so nothing went for Ink.
-      { type: 'update', id: folder, patch: { name: 'Lines', visible: false } },
+      // A layer cannot be Pass Through, so nothing went for Ink; nor for the folder's clipping and lock.
+      { type: 'update', id: folder, patch: { name: 'Lines' } },
+      { type: 'update', id: folder, patch: { visible: false } },
       { type: 'update', id: folder, patch: { visible: true } },
       { type: 'select', id: ids.ink },
       // New nodes go right above the active layer, inside its folder.
@@ -545,7 +572,7 @@ describe('folders on the drawing', () => {
     // A folder below is no layer to merge into.
     expect(fresh.model.canMergeDown(fresh.ids.sketch)).toBe(false);
     expect(fresh.model.canMergeDown(fresh.folder)).toBe(false);
-    fresh.model.update(fresh.folder, { visible: false });
+    fresh.model.properties(fresh.folder).visible.set(false);
     flush();
     expect(fresh.model.canMergeDown(fresh.ids.ink)).toBe(false);
   });

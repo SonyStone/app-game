@@ -2,12 +2,13 @@ import type { BlendMode, LayerAction } from '@app-game/paint-core/document';
 import { editLayerTree, subtreeIds, type LayerPlace } from '@app-game/paint-core/layerTree';
 import type { PaintCommand } from '@app-game/paint-core/protocol';
 import { createMemo, createSignal } from 'solid-js';
+import { createLayerProperties, layerBlendSchema } from '../../../features/properties';
 import type { LegoServices } from '../LegoServices';
 import {
   findNode,
   psdBlendModes,
+  type LayerField,
   type LayerNode,
-  type LayerPatch,
   type LayersModel,
   type PsdBlendMode,
   type ReorderZone
@@ -16,7 +17,8 @@ import {
 /**
  * The drawing's own layers as a `LayersModel`, over `layers` (`LegoServices['layers']`). Every edit is one
  * `LayerAction` through `send`, so it lands in the document's undo history and the board's Undo takes it back; a
- * change that would leave the drawing as it is sends nothing, so it adds no empty undo step.
+ * change that would leave the drawing as it is sends nothing, so it adds no empty undo step. The editable properties
+ * are the registry's `layer[id].*` handles (`createLayerProperties`), which encode each edit and drop the empty ones.
  *
  * The engine keeps a tree of raster layers and folders. Raster layers have name, visibility, opacity, four blend
  * modes, alpha lock and clipping; folders have name, visibility, opacity and the same blend modes or Pass Through,
@@ -44,6 +46,7 @@ export function createDocumentLayers(options: {
   thumbnails: () => boolean;
 }): LayersModel {
   const { layers: document, send, view } = options;
+  const layerProperties = createLayerProperties({ state: document.state });
   /** The engine's layer tree in canonical order: every folder right after its children, siblings bottom first. */
   const engineNodes = () => document.state().nodes;
   const byId = createMemo(() => new Map(engineNodes().map((node) => [node.id, node])));
@@ -144,16 +147,47 @@ export function createDocumentLayers(options: {
     activeLayer: () => findNode(tree(), activeId()),
     totalCount: () => engineNodes().length,
     select,
-    update(id, patch) {
-      const node = find(id);
-      if (!node) {
-        return;
-      }
+    properties(id) {
+      const handles = layerProperties.layer(id);
+      const commit = (command: { params: LayerAction } | undefined) => command && send(command.params);
+      const field = <Value extends string | boolean>(handle: {
+        read: () => Value;
+        command: (value: Value) => { params: LayerAction } | undefined;
+      }): LayerField<Value> => ({ read: handle.read, set: (value) => commit(handle.command(value)) });
 
-      const changes = node.kind === 'group' ? folderPatch(node, patch) : layerPatch(node, patch);
-      if (Object.keys(changes).length > 0) {
-        send({ type: 'update', id, patch: changes });
-      }
+      return {
+        get name() {
+          return field(handles.name);
+        },
+        get visible() {
+          return field(handles.visible);
+        },
+        get opacity() {
+          const { opacity } = handles;
+          return {
+            read: () => Math.round(opacity.read() * 100),
+            set: (percent: number) => commit(opacity.command(percent / 100))
+          };
+        },
+        get blend() {
+          const { blend } = handles;
+          return {
+            read: () => blend.read(),
+            set: (mode: PsdBlendMode) => {
+              const accepted = layerBlendSchema.safeParse(mode);
+              if (accepted.success) {
+                commit(blend.command(accepted.data));
+              }
+            }
+          };
+        },
+        get alphaLock() {
+          return field(handles.alphaLock);
+        },
+        get clipping() {
+          return field(handles.clipping);
+        }
+      };
     },
     addLayer: () => send({ type: 'add', place: newPlace() }),
     duplicate: (id) => send({ type: 'duplicate', id }),
@@ -407,63 +441,6 @@ function folderNode(
     ...maskNode(folder, thumb),
     children
   };
-}
-
-/** The engine fields of `patch` that differ from raster `layer`; fields the engine does not keep are left out. */
-function layerPatch(layer: DocumentLayer, patch: LayerPatch) {
-  const changes = sharedPatch(layer, patch);
-  if (patch.blend !== undefined && isDocumentBlend(patch.blend) && patch.blend !== layer.blend) {
-    changes.blend = patch.blend;
-  }
-
-  if (patch.clipping !== undefined && patch.clipping !== !!layer.clipping) {
-    changes.clipping = patch.clipping;
-  }
-
-  if (patch.locks?.alpha !== undefined && patch.locks.alpha !== !!layer.alphaLock) {
-    changes.alphaLock = patch.locks.alpha;
-  }
-
-  return changes;
-}
-
-/**
- * The fields of `patch` that differ from `folder`, which keeps a name, visibility, opacity and a blend mode or Pass
- * Through; clipping, locks and the rest are left out.
- */
-function folderPatch(folder: DocumentFolder, patch: LayerPatch) {
-  const changes = sharedPatch(folder, patch);
-  if (
-    patch.blend !== undefined &&
-    (patch.blend === 'pass-through' || isDocumentBlend(patch.blend)) &&
-    patch.blend !== folder.blend
-  ) {
-    changes.blend = patch.blend;
-  }
-
-  return changes;
-}
-
-/** The name, visibility and opacity of `patch` that differ from `node`, which raster layers and folders share. */
-function sharedPatch(node: { name: string; visible: boolean; opacity: number }, patch: LayerPatch) {
-  const changes: Extract<LayerAction, { type: 'update' }>['patch'] = {};
-  const name = patch.name?.trim();
-  if (name && name !== node.name) {
-    changes.name = name;
-  }
-
-  if (patch.visible !== undefined && patch.visible !== node.visible) {
-    changes.visible = patch.visible;
-  }
-
-  if (patch.opacity !== undefined) {
-    const percent = Math.max(0, Math.min(100, Math.round(patch.opacity)));
-    if (percent !== Math.round(node.opacity * 100)) {
-      changes.opacity = percent / 100;
-    }
-  }
-
-  return changes;
 }
 
 /**

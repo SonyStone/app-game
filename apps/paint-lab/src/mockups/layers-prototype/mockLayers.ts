@@ -1,8 +1,9 @@
 import {
   findNode,
   psdBlendModes,
+  type LayerLockKind,
   type LayerNode,
-  type LayerPatch,
+  type LayerProperties,
   type LayersModel,
   type PaperState,
   type PsdBlendMode,
@@ -594,6 +595,13 @@ export function createMockLayers() {
 
 export type MockLayersService = ReturnType<typeof createMockLayers>;
 
+/** The layer properties `MockLayersService.update` changes; `locks` merges into the current ones. */
+export type LayerPatch = Partial<
+  Pick<LayerNode, 'name' | 'visible' | 'blend' | 'opacity' | 'fill' | 'clipping' | 'reference' | 'colorTag' | 'blendIf'>
+> & {
+  locks?: Partial<Record<LayerLockKind, boolean>>;
+};
+
 /**
  * The prototype as a `LayersModel` offering everything the layers UI can show: every PSD blend mode with favourites,
  * all four locks, groups, masks, Solo, multi-selection, Paper, clearing
@@ -613,7 +621,7 @@ export function prototypeLayersModel(mock: MockLayersService): LayersModel {
     activeLayer: mock.activeLayer,
     totalCount: mock.totalCount,
     select: (id) => mock.select(id, 'layer'),
-    update: mock.update,
+    properties: (id) => prototypeProperties(mock, id),
     addLayer: () => {
       mock.addLayer();
     },
@@ -667,6 +675,27 @@ export function prototypeLayersModel(mock: MockLayersService): LayersModel {
     },
     paper: { state: mock.paper, set: mock.setPaper },
     localUndo: { canUndo: mock.canUndo, undo: mock.undo }
+  };
+}
+
+/** The prototype's editable properties of layer `id`, over `mock`; reads fall back once the layer is gone. */
+function prototypeProperties(mock: Pick<MockLayersService, 'layers' | 'update'>, id: string): LayerProperties {
+  const node = () => findNode(mock.layers(), id);
+  return {
+    name: {
+      read: () => node()?.name ?? '',
+      set(value) {
+        const name = value.trim();
+        if (name && name !== node()?.name) {
+          mock.update(id, { name });
+        }
+      }
+    },
+    visible: { read: () => node()?.visible ?? false, set: (visible) => mock.update(id, { visible }) },
+    opacity: { read: () => node()?.opacity ?? 100, set: (opacity) => mock.update(id, { opacity }) },
+    blend: { read: () => node()?.blend ?? 'normal', set: (blend) => mock.update(id, { blend }) },
+    alphaLock: { read: () => !!node()?.locks?.alpha, set: (alpha) => mock.update(id, { locks: { alpha } }) },
+    clipping: { read: () => !!node()?.clipping, set: (clipping) => mock.update(id, { clipping }) }
   };
 }
 

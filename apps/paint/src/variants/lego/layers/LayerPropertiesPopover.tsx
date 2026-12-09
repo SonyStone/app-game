@@ -1,5 +1,5 @@
 import { createEventListener } from '@solid-primitives/event-listener';
-import { createEffect, createSignal, For, onCleanup, Show, untrack } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js';
 import { SketchIcon } from '../../../shared/ui/SketchIcon';
 import { besideRect } from '../board';
 import { createPressFollower } from './createPressFollower';
@@ -8,6 +8,7 @@ import {
   blendModeGroups,
   blendModeInfo,
   paperPresets,
+  type LayerField,
   type LayerLockKind,
   type LayerNode,
   type LayersModel,
@@ -47,7 +48,8 @@ export function LayerPropertiesPopover(props: {
   const model = () => props.model;
   const capabilities = () => props.model.capabilities;
   const busy = () => !props.model.ready();
-  const update = (patch: Parameters<LayersModel['update']>[1]) => props.model.update(props.layer.id, patch);
+  /** The properties of the layer the popover follows; rebound when the selection moves to another. */
+  const fields = createMemo(() => props.model.properties(props.layer.id));
 
   // Reset inline name editing and invalid mask subpage when selection switches to another layer.
   createEffect(
@@ -140,8 +142,11 @@ export function LayerPropertiesPopover(props: {
 
   /** Whether the name field still holds an edit to commit; Enter and the blur that may follow commit it once. */
   let nameDraft = false;
+  /** The name field of the layer whose rename began. */
+  let nameField: LayerField<string> | undefined;
   const editName = () => {
     nameDraft = true;
+    nameField = fields().name;
     setEditingName(true);
   };
 
@@ -153,13 +158,10 @@ export function LayerPropertiesPopover(props: {
 
     nameDraft = false;
     setEditingName(false);
-    const name = value.trim();
-    if (name && name !== layer().name) {
-      update({ name });
-    }
+    nameField?.set(value);
   };
 
-  const modeLabel = () => blendModeInfo(layer().blend).label;
+  const modeLabel = () => blendModeInfo(fields().blend.read()).label;
   /** A folder that blends but has no locks, clipping, mask or merging of its own; see `groups.blendOnly`. */
   const blendOnly = () => layer().type === 'group' && !!model().groups?.blendOnly;
   const isActiveMask = () => model().activeId() === layer().id && model().masks?.target() === 'mask';
@@ -261,7 +263,7 @@ export function LayerPropertiesPopover(props: {
           </button>
 
           {/* 3. Native LEGO Opacity slider tile (no native <input type="range">) */}
-          <LegoSlider label="Opacity" value={layer().opacity} onChange={(opacity) => update({ opacity })} />
+          <LegoSlider label="Opacity" value={fields().opacity.read()} onChange={fields().opacity.set} />
 
           {/* 4. A blending folder's visibility, in place of the layer toggles it does not have */}
           <Show when={blendOnly()}>
@@ -269,11 +271,11 @@ export function LayerPropertiesPopover(props: {
               <button
                 type="button"
                 class={styles.fusedBtn}
-                aria-pressed={layer().visible ? 'true' : 'false'}
-                onClick={() => update({ visible: !layer().visible })}
+                aria-pressed={fields().visible.read() ? 'true' : 'false'}
+                onClick={() => fields().visible.set(!fields().visible.read())}
               >
-                <SketchIcon name={layer().visible ? 'eye' : 'hidden'} size={14} />
-                <span>{layer().visible ? 'Shown' : 'Hidden'}</span>
+                <SketchIcon name={fields().visible.read() ? 'eye' : 'hidden'} size={14} />
+                <span>{fields().visible.read() ? 'Shown' : 'Hidden'}</span>
               </button>
               {maskButton()}
             </div>
@@ -286,8 +288,8 @@ export function LayerPropertiesPopover(props: {
                 <button
                   type="button"
                   class={styles.fusedBtn}
-                  aria-pressed={layer().locks?.alpha ? 'true' : 'false'}
-                  onClick={() => update({ locks: { alpha: !layer().locks?.alpha } })}
+                  aria-pressed={fields().alphaLock.read() ? 'true' : 'false'}
+                  onClick={() => fields().alphaLock.set(!fields().alphaLock.read())}
                 >
                   <span aria-hidden="true">α</span>
                   <span>Lock</span>
@@ -297,8 +299,8 @@ export function LayerPropertiesPopover(props: {
                 <button
                   type="button"
                   class={styles.fusedBtn}
-                  aria-pressed={layer().clipping ? 'true' : 'false'}
-                  onClick={() => update({ clipping: !layer().clipping })}
+                  aria-pressed={fields().clipping.read() ? 'true' : 'false'}
+                  onClick={() => fields().clipping.set(!fields().clipping.read())}
                 >
                   <span aria-hidden="true">↳</span>
                   <span>Clip</span>
@@ -446,9 +448,9 @@ export function LayerPropertiesPopover(props: {
                         <BlendRow
                           mode={modeId}
                           label={info().label}
-                          selected={layer().blend === modeId}
+                          selected={fields().blend.read() === modeId}
                           favorite={true}
-                          onSelect={() => update({ blend: modeId })}
+                          onSelect={() => fields().blend.set(modeId)}
                           onToggleFav={() => favorites().toggle(modeId)}
                         />
                       );
@@ -469,9 +471,9 @@ export function LayerPropertiesPopover(props: {
                         <BlendRow
                           mode={mode.id}
                           label={mode.label}
-                          selected={layer().blend === mode.id}
+                          selected={fields().blend.read() === mode.id}
                           favorite={model().favoriteBlends?.modes().includes(mode.id)}
-                          onSelect={() => update({ blend: mode.id })}
+                          onSelect={() => fields().blend.set(mode.id)}
                           onToggleFav={model().favoriteBlends && (() => model().favoriteBlends?.toggle(mode.id))}
                         />
                       )}
@@ -483,7 +485,7 @@ export function LayerPropertiesPopover(props: {
           </div>
 
           <div class={styles.verticalSliders}>
-            <LegoSlider label="Opacity" value={layer().opacity} vertical onChange={(opacity) => update({ opacity })} />
+            <LegoSlider label="Opacity" value={fields().opacity.read()} vertical onChange={fields().opacity.set} />
             {props.extension?.blendingSliders?.(layer)}
           </div>
         </div>
@@ -660,6 +662,8 @@ export function LegoSlider(props: {
     event.stopPropagation();
     event.preventDefault();
     const pointer = event.pointerId;
+    // The edit lands on what the slider showed when the drag began, whatever the selection does meanwhile.
+    const commit = props.onChange;
     try {
       trackRef.setPointerCapture(pointer);
     } catch {
@@ -686,7 +690,7 @@ export function LegoSlider(props: {
       stopFollowing();
       setDraft(undefined);
       if (endEvent.type === 'pointerup' && latest !== props.value) {
-        props.onChange(latest);
+        commit(latest);
       }
     };
 

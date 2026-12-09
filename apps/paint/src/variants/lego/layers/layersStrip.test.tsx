@@ -484,12 +484,39 @@ function createLayers() {
       dropZones: ['before', 'after', 'into']
     },
     ready: () => true,
-    update(id, patch) {
-      setLayers((current) =>
-        current.map((layer) =>
-          layer.id === id ? { ...layer, ...patch, locks: { ...layer.locks, ...patch.locks } } : layer
+    properties(id) {
+      const node = () => findNode(layers(), id);
+      const field = <Value,>(read: (layer: LayerNode) => Value, patch: (value: Value) => Partial<LayerNode>) => ({
+        read: () => read(node()!),
+        set: (value: Value) =>
+          setLayers((current) => current.map((layer) => (layer.id === id ? { ...layer, ...patch(value) } : layer)))
+      });
+      return {
+        name: field(
+          (layer) => layer.name,
+          (name) => ({ name })
+        ),
+        visible: field(
+          (layer) => layer.visible,
+          (visible) => ({ visible })
+        ),
+        opacity: field(
+          (layer) => layer.opacity,
+          (opacity) => ({ opacity })
+        ),
+        blend: field(
+          (layer) => layer.blend,
+          (blend) => ({ blend })
+        ),
+        alphaLock: field(
+          (layer) => !!layer.locks?.alpha,
+          (alpha) => ({ locks: { alpha } })
+        ),
+        clipping: field(
+          (layer) => layer.clipping,
+          (clipping) => ({ clipping })
         )
-      );
+      };
     },
     addLayer: vi.fn(),
     duplicate: vi.fn(),
