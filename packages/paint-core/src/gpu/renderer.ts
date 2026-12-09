@@ -1,5 +1,6 @@
 import { paintDebugEnabled } from '../paintDebugEnabled';
 import { createBrushSolverRegistry, type BrushMark, type BrushSolverFactory } from './brushSolver';
+import { createBrushSolverHost } from './brushSolverHost';
 import { defaultBrushSolvers } from './solvers/defaultBrushSolvers';
 import { gpuError, type GpuError } from '@app-game/solid-gpu/errors';
 import { makeGpuResources, type KeepGpuResource } from '@app-game/solid-gpu/gpu/resources';
@@ -270,13 +271,26 @@ async function assemblePaintRenderer(
   const displayCache = resources.keep(createDisplayCache(root, sampler, generateMipmaps));
   const stroke = createStrokeData();
   const residency = resources.keep(createTileResidency(root, sampler, stroke, options));
-  const rasterDeps = { stroke, residency, displayCache, targets, sampler, paintBounds, allowsTile, clip };
-  const raster = resources.keep(createStrokeRaster(root, rasterDeps));
-  const host = { ...rasterDeps, ensureMipmaps, linearBlending: () => linearBlending, options: { ...options, ...comparisons } };
+  const raster = resources.keep(
+    createStrokeRaster(root, { stroke, residency, displayCache, targets, sampler, paintBounds, allowsTile, clip })
+  );
+  const solverHost = createBrushSolverHost({
+    stroke,
+    residency,
+    displayCache,
+    raster,
+    ensureMipmaps,
+    paintBounds,
+    allowsTile,
+    clip,
+    linearBlending: () => linearBlending,
+    onPaintProgress: options.onPaintProgress,
+    comparisons
+  });
   const solvers = resources.keep(
     await createBrushSolverRegistry<BrushSolverFactory>(
       { ...defaultBrushSolvers, ...options.brushSolvers },
-      (factory, capture) => factory(root, raster, capture, host),
+      (factory, capture) => factory(root, { ...solverHost, capture }),
       (factory) => !!factory.background
     )
   );

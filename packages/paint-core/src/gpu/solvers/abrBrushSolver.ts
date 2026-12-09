@@ -8,32 +8,26 @@ import { directStampBounds, stampBounds } from '@app-game/abr-paint/gpu/stampBou
 import type { TgpuRoot } from 'typegpu';
 import { dabIntersectsTile, dabTiles, TILE_SIZE, type Brush, type Dab } from '../../brush';
 import type { Layer } from '../../document';
-import { isEmptyPackedTile, unpackTile } from '../../tilePixels';
-import { openSolverPass, type BrushCommands, type BrushSolverStroke, type SolverTile } from '../brushSolver';
-import type { PaintRendererOptions, RendererComparisons } from '../renderer';
-import type { createStrokeRaster, StrokeRaster } from '../strokeRaster';
+import { unpackTile } from '../../tilePixels';
+import {
+  openSolverPass,
+  type BrushCommands,
+  type BrushSolverHost,
+  type BrushSolverStroke,
+  type SolverTile
+} from '../brushSolver';
 import {
   historyTexture,
   replacePixels,
   STAMP_CAPACITY,
   tileCoordinates,
-  tileId,
-  type createMipmapEnsurer,
   type PaintTile,
   type StrokeScratch
 } from '../tileTextures';
 
 /** ABR stamps, canvas pickup and retouch reservoirs share a device. The tile host owns damage and snapshots. */
-export function createAbrBrushSolver(
-  root: TgpuRoot,
-  raster: StrokeRaster,
-  deps: Parameters<typeof createStrokeRaster>[1] & {
-    ensureMipmaps: ReturnType<typeof createMipmapEnsurer>;
-    linearBlending(): boolean;
-  },
-  options: PaintRendererOptions & RendererComparisons
-) {
-  const { residency, stroke, displayCache, allowsTile } = deps;
+export function createAbrBrushSolver(root: TgpuRoot, host: BrushSolverHost) {
+  const { allowsTile, comparisons } = host;
   const device = root.device;
   let abrStamps: ReturnType<typeof createAbrStamps> | undefined;
   let smudgeDeposits: ReturnType<typeof createSmudgeDepositBatch> | undefined;
@@ -48,7 +42,11 @@ export function createAbrBrushSolver(
       deposit: (marks, sampled, key, batch) => deposit!(marks, sampled, key, batch),
       tileKeys: (dab) => dabTiles(dab).filter(allowsTile)
     },
-    options
+    {
+      batchSmudgePasses: comparisons.batchSmudgePasses,
+      batchSmudgeDabs: comparisons.batchSmudgeDabs,
+      onPaintProgress: host.onPaintProgress
+    }
   );
   type Deposit = Parameters<typeof createAbrRetouch<Layer>>[1]['deposit'];
   let deposit: Deposit | undefined;
@@ -83,7 +81,7 @@ export function createAbrBrushSolver(
       throw new Error('The ABR solver requires decoded raster settings from its engine.');
     }
 
-    const abr = (abrStamps ??= createAbrStamps(root, options.batchSampledMasks));
+    const abr = (abrStamps ??= createAbrStamps(root, comparisons.batchSampledMasks));
     abr.prepare({ ...settings, alphaLock: layer.alphaLock });
     const transient =
       !!(settings.smudge || settings.filter || settings.mixer) && !(settings.values.useDualBrush && settings.dual);
@@ -92,7 +90,7 @@ export function createAbrBrushSolver(
     return {
       transient,
       start() {
-        retouch.begin(settings, brush.color, transient && options.sharedScratch !== false);
+        retouch.begin(settings, brush.color, transient && comparisons.sharedScratch !== false);
         deposit = paintStamps;
       },
       tiles: dabTiles,
@@ -110,14 +108,15 @@ export function createAbrBrushSolver(
           return retouch.paint(dabs);
         }
 
-        if (!options.onPaintProgress) {
+        const progress = host.onPaintProgress;
+        if (!progress) {
           return paintStamps(dabs);
         }
 
         const batchSize = abr.paintBatchSize(dabs);
         for (let offset = 0; offset < dabs.length; offset += batchSize) {
           await paintStamps(dabs.slice(offset, offset + batchSize));
-          await options.onPaintProgress();
+          await progress();
         }
       },
       release(committed) {
@@ -175,24 +174,17 @@ export function createAbrBrushSolver(
 
       const direct =
         !!sampled &&
-        options.directSmudge !== false &&
+        comparisons.directSmudge !== false &&
         abr.canDrawDirect() &&
         dabs.length === 1 &&
         !dabs[0]!.abr?.secondary;
       const commands = batch ?? commandBatch(device);
       try {
-        if (
-          direct &&
-          residency.sharedScratch &&
-          !deps.paintBounds &&
-          !deps.clip.active() &&
-          residency.residentLimit >= 8 &&
-          !settings.historySource &&
-          abr.canBatchDirect()
-        ) {
+        const capacity = direct && !settings.historySource && abr.canBatchDirect() ? host.directDepositCapacity() : 0;
+        if (direct && capacity) {
           const keys = onlyTile ? [onlyTile].filter(allowsTile) : dabTiles(dabs[0]!).filter(allowsTile);
           if (keys.length >= 8) {
-            await batchDirect(dabs[0]!, sampled, keys, commands, batch);
+            await batchDirect(dabs[0]!, sampled, keys, capacity, commands, batch);
             return;
           }
         }
@@ -206,7 +198,7 @@ export function createAbrBrushSolver(
         try {
           const coords = onlyTile === undefined ? undefined : tileCoordinates(onlyTile);
           const touching = coords ? dabs.filter((dab) => dabIntersectsTile(dab, ...coords)) : dabs;
-          await raster.paint(
+          await host.paint(
             touching,
             {
               bounds: direct
@@ -270,20 +262,19 @@ export function createAbrBrushSolver(
       dab: Dab,
       sampled: Parameters<Deposit>[1],
       keys: string[],
+      capacity: number,
       commands: BrushCommands,
       batch?: BrushCommands
     ) {
-      // Leave enough slots free that eviction cannot recycle a destination before copy-back is encoded.
-      const capacity = Math.min(32, residency.residentLimit - residency.evictionSize + 1);
       smudgeDeposits ??= createSmudgeDepositBatch(root, abr);
       for (const chunk of planSmudgeDeposits(dab, keys, capacity)) {
         const tiles: PaintTile[] = [];
         for (const { key } of chunk.tiles) {
-          tiles.push(await residency.ensure(layer, key, commands));
+          tiles.push(await host.acquireTile(layer, key, commands));
         }
 
         for (const { key } of chunk.tiles) {
-          raster.touch(layer, key);
+          host.touch(layer, key);
         }
 
         smudgeDeposits.draw(
@@ -293,7 +284,7 @@ export function createAbrBrushSolver(
           chunk,
           tiles.map((tile) => root.unwrap(tile.texture))
         );
-        chunk.tiles.forEach(({ key }, i) => raster.changed(layer, key, tiles[i]!, batch));
+        chunk.tiles.forEach(({ key }, i) => host.changed(layer, key, tiles[i]!, batch));
       }
     }
   }
@@ -319,7 +310,7 @@ export function createAbrBrushSolver(
 
     texture ??= historyTexture(root);
     try {
-      replacePixels(device, root.unwrap(texture), await residency.readTile(source.tiles.get(key)), commands);
+      replacePixels(device, root.unwrap(texture), await host.readTile(source.tiles.get(key)), commands);
     } catch (error) {
       spareHistoryTiles.push(texture);
       throw error;
@@ -342,58 +333,10 @@ export function createAbrBrushSolver(
     commands?: ReturnType<typeof commandBatch>,
     maxDimension?: number
   ) {
-    pickup ??= createCanvasPickup<Layer>(root, async (layer, key, minify, flush, requiredMip) => {
-      const id = tileId(layer.id, key);
-      const snapshot = stroke.tiles.get(id);
-      if (!layer.tiles.has(key) && !snapshot) {
-        return undefined;
-      }
-
-      let tile;
-      if (residency.has(id)) {
-        tile = await residency.ensure(layer, key);
-      } else if (options.displayCache === false) {
-        flush();
-        tile = await residency.ensure(layer, key);
-      } else {
-        // Pickup is read-only. Restoring brush scratch here evicts destination
-        // tiles for every large footprint, causing repeated GPU readback/reupload.
-        // Reuse the bounded immutable cache, always at full document resolution.
-        await residency.awaitSnapshots([snapshot?.pending]);
-
-        const source = snapshot?.output ?? layer.tiles.get(key);
-        // Only immutable nonresident snapshots may prove emptiness. Resident GPU
-        // ink can already be newer than the last packed snapshot.
-        if (!source || isEmptyPackedTile(source)) {
-          return undefined;
-        }
-
-        // Only destruction of an encoded source requires submission; fresh uploads can stay in the batch.
-        tile = displayCache.find(id, source, 1, flush);
-        if (!tile) {
-          const pixels = (await residency.readTile(source))!;
-          if (isEmptyPackedTile(pixels)) {
-            return undefined;
-          }
-
-          tile = displayCache.get(id, pixels, 1, source, flush);
-        }
-      }
-
-      if (minify) {
-        const last = options.adaptivePickupMipmaps === false ? 8 : requiredMip;
-        if (last > tile.mipLevelReady) {
-          // Earlier dabs may still be encoded. Mipmap generation submits independently.
-          flush();
-          deps.ensureMipmaps(tile, last);
-        }
-      }
-
-      return tile.texture;
-    });
+    pickup ??= createCanvasPickup<Layer>(root, host.sourceTile);
     return pickup.capture(region, layers, {
       allLayers,
-      linearBlending: deps.linearBlending(),
+      linearBlending: host.linearBlending(),
       exact,
       linear,
       commands,
