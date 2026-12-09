@@ -12,7 +12,6 @@ import {
   dockActionForPanel,
   duplicateSelectedBoard,
   editBarViewRect,
-  grow,
   insideRect,
   overlap,
   partHeightPx,
@@ -129,12 +128,11 @@ describe('boardGeometry', () => {
     expect(left.x * view.width).toBeLessThan(950);
   });
 
-  it('computes overlap, grow, partRect, bandRect, and insideRect accurately', () => {
+  it('computes overlap, partRect, bandRect, and insideRect accurately', () => {
     const a = { left: 10, top: 20, width: 100, height: 50 };
     const b = { left: 60, top: 40, width: 100, height: 50 };
     expect(overlap(a, b)).toBe(50 * 30);
     expect(overlap(a, { left: 200, top: 200, width: 10, height: 10 })).toBe(0);
-    expect(grow(a, 5)).toEqual({ left: 5, top: 15, width: 110, height: 60 });
     expect(bandRect({ x: 90, y: 80 }, { x: 20, y: 30 })).toEqual({ left: 20, top: 30, width: 70, height: 50 });
     expect(partRect(pitch, makePart('p', 'action:undo', 2, 1, 3, 2), { x: 10, y: 20 })).toEqual({
       left: 74,
@@ -186,10 +184,7 @@ describe('boardGeometry', () => {
   it('computes selection rects, blocks, whole-panel detection, put-away, and duplication', () => {
     const board: Board = {
       panels: [
-        makePanel('p1', 0.1, 0.1, [
-          makePart('a', 'action:undo', 0, 0, 1, 1),
-          makePart('b', 'action:redo', 1, 0, 1, 1)
-        ])
+        makePanel('p1', 0.1, 0.1, [makePart('a', 'action:undo', 0, 0, 1, 1), makePart('b', 'action:redo', 1, 0, 1, 1)])
       ]
     };
     const entries = visiblePanels(pitch, board, undefined, true, view);
