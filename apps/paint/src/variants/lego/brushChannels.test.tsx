@@ -1,9 +1,15 @@
 // @vitest-environment jsdom
 import { defaultBrush } from '@app-game/paint-core/brush';
 import { render } from '@solidjs/web';
-import { createRoot, flush } from 'solid-js';
-import { expect, it } from 'vitest';
-import { brushCategories, brushSettingName, numberSettings, replacedSettings } from '../../features/brush-editor';
+import { createEffect, createRoot, flush } from 'solid-js';
+import { expect, it, vi } from 'vitest';
+import {
+  brushCategories,
+  brushSettingName,
+  getBrushSetting,
+  numberSettings,
+  replacedSettings
+} from '../../features/brush-editor';
 import { removePart, type Board } from './board';
 import { createBoard } from './createBoard';
 import { LegoServicesContext } from './LegoServices';
@@ -327,3 +333,87 @@ it('edits a setting from a part and from outside the UI through the same brush.s
     dispose();
   }
 });
+
+it.each([
+  { order: 'flow, then spacing', writes: [['flow', 45], ['spacing', 30]] },
+  { order: 'spacing, then flow', writes: [['spacing', 30], ['flow', 45]] },
+  { order: 'a toggle, then a number', writes: [['abr-scattering-useScattering', true], ['flow', 45]] },
+  { order: 'a number, then a toggle', writes: [['flow', 45], ['abr-scattering-useScattering', true]] }
+] as const)('keeps every setting written in one turn: $order', async ({ writes }) => {
+  let dispose!: () => void;
+  const { services } = createRoot((stop) => {
+    dispose = stop;
+    return createTestServices();
+  });
+  try {
+    // No flush between the writes: the second edits the document the first left, not the one reactive reads show.
+    const outcomes = writes.map(([id, value]) => services.operators.dispatch('brush.setSetting', { id, value }));
+    expect(await Promise.all(outcomes)).toEqual(writes.map(() => expect.objectContaining({ status: 'ok' })));
+    flush();
+    for (const [id, value] of writes) {
+      expect(services.properties.brushSetting(id)!.read(), id).toBe(value);
+    }
+  } finally {
+    dispose();
+  }
+});
+
+it('drags a setting with one dispatch and one document patch per changed move, and publishes the last edit', async () => {
+  let dispose!: () => void;
+  const { services, brush } = createRoot((stop) => {
+    dispose = stop;
+    return createTestServices();
+  });
+  const host = document.createElement('div');
+  document.body.append(host);
+  const unmount = render(
+    () => (
+      <LegoServicesContext value={services}>
+        <PartFrame kind="value:brush:flow" span={{ columns: 2, rows: 1 }} look="number" />
+      </LegoServicesContext>
+    ),
+    host
+  );
+  const write = vi.spyOn(getBrushSetting('flow')!, 'write');
+  try {
+    // Scattering puts the brush on the ABR renderer, whose edits resolve after the turn they are made in.
+    await services.operators.dispatch('brush.setSetting', { id: 'abr-scattering-useScattering', value: true });
+    flush();
+    let publications = 0;
+    createRoot(() => createEffect(() => brush().flow, () => void publications++));
+    flush();
+    publications = 0;
+    write.mockClear();
+    const outcomes: unknown[] = [];
+    services.operators.observe(({ outcome }) => outcomes.push(outcome.status === 'ok' ? outcome.value : outcome));
+    const input = host.querySelector('input')!;
+    input.setPointerCapture = vi.fn();
+    input.hasPointerCapture = vi.fn(() => true);
+    pointer(input, 'pointerdown', 100);
+    for (let move = 1; move <= 20; move++) {
+      pointer(input, 'pointermove', 100 + move * 4);
+    }
+    pointer(input, 'pointerup', 180);
+
+    // Each move echoes at once; every edit but the last is overtaken before it resolves.
+    await vi.waitFor(() => expect(outcomes).toHaveLength(20));
+    flush();
+    expect(write).toHaveBeenCalledTimes(20);
+    expect(outcomes).toEqual([...Array<string>(19).fill('superseded'), 'published']);
+    expect(publications).toBe(1);
+    expect(brush().flow).toBeCloseTo((services.properties.brushSetting('flow')!.read() as number) / 100);
+  } finally {
+    write.mockRestore();
+    unmount();
+    host.remove();
+    dispose();
+  }
+});
+
+/** Flushes between real pointer events, preserving Solid 2's event-local write timing. */
+function pointer(input: HTMLInputElement, type: string, x: number) {
+  const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x });
+  Object.defineProperties(event, { pointerId: { value: 1 }, pointerType: { value: 'pen' } });
+  input.dispatchEvent(event);
+  flush();
+}

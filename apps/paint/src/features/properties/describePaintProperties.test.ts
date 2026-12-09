@@ -62,7 +62,7 @@ it('agrees with the live registry on keys, schemas, scopes and policies', () => 
         camera: { camera: defaultCamera },
         symmetry: { symmetry: defaultPaintSymmetry, setMode: vi.fn(() => true) },
         canUpdateSymmetry: () => true,
-        brushSettings: { view: () => undefined, update: vi.fn(async () => true) },
+        brushSettings: { view: () => undefined, latest: () => undefined, edit: vi.fn(async () => ({ status: 'published' as const })) },
         fullscreen: { isActive: () => false }
       }, { state: () => ({ nodes: [] }) });
       const live = properties.describe();

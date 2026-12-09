@@ -57,6 +57,7 @@ function open(name: string) {
   return createRoot((dispose) => {
     disposers.push(dispose);
     const onError = vi.fn();
+    const operatorErrors = vi.fn();
     const storage = createBrushStorage({ name, onError });
     const library = createBrushLibrary({ storage, onError });
     const tools = createBrushTools({ library, storage });
@@ -67,9 +68,11 @@ function open(name: string) {
     const owners = { tools, brushSettings: editor } as unknown as PaintOperatorSession;
     const services = {
       properties: createPaintProperties(owners, { state: () => ({ nodes: [] }) }),
-      operators: createOperatorDispatcher(owners, createOperatorRegistry(createPaintOperators()))
+      operators: createOperatorDispatcher(owners, createOperatorRegistry(createPaintOperators()), {
+        onError: operatorErrors
+      })
     } as unknown as LegoServices;
-    return { storage, library, tools, editor, services, onError, engine };
+    return { storage, library, tools, editor, services, onError, engine, operatorErrors };
   });
 }
 
@@ -433,4 +436,76 @@ it('saves a brush with a computed second tip switched on as a copy that survives
     expect(settings.values.dualBrush, id).toMatchObject({ diameter: 18, hardness: 40 });
     expect(settings.dualId, id).toBe(dualId);
   }
+});
+
+it('keeps a size set while an edit’s images upload, and publishes only the settings the edit changed', async () => {
+  const s = open(crypto.randomUUID());
+  await s.tools.loaded;
+  s.tools.selectPreset('builtin:soft-round', 'brush');
+  flush();
+  s.tools.updateBrush({ size: 32 });
+  flush();
+  let release!: () => void;
+  s.engine.putResources.mockImplementationOnce(
+    () => new Promise((resolve) => (release = () => resolve(ok(undefined)))) as never
+  );
+  const edit = s.services.operators.dispatch('brush.setSetting', { id: 'abr-scattering-useScattering', value: true });
+  await vi.waitFor(() => expect(s.engine.putResources).toHaveBeenCalled());
+
+  s.tools.updateBrush({ size: 99 });
+  flush();
+  release();
+  expect(await edit).toEqual({ status: 'ok', value: 'published' });
+  flush();
+  expect(s.tools.brush().engine?.id).toBe('abr');
+  expect(s.tools.brush().size).toBe(99);
+  expect(row(s, 'abr-scattering-useScattering')).toBe(true);
+});
+
+it('fails a dispatch with the reason a refused upload gives, and tells an overtaken edit from a published one', async () => {
+  const s = open(crypto.randomUUID());
+  await s.tools.loaded;
+  s.tools.selectPreset('builtin:soft-round', 'brush');
+  flush();
+  const events: unknown[] = [];
+  s.services.operators.observe(({ outcome }) => events.push(outcome));
+  s.engine.putResources.mockResolvedValueOnce(err(engineError('failed', 'The GPU refused the masks')) as never);
+  const refused = { status: 'failed', id: 'brush.setSetting', message: 'The GPU refused the masks' };
+  expect(
+    await s.services.operators.dispatch('brush.setSetting', { id: 'abr-scattering-useScattering', value: true })
+  ).toEqual(refused);
+  flush();
+  expect(events).toEqual([refused]);
+  expect(s.operatorErrors).toHaveBeenCalledWith(new Error('The GPU refused the masks'));
+  expect(s.editor.editError()).toBe('The GPU refused the masks');
+  expect(row(s, 'abr-scattering-useScattering')).toBe(false);
+  expect(s.tools.brush().engine).toBeUndefined();
+
+  // Two edits in one turn: the first is overtaken by the second, which is the brush.
+  const first = s.services.operators.dispatch('brush.setSetting', { id: 'abr-scattering-useScattering', value: true });
+  const second = s.services.operators.dispatch('brush.setSetting', { id: 'abr-scattering-scatter', value: 150 });
+  expect(await first).toEqual({ status: 'ok', value: 'superseded' });
+  expect(await second).toEqual({ status: 'ok', value: 'published' });
+  flush();
+  expect(s.tools.brush().engine?.id).toBe('abr');
+  expect(row(s, 'abr-scattering-scatter')).toBe(150);
+});
+
+it('reads no brush document until something asks for the view', async () => {
+  const s = open(crypto.randomUUID());
+  await s.tools.loaded;
+  const documentText = vi.spyOn(s.tools, 'documentText');
+  const editor = createRoot((dispose) => {
+    disposers.push(dispose);
+    return createBrushSettingsEditor({
+      tools: s.tools,
+      brush: s.tools.brush,
+      library: s.library,
+      engine: s.engine
+    } as unknown as PaintSession);
+  });
+  flush();
+  expect(documentText).not.toHaveBeenCalled();
+  expect(editor.view()?.photoshopPath).toBe(false);
+  expect(documentText).toHaveBeenCalled();
 });
