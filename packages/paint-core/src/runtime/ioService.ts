@@ -22,7 +22,7 @@ type IoDependencies = {
 
 /** Opens and exports portable drawings and exports renderer views. */
 export function createIoService(
-  { document, post, transactions }: RuntimeContext,
+  { document, post, transactions, allocateId }: RuntimeContext,
   { viewport, storage, edit, snapshot, replaceDrawing }: IoDependencies
 ) {
   return { download, png, psd, open };
@@ -150,7 +150,7 @@ export function createIoService(
       const next =
         'file' in command
           ? (await isPsdFile(command.file))
-            ? await readPsdFile(command.file, viewport.size, storage.stage)
+            ? await readPsdFile(command.file, viewport.size, storage.stage, allocateId)
             : await readPaintFile(command.file, storage.stage)
           : decodeDocument(command.text);
       await storage.requireStore().flush();

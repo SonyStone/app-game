@@ -29,7 +29,7 @@ type StrokeDependencies = {
 
 /** Owns input batching and the pinned engine, processor and resources for each active stroke. */
 export function createStrokeService(
-  { document, modules, post, enqueue, lifetime, failure, onCleanup, transactions, clock }: RuntimeContext,
+  { document, modules, post, enqueue, lifetime, failure, onCleanup, transactions, clock, strokeIdle }: RuntimeContext,
   { viewport, storage, selection, featureData, resources, debugEnabled }: StrokeDependencies
 ) {
   const { draw, scheduleDraw } = viewport;
@@ -48,6 +48,7 @@ export function createStrokeService(
   let pendingReplace: Command<'replace-stroke'> | undefined;
   let pendingSamples: Command<'samples'> | undefined;
   let prediction: readonly Sample[] = [];
+  const idleClock = strokeIdle ?? clock;
   let idleTimer: ReturnType<typeof clock.setTimeout> | undefined;
   let idleGeneration = 0;
   let presentedAt = clock.now();
@@ -200,7 +201,7 @@ export function createStrokeService(
         view: { zoom, angle: camera.angle, mirrored: camera.mirrored },
         adaptiveQuality,
         lod: viewport.renderer.brushLod?.(document.layers, target, camera, size, dpr) ?? 0,
-        seed: crypto.getRandomValues(new Uint32Array(1))[0]!,
+        seed: command.seed ?? crypto.getRandomValues(new Uint32Array(1))[0]!,
         renderer: strokeRenderer
       }
     };
@@ -389,7 +390,7 @@ export function createStrokeService(
 
   function stopIdle() {
     idleGeneration++;
-    clock.clearTimeout(idleTimer);
+    idleClock.clearTimeout(idleTimer);
     idleTimer = undefined;
   }
 
@@ -448,7 +449,7 @@ export function createStrokeService(
       return;
     }
     const generation = idleGeneration;
-    idleTimer = clock.setTimeout(() => {
+    idleTimer = idleClock.setTimeout(() => {
       idleTimer = undefined;
       enqueue(async () => {
         if (generation !== idleGeneration || strokeSession !== session || viewport.lost) {
@@ -456,7 +457,8 @@ export function createStrokeService(
         }
         const now = clock.now();
         try {
-          if (!(await session.idle!(now - previousTime))) {
+          const elapsed = now - previousTime;
+          if (!(await session.idle!(strokeIdle?.elapsed(elapsed) ?? elapsed))) {
             return;
           }
           if (generation !== idleGeneration || strokeSession !== session || viewport.lost) {

@@ -446,7 +446,8 @@ export async function isPsdFile(file: Blob) {
 export async function readPsdFile(
   file: Blob,
   view: ViewSize,
-  capture: (pixels: Uint8Array) => Promise<TileData> = async (pixels) => pixels
+  capture: (pixels: Uint8Array) => Promise<TileData> = async (pixels) => pixels,
+  allocateId: () => string = () => crypto.randomUUID()
 ): Promise<{
   /** The layer tree: `layers` at the root, as Photoshop groups do not open as folders yet. */
   nodes: Layer[];
@@ -466,7 +467,7 @@ export async function readPsdFile(
     }
 
     layers.push({
-      id: crypto.randomUUID(),
+      id: allocateId(),
       name: source.name || `Layer ${layers.length + 1}`,
       visible: source.visible,
       // Without layer effects Fill scales a layer like opacity, except in the eight modes where Photoshop treats it apart.

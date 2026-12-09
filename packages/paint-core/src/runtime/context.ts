@@ -11,6 +11,10 @@ export type RuntimeContext = {
   post: (event: PaintEvent) => void;
   lifetime: Readonly<{ active: boolean }>;
   clock: RuntimeClock;
+  /** Overrides only stroke idle timing when an intent session is active. */
+  strokeIdle?: Pick<RuntimeClock, 'setTimeout' | 'clearTimeout'> & { elapsed: (elapsed: number) => number };
+  /** Allocates IDs for new document planes. Replay supplies the original allocations in order. */
+  allocateId?: () => string;
   /** Registers service cleanup before observers and engine resources are released. */
   onCleanup: (cleanup: () => void) => void;
   enqueue: (action: () => void | Promise<void>) => void;

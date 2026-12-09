@@ -34,7 +34,7 @@ export function validInput(
     case 'watch-regions': return record(value.regions) && Object.values(value.regions).every(rect);
     case 'selection-view': return bool(value.animate) && optional(value.preview, selectionPreview);
     case 'begin':
-      return validBrush(value.brush) && validSamples(value.samples) && optional(value.zoom, positive) &&
+      return validBrush(value.brush) && validSamples(value.samples) && optional(value.zoom, positive) && optional(value.seed, uint32) &&
         optional(value.modifiers, (modifiers) => record(modifiers) && bool(modifiers.altKey));
     case 'replace-stroke': return validSamples(value.samples);
     case 'brush-resources':
@@ -193,6 +193,8 @@ function debugProbe(value: unknown) {
     counter(input.width) && counter(input.height);
   switch (value.kind) {
     case 'settle': return bool(value.persisted);
+    case 'export-intents': return optional(value.seed, uint32);
+    case 'replay-intents': return record(value.tape) && optional(value.presented, pixelRect) && optional(value.document, bool);
     case 'document-hash': case 'layer-tile-hashes': return true;
     case 'inject-fault': return oneOf(value.fault, ['device-lost', 'renderer-error', 'storage-error']);
     case 'inspect-pixel': return Number.isSafeInteger(value.x) && Number.isSafeInteger(value.y);
@@ -289,6 +291,8 @@ export function positiveInteger(value: unknown): value is number {
 function counter(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
+
+function uint32(value: unknown) { return counter(value) && value <= 0xffff_ffff; }
 
 function finite(value: unknown): value is number { return typeof value === 'number' && Number.isFinite(value); }
 function nonnegative(value: unknown) { return finite(value) && value >= 0; }

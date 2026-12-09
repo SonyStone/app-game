@@ -2,6 +2,8 @@ import { attempt, createTaskQueue, unwrapResult } from './asyncResult';
 import { validatePaintModules, type DocumentObserver, type PaintModules } from './composition/contracts';
 import { restoreFeatureData } from './composition/documentFeature';
 import { paintDebugEnabled } from './paintDebugEnabled';
+import { createIntentCapture } from './intentLog/capture';
+import { replayPaintIntents, type IntentReplayHooks } from './intentLog/replay';
 import {
   decodePaintInput, encodePaintOutput,
   type EditMilestone, type ObserverCommand, type PaintConnectionEvent, type PaintEvent, type PaintOutputEnvelope,
@@ -30,6 +32,10 @@ export type PaintRuntimeOptions = {
   postEnvelope?: (event: PaintOutputEnvelope) => void;
   /** Observes lifecycle milestones in-process, including with the legacy send API. */
   onMilestone?: (milestone: EditMilestone) => void;
+  /** Observes normalized v1 commands before batching. Values belong to the runtime and must be treated as immutable. */
+  onAdmission?: (input: { generation: number; seq: number; message: PaintRuntimeCommand }) => void;
+  /** Set only on the isolated runtime driven by a tape. */
+  intentReplay?: IntentReplayHooks;
 };
 
 export type { RuntimeClock } from './runtime/context';
@@ -42,10 +48,13 @@ export function createPaintRuntime(
   emit: (event: PaintEvent) => void,
   close: () => void,
   modules: PaintModules,
-  { clock = systemClock, postEnvelope, onMilestone }: PaintRuntimeOptions = {}
+  { clock = systemClock, postEnvelope, onMilestone, onAdmission, intentReplay }: PaintRuntimeOptions = {}
 ) {
   validatePaintModules(modules);
-  const document = modules.document();
+  let intentCapture: ReturnType<typeof createIntentCapture> | undefined;
+  let nextStrokeIdle = 0;
+  const allocateId = intentReplay?.allocateId ?? (() => intentCapture?.allocateId() ?? crypto.randomUUID());
+  const document = modules.document({ allocateId });
   let featureData = restoreFeatureData(modules.features);
   const resources = modules.resources();
   const observers = new Map<string, ReturnType<DocumentObserver['open']>>();
@@ -59,7 +68,9 @@ export function createPaintRuntime(
   let outputSeq = 0;
   let dispatchSeq = 1;
   const stopTimers: (() => void)[] = [];
-  const receiptHashes = paintDebugEnabled ? createReceiptHashes(document, () => storage.store, lifetime, clock) : undefined;
+  const receiptHashes = paintDebugEnabled && !intentReplay
+    ? createReceiptHashes(document, () => storage.store, lifetime, clock)
+    : undefined;
   const lifecycle = createEditLifecycle({
     identity: () => ({ generation, ingressSeq: dispatchSeq }),
     enabled: () => format === 'v1' || onMilestone !== undefined,
@@ -77,7 +88,23 @@ export function createPaintRuntime(
     post: (receipt) => post({ type: 'receipt', receipt })
   });
   const context: RuntimeContext = {
-    document, modules, transactions, post, enqueue, background, failure, lifetime, clock,
+    document, modules, transactions, post, enqueue, background, failure, lifetime, clock, allocateId,
+    ...(paintDebugEnabled && {
+      strokeIdle: intentReplay?.idle ?? {
+        setTimeout(run, delay) {
+          const timer = ++nextStrokeIdle;
+          return clock.setTimeout(() => {
+            intentCapture?.idleTimer(timer);
+            run();
+          }, delay);
+        },
+        clearTimeout: clock.clearTimeout,
+        elapsed(value) {
+          intentCapture?.idleElapsed(value);
+          return value;
+        }
+      }
+    }),
     onCleanup: (cleanup) => { stopTimers.push(cleanup); }
   };
 
@@ -144,7 +171,27 @@ export function createPaintRuntime(
     ? createDebugService(context, {
         viewport, storage, shownLayers: edit.shownLayers, isDrawing: () => stroke.drawing,
         isEditingSelection: () => selection.editing,
-        observersIdle: () => Promise.all([...observers.values()].map((observer) => observer.whenIdle?.()))
+        observersIdle: () => Promise.all([...observers.values()].map((observer) => observer.whenIdle?.())),
+        ...(intentReplay ? {} : {
+          async intents(probe) {
+            if (probe.kind === 'export-intents') {
+              if (!intentCapture) {
+                throw new Error('Paint intent capture needs a v1 debug connection.');
+              }
+              if (stroke.drawing) {
+                throw new Error('Finish the current stroke before exporting the Paint intent tape.');
+              }
+              return { kind: probe.kind, tape: await intentCapture.exportTape(dispatchSeq, probe.seed) };
+            }
+            const canvas = 'ownerDocument' in viewport.canvas
+              ? viewport.canvas.ownerDocument.createElement('canvas')
+              : new OffscreenCanvas(1, 1);
+            return {
+              kind: probe.kind,
+              replay: await replayPaintIntents(probe.tape, modules, canvas, probe)
+            };
+          }
+        })
       })
     : undefined;
 
@@ -238,7 +285,17 @@ export function createPaintRuntime(
     }
 
     inputSeq = seq ?? inputSeq + 1;
-    dispatchInput(command, inputSeq);
+    if (format === 'v1') {
+      if (paintDebugEnabled && command.type === 'init' && command.debugBridge && !intentReplay) {
+        intentCapture = createIntentCapture(clock, { generation, seq: inputSeq }, command);
+      }
+
+      const message = intentCapture?.admit(inputSeq, command) ?? command;
+      onAdmission?.({ generation, seq: inputSeq, message });
+      dispatchInput(message, inputSeq);
+    } else {
+      dispatchInput(command, inputSeq);
+    }
   }
 
   /** In-process callers already own typed payloads and the canvas. */
@@ -267,7 +324,7 @@ export function createPaintRuntime(
       case 'diagnostics': return viewport.setDiagnostics(command);
       case 'telemetry': return viewport.setTelemetry(command);
       case 'view':
-        if (viewport.immediateView(command)) {
+        if (!intentReplay?.queuedView(seq) && viewport.immediateView(command)) {
           return;
         }
         break;
@@ -277,8 +334,26 @@ export function createPaintRuntime(
     if (batch) {
       enqueue(() => {
         dispatchSeq = seq;
+        if (intentCapture || intentReplay) {
+          return dispatchWithFence(batch, seq);
+        }
         return dispatch(batch);
       });
+    }
+  }
+
+  async function dispatchWithFence(command: PaintRuntimeCommand, seq: number) {
+    const permit = intentReplay?.beforeDispatch(seq);
+    if (permit) {
+      await permit;
+    }
+
+    intentCapture?.dispatch(seq);
+    try {
+      await dispatch(command);
+    } finally {
+      intentReplay?.afterDispatch(seq);
+      intentCapture?.complete(seq);
     }
   }
 
@@ -310,14 +385,25 @@ export function createPaintRuntime(
     }
 
     const { previous } = opened;
+    let history: ReturnType<typeof document.history> | undefined;
     if (previous) {
       await transactions.run('import', (op) => {
         const before = document.nodes;
         replaceDocument(previous);
         restoreViewAndFeatures(previous);
         document.persist(storage.requireStore().capture);
-        continueHistory(previous.handoff);
+        if (continueHistory(previous.handoff) && intentCapture) {
+          history = document.history();
+        }
         op.complete('committed', dirtyDocumentLayers(before, document.nodes, [], true));
+      });
+    }
+
+    const tools = command.tools ?? previous?.handoff?.tools;
+    if (intentCapture) {
+      await intentCapture.seal({
+        snapshot: snapshot(), read: storage.requireStore().read, camera: viewport.camera,
+        restored: !!previous, history, tools
       });
     }
 
@@ -327,7 +413,6 @@ export function createPaintRuntime(
       await transactions.run('history', () => document.restoreHistorySource(historySource));
     }
 
-    const tools = command.tools ?? previous?.handoff?.tools;
     if (tools !== undefined) {
       viewport.renderer!.restoreTools(tools);
     }
@@ -372,6 +457,7 @@ export function createPaintRuntime(
   /** Releases local resources after in-flight commands finish, including failed initialization. */
   function terminate() {
     enqueue(shutdown);
+    return queue.drain();
   }
 
   async function shutdown() {
@@ -456,6 +542,7 @@ export function createPaintRuntime(
 
     try {
       document.restoreHistory(handoff.history);
+      return true;
     } catch {
       // A different drawing opens with its own empty history.
     }

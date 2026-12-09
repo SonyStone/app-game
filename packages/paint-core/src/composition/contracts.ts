@@ -100,7 +100,8 @@ export type BrushCommandContext = Omit<Parameters<BrushEngine>[0], 'processor'> 
 
 /** Explicit dependencies of the ordered runtime. Engines resolve at pen-down or for an idle command. */
 export type PaintModules = {
-  document: () => PaintDocument;
+  /** Constructs the document. Pass the allocator through to preserve new layer and mask IDs during replay. */
+  document: (options: { allocateId: () => string }) => PaintDocument;
   /** Creates the runtime-owned decoded brush cache, independent of document storage. */
   resources: BrushResourcesFactory;
   storage: StorageFactory;

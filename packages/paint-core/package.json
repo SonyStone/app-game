@@ -30,6 +30,7 @@
     "./gpu/solvers/ribbonBrushSolver": "./src/gpu/solvers/ribbonBrushSolver.ts",
     "./idbRequest": "./src/idbRequest.ts",
     "./input": "./src/input.ts",
+    "./intentLog": "./src/intentLog/index.ts",
     "./layerMask": "./src/layerMask.ts",
     "./layerMerge": "./src/layerMerge.ts",
     "./layerStack": "./src/layerStack.ts",
