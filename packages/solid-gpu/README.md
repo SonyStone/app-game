@@ -1,8 +1,7 @@
 # @app-game/solid-gpu
 
 WebGPU/TypeGPU lifetimes owned by Solid components, plus a typed worker transport. Extracted from
-`apps/gpu-text-rendering`; [`DESIGN.md`](./DESIGN.md) and [`examples/`](./examples/) describe the larger
-proposed API (render graph, scene components, `WorkerCanvas`), which is not implemented yet.
+`apps/gpu-text-rendering`; [`examples/`](./examples/) holds API sketches for future render-graph and scene helpers.
 
 Sources are consumed directly (no build step); the consuming app compiles them with `vite-plugin-solid`.
 `solid-js`, `@solidjs/web` and `typegpu` are peer dependencies.

@@ -119,7 +119,7 @@ export const catalog: ProjectGroup[] = [
       {
         href: String(paintRoutes.path),
         name: 'Paint',
-        sources: ['apps/paint', 'packages/paint', 'packages/paint-core'],
+        sources: ['apps/paint', 'packages/paint-examples', 'packages/paint-core'],
         icon: paletteIcon,
         art: paintStillLifeArt,
         previews: [
