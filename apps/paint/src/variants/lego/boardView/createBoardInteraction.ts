@@ -432,14 +432,15 @@ export function createBoardInteraction(options: BoardInteractionOptions) {
     return { left, top, width, height };
   };
 
-  function startNewPart(event: PointerEvent, kind: string, spawnAt?: Point, span?: Span) {
+  function startNewPart(event: PointerEvent, kind: string, spawnAt?: Point, span?: Span, literal?: boolean) {
     const lift = {
       pointer: event.pointerId,
       point: pointAt(event),
       kind,
       span,
       spawnAt,
-      elementRect: pressedRect(event)
+      elementRect: pressedRect(event),
+      literal
     };
     dispatchPress(event, { type: 'start-new-part', ...lift });
   }
@@ -593,7 +594,7 @@ export function createBoardInteraction(options: BoardInteractionOptions) {
     },
     /** `BoardControls.lift`: lifts a new part of `kind` and `span` (one cell by default) from another surface. */
     liftExternalPart: (event: PointerEvent, kind: string, span: Span = { columns: 1, rows: 1 }) =>
-      startNewPart(event, kind, undefined, span),
+      startNewPart(event, kind, undefined, span, true),
     /** `BoardControls.place`: puts a new part on a plate of its own where it covers no other panel. */
     placeExternalPart: (kind: string, span: Span = { columns: 1, rows: 1 }) => {
       const board = options.board.latest();
