@@ -96,15 +96,7 @@ export function createSummon(options: {
      * which may then slide toward a QuickMenu button and lift to choose it.
      */
     touchGestures: {
-      tap(fingers: number) {
-        if (fingers === 2 && session.engine.state().canUndo) {
-          session.undo();
-        }
-
-        if (fingers === 3 && session.engine.state().canRedo) {
-          session.redo();
-        }
-      },
+      tap: session.touchHistory,
       hold(point: Point) {
         setPressRing(undefined);
         if (navigation.center() || !session.ready()) {

@@ -140,7 +140,7 @@ export function CommandStudio(props: PaintVariantProps) {
         input={{
           touchGestures: {
             tap(fingers) {
-              if (fingers === 2 || fingers === 3) {
+              if (session.canTouchHistory(fingers)) {
                 void execute([{ type: 'history', action: fingers === 2 ? 'undo' : 'redo', count: 1 }], 'gesture');
               }
             },

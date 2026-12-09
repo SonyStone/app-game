@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import type { PaintEvent } from '@app-game/paint-core/protocol';
+import type { OperationCommand } from '@app-game/paint-core/operations/document';
 import { render } from '@solidjs/web';
 import { ok } from 'neverthrow';
 import { flush } from 'solid-js';
@@ -109,11 +110,13 @@ describe.each(['command', 'desktop'])('the %s variant’s type-ahead', (id) => {
     type(line, 'new layer');
     keyOn(line, 'Enter');
 
+    const newLayer = () => transport.post.mock.calls.find(([command]) => command.type === 'operation')?.[0];
+    await vi.waitFor(() => expect(newLayer()).toMatchObject({
+      type: 'operation', operation: { id: 'layer.action', params: { type: 'add' } }
+    }));
+    const { requestId } = newLayer() as OperationCommand;
+    transport.handlers.message({ type: 'operated', requestId, result: { ok: true, value: { status: 'committed' } } });
     await vi.waitFor(() => expect(strip()?.textContent).toBe('New layer'));
-    expect(transport.post).toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'layer', action: { type: 'add' } }),
-      ...[]
-    );
   });
 
   it('spells a word starting with a shortcut letter, taking back what the letter did', async () => {
