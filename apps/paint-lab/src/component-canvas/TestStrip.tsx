@@ -2,20 +2,11 @@ import { createBrushResources } from '@app-game/abr-paint/resources';
 import type { Brush } from '@app-game/paint-core/brush';
 import { defaultCamera } from '@app-game/paint-core/camera';
 import { createMemoryStorage } from '@app-game/paint-core/composition/memoryStorage';
-import {
-  BrushEngines,
-  BrushResources,
-  createPaintApplication,
-  Document,
-  PaintRuntime,
-  Renderer,
-  Storage,
-  StrokeProcessor
-} from '@app-game/paint-core/composition/PaintApplication';
 import { roundBrush } from '@app-game/paint-core/composition/roundBrushEngine';
 import { createDocument } from '@app-game/paint-core/document';
 import { createPaintRenderer } from '@app-game/paint-core/gpu/renderer';
 import { attachInput } from '@app-game/paint-core/input';
+import { createPaintRuntime } from '@app-game/paint-core/paintRuntime';
 import type { PaintEvent } from '@app-game/paint-core/protocol';
 import { createRawProcessor } from '@app-game/paint-core/strokeProcessors';
 import { createContext, createEffect, createSignal, For, onCleanup, Show, untrack, useContext } from 'solid-js';
@@ -107,7 +98,7 @@ function StripCanvas(props: { brush: () => Brush; width: number; height: number 
   const device = useContext(StripDevice);
   const [status, setStatus] = createSignal<string>();
   let canvas!: HTMLCanvasElement;
-  let runtime: ReturnType<typeof createPaintApplication> | undefined;
+  let runtime: ReturnType<typeof createPaintRuntime> | undefined;
   let ready = false;
   let stopped = false;
   const { width, height } = props;
@@ -129,34 +120,23 @@ function StripCanvas(props: { brush: () => Brush; width: number; height: number 
   createEffect(
     () => undefined,
     () => {
-      const storage = createMemoryStorage();
-      runtime = createPaintApplication(
-        (binding) => (
-          <Document document={createDocument}>
-            <Storage storage={storage}>
-              <Renderer
-                renderer={async (target, lost, options) =>
-                  createPaintRenderer(target, lost, {
-                    ...options,
-                    device: await device.open(),
-                    bounds: { x: 0, y: 0, width, height }
-                  })
-                }
-              >
-                <StrokeProcessor processors={{ none: createRawProcessor }} selectProcessor={() => 'none'}>
-                  <BrushEngines engines={{ round: roundBrush.engine }} selectEngine={() => 'round'}>
-                    <BrushResources resources={createBrushResources}>
-                      <PaintRuntime {...binding} />
-                    </BrushResources>
-                  </BrushEngines>
-                </StrokeProcessor>
-              </Renderer>
-            </Storage>
-          </Document>
-        ),
-        receive,
-        () => undefined
-      );
+      runtime = createPaintRuntime(receive, () => undefined, {
+        document: createDocument,
+        storage: createMemoryStorage(),
+        renderer: async (target, lost, options) =>
+          createPaintRenderer(target, lost, {
+            ...options,
+            device: await device.open(),
+            bounds: { x: 0, y: 0, width, height }
+          }),
+        processors: { none: createRawProcessor },
+        selectProcessor: () => 'none',
+        engines: { round: roundBrush.engine },
+        selectEngine: () => 'round',
+        resources: createBrushResources,
+        features: [],
+        edits: []
+      });
       runtime.send({ type: 'init', canvas, size: { width, height }, dpr: devicePixelRatio, storageName: 'strip' });
       runtime.send({ type: 'view', camera: view(), size: { width, height }, dpr: devicePixelRatio });
 
@@ -180,6 +160,7 @@ function StripCanvas(props: { brush: () => Brush; width: number; height: number 
   onCleanup(() => {
     stopped = true;
     runtime?.terminate();
+    runtime = undefined;
   });
 
   return (

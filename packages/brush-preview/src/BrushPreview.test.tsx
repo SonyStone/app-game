@@ -19,10 +19,8 @@ vi.mock('@app-game/paint-core/input', () => ({ attachInput: (_canvas: unknown, o
   mock.input = options;
   return mock.detach;
 } }));
-vi.mock('@app-game/paint-core/composition/PaintApplication', () => ({
-  BrushEngines: () => null, BrushResources: () => null, Document: () => null, PaintRuntime: () => null,
-  Renderer: () => null, Storage: () => null, StrokeProcessor: () => null,
-  createPaintApplication: (_recipe: unknown, post: typeof mock.post) => {
+vi.mock('@app-game/paint-core/paintRuntime', () => ({
+  createPaintRuntime: (post: typeof mock.post) => {
     mock.post = post;
     return { terminate: mock.terminate, send: (command: PaintRuntimeCommand) => {
       mock.send(command);
