@@ -37,6 +37,8 @@ it('reads one pixel of a raw or packed tile as unpacking it would, without expan
 
   expect(pixelAt(packTile(new Uint8Array(TILE_BYTES)), 777)).toEqual([0, 0, 0, 0]);
   expect(() => pixelAt(packed, 65536)).toThrow('outside');
+  expect(() => pixelAt(packed, -1)).toThrow('outside');
+  expect(() => pixelAt(packed, 1.5)).toThrow('outside');
   expect(() => pixelAt({ storageId: 'cold', byteLength: 10 }, 0)).toThrow('storage');
 });
 

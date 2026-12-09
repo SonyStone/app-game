@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createDocument, TILE_BYTES } from './document';
 import { MASK_TILE_PIXELS, maskCoverage, packMaskTile } from './layerMask';
 import { composeStack, halfRound, quantized, roundedToHalf, type ComposeOptions, type StackEvent } from './layerStack';
@@ -42,10 +42,45 @@ describe('halfRound', () => {
     expect(halfRound(1 + 0.75 * 2 ** -10, 'toward-zero')).toBe(1);
   });
 
+  it('rounds float64 values just below and above every power of two like the 16-bit floats around them', () => {
+    const table = halfFloats();
+    const samples = [65504, 65519.99999999999, 65520, 65520.00000000001, 1e308, Number.MAX_VALUE];
+    for (let exponent = -27; exponent <= 17; exponent++) {
+      const power = 2 ** exponent;
+      samples.push(power, nextDown(power), nextUp(power), power * (1 - 2 ** -40), power * (1 + 2 ** -40));
+      samples.push(power * (1 - 2 ** -11), power * (1 - 2 ** -12), power * (1 - 2 ** -11 - 2 ** -30), power * (1 + 2 ** -11));
+    }
+
+    // The subnormal range and the edge between it and the normal one.
+    for (let step = 0; step <= 64; step++) {
+      samples.push(step * 2 ** -25, nextDown(step * 2 ** -25), nextUp(step * 2 ** -25), (step + 0.5) * 2 ** -24);
+    }
+
+    for (const sample of samples.filter((value) => value > 0)) {
+      expect(halfRound(sample), `nearest ${sample}`).toBe(nearestHalf(table, sample));
+      expect(halfRound(-sample), `nearest -${sample}`).toBe(-nearestHalf(table, sample));
+      expect(halfRound(sample, 'toward-zero'), `toward zero ${sample}`).toBe(floorHalf(table, sample));
+      expect(halfRound(-sample, 'toward-zero'), `toward zero -${sample}`).toBe(-floorHalf(table, sample));
+    }
+
+    // The values the review found: just below 0.25 and below 65536 lost one step to `Math.log2`'s rounding.
+    expect(halfRound(0.24999999999999997, 'toward-zero')).toBe(0.25 - 2 ** -13);
+    expect(halfRound(65535.99999999999, 'toward-zero')).toBe(65504);
+    expect(halfRound(0.24999999999999997)).toBe(0.25);
+  });
+
   it('keeps zero, rounds beyond the range to infinity and rounds an image in place', () => {
     expect(Object.is(halfRound(0), 0)).toBe(true);
     expect(halfRound(70000)).toBe(Infinity);
     expect(halfRound(Number.NaN)).toBeNaN();
+    expect(halfRound(Number.NaN, 'toward-zero')).toBeNaN();
+    expect(Object.is(halfRound(-0), -0)).toBe(true);
+    expect(Object.is(halfRound(-0, 'toward-zero'), -0)).toBe(true);
+    expect(halfRound(Infinity, 'toward-zero')).toBe(Infinity);
+    expect(halfRound(-Infinity)).toBe(-Infinity);
+    expect(halfRound(70000, 'toward-zero')).toBe(65504);
+    expect(halfRound(-70000, 'toward-zero')).toBe(-65504);
+    expect(halfRound(65504)).toBe(65504);
     const image = Float32Array.of(0.1, 0.5, 1 + 2 ** -12, 0);
     expect(roundedToHalf(image)).toBe(image);
     expect([...image]).toEqual([halfRound(Math.fround(0.1)), 0.5, 1, 0]);
@@ -106,6 +141,31 @@ describe('composeStack with gpuStorage', () => {
     expect(Array.from(gpu, (value) => halfRound(value))).toEqual([...gpu]);
     expect(gpu[3]).toBeGreaterThan(0);
   });
+
+  it('copies a masked folder\'s coverage for clipping only when it stores levels as the screen does', async () => {
+    const doc = createDocument();
+    doc.changeLayer({ type: 'add-group' });
+    const folder = doc.activeId;
+    // An isolated folder, which does not copy its backdrop on entering as a fading one does.
+    doc.changeLayer({ type: 'update', id: folder, patch: { blend: 'normal' } });
+    const inner = addLayer(doc, { type: 'add', place: { parentId: folder, side: 'above' } });
+    fill(doc, inner, [200, 100, 50, 201]);
+    mask(doc, folder, 77);
+    const clipped = addLayer(doc, { type: 'add', place: { parentId: null, side: 'above' } });
+    fill(doc, clipped, [10, 200, 30, 255]);
+    doc.changeLayer({ type: 'update', id: clipped, patch: { clipping: true } });
+    const slice = vi.spyOn(Float32Array.prototype, 'slice');
+
+    try {
+      await compose(doc);
+      expect(slice).not.toHaveBeenCalled();
+
+      await compose(doc, { gpuStorage: {} });
+      expect(slice).toHaveBeenCalled();
+    } finally {
+      slice.mockRestore();
+    }
+  });
 });
 
 describe('composeStack trace', () => {
@@ -160,6 +220,41 @@ function halfFloats(): number[] {
   }
 
   return values;
+}
+
+/** The largest value of `table`, or 0, not above the magnitude of `sample`, capped at the largest 16-bit float. */
+function floorHalf(table: number[], sample: number): number {
+  const target = Math.abs(sample);
+  let low = 0;
+  let high = table.length;
+  // The first index whose value is above the target.
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (table[middle]! <= target) {
+      low = middle + 1;
+    } else {
+      high = middle;
+    }
+  }
+
+  return low === 0 ? 0 : table[low - 1]!;
+}
+
+/** The next float64 below positive `value`. */
+function nextDown(value: number): number {
+  return stepped(value, -1n);
+}
+
+/** The next float64 above positive `value`. */
+function nextUp(value: number): number {
+  return stepped(value, 1n);
+}
+
+function stepped(value: number, by: bigint): number {
+  const view = new DataView(new ArrayBuffer(8));
+  view.setFloat64(0, value);
+  view.setBigUint64(0, view.getBigUint64(0) + by);
+  return view.getFloat64(0);
 }
 
 /** The value of `table` nearest to the magnitude of `sample`, a tie going to the even bit pattern (the even index). */

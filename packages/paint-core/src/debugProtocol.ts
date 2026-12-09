@@ -139,7 +139,17 @@ export type PixelRepro = {
   format: 'paint-pixel-repro';
   version: 1;
   /** The document is an endless canvas of tiles this many pixels wide. */
-  document: { extent: 'unbounded'; tileSize: number; linearBlending: boolean; halfRounding: HalfRounding };
+  document: {
+    extent: 'unbounded';
+    tileSize: number;
+    linearBlending: boolean;
+    halfRounding: HalfRounding;
+    /**
+     * True when `halfRounding` was assumed (`nearest-even`) because the GPU could not be measured, for example after
+     * the device was lost; `finalRgba` may then differ from the screen by a level on a device that truncates.
+     */
+    halfRoundingAssumed: boolean;
+  };
   point: { x: number; y: number };
   tile: { tx: number; ty: number; lx: number; ly: number };
   /** The nodes bottom to top, in the document's canonical order. */

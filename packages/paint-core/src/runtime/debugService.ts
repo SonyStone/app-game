@@ -2,7 +2,7 @@ import { attempt, unwrapResult } from '../asyncResult';
 import { checkPixelRect, debugLayerPixels, debugLayerTileHashes, pixelReadout } from '../debugDocument';
 import type { DebugProbe, DebugProbePhase, DebugProbeReply } from '../debugProtocol';
 import type { Layer } from '../document';
-import { checkPixelPoint, inspectPixel } from '../pixelProvenance';
+import { checkPixelPoint, deviceHalfRounding, inspectPixel } from '../pixelProvenance';
 import { documentHash } from '../tileHash';
 import type { Command, RuntimeContext } from './context';
 import type { createStorageService } from './storageService';
@@ -166,7 +166,13 @@ export function createDebugService(
         const linearBlending = document.linearBlending();
         const transaction = transactions.active;
         const editingSelection = isEditingSelection();
-        const halfRounding = (await wait(viewport.renderer?.debugHalfRounding?.(), 'the GPU rounding mode')) ?? 'nearest-even';
+        const { renderer } = viewport;
+        // A lost device cannot be measured, but the committed document is still explained, with the rounding assumed.
+        const rounding = await deviceHalfRounding(
+          renderer?.debugHalfRounding && !viewport.lost
+            ? () => wait(renderer.debugHalfRounding!(), 'the GPU rounding mode')
+            : undefined
+        );
         const hash = await wait(documentHash({
           nodes,
           activeId: document.activeId,
@@ -178,7 +184,7 @@ export function createDebugService(
           provenance: await wait(inspectPixel({
             nodes,
             linearBlending,
-            halfRounding,
+            ...rounding,
             revision: document.revision,
             documentHash: hash,
             transient: transaction || isDrawing() || editingSelection
