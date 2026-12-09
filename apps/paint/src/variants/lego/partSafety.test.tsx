@@ -117,7 +117,7 @@ it('reports synchronous and asynchronous part commands through the session notic
     <TestPart kind="action:undo" span={{ columns: 1, rows: 1 }} services={services} onPopup={() => {}} />
   ));
   document.querySelector('button')!.click();
-  expect(errors).toHaveBeenCalledWith(expect.objectContaining({ message: 'undo failed' }));
+  await vi.waitFor(() => expect(errors).toHaveBeenCalledWith(expect.objectContaining({ message: 'undo failed' })));
   spies.choosePreset.mockRejectedValue(new Error('preset failed'));
   renderOwned(() => (
     <TestPart kind="preset:found" span={{ columns: 1, rows: 1 }} services={services} onPopup={() => {}} />

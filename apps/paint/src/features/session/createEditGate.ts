@@ -1,32 +1,36 @@
+import {
+  documentOperations, modalEditPolicy,
+  type DocumentOperation, type OperationCommand, type OperationSettlement
+} from '@app-game/paint-core/operations/document';
+import type { Result } from 'neverthrow';
+import { latest } from 'solid-js';
+import type { PaintError } from '../../shared/errors';
 import type { PaintEngine } from '../engine';
-import type { LocalUndo } from '../local-undo';
 import { OperatorUnavailable } from '../operators';
 import type { createInputRecorder } from '../recording';
 import { guardEdits, type Selection } from '../selection';
-import type { Transform } from '../transform';
 
 /**
  * Coordinates document-mutating commands through the session's active modal guards and input recorder.
  *
- * Every command is recorded before guard checks. Undo during an open local-undo or transform session cancels that
- * session instead of undoing committed history. Other mutating commands are refused with {@link OperatorUnavailable}
- * while a transform is active (except view/settings/export/cancel commands) or while a selection edit is in flight.
+ * Every command is recorded before guard checks. Undo closes a Local Undo or Transform preview and preserves the
+ * history stack. Other document edits wait for the user to close Transform or for a selection edit to finish.
  */
 export function createEditGate(options: {
-  engine: Pick<PaintEngine, 'send' | 'importFile'>;
+  engine: Pick<PaintEngine, 'send' | 'importFile' | 'operate'>;
   selection: Pick<Selection, 'isBusy' | 'cancel'>;
-  transform: Pick<Transform, 'active' | 'cancel'>;
-  localUndo: { open: () => boolean; cancel: LocalUndo['cancel'] };
+  transform: { active: () => boolean; cancel: CancelModal };
+  localUndo: { open: () => boolean; cancel: CancelModal };
   recorder: Pick<ReturnType<typeof createInputRecorder>, 'command'>;
 }) {
   const selectionGuard = guardEdits(options.selection);
+  let closing: Promise<OperationSettlement> | undefined;
 
   return {
     edit,
     applyEdit,
+    operate,
     importFile,
-    /** Undoes the latest document step, or cancels an open local-undo or transform session. */
-    undo: () => edit({ type: 'undo' }),
     /** Redoes the latest undone document step. */
     redo: () => edit({ type: 'redo' })
   };
@@ -45,24 +49,73 @@ export function createEditGate(options: {
    */
   function applyEdit<Outcome>(command: EditCommand, send: (command: EditCommand) => Outcome) {
     options.recorder.command(command);
-    if (options.localUndo.open() && command.type === 'undo') {
-      void options.localUndo.cancel();
+    const decision = arbitrate(command.type);
+    if (decision instanceof OperatorUnavailable) {
+      return decision;
+    }
+
+    if (decision) {
+      void closeModal(decision);
       return;
     }
 
-    if (options.transform.active()) {
-      if (command.type === 'undo') {
-        void options.transform.cancel();
-        return;
-      }
+    return send(command);
+  }
 
-      if (!allowedWhileTransforming.has(command.type)) {
-        return new OperatorUnavailable('Apply or cancel the transform before making this edit.');
-      }
+  /**
+   * Arbitrates a correlated document operation before posting it. Undo waits for modal cancellation to settle.
+   * An operation triggered immediately after Undo waits for the in-flight cancellation before entering the worker.
+   */
+  async function operate(operation: DocumentOperation, requestId: string): Promise<OperationSettlement> {
+    const command: OperationCommand = { type: 'operation', operation, requestId };
+    options.recorder.command(command);
+    while (closing) {
+      await closing;
     }
 
-    const refusal = selectionGuard(command.type);
-    return refusal ? new OperatorUnavailable(refusal) : send(command);
+    const decision = arbitrate(operation.id === documentOperations.undo.id ? 'undo' : 'layer');
+    if (decision instanceof OperatorUnavailable) {
+      return { status: 'refused', reason: decision.message };
+    }
+
+    return decision ? closeModal(decision, requestId) : options.engine.operate(command);
+  }
+
+  function arbitrate(type: EditCommand['type']) {
+    const modal = modalEditPolicy(type, {
+      localUndo: latest(options.localUndo.open),
+      transform: latest(options.transform.active)
+    });
+    if (modal.action === 'cancel') {
+      return { cancel: options[modal.modal].cancel, reason: modal.reason };
+    }
+
+    if (modal.action === 'refuse') {
+      return new OperatorUnavailable(modal.reason);
+    }
+
+    const refusal = selectionGuard(type);
+    return refusal ? new OperatorUnavailable(refusal) : undefined;
+  }
+
+  async function closeModal({ cancel, reason }: { cancel: CancelModal; reason: string }, requestId?: string) {
+    const pending = cancel(requestId).then((result): OperationSettlement => {
+      if (result?.isErr()) {
+        const { error } = result;
+        const uncertain = error.kind === 'engine' && (error.code === 'timeout' || error.code === 'disconnected');
+        return { status: uncertain ? 'accepted' : 'refused', reason: error.message };
+      }
+
+      return { status: 'rolled-back', reason };
+    });
+    closing = pending;
+    try {
+      return await pending;
+    } finally {
+      if (closing === pending) {
+        closing = undefined;
+      }
+    }
   }
 
   /**
@@ -84,16 +137,4 @@ export type EditCommand = Parameters<PaintEngine['send']>[0];
 /** The session's gated edit commands; see {@link createEditGate}. */
 export type EditGate = ReturnType<typeof createEditGate>;
 
-/** Commands that pass while a transform is in progress: view, settings, exports, and stroke cancellation. */
-const allowedWhileTransforming = new Set<EditCommand['type']>([
-  'view',
-  'selection-view',
-  'debug',
-  'live-tail',
-  'adaptive-quality',
-  'diagnostics',
-  'telemetry',
-  'download',
-  'png',
-  'cancel'
-]);
+type CancelModal = (requestId?: string) => Promise<void | Result<unknown, PaintError>>;

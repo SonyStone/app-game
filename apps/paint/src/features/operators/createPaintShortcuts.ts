@@ -1,3 +1,4 @@
+import { documentOperations } from '@app-game/paint-core/operations/document';
 import { editable } from '@app-game/paint-core/input';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { untrack } from 'solid-js';
@@ -83,8 +84,8 @@ export const paintKeymap: readonly ShortcutBinding[] = [
   },
   {
     match: ({ modifier, event, key }) =>
-      modifier && !event.altKey && !event.isComposing && !event.shiftKey && key === 'z',
-    operator: 'history.undo',
+      modifier && !event.altKey && !event.isComposing && !event.shiftKey && key === documentOperations.undo.shortcut,
+    operator: documentOperations.undo.id,
     preventDefault: true
   },
   {

@@ -1,3 +1,4 @@
+import type { OperationCommand, OperationSettlement } from '@app-game/paint-core/operations/document';
 import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import type { BrushResource } from '@app-game/abr-paint/resources';
 import type { Brush } from '@app-game/paint-core/brush';
@@ -127,6 +128,7 @@ export function createPaintEngine(options: {
     transaction: events.transaction,
     /** Observes completions from the current engine, even without debug or telemetry. Returns an unsubscribe. */
     onReceipt: events.onReceipt,
+    operate,
     /** GPU cache bytes, resident tiles and the last frame's CPU submission time; updated while telemetry is subscribed. */
     metrics: events.metrics,
     /** Storage, virtual texture and readback statistics for the canvas wireframe; updated while telemetry is subscribed. */
@@ -250,11 +252,33 @@ export function createPaintEngine(options: {
    * The edit's errors resolve as `failed` errors instead of reaching `onError`.
    * `onPreviewAccepted` runs in the receive turn when the command opens a preview.
    */
+  /** Posts a document operation and waits for its correlated result from the current connection. */
+  async function operate(command: OperationCommand): Promise<OperationSettlement> {
+    if (isSwitchRequested()) {
+      return { status: 'refused', reason: 'Wait for the drawing engine to finish switching.' };
+    }
+
+    let posted = false;
+    const result = await rpc.request('operation', () => {
+      const sent = post(command);
+      posted = sent.isOk();
+      return sent;
+    }, { requestId: command.requestId });
+
+    if (result.isOk()) {
+      return result.value;
+    }
+
+    return { status: posted ? 'accepted' : 'refused', reason: result.error.message };
+  }
+
   async function runEdit(
-    command: Omit<Extract<EngineCommand, { type: 'edit' }>, 'requestId'>,
+    command: Extract<EngineCommand, { type: 'edit' }>,
     onPreviewAccepted?: (opId: number) => void
   ): Promise<Result<unknown, PaintError> & { previewOpId?: number }> {
-    const result = await rpc.request('edit', (requestId) => post({ ...command, requestId }), { onPreviewAccepted });
+    const result = await rpc.request('edit', (requestId) => post({ ...command, requestId }), {
+      requestId: command.requestId, onPreviewAccepted
+    });
     if (result.isErr()) {
       return err(result.error);
     }
@@ -359,6 +383,7 @@ type EngineReplies = {
   resources: WireReply<'brush-resources'>;
   color: WireReply<'picked-color'>;
   edit: EditReply;
+  operation: WireReply<'operated'>;
   liveList: WireReply<'live-listed'>;
   liveTiles: WireReply<'live-tiles'>;
   export: Blob;

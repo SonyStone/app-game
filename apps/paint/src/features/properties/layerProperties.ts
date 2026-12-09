@@ -1,3 +1,5 @@
+import { documentOperations } from '@app-game/paint-core/operations/document';
+import { layerBlendSchema, layerOpacitySchema } from '@app-game/paint-core/operations/layers';
 import type { LayerAction, LayerInfo } from '@app-game/paint-core/document';
 import { getOwner, runWithOwner } from 'solid-js';
 import { z } from 'zod';
@@ -57,7 +59,7 @@ export type LayerPropertyOwners = {
 };
 
 /** Blend modes accepted by raster layers and folders; `pass-through` is a folder's only. */
-export const layerBlendSchema = z.enum(['normal', 'multiply', 'screen', 'overlay', 'pass-through']);
+export { layerBlendSchema } from '@app-game/paint-core/operations/layers';
 
 type LayerTarget = Extract<PropertyScope, { kind: 'layerId' }>;
 
@@ -74,7 +76,6 @@ type LayerUpdate = Extract<LayerAction, { type: 'update' }>;
 
 const nameSchema = z.string().trim().min(1);
 const visibleSchema = z.boolean();
-const opacitySchema = z.number().min(0).max(1);
 const alphaLockSchema = z.boolean();
 const clippingSchema = z.boolean();
 
@@ -118,22 +119,19 @@ export const layerPropertyDefinitions = {
   opacity: {
     key: 'layer[id].opacity',
     scope: 'layerId',
-    schema: opacitySchema,
+    schema: layerOpacitySchema,
     read: (s, target) => nodeOf(s, target)?.opacity ?? 1,
     available: (s, target) => !!nodeOf(s, target),
     write: {
-      operator: 'layer.action',
-      // Exact: the schema accepts any fraction of 0..1 and the engine keeps it. A control that works in whole percents
-      // snaps its value before it asks for a command.
-      params: (opacity, { layerId }) => update(layerId, { opacity }),
-      rejects: missing,
-      isNoop: (opacity, current) => opacity === current
+      operator: documentOperations.layer.id,
+      // The dispatcher and worker own validation and settlement, including deleted targets and unchanged values.
+      params: (opacity, { layerId }) => update(layerId, { opacity })
     },
     persistence: 'document',
     undo: 'document-step',
     commit: 'on-release',
     ui: { label: 'Opacity', unit: '%', min: 0, max: 100, format: 'percent' }
-  } satisfies LayerPropertyDefinition<'layer[id].opacity', typeof opacitySchema>,
+  } satisfies LayerPropertyDefinition<'layer[id].opacity', typeof layerOpacitySchema>,
   blend: {
     key: 'layer[id].blend',
     scope: 'layerId',

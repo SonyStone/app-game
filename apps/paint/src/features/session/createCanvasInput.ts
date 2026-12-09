@@ -119,6 +119,8 @@ export function createCanvasInput(options: {
   developer: Pick<ReturnType<typeof createDeveloperSettings>, 'showPenCursor' | 'markRawReceived' | 'predictStrokes'>;
   pressureCalibration: Pick<ReturnType<typeof createPressureCalibration>, 'mapPressure'>;
   edit: EditGate['edit'];
+  /** Dispatches the same Undo as the keyboard and toolbar. */
+  undo: () => void;
   setCursor: (point: Point | undefined) => void;
 }) {
   const {
@@ -179,7 +181,7 @@ export function createCanvasInput(options: {
       touchGestures: extra.touchGestures ?? {
         tap(fingers) {
           if (fingers === 2 && engine.state().canUndo) {
-            edit({ type: 'undo' });
+            options.undo();
           }
 
           if (fingers === 3 && engine.state().canRedo) {

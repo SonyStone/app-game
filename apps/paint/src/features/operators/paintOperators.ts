@@ -1,5 +1,7 @@
-import type { LayerAction } from '@app-game/paint-core/document';
+import { documentOperations, opacityUpdateParams, type DocumentOperation, type OperationSettlement } from '@app-game/paint-core/operations/document';
+import { layerPlaceSchema } from '@app-game/paint-core/operations/layers';
 import type { PressureCurve } from '@app-game/paint-core/pressureCurve';
+import { latest } from 'solid-js';
 import { z } from 'zod';
 import { downloadBlob } from '../../shared/downloadBlob';
 import type { createBrushTools, createMixerBrush, PaintTool } from '../brush';
@@ -24,7 +26,7 @@ import type { createSelection } from '../selection';
 import type { createSymmetry } from '../symmetry';
 import type { createTransform } from '../transform';
 import { OperatorUnavailable } from './createOperatorRegistry';
-import { defineOperator, type AnyOperator } from './defineOperator';
+import { defineDocumentOperator, defineOperator, type AnyOperator } from './defineOperator';
 
 /** The slice of a drawing session read and invoked by session-level operators. */
 export type PaintOperatorSession = PaintPropertyOwners & {
@@ -67,7 +69,7 @@ export type PaintOperatorSession = PaintPropertyOwners & {
   loadColor: (color: string) => void;
   setColor: (color: string) => void;
   toggleTool: (next: 'eraser' | 'lasso' | 'fill' | 'local-undo') => boolean;
-  undo: () => void | OperatorUnavailable;
+  operate: (operation: DocumentOperation, requestId: string) => Promise<OperationSettlement>;
   redo: () => void | OperatorUnavailable;
   selectionTool: () => 'lasso' | 'fill' | 'gradient' | undefined;
 };
@@ -95,57 +97,10 @@ export const pressureCurveSchema = z.object({
   points: z.array(z.object({ x: z.number().finite(), y: z.number().finite() })).min(2)
 });
 
-/** Placement target within the layer tree. */
-export const layerPlaceSchema = z.object({
-  parentId: z.string().nullable(),
-  anchorId: z.string().optional(),
-  side: z.enum(['above', 'below'])
-});
-
-/** Validated `LayerAction` union matching `@app-game/paint-core/document`. */
-export const layerActionSchema: z.ZodType<LayerAction> = z.union([
-  z.object({ type: z.enum(['delete', 'duplicate', 'merge-down', 'ungroup']), id: z.string() }),
-  z.object({ type: z.literal('select'), id: z.string(), target: z.enum(['pixels', 'mask']).optional() }),
-  z.object({ type: z.enum(['add-mask', 'delete-mask', 'apply-mask']), id: z.string() }),
-  z.object({
-    type: z.literal('update-mask'),
-    id: z.string(),
-    patch: z.object({
-      enabled: z.boolean().optional(),
-      linked: z.boolean().optional(),
-      inverted: z.boolean().optional()
-    })
-  }),
-  z.object({ type: z.literal('delete'), ids: z.array(z.string()) }),
-  z.object({ type: z.enum(['add', 'add-group']), place: layerPlaceSchema.optional() }),
-  z.object({ type: z.literal('group'), ids: z.array(z.string()) }),
-  z.object({
-    type: z.literal('relocate'),
-    id: z.string(),
-    clipping: z.boolean().optional(),
-    parentId: z.string().nullable(),
-    anchorId: z.string().optional(),
-    side: z.enum(['above', 'below'])
-  }),
-  z.object({ type: z.literal('move'), id: z.string(), direction: z.union([z.literal(-1), z.literal(1)]) }),
-  z.object({ type: z.literal('reorder'), id: z.string(), index: z.number().int() }),
-  z.object({
-    type: z.literal('update'),
-    id: z.string(),
-    patch: z.object({
-      name: z.string().optional(),
-      visible: z.boolean().optional(),
-      opacity: z.number().min(0).max(1).optional(),
-      alphaLock: z.boolean().optional(),
-      clipping: z.boolean().optional(),
-      blend: layerBlendSchema.optional()
-    })
-  })
-]);
-
 /** Builds the session-scoped operator set over `PaintOperatorSession`. */
 export function createPaintOperators(): readonly AnyOperator<PaintOperatorSession>[] {
   const { brushSize, brushOpacity, colorValue, symmetryMode } = paintPropertyDefinitions;
+  const documentOperator = defineDocumentOperator<PaintOperatorSession>();
 
   return [
     // Tools
@@ -267,12 +222,9 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
 
     // History
-    defineOperator<PaintOperatorSession>({
-      id: 'history.undo',
-      label: 'Undo',
-      category: 'history',
-      description: 'Undoes the last edit, or cancels an active transform or local undo session.',
-      run: (s) => s.undo()
+    documentOperator({
+      ...documentOperations.undo,
+      run: (s, _params, requestId) => s.operate({ id: documentOperations.undo.id }, requestId)
     }),
     defineOperator<PaintOperatorSession>({
       id: 'history.redo',
@@ -387,14 +339,10 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       run: (s, { id, visible }) =>
         s.edit({ type: 'layer', action: { type: 'update', id: id ?? s.engine.state().activeId, patch: { visible } } })
     }),
-    defineOperator<PaintOperatorSession, z.ZodObject<{ id: z.ZodOptional<z.ZodString>; opacity: z.ZodNumber }>>({
-      id: 'layer.setOpacity',
-      label: 'Set layer opacity',
-      category: 'layer',
-      description: 'Sets opacity (0 to 1) on the active or specified layer.',
-      params: z.object({ id: z.string().optional(), opacity: z.number().min(0).max(1) }),
-      run: (s, { id, opacity }) =>
-        s.edit({ type: 'layer', action: { type: 'update', id: id ?? s.engine.state().activeId, patch: { opacity } } })
+    documentOperator({
+      ...documentOperations.opacity,
+      run: (s, { id, opacity }, requestId) =>
+        s.operate({ id: documentOperations.opacity.id, params: { id: id ?? latest(s.engine.state).activeId, opacity } }, requestId)
     }),
     defineOperator<
       PaintOperatorSession,
@@ -491,13 +439,14 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       description: 'Toggles linear-light layer compositing (Smooth color).',
       run: (s) => s.edit({ type: 'blending', linear: !s.engine.state().linearBlending })
     }),
-    defineOperator<PaintOperatorSession, typeof layerActionSchema>({
-      id: 'layer.action',
-      label: 'Layer action',
-      category: 'layer',
-      description: 'Dispatches a validated low-level layer tree command.',
-      params: layerActionSchema,
-      run: (s, action) => s.edit({ type: 'layer', action })
+    documentOperator({
+      ...documentOperations.layer,
+      run: (s, action, requestId) => {
+        const opacity = opacityUpdateParams(action);
+        return s.operate(opacity
+          ? { id: documentOperations.opacity.id, params: opacity }
+          : { id: documentOperations.layer.id, params: action }, requestId);
+      }
     }),
 
     // Brush & Presets

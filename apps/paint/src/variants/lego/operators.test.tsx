@@ -327,7 +327,7 @@ it('checks and runs duplicate, delete and merge down against the requested layer
   expect(spies.layerAction).toHaveBeenLastCalledWith({ type: 'delete', id: bottom });
 });
 
-it('dispatches the registered operator with source "part" when a LEGO action part is pressed', () => {
+it('dispatches the registered operator with source "part" when a LEGO action part is pressed', async () => {
   const { services } = owned(createTestServices);
   const observed: OperatorDispatchEvent[] = [];
   owned(() => {
@@ -356,13 +356,14 @@ it('dispatches the registered operator with source "part" when a LEGO action par
     host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click();
   }
 
-  expect(observed.map((event) => [event.id, event.source, event.outcome.status])).toEqual([
-    ['history.undo', 'part', 'ok'],
+  await vi.waitFor(() => expect(observed).toHaveLength(5));
+  expect(observed.map((event) => [event.id, event.source, event.outcome.status])).toEqual(expect.arrayContaining([
+    ['history.undo', 'part', 'committed'],
     ['quickShape.toggle', 'part', 'ok'],
     ['studio.openOptions', 'part', 'ok'],
     ['window.toggle', 'part', 'ok'],
     ['layer.add', 'part', 'ok']
-  ]);
+  ]));
 });
 
 it('maps every LEGO action/layer part kind and every Paint shortcut to registered operators', () => {

@@ -15,46 +15,47 @@ function setup(overrides: {
   const cancelTransform = vi.fn(async () => {});
   const cancelLocalUndo = vi.fn(async () => {});
   const recordCommand = vi.fn();
+  const operate = vi.fn(async () => ({ status: 'committed' as const }));
 
   const gate = createEditGate({
-    engine: { send, importFile },
+    engine: { send, importFile, operate },
     selection: { isBusy: () => overrides.selectionBusy ?? false, cancel: cancelSelection },
     transform: { active: () => overrides.transformActive ?? false, cancel: cancelTransform },
     localUndo: { open: () => overrides.localUndoOpen ?? false, cancel: cancelLocalUndo },
     recorder: { command: recordCommand }
   });
 
-  return { gate, send, importFile, cancelSelection, cancelTransform, cancelLocalUndo, recordCommand };
+  return { gate, send, operate, importFile, cancelSelection, cancelTransform, cancelLocalUndo, recordCommand };
 }
 
 describe('createEditGate', () => {
-  it('records and forwards normal commands to the engine', () => {
-    const { gate, send, recordCommand } = setup();
+  it('records and forwards a correlated Undo to the engine', async () => {
+    const { gate, operate, recordCommand } = setup();
+    const command = { type: 'operation', requestId: 'undo', operation: { id: 'history.undo' } };
 
-    const result = gate.undo();
-
-    expect(result).toBeUndefined();
-    expect(recordCommand).toHaveBeenCalledWith({ type: 'undo' });
-    expect(send).toHaveBeenCalledWith({ type: 'undo' });
+    await expect(gate.operate({ id: 'history.undo' }, 'undo')).resolves.toEqual({ status: 'committed' });
+    expect(recordCommand).toHaveBeenCalledWith(command);
+    expect(operate).toHaveBeenCalledWith(command);
   });
 
-  it('intercepts undo to cancel an open local-undo session before forwarding', () => {
-    const { gate, send, cancelLocalUndo, recordCommand } = setup({ localUndoOpen: true });
+  it('intercepts undo to cancel an open local-undo session before forwarding', async () => {
+    const { gate, operate, cancelLocalUndo } = setup({ localUndoOpen: true });
 
-    const result = gate.undo();
-
-    expect(result).toBeUndefined();
-    expect(recordCommand).toHaveBeenCalledWith({ type: 'undo' });
+    await expect(gate.operate({ id: 'history.undo' }, 'undo')).resolves.toEqual({
+      status: 'rolled-back', reason: 'Local Undo canceled.'
+    });
     expect(cancelLocalUndo).toHaveBeenCalledTimes(1);
-    expect(send).not.toHaveBeenCalled();
+    expect(operate).not.toHaveBeenCalled();
   });
 
-  it('cancels an active transform on undo, blocks mutating edits, and allows view/export commands', () => {
-    const { gate, send, cancelTransform } = setup({ transformActive: true });
+  it('cancels an active transform on undo, blocks mutating edits, and allows view/export commands', async () => {
+    const { gate, send, operate, cancelTransform } = setup({ transformActive: true });
 
-    expect(gate.undo()).toBeUndefined();
+    await expect(gate.operate({ id: 'history.undo' }, 'undo')).resolves.toEqual({
+      status: 'rolled-back', reason: 'Transform canceled.'
+    });
     expect(cancelTransform).toHaveBeenCalledTimes(1);
-    expect(send).not.toHaveBeenCalled();
+    expect(operate).not.toHaveBeenCalled();
 
     const blocked = gate.redo();
     expect(blocked).toBeInstanceOf(OperatorUnavailable);

@@ -50,7 +50,7 @@ export function createEngineRpc<Replies extends Record<string, unknown>>(options
     post: (requestId: string) => Result<void, PaintError>,
     optionsForRequest: EngineRpcRequestOptions<Replies[K]> = {}
   ): Promise<Result<Replies[K], PaintError>> {
-    const { key, onReply, onPreviewAccepted, signal, timeoutMs = options.timeoutMs } = optionsForRequest;
+    const { key, onReply, onPreviewAccepted, signal, requestId: correlationId, timeoutMs = options.timeoutMs } = optionsForRequest;
     if (signal?.aborted) {
       return err(abortedError());
     }
@@ -58,7 +58,7 @@ export function createEngineRpc<Replies extends Record<string, unknown>>(options
     let postedId: string | undefined;
     let reply = key === undefined ? undefined : findOutstanding(kind, key);
     if (!reply) {
-      const requestId = crypto.randomUUID();
+      const requestId = correlationId ?? crypto.randomUUID();
       const created = outstandingRequest<Replies[K], Kind>(kind, key, failureFor(kind), onPreviewAccepted);
       outstanding.set(requestId, created.record);
       void created.reply.then((result) => result.isOk() && onReply?.(result.value));
@@ -159,7 +159,11 @@ export function createEngineRpc<Replies extends Record<string, unknown>>(options
 
 /** Per-call options for `createEngineRpc().request`. */
 export type EngineRpcRequestOptions<Value> =
-  { onPreviewAccepted?: (opId: number) => void } & (
+  {
+    /** Uses the caller's unique correlation ID when the same action is also traced outside the engine. */
+    requestId?: string;
+    onPreviewAccepted?: (opId: number) => void;
+  } & (
   | {
       /** Overrides the client's default `timeoutMs` for this caller. */
       timeoutMs?: number;

@@ -432,8 +432,9 @@ it('posts shortcut undo and redo in order while the LEGO history buttons are dis
   const undo = pressShortcut('z', { ctrlKey: true });
   const redo = pressShortcut('y', { metaKey: true });
   expect(undo.defaultPrevented && redo.defaultPrevented).toBe(true);
-  expect(wiring.posted.filter(({ type }) => type === 'undo' || type === 'redo')).toEqual([
-    { type: 'undo' }, { type: 'redo' }
+  expect(wiring.posted.filter(({ type }) => type === 'operation' || type === 'redo')).toEqual([
+    { type: 'operation', operation: { id: 'history.undo' }, requestId: expect.any(String) },
+    { type: 'redo' }
   ]);
 });
 
@@ -702,9 +703,11 @@ it('posts LEGO opacity and blend changes while the connected engine prepares bru
   document.querySelector<HTMLButtonElement>('[role="option"][data-item="multiply"]')!.click();
   flush();
 
-  expect(wiring.posted.filter(({ type }) => type === 'layer')).toEqual([
-    { type: 'layer', action: { type: 'update', id, patch: { opacity: 0.5 } } },
-    { type: 'layer', action: { type: 'update', id, patch: { blend: 'multiply' } } }
+  expect(wiring.posted.filter(({ type }) => type === 'operation')).toEqual([
+    { type: 'operation', requestId: expect.any(String), operation: { id: 'layer.setOpacity', params: { id, opacity: 0.5 } } },
+    { type: 'operation', requestId: expect.any(String), operation: {
+      id: 'layer.action', params: { type: 'update', id, patch: { blend: 'multiply' } }
+    } }
   ]);
 });
 

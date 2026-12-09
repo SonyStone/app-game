@@ -1017,7 +1017,7 @@ async function createBrowserGremlinTarget(
       { operatorId: id, resolvedParams: preflight.params }
     );
 
-    if (outcome.status === 'ok') {
+    if (outcome.status === 'ok' || outcome.status === 'committed') {
       if (id === 'selection.copy' || id === 'selection.cut') {
         hasClipboard = true;
       }

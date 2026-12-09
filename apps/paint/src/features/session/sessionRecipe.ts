@@ -1,3 +1,4 @@
+import { documentOperations } from '@app-game/paint-core/operations/document';
 import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import type { Point } from '@app-game/paint-core/camera';
 import { errorMessage } from '@app-game/solid-gpu/errors';
@@ -241,7 +242,14 @@ function definePaintFeatures(options: PaintSessionOptions) {
       id: 'edit-gate',
       provides: ['editGate'],
       requires: ['engine', 'selection', 'transform', 'localUndo', 'guards'],
-      init: ({ guards, ...owners }) => ({ editGate: createEditGate({ ...owners, recorder: guards.recorder }) })
+      init: ({ guards, transform, localUndo, ...owners }) => ({
+        editGate: createEditGate({
+          ...owners,
+          transform: { active: transform.active, cancel: transform.cancelAndWait },
+          localUndo: { open: localUndo.open, cancel: localUndo.cancelAndWait },
+          recorder: guards.recorder
+        })
+      })
     }),
     defineFeature({
       id: 'renderer-recovery',
@@ -279,15 +287,6 @@ function definePaintFeatures(options: PaintSessionOptions) {
       init: ({ editGate, setError, ...owners }) => ({
         documentFeatures: createDocumentFeatures({ ...owners, edit: editGate.edit, onError: setError })
       })
-    }),
-    defineFeature({
-      id: 'canvas-input',
-      provides: ['canvasInput'],
-      requires: [
-        'camera', 'size', 'stage', 'tools', 'engine', 'selection', 'transform', 'localUndo', 'toolset', 'guards',
-        'developer', 'pressureCalibration', 'editGate', 'setCursor'
-      ],
-      init: ({ editGate, ...owners }) => ({ canvasInput: createCanvasInput({ ...owners, edit: editGate.edit }) })
     }),
     defineFeature({
       id: 'property-owners',
@@ -331,6 +330,21 @@ function definePaintFeatures(options: PaintSessionOptions) {
           })
         };
       }
+    }),
+    defineFeature({
+      id: 'canvas-input',
+      provides: ['canvasInput'],
+      requires: [
+        'camera', 'size', 'stage', 'tools', 'engine', 'selection', 'transform', 'localUndo', 'toolset', 'guards',
+        'developer', 'pressureCalibration', 'editGate', 'operators', 'setCursor'
+      ],
+      init: ({ editGate, operators, ...owners }) => ({
+        canvasInput: createCanvasInput({
+          ...owners,
+          edit: editGate.edit,
+          undo: () => operators.dispatch(documentOperations.undo.id, undefined, { source: 'touch' })
+        })
+      })
     }),
     defineFeature({
       id: 'debug',

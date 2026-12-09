@@ -52,7 +52,7 @@ it('returns no command for an edit that changes nothing or that the engine would
     expect(ink.name.command('Ink')).toBeUndefined();
     expect(ink.name.command(' Ink ')).toBeUndefined();
     expect(ink.name.command('   ')).toBeUndefined();
-    expect(ink.opacity.command(1)).toBeUndefined();
+
     // Pass Through is a folder's only.
     expect(ink.blend.command('pass-through')).toBeUndefined();
 
@@ -88,14 +88,14 @@ it('keeps writing the layer it was bound to, and describes itself with the layer
   });
 });
 
-it('keeps the exact opacity the schema accepts, and compares it exactly', () => {
+it('encodes exact opacity even when it equals the current value, for worker settlement', () => {
   inRoot(() => {
     const { ids, properties, change } = seeded();
     const ink = properties.layer(ids.ink);
     expect(ink.opacity.command(0.996)).toMatchObject({ params: { patch: { opacity: 0.996 } } });
     change({ type: 'update', id: ids.ink, patch: { opacity: 0.996 } });
     expect(ink.opacity.read()).toBe(0.996);
-    expect(ink.opacity.command(0.996)).toBeUndefined();
+    expect(ink.opacity.command(0.996)).toMatchObject({ params: { patch: { opacity: 0.996 } } });
     expect(ink.opacity.command(1)).toMatchObject({ params: { patch: { opacity: 1 } } });
   });
 });
@@ -112,12 +112,12 @@ it('judges an edit against the layer as it is now, even after its handle owner i
 
   handles.dispose();
   change({ type: 'update', id: ids.ink, patch: { opacity: 0.5, name: 'Lines' } });
-  expect(handles.ink.opacity.command(0.5)).toBeUndefined();
+  expect(handles.ink.opacity.command(0.5)).toMatchObject({ params: { id: ids.ink, patch: { opacity: 0.5 } } });
   expect(handles.ink.name.command('Lines')).toBeUndefined();
   expect(handles.ink.opacity.command(0.75)).toMatchObject({ params: { id: ids.ink, patch: { opacity: 0.75 } } });
 
   change({ type: 'delete', id: ids.ink });
-  expect(handles.ink.opacity.command(0.75)).toBeUndefined();
+  expect(handles.ink.opacity.command(0.75)).toMatchObject({ params: { id: ids.ink, patch: { opacity: 0.75 } } });
 });
 
 it('keeps an ID with replacement patterns exactly as written in the described key', () => {
@@ -135,11 +135,8 @@ it('reads neutral values once the layer is gone', () => {
     const flat = properties.layer(ids.flat);
     change({ type: 'delete', id: ids.flat });
     expect([flat.name.available(), flat.alphaLock.available()]).toEqual([false, false]);
-    expect([flat.name.command('Other'), flat.visible.command(false), flat.opacity.command(0.5)]).toEqual([
-      undefined,
-      undefined,
-      undefined
-    ]);
+    expect([flat.name.command('Other'), flat.visible.command(false)]).toEqual([undefined, undefined]);
+    expect(flat.opacity.command(0.5)).toMatchObject({ params: { id: ids.flat, patch: { opacity: 0.5 } } });
     expect([flat.name.read(), flat.visible.read(), flat.opacity.read(), flat.blend.read()]).toEqual([
       '',
       false,

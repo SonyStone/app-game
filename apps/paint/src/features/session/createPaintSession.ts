@@ -1,3 +1,5 @@
+import { documentOperations, opacityUpdateParams } from '@app-game/paint-core/operations/document';
+import type { EditCommand } from './createEditGate';
 import { boundsCorners } from './createDocumentFeatures';
 import { assemblePaintFeatures, type PaintSessionOptions } from './sessionRecipe';
 
@@ -49,7 +51,7 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
     engine,
     ready: engine.ready,
     selection,
-    edit: editGate.edit,
+    edit,
     size,
     monitor,
     camera,
@@ -97,7 +99,7 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
     createShortcuts,
     setWorkerEnabled,
     restoreRenderer,
-    undo: editGate.undo,
+    undo,
     redo: editGate.redo,
     visibleArea,
     boundsCorners
@@ -107,6 +109,27 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
    * Switches the execution mode unless a selection edit, preset upload or brush command must finish first. An engine
    * that is not ready cannot checkpoint, so it is restarted in the other mode from the saved document instead.
    */
+  /** Compatibility for hosts that still express opacity and Undo as low-level document commands. */
+  function edit(command: EditCommand) {
+    if (command.type === 'undo') {
+      return undo();
+    }
+
+    if (command.type === 'layer') {
+      const opacity = opacityUpdateParams(command.action);
+      if (opacity) {
+        return operators.dispatch(documentOperations.opacity.id, opacity, { source: 'session' });
+      }
+    }
+
+    return editGate.edit(command);
+  }
+
+  /** Dispatches Undo with the same modal policy as a shortcut or a part. */
+  function undo() {
+    return operators.dispatch(documentOperations.undo.id, undefined, { source: 'session' });
+  }
+
   function setWorkerEnabled(enabled: boolean) {
     if (selection.isBusy() || toolset.uploads.isBusy() || engine.isCommandBusy()) {
       return;

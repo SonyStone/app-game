@@ -27,7 +27,7 @@ export function createLocalUndo(options: {
   active: () => boolean;
   /** Binds a new preview before its receipt can arrive, then resolves the edit reply. */
   run: (
-    command: Omit<Extract<PaintCommand, { type: 'edit' }>, 'requestId'>,
+    command: Extract<PaintCommand, { type: 'edit' }>,
     onPreviewAccepted: (opId: number) => void
   ) => Promise<Result<unknown, PaintError> & { previewOpId?: number }>;
   /** Whether a session can start or continue: the engine accepts edits and no stroke or other edit runs. */
@@ -47,7 +47,7 @@ export function createLocalUndo(options: {
   const [gesture, setGesture] = createSignal<LocalUndoGesture>();
   const [session, setSession, currentSession] = createImmediateSignal<UndoSession | undefined>(undefined);
   /** Commands in sending order; each starts after the previous one's reply. */
-  let chain = Promise.resolve();
+  let chain: Promise<unknown> = Promise.resolve();
   /** The session that owns or is opening a preview, even if Apply or Cancel has already hidden its UI. */
   let runningSession: UndoSession | undefined;
   /** The brush stroke in progress: dabs not sent yet, the last one sent, whether it erases and has ended. */
@@ -120,6 +120,8 @@ export function createLocalUndo(options: {
     gesture,
     apply,
     cancel,
+    /** Cancels Local Undo and returns the engine reply to the operation dispatcher. */
+    cancelAndWait: (requestId?: string) => finish('cancel', requestId),
     /** Canvas contact handler of the active tool; see the factory's description. */
     canvasAction: {
       enabled: (event: Pick<PointerEvent, 'pointerType'>) => options.active() && event.pointerType !== 'touch',
@@ -193,14 +195,14 @@ export function createLocalUndo(options: {
     await finish('cancel');
   }
 
-  async function finish(type: 'apply' | 'cancel') {
+  async function finish(type: 'apply' | 'cancel', requestId?: string) {
     const current = currentSession();
     if (!current) {
       return;
     }
 
     close(current);
-    await enqueue(current, () => ({ type }));
+    return enqueue(current, () => ({ type }), requestId);
   }
 
   /** Clears the visible session without disturbing a newer one. */
@@ -297,20 +299,20 @@ export function createLocalUndo(options: {
   }
 
   /** Queues work for this session, including an explicit finish after its marks. */
-  function enqueue(current: UndoSession, command: () => LocalUndoCommand) {
+  function enqueue(current: UndoSession, command: () => LocalUndoCommand, requestId?: string) {
     const sent = chain.then(() => {
       if (current.interrupted || isDisposed(owner) || current.engine !== options.engineSession()) {
         return;
       }
 
-      return request(current, command());
+      return request(current, command(), requestId);
     });
     chain = sent;
     return sent;
   }
 
   /** Runs the command against this session's preview and publishes replies for the visible session. */
-  async function request(current: UndoSession, command: LocalUndoCommand) {
+  async function request(current: UndoSession, command: LocalUndoCommand, requestId?: string) {
     const finishing = command.type === 'apply' || command.type === 'cancel';
     const previewOpId = current.opId;
     if (finishing && previewOpId === undefined) {
@@ -319,8 +321,12 @@ export function createLocalUndo(options: {
 
     // The finish command closes its own preview, so release ownership before posting it.
     runningSession = finishing ? undefined : current;
-    const edit = localUndoEdit.command(command);
-    const result = await options.run(previewOpId === undefined ? edit : { ...edit, previewOpId }, (opId) => {
+    const edit = {
+      ...localUndoEdit.command(command),
+      ...(previewOpId === undefined ? {} : { previewOpId }),
+      ...(requestId === undefined ? {} : { requestId })
+    };
+    const result = await options.run(edit, (opId) => {
       if (runningSession === current && current.engine === options.engineSession() && !isDisposed(owner)) {
         current.opId = opId;
       }
@@ -331,11 +337,11 @@ export function createLocalUndo(options: {
 
     if (result.isErr()) {
       options.onError(result.error);
-      return;
+      return result;
     }
 
     if (finishing) {
-      return;
+      return result;
     }
 
     const opId = result.previewOpId;
