@@ -194,7 +194,7 @@ function mount(deferFinishReceipt = false) {
   let heldReply: Promise<void> | undefined;
   let heldReceipt: EditReceipt | undefined;
   const commands: LocalUndoCommand[] = [];
-  const run = vi.fn<Parameters<typeof createLocalUndo>[0]['run']>(async (command) => {
+  const run = vi.fn<Parameters<typeof createLocalUndo>[0]['run']>(async (command, acceptPreview) => {
     const sent = command.command as LocalUndoCommand;
     commands.push(sent);
     if (sent.type === 'apply' || sent.type === 'cancel') {
@@ -209,7 +209,11 @@ function mount(deferFinishReceipt = false) {
       return ok(undefined);
     }
 
-    const opId = (activeOpId ??= nextOpId++);
+    if (activeOpId === undefined) {
+      activeOpId = nextOpId++;
+      acceptPreview(activeOpId);
+    }
+    const opId = activeOpId;
     const reply: LocalUndoReply = {
       kind: 'region',
       depth: sent.type === 'depth' ? sent.depth : 1,

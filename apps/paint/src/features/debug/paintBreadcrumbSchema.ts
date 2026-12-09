@@ -4,7 +4,7 @@
  */
 
 /** The kinds of editor activity a breadcrumb can report. */
-export const paintBreadcrumbKinds = ['request', 'reply', 'receipt', 'frame', 'phase', 'error'] as const;
+export const paintBreadcrumbKinds = ['request', 'reply', 'receipt', 'milestone', 'frame', 'phase', 'error'] as const;
 
 /** Longest accepted text fields, in characters; longer values are dropped by {@link readPaintBreadcrumb}. */
 export const paintBreadcrumbLimits = { requestId: 200, phase: 100, detail: 512 } as const;
@@ -17,6 +17,7 @@ export type PaintBreadcrumb = {
   requestId?: string;
   opId?: number;
   generation?: number;
+  milestone?: string;
   phase?: string;
   frame?: number;
   detail?: string;
@@ -32,7 +33,7 @@ export function readPaintBreadcrumb(value: unknown): PaintBreadcrumb | undefined
     return undefined;
   }
 
-  const { seq, t, kind, requestId, opId, generation, phase, frame, detail } = value as Record<string, unknown>;
+  const { seq, t, kind, requestId, opId, generation, milestone, phase, frame, detail } = value as Record<string, unknown>;
   if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || typeof t !== 'number' || !Number.isFinite(t)) {
     return undefined;
   }
@@ -45,6 +46,7 @@ export function readPaintBreadcrumb(value: unknown): PaintBreadcrumb | undefined
     requestId: readId(requestId, paintBreadcrumbLimits.requestId),
     opId: readCounter(opId),
     generation: readCounter(generation),
+    milestone: readText(milestone, paintBreadcrumbLimits.phase),
     phase: readText(phase, paintBreadcrumbLimits.phase),
     frame: readCounter(frame),
     detail: readText(detail, paintBreadcrumbLimits.detail)

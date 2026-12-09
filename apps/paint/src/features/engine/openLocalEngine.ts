@@ -1,7 +1,7 @@
-import type { PaintRuntimeCommand } from '@app-game/paint-core/protocol';
+import type { PaintInputEnvelope, PaintRuntimeCommand } from '@app-game/paint-core/protocol';
 import { ok, Result } from 'neverthrow';
 import { engineError } from '../../shared/errors';
-import type { EngineCommand, EngineHandlers, EngineInit, PaintTransport } from './openPaintTransport';
+import type { EngineCommand, EngineHandlers, EngineInit, PaintTransport, PaintWireClient } from './openPaintTransport';
 import { notifyPaintCanvas } from '../../shared/paintCanvasUpdates';
 import type { createStudioRuntime } from './studioRuntime';
 
@@ -10,10 +10,12 @@ import type { createStudioRuntime } from './studioRuntime';
  * engine module loads on demand, so commands posted before it loads, including `init`, are queued in order. Messages
  * are cloned in both directions, as at a worker boundary, so UI and document state never alias.
  */
-export function openLocalEngine(canvas: HTMLCanvasElement, init: EngineInit, handlers: EngineHandlers): PaintTransport {
+export function openLocalEngine(
+  canvas: HTMLCanvasElement, init: EngineInit, handlers: EngineHandlers, wire?: PaintWireClient
+): PaintTransport {
   let runtime: ReturnType<typeof createStudioRuntime> | undefined;
   let closed = false;
-  const queued: PaintRuntimeCommand[] = [];
+  const queued: (PaintRuntimeCommand | PaintInputEnvelope)[] = [];
   deliver({ type: 'init', canvas, ...structuredClone(init) });
   // `catch` also reports a runtime that throws while starting, not only a module that fails to load.
   void import('./studioRuntime').then(start).catch((cause: unknown) => {
@@ -23,6 +25,7 @@ export function openLocalEngine(canvas: HTMLCanvasElement, init: EngineInit, han
   });
 
   return {
+    generation: wire?.generation,
     post(command: EngineCommand) {
       if (closed) {
         return ok();
@@ -41,10 +44,16 @@ export function openLocalEngine(canvas: HTMLCanvasElement, init: EngineInit, han
       return;
     }
 
-    const started = createStudioRuntime(postEvent, close, notifyPresentedCanvas);
+    const started = createStudioRuntime(postEvent, close, notifyPresentedCanvas, wire && {
+      postEnvelope(event) {
+        if (!closed) {
+          wire.receive(structuredClone(event));
+        }
+      }
+    });
     runtime = started;
     for (const command of queued.splice(0)) {
-      started.send(command);
+      send(started, command);
     }
   }
 
@@ -68,10 +77,19 @@ export function openLocalEngine(canvas: HTMLCanvasElement, init: EngineInit, han
   }
 
   function deliver(command: PaintRuntimeCommand) {
+    const message = wire?.encode(command) ?? command;
     if (runtime) {
-      runtime.send(command);
+      send(runtime, message);
     } else {
-      queued.push(command);
+      queued.push(message);
+    }
+  }
+
+  function send(started: NonNullable<typeof runtime>, message: PaintRuntimeCommand | PaintInputEnvelope) {
+    if ('version' in message) {
+      started.receive(message);
+    } else {
+      started.send(message);
     }
   }
 

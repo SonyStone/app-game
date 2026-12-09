@@ -2,6 +2,7 @@ import { createDocument } from '@app-game/paint-core/document';
 import type {
   CheckpointedEvent,
   EditReceipt,
+  PaintConnectionEvent,
   PaintEvent,
   SelectionEvent,
   StateEvent,
@@ -23,7 +24,8 @@ import type { EngineDebugObserver, EnginePaging, MaskView, RestoredView, createP
 export function createEngineEvents(
   options: Pick<Parameters<typeof createPaintEngine>[0], 'settings' | 'onError' | 'observers' | 'save'>,
   debug: EngineDebugObserver | undefined,
-  receiveRpc: (requestId: string, result: RpcResult) => void
+  receiveRpc: (requestId: string, result: RpcResult) => void,
+  receivePreview?: (requestId: string, opId: number) => void
 ) {
   const lifecycleEvents = createEmitter<{
     selection: SelectionEvent;
@@ -108,14 +110,21 @@ export function createEngineEvents(
     let firstState = true;
     return receive;
 
-    function receive(event: PaintEvent) {
+    function receive(event: PaintConnectionEvent) {
       if (receiveReply(event)) {
         return;
       }
 
       switch (event.type) {
         case 'receipt':
-          receiptEvents.emit(event.receipt);
+          if ('receipt' in event) {
+            receiptEvents.emit(event.receipt);
+          } else {
+            const { lifecycle } = event;
+            if (lifecycle.milestone === 'accepted' && lifecycle.preview && lifecycle.requestId !== undefined) {
+              receivePreview?.(lifecycle.requestId, lifecycle.opId);
+            }
+          }
           break;
         case 'debug-progress':
           break;
@@ -196,8 +205,8 @@ export function createEngineEvents(
   }
 
   /** Records events before checking the transport's phase, including its final receipts while closing. */
-  function observe(event: PaintEvent) {
-    if (event.type === 'receipt') {
+  function observe(event: PaintConnectionEvent) {
+    if (event.type === 'receipt' && 'receipt' in event) {
       receipts?.push(event.receipt);
     }
 
@@ -251,7 +260,7 @@ export function createEngineEvents(
   }
 
   /** Routes protocol replies to the RPC client; returns true when the event was consumed as a reply. */
-  function receiveReply(event: PaintEvent): event is RpcReplyEvent {
+  function receiveReply(event: PaintConnectionEvent): event is RpcReplyEvent {
     if (event.type === 'edited') {
       receiveRpc(event.requestId, event.result.ok
         ? { ok: true, value: { reply: event.result.value, previewOpId: event.previewOpId } }

@@ -55,6 +55,53 @@ it('settles requests on switch and ignores stale replies for a new request ID', 
   expect(await next).toEqual(ok(blob));
 });
 
+it.each(['worker', 'main'] as const)('binds a preview before a same-turn %s receipt and ignores its retired connection', async (mode) => {
+  history.replaceState(null, '', `/?paintThread=${mode}`);
+  const { connection, events, rpc } = mount();
+  const first = transports[0]!;
+  first.handlers.message({ type: 'ready' });
+  const received: number[] = [];
+  const accepted = vi.fn((opId: number) => { received.push(opId); });
+  const unsubscribe = events.onReceipt(({ opId }) => { received.push(-opId); });
+  first.post.mockImplementationOnce((command) => {
+    if (command.type !== 'edit' || command.requestId === undefined) {
+      throw new Error('Expected an edit request');
+    }
+    const { requestId } = command;
+    first.handlers.message({ type: 'receipt', lifecycle: {
+      generation: 1, opId: 2, requestId, revision: 4, kind: 'edit', milestone: 'accepted', preview: true
+    } });
+    first.handlers.message({ type: 'receipt', receipt: {
+      opId: 2, revision: 4, kind: 'edit', status: 'rolled-back', dirtyLayers: []
+    } });
+    first.handlers.message({ type: 'edited', requestId, previewOpId: 2, result: { ok: true, value: undefined } });
+    return ok();
+  });
+  const opening = rpc.request('other', (requestId) =>
+    connection.post({ type: 'edit', edit: 'local-undo', command: undefined, requestId }), { onPreviewAccepted: accepted });
+  expect(received).toEqual([2, -2]);
+  expect((await opening).isOk()).toBe(true);
+
+  connection.takeOver();
+  flush();
+  const next = transports[1]!;
+  next.handlers.message({ type: 'ready' });
+  const pending = rpc.request('other', (requestId) =>
+    connection.post({ type: 'edit', edit: 'local-undo', command: undefined, requestId }), { onPreviewAccepted: accepted });
+  const command = next.post.mock.lastCall?.[0];
+  if (command?.type !== 'edit' || command.requestId === undefined) {
+    throw new Error('Expected a replacement edit request');
+  }
+
+  first.handlers.message({ type: 'receipt', lifecycle: {
+    generation: 1, opId: 2, requestId: command.requestId, revision: 4, kind: 'edit', milestone: 'accepted', preview: true
+  } });
+  expect(accepted).toHaveBeenCalledOnce();
+  next.handlers.message({ type: 'edited', requestId: command.requestId, result: { ok: true, value: undefined } });
+  await pending;
+  unsubscribe();
+});
+
 it.each(['disposed', 'error', 'timeout'] as const)('settles a storage handoff on %s and can take storage back', async (outcome) => {
   vi.useFakeTimers();
   const { connection, download } = mount();
@@ -181,7 +228,7 @@ function mount(prepare?: Parameters<ReturnType<typeof createEngineConnection>['o
       storageWaitMs: 13_500
     };
     const rpc = createEngineRpc<{ export: Blob; other: unknown }>({ timeoutMs: 30_000 });
-    const events = createEngineEvents(options, undefined, rpc.receive);
+    const events = createEngineEvents(options, undefined, rpc.receive, rpc.receivePreview);
     const connection = createEngineConnection(options, {
       events,
       disconnectRequests: rpc.disconnect,
@@ -195,6 +242,7 @@ function mount(prepare?: Parameters<ReturnType<typeof createEngineConnection>['o
 
     return {
       connection,
+      events,
       rpc,
       download: () => rpc.request('export', (requestId) => connection.post({ type: 'download', requestId }))
     };

@@ -35,6 +35,7 @@ export function createEngineRpc<Replies extends Record<string, unknown>>(options
     pendingCount,
     request,
     receive,
+    receivePreview,
     disconnect
   };
 
@@ -49,7 +50,7 @@ export function createEngineRpc<Replies extends Record<string, unknown>>(options
     post: (requestId: string) => Result<void, PaintError>,
     optionsForRequest: EngineRpcRequestOptions<Replies[K]> = {}
   ): Promise<Result<Replies[K], PaintError>> {
-    const { key, onReply, signal, timeoutMs = options.timeoutMs } = optionsForRequest;
+    const { key, onReply, onPreviewAccepted, signal, timeoutMs = options.timeoutMs } = optionsForRequest;
     if (signal?.aborted) {
       return err(abortedError());
     }
@@ -58,7 +59,7 @@ export function createEngineRpc<Replies extends Record<string, unknown>>(options
     let reply = key === undefined ? undefined : findOutstanding(kind, key);
     if (!reply) {
       const requestId = crypto.randomUUID();
-      const created = outstandingRequest<Replies[K], Kind>(kind, key, failureFor(kind));
+      const created = outstandingRequest<Replies[K], Kind>(kind, key, failureFor(kind), onPreviewAccepted);
       outstanding.set(requestId, created.record);
       void created.reply.then((result) => result.isOk() && onReply?.(result.value));
       const sent = post(requestId);
@@ -93,6 +94,11 @@ export function createEngineRpc<Replies extends Record<string, unknown>>(options
 
     outstanding.delete(requestId);
     entry.deliver(result);
+  }
+
+  /** Binds the preview while the request is registered, before processing a following settlement. */
+  function receivePreview(requestId: string, opId: number) {
+    outstanding.get(requestId)?.onPreviewAccepted?.(opId);
   }
 
   /**
@@ -153,6 +159,7 @@ export function createEngineRpc<Replies extends Record<string, unknown>>(options
 
 /** Per-call options for `createEngineRpc().request`. */
 export type EngineRpcRequestOptions<Value> =
+  { onPreviewAccepted?: (opId: number) => void } & (
   | {
       /** Overrides the client's default `timeoutMs` for this caller. */
       timeoutMs?: number;
@@ -169,7 +176,7 @@ export type EngineRpcRequestOptions<Value> =
       signal: AbortSignal;
       key?: never;
       onReply?: never;
-    };
+    });
 
 /** The plain result object carried by protocol replies; neverthrow results do not survive structured cloning. */
 export type WireResult<Value> = { ok: true; value: Value } | { ok: false; error: string };
@@ -181,6 +188,8 @@ type Outstanding<Kind extends string> = {
   /** Deduplication key, for example an immutable resource id. */
   key: string | undefined;
   reply: Promise<Result<unknown, PaintError>>;
+  /** Called in the transport's receive turn, before the RPC can resolve. */
+  onPreviewAccepted?: (opId: number) => void;
   deliver: (result: WireResult<unknown>) => void;
   fail: (error: PaintError) => void;
 };
@@ -189,7 +198,8 @@ type Outstanding<Kind extends string> = {
 function outstandingRequest<Value, Kind extends string>(
   kind: Kind,
   key: string | undefined,
-  failure: (message: string) => PaintError
+  failure: (message: string) => PaintError,
+  onPreviewAccepted?: (opId: number) => void
 ): { record: Outstanding<Kind>; reply: Promise<Result<Value, PaintError>> } {
   let settle!: (result: Result<Value, PaintError>) => void;
   const reply = new Promise<Result<Value, PaintError>>((resolve) => {
@@ -199,6 +209,7 @@ function outstandingRequest<Value, Kind extends string>(
     kind,
     key,
     reply,
+    onPreviewAccepted,
     deliver: (result) => settle(result.ok ? ok(result.value as Value) : err(failure(result.error))),
     fail: (error) => settle(err(error))
   };

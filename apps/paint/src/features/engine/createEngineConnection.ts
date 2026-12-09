@@ -1,4 +1,4 @@
-import type { CheckpointedEvent, PaintEvent } from '@app-game/paint-core/protocol';
+import type { CheckpointedEvent, PaintConnectionEvent, PaintEvent } from '@app-game/paint-core/protocol';
 import type { WorkerFailure } from '@app-game/solid-gpu/worker/workerProtocol';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { err, type Result } from 'neverthrow';
@@ -151,7 +151,7 @@ export function createEngineConnection(
 
     const transport = opened.value;
     connection = transport;
-    debug?.command({ type: 'init', ...init });
+    debug?.command({ type: 'init', ...init, generation: transport.generation });
     expireSwitch = stall;
     storageWaitMs = undefined;
     /** Settles the promise of a `handOver` in progress with whether the engine disposed. */
@@ -175,13 +175,13 @@ export function createEngineConnection(
 
     return disconnect;
 
-    function receive(event: PaintEvent) {
+    function receive(event: PaintConnectionEvent) {
       if (phase !== 'closed') {
         events.observe(event);
       }
 
       if (phase === 'closing') {
-        if (event.type === 'disposed' || event.type === 'error') {
+        if (event.type === 'disposed' || (event.type === 'error' && !event.background)) {
           close(event.type === 'disposed');
         }
 
