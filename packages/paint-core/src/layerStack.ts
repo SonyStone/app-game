@@ -165,6 +165,8 @@ export async function walkStack(items: readonly StackItem[], visitor: StackVisit
  * byte per pixel. An enabled mask scales its layer's pixels before clipping and opacity, so the layers clipped to it
  * see the masked shape; a folder's scales its composite, or for a fading folder the fade, and its coverage as a
  * clipping base. Throws for a masked layer without `readMask`; {@link tileSources} reads both for one tile.
+ *
+ * `trace`, when given, observes every composited step as a {@link StackEvent}; it never changes the result.
  */
 export async function composeStack(
   layers: readonly ShownLayer[],
@@ -172,7 +174,8 @@ export async function composeStack(
   read: (layer: ShownLayer) => Promise<Uint8Array | undefined> | Uint8Array | undefined,
   linear: boolean,
   backdrop?: Float32Array,
-  readMask?: (mask: LayerMask) => Promise<Uint8Array> | Uint8Array
+  readMask?: (mask: LayerMask) => Promise<Uint8Array> | Uint8Array,
+  trace?: (event: StackEvent) => void
 ): Promise<Float32Array> {
   const levels: { image: Float32Array; kept?: Float32Array; rasterBase?: Float32Array }[] = [
     { image: backdrop ? backdrop.slice() : new Float32Array(pixels * 4) }
@@ -185,6 +188,8 @@ export async function composeStack(
 
     return coverageFactors(await readMask(mask), mask.inverted);
   };
+  /** Depth of the clipping-coverage passes of folders, which re-walk layers without compositing them for display. */
+  let coverageDepth = 0;
   await walkStack(stackItems(layers), {
     async layer(layer, clip, base) {
       const level = levels.at(-1)!;
@@ -206,16 +211,29 @@ export async function composeStack(
       }
 
       level.image = compositePixels(level.image, source, coverage, layer.opacity, layer.blend, linear);
+      if (trace && !coverageDepth) {
+        trace({ type: 'layer', layer, effective: contribution(source, coverage, layer.opacity), image: level.image });
+      }
+
       return true;
     },
-    enter(_group, mode) {
+    enter(group, mode) {
       const level = levels.at(-1)!;
       level.kept = undefined;
       levels.push({ image: mode === 'fade' ? level.image.slice() : new Float32Array(pixels * 4) });
+      if (mode === 'coverage') {
+        coverageDepth++;
+      } else if (trace && !coverageDepth) {
+        trace({ type: 'enter', group, mode, image: levels.at(-1)!.image });
+      }
     },
     async leave(group, mode, drew, keep) {
       const popped = levels.pop()!.image;
       const level = levels.at(-1)!;
+      if (mode === 'coverage') {
+        coverageDepth--;
+      }
+
       const k = group.mask && (await factors(group.mask));
       // A fade's mask scales how far it goes; any other level's mask scales the folder's own composite.
       const image = k && mode !== 'fade' ? scaledPixels(popped, k) : popped;
@@ -226,10 +244,26 @@ export async function composeStack(
       }
 
       level.kept = keep ? image : undefined;
+      if (trace && mode !== 'coverage' && !coverageDepth) {
+        const effective = mode === 'isolated' ? contribution(image, undefined, group.opacity) : image;
+        trace({ type: 'group', group, mode, drew, effective, image: level.image });
+      }
     }
   });
   return levels[0]!.image;
 }
+
+/**
+ * A step of {@link composeStack}, for debugging: `layer`, a layer composited onto its level, with `effective`, its
+ * premultiplied pixels after mask, clipping coverage and opacity, before blending; `enter`, a folder level pushed, with
+ * its initial `image`; `group`, a folder level popped, with `effective`, what the folder composites onto its parent
+ * level (a fade's own level, before the fade). `image` is always the premultiplied 0–1 level the step leaves behind.
+ * Covers only what composites for display, not a folder's clipping-coverage pass.
+ */
+export type StackEvent =
+  | { type: 'layer'; layer: ShownLayer; effective: Float32Array; image: Float32Array }
+  | { type: 'enter'; group: CompositeGroup; mode: 'isolated' | 'fade'; image: Float32Array }
+  | { type: 'group'; group: CompositeGroup; mode: 'isolated' | 'fade'; drew: boolean; effective: Float32Array; image: Float32Array };
 
 /**
  * Readers of one tile for {@link composeStack}: `read` for a layer's unpacked pixels at tile `key`, `readMask` for a
@@ -246,6 +280,19 @@ export function tileSources(key: string, load: (data: TileData) => Promise<Uint8
       return maskCoverage(data && (await load(data)), mask.outside);
     }
   };
+}
+
+/** Premultiplied `source` scaled by the alpha of `clip`, when given, and by `opacity`: what a layer adds before blending. */
+function contribution(source: Float32Array, clip: Float32Array | undefined, opacity: number): Float32Array {
+  const out = new Float32Array(source.length);
+  for (let index = 0; index < source.length; index += 4) {
+    const k = (clip ? clip[index + 3]! : 1) * opacity;
+    for (let channel = 0; channel < 4; channel++) {
+      out[index + channel] = source[index + channel]! * k;
+    }
+  }
+
+  return out;
 }
 
 /** Premultiplied `image` with every pixel scaled by `factors`, one 0–1 value per pixel; returns a new one. */

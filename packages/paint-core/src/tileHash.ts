@@ -55,6 +55,11 @@ export function tileHash(tile: TileData, outside?: number): string {
   return digestTile(tile, outside, leafCache(outside)).hash;
 }
 
+/** The hash `readLayerTileHashes` reports for one tile version, reading a version in storage with `read`. */
+export async function readTileHash(tile: TileData, outside: number | undefined, read: ReadTile): Promise<string> {
+  return tile instanceof Uint8Array ? tileHash(tile, outside) : digestBytes(await read(tile), outside).hash;
+}
+
 /**
  * Hashes the sorted [key, tile hash] pairs, including the mask's outside coverage. A transparent color tile and
  * a mask tile uniformly equal to outside each contribute exactly as a missing tile on their respective planes.

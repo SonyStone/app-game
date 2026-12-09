@@ -1,8 +1,13 @@
+import type { GroupBlendMode } from './document';
+
 /** Integer, half-open pixel rectangle. Each probe specifies its coordinate space. */
 export type PixelRect = { x: number; y: number; width: number; height: number };
 
 /** Base64 row-major bytes with no row padding. `nonZero` counts nonzero RGBA alpha or mask coverage pixels. */
 export type PixelReadout = PixelRect & { channels: 4 | 1; data: string; nonZero: number };
+
+/** One pixel as integer red, green, blue and alpha, 0–255. */
+export type Rgba8 = [number, number, number, number];
 
 /** The failure to trigger on the editor's actual renderer or storage. */
 export type PaintDebugFault = 'device-lost' | 'renderer-error' | 'storage-error';
@@ -20,6 +25,7 @@ export type DebugProbe =
   | { kind: 'layer-tile-hashes' }
   | { kind: 'presented-pixels'; rect?: PixelRect }
   | { kind: 'layer-pixels'; layerId: string; rect?: PixelRect; target: 'pixels' | 'mask' }
+  | { kind: 'inspect-pixel'; x: number; y: number }
   | { kind: 'inject-fault'; fault: PaintDebugFault };
 
 /** Successful probe results, discriminated by the operation that produced them. */
@@ -29,4 +35,120 @@ export type DebugProbeReply =
   | { kind: 'layer-tile-hashes'; hashes: LayerTileHashes }
   | { kind: 'presented-pixels'; pixels: PixelReadout }
   | { kind: 'layer-pixels'; pixels: PixelReadout }
+  | { kind: 'inspect-pixel'; provenance: PixelProvenance }
   | { kind: 'inject-fault' };
+
+/**
+ * Why one document pixel has its color: every node of the layer tree with what it stored at the pixel and what it
+ * contributed, bottom to top, then the composite. All colors are `Rgba8`: premultiplied alpha, encoded sRGB, as
+ * `readLayerPixels` returns them. The document is an endless canvas, so every safe integer pixel is in bounds.
+ */
+export type PixelProvenance = {
+  /** The document revision the probe saw; probes run between edits, so it is the committed one. */
+  revision: number;
+  /** The `getDocumentHash` of that revision. */
+  documentHash: string;
+  point: { x: number; y: number };
+  /** False for a pixel whose tile cannot be addressed exactly (beyond the safe integer range); then `layers` is empty. */
+  inBounds: boolean;
+  /** The pixel's tile and its offset inside the tile. */
+  tile: { tx: number; ty: number; lx: number; ly: number };
+  /** Every node, in the document's bottom-to-top order, folders right after their children. */
+  layers: PixelProvenanceLayer[];
+  /** What the editor holds on top of the committed document right now; `null` while nothing is in progress. */
+  transient: PixelTransient | null;
+  /**
+   * The committed document's pixel after compositing, as the renderer resolves its 8-bit composed image, which the
+   * canvas shows over the paper: premultiplied, encoded sRGB (also with `linearBlending`, which only decides the
+   * blending space), without paper or overlays. Equals the last `compositedRgba` of the root level.
+   */
+  finalRgba: Rgba8;
+  /** A self-contained bundle that reproduces `finalRgba`; see {@link PixelRepro}. */
+  repro: PixelRepro;
+};
+
+/** One node's part in a {@link PixelProvenance}. */
+export type PixelProvenanceLayer = {
+  layerId: string;
+  /** The folder the node is in; `null` at the root. */
+  parentId: string | null;
+  name: string;
+  kind: 'raster' | 'group';
+  /** The node's own flag; `shown` also accounts for hidden folders around it. */
+  visible: boolean;
+  /** Whether the node shows: it and every folder around it are visible. */
+  shown: boolean;
+  opacity: number;
+  /** A folder's can also be `pass-through`. */
+  blendMode: GroupBlendMode;
+  alphaLock: boolean;
+  /** The node the layer is clipped to; `null` when it is not clipped or has no base to clip to. */
+  clippingBaseId: string | null;
+  /** The hash of the tile holding the pixel, as `getLayerTileHashes` reports it; `null` without such a tile. */
+  tileHash: string | null;
+  /** The stored pixel of a raster layer, transparent without a tile; `null` for a folder. */
+  rawRgba: Rgba8 | null;
+  maskId: string | null;
+  /** The hash of the mask tile holding the pixel; `null` without a mask or without such a tile. */
+  maskTileHash: string | null;
+  /** The mask's effective coverage here, 0–255, while the mask is enabled; `null` otherwise. */
+  maskAlpha: number | null;
+  /**
+   * What the node adds before blending: a layer's pixel after its mask, clipping and opacity; for an isolated folder
+   * what it composites onto its level, for a fading one its own level before the fade. Transparent when the node was
+   * skipped (`drawn` false), and for a Pass Through folder, whose layers add themselves.
+   */
+  effectiveRgba: Rgba8;
+  /** The composite of the node's level once the node is blended in; inside an isolated folder, the folder's level. */
+  compositedRgba: Rgba8;
+  /** Whether the compositor visited the node: hidden, zero-opacity and orphaned clipped layers are not drawn. */
+  drawn: boolean;
+};
+
+/**
+ * The editor's work in progress on top of the committed document. Its pixels are not part of `finalRgba`: a stroke
+ * preview or a floating selection lives on the GPU until it commits.
+ */
+export type PixelTransient = {
+  /** The open edit transaction, such as a stroke or a transform; absent when only a selection is being edited. */
+  transaction?: { opId: number; kind: string };
+  /** Whether a stroke is being drawn. */
+  drawing: boolean;
+  /** Whether pixels are lifted into a floating selection that is being moved or transformed. */
+  editingSelection: boolean;
+};
+
+/**
+ * Everything that decides one pixel of the composite, as JSON: the layer stack's metadata and the stored values at the
+ * pixel. Replaying it, `replayPixelRepro` in `pixelProvenance`, must give `finalRgba` again, so a bug report can
+ * become a regression test without the document.
+ */
+export type PixelRepro = {
+  format: 'paint-pixel-repro';
+  version: 1;
+  /** The document is an endless canvas of tiles this many pixels wide. */
+  document: { extent: 'unbounded'; tileSize: number; linearBlending: boolean };
+  point: { x: number; y: number };
+  tile: { tx: number; ty: number; lx: number; ly: number };
+  /** The nodes bottom to top, in the document's canonical order. */
+  layers: PixelReproLayer[];
+  finalRgba: Rgba8;
+};
+
+/** One node of a {@link PixelRepro}. */
+export type PixelReproLayer = {
+  id: string;
+  parentId: string | null;
+  kind: 'raster' | 'group';
+  name: string;
+  visible: boolean;
+  opacity: number;
+  blendMode: GroupBlendMode;
+  clipping: boolean;
+  alphaLock: boolean;
+  /** The stored pixel; transparent for a layer with no tile there, `null` for a folder. */
+  rgba: Rgba8 | null;
+  /** Whether the layer has a tile at the pixel at all; a layer without one is not drawn. */
+  hasTile: boolean;
+  mask: { id: string; enabled: boolean; linked: boolean; inverted: boolean; outside: number; coverage: number } | null;
+};

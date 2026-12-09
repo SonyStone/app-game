@@ -106,6 +106,7 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
     const debug = paintDebugEnabled
       ? createDebugService(context, {
           viewport, storage, shownLayers: edit.shownLayers, isDrawing: () => stroke.drawing,
+          isEditingSelection: () => selection.editing,
           observersIdle: () => Promise.all([...observers.values()].map((observer) => observer.whenIdle?.()))
         })
       : undefined;
