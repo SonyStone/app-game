@@ -5,6 +5,7 @@ import { abrBrush } from './abrBrushEngine';
 import { createAbrProcessor } from './abrStrokeProcessor';
 import type { PaintModules } from './contracts';
 import { plainRoundRoute, roundAbrSelection } from './resolveRoundBrush';
+import { ribbonBrush } from './ribbonBrushEngine';
 import { roundBrush } from './roundBrushEngine';
 
 /**
@@ -25,6 +26,7 @@ export const studioBrushRecipe = {
   engines: {
     [roundBrush.id]: drawRound,
     eraser: drawRound,
+    [ribbonBrush.id]: ribbonBrush.engine,
     [abrBrush.id]: abrBrush.engine
   },
   selectEngine: (brush) => (brush.tool === 'eraser' ? 'eraser' : 'round')

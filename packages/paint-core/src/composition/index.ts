@@ -49,3 +49,6 @@ export type { BrushResource, BrushResourceReader, BrushResourcesFactory } from '
 
 
 export { abrBrush } from './abrBrushEngine';
+
+export { ribbonBrush } from './ribbonBrushEngine';
+export type { BrushMark, BrushSolver, BrushSolverFactory, BrushSolverStroke } from '../gpu/brushSolver';

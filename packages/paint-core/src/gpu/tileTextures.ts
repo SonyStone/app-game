@@ -1,6 +1,5 @@
-import type { AbrTile } from '@app-game/abr-paint/gpu/abrStamps';
 import { commandBatch } from '@app-game/abr-paint/gpu/commandBatch';
-import { d, type RenderFlag, type TgpuRoot, type TgpuTexture } from 'typegpu';
+import type { RenderFlag, TgpuRoot, TgpuTexture } from 'typegpu';
 import { TILE_SIZE } from '../brush';
 import { unpackTile } from '../tilePixels';
 import * as shader from './shaders';
@@ -51,7 +50,7 @@ export function prepareStroke(root: TgpuRoot, tile: PaintTile) {
   return (tile.scratch ??= createStrokeScratch(root));
 }
 
-/** Pre-stroke base, accumulated coverage and stamp instances for rasterizing one tile. */
+/** Pre-stroke base, coverage textures and solver-owned resources for one tile. */
 export type StrokeScratch = ReturnType<typeof createStrokeScratch>;
 
 /**
@@ -71,15 +70,14 @@ export function createStrokeScratch(root: TgpuRoot) {
     mask,
     transmittance,
     transmittanceRender: root.unwrap(transmittance).createView(),
-    strokeGroup: root.createBindGroup(shader.strokeLayout, { base, transmittance }),
-    stamps: root.createBuffer(d.arrayOf(d.vec4f, STAMP_CAPACITY)).$usage('vertex'),
-    abr: undefined as AbrTile | undefined
+    /** Solvers attach their per-slot allocations here so eviction accounts for and releases them. */
+    resources: new Set<{ bytes(): number; destroy(): void }>()
   };
 }
 
 /** Texture and instance-buffer footprint; small uniforms/bindings are excluded from this estimate. */
 export function scratchBytes(scratch: StrokeScratch) {
-  return TILE_SIZE * TILE_SIZE * (4 * 2 + 2) + STAMP_CAPACITY * 16 + (scratch.abr?.bytes() ?? 0);
+  return TILE_SIZE * TILE_SIZE * (4 * 2 + 2) + [...scratch.resources].reduce((sum, resource) => sum + resource.bytes(), 0);
 }
 
 /** Mipmapped tile texture plus any per-tile scratch. */
@@ -88,11 +86,13 @@ export function tileBytes(tile: PaintTile) {
 }
 
 export function destroyStrokeScratch(scratch: StrokeScratch) {
-  scratch.abr?.destroy();
+  for (const resource of scratch.resources) {
+    resource.destroy();
+  }
+
   scratch.mask.destroy();
   scratch.transmittance.destroy();
   scratch.base.destroy();
-  scratch.stamps.destroy();
 }
 
 export function destroyTile(tile: PaintTile) {
