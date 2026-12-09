@@ -153,7 +153,7 @@ export function createFrameComposer(
       dpr: number,
       exact: boolean,
       capture?: (texture: GPUTexture, encoder: GPUCommandEncoder) => void
-    ) {
+    ): Promise<void> {
       const scale = renderScale(size, dpr, device.limits.maxTextureDimension2D);
       const width = Math.max(1, Math.round(size.width * scale)),
         height = Math.max(1, Math.round(size.height * scale));
@@ -225,7 +225,7 @@ export function createFrameComposer(
           present();
           frame.flush();
           target.damage.presented(plan);
-          return false;
+          return;
         }
 
         const left = (region.x * size.width) / width,
@@ -357,7 +357,7 @@ export function createFrameComposer(
         // Keep the last brush preview until its updated overview is resident; navigation remains immediate.
         const refining = !exact && !!pages?.debug().some((page) => !page.resident || page.fallback);
         if (refining && !stroke.current && target.hold === cameraSignature) {
-          return false;
+          return;
         }
 
         if (refining && !stroke.current && target.complete) {
@@ -388,7 +388,6 @@ export function createFrameComposer(
         present();
         frame.flush();
         target.damage.presented(plan);
-        return true;
       } finally {
         // Encoded mip passes already advanced tile state; submit them even when the frame stops early or fails.
         frame.flush();

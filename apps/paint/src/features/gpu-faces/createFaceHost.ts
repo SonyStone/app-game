@@ -1,4 +1,5 @@
 import { createGpuRoot, type GpuRoot } from '@app-game/solid-gpu/gpu';
+import { makeTimer } from '@solid-primitives/timer';
 import { createEffect, createMemo, createRoot, untrack, type Accessor } from 'solid-js';
 import type { FaceMode } from '../developer/createDeveloperSettings';
 import type { Face, FaceRecipe } from './defineFaceRecipe';
@@ -8,6 +9,7 @@ import { faceRecipes } from './faceRecipes';
 export type FaceLayout = {
   width: number;
   height: number;
+  overlay: boolean;
   faces: Face[];
   signature: string;
 };
@@ -16,11 +18,11 @@ export type FaceLayout = {
 export function createFaceHost(options: {
   mode: Accessor<FaceMode>;
   source: Accessor<HTMLCanvasElement | undefined>;
+  /** Subscribes to updates of the displayed source and returns a disposer. */
+  observeSource: (canvas: HTMLCanvasElement, receive: (frame: HTMLCanvasElement | HTMLVideoElement) => void) => () => void;
   recipes?: readonly FaceRecipe[];
 }) {
-  let layout: { targets: ReadonlyMap<HTMLElement, FaceLayout>; overlay: boolean } = {
-    targets: new Map(), overlay: false
-  };
+  let layouts: ReadonlyMap<HTMLElement, FaceLayout> = new Map();
   let presentation: ReturnType<typeof createPresentation> | undefined;
 
   const enabled = createMemo(() => options.mode() !== 'dom');
@@ -33,6 +35,7 @@ export function createFaceHost(options: {
 
       return createRoot((dispose) => {
         const state = createGpuRoot(() => 0);
+        createEffect(options.source, (source) => presentation?.setSource(source));
         createEffect(state, (ready) => {
           if (ready.status === 'error') {
             console.warn('GPU faces are unavailable.', ready.error.message);
@@ -42,12 +45,19 @@ export function createFaceHost(options: {
             return;
           }
 
-          const current = createPresentation(ready.gpu, options.source, options.recipes ?? faceRecipes);
-          presentation = current;
-          current.update(layout.targets, layout.overlay);
+          let current: ReturnType<typeof createPresentation> | undefined;
+          try {
+            current = createPresentation(ready.gpu, options);
+            presentation = current;
+            current.setSource(untrack(options.source));
+            current.update(layouts);
+          } catch (error) {
+            reportError(error);
+          }
+
           return () => {
             presentation = undefined;
-            current.destroy();
+            current?.destroy();
           };
         });
         return dispose;
@@ -57,39 +67,46 @@ export function createFaceHost(options: {
 
   return {
     /** Reconciles presentation canvases after the board has measured its anchors. */
-    update(targets: ReadonlyMap<HTMLElement, FaceLayout>, overlay: boolean) {
-      layout = { targets, overlay };
-      presentation?.update(targets, overlay);
+    update(targets: ReadonlyMap<HTMLElement, FaceLayout>) {
+      layouts = targets;
+      presentation?.update(targets);
     }
   };
 }
 
-function createPresentation(gpu: GpuRoot, source: Accessor<HTMLCanvasElement | undefined>, recipes: readonly FaceRecipe[]) {
+function createPresentation(gpu: GpuRoot, { observeSource, recipes = faceRecipes }: Parameters<typeof createFaceHost>[0]) {
   const { root, device, signal } = gpu;
   const format = navigator.gpu.getPreferredCanvasFormat();
   const prepared = new Map<string, ReturnType<FaceRecipe['prepare']>>();
   const targets = new Map<HTMLElement, Target>();
   const image = createOverviewImage(device);
-  let frame: number | undefined;
+  let cancelDraw: (() => void) | undefined;
+  let stopObserving: (() => void) | undefined;
+  let source: HTMLCanvasElement | undefined;
+  let sampleSource: HTMLCanvasElement | HTMLVideoElement | undefined;
+  let sampleSize = { width: 0, height: 0 };
+  let samplePending = false;
   let nextSample = 0;
-  let overlay = false;
+  let retry = true;
+  let stopped = signal.aborted;
   signal.addEventListener('abort', destroy, { once: true });
+  document.addEventListener('visibilitychange', visibilityChanged);
 
-  return { update, destroy };
+  return { update, setSource, destroy };
 
-  function update(layouts: ReadonlyMap<HTMLElement, FaceLayout>, nextOverlay: boolean) {
-    if (signal.aborted) {
+  function update(layouts: ReadonlyMap<HTMLElement, FaceLayout>) {
+    if (stopped) {
       return;
     }
 
     for (const [host, target] of targets) {
-      if (overlay !== nextOverlay || !fits(layouts.get(host), device.limits.maxTextureDimension2D)) {
+      const layout = layouts.get(host);
+      if (!fits(layout, device.limits.maxTextureDimension2D) || target.overlay !== layout.overlay) {
         releaseCanvas(target);
         targets.delete(host);
       }
     }
 
-    overlay = nextOverlay;
     for (const [host, layout] of layouts) {
       if (!fits(layout, device.limits.maxTextureDimension2D)) {
         continue;
@@ -104,27 +121,39 @@ function createPresentation(gpu: GpuRoot, source: Accessor<HTMLCanvasElement | u
         continue;
       }
 
-      const target = previous ?? attachCanvas(host, overlay, device, format);
-      if (!target) {
-        continue;
-      }
+      try {
+        const target = previous ?? attachCanvas(host, layout.overlay, device, format);
+        if (!target) {
+          continue;
+        }
 
-      if (target.canvas.width !== layout.width) {
-        target.canvas.width = layout.width;
-      }
+        targets.set(host, target);
+        if (target.canvas.width !== layout.width) {
+          target.canvas.width = layout.width;
+        }
 
-      if (target.canvas.height !== layout.height) {
-        target.canvas.height = layout.height;
-      }
+        if (target.canvas.height !== layout.height) {
+          target.canvas.height = layout.height;
+        }
 
-      target.signature = layout.signature;
-      target.faces = layout.faces.flatMap(bindFace);
-      target.live = target.faces.some((face) => face.live);
-      target.dirty = true;
-      targets.set(host, target);
+        const faces = layout.faces.filter((face) => rectFits(face, target.canvas)).flatMap(bindFace);
+        target.signature = layout.signature;
+        target.faces = faces;
+        target.live = faces.some((face) => face.live);
+        target.dirty = true;
+      } catch (error) {
+        reportError(error);
+        const target = targets.get(host);
+        if (target) {
+          releaseCanvas(target);
+          targets.delete(host);
+        }
+      }
     }
 
-    draw(performance.now());
+    updateSampleSize();
+    retry = true;
+    schedule();
   }
 
   function bindFace(face: Face): DrawFace[] {
@@ -147,11 +176,23 @@ function createPresentation(gpu: GpuRoot, source: Accessor<HTMLCanvasElement | u
     }
   }
 
-  function draw(time: number) {
-    if (signal.aborted) {
+  function setSource(canvas: HTMLCanvasElement | undefined) {
+    if (stopped || source === canvas) {
       return;
     }
 
+    source = canvas;
+    sampleSource = canvas;
+    observeCurrentSource();
+    for (const target of targets.values()) {
+      target.dirty ||= target.live;
+    }
+
+    image.destroy();
+    requestSample();
+  }
+
+  function updateSampleSize() {
     let width = 0;
     let height = 0;
     for (const target of targets.values()) {
@@ -163,20 +204,131 @@ function createPresentation(gpu: GpuRoot, source: Accessor<HTMLCanvasElement | u
       }
     }
 
-    const live = width > 0;
-    const sampled = live && time >= nextSample;
-    if (sampled) {
-      image.copy(untrack(source), width, height);
-      nextSample = time + overviewInterval;
+    if (sampleSize.width === width && sampleSize.height === height) {
+      return;
     }
 
-    let encoder: GPUCommandEncoder | undefined;
-    for (const target of targets.values()) {
-      if (!target.dirty && !(sampled && target.live)) {
-        continue;
+    const wasLive = sampleSize.width > 0;
+    sampleSize = { width, height };
+    if (wasLive !== (width > 0)) {
+      observeCurrentSource();
+    }
+
+    if (width > 0) {
+      requestSample();
+    } else {
+      samplePending = false;
+      sampleSource = source;
+      image.destroy();
+    }
+  }
+
+  function observeCurrentSource() {
+    stopObserving?.();
+    stopObserving = undefined;
+    if (source && sampleSize.width > 0) {
+      try {
+        stopObserving = observeSource(source, (frame) => {
+          sampleSource = frame;
+          requestSample();
+        });
+      } catch (error) {
+        reportError(error);
+      }
+    }
+  }
+
+  function requestSample() {
+    samplePending = !!source && sampleSize.width > 0;
+    retry = true;
+    schedule();
+  }
+
+  function visibilityChanged() {
+    if (document.hidden) {
+      cancelDraw?.();
+      cancelDraw = undefined;
+    } else {
+      retry = true;
+      schedule();
+    }
+  }
+
+  function schedule(retryDelay = 0) {
+    if (stopped || document.hidden) {
+      return;
+    }
+
+    const dirty = Array.from(targets.values()).some((target) => target.dirty);
+    if (!dirty && !samplePending) {
+      cancelDraw?.();
+      cancelDraw = undefined;
+      return;
+    }
+
+    if (cancelDraw) {
+      return;
+    }
+
+    const delay = dirty ? 0 : Math.ceil(nextSample - performance.now());
+    cancelDraw = makeTimer(drawWhenPresented, Math.max(retryDelay, delay), setTimeout);
+  }
+
+  function drawWhenPresented() {
+    if (!samplePending || sampleSource instanceof HTMLVideoElement || performance.now() < nextSample) {
+      draw();
+      return;
+    }
+
+    // A status message can run before the browser publishes the new canvas image. Sample after a rendering turn.
+    const frame = requestAnimationFrame(() => {
+      cancelDraw = makeTimer(draw, 0, setTimeout);
+    });
+    cancelDraw = () => cancelAnimationFrame(frame);
+  }
+
+  function draw() {
+    cancelDraw = undefined;
+    if (stopped || document.hidden) {
+      return;
+    }
+
+    let failed = false;
+    try {
+      const now = performance.now();
+      if (samplePending && now >= nextSample) {
+        nextSample = now + overviewInterval;
+        image.copy(sampleSource, sampleSize.width, sampleSize.height);
+        samplePending = false;
+        for (const target of targets.values()) {
+          target.dirty ||= target.live;
+        }
       }
 
-      encoder ??= device.createCommandEncoder();
+      render();
+    } catch (error) {
+      reportError(error);
+      failed = true;
+    } finally {
+      if (!failed) {
+        schedule();
+      } else if (retry) {
+        // A temporary canvas or device failure gets one retry. New layout or source updates can retry again.
+        retry = false;
+        schedule(Math.ceil(overviewInterval));
+      }
+    }
+  }
+
+  function render() {
+    const dirty = Array.from(targets.values()).filter((target) => target.dirty);
+    if (dirty.length === 0) {
+      return;
+    }
+
+    const encoder = device.createCommandEncoder();
+    let removedFace = false;
+    for (const target of dirty) {
       const pass = encoder.beginRenderPass({
         colorAttachments: [{
           view: target.context.getCurrentTexture().createView(),
@@ -193,42 +345,32 @@ function createPresentation(gpu: GpuRoot, source: Accessor<HTMLCanvasElement | u
           return true;
         } catch (error) {
           console.warn(`Could not draw GPU face ${rect.recipe}.`, error);
+          removedFace = true;
           return false;
         }
       });
 
       pass.end();
       target.live = target.faces.some((face) => face.live);
+    }
+
+    device.queue.submit([encoder.finish()]);
+    for (const target of dirty) {
       target.dirty = false;
     }
 
-    if (encoder) {
-      device.queue.submit([encoder.finish()]);
+    if (removedFace) {
+      updateSampleSize();
     }
-
-    if (live && frame === undefined) {
-      frame = requestAnimationFrame((time) => {
-        frame = undefined;
-        draw(time);
-      });
-    } else if (!live) {
-      stopSampling();
-    }
-  }
-
-  function stopSampling() {
-    if (frame !== undefined) {
-      cancelAnimationFrame(frame);
-      frame = undefined;
-    }
-
-    image.destroy();
-    nextSample = 0;
   }
 
   function destroy() {
+    stopped = true;
     signal.removeEventListener('abort', destroy);
-    stopSampling();
+    document.removeEventListener('visibilitychange', visibilityChanged);
+    cancelDraw?.();
+    stopObserving?.();
+    image.destroy();
     for (const target of targets.values()) {
       releaseCanvas(target);
     }
@@ -241,6 +383,7 @@ type DrawFace = { rect: Face; live: boolean; draw: ReturnType<ReturnType<FaceRec
 type Target = {
   canvas: HTMLCanvasElement;
   context: GPUCanvasContext;
+  overlay: boolean;
   signature: string;
   faces: DrawFace[];
   dirty: boolean;
@@ -257,20 +400,43 @@ function attachCanvas(host: HTMLElement, overlay: boolean, device: GPUDevice, fo
   canvas.setAttribute('aria-hidden', 'true');
   canvas.dataset.gpuFaces = overlay ? 'overlay' : 'canvas';
   canvas.style.cssText = overlay
-    ? 'position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:2147483646'
+    ? 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none'
     : 'display:block;width:100%;height:100%;pointer-events:none';
-  context.configure({ device, format, alphaMode: 'premultiplied' });
-  host.append(canvas);
-  return { canvas, context, signature: '', faces: [], dirty: false, live: false };
+  const target = { canvas, context, overlay, signature: '', faces: [], dirty: false, live: false };
+  try {
+    context.configure({ device, format, alphaMode: 'premultiplied' });
+    host.append(canvas);
+    return target;
+  } catch (error) {
+    releaseCanvas(target);
+    throw error;
+  }
 }
 
 function releaseCanvas({ canvas, context }: Target) {
-  context.unconfigure();
-  canvas.remove();
+  try {
+    context.unconfigure();
+  } catch (error) {
+    reportError(error);
+  } finally {
+    canvas.remove();
+  }
 }
 
 function fits(layout: FaceLayout | undefined, limit: number): layout is FaceLayout {
-  return !!layout && layout.width > 0 && layout.height > 0 && layout.width <= limit && layout.height <= limit;
+  return !!layout && Number.isSafeInteger(layout.width) && Number.isSafeInteger(layout.height) &&
+    layout.width > 0 && layout.height > 0 && layout.width <= limit && layout.height <= limit;
+}
+
+/** WebGPU requires a whole, nonempty backing-pixel rectangle inside the render attachment. */
+function rectFits({ x, y, width, height }: Face, canvas: HTMLCanvasElement) {
+  return Number.isSafeInteger(x) && Number.isSafeInteger(y) && Number.isSafeInteger(width) &&
+    Number.isSafeInteger(height) && x >= 0 && y >= 0 && width >= 1 && height >= 1 &&
+    width <= canvas.width - x && height <= canvas.height - y;
+}
+
+function reportError(error: unknown) {
+  console.warn('Could not present GPU faces.', error);
 }
 
 /** Owns a copy of the displayed canvas on the face device, including worker presentations published to the DOM. */
@@ -281,26 +447,29 @@ function createOverviewImage(device: GPUDevice) {
   let view: GPUTextureView | undefined;
   return { copy, view: () => view, destroy };
 
-  function copy(canvas: HTMLCanvasElement | undefined, faceWidth: number, faceHeight: number) {
-    if (!canvas?.isConnected || !canvas.width || !canvas.height) {
+  function copy(frame: HTMLCanvasElement | HTMLVideoElement | undefined, faceWidth: number, faceHeight: number) {
+    const canvas = frame instanceof HTMLCanvasElement ? frame : undefined;
+    const video = frame instanceof HTMLVideoElement ? frame : undefined;
+    const frameWidth = video?.videoWidth ?? canvas?.width ?? 0;
+    const frameHeight = video?.videoHeight ?? canvas?.height ?? 0;
+    if (!frame || (canvas && !canvas.isConnected) || !frameWidth || !frameHeight) {
       destroy();
       return;
     }
 
-    // The 2D snapshot reads the browser's latest presentation, including an OffscreenCanvas placeholder, and
-    // bridges GPU devices at the overview's backing resolution. Direct WebGPU canvas copies can fail across devices.
+    // The 2D snapshot bridges devices at the overview's backing resolution, including frames from a worker canvas.
     snapshot ??= document.createElement('canvas');
     context ??= snapshot.getContext('2d');
     if (!context) {
       return;
     }
 
-    const width = Math.min(faceWidth, canvas.width);
-    const height = Math.min(faceHeight, canvas.height);
+    const width = Math.min(faceWidth, frameWidth);
+    const height = Math.min(faceHeight, frameHeight);
     const size = { width, height };
     if (texture?.width !== width || texture.height !== height) {
       texture?.destroy();
-      view = undefined;
+      texture = view = undefined;
       snapshot.width = width;
       snapshot.height = height;
       texture = device.createTexture({
@@ -310,19 +479,19 @@ function createOverviewImage(device: GPUDevice) {
       });
     }
 
-    try {
-      context.clearRect(0, 0, width, height);
-      context.drawImage(canvas, 0, 0, width, height);
-      device.queue.copyExternalImageToTexture({ source: snapshot }, { texture, premultipliedAlpha: true }, size);
-      view ??= texture.createView();
-    } catch {
-      // A resized or remounted drawing canvas may have no current image yet. Try again on the next sample.
-      view = undefined;
-    }
+    context.clearRect(0, 0, width, height);
+    context.drawImage(frame, 0, 0, width, height);
+    device.queue.copyExternalImageToTexture({ source: snapshot }, { texture, premultipliedAlpha: true }, size);
+    view ??= texture.createView();
   }
 
   function destroy() {
-    texture?.destroy();
+    try {
+      texture?.destroy();
+    } catch (error) {
+      reportError(error);
+    }
+
     texture = view = context = snapshot = undefined;
   }
 }

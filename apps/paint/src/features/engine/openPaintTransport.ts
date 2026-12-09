@@ -1,10 +1,11 @@
-import type { InitCommand, PaintCommand, PaintRuntimeCommand, PaintEvent } from '@app-game/paint-core/protocol';
+import type { InitCommand, PaintCommand, PaintEvent } from '@app-game/paint-core/protocol';
 import { openWorker, type WorkerFactory } from '@app-game/solid-gpu/worker/openWorker';
 import type { WorkerFailure } from '@app-game/solid-gpu/worker/workerProtocol';
 import { err, ok, type Result } from 'neverthrow';
 import { engineError, type EngineError } from '../../shared/errors';
 import { openLocalEngine } from './openLocalEngine';
 import PaintWorker from './paint.worker?worker';
+import { notifyPaintCanvas } from './paintCanvasUpdates';
 
 /**
  * Opens a drawing engine for one canvas and posts its `init` command. In `worker` mode the canvas is transferred to an
@@ -25,14 +26,23 @@ export function openPaintTransport(
     return err(engineError('unsupported', noOffscreenCanvasMessage));
   }
 
-  return mode === 'worker' ? openPaintWorker(canvas, init, handlers) : ok(openLocalEngine(canvas, init, handlers));
+  const observed: EngineHandlers = {
+    ...handlers,
+    message(event) {
+      handlers.message(event);
+      if (event.type === 'state') {
+        notifyPaintCanvas(canvas);
+      }
+    }
+  };
+  return mode === 'worker' ? openPaintWorker(canvas, init, observed) : ok(openLocalEngine(canvas, init, observed));
 }
 
 /** Where the drawing engine runs. Both modes execute the same recipe; `main` avoids Worker and OffscreenCanvas. */
 export type ExecutionMode = 'worker' | 'main';
 
 /** Commands accepted after `init`, which the transport posts itself with the mode-specific canvas. */
-export type EngineCommand = Exclude<PaintRuntimeCommand, { type: 'init' }>;
+export type EngineCommand = Exclude<PaintCommand, { type: 'init' }>;
 
 /** Serializable `init` options shared by both modes. */
 export type EngineInit = Omit<InitCommand, 'type' | 'canvas'>;

@@ -8,19 +8,13 @@ for (const engine of ['worker', 'main'] as const) {
   for (const mode of ['gpu-canvas', 'gpu-overlay'] as const) {
     test(`${mode} presents swatch and live overview with the ${engine} engine`, async ({ paint }) => {
       const { page } = paint;
-      await page.addInitScript((settings) => {
-        for (const [key, value] of Object.entries(settings)) {
-          localStorage.setItem(key, JSON.stringify(value));
-        }
-      }, faceWorkspace);
+      await seedWorkspace(page);
 
       expect((await paint.goto(engine)).executionMode).toBe(engine);
       await page.evaluate(() => window.__paintDebug!.clearTrace());
-      const setMode = (mode: string) => page.evaluate((mode) =>
-        window.__paintDebug!.dispatch('developer.setFaceMode', { mode }), mode);
       expect(await page.evaluate(() => window.__paintDebug!.dispatch('color.set', { color: '#d03060' })))
         .toMatchObject({ status: 'ok' });
-      expect(await setMode(mode)).toMatchObject({ status: 'ok' });
+      await setFaceMode(page, mode);
       await expect(page.locator('canvas[data-gpu-faces]')).toHaveCount(mode === 'gpu-canvas' ? 2 : 1);
 
       const swatch = page.locator('[data-gpu-face="studio.swatch"]');
@@ -48,7 +42,7 @@ for (const engine of ['worker', 'main'] as const) {
 
       await paint.waitSettled();
       expect((await readFace(page, overview)).ink).toBeGreaterThan(0);
-      expect(await setMode('dom')).toMatchObject({ status: 'ok' });
+      await setFaceMode(page, 'dom');
       await expect(page.locator('canvas[data-gpu-faces]')).toHaveCount(0);
       const types = await page.evaluate(() => window.__paintDebug!.getTrace().commands.map(({ type }) => type));
       expect(types).toContain('begin');
@@ -57,7 +51,87 @@ for (const engine of ['worker', 'main'] as const) {
   }
 }
 
+test('the mounted overview follows the replacement canvas on worker → main → worker switches', async ({ paint }) => {
+  const { page } = paint;
+  await seedWorkspace(page);
+  await paint.goto('worker');
+  await setFaceMode(page, 'gpu-overlay');
+  expect(await page.evaluate(() => window.__paintDebug!.dispatch('color.set', { color: '#d03060' })))
+    .toMatchObject({ status: 'ok' });
+
+  const drawing = page.getByLabel(/^Drawing canvas/);
+  const overview = page.locator('[data-gpu-face="studio.overview"]');
+  await expect.poll(async () => (await readFace(page, overview)).paper).toBe(true);
+  const mounted = (await overview.elementHandle())!;
+  let ink = 0;
+  for (const [step, mode] of (['main', 'worker'] as const).entries()) {
+    const previousCanvas = (await drawing.elementHandle())!;
+    expect(await page.evaluate(() => window.__paintDebug!.dispatch('studio.openOptions')))
+      .toMatchObject({ status: 'ok' });
+    const options = page.getByRole('dialog', { name: 'Parts and Options' });
+    const worker = options.getByRole('checkbox', { name: 'Drawing worker' });
+    await worker.click();
+    await expect.poll(async () => (await paint.waitSettled()).executionMode).toBe(mode);
+    await options.getByRole('button', { name: 'Done', exact: true }).click();
+    expect(await previousCanvas.evaluate((canvas) => canvas.isConnected)).toBe(false);
+    expect(await mounted.evaluate((anchor) => anchor.isConnected)).toBe(true);
+
+    const box = (await drawing.boundingBox())!;
+    const y = box.y + box.height * (0.62 + step * 0.19);
+    await page.mouse.move(box.x + box.width * 0.55, y);
+    await page.mouse.down();
+    try {
+      await page.mouse.move(box.x + box.width * 0.85, y, { steps: 12 });
+      await expect.poll(async () => (await readFace(page, overview)).ink).toBeGreaterThan(ink);
+    } finally {
+      await page.mouse.up();
+    }
+
+    await paint.waitSettled();
+    ink = (await readFace(page, overview)).ink;
+  }
+});
+
+test('a floating session window covers the shared GPU canvas until moved away', async ({ paint }) => {
+  const { page } = paint;
+  await seedWorkspace(page);
+  await paint.goto('worker');
+  await setFaceMode(page, 'gpu-overlay');
+
+  const overview = page.locator('[data-gpu-face="studio.overview"]');
+  const overlay = page.locator('canvas[data-gpu-faces="overlay"]');
+  await expect.poll(async () => (await readFace(page, overview)).paper).toBe(true);
+
+  expect(await page.evaluate(() => window.__paintDebug!.dispatch('window.open', { id: 'pen' })))
+    .toMatchObject({ status: 'ok' });
+  const pen = page.getByRole('dialog', { name: 'Pen', exact: true });
+  await expect(pen).toBeVisible();
+  await expect.poll(async () => (await readFace(page, overview)).paper).toBe(false);
+  await expect(overlay).toHaveCount(1);
+
+  const title = (await pen.getByRole('heading', { name: 'Pen' }).boundingBox())!;
+  await page.mouse.move(title.x + 5, title.y + title.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(title.x + 380, title.y + title.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(async () => (await readFace(page, overview)).paper).toBe(true);
+});
+
+async function seedWorkspace(page: Page) {
+  await page.addInitScript((settings) => {
+    for (const [key, value] of Object.entries(settings)) {
+      localStorage.setItem(key, JSON.stringify(value));
+    }
+  }, faceWorkspace);
+}
+
+async function setFaceMode(page: Page, mode: 'dom' | 'gpu-canvas' | 'gpu-overlay') {
+  expect(await page.evaluate((mode) => window.__paintDebug!.dispatch('developer.setFaceMode', { mode }), mode))
+    .toMatchObject({ status: 'ok' });
+}
+
 const faceWorkspace = {
+  [settingsStorageName(settingsKeys.prefs.windows)]: { pen: { open: false, position: { x: 205, y: 40 } } },
   [settingsStorageName(settingsKeys.workspace.choice)]: { version: 1, active: 'custom' },
   [settingsStorageName(settingsKeys.workspace.board)]: {
     version: 5,
