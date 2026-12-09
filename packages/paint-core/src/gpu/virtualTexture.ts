@@ -51,7 +51,8 @@ export function createVirtualTexture(
   const demand = createPageRequests<VirtualPage>();
   const views = new Set<ReturnType<typeof createView>>();
   const inflight = new Set<string>();
-  const readyUploads: (() => void)[] = [];
+  const readyUploads: (() => boolean)[] = [];
+  let preparing = 0;
   let encoding = 0;
   let idleUpload: ReturnType<typeof setTimeout> | undefined;
   let idleWaiters: (() => void)[] | undefined;
@@ -119,9 +120,9 @@ export function createVirtualTexture(
   };
   const pump = () => {
     if (disposed) return;
-    while (inflight.size < 2) {
+    while (preparing < 2 && inflight.size < maxPendingRefinements) {
       const reserve =
-        inflight.size === 1 && ![...inflight].some((key) => pinned.has(key)) ? (key: string) => pinned.has(key) : undefined;
+        inflight.size && ![...inflight].some((key) => pinned.has(key)) ? (key: string) => pinned.has(key) : undefined;
       const next = demand.take(reserve);
       if (!next) break;
       const { key, page } = next;
@@ -129,12 +130,15 @@ export function createVirtualTexture(
       const token = pages.token(page);
       if (entries.get(key)?.token === token) continue;
       inflight.add(key);
+      preparing++;
       const valid = () => !disposed && demand.wanted(key) && pages.token(page) === token;
       void work
-        .task(async () => {
-          const pixels = await pages.bordered(page, valid);
-          await work.run(() => queueRefinement(page, token, pixels, valid), valid, pixels.byteLength);
-        }, valid)
+        .task(() => pages.bordered(page, valid), valid)
+        .finally(() => {
+          preparing--;
+          setTimeout(pump, 0);
+        })
+        .then((pixels) => work.run(() => queueRefinement(page, token, pixels, valid), valid, pixels.byteLength))
         .catch((error: unknown) => {
           if (error instanceof ObsoletePageError) {
             if (!disposed) changed();
@@ -153,7 +157,7 @@ export function createVirtualTexture(
       idleWaiters = undefined;
     }
   };
-  /** Holds the loaded pixels until a render drains the upload queue or the renderer goes idle. */
+  /** Writes immediately when idle or holds pixels until the frames reading the atlas have submitted. */
   function queueRefinement(page: VirtualPage, token: string, pixels: Uint8Array, valid: () => boolean) {
     return new Promise<void>((resolve, reject) => {
       readyUploads.push(() => {
@@ -162,13 +166,17 @@ export function createVirtualTexture(
             throw new ObsoletePageError();
           }
 
-          upload(page, token, pixels);
+          const written = upload(page, token, pixels);
           resolve();
+          return written;
         } catch (error) {
           reject(error);
+          return false;
         }
       });
-      scheduleIdleUpload();
+      if (!encoding) {
+        drainRefinements();
+      }
     });
   }
 
@@ -178,16 +186,22 @@ export function createVirtualTexture(
       idleUpload = setTimeout(() => {
         idleUpload = undefined;
         if (!encoding) {
-          uploadRefinements();
+          drainRefinements();
         }
       }, 16);
     }
   }
 
-  function uploadRefinements() {
-    for (const write of readyUploads.splice(0)) {
-      write();
+  /** Skips stale pixels without counting them against the frame's allowance. */
+  function drainRefinements(limit = Infinity) {
+    let written = 0;
+    while (written < limit && readyUploads.length) {
+      if (readyUploads.shift()!()) {
+        written++;
+      }
     }
+
+    return written;
   }
 
   const sync = (layers: Layer[]) => {
@@ -376,18 +390,23 @@ export function createVirtualTexture(
     return view;
   }
   return {
-    /** Prevents idle uploads from recycling atlas slots while a frame is encoding. */
+    /** Opens a frame's atlas read scope. Close it after submission, with the remaining upload allowance. */
     beginFrame() {
       encoding++;
-      return () => {
+      return (limit = Infinity) => {
         encoding--;
-        scheduleIdleUpload();
+        if (!encoding) {
+          drainRefinements(limit);
+          scheduleIdleUpload();
+        }
       };
     },
     /** Whether a frame can refine the atlas without waiting on page preparation. */
     hasRefinements: () => readyUploads.length > 0,
-    /** Writes prepared pages after submitting the frame that read the current atlas. */
-    uploadRefinements,
+    /** Writes prepared pages after a frame flush, provided no other encoding frame can still read older slots. */
+    uploadRefinements(limit: number) {
+      return encoding <= 1 ? drainRefinements(limit) : 0;
+    },
     /** Registers a canvas target. Each target begins, draws and ends its own frames. */
     view() {
       const view = createView(demand.demand());
@@ -464,7 +483,7 @@ export function createVirtualTexture(
     destroy() {
       disposed = true;
       clearTimeout(idleUpload);
-      uploadRefinements(); // Reject queued jobs and let them release their page-work slots.
+      drainRefinements(); // Reject queued jobs without writing their obsolete pixels.
       idleWaiters?.forEach((resolve) => resolve());
       idleWaiters = undefined;
       work.dispose();
@@ -476,6 +495,9 @@ export function createVirtualTexture(
     }
   };
 }
+
+/** Bounds all refinement pixels waiting to upload, including pages still being prepared. */
+const maxPendingRefinements = 4;
 
 const layout = tgpu.bindGroupLayout({
   image: { texture: d.texture2dArray() },

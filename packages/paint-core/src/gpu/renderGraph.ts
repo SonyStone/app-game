@@ -42,7 +42,11 @@ export type GraphPass<Context, Resource extends string> = {
 /** Optional frame profiler. Starting and ending a pass may encode work in its command batch. */
 export type GraphProfiler = { start: (pass: string) => () => void };
 
-/** Compiles reusable execution plans for the requested outputs and damage state of a frame. */
+/**
+ * Compiles reusable plans for the requested outputs and damage state of a frame. Plans choose the highest
+ * priority ready pass, with declaration order breaking ties. The thumbnail tier is available to graph clients.
+ * Paint's layer thumbnails read stored tiles and resample and encode PNGs on the runtime idle queue, outside the graph.
+ */
 export function createRenderGraph<Context, Resource extends string>(
   resources: Record<Resource, GraphResource<Context>>,
   passes: readonly GraphPass<Context, Resource>[]
@@ -190,11 +194,12 @@ export function createRenderGraph<Context, Resource extends string>(
 /** Pools compatible textures for one target. A released texture may be reused by later commands in queue order. */
 export function createTransientPool<T>(create: () => T, destroy: (resource: T) => void) {
   const free: T[] = [];
-  let size = 0;
+  const allocated = new Set<T>();
+  let destroyed = false;
 
   return {
     /** Counts allocated textures, including those available for reuse. */
-    size: () => size,
+    size: () => allocated.size,
     /** Opens a scope shared by a producer and its readers. */
     open() {
       const inUse = new Set<T>();
@@ -203,9 +208,14 @@ export function createTransientPool<T>(create: () => T, destroy: (resource: T) =
       return {
         /** Acquires a texture whose previous contents are undefined to the caller. */
         take() {
+          if (destroyed) {
+            throw new Error('The transient texture pool is destroyed.');
+          }
+
           if (!free.length) {
-            free.push(create());
-            size++;
+            const resource = create();
+            free.push(resource);
+            allocated.add(resource);
           }
 
           const resource = free.pop()!;
@@ -216,38 +226,49 @@ export function createTransientPool<T>(create: () => T, destroy: (resource: T) =
         /** Returns a texture after its last encoded reader within the scope. */
         release(resource: T) {
           if (inUse.delete(resource)) {
-            free.push(resource);
+            recycle(resource);
           }
         },
         /** Highest number of simultaneous leases in this scope. */
         peak: () => peak,
-        /** Returns all remaining textures after the graph's last reader. */
+        /** Returns all remaining textures, or destroys them if the target has closed. */
         close() {
           for (const resource of inUse) {
-            free.push(resource);
+            recycle(resource);
           }
 
           inUse.clear();
         }
       };
     },
-    /** Destroys the pool after all scopes close and their encoded commands are submitted. */
+    /** Destroys idle textures immediately. Leased textures are destroyed as their scopes release them. */
     destroy() {
-      for (const resource of free) {
-        destroy(resource);
+      destroyed = true;
+      for (const resource of free.splice(0)) {
+        dispose(resource);
       }
-
-      free.length = 0;
-      size = 0;
     }
   };
+
+  function recycle(resource: T) {
+    if (destroyed) {
+      dispose(resource);
+    } else {
+      free.push(resource);
+    }
+  }
+
+  function dispose(resource: T) {
+    allocated.delete(resource);
+    destroy(resource);
+  }
 }
 
 const priority = {
   'interactive-stroke': 0,
   'viewport-present': 0,
   'virtual-page-refine': 1,
-  'overview-lod': 2,
+  'present-callback': 2,
   thumbnails: 3,
   readback: 4
 } as const;

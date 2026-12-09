@@ -56,14 +56,14 @@ it('reports CPU timings and prunes clean composition when the device lacks times
   await composer.render(target, [], camera, size, 1, false);
   expect(composer.stats().passTimings).toEqual([
     { pass: 'present-viewport', gpuMs: null, cpuMs: expect.any(Number) },
-    { pass: 'schedule-overview-capture', gpuMs: null, cpuMs: expect.any(Number) }
+    { pass: 'schedule-present-callback', gpuMs: null, cpuMs: expect.any(Number) }
   ]);
   expect(onSample).toHaveBeenCalledOnce();
 
   target.damage.invalidate();
   await composer.render(target, [], camera, size, 1, false);
   expect(composer.stats().passTimings?.map(({ pass }) => pass)).toEqual([
-    'clear-composition', 'compose-layers', 'resolve-viewport', 'present-viewport', 'schedule-overview-capture'
+    'clear-composition', 'compose-layers', 'resolve-viewport', 'present-viewport', 'schedule-present-callback'
   ]);
   expect(createQuerySet).not.toHaveBeenCalled();
 
@@ -73,21 +73,22 @@ it('reports CPU timings and prunes clean composition when the device lacks times
   expect(onSample).toHaveBeenCalledTimes(2);
 });
 
-it('keeps prepared pages pending past the frame budget and uploads them after the next viewport submission', async () => {
+it('uploads one prepared page after submission on every over-budget frame', async () => {
   let now = 0;
-  let overBudget = true;
-  let pending = true;
+  let pending = 3;
   const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
   const endFrame = vi.fn();
-  const uploadRefinements = vi.fn(() => {
-    pending = false;
+  const uploadRefinements = vi.fn((limit: number) => {
+    const uploaded = Math.min(pending, limit);
+    pending -= uploaded;
+    return uploaded;
   });
   const virtual = {
     beginFrame: () => endFrame,
     uploadedBytes: () => 0,
     hasRefinements() {
-      now += overBudget ? 100 : 1;
-      return pending;
+      now += 20;
+      return pending > 0;
     },
     uploadRefinements
   } as unknown as Parameters<typeof createFrameComposer>[2]['virtual'];
@@ -97,17 +98,19 @@ it('keeps prepared pages pending past the frame budget and uploads them after th
   const size = { width: 16, height: 16 };
 
   try {
-    await composer.render(target, [], camera, size, 1, false);
-    expect(uploadRefinements).not.toHaveBeenCalled();
-    expect(onPresent).toHaveBeenCalledOnce();
+    composer.setPassTiming({ target: () => target.canvas, onSample: () => {} });
+    for (const index of [0, 1, 2]) {
+      await composer.render(target, [], camera, size, 1, false);
+      expect(pending).toBe(2 - index);
+      expect(uploadRefinements).toHaveBeenNthCalledWith(index + 1, 1);
+      expect(endFrame).toHaveBeenNthCalledWith(index + 1, 0);
+      expect(submit.mock.invocationCallOrder[index]!).toBeLessThan(uploadRefinements.mock.invocationCallOrder[index]!);
+      expect(uploadRefinements.mock.invocationCallOrder[index]!).toBeLessThan(onPresent.mock.invocationCallOrder[index]!);
+    }
 
-    overBudget = false;
-    await composer.render(target, [], camera, size, 1, false);
-    expect(uploadRefinements).toHaveBeenCalledOnce();
-    expect(submit).toHaveBeenCalledTimes(2);
-    expect(submit.mock.invocationCallOrder[1]!).toBeLessThan(uploadRefinements.mock.invocationCallOrder[0]!);
-    expect(uploadRefinements.mock.invocationCallOrder[0]!).toBeLessThan(onPresent.mock.invocationCallOrder[1]!);
-    expect(endFrame).toHaveBeenCalledTimes(2);
+    expect(composer.stats().passTimings?.map(({ pass }) => pass)).toEqual([
+      'present-viewport', 'upload-virtual-pages', 'schedule-present-callback'
+    ]);
   } finally {
     clock.mockRestore();
   }
