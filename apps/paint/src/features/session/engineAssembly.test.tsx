@@ -4,10 +4,11 @@ import { defaultBrush } from '@app-game/paint-core/brush';
 import { defaultCamera } from '@app-game/paint-core/camera';
 import { createDocument } from '@app-game/paint-core/document';
 import type { EditReceipt, PaintEvent, SelectionEvent } from '@app-game/paint-core/protocol';
+import { emptySummary } from '@app-game/paint-core/selectionMask';
 import { defaultPaintSymmetry } from '@app-game/paint-core/symmetry';
 import { render } from '@solidjs/web';
 import { ok } from 'neverthrow';
-import { createRoot, createSignal, flush, Show } from 'solid-js';
+import { createEffect, createRoot, createSignal, flush, Show } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { PaintError } from '../../shared/errors';
 import { sampledPreset } from '../../../tests/sampledPreset';
@@ -25,6 +26,7 @@ import {
   type EngineInit,
   type ExecutionMode
 } from '../engine';
+import { createPaintSession } from './createPaintSession';
 
 // The drawing engine assembled with the brush tools, preset uploads, symmetry and shortcuts that must survive its
 // replacement. The session composes these features, so the test lives here.
@@ -53,6 +55,46 @@ afterEach(() => {
   transports.opened.length = 0;
   document.body.replaceChildren();
   history.replaceState(null, '', '/');
+});
+
+it('routes selection and frame events to session features and waits for preset restoration on ready', async () => {
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
+  vi.stubGlobal('ResizeObserver', class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  });
+  try {
+    const session = createRoot((stop) => {
+      dispose = stop;
+      const session = createPaintSession();
+      createEffect(session.engine.mode, (mode) => session.engine.connect(document.createElement('canvas'), mode));
+      return session;
+    });
+    session.setEditor(document.body);
+    session.developer.setPerformanceMonitor(true);
+    flush();
+    const transport = transports.opened[0]!;
+    reply(transport, { type: 'selection', selection: emptySummary, hasClipboard: true });
+    expect(session.selection.hasClipboard()).toBe(true);
+
+    reply(transport, { type: 'frame', renderMs: 2, queueWaitMs: 5 });
+    expect(session.monitor.samples()).toMatchObject([{ cpuMs: 2, gpuMs: 5 }]);
+
+    // Preset restoration waits for the brush library and tool settings to load before enabling edits.
+    reply(transport, { type: 'ready' });
+    expect(session.ready()).toBe(false);
+    await session.tools.loaded;
+    await vi.waitFor(() => {
+      flush();
+      expect(session.ready()).toBe(true);
+    });
+  } finally {
+    dispose?.();
+    dispose = undefined;
+    transports.opened[0]?.handlers.message({ type: 'disposed' });
+    vi.unstubAllGlobals();
+  }
 });
 
 it.each([false, true])(

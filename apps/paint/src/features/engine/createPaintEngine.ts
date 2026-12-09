@@ -6,7 +6,7 @@ import type { ColorSample, PickedColor } from '@app-game/paint-core/colorSample'
 import type { DebugProbe } from '@app-game/paint-core/debugProtocol';
 import type { DocumentRect } from '@app-game/paint-core/layersInView';
 import type { LiveListing, LiveTileBytes } from '@app-game/paint-core/liveDrawing';
-import type { ObserverCommand, ObserverEvent, PaintEvent, SelectionEvent, TelemetryEvent } from '@app-game/paint-core/protocol';
+import type { ObserverCommand, ObserverEvent, PaintEvent, TelemetryEvent } from '@app-game/paint-core/protocol';
 import { err, ok, type Result } from 'neverthrow';
 import { createEffect, untrack, type Accessor } from 'solid-js';
 import { brushError, engineError, type PaintError } from '../../shared/errors';
@@ -32,19 +32,8 @@ export function createPaintEngine(options: {
   settings: { debug: Accessor<boolean>; liveTail: Accessor<boolean>; adaptiveQuality: Accessor<boolean> };
   /** Reports engine failures; `undefined` clears the previous one when a new connection starts. */
   onError: (error: PaintError | undefined) => void;
-  /** Receives the engine's selection summary and clipboard state, and an empty selection when an engine is replaced. */
-  onSelection?: (event: SelectionEvent) => void;
-  /**
-   * Runs when a connection reports `ready`, before `ready` becomes true: for example re-uploading the selected brush
-   * preset. Returns `undefined` when there is nothing to prepare. A failure keeps the engine paused.
-   */
-  prepare?: () => Promise<Result<void, PaintError>> | undefined;
-  /**
-   * Per-frame timing for the performance monitor. While `enabled`, every connection sends `frame` events, with its CPU
-   * submission time and its wait for submitted GPU work. Subscribe with `events.on('frame', receive)` or pass
-   * the receiver here at construction.
-   */
-  frames?: { enabled: Accessor<boolean>; receive?: (event: FrameEvent) => void };
+  /** While enabled, each connection sends frame timings to subscribers of `events.on('frame', receive)`. */
+  framesEnabled?: Accessor<boolean>;
   /** Session-owned observers resubscribe when a replacement connection becomes editable. */
   observers?: readonly EngineObserver[];
   /**
@@ -73,13 +62,6 @@ export function createPaintEngine(options: {
   /** Resource ids resident in the current connection's cache; a new engine starts empty. */
   const resident = new Set<string>();
   const events = createEngineEvents(options, debug, rpc.receive);
-  if (options.onSelection) {
-    events.on('selection', options.onSelection);
-  }
-
-  if (options.frames?.receive) {
-    events.on('frame', options.frames.receive);
-  }
 
   const {
     onPrepare,
@@ -110,8 +92,8 @@ export function createPaintEngine(options: {
   syncWhenEditable(options.settings.debug, (enabled) => ({ type: 'debug', enabled }));
   syncWhenEditable(events.telemetryEnabled, (enabled) => ({ type: 'telemetry', enabled }));
 
-  if (options.frames) {
-    syncWhenEditable(options.frames.enabled, (enabled) => ({ type: 'diagnostics', enabled }));
+  if (options.framesEnabled) {
+    syncWhenEditable(options.framesEnabled, (enabled) => ({ type: 'diagnostics', enabled }));
   }
 
   for (const observer of options.observers ?? []) {

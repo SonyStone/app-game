@@ -98,7 +98,6 @@ it('lets a mounted panel want thumbnails, which the engine is asked for whenever
     engine = createPaintEngine({
       settings: { debug: () => false, liveTail: () => true, adaptiveQuality: () => true },
       onError: () => {},
-      onSelection: () => {},
       observers: [thumbnails.observer]
     });
     return (

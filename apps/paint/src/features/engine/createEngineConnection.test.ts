@@ -123,12 +123,18 @@ it('awaits preparation after recovery and reconnection, ignoring superseded read
   expect(connection.canEdit()).toBe(false);
   await finish(3);
   expect(connection.canEdit()).toBe(true);
+});
 
-  const second = transports[1]!;
-  second.handlers.message({ type: 'ready' });
-  second.handlers.error({ kind: 'error', cause: new ErrorEvent('error', { message: 'Worker stopped' }) });
-  await finish(4);
-  expect(connection.canEdit()).toBe(false);
+it('keeps the engine unready when preparation resolves after a transport failure', async () => {
+  const pending = Promise.withResolvers<Result<void, PaintError>>();
+  const { connection } = mount(() => pending.promise);
+  const { handlers } = transports[0]!;
+  handlers.message({ type: 'ready' });
+  handlers.error({ kind: 'error', cause: new ErrorEvent('error', { message: 'Worker stopped' }) });
+  pending.resolve(ok());
+  await pending.promise;
+  flush();
+  expect(connection.ready()).toBe(false);
 });
 
 function mount(prepare?: Parameters<ReturnType<typeof createEngineConnection>['onPrepare']>[0]) {
