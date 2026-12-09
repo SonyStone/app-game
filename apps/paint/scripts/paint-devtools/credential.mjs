@@ -142,14 +142,15 @@ export function removeDevtoolsCredential(port, instance, directory = devtoolsCre
  * @param {string} pageUrl
  * @param {Record<string, string | undefined>} [env]
  * @param {string} [directory]
- * @returns {{ token: string, instance: string }}
+ * @returns {{ token: string, instance: string, url: string }} `url` is the address the server published, which the
+ *   client dials: a `localhost` or `[::1]` alias may not reach an IPv4-only listener.
  */
 export function readDevtoolsCredential(pageUrl, env = {}, directory = devtoolsCredentialDirectory()) {
   const override = env.PAINT_DEVTOOLS_TOKEN;
   const tokenOverride = typeof override === 'string' && override.length > 0 ? override : undefined;
   const credential = readLoopbackCredential(pageUrl, directory);
 
-  return { token: tokenOverride ?? credential.token, instance: credential.instance };
+  return { token: tokenOverride ?? credential.token, instance: credential.instance, url: credential.url };
 }
 
 /**
@@ -295,7 +296,7 @@ function readPrivateFile(path) {
   } catch (error) {
     if (isCode(error, 'ENOENT')) {
       const missing = new Error(
-        `Paint DevTools token file not found at ${path}. Start the Paint dev server, or set PAINT_DEVTOOLS_TOKEN.`
+        `Paint DevTools token file not found at ${path}. Start the Paint dev server; PAINT_DEVTOOLS_TOKEN replaces only the token, the file is still required.`
       );
       Object.assign(missing, { code: 'ENOENT' });
       throw missing;

@@ -27,6 +27,8 @@ export function createFrameDecoder() {
   let discardingLine = false;
   /** A Content-Length was not a bounded decimal. Later bytes are not frames. */
   let stopped = false;
+  /** Spaces and tabs already skipped at the start of the current line; they count toward its size. */
+  let leading = 0;
 
   return {
     /** @param {Buffer | Uint8Array | string} chunk @returns {DevtoolsFrame[]} */
@@ -82,21 +84,25 @@ export function createFrameDecoder() {
       const header = headerNameMatch(buffer);
 
       if (header === 'exact') {
+        leading = 0;
         return takeContentLength();
       }
 
       const newline = buffer.indexOf(0x0a);
 
       if (newline < 0) {
-        if (buffer.length > maxFrameBytes) {
+        if (buffer.length + leading > maxFrameBytes) {
           buffer = Buffer.alloc(0);
+          leading = 0;
           discardingLine = true;
         }
 
         return null;
       }
 
-      if (newline > maxFrameBytes) {
+      const size = newline + leading;
+      leading = 0;
+      if (size > maxFrameBytes) {
         buffer = buffer.subarray(newline + 1);
         return oversizedLine();
       }
@@ -211,6 +217,12 @@ export function createFrameDecoder() {
     let index = 0;
 
     while (index < buffer.length && (buffer[index] === 0x20 || buffer[index] === 0x09 || buffer[index] === 0x0d || buffer[index] === 0x0a)) {
+      if (buffer[index] === 0x0a) {
+        leading = 0;
+      } else {
+        leading += 1;
+      }
+
       index += 1;
     }
 

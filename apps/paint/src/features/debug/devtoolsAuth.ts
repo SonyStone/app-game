@@ -27,7 +27,7 @@ export type DevtoolsAuthDecision =
  * browser's origin is an attacker name and the TCP peer is 127.0.0.1.
  *
  * A device reaches this same loopback tab by `adb reverse tcp:<port> tcp:<port>`
- * and opening `http://localhost:<port>`. There is no LAN listener.
+ * and opening `http://localhost:<port>`. Vite may listen on every interface, but the bridge refuses remote upgrades.
  */
 export function authorizeDevtoolsUpgrade(input: {
   originHeader: string | undefined;
