@@ -17,7 +17,8 @@ import {
 
 /**
  * Owns the editor's transport and the checkpoint/dispose/ready handshake for replacing it.
- * Create within the editor owner and call the returned disconnect when the mounted canvas is removed.
+ * Create within the editor owner. `connect` returns the disconnect; call it under the canvas owner (as `PaintCanvas`
+ * does on unmount), or the transport is never disposed.
  */
 export function createEngineConnection(
   options: Pick<Parameters<typeof createPaintEngine>[0], 'onError' | 'prepare' | 'storageName' | 'storageWaitMs'>,
