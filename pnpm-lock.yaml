@@ -1111,6 +1111,9 @@ importers:
         specifier: ^4.4.3
         version: 4.4.3
     devDependencies:
+      '@app-game/paint-gpu':
+        specifier: workspace:*
+        version: link:../../packages/paint-gpu
       '@playwright/test':
         specifier: 'catalog:'
         version: 1.60.0
