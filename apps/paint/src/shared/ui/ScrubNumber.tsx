@@ -31,8 +31,14 @@ export function ScrubNumber(props: {
   /** Values past `max` continue from `min` and the reverse, as angles do; otherwise they stop at the bounds. */
   wrap?: boolean | undefined;
   disabled?: boolean;
-  /** Captures caller state once when a pointer gesture begins, before any live input. */
+  /**
+   * Captures caller state once when a pointer gesture begins, before any live input. It also runs when the field
+   * takes the keyboard other than by a tap, and before each Up or Down step, so that a keyboard edit lands on what the
+   * field shows then.
+   */
   onStart?: () => void;
+  /** Releases what `onStart` captured when the field loses the keyboard, so a later edit captures afresh. */
+  onEnd?: () => void;
   /** The value while it is dragged. */
   onInput?: (value: number) => void;
   /** Restores the gesture start value on cancellation; defaults to `onInput`. */
@@ -41,6 +47,8 @@ export function ScrubNumber(props: {
   onChange: (value: number) => void;
 }) {
   let input!: HTMLInputElement;
+  /** Whether the focus in progress was taken by a tap, whose press has already captured caller state. */
+  let tapped = false;
   /** The value shown while dragging; the committed `value` otherwise. */
   const [draft, setDraft] = createSignal<number>();
   const [editing, setEditing] = createSignal(false);
@@ -163,7 +171,9 @@ export function ScrubNumber(props: {
           }
 
           setEditing(true);
+          tapped = true;
           input.focus();
+          tapped = false;
           input.select();
         }}
         onPointerCancel={(event) => {
@@ -191,14 +201,23 @@ export function ScrubNumber(props: {
           const direction = event.key === 'ArrowUp' ? 1 : event.key === 'ArrowDown' ? -1 : 0;
           if (direction) {
             event.preventDefault();
+            props.onStart?.();
             const next = settle(props.value + direction * step() * (event.shiftKey ? 10 : 1));
             if (next !== props.value) {
               props.onChange(next);
             }
           }
         }}
-        onFocus={() => setEditing(true)}
-        onBlur={() => setEditing(false)}
+        onFocus={() => {
+          setEditing(true);
+          if (!tapped) {
+            props.onStart?.();
+          }
+        }}
+        onBlur={() => {
+          setEditing(false);
+          props.onEnd?.();
+        }}
         onChange={(event) => {
           const typed = Number(event.currentTarget.value.replace(',', '.'));
           const next = Number.isFinite(typed) && event.currentTarget.value.trim() !== '' ? settle(typed) : props.value;

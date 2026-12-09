@@ -103,8 +103,79 @@ it('sends nothing on release when the captured layer already holds the value, an
   expect(spies.layerAction).not.toHaveBeenCalled();
 });
 
+it('types an opacity for the layer the keypad was opened for, however the selection moves meanwhile', () => {
+  const { host, doc, spies, sync } = mountOpacity('slider');
+  const first = doc.state().activeId;
+  doc.changeLayer({ type: 'add' });
+  sync();
+  const second = doc.state().activeId;
+  doc.changeLayer({ type: 'select', id: first });
+  sync();
+  const chip = host.querySelector<HTMLElement>('[data-value-chip]')!;
+  pointer(chip, 'pointerdown', 0);
+  pointer(chip, 'pointerup', 0);
+  const keypad = document.querySelector<HTMLElement>('[popover][role="dialog"]')!;
+  doc.changeLayer({ type: 'select', id: second });
+  sync();
+  spies.layerAction.mockClear();
+
+  for (const key of ['4', '0']) {
+    keypad.querySelector<HTMLButtonElement>(`[data-key="${key}"]`)!.click();
+    flush();
+  }
+  [...keypad.querySelectorAll('button')].find((button) => button.textContent === 'OK')!.click();
+  flush();
+  expect(spies.layerAction).toHaveBeenCalledExactlyOnceWith({ type: 'update', id: first, patch: { opacity: 0.4 } });
+});
+
+it('drops a tapped field’s layer on blur, so a keyboard edit after refocusing lands on the layer shown', () => {
+  const { input, doc, spies, sync } = mountOpacity();
+  const first = doc.state().activeId;
+  doc.changeLayer({ type: 'add' });
+  sync();
+  const second = doc.state().activeId;
+  doc.changeLayer({ type: 'update', id: second, patch: { opacity: 0.5 } });
+  doc.changeLayer({ type: 'select', id: first });
+  sync();
+  // A tap that changes nothing leaves the field focused on the first layer.
+  pointer(input, 'pointerdown', 120);
+  pointer(input, 'pointerup', 120);
+  doc.changeLayer({ type: 'select', id: second });
+  sync();
+  input.blur();
+  flush();
+  input.focus();
+  flush();
+  expect(input.value).toBe('50');
+  spies.layerAction.mockClear();
+
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+  flush();
+  expect(spies.layerAction).toHaveBeenCalledExactlyOnceWith({ type: 'update', id: second, patch: { opacity: 0.49 } });
+});
+
+it('steps the layer shown when the selection moves while the field keeps the keyboard', () => {
+  const { input, doc, spies, sync } = mountOpacity();
+  const first = doc.state().activeId;
+  doc.changeLayer({ type: 'add' });
+  sync();
+  const second = doc.state().activeId;
+  doc.changeLayer({ type: 'update', id: second, patch: { opacity: 0.5 } });
+  doc.changeLayer({ type: 'select', id: first });
+  sync();
+  input.focus();
+  flush();
+  doc.changeLayer({ type: 'select', id: second });
+  sync();
+  spies.layerAction.mockClear();
+
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+  flush();
+  expect(spies.layerAction).toHaveBeenCalledExactlyOnceWith({ type: 'update', id: second, patch: { opacity: 0.49 } });
+});
+
 /** Mounts the real number part against a reactive document, without engine resources. */
-function mountOpacity() {
+function mountOpacity(look: 'number' | 'slider' = 'number') {
   const created = createRoot((dispose) => {
     disposers.push(dispose);
     return createTestServices();
@@ -122,21 +193,29 @@ function mountOpacity() {
     render(
       () => (
         <LegoServicesContext value={services}>
-          <PartFrame kind="value:layer-opacity" span={{ columns: 2, rows: 1 }} look="number" />
+          <PartFrame
+            kind="value:layer-opacity"
+            span={{ columns: look === 'number' ? 2 : 4, rows: 1 }}
+            look={look}
+          />
         </LegoServicesContext>
       ),
       host
     )
   );
   flush();
-  const input = host.querySelector('input')!;
-  input.setPointerCapture = vi.fn();
-  input.hasPointerCapture = vi.fn(() => true);
-  return { services, spies, input, doc, sync: () => (created.setLayerState(doc.state()), flush()) };
+  // The slider look has no field.
+  const input = host.querySelector('input') as HTMLInputElement;
+  if (input) {
+    input.setPointerCapture = vi.fn();
+    input.hasPointerCapture = vi.fn(() => true);
+  }
+
+  return { host, services, spies, input, doc, sync: () => (created.setLayerState(doc.state()), flush()) };
 }
 
 /** Flushes between real pointer events, preserving Solid 2's event-local write timing. */
-function pointer(input: HTMLInputElement, type: string, x: number) {
+function pointer(input: HTMLElement, type: string, x: number) {
   const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x });
   Object.defineProperties(event, { pointerId: { value: 1 }, pointerType: { value: 'pen' } });
   input.dispatchEvent(event);
