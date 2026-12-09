@@ -2,7 +2,11 @@ import { attempt, createTaskQueue, unwrapResult } from './asyncResult';
 import { validatePaintModules, type DocumentObserver, type PaintModules } from './composition/contracts';
 import { restoreFeatureData } from './composition/documentFeature';
 import { paintDebugEnabled } from './paintDebugEnabled';
-import type { ObserverCommand, PaintEvent, PaintRuntimeCommand } from './protocol';
+import {
+  decodePaintInput, encodePaintOutput,
+  type EditMilestone, type ObserverCommand, type PaintConnectionEvent, type PaintEvent, type PaintOutputEnvelope,
+  type PaintRuntimeCommand
+} from './protocol';
 import { emptySelection } from './selectionMask';
 import { snapshotDocument, type EngineHandoff, type restoreDocument } from './storage';
 import { createFailureReporter, systemClock, type Command, type RuntimeClock, type RuntimeContext } from './runtime/context';
@@ -10,6 +14,7 @@ import { createDebugService } from './runtime/debugService';
 import { createEditService } from './runtime/editService';
 import { createIoService } from './runtime/ioService';
 import { createLiveService } from './runtime/liveService';
+import { createEditLifecycle } from './runtime/lifecycle';
 import { createReceiptHashes, dirtyDocumentLayers } from './runtime/receiptDocument';
 import { createSelectionService } from './runtime/selectionService';
 import { createStorageService } from './runtime/storageService';
@@ -21,6 +26,10 @@ import { createViewportService } from './runtime/viewportService';
 export type PaintRuntimeOptions = {
   /** Uses the host's monotonic clock and timers by default. */
   clock?: RuntimeClock;
+  /** Receives v1 events once a v1 init selects the format. */
+  postEnvelope?: (event: PaintOutputEnvelope) => void;
+  /** Observes lifecycle milestones in-process, including with the legacy send API. */
+  onMilestone?: (milestone: EditMilestone) => void;
 };
 
 export type { RuntimeClock } from './runtime/context';
@@ -33,7 +42,7 @@ export function createPaintRuntime(
   emit: (event: PaintEvent) => void,
   close: () => void,
   modules: PaintModules,
-  { clock = systemClock }: PaintRuntimeOptions = {}
+  { clock = systemClock, postEnvelope, onMilestone }: PaintRuntimeOptions = {}
 ) {
   validatePaintModules(modules);
   const document = modules.document();
@@ -43,12 +52,28 @@ export function createPaintRuntime(
   const queue = createTaskQueue();
   const lifetime = { active: true };
   const failure = createFailureReporter(post);
-  const reportCommandFailure = createFailureReporter(emit);
+  const reportCommandFailure = createFailureReporter(write);
+  let format: 'legacy' | 'v1' | undefined;
+  let generation = ++nextRuntimeGeneration;
+  let inputSeq = 0;
+  let outputSeq = 0;
+  let dispatchSeq = 1;
   const stopTimers: (() => void)[] = [];
   const receiptHashes = paintDebugEnabled ? createReceiptHashes(document, () => storage.store, lifetime, clock) : undefined;
+  const lifecycle = createEditLifecycle({
+    identity: () => ({ generation, ingressSeq: dispatchSeq }),
+    enabled: () => format === 'v1' || onMilestone !== undefined,
+    post(lifecycle) {
+      onMilestone?.(lifecycle);
+      if (format === 'v1') {
+        write({ type: 'receipt', lifecycle });
+      }
+    }
+  });
   const transactions = createEditTransactions({
     revision: () => document.revision,
     captureHash: receiptHashes?.capture,
+    lifecycle,
     post: (receipt) => post({ type: 'receipt', receipt })
   });
   const context: RuntimeContext = {
@@ -182,9 +207,53 @@ export function createPaintRuntime(
     throw error;
   }
 
-  return { send, setTarget: viewport.setTarget, terminate };
+  return { send, receive, setTarget: viewport.setTarget, terminate };
 
+  /** Reads the transport's first init before accepting more messages, including queued input during startup. */
+  function receive(value: unknown) {
+    if (!lifetime.active) {
+      return;
+    }
+
+    const decoded = decodePaintInput(value, hasObserver);
+    if (!decoded) {
+      failure(new Error('Invalid Paint protocol message.'), false, undefined, format !== undefined);
+      return;
+    }
+
+    const { command, seq } = decoded;
+    if (format === undefined) {
+      if (command.type !== 'init' || (seq !== undefined && !postEnvelope)) {
+        failure(new Error('The Paint connection must start with a supported init message.'));
+        return;
+      }
+      format = seq === undefined ? 'legacy' : 'v1';
+      generation = decoded.generation ?? generation;
+    } else if (
+      command.type === 'init' || (format === 'legacy' && seq !== undefined) ||
+      (format === 'v1' && (decoded.generation !== generation || seq === undefined || seq <= inputSeq))
+    ) {
+      return;
+    }
+
+    inputSeq = seq ?? inputSeq + 1;
+    dispatchInput(command, inputSeq);
+  }
+
+  /** In-process callers already own typed payloads and the canvas. */
   function send(command: PaintRuntimeCommand) {
+    if (format === 'v1') {
+      throw new Error('Use receive() for a versioned Paint connection.');
+    }
+    format = 'legacy';
+    dispatchInput(command, ++inputSeq);
+  }
+
+  function hasObserver(type: ObserverCommand['type']) {
+    return observers.has(type);
+  }
+
+  function dispatchInput(command: PaintRuntimeCommand, seq: number) {
     if (!lifetime.active) {
       return;
     }
@@ -205,7 +274,10 @@ export function createPaintRuntime(
 
     const batch = stroke.batch(command);
     if (batch) {
-      enqueue(() => dispatch(batch));
+      enqueue(() => {
+        dispatchSeq = seq;
+        return dispatch(batch);
+      });
     }
   }
 
@@ -292,7 +364,7 @@ export function createPaintRuntime(
       await transactions.whenHashed();
     }
     await shutdown();
-    emit({ type: 'disposed' });
+    write({ type: 'disposed' });
     close();
   }
 
@@ -331,6 +403,7 @@ export function createPaintRuntime(
 
     // Termination always rolls back synchronously.
     release(() => transactions.interrupt('terminate'));
+    release(() => lifecycle.close());
     release(viewport.destroy);
     release(stroke.disposeResources);
     if (errors.length === 1) {
@@ -404,6 +477,14 @@ export function createPaintRuntime(
 
   function post(event: PaintEvent) {
     if (lifetime.active) {
+      write(event);
+    }
+  }
+
+  function write(event: PaintConnectionEvent) {
+    if (format === 'v1') {
+      postEnvelope?.(encodePaintOutput(event, generation, ++outputSeq));
+    } else if (event.type !== 'receipt' || 'receipt' in event) {
       emit(event);
     }
   }
@@ -424,6 +505,8 @@ export function createPaintRuntime(
     });
   }
 }
+
+let nextRuntimeGeneration = 0;
 
 type ImmediateType = 'selection-view' | 'warm' | 'mask-overlay' | 'watch-regions' | 'diagnostics' | 'telemetry';
 type QueuedType = Exclude<PaintRuntimeCommand, ObserverCommand>['type'];

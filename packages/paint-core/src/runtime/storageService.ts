@@ -30,9 +30,12 @@ export function createStorageService(
   deps: StorageDependencies
 ) {
   const { status, scheduleDraw } = deps;
+  const { lifecycle } = transactions;
   let tileStore: PaintStorage | undefined;
+  let memoryStorage = false;
   let storageLock: StorageLock | undefined;
   let stopped = false;
+  let leaseLost = false;
   let importing = false;
   let saved = true;
   let saveVersion = 0;
@@ -58,7 +61,7 @@ export function createStorageService(
     open, releaseLock, checkpoint, saveCommand, save, clearScheduledSave, changed, markUnsaved, viewChanged,
     beginImport, endImport, scheduleSave, pauseCollect, scheduleCollect, stage, loadTile, folder,
     /** The initial checkpoint bypasses autosave state and follows renderer preparation. */
-    writeInitialCheckpoint: () => requireStore().save(deps.snapshot()),
+    writeInitialCheckpoint: () => writeCheckpoint(requireStore(), deps.snapshot(), undefined, document.revision, saveVersion),
     ...(paintDebugEnabled ? {
       debugWrites: {
         idle: () => Promise.all(pendingWrites ?? []),
@@ -87,6 +90,7 @@ export function createStorageService(
       takeOver: command.takeOver ?? false,
       onLost() {
         // Another engine has the drawing now; this one stops writing it.
+        leaseLost = true;
         stop();
         post({ type: 'storage-lock', state: 'lost' });
       }
@@ -97,7 +101,9 @@ export function createStorageService(
     }
 
     const lock = storageLock;
-    tileStore = lockedStorage(await deps.openStorage(name), lock.held);
+    const opened = await deps.openStorage(name);
+    memoryStorage = 'durability' in opened && opened.durability === 'memory';
+    tileStore = lockedStorage(opened, lock.held);
     return { previous: await tileStore.load() };
   }
 
@@ -241,6 +247,7 @@ export function createStorageService(
 
     const store = requireStore();
     const version = saveVersion;
+    const revision = document.revision;
     document.persist(store.capture);
     pendingSaves++;
     status();
@@ -251,7 +258,7 @@ export function createStorageService(
         return;
       }
 
-      await store.save(snapshot, checkpointHandoff);
+      await writeCheckpoint(store, snapshot, checkpointHandoff, revision, version);
       if (stopped) {
         return;
       }
@@ -270,6 +277,24 @@ export function createStorageService(
         status();
       }
     }
+  }
+
+  /** Reports only the checkpoint that was passed to storage, even if a later edit lands while it writes. */
+  async function writeCheckpoint(
+    store: PaintStorage,
+    snapshot: ReturnType<typeof snapshotDocument>,
+    handoff: EngineHandoff | undefined,
+    revision: number,
+    version: number
+  ) {
+    const complete = lifecycle?.captureSave(revision, version);
+    try {
+      await store.save(snapshot, handoff);
+    } catch (error) {
+      complete?.(leaseLost ? 'lease-lost' : 'failed');
+      throw error;
+    }
+    complete?.(leaseLost ? 'lease-lost' : memoryStorage ? 'memory' : undefined);
   }
 
   /** While the drawing's folder is being written, reports its progress every second, and once more when done. */

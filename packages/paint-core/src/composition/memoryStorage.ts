@@ -37,6 +37,7 @@ export function createMemoryStorage(): StorageFactory {
       return ref;
     };
     return {
+      durability: 'memory',
       capture,
       async read(data) {
         check();
@@ -120,7 +121,7 @@ export function createMemoryStorage(): StorageFactory {
         closed = true;
         return { ok: true, value: undefined };
       }
-    } satisfies PaintStorage;
+    } satisfies PaintStorage & { durability: 'memory' };
   };
 }
 

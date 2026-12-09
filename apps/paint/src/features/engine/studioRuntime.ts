@@ -3,7 +3,7 @@ import { layerThumbnailObserver } from '@app-game/paint-core/composition/layerTh
 import { createBrushResources } from '@app-game/abr-paint/resources';
 import type { StorageFactory } from '@app-game/paint-core/composition/contracts';
 import { createMemoryStorage } from '@app-game/paint-core/composition/memoryStorage';
-import { createPaintRuntime } from '@app-game/paint-core/paintRuntime';
+import { createPaintRuntime, type PaintRuntimeOptions } from '@app-game/paint-core/paintRuntime';
 import type { PaintEvent } from '@app-game/paint-core/protocol';
 import { placeImageEdit } from '@app-game/paint-core/composition/placeImageEdit';
 import { symmetryFeature } from '@app-game/paint-core/composition/symmetryFeature';
@@ -25,7 +25,8 @@ import { studioBrushRecipe } from './studioBrushes';
 export function createStudioRuntime(
   post: (event: PaintEvent) => void,
   close: () => void,
-  onPresent?: PaintRendererOptions['onPresent']
+  onPresent?: PaintRendererOptions['onPresent'],
+  options?: PaintRuntimeOptions
 ) {
   return createPaintRuntime(post, close, {
     document: () => createDocument({ paged: true }),
@@ -34,14 +35,17 @@ export function createStudioRuntime(
       createPaintRenderer(canvas, onLost, {
         ...options,
         brushSolvers: { ribbon: createRibbonBrushSolver, ...options?.brushSolvers },
-        onPresent: onPresent ?? options?.onPresent
+        onPresent(target) {
+          options?.onPresent?.(target);
+          onPresent?.(target);
+        }
       }),
     ...studioBrushRecipe,
     resources: createBrushResources,
     observers: [layerThumbnailObserver],
     features: [symmetryFeature, framesFeature],
     edits: [placeImageEdit, selectionEdit, fillEdit, gradientEdit, transformEdit, localUndoEdit]
-  });
+  }, options);
 }
 
 /** A live viewer's drawing (storage `live:…`) stays in memory; every other drawing is kept in IndexedDB. */

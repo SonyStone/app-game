@@ -376,7 +376,7 @@ export function createEditService(
     if ((floating && !clearFloating) || tilePreview) {
       if (!interaction || committed) {
         const preview = committed ? transactions.start('edit', undefined, 'rollback') : op;
-        transactions.activate(preview, { owner: edit.id, rollback: (reason) => rollbackPreview(edit.id, reason) });
+        transactions.activate(preview, { owner: edit.id, rollback: (reason) => rollbackPreview(edit.id, reason) }, command.requestId);
       }
     } else if (interaction && !committed) {
       interaction.complete('rolled-back', [], 'preview-cleared', command.requestId);
