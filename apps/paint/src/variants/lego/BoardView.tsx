@@ -1,10 +1,11 @@
-import { For, onCleanup, Show } from 'solid-js';
+import { createEffect, For, onCleanup, Show, useContext } from 'solid-js';
 import type { PaintSession } from '../../features/session';
 import type { Span } from './board';
 import { BoardSelectionOverlay, DiscardCapsule, EditBar } from './boardView/BoardEditChrome';
 import { BoardPanel } from './boardView/BoardPanel';
 import { createBoardInteraction } from './boardView/createBoardInteraction';
 import { DragGhost } from './boardView/DragGhost';
+import { FaceBoardContext } from './GpuFace';
 import type { FileCommandSet } from './FileMenu';
 import type { createKits } from './kits';
 import styles from './LegoStudio.module.css';
@@ -67,6 +68,15 @@ export function BoardView(props: {
     onOpenPanel: (owner) => props.onOpenPanel(owner),
     onCloseCatalog: () => props.onCloseCatalog()
   });
+
+  // GPU faces lay out from anchor rects; moving panels, drag previews and the Edit bar change no anchor size.
+  const faceBoard = useContext(FaceBoardContext);
+  createEffect(
+    () => [interaction.visible(), interaction.drag(), interaction.editBarPos(), interaction.selection()],
+    () => {
+      faceBoard?.invalidate();
+    }
+  );
 
   props.ref?.({
     lift: interaction.liftExternalPart,
