@@ -55,7 +55,7 @@ it('shares keyed handles across callers and releases them when a layer is delete
   }
 });
 
-it('describes the six session properties and the keyed templates in stable JSON order and follows live bounds and availability', () => {
+it('describes the eight session properties, the brush settings and the keyed templates in stable JSON order and follows live bounds and availability', () => {
   createRoot((dispose) => {
     try {
       const [brush, setBrush] = createSignal({ ...defaultBrush(), size: 27, opacity: 0.4 }, { ownedWrite: true });
@@ -76,10 +76,10 @@ it('describes the six session properties and the keyed templates in stable JSON 
       expect(JSON.parse(serialized)).toEqual(description);
       expect(JSON.stringify(properties.describe())).toBe(serialized);
       // The brush settings follow the session values: without a brush document they read neutral and are unavailable.
-      const settings = description.slice(6, 6 + brushSettingDefinitions.length);
+      const settings = description.slice(8, 8 + brushSettingDefinitions.length);
       expect(settings.map((entry) => entry.key)).toEqual(brushSettingDefinitions.map((definition) => definition.key));
       expect(settings.every((entry) => 'value' in entry && entry.available === false)).toBe(true);
-      expect(description.slice(6 + brushSettingDefinitions.length).map((entry) => entry.key)).toEqual([
+      expect(description.slice(8 + brushSettingDefinitions.length).map((entry) => entry.key)).toEqual([
         'layer[id].name',
         'layer[id].visible',
         'layer[id].opacity',
@@ -88,9 +88,9 @@ it('describes the six session properties and the keyed templates in stable JSON 
         'layer[id].clipping'
       ]);
       expect(
-        description.slice(6 + brushSettingDefinitions.length).every((entry) => !('value' in entry) && entry.scope.kind === 'layerId')
+        description.slice(8 + brushSettingDefinitions.length).every((entry) => !('value' in entry) && entry.scope.kind === 'layerId')
       ).toBe(true);
-      expect(description.slice(0, 6)).toMatchInlineSnapshot(`
+      expect(description.slice(0, 8)).toMatchInlineSnapshot(`
         [
           {
             "available": true,
@@ -141,6 +141,43 @@ it('describes the six session properties and the keyed templates in stable JSON 
             "undo": "none",
             "value": 0.4,
             "writeOperator": "brush.setOpacity",
+          },
+          {
+            "available": true,
+            "commit": "live",
+            "key": "color.value",
+            "persistence": "brush-tools",
+            "schema": {
+              "minLength": 1,
+              "type": "string",
+            },
+            "scope": {
+              "kind": "session",
+            },
+            "ui": {
+              "label": "Color",
+            },
+            "undo": "none",
+            "value": "#344b66",
+            "writeOperator": "color.set",
+          },
+          {
+            "available": true,
+            "commit": "live",
+            "key": "color.background",
+            "persistence": "brush-tools",
+            "schema": {
+              "minLength": 1,
+              "type": "string",
+            },
+            "scope": {
+              "kind": "session",
+            },
+            "ui": {
+              "label": "Background color",
+            },
+            "undo": "none",
+            "value": "#ffffff",
           },
           {
             "available": true,

@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { createEffect, createSignal, flush, untrack } from 'solid-js';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { getBrushSetting } from '../../features/brush-editor';
-import { hexToWheel } from '../../features/color';
+import { hexToWheel, hsvToHex } from '../../features/color';
 import type { EngineCommand, EngineHandlers } from '../../features/engine';
 import type { OperatorDispatchEvent } from '../../features/operators';
 import type { PaintSession } from '../../features/session';
@@ -21,6 +21,7 @@ import type { LegoServices } from './LegoServices';
 import { LegoStudio } from './LegoStudio';
 import { createGrid, defaultCell } from './grid';
 import { boxSections, partDefaultSpan, partDefinition } from './parts';
+import { valueParts } from './parts/values';
 
 const boardStorageName = settingsStorageName(settingsKeys.workspace.board);
 const choiceStorageName = settingsStorageName(settingsKeys.workspace.choice);
@@ -807,7 +808,60 @@ it('uses the session wheel settings and preserves OKLCH intent through black wit
   expect(color.oklch.wheel()).toBe(black);
   color.oklch.edit({ ...black, l: red.l });
   flush();
-  expect(color.value()).toBe('#e0703a');
+  expect(wiring.services!.properties.get('color.value').read()).toBe('#e0703a');
+});
+
+it('keeps the hue and saturation through black, remembers a settled color, and Cancel restores the color', () => {
+  mount();
+  const session = wiring.session!;
+  const services = wiring.services!;
+  const frame = (kind: string) => ({
+    width: 140,
+    height: 44,
+    open: false,
+    kind,
+    span: { columns: 3, rows: 1 },
+    look: 'slider',
+    mode: 'live' as const,
+    command:
+      <Args extends unknown[]>(command: (...args: Args) => unknown) =>
+      (...args: Args) => {
+        command(...args);
+      },
+    onPopup: vi.fn(),
+    onOpen: vi.fn(),
+    onDone: vi.fn()
+  });
+  const part = (kind: string) => valueParts.find((definition) => definition.kind === kind)!.needs(services, frame(kind));
+  const hue = part('value:hue');
+  const brightness = part('value:brightness');
+  session.setColor('#ff0000');
+  flush();
+
+  hue.onStart();
+  hue.onNumberCommit(200);
+  flush();
+  expect(session.brush().color).toBe(hsvToHex({ h: 200, s: 1, v: 1 }));
+  brightness.onStart();
+  brightness.onNumberCommit(0);
+  flush();
+  expect(session.brush().color).toBe('#000000');
+  expect(hue.number).toBe(200);
+  brightness.onStart();
+  brightness.onNumberCommit(100);
+  flush();
+  expect(session.brush().color).toBe(hsvToHex({ h: 200, s: 1, v: 1 }));
+  expect(session.recentColors.colors().slice(0, 3)).toEqual([hsvToHex({ h: 200, s: 1, v: 1 }), '#000000']);
+
+  // A live drag cancelled mid-way puts back the color it started from.
+  hue.onStart();
+  hue.onInput(0.5);
+  flush();
+  expect(session.brush().color).not.toBe(hsvToHex({ h: 200, s: 1, v: 1 }));
+  hue.onCancel();
+  flush();
+  expect(session.brush().color).toBe(hsvToHex({ h: 200, s: 1, v: 1 }));
+  expect(hue.number).toBe(200);
 });
 
 it('session color commands keep picker and mixing-palette policies distinct', () => {

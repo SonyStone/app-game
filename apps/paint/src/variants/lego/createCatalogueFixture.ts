@@ -193,8 +193,6 @@ export function createCatalogueFixture() {
     brushEditor: brushSettings,
     brush: properties.brush,
     color: {
-      value: color,
-      background: createMemo(() => tools.brush().backgroundColor ?? '#ffffff'),
       hsv: createMemo(() => hexToHsv(color())),
       recent: { colors: recent, remember },
       coolorus: {

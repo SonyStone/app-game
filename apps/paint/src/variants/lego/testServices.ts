@@ -284,8 +284,6 @@ export function createTestServices() {
     brushEditor: brushSettings,
     brush: properties.brush,
     color: {
-      value,
-      background: createMemo(() => brush().backgroundColor ?? '#ffffff'),
       hsv: createMemo(() => hexToHsv(value())),
       recent,
       coolorus: createCoolorusSettings(),
