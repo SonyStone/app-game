@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { createRoot } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
+import { ZodError } from 'zod';
 import type { PaintEngine } from '../engine';
 import { installPaintDebug, renderGraphArmMs, type PaintDebugApi } from './paintDebug';
 import { createPaintTrace } from './paintTrace';
@@ -8,6 +9,25 @@ import { createPaintTrace } from './paintTrace';
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it('rejects malformed property filters before forwarding them to the registry', () => {
+  const describe = vi.fn(() => []);
+  const { api, dispose } = install({ describe, get: vi.fn(), prepareWrite: vi.fn() });
+  try {
+    for (const filter of [null, [], 'brush.size', { keys: 'brush.size' }, { keys: ['brush.size', 1] }, { layerId: 1 }]) {
+      expect(() => Reflect.apply(api.listProperties, api, [filter])).toThrow(ZodError);
+    }
+
+    expect(describe).not.toHaveBeenCalled();
+    expect(api.listProperties()).toEqual([]);
+    expect(describe).toHaveBeenLastCalledWith(undefined);
+    const filter = { keys: ['layer[layer-1].opacity'], layerId: 'layer-1' };
+    expect(api.listProperties(filter)).toEqual([]);
+    expect(describe).toHaveBeenLastCalledWith(filter);
+  } finally {
+    dispose();
+  }
 });
 
 it('holds telemetry for a render graph read only while graphs are armed, and renewal extends it', async () => {
@@ -60,7 +80,7 @@ async function readGraph(api: PaintDebugApi) {
   await read;
 }
 
-function install() {
+function install(properties?: Parameters<typeof installPaintDebug>[1]['properties']) {
   let active = 0;
   const armed: boolean[] = [];
   const engine = {
@@ -95,6 +115,7 @@ function install() {
   const { api, dispose } = createRoot((dispose) => {
     installPaintDebug(trace, {
       engine: engine as unknown as PaintEngine,
+      properties,
       canvas: () => undefined,
       camera: () => ({ x: 0, y: 0, zoom: 1, rotation: 0 }) as never,
       size: () => ({ width: 1, height: 1 }),

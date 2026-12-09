@@ -8,11 +8,11 @@ import { realpathSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { createLogger, createRunnableDevEnvironment, createServer } from 'vite';
-import solid from 'vite-plugin-solid';
 
 /** Load the same TS and JSX modules as Paint, with no app config, dependency scan or listeners. */
-export function createIntrospectionServer() {
+export async function createIntrospectionServer() {
+  const { createLogger, createRunnableDevEnvironment, createServer } = await import('vite');
+  const { default: solid } = await import('vite-plugin-solid');
   return createServer({
     root: fileURLToPath(new URL('../', import.meta.url)),
     configFile: false,
@@ -57,33 +57,35 @@ export async function runPaintIntrospection(args, openServer = createIntrospecti
     throw new Error(`Expected --section ${sectionNames.join('|')}.`);
   }
 
-  const json = await serializeSections(values.section === undefined ? sectionNames : [values.section], values.pretty, openServer);
+  // Node's console methods and plugins that write directly both use this stream.
+  const write = process.stdout.write;
+  process.stdout.write = process.stderr.write.bind(process.stderr);
+  let json;
+  try {
+    json = await serializeSections(values.section === undefined ? sectionNames : [values.section], values.pretty, openServer);
+  } finally {
+    process.stdout.write = write;
+  }
+
   if (values.out !== undefined) {
     await writeFile(values.out, json);
   } else {
-    process.stdout.write(json);
+    write.call(process.stdout, json);
   }
 }
 
 async function serializeSections(names, pretty, openServer) {
-  const { log, info, debug } = console;
-  const stderr = new Console(process.stderr);
-  console.log = console.info = console.debug = stderr.log;
+  const server = await openServer();
   try {
-    const server = await openServer();
-    try {
-      const descriptions = {};
-      const runner = server.environments.ssr.runner;
-      for (const name of names) {
-        descriptions[name] = await sections[name](runner);
-      }
-
-      return `${JSON.stringify(descriptions, null, pretty ? 2 : undefined)}\n`;
-    } finally {
-      await server.close();
+    const descriptions = {};
+    const runner = server.environments.ssr.runner;
+    for (const name of names) {
+      descriptions[name] = await sections[name](runner);
     }
+
+    return `${JSON.stringify(descriptions, null, pretty ? 2 : undefined)}\n`;
   } finally {
-    Object.assign(console, { log, info, debug });
+    await server.close();
   }
 }
 
