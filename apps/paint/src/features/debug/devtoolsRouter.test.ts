@@ -180,11 +180,13 @@ it('keeps disconnected breadcrumbs within the retention limit and continues the 
     const client = peer();
     router.bind(client, 'client');
     router.receive(client, JSON.stringify({ type: 'client.hello' }));
-    const attach = (id: string, t: number) => {
+    const attach = (id: string, timeOrigin: number) => {
       const tab = peer();
       router.bind(tab, 'tab');
       router.receive(tab, hello(id, 'http://a', 'A'));
-      router.receive(tab, JSON.stringify({ type: 'tab.breadcrumbs', events: [{ seq: 1, t, kind: 'phase' }] }));
+      router.receive(tab, JSON.stringify({
+        type: 'tab.breadcrumbs', timeOrigin, events: [{ seq: 1, t: 0, kind: 'phase' }]
+      }));
       return tab;
     };
 
@@ -199,12 +201,18 @@ it('keeps disconnected breadcrumbs within the retention limit and continues the 
 
     expect(read('tab-0')).toMatchObject({ code: 'unknown-session' });
     expect(read('tab-1')).toMatchObject({ result: {
-      disconnectedAt: 1_000, breadcrumbs: [{ seq: 1, t: 21, connectionGeneration: 1 }]
+      disconnectedAt: 1_000, breadcrumbs: [{ seq: 1, t: 0, connectionGeneration: 1 }]
     } });
 
-    attach('tab-1', 15);
+    const sameDocument = attach('tab-1', 21);
+    expect(read('tab-1')).toMatchObject({ ok: true, result: {
+      breadcrumbs: [{ seq: 1, t: 0, connectionGeneration: 1 }]
+    } });
+
+    router.disconnect(sameDocument);
+    attach('tab-1', 25);
     expect(read('tab-1')).toMatchObject({ ok: true, result: { breadcrumbs: [
-      { seq: 1, t: 21, connectionGeneration: 1 }, { seq: 1, t: 15, connectionGeneration: 2 }
+      { seq: 1, t: 0, connectionGeneration: 1 }, { seq: 1, t: 0, connectionGeneration: 3 }
     ] } });
 
     vi.setSystemTime(1_000 + 5 * 60_000);

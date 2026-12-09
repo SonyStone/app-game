@@ -147,7 +147,7 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
     }
 
     if (role.kind === 'tab' && message.type === 'tab.breadcrumbs') {
-      acceptBreadcrumbs(peer, message.events);
+      acceptBreadcrumbs(peer, message);
       return;
     }
 
@@ -224,7 +224,8 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
 
   function sessions(): DevtoolsSession[] {
     return [...tabs.values()].map(({
-      peer: _peer, breadcrumbs: _breadcrumbs, connectionGeneration: _connectionGeneration, ...tab
+      peer: _peer, breadcrumbs: _breadcrumbs, connectionGeneration: _connectionGeneration,
+      breadcrumbTimeOrigin: _breadcrumbTimeOrigin, ...tab
     }) => tab);
   }
 
@@ -264,7 +265,8 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
     const record: TabRecord = {
       peer, sessionId, url, title, connectedAt: now, lastSeen: now,
       breadcrumbs: history?.breadcrumbs ?? [],
-      connectionGeneration: (history?.connectionGeneration ?? 0) + 1
+      connectionGeneration: (history?.connectionGeneration ?? 0) + 1,
+      breadcrumbTimeOrigin: history?.breadcrumbTimeOrigin
     };
     tabs.set(sessionId, record);
     sessionsByPeer.set(peer, sessionId);
@@ -318,7 +320,7 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
     tab.lastSeen = Date.now();
   }
 
-  function acceptBreadcrumbs(peer: DevtoolsPeer, payload: unknown) {
+  function acceptBreadcrumbs(peer: DevtoolsPeer, { events: payload, timeOrigin }: Record<string, unknown>) {
     const tab = tabFor(peer);
     if (!tab || !Array.isArray(payload) || payload.length > breadcrumbCapacity) {
       return;
@@ -326,9 +328,11 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
 
     const previous = tab.breadcrumbs.at(-1);
     let last = previous?.connectionGeneration === tab.connectionGeneration ? previous.seq : 0;
-    // A reconnected document can replay its startup history. Its page clock and
-    // sequence identify the last event the router already received.
-    const replayThrough = last > 0 ? -1 : payload.findIndex((value) => {
+    const pageTimeOrigin = typeof timeOrigin === 'number' && Number.isFinite(timeOrigin) ? timeOrigin : undefined;
+    // A reconnect can replay old events from the same document. A new document
+    // can also start from the same relative timestamp and sequence.
+    const sameDocument = pageTimeOrigin !== undefined && pageTimeOrigin === tab.breadcrumbTimeOrigin;
+    const replayThrough = last > 0 || !sameDocument ? -1 : payload.findIndex((value) => {
       const event = readBreadcrumb(value);
       return event && event.seq === previous?.seq && event.t === previous.t;
     });
@@ -344,6 +348,7 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
 
     if (events.length) {
       tab.breadcrumbs = [...tab.breadcrumbs, ...events].slice(-breadcrumbCapacity);
+      tab.breadcrumbTimeOrigin = pageTimeOrigin;
       tab.lastSeen = Date.now();
       broadcastBreadcrumbs(tab, events);
     }
@@ -362,8 +367,8 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
   }
 
   function retainBreadcrumbs(tab: TabRecord) {
-    const { sessionId, breadcrumbs, connectionGeneration } = tab;
-    const history = { sessionId, breadcrumbs, connectionGeneration, disconnectedAt: Date.now() };
+    const { sessionId, breadcrumbs, connectionGeneration, breadcrumbTimeOrigin } = tab;
+    const history = { sessionId, breadcrumbs, connectionGeneration, breadcrumbTimeOrigin, disconnectedAt: Date.now() };
     disconnected.set(sessionId, history);
     broadcastBreadcrumbs(history, [], false);
     pruneBreadcrumbs();
@@ -540,6 +545,7 @@ type BreadcrumbHistory = {
   sessionId: string;
   breadcrumbs: RoutedBreadcrumb[];
   connectionGeneration: number;
+  breadcrumbTimeOrigin?: number;
   disconnectedAt?: number;
 };
 
