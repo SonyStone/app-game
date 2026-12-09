@@ -13,7 +13,7 @@ import { snapshotDocument } from '@app-game/paint-core/storage';
 import { createRawProcessor } from '@app-game/paint-core/strokeProcessors';
 import { planeHash } from '@app-game/paint-core/testing/tileHash';
 import { unpackTile, type TileData } from '@app-game/paint-core/tilePixels';
-import { createMainThreadEndpoint } from '../browser/mainThreadEndpoint';
+import { openHarnessEngine } from '../browser/openHarnessEngine';
 import { createPaintEvents } from '../browser/paintEvents';
 
 /** Exercises the registered ribbon engine, GPU eviction/revisit, region history and portable file round trips. */
@@ -220,31 +220,24 @@ async function verifyThinEdge(renderer: PaintRenderer, brush: Brush, settings: {
 
 /** The production Studio recipe decodes the selection and routes commands through strokeService. */
 async function verifyRuntimeStroke(brush: Brush, samples: Sample[], expected: string) {
-  const runtime = createMainThreadEndpoint();
   const events = createPaintEvents();
-  events.attach(runtime);
+  const runtime = openHarnessEngine('main', {
+    size: { width: 560, height: 220 }, dpr: 1, storageName: `live:ribbon-${crypto.randomUUID()}`
+  }, events.receive);
   try {
-    const ready = events.wait('ready');
-    runtime.postMessage({
-      type: 'init',
-      canvas: document.createElement('canvas'),
-      size: { width: 560, height: 220 },
-      dpr: 1,
-      storageName: `live:ribbon-${crypto.randomUUID()}`
-    });
-    await ready;
+    await events.wait('ready');
 
     const download = events.wait('download');
-    runtime.postMessage({ type: 'begin', brush, samples: samples.slice(0, 1) });
-    runtime.postMessage({ type: 'samples', samples: samples.slice(1) });
-    runtime.postMessage({ type: 'end' });
-    runtime.postMessage({ type: 'download' });
+    runtime.send({ type: 'begin', brush, samples: samples.slice(0, 1) });
+    runtime.send({ type: 'samples', samples: samples.slice(1) });
+    runtime.send({ type: 'end' });
+    runtime.send({ type: 'download' });
     const file = await readPaintFile((await download).blob);
     if (planeHash(file.layers[0]!.tiles) !== expected) {
       throw new Error('Runtime brush selection produced different ribbon tiles.');
     }
   } finally {
-    runtime.terminate();
+    runtime.close();
   }
 }
 

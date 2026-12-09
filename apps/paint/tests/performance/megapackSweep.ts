@@ -3,9 +3,9 @@ import { loadBrushLibrary } from '@app-game/abr-brush/library';
 import { prepareAbrBrush } from '@app-game/abr-paint/preset';
 import { initAbr } from '@app-game/abr-parser';
 import { defaultBrush, type Brush, type Sample } from '@app-game/paint-core/brush';
-import type { PaintCommand, PaintEvent } from '@app-game/paint-core/protocol';
-import PaintWorker from '../../src/features/engine/paint.worker?worker';
-import { createMainThreadEndpoint, type PaintEndpoint } from '../browser/mainThreadEndpoint';
+import type { PaintConnectionEvent } from '@app-game/paint-core/protocol';
+import type { EngineCommand } from '../../src/features/engine/openPaintTransport';
+import { openHarnessEngine } from '../browser/openHarnessEngine';
 import { installPassProfiler } from './passProfiler';
 
 /**
@@ -197,15 +197,14 @@ type Engine = Awaited<ReturnType<typeof startEngine>>;
 
 /** Starts the production worker on an offscreen canvas of the editor's size, with frame timing enabled. */
 async function startEngine(view: SweepOptions['view'], mainThread = false) {
-  let worker: Worker | PaintEndpoint;
+  let worker: ReturnType<typeof openHarnessEngine>;
   let storageName = '';
-  let listeners = new Set<(event: PaintEvent) => void>();
-  let latest: Extract<PaintEvent, { type: 'state' }> | undefined;
+  let listeners = new Set<(event: PaintConnectionEvent) => void>();
+  let latest: Extract<PaintConnectionEvent, { type: 'state' }> | undefined;
   let requests = 0;
   let strokes = 0;
 
-  const send = (command: PaintCommand, transfer: Transferable[] = []) =>
-    (worker as PaintEndpoint).postMessage(command, transfer);
+  const send = (command: EngineCommand) => worker.send(command);
 
   /** Resolves once the worker has finished every command sent so far; commands are processed in order. */
   const settled = (timeoutMs: number) => {
@@ -216,13 +215,13 @@ async function startEngine(view: SweepOptions['view'], mainThread = false) {
   };
 
   /** Next event satisfying `matches`; an `error` event rejects. */
-  const next = (matches: (event: PaintEvent) => boolean, timeoutMs = 30_000) =>
-    new Promise<PaintEvent>((resolve, reject) => {
+  const next = (matches: (event: PaintConnectionEvent) => boolean, timeoutMs = 30_000) =>
+    new Promise<PaintConnectionEvent>((resolve, reject) => {
       const timer = setTimeout(() => {
         listeners.delete(receive);
         reject(new Error(`Timed out after ${timeoutMs} ms.`));
       }, timeoutMs);
-      const receive = (event: PaintEvent) => {
+      const receive = (event: PaintConnectionEvent) => {
         if (event.type !== 'error' && !matches(event)) {
           return;
         }
@@ -242,42 +241,30 @@ async function startEngine(view: SweepOptions['view'], mainThread = false) {
     storageName = `paint-megapack-sweep-${crypto.randomUUID()}`;
     listeners = new Set();
     latest = undefined;
-    worker = mainThread ? createMainThreadEndpoint() : new PaintWorker();
-    worker.onmessage = ({ data }: MessageEvent<PaintEvent>) => {
-      if (data.type === 'state') {
-        latest = data;
+    worker = openHarnessEngine(mainThread ? 'main' : 'worker', {
+      size: { width: view.width, height: view.height }, dpr: view.dpr, storageName, diagnostics: true
+    }, (event) => {
+      if (event.type === 'state') {
+        latest = event;
       }
 
       for (const receive of [...listeners]) {
-        receive(data);
+        receive(event);
       }
-    };
-    worker.onerror = (event) => {
-      for (const receive of [...listeners]) {
-        receive({ type: 'error', message: event.message || 'The paint worker stopped.', recoverable: false });
-      }
-    };
-    const ready = next((event) => event.type === 'ready', 120_000);
-    const canvas = new OffscreenCanvas(Math.round(view.width * view.dpr), Math.round(view.height * view.dpr));
-    send(
-      {
-        type: 'init',
-        canvas,
-        size: { width: view.width, height: view.height },
-        dpr: view.dpr,
-        storageName,
-        diagnostics: true
-      },
-      [canvas]
-    );
-    await ready;
+    });
+    try {
+      await next((event) => event.type === 'ready', 120_000);
+    } catch (error) {
+      worker.close();
+      throw error;
+    }
   };
 
   const stop = async () => {
     const disposed = next((event) => event.type === 'disposed', 20_000).catch(() => undefined);
     send({ type: 'dispose' });
     await disposed;
-    worker.terminate();
+    worker.close();
     await new Promise<void>((resolve) => {
       const request = indexedDB.deleteDatabase(storageName);
       request.onsuccess = request.onerror = request.onblocked = () => resolve();
@@ -291,7 +278,7 @@ async function startEngine(view: SweepOptions['view'], mainThread = false) {
 
     /** Replaces a stuck or failed worker and its database. Uploaded resources must be sent again. */
     async restart() {
-      worker.terminate();
+      worker.close();
       const abandoned = storageName;
       await start();
       indexedDB.deleteDatabase(abandoned);
@@ -324,7 +311,7 @@ async function startEngine(view: SweepOptions['view'], mainThread = false) {
       let drawn = 0;
       const lastTime = samples.at(-1)!.time;
       let started = 0;
-      const receive = (event: PaintEvent) => {
+      const receive = (event: PaintConnectionEvent) => {
         if (event.type !== 'frame' || drawn) {
           return;
         }
@@ -398,7 +385,7 @@ async function startEngine(view: SweepOptions['view'], mainThread = false) {
 }
 
 /** Sends the remaining samples in animation-frame batches as the pen clock reaches them. */
-async function sendOnPenClock(samples: Sample[], started: number, send: (command: PaintCommand) => void) {
+async function sendOnPenClock(samples: Sample[], started: number, send: (command: EngineCommand) => void) {
   let sent = 1;
   while (sent < samples.length) {
     await new Promise((resolve) => setTimeout(resolve, 8));

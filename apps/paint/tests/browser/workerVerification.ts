@@ -3,41 +3,35 @@ import { defaultBrush } from '@app-game/paint-core/brush';
 import { defaultCamera } from '@app-game/paint-core/camera';
 import { verifyBrushResourceTransport } from './resourceVerification';
 import { sampledFixture } from '../gpu/sampledFixture';
-import Worker from '../../src/features/engine/paint.worker?worker';
+import { openHarnessEngine } from './openHarnessEngine';
+import type { EngineCommand } from '../../src/features/engine/openPaintTransport';
 import { readPaintFile } from '@app-game/paint-core/testing/paintFile';
-import type { PaintCommand, PaintEvent } from '@app-game/paint-core/protocol';
+import type { PaintCommand, PaintConnectionEvent } from '@app-game/paint-core/protocol';
 import { unpackTile } from '@app-game/paint-core/tilePixels';
 import { createPaintEvents } from './paintEvents';
 
 /** Exercises the production worker protocol and IndexedDB using a unique disposable database. */
 export async function verifyWorker(report: (message: string) => void) {
   const storageName = `paint-studio-qa-${crypto.randomUUID()}`;
-  let worker = new Worker();
-  let latest: Extract<PaintEvent, { type: 'state' }> | undefined;
-  let latestTelemetry: Extract<PaintEvent, { type: 'telemetry' }> | undefined;
+  let worker!: ReturnType<typeof openHarnessEngine>;
+  let latest: Extract<PaintConnectionEvent, { type: 'state' }> | undefined;
+  let latestTelemetry: Extract<PaintConnectionEvent, { type: 'telemetry' }> | undefined;
   const events = createPaintEvents();
-  const wait = (predicate: (event: PaintEvent) => boolean) => events.waitFor(predicate);
-  const send = (command: PaintCommand) => worker.postMessage(command);
+  const wait = (predicate: (event: PaintConnectionEvent) => boolean) => events.waitFor(predicate);
+  const send = (command: EngineCommand) => worker.send(command);
   const init = async () => {
     latest = undefined;
     latestTelemetry = undefined;
-    events.attach(worker);
-    worker.addEventListener('message', (event: MessageEvent<PaintEvent>) => {
-      if (event.data.type === 'state') latest = event.data;
-      if (event.data.type === 'telemetry') latestTelemetry = event.data;
+    worker = openHarnessEngine('worker', { size: { width: 400, height: 300 }, dpr: 1, storageName, telemetry: true }, (event) => {
+      if (event.type === 'state') {
+        latest = event;
+      }
+      if (event.type === 'telemetry') {
+        latestTelemetry = event;
+      }
+      events.receive(event);
     });
-    const ready = wait((e) => e.type === 'ready');
-    const canvas = new OffscreenCanvas(400, 300);
-    const command: PaintCommand = {
-      type: 'init',
-      canvas,
-      size: { width: 400, height: 300 },
-      dpr: 1,
-      storageName,
-      telemetry: true
-    };
-    worker.postMessage(command, [canvas]);
-    await ready;
+    await events.wait('ready');
     await verifyBrushResourceTransport(async (command) => {
       const reply = wait((e) => e.type === 'brush-resources' && e.requestId === command.requestId);
       send(command);
@@ -163,8 +157,7 @@ export async function verifyWorker(report: (message: string) => void) {
     const disposed = wait((e) => e.type === 'disposed');
     send({ type: 'dispose' });
     await disposed;
-    worker.terminate();
-    worker = new Worker();
+    worker?.close();
     await init();
     assert(
       latestTelemetry?.storage?.reads === 0 && (latestTelemetry?.storage?.overviewReads ?? 0) > 0,
@@ -226,8 +219,7 @@ export async function verifyWorker(report: (message: string) => void) {
     const closed = wait((e) => e.type === 'disposed');
     send({ type: 'dispose' });
     await closed;
-    worker.terminate();
-    worker = new Worker();
+    worker?.close();
     await init();
     assert(await equalFiles(await download(), allStrokes), 'Overlapping autosave lost strokes on restart');
     report(
@@ -238,7 +230,7 @@ export async function verifyWorker(report: (message: string) => void) {
     await done;
     report('ALL WORKER CHECKS PASSED');
   } finally {
-    worker.terminate();
+    worker?.close();
     indexedDB.deleteDatabase(storageName);
   }
 }
