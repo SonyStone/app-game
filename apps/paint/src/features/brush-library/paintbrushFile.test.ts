@@ -1,4 +1,4 @@
-import { createRibbonSampler } from '@app-game/paint-core/composition/ribbonGeometry';
+import { createRibbonSampler } from '@app-game/paint-core/testing/composition/ribbonGeometry';
 import { ribbonSettings } from '@app-game/paint-core/composition/ribbonBrushEngine';
 import { createStrokeSampler, defaultBrush, type Brush } from '@app-game/paint-core/brush';
 import { readArchive, writeArchive } from '@app-game/paint-core/paintbrush/archive';

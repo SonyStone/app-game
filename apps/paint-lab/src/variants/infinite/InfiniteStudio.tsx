@@ -15,8 +15,8 @@ import {
   StageGuides,
   StageOverlays
 } from '@app-game/paint/features/session';
-import { geometricFraction, geometricValue } from '@app-game/paint/shared/sliderScale.ts';
-import { watchTapTargets } from '@app-game/paint/shared/ui/watchTapTargets.ts';
+import { geometricFraction, geometricValue } from '@app-game/paint/shared/sliderScale';
+import { watchTapTargets } from '@app-game/paint/shared/ui/watchTapTargets';
 import { Anchored } from './Anchored';
 import { BrushOpacityPopup, BrushSizePopup, type OpacityTarget } from './BrushPopups';
 import { BrushSelector } from './BrushSelector';
@@ -38,7 +38,7 @@ import { creativeTools, editingTools, findTool } from './toolCatalog';
 import { MiniBarButton, ToolMiniBars, type MiniBar } from './ToolMiniBars';
 import { ToolsMenu } from './ToolsMenu';
 import { TopBar, type TopBarMenu } from './TopBar';
-import { formatSize } from '@app-game/paint/shared/numbers.ts';
+import { formatSize } from '@app-game/paint/shared/numbers';
 
 /**
  * The Infinite Painter variant: a close copy of Infinite Painter 7.1 for Android on Paint's engine, after its

@@ -18,7 +18,7 @@ import {
   type GremlinStrokeOutcome,
   type GremlinTarget,
   type GremlinTargetState
-} from '@app-game/paint-core/fuzz/index';
+} from '@app-game/paint-core/testing/fuzz';
 import { writeArchive } from '@app-game/paint-core/paintbrush/archive';
 import { assetId, encodePng } from '@app-game/paint-core/paintbrush/asset';
 import { TILE_BYTES } from '@app-game/paint-core/tilePixels';

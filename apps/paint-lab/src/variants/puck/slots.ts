@@ -1,4 +1,4 @@
-import type { SketchIconName } from '@app-game/paint/shared/ui/SketchIcon.tsx';
+import type { SketchIconName } from '@app-game/paint/shared/ui/SketchIcon';
 import type { ViewDragKind } from './createViewDrag';
 
 /** A QuickMenu button. */

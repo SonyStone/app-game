@@ -5,10 +5,10 @@ import { ok } from 'neverthrow';
 import { flush } from 'solid-js';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { paintVariants } from '.';
-import type { EngineHandlers, EngineInit } from '@app-game/paint/features/engine';
+import type { EngineHandlers, EngineInit } from '@app-game/paint/testing/features/engine';
 
 const transports = vi.hoisted(() => ({ opened: [] as FakeTransport[] }));
-vi.mock('@app-game/paint/features/engine/openPaintTransport.ts', () => ({
+vi.mock('@app-game/paint/testing/features/engine/openPaintTransport', () => ({
   openPaintTransport: (_mode: unknown, _canvas: unknown, init: EngineInit, handlers: EngineHandlers) => {
     const transport = { init, handlers, post: vi.fn(() => ok()), close: vi.fn() };
     transports.opened.push(transport);

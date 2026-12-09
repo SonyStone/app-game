@@ -2,7 +2,7 @@ import { defaultBrush } from '@app-game/paint-core/brush';
 import { defaultCamera } from '@app-game/paint-core/camera';
 import { createDocument } from '@app-game/paint-core/document';
 import { createPaintRenderer } from '@app-game/paint-core/gpu/renderer';
-import { readPaintFile, writePaintFile } from '@app-game/paint-core/paintFile';
+import { readPaintFile, writePaintFile } from '@app-game/paint-core/testing/paintFile';
 import { snapshotDocument } from '@app-game/paint-core/storage';
 import { packTile, unpackTile } from '@app-game/paint-core/tilePixels';
 import { createTileStore } from '@app-game/paint-core/tileStore';

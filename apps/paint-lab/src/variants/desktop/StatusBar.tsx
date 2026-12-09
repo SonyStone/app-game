@@ -1,7 +1,7 @@
 import { screenToWorld } from '@app-game/paint-core/camera';
 import { Show } from 'solid-js';
 import type { PaintSession } from '@app-game/paint/features/session';
-import { ScrubNumber } from '@app-game/paint/shared/ui/ScrubNumber.tsx';
+import { ScrubNumber } from '@app-game/paint/shared/ui/ScrubNumber';
 import type { DesktopTool } from './createDesktopTools';
 import styles from './StatusBar.module.css';
 import { angleDegrees } from './viewDrag';

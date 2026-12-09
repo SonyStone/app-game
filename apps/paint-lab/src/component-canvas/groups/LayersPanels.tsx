@@ -10,7 +10,7 @@ import { LayersCard } from '../../variants/puck/LayersCard';
 import styles from '../ComponentCanvas.module.css';
 import { DesktopFrame, InfiniteFrame, puckBoxes, PuckFrame } from '../frames';
 import { ProcreateFrame } from '../ProcreateFrame';
-import { fourLayers, SeededLayers, type LayerSeed } from '@app-game/paint/shared/seededLayers.tsx';
+import { fourLayers, SeededLayers, type LayerSeed } from '@app-game/paint/shared/seededLayers';
 import { CanvasGroup, CanvasRow, Specimen } from '../Specimen';
 
 /**

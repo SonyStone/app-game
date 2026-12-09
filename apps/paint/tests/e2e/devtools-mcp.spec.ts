@@ -1,4 +1,4 @@
-import type { RenderGraphSnapshot } from '@app-game/paint-core/gpu/renderGraph';
+import type { RenderGraphSnapshot } from '@app-game/paint-core/testing/gpu/renderGraph';
 import { spawn } from 'node:child_process';
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';

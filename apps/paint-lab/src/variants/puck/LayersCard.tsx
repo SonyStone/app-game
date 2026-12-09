@@ -1,12 +1,12 @@
 import type { BlendMode, LayerAction, RasterInfo } from '@app-game/paint-core/document';
 import { flatLayerMove, siblingBelow, type TreeNode } from '@app-game/paint-core/layerTree';
 import { createSignal, For, Show, untrack } from 'solid-js';
-import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon.tsx';
+import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon';
 import css from './cluster.module.css';
 import { PillScrubber, SwitchRow, TapButton } from './controls';
 import styles from './LayersCard.module.css';
 import { placed, type Box } from './layout';
-import { pressHandlers } from '@app-game/paint/shared/ui/pressHandlers.ts';
+import { pressHandlers } from '@app-game/paint/shared/ui/pressHandlers';
 import { percentSetting } from './values';
 
 /**

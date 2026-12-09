@@ -1,9 +1,9 @@
 import { createSignal, onCleanup, Show } from 'solid-js';
-import { pressHandlers, type Press } from '@app-game/paint/shared/ui/pressHandlers.ts';
+import { pressHandlers, type Press } from '@app-game/paint/shared/ui/pressHandlers';
 import styles from './ZenStudio.module.css';
 import { pebbleRadius, type Point, type ViewSize } from './placement';
 import { scrubAxis, scrubValue } from './scrub';
-import { formatSize } from '@app-game/paint/shared/numbers.ts';
+import { formatSize } from '@app-game/paint/shared/numbers';
 
 /**
  * The pebble: the one thing on the page. It shows the brush as a dot of its color, sized by its size and faded by its

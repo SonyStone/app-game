@@ -3,7 +3,6 @@ import { createDocument } from '@app-game/paint-core/document';
 import { render } from '@solidjs/web';
 import { createSignal, flush } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
-import { layerControlStyles as controlStyles } from '@app-game/paint/features/layers';
 import { LayersPanel } from './LayersPanel';
 
 let dispose: (() => void) | undefined;
@@ -13,7 +12,7 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-it('preserves controls across worker snapshots and reorders, keeping focus on property updates', () => {
+it.each([false, true])('preserves focus and controls across reorders (fillContainer=%s)', (fillContainer) => {
   const drawing = createDocument();
   drawing.changeLayer({ type: 'add' });
   const initial = drawing.state();
@@ -23,7 +22,18 @@ it('preserves controls across worker snapshots and reorders, keeping focus on pr
   const layer = vi.fn();
   const host = document.createElement('div');
   document.body.append(host);
-  dispose = render(() => <LayersPanel state={state()} ready={ready()} onAction={layer} onLinearBlending={() => {}} />, host);
+  dispose = render(
+    () => (
+      <LayersPanel
+        state={state()}
+        ready={ready()}
+        fillContainer={fillContainer}
+        onAction={layer}
+        onLinearBlending={() => {}}
+      />
+    ),
+    host
+  );
   flush();
 
   const eye = host.querySelector<HTMLButtonElement>(`[aria-label="Hide ${first.name}"]`)!;
@@ -49,9 +59,9 @@ it('preserves controls across worker snapshots and reorders, keeping focus on pr
     layers: [...previous.layers].reverse().map((item) => ({ ...item }))
   }));
   flush();
-  expect(host.querySelector(`.${controlStyles.layerEye}`)).toBe(eye);
-  expect(eye.closest(`.${controlStyles.layer}`)?.classList.contains(controlStyles.selected!)).toBe(true);
+  expect(host.querySelector('[aria-label^="Show "], [aria-label^="Hide "]')).toBe(eye);
   const select = host.querySelector<HTMLButtonElement>(`[aria-label="Select ${first.name}"]`)!;
+  expect(select.getAttribute('aria-current')).toBe('true');
   select.click();
   expect(layer).toHaveBeenLastCalledWith({ type: 'select', id: first.id });
 });

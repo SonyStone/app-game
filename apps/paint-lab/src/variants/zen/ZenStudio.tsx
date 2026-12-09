@@ -14,7 +14,7 @@ import {
   StageHint,
   StageOverlays
 } from '@app-game/paint/features/session';
-import { watchTapTargets } from '@app-game/paint/shared/ui/watchTapTargets.ts';
+import { watchTapTargets } from '@app-game/paint/shared/ui/watchTapTargets';
 import { createPebble } from './createPebble';
 import { createRewind } from './createRewind';
 import { createZenSettings } from './createZenSettings';

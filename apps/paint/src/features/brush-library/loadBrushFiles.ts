@@ -1,8 +1,4 @@
-/**
- * Loads ABR preset conversion (`convertAbr`, `resolveDraft`, `resolveAbrText`, …) when a feature first needs it.
- * Callers outside the brush library use this instead of a static import, so the conversion can stay out of the
- * editor's first load.
- */
+/** Returns the ABR preset conversion module. The brush-library index also imports it eagerly for coverageMap. */
 export function loadAbrConversion() {
   return import('./abrPresetDocument');
 }

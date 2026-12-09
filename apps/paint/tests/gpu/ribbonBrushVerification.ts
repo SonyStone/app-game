@@ -7,11 +7,11 @@ import { ribbonBrush } from '@app-game/paint-core/composition/ribbonBrushEngine'
 import { studioBrushRecipe } from '@app-game/paint-core/composition/studioBrushRecipe';
 import { createDocument, type Layer } from '@app-game/paint-core/document';
 import { createPaintRenderer } from '@app-game/paint-core/gpu/renderer';
-import { readPaintFile, writePaintFile } from '@app-game/paint-core/paintFile';
+import { readPaintFile, writePaintFile } from '@app-game/paint-core/testing/paintFile';
 import { createRegionHistory } from '@app-game/paint-core/regionHistory';
 import { snapshotDocument } from '@app-game/paint-core/storage';
 import { createRawProcessor } from '@app-game/paint-core/strokeProcessors';
-import { planeHash } from '@app-game/paint-core/tileHash';
+import { planeHash } from '@app-game/paint-core/testing/tileHash';
 import { unpackTile, type TileData } from '@app-game/paint-core/tilePixels';
 import { createMainThreadEndpoint } from '../browser/mainThreadEndpoint';
 import { createPaintEvents } from '../browser/paintEvents';

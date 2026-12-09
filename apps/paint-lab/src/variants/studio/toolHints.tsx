@@ -1,5 +1,5 @@
-import type { Hint } from '@app-game/paint/shared/ui/HintCard.tsx';
-import { hintDemo } from '@app-game/paint/shared/ui/HintCard.tsx';
+import type { Hint } from '@app-game/paint/shared/ui/HintCard';
+import { hintDemo } from '@app-game/paint/shared/ui/HintCard';
 
 /** Hints of the toolbar buttons, by button; see `HintCard`. */
 export const toolHints = {
