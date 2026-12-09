@@ -161,6 +161,10 @@ export async function createBrushSolverRegistry<Factory>(
         return solver;
       }
 
+      if (disposed) {
+        throw new Error('The brush renderer was disposed.');
+      }
+
       const factory = Object.hasOwn(factories, id) ? factories[id] : fallback;
       if (factory) {
         return open(id, factory);

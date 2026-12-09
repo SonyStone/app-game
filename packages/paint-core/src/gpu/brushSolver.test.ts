@@ -73,6 +73,8 @@ it('retries a background factory at the next contact after its compilation faile
   await expect(registry.get('ribbon')).resolves.toBe(solver);
   expect(ribbon).toHaveBeenCalledTimes(2);
   registry.destroy();
+  expect(() => registry.get('ribbon')).toThrow('disposed');
+  expect(ribbon).toHaveBeenCalledTimes(2);
 });
 
 it('preserves the GPU error code and compiler diagnostic for a failed ribbon pipeline', async () => {
