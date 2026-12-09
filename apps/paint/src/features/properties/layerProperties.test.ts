@@ -61,6 +61,8 @@ it('returns no command for an edit that changes nothing or that the engine would
     change({ type: 'group', ids: [ids.ink] });
     const group = properties.layer(folder());
     expect(group.blend.command('pass-through')).toBeUndefined();
+    // A folder keeps no lock and no clipping.
+    expect([group.alphaLock.command(true), group.clipping.command(true)]).toEqual([undefined, undefined]);
     expect(group.blend.command('multiply')).toMatchObject({ params: { patch: { blend: 'multiply' } } });
     change({ type: 'update', id: folder(), patch: { blend: 'multiply' } });
     expect(group.blend.command('pass-through')).toMatchObject({ params: { patch: { blend: 'pass-through' } } });
@@ -94,6 +96,11 @@ it('reads neutral values once the layer is gone', () => {
     const flat = properties.layer(ids.flat);
     change({ type: 'delete', id: ids.flat });
     expect([flat.name.available(), flat.alphaLock.available()]).toEqual([false, false]);
+    expect([flat.name.command('Other'), flat.visible.command(false), flat.opacity.command(0.5)]).toEqual([
+      undefined,
+      undefined,
+      undefined
+    ]);
     expect([flat.name.read(), flat.visible.read(), flat.opacity.read(), flat.blend.read()]).toEqual([
       '',
       false,

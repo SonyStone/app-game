@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, onCleanup, onSettled, Show } from 'solid-js';
+import { createMemo, createSignal, For, onCleanup, onSettled, Show, untrack } from 'solid-js';
 import { SketchIcon } from '../../../shared/ui/SketchIcon';
 import { createPressFollower } from './createPressFollower';
 import { LayerPropertiesPopover, PaperPopover } from './LayerPropertiesPopover';
@@ -9,6 +9,7 @@ import {
   flattenVisibleTree,
   isEffectivelyVisible,
   nodesAtGroupStack,
+  type LayerField,
   type LayerNode,
   type LayersModel,
   type ReorderZone
@@ -128,7 +129,7 @@ export function LayersStripPart(props: {
     clearTimeout(eyeLongTimer);
   };
 
-  const onEyeClick = (event: MouseEvent, node: LayerNode) => {
+  const onEyeClick = (event: MouseEvent, node: LayerNode, visible: LayerField<boolean>) => {
     event.stopPropagation();
     if (!props.interactive) {
       return;
@@ -145,7 +146,7 @@ export function LayersStripPart(props: {
       return;
     }
 
-    props.model.update(node.id, { visible: !node.visible });
+    visible.set(!visible.read());
   };
 
   /** Computes pinch range between the two touched tiles in visual order. */
@@ -776,6 +777,8 @@ export function LayersStripPart(props: {
                 const isMaskTarget = () => isActive() && target() === 'mask' && !!node().mask;
                 const isSelected = () => selectedIds().includes(node().id);
                 const isSolo = () => soloId() === node().id;
+                /** The row's visibility property, bound where the row is made so the eye edits this layer. */
+                const visibility = untrack(() => props.model.properties(node().id).visible);
                 const visible = () => isEffectivelyVisible(props.model.layers(), node(), soloId());
                 const dropZone = () => (dropTarget()?.id === node().id ? dropTarget()!.zone : undefined);
                 const thumb = () => (isMaskTarget() ? node().mask?.thumb : node().thumb);
@@ -860,7 +863,7 @@ export function LayersStripPart(props: {
                         aria-label={`Toggle visibility for ${node().name}`}
                         onPointerDown={(event) => onEyePointerDown(event, node().id)}
                         onPointerUp={onEyePointerUp}
-                        onClick={(event) => onEyeClick(event, node())}
+                        onClick={(event) => onEyeClick(event, node(), visibility)}
                       >
                         <SketchIcon name={visible() ? 'eye' : 'hidden'} size={12} />
                       </button>
@@ -939,6 +942,8 @@ export function LayersStripPart(props: {
               const isMaskTarget = () => isActive() && target() === 'mask' && !!node().mask;
               const isSelected = () => selectedIds().includes(node().id);
               const isSolo = () => soloId() === node().id;
+              /** The row's visibility property, bound where the row is made so the eye edits this layer. */
+              const visibility = untrack(() => props.model.properties(node().id).visible);
               const visible = () => isEffectivelyVisible(props.model.layers(), node(), soloId());
               const expanded = () => props.model.groups?.expandedIds().includes(node().id) ?? false;
               const dropZone = () => (dropTarget()?.id === node().id ? dropTarget()!.zone : undefined);
@@ -1076,7 +1081,7 @@ export function LayersStripPart(props: {
                     aria-label={`Toggle visibility for ${node().name}`}
                     onPointerDown={(event) => onEyePointerDown(event, node().id)}
                     onPointerUp={onEyePointerUp}
-                    onClick={(event) => onEyeClick(event, node())}
+                    onClick={(event) => onEyeClick(event, node(), visibility)}
                   >
                     <SketchIcon name={visible() ? 'eye' : 'hidden'} size={14} />
                   </button>

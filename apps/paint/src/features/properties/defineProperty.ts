@@ -143,8 +143,8 @@ export function bindProperty<
       ...(maximum !== undefined ? { max: maximum } : {})
     };
   });
-  const schema = jsonSchemaOf(definition.schema);
   const key = scopedKey(definition.key, scope);
+  let schema: Record<string, unknown> | undefined;
 
   return {
     read,
@@ -163,7 +163,7 @@ export function bindProperty<
       return {
         key,
         scope: { ...scope },
-        schema,
+        schema: (schema ??= jsonSchemaOf(definition.schema)),
         value: read(),
         available: available(),
         ...(definition.write && { writeOperator: definition.write.operator }),
