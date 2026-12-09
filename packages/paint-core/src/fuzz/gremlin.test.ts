@@ -10,22 +10,12 @@ import { abrBrush } from '../composition/abrBrushEngine';
 import { createAbrProcessor } from '../composition/abrStrokeProcessor';
 import type { PaintStorage, RendererFactory } from '../composition/contracts';
 import { createMemoryStorage } from '../composition/memoryStorage';
-import {
-  BrushEngines,
-  BrushResources,
-  createPaintApplication,
-  Document,
-  DocumentFeatures,
-  PaintRuntime,
-  Renderer,
-  Storage,
-  StrokeProcessor
-} from '../composition/PaintApplication';
 import { ribbonBrush } from '../composition/ribbonBrushEngine';
 import { roundBrush } from '../composition/roundBrushEngine';
 import { symmetryFeature } from '../composition/symmetryFeature';
 import { defaultPaintSymmetry } from '../symmetry';
 import type { DebugProbe, DebugProbeReply, LayerTileHashes } from '../debugProtocol';
+import { createPaintRuntime } from '../paintRuntime';
 import { createDocument, type BlendMode, type GroupBlendMode, type TileChange } from '../document';
 import type { PaintCommand, PaintEvent, StateEvent } from '../protocol';
 import { toBase64 } from '../storage';
@@ -729,7 +719,7 @@ type HeadlessRuntimeOptions = {
  */
 async function createHeadlessRuntimeTarget(options: HeadlessRuntimeOptions = {}): Promise<HeadlessRuntimeHarness> {
   const consoleCapture = attachConsoleCapture();
-  let application: ReturnType<typeof createPaintApplication> | undefined;
+  let application: ReturnType<typeof createPaintRuntime> | undefined;
   const dispose = () => {
     consoleCapture.release();
     application?.terminate();
@@ -865,51 +855,7 @@ async function createHeadlessRuntimeTarget(options: HeadlessRuntimeOptions = {})
     let camera: Camera = defaultCamera();
     let symmetryMode: 'off' | 'vertical' | 'horizontal' | 'dual' | 'radial' = 'off';
 
-    application = createPaintApplication(
-      (binding) => (
-        <Document document={() => createDocument({ paged: true })}>
-          <Storage storage={async () => storage}>
-            <Renderer renderer={(async () => renderer) as unknown as RendererFactory}>
-              <StrokeProcessor
-                processors={{ ...studioProcessors, abr: createAbrProcessor }}
-                selectProcessor={(current) =>
-                  current.engine?.id === 'abr' &&
-                  (current.engine.settings as { placement?: string } | undefined)?.placement !== 'paint-distance-v1' &&
-                  current.stroke.mode !== 'none'
-                    ? 'abr'
-                    : current.stroke.mode
-                }
-              >
-                <BrushEngines
-                  engines={{
-                    [roundBrush.id]: roundBrush.engine,
-                    eraser: roundBrush.engine,
-                    [abrBrush.id]: abrBrush.engine,
-                    [ribbonBrush.id]: ribbonBrush.engine
-                  }}
-                  selectEngine={(current) => {
-                    if (current.engine?.id === 'ribbon') {
-                      return 'ribbon';
-                    }
-
-                    if (current.engine?.id === 'abr') {
-                      return 'abr';
-                    }
-
-                    return current.tool === 'eraser' ? 'eraser' : 'round';
-                  }}
-                >
-                  <BrushResources resources={createBrushResources}>
-                    <DocumentFeatures features={[symmetryFeature]}>
-                      <PaintRuntime {...binding} />
-                    </DocumentFeatures>
-                  </BrushResources>
-                </BrushEngines>
-              </StrokeProcessor>
-            </Renderer>
-          </Storage>
-        </Document>
-      ),
+    application = createPaintRuntime(
       (event) => {
         events.push(event);
         if (event.type === 'state') {
@@ -928,7 +874,39 @@ async function createHeadlessRuntimeTarget(options: HeadlessRuntimeOptions = {})
           wake();
         }
       },
-      () => {}
+      () => {},
+      {
+        document: () => createDocument({ paged: true }),
+        storage: async () => storage,
+        renderer: (async () => renderer) as unknown as RendererFactory,
+        processors: { ...studioProcessors, abr: createAbrProcessor },
+        selectProcessor: (current) =>
+          current.engine?.id === 'abr' &&
+          (current.engine.settings as { placement?: string } | undefined)?.placement !== 'paint-distance-v1' &&
+          current.stroke.mode !== 'none'
+            ? 'abr'
+            : current.stroke.mode,
+        engines: {
+          [roundBrush.id]: roundBrush.engine,
+          eraser: roundBrush.engine,
+          [abrBrush.id]: abrBrush.engine,
+          [ribbonBrush.id]: ribbonBrush.engine
+        },
+        selectEngine: (current) => {
+          if (current.engine?.id === 'ribbon') {
+            return 'ribbon';
+          }
+
+          if (current.engine?.id === 'abr') {
+            return 'abr';
+          }
+
+          return current.tool === 'eraser' ? 'eraser' : 'round';
+        },
+        resources: createBrushResources,
+        features: [symmetryFeature],
+        edits: []
+      }
     );
 
     const waitForEvent = <Match extends PaintEvent>(
