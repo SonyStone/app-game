@@ -3,6 +3,7 @@ import type { DebugProbeReply } from '../debugProtocol';
 import { createDocument } from '../document';
 import type { PaintEvent } from '../protocol';
 import type { HalfRounding } from '../layerStack';
+import { systemClock } from './context';
 import { createDebugService } from './debugService';
 
 type Dependencies = Parameters<typeof createDebugService>[1];
@@ -39,7 +40,7 @@ async function inspect(viewport: { lost: boolean; renderer: { debugHalfRounding:
   const document = createDocument();
   const posted: PaintEvent[] = [];
   const service = createDebugService(
-    { document, post: (event: PaintEvent) => posted.push(event), failure: vi.fn(), transactions: { active: undefined } } as never,
+    { document, post: (event: PaintEvent) => posted.push(event), failure: vi.fn(), transactions: { active: undefined }, clock: systemClock } as never,
     {
       viewport,
       storage: { store: { read: async (tile: Uint8Array) => tile } },

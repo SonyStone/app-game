@@ -62,7 +62,7 @@ export function createStorageService(
     open, releaseLock, checkpoint, saveCommand, save, clearScheduledSave, changed, markUnsaved, viewChanged,
     beginImport, endImport, scheduleSave, pauseCollect, scheduleCollect, stage, loadTile, folder,
     /** The initial checkpoint bypasses autosave state and follows renderer preparation. */
-    writeInitialCheckpoint: () => writeCheckpoint(requireStore(), deps.snapshot(), undefined, document.revision, saveVersion),
+    writeInitialCheckpoint: () => writeCheckpoint(requireStore(), deps.snapshot(), document.revision, saveVersion),
     ...(paintDebugEnabled ? {
       debugWrites: {
         idle: () => Promise.all(pendingWrites ?? []),
@@ -103,7 +103,7 @@ export function createStorageService(
 
     const lock = storageLock;
     const opened = await deps.openStorage(name);
-    memoryStorage = 'durability' in opened && opened.durability === 'memory';
+    memoryStorage = opened.durability === 'memory';
     tileStore = lockedStorage(opened, lock.held);
     return { previous: await tileStore.load() };
   }
@@ -253,13 +253,7 @@ export function createStorageService(
     pendingSaves++;
     status();
     try {
-      const snapshot = deps.snapshot();
-      const checkpointHandoff = await handoff?.();
-      if (stopped) {
-        return;
-      }
-
-      await writeCheckpoint(store, snapshot, checkpointHandoff, revision, version);
+      await writeCheckpoint(store, deps.snapshot(), revision, version, handoff);
       if (stopped) {
         return;
       }
@@ -284,13 +278,19 @@ export function createStorageService(
   async function writeCheckpoint(
     store: PaintStorage,
     snapshot: ReturnType<typeof snapshotDocument>,
-    handoff: EngineHandoff | undefined,
     revision: number,
-    version: number
+    version: number,
+    handoff?: () => Promise<EngineHandoff>
   ) {
     const complete = lifecycle?.captureSave(revision, version);
     try {
-      await store.save(snapshot, handoff);
+      const checkpointHandoff = handoff ? await handoff() : undefined;
+      if (stopped) {
+        complete?.(leaseLost ? 'lease-lost' : 'closed');
+        return;
+      }
+
+      await store.save(snapshot, checkpointHandoff);
     } catch (error) {
       complete?.(leaseLost ? 'lease-lost' : 'failed');
       throw error;

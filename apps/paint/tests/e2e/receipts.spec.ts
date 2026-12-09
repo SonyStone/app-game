@@ -60,7 +60,7 @@ for (const mode of ['worker', 'main'] as const) {
     expect(receipts.at(-1)).toEqual(last);
     expect(receipts.map(({ opId }) => opId)).toEqual(receipts.map(({ opId }) => opId).toSorted((a, b) => a - b));
     expect(events.filter(({ type, details }) => type === 'milestone' && details.opId === last?.opId)
-      .map(({ details }) => details.milestone)).toEqual(['accepted', 'rolled-back']);
+      .map(({ details }) => details.milestone)).toEqual(['accepted', 'rolled-back', 'hashed']);
     await paint.assertNoUnexpectedErrors();
   });
 }

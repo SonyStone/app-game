@@ -40,6 +40,8 @@ export type BrushStrokeRenderer = Pick<
  * Replication requires a separate ordered document-operation protocol, not just a storage adapter.
  */
 export type PaintStorage = Omit<TileStore, 'folder'> & {
+  /** Memory checkpoints support reopening within the adapter's lifetime. Other adapters persist checkpoints by default. */
+  durability?: 'memory' | 'persistent';
   /** Keeping the drawing in a folder on disk, where the storage supports it; see the tile store's `folder`. */
   folder?: TileStore['folder'];
 };

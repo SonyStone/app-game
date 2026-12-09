@@ -49,7 +49,8 @@ export function createViewportService(
   const { lifecycle } = transactions;
   let renderer: PaintRenderer | undefined;
   let rendererEpoch = 0;
-  let primarySubmission: { canvas: CanvasTargetValue['canvas']; submitted: boolean } | undefined;
+  let primarySubmissionCanvas: CanvasTargetValue['canvas'] | undefined;
+  let primarySubmitted = false;
   let canvas: CanvasTargetValue['canvas'];
   const targets = new Map<string, CanvasTargetValue>();
   // Camera/size updates cannot revive a failed canvas. A replacement canvas may attach.
@@ -300,18 +301,18 @@ export function createViewportService(
     const epoch = rendererEpoch;
     let presented: ReturnType<NonNullable<typeof lifecycle>['frame']>;
     if (primaryAttached) {
-      const submission = { canvas, submitted: false };
-      primarySubmission = submission;
+      primarySubmissionCanvas = canvas;
+      primarySubmitted = false;
       try {
         await renderer.render(layers, camera, size, dpr, exact, canvas);
-        if (submission.submitted && !lost) {
+        if (primarySubmitted && !lost) {
           presented = lifecycle?.frame(revision, epoch);
         }
       } catch (error) {
         lifecycle?.noPresentation(lost ? 'device-lost' : 'failed', revision);
         throw error;
       } finally {
-        primarySubmission = undefined;
+        primarySubmissionCanvas = undefined;
       }
     } else {
       lifecycle?.noPresentation('no-primary', revision);
@@ -438,8 +439,8 @@ export function createViewportService(
         onRefine: scheduleDraw,
         onPaintProgress: deps.getPaintProgress(),
         onPresent(target) {
-          if (primarySubmission?.canvas === target && epoch === rendererEpoch) {
-            primarySubmission.submitted = true;
+          if (primarySubmissionCanvas === target && epoch === rendererEpoch) {
+            primarySubmitted = true;
           }
         },
         onError: failure

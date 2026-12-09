@@ -49,7 +49,7 @@ export function createLayerThumbnailer(options: {
   const { delayMs = 400, encode = encodeThumbnailPng, clock = systemClock } = options;
   // A smaller CPU slice than the renderer's: a pen-down arriving mid-update waits for at most one slice.
   const work = createPageWork({
-    cpuMs: 2, now: clock.now,
+    cpuMs: 2, now: () => clock.now(),
     wait: (delay) => new Promise<void>((resolve) => clock.setTimeout(resolve, delay))
   });
   // Mask tiles enter the pyramid as opaque grey, their stored coverage; see `coverageImage`.

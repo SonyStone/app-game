@@ -361,6 +361,11 @@ export function createEditService(
 
     const restored = [...reverted, ...result.changes];
     const committed = document.revision !== revision;
+    const previewRemaining = (floating && !clearFloating) || tilePreview;
+    // A commit can replace an existing preview. Bind its successor before publishing the predecessor's receipt.
+    if (committed && interaction && previewRemaining) {
+      activatePreview(transactions.start('edit', undefined, 'rollback'), interaction);
+    }
     if (committed) {
       (interaction ?? op).complete('committed', dirtyDocumentLayers(before, document.nodes, restored), undefined, command.requestId);
       if (interaction) {
@@ -373,12 +378,9 @@ export function createEditService(
       tilePreview.revision = document.revision;
     }
 
-    if ((floating && !clearFloating) || tilePreview) {
-      if (!interaction || committed) {
-        const preview = committed ? transactions.start('edit', undefined, 'rollback') : op;
-        transactions.activate(preview, { owner: edit.id, rollback: (reason) => rollbackPreview(edit.id, reason) }, command.requestId);
-      }
-    } else if (interaction && !committed) {
+    if (previewRemaining && !interaction) {
+      activatePreview(committed ? transactions.start('edit', undefined, 'rollback') : op);
+    } else if (!previewRemaining && interaction && !committed) {
       interaction.complete('rolled-back', [], 'preview-cleared', command.requestId);
     }
 
@@ -427,6 +429,15 @@ export function createEditService(
     }
 
     return { reply: result.reply, previewOpId: preview?.opId };
+
+    function activatePreview(transaction: EditTransaction, replaces?: EditTransaction) {
+      transactions.activate(
+        transaction,
+        { owner: command.edit, rollback: (reason) => rollbackPreview(command.edit, reason) },
+        command.requestId,
+        replaces
+      );
+    }
   }
 
   /** Drops the rendered preview. Keep tile-preview state so an edit can report that its source revision went stale. */

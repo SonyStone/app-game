@@ -1,14 +1,5 @@
-import { createLayerThumbnailer, type LayerThumbnailsUpdate } from '../layerThumbnails';
+import { createLayerThumbnailer } from '../layerThumbnails';
 import type { DocumentObserver } from './contracts';
-
-declare module '../protocol' {
-  interface ObserverCommands {
-    'layer-thumbnails': { size?: number };
-  }
-  interface ObserverEvents {
-    'layer-thumbnails': LayerThumbnailsUpdate;
-  }
-}
 
 /** Produces layer and mask images between strokes while an editor requests them. */
 export const layerThumbnailObserver = {

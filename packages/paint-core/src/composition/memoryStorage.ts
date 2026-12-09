@@ -121,7 +121,7 @@ export function createMemoryStorage(): StorageFactory {
         closed = true;
         return { ok: true, value: undefined };
       }
-    } satisfies PaintStorage & { durability: 'memory' };
+    } satisfies PaintStorage;
   };
 }
 
