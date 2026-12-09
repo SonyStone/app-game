@@ -1,0 +1,131 @@
+// @vitest-environment jsdom
+import { ok } from 'neverthrow';
+import { createEffect, createRoot, flush } from 'solid-js';
+import { afterEach, expect, it, vi } from 'vitest';
+import { createEngineConnection } from './createEngineConnection';
+import { createEngineEvents } from './createEngineEvents';
+import { createEngineRpc } from './createEngineRpc';
+import { openPaintTransport, type EngineHandlers, type EngineInit, type PaintTransport } from './openPaintTransport';
+
+vi.mock('./openPaintTransport', () => ({ openPaintTransport: vi.fn() }));
+
+const transports: ReturnType<typeof fakeTransport>[] = [];
+let dispose: (() => void) | undefined;
+afterEach(() => {
+  dispose?.();
+  dispose = undefined;
+  for (const transport of transports.splice(0)) {
+    transport.handlers.message({ type: 'disposed' });
+  }
+
+  history.replaceState(null, '', '/');
+  vi.useRealTimers();
+});
+
+it('settles requests on switch and ignores stale replies for a new request ID', async () => {
+  const { connection, rpc, download } = mount();
+  const first = transports[0]!;
+  first.handlers.message({ type: 'ready' });
+  flush();
+
+  const pending = download();
+  expect(rpc.pendingCount()).toBe(1);
+  expect(connection.switchMode('main')).toBe(true);
+  connection.send({ type: 'save' });
+  expect(first.post).toHaveBeenLastCalledWith({ type: 'checkpoint', includeTools: true });
+  first.handlers.message({ type: 'checkpointed' });
+  first.handlers.message({ type: 'disposed' });
+  flush();
+  expect((await pending)._unsafeUnwrapErr()).toMatchObject({ kind: 'engine', code: 'disconnected' });
+
+  const second = transports[1]!;
+  second.handlers.message({ type: 'ready' });
+  const next = download();
+  const command = second.post.mock.lastCall?.[0];
+  if (command?.type !== 'download' || command.requestId === undefined) {
+    throw new Error('Expected a correlated download');
+  }
+
+  const blob = new Blob(['new drawing']);
+  const reply = { type: 'download', requestId: command.requestId, blob, name: 'drawing.paint' } as const;
+  first.handlers.message(reply);
+  expect(rpc.pendingCount()).toBe(1);
+  second.handlers.message(reply);
+  expect(await next).toEqual(ok(blob));
+});
+
+it.each(['disposed', 'error', 'timeout'] as const)('settles a storage handoff on %s and can take storage back', async (outcome) => {
+  vi.useFakeTimers();
+  const { connection, download } = mount();
+  const first = transports[0]!;
+  expect(first.init.storageWaitMs).toBe(13_500);
+  first.handlers.message({ type: 'ready' });
+  const pending = download();
+
+  const moved = connection.moveOut();
+  flush();
+  expect(connection.storageLock()).toBe('moved');
+  expect(connection.ready()).toBe(false);
+  expect(first.post).toHaveBeenLastCalledWith({ type: 'dispose', handoff: true });
+  expect(first.close).not.toHaveBeenCalled();
+  expect((await pending)._unsafeUnwrapErr()).toMatchObject({ kind: 'engine', code: 'disconnected' });
+  expect(await connection.moveOut()).toBe(false);
+
+  if (outcome === 'timeout') {
+    vi.runOnlyPendingTimers();
+  } else if (outcome === 'error') {
+    first.handlers.message({ type: 'error', message: 'Could not save', recoverable: false });
+  } else {
+    first.handlers.message({ type: 'disposed' });
+  }
+
+  expect(await moved).toBe(outcome === 'disposed');
+  expect(first.close).toHaveBeenCalledOnce();
+
+  const previous = connection.session();
+  connection.takeOver();
+  flush();
+  expect(connection.session()).toEqual(previous);
+  expect(connection.session()).not.toBe(previous);
+  expect(connection.storageLock()).toBeUndefined();
+  expect(transports[1]!.init).toMatchObject({ takeOver: true });
+  expect(transports[1]!.init).not.toHaveProperty('storageWaitMs');
+});
+
+function mount() {
+  vi.mocked(openPaintTransport).mockImplementation((_mode, _canvas, init, handlers) => {
+    const transport = fakeTransport(init, handlers);
+    transports.push(transport);
+    return ok(transport);
+  });
+
+  const mounted = createRoot((stop) => {
+    dispose = stop;
+    const options = {
+      settings: { debug: () => false, liveTail: () => false, adaptiveQuality: () => false },
+      onError: vi.fn(),
+      onSelection: vi.fn(),
+      storageWaitMs: 13_500
+    };
+    const rpc = createEngineRpc<{ export: Blob; other: unknown }>({ timeoutMs: 30_000 });
+    const events = createEngineEvents(options, undefined, rpc.receive);
+    const connection = createEngineConnection(options, {
+      events,
+      disconnectRequests: rpc.disconnect,
+      clearResources: vi.fn()
+    });
+    createEffect(connection.session, ({ mode }) => connection.connect(document.createElement('canvas'), mode));
+
+    return {
+      connection,
+      rpc,
+      download: () => rpc.request('export', (requestId) => connection.post({ type: 'download', requestId }))
+    };
+  });
+  flush();
+  return mounted;
+}
+
+function fakeTransport(init: EngineInit, handlers: EngineHandlers) {
+  return { init, handlers, post: vi.fn<PaintTransport['post']>(() => ok()), close: vi.fn() };
+}
