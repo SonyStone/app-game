@@ -35,9 +35,6 @@ export function readNativePreset<T extends BrushPreset>(
   return { ...preset, nativeDocument: text, settings: resolved.settings };
 }
 
-/** Historical entry point for reading a native round preset. */
-export const readRoundPreset = readNativePreset;
-
 /** Serializes saved groups while preserving opaque fields and exact JSON numbers from imported files. */
 export function nativePresetText(preset: BrushPreset, resources?: BrushDocument['resources']): string {
   const kept = preset.paintbrush;

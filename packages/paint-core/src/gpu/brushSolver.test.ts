@@ -61,6 +61,20 @@ it('serves round strokes while another factory compiles and releases a late resu
   expect(solver.destroy).toHaveBeenCalledOnce();
 });
 
+it('retries a background factory at the next contact after its compilation failed', async () => {
+  const solver = { prepare: vi.fn(), bytes: () => 0, destroy: vi.fn() };
+  const ribbon = vi
+    .fn<() => Promise<typeof solver>>()
+    .mockRejectedValueOnce(new Error('pipeline failed'))
+    .mockResolvedValueOnce(solver);
+  const registry = await createBrushSolverRegistry({ ribbon }, (factory) => factory(), () => true);
+
+  await expect(registry.get('ribbon')).rejects.toThrow('pipeline failed');
+  await expect(registry.get('ribbon')).resolves.toBe(solver);
+  expect(ribbon).toHaveBeenCalledTimes(2);
+  registry.destroy();
+});
+
 it('preserves the GPU error code and compiler diagnostic for a failed ribbon pipeline', async () => {
   const diagnostic = new Error('invalid ribbon shader');
   const root = {

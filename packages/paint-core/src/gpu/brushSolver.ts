@@ -151,15 +151,19 @@ export async function createBrushSolverRegistry<Factory>(
   sampling = all.find((solver) => solver.captureRegion);
 
   return {
-    /** The optional first-use factory lets an engine install its solver in a preview that never warmed it. */
+    /**
+     * The optional first-use factory lets an engine install its solver in a preview that never warmed it. A factory
+     * whose compilation failed is opened again, so the next contact retries and reports a persisting failure itself.
+     */
     get(id: string, fallback?: Factory) {
       const solver = instances.get(id) ?? pending.get(id);
       if (solver) {
         return solver;
       }
 
-      if (fallback) {
-        return open(id, fallback);
+      const factory = Object.hasOwn(factories, id) ? factories[id] : fallback;
+      if (factory) {
+        return open(id, factory);
       }
 
       throw new Error(`Brush solver "${id}" is not registered.`);
@@ -200,8 +204,12 @@ export async function createBrushSolverRegistry<Factory>(
         return solver;
       });
     pending.set(id, task);
-    // An unused background pipeline can reject before the first stroke observes its failure.
-    void task.catch(() => {});
+    // An unused background pipeline can reject before the first stroke observes its failure; forget it to retry later.
+    void task.catch(() => {
+      if (pending.get(id) === task) {
+        pending.delete(id);
+      }
+    });
     return task;
   }
 
