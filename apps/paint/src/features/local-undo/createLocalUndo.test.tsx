@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { StateEvent } from '@app-game/paint-core/protocol';
 import { render } from '@solidjs/web';
 import { ok } from 'neverthrow';
 import { createSignal, flush } from 'solid-js';
@@ -81,6 +82,36 @@ it('sends a brush stroke in parts that continue each other, erasing with Alt', a
   expect(localUndo.gesture()).toBeUndefined();
 });
 
+it('closes the UI when the engine transaction ends or is replaced without a revision change', async () => {
+  const { localUndo, sent, setTransaction } = mount(7);
+  localUndo.update({ mode: 'tap' });
+  localUndo.canvasAction.run({ x: 5, y: 5 }, contact);
+  await settle();
+  expect(localUndo.open()).toBe(true);
+  expect(localUndo.shown()).toBeDefined();
+  const countAfterOpen = sent().length;
+
+  // Engine rolls back the preview without bumping revision.
+  setTransaction(undefined);
+  await settle();
+  expect(localUndo.open()).toBe(false);
+  expect(localUndo.shown()).toBeUndefined();
+  expect(sent()).toHaveLength(countAfterOpen);
+
+  // Opening a new session and replacing its edit transaction directly also closes it without sending cancel.
+  localUndo.canvasAction.run({ x: 8, y: 8 }, contact);
+  await settle();
+  expect(localUndo.open()).toBe(true);
+  expect(localUndo.shown()).toBeDefined();
+  const countAfterReopen = sent().length;
+
+  setTransaction({ opId: 99, kind: 'stroke' });
+  await settle();
+  expect(localUndo.open()).toBe(false);
+  expect(localUndo.shown()).toBeUndefined();
+  expect(sent()).toHaveLength(countAfterReopen);
+});
+
 /**
  * Mounts a local undo whose engine replies to every marking command with a region of three steps at document revision
  * 7, while the editor has heard of `revision` so far.
@@ -88,12 +119,21 @@ it('sends a brush stroke in parts that continue each other, erasing with Alt', a
 function mount(revision = 7) {
   const [active, setActive] = createSignal(true);
   const [documentRevision, setRevision] = createSignal(revision);
+  const [transaction, setTransaction] = createSignal<StateEvent['transaction']>(undefined, {
+    equals: (a, b) => a === b || (!!a && !!b && a.opId === b.opId && a.kind === b.kind)
+  });
+  let nextOpId = 1;
   const commands: LocalUndoCommand[] = [];
   const run = vi.fn(async (command: { command: unknown }) => {
     const sent = command.command as LocalUndoCommand;
     commands.push(sent);
     if (sent.type === 'apply' || sent.type === 'cancel') {
+      setTransaction(undefined);
       return ok(undefined);
+    }
+
+    if (transaction()?.kind !== 'edit') {
+      setTransaction({ opId: nextOpId++, kind: 'edit' });
     }
 
     const reply: LocalUndoReply = {
@@ -114,12 +154,13 @@ function mount(revision = 7) {
       run,
       canStart: () => true,
       revision: documentRevision,
+      transaction,
       onError: () => {}
     });
     return <div />;
   }, host);
   flush();
-  return { localUndo, sent: () => commands, setActive, setRevision };
+  return { localUndo, sent: () => commands, setActive, setRevision, setTransaction };
 }
 
 /** Lets queued commands and their replies run, then flushes Solid. */

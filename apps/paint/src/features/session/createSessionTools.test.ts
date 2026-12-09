@@ -1,0 +1,162 @@
+// @vitest-environment jsdom
+import { createDocument } from '@app-game/paint-core/document';
+import { ok } from 'neverthrow';
+import { createRoot, createSignal, flush } from 'solid-js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createBrushTools } from '../brush';
+import { createBrushLibrary } from '../brush-library';
+import { createSessionTools } from './createSessionTools';
+
+let dispose: (() => void) | undefined;
+afterEach(() => {
+  dispose?.();
+  dispose = undefined;
+  localStorage.clear();
+});
+
+function setup() {
+  const [selected, setSelected] = createSignal(false);
+  const [transformActive, setTransformActive] = createSignal(false);
+  const [selectionTool, setSelectionTool] = createSignal<'lasso' | 'polygon' | 'rectangle' | 'ellipse' | 'wand'>(
+    'lasso'
+  );
+  const cancelSelection = vi.fn();
+  const startTransform = vi.fn(async () => {
+    setTransformActive(true);
+  });
+  const endTransform = vi.fn(async () => {
+    setTransformActive(false);
+  });
+  const openWindow = vi.fn();
+  const edit = vi.fn();
+  const onError = vi.fn();
+  const documentState = createDocument().state();
+
+  const { library, tools, sessionTools } = createRoot((stop) => {
+    dispose = stop;
+    const library = createBrushLibrary({ onError });
+    const tools = createBrushTools({ library });
+    const sessionTools = createSessionTools({
+      engine: {
+        canEdit: () => true,
+        isDrawing: () => false,
+        isCommandBusy: () => false,
+        putResources: async () => ok(undefined),
+        runBrushCommand: async () => ok(undefined),
+        pickColor: async () => ok({ color: '#112233' }),
+        state: () => documentState
+      },
+      camera: {
+        camera: () => ({ x: 0, y: 0, zoom: 2, angle: 0, mirrored: false }),
+        current: () => ({ x: 0, y: 0, zoom: 2, angle: 0, mirrored: false })
+      },
+      size: () => ({ width: 800, height: 600 }),
+      cursor: () => undefined,
+      visibleArea: () => ({ left: 0, top: 0, width: 800, height: 600 }),
+      selection: {
+        isBusy: () => false,
+        selected,
+        tool: selectionTool,
+        setTool: (next) => {
+          setSelectionTool(next);
+        },
+        cancel: cancelSelection
+      },
+      transform: {
+        active: transformActive,
+        start: startTransform,
+        end: endTransform
+      },
+      localUndo: {
+        settings: () => ({ mode: 'brush' as const, area: 'new' as const, size: 80, hardness: 0.5 })
+      },
+      windows: { open: openWindow },
+      library,
+      tools,
+      edit,
+      onError
+    });
+    return { library, tools, sessionTools };
+  });
+
+  flush();
+  return {
+    library,
+    tools,
+    sessionTools,
+    setSelected,
+    setTransformActive,
+    cancelSelection,
+    startTransform,
+    endTransform,
+    openWindow
+  };
+}
+
+describe('createSessionTools', () => {
+  it('refuses fill/gradient without a selection and leaves them for lasso when the selection clears', () => {
+    const { tools, sessionTools, setSelected } = setup();
+
+    sessionTools.chooseTool('fill');
+    flush();
+    expect(tools.tool()).toBe('brush');
+
+    expect(sessionTools.toggleTool('fill')).toBe(false);
+    flush();
+    expect(tools.tool()).toBe('lasso');
+
+    setSelected(true);
+    flush();
+    expect(sessionTools.toggleTool('fill')).toBe(true);
+    flush();
+    expect(tools.tool()).toBe('fill');
+    expect(sessionTools.selectionTool()).toBe('fill');
+
+    // Clearing the selection returns fill/gradient to lasso.
+    setSelected(false);
+    flush();
+    expect(tools.tool()).toBe('lasso');
+  });
+
+  it('ends an active transform when switching tools and cancels armed pickers', () => {
+    const { tools, sessionTools, setTransformActive, endTransform, cancelSelection } = setup();
+
+    setTransformActive(true);
+    sessionTools.colorPicker.arm();
+    flush();
+
+    sessionTools.chooseTool('eraser');
+    flush();
+
+    expect(endTransform).toHaveBeenCalledTimes(1);
+    expect(cancelSelection).toHaveBeenCalledTimes(1);
+    expect(sessionTools.colorPicker.armed()).toBe(false);
+    expect(tools.tool()).toBe('eraser');
+  });
+
+  it('switches from eraser to brush on setColor, keeps fill/gradient on loadColor, and opens local-undo window', () => {
+    const { tools, sessionTools, setSelected, openWindow } = setup();
+
+    sessionTools.chooseTool('eraser');
+    flush();
+    sessionTools.setColor('#ff0000');
+    flush();
+    expect(tools.tool()).toBe('brush');
+    expect(tools.brush().color).toBe('#ff0000');
+
+    setSelected(true);
+    flush();
+    sessionTools.chooseTool('gradient');
+    flush();
+    sessionTools.loadColor('#00ff00');
+    flush();
+    expect(tools.tool()).toBe('gradient');
+    expect(tools.brush().color).toBe('#00ff00');
+
+    sessionTools.chooseLocalUndo();
+    flush();
+    expect(tools.tool()).toBe('local-undo');
+    expect(openWindow).toHaveBeenCalledWith('local-undo');
+    expect(sessionTools.masksWithBrush()).toBe(true);
+  });
+});

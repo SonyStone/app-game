@@ -4,7 +4,7 @@ import { err, ok, type Result } from 'neverthrow';
 import { createRoot, createSignal, flush } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { engineError, type PaintError } from '../../shared/errors';
-import { firstCanvasAction } from '../canvas/firstCanvasAction';
+import { createCanvasInteractionRouter } from '../canvas/canvasInteractionRouter';
 import { createCanvasColorPicker } from './createCanvasColorPicker';
 
 let dispose: (() => void) | undefined;
@@ -107,7 +107,10 @@ it('keeps the sampling settings across editors', () => {
 it('runs the first canvas action enabled at contact, and gives it the drag and release', () => {
   const mixer = { enabled: vi.fn(() => false), run: vi.fn() };
   const picker = { enabled: vi.fn(() => true), run: vi.fn(), move: vi.fn(), end: vi.fn() };
-  const action = firstCanvasAction(mixer, picker);
+  const action = createCanvasInteractionRouter([
+    { id: 'mixer', priority: 'mixer pick wins over color picker', action: mixer },
+    { id: 'color-picker', action: picker }
+  ]);
   expect(action.enabled({ altKey: true, pointerType: 'pen' })).toBe(true);
   const contact = { pressure: 0.5, altKey: true, shiftKey: false };
   action.run({ x: 1, y: 2 }, contact);
