@@ -75,7 +75,7 @@ export function createBrushTools(options: {
   let lastBrush: { state: ToolState; brush: Brush } | undefined;
   /** The brush as last written, one object per tool state. */
   const currentBrush = () => {
-    const current = currentState();
+    const current = untrack(currentState);
     if (lastBrush?.state !== current) {
       lastBrush = { state: current, brush: toolBrush(current, current.slot) };
     }
@@ -105,9 +105,12 @@ export function createBrushTools(options: {
      * chosen again, even within one turn, is told from one never left. Reactive; see `currentSelection`.
      */
     selection,
-    /** `selection` as last written, this turn's changes included; not reactive. */
-    currentSelection,
-    /** `brush` as last written, this turn's changes included; one object until the tool state changes. Not reactive. */
+    /** `selection` as last written, this turn's changes included; not reactive, even read in a tracking scope. */
+    currentSelection: () => untrack(currentSelection),
+    /**
+     * `brush` as last written, this turn's changes included; one object until the tool state changes. Not reactive,
+     * even read in a tracking scope.
+     */
     currentBrush,
     /**
      * The write ledger of `brush`'s fields: every change of a field of the brush, whoever makes it, is recorded under

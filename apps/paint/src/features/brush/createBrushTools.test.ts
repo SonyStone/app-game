@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createStrokeSampler, defaultBrush, type Brush } from '@app-game/paint-core/brush';
 import 'fake-indexeddb/auto';
-import { createRoot, flush } from 'solid-js';
+import { createEffect, createRoot, flush } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   createBrushLibrary,
@@ -191,6 +191,40 @@ it('remembers changes per preset until they are reset or saved', async () => {
   expect(tools.preset()).toBe('builtin:soft-round');
   // A deleted preset's writes go with it.
   expect(tools.writes.latest(saved.id)).toBe(0);
+});
+
+it('reads the current selection and brush without subscribing, and notifies every write through the ledger', async () => {
+  const { tools, library } = await setup();
+  const pencil = library.add(roundPreset('Pencil', 6));
+  const runs = { current: 0, version: 0 };
+  createRoot((dispose) => {
+    disposers.push(dispose);
+    createEffect(
+      () => [tools.currentSelection(), tools.currentBrush()],
+      () => {
+        runs.current++;
+      }
+    );
+    createEffect(tools.writes.version, () => {
+      runs.version++;
+    });
+  });
+  flush();
+  const initial = { ...runs };
+
+  tools.updateBrush({ size: 31 });
+  tools.selectPreset(pencil.id, 'brush');
+  flush();
+  expect(tools.selection().generation).toBe(1);
+  expect(runs.current).toBe(initial.current);
+  expect(runs.version).toBe(initial.version + 1);
+
+  // A size set to the one the brush has is a write all the same: the brush keeps its values, the ledger changes.
+  const size = tools.currentBrush().size;
+  tools.updateBrush({ size });
+  flush();
+  expect(tools.brush().size).toBe(size);
+  expect(runs.version).toBe(initial.version + 2);
 });
 
 it('shows a preset as it draws now, edits not yet saved included, and marks it modified until saved', async () => {

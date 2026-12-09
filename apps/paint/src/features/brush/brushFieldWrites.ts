@@ -1,5 +1,6 @@
 import type { Brush } from '@app-game/paint-core/brush';
 import type { StrokeSettings } from '@app-game/paint-core/strokeSettings';
+import { createSignal } from 'solid-js';
 
 /**
  * Paint's own brush settings as separate fields, the stroke's member by member: what the board and the brush studio
@@ -53,13 +54,19 @@ export function changedBrushFields(before: Brush, after: Brush): BrushFieldPath[
  * The write ledger of brush fields: every write, by the board, the studio or anything else, takes the next number of
  * one increasing sequence, recorded per preset for each field it changes. The latest writer of a field is the one whose
  * number `last` still gives; an edit published later than it was written keeps only the fields it is still the latest
- * writer of. Not reactive.
+ * writer of. `last` and `latest` are not reactive; `version` is.
  */
 export function createBrushFieldWrites() {
   let sequence = 0;
   const presets = new Map<string, { latest: number; fields: Map<BrushFieldPath, number> }>();
+  const [version, setVersion] = createSignal(0, { ownedWrite: true });
 
   return {
+    /**
+     * Changes with every write recorded and every preset forgotten, for readers that decide by `last` or `latest`: a
+     * write that keeps the brush's values notifies nobody through the brush. Reactive.
+     */
+    version,
     /** The number of the latest write of the field `path` of preset `id`; 0 before any. */
     last(id: string, path: BrushFieldPath) {
       return presets.get(id)?.fields.get(path) ?? 0;
@@ -84,11 +91,14 @@ export function createBrushFieldWrites() {
         preset.fields.set(path, sequence);
       }
 
+      setVersion((value) => value + 1);
       return sequence;
     },
     /** Drops the writes of preset `id`, as when it is deleted. */
     forget(id: string) {
-      presets.delete(id);
+      if (presets.delete(id)) {
+        setVersion((value) => value + 1);
+      }
     }
   };
 }

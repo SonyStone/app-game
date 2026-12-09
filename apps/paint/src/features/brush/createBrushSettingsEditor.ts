@@ -64,7 +64,14 @@ export function createBrushSettingsEditor(session: Pick<BrushStudioSession, 'too
   const live = createMemo(brush, { equals: sameSettings });
   const [pending, setPending, currentPending] = createImmediateSignal<Pending | undefined>(undefined);
   const [editError, setEditError] = createSignal('');
-  const text = createMemo(() => echoText(tools.selection(), live(), pending()), { lazy: true });
+  const text = createMemo(
+    () => {
+      // The echo decides by the ledger, which a write keeping the brush's values changes without changing `live`.
+      tools.writes.version();
+      return echoText(tools.selection(), live(), pending());
+    },
+    { lazy: true }
+  );
   const view = createMemo(
     () => {
       const current = text();
@@ -101,6 +108,7 @@ export function createBrushSettingsEditor(session: Pick<BrushStudioSession, 'too
       tools.selection();
       live();
       pending();
+      tools.writes.version();
       tools.documentText(untrack(preset));
       return latestView();
     },
@@ -168,8 +176,9 @@ export function createBrushSettingsEditor(session: Pick<BrushStudioSession, 'too
    * Saves the brush as edited, once the edit still resolving has been published, as a new preset named `name`
    * (`savePresetAsStored`), which its tool then uses. The preset it came from, `checkpoint`'s, gets back the document
    * edit and the changes it had at `checkpoint`, so the edits saved into the copy do not stay on it. Resolves whether
-   * the copy was saved: a failed edit, another preset chosen meanwhile, or a refused write saves nothing, changes
-   * nothing, and shows why in `editError`.
+   * the copy was saved: a failed edit or a refused write saves nothing, changes nothing, and shows why in `editError`;
+   * so does another preset or selection generation chosen meanwhile, this turn's choice and a reset included, without
+   * an error: the checkpoint is not that selection's.
    */
   async function saveAs(name: string, checkpoint: Checkpoint) {
     let waited: Promise<BrushEdit>;
@@ -179,11 +188,11 @@ export function createBrushSettingsEditor(session: Pick<BrushStudioSession, 'too
       edited = await waited;
     } while (waited !== resolving);
 
-    const source = preset();
-    if (edited.status === 'failed' || source !== checkpoint.preset) {
+    if (edited.status === 'failed' || !sameSelection(checkpoint.selection, tools.currentSelection())) {
       return false;
     }
 
+    const source = checkpoint.preset;
     const saved = await tools.savePresetAsStored(name);
     if (saved.isErr()) {
       setEditError(saved.error.message);
@@ -247,6 +256,7 @@ export function createBrushSettingsEditor(session: Pick<BrushStudioSession, 'too
       selection,
       edit,
       host,
+      tools.writes.latest(selection.preset),
       tools.documentEdit(selection.preset),
       library.find(selection.preset)?.abrDocument
     ];
