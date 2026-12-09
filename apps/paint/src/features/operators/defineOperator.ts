@@ -1,3 +1,4 @@
+import type { OperationSettlement } from '@app-game/paint-core/operations/document';
 import type { z } from 'zod';
 
 /**
@@ -29,6 +30,16 @@ export type OperatorDefinition<
 
 type OperatorParams<Schema> = Schema extends z.ZodType ? z.output<Schema> : void;
 
+/** A document operator returns its settlement without the dispatcher-owned request ID. */
+export function defineDocumentOperator<Context>() {
+  return <Schema extends z.ZodType | undefined = undefined>(
+    definition: Omit<OperatorDefinition<Context, Schema>, 'run'> & {
+      run: (ctx: Context, params: OperatorParams<Schema>, requestId: string) =>
+        OperationSettlement | Promise<OperationSettlement>;
+    }
+  ) => ({ ...definition, correlated: true as const });
+}
+
 /** Erased operator definition stored in a registry. */
 export type AnyOperator<Context = unknown> = {
   readonly id: string;
@@ -37,8 +48,10 @@ export type AnyOperator<Context = unknown> = {
   readonly description?: string;
   readonly params?: z.ZodType;
   readonly when?: (ctx: Context, params: never) => boolean;
-  readonly run: (ctx: Context, params: never) => unknown;
-};
+} & (
+  | { readonly correlated?: never; readonly run: (ctx: Context, params: never) => unknown }
+  | { readonly correlated: true; readonly run: (ctx: Context, params: never, requestId: string) => unknown }
+);
 
 /** Defines a typed operator whose `run` parameter type is inferred from its Zod `params` schema. */
 export function defineOperator<

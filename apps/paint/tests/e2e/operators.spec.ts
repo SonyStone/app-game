@@ -69,7 +69,7 @@ test('operator debug bridge lists operators, validates params, switches tools, a
   expect(canUndoAfterDraw).toBe(true);
 
   const undoResult = await page.evaluate(() => window.__paintDebug!.dispatch('history.undo'));
-  expect(undoResult).toEqual({ status: 'ok' });
+  expect(undoResult).toMatchObject({ status: 'committed', requestId: expect.any(String) });
   await paint.waitSettled();
   const undoneHash = await page.evaluate(() => window.__paintDebug!.getDocumentHash());
   expect(undoneHash).toBe(baselineHash);
@@ -80,7 +80,7 @@ test('operator debug bridge lists operators, validates params, switches tools, a
       ['tool.choose', 'debug', 'ok'],
       ['tool.choose', 'debug', 'invalid-params'],
       ['no.such.operator', 'debug', 'unknown-operator'],
-      ['history.undo', 'debug', 'ok']
+      ['history.undo', 'debug', 'committed']
     ])
   );
 
@@ -118,4 +118,69 @@ test('debug import reports a corrupt drawing as failed', async ({ paint }) => {
 
   await paint.waitSettled();
   expect(await page.evaluate(() => window.__paintDebug!.getDocumentHash())).toBe(baseline);
+});
+
+
+test('settles queued opacity writes against the captured layer and reports a rejected mutation', async ({ paint }) => {
+  const { page } = paint;
+  const initial = await paint.goto();
+  const first = initial.activeId;
+  const second = await page.evaluate(async () => {
+    const debug = window.__paintDebug!;
+    await debug.dispatch('layer.action', { type: 'add' });
+    return debug.getState().activeId;
+  });
+  expect(second).not.toBe(first);
+
+  // Attempt to move the active layer selection away from the transform's target.
+  const blockedSelection = await page.evaluate(async (id) => {
+    const debug = window.__paintDebug!;
+    const { width, height } = debug.getState().canvas;
+    await debug.synthStroke({ points: [
+      { x: width / 2 - 25, y: height / 2, time: 0, pressure: 1 },
+      { x: width / 2 + 25, y: height / 2, time: 60, pressure: 1 }
+    ] });
+    await debug.waitSettled({ persisted: false });
+    await debug.dispatch('transform.toggle');
+    const outcome = await debug.dispatch('layer.action', { type: 'select', id });
+    const activeId = debug.getState().activeId;
+    const undo = await debug.dispatch('history.undo');
+    return { outcome, activeId, undo };
+  }, first);
+  expect(blockedSelection).toMatchObject({
+    outcome: { status: 'refused', reason: expect.stringContaining('transform') },
+    activeId: second, undo: { status: 'rolled-back' }
+  });
+
+  const updates = await page.evaluate(async (first) => {
+    const debug = window.__paintDebug!;
+    const key = `layer[${first}].opacity`;
+    const changed = await debug.setProperty(key, 0.4);
+    const unchanged = await debug.setProperty(key, 0.4);
+    const beforeDelete = debug.getState();
+    const deleted = debug.dispatch('layer.action', { type: 'delete', id: first });
+    const stale = debug.setProperty(key, 0.2);
+    const [deletion, missing] = await Promise.all([deleted, stale]);
+    return { changed, unchanged, beforeDelete, deletion, missing, afterDelete: debug.getState() };
+  }, first);
+  expect(updates.changed).toMatchObject({ status: 'committed', requestId: expect.any(String) });
+  expect(updates.unchanged).toMatchObject({ status: 'noop', requestId: expect.any(String) });
+  expect(updates.beforeDelete).toMatchObject({
+    activeId: second, layers: [{ id: first, opacity: 0.4 }, { id: second, opacity: 1 }]
+  });
+  expect(updates.deletion).toMatchObject({ status: 'committed' });
+  expect(updates.missing).toMatchObject({ status: 'refused', reason: `Layer ${first} does not exist.` });
+  expect(updates.afterDelete.layers).toMatchObject([{ id: second, opacity: 1 }]);
+
+  paint.expectErrors([{ message: 'Only a folder can be Pass Through.' }]);
+  const rejected = await page.evaluate(async (id) => {
+    const debug = window.__paintDebug!;
+    const before = debug.getState().revision;
+    const outcome = await debug.dispatch('layer.action', { type: 'update', id, patch: { opacity: 0.2, blend: 'pass-through' } });
+    return { before, outcome, after: debug.getState().revision };
+  }, second);
+  expect(rejected.outcome).toMatchObject({
+    status: 'rolled-back', requestId: expect.any(String), reason: 'Only a folder can be Pass Through.'
+  });
+  expect(rejected.after).toBe(rejected.before);
 });

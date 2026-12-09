@@ -128,7 +128,7 @@ test('MCP server drives the live editor through the dev bridge', async ({ paint,
       finalRgba: [expect.any(Number), expect.any(Number), expect.any(Number), expect.any(Number)]
     });
 
-    expect(await mcp.call('paint_dispatch', { id: 'history.undo' })).toEqual({ status: 'ok' });
+    expect(await mcp.call('paint_dispatch', { id: 'history.undo' })).toMatchObject({ status: 'committed', requestId: expect.any(String) });
     await mcp.call('paint_wait_settled');
     expect(await mcp.call('paint_document_hash')).toBe(baseline);
 
@@ -140,7 +140,7 @@ test('MCP server drives the live editor through the dev bridge', async ({ paint,
       path: testInfo.outputPath('mcp.paint-intents.json')
     });
     expect(tape.inputs).toBeGreaterThan(0);
-    expect(await mcp.call('paint_dispatch', { id: 'history.undo' })).toEqual({ status: 'ok' });
+    expect(await mcp.call('paint_dispatch', { id: 'history.undo' })).toMatchObject({ status: 'committed', requestId: expect.any(String) });
     const replay = await mcp.call<{ documentHash: string }>('paint_replay', { path: tape.path });
     expect(replay.documentHash).toBe(painted);
     expect(await mcp.call('paint_document_hash')).toBe(baseline);
@@ -176,22 +176,28 @@ test('MCP lists the introspected operators and round-trips live properties throu
     expect(await list({ layerId, keys: ['brush.size', key] })).toEqual([layer.find((entry) => entry.key === key)]);
 
     expect(await mcp.toolResult('paint_set_property', { key, value: -1 })).toMatchObject({
-      isError: true, value: { status: 'invalid-params', id: 'layer.action' }
+      isError: true, value: { status: 'refused', requestId: expect.any(String) }
     });
     expect(await mcp.toolResult('paint_set_property', { key: 'view.zoom', value: 2 })).toMatchObject({
       isError: true, value: { status: 'disabled', id: 'view.zoom' }
     });
     expect(await mcp.call('paint_set_property', { key: 'brush.size', value: 37 })).toMatchObject({ status: 'ok' });
-    expect(await mcp.call('paint_set_property', { key, value: 0.437 })).toMatchObject({ status: 'ok' });
+    const write = await mcp.call<{ requestId: string }>('paint_set_property', { key, value: 0.437 });
+    expect(write).toMatchObject({ status: 'committed', requestId: expect.any(String) });
     await mcp.call('paint_wait_settled');
     expect(await list({ keys: ['brush.size', key] })).toMatchObject([
       { key: 'brush.size', value: 37 }, { key, value: 0.437, scope: { kind: 'layerId', layerId } }
     ]);
 
-    expect(await mcp.call('paint_set_property', { key, value: 0.437 })).toEqual({ status: 'ok', changed: false });
+    const unchanged = await mcp.call('paint_set_property', { key, value: 0.437 });
+    expect(unchanged).toMatchObject({ status: 'noop', requestId: expect.any(String) });
     const trace = await mcp.call<PaintTrace>('paint_trace');
     expect(trace.operators.filter(({ id, params }) => id === 'layer.action' && (params as { type?: string })?.type === 'update'))
-      .toMatchObject([{ id: 'layer.action', source: 'debug', status: 'ok', params: { type: 'update', id: layerId, patch: { opacity: 0.437 } } }]);
+      .toMatchObject([
+        { id: 'layer.action', source: 'debug', status: 'committed', requestId: write.requestId,
+          params: { type: 'update', id: layerId, patch: { opacity: 0.437 } } },
+        { id: 'layer.action', source: 'debug', status: 'noop' }
+      ]);
     expect(trace.operators).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'brush.setSize', source: 'debug', status: 'ok', params: { size: 37 } })
     ]));
@@ -204,7 +210,7 @@ test('MCP lists the introspected operators and round-trips live properties throu
     expect(await list({ layerId })).toEqual([]);
     expect(await list({ keys: [key] })).toEqual([]);
     expect(await mcp.toolResult('paint_set_property', { key, value: 0.5 })).toMatchObject({
-      isError: true, value: { status: 'invalid-params', id: key }
+      isError: true, value: { status: 'refused', reason: `Layer ${layerId} does not exist.`, requestId: expect.any(String) }
     });
     await paint.assertNoUnexpectedErrors();
   } finally {

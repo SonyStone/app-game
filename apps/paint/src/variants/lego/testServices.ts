@@ -1,3 +1,4 @@
+import { documentOperations } from '@app-game/paint-core/operations/document';
 import type { BrushResource } from '@app-game/abr-paint/resources';
 import type { Brush } from '@app-game/paint-core/brush';
 import { defaultBrush } from '@app-game/paint-core/brush';
@@ -228,7 +229,21 @@ export function createTestServices() {
     loadColor: (color: string) => spies.setColor(color),
     setColor: (color: string) => spies.setColor(color),
     toggleTool: () => spies.toggleTool(),
-    undo: () => spies.undo(),
+    async operate(operation) {
+      switch (operation.id) {
+        case documentOperations.undo.id:
+          spies.undo();
+          break;
+        case documentOperations.layer.id:
+          spies.layerAction(operation.params);
+          break;
+        case documentOperations.opacity.id:
+          spies.layerAction({ type: 'update', id: operation.params.id, patch: { opacity: operation.params.opacity } });
+          break;
+      }
+
+      return { status: 'committed' };
+    },
     redo: () => spies.redo(),
     selectionTool: () => undefined
   } satisfies PaintOperatorSession;

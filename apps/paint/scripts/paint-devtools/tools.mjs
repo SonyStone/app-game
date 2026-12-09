@@ -28,7 +28,7 @@ export class DevtoolsActionError extends Error {
    * @param {Record<string, unknown> & { error?: { message: string } }} outcome
    */
   constructor(outcome) {
-    const message = outcome.error?.message ?? outcome.message ?? outcome.status ?? 'failed';
+    const message = outcome.error?.message ?? outcome.reason ?? outcome.message ?? outcome.status ?? 'failed';
     super(message);
     this.name = 'DevtoolsActionError';
     this.outcome = outcome;
@@ -389,7 +389,7 @@ function readPixelsSchema() {
 /** @param {unknown} value */
 function requireOperatorSuccess(value) {
   if (value && typeof value === 'object' && !Array.isArray(value) && 'status' in value) {
-    if (value.status === 'unknown-operator' || value.status === 'invalid-params' || value.status === 'disabled' || value.status === 'failed') {
+    if (value.status === 'unknown-operator' || value.status === 'invalid-params' || value.status === 'disabled' || value.status === 'failed' || value.status === 'refused') {
       throw new DevtoolsActionError(/** @type {Record<string, unknown>} */ (value));
     }
   }

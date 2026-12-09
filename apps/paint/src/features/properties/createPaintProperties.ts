@@ -1,3 +1,4 @@
+import { documentOperations } from '@app-game/paint-core/operations/document';
 import type { Brush } from '@app-game/paint-core/brush';
 import type { Camera, Point } from '@app-game/paint-core/camera';
 import { paintSymmetrySchema, type PaintSymmetry } from '@app-game/paint-core/symmetry';
@@ -95,6 +96,13 @@ export function createPaintProperties(owners: PaintPropertyOwners, layers: Layer
     },
     /** Validates a value from outside the UI and returns the same write intent a bound control would send. */
     prepareWrite(key: string, value: unknown): PropertyWrite {
+      const [, id] = /^layer\[(.*)\]\.opacity$/s.exec(key) ?? [];
+      if (id !== undefined) {
+        return { status: 'dispatch', id: documentOperations.layer.id, params: {
+          type: 'update', id, patch: { opacity: value }
+        } };
+      }
+
       return find(key)?.prepareWrite(value) ?? { status: 'invalid-params', id: key, message: `Unknown property "${key}".` };
     }
   };

@@ -25,6 +25,8 @@ export type PaintTraceOperator = {
   id: string;
   source?: string;
   status: DispatchResult['status'];
+  requestId?: string;
+  reason?: string;
   params?: TraceValue;
   message?: string;
 };
@@ -202,6 +204,8 @@ export function createPaintTrace(capacity = 500, breadcrumbs = false) {
         id: event.id,
         ...(event.source !== undefined ? { source: event.source } : {}),
         status: event.outcome.status,
+        ...('requestId' in event.outcome ? { requestId: event.outcome.requestId } : {}),
+        ...('reason' in event.outcome ? { reason: event.outcome.reason } : {}),
         ...(event.params !== undefined ? { params: summarize(event.params, 3) } : {}),
         ...('message' in event.outcome ? { message: event.outcome.message } : {})
       });

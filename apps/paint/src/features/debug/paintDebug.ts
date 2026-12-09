@@ -29,7 +29,7 @@ import type { createPaintTrace, PaintTrace, PaintTraceError } from './paintTrace
 
 /**
  * Cloneable dispatch outcome returned by `PaintDebugApi.dispatch`. `setProperty` adds `changed: false` for a value
- * the property already holds, which runs no operator.
+ * an unmigrated property already holds, which runs no operator. Correlated operations return a request ID.
  */
 export type PaintDebugDispatchResult =
   | { status: 'ok'; value?: unknown; changed?: false }
@@ -103,8 +103,8 @@ export type PaintDebugApi = {
    */
   listProperties(filter?: PaintPropertyFilter): ReturnType<ReturnType<typeof createPaintProperties>['describe']>;
   /**
-   * Dispatches the property's setter operator. A write that changes nothing runs no operator and reports
-   * `changed: false`; a value the target refuses, such as Pass Through on a raster layer, reports `disabled` and why.
+   * Dispatches the property's setter operator. Opacity writes return the engine settlement, including no-ops.
+   * Other properties can return `changed: false` when unchanged or `disabled` with a refusal reason.
    */
   setProperty(key: string, value: unknown): Promise<PaintDebugDispatchResult>;
   /** Dispatches an operator by id with optional params and resolves to its cloneable outcome. */

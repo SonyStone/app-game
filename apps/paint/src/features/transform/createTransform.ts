@@ -167,8 +167,10 @@ export function createTransform(options: {
     reset() {
       change(initialBox);
     },
-    end: () => finish('end'),
-    cancel: () => finish('cancel'),
+    async end() { await finish('end'); },
+    async cancel() { await finish('cancel'); },
+    /** Cancels the transform and returns the engine reply to the operation dispatcher. */
+    cancelAndWait: (requestId?: string) => finish('cancel', requestId),
     /**
      * Canvas contact handler: while transforming, pen and mouse contacts on the canvas neither draw nor select. Off a
      * warp, as dragging inside it bends it, they move the whole warp.
@@ -242,27 +244,26 @@ export function createTransform(options: {
   }
 
   /** Waits for pending updates, then ends or cancels the session. */
-  async function finish(phase: 'end' | 'cancel') {
+  async function finish(phase: 'end' | 'cancel', requestId?: string) {
     const current = currentSession();
     if (!current) {
       return;
     }
 
     setSession(undefined);
-    const finishing = chain.then(() => send({ phase }));
+    const finishing = chain.then(() => send({ phase }, requestId));
     chain = finishing;
     const finished = await finishing;
-    if (isDisposed(owner)) {
-      return;
-    }
-
-    if (finished.isErr()) {
+    if (!isDisposed(owner) && finished.isErr()) {
       options.onError(finished.error);
     }
+
+    return finished;
   }
 
-  function send(command: TransformCommand) {
-    return options.run(transformEdit.command(command));
+  function send(command: TransformCommand, requestId?: string) {
+    const edit = transformEdit.command(command);
+    return options.run(requestId === undefined ? edit : { ...edit, requestId });
   }
 }
 

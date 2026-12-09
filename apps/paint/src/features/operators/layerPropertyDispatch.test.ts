@@ -8,51 +8,36 @@ import { createOperatorDispatcher, createOperatorRegistry, type OperatorDispatch
 import { dispatchPropertyWrite } from './dispatchPropertyWrite';
 import { createPaintOperators, type PaintOperatorSession } from './paintOperators';
 
-it('sends a layer property edit and the equal operator call through layer.action once, with one trace', async () => {
+it('dispatches the property handle and explicit operator to the same resolved opacity operation', async () => {
   await createRoot(async (dispose) => {
     try {
       const drawing = seededDocument(fourLayers);
       const [state] = createSignal(drawing.state());
       const ink = state().nodes.find((node) => node.name === 'Ink')!.id;
-      const edit = vi.fn();
+      const operate = vi.fn<PaintOperatorSession['operate']>(async () => ({ status: 'committed' }));
       const events: OperatorDispatchEvent[] = [];
       const dispatcher = createOperatorDispatcher(
-        { edit } as unknown as PaintOperatorSession,
+        { operate } as unknown as PaintOperatorSession,
         createOperatorRegistry(createPaintOperators())
       );
       dispatcher.observe((event) => events.push(event));
       const { opacity } = createLayerProperties({ state }).layer(ink);
 
-      // The control's path: the handle's command through the dispatcher.
-      await dispatchPropertyWrite(dispatcher, opacity, 0.5, 'part');
-      // The MCP and debug path: the same operator with the same input.
-      await dispatcher.dispatch(
-        'layer.action',
-        { type: 'update', id: ink, patch: { opacity: 0.5 } },
-        { source: 'debug' }
-      );
+      const part = await dispatchPropertyWrite(dispatcher, opacity, 0.5, 'part');
+      const debug = await dispatcher.dispatch('layer.setOpacity', { id: ink, opacity: 0.5 }, { source: 'debug' });
 
-      expect(edit.mock.calls).toEqual([
-        [{ type: 'layer', action: { type: 'update', id: ink, patch: { opacity: 0.5 } } }],
-        [{ type: 'layer', action: { type: 'update', id: ink, patch: { opacity: 0.5 } } }]
+      expect(part).toMatchObject({ status: 'committed', requestId: expect.any(String) });
+      expect(debug).toMatchObject({ status: 'committed', requestId: expect.any(String) });
+      expect(part).not.toEqual(debug);
+      const operation = { id: 'layer.setOpacity', params: { id: ink, opacity: 0.5 } };
+      expect(operate.mock.calls).toEqual([
+        [operation, part && 'requestId' in part && part.requestId],
+        [operation, 'requestId' in debug && debug.requestId]
       ]);
-      expect(events.map(({ id, params, outcome }) => ({ id, params, outcome }))).toEqual([
-        {
-          id: 'layer.action',
-          params: { type: 'update', id: ink, patch: { opacity: 0.5 } },
-          outcome: { status: 'ok', value: undefined }
-        },
-        {
-          id: 'layer.action',
-          params: { type: 'update', id: ink, patch: { opacity: 0.5 } },
-          outcome: { status: 'ok', value: undefined }
-        }
+      expect(events.map(({ source, outcome }) => ({ source, outcome }))).toEqual([
+        { source: 'part', outcome: part },
+        { source: 'debug', outcome: debug }
       ]);
-      expect(events.map((event) => event.source)).toEqual(['part', 'debug']);
-
-      // An edit that changes nothing reaches no operator at all.
-      expect(await dispatchPropertyWrite(dispatcher, opacity, 1, 'part')).toBeUndefined();
-      expect(edit).toHaveBeenCalledTimes(2);
     } finally {
       dispose();
     }
@@ -62,9 +47,9 @@ it('sends a layer property edit and the equal operator call through layer.action
 it('refuses a layer property value the operator schema does not accept', async () => {
   await createRoot(async (dispose) => {
     try {
-      const edit = vi.fn();
+      const operate = vi.fn();
       const dispatcher = createOperatorDispatcher(
-        { edit } as unknown as PaintOperatorSession,
+        { operate } as unknown as PaintOperatorSession,
         createOperatorRegistry(createPaintOperators()),
         { onError: () => {} }
       );
@@ -74,8 +59,8 @@ it('refuses a layer property value the operator schema does not accept', async (
         { source: 'debug' }
       );
 
-      expect(outcome.status).toBe('invalid-params');
-      expect(edit).not.toHaveBeenCalled();
+      expect(outcome).toMatchObject({ status: 'refused', requestId: expect.any(String) });
+      expect(operate).not.toHaveBeenCalled();
     } finally {
       dispose();
     }

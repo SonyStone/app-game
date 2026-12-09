@@ -1,3 +1,4 @@
+import { operationSettlementSchema, type OperationOutcome } from '@app-game/paint-core/operations/document';
 import { errorMessage } from '@app-game/solid-gpu/errors';
 import { createSignal, getOwner, onCleanup, untrack } from 'solid-js';
 import { z } from 'zod';
@@ -8,6 +9,7 @@ export type OperatorSource = 'shortcut' | 'part' | 'menu' | 'debug' | 'session' 
 
 /** Outcome of one operator dispatch. */
 export type DispatchResult<Value = unknown> =
+  | OperationOutcome
   | { readonly status: 'ok'; readonly value: Value }
   | { readonly status: 'unknown-operator'; readonly id: string }
   | { readonly status: 'invalid-params'; readonly id: string; readonly message: string }
@@ -196,6 +198,7 @@ export function createOperatorDispatcher<Context>(
     ): DispatchResult | Promise<DispatchResult> {
       const source = dispatchOptions?.source;
       let parsed: unknown;
+      let requestId: string | undefined;
       const finish = (outcome: DispatchResult) => {
         const event: OperatorDispatchEvent = { id, params: parsed, outcome, ...(source !== undefined ? { source } : {}) };
         for (const listener of [...listeners]) {
@@ -208,15 +211,29 @@ export function createOperatorDispatcher<Context>(
 
         return outcome;
       };
-      const succeed = (value: unknown) =>
-        finish(
-          value instanceof OperatorUnavailable
-            ? { status: 'disabled', id, message: value.message }
-            : { status: 'ok', value }
-        );
+      const refuse = (outcome: Extract<DispatchResult, { id: string }>) => {
+        if (requestId === undefined) {
+          return finish(outcome);
+        }
+
+        const reason = 'message' in outcome && outcome.message ? outcome.message : `Operator "${id}" is unavailable.`;
+        return finish({ status: 'refused', requestId, reason });
+      };
+      const succeed = (value: unknown) => {
+        if (requestId !== undefined) {
+          return finish({ ...operationSettlementSchema.parse(value), requestId });
+        }
+
+        return value instanceof OperatorUnavailable
+          ? refuse({ status: 'disabled', id, message: value.message })
+          : finish({ status: 'ok', value });
+      };
       const fail = (cause: unknown) => {
         reportError(cause);
-        return finish({ status: 'failed', id, message: errorMessage(cause) });
+        const reason = errorMessage(cause);
+        return requestId === undefined
+          ? finish({ status: 'failed', id, message: reason })
+          : finish({ status: 'rolled-back', requestId, reason });
       };
 
       try {
@@ -226,18 +243,21 @@ export function createOperatorDispatcher<Context>(
             return finish({ status: 'unknown-operator', id });
           }
 
+          requestId = operator.correlated ? crypto.randomUUID() : undefined;
           const validated = validateParams(operator, params);
           if (!validated.ok) {
-            return finish({ status: 'invalid-params', id, message: validated.message });
+            return refuse({ status: 'invalid-params', id, message: validated.message });
           }
 
           parsed = validated.value;
           if (operator.when && !operator.when(ctx, parsed as never)) {
-            return finish({ status: 'disabled', id });
+            return refuse({ status: 'disabled', id });
           }
 
-          const result = operator.run(ctx, parsed as never);
-          return isThenable(result) ? Promise.resolve(result).then(succeed, fail) : succeed(result);
+          const result = operator.correlated
+            ? operator.run(ctx, parsed as never, requestId!)
+            : operator.run(ctx, parsed as never);
+          return isThenable(result) ? Promise.resolve(result).then(succeed).catch(fail) : succeed(result);
         });
       } catch (cause) {
         return fail(cause);
