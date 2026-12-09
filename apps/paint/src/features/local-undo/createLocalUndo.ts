@@ -1,6 +1,6 @@
 import type { Point } from '@app-game/paint-core/camera';
 import type { CanvasContact } from '@app-game/paint-core/input';
-import type { PaintCommand } from '@app-game/paint-core/protocol';
+import type { PaintCommand, StateEvent } from '@app-game/paint-core/protocol';
 import type { StrokePoint } from '@app-game/paint-core/selectionMask';
 import type { Result } from 'neverthrow';
 import { createEffect, createSignal, getOwner, isDisposed, onCleanup, untrack } from 'solid-js';
@@ -31,6 +31,12 @@ export function createLocalUndo(options: {
   canStart: () => boolean;
   /** The document's revision as the engine reports it; see `DocumentEditContext.revision`. */
   revision: () => number;
+  /**
+   * The engine's active preview transaction, if any; see `PaintEngine.transaction`. When the session's `'edit'`
+   * transaction ends or is replaced without a document revision change (such as an engine-side rollback), the UI
+   * closes without sending a cancel command that could interrupt a newer operation.
+   */
+  transaction?: () => StateEvent['transaction'];
   onError: (error: PaintError) => void;
 }) {
   const owner = getOwner()!;
@@ -46,6 +52,8 @@ export function createLocalUndo(options: {
   let chain: Promise<unknown> = Promise.resolve();
   /** Counts sessions, so that replies of a closed session do not show. */
   let generation = 0;
+  /** Operation id of the engine `'edit'` transaction observed for the open session, if any. */
+  let sessionTransaction: number | undefined;
   /** The brush stroke in progress: dabs not sent yet, the last one sent, whether it erases and has ended. */
   let brushing: { pending: StrokePoint[]; last?: StrokePoint; erase: boolean; ended?: boolean } | undefined;
   let lassoing: { points: Point[]; mode: 'replace' | 'add' | 'subtract' } | undefined;
@@ -71,6 +79,28 @@ export function createLocalUndo(options: {
       send({ type: 'cancel' });
     }
   });
+  if (options.transaction) {
+    // An engine-side rollback can drop the preview without changing the document revision. Once this session's
+    // edit transaction has been observed, its end or replacement closes the UI without interrupting the newcomer.
+    createEffect(options.transaction, (transaction) => {
+      if (!untrack(currentOpen)) {
+        sessionTransaction = undefined;
+        return;
+      }
+
+      if (sessionTransaction === undefined) {
+        if (transaction?.kind === 'edit') {
+          sessionTransaction = transaction.opId;
+        }
+
+        return;
+      }
+
+      if (transaction?.kind !== 'edit' || transaction.opId !== sessionTransaction) {
+        close();
+      }
+    });
+  }
   onCleanup(() => {
     if (frame !== undefined) {
       cancelAnimationFrame(frame);
@@ -202,6 +232,7 @@ export function createLocalUndo(options: {
   /** Forgets the session in the editor; its later replies are dropped. */
   function close() {
     generation++;
+    sessionTransaction = undefined;
     brushing = undefined;
     lassoing = undefined;
     setGesture(undefined);

@@ -1,0 +1,197 @@
+import type { ViewSize, Point } from '@app-game/paint-core/camera';
+import type { Accessor } from 'solid-js';
+import type { createBrushTools } from '../brush';
+import type { createPaintCamera } from '../camera';
+import {
+  createCanvasInteractionRouter,
+  type CanvasAction,
+  type CanvasInput,
+  type CanvasInteractionRoute
+} from '../canvas';
+import type { createDeveloperSettings } from '../developer';
+import type { PaintEngine } from '../engine';
+import type { LocalUndo } from '../local-undo';
+import type { createPressureCalibration } from '../pressure-calibration';
+import type { Selection } from '../selection';
+import type { Transform } from '../transform';
+import type { DeviceGuards } from './createDeviceGuards';
+import type { EditGate } from './createEditGate';
+import type { SessionTools } from './createSessionTools';
+
+/**
+ * Builds the declarative canvas contact router for a Paint session.
+ *
+ * Priority rules (highest to lowest):
+ * 1. `color-picker` — Armed eyedropper or Alt/Option on color-painting tools samples color even while transforming or
+ *    over a hidden layer.
+ * 2. `transform` — An active transform consumes non-touch contacts (dragging outside a warp moves it) so tool actions,
+ *    Mixer loads and strokes cannot start mid-transform.
+ * 3. `hidden-layer` — Non-Alt brush/eraser contacts on a hidden layer or folder show a refusal notice instead of
+ *    silently dropping a stroke.
+ * 4. `mixer` — Mixer Brush Alt/Option or armed canvas-load samples paint into the reservoir. Color-painting tools
+ *    never enable it, so it cannot shadow the color picker.
+ * 5. `local-undo` — Active local-undo tool claims pen/mouse contacts for mask brushing, lassoing, or tapping ahead of
+ *    the fallback paint brush.
+ * 6. `fill` — Active fill tool claims non-Alt pen/mouse contacts for bucket fills.
+ * 7. `gradient` — Active gradient tool claims non-Alt pen/mouse contacts for gradient drags.
+ *
+ * Unmatched contacts fall through in `attachInput` to selection gestures (when `lasso` is active), touch navigation,
+ * or standard brush/eraser painting. Brush drag-adjustment (`adjust`) runs ahead of `canvasAction` inside `attachInput`.
+ */
+export function createSessionCanvasRouter(actions: {
+  mixer: CanvasAction;
+  colorPicker: CanvasAction;
+  transform: CanvasAction;
+  hiddenLayer: CanvasAction;
+  localUndo: CanvasAction;
+  fill: CanvasAction;
+  gradient: CanvasAction;
+}) {
+  const routes: readonly CanvasInteractionRoute<SessionCanvasRouteId>[] = [
+    {
+      id: 'color-picker',
+      priority: 'Alt/Option or armed eyedropper picks color even while transforming or on a hidden layer',
+      action: actions.colorPicker
+    },
+    {
+      id: 'transform',
+      priority: 'active transform consumes non-touch contacts before tool actions or strokes',
+      action: actions.transform
+    },
+    {
+      id: 'hidden-layer',
+      priority: 'refuses non-Alt brush/eraser strokes on a hidden layer or folder before painting starts',
+      action: actions.hiddenLayer
+    },
+    {
+      id: 'mixer',
+      priority: 'Mixer Brush Alt/Option or armed canvas-load fills the reservoir when no transform or refusal applies',
+      action: actions.mixer
+    },
+    {
+      id: 'local-undo',
+      priority: 'local-undo brush/lasso/tap claims pen/mouse contacts before the fallback paint brush',
+      action: actions.localUndo
+    },
+    {
+      id: 'fill',
+      priority: 'bucket fill claims non-Alt pen/mouse contacts while the fill tool is active',
+      action: actions.fill
+    },
+    {
+      id: 'gradient',
+      priority: 'gradient drag claims non-Alt pen/mouse contacts while the gradient tool is active',
+      action: actions.gradient
+    }
+  ];
+
+  return createCanvasInteractionRouter(routes);
+}
+
+/** Named canvas interaction routes handled by {@link createSessionCanvasRouter}. */
+export type SessionCanvasRouteId =
+  | 'color-picker'
+  | 'transform'
+  | 'hidden-layer'
+  | 'mixer'
+  | 'local-undo'
+  | 'fill'
+  | 'gradient';
+
+/**
+ * Builds the `canvasInput` factory for `PaintStage` / `PaintCanvas`, applying developer latency switches, device
+ * pressure calibration, the declarative interaction router, and default two-/three-finger undo/redo touch gestures.
+ */
+export function createCanvasInput(options: {
+  camera: Pick<ReturnType<typeof createPaintCamera>, 'current' | 'navigate' | 'navigation'>;
+  size: Accessor<ViewSize>;
+  stage: Accessor<HTMLElement | undefined>;
+  tools: Pick<ReturnType<typeof createBrushTools>, 'brush' | 'eraser' | 'tool'>;
+  engine: Pick<PaintEngine, 'canEdit' | 'state'>;
+  selection: Selection;
+  transform: Pick<Transform, 'canvasAction'>;
+  localUndo: Pick<LocalUndo, 'canvasAction'>;
+  toolset: Pick<
+    SessionTools,
+    'uploads' | 'colorPicker' | 'hiddenLayer' | 'mixer' | 'fill' | 'gradient' | 'brushAdjust' | 'quickShape'
+  >;
+  guards: Pick<DeviceGuards, 'warmup' | 'inkTrail'>;
+  developer: Pick<ReturnType<typeof createDeveloperSettings>, 'showPenCursor' | 'markRawReceived' | 'predictStrokes'>;
+  pressureCalibration: Pick<ReturnType<typeof createPressureCalibration>, 'mapPressure'>;
+  edit: EditGate['edit'];
+  setCursor: (point: Point | undefined) => void;
+}) {
+  const {
+    camera,
+    size,
+    stage,
+    tools,
+    engine,
+    selection,
+    transform,
+    localUndo,
+    toolset,
+    guards,
+    developer,
+    pressureCalibration,
+    edit,
+    setCursor
+  } = options;
+
+  /**
+   * The canvas input of this session for `PaintCanvas`, with the pen latency switches of Developer and the device's
+   * pressure calibration applied. Two- and three-finger taps undo and redo unless `extra` replaces the touch gestures;
+   * `extra.puckPicker` adds controls chosen around the navigation puck.
+   */
+  return function canvasInput(extra: Pick<CanvasInput, 'touchGestures' | 'puckPicker'> = {}): CanvasInput {
+    return {
+      camera: camera.current,
+      size,
+      brush: tools.brush,
+      eraser: tools.eraser,
+      ready: () => engine.canEdit() && !selection.isBusy() && !toolset.uploads.isBusy(),
+      navigate: camera.navigate,
+      send(command) {
+        // Input never starts an engine; `init` belongs to the transport.
+        if (command.type !== 'init') {
+          edit(command);
+        }
+      },
+      cursor: setCursor,
+      showPenCursor: developer.showPenCursor,
+      rawUpdate: developer.markRawReceived,
+      mapPressure: pressureCalibration.mapPressure,
+      predict: developer.predictStrokes,
+      hover: guards.warmup.hover,
+      drawn: guards.inkTrail.drawn,
+      withheld: guards.inkTrail.withheld,
+      canvasAction: createSessionCanvasRouter({
+        mixer: toolset.mixer.canvasAction,
+        colorPicker: toolset.colorPicker.canvasAction,
+        transform: transform.canvasAction,
+        hiddenLayer: toolset.hiddenLayer.canvasAction,
+        localUndo: localUndo.canvasAction,
+        fill: toolset.fill.canvasAction,
+        gradient: toolset.gradient.canvasAction
+      }),
+      adjust: toolset.brushAdjust.adjust,
+      strokeHold: toolset.quickShape.strokeHold,
+      touchGestures: extra.touchGestures ?? {
+        tap(fingers) {
+          if (fingers === 2 && engine.state().canUndo) {
+            edit({ type: 'undo' });
+          }
+
+          if (fingers === 3 && engine.state().canRedo) {
+            edit({ type: 'redo' });
+          }
+        }
+      },
+      puck: camera.navigation,
+      puckPicker: extra.puckPicker,
+      // Overlays such as the transform box sit over the canvas; the puck opens over them too.
+      puckSurface: stage,
+      selection: { ...selection, enabled: () => tools.tool() === 'lasso' }
+    };
+  };
+}
