@@ -1,7 +1,10 @@
+import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import { createEffect, For, onCleanup, Show, useContext } from 'solid-js';
 import type { PaintSession } from '../../features/session';
-import type { Span } from './board';
+import type { Panel, Part, Point, Rect, Span } from './board';
 import { BoardSelectionOverlay, DiscardCapsule, EditBar } from './boardView/BoardEditChrome';
+import type { BoardViewMetrics, VisiblePanelEntry } from './boardView/boardGeometry';
+import type { BoardInteractionEvent, BoardInteractionResult, Drag, SpawnState } from './boardView/boardInteraction';
 import { BoardPanel } from './boardView/BoardPanel';
 import { createBoardInteraction } from './boardView/createBoardInteraction';
 import { DragGhost } from './boardView/DragGhost';
@@ -81,7 +84,35 @@ export function BoardView(props: {
   props.ref?.({
     lift: interaction.liftExternalPart,
     place: interaction.placeExternalPart,
-    carrying: () => interaction.lifted()?.carried === true
+    carrying: () => interaction.lifted()?.carried === true,
+    ...(paintDebugEnabled
+      ? {
+          debug: {
+            visible: interaction.visible,
+            view: interaction.view,
+            overlay: interaction.overlay,
+            selection: interaction.selection,
+            boardSelectionRect: interaction.boardSelectionRect,
+            sizable: interaction.sizable,
+            spawn: interaction.spawn,
+            editBarPos: interaction.editBarPos,
+            editBarRect: interaction.editBarRect,
+            editBarSize: interaction.editBarSize,
+            boardSafeArea: interaction.boardSafeArea,
+            drag: interaction.drag,
+            isCarried: interaction.isCarried,
+            canChooseLooks: interaction.canChooseLooks,
+            dockAction: interaction.dockAction,
+            flashKit: interaction.flashKit,
+            band: interaction.band,
+            layer: interaction.layer,
+            editBar: interaction.editBar,
+            discardZone: interaction.discardZone,
+            dispatch: interaction.dispatch,
+            setSelected: interaction.setSelected
+          }
+        }
+      : {})
   });
   onCleanup(() => props.ref?.(undefined));
 
@@ -267,4 +298,32 @@ export type BoardControls = {
   place: (kind: string, span?: Span) => void;
   /** Whether a lifted part is being carried, having moved off where it was pressed; reactive. */
   carrying: () => boolean;
+  /** Dev-only live board inspection accessors and reducer dispatch; omitted in production builds. */
+  debug?: BoardDebugBridge;
+};
+
+/** Dev-only live accessors into `createBoardInteraction`, reading existing state without duplicating signals. */
+export type BoardDebugBridge = {
+  visible: () => readonly VisiblePanelEntry[];
+  view: () => BoardViewMetrics;
+  overlay: () => Point;
+  selection: () => ReadonlySet<string>;
+  boardSelectionRect: () => Rect | undefined;
+  sizable: () => { panel: Panel; part: Part } | undefined;
+  spawn: () => SpawnState | undefined;
+  editBarPos: () => Point | undefined;
+  editBarRect: () => Rect | undefined;
+  editBarSize: () => { width: number; height: number };
+  boardSafeArea: () => Rect;
+  drag: () => Drag | undefined;
+  isCarried: (id: string) => boolean;
+  canChooseLooks: () => boolean;
+  dockAction: () => 'dock' | 'undock' | undefined;
+  flashKit: () => string | undefined;
+  band: () => Rect | undefined;
+  layer: () => HTMLElement | undefined;
+  editBar: () => HTMLElement | undefined;
+  discardZone: () => HTMLElement | undefined;
+  dispatch: (event: BoardInteractionEvent) => BoardInteractionResult;
+  setSelected: (ids: ReadonlySet<string>) => void;
 };
