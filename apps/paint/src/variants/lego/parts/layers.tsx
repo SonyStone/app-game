@@ -3,9 +3,9 @@ import { blendModeLabel, BlendModePicker } from '../../../features/layers/BlendM
 import { layerCommand, LayerList, LayerName, type LayerCommand } from '../../../features/layers/LayerControls';
 import { SketchIcon } from '../../../shared/ui/SketchIcon';
 import styles from '../LayerParts.module.css';
-import { createDocumentLayers } from '../layersPrototype/documentLayers';
-import { LayerOpenerPart } from '../layersPrototype/LayerOpenerPart';
-import { LayersStripPart } from '../layersPrototype/LayersStripPart';
+import { createDocumentLayers } from '../layers/documentLayers';
+import { LayerOpenerPart } from '../layers/LayerOpenerPart';
+import { LayersStripPart } from '../layers/LayersStripPart';
 import type { LegoServices } from '../LegoServices';
 import { anyRoom, lookFits, type LookSpec } from '../looks';
 import { fits, fitsLines, type TextStyle } from '../textFit';

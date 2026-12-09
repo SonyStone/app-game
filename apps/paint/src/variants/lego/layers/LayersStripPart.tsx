@@ -13,7 +13,7 @@ import {
   type LayersModel,
   type ReorderZone
 } from './layersModel';
-import styles from './LayersPrototype.module.css';
+import styles from './LayersStrip.module.css';
 
 /**
  * Displays the layer tree in the look selected by the host.
