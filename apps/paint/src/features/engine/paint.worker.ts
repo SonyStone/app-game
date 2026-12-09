@@ -1,5 +1,4 @@
-import type { PaintCommand } from '@app-game/paint-core/protocol';
-import { isWorkerShutdown, type workerShutdown } from '@app-game/solid-gpu/worker/workerProtocol';
+import { isWorkerShutdown } from '@app-game/solid-gpu/worker/workerProtocol';
 import { createStudioRuntime } from './studioRuntime';
 
 /**
@@ -8,14 +7,16 @@ import { createStudioRuntime } from './studioRuntime';
  */
 const runtime = createStudioRuntime(
   (event) => self.postMessage(event),
-  () => self.close()
+  () => self.close(),
+  undefined,
+  { postEnvelope: (event) => self.postMessage(event) }
 );
 
-self.onmessage = ({ data }: MessageEvent<PaintCommand | typeof workerShutdown>) => {
+self.onmessage = ({ data }: MessageEvent<unknown>) => {
   if (isWorkerShutdown(data)) {
     runtime.terminate();
     return;
   }
 
-  runtime.send(data);
+  runtime.receive(data);
 };

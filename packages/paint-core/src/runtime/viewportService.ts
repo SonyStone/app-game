@@ -46,7 +46,10 @@ export function createViewportService(
   deps: ViewportDependencies
 ) {
   const { document, modules, post, enqueue, failure, lifetime, onCleanup, transactions, clock } = context;
+  const { lifecycle } = transactions;
   let renderer: PaintRenderer | undefined;
+  let rendererEpoch = 0;
+  let primarySubmission: { canvas: CanvasTargetValue['canvas']; submitted: boolean } | undefined;
   let canvas: CanvasTargetValue['canvas'];
   const targets = new Map<string, CanvasTargetValue>();
   // Camera/size updates cannot revive a failed canvas. A replacement canvas may attach.
@@ -281,6 +284,7 @@ export function createViewportService(
 
   async function draw(exact = false) {
     if (!renderer || lost) {
+      lifecycle?.noPresentation(lost ? 'device-lost' : 'no-primary');
       return;
     }
     // An edit preview describes the document it was made for; anything else that changed the document ends it.
@@ -292,8 +296,25 @@ export function createViewportService(
     renderer.setMaskOverlay(maskOverlay ? document.activeMask : undefined);
     const layers = deps.shownLayers();
     const start = clock.now();
+    const revision = document.revision;
+    const epoch = rendererEpoch;
+    let presented: ReturnType<NonNullable<typeof lifecycle>['frame']>;
     if (primaryAttached) {
-      await renderer.render(layers, camera, size, dpr, exact, canvas);
+      const submission = { canvas, submitted: false };
+      primarySubmission = submission;
+      try {
+        await renderer.render(layers, camera, size, dpr, exact, canvas);
+        if (submission.submitted && !lost) {
+          presented = lifecycle?.frame(revision, epoch);
+        }
+      } catch (error) {
+        lifecycle?.noPresentation(lost ? 'device-lost' : 'failed', revision);
+        throw error;
+      } finally {
+        primarySubmission = undefined;
+      }
+    } else {
+      lifecycle?.noPresentation('no-primary', revision);
     }
 
     // Present and report the editing view before optional targets can wait or fail.
@@ -320,7 +341,13 @@ export function createViewportService(
     const timing = deps.frameTiming(renderMs);
     const frameRenderer = renderer;
     const completion = attempt(async () => {
-      await frameRenderer.submitted();
+      try {
+        await frameRenderer.submitted();
+      } catch (error) {
+        presented?.(lost || epoch !== rendererEpoch ? 'device-lost' : 'failed');
+        throw error;
+      }
+      presented?.(lost || epoch !== rendererEpoch ? 'device-lost' : undefined);
       if (diagnostics && lifetime.active && renderer === frameRenderer) {
         post({ type: 'frame', ...timing, queueWaitMs: clock.now() - waitStart });
       }
@@ -376,16 +403,19 @@ export function createViewportService(
   }
 
   async function startRenderer() {
+    const epoch = ++rendererEpoch;
+    lifecycle?.setRendererEpoch(epoch);
     renderer?.destroy();
     // A failed restart must not leave the destroyed renderer reachable by draw, recover or cleanup.
     renderer = undefined;
     renderer = await modules.renderer(
       canvas,
       (message, error) => {
-        if (lost || !lifetime.active) {
+        if (lost || !lifetime.active || epoch !== rendererEpoch) {
           return;
         }
         lost = true;
+        lifecycle?.noPresentation('device-lost');
         deps.stopIdle();
         // A paint command may be suspended inside the session. Cancelling here would release its
         // renderer stroke mid-await, so the abandoned session is cancelled after that command ends.
@@ -407,6 +437,11 @@ export function createViewportService(
         ...(paintDebugEnabled && deps.debugEnabled() ? { debugBridge: true } : {}),
         onRefine: scheduleDraw,
         onPaintProgress: deps.getPaintProgress(),
+        onPresent(target) {
+          if (primarySubmission?.canvas === target && epoch === rendererEpoch) {
+            primarySubmission.submitted = true;
+          }
+        },
         onError: failure
       }
     );

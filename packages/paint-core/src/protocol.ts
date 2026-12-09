@@ -382,3 +382,10 @@ export type CheckpointedEvent = Extract<PaintEvent, { type: 'checkpointed' }>;
  * was copied.
  */
 export type SelectionAction = 'copy' | 'cut' | 'paste' | 'delete' | 'move' | 'new-layer';
+
+export type { ProtocolCommand } from './protocol/command';
+export type { ProtocolQuery } from './protocol/query';
+export type { ProtocolInputStream, ProtocolOutputStream } from './protocol/stream';
+export type { EditMilestone, MilestoneEvent, PaintConnectionEvent, ProtocolEvent, ProtocolReply } from './protocol/event';
+export type { PaintInputEnvelope, PaintOutputEnvelope } from './protocol/envelope';
+export { decodePaintInput, decodePaintOutput, encodePaintInput, encodePaintOutput } from './protocol/envelope';
