@@ -271,6 +271,85 @@ describe('controls the prototype plugs into the layers strip', () => {
     expect(findNode(layers.layers(), 'layer-curves')!.blendIf).toEqual(curvesBlendIf);
   });
 
+  it('keeps a Fill gesture that changes nothing out of the history', () => {
+    const { layers, popover } = openGlow();
+    click(popover, 'Open blend modes');
+    const fill = popover.querySelector<HTMLElement>('[role="slider"][aria-label="Fill"]')!;
+    fill.getBoundingClientRect = () => new DOMRect(0, 0, 34, 200);
+    const undoable = layers.canUndo();
+
+    pointer(fill, 'pointerdown', { x: 17, y: 0 });
+    pointer(window, 'pointermove', { x: 17, y: 100 });
+    pointer(window, 'pointermove', { x: 17, y: 0 });
+    pointer(window, 'pointerup', { x: 17, y: 0 });
+    expect(layers.canUndo()).toBe(undoable);
+  });
+
+  it('sets a Fill drag back to its start value when the layer was changed meanwhile', () => {
+    const { layers, popover, glow } = openGlow();
+    click(popover, 'Open blend modes');
+    const fill = popover.querySelector<HTMLElement>('[role="slider"][aria-label="Fill"]')!;
+    fill.getBoundingClientRect = () => new DOMRect(0, 0, 34, 200);
+
+    pointer(fill, 'pointerdown', { x: 17, y: 0 });
+    layers.update('layer-glow', { fill: 30 });
+    flush();
+    pointer(window, 'pointermove', { x: 17, y: 100 });
+    pointer(window, 'pointermove', { x: 17, y: 0 });
+    pointer(window, 'pointerup', { x: 17, y: 0 });
+    expect(glow().fill).toBe(100);
+  });
+
+  it('does not split a handle on the click that ends a drag, nor on the layer the popover moved to', () => {
+    const { layers, popover, glow } = openGlow();
+    click(popover, 'Open Blend If');
+    const handle = () => popover.querySelector<HTMLElement>('[aria-label="This Layer black handle"]')!;
+    const curvesBlendIf = findNode(layers.layers(), 'layer-curves')!.blendIf;
+
+    pointer(handle(), 'pointerdown', { x: 0, y: 0 });
+    pointer(window, 'pointermove', { x: 40, y: 0 });
+    switchToCurves(layers);
+    pointer(window, 'pointermove', { x: 90, y: 0 });
+    pointer(window, 'pointerup', { x: 90, y: 0 });
+    handle().click();
+    flush();
+    expect(findNode(layers.layers(), 'layer-curves')!.blendIf).toEqual(curvesBlendIf);
+    expect(glow().blendIf!.thisLayer).toEqual([90, 90, 255, 255]);
+    expect(popover.querySelector('[aria-label="This Layer black low"]')).toBeNull();
+  });
+
+  it('splits the handle of the layer a tap began on, though the popover moved on before the click', () => {
+    const { layers, popover, glow } = openGlow();
+    click(popover, 'Open Blend If');
+    const handle = () => popover.querySelector<HTMLElement>('[aria-label="This Layer black handle"]')!;
+    const curvesBlendIf = findNode(layers.layers(), 'layer-curves')!.blendIf;
+
+    pointer(handle(), 'pointerdown', { x: 0, y: 0 });
+    pointer(window, 'pointerup', { x: 0, y: 0 });
+    switchToCurves(layers);
+    handle().click();
+    flush();
+    expect(glow().blendIf!.thisLayer[0]).not.toBe(glow().blendIf!.thisLayer[1]);
+    expect(findNode(layers.layers(), 'layer-curves')!.blendIf).toEqual(curvesBlendIf);
+  });
+
+  it('keeps the other half of the ranges as it is now when a handle drag goes on after a split elsewhere', () => {
+    const { popover, glow } = openGlow();
+    click(popover, 'Open Blend If');
+    const thisLayer = popover.querySelector<HTMLElement>('[aria-label="This Layer black handle"]')!;
+
+    pointer(thisLayer, 'pointerdown', { x: 0, y: 0 });
+    pointer(window, 'pointermove', { x: 40, y: 0 });
+    // A second input splits an Underlying handle in the middle of the drag.
+    click(popover, 'Underlying white handle');
+    const split = glow().blendIf!.underlying;
+    expect(split[2]).not.toBe(split[3]);
+    pointer(window, 'pointermove', { x: 90, y: 0 });
+    pointer(window, 'pointerup', { x: 90, y: 0 });
+    expect(glow().blendIf!.thisLayer).toEqual([90, 90, 255, 255]);
+    expect(glow().blendIf!.underlying).toEqual(split);
+  });
+
   it('toggles the extra locks and Reference on a Locks page, shown on the row and the tile', () => {
     const { popover, glow } = openGlow();
     const row = popover.querySelector<HTMLButtonElement>('[aria-label="Open Locks"]')!;

@@ -13,15 +13,24 @@ export function BlendIfScale(props: { title: string; range: BlendIfRange; onChan
   let trackRef!: HTMLDivElement;
   const blackSplit = () => props.range[0] !== props.range[1];
   const whiteSplit = () => props.range[2] !== props.range[3];
+  /**
+   * The press of a paired handle whose click has yet to come. The click that ends a drag splits nothing, and a tap
+   * splits the range and layer the handle was pressed on, whatever the popover follows between press and click. A click
+   * with no press before it, as the keyboard makes, acts on what the scale shows.
+   */
+  let press:
+    | { kind: 'black' | 'white'; range: BlendIfRange; commit: typeof props.onChange; moved: boolean }
+    | undefined;
 
   const startHandleDrag = (event: PointerEvent, kind: 'black' | 'white', index: 0 | 1 | 2 | 3 | 'pair') => {
     event.stopPropagation();
     event.preventDefault();
     const startX = event.clientX;
-    let moved = false;
     // The drag belongs to the layer and range the handle was pressed on, whatever the popover follows meanwhile.
     const commit = props.onChange;
     let current = props.range;
+    const started = { kind, range: current, commit, moved: false };
+    press = started;
     const emit = (next: BlendIfRange) => {
       current = next;
       commit(next);
@@ -46,10 +55,10 @@ export function BlendIfScale(props: { title: string; range: BlendIfRange; onChan
       }
 
       if (Math.abs(nextEvent.clientX - startX) >= 5) {
-        moved = true;
+        started.moved = true;
       }
 
-      if (!moved) {
+      if (!started.moved) {
         return;
       }
 
@@ -87,23 +96,41 @@ export function BlendIfScale(props: { title: string; range: BlendIfRange; onChan
       }
 
       stopFollowing();
+      if (endEvent.type === 'pointercancel') {
+        // No click follows a cancel.
+        press = press === started ? undefined : press;
+      } else {
+        // The click of this press follows the release at once; a release off the handle gets none.
+        setTimeout(() => (press = press === started ? undefined : press));
+      }
     };
 
     const stopFollowing = followPress({ move, end });
   };
 
-  const splitHandle = (kind: 'black' | 'white') => {
-    const [b0, b1, w0, w1] = props.range;
+  /** Splits the paired `kind` handle on a click: the one that follows a press, or a keyboard click on what is shown. */
+  const onHandleClick = (kind: 'black' | 'white') => {
+    const pressed = press?.kind === kind ? press : undefined;
+    press = undefined;
+    if (pressed?.moved) {
+      return;
+    }
+
+    splitHandle(kind, pressed?.range ?? props.range, pressed?.commit ?? props.onChange);
+  };
+
+  const splitHandle = (kind: 'black' | 'white', range: BlendIfRange, commit: typeof props.onChange) => {
+    const [b0, b1, w0, w1] = range;
     if (kind === 'black') {
       const low = Math.max(0, b0 - 16);
       const high = Math.min(w0, Math.max(low + 24, b1 + 16));
-      props.onChange([low, high, w0, w1]);
+      commit([low, high, w0, w1]);
       return;
     }
 
     const high = Math.min(255, w1 + 16);
     const low = Math.max(b1, Math.min(high - 24, w0 - 16));
-    props.onChange([b0, b1, low, high]);
+    commit([b0, b1, low, high]);
   };
 
   return (
@@ -119,7 +146,7 @@ export function BlendIfScale(props: { title: string; range: BlendIfRange; onChan
               aria-label={`${props.title} black handle`}
               style={{ left: `${(props.range[0] / 255) * 100}%` }}
               onPointerDown={(event) => startHandleDrag(event, 'black', 'pair')}
-              onClick={() => splitHandle('black')}
+              onClick={() => onHandleClick('black')}
             >
               ◢
             </button>
@@ -157,7 +184,7 @@ export function BlendIfScale(props: { title: string; range: BlendIfRange; onChan
               aria-label={`${props.title} white handle`}
               style={{ left: `${(props.range[3] / 255) * 100}%` }}
               onPointerDown={(event) => startHandleDrag(event, 'white', 'pair')}
-              onClick={() => splitHandle('white')}
+              onClick={() => onHandleClick('white')}
             >
               ◣
             </button>

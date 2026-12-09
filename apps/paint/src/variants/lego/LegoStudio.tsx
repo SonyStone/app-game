@@ -217,13 +217,19 @@ export function LegoStudio(
     closePanel
   });
 
-  // A press anywhere but in the popup closes it; the press goes on to draw or to press a part.
+  /** The part the open popup came from. Pressing it again asks for the same popup, so it must not close it first. */
+  let popupOpener: Element | undefined;
+
+  // A press anywhere but in the popup or on the part that opened it closes the popup; the press goes on to draw or to
+  // press a part.
   createEventListener(
     window,
     'pointerdown',
     (event) => {
       const element = popupElement();
-      if (untrack(latestUi).popup && !(event.target instanceof Node && element?.contains(event.target))) {
+      const inside = (container: Node | undefined) =>
+        event.target instanceof Node && !!container?.contains(event.target);
+      if (untrack(latestUi).popup && !inside(element) && !inside(popupOpener)) {
         send({ type: 'closePopup' });
       }
     },
@@ -323,9 +329,10 @@ export function LegoStudio(
                     onExitEdit={() => send({ type: 'exitEdit' })}
                     openPanel={openPanel()}
                     onOpenPanel={(owner) => send({ type: 'setOpenPanel', owner })}
-                    onPopup={(anchor, next) =>
-                      send({ type: 'showPopup', popup: { popup: next, rect: anchor.getBoundingClientRect() } })
-                    }
+                    onPopup={(anchor, next) => {
+                      popupOpener = anchor;
+                      send({ type: 'showPopup', popup: { popup: next, rect: anchor.getBoundingClientRect() } });
+                    }}
                     ref={setBoardControls}
                   />
                 </FileApplicationControls>
