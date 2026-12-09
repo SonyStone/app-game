@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { breadcrumbCapacity, maxBridgeTimeoutMs } from '../../../scripts/paint-devtools/limits.mjs';
 import type { PaintDebugApi } from './paintDebug';
 import { answerDevtoolsCall } from './devtoolsConnector';
@@ -171,6 +171,47 @@ it('fails in-flight calls when the tab disconnects or reconnects', () => {
   expect(client.sent.at(-1)).toMatchObject({ id: '4', ok: false, code: 'no-tab' });
   router.disconnect(client);
   router.disconnect(client);
+});
+
+it('keeps disconnected breadcrumbs within the retention limit and continues the history on reconnect', () => {
+  vi.useFakeTimers({ now: 1_000 });
+  try {
+    const { router } = manualRouter();
+    const client = peer();
+    router.bind(client, 'client');
+    router.receive(client, JSON.stringify({ type: 'client.hello' }));
+    const attach = (id: string, t: number) => {
+      const tab = peer();
+      router.bind(tab, 'tab');
+      router.receive(tab, hello(id, 'http://a', 'A'));
+      router.receive(tab, JSON.stringify({ type: 'tab.breadcrumbs', events: [{ seq: 1, t, kind: 'phase' }] }));
+      return tab;
+    };
+
+    for (let i = 0; i < 5; i++) {
+      router.disconnect(attach(`tab-${i}`, 21));
+    }
+
+    const read = (sessionId: string) => {
+      router.receive(client, callMessage('history', 'getBreadcrumbs', sessionId));
+      return client.sent.at(-1);
+    };
+
+    expect(read('tab-0')).toMatchObject({ code: 'unknown-session' });
+    expect(read('tab-1')).toMatchObject({ result: {
+      disconnectedAt: 1_000, breadcrumbs: [{ seq: 1, t: 21, connectionGeneration: 1 }]
+    } });
+
+    attach('tab-1', 15);
+    expect(read('tab-1')).toMatchObject({ ok: true, result: { breadcrumbs: [
+      { seq: 1, t: 21, connectionGeneration: 1 }, { seq: 1, t: 15, connectionGeneration: 2 }
+    ] } });
+
+    vi.setSystemTime(1_000 + 5 * 60_000);
+    expect(read('tab-2')).toMatchObject({ code: 'unknown-session' });
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('caps call timeouts at the shared bridge limit', () => {

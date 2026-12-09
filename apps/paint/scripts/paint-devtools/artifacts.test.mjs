@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { PNG } from 'pngjs';
 import { captureScreenshot, comparePngs, diffImages } from './artifacts.mjs';
 
 test('compares synthetic PNGs with a threshold and writes matching input and diff artifacts', async (t) => {
@@ -26,7 +26,6 @@ test('compares synthetic PNGs with a threshold and writes matching input and dif
     bbox: { x: 0, y: 1, width: 1, height: 1 } });
   assert.deepEqual(await readFile(expectedPath), await readFile(expected.path));
   assert.deepEqual(await readFile(actualPath), await readFile(actual.path));
-  const { PNG } = createRequire(import.meta.resolve('@app-game/abr-parser'))('pngjs');
   assert.deepEqual(PNG.sync.read(await readFile(diffPath)).data,
     Buffer.from([0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 255, 0, 0, 0, 0]));
 });

@@ -1120,6 +1120,9 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 25.8.0
+      '@types/pngjs':
+        specifier: ^6.0.5
+        version: 6.0.5
       '@types/ws':
         specifier: ^8.18.1
         version: 8.18.1
@@ -1135,6 +1138,9 @@ importers:
       jsdom:
         specifier: 'catalog:'
         version: 29.1.1
+      pngjs:
+        specifier: ^7.0.0
+        version: 7.0.0
       typescript:
         specifier: 'catalog:'
         version: 6.0.3

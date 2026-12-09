@@ -1,3 +1,4 @@
+import type { RenderGraphSnapshot } from '@app-game/paint-core/gpu/frameComposer';
 import { spawn } from 'node:child_process';
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -8,6 +9,7 @@ import { paintDevtoolsSocketPath } from '../../src/features/debug/devtoolsPath';
 import type { PaintBreadcrumb } from '../../src/features/debug/paintBreadcrumbs';
 import type { PaintDebugState } from '../../src/features/debug/paintDebug';
 import type { PaintTrace, PaintTraceError } from '../../src/features/debug/paintTrace';
+import type { LegoUiActionResult, LegoUiHitTestResult, LegoUiState } from '../../src/variants/lego/debug/legoDebug';
 import { expect, test } from './support/fixtures';
 
 const script = fileURLToPath(new URL('../../scripts/paint-devtools-mcp.mjs', import.meta.url));
@@ -107,6 +109,34 @@ test('MCP server drives the live editor through the dev bridge', async ({ paint,
   }
 });
 
+test('reads LEGO parts, hit-tests a part, and opens the catalog through MCP', async ({ paint, baseURL }) => {
+  await paint.goto();
+  const mcp = await connectMcp(baseURL);
+  try {
+    const [session] = await mcp.call<Session[]>('paint_sessions');
+    const options = { sessionId: session!.sessionId };
+    const state = await mcp.call<LegoUiState>('paint_ui_state', options);
+    const part = state.parts.find((entry) => entry.visible && entry.rect);
+    expect(part?.rect).toMatchObject({ left: expect.any(Number), top: expect.any(Number) });
+    const { left, top, width, height } = part!.rect!;
+    const hit = await mcp.call<LegoUiHitTestResult>('paint_ui_hit_test', {
+      ...options, x: left + width / 2, y: top + height / 2
+    });
+    expect(hit).toMatchObject({ hit: true, target: 'part', partId: part!.id });
+
+    const opened = await mcp.call<LegoUiActionResult>('paint_ui_act', {
+      ...options, action: { type: 'openOverlay', overlay: 'catalog' }
+    });
+    expect(opened.ok).toBe(true);
+    const after = await mcp.call<LegoUiState>('paint_ui_state', options);
+    expect(after.overlays).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'catalog' })]));
+    const refusal = await mcp.toolResult('paint_ui_act', { ...options, action: { type: 'not-an-action' } });
+    expect(refusal).toMatchObject({ isError: true, value: { ok: false, error: { code: expect.any(String), message: expect.any(String) } } });
+  } finally {
+    await mcp.close();
+  }
+});
+
 test('exports and reloads the painted document and reports its receipt, tile hashes, and execution mode', async ({ paint, baseURL }, testInfo) => {
   const opened = await paint.goto();
   const mcp = await connectMcp(baseURL);
@@ -186,25 +216,44 @@ test('captures GPU canvas pixels and diffs a stroke against the blank canvas', a
 });
 
 test('reports real viewport pass resources and timestamps when the GPU can measure them', async ({ paint, baseURL }, testInfo) => {
-  await paint.goto();
+  const { canvas } = await paint.goto();
   const mcp = await connectMcp(baseURL);
   try {
     const timestampQueries = await paint.page.evaluate(async () => (await navigator.gpu.requestAdapter())!.features.has('timestamp-query'));
     await expect.poll(() => mcp.call('paint_telemetry')).toMatchObject({
       gpuBytes: expect.any(Number), residentTiles: expect.any(Number), debugSequence: expect.any(Number)
     });
-    const graph = () => mcp.call<{
-      frame: number; timingsAvailable: boolean; passes: { name: string; inputs: string[]; outputs: string[]; gpuMs: number | null }[];
-    }>('paint_render_graph');
+    const graph = () => mcp.call<RenderGraphSnapshot>('paint_render_graph');
     await expect.poll(async () => {
       const snapshot = await graph();
       return snapshot?.passes.find((pass) => pass.name === 'present-viewport');
-    }).toMatchObject({ name: 'present-viewport', inputs: ['composed'], outputs: ['swapchain'], cpuMs: expect.any(Number),
-      gpuMs: timestampQueries ? expect.any(Number) : null });
+    }).toMatchObject({ name: 'present-viewport', inputs: ['composed'], outputs: ['swapchain'], cpuMs: expect.any(Number) });
 
     const snapshot = await graph();
     expect(snapshot.frame).toBeGreaterThan(0);
     expect(snapshot.timingsAvailable).toBe(timestampQueries);
+    if (snapshot.timingsAvailable) {
+      const { mouse } = paint.page;
+      const x = canvas.width / 2;
+      const y = canvas.height / 2;
+      let offset = -80;
+      await mouse.move(x + offset, y);
+      await mouse.down();
+      try {
+        await expect.poll(async () => {
+          offset = offset >= 80 ? -80 : offset + 10;
+          await mouse.move(x + offset, y + offset / 4);
+          const current = await graph();
+          const drawing = (await mcp.call<PaintDebugState>('paint_state')).queue.drawing;
+          return drawing && !current.pending && current.gpuFrame !== null &&
+            current.gpuFrame > snapshot.frame && current.gpuFrame <= current.frame &&
+            current.gpuPasses?.some((pass) => pass.gpuMs !== null);
+        }).toBe(true);
+      } finally {
+        await mouse.up();
+      }
+    }
+
     await mcp.call('paint_screenshot', { outputDir: testInfo.outputPath('devtools') });
     const captured = await graph();
     const present = captured.passes.findIndex((pass) => pass.name === 'present-viewport');
@@ -234,17 +283,31 @@ test('captures console, window, Solid, and renderer failures in the MCP trace', 
         setTimeout(() => { throw new Error('mcp-window-error'); }, 0);
         void Promise.reject(new Error('mcp-unhandled-rejection'));
       });
-      await expect.poll(async () => (await mcp.call<Trace>('paint_trace')).errors).toEqual(expect.arrayContaining([
-        diagnostic('console.error', 'mcp-console-error', 2), diagnostic('console.warn', 'mcp-console-warn'),
-        diagnostic('solid-strict-read', 'mcp-solid-warning'), diagnostic('window.error', 'mcp-window-error'),
-        diagnostic('unhandledrejection', 'mcp-unhandled-rejection')
-      ]));
+      await expect.poll(() => mcp.call<Trace>('paint_trace')).toMatchObject({
+        errors: expect.arrayContaining([
+          diagnostic('console.error', 'mcp-console-error', 2), diagnostic('window.error', 'mcp-window-error'),
+          diagnostic('unhandledrejection', 'mcp-unhandled-rejection')
+        ]),
+        warnings: expect.arrayContaining([
+          expect.objectContaining({ source: 'console.warn', message: 'mcp-console-warn', count: 1, stack: null }),
+          expect.objectContaining({ source: 'solid-strict-read', message: expect.stringContaining('mcp-solid-warning') })
+        ])
+      });
 
       await mcp.call('paint_inject_fault', { fault: 'renderer-error' });
       const trace = await mcp.call<Trace>('paint_trace');
+      expect(trace.errors.map(({ message }) => message).join('\n')).not.toMatch(/mcp-console-warn|mcp-solid-warning/);
       expect(trace.gpuErrors).toEqual(expect.arrayContaining([
         expect.objectContaining({ source: 'webgpu', code: 'validation' })
       ]));
+
+      await page.close();
+      await expect.poll(() => mcp.call('paint_trace', { breadcrumbsOnly: true, sessionId: trace.sessionId })).toMatchObject({
+        sessionId: trace.sessionId, disconnectedAt: expect.any(Number),
+        breadcrumbs: expect.arrayContaining([
+          expect.objectContaining({ kind: 'error', detail: expect.stringContaining('mcp-console-error'), connectionGeneration: 1 })
+        ])
+      });
     } finally {
       await mcp.close();
     }
@@ -278,19 +341,23 @@ test('requires a sessionId when two tabs are connected', async ({ paint, baseURL
   }
 });
 
-test('streams breadcrumbs through the binding and bridge while page RPCs are hung', async ({ paint, baseURL }) => {
+test('streams breadcrumbs through the binding and bridge while page RPCs are hung', async ({ browser, baseURL }) => {
+  const page = await browser.newPage({ baseURL });
   const bound: PaintBreadcrumb[] = [];
-  await paint.page.exposeBinding('__paintBreadcrumbSink', (_source, event: PaintBreadcrumb) => { bound.push(event); });
-  const opened = await paint.goto();
-  const mcp = await connectMcp(baseURL);
+  let mcp: Awaited<ReturnType<typeof connectMcp>> | undefined;
   try {
+    await page.exposeBinding('__paintBreadcrumbSink', (_source, event: PaintBreadcrumb) => { bound.push(event); });
+    await page.goto('/');
+    await page.waitForFunction(() => window.__paintDebug?.getState().ready);
+    const opened = await page.evaluate(() => window.__paintDebug!.waitSettled());
+    mcp = await connectMcp(baseURL);
     await drawCenterStroke(mcp, opened.canvas);
     await mcp.call('paint_wait_settled');
     await expect.poll(() => bound.map((event) => event.kind)).toEqual(expect.arrayContaining(['request', 'reply', 'receipt', 'frame', 'phase']));
     const previousSeq = bound.at(-1)!.seq;
 
     // Native injected faults reply or recover. Hold the page RPC open after a real engine query completes.
-    await paint.page.evaluate(() => {
+    await page.evaluate(() => {
       const api = window.__paintDebug!;
       const hash = api.getDocumentHash;
       api.getDocumentHash = async () => {
@@ -303,12 +370,13 @@ test('streams breadcrumbs through the binding and bridge while page RPCs are hun
       kind: 'request', requestId: expect.any(String), generation: expect.any(Number)
     });
     const request = bound.find((event) => event.seq > previousSeq && event.detail === 'document-hash')!;
-    await expect.poll(async () => (await mcp.call<Trace>('paint_trace', { breadcrumbsOnly: true })).breadcrumbs).toEqual(
-      expect.arrayContaining([request, expect.objectContaining({ kind: 'reply', requestId: request.requestId })])
+    const routedRequest = expect.objectContaining({ ...request, connectionGeneration: expect.any(Number) });
+    await expect.poll(async () => (await mcp!.call<Trace>('paint_trace', { breadcrumbsOnly: true })).breadcrumbs).toEqual(
+      expect.arrayContaining([routedRequest, expect.objectContaining({ kind: 'reply', requestId: request.requestId })])
     );
 
     // Block the real trace reply at the WebSocket boundary, leaving the fixture's direct page trace usable.
-    await paint.page.evaluate(() => {
+    await page.evaluate(() => {
       const original = window.WebSocket.prototype.send;
       window.WebSocket.prototype.send = function (data) {
         if (this.url.endsWith('/__paint_devtools_ws') && typeof data === 'string' && data.includes('"type":"tab.result"')) {
@@ -317,14 +385,17 @@ test('streams breadcrumbs through the binding and bridge while page RPCs are hun
         original.call(this, data);
       };
     });
-    expect(await mcp.call('paint_trace', { timeoutMs: 150 })).toMatchObject({
-      error: expect.stringContaining('getTrace'), breadcrumbs: expect.arrayContaining([request])
+    expect(await mcp.toolResult('paint_trace', { timeoutMs: 150 })).toMatchObject({
+      isError: true, value: {
+        code: 'timeout', error: expect.stringContaining('getTrace'), breadcrumbs: expect.arrayContaining([routedRequest])
+      }
     });
     expect(await timedOut).toMatchObject({ isError: true, value: {
-      code: 'timeout', error: expect.stringContaining('getDocumentHash'), breadcrumbs: expect.arrayContaining([request])
+      code: 'timeout', error: expect.stringContaining('getDocumentHash'), breadcrumbs: expect.arrayContaining([routedRequest])
     } });
   } finally {
-    await mcp.close();
+    await mcp?.close();
+    await page.close();
   }
 });
 

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
-import { createPaintBridge, devServerUnreachable, noPaintTab } from './bridgeClient.mjs';
+import { createPaintBridge, DevtoolsBridgeError, devServerUnreachable, noPaintTab } from './bridgeClient.mjs';
 import { devtoolsCredentialPath, readDevtoolsToken, removeDevtoolsCredential, writeDevtoolsCredential } from './credential.mjs';
 import { createFrameDecoder, encodeFrame } from './frames.mjs';
 import {
@@ -66,7 +66,10 @@ test('initialize, tools/list, and ping', async () => {
     'paint_execution_mode',
     'paint_screenshot',
     'paint_visual_diff',
-    'paint_render_graph'
+    'paint_render_graph',
+    'paint_ui_state',
+    'paint_ui_hit_test',
+    'paint_ui_act'
   ]);
 
   for (const tool of listed.result.tools) {
@@ -499,6 +502,95 @@ test('logs go to stderr and stdout stays empty until a frame is written', async 
   input.destroy();
   output.destroy();
   error.destroy();
+});
+
+test('only the cached trace bypasses a pending mutation, and page trace timeouts are tool errors', async () => {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const breadcrumbs = [{ seq: 1, kind: 'request' }];
+  const mutation = Promise.withResolvers();
+  const seen = [];
+  startPaintDevtoolsMcp({
+    input, output,
+    createBridge: () => ({
+      async call(method) {
+        seen.push(method);
+        if (method === 'dispatch') {
+          return mutation.promise;
+        }
+
+        if (method === 'getTrace') {
+          throw new DevtoolsBridgeError('Trace timed out', 'timeout', 'tab-a', breadcrumbs);
+        }
+
+        assert.equal(method, 'getBreadcrumbs');
+        return { breadcrumbs };
+      }
+    })
+  });
+
+  const send = (id, method, params) => input.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+  const call = (id, name, args) => send(id, 'tools/call', { name, arguments: args });
+  const responses = readFrames(output, 4);
+  try {
+    send(1, 'initialize', initParams('2025-06-18'));
+    call(2, 'paint_dispatch', { id: 'history.undo' });
+    call(3, 'paint_trace', {});
+    call(4, 'paint_trace', { breadcrumbsOnly: true });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual([...seen].sort(), ['dispatch', 'getBreadcrumbs']);
+    mutation.resolve({ status: 'ok' });
+
+    const frames = await responses;
+    const trace = frames.map(({ text }) => JSON.parse(text)).find(({ id }) => id === 3);
+    assert.equal(trace.result.isError, true);
+    assert.deepEqual(JSON.parse(trace.result.content[0].text), {
+      error: 'Trace timed out', code: 'timeout', sessionId: 'tab-a', breadcrumbs
+    });
+  } finally {
+    mutation.resolve({ status: 'ok' });
+    await responses.catch(() => {});
+    input.destroy();
+    output.destroy();
+  }
+});
+
+test('pins a multi-step trace to the session selected by the bridge on its first call', async () => {
+  const calls = [];
+  const bridge = createPaintBridge({
+    url: 'http://127.0.0.1:9', token: 'test',
+    WebSocket: class extends scriptedSocket(null) {
+      send(data) {
+        const call = JSON.parse(data);
+        if (call.type !== 'client.call') {
+          return;
+        }
+
+        calls.push([call.method, call.sessionId]);
+        queueMicrotask(() => {
+          const frame = (payload) => this.dispatchEvent(new FrameEvent(JSON.stringify({ id: call.id, ...payload })));
+          if (call.method === 'clearTrace') {
+            frame({ type: 'bridge.selected', sessionId: 'tab-a' });
+          }
+
+          frame(call.method === 'clearTrace' || call.sessionId === 'tab-a'
+            ? { type: 'bridge.result', ok: true, result: {} }
+            : { type: 'bridge.result', ok: false, code: 'ambiguous-session', error: 'Two tabs are connected.' });
+        });
+      }
+    }
+  });
+  const session = createMcpSession({ invoke: bridge.call });
+  try {
+    await session.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: initParams('2025-06-18') });
+    const reply = await session.handle({
+      jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'paint_trace', arguments: { clear: true } }
+    });
+    assert.equal(reply.result.isError, undefined);
+    assert.deepEqual(calls, [['clearTrace', undefined], ['getTrace', 'tab-a']]);
+  } finally {
+    bridge.close();
+  }
 });
 
 test('initialize requires capabilities and clientInfo, and request ids are strings or integers', async () => {

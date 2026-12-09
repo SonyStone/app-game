@@ -103,8 +103,7 @@ function isDiagnosticRead(message) {
     return false;
   }
 
-  return message.params?.name === 'paint_sessions' ||
-    (message.params?.name === 'paint_trace' && message.params.arguments?.clear !== true);
+  return message.params?.name === 'paint_trace' && message.params.arguments?.breadcrumbsOnly === true;
 }
 
 /**

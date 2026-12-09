@@ -1,3 +1,5 @@
+import type { PassTiming } from './gpuTiming';
+
 /** Rectangle in backing pixels, supplied to passes as their clip. */
 export type RenderClip = { x: number; y: number; width: number; height: number };
 
@@ -44,6 +46,19 @@ export type GraphProfiler = { start: (pass: string) => () => void };
 
 /** Resources read and produced by one pass, in execution order when collected. */
 export type RenderGraphPass = Pick<GraphPass<unknown, string>, 'name' | 'inputs' | 'outputs'>;
+
+/** The latest presented frame and the newest GPU sample resolved for a presented frame. */
+export type RenderGraphSnapshot = {
+  frame: number;
+  timingsAvailable: boolean;
+  /** True when timestamp queries are supported and the first readback is still pending. */
+  pending: boolean;
+  /** Frame measured in gpuPasses, which may precede frame while the GPU is still working. */
+  gpuFrame: number | null;
+  gpuPasses: PassTiming[] | null;
+  /** Passes encoded for frame. GPU durations here are populated when gpuFrame equals frame. */
+  passes: (RenderGraphPass & { gpuMs: number | null; cpuMs: number })[];
+};
 
 /**
  * Compiles reusable plans for the requested outputs and damage state of a frame. Plans choose the highest
@@ -267,6 +282,41 @@ export function createTransientPool<T>(create: () => T, destroy: (resource: T) =
   function dispose(resource: T) {
     allocated.delete(resource);
     destroy(resource);
+  }
+}
+
+/** Pairs presented graphs with asynchronous timing samples without rewinding either frame counter. */
+export function createRenderGraphDiagnostics(timingsAvailable: boolean, publish: (snapshot: RenderGraphSnapshot) => void) {
+  let latest: Pick<RenderGraphSnapshot, 'frame' | 'passes'>;
+  let resolved: { frame: number; passes: PassTiming[] } | undefined;
+
+  return {
+    /** Publishes a presented graph and returns the callback for that frame's GPU readback. */
+    present(frame: number, passes: RenderGraphPass[], timings: PassTiming[]) {
+      latest = {
+        frame,
+        passes: timings.map(({ cpuMs, gpuMs }, index) => ({ ...passes[index]!, cpuMs, gpuMs }))
+      };
+      publishLatest();
+
+      return (sample: PassTiming[]) => {
+        if (resolved && resolved.frame >= frame) {
+          return;
+        }
+
+        resolved = { frame, passes: sample };
+        publishLatest();
+      };
+    }
+  };
+
+  function publishLatest() {
+    const gpuFrame = resolved?.frame ?? null;
+    const gpuPasses = resolved?.passes ?? null;
+    const passes = gpuPasses && gpuFrame === latest.frame
+      ? latest.passes.map((pass, index) => ({ ...pass, gpuMs: gpuPasses[index]!.gpuMs }))
+      : latest.passes;
+    publish({ ...latest, passes, timingsAvailable, pending: timingsAvailable && !resolved, gpuFrame, gpuPasses });
   }
 }
 

@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { DevtoolsBridgeError } from './bridgeClient.mjs';
 import { captureScreenshot, comparePngs, exportPaintFile, loadPaintFile } from './artifacts.mjs';
 import {
   encodedPixelBytes,
@@ -23,15 +22,15 @@ import {
  * }} DevtoolsTool
  */
 
-/** Operator outcome that the editor completed without doing the work. Preserved on `isError` results. */
-export class DevtoolsOperatorError extends Error {
+/** Preserves a structured editor refusal on the MCP error result. */
+export class DevtoolsActionError extends Error {
   /**
-   * @param {Record<string, unknown>} outcome
+   * @param {Record<string, unknown> & { error?: { message: string } }} outcome
    */
   constructor(outcome) {
-    const message = typeof outcome.message === 'string' ? outcome.message : String(outcome.status ?? 'failed');
+    const message = outcome.error?.message ?? outcome.message ?? outcome.status ?? 'failed';
     super(message);
-    this.name = 'DevtoolsOperatorError';
+    this.name = 'DevtoolsActionError';
     this.outcome = outcome;
   }
 }
@@ -93,7 +92,7 @@ export const devtoolsTools = [
       const outcome = await invoke('dispatch', args.params === undefined ? [args.id] : [args.id, args.params]);
 
       if (failedOperator(outcome)) {
-        throw new DevtoolsOperatorError(/** @type {Record<string, unknown>} */ (outcome));
+        throw new DevtoolsActionError(/** @type {Record<string, unknown>} */ (outcome));
       }
 
       return outcome;
@@ -186,7 +185,8 @@ export const devtoolsTools = [
     'Reads the page trace and cached breadcrumbs. Use breadcrumbsOnly during a hang.',
     z.strictObject({
       clear: z.boolean().optional().describe('Clears the page trace before reading it.'),
-      breadcrumbsOnly: z.boolean().optional().describe('Reads cached activity without calling the page.'),
+      breadcrumbsOnly: z.boolean().optional()
+        .describe('Reads cached activity without calling the page. Pass sessionId for a recently disconnected tab.'),
       timeoutMs: bridgeTimeout.describe('Page reply budget in milliseconds. Defaults to 2000.')
     }).refine(({ clear, breadcrumbsOnly }) => !(clear && breadcrumbsOnly), {
       path: ['clear'], message: 'Clearing the trace requires a page reply.'
@@ -225,14 +225,21 @@ export const devtoolsTools = [
     z.strictObject({ fault: z.enum(['device-lost', 'renderer-error', 'storage-error']) }),
     (args, invoke) => invoke('injectFault', [args.fault])
   ),
-  tool('paint_export_file', 'Writes a .paint file and returns its path, byte size, and document hash.', z.strictObject({ path }),
-    exportPaintFile),
-  tool('paint_load_file', 'Loads and settles a .paint file from disk.', z.strictObject({ path: path.unwrap() }),
-    loadPaintFile),
+  tool(
+    'paint_export_file',
+    "Writes a .paint file and returns its path, byte size, and document hash. Relative paths resolve against the MCP server's cwd. An existing file at the destination is overwritten.",
+    z.strictObject({ path }), exportPaintFile
+  ),
+  tool(
+    'paint_load_file',
+    "Loads a .paint file from disk, replaces the open document, and waits for it to settle. Relative paths resolve against the MCP server's cwd.",
+    z.strictObject({ path: path.unwrap() }), loadPaintFile
+  ),
   tool('paint_execution_mode', 'Reads the current engine execution mode.', z.strictObject({}),
     (_args, invoke) => invoke('executionMode')),
   tool(
-    'paint_screenshot', 'Writes a PNG of the canvas, composition, or a layer.',
+    'paint_screenshot',
+    "Writes a uniquely named PNG of the canvas, composition, or a layer. Relative output directories resolve against the MCP server's cwd.",
     z.strictObject(captureOptions).superRefine(validateCaptureOptions), captureScreenshot
   ),
   tool(
@@ -254,6 +261,21 @@ export const devtoolsTools = [
   tool(
     'paint_render_graph', 'Reads the last viewport frame’s pass order, resources, and available GPU timings.',
     z.strictObject({}), (_args, invoke) => invoke('getRenderGraph')
+  ),
+  tool('paint_ui_state', "Reads the LEGO studio's workspace, panels, parts, client rectangles, and open overlays.",
+    z.strictObject({}), (_args, invoke) => invoke('getUiState')),
+  tool(
+    'paint_ui_hit_test', 'Finds the topmost LEGO overlay, part, panel, or board at a client coordinate in CSS pixels.',
+    z.strictObject({ x: z.number(), y: z.number() }),
+    ({ x, y }, invoke) => invoke('hitTest', [{ x, y }])
+  ),
+  tool(
+    'paint_ui_act', 'Runs a LEGO studio action such as opening the catalog, selecting or moving a part, or switching workspaces.',
+    z.strictObject({
+      action: z.looseObject({ type: z.string().min(1) })
+        .describe('UI action and its arguments, for example {"type":"openOverlay","overlay":"catalog"}.')
+    }),
+    runLegoAction
   )
 ];
 
@@ -292,15 +314,19 @@ async function readTrace(args, invoke) {
     await invoke('clearTrace', [], timeout);
   }
 
-  try {
-    return await invoke('getTrace', [], timeout);
-  } catch (error) {
-    if (error instanceof DevtoolsBridgeError && error.code === 'timeout' && error.sessionId) {
-      return { error: error.message, sessionId: error.sessionId, breadcrumbs: error.breadcrumbs };
-    }
+  return invoke('getTrace', [], timeout);
+}
 
-    throw error;
+/** Runs a {@link import('../../src/variants/lego/debug/legoDebug.ts').LegoUiAction} and preserves structured refusals. */
+async function runLegoAction({ action }, invoke) {
+  const outcome = /** @type {import('../../src/variants/lego/debug/legoDebug.ts').LegoUiActionResult} */ (
+    await invoke('act', [action])
+  );
+  if (outcome.ok === false) {
+    throw new DevtoolsActionError(outcome);
   }
+
+  return outcome;
 }
 
 /** Object schema. Source-specific requirements stay in the refinement so the MCP root stays `type: object`. */

@@ -13,11 +13,12 @@ export const paintDevtoolsSocketPath = '/__paint_devtools_ws';
 
 /** A failed bridge request with the last activity received before the failure. */
 export class DevtoolsBridgeError extends Error {
-  constructor(message, code, sessionId, breadcrumbs) {
+  constructor(message, code, sessionId, breadcrumbs, disconnectedAt) {
     super(message);
     this.code = code;
     this.sessionId = sessionId;
     this.breadcrumbs = breadcrumbs;
+    this.disconnectedAt = disconnectedAt;
   }
 }
 
@@ -67,7 +68,7 @@ export function createPaintBridge(options) {
   let sequence = 0;
   /** @type {Map<string, { method: string, sessionId?: string, selected?: (id: string) => void, resolve: (value: unknown) => void, reject: (error: Error) => void, timer: ReturnType<typeof setTimeout> }>} */
   const pending = new Map();
-  /** @type {Map<string, unknown[]>} */
+  /** @type {Map<string, { breadcrumbs: unknown[], disconnectedAt?: number }>} */
   const breadcrumbs = new Map();
 
   return { call, sessions, close };
@@ -242,12 +243,15 @@ export function createPaintBridge(options) {
     }
 
     if (message.type === 'bridge.breadcrumbs' && typeof message.sessionId === 'string' && Array.isArray(message.events)) {
-      const earlier = message.replace ? [] : breadcrumbs.get(message.sessionId) ?? [];
-      breadcrumbs.set(message.sessionId, [...earlier, ...message.events].slice(-breadcrumbCapacity));
+      const earlier = message.replace ? [] : breadcrumbs.get(message.sessionId)?.breadcrumbs ?? [];
+      breadcrumbs.set(message.sessionId, {
+        breadcrumbs: [...earlier, ...message.events].slice(-breadcrumbCapacity),
+        disconnectedAt: typeof message.disconnectedAt === 'number' ? message.disconnectedAt : undefined
+      });
       return;
     }
 
-    if (message.type === 'bridge.tab-disconnected' && typeof message.sessionId === 'string') {
+    if (message.type === 'bridge.breadcrumbs-forgotten' && typeof message.sessionId === 'string') {
       breadcrumbs.delete(message.sessionId);
       return;
     }
@@ -284,7 +288,7 @@ export function createPaintBridge(options) {
       const { result } = message;
       const { sessionId } = call;
       call.resolve(call.method === 'getTrace' && sessionId && result && typeof result === 'object'
-        ? { ...result, sessionId, breadcrumbs: breadcrumbs.get(sessionId) ?? [] }
+        ? { ...result, sessionId, breadcrumbs: breadcrumbs.get(sessionId)?.breadcrumbs ?? [] }
         : result);
       return;
     }
@@ -298,7 +302,8 @@ export function createPaintBridge(options) {
   }
 
   function failure(message, code, sessionId) {
-    return new DevtoolsBridgeError(message, code, sessionId, breadcrumbs.get(sessionId) ?? []);
+    const history = breadcrumbs.get(sessionId);
+    return new DevtoolsBridgeError(message, code, sessionId, history?.breadcrumbs ?? [], history?.disconnectedAt);
   }
 
   /** @param {Error} error */

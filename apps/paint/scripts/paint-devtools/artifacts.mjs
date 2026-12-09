@@ -1,15 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { mkdir, mkdtemp, open, rename, rm, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PNG } from 'pngjs';
 import { maxArtifactBytes } from './limits.mjs';
 
 const defaultDir = fileURLToPath(new URL('../../test-results/devtools/', import.meta.url));
-// Reuse the PNG codec installed for the workspace's ABR reference tests.
-const requirePng = createRequire(import.meta.resolve('@app-game/abr-parser'));
 
 /** Writes a stable .paint snapshot and returns file metadata through MCP. */
 export async function exportPaintFile(args, invoke) {
@@ -65,7 +63,7 @@ export async function comparePngs(args, invoke) {
   await Promise.all([
     writeFile(expectedPath, expected),
     writeFile(actualPath, actual),
-    writeFile(diffPath, pngCodec().write(image))
+    writeFile(diffPath, PNG.sync.write(image))
   ]);
   return { expectedPath, actualPath, diffPath, ...metrics };
 }
@@ -154,7 +152,7 @@ async function capturePng({ target = 'presented', layerId }, invoke) {
 }
 
 function writePng(width, height, data) {
-  return { width, height, bytes: pngCodec().write({ width, height, data }) };
+  return { width, height, bytes: PNG.sync.write({ width, height, data }) };
 }
 
 function readPng(bytes) {
@@ -163,7 +161,7 @@ function readPng(bytes) {
   }
 
   checkDimensions(bytes.readUInt32BE(16), bytes.readUInt32BE(20));
-  return pngCodec().read(bytes);
+  return PNG.sync.read(bytes);
 }
 
 function checkDimensions(width, height) {
@@ -208,10 +206,6 @@ async function readBoundedFile(path) {
   } finally {
     await file.close();
   }
-}
-
-function pngCodec() {
-  return requirePng('pngjs').PNG.sync;
 }
 
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);

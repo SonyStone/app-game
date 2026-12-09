@@ -1,4 +1,4 @@
-import { DevtoolsOperatorError, devtoolsTools } from './tools.mjs';
+import { DevtoolsActionError, devtoolsTools } from './tools.mjs';
 import { DevtoolsBridgeError } from './bridgeClient.mjs';
 
 /**
@@ -120,14 +120,15 @@ export function createMcpSession(deps) {
         deps.invoke(method, methodArgs, timeoutMs, sessionId, (id) => { sessionId ??= id; }));
       return rpcResult(id, content(value));
     } catch (error) {
-      if (error instanceof DevtoolsOperatorError) {
+      if (error instanceof DevtoolsActionError) {
         return rpcResult(id, content(error.outcome, true));
       }
 
       if (error instanceof DevtoolsBridgeError) {
         return rpcResult(id, content({
           error: error.message, code: error.code,
-          ...(error.sessionId && { sessionId: error.sessionId, breadcrumbs: error.breadcrumbs })
+          ...(error.sessionId && { sessionId: error.sessionId, breadcrumbs: error.breadcrumbs }),
+          ...(error.disconnectedAt !== undefined && { disconnectedAt: error.disconnectedAt })
         }, true));
       }
 

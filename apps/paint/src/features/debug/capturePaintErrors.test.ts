@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from 'vitest';
 import { capturePaintErrors } from './capturePaintErrors';
+import { createPaintTrace } from './paintTrace';
 
 it('wraps once for overlapping owners and restores the original console methods', () => {
   const original = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -14,7 +15,8 @@ it('wraps once for overlapping owners and restores the original console methods'
     console.warn('STRICT_READ_UNTRACKED', new Error('outside tracking'));
     expect(original).toHaveBeenCalledExactlyOnceWith('STRICT_READ_UNTRACKED', expect.any(Error));
     expect(first).toHaveBeenCalledExactlyOnceWith({
-      source: 'solid-strict-read', message: 'STRICT_READ_UNTRACKED outside tracking', stack: expect.stringContaining('outside tracking')
+      source: 'solid-strict-read', warning: true, message: 'STRICT_READ_UNTRACKED outside tracking',
+      stack: expect.stringContaining('outside tracking')
     });
     expect(second).toHaveBeenCalledTimes(1);
     stopFirst();
@@ -28,4 +30,18 @@ it('wraps once for overlapping owners and restores the original console methods'
     stopSecond();
     original.mockRestore();
   }
+});
+
+it('keeps repeated native worker crash events with their reporting location', () => {
+  const trace = createPaintTrace();
+  const cause = { kind: 'error', cause: new ErrorEvent('error', { message: 'Worker crashed', filename: 'worker.js', lineno: 3, colno: 7 }) };
+  const failure = { kind: 'engine', code: 'stopped', message: 'Worker crashed', cause } as const;
+  trace.observer.error(failure);
+  trace.observer.error(failure);
+  const errors = trace.recentErrors();
+  expect(errors).toMatchObject([
+    { source: 'worker', code: 'stopped', stack: 'worker.js:3:7', count: 1 },
+    { source: 'worker', code: 'stopped', stack: 'worker.js:3:7', count: 1 }
+  ]);
+  expect(errors[1]!.sequence).toBeGreaterThan(errors[0]!.sequence);
 });

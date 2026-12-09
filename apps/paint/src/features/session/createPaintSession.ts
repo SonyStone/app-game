@@ -12,6 +12,7 @@ import { createColorWheelSettings } from '../color-wheel';
 import { createRecentColors } from '../color/createRecentColors';
 import { createCoolorusSettings } from '../coolorus-wheel/createCoolorusSettings';
 import { capturePaintErrors } from '../debug/capturePaintErrors';
+import { paintFrameBreadcrumbsEnabled } from '../debug/paintBreadcrumbs';
 import { installPaintDebug } from '../debug/paintDebug';
 import { createPaintTrace } from '../debug/paintTrace';
 import { createDeveloperSettings } from '../developer';
@@ -95,7 +96,7 @@ export function createPaintSession(options: {
     onSelection: (event) => onSelectionEvent?.(event),
     prepare: () => onPrepareEngine?.(),
     frames: {
-      enabled: () => (import.meta.env.DEV && !!trace) || developer.performanceMonitor(),
+      enabled: () => developer.performanceMonitor() || (import.meta.env.DEV && !!trace && paintFrameBreadcrumbsEnabled()),
       receive: (event) => onFrameEvent?.(event)
     },
     observers: [layerThumbnails.observer],

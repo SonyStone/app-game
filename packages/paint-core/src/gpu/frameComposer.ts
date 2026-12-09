@@ -8,7 +8,10 @@ import { createFrameLayerDraw } from './frameLayerDraw';
 import { createFrameLayerStack } from './frameLayerStack';
 import { createGpuTimer, type PassTiming } from './gpuTiming';
 import { createPixelGrid } from './pixelGrid';
-import { createRenderGraph, type GraphPass, type RenderClip, type RenderGraphPass } from './renderGraph';
+import {
+  createRenderGraph, createRenderGraphDiagnostics, type GraphPass, type RenderClip, type RenderGraphPass,
+  type RenderGraphSnapshot
+} from './renderGraph';
 import * as shader from './shaders';
 import type { TargetView, ViewTexture, ViewTextures } from './targetView';
 import type { DamagePlan } from './viewDamage';
@@ -23,16 +26,11 @@ type FrameComposerOptions = Parameters<typeof createFrameLayerDraw>[2] & {
 type TimingSubscription = {
   target: () => TargetView['canvas'] | undefined;
   onSample: () => void;
-  /** Observes the most recently presented frame and later timestamps for that frame. */
+  /** Observes the most recently presented frame and the latest resolved GPU sample. */
   onGraph?: (snapshot: RenderGraphSnapshot) => void;
 };
 
-/** Passes actually encoded for one presented viewport frame. GPU durations can still be pending. */
-export type RenderGraphSnapshot = {
-  frame: number;
-  timingsAvailable: boolean;
-  passes: (RenderGraphPass & { gpuMs: number | null; cpuMs: number })[];
-};
+export type { RenderGraphSnapshot } from './renderGraph';
 
 /** Graph values for composition, presentation and work that follows the viewport draw. */
 type FrameResource = 'stackTextures' | 'blendedStack' | 'composed' | 'swapchain' | 'refinement' | 'notification' | 'capture';
@@ -223,7 +221,11 @@ export function createFrameComposer(
   const cached = graph.plan(outputs, false);
   const damagedCapture = paintDebugEnabled ? graph.plan([...outputs, 'capture'], true) : undefined;
   const cachedCapture = paintDebugEnabled ? graph.plan([...outputs, 'capture'], false) : undefined;
-  let timing: { subscription: TimingSubscription; timer: ReturnType<typeof createGpuTimer> } | undefined;
+  let timing: {
+    subscription: TimingSubscription;
+    timer: ReturnType<typeof createGpuTimer>;
+    graph?: ReturnType<typeof createRenderGraphDiagnostics>;
+  } | undefined;
   let graphFrame = 0;
 
   return {
@@ -274,15 +276,11 @@ export function createFrameComposer(
     const frame = commandBatch(device);
     const execution = region ? (capture && damagedCapture) || damaged : (capture && cachedCapture) || cached;
     const activeTiming = timing?.subscription.target() === target.canvas ? timing : undefined;
-    const onGraph = activeTiming?.subscription.onGraph;
-    const passes = onGraph ? [] as RenderGraphPass[] : undefined;
-    let frameNumber: number | undefined;
+    const graph = activeTiming?.graph;
+    const passes = graph ? [] as RenderGraphPass[] : undefined;
+    let resolveGraph: ((sample: PassTiming[]) => void) | undefined;
     let cpuTimings: PassTiming[] | undefined;
-    const profile = activeTiming?.timer.begin(frame, onGraph ? (sample) => {
-      if (frameNumber === graphFrame && timing === activeTiming) {
-        publishGraph(sample);
-      }
-    } : undefined);
+    const profile = activeTiming?.timer.begin(frame, graph ? (sample) => resolveGraph?.(sample) : undefined);
     const state: FrameState = {
       target,
       layers,
@@ -326,19 +324,8 @@ export function createFrameComposer(
     if (state.swapchain) {
       target.damage.presented(plan);
       state.afterSubmit?.();
-      if (onGraph && timing === activeTiming && cpuTimings) {
-        frameNumber = ++graphFrame;
-        publishGraph(cpuTimings);
-      }
-    }
-
-    function publishGraph(sample: PassTiming[]) {
-      if (frameNumber !== undefined && onGraph && passes) {
-        onGraph({
-          frame: frameNumber,
-          timingsAvailable: device.features.has('timestamp-query'),
-          passes: sample.map(({ cpuMs, gpuMs }, index) => ({ ...passes[index]!, cpuMs, gpuMs }))
-        });
+      if (graph && timing === activeTiming && passes && cpuTimings) {
+        resolveGraph = graph.present(++graphFrame, passes, cpuTimings);
       }
     }
   }
@@ -352,7 +339,9 @@ export function createFrameComposer(
         stats.passTimings = sample;
         subscription.onSample();
       });
-      timing = { subscription, timer };
+      const graph = subscription.onGraph &&
+        createRenderGraphDiagnostics(device.features.has('timestamp-query'), subscription.onGraph);
+      timing = { subscription, timer, graph };
     }
   }
 

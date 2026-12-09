@@ -1,3 +1,4 @@
+import { createSignal } from 'solid-js';
 import { breadcrumbCapacity } from '../../../scripts/paint-devtools/limits.mjs';
 
 /** Lightweight editor activity shared with the DevTools bridge and Playwright. */
@@ -17,23 +18,21 @@ declare global {
   var __paintBreadcrumbSink: ((event: PaintBreadcrumb) => unknown) | undefined;
 }
 
-type BreadcrumbBatch = (events: PaintBreadcrumb[]) => void;
-const listeners = new Set<BreadcrumbBatch>();
-let history: PaintBreadcrumb[] = [];
-let batch: PaintBreadcrumb[] = [];
-let sequence = 0;
-let scheduled = false;
-
-/** Queues a bounded diagnostic batch outside the paint loop. */
+/**
+ * Sends errors and requests before returning. Other events batch on a timer
+ * and can be lost if the page hangs before it runs. A crash or transport
+ * failure can still prevent delivery of a batch handed to the socket or sink.
+ */
 export function emitPaintBreadcrumb(event: Omit<PaintBreadcrumb, 'seq' | 't'>) {
   if (batch.length === breadcrumbCapacity) {
     batch.shift();
   }
 
   batch.push({ seq: ++sequence, t: performance.now(), ...event, detail: event.detail?.slice(0, 512) });
-  if (!scheduled) {
-    scheduled = true;
-    setTimeout(flush, 0);
+  if (event.kind === 'error' || event.kind === 'request') {
+    flush();
+  } else {
+    pendingFlush ??= setTimeout(flush, 0);
   }
 }
 
@@ -48,8 +47,27 @@ export function recentPaintBreadcrumbs() {
   return [...history];
 }
 
+/** Enables frame notices only while a registered connector or external binding can read them. */
+export function paintFrameBreadcrumbsEnabled() {
+  return frameBreadcrumbsEnabled() || typeof globalThis.__paintBreadcrumbSink === 'function';
+}
+
+/** Refreshes the observable frame subscription when either diagnostic consumer changes. */
+export function syncPaintFrameBreadcrumbs(registered: boolean) {
+  setFrameBreadcrumbsEnabled(registered || typeof globalThis.__paintBreadcrumbSink === 'function');
+}
+
+type BreadcrumbBatch = (events: PaintBreadcrumb[]) => void;
+const [frameBreadcrumbsEnabled, setFrameBreadcrumbsEnabled] = createSignal(false);
+const listeners = new Set<BreadcrumbBatch>();
+let history: PaintBreadcrumb[] = [];
+let batch: PaintBreadcrumb[] = [];
+let sequence = 0;
+let pendingFlush: ReturnType<typeof setTimeout> | undefined;
+
 function flush() {
-  scheduled = false;
+  clearTimeout(pendingFlush);
+  pendingFlush = undefined;
   const events = batch;
   batch = [];
   history = [...history, ...events].slice(-breadcrumbCapacity);

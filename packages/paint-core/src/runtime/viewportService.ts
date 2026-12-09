@@ -6,6 +6,7 @@ import { layersInRect, layersInView, type DocumentRect } from '../layersInView';
 import type { CanvasTargetValue } from '../composition/CanvasTarget';
 import type { PaintRenderer, PaintStorage } from '../composition/contracts';
 import type { Layer } from '../document';
+import type { RenderGraphSnapshot } from '../gpu/frameComposer';
 import type { StateEvent } from '../protocol';
 import type { GpuError } from '@app-game/solid-gpu/errors';
 import type { Command, RuntimeContext } from './context';
@@ -70,7 +71,7 @@ export function createViewportService(
   let telemetry = false;
   let telemetryPending = false;
   let telemetrySequence = 0;
-  let renderGraph: import('../gpu/frameComposer').RenderGraphSnapshot | undefined;
+  let renderGraph: RenderGraphSnapshot | undefined;
   let documentState = document.state();
   let inView = { signature: '', ids: [] as string[] };
   let watched: { regions: Record<string, DocumentRect>; revision: number; layers: Record<string, string[]> } = {

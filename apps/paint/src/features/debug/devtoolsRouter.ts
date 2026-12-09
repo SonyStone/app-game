@@ -61,8 +61,6 @@ export type DevtoolsRouter = {
   sessions(): DevtoolsSession[];
 };
 
-const defaultTimeoutMs = 30_000;
-
 /**
  * Creates a router. Pass `schedule` in tests; production uses `setTimeout`.
  * Call timeouts are capped at {@link maxBridgeTimeoutMs} (10 minutes).
@@ -75,6 +73,7 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
   const retired = new WeakSet<DevtoolsPeer>();
   const clients = new Set<DevtoolsPeer>();
   const tabs = new Map<string, TabRecord>();
+  const disconnected = new Map<string, BreadcrumbHistory & { disconnectedAt: number }>();
   const pending = new Map<string, PendingCall>();
   let sequence = 0;
 
@@ -106,6 +105,7 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
       return;
     }
 
+    pruneBreadcrumbs();
     const role = roles.get(peer);
 
     if (!role) {
@@ -130,8 +130,8 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
 
     if (message.type === 'client.hello') {
       clients.add(peer);
-      for (const tab of tabs.values()) {
-        reply(peer, breadcrumbMessage(tab, tab.breadcrumbs, true));
+      for (const history of [...tabs.values(), ...disconnected.values()]) {
+        reply(peer, breadcrumbMessage(history, history.breadcrumbs, true));
       }
       return;
     }
@@ -218,12 +218,14 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
     }
 
     tabs.delete(sessionId);
+    retainBreadcrumbs(tab);
     failTab(peer, 'tab-disconnected', 'The Paint tab disconnected before answering.');
-    forgetBreadcrumbs(sessionId);
   }
 
   function sessions(): DevtoolsSession[] {
-    return [...tabs.values()].map(({ peer: _peer, breadcrumbs: _breadcrumbs, ...tab }) => tab);
+    return [...tabs.values()].map(({
+      peer: _peer, breadcrumbs: _breadcrumbs, connectionGeneration: _connectionGeneration, ...tab
+    }) => tab);
   }
 
   function registerTab(peer: DevtoolsPeer, message: Record<string, unknown>) {
@@ -243,8 +245,8 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
 
       if (owned?.peer === peer) {
         tabs.delete(previousSession);
+        retainBreadcrumbs(owned);
         failTab(peer, 'tab-reconnected', 'The Paint tab reconnected before answering.');
-        forgetBreadcrumbs(previousSession);
       }
     }
 
@@ -257,7 +259,13 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
     }
 
     const now = Date.now();
-    const record: TabRecord = { peer, sessionId, url, title, connectedAt: now, lastSeen: now, breadcrumbs: [] };
+    const history = previous ?? disconnected.get(sessionId);
+    disconnected.delete(sessionId);
+    const record: TabRecord = {
+      peer, sessionId, url, title, connectedAt: now, lastSeen: now,
+      breadcrumbs: history?.breadcrumbs ?? [],
+      connectionGeneration: (history?.connectionGeneration ?? 0) + 1
+    };
     tabs.set(sessionId, record);
     sessionsByPeer.set(peer, sessionId);
     noteActive(peer, message);
@@ -268,7 +276,7 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
       previous.peer.close();
     }
 
-    broadcastBreadcrumbs(record, [], true);
+    broadcastBreadcrumbs(record, record.breadcrumbs, true);
     registered(peer, sessionId);
   }
 
@@ -316,12 +324,20 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
       return;
     }
 
-    let last = tab.breadcrumbs.at(-1)?.seq ?? 0;
-    const events: PaintBreadcrumb[] = [];
-    for (const value of payload) {
+    const previous = tab.breadcrumbs.at(-1);
+    let last = previous?.connectionGeneration === tab.connectionGeneration ? previous.seq : 0;
+    // A reconnected document can replay its startup history. Its page clock and
+    // sequence identify the last event the router already received.
+    const replayThrough = last > 0 ? -1 : payload.findIndex((value) => {
+      const event = readBreadcrumb(value);
+      return event && event.seq === previous?.seq && event.t === previous.t;
+    });
+
+    const events: RoutedBreadcrumb[] = [];
+    for (const value of payload.slice(replayThrough + 1)) {
       const event = readBreadcrumb(value);
       if (event && event.seq > last) {
-        events.push(event);
+        events.push({ ...event, connectionGeneration: tab.connectionGeneration });
         last = event.seq;
       }
     }
@@ -339,15 +355,31 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
     return tab?.peer === peer ? tab : undefined;
   }
 
-  function broadcastBreadcrumbs(tab: TabRecord, events: PaintBreadcrumb[], replace = false) {
+  function broadcastBreadcrumbs(history: BreadcrumbHistory, events: RoutedBreadcrumb[], replace = false) {
     for (const client of clients) {
-      reply(client, breadcrumbMessage(tab, events, replace));
+      reply(client, breadcrumbMessage(history, events, replace));
     }
   }
 
-  function forgetBreadcrumbs(sessionId: string) {
-    for (const client of clients) {
-      reply(client, { type: 'bridge.tab-disconnected', sessionId });
+  function retainBreadcrumbs(tab: TabRecord) {
+    const { sessionId, breadcrumbs, connectionGeneration } = tab;
+    const history = { sessionId, breadcrumbs, connectionGeneration, disconnectedAt: Date.now() };
+    disconnected.set(sessionId, history);
+    broadcastBreadcrumbs(history, [], false);
+    pruneBreadcrumbs();
+  }
+
+  function pruneBreadcrumbs() {
+    for (const [sessionId, history] of disconnected) {
+      if (Date.now() - history.disconnectedAt < disconnectedBreadcrumbGraceMs &&
+        disconnected.size <= disconnectedBreadcrumbCapacity) {
+        break;
+      }
+
+      disconnected.delete(sessionId);
+      for (const client of clients) {
+        reply(client, { type: 'bridge.breadcrumbs-forgotten', sessionId });
+      }
     }
   }
 
@@ -389,6 +421,16 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
 
     const tab = sessionId ? tabs.get(sessionId) : tabs.values().next().value;
 
+    if (method === 'getBreadcrumbs') {
+      const history = tab ?? (sessionId ? disconnected.get(sessionId) : undefined);
+      if (history) {
+        const { sessionId, breadcrumbs, disconnectedAt } = history;
+        reply(peer, { type: 'bridge.selected', id, sessionId });
+        finishClient(peer, id, { ok: true, result: { sessionId, breadcrumbs, disconnectedAt } });
+        return;
+      }
+    }
+
     if (!tab) {
       const missing = sessionId
         ? { code: 'unknown-session', error: `No Paint tab "${sessionId}" is connected.` }
@@ -398,10 +440,6 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
     }
 
     reply(peer, { type: 'bridge.selected', id, sessionId: tab.sessionId });
-    if (method === 'getBreadcrumbs') {
-      finishClient(peer, id, { ok: true, result: { sessionId: tab.sessionId, breadcrumbs: tab.breadcrumbs } });
-      return;
-    }
 
     const bridgeId = `b${++sequence}`;
     const timer = schedule(() => {
@@ -434,7 +472,7 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
     }
 
     if (message.ok === false && typeof message.error === 'string') {
-      finish(id, { ok: false, code: 'call-failed', error: message.error });
+      finish(id, { ok: false, code: message.code === 'unavailable' ? 'unavailable' : 'call-failed', error: message.error });
       return;
     }
 
@@ -492,10 +530,22 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
   }
 }
 
-type TabRecord = DevtoolsSession & {
+type TabRecord = DevtoolsSession & BreadcrumbHistory & {
   peer: DevtoolsPeer;
-  breadcrumbs: PaintBreadcrumb[];
 };
+
+type RoutedBreadcrumb = PaintBreadcrumb & { connectionGeneration: number };
+
+type BreadcrumbHistory = {
+  sessionId: string;
+  breadcrumbs: RoutedBreadcrumb[];
+  connectionGeneration: number;
+  disconnectedAt?: number;
+};
+
+const defaultTimeoutMs = 30_000;
+const disconnectedBreadcrumbCapacity = 4;
+const disconnectedBreadcrumbGraceMs = 5 * 60_000;
 
 type Role = { kind: 'tab' } | { kind: 'client' };
 
@@ -544,8 +594,8 @@ function readText(value: unknown, max: number) {
   return value;
 }
 
-function breadcrumbMessage(tab: TabRecord, events: PaintBreadcrumb[], replace: boolean) {
-  return { type: 'bridge.breadcrumbs', sessionId: tab.sessionId, events, replace };
+function breadcrumbMessage(history: BreadcrumbHistory, events: RoutedBreadcrumb[], replace: boolean) {
+  return { type: 'bridge.breadcrumbs', sessionId: history.sessionId, events, replace, disconnectedAt: history.disconnectedAt };
 }
 
 function readBreadcrumb(value: unknown): PaintBreadcrumb | undefined {
