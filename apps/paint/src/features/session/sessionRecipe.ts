@@ -26,6 +26,7 @@ import {
 } from '../operators';
 import { createPerformanceMonitor } from '../performance';
 import { createPenPressureProbe, createPressureCalibration } from '../pressure-calibration';
+import { createPaintProperties } from '../properties';
 import { radialLayout } from '../radial-menu';
 import { createAutoRestore } from './createAutoRestore';
 import { createCanvasInput } from './createCanvasInput';
@@ -280,7 +281,6 @@ function defineSessionFeatures() {
       provides: ['propertyOwners'],
       requires: ['tools', 'camera', 'documentFeatures'],
       init({ tools, camera, documentFeatures }) {
-        // createPaintProperties will bind these owners before operators are registered.
         const { symmetry, canUpdateSymmetry } = documentFeatures;
         return { propertyOwners: { tools, camera, symmetry, canUpdateSymmetry } };
       }
@@ -314,8 +314,8 @@ function defineSessionFeatures() {
     defineFeature({
       id: 'debug',
       provides: [],
-      requires: ['trace', 'engine', 'canvas', 'error', 'size', 'tools', 'camera', 'library', 'operators'],
-      init({ trace, engine, canvas, error, size, tools, camera, library, operators }) {
+      requires: ['trace', 'engine', 'canvas', 'error', 'size', 'tools', 'camera', 'library', 'operators', 'propertyOwners'],
+      init({ trace, engine, canvas, error, size, tools, camera, library, operators, propertyOwners }) {
         if (trace) {
           operators.observe(trace.recordOperator);
         }
@@ -333,7 +333,8 @@ function defineSessionFeatures() {
               const { size: brushSize, color } = tools.brush();
               return { id, name: library.find(id)?.name, size: brushSize, color };
             },
-            operators
+            operators,
+            properties: createPaintProperties(propertyOwners)
           });
         }
       }
