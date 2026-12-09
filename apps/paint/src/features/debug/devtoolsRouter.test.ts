@@ -162,12 +162,14 @@ it('renews a client lease on each call and drops it when the lease expires', () 
   router.bind(tab, 'tab');
   router.bind(client, 'client');
   router.receive(tab, hello('tab-a', 'http://a', 'A'));
+  const leases = () => timers.filter(({ ms }) => ms === frameDemandLeaseMs);
 
   router.receive(client, callMessage('1', 'getState'));
-  const leases = () => timers.filter(({ ms }) => ms === frameDemandLeaseMs);
+  answer(router, tab, 0);
   expect(leases()).toHaveLength(1);
 
   router.receive(client, callMessage('2', 'getState'));
+  answer(router, tab, 1);
   expect(leases()).toHaveLength(2);
   expect(leases()[0]?.cancelled).toBe(true);
   expect(demandAnnouncements(tab)).toEqual([1]);
@@ -176,6 +178,80 @@ it('renews a client lease on each call and drops it when the lease expires', () 
   expect(demandAnnouncements(tab)).toEqual([1, 0]);
   leases()[1]?.callback();
   expect(demandAnnouncements(tab)).toEqual([1, 0]);
+});
+
+it('holds the lease while a call outlives frameDemandLeaseMs and expires it after the call finishes', () => {
+  vi.useFakeTimers();
+
+  try {
+    const router = createDevtoolsRouter();
+    const tab = peer();
+    const client = peer();
+    router.bind(tab, 'tab');
+    router.bind(client, 'client');
+    router.receive(tab, hello('tab-a', 'http://a', 'A'));
+
+    router.receive(client, JSON.stringify({ type: 'client.call', id: 'long', method: 'replay', timeoutMs: 600_000 }));
+    router.receive(client, callMessage('short', 'getState'));
+    answer(router, tab, 1);
+    vi.advanceTimersByTime(frameDemandLeaseMs * 3);
+    expect(demandAnnouncements(tab)).toEqual([1]);
+
+    answer(router, tab, 0);
+    vi.advanceTimersByTime(frameDemandLeaseMs - 1);
+    expect(demandAnnouncements(tab)).toEqual([1]);
+    vi.advanceTimersByTime(1);
+    expect(demandAnnouncements(tab)).toEqual([1, 0]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('starts the lease expiry when a pending call times out or the client detaches', () => {
+  const { router, timers, fire } = manualRouter();
+  const tab = peer();
+  const client = peer();
+  router.bind(tab, 'tab');
+  router.bind(client, 'client');
+  router.receive(tab, hello('tab-a', 'http://a', 'A'));
+  const leases = () => timers.filter(({ ms }) => ms === frameDemandLeaseMs);
+
+  router.receive(client, callMessage('1', 'getState'));
+  expect(leases()).toHaveLength(0);
+  fire(0);
+  expect(client.sent.at(-1)).toMatchObject({ type: 'bridge.result', id: '1', code: 'timeout' });
+  expect(leases()).toHaveLength(1);
+
+  router.receive(client, callMessage('2', 'getState'));
+  expect(leases()[0]?.cancelled).toBe(true);
+  router.disconnect(client);
+  expect(demandAnnouncements(tab)).toEqual([1, 0]);
+});
+
+it('renews an existing lease on a breadcrumb read of a connected tab without creating one', () => {
+  const { router, timers } = manualRouter();
+  const tab = peer();
+  const client = peer();
+  const poller = peer();
+  router.bind(tab, 'tab');
+  router.bind(client, 'client');
+  router.bind(poller, 'client');
+  router.receive(tab, hello('tab-a', 'http://a', 'A'));
+  const leases = () => timers.filter(({ ms }) => ms === frameDemandLeaseMs);
+
+  router.receive(poller, callMessage('1', 'getBreadcrumbs'));
+  expect(leases()).toHaveLength(0);
+  expect(demandAnnouncements(tab)).toEqual([]);
+
+  router.receive(client, callMessage('1', 'getState'));
+  answer(router, tab, 0);
+  expect(leases()).toHaveLength(1);
+
+  router.receive(client, callMessage('2', 'getBreadcrumbs'));
+  expect(leases()).toHaveLength(2);
+  expect(leases()[0]?.cancelled).toBe(true);
+  expect(leases()[1]?.cancelled).toBe(false);
+  expect(demandAnnouncements(tab)).toEqual([1]);
 });
 
 it('creates no demand for breadcrumb reads of a disconnected tab', () => {
@@ -374,6 +450,12 @@ it('drops client frames from a tab that is closing and does not grant that tab t
   expect(replacement.sent.at(-1)).toMatchObject({ type: 'bridge.call', method: 'getState' });
   expect(tab.sent.some((message) => (message as { type?: string }).type === 'bridge.call')).toBe(false);
 });
+
+/** Answers the `index`th `bridge.call` the tab received. */
+function answer(router: ReturnType<typeof createDevtoolsRouter>, tab: ReturnType<typeof peer>, index: number) {
+  const calls = tab.sent.filter((message) => (message as { type?: string }).type === 'bridge.call') as { id: string }[];
+  router.receive(tab, JSON.stringify({ type: 'tab.result', id: calls[index]?.id, ok: true, result: null }));
+}
 
 function demandAnnouncements(tab: { sent: unknown[] }) {
   return tab.sent

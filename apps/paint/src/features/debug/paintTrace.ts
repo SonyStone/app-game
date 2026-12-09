@@ -1,11 +1,11 @@
+import { untrack } from 'solid-js';
 import type { DebugProbePhase } from '@app-game/paint-core/debugProtocol';
 import type { EditReceipt, PaintEvent, TelemetryEvent } from '@app-game/paint-core/protocol';
 import type { EngineDebugObserver } from '../engine';
 import type { DispatchResult, OperatorDispatchEvent } from '../operators';
-import { stackOf, type PageErrorSource } from './capturePaintErrors';
-import { untrack } from 'solid-js';
-import { emitPaintBreadcrumb, paintFrameBreadcrumbsEnabled } from './paintBreadcrumbs';
 import { ring } from '../../shared/ring';
+import { stackOf, type PageErrorSource } from './capturePaintErrors';
+import { emitPaintBreadcrumb, paintFrameBreadcrumbsEnabled } from './paintBreadcrumbs';
 
 /** Recent editor traffic, with GPU errors retained separately from command and event traffic. */
 export type PaintTrace = {

@@ -134,7 +134,13 @@ export function installLegoDebugSurface(host: LegoDebugHost): LegoDebugApi {
 
 /** Dev-only LEGO UI introspection and action surface registered on `globalThis.__paintLegoDebug`. */
 export type LegoDebugApi = {
-  /** Returns an untracked, JSON-serializable snapshot of the live LEGO board, parts, workspace, and overlays. */
+  /**
+   * Returns an untracked, JSON-serializable snapshot of the live LEGO board, parts, workspace, and overlays.
+   *
+   * Part rects are the laid-out target geometry. A `.part` animates `left`, `top`, `width` and `height` for 120 ms, so
+   * while one runs (a part just moved or resized, or the stretched part of a freshly loaded sidebar) its DOM box still
+   * differs from the reported rect. Await `document.getAnimations()` before comparing the two.
+   */
   getUiState(): LegoUiState;
   /**
    * Returns the topmost overlay, part, panel, or board area at client coordinate `{ x, y }` with local coordinates.
