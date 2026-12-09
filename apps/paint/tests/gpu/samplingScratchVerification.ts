@@ -5,7 +5,7 @@ import { defaultBrush } from '@app-game/paint-core/brush';
 import { abrBrush } from '@app-game/paint-core/composition/abrBrushEngine';
 import { createResourceSession } from '@app-game/paint-core/testing/composition/resourceSession';
 import { createDocument } from '@app-game/paint-core/document';
-import { createPaintRenderer } from '@app-game/paint-core/gpu/renderer';
+import { createPaintRendererForVerification } from '@app-game/paint-core/testing/gpu/rendererVerification';
 import { createRawProcessor } from '@app-game/paint-core/strokeProcessors';
 import { unpackTile } from '@app-game/paint-core/tilePixels';
 import { tgpu } from 'typegpu';
@@ -17,7 +17,7 @@ export async function verifySamplingScratch(report: (message: string) => void) {
   resources.put({ id: 'scratch-tip', width: 8, height: 8, format: 'r8unorm', pixels: new Uint8Array(64).fill(255) });
   const run = async (sharedScratch: boolean) => {
     const errors: string[] = [];
-    const renderer = await createPaintRenderer(new OffscreenCanvas(512, 256), (error) => errors.push(error), {
+    const renderer = await createPaintRendererForVerification(new OffscreenCanvas(512, 256), (error) => errors.push(error), {
       device: root.device,
       sharedScratch
     });

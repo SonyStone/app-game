@@ -38,8 +38,6 @@ export function createTileResidency(
   options: {
     /** Hard pixel-tile limit for constrained devices and eviction verification. */
     cacheTiles?: number;
-    /** Reuse transient sampling scratch; false retains per-tile scratch for GPU comparisons. */
-    sharedScratch?: boolean;
     readTile?: (pixels: TileData) => Promise<Uint8Array>;
     onError?: (error: unknown) => void;
   }

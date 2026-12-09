@@ -4,6 +4,7 @@ import { defaultBrush, type Dab } from '@app-game/paint-core/brush';
 import { defaultCamera } from '@app-game/paint-core/camera';
 import { createDocument, type BlendMode, type Layer, type TileChange } from '@app-game/paint-core/document';
 import { createPaintRenderer } from '@app-game/paint-core/gpu/renderer';
+import { createPaintRendererForVerification } from '@app-game/paint-core/testing/gpu/rendererVerification';
 
 /** Runs pixel-level checks on a real GPU. Uses isolated documents and never writes the user's autosave. */
 export async function verifyGpu(report: (message: string) => void) {
@@ -344,7 +345,7 @@ async function verifyDisplayCache(report: (message: string) => void) {
   const canvas = new OffscreenCanvas(1, 1),
     referenceCanvas = new OffscreenCanvas(1, 1);
   const renderer = await createPaintRenderer(canvas, (e) => errors.push(e), { device, cacheTiles: 2 });
-  const reference = await createPaintRenderer(referenceCanvas, (e) => errors.push(e), { displayCache: false });
+  const reference = await createPaintRendererForVerification(referenceCanvas, (e) => errors.push(e), { displayCache: false });
   const document = createDocument();
   const pixels = new Uint8Array(256 * 256 * 4);
   for (let y = 0; y < 256; y++)

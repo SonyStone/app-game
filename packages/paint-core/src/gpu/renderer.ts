@@ -42,16 +42,29 @@ export async function createPaintRenderer(
   onLost: (message: string, error: GpuError) => void,
   options: PaintRendererOptions = {}
 ) {
+  return openPaintRenderer(canvas, onLost, options, {});
+}
+
+/**
+ * Builds a renderer that may take the reference paths of `comparisons`. Package-internal seam: applications call
+ * `createPaintRenderer`, GPU verifications `createPaintRendererForVerification` (`./testing/gpu/rendererVerification`).
+ */
+export async function openPaintRenderer(
+  canvas: OffscreenCanvas | HTMLCanvasElement,
+  onLost: (message: string, error: GpuError) => void,
+  options: PaintRendererOptions,
+  comparisons: RendererComparisons
+) {
   const resources = makeGpuResources();
   try {
-    return await assemblePaintRenderer(canvas, onLost, options, resources);
+    return await assemblePaintRenderer(canvas, onLost, options, comparisons, resources);
   } catch (error) {
     resources.destroy();
     throw error;
   }
 }
 
-/** Renderer configuration. Verification-only switches default to the production behavior. */
+/** Renderer configuration for applications. */
 export type PaintRendererOptions = {
   device?: GPUDevice;
   /** Additional or replacement device-local solvers. Stroke-only background factories are awaited at first contact. */
@@ -60,30 +73,6 @@ export type PaintRendererOptions = {
   bounds?: PaintBounds;
   /** Hard pixel-tile limit for constrained devices and eviction verification. */
   cacheTiles?: number;
-  /** Reuse transient sampling scratch; false retains per-tile scratch for GPU comparisons. */
-  sharedScratch?: boolean;
-  /** Batch pickup uploads until a pending source is invalidated; false retains eager flushes for GPU verification. */
-  batchPickupUploads?: boolean;
-  /** Build only view-required mip levels by default; false retains full chains for GPU comparisons. */
-  adaptiveMipmaps?: boolean;
-  /** Draw nonresident committed tiles from the bounded display cache; false loads them as resident tiles. */
-  displayCache?: boolean;
-  /** Batch small sampled-brush masks on GPU; false retains per-stamp passes for pixel/performance comparisons. */
-  batchSampledMasks?: boolean;
-  /** Use fused Smudge coverage by default; false retains the multipass reference for GPU verification. */
-  directSmudge?: boolean;
-  /** Batch eligible multi-tile Smudge deposits; false preserves individual tile passes for comparison. */
-  batchSmudgeTiles?: boolean;
-  /** Cache and batch mipmap passes; false retains TypeGPU's per-level helper for GPU comparisons. */
-  batchedMipmaps?: boolean;
-  /** Include visible tiles' mip updates in their display submission; false submits each chain for verification. */
-  batchViewMipmaps?: boolean;
-  /** Generate only mip levels used by Classic pickup; false builds all eight source levels for verification. */
-  adaptivePickupMipmaps?: boolean;
-  /** Submit pickup, carry and deposit together for each Smudge dab; false keeps separate submissions for verification. */
-  batchSmudgePasses?: boolean;
-  /** Share one submission across up to eight small-footprint Smudge dabs; false submits every dab for verification. */
-  batchSmudgeDabs?: boolean;
   /** Persists derived overview pages between sessions. */
   overviewStorage?: OverviewStorage;
   /** Resolves stored tile references; required when layers contain references. */
@@ -104,11 +93,39 @@ export type PaintRendererOptions = {
   onError?: (error: unknown) => void;
 };
 
+/**
+ * Reference paths that GPU verifications compare against the production ones, for pixels or timing. Every switch is
+ * on unless set to false; only `createPaintRendererForVerification` sets them.
+ */
+export type RendererComparisons = {
+  /** Reuse transient sampling scratch; false keeps per-tile scratch. */
+  sharedScratch?: boolean;
+  /** Build only view-required mip levels; false builds full chains. */
+  adaptiveMipmaps?: boolean;
+  /** Draw nonresident committed tiles from the bounded display cache; false loads them as resident tiles. */
+  displayCache?: boolean;
+  /** Batch small sampled-brush masks; false keeps per-stamp passes. */
+  batchSampledMasks?: boolean;
+  /** Use fused Smudge coverage; false keeps the multipass reference. */
+  directSmudge?: boolean;
+  /** Cache and batch mipmap passes; false keeps TypeGPU's per-level helper. */
+  batchedMipmaps?: boolean;
+  /** Include visible tiles' mip updates in their display submission; false submits each chain. */
+  batchViewMipmaps?: boolean;
+  /** Generate only the mip levels Classic pickup reads; false builds all eight source levels. */
+  adaptivePickupMipmaps?: boolean;
+  /** Submit pickup, carry and deposit together for each Smudge dab; false keeps separate submissions. */
+  batchSmudgePasses?: boolean;
+  /** Share one submission across up to eight small-footprint Smudge dabs; false submits every dab. */
+  batchSmudgeDabs?: boolean;
+};
+
 /** Builds the renderer, registering every allocation in `resources` so a failed build releases all of them. */
 async function assemblePaintRenderer(
   canvas: OffscreenCanvas | HTMLCanvasElement,
   onLost: (message: string, error: GpuError) => void,
   options: PaintRendererOptions,
+  comparisons: RendererComparisons,
   resources: ReturnType<typeof makeGpuResources>
 ) {
   let disposed = false;
@@ -248,14 +265,14 @@ async function assemblePaintRenderer(
 
   // Match virtual pages so touching a magnified tile does not change existing artwork's filtering.
   const sampler = root.createSampler({ minFilter: 'linear', magFilter: 'linear', mipmapFilter: 'linear' });
-  const generateMipmaps = options.batchedMipmaps === false ? undefined : createTileMipmaps(root);
+  const generateMipmaps = comparisons.batchedMipmaps === false ? undefined : createTileMipmaps(root);
   const ensureMipmaps = createMipmapEnsurer(generateMipmaps);
   const displayCache = resources.keep(createDisplayCache(root, sampler, generateMipmaps));
   const stroke = createStrokeData();
   const residency = resources.keep(createTileResidency(root, sampler, stroke, options));
   const rasterDeps = { stroke, residency, displayCache, targets, sampler, paintBounds, allowsTile, clip };
   const raster = resources.keep(createStrokeRaster(root, rasterDeps));
-  const host = { ...rasterDeps, ensureMipmaps, linearBlending: () => linearBlending, options };
+  const host = { ...rasterDeps, ensureMipmaps, linearBlending: () => linearBlending, options: { ...options, ...comparisons } };
   const solvers = resources.keep(
     await createBrushSolverRegistry<BrushSolverFactory>(
       { ...defaultBrushSolvers, ...options.brushSolvers },
@@ -272,7 +289,7 @@ async function assemblePaintRenderer(
     invalidateOverview: () => virtual?.invalidate(),
     streaming: !!virtual,
     allowsTile,
-    sharedScratch: options.sharedScratch
+    sharedScratch: comparisons.sharedScratch
   });
   const floating = resources.keep(
     createFloatingPixels(root, (keys) => {
@@ -303,7 +320,7 @@ async function assemblePaintRenderer(
       linearBlending: () => linearBlending,
       overlay: () => maskOverlay
     },
-    options
+    { ...comparisons, cacheTiles: options.cacheTiles, onPresent: options.onPresent }
   );
   resources.keep(composer);
 
