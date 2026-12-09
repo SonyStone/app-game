@@ -1,9 +1,8 @@
 import type { PressureCurve } from '@app-game/paint-core/pressureCurve';
-import { defaultPaintSymmetry } from '@app-game/paint-core/symmetry';
 import { errorMessage } from '@app-game/solid-gpu/errors';
 import { ok } from 'neverthrow';
 import { createMemo, createSignal } from 'solid-js';
-import { createBrushSettingsEditor, createBrushTools, maxBrushSize } from '../../features/brush';
+import { createBrushSettingsEditor, createBrushTools } from '../../features/brush';
 import {
   type BrushPreset,
   builtInPresets,
@@ -20,10 +19,11 @@ import {
   type PaintOperatorSession
 } from '../../features/operators';
 import type { PaintSession } from '../../features/session';
+import { createSymmetry } from '../../features/symmetry';
 import { engineError, type PaintError } from '../../shared/errors';
 import { fourLayers, seededDocument } from '../../shared/seededLayers';
 import { createLegoOperators } from './legoOperators';
-import type { LegoServices } from './LegoServices';
+import { createLegoPropertyServices, type LegoServices } from './LegoServices';
 import { deviceCell } from './options';
 
 /** One in-memory catalogue scope, shared by all specimens. Uses real brush tools; never reads or writes user storage. */
@@ -83,6 +83,7 @@ export function createCatalogueFixture() {
   };
   const ready = createMemo(() => true);
   const cameraState = () => ({ x: 0, y: 0, zoom: 1.5, angle: Math.PI / 12, mirrored: false });
+  const symmetry = createSymmetry({ restored: () => undefined, canUpdate: ready, send: () => {} });
   const fakeSession = {
     ready,
     tool: tools.tool,
@@ -110,7 +111,7 @@ export function createCatalogueFixture() {
       reset: () => {},
       navigation: { close: () => {} }
     },
-    symmetry: { symmetry: () => defaultPaintSymmetry(), update: () => true },
+    symmetry,
     mixer: { cancelPick: () => {} },
     colorPicker: { cancel: () => {} },
     images: { place: async () => {} },
@@ -176,6 +177,7 @@ export function createCatalogueFixture() {
     })
   );
 
+  const properties = createLegoPropertyServices(fakeSession);
   const services: LegoServices = {
     operators,
     brushEditor: createBrushSettingsEditor({
@@ -184,11 +186,7 @@ export function createCatalogueFixture() {
       library: catalogueLibrary,
       engine: { putResources: async () => ok(undefined) }
     } as unknown as PaintSession),
-    brush: {
-      size: createMemo(() => tools.brush().size),
-      opacity: createMemo(() => tools.brush().opacity),
-      maxSize: createMemo(() => maxBrushSize(tools.brush()))
-    },
+    brush: properties.brush,
     color: {
       value: color,
       background: createMemo(() => tools.brush().backgroundColor ?? '#ffffff'),
@@ -227,7 +225,7 @@ export function createCatalogueFixture() {
       marker: () => undefined,
       measured: () => []
     },
-    symmetry: { mode: createMemo(() => 'off' as const) },
+    symmetry: properties.symmetry,
     quickShape: { enabled: createMemo(() => true) },
     presets: {
       all: () => presets,
@@ -239,8 +237,7 @@ export function createCatalogueFixture() {
       own: { deleting: () => new Map(), rename: () => false, remove: () => false, undo: () => {} }
     },
     view: {
-      zoom: createMemo(() => 1.5),
-      angle: createMemo(() => Math.PI / 12),
+      ...properties.view,
       fullscreen: { active: () => false }
     },
     transform: { active: () => false },

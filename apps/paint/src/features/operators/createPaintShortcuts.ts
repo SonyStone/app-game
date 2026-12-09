@@ -2,6 +2,7 @@ import { editable } from '@app-game/paint-core/input';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { untrack } from 'solid-js';
 import type { OperatorDispatcher } from './createOperatorRegistry';
+import { propertyActions } from './propertyActions';
 
 /** Normalized key press passed to declarative shortcut matchers. */
 export type ShortcutPress = {
@@ -95,17 +96,17 @@ export const paintKeymap: readonly ShortcutBinding[] = [
   { match: ({ modifier, key }) => modifier && key === 's', operator: 'file.download', preventDefault: true },
   {
     match: ({ modifier, key }) => modifier && (key === '=' || key === '+'),
-    operator: 'camera.zoomBy',
+    operator: propertyActions.zoomBy,
     params: { factor: 1.25 },
     preventDefault: true
   },
   {
     match: ({ modifier, key }) => modifier && key === '-',
-    operator: 'camera.zoomBy',
+    operator: propertyActions.zoomBy,
     params: { factor: 0.8 },
     preventDefault: true
   },
-  { match: ({ modifier, key }) => modifier && key === '0', operator: 'camera.resetZoom', preventDefault: true },
+  { match: ({ modifier, key }) => modifier && key === '0', operator: propertyActions.resetZoom, preventDefault: true },
   { match: ({ plain, key }) => plain && key === 'b', operator: 'tool.choose', params: { tool: 'brush' } },
   { match: ({ plain, key }) => plain && key === 'e', operator: 'tool.choose', params: { tool: 'eraser' } },
   { match: ({ plain, key }) => plain && key === 'l', operator: 'tool.choose', params: { tool: 'lasso' } },
@@ -116,8 +117,8 @@ export const paintKeymap: readonly ShortcutBinding[] = [
   { match: ({ plain, event, key }) => plain && !event.repeat && key === 'x', operator: 'color.swap' },
   { match: ({ plain, key }) => plain && key === 'd', operator: 'color.reset' },
   { match: ({ event }) => event.key === 'Escape', operator: 'session.cancel' },
-  { match: ({ plain, key }) => plain && key === '[', operator: 'brush.scaleSize', params: { factor: 0.8 } },
-  { match: ({ plain, key }) => plain && key === ']', operator: 'brush.scaleSize', params: { factor: 1.25 } }
+  { match: ({ plain, key }) => plain && key === '[', operator: propertyActions.scaleSize, params: { factor: 0.8 } },
+  { match: ({ plain, key }) => plain && key === ']', operator: propertyActions.scaleSize, params: { factor: 1.25 } }
 ];
 
 /**

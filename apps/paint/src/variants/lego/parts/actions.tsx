@@ -1,5 +1,7 @@
 import { For, merge, omit, Show } from 'solid-js';
 import { BrushLibraryView } from '../../../features/brush-library';
+import { dispatchPropertyWrite, propertyActions } from '../../../features/operators';
+import { formatPropertyNumber, paintPropertyDefinitions, symmetryModeSchema } from '../../../features/properties';
 import { SketchIcon, type SketchIconName } from '../../../shared/ui/SketchIcon';
 import type { Span } from '../board';
 import { FileMenu } from '../FileMenu';
@@ -135,7 +137,7 @@ export const actionParts = [
     family: 'action',
     group: 'aids',
     section: 'Tools',
-    label: 'Symmetry',
+    label: paintPropertyDefinitions.symmetryMode.ui.label,
     icon: 'symmetry',
     looks: { looks: symmetryLooks, auto: (room) => (lookFits(symmetryLooks[1]!, room) ? 'modes' : 'button') },
     needs: (s, f) => ({
@@ -143,17 +145,17 @@ export const actionParts = [
         return f.span;
       },
       get mode() {
-        return s.symmetry.mode();
+        return s.symmetry.mode.read();
       },
       get disabled() {
-        return !s.operators.canRun('symmetry.toggle');
+        return !s.symmetry.mode.available();
       },
       get showModes() {
         return f.look === 'modes';
       },
-      onToggle: f.command(() => s.operators.dispatch('symmetry.toggle', undefined, { source: 'part' })),
-      onMode: f.command((mode: ReturnType<LegoServices['symmetry']['mode']>) =>
-        s.operators.dispatch('symmetry.setMode', { mode }, { source: 'part' })
+      onToggle: f.command(() => s.operators.dispatch(propertyActions.toggleSymmetry, undefined, { source: 'part' })),
+      onMode: f.command((mode: ReturnType<LegoServices['symmetry']['mode']['read']>) =>
+        dispatchPropertyWrite(s.operators, s.symmetry.mode, mode, 'part')
       )
     }),
     View: SymmetryPart
@@ -195,23 +197,23 @@ export const actionParts = [
     // The browser takes full screen only from the press itself, so the request starts inside the click.
     onPress: f.command(() => s.operators.dispatch('view.toggleFullscreen', undefined, { source: 'part' }))
   })),
-  readout('zoom', 'Zoom', 'zoom', (s, f) => ({
+  readout('zoom', paintPropertyDefinitions.viewZoom.ui.label, 'zoom', (s, f) => ({
     get text() {
-      return `${Math.round(s.view.zoom() * 100)}%`;
+      return formatPropertyNumber(s.view.zoom.read(), paintPropertyDefinitions.viewZoom.ui.format);
     },
     get disabled() {
-      return Math.abs(s.view.zoom() - 1) < 0.005;
+      return Math.abs(s.view.zoom.read() - 1) < 0.005;
     },
-    onPress: f.command(() => s.operators.dispatch('camera.resetZoom', undefined, { source: 'part' }))
+    onPress: f.command(() => s.operators.dispatch(propertyActions.resetZoom, undefined, { source: 'part' }))
   })),
-  readout('rotation', 'Rotation', 'rotate', (s, f) => ({
+  readout('rotation', paintPropertyDefinitions.viewAngle.ui.label, 'rotate', (s, f) => ({
     get text() {
-      return `${Math.round((s.view.angle() * 180) / Math.PI)}°`;
+      return formatPropertyNumber(s.view.angle.read(), paintPropertyDefinitions.viewAngle.ui.format);
     },
     get disabled() {
-      return Math.abs(s.view.angle()) <= 0.005;
+      return Math.abs(s.view.angle.read()) <= 0.005;
     },
-    onPress: f.command(() => s.operators.dispatch('camera.resetRotation', undefined, { source: 'part' }))
+    onPress: f.command(() => s.operators.dispatch(propertyActions.resetRotation, undefined, { source: 'part' }))
   })),
   action('quickshape', 'aids', 'QuickShape', 'quickshape', (s, f) => ({
     get active() {
@@ -471,12 +473,12 @@ const fillNote = 'Fill paints inside a selection: circle an area with the lasso,
 /** Compact toggle with a mode label; the larger look also chooses the symmetry axes. */
 function SymmetryPart(props: {
   span: Span;
-  mode: ReturnType<LegoServices['symmetry']['mode']>;
+  mode: ReturnType<LegoServices['symmetry']['mode']['read']>;
   showModes: boolean;
   /** Prevents native input changes while the session rejects document commands. */
   disabled: boolean;
   onToggle: () => void;
-  onMode: (mode: ReturnType<LegoServices['symmetry']['mode']>) => void;
+  onMode: (mode: ReturnType<LegoServices['symmetry']['mode']['read']>) => void;
 }) {
   return (
     <div class={styles.symmetryPart} data-modes={props.showModes ? '' : undefined}>
@@ -489,7 +491,7 @@ function SymmetryPart(props: {
         status={
           props.mode === 'off' || props.showModes
             ? undefined
-            : symmetryModes.find((mode) => mode.id === props.mode)?.label
+            : symmetryModeLabels[props.mode]
         }
         onPress={props.onToggle}
       />
@@ -499,15 +501,15 @@ function SymmetryPart(props: {
           disabled={props.disabled}
           value={props.mode}
           onChange={(event) => {
-            const mode = symmetryModes.find((mode) => mode.id === event.currentTarget.value);
+            const mode = symmetryModeSchema.options.find((option) => option === event.currentTarget.value);
 
             if (mode) {
-              props.onMode(mode.id);
+              props.onMode(mode);
             }
           }}
         >
-          <For each={symmetryModes} keyed={(mode) => mode.id}>
-            {(mode) => <option value={mode().id}>{mode().label}</option>}
+          <For each={symmetryModeSchema.options}>
+            {(mode) => <option value={mode}>{symmetryModeLabels[mode]}</option>}
           </For>
         </select>
       </Show>
@@ -515,12 +517,12 @@ function SymmetryPart(props: {
   );
 }
 
-const symmetryModes = [
-  { id: 'off', label: 'Off' },
-  { id: 'vertical', label: 'Vertical' },
-  { id: 'horizontal', label: 'Horizontal' },
-  { id: 'dual', label: 'Dual axis' },
-  { id: 'diagonal', label: 'Diagonal' },
-  { id: 'radial', label: 'Radial' },
-  { id: 'mandala', label: 'Mandala' }
-] as const;
+const symmetryModeLabels = {
+  off: 'Off',
+  vertical: 'Vertical',
+  horizontal: 'Horizontal',
+  dual: 'Dual axis',
+  diagonal: 'Diagonal',
+  radial: 'Radial',
+  mandala: 'Mandala'
+} satisfies Record<ReturnType<LegoServices['symmetry']['mode']['read']>, string>;

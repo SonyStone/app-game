@@ -1,6 +1,5 @@
 import type { LayerAction } from '@app-game/paint-core/document';
 import type { PressureCurve } from '@app-game/paint-core/pressureCurve';
-import type { PaintSymmetry } from '@app-game/paint-core/symmetry';
 import { z } from 'zod';
 import { downloadBlob } from '../../shared/downloadBlob';
 import type { createBrushTools, createMixerBrush, PaintTool } from '../brush';
@@ -12,20 +11,22 @@ import type { PaintEngine } from '../engine';
 import { type createImagePlacement, layerCommand } from '../layers';
 import type { createLocalUndo } from '../local-undo';
 import type { createPressureCalibration } from '../pressure-calibration';
+import { paintPropertyDefinitions, type PaintPropertyOwners } from '../properties';
 import type { createQuickShape } from '../quickshape';
 import type { createSelection } from '../selection';
 import type { createSymmetry } from '../symmetry';
 import type { createTransform } from '../transform';
 import type { OperatorUnavailable } from './createOperatorRegistry';
 import { defineOperator, type AnyOperator } from './defineOperator';
+import { propertyActions } from './propertyActions';
 
 /** The slice of a drawing session read and invoked by session-level operators. */
-export type PaintOperatorSession = {
+export type PaintOperatorSession = PaintPropertyOwners & {
   ready: PaintEngine['ready'];
   tool: () => PaintTool;
   tools: Pick<
     ReturnType<typeof createBrushTools>,
-    'updateBrush' | 'scaleSize' | 'swapColors' | 'resetColors' | 'canClear' | 'setEraserMode'
+    'scaleSize' | 'swapColors' | 'resetColors' | 'canClear' | 'setEraserMode'
   >;
   engine: Pick<PaintEngine, 'state' | 'canEdit'>;
   selection: Pick<
@@ -36,9 +37,9 @@ export type PaintOperatorSession = {
   importFile: (file: Blob) => void | OperatorUnavailable | Promise<void>;
   camera: Pick<
     ReturnType<typeof createPaintCamera>,
-    'camera' | 'zoomBy' | 'resetZoom' | 'resetRotation' | 'toggleMirror' | 'reset' | 'navigation'
+    'zoomBy' | 'resetZoom' | 'resetRotation' | 'toggleMirror' | 'reset' | 'navigation'
   >;
-  symmetry: ReturnType<typeof createSymmetry>;
+  symmetry: Pick<ReturnType<typeof createSymmetry>, 'toggle'>;
   mixer: Pick<ReturnType<typeof createMixerBrush>, 'cancelPick'>;
   colorPicker: Pick<ReturnType<typeof createCanvasColorPicker>, 'cancel'>;
   images: ReturnType<typeof createImagePlacement<void | OperatorUnavailable>>;
@@ -63,7 +64,6 @@ export type PaintOperatorSession = {
   toggleTool: (next: 'eraser' | 'lasso' | 'fill' | 'local-undo') => boolean;
   undo: () => void | OperatorUnavailable;
   redo: () => void | OperatorUnavailable;
-  canUpdateSymmetry: () => boolean;
   selectionTool: () => 'lasso' | 'fill' | 'gradient' | undefined;
 };
 
@@ -79,8 +79,7 @@ export const selectionToolSchema = z.enum(['lasso', 'polygon', 'rectangle', 'ell
 /** Eraser mode values accepted by `tool.setEraserMode`. */
 export const eraserModeSchema = z.enum(['clear', 'preset']);
 
-/** Symmetry mode values accepted by `symmetry.setMode`. */
-export const symmetryModeSchema = z.enum(['off', 'vertical', 'horizontal', 'dual', 'diagonal', 'radial', 'mandala']);
+export { symmetryModeSchema } from '../properties';
 
 /** Session floating window identifiers accepted by `window.*` operators. */
 export const sessionWindowSchema = z.enum(['palette', 'pen', 'pressure', 'local-undo']);
@@ -144,33 +143,9 @@ export const layerActionSchema: z.ZodType<LayerAction> = z.union([
   })
 ]);
 
-/**
- * Builds the session-scoped operator set over `PaintOperatorSession`.
- *
- * Each session gets its own array instance so per-session operator state (the last non-off symmetry mode remembered by
- * `symmetry.toggle`) stays scoped to that session.
- */
+/** Builds the session-scoped operator set over `PaintOperatorSession`. */
 export function createPaintOperators(): readonly AnyOperator<PaintOperatorSession>[] {
-  /** Last enabled symmetry mode remembered for this session; defaults to vertical. */
-  let rememberedSymmetryMode: Exclude<PaintSymmetry['mode'], 'off'> = 'vertical';
-
-  const setSymmetryMode = (session: PaintOperatorSession, mode: PaintSymmetry['mode']) => {
-    const current = session.symmetry.symmetry();
-    const center = current.mode === 'off' ? session.camera.camera() : current;
-    const accepted = session.symmetry.update({
-      ...current,
-      x: center.x,
-      y: center.y,
-      mode,
-      segments: mode === 'mandala' ? Math.max(3, Math.min(10, current.segments)) : current.segments
-    });
-
-    if (accepted && mode !== 'off') {
-      rememberedSymmetryMode = mode;
-    }
-
-    return accepted;
-  };
+  const { brushSize, brushOpacity, symmetryMode } = paintPropertyDefinitions;
 
   return [
     // Tools
@@ -527,15 +502,15 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
 
     // Brush & Presets
     defineOperator<PaintOperatorSession, z.ZodObject<{ size: z.ZodNumber }>>({
-      id: 'brush.setSize',
+      id: brushSize.write.operator,
       label: 'Set brush size',
       category: 'brush',
       description: 'Sets the active brush diameter in pixels.',
-      params: z.object({ size: z.number().positive() }),
-      run: (s, { size }) => s.tools.updateBrush({ size })
+      params: z.object({ size: brushSize.schema }),
+      run: (s, { size }) => brushSize.write.apply(s, size)
     }),
     defineOperator<PaintOperatorSession, z.ZodObject<{ factor: z.ZodNumber }>>({
-      id: 'brush.scaleSize',
+      id: propertyActions.scaleSize,
       label: 'Scale brush size',
       category: 'brush',
       description: 'Multiplies the active brush size by `factor`.',
@@ -543,12 +518,12 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       run: (s, { factor }) => s.tools.scaleSize(factor)
     }),
     defineOperator<PaintOperatorSession, z.ZodObject<{ opacity: z.ZodNumber }>>({
-      id: 'brush.setOpacity',
+      id: brushOpacity.write.operator,
       label: 'Set brush opacity',
       category: 'brush',
       description: 'Sets the active brush opacity from 0 to 1.',
-      params: z.object({ opacity: z.number().min(0).max(1) }),
-      run: (s, { opacity }) => s.tools.updateBrush({ opacity })
+      params: z.object({ opacity: brushOpacity.schema }),
+      run: (s, { opacity }) => brushOpacity.write.apply(s, opacity)
     }),
     defineOperator<PaintOperatorSession, z.ZodObject<{ id: z.ZodString }>>({
       id: 'brush.usePreset',
@@ -661,7 +636,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
 
     // Camera
     defineOperator<PaintOperatorSession, z.ZodObject<{ factor: z.ZodNumber }>>({
-      id: 'camera.zoomBy',
+      id: propertyActions.zoomBy,
       label: 'Zoom canvas',
       category: 'camera',
       description: 'Zooms around the viewport center by `factor`.',
@@ -669,28 +644,28 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       run: (s, { factor }) => s.camera.zoomBy(factor)
     }),
     defineOperator<PaintOperatorSession>({
-      id: 'camera.resetZoom',
+      id: propertyActions.resetZoom,
       label: 'Reset zoom',
       category: 'camera',
       description: 'Resets the canvas zoom to 100% around the viewport center.',
       run: (s) => s.camera.resetZoom()
     }),
     defineOperator<PaintOperatorSession>({
-      id: 'camera.resetRotation',
+      id: propertyActions.resetRotation,
       label: 'Reset rotation',
       category: 'camera',
       description: 'Resets the canvas rotation to 0 degrees.',
       run: (s) => s.camera.resetRotation()
     }),
     defineOperator<PaintOperatorSession>({
-      id: 'camera.toggleMirror',
+      id: propertyActions.toggleMirror,
       label: 'Mirror canvas view',
       category: 'camera',
       description: 'Toggles horizontal mirroring of the canvas view.',
       run: (s) => s.camera.toggleMirror()
     }),
     defineOperator<PaintOperatorSession>({
-      id: 'camera.reset',
+      id: propertyActions.resetView,
       label: 'Reset view',
       category: 'camera',
       description: 'Returns the canvas to the origin at 100% zoom, unrotated and unmirrored.',
@@ -699,28 +674,21 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
 
     // Symmetry
     defineOperator<PaintOperatorSession>({
-      id: 'symmetry.toggle',
+      id: propertyActions.toggleSymmetry,
       label: 'Toggle symmetry',
       category: 'symmetry',
       description: 'Toggles paint symmetry on using the last enabled mode (or vertical) or off.',
-      when: (s) => s.canUpdateSymmetry(),
-      run: (s) => {
-        const mode = s.symmetry.symmetry().mode;
-        if (mode !== 'off') {
-          rememberedSymmetryMode = mode;
-        }
-
-        return setSymmetryMode(s, mode === 'off' ? rememberedSymmetryMode : 'off');
-      }
+      when: symmetryMode.available,
+      run: (s) => s.symmetry.toggle(s.camera.camera())
     }),
-    defineOperator<PaintOperatorSession, z.ZodObject<{ mode: typeof symmetryModeSchema }>>({
-      id: 'symmetry.setMode',
+    defineOperator<PaintOperatorSession, z.ZodObject<{ mode: typeof symmetryMode.schema }>>({
+      id: symmetryMode.write.operator,
       label: 'Set symmetry mode',
       category: 'symmetry',
       description: 'Switches paint symmetry to a specific axis mode or turns it off.',
-      params: z.object({ mode: symmetryModeSchema }),
-      when: (s) => s.canUpdateSymmetry(),
-      run: (s, { mode }) => setSymmetryMode(s, mode)
+      params: z.object({ mode: symmetryMode.schema }),
+      when: symmetryMode.available,
+      run: (s, { mode }) => symmetryMode.write.apply(s, mode)
     }),
 
     // Transform
