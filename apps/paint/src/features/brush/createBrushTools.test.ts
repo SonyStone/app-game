@@ -1,15 +1,15 @@
 // @vitest-environment jsdom
-import {
-  type BrushPreset,
-  createBrushLibrary,
-  createBrushStorage,
-  legacySampledId,
-  presetErases
-} from '../brush-library';
 import { createStrokeSampler, defaultBrush, type Brush } from '@app-game/paint-core/brush';
 import 'fake-indexeddb/auto';
 import { createRoot, flush } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
+import {
+  createBrushLibrary,
+  createBrushStorage,
+  legacySampledId,
+  presetErases,
+  type BrushPreset
+} from '../brush-library';
 import { clearRoundBrush, createBrushTools } from './createBrushTools';
 
 const disposers: (() => void)[] = [];
@@ -183,10 +183,14 @@ it('remembers changes per preset until they are reset or saved', async () => {
   expect(tools.preset()).toBe(eraser.id);
 
   tools.chooseTool('brush');
+  tools.updateBrush({ size: 98 });
+  expect(tools.writes.last(saved.id, 'size')).toBeGreaterThan(0);
   tools.deletePreset(saved.id);
   flush();
   expect(library.find(saved.id)).toBeUndefined();
   expect(tools.preset()).toBe('builtin:soft-round');
+  // A deleted preset's writes go with it.
+  expect(tools.writes.latest(saved.id)).toBe(0);
 });
 
 it('shows a preset as it draws now, edits not yet saved included, and marks it modified until saved', async () => {

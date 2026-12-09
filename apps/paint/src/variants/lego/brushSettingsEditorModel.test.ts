@@ -11,7 +11,13 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createRoot, flush } from 'solid-js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { engineError, type PaintError } from '../../shared/errors';
+import {
+  brushFieldPaths,
+  createBrushSettingsEditor,
+  createBrushTools,
+  type BrushEdit,
+  type BrushStudioSession
+} from '../../features/brush';
 import { getBrushSetting } from '../../features/brush-editor';
 import { createBrushLibrary, createBrushStorage, loadAbrConversion } from '../../features/brush-library';
 import {
@@ -21,16 +27,7 @@ import {
   type PaintOperatorSession
 } from '../../features/operators';
 import { createPaintProperties } from '../../features/properties';
-import {
-  brushField,
-  brushFieldPaths,
-  changedBrushFields,
-  createBrushSettingsEditor,
-  createBrushTools,
-  type BrushEdit,
-  type BrushFieldPath,
-  type BrushStudioSession
-} from '../../features/brush';
+import { engineError, type PaintError } from '../../shared/errors';
 
 const { convertAbr } = await loadAbrConversion();
 
@@ -48,26 +45,47 @@ afterEach(() => {
 const softRound = 'builtin:soft-round';
 const ribbon = 'builtin:ribbon';
 
-/** A brush editing scope as the app has it: the tools, the editor, and its settings as properties and operators. */
-function open() {
+/**
+ * A brush editing scope as the app has it: the tools, the editor, and its settings as properties and operators, over
+ * the brush storage named `name`, which a scope opened later with the same name reloads.
+ */
+function open(name: string = crypto.randomUUID()) {
   return createRoot((dispose) => {
     disposers.push(dispose);
     const onError = vi.fn();
     const operatorErrors = vi.fn();
-    const storage = createBrushStorage({ name: crypto.randomUUID(), onError });
+    const storage = createBrushStorage({ name, onError });
     const library = createBrushLibrary({ storage, onError });
     const tools = createBrushTools({ library, storage });
     const engine = {
-      putResources: vi.fn<(resources: readonly unknown[]) => Promise<Result<void, PaintError>>>(async () => ok(undefined))
+      putResources: vi.fn<(resources: readonly unknown[]) => Promise<Result<void, PaintError>>>(async () =>
+        ok(undefined)
+      )
     };
-    const editor = createBrushSettingsEditor({ tools, brush: tools.brush, library, engine } as unknown as BrushStudioSession);
+    const editor = createBrushSettingsEditor({
+      tools,
+      brush: tools.brush,
+      library,
+      engine
+    } as unknown as BrushStudioSession);
     const owners = { tools, brushSettings: editor } as unknown as PaintOperatorSession;
     const properties = createPaintProperties(owners, { state: () => ({ nodes: [] }) });
     const operators = createOperatorDispatcher(owners, createOperatorRegistry(createPaintOperators()), {
       onError: operatorErrors
     });
-    return { library, tools, editor, properties, operators, engine, operatorErrors };
+    return { name, storage, library, tools, editor, properties, operators, engine, operatorErrors, dispose };
   });
+}
+
+/** The scope `s` closed, its last state stored, and opened again over the same storage, as a page reload does. */
+async function reload(s: Scope) {
+  flush();
+  await s.storage.idle();
+  s.dispose();
+  const reopened = open(s.name);
+  await reopened.tools.loaded;
+  flush();
+  return reopened;
 }
 
 type Scope = ReturnType<typeof open>;
@@ -248,7 +266,10 @@ it('fails a curve the ABR renderer cannot draw, keeping the brush and the docume
     [1, 1]
   ];
   const curved = await s.editor.edit(JSON.stringify(document));
-  expect(curved).toMatchObject({ status: 'failed', message: expect.stringContaining('cannot apply document bindings') });
+  expect(curved).toMatchObject({
+    status: 'failed',
+    message: expect.stringContaining('cannot apply document bindings')
+  });
   flush();
   expect(s.editor.editError()).toBe(curved.status === 'failed' && curved.message);
   expect(s.tools.currentBrush()).toBe(before.brush);
@@ -278,7 +299,9 @@ it('keeps nested texture and dual-brush edits made while an upload is held', asy
   const s = await start(false);
   const root = resolve(import.meta.dirname, '../../../../..');
   const pattern = readLibrary(
-    readFileSync(resolve(root, 'packages/abr-parser/tests/fixtures/researched/containers/patterns2-gray-alpha-opaque.abr'))
+    readFileSync(
+      resolve(root, 'packages/abr-parser/tests/fixtures/researched/containers/patterns2-gray-alpha-opaque.abr')
+    )
   ).resources[0]!;
   const asset: BrushAsset = {
     id: 'computed',
@@ -336,54 +359,250 @@ it('resolves and uploads only the last of a turn’s ABR writes, each echoed, an
   expect(median).toBeLessThan(250);
 });
 
+it('keeps the drawn brush until an ABR edit publishes, and echoes the edit at once', async () => {
+  const s = await start();
+  const before = s.tools.brush().flow;
+  const upload = hold(s);
+  const edit = change(s, 'flow', 43);
+  expect(s.tools.currentBrush().flow).toBe(before);
+  expect(getBrushSetting('flow')!.read(s.editor.latest()!)).toBeCloseTo(43);
+  await upload.started;
+  expect(s.tools.currentBrush().flow).toBe(before);
+
+  upload.ok();
+  expect(await edit).toEqual({ status: 'ok', value: 'published' });
+  flush();
+  expect(s.tools.brush().flow).toBeCloseTo(0.43);
+});
+
+it('publishes a size the board sets back to the published one while the studio’s size uploads', async () => {
+  const s = await start();
+  const size = s.tools.currentBrush().size;
+  const upload = hold(s);
+  const edit = s.editor.edit(getBrushSetting('size')!.write(s.editor.latest()!, (size + 30) as never));
+  await upload.started;
+  expect(await s.operators.dispatch('brush.setSize', { size })).toMatchObject({ status: 'ok' });
+  expect(s.editor.latest()!.brush.size).toBe(size);
+
+  upload.ok();
+  expect(await edit).toEqual({ status: 'published' });
+  flush();
+  expect(s.tools.currentBrush().size).toBe(size);
+  expect(row(s, 'size')).toBe(size);
+});
+
+it('keeps a newer published edit when an older upload is refused afterwards', async () => {
+  const s = await start();
+  const upload = hold(s);
+  const older = change(s, 'abr-scattering-scatter', 130);
+  await upload.started;
+  expect(await change(s, 'abr-scattering-scatter', 160)).toEqual({ status: 'ok', value: 'published' });
+
+  upload.fail();
+  expect(await older).toEqual({ status: 'ok', value: 'superseded' });
+  flush();
+  expect(row(s, 'abr-scattering-scatter')).toBe(160);
+  expect(drawn(s).scattering.scatter).toBe(160);
+  expect(s.operatorErrors).not.toHaveBeenCalled();
+});
+
+it('drops the fields a failed edit inherited, even when the edit it overtook uploads afterwards', async () => {
+  const s = await start();
+  const before = s.tools.currentBrush().flow;
+  const first = hold(s);
+  const flowed = change(s, 'flow', 43);
+  await first.started;
+  const last = hold(s);
+  const scattered = change(s, 'abr-scattering-scatter', 160);
+  await last.started;
+
+  last.fail();
+  expect(await scattered).toMatchObject({ status: 'failed' });
+  first.ok();
+  expect(await flowed).toEqual({ status: 'ok', value: 'superseded' });
+  flush();
+  expect(s.operatorErrors).toHaveBeenCalledTimes(1);
+  expect(s.tools.currentBrush().flow).toBe(before);
+  expect(s.editor.latest()!.brush.flow).toBe(before);
+});
+
+it('reports an edit of a preset reset while it uploads as overtaken, keeping the reset brush', async () => {
+  const s = await start();
+  const upload = hold(s);
+  const edit = change(s, 'abr-scattering-scatter', 150);
+  await upload.started;
+  s.tools.resetPreset(softRound);
+  flush();
+  expect(s.tools.currentBrush().engine).toBeUndefined();
+
+  upload.ok();
+  expect(await edit).toEqual({ status: 'ok', value: 'superseded' });
+  flush();
+  expect(s.tools.currentBrush().engine).toBeUndefined();
+  expect(row(s, 'abr-scattering-useScattering')).toBe(false);
+});
+
+it('cancels nothing on a preset chosen in the same turn as Cancel', async () => {
+  const s = await start();
+  const checkpoint = s.editor.checkpoint();
+  s.tools.selectPreset(ribbon, 'brush');
+  s.editor.revert(checkpoint);
+  flush();
+  expect(s.tools.preset()).toBe(ribbon);
+  expect(s.tools.currentBrush().engine?.id).toBe('ribbon');
+});
+
+it('reopens an ABR edit of a round preset with the brush as last published', async () => {
+  const s = await start(false);
+  await s.storage.idle();
+  const round = (await s.storage.readState()) as { slots: { brush: { nativeDocument: string } } };
+  expect(round.slots.brush.nativeDocument).toEqual(expect.any(String));
+  expect(await change(s, 'abr-scattering-useScattering', true)).toEqual({ status: 'ok', value: 'published' });
+  expect(await change(s, 'flow', 43)).toEqual({ status: 'ok', value: 'published' });
+  const upload = hold(s);
+  const sized = s.editor.edit(getBrushSetting('size')!.write(s.editor.latest()!, 60 as never));
+  await upload.started;
+  s.tools.updateBrush({ size: 99 });
+  upload.ok();
+  expect(await sized).toEqual({ status: 'published' });
+  flush();
+  expect(s.tools.brush().size).toBe(99);
+  // The slot no longer stores the round document it had before the edit.
+  await s.storage.idle();
+  const edited = (await s.storage.readState()) as typeof round;
+  expect(edited.slots.brush.nativeDocument).toBeUndefined();
+
+  let reopened = await reload(s);
+  expect(reopened.tools.brush()).toMatchObject({ size: 99, flow: 0.43 });
+  expect([row(reopened, 'size'), row(reopened, 'flow'), row(reopened, 'abr-scattering-useScattering')]).toEqual([
+    99,
+    43,
+    true
+  ]);
+
+  // A size the board sets after the edit published wins over the document the edit left.
+  reopened.tools.updateBrush({ size: 120 });
+  reopened = await reload(reopened);
+  expect(reopened.tools.brush()).toMatchObject({ size: 120, flow: 0.43, engine: { id: 'abr' } });
+  expect(row(reopened, 'size')).toBe(120);
+
+  // A state stored before the slot dropped its round document reopens the same.
+  const stored = (await reopened.storage.readState()) as typeof round;
+  stored.slots.brush.nativeDocument = round.slots.brush.nativeDocument;
+  reopened.storage.writeState(stored);
+  reopened = await reload(reopened);
+  expect(reopened.tools.brush()).toMatchObject({ size: 120, flow: 0.43, engine: { id: 'abr' } });
+});
+
+it('lists the same brush fields the model writes out', () => {
+  expect([...brushFieldPaths].sort()).toEqual([...modelFields].sort());
+});
+
+/**
+ * Paint's brush fields as the model writes them out, independently of the editor's own list (`brushFieldPaths`), and
+ * read and written as plain properties of the brush and its stroke.
+ */
+const modelFields = [
+  'size',
+  'opacity',
+  'flow',
+  'hardness',
+  'spacing',
+  'pressureSize',
+  'pressureFlow',
+  'mixing',
+  'stroke.mode',
+  'stroke.normal',
+  'stroke.smooth',
+  'stroke.stabilizer',
+  'stroke.catchUp'
+] as const;
+
+type ModelField = (typeof modelFields)[number];
+
+/** The fields the board sets explicitly: written even when they keep their value. The stroke is set whole. */
+const scalarFields = modelFields.filter((field) => !field.startsWith('stroke.'));
+
+function read(brush: Brush, field: ModelField): unknown {
+  const [owner, member] = field.split('.');
+  return member === undefined
+    ? (brush as unknown as Record<string, unknown>)[owner!]
+    : (brush.stroke as unknown as Record<string, unknown>)[member];
+}
+
+function write(brush: Brush, field: ModelField, value: unknown) {
+  const [owner, member] = field.split('.');
+  if (member === undefined) {
+    (brush as unknown as Record<string, unknown>)[owner!] = value;
+  } else {
+    brush.stroke = { ...brush.stroke, [member]: value };
+  }
+}
+
+function differing(before: Brush, after: Brush) {
+  return modelFields.filter((field) => read(before, field) !== read(after, field));
+}
+
+/** The scatter of the ABR document `brush` draws, `undefined` for a brush the round or ribbon renderer draws. */
+function scatterOf(brush: Brush) {
+  return brush.engine?.id === 'abr' ? (brush.engine.settings as AbrBrushSettings).values.scattering.scatter : undefined;
+}
+
 /**
  * The reference the editor is checked against: Paint's fields as plain values, one ledger of write numbers per preset
- * and field, one pending record per selection, and last writer wins per field when the latest edit publishes.
+ * and field, one pending record per selection, and last writer wins per field when the latest edit publishes. A
+ * selection is a preset and a generation, which every choice of a preset, reset and reload starts anew.
  */
-function createReference(s: Scope) {
-  const scatter = () => (s.tools.currentBrush().engine?.settings as AbrBrushSettings).values.scattering.scatter;
+function createReference(brush: Brush) {
   const reference = {
-    selection: { preset: softRound, generation: 0 },
-    brush: structuredClone(s.tools.currentBrush()) as Brush,
-    accepted: scatter() as number | undefined,
+    preset: softRound,
+    generation: 0,
+    brush: structuredClone(brush),
+    accepted: scatterOf(brush),
     pending: undefined as
       | {
-          selection: { preset: string; generation: number };
-          fields: Map<BrushFieldPath, { value: unknown; sequence: number }>;
+          generation: number;
+          fields: Map<ModelField, { value: unknown; sequence: number }>;
           scatter: number | undefined;
           latest: ReferenceEdit;
         }
       | undefined,
     sequence: 0,
-    ledger: new Map<BrushFieldPath, number>(),
+    ledgers: new Map<string, Map<ModelField, number>>(),
+    checkpoint: undefined as { generation: number; brush: Brush; accepted: number | undefined } | undefined,
+    ledger() {
+      const ledger = this.ledgers.get(this.preset) ?? new Map<ModelField, number>();
+      this.ledgers.set(this.preset, ledger);
+      return ledger;
+    },
     /** What the studio should show: the brush with the pending fields still their field's latest write. */
     echo() {
       const pending = this.current();
-      const brush = structuredClone(this.brush);
-      for (const [path, field] of pending?.fields ?? []) {
-        if (this.ledger.get(path) === field.sequence) {
-          put(brush, path, field.value);
+      const shown = structuredClone(this.brush);
+      for (const [field, written] of pending?.fields ?? []) {
+        if (this.ledger().get(field) === written.sequence) {
+          write(shown, field, written.value);
         }
       }
 
-      return { brush, scatter: pending ? pending.scatter : this.accepted };
+      return { brush: shown, scatter: pending ? pending.scatter : this.accepted };
     },
     current() {
-      const pending = this.pending;
-      return pending && same(pending.selection, this.selection) ? pending : undefined;
+      return this.pending?.generation === this.generation ? this.pending : undefined;
     },
-    record(paths: readonly BrushFieldPath[]) {
+    record(fields: readonly ModelField[]) {
       const sequence = ++this.sequence;
-      for (const path of paths) {
-        this.ledger.set(path, sequence);
+      for (const field of fields) {
+        this.ledger().set(field, sequence);
       }
 
       return sequence;
     },
-    /** A write by the board: the fields it changes are written now. */
+    /** A write by the board: the fields it changes, and the scalar fields it names, are written now. */
     board(patch: Partial<Brush>) {
       const after = { ...this.brush, ...structuredClone(patch) };
-      this.record(changedBrushFields(this.brush, after));
+      const named = scalarFields.filter((field) => field in patch);
+      this.record([...new Set([...differing(this.brush, after), ...named])]);
       this.brush = after;
     },
     /** An edit setting the echo's field to `value` (`scatter` the ABR group's). */
@@ -398,15 +617,15 @@ function createReference(s: Scope) {
         after.stroke = { ...after.stroke, ...smoothing(after.stroke, value) };
       }
 
-      const written = changedBrushFields(before.brush, after);
+      const written = differing(before.brush, after);
       const sequence = this.record(written);
       const fields = new Map(this.current()?.fields);
       for (const path of written) {
-        fields.set(path, { value: brushField(after, path), sequence });
+        fields.set(path, { value: read(after, path), sequence });
       }
 
       this.pending = {
-        selection: this.selection,
+        generation: this.generation,
         fields,
         scatter: field === 'scatter' ? value : before.scatter,
         latest: edit
@@ -416,40 +635,52 @@ function createReference(s: Scope) {
     publish() {
       const pending = this.current()!;
       const after = structuredClone(this.brush);
-      for (const [path, field] of pending.fields) {
-        if (this.ledger.get(path) === field.sequence) {
-          put(after, path, field.value);
+      for (const [field, written] of pending.fields) {
+        if (this.ledger().get(field) === written.sequence) {
+          write(after, field, written.value);
         }
       }
 
-      this.record(changedBrushFields(this.brush, after));
+      this.record(differing(this.brush, after));
       this.brush = after;
       this.accepted = pending.scatter;
       this.pending = undefined;
     },
-    /** Another preset chosen: its brush is the tools' business; its ledger and accepted document are its own. */
-    select(preset: string) {
-      this.ledgers.set(this.selection.preset, this.ledger);
-      this.selection = { preset, generation: this.selection.generation + 1 };
-      this.ledger = this.ledgers.get(preset) ?? new Map();
-      this.brush = structuredClone(s.tools.currentBrush());
-      this.accepted = preset === softRound ? scatter() : undefined;
+    /**
+     * A new selection of `preset` with `brush`, the tools' business: another preset chosen, the preset reset, or the
+     * page reloaded (`forget`, which starts every ledger anew). Pending edits of the selection before never publish.
+     */
+    select(preset: string, brush: Brush, forget = false) {
+      this.preset = preset;
+      this.generation++;
+      this.brush = structuredClone(brush);
+      this.accepted = scatterOf(brush);
+      if (forget) {
+        this.ledgers.clear();
+      }
     },
-    ledgers: new Map<string, Map<BrushFieldPath, number>>()
+    /** What Cancel returns to, taken as the studio takes it: whenever the selection changes. */
+    keep() {
+      if (this.checkpoint?.generation !== this.generation) {
+        this.checkpoint = { generation: this.generation, brush: structuredClone(this.brush), accepted: this.accepted };
+        return true;
+      }
+
+      return false;
+    },
+    /** Cancel: the checkpoint's brush and document, while its selection is still the current one. */
+    revert() {
+      const checkpoint = this.checkpoint;
+      if (checkpoint?.generation !== this.generation) {
+        return;
+      }
+
+      this.pending = undefined;
+      this.board(structuredClone(checkpoint.brush));
+      this.accepted = checkpoint.accepted;
+    }
   };
   return reference;
-
-  function same(a: { preset: string; generation: number }, b: { preset: string; generation: number }) {
-    return a.preset === b.preset && a.generation === b.generation;
-  }
-
-  function put(brush: Brush, path: BrushFieldPath, value: unknown) {
-    if (path.startsWith('stroke.')) {
-      brush.stroke = { ...brush.stroke, [path.slice(7)]: value };
-    } else {
-      Object.assign(brush, { [path]: value });
-    }
-  }
 }
 
 type EditedField = 'flow' | 'size' | 'smoothing' | 'scatter';
@@ -493,51 +724,95 @@ const runs = 60;
 const turnsPerRun = 9;
 
 it(`matches a reference of last writer wins per field over ${runs} seeded runs of random interleavings`, async () => {
-  const stats = { runs: 0, turns: 0, editorWrites: 0, boardWrites: 0, selections: 0, settles: 0 } as Record<
-    string,
-    number
-  >;
+  const stats: Record<string, number> = {
+    runs: 0,
+    turns: 0,
+    editorWrites: 0,
+    boardWrites: 0,
+    sameSizes: 0,
+    selections: 0,
+    resets: 0,
+    reverts: 0,
+    reloads: 0,
+    settles: 0
+  };
   const outcomes: Record<string, number> = { published: 0, superseded: 0, failed: 0 };
   for (let seed = 1; seed <= runs; seed++) {
     const random = generator(seed);
-    const s = await start();
+    let s = await start();
     const uploads: { settle: (result: Result<void, PaintError>) => void; edit: ReferenceEdit; done?: boolean }[] = [];
-    let expectedUploads = 0;
-    s.engine.putResources.mockImplementation(
-      () =>
-        new Promise((settle) => {
-          const edit = waiting.shift();
-          expect(edit, `seed ${seed}: an upload no edit should make`).toBeDefined();
-          uploads.push({ settle, edit: edit! });
-        })
-    );
     const waiting: ReferenceEdit[] = [];
-    const reference = createReference(s);
+    let expectedUploads = 0;
+    /** Uploads go to the model's queue, each taken by the edit the model expects to upload next. */
+    const queue = (scope: Scope) =>
+      scope.engine.putResources.mockImplementation(
+        () =>
+          new Promise((settle) => {
+            const edit = waiting.shift();
+            expect(edit, `seed ${seed}: an upload no edit should make`).toBeDefined();
+            uploads.push({ settle, edit: edit! });
+          })
+      );
+    queue(s);
+    const reference = createReference(s.tools.currentBrush());
+    let checkpoint = s.editor.checkpoint();
+    reference.keep();
     const edits: ReferenceEdit[] = [];
     let failures = 0;
+    let operatorErrors = 0;
     const trace: string[] = [];
     stats.runs!++;
 
-    for (let turn = 0; turn < turnsPerRun; turn++) {
+    // The last turn drains: every upload still held succeeds, so every edit's outcome is checked.
+    for (let turn = 0; turn <= turnsPerRun; turn++) {
+      const drain = turn === turnsPerRun;
       stats.turns!++;
+      if (!drain && turn > 0 && random.next() < 0.1) {
+        // A reload: the edits still uploading never publish; the brush comes back as last published.
+        for (const upload of uploads.filter((item) => !item.done)) {
+          upload.edit.uploading = false;
+          upload.edit.expected = 'superseded';
+        }
+
+        operatorErrors += s.operatorErrors.mock.calls.length;
+        s = await reload(s);
+        for (const upload of uploads.filter((item) => !item.done)) {
+          upload.done = true;
+          upload.settle(ok(undefined));
+        }
+
+        await settled(() => edits.every((edit) => edit.uploading || edit.actual !== undefined));
+        queue(s);
+        trace.push('reload');
+        stats.reloads!++;
+        const accepted = reference.accepted;
+        reference.select(reference.preset, reference.brush, true);
+        reference.accepted = accepted;
+        checkFields(`seed ${seed}, turn ${turn}, after reload:\n${trace.join('\n')}`);
+        // The studio of the reloaded page takes its own checkpoint.
+        reference.keep();
+        checkpoint = s.editor.checkpoint();
+      }
+
       const madeThisTurn: ReferenceEdit[] = [];
       const settledThisTurn: { edit: ReferenceEdit; ok: boolean }[] = [];
-      for (let op = random.int(1, 3); op > 0; op--) {
-        const roll = random.next();
+      const steps = drain ? uploads.filter((upload) => !upload.done).length : random.int(1, 3);
+      for (let op = steps; op > 0; op--) {
+        const roll = drain ? 0 : random.next();
         const open = uploads.filter((upload) => !upload.done);
-        if (roll < 0.25 && open.length) {
-          const upload = random.pick(open);
-          const succeeded = random.next() < 0.6;
+        if (roll < 0.22 && open.length) {
+          const upload = drain ? open[0]! : random.pick(open);
+          const succeeded = drain || random.next() < 0.6;
           upload.done = true;
           upload.settle(succeeded ? ok(undefined) : err(engineError('failed', 'refused')));
           settledThisTurn.push({ edit: upload.edit, ok: succeeded });
           trace.push(`settle ${upload.edit.label} ${succeeded ? 'ok' : 'fail'}`);
           stats.settles!++;
-        } else if (roll < 0.6) {
+        } else if (roll < 0.55) {
           const echo = reference.echo();
-          const onSoftRound = reference.selection.preset === softRound;
+          const abr = echo.scatter !== undefined;
           const field = random.pick<EditedField>(
-            onSoftRound ? ['flow', 'size', 'smoothing', 'scatter'] : ['flow', 'size', 'smoothing']
+            abr ? ['flow', 'size', 'smoothing', 'scatter'] : ['flow', 'size', 'smoothing']
           );
           const current =
             field === 'flow'
@@ -556,7 +831,7 @@ it(`matches a reference of last writer wins per field over ${runs} seeded runs o
           value = value === current ? (value === range[0] ? value + 1 : value - 1) : value;
           const edit: ReferenceEdit = { label: `#${edits.length} ${field} ${value}` };
           edits.push(edit);
-          trace.push(`edit ${edit.label} on ${reference.selection.preset}`);
+          trace.push(`edit ${edit.label} on ${reference.preset}`);
           stats.editorWrites!++;
           const result =
             field === 'size'
@@ -574,14 +849,14 @@ it(`matches a reference of last writer wins per field over ${runs} seeded runs o
             }
           });
           reference.edit(field, value, edit);
-          if (onSoftRound) {
+          if (abr) {
             madeThisTurn.push(edit);
           } else {
-            // Ribbon documents publish at once.
+            // Round and ribbon documents publish at once.
             reference.publish();
             edit.expected = 'published';
           }
-        } else if (roll < 0.85) {
+        } else if (roll < 0.72) {
           const brush = s.tools.currentBrush();
           const kind = random.pick(['size', 'opacity', 'catchUp', 'smoothing'] as const);
           const patch: Partial<Brush> =
@@ -596,12 +871,31 @@ it(`matches a reference of last writer wins per field over ${runs} seeded runs o
           stats.boardWrites!++;
           s.tools.updateBrush(patch);
           reference.board(patch);
-        } else {
-          const next = reference.selection.preset === softRound ? ribbon : softRound;
+        } else if (roll < 0.77) {
+          // The board sets the size the brush has: an explicit write all the same.
+          const size = reference.brush.size;
+          trace.push(`board setSize ${size}`);
+          stats.sameSizes!++;
+          const dispatched = s.operators.dispatch('brush.setSize', { size });
+          expect(s.tools.currentBrush().size).toBe(size);
+          void Promise.resolve(dispatched).then((outcome) => expect(outcome).toMatchObject({ status: 'ok' }));
+          reference.board({ size });
+        } else if (roll < 0.87) {
+          const next = reference.preset === softRound ? ribbon : softRound;
           trace.push(`select ${next}`);
           stats.selections!++;
           s.tools.selectPreset(next, 'brush');
-          reference.select(next);
+          reference.select(next, s.tools.currentBrush());
+        } else if (roll < 0.92) {
+          trace.push(`reset ${reference.preset}`);
+          stats.resets!++;
+          s.tools.resetPreset(reference.preset);
+          reference.select(reference.preset, s.tools.currentBrush());
+        } else {
+          trace.push('cancel');
+          stats.reverts!++;
+          s.editor.revert(checkpoint);
+          reference.revert();
         }
       }
 
@@ -631,12 +925,9 @@ it(`matches a reference of last writer wins per field over ${runs} seeded runs o
         }
       }
 
-      const settledAll = () =>
-        uploads.length === expectedUploads && edits.every((edit) => edit.uploading || edit.actual !== undefined);
-      for (let wait = 0; wait < 200 && !settledAll(); wait++) {
-        await new Promise((done) => setTimeout(done, 0));
-      }
-
+      await settled(
+        () => uploads.length === expectedUploads && edits.every((edit) => edit.uploading || edit.actual !== undefined)
+      );
       flush();
       const context = `seed ${seed}, turn ${turn}:\n${trace.join('\n')}`;
       expect(uploads.length, context).toBe(expectedUploads);
@@ -647,45 +938,65 @@ it(`matches a reference of last writer wins per field over ${runs} seeded runs o
         ]);
       }
 
-      const echo = reference.echo();
-      const brush = s.tools.brush();
-      const view = s.editor.view()!;
-      for (const path of brushFieldPaths) {
-        const want = brushField(reference.brush, path);
-        const shown = brushField(echo.brush, path);
-        if (typeof want === 'number') {
-          expect(brushField(brush, path) as number, `${context}\nbrush ${path}`).toBeCloseTo(want, 9);
-          expect(brushField(view.brush, path) as number, `${context}\nview ${path}`).toBeCloseTo(shown as number, 9);
-        } else {
-          expect(brushField(brush, path), `${context}\nbrush ${path}`).toEqual(want);
-          expect(brushField(view.brush, path), `${context}\nview ${path}`).toEqual(shown);
-        }
-      }
-
-      if (reference.selection.preset === softRound) {
-        expect(drawn(s).scattering.scatter, `${context}\ndrawn scatter`).toBe(reference.accepted);
-        expect(view.values.scattering.scatter, `${context}\nshown scatter`).toBe(echo.scatter);
-      } else {
-        expect(brush.engine?.id, context).toBe('ribbon');
+      checkFields(context);
+      if (reference.keep()) {
+        checkpoint = s.editor.checkpoint();
       }
     }
 
+    // The drain left no edit unchecked.
+    expect(
+      edits.filter((edit) => edit.uploading || edit.actual === undefined).map((edit) => edit.label),
+      trace.join('\n')
+    ).toEqual([]);
     for (const edit of edits) {
-      if (edit.actual) {
-        outcomes[edit.actual]!++;
-      }
+      outcomes[edit.actual!]!++;
     }
 
     const failedDispatches = edits.filter((edit) => edit.actual === 'failed' && !edit.label.includes(' size ')).length;
     expect(failures).toBe(failedDispatches);
-    expect(s.operatorErrors).toHaveBeenCalledTimes(failedDispatches);
-    for (const upload of uploads.filter((item) => !item.done)) {
-      upload.settle(ok(undefined));
+    expect(operatorErrors + s.operatorErrors.mock.calls.length).toBe(failedDispatches);
+
+    /** The brush, the view and the drawn and shown documents against the reference, field by field. */
+    function checkFields(context: string) {
+      const echo = reference.echo();
+      const brush = s.tools.brush();
+      const view = s.editor.view()!;
+      for (const field of modelFields) {
+        const want = read(reference.brush, field);
+        const shown = read(echo.brush, field);
+        if (typeof want === 'number') {
+          expect(read(brush, field) as number, `${context}\nbrush ${field}`).toBeCloseTo(want, 9);
+          expect(read(view.brush, field) as number, `${context}\nview ${field}`).toBeCloseTo(shown as number, 9);
+        } else {
+          expect(read(brush, field), `${context}\nbrush ${field}`).toEqual(want);
+          expect(read(view.brush, field), `${context}\nview ${field}`).toEqual(shown);
+        }
+      }
+
+      expect(scatterOf(brush), `${context}\ndrawn scatter`).toBe(reference.accepted);
+      if (echo.scatter !== undefined) {
+        expect(view.values.scattering.scatter, `${context}\nshown scatter`).toBe(echo.scatter);
+      }
+
+      if (reference.preset === ribbon) {
+        expect(brush.engine?.id, context).toBe('ribbon');
+      }
     }
   }
 
-  // Every kind of step occurred and every outcome; 60 runs give about 500 editor writes, 280 board writes, 150 preset
-  // changes and 130 settled uploads.
+  // Every kind of step occurred and every outcome; 60 runs give about 510 editor writes, 180 board writes, 50 sizes set
+  // to their own value, 130 preset changes, 60 resets, 80 cancels, 50 reloads and 110 settled uploads.
   const counts = { ...stats, ...outcomes };
-  expect(Object.values(counts).every((count) => count > 0), JSON.stringify(counts)).toBe(true);
-}, 120_000);
+  expect(
+    Object.values(counts).every((count) => count > 0),
+    JSON.stringify(counts)
+  ).toBe(true);
+}, 180_000);
+
+/** Waits, a macrotask at a time and at most 200, until `done`. */
+async function settled(done: () => boolean) {
+  for (let wait = 0; wait < 200 && !done(); wait++) {
+    await new Promise((next) => setTimeout(next, 0));
+  }
+}

@@ -1,22 +1,3 @@
-import {
-  applyPreset,
-  type BrushLibrary,
-  type BrushPreset,
-  type BrushStorage,
-  defaultPresetGroups,
-  hostExtension,
-  hostSettings,
-  legacySampledId,
-  loadAbrConversion,
-  maxBrushSize,
-  nativePresetText,
-  patchAbrValues,
-  presetChanges,
-  type PresetGroup,
-  presetSettings,
-  readNativePreset,
-  syncAbrPreset
-} from '../brush-library';
 import type { AbrBrushSettings } from '@app-game/abr-paint/engine';
 import type { BrushResource } from '@app-game/abr-paint/resources';
 import { defaultBrush, type Brush } from '@app-game/paint-core/brush';
@@ -26,7 +7,26 @@ import type { Result } from 'neverthrow';
 import { createEffect, createMemo, createSignal, untrack } from 'solid-js';
 import { createImmediateSignal } from '../../shared/createImmediateSignal';
 import type { PaintError } from '../../shared/errors';
-import { changedBrushFields, createBrushFieldWrites } from './brushFieldWrites';
+import {
+  applyPreset,
+  defaultPresetGroups,
+  hostExtension,
+  hostSettings,
+  legacySampledId,
+  loadAbrConversion,
+  maxBrushSize,
+  nativePresetText,
+  patchAbrValues,
+  presetChanges,
+  presetSettings,
+  readNativePreset,
+  syncAbrPreset,
+  type BrushLibrary,
+  type BrushPreset,
+  type BrushStorage,
+  type PresetGroup
+} from '../brush-library';
+import { brushFieldPaths, changedBrushFields, createBrushFieldWrites, type BrushFieldPath } from './brushFieldWrites';
 
 /**
  * Owns the active tool and the brush settings captured by the next stroke. The brush and the eraser each use a preset
@@ -229,7 +229,10 @@ export function createBrushTools(options: {
     setEraserMode(mode: EraserMode) {
       setState({ ...currentState(), eraserMode: mode });
     },
-    /** Discards the changes of `id`; tools using it return to its saved settings, keeping shared sizes. */
+    /**
+     * Discards the changes of `id`; tools using it return to its saved settings, keeping shared sizes. Resetting the
+     * selected preset starts a new selection generation, so edits of it still resolving never publish.
+     */
     resetPreset(id: string) {
       const preset = options.library.find(id);
       const current = currentState();
@@ -246,7 +249,7 @@ export function createBrushTools(options: {
         }
       }
 
-      setState({ ...current, changes, slots });
+      setState({ ...current, changes, slots }, { invalidate: id });
     },
     /** Saves the active brush's changes into its preset. Built-in presets cannot be overwritten; use `savePresetAs`. */
     savePreset() {
@@ -300,9 +303,10 @@ export function createBrushTools(options: {
       const current = currentState();
       setState({ ...current, changes: changes ? { ...current.changes, [id]: changes } : without(current.changes, id) });
     },
-    /** Deletes a user preset and its changes; tools using it stop using it, see `abandonPreset`. */
+    /** Deletes a user preset, its changes and its writes; tools using it stop using it, see `abandonPreset`. */
     deletePreset(id: string) {
       editDocument(id, undefined);
+      writes.forget(id);
       options.library.remove(id);
       abandonPreset(id);
       const current = currentState();
@@ -394,18 +398,20 @@ export function createBrushTools(options: {
   }
 
   /**
-   * Publishes `next`: a change of the selected preset starts a new selection generation, and the fields of the brush it
-   * changes otherwise are recorded as written.
+   * Publishes `next`: a change of the selected preset, or the selected preset named by `invalidate`, starts a new
+   * selection generation; otherwise the fields of the brush it changes, and those named by `written` even where they
+   * keep their value, are recorded as written.
    */
-  function setState(next: ToolState) {
+  function setState(next: ToolState, options: { written?: readonly BrushFieldPath[]; invalidate?: string } = {}) {
     const previous = currentState();
     const slotted = documentSlots(next, previous);
     const preset = selectedPreset(slotted);
     const selected = untrack(currentSelection);
-    if (preset !== selected.preset) {
+    if (preset !== selected.preset || preset === options.invalidate) {
       setSelection({ preset, generation: selected.generation + 1 });
     } else {
-      writes.record(preset, changedBrushFields(currentBrush(), toolBrush(slotted, slotted.slot)));
+      const changed = changedBrushFields(currentBrush(), toolBrush(slotted, slotted.slot));
+      writes.record(preset, [...new Set([...changed, ...(options.written ?? [])])]);
     }
 
     publish(slotted);
@@ -425,11 +431,16 @@ export function createBrushTools(options: {
         continue;
       }
       if (entry.brush.engine?.id === 'abr') {
+        // The round brush's document, left from before an ABR edit, no longer describes the slot.
+        if (entry.nativeDocument !== undefined) {
+          slots[slot] = { ...entry, nativeDocument: undefined };
+        }
+
         const preset = options.library.find(entry.preset);
         const base = documentEdit(entry.preset)?.abrDocument ?? entry.sampledDocument ?? preset?.abrDocument;
         if (base && preset && entry.legacyBrush) {
           slots[slot] = {
-            ...entry,
+            ...slots[slot],
             sampledDocument: syncAbrPreset(
               {
                 ...preset,
@@ -528,6 +539,10 @@ export function createBrushTools(options: {
   /**
    * Merges changed settings into the active brush, remembering them as changes of its preset. While the eraser erases
    * with the brush, a size change resizes the eraser and other changes edit the brush.
+   *
+   * Every field `patch` sets but the stroke's members is recorded as written even where it keeps its value, so a size
+   * set back to the brush's own overrides a size the studio is still uploading. The stroke is set whole, so only the
+   * members it changes are recorded.
    */
   function updateBrush(patch: Partial<Brush>) {
     const { color, backgroundColor, ...settings } = patch;
@@ -536,8 +551,11 @@ export function createBrushTools(options: {
       color: color ?? current.colors.color,
       backgroundColor: backgroundColor ?? current.colors.backgroundColor
     };
+    const written = brushFieldPaths.filter((path) => !path.startsWith('stroke.') && path in settings);
     if (presetSlot(current) === current.slot) {
-      setState(remember({ ...current, colors }, current.slot, { ...current.slots[current.slot].brush, ...settings }));
+      setState(remember({ ...current, colors }, current.slot, { ...current.slots[current.slot].brush, ...settings }), {
+        written
+      });
       return;
     }
 
@@ -547,7 +565,7 @@ export function createBrushTools(options: {
       brush: { ...current.slots.eraser.brush, size: size ?? current.slots.eraser.brush.size }
     };
     const resized = { ...current, colors, slots: { ...current.slots, eraser } };
-    setState(remember(resized, 'brush', { ...resized.slots.brush.brush, ...brushSettings }));
+    setState(remember(resized, 'brush', { ...resized.slots.brush.brush, ...brushSettings }), { written });
   }
 
   /** Replaces the brush of `slot` and records how it differs from the slot's preset. */
@@ -604,7 +622,11 @@ export function createBrushTools(options: {
           const entry = restored.slots[slot];
           await restoreSampledSlot(entry, slot, stored);
           const draft = documentEdit(entry.preset);
-          if (draft) {
+          if (draft?.engine?.id === 'abr' && entry.brush.engine?.id !== 'abr') {
+            // An ABR edit of a round preset: the slot's own settings, as last published, are the brush; the stored
+            // round document predates the edit.
+            entry.brush = { ...storedSlotBrush(stored, slot, entry.brush), engine: draft.engine };
+          } else if (draft) {
             entry.brush.engine = draft.engine;
           }
         }
@@ -863,6 +885,16 @@ function restoredState(
     },
     sharedSize: stored.sharedSize === true
   };
+}
+
+/** The brush stored for `slot`, read as `restoredBrush` reads it, with the tool of `restored`, the slot's brush. */
+function storedSlotBrush(stored: unknown, slot: BrushSlot, restored: Brush): Brush {
+  const entry = isRecord(stored) && isRecord(stored.slots) ? stored.slots[slot] : undefined;
+  if (!isRecord(entry) || !isRecord(entry.brush)) {
+    return restored;
+  }
+
+  return { ...restoredBrush(entry.brush), tool: restored.tool };
 }
 
 /** A stored brush with current defaults for missing or mistyped settings. */
