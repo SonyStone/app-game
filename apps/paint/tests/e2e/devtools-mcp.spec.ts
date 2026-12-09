@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
 import { paintDevtoolsSocketPath } from '../../src/features/debug/devtoolsPath';
 import type { PaintBreadcrumb } from '../../src/features/debug/paintBreadcrumbSchema';
-import type { PaintDebugState } from '../../src/features/debug/paintDebug';
+import type { PaintDebugApi, PaintDebugState } from '../../src/features/debug/paintDebug';
 import type { PaintTrace, PaintTraceError } from '../../src/features/debug/paintTrace';
 import type { LegoUiActionResult, LegoUiHitTestResult, LegoUiState } from '../../src/variants/lego/debug/legoDebug';
 import { expect, observePaintPage, test } from './support/fixtures';
@@ -45,6 +45,7 @@ test('MCP server drives the live editor through the dev bridge', async ({ paint,
     const names = listed.tools.map((tool) => tool.name);
     expect(names).toEqual(expect.arrayContaining([
       'paint_list_operators',
+      'paint_properties',
       'paint_dispatch',
       'paint_wait_settled',
       'paint_document_hash',
@@ -68,6 +69,19 @@ test('MCP server drives the live editor through the dev bridge', async ({ paint,
       expect.objectContaining({ id: 'history.undo', enabled: expect.any(Boolean) }),
       expect.objectContaining({ id: 'history.redo' })
     ]));
+
+    const [session] = await mcp.call<Session[]>('paint_sessions');
+    const options = { sessionId: session!.sessionId };
+    const state = await mcp.call<PaintDebugState>('paint_state', options);
+    const properties = await mcp.call<ReturnType<PaintDebugApi['listProperties']>>('paint_properties', options);
+    expect(properties).toMatchObject([
+      { key: 'brush.size', value: state.brush.size },
+      { key: 'brush.opacity', value: state.brush.opacity },
+      { key: 'view.zoom', value: state.camera.zoom },
+      { key: 'view.angle', value: state.camera.angle },
+      { key: 'view.mirrored', value: state.camera.mirrored },
+      { key: 'symmetry.mode', value: expect.any(String) }
+    ]);
 
     const baseline = await mcp.call<string>('paint_document_hash');
     expect(typeof baseline).toBe('string');

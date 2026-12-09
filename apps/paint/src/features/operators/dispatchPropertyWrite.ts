@@ -13,14 +13,3 @@ export function dispatchPropertyWrite<Value extends PropertyValue>(
     return dispatcher.dispatch(command.id, command.params, { source });
   }
 }
-
-/** Relative edits and resets whose owners determine the next value or pivot. */
-export const propertyActions = {
-  scaleSize: 'brush.scaleSize',
-  zoomBy: 'camera.zoomBy',
-  resetZoom: 'camera.resetZoom',
-  resetRotation: 'camera.resetRotation',
-  toggleMirror: 'camera.toggleMirror',
-  resetView: 'camera.reset',
-  toggleSymmetry: 'symmetry.toggle'
-} as const;

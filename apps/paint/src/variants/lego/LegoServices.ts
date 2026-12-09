@@ -164,8 +164,7 @@ export function createLegoPropertyServices(owners: PaintPropertyOwners) {
     symmetry: { mode: properties.get('symmetry.mode') },
     view: {
       zoom: properties.get('view.zoom'),
-      angle: properties.get('view.angle'),
-      mirrored: properties.get('view.mirrored')
+      angle: properties.get('view.angle')
     }
   };
 }

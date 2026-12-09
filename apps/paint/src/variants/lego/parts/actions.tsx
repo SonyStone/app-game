@@ -1,6 +1,6 @@
 import { For, merge, omit, Show } from 'solid-js';
 import { BrushLibraryView } from '../../../features/brush-library';
-import { dispatchPropertyWrite, propertyActions } from '../../../features/operators';
+import { dispatchPropertyWrite } from '../../../features/operators';
 import { formatPropertyNumber, paintPropertyDefinitions, symmetryModeSchema } from '../../../features/properties';
 import { SketchIcon, type SketchIconName } from '../../../shared/ui/SketchIcon';
 import type { Span } from '../board';
@@ -153,7 +153,7 @@ export const actionParts = [
       get showModes() {
         return f.look === 'modes';
       },
-      onToggle: f.command(() => s.operators.dispatch(propertyActions.toggleSymmetry, undefined, { source: 'part' })),
+      onToggle: f.command(() => s.operators.dispatch('symmetry.toggle', undefined, { source: 'part' })),
       onMode: f.command((mode: ReturnType<LegoServices['symmetry']['mode']['read']>) =>
         dispatchPropertyWrite(s.operators, s.symmetry.mode, mode, 'part')
       )
@@ -204,7 +204,7 @@ export const actionParts = [
     get disabled() {
       return Math.abs(s.view.zoom.read() - 1) < 0.005;
     },
-    onPress: f.command(() => s.operators.dispatch(propertyActions.resetZoom, undefined, { source: 'part' }))
+    onPress: f.command(() => s.operators.dispatch('camera.resetZoom', undefined, { source: 'part' }))
   })),
   readout('rotation', paintPropertyDefinitions.viewAngle.ui.label, 'rotate', (s, f) => ({
     get text() {
@@ -213,7 +213,7 @@ export const actionParts = [
     get disabled() {
       return Math.abs(s.view.angle.read()) <= 0.005;
     },
-    onPress: f.command(() => s.operators.dispatch(propertyActions.resetRotation, undefined, { source: 'part' }))
+    onPress: f.command(() => s.operators.dispatch('camera.resetRotation', undefined, { source: 'part' }))
   })),
   action('quickshape', 'aids', 'QuickShape', 'quickshape', (s, f) => ({
     get active() {

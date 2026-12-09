@@ -36,6 +36,7 @@ const devtoolsMethods = [
   'loadPaintFile',
   'executionMode',
   'listOperators',
+  'listProperties',
   'dispatch'
 ] as const;
 
