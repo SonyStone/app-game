@@ -1,0 +1,173 @@
+import type { LayerAction, LayerInfo } from '@app-game/paint-core/document';
+import { z } from 'zod';
+import { bindProperty, type PropertyDefinition, type PropertyScope, type PropertyValue } from './defineProperty';
+
+/**
+ * The layer properties keyed by layer: `layer[id].name`, `.visible`, `.opacity`, `.blend`, `.alphaLock` and
+ * `.clipping`. Each handle captures its layer ID when it is created, so an edit that began on one layer stays on it
+ * if the selection moves. Writes are `layer.action` updates, one document undo step each.
+ *
+ * Create once under the caller's Solid owner; `layer(id)` binds one layer's handles under the owner it is called in.
+ */
+export function createLayerProperties(owners: LayerPropertyOwners) {
+  return {
+    /** Binds the properties of layer or folder `layerId`. Reads fall back to neutral values once it is gone. */
+    layer(layerId: string) {
+      const target = { kind: 'layerId', layerId } as const;
+      const { name, visible, opacity, blend, alphaLock, clipping } = layerPropertyDefinitions;
+      return {
+        name: bindProperty(name, owners, target),
+        visible: bindProperty(visible, owners, target),
+        opacity: bindProperty(opacity, owners, target),
+        blend: bindProperty(blend, owners, target),
+        alphaLock: bindProperty(alphaLock, owners, target),
+        clipping: bindProperty(clipping, owners, target)
+      };
+    }
+  };
+}
+
+/** The drawing's layer tree, as the engine reports it. */
+export type LayerPropertyOwners = {
+  state: () => { readonly nodes: readonly LayerInfo[] };
+};
+
+/** Blend modes accepted by raster layers and folders; `pass-through` is a folder's only. */
+export const layerBlendSchema = z.enum(['normal', 'multiply', 'screen', 'overlay', 'pass-through']);
+
+type LayerTarget = Extract<PropertyScope, { kind: 'layerId' }>;
+
+type LayerPropertyDefinition<Key extends string, Schema extends z.ZodType<PropertyValue>> = PropertyDefinition<
+  Key,
+  LayerTarget,
+  Schema,
+  LayerPropertyOwners,
+  LayerUpdate
+>;
+
+/** The `layer.action` input of one property edit. */
+type LayerUpdate = Extract<LayerAction, { type: 'update' }>;
+
+const nameSchema = z.string().trim().min(1);
+const visibleSchema = z.boolean();
+const opacitySchema = z.number().min(0).max(1);
+const alphaLockSchema = z.boolean();
+const clippingSchema = z.boolean();
+
+/** Canonical schemas and owner bindings of the keyed layer properties; the registry describes them as templates. */
+export const layerPropertyDefinitions = {
+  name: {
+    key: 'layer[id].name',
+    scope: 'layerId',
+    schema: nameSchema,
+    read: (s, target) => nodeOf(s, target)?.name ?? '',
+    available: (s, target) => !!nodeOf(s, target),
+    write: {
+      operator: 'layer.action',
+      params: (name, { layerId }) => update(layerId, { name: name.trim() }),
+      isNoop: (name, current) => name.trim() === '' || name.trim() === current
+    },
+    persistence: 'document',
+    undo: 'document-step',
+    commit: 'on-release',
+    ui: { label: 'Name' }
+  } satisfies LayerPropertyDefinition<'layer[id].name', typeof nameSchema>,
+  visible: {
+    key: 'layer[id].visible',
+    scope: 'layerId',
+    schema: visibleSchema,
+    read: (s, target) => nodeOf(s, target)?.visible ?? false,
+    available: (s, target) => !!nodeOf(s, target),
+    write: {
+      operator: 'layer.action',
+      params: (visible, { layerId }) => update(layerId, { visible }),
+      isNoop: (visible, current) => visible === current
+    },
+    persistence: 'document',
+    undo: 'document-step',
+    commit: 'live',
+    ui: { label: 'Visible' }
+  } satisfies LayerPropertyDefinition<'layer[id].visible', typeof visibleSchema>,
+  opacity: {
+    key: 'layer[id].opacity',
+    scope: 'layerId',
+    schema: opacitySchema,
+    read: (s, target) => nodeOf(s, target)?.opacity ?? 1,
+    available: (s, target) => !!nodeOf(s, target),
+    write: {
+      operator: 'layer.action',
+      params: (opacity, { layerId }) => update(layerId, { opacity: wholePercent(opacity) / 100 }),
+      isNoop: (opacity, current) => wholePercent(opacity) === wholePercent(current)
+    },
+    persistence: 'document',
+    undo: 'document-step',
+    commit: 'on-release',
+    ui: { label: 'Opacity', unit: '%', min: 0, max: 100, format: 'percent' }
+  } satisfies LayerPropertyDefinition<'layer[id].opacity', typeof opacitySchema>,
+  blend: {
+    key: 'layer[id].blend',
+    scope: 'layerId',
+    schema: layerBlendSchema,
+    read: (s, target) => nodeOf(s, target)?.blend ?? 'normal',
+    available: (s, target) => !!nodeOf(s, target),
+    write: {
+      operator: 'layer.action',
+      params: (blend, { layerId }) => update(layerId, { blend }),
+      // Pass Through is a folder's only; the engine rejects it on a raster layer.
+      isNoop: (blend, current, s, target) =>
+        blend === current || (blend === 'pass-through' && nodeOf(s, target)?.kind !== 'group')
+    },
+    persistence: 'document',
+    undo: 'document-step',
+    commit: 'live',
+    ui: { label: 'Blend mode' }
+  } satisfies LayerPropertyDefinition<'layer[id].blend', typeof layerBlendSchema>,
+  alphaLock: {
+    key: 'layer[id].alphaLock',
+    scope: 'layerId',
+    schema: alphaLockSchema,
+    read: (s, target) => {
+      const node = nodeOf(s, target);
+      return node?.kind === 'raster' && !!node.alphaLock;
+    },
+    available: (s, target) => nodeOf(s, target)?.kind === 'raster',
+    write: {
+      operator: 'layer.action',
+      params: (alphaLock, { layerId }) => update(layerId, { alphaLock }),
+      isNoop: (alphaLock, current) => alphaLock === current
+    },
+    persistence: 'document',
+    undo: 'document-step',
+    commit: 'live',
+    ui: { label: 'Lock transparent pixels' }
+  } satisfies LayerPropertyDefinition<'layer[id].alphaLock', typeof alphaLockSchema>,
+  clipping: {
+    key: 'layer[id].clipping',
+    scope: 'layerId',
+    schema: clippingSchema,
+    read: (s, target) => !!nodeOf(s, target)?.clipping,
+    available: (s, target) => nodeOf(s, target)?.kind === 'raster',
+    write: {
+      operator: 'layer.action',
+      params: (clipping, { layerId }) => update(layerId, { clipping }),
+      isNoop: (clipping, current) => clipping === current
+    },
+    persistence: 'document',
+    undo: 'document-step',
+    commit: 'live',
+    ui: { label: 'Clip to layer below' }
+  } satisfies LayerPropertyDefinition<'layer[id].clipping', typeof clippingSchema>
+};
+
+function nodeOf(owners: LayerPropertyOwners, { layerId }: LayerTarget) {
+  return owners.state().nodes.find((node) => node.id === layerId);
+}
+
+function update(id: string, patch: LayerUpdate['patch']): LayerUpdate {
+  return { type: 'update', id, patch };
+}
+
+/** Opacity as the whole percent the engine and the layers UI keep, within `0..100`. */
+function wholePercent(opacity: number) {
+  return Math.max(0, Math.min(100, Math.round(opacity * 100)));
+}
