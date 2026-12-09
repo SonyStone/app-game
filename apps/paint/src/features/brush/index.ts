@@ -2,6 +2,7 @@
 export * from './BrushAdjustHud';
 export * from './BrushLibraryPanel';
 export * from './BrushPanel';
+export * from './brushFieldWrites';
 export * from './createBrushAdjust';
 export * from './createBrushTools';
 export * from './createMixerBrush';
