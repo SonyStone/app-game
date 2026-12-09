@@ -51,6 +51,21 @@ test('a multi-chunk sampled ABR stroke replays from a warmed brush cache', async
   }, presets.abr);
   expect(result.solver).toBe('abr');
   expect(result.tape.header.progress?.length).toBeGreaterThan(0);
+  const sampleInputs = new Set<number>();
+  const batchSizes: number[] = [];
+  let waitingSamples = 0;
+  for (const entry of result.tape.body) {
+    if (entry.kind === 'input' && entry.message && typeof entry.message === 'object' &&
+        'type' in entry.message && entry.message.type === 'samples' &&
+        'samples' in entry.message && Array.isArray(entry.message.samples)) {
+      sampleInputs.add(entry.seq);
+      waitingSamples += entry.message.samples.length;
+    } else if (entry.kind === 'dispatch' && sampleInputs.has(entry.seq)) {
+      batchSizes.push(waitingSamples);
+      waitingSamples = 0;
+    }
+  }
+  expect(Math.max(...batchSizes)).toBeGreaterThan(16);
   expect(result.tape.body).toEqual(expect.arrayContaining([expect.objectContaining({
     kind: 'input', message: expect.objectContaining({ type: 'begin', lod: expect.any(Number) })
   })]));
