@@ -5,8 +5,9 @@ import {
   layerCommand,
   type LayerCommand,
   LayerList,
-  LayerName
+  type DocumentState
 } from '../../../features/layers';
+import { dispatchPropertyWrite } from '../../../features/operators';
 import { SketchIcon } from '../../../shared/ui/SketchIcon';
 import styles from '../LayerParts.module.css';
 import { createDocumentLayers } from '../layers/documentLayers';
@@ -135,20 +136,21 @@ export const layerParts = [
     label: 'Layer name',
     icon: 'rename',
     defaultSpan: { columns: 4, rows: 1 },
-    needs: (s, f) =>
-      merge(layerNeeds(s, f), {
-        get pictured() {
-          const node = s.layers.state().nodes.find((candidate) => candidate.id === s.layers.state().activeId);
-          return !fits(node?.name ?? '', nameStyle, f.width - nameChrome);
-        }
-      }),
+    needs: (s, f) => ({
+      get state() {
+        return s.layers.state();
+      },
+      get pictured() {
+        const node = s.layers.state().nodes.find((candidate) => candidate.id === s.layers.state().activeId);
+        return !fits(node?.name ?? '', nameStyle, f.width - nameChrome);
+      },
+      onRename: f.command((id: string, name: string) =>
+        dispatchPropertyWrite(s.operators, s.properties.layer(id).name, name, 'part')
+      )
+    }),
     View: (props) => (
       <div class={styles.nameField} data-pictured={props.pictured ? '' : undefined}>
-        <LayerName
-          layer={props.state.nodes.find((node) => node.id === props.state.activeId)!}
-          class={styles.name}
-          onAction={props.onAction}
-        />
+        <ActiveLayerName state={props.state} class={styles.name} onRename={props.onRename} />
         <Show when={props.pictured}>
           <span class={styles.nameGlyph} aria-hidden="true">
             <SketchIcon name="rename" size={20} />
@@ -180,10 +182,11 @@ export const layerParts = [
         get compact() {
           return !fits(blendModeLabel(mode()), blendStyle, f.width - blendChrome);
         },
+        // A pick is one event, so the layer it lands on is the one shown as it is made.
         onChange: f.command((blend: Parameters<typeof BlendModePicker>[0]['mode']) => {
           const layer = active();
           if (layer) {
-            s.operators.dispatch('layer.setBlend', { id: layer.id, blend }, { source: 'part' });
+            dispatchPropertyWrite(s.operators, s.properties.layer(layer.id).blend, blend, 'part');
           }
         })
       };
@@ -242,6 +245,48 @@ function BlendRings() {
       <circle cx="96" cy="128" r="80" />
       <circle cx="160" cy="128" r="80" />
     </svg>
+  );
+}
+
+/**
+ * The active node's name as a field: committed on Enter or blur, a blank name restoring the old one. An edit stays on
+ * the node the field was focused on, if the selection moves before it is committed.
+ */
+function ActiveLayerName(props: {
+  state: DocumentState;
+  class?: string;
+  onRename: (id: string, name: string) => void;
+}) {
+  const active = () => props.state.nodes.find((node) => node.id === props.state.activeId)!;
+  let focusedId: string | undefined;
+
+  return (
+    <input
+      class={props.class}
+      aria-label="Layer name"
+      maxlength={64}
+      value={active().name}
+      onFocus={() => (focusedId = active().id)}
+      onChange={(event) => {
+        const target = props.state.nodes.find((node) => node.id === (focusedId ?? active().id));
+        const name = event.currentTarget.value.trim();
+        if (!target || !name) {
+          // A blank name would leave the layer unlabelled in the list.
+          event.currentTarget.value = active().name;
+          return;
+        }
+
+        if (name !== target.name) {
+          props.onRename(target.id, name);
+        }
+      }}
+      onBlur={() => (focusedId = undefined)}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') {
+          event.currentTarget.blur();
+        }
+      }}
+    />
   );
 }
 
