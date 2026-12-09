@@ -15,7 +15,8 @@ it('rejects malformed property filters before forwarding them to the registry', 
   const describe = vi.fn(() => []);
   const { api, dispose } = install({ describe, get: vi.fn(), prepareWrite: vi.fn() });
   try {
-    for (const filter of [null, [], 'brush.size', { keys: 'brush.size' }, { keys: ['brush.size', 1] }, { layerId: 1 }]) {
+    for (const filter of [null, [], 'brush.size', { keys: 'brush.size' }, { keys: ['brush.size', 1] }, { layerId: 1 },
+      { keys: [''] }, { layerId: '' }, { layerid: 'layer-1' }, { keys: ['brush.size'], extra: true }]) {
       expect(() => Reflect.apply(api.listProperties, api, [filter])).toThrow(ZodError);
     }
 

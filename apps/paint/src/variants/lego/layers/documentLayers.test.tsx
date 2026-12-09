@@ -4,6 +4,7 @@ import { render } from '@solidjs/web';
 import { createMemo, createRoot, createSignal, flush } from 'solid-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MaskView } from '../../../features/engine';
+import { createLayerProperties } from '../../../features/properties';
 import { fourLayers, seededDocument } from '../../../shared/seededLayers';
 import { LegoServicesContext } from '../LegoServices';
 import { PartFrame } from '../PartFrame';
@@ -1219,7 +1220,7 @@ describe('layer handles across a delete and its undo', () => {
     const model = owned(() =>
       createDocumentLayers({
         layers: created.services.layers,
-        layerProperties: created.services.layers.properties,
+        layerProperties: created.services.properties,
         send,
         view: vi.fn(),
         thumbnails: () => false
@@ -1243,17 +1244,22 @@ describe('layer handles across a delete and its undo', () => {
   it('reads live state through a handle held across the delete and the undo', () => {
     const { model, ink, setState, edited, deleted } = overSession();
     const held = model.properties(ink);
-    expect(held.opacity.read()).toBe(100);
+    // A view tracks the handle through the whole delete and undo, as the popover's slider does.
+    const seen = owned(() => createMemo(() => held.opacity.read()));
+    flush();
+    expect(seen()).toBe(100);
 
     setState(deleted());
     flush();
     setState(edited({ opacity: 0.3 }));
     flush();
     expect(held.opacity.read()).toBe(30);
+    expect(seen()).toBe(30);
 
     setState(edited({ opacity: 0.6, visible: false }));
     flush();
     expect(held.opacity.read()).toBe(60);
+    expect(seen()).toBe(60);
     expect(held.visible.read()).toBe(false);
   });
 
@@ -1358,7 +1364,13 @@ function seeded(layers = fourLayers, thumbnails: () => boolean = () => false, re
       )
     )
   };
-  const model = createDocumentLayers({ layers: fake, send: fake.action, view: fake.maskCommand, thumbnails });
+  const model = createDocumentLayers({
+    layers: fake,
+    layerProperties: createLayerProperties({ state }),
+    send: fake.action,
+    view: fake.maskCommand,
+    thumbnails
+  });
   const byName = (name: string) => drawing.state().layers.find((layer) => layer.name === name)?.id ?? '';
   const ids = {
     flat: byName('Flat colors'),

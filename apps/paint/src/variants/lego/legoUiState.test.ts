@@ -225,6 +225,15 @@ describe('reduceLegoUi', () => {
     expect(kind.popup?.popup).toEqual({ kind: 'part', partKind: 'x' });
   });
 
+  it('keeps the opener only while the popup it opened is the open one', () => {
+    const opener = {} as Element;
+    const opened = reduceLegoUi(ui(), { type: 'showPopup', popup: { ...popup, opener } });
+    expect(opened.popup?.opener).toBe(opener);
+    expect(reduceLegoUi(opened, { type: 'closePopup' }).popup).toBeUndefined();
+    // The same popup shown again without a control, as the debug host does, drops the opener.
+    expect(reduceLegoUi(opened, { type: 'showPopup', popup }).popup?.opener).toBeUndefined();
+  });
+
   it('finds an open modal with its payload', () => {
     const state = ui({ modals: [catalog('interface'), studio(true, true)] });
     expect(openLegoModal(state, 'catalog')).toEqual(catalog('interface'));

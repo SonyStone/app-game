@@ -2,7 +2,7 @@ import type { BlendMode, LayerAction } from '@app-game/paint-core/document';
 import { editLayerTree, subtreeIds, type LayerPlace } from '@app-game/paint-core/layerTree';
 import type { PaintCommand } from '@app-game/paint-core/protocol';
 import { createMemo, createSignal } from 'solid-js';
-import { createLayerProperties, layerBlendSchema } from '../../../features/properties';
+import { layerBlendSchema } from '../../../features/properties';
 import type { LegoServices } from '../LegoServices';
 import {
   findNode,
@@ -18,7 +18,7 @@ import {
  * The drawing's own layers as a `LayersModel`, over `layers` (`LegoServices['layers']`). Every edit is one
  * `LayerAction` through `send`, so it lands in the document's undo history and the board's Undo takes it back; a
  * change that would leave the drawing as it is sends nothing, so it adds no empty undo step. The editable properties
- * are the registry's `layer[id].*` handles (`createLayerProperties`), which encode each edit and drop the empty ones.
+ * are the registry's `layer[id].*` handles (`layerProperties.layer(id)`), which encode each edit and drop the empty ones.
  *
  * The engine keeps a tree of raster layers and folders. Raster layers have name, visibility, opacity, four blend
  * modes, alpha lock and clipping; folders have name, visibility, opacity and the same blend modes or Pass Through,
@@ -44,11 +44,10 @@ export function createDocumentLayers(options: {
   /** Sends how masks are painted, the red overlay or Reveal and Hide: the part's guarded mask operator dispatch. */
   view: (command: Extract<PaintCommand, { type: 'mask-overlay' | 'mask-paint' }>) => void;
   thumbnails: () => boolean;
-  /** The session's keyed layer properties, when it owns them; the model binds its own over the layers' state without. */
-  layerProperties?: Pick<ReturnType<typeof createLayerProperties>, 'layer'>;
+  /** The session's property registry, whose `layer(id)` handles are the layer properties the model edits. */
+  layerProperties: Pick<LegoServices['properties'], 'layer'>;
 }): LayersModel {
-  const { layers: document, send, view } = options;
-  const layerProperties = options.layerProperties ?? createLayerProperties({ state: document.state });
+  const { layers: document, send, view, layerProperties } = options;
   /** The engine's layer tree in canonical order: every folder right after its children, siblings bottom first. */
   const engineNodes = () => document.state().nodes;
   const byId = createMemo(() => new Map(engineNodes().map((node) => [node.id, node])));

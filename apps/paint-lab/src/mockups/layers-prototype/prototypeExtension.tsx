@@ -177,12 +177,13 @@ function lockPatch(kind: LayerLockKind, locked: boolean) {
 /**
  * The Fill setter of the layer shown now. A slider takes it when a drag begins, so a popover that follows the selection
  * mid-drag does not redirect the edit. A value the layer already has is no edit, so a gesture that ends where the layer
- * is adds nothing to the history.
+ * is adds nothing to the history, and nothing is written once the layer is gone.
  */
 function fillEditor(mock: Pick<MockLayersService, 'layers' | 'update'>, layer: Accessor<LayerNode>) {
   const { id } = layer();
   return (fill: number) => {
-    if (fill !== (findNode(mock.layers(), id)?.fill ?? 100)) {
+    const current = findNode(mock.layers(), id);
+    if (current && fill !== (current.fill ?? 100)) {
       mock.update(id, { fill });
     }
   };
@@ -200,7 +201,12 @@ function blendIfEditor(
 ) {
   const { id } = layer();
   return (range: BlendIfRange) => {
-    const ranges = findNode(mock.layers(), id)?.blendIf ?? defaultBlendIf();
+    const current = findNode(mock.layers(), id);
+    if (!current) {
+      return;
+    }
+
+    const ranges = current.blendIf ?? defaultBlendIf();
     mock.update(id, { blendIf: { ...ranges, [half]: range } });
   };
 }

@@ -705,6 +705,31 @@ describe('Regression tests for findings 1–6 (user-reachability invariants)', (
     expect(api.getUiState().parts.find((part) => part.id === 'p-size')?.cell.columns).toBe(1);
   });
 
+  it('does not exempt the control of an earlier popup from dismissing one the debug host opened', async () => {
+    storeCustomBoard({
+      panels: [
+        {
+          id: 'main',
+          at: { x: 0.05, y: 0.1 },
+          parts: [{ id: 'p-file', kind: 'action:file', cell: { column: 0, row: 0 }, span: { columns: 2, rows: 1 } }]
+        }
+      ]
+    });
+    mountStudio();
+    const api = debugApi();
+    const file = document.querySelector<HTMLButtonElement>('[data-part="p-file"] button')!;
+    file.click();
+    flush();
+    expect(document.querySelector('[role="menu"][aria-label="File"]')).not.toBeNull();
+    await api.act({ type: 'closeOverlay', overlay: 'fileMenu' });
+    expect(document.querySelector('[role="menu"][aria-label="File"]')).toBeNull();
+
+    await api.act({ type: 'openOverlay', overlay: 'fileMenu' });
+    expect(document.querySelector('[role="menu"][aria-label="File"]')).not.toBeNull();
+    sendPointer(file, 'pointerdown', 0, 0);
+    expect(document.querySelector('[role="menu"][aria-label="File"]')).toBeNull();
+  });
+
   it('Finding 4: refuses fabricated swatchPanel, missing fileMenu, live-mode looks popup, and hidden multi-select', async () => {
     // Custom board with NO File tile, a regular `p-undo`, a look-capable `p-size`, and a closed swatch folder.
     storeCustomBoard({

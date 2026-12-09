@@ -111,7 +111,10 @@ export function BlendIfScale(props: { title: string; range: BlendIfRange; onChan
   /** Splits the paired `kind` handle on a click: the one that follows a press, or a keyboard click on what is shown. */
   const onHandleClick = (kind: 'black' | 'white') => {
     const pressed = press?.kind === kind ? press : undefined;
-    press = undefined;
+    if (pressed) {
+      press = undefined;
+    }
+
     if (pressed?.moved) {
       return;
     }
