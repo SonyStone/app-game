@@ -673,7 +673,15 @@ async function assemblePaintRenderer(
         }
       },
       /** How this device rounds writes to the 16-bit float composition levels; measured once. */
-      debugHalfRounding: () => (halfRounding ??= detectHalfRounding(device)),
+      debugHalfRounding: () => {
+        halfRounding ??= detectHalfRounding(device).catch((error: unknown) => {
+          // A failed measurement, such as one on a lost device, must not be remembered as the answer.
+          halfRounding = undefined;
+          throw error;
+        });
+
+        return halfRounding;
+      },
       /** Finishes asynchronous page refinement for the views drawn so far. */
       whenOverviewIdle: () => virtual?.whenIdle() ?? Promise.resolve(),
       /** Triggers the native WebGPU event handled by the renderer's device failure listener. */

@@ -4,10 +4,41 @@ import type { PixelProvenance, Rgba8 } from './debugProtocol';
 import { createDocument, TILE_BYTES, type BlendMode } from './document';
 import { MASK_TILE_PIXELS, packMaskTile } from './layerMask';
 import { composeStack, quantized, tileSources, type HalfRounding } from './layerStack';
-import { checkPixelPoint, inspectPixel, replayPixelRepro } from './pixelProvenance';
+import { checkPixelPoint, deviceHalfRounding, inspectPixel, replayPixelRepro } from './pixelProvenance';
 import { packTile, type TileData } from './tilePixels';
 
 type Doc = ReturnType<typeof createDocument>;
+
+describe('deviceHalfRounding', () => {
+  it('reports what the device measures', async () => {
+    expect(await deviceHalfRounding(async () => 'toward-zero' as const)).toEqual({
+      halfRounding: 'toward-zero', halfRoundingAssumed: false
+    });
+  });
+
+  it('assumes nearest even, and says so, when there is no device to measure or the measurement fails', async () => {
+    const assumed = { halfRounding: 'nearest-even', halfRoundingAssumed: true };
+
+    expect(await deviceHalfRounding(undefined)).toEqual(assumed);
+    expect(await deviceHalfRounding(() => undefined)).toEqual(assumed);
+    expect(await deviceHalfRounding(() => Promise.reject(new Error('Device is lost.')))).toEqual(assumed);
+    expect(await deviceHalfRounding(() => { throw new Error('Device is destroyed.'); })).toEqual(assumed);
+  });
+
+  it('is recorded in the repro and replays with the rounding it names', async () => {
+    const doc = createDocument();
+    fill(doc, doc.activeId, [37, 91, 203, 255]);
+    const assumed = await inspectPixel(
+      { nodes: doc.nodes, linearBlending: false, ...(await deviceHalfRounding(undefined)), revision: 0, documentHash: 'h', transient: null },
+      { x: 1, y: 1 },
+      load
+    );
+
+    expect(assumed.repro.document).toMatchObject({ halfRounding: 'nearest-even', halfRoundingAssumed: true });
+    expect((await inspect(doc, 1, 1)).repro.document.halfRoundingAssumed).toBe(false);
+    expect(await replayPixelRepro(assumed.repro)).toEqual(assumed.finalRgba);
+  });
+});
 
 describe('inspectPixel', () => {
   it('lists every layer bottom to top with its stored pixel and the running composite', async () => {
@@ -315,6 +346,35 @@ describe('inspectPixel', () => {
     expect(reads).toEqual([]);
     expect(() => checkPixelPoint({ x: 1, y: Number.POSITIVE_INFINITY })).toThrow('integer');
     expect(() => checkPixelPoint({ x: 2 ** 60, y: 0 })).not.toThrow();
+  });
+
+  it('takes a pixel and its hash out of a tile before the reader reuses its buffer for the next one', async () => {
+    const doc = createDocument();
+    const layer = doc.activeId;
+    fill(doc, layer, [1, 2, 3, 255]);
+    doc.changeLayer({ type: 'add-mask', id: layer });
+    doc.commit([{
+      layerId: doc.node(layer)!.mask!.id, key: '0,0', before: undefined,
+      after: packMaskTile(new Uint8Array(MASK_TILE_PIXELS).fill(90))
+    }]);
+    const expected = await inspect(doc, 3, 3);
+    // One scratch buffer serves every read, as a tile reader may do: each read overwrites the previous tile's bytes.
+    const scratch = new Uint8Array(TILE_BYTES + 16);
+    const reuse = async (tile: TileData) => {
+      const bytes = tile as Uint8Array;
+      scratch.fill(0xee);
+      scratch.set(bytes);
+      return scratch.subarray(0, bytes.byteLength);
+    };
+
+    const reused = await inspectPixel(
+      { nodes: doc.nodes, linearBlending: doc.linearBlending(), halfRounding: 'nearest-even', revision: doc.revision, documentHash: 'hash', transient: null },
+      { x: 3, y: 3 },
+      reuse
+    );
+
+    expect(reused.layers).toEqual(expected.layers);
+    expect(reused.repro).toEqual(expected.repro);
   });
 
   it('carries the transient state it was given', async () => {

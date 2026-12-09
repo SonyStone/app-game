@@ -20,6 +20,8 @@ export type PixelInspection = {
   linearBlending: boolean;
   /** How the device the document renders on rounds its 16-bit float composition levels. */
   halfRounding: HalfRounding;
+  /** True when `halfRounding` is a guess because the device could not be measured; see {@link deviceHalfRounding}. */
+  halfRoundingAssumed?: boolean;
   revision: number;
   documentHash: string;
   transient: PixelTransient | null;
@@ -28,12 +30,13 @@ export type PixelInspection = {
 /**
  * Explains the composite at document pixel `point`: reads what every node stores there and composites the stack on the
  * CPU with `composeStack`, the compositor every CPU composite shares, storing intermediates as the screen does
- * (`gpuStorage`) so `finalRgba` is the byte the renderer composes. Throws for a point that is not an integer (see
+ * (`gpuStorage`) so `finalRgba` is the byte the renderer composes, up to the GPU's own float arithmetic, which may land
+ * a level apart (see `PixelProvenance.finalRgba`). Throws for a point that is not an integer (see
  * {@link checkPixelPoint}); one beyond the safe integer range is out of bounds, not an error. `read` loads a tile
  * version from storage.
  */
 export async function inspectPixel(
-  { nodes, linearBlending, halfRounding, revision, documentHash, transient }: PixelInspection,
+  { nodes, linearBlending, halfRounding, halfRoundingAssumed = false, revision, documentHash, transient }: PixelInspection,
   point: { x: number; y: number },
   read: (tile: TileData) => Promise<Uint8Array>
 ): Promise<PixelProvenance> {
@@ -65,7 +68,7 @@ export async function inspectPixel(
     repro: {
       format: 'paint-pixel-repro',
       version: 1,
-      document: { extent: 'unbounded', tileSize: TILE_SIZE, linearBlending, halfRounding },
+      document: { extent: 'unbounded', tileSize: TILE_SIZE, linearBlending, halfRounding, halfRoundingAssumed },
       point: { x: point.x, y: point.y },
       tile,
       layers: slices,
@@ -82,6 +85,26 @@ export function checkPixelPoint(point: { x: number; y: number }) {
   if (!Number.isFinite(point.x) || !Number.isFinite(point.y) || !Number.isInteger(point.x) || !Number.isInteger(point.y)) {
     throw new Error('A pixel needs integer document coordinates.');
   }
+}
+
+/**
+ * How the device rounds 16-bit float writes, for {@link PixelInspection.halfRounding}: what `measure` reports, or
+ * `nearest-even` marked as assumed when there is nothing to measure (no renderer, or a lost device) or the measurement
+ * fails, so a probe of the committed document never depends on the GPU being alive.
+ */
+export async function deviceHalfRounding(
+  measure: (() => Promise<HalfRounding> | undefined) | undefined
+): Promise<{ halfRounding: HalfRounding; halfRoundingAssumed: boolean }> {
+  try {
+    const measured = await measure?.();
+    if (measured) {
+      return { halfRounding: measured, halfRoundingAssumed: false };
+    }
+  } catch {
+    // The device died or could not run the measurement: fall through to the assumption.
+  }
+
+  return { halfRounding: 'nearest-even', halfRoundingAssumed: true };
 }
 
 /**
@@ -121,6 +144,9 @@ async function readNodes(
   for (const node of nodes) {
     const data = node.kind === 'group' ? undefined : node.tiles.get(key);
     const bytes = data && (await read(data));
+    // A reader may reuse one buffer for every tile: take what is needed from these bytes before reading the next.
+    const rgba = node.kind === 'group' ? null : bytes ? (pixelAt(bytes, offset) as Rgba8) : ([0, 0, 0, 0] as Rgba8);
+    const tileHash = data && bytes ? leafHash(data, bytes) : null;
     const maskData = node.mask?.tiles.get(key);
     const maskBytes = maskData && (await read(maskData));
     slices.push({
@@ -133,7 +159,7 @@ async function readNodes(
       blendMode: node.blend,
       clipping: !!node.clipping,
       alphaLock: node.kind !== 'group' && !!node.alphaLock,
-      rgba: node.kind === 'group' ? null : bytes ? (pixelAt(bytes, offset) as Rgba8) : [0, 0, 0, 0],
+      rgba,
       hasTile: !!bytes,
       mask: node.mask
         ? {
@@ -147,7 +173,7 @@ async function readNodes(
         : null
     });
     hashes.push({
-      tile: data && bytes ? leafHash(data, bytes) : null,
+      tile: tileHash,
       mask: node.mask && maskData && maskBytes ? leafHash(maskData, maskBytes, node.mask.outside) : null
     });
   }

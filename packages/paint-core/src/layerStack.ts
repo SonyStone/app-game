@@ -256,8 +256,9 @@ export async function composeStack(
         level.image = stored(fadePixels(level.image, image, group.opacity, linear, k));
       }
 
-      // The screen scales a folder's mask in the composite pass; only its coverage for clipped layers is stored.
-      level.kept = !keep ? undefined : image === popped ? image : stored(image.slice());
+      // The screen scales a folder's mask in the composite pass; only its coverage for clipped layers is stored, which
+      // rounds a copy so that the composite above keeps the unrounded image.
+      level.kept = !keep ? undefined : gpuStorage && image !== popped ? stored(image.slice()) : image;
       if (emit && mode !== 'coverage' && !coverageDepth) {
         // A folder that drew nothing adds nothing, though a fading one's level still holds the backdrop it copied.
         const effective = !drew
@@ -384,7 +385,7 @@ export function roundedToHalf(image: Float32Array, rounding: HalfRounding = 'nea
   return image;
 }
 
-/** `image`, a premultiplied 0–1 image the caller owns, rounded to 8 bits per channel, as `rgba8unorm` stores it. */
+/** A copy of the premultiplied 0–1 `image` rounded to 8 bits per channel, as `rgba8unorm` stores it; `image` is unchanged. */
 function roundedTo8Bit(image: Float32Array): Float32Array {
   const out = new Float32Array(image.length);
   for (let index = 0; index < image.length; index++) {
@@ -405,7 +406,13 @@ export function halfRound(value: number, rounding: HalfRounding = 'nearest-even'
 
   const magnitude = Math.abs(value);
   // Normal 16-bit floats from 2^-14 keep ten fraction bits; below that, the spacing stays 2^-24.
-  const exponent = Math.max(Math.floor(Math.log2(magnitude)), -14);
+  let exponent = Math.floor(Math.log2(magnitude));
+  // `Math.log2` rounds a value just below a power of two up to the power, which would pick the spacing of the next binade.
+  if (exponent > -14 && 2 ** exponent > magnitude) {
+    exponent--;
+  }
+
+  exponent = Math.max(exponent, -14);
   const spacing = 2 ** (exponent - 10);
   const steps = magnitude / spacing;
   const below = Math.floor(steps);

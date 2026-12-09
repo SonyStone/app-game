@@ -118,6 +118,16 @@ describe('mask tiles', () => {
     expect(() => maskCoverageAt(packTile(pixelsOf([1, 1, 1, 1])), 0, 0)).toThrow('mask tile');
   });
 
+  it('reject a pixel outside the tile instead of reading the header or past the end', () => {
+    const dense = packMaskTile(coverage(10, [3, 200]));
+
+    for (const data of [dense, packMaskTile(coverage(128)), packTile(new Uint8Array(TILE_BYTES)), undefined]) {
+      for (const index of [-8, -1, MASK_TILE_PIXELS, MASK_TILE_PIXELS + 1, 1.5, Number.NaN, Infinity]) {
+        expect(() => maskCoverageAt(data, 7, index), `${index}`).toThrow('outside the tile');
+      }
+    }
+  });
+
   it('survive storage compression unchanged', async () => {
     for (const tile of [packMaskTile(coverage(9)), packMaskTile(coverage(0, [255, 3])), packMaskTile(coverage(77))]) {
       expect(await restoreTile(await compressTile(tile))).toEqual(tile);

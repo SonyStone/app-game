@@ -122,8 +122,13 @@ export function unpackMaskTile(data: TileData): Uint8Array {
 /**
  * The stored coverage of pixel `index` (row-major, 0 to {@link MASK_TILE_PIXELS} − 1) of tile data `data`, without
  * expanding the tile: what {@link maskCoverage} holds there, with the same fallbacks for a missing or lost tile.
+ * Throws for an `index` that is not an integer in that range, whatever the tile holds.
  */
 export function maskCoverageAt(data: TileData | undefined, outside: number, index: number): number {
+  if (!Number.isInteger(index) || index < 0 || index >= MASK_TILE_PIXELS) {
+    throw new Error('The pixel is outside the tile.');
+  }
+
   if (data === undefined || isEmptyPackedTile(data)) {
     return outside;
   }

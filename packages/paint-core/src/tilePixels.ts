@@ -158,33 +158,56 @@ export function unpackTile(pixels: TileData): Uint8Array<ArrayBuffer> {
  * Rejects an unloaded reference and a malformed packet before the pixel.
  */
 export function pixelAt(pixels: TileData, index: number): [number, number, number, number] {
-  if (!(pixels instanceof Uint8Array)) throw new Error('Load this tile from storage before decoding it.');
+  if (!(pixels instanceof Uint8Array)) {
+    throw new Error('Load this tile from storage before decoding it.');
+  }
+
   const target = index * 4;
-  if (!Number.isInteger(index) || index < 0 || target >= TILE_BYTES) throw new Error('The pixel is outside the tile.');
+  if (!Number.isInteger(index) || index < 0 || target >= TILE_BYTES) {
+    throw new Error('The pixel is outside the tile.');
+  }
+
   if (pixels.byteLength === TILE_BYTES) {
     return [pixels[target]!, pixels[target + 1]!, pixels[target + 2]!, pixels[target + 3]!];
   }
 
-  if (pixels.byteLength < 8 || pixels.byteLength > TILE_BYTES || pixels.byteLength % 4)
+  if (pixels.byteLength < 8 || pixels.byteLength > TILE_BYTES || pixels.byteLength % 4) {
     throw new Error('Invalid packed tile length.');
+  }
+
   const source = new DataView(pixels.buffer, pixels.byteOffset, pixels.byteLength);
-  if (source.getUint32(0, true) !== MAGIC) throw new Error('Invalid packed tile header.');
-  let read = 4,
-    write = 0;
+  if (source.getUint32(0, true) !== MAGIC) {
+    throw new Error('Invalid packed tile header.');
+  }
+
+  let read = 4;
+  let write = 0;
   while (read < pixels.byteLength) {
     const packet = source.getUint32(read, true);
     read += 4;
     const length = (packet & 0x7fffffff) * 4;
-    if (!length || write + length > TILE_BYTES) throw new Error('Invalid packed tile run.');
+    if (!length || write + length > TILE_BYTES) {
+      throw new Error('Invalid packed tile run.');
+    }
+
     const empty = !!(packet & 0x80000000);
-    if (!empty && read + length > pixels.byteLength) throw new Error('Truncated packed tile.');
+    if (!empty && read + length > pixels.byteLength) {
+      throw new Error('Truncated packed tile.');
+    }
+
     if (target < write + length) {
-      if (empty) return [0, 0, 0, 0];
+      if (empty) {
+        return [0, 0, 0, 0];
+      }
+
       const at = read + target - write;
       return [pixels[at]!, pixels[at + 1]!, pixels[at + 2]!, pixels[at + 3]!];
     }
 
-    if (!empty) read += length;
+    if (!empty) {
+      read += length;
+    }
+
     write += length;
   }
 
