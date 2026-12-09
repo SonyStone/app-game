@@ -20,7 +20,14 @@ export function beginAbrStroke(context: Parameters<BrushEngine>[0] & { settings:
   return createAbrStroke({
     ...context,
     renderer: {
-      ...renderer,
+      supportsPaintRound: renderer.supportsPaintRound,
+      paint: renderer.paint,
+      preview: renderer.preview,
+      finish: renderer.finish,
+      cancel: renderer.cancel,
+      readCommittedPixel: renderer.readCommittedPixel,
+      mixerCommand: renderer.mixerCommand,
+      loadMixerFromCanvas: renderer.loadMixerFromCanvas,
       begin(layer, brush, _tip, settings) {
         if (settings.coverage === 'paint-round-v1') {
           renderer.begin(

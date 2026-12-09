@@ -4,6 +4,7 @@ import { expect, it, vi } from 'vitest';
 import { defaultBrush } from '../../brush';
 import { roundAbrSelection } from '../../composition/resolveRoundBrush';
 import { createDocument } from '../../document';
+import { createBrushSolverHost } from '../brushSolverHost';
 import { createStrokeRaster } from '../strokeRaster';
 import { createStrokeData, createStrokeState } from '../strokeState';
 import type { StrokeScratch } from '../tileTextures';
@@ -79,10 +80,19 @@ function fixture() {
     displayCache: { remove },
     allowsTile: () => true,
     targets: { all: () => [], mark() {} },
-    clip: { restore() {} }
-  } as unknown as Parameters<typeof createAbrBrushSolver>[2];
+    clip: { restore() {}, active: () => false }
+  } as unknown as Parameters<typeof createStrokeRaster>[1];
   const state = createStrokeState(stroke, { ...deps, streaming: false, invalidateOverview() {} });
-  const solver = createAbrBrushSolver(root, createStrokeRaster(root, deps), deps, {});
+  const host = createBrushSolverHost({
+    ...deps,
+    raster: createStrokeRaster(root, deps),
+    ensureMipmaps() {},
+    paintBounds: undefined,
+    linearBlending: () => false,
+    onPaintProgress: undefined,
+    comparisons: {}
+  });
+  const solver = createAbrBrushSolver(root, { ...host, capture: vi.fn() });
   const layer = createDocument().active;
   const brush = defaultBrush();
   const settings = { values: roundAbrSelection(brush).settings.values, size: brush.size, mixing: brush.mixing };
