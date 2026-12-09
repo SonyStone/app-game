@@ -25,7 +25,7 @@ it('matches the built-in soft round fixture exactly', () => {
 });
 
 it.each([
-  ...builtInPresets,
+  ...builtInPresets.filter((preset) => !!preset.nativeDocument),
   {
     id: 'user',
     name: 'Fine',
@@ -161,7 +161,7 @@ it('imports only drawable brushes from a mixed archive without changing the acti
   const rejected = await importPaintbrush(writeArchive(JSON.stringify(manifest), docs), library);
   expect(rejected).toHaveLength(1);
   expect(rejected[0]).toContain('Alternating lettering pen');
-  expect(library.presets()).toHaveLength(3);
+  expect(library.presets()).toHaveLength(builtInPresets.length + 1);
 });
 
 it('exports sampled tips with native rotation, independent spacing and decoded coverage', async () => {

@@ -79,6 +79,7 @@ export function createStrokeState(
         target.dropFallback();
       }
 
+      solver.start?.();
       data.current = { layer, solver };
     },
 
@@ -198,6 +199,7 @@ export function createStrokeState(
     }
   };
 
+  /** Releases gesture resources and tells the solver whether to retain tool paint for the next stroke. */
   function end(committed: boolean) {
     const current = data.current;
     data.current = undefined;

@@ -1,12 +1,10 @@
 import { paintDebugEnabled } from '../paintDebugEnabled';
-import { createBrushSolverRegistry, type BrushSolverFactory } from './brushSolver';
-import { createAbrBrushSolver, analyticRoundBrush, type AbrStrokeSettings } from './solvers/abrBrushSolver';
-import { createRoundBrushSolver } from './solvers/roundBrushSolver';
-import { createRibbonBrushSolver } from './solvers/ribbonBrushSolver';
+import { createBrushSolverRegistry, type BrushMark, type BrushSolverFactory, type CaptureCanvas } from './brushSolver';
+import { defaultBrushSolvers } from './solvers/defaultBrushSolvers';
 import { gpuError, type GpuError } from '@app-game/solid-gpu/errors';
 import { makeGpuResources, type KeepGpuResource } from '@app-game/solid-gpu/gpu/resources';
 import { tgpu } from 'typegpu';
-import { TILE_SIZE, type Brush, type Dab } from '../brush';
+import { TILE_SIZE, type Brush } from '../brush';
 import type { Camera, Point, ViewSize } from '../camera';
 import type { HalfRounding } from '../layerStack';
 import type { PixelRect } from '../debugProtocol';
@@ -56,7 +54,7 @@ export async function createPaintRenderer(
 /** Renderer configuration. Verification-only switches default to the production behavior. */
 export type PaintRendererOptions = {
   device?: GPUDevice;
-  /** Additional or replacement device-local solvers. The ABR adapter owns the reserved abr ID and idle tool state. */
+  /** Additional or replacement device-local solvers. Pipelines are warmed before this renderer is returned. */
   brushSolvers?: Readonly<Record<string, BrushSolverFactory>>;
   /** Fixed write extent, including live previews and retouch tools. Omit for infinite drawing. */
   bounds?: PaintBounds;
@@ -257,15 +255,15 @@ async function assemblePaintRenderer(
   const residency = resources.keep(createTileResidency(root, sampler, stroke, options));
   const rasterDeps = { stroke, residency, displayCache, targets, sampler, paintBounds, allowsTile, clip };
   const raster = resources.keep(createStrokeRaster(root, rasterDeps));
-  const abr = createAbrBrushSolver(
-    root, raster, { ...rasterDeps, ensureMipmaps, linearBlending: () => linearBlending }, options
+  const host = { ...rasterDeps, ensureMipmaps, linearBlending: () => linearBlending, options };
+  const capture: CaptureCanvas = (...args) => solvers.captureRegion(...args);
+  const solvers = resources.keep(
+    await createBrushSolverRegistry<BrushSolverFactory>(
+      { ...defaultBrushSolvers, ...options.brushSolvers },
+      (factory) => factory(root, raster, capture, host)
+    )
   );
-  const solvers = resources.keep(createBrushSolverRegistry<BrushSolverFactory>(
-    { round: createRoundBrushSolver, ribbon: createRibbonBrushSolver, ...options.brushSolvers },
-    (factory) => factory(root, raster, abr.captureRegion),
-    { abr }
-  ));
-  const { retouch } = abr;
+  const { retouch } = solvers;
   const strokes = createStrokeState(stroke, {
     residency,
     targets,
@@ -319,12 +317,12 @@ async function assemblePaintRenderer(
 
   return {
     /** Captures transient tool paint for a planned renderer replacement, never for document autosave. */
-    async snapshotTools() {
+    async snapshotTools(): ReturnType<NonNullable<typeof retouch>['snapshot']> {
       if (stroke.current) {
         throw new Error('Finish or cancel the stroke before replacing the renderer.');
       }
 
-      return retouch.snapshot();
+      return retouch?.snapshot() ?? { version: 1 };
     },
     /** Validates the complete payload before mutating any device resources. Empty state clears prior tools. */
     restoreTools(input: unknown) {
@@ -332,26 +330,26 @@ async function assemblePaintRenderer(
         throw new Error('Finish or cancel the stroke before restoring tool paint.');
       }
 
-      retouch.restore(input);
+      retouch?.restore(input);
     },
     /** Changes idle Mixer wells without starting a stroke or touching document/history state. */
-    mixerCommand(...args: Parameters<typeof retouch.mixerCommand>) {
-      retouch.mixerCommand(...args);
+    mixerCommand(...args: Parameters<NonNullable<typeof retouch>['mixerCommand']>) {
+      retouch?.mixerCommand(...args);
     },
     /** Loads a single document pixel or a brush-sized color patch; presentation/background pixels are excluded. */
-    async loadMixerFromCanvas(load: Parameters<typeof retouch.loadMixerFromCanvas>[0]) {
+    async loadMixerFromCanvas(load: Parameters<NonNullable<typeof retouch>['loadMixerFromCanvas']>[0]) {
       if (stroke.current) {
         throw new Error('Finish or cancel the stroke before loading canvas paint.');
       }
 
-      await retouch.loadMixerFromCanvas(load);
+      await retouch?.loadMixerFromCanvas(load);
     },
     /** Detaches a target after any in-flight render. The caller owns its canvas element. */
     releaseTarget(targetCanvas: OffscreenCanvas | HTMLCanvasElement) {
       targets.release(targetCanvas);
     },
     /** Replaces display-only stamps; these never enter readback, history or saved tiles. */
-    preview(dabs: readonly Dab[]) {
+    preview(dabs: readonly BrushMark[]) {
       strokes.preview(dabs);
     },
     /**
@@ -455,7 +453,7 @@ async function assemblePaintRenderer(
         passTimings: frame.passTimings,
         virtual: virtualStats,
         displayTiles: displayCache.stats().tiles,
-        brushTextures: abr.textureStats(),
+        brushTextures: solvers.textureStats(),
         gpuBytes:
           raster.bytes() +
           solvers.bytes() +
@@ -489,19 +487,15 @@ async function assemblePaintRenderer(
       return [...keys];
     },
     supportsPaintRound: true,
-    /** Engines select their solver at contact. The synced ABR engine supplies its prepared resources separately. */
-    begin(layer: Layer, brush: Brush, solverId = 'round', settings?: AbrStrokeSettings) {
-      const analytic = settings && analyticRoundBrush(brush, settings);
-      const input = analytic ?? brush;
-      const id = settings && !analytic ? 'abr' : solverId;
-      const payload = settings ?? brush.engine?.settings;
-      strokes.begin(layer, () => solvers.get(id).prepare(layer, input, payload));
+    /** Begins a stroke with its engine's chosen solver and decoded device-local settings. */
+    begin(layer: Layer, brush: Brush, solverId = 'round', settings?: unknown) {
+      strokes.begin(layer, () => solvers.get(solverId).prepare(layer, brush, settings));
     },
     /** Samples current pixels for canvas-dependent tools, excluding disposable previews.
      * The borrowed GPU patch remains valid until the next capture or renderer disposal.
      * Call only between submitted paint operations; all renderer operations are serialized by the runtime.
      */
-    captureRegion: abr.captureRegion,
+    captureRegion: capture,
     /** Reads one committed active-layer pixel, excluding display/background and uncommitted stroke pixels.
      * Resolves cold tile references through storage; does not introduce a GPU readback.
      */
@@ -525,7 +519,7 @@ async function assemblePaintRenderer(
     },
     readPresented,
     /** Paint accumulates by tile; canvas-sampling tools transport pixels in stamp order. */
-    async paint(dabs: readonly Dab[]) {
+    async paint(dabs: readonly BrushMark[]) {
       const solver = stroke.current?.solver;
       if (solver?.paint) {
         await solver.paint(dabs);

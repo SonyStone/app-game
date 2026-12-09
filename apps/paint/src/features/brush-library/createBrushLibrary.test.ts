@@ -35,6 +35,7 @@ it('stores user presets and loads them lazily, one at a time or as a list, witho
   expect(first.library.presets().map(({ name }) => name)).toEqual([
     'Soft round',
     'Eraser',
+    'Ribbon ink',
     'Fine ink',
     'Imported again'
   ]);
@@ -45,12 +46,13 @@ it('stores user presets and loads them lazily, one at a time or as a list, witho
   expect(second.library.find(ink.id)).toBeUndefined();
   expect((await second.library.load(ink.id))?.name).toBe('Fine ink');
   flush();
-  expect(second.library.presets().map(({ name }) => name)).toEqual(['Soft round', 'Eraser', 'Fine ink']);
+  expect(second.library.presets().map(({ name }) => name)).toEqual(['Soft round', 'Eraser', 'Ribbon ink', 'Fine ink']);
   await second.library.loadAll();
   flush();
   expect(second.library.presets().map(({ name }) => name)).toEqual([
     'Soft round',
     'Eraser',
+    'Ribbon ink',
     'Fine ink',
     'Imported again'
   ]);

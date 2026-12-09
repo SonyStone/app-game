@@ -7,6 +7,7 @@ import { createDocument } from '@app-game/paint-core/document';
 import { createPaintRenderer } from '@app-game/paint-core/gpu/renderer';
 import { attachInput } from '@app-game/paint-core/input';
 import { createMemoryStorage } from '@app-game/paint-core/composition/memoryStorage';
+import type { PaintRendererOptions } from '@app-game/paint-core/gpu/renderer';
 import type { PaintModules } from '@app-game/paint-core/composition/contracts';
 import { abrBrush } from '@app-game/paint-core/composition/abrBrushEngine';
 import { roundBrush } from '@app-game/paint-core/composition/roundBrushEngine';
@@ -36,7 +37,7 @@ export function BrushPreview(props: {
    * Stroke processors and brush engines, fixed at mount. Defaults to raw input with the round brush, or the ABR
    * engine and its smoothing for brushes with ABR engine settings; an editor passes its own to draw as its canvas does.
    */
-  recipe?: Pick<PaintModules, 'processors' | 'selectProcessor' | 'engines' | 'selectEngine'>;
+  recipe?: Pick<PaintModules, 'processors' | 'selectProcessor' | 'engines' | 'selectEngine'> & Pick<PaintRendererOptions, 'brushSolvers'>;
   /**
    * Maps raw pen pressure before the brush sees it, such as a calibration curve; mouse and touch keep pressure 1.
    * With `redraw`, pass a new function when the mapping changes: the strokes are then drawn again with it.
@@ -206,7 +207,7 @@ export function BrushPreview(props: {
       <Document document={createDocument}>
         <Storage storage={storage}>
           <Renderer renderer={(target, lost, options) => createPaintRenderer(target, lost, {
-            ...options, bounds: { x: 0, y: 0, width, height }
+            ...options, brushSolvers: recipe.brushSolvers, bounds: { x: 0, y: 0, width, height }
           })}>
             <StrokeProcessor processors={recipe.processors} selectProcessor={recipe.selectProcessor}>
               <BrushEngines engines={recipe.engines} selectEngine={recipe.selectEngine}>

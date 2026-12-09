@@ -1,7 +1,7 @@
 import { brushLayout, createPaintRoundPipelines, stampLayout, strokeLayout } from '@app-game/abr-paint/gpu/paintRound';
 import { stampBounds } from '@app-game/abr-paint/gpu/stampBounds';
 import { d, type TgpuRoot } from 'typegpu';
-import { dabTiles, TILE_SIZE } from '../../brush';
+import { brushRgb, dabTiles, TILE_SIZE } from '../../brush';
 import { openSolverPass, type BrushSolver } from '../brushSolver';
 import { STAMP_CAPACITY, type StrokeScratch } from '../tileTextures';
 import { transmittanceCoverage } from './transmittanceCoverage';
@@ -9,15 +9,19 @@ import { transmittanceCoverage } from './transmittanceCoverage';
 /** Analytic round stamps accumulate transmittance before compositing the stroke's opacity once. */
 export function createRoundBrushSolver(root: TgpuRoot): BrushSolver {
   const pipelines = createPaintRoundPipelines(root);
+  // TypeGPU materializes native pipelines on first use. Pay that cost during device assembly.
+  root.unwrap(pipelines.stamp);
+  root.unwrap(pipelines.stroke);
+
   const uniform = root.createBuffer(brushLayout.entries.settings.uniform).$usage('uniform');
   const group = root.createBindGroup(brushLayout, { settings: uniform });
   const slots = new WeakMap<StrokeScratch, ReturnType<typeof allocate>>();
   const data = new Float32Array(STAMP_CAPACITY * 4);
   return {
     prepare(layer, brush) {
-      const rgb = [1, 3, 5].map((i) => parseInt(brush.color.slice(i, i + 2), 16) / 255);
+      const rgb = brushRgb(brush.color);
       uniform.write({
-        color: d.vec4f(rgb[0]!, rgb[1]!, rgb[2]!, Number(layer.alphaLock ?? false)),
+        color: d.vec4f(...rgb, Number(layer.alphaLock ?? false)),
         params: d.vec4f(
           brush.hardness,
           brush.opacity,

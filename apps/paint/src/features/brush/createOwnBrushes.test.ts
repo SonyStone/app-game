@@ -29,6 +29,7 @@ it('renames an own brush in place, keeping its id, place and images, and exports
   expect(library.presets().map((preset) => preset.id)).toEqual([
     'builtin:soft-round',
     'builtin:eraser',
+    'builtin:ribbon',
     first.id,
     second.id
   ]);

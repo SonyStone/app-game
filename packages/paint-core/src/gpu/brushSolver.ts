@@ -1,14 +1,26 @@
-import type { commandBatch } from '@app-game/abr-paint/gpu/commandBatch';
 import type { SampledFlag, TgpuRoot, TgpuTexture } from 'typegpu';
 import type { Brush } from '../brush';
+import type { Point } from '../camera';
 import type { Layer } from '../document';
+import type { CheckpointedEvent } from '../protocol';
 import type { PaintBounds } from './paintBounds';
-import type { StrokeRaster } from './strokeRaster';
-import type { StrokeScratch } from './tileTextures';
+import type { PaintRendererOptions } from './renderer';
+import type { createStrokeRaster, StrokeRaster } from './strokeRaster';
+import type { createMipmapEnsurer, StrokeScratch } from './tileTextures';
 
 /** A document-space brush mark. A solver may extend it with segment endpoints or other geometry. */
 export type BrushMark = { x: number; y: number; radius: number; flow: number };
-export type BrushCommands = ReturnType<typeof commandBatch>;
+/** Ordered encoder, submission and deferred releases shared by all passes in a deposit. */
+export type BrushCommands = {
+  /** Advances each time pending GPU commands are submitted. */
+  readonly version: number;
+  /** Opens or reuses the encoder for the current submission. */
+  encoder(): GPUCommandEncoder;
+  /** Defers resource release until the encoded work has been submitted. */
+  afterSubmit(release: () => void): void;
+  /** Submits pending work before readback, buffer reuse or texture destruction. */
+  flush(): void;
+};
 
 /** The host supplies a pre-stroke base, a clipped destination, and submission ordering for one tile. */
 export type SolverTile = {
@@ -38,6 +50,8 @@ export type BrushSolverStroke = TileOperation & {
   restoreCoverage(scratch: StrokeScratch, pixels: readonly Uint8Array[], commands?: BrushCommands): void;
   /** Each deposit starts fresh and can borrow shared scratch. */
   transient?: boolean;
+  /** Starts tool state after the host finishes configuring residency and presentation. */
+  start?(): void;
   /** Overrides ordinary tile painting for ordered pickup, progress reporting, or shared stamp uploads. */
   paint?(marks: readonly BrushMark[]): Promise<void>;
   /** Release gesture state on finish, cancellation or renderer disposal. */
@@ -47,9 +61,40 @@ export type BrushSolverStroke = TileOperation & {
 /** One device owns a solver. A prepared stroke borrows its pipelines until finish or cancel. */
 export type BrushSolver<Settings = unknown> = {
   prepare(layer: Layer, brush: Brush, settings: Settings): BrushSolverStroke;
+  /** Optional idle tool state exposed to the runtime between strokes. */
+  retouch?: SolverRetouch;
+  /** Samples canvas pixels for tools sharing this device. */
+  captureRegion?: CaptureCanvas;
+  /** Texture-cache telemetry when this solver has allocated brush images. */
+  textureStats?(): Readonly<Record<string, number>> | undefined;
   bytes(): number;
   destroy(): void;
 };
+
+/** Idle tool operations understood by the runtime, independent of the solver that provides them. */
+type SolverRetouch = {
+  /** Captures tool paint for a device handoff between strokes. */
+  snapshot(): Promise<ToolState>;
+  /** Validates and restores a handoff before accepting new strokes. */
+  restore(input: unknown): void;
+  /** Loads or clears the foreground paint held by an idle tool. */
+  mixerCommand(action: 'load' | 'clean', key: string, color: string, settings: MixerSettings): void;
+  /** Samples the document at a point into the tool's paint supply. */
+  loadMixerFromCanvas(
+    load: MixerSettings & {
+      key: string;
+      color: string;
+      point: Point;
+      size: number;
+      layers: readonly Layer[];
+      allLayers: boolean;
+      solid: boolean;
+    }
+  ): Promise<void>;
+};
+
+type ToolState = NonNullable<CheckpointedEvent['tools']>;
+type MixerSettings = NonNullable<ToolState['mixer']>['settings'];
 
 /** Borrowed GPU pixels. Submit consumers before capturing again, or use the same command batch. */
 export type CaptureCanvas = (
@@ -63,38 +108,83 @@ export type CaptureCanvas = (
 ) => Promise<{ texture: TgpuTexture & SampledFlag; region: PaintBounds; width: number; height: number }>;
 
 /** A registered engine can request its solver by ID at contact and sample the canvas for ordered retouch. */
-export type BrushSolverFactory = (root: TgpuRoot, raster: StrokeRaster, capture: CaptureCanvas) => BrushSolver;
+export type BrushSolverFactory = (
+  root: TgpuRoot,
+  raster: StrokeRaster,
+  capture: CaptureCanvas,
+  host: Parameters<typeof createStrokeRaster>[1] & {
+    ensureMipmaps: ReturnType<typeof createMipmapEnsurer>;
+    linearBlending(): boolean;
+    options: PaintRendererOptions;
+  }
+) => BrushSolver | Promise<BrushSolver>;
 
-/** Instantiates each requested solver once. Device tools accessible between strokes may supply an existing solver. */
-export function createBrushSolverRegistry<Factory>(
+/** Warms registered pipelines at device assembly. A failed factory releases previously opened solvers. */
+export async function createBrushSolverRegistry<Factory>(
   factories: Readonly<Record<string, Factory>>,
-  instantiate: (factory: Factory) => BrushSolver,
-  existing: Readonly<Record<string, BrushSolver>> = {}
+  instantiate: (factory: Factory) => BrushSolver | Promise<BrushSolver>
 ) {
-  const instances = new Map(Object.entries(existing));
-  return {
-    get(id: string) {
-      let solver = instances.get(id);
-      if (!solver) {
-        if (!Object.hasOwn(factories, id)) {
-          throw new Error(`Brush solver "${id}" is not registered.`);
-        }
+  const instances = new Map<string, BrushSolver>();
+  try {
+    for (const [id, factory] of Object.entries(factories)) {
+      instances.set(id, await instantiate(factory));
+    }
+  } catch (error) {
+    destroy();
+    throw error;
+  }
 
-        solver = instantiate(factories[id]!);
-        instances.set(id, solver);
+  const all = [...instances.values()];
+  const sampling = all.find((solver) => solver.captureRegion);
+  const caches = all.filter((solver) => solver.textureStats);
+  return {
+    /** Looks up the device-local solver selected by the engine at contact. */
+    get(id: string) {
+      const solver = instances.get(id);
+      if (!solver) {
+        throw new Error(`Brush solver "${id}" is not registered.`);
       }
 
       return solver;
     },
-    bytes: () => [...instances.values()].reduce((sum, solver) => sum + solver.bytes(), 0),
-    destroy() {
-      for (const solver of instances.values()) {
-        solver.destroy();
+    /** Idle tool operations, when provided by a registered solver. */
+    retouch: all.find((solver) => solver.retouch)?.retouch,
+    /** Borrows canvas pixels from the registered sampling provider. */
+    captureRegion(...args: Parameters<CaptureCanvas>) {
+      if (!sampling?.captureRegion) {
+        throw new Error('No brush solver provides canvas sampling.');
       }
 
-      instances.clear();
-    }
+      return sampling.captureRegion(...args);
+    },
+    /** Sums the counters of all allocated brush image caches. */
+    textureStats() {
+      let totals: Record<string, number> | undefined;
+      for (const cache of caches) {
+        const stats = cache.textureStats?.();
+        if (stats) {
+          totals ??= {};
+          for (const [name, value] of Object.entries(stats)) {
+            totals[name] = (totals[name] ?? 0) + value;
+          }
+        }
+      }
+
+      return totals;
+    },
+    /** Total device allocations owned by live solvers. */
+    bytes: () => [...instances.values()].reduce((sum, solver) => sum + solver.bytes(), 0),
+    destroy
   };
+
+  /** Releases each device-local solver once, including after partial initialization. */
+  function destroy() {
+    for (const solver of instances.values()) {
+      solver.destroy();
+    }
+
+    instances.clear();
+  }
 }
 
 /** Opens a scissored render pass on this operation's destination. The solver must end it before returning. */

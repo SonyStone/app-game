@@ -43,7 +43,9 @@ it.each(['ErTl', 'PbTl', 'PcTl', 'SmTl', 'MixB', 'BlTl', 'ShTl'])(
     try {
       for (const altKey of [true, false]) {
         const session = abrBrush.engine({ ...context, modifiers: { altKey } });
-        expect(begin.mock.lastCall?.[3]?.historySource).toBe(type === 'ErTl' && altKey ? historySource : undefined);
+        expect(begin.mock.lastCall?.slice(2)).toEqual([
+          'abr', expect.objectContaining({ historySource: type === 'ErTl' && altKey ? historySource : undefined })
+        ]);
         session.cancel();
       }
       if (type === 'ErTl') {
@@ -54,7 +56,7 @@ it.each(['ErTl', 'PbTl', 'PcTl', 'SmTl', 'MixB', 'BlTl', 'ShTl'])(
         expect(begin).not.toHaveBeenCalled();
         preset.engine.settings.values.tool.eraseToHistory = true;
         const session = abrBrush.engine({ ...context, modifiers: { altKey: false } });
-        expect(begin.mock.lastCall?.[3]?.historySource).toBe(historySource);
+        expect(begin.mock.lastCall?.[3]).toMatchObject({ historySource });
         session.cancel();
         preset.engine.settings.values.tool.eraseToHistory = false;
       }

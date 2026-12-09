@@ -5,7 +5,7 @@ import { createPaintRenderer } from '@app-game/paint-core/gpu/renderer';
 import { unpackTile } from '@app-game/paint-core/tilePixels';
 import { createRawProcessor } from '@app-game/paint-core/strokeProcessors';
 import { prepareAbrBrush } from '@app-game/abr-paint/preset';
-import { createAbrStroke } from '@app-game/abr-paint';
+import { abrBrush } from '@app-game/paint-core/composition/abrBrushEngine';
 import { createBrushResources } from '@app-game/abr-paint/resources';
 import { initAbr, percent, pixels } from '@app-game/abr-parser';
 
@@ -44,7 +44,7 @@ export async function verifyPreviewBounds() {
       });
       for (const resource of preset.resources) resources.put(resource);
       const scope = resources.open();
-      const stroke = createAbrStroke({ settings: { ...preset.engine.settings, seed: 123 }, resources: scope,
+      const stroke = abrBrush.engine({ settings: { ...preset.engine.settings, seed: 123 }, resources: scope,
         brush: { ...brush, size: 180 }, layer: doc.active, layers: doc.layers, processor: createRawProcessor(), renderer });
       try {
         await stroke.add([{ x: 150, y: 100, pressure: 1, time: 0 }, { x: -40, y: -30, pressure: 1, time: 100 }]);

@@ -1,15 +1,15 @@
 import type { TgpuRoot } from 'typegpu';
-import { TILE_SIZE } from '../../brush';
-import { RibbonSegment } from '../../composition/ribbonGeometry';
+import { brushRgb, TILE_SIZE } from '../../brush';
 import { openSolverPass, type BrushMark, type BrushSolver } from '../brushSolver';
 import type { StrokeScratch } from '../tileTextures';
+import { ribbonSegment, ribbonTiles, segmentBounds } from './ribbonSegment';
 import { transmittanceCoverage } from './transmittanceCoverage';
 
 /** Draws pressure-tapered elliptical capsules, unioning coverage so bends and overlapping segments share opacity. */
-export function createRibbonBrushSolver(root: TgpuRoot): BrushSolver {
+export async function createRibbonBrushSolver(root: TgpuRoot): Promise<BrushSolver> {
   const device = root.device;
   const module = device.createShaderModule({ label: 'Calligraphic ribbon', code: ribbonShader });
-  const mask = device.createRenderPipeline({
+  const mask = await device.createRenderPipelineAsync({
     layout: 'auto',
     vertex: {
       module,
@@ -37,7 +37,7 @@ export function createRibbonBrushSolver(root: TgpuRoot): BrushSolver {
     },
     primitive: { topology: 'triangle-list' }
   });
-  const composite = device.createRenderPipeline({
+  const composite = await device.createRenderPipelineAsync({
     layout: 'auto',
     vertex: { module, entryPoint: 'fullTile' },
     fragment: { module, entryPoint: 'ink', targets: [{ format: 'rgba8unorm' }] }
@@ -47,7 +47,7 @@ export function createRibbonBrushSolver(root: TgpuRoot): BrushSolver {
   const staging = new Float32Array(segmentCapacity * 12);
   return {
     prepare(layer, brush) {
-      const color = [1, 3, 5].map((i) => parseInt(brush.color.slice(i, i + 2), 16) / 255);
+      const color = brushRgb(brush.color);
       device.queue.writeBuffer(
         uniform,
         0,
@@ -62,7 +62,7 @@ export function createRibbonBrushSolver(root: TgpuRoot): BrushSolver {
       );
       return {
         ...transmittanceCoverage(root),
-        tiles: (mark) => segment(mark).tiles(),
+        tiles: ribbonTiles,
         bounds: ribbonBounds,
         draw(tile, marks) {
           let slot = slots.get(tile.scratch);
@@ -79,7 +79,7 @@ export function createRibbonBrushSolver(root: TgpuRoot): BrushSolver {
 
             const count = Math.min(segmentCapacity, marks.length - offset);
             for (let i = 0; i < count; i++) {
-              const { start, end, nib } = segment(marks[offset + i]!);
+              const { start, end, nib } = ribbonSegment(marks[offset + i]!);
               staging.set(
                 [
                   start.x - tile.tx * TILE_SIZE,
@@ -100,11 +100,9 @@ export function createRibbonBrushSolver(root: TgpuRoot): BrushSolver {
             }
 
             device.queue.writeBuffer(slot.instances, 0, staging, 0, count * 12);
-            const pass = tile.commands
-              .encoder()
-              .beginRenderPass({
-                colorAttachments: [{ view: tile.scratch.transmittanceRender, loadOp: 'load', storeOp: 'store' }]
-              });
+            const pass = tile.commands.encoder().beginRenderPass({
+              colorAttachments: [{ view: tile.scratch.transmittanceRender, loadOp: 'load', storeOp: 'store' }]
+            });
             pass.setPipeline(mask);
             pass.setVertexBuffer(0, slot.instances);
             pass.draw(6, count);
@@ -149,7 +147,7 @@ export function ribbonBounds(marks: readonly BrushMark[], tx: number, ty: number
     right = 0,
     bottom = 0;
   for (const mark of marks) {
-    const s = segment(mark);
+    const s = segmentBounds(ribbonSegment(mark));
     left = Math.min(left, s.left - ox);
     top = Math.min(top, s.top - oy);
     right = Math.max(right, s.right - ox);
@@ -161,14 +159,6 @@ export function ribbonBounds(marks: readonly BrushMark[], tx: number, ty: number
   const width = Math.min(TILE_SIZE, right) - x,
     height = Math.min(TILE_SIZE, bottom) - y;
   return width > 0 && height > 0 ? { x, y, width, height } : undefined;
-}
-
-function segment(mark: BrushMark) {
-  if (!(mark instanceof RibbonSegment)) {
-    throw new Error('The ribbon solver requires swept nib segments.');
-  }
-
-  return mark;
 }
 
 const segmentCapacity = 256;
@@ -185,10 +175,11 @@ struct Segment {
                          @location(1) b: vec4f, @location(2) nib: vec4f) -> Segment {
   let corners = array<vec2f, 6>(vec2f(0,0), vec2f(1,0), vec2f(0,1), vec2f(0,1), vec2f(1,0), vec2f(1,1));
   let extent = sqrt(nib.xy * nib.xy + nib.yx * nib.yx * nib.z * nib.z);
-  let lo = min(a.xy - extent * a.z, b.xy - extent * b.z) - 1;
-  let hi = max(a.xy + extent * a.z, b.xy + extent * b.z) + 1;
+  let pad = ceil(0.5 / nib.z);
+  let lo = min(a.xy - extent * a.z, b.xy - extent * b.z) - pad;
+  let hi = max(a.xy + extent * a.z, b.xy + extent * b.z) + pad;
   let p = mix(lo, hi, corners[i]);
-  return Segment(vec4f(p * vec2f(1,-1) / 128 + vec2f(-1,1), 0, 1), a, b, nib.xyz);
+  return Segment(vec4f(p * vec2f(1,-1) / ${TILE_SIZE / 2} + vec2f(-1,1), 0, 1), a, b, nib.xyz);
 }
 
 // In nib coordinates the elliptical footprint is circular, even on a diagonal.

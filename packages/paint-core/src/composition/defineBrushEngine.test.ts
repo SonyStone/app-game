@@ -52,10 +52,13 @@ it('applies typed round presets and keeps controls for undefined overrides', asy
   roundBrush.engine({ ...ctx, settings: { hardness: undefined, spacing: undefined } });
   expect(begin).toHaveBeenLastCalledWith(
     ctx.layer,
-    expect.objectContaining({ spacing: brush.spacing, hardness: brush.hardness })
+    expect.objectContaining({ spacing: brush.spacing, hardness: brush.hardness }),
+    'round',
+    { spacing: undefined, hardness: undefined }
   );
   const session = roundBrush.engine({ ...ctx, settings: roundBrush.select({ hardness: 1, spacing: 0.5 }).settings });
-  expect(begin).toHaveBeenLastCalledWith(ctx.layer, expect.objectContaining({ hardness: 1, spacing: 0.5 }));
+  expect(begin).toHaveBeenLastCalledWith(ctx.layer, expect.objectContaining({ hardness: 1, spacing: 0.5 }),
+    'round', { hardness: 1, spacing: 0.5 });
   await session.add([
     { x: 0, y: 0, pressure: 1, time: 0 },
     { x: 32, y: 0, pressure: 1, time: 1 }
