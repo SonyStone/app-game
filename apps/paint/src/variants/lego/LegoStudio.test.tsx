@@ -41,7 +41,7 @@ const wiring = vi.hoisted(() => ({
   recentInstances: 0,
   sampleUpdates: vi.fn(),
   /** The region whose component throws as it mounts, for the boundary tests. */
-  failing: undefined as 'board' | 'studio' | 'catalog' | undefined
+  failing: undefined as 'board' | 'studio' | 'catalog' | 'abr' | undefined
 }));
 
 /** Replaces `name` of `module` with a stand-in that throws while `wiring.failing` is `region`. */
@@ -63,13 +63,24 @@ function failingIn<T extends Record<string, unknown>>(
   };
 }
 
+// jsdom has no WebGPU: the face host takes layouts and draws nothing.
+vi.mock('../../features/gpu-faces', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../features/gpu-faces')>()),
+  createFaceHost: () => ({ update: vi.fn() })
+}));
 vi.mock('./BoardView', async (importOriginal) =>
   failingIn(await importOriginal<typeof import('./BoardView')>(), 'BoardView', 'board')
 );
 // jsdom has no modal dialogs, and the viewer's editor is heavy: a bare dialog that follows `open` is enough here.
 vi.mock('../../features/abr', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../features/abr')>()),
-  AbrViewerDialog: (props: { open: boolean }) => <dialog aria-label="ABR brush editor" open={props.open} />
+  AbrViewerDialog: (props: { open: boolean }) => {
+    if (wiring.failing === 'abr') {
+      throw new Error('AbrViewerDialog failed in the test');
+    }
+
+    return <dialog aria-label="ABR brush editor" open={props.open} />;
+  }
 }));
 vi.mock('./PartsTray', async (importOriginal) =>
   failingIn(await importOriginal<typeof import('./PartsTray')>(), 'PartsTray', 'catalog')
@@ -2715,4 +2726,186 @@ it("cancels a part lifted from the studio's row on the top capsule, without Edit
   expect(document.querySelector('[data-panel] [data-part-kind="value:brush:flow"]')).toBeNull();
   expect(dialog.hasAttribute('data-away')).toBe(false);
   expect(dialog.querySelector('[aria-label="Put Flow on the board"]')).not.toBeNull();
+});
+
+it('opens Interface on a Back with nothing open, and lets an Escape with nothing open through', () => {
+  storeParts(['action:undo']);
+  mount();
+  const dispatched: string[] = [];
+  wiring.session!.operators.observe((event) => dispatched.push(event.id));
+  pressShortcut('Escape');
+  expect(dispatched).toEqual(['session.cancel']);
+  expect(optionsSheet()).toBeNull();
+
+  pressBack();
+  expect(optionsSheet()?.querySelector('section[data-section="interface"]')).not.toBeNull();
+});
+
+it('closes the popup on Escape, and edit mode on Back, one at a time', () => {
+  storeParts(['action:file', 'color:swatch']);
+  mount();
+  document.querySelector<HTMLButtonElement>('[data-part-kind="action:file"] button')!.click();
+  flush();
+  expect(document.querySelector('[role="menu"]')).not.toBeNull();
+  pressShortcut('Escape');
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+  expect(optionsSheet()).toBeNull();
+
+  enterEdit();
+  expect(document.querySelector('[aria-label="Edit layout"]')).not.toBeNull();
+  pressBack();
+  expect(document.querySelector('[aria-label="Edit layout"]')).toBeNull();
+  expect(optionsSheet()).toBeNull();
+});
+
+it('dismisses the popup on a press outside it and lets the press go on', () => {
+  storeParts(['action:file']);
+  mount();
+  document.querySelector<HTMLButtonElement>('[data-part-kind="action:file"] button')!.click();
+  flush();
+  const menu = document.querySelector('[role="menu"]')!;
+  const inside = new MouseEvent('pointerdown', { bubbles: true, cancelable: true });
+  menu.dispatchEvent(inside);
+  flush();
+  expect(document.querySelector('[role="menu"]')).toBe(menu);
+
+  const outside = new MouseEvent('pointerdown', { bubbles: true, cancelable: true });
+  document.body.dispatchEvent(outside);
+  flush();
+  expect(outside.defaultPrevented).toBe(false);
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+});
+
+it('closes the popup as Options or the ABR viewer opens', () => {
+  storeParts(['action:file']);
+  mount();
+  for (const operator of ['studio.openOptions', 'studio.openAbrViewer']) {
+    document.querySelector<HTMLButtonElement>('[data-part-kind="action:file"] button')!.click();
+    flush();
+    expect(document.querySelector('[role="menu"]')).not.toBeNull();
+    wiring.services!.operators.dispatch(operator);
+    flush();
+    expect(document.querySelector('[role="menu"]'), operator).toBeNull();
+    pressShortcut('Escape');
+  }
+});
+
+it('keeps the closed ABR viewer mounted, and unmounts it when its failure card is closed', () => {
+  storeParts(['action:undo']);
+  mount();
+  const viewer = () => document.querySelector<HTMLDialogElement>('dialog[aria-label="ABR brush editor"]');
+  wiring.services!.operators.dispatch('studio.openAbrViewer');
+  flush();
+  const first = viewer()!;
+  expect(first.open).toBe(true);
+  pressShortcut('Escape');
+  expect(viewer()).toBe(first);
+  expect(first.open).toBe(false);
+  wiring.services!.operators.dispatch('studio.openAbrViewer');
+  flush();
+  expect(viewer()).toBe(first);
+  expect(first.open).toBe(true);
+  pressShortcut('Escape');
+
+  wiring.failing = 'abr';
+  dispose!();
+  document.body.replaceChildren();
+  mount();
+  wiring.services!.operators.dispatch('studio.openAbrViewer');
+  flush();
+  expect(document.querySelector('[aria-label="The brush file viewer failed"]')).not.toBeNull();
+  wiring.failing = undefined;
+  click('Close');
+  expect(document.querySelector('[aria-label="The brush file viewer failed"]')).toBeNull();
+  expect(viewer()).toBeNull();
+  // Escape has nothing left to close, and the viewer opens afresh.
+  const dispatched: string[] = [];
+  wiring.session!.operators.observe((event) => dispatched.push(event.id));
+  pressShortcut('Escape');
+  expect(dispatched).toEqual(['session.cancel']);
+  wiring.services!.operators.dispatch('studio.openAbrViewer');
+  flush();
+  expect(viewer()?.open).toBe(true);
+});
+
+it('sees each UI transition at once: modals opened in one event close topmost first in that event', () => {
+  storeParts(['action:options', 'action:brush-editor']);
+  mount();
+  // No flush between the opens and the Escape: each reads the state the previous one left.
+  wiring.services!.operators.dispatch('studio.openOptions');
+  wiring.services!.operators.dispatch('studio.openBrushEditor');
+  const escape = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+  window.dispatchEvent(escape);
+  flush();
+  expect(document.querySelector('dialog[aria-label="Brush studio"]')).toBeNull();
+  expect(optionsSheet()?.open).toBe(true);
+
+  // Entering edit mode and pressing Back in one event leaves edit mode again.
+  wiring.services!.operators.dispatch('studio.editLayout');
+  window.dispatchEvent(new Event('pointerdown'));
+  window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+  flush();
+  expect(optionsSheet()).toBeNull();
+  expect(document.querySelector('[aria-label="Edit layout"]')).toBeNull();
+});
+
+/** A browser Back as the page's guard receives it: a press arms the guard, then `popstate` lands on it. */
+function pressBack() {
+  window.dispatchEvent(new Event('pointerdown'));
+  window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+  flush();
+}
+
+it('measures the GPU faces after each UI transition, never for a no-op, and never in DOM face mode', () => {
+  storeParts(['action:options', 'action:brush-editor']);
+  const frames = new Map<number, FrameRequestCallback>();
+  let frameId = 0;
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    frames.set(++frameId, callback);
+    return frameId;
+  });
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id));
+  // The face layout's coalesced frame callback is its `measure`.
+  const measures = () => [...frames.values()].filter((callback) => callback.name === 'measure').length;
+  const settle = () => {
+    for (let round = 0; round < 5 && frames.size > 0; round++) {
+      const pending = [...frames.values()];
+      frames.clear();
+      pending.forEach((callback) => callback(0));
+      flush();
+    }
+  };
+  mount();
+  const operators = wiring.services!.operators;
+  const steps: [string, () => void][] = [
+    ['open Options', () => operators.dispatch('studio.openOptions')],
+    ['open the studio over it', () => operators.dispatch('studio.openBrushEditor')],
+    ['measure in the open studio', () => operators.dispatch('studio.openPen', { measure: true })],
+    ['Escape the studio', () => pressShortcut('Escape')],
+    ['Escape Options', () => pressShortcut('Escape')],
+    ['open the ABR viewer', () => operators.dispatch('studio.openAbrViewer')],
+    ['Escape the viewer', () => pressShortcut('Escape')]
+  ];
+
+  expect(wiring.session!.developer.faceMode()).toBe('dom');
+  for (const [step, run] of steps) {
+    run();
+    flush();
+    expect(measures(), step).toBe(0);
+    settle();
+  }
+
+  wiring.session!.developer.setFaceMode('gpu-canvas');
+  flush();
+  settle();
+  for (const [step, run] of steps) {
+    run();
+    flush();
+    expect(measures(), step).toBe(1);
+    settle();
+  }
+
+  // Nothing to close: no transition, no measure.
+  pressShortcut('Escape');
+  expect(measures()).toBe(0);
 });

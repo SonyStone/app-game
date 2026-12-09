@@ -124,6 +124,51 @@ it('omits overlay faces on overlap with chrome or a higher plate, including poin
   }
 });
 
+it('does no face work in DOM mode: no anchor, observer, frame or host update, however often it is invalidated', () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const { frames, resize, intersection } = stubLayoutObservers();
+  const observers = vi.fn();
+  vi.stubGlobal('ResizeObserver', observers);
+  vi.stubGlobal('IntersectionObserver', observers);
+  let board!: ReturnType<typeof createFaceBoard>;
+  const dispose = render(() => {
+    const [faceMode] = createSignal<FaceMode>('dom');
+    const [canvas] = createSignal<HTMLCanvasElement>();
+    board = createFaceBoard({
+      developer: { faceMode, setFaceMode: vi.fn() },
+      canvas,
+      camera: { current: defaultCamera },
+      size: () => ({ width: 200, height: 100 }),
+      engine: { mode: () => 'worker' as const, switching: () => false, send: vi.fn() },
+      setWorkerEnabled: vi.fn()
+    });
+    return (
+      <FaceBoardContext value={board}>
+        <GpuFace recipe="studio.swatch" data="#d03060" />
+      </FaceBoardContext>
+    );
+  }, host);
+
+  try {
+    flush();
+    for (let transition = 0; transition < 5; transition++) {
+      board.invalidate();
+    }
+
+    flush();
+    expect(board.enabled()).toBe(false);
+    expect(host.querySelector('[data-gpu-face]')).toBeNull();
+    expect(frames.size).toBe(0);
+    expect(observers).not.toHaveBeenCalled();
+    expect(resize.observe).not.toHaveBeenCalled();
+    expect(intersection.observe).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  } finally {
+    dispose();
+  }
+});
+
 function stubLayoutObservers() {
   const frames = new Map<number, FrameRequestCallback>();
   let sequence = 0;

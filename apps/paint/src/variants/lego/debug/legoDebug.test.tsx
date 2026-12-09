@@ -458,6 +458,30 @@ describe('hitTest stacking order, modal stack, and DOM elementsFromPoint (Findin
     expect(api.getUiState().overlays.map((o) => o.name)).not.toContain('brushStudio');
   });
 
+  it('updates an open modal in place: openPen measures in the open studio, a new open starts on the Pen page', async () => {
+    mountStudio();
+    const api = debugApi();
+    const modals = () =>
+      api
+        .getUiState()
+        .overlays.filter((o) => o.kind === 'modal')
+        .map((o) => (o.name === 'catalog' ? ['catalog', o.props.target] : o.name === 'brushStudio' ? ['brushStudio', o.props.startOnPen, o.props.measuring] : [o.name]));
+
+    await api.act({ type: 'openOverlay', overlay: 'brushStudio' });
+    await api.act({ type: 'openOverlay', overlay: 'catalog', target: 'parts' });
+    expect(modals()).toEqual([['brushStudio', false, false], ['catalog', 'parts']]);
+
+    // A measurement request reaches the open studio, which stays on its page and in its place.
+    await api.act({ type: 'openOverlay', overlay: 'brushStudio', measure: true });
+    await api.act({ type: 'openOverlay', overlay: 'catalog', target: 'interface' });
+    expect(modals()).toEqual([['brushStudio', false, true], ['catalog', 'interface']]);
+
+    // Closing the studio drops its measurement; opening it anew from the pressure parts starts on the Pen page.
+    await api.act({ type: 'closeOverlay', overlay: 'brushStudio' });
+    await api.act({ type: 'openOverlay', overlay: 'brushStudio', startOnPen: true });
+    expect(modals()).toEqual([['catalog', 'interface'], ['brushStudio', true, false]]);
+  });
+
   it('uses document.elementsFromPoint order when the DOM is laid out in a browser', () => {
     storeCustomBoard({
       panels: [
