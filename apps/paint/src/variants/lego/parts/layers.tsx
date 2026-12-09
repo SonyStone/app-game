@@ -1,11 +1,11 @@
-import { createMemo, createSignal, merge, onSettled, Show } from 'solid-js';
+import { createMemo, merge, onSettled, Show } from 'solid-js';
 import {
   blendModeLabel,
   BlendModePicker,
   layerCommand,
   type LayerCommand,
   LayerList,
-  type DocumentState
+  LayerName
 } from '../../../features/layers';
 import { dispatchPropertyWrite } from '../../../features/operators';
 import { SketchIcon } from '../../../shared/ui/SketchIcon';
@@ -17,7 +17,6 @@ import type { LegoServices } from '../LegoServices';
 import { anyRoom, lookFits, type LookSpec } from '../looks';
 import { fits, fitsLines, type TextStyle } from '../textFit';
 import { definePart, type PartBinding } from './definition';
-import { createEditSession } from './editSession';
 
 /**
  * The layer list's looks: a picture of a stack of layers that opens the list in a popup, rows wrapped under their
@@ -137,21 +136,20 @@ export const layerParts = [
     label: 'Layer name',
     icon: 'rename',
     defaultSpan: { columns: 4, rows: 1 },
-    needs: (s, f) => ({
-      get state() {
-        return s.layers.state();
-      },
-      get pictured() {
-        const node = s.layers.state().nodes.find((candidate) => candidate.id === s.layers.state().activeId);
-        return !fits(node?.name ?? '', nameStyle, f.width - nameChrome);
-      },
-      onRename: f.command((id: string, name: string) =>
-        dispatchPropertyWrite(s.operators, s.properties.layer(id).name, name, 'part')
-      )
-    }),
+    needs: (s, f) =>
+      merge(layerNeeds(s, f), {
+        get pictured() {
+          const node = s.layers.state().nodes.find((candidate) => candidate.id === s.layers.state().activeId);
+          return !fits(node?.name ?? '', nameStyle, f.width - nameChrome);
+        }
+      }),
     View: (props) => (
       <div class={styles.nameField} data-pictured={props.pictured ? '' : undefined}>
-        <ActiveLayerName state={props.state} class={styles.name} onRename={props.onRename} />
+        <LayerName
+          layer={props.state.nodes.find((node) => node.id === props.state.activeId)!}
+          class={styles.name}
+          onAction={props.onAction}
+        />
         <Show when={props.pictured}>
           <span class={styles.nameGlyph} aria-hidden="true">
             <SketchIcon name="rename" size={20} />
@@ -183,8 +181,7 @@ export const layerParts = [
         get compact() {
           return !fits(blendModeLabel(mode()), blendStyle, f.width - blendChrome);
         },
-        // The list has no draft, so its session is clean until the pick, which is one event: it lands on the layer the
-        // list shows as it is made, however the selection moved while the list was open (see `createEditSession`).
+        // A pick is one event, so the layer it lands on is the one shown as it is made.
         onChange: f.command((blend: Parameters<typeof BlendModePicker>[0]['mode']) => {
           const layer = active();
           if (layer) {
@@ -247,85 +244,6 @@ function BlendRings() {
       <circle cx="96" cy="128" r="80" />
       <circle cx="160" cy="128" r="80" />
     </svg>
-  );
-}
-
-/**
- * The active node's name as a field: committed on Enter or blur, a blank name restoring the old one, and Escape
- * abandoning the edit and going no further. Typing starts an edit session (see `createEditSession`) on the node
- * shown: the field then keeps that node and the draft if the selection moves, and the commit renames that node only,
- * or nothing if it is gone.
- */
-function ActiveLayerName(props: {
-  state: DocumentState;
-  class?: string;
-  onRename: (id: string, name: string) => void;
-}) {
-  const node = (id: string) => props.state.nodes.find((candidate) => candidate.id === id);
-  const session = createEditSession<string>((id) => node(id) !== undefined);
-  const [draft, setDraft] = createSignal<string>();
-  const shownName = () => node(props.state.activeId)!.name;
-  // A memo, so that the field is written over only when its text changes, not when the document does.
-  const text = createMemo(() => (session.target !== undefined ? (draft() ?? shownName()) : shownName()));
-  /** Ends the edit; the field then shows the node selected. */
-  const end = (field: HTMLInputElement) => {
-    session.end();
-    setDraft(undefined);
-    field.value = shownName();
-  };
-  const commit = (field: HTMLInputElement) => {
-    if (session.lost) {
-      end(field);
-      return;
-    }
-
-    const id = session.target ?? props.state.activeId;
-    const named = node(id)!.name;
-    const next = field.value.trim();
-    session.end();
-    setDraft(undefined);
-    if (!next) {
-      // A blank name would leave the layer unlabelled in the list.
-      field.value = shownName();
-      return;
-    }
-
-    if (next !== named) {
-      props.onRename(id, next);
-    }
-  };
-
-  return (
-    <input
-      class={props.class}
-      aria-label="Layer name"
-      maxlength={64}
-      value={text()}
-      onInput={(event) => {
-        if (session.target === undefined) {
-          session.start(() => props.state.activeId);
-        }
-
-        setDraft(event.currentTarget.value);
-      }}
-      onChange={(event) => commit(event.currentTarget)}
-      onBlur={(event) => {
-        if (session.active) {
-          commit(event.currentTarget);
-        }
-      }}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter') {
-          event.currentTarget.blur();
-        } else if (event.key === 'Escape') {
-          // Abandons the edit and nothing else: an open menu or popup stays for the next Escape.
-          event.preventDefault();
-          event.stopPropagation();
-          end(event.currentTarget);
-          event.currentTarget.blur();
-        }
-      }}
-    />
   );
 }
 

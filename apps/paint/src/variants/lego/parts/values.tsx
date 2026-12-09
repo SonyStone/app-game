@@ -13,7 +13,6 @@ import { anyRoom, type LookSpec } from '../looks';
 import { fitText, textWidth, widestText, type TextStyle } from '../textFit';
 import { brushChannels } from './brushChannels';
 import { definePart, type PartBinding, type PartGroup } from './definition';
-import { createEditSession } from './editSession';
 import { LevelPicker, moveLevelFocus, NumberKeypad, unitSuffix, ValueEntryCard, type ValueLevel } from './ValueEntry';
 import { createNameTag, NameTag, oneCellFace, peekHold } from './valueFaces';
 
@@ -66,16 +65,8 @@ export type ValueChannel = {
   group: Extract<PartGroup, 'color-channels' | 'brush-values' | 'layer-props' | 'interface'>;
   /** On-release edits hold input locally and send one command at gesture completion. Defaults to live. */
   commit?: PropertyDescriptor['commit'];
-  /**
-   * Captures the target identity when an edit session starts, so a selection change cannot redirect a dirty edit; see
-   * `createEditSession` for the rule. `read` is the captured target's live value, which a commit compares with;
-   * `write` is one edit of it; `alive` says whether the target still exists, and nothing is written once it does not.
-   */
-  capture?: (services: LegoServices) => {
-    read: () => number;
-    write: (value: number, hsv: Hsv) => void;
-    alive: () => boolean;
-  };
+  /** Captures the target identity at gesture start, so a selection change cannot redirect a pending edit. */
+  capture?: (services: LegoServices) => (value: number, hsv: Hsv) => void;
   section?: 'Layers';
   scale?: 'log';
   wrap?: boolean;
@@ -110,15 +101,10 @@ const channels = [
     },
     capture: (s) => {
       const id = activeRaster(s)?.id;
-      return {
-        read: () => (id ? s.properties.layer(id).opacity.read() * 100 : 100),
-        write: (value) => {
-          if (id) {
-            writeLayerOpacity(s, id, value);
-          }
-        },
-        // A folder takes no opacity and has no target to lose.
-        alive: () => !id || s.layers.state().layers.some((layer) => layer.id === id)
+      return (value) => {
+        if (id) {
+          writeLayerOpacity(s, id, value);
+        }
       };
     },
     colored: false,
@@ -525,11 +511,8 @@ function ValueControl(
 
   const enter = (value: number) => {
     setEntry(undefined);
+    props.onStart();
     props.onNumberCommit(value);
-  };
-  const closeEntry = () => {
-    setEntry(undefined);
-    props.onEnd();
   };
   /** The keypad's key handler, which it hands over as it is made; see `NumberKeypad`'s `keys`. */
   let keypadKeys: ((event: KeyboardEvent) => boolean) | undefined;
@@ -560,9 +543,7 @@ function ValueControl(
                 unit={props.unit && unitSuffix(props.unit)}
                 scale={props.scale}
                 wrap={props.wrap}
-                held={props.held}
                 onStart={props.onStart}
-                onEnd={props.onEnd}
                 onCancel={props.onCancel}
                 onInput={props.onNumberInput}
                 onChange={props.onNumberCommit}
@@ -635,7 +616,7 @@ function ValueControl(
           <ValueEntryCard
             anchor={anchor()}
             label={props.label}
-            onCancel={closeEntry}
+            onCancel={() => setEntry(undefined)}
             onKey={(event) => (props.levels ? moveLevelFocus(event) : (keypadKeys?.(event) ?? false))}
           >
             <Show
@@ -648,10 +629,8 @@ function ValueControl(
                   max={props.max}
                   step={props.step}
                   unit={props.unit ? unitSuffix(props.unit) : ''}
-                  held={props.held}
-                  onStart={props.onStart}
                   onCommit={enter}
-                  onCancel={closeEntry}
+                  onCancel={() => setEntry(undefined)}
                   keys={(handler) => (keypadKeys = handler)}
                 />
               }
@@ -724,10 +703,7 @@ function valueNeeds(services: LegoServices, frame: PartBinding, channel: ValueCh
   const formatted = (of: number) => formatValue(channel, of);
   const commitsOnRelease = channel.commit === 'on-release';
   let start: { value: number; hsv: Hsv; color: string };
-  /** The edit session's target, which a selection change does not move; see `createEditSession`. */
-  const session = createEditSession<NonNullable<ReturnType<NonNullable<ValueChannel['capture']>>>>((target) =>
-    target.alive()
-  );
+  let captured: ReturnType<NonNullable<ValueChannel['capture']>> | undefined;
   const write = (next: number, hsv: Hsv) => {
     if (!active()) {
       return;
@@ -741,15 +717,11 @@ function valueNeeds(services: LegoServices, frame: PartBinding, channel: ValueCh
   };
   const commit = (next = draft()) => {
     setDraft(undefined);
-    // A target that is gone takes no write, and the active layer is not its heir.
-    if (commitsOnRelease && next !== undefined && !session.lost) {
-      const target = session.target;
-      if (next !== (target ? target.read() : channel.read(services))) {
-        (target?.write ?? ((value: number, hsv: Hsv) => channel.write(services, value, hsv)))(next, color.hsv());
-      }
+    if (commitsOnRelease && next !== undefined && next !== (captured ? start.value : channel.read(services))) {
+      (captured ?? ((value: number, hsv: Hsv) => channel.write(services, value, hsv)))(next, color.hsv());
     }
 
-    session.end();
+    captured = undefined;
     if (channel.colored) {
       // A typed value writes the color in this same event, and the color reads its old value until it settles.
       onSettled(() => {
@@ -815,16 +787,9 @@ function valueNeeds(services: LegoServices, frame: PartBinding, channel: ValueCh
     get track() {
       return channel.track?.(services);
     },
-    /** Whether the edit session's target still exists; false drops what was typed for it. */
-    get held() {
-      return !session.lost;
-    },
     onStart: frame.command(() => {
       setDraft(undefined);
-      if (channel.capture) {
-        session.start(() => channel.capture!(services));
-      }
-
+      captured = channel.capture?.(services);
       start = { value: value(), hsv: color.hsv(), color: colorValue() };
     }),
     onInput: frame.command((next: number) =>
@@ -835,13 +800,11 @@ function valueNeeds(services: LegoServices, frame: PartBinding, channel: ValueCh
       write(next, color.hsv());
       commit(next);
     }),
-    /** Ends the session `onStart` began, for an edit that ended without a commit or after one. */
-    onEnd: () => session.end(),
     onCommit: frame.command(() => commit()),
     onCancel: frame.command(() => {
       if (commitsOnRelease) {
         setDraft(undefined);
-        session.end();
+        captured = undefined;
       } else if (channel.colored) {
         channel.cancel?.(services, start.value);
         services.operators.dispatch('color.restore', { color: start.color }, { source: 'part' });
