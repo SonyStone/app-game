@@ -208,6 +208,7 @@ export function createStrokeState(
 
   /** Replaces the disposable tail, damaging both the old and the new tail tiles on every target. */
   function setTail(dabs: readonly BrushMark[]) {
+    data.current?.solver.validate?.(dabs);
     for (const key of data.tail.keys()) {
       targets.mark(key);
     }

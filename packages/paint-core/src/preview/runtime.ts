@@ -70,7 +70,7 @@ export function createPreviewRuntime(rendererFactory = createPaintRenderer) {
 
           renderer ??= await rendererFactory(canvas, (message) => {
             lost = message;
-          }, { brushSolvers: studioBrushRecipe.brushSolvers });
+          });
           if (lost) {
             throw new Error(lost);
           }

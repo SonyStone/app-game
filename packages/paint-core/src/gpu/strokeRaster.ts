@@ -74,6 +74,7 @@ export function createStrokeRaster(
       return;
     }
 
+    current.solver.validate?.(marks);
     const commands = options.commands ?? commandBatch(root.device);
     let pendingTiles = 0;
     try {

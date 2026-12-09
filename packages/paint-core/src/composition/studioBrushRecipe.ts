@@ -1,7 +1,4 @@
 import { record } from '@app-game/abr-brush/form';
-import type { PaintRendererOptions } from '../gpu/renderer';
-import { defaultBrushSolvers } from '../gpu/solvers/defaultBrushSolvers';
-import { createRibbonBrushSolver } from '../gpu/solvers/ribbonBrushSolver';
 import { studioProcessors } from '../strokeProcessors';
 import { abrBrush, beginAbrStroke } from './abrBrushEngine';
 import { createAbrProcessor } from './abrStrokeProcessor';
@@ -16,7 +13,6 @@ import { roundBrush } from './roundBrushEngine';
  * preview draws the current brush exactly as the canvas does.
  */
 export const studioBrushRecipe = {
-  brushSolvers: { ...defaultBrushSolvers, ribbon: createRibbonBrushSolver },
   processors: { ...studioProcessors, abr: createAbrProcessor },
   // Photoshop placement retains the preset smoother. Paint distance uses the stroke mode's processor.
   selectProcessor: (brush) =>
@@ -33,8 +29,7 @@ export const studioBrushRecipe = {
     [abrBrush.id]: abrBrush.engine
   },
   selectEngine: (brush) => (brush.tool === 'eraser' ? 'eraser' : 'round')
-} satisfies Pick<PaintModules, 'processors' | 'selectProcessor' | 'engines' | 'selectEngine'> &
-  Pick<PaintRendererOptions, 'brushSolvers'>;
+} satisfies Pick<PaintModules, 'processors' | 'selectProcessor' | 'engines' | 'selectEngine'>;
 
 /** Tool slots and preview workers can receive a live round brush without its source document. */
 export function drawRound(context: Parameters<typeof roundBrush.engine>[0], route: 'abr' | 'round' = plainRoundRoute) {
