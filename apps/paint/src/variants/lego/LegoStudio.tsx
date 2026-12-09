@@ -18,6 +18,7 @@ import {
 import { SketchIcon } from '../../shared/ui/SketchIcon';
 import { besideRect, findPart, safeArea, type Span } from './board';
 import { BoardView, type BoardControls } from './BoardView';
+import { installLegoDebugSurface } from './debug/legoDebug';
 import { FileApplicationControls, type FileCommandSet } from './FileMenu';
 import { createFaceBoard, FaceBoardContext } from './GpuFace';
 import { cellGap, createGrid, GridContext, plateRadius, referenceCell } from './grid';
@@ -88,8 +89,9 @@ export function LegoStudio(
   const [popup, setPopup] = createSignal<{ popup: Popup; rect: DOMRect }>();
   const [popupElement, setPopupElement] = createSignal<HTMLElement>();
   const popupSize = createElementSize(popupElement);
+  const debugHost = paintDebugEnabled && useContext(PaintDebugHost);
   const session = createPaintSession({
-    debugBridge: paintDebugEnabled && useContext(PaintDebugHost),
+    debugBridge: debugHost,
     panel: () => {
       const open = popup()?.popup;
 
@@ -225,38 +227,40 @@ export function LegoStudio(
     place: (file) => services.operators.dispatch('file.placeImage', { file }, { source: 'menu' })
   };
 
+  const closePanel = () => {
+    // Escape and the Android back gesture close a dialog first, keeping its changes, as Done does.
+    if (catalog() !== undefined) {
+      setCatalog(undefined);
+      return true;
+    }
+
+    if (studioOpen()) {
+      closeStudio();
+      return true;
+    }
+
+    if (popup()) {
+      setPopup(undefined);
+      return true;
+    }
+
+    if (openPanel()) {
+      setOpenPanel(undefined);
+      return true;
+    }
+
+    if (editing()) {
+      exitEdit();
+      return true;
+    }
+
+    return false;
+  };
+
   session.createShortcuts({
     // A Back with nothing to close opens Parts & Options, which leads to Edit layout: the way in on an empty board.
     openMenu: () => setCatalog('interface'),
-    closePanel() {
-      // Escape and the Android back gesture close a dialog first, keeping its changes, as Done does.
-      if (catalog() !== undefined) {
-        setCatalog(undefined);
-        return true;
-      }
-
-      if (studioOpen()) {
-        closeStudio();
-        return true;
-      }
-
-      if (popup()) {
-        setPopup(undefined);
-        return true;
-      }
-
-      if (openPanel()) {
-        setOpenPanel(undefined);
-        return true;
-      }
-
-      if (editing()) {
-        exitEdit();
-        return true;
-      }
-
-      return false;
-    }
+    closePanel
   });
 
   // A press anywhere but in the popup closes it; the press goes on to draw or to press a part.
@@ -297,6 +301,35 @@ export function LegoStudio(
       safeArea(grid.pitch(), board.board(), size, editing(), partStretch)
     );
   };
+
+  if (paintDebugEnabled && debugHost) {
+    installLegoDebugSurface({
+      session,
+      workspaces,
+      grid,
+      kits,
+      boardControls,
+      editing,
+      exitEdit,
+      catalog,
+      openCatalog: setCatalog,
+      closeCatalog: () => setCatalog(undefined),
+      openPanel,
+      setOpenPanel,
+      popup,
+      setPopup,
+      popupElement,
+      popupPlace,
+      popupSize,
+      studioOpen,
+      studioOnPen,
+      penMeasuring,
+      closeStudio,
+      abrViewer,
+      closeAbrViewer: () => setAbrViewer('closed'),
+      closeTopmostOverlay: closePanel
+    });
+  }
 
   return (
     <GridContext value={grid}>

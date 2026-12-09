@@ -474,10 +474,18 @@ export function createBoardInteraction(options: BoardInteractionOptions) {
   return {
     /** Ref for the board layer, whose page position `view` reads. */
     setLayer,
+    /** The mounted board layer element, if any. */
+    layer,
     /** Ref for the discard capsule, over which a drop puts parts away. */
     setDiscardZone,
+    /** The mounted discard capsule element, if any. */
+    discardZone,
     /** Ref for the floating Edit bar, whose measured size keeps it inside the view. */
     setEditBar,
+    /** The mounted Edit bar element, if any. */
+    editBar,
+    /** Current Edit bar footprint in CSS pixels (measured or fallback). */
+    editBarSize,
     /** The active drag of a part, panel, resize handle or selection band. */
     drag,
     /** The active part drag, if a part or block is lifted. */
@@ -653,7 +661,11 @@ export function createBoardInteraction(options: BoardInteractionOptions) {
       if (host) {
         dispatch({ type: 'toggle-dock', panelId: host.id });
       }
-    }
+    },
+    /** Dispatches an event through `reduceBoardInteraction` and executes its host effects. */
+    dispatch,
+    /** Replaces the edit-mode selected part ids directly. */
+    setSelected
   };
 }
 
