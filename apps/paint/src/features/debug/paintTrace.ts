@@ -1,9 +1,10 @@
 import type { DebugProbePhase } from '@app-game/paint-core/debugProtocol';
 import type { EditReceipt, PaintEvent, TelemetryEvent } from '@app-game/paint-core/protocol';
-import type { EngineDebugObserver } from '../engine/createPaintEngine';
+import type { EngineDebugObserver } from '../engine';
 import type { DispatchResult, OperatorDispatchEvent } from '../operators';
 import { stackOf, type PageErrorSource } from './capturePaintErrors';
 import { emitPaintBreadcrumb } from './paintBreadcrumbs';
+import { ring } from '../../shared/ring';
 
 /** Recent editor traffic, with GPU errors retained separately from command and event traffic. */
 export type PaintTrace = {
@@ -323,25 +324,4 @@ function summarize(value: unknown, depth: number): TraceValue {
   }
 
   return null;
-}
-
-/** Keeps the latest entries up to capacity and reads them in insertion order. */
-export function ring<T>(capacity: number) {
-  if (!Number.isSafeInteger(capacity) || capacity < 1) {
-    throw new Error('Trace capacity must be a positive integer.');
-  }
-
-  const entries: T[] = [];
-  let next = 0;
-  return {
-    push(value: T) {
-      entries[next] = value;
-      next = (next + 1) % capacity;
-    },
-    items: () => entries.length < capacity ? [...entries] : [...entries.slice(next), ...entries.slice(0, next)],
-    clear() {
-      entries.length = 0;
-      next = 0;
-    }
-  };
 }

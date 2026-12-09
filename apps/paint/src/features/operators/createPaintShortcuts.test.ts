@@ -2,13 +2,9 @@
 import { createRoot, createSignal, flush } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import {
-  createOperatorDispatcher,
-  createOperatorRegistry,
-  defineOperator,
-  paintToolSchema,
-  type OperatorDispatchEvent
-} from '../operators';
+import { createOperatorDispatcher, createOperatorRegistry, type OperatorDispatchEvent } from './createOperatorRegistry';
+import { defineOperator } from './defineOperator';
+import { paintToolSchema } from './paintOperators';
 import { createPaintShortcuts } from './createPaintShortcuts';
 
 let dispose: (() => void) | undefined;

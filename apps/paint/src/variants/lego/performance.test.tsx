@@ -6,7 +6,7 @@ import 'fake-indexeddb/auto';
 import { createRoot, createSignal, flush, getOwner, OBSERVE, type Owner } from 'solid-js';
 import { attribution } from 'solid-js/attribution';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { PreviewAttachment } from '../../features/brush-library/previewAttachment';
+import { PreviewAttachment } from '../../features/brush-library';
 import { createPaintSession } from '../../features/session';
 import { BoardView } from './BoardView';
 import { createBoard } from './createBoard';

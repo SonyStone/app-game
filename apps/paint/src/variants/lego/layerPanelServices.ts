@@ -1,4 +1,4 @@
-import type { PaintSession } from '../session';
+import type { PaintSession } from '../../features/session';
 
 /** Document commands and optional images used by the LEGO layer controls. */
 export function layerPanelServices(

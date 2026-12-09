@@ -1,4 +1,22 @@
-import { legacySampledId } from '../brush-library/nativeDocument';
+import {
+  applyPreset,
+  type BrushLibrary,
+  type BrushPreset,
+  type BrushStorage,
+  defaultPresetGroups,
+  hostExtension,
+  hostSettings,
+  legacySampledId,
+  loadAbrConversion,
+  maxBrushSize,
+  nativePresetText,
+  patchAbrValues,
+  presetChanges,
+  type PresetGroup,
+  presetSettings,
+  readNativePreset,
+  syncAbrPreset
+} from '../brush-library';
 import type { AbrBrushSettings } from '@app-game/abr-paint/engine';
 import type { BrushResource } from '@app-game/abr-paint/resources';
 import { defaultBrush, type Brush } from '@app-game/paint-core/brush';
@@ -8,19 +26,6 @@ import type { Result } from 'neverthrow';
 import { createEffect, createMemo, createSignal, untrack } from 'solid-js';
 import { createImmediateSignal } from '../../shared/createImmediateSignal';
 import type { PaintError } from '../../shared/errors';
-import {
-  applyPreset,
-  defaultPresetGroups,
-  presetChanges,
-  presetSettings,
-  type BrushLibrary,
-  type BrushPreset,
-  type BrushStorage,
-  type PresetGroup
-} from '../brush-library';
-import { patchAbrValues } from '../brush-library/abrDocument';
-import { hostExtension, hostSettings, syncAbrPreset } from '../brush-library/abrHost';
-import { nativePresetText, readNativePreset } from '../brush-library/nativeDocument';
 
 /**
  * Owns the active tool and the brush settings captured by the next stroke. The brush and the eraser each use a preset
@@ -534,7 +539,7 @@ export function createBrushTools(options: {
         if (images.isErr()) {
           throw new Error(images.error.message);
         }
-        const { resolveDraft } = await import('../brush-library/abrPresetDocument');
+        const { resolveDraft } = await loadAbrConversion();
         const { engine, resources } = await resolveDraft(draft.abrDocument, images.value);
         if (currentState() === initial) {
           editDocument(id, { base: preset.abrDocument, abrDocument: draft.abrDocument, engine, resources });
@@ -595,7 +600,7 @@ export function createBrushTools(options: {
         if (images.isErr()) {
           throw new Error(images.error.message);
         }
-        const { resolveAbrText } = await import('../brush-library/abrPresetDocument');
+        const { resolveAbrText } = await loadAbrConversion();
         const { engine } = await resolveAbrText(text, images.value);
         const ext = doc.definition.extensions?.[hostExtension];
         entry.brush = { ...entry.brush, ...(ext && hostSettings.parse(ext.value)), engine };
@@ -632,11 +637,6 @@ type DocumentEdit = {
 /** The erasing version of a round brush: the same tip, erasing with `tool: 'eraser'`. */
 export function clearRoundBrush(brush: Brush): Brush {
   return { ...brush, tool: 'eraser' };
-}
-
-/** Largest brush size in pixels: 5000 for ABR presets, 512 for the round brush and eraser. */
-export function maxBrushSize(brush: Brush) {
-  return brush.engine?.id === 'abr' ? 5000 : 512;
 }
 
 /** Canvas tools. `brush` and `eraser` also name the round brush's own `tool`. */

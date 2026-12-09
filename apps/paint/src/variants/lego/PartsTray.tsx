@@ -1,6 +1,6 @@
 import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import { FaceBoardContext } from './GpuFace';
-import { FaceModeSelect } from '../../features/developer/FaceModeSelect';
+import { FaceModeSelect } from '../../features/developer';
 import { editable } from '@app-game/paint-core/input';
 import { createElementSize } from '@solid-primitives/resize-observer';
 import { createEffect, createMemo, createSignal, For, Show, untrack, useContext } from 'solid-js';

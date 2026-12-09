@@ -1,12 +1,12 @@
 import type { Point } from '@app-game/paint-core/camera';
 import type { CanvasContact } from '@app-game/paint-core/input';
-import type { EditReceipt } from '@app-game/paint-core/protocol';
+import type { EditReceipt, PaintCommand } from '@app-game/paint-core/protocol';
 import type { StrokePoint } from '@app-game/paint-core/selectionMask';
+import type { Result } from 'neverthrow';
 import { createEffect, createSignal, getOwner, isDisposed, onCleanup, untrack } from 'solid-js';
 import { createImmediateSignal } from '../../shared/createImmediateSignal';
 import { createStoredSettings } from '../../shared/createStoredSettings';
 import type { PaintError } from '../../shared/errors';
-import type { PaintEngine } from '../engine';
 import { localUndoEdit, type LocalUndoCommand, type LocalUndoReply } from './localUndoEdit';
 import { jsonSetting, settingsKeys } from '../../shared/settings/settingsStore';
 
@@ -25,14 +25,16 @@ import { jsonSetting, settingsKeys } from '../../shared/settings/settingsStore';
 export function createLocalUndo(options: {
   /** The local undo tool is active. */
   active: () => boolean;
-  /** Runs an edit and resolves its reply; see `PaintEngine.runEdit`. */
-  run: PaintEngine['runEdit'];
+  /** Runs an edit and resolves its reply with the surviving preview's ID; see `PaintEngine.runEdit`. */
+  run: (
+    command: Omit<Extract<PaintCommand, { type: 'edit' }>, 'requestId'>
+  ) => Promise<Result<unknown, PaintError> & { previewOpId?: number }>;
   /** Whether a session can start or continue: the engine accepts edits and no stroke or other edit runs. */
   canStart: () => boolean;
   /** Observes completed engine operations, including same-revision preview rollbacks. */
-  onReceipt: PaintEngine['onReceipt'];
+  onReceipt: (listener: (receipt: EditReceipt) => void) => () => void;
   /** Identifies the engine instance, since operation IDs start over on replacement. */
-  engineSession: PaintEngine['session'];
+  engineSession: () => EngineSession;
   onError: (error: PaintError) => void;
 }) {
   const owner = getOwner()!;
@@ -351,9 +353,12 @@ export function createLocalUndo(options: {
   }
 }
 
+/** The mounted engine instance (`PaintEngine.session`), compared by identity only. */
+type EngineSession = object;
+
 /** Identity captured by queued work for one UI session, scoped to the engine that can own its preview. */
 type UndoSession = {
-  engine: ReturnType<PaintEngine['session']>;
+  engine: EngineSession;
   opId?: number;
   interrupted?: boolean;
   queuedDepth?: number;

@@ -2,12 +2,18 @@ import type { BrushResource } from '@app-game/abr-paint/resources';
 import type { Brush } from '@app-game/paint-core/brush';
 import { brushSchema, parseDocument } from '@app-game/paint-core/paintbrush/document';
 import { createMemo, createSignal, onCleanup, untrack } from 'solid-js';
-import { brushView } from '../brush-editor/brushView';
-import { coverageMap } from '../brush-library/abrPresetDocument';
-import { roundDocumentText, syncHost } from '../brush-library/documentSettings';
-import { chooseRenderPath } from '../brush-library/nativeDocument';
-import { resolveDocument } from '../brush-library/resolveDocument';
-import type { PaintSession } from '../session';
+import { brushView } from '../brush-editor';
+import {
+  chooseRenderPath,
+  coverageMap,
+  resolveDocument,
+  roundDocumentText,
+  syncHost,
+  type BrushLibrary
+} from '../brush-library';
+import type { PaintEngine } from '../engine';
+import type { createPenPressureProbe, createPressureCalibration } from '../pressure-calibration';
+import type { createBrushTools } from './createBrushTools';
 
 /**
  * The brush studio's editing of the session's current brush, the same for every brush: the studio reads the brush's
@@ -20,7 +26,7 @@ import type { PaintSession } from '../session';
  * `checkpoint` takes what Cancel returns to and `revert` returns to it: the document edit and the brush as they were.
  * `saveAs` saves the edited brush as a new preset and leaves the preset it came from as it was at a checkpoint.
  */
-export function createBrushSettingsEditor(session: PaintSession) {
+export function createBrushSettingsEditor(session: Pick<BrushStudioSession, 'tools' | 'brush' | 'library' | 'engine'>) {
   const { tools, brush, library, engine } = session;
   const preset = createMemo(() => tools.preset());
   // Colors are the user's, not the brush's: changing them leaves the document alone.
@@ -225,8 +231,8 @@ export function createBrushSettingsEditor(session: PaintSession) {
 /** What Cancel returns to; see `checkpoint`. */
 type Checkpoint = {
   preset: string;
-  edit: ReturnType<PaintSession['tools']['documentEdit']>;
-  changes: ReturnType<PaintSession['tools']['rememberedChanges']>;
+  edit: ReturnType<BrushStudioSession['tools']['documentEdit']>;
+  changes: ReturnType<BrushStudioSession['tools']['rememberedChanges']>;
   text: string | undefined;
   brush: ReturnType<typeof editableSettings>;
 };
@@ -302,3 +308,16 @@ function canonical(value: unknown, key = ''): string {
 function isEmpty(value: unknown) {
   return Array.isArray(value) ? value.length === 0 : !!value && typeof value === 'object' && !Object.keys(value).length;
 }
+
+/**
+ * The parts of the drawing session (`PaintSession`) the brush studio reads and edits: the brush tools and their
+ * current brush, the preset library, the engine's resource uploads, and the pen's pressure calibration and probe.
+ */
+export type BrushStudioSession = {
+  tools: ReturnType<typeof createBrushTools>;
+  brush: ReturnType<typeof createBrushTools>['brush'];
+  library: BrushLibrary;
+  engine: Pick<PaintEngine, 'putResources'>;
+  pressureCalibration: ReturnType<typeof createPressureCalibration>;
+  penPressure: ReturnType<typeof createPenPressureProbe>;
+};

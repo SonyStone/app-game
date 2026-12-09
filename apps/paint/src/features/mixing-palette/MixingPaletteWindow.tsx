@@ -1,6 +1,6 @@
 import { Errored, For } from 'solid-js';
 import { FloatingWindow } from '../../shared/ui/FloatingWindow';
-import type { createRecentColors } from '../color/createRecentColors';
+import type { createRecentColors } from '../color';
 import { createMixingPalette } from './createMixingPalette';
 import { MixingPalette } from './MixingPalette';
 import styles from './MixingPaletteWindow.module.css';

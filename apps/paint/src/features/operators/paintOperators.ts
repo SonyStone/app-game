@@ -4,20 +4,16 @@ import type { PaintSymmetry } from '@app-game/paint-core/symmetry';
 import { z } from 'zod';
 import { downloadBlob } from '../../shared/downloadBlob';
 import type { createBrushTools, createMixerBrush, PaintTool } from '../brush';
-import { presetErases, type createBrushLibrary } from '../brush-library';
+import { loadPaintbrushFile, presetErases, type createBrushLibrary } from '../brush-library';
 import type { createPaintCamera } from '../camera';
-import type { createCanvasColorPicker } from '../color';
-import type { createRecentColors } from '../color/createRecentColors';
+import type { createCanvasColorPicker, createRecentColors } from '../color';
 import type { createDeveloperSettings } from '../developer';
-import type { PaintEngine } from '../engine/createPaintEngine';
-import type { createImagePlacement } from '../layers';
-import { layerCommand } from '../layers/LayerControls';
+import type { PaintEngine } from '../engine';
+import { type createImagePlacement, layerCommand } from '../layers';
 import type { createLocalUndo } from '../local-undo';
 import type { createPressureCalibration } from '../pressure-calibration';
 import type { createQuickShape } from '../quickshape';
 import type { createSelection } from '../selection';
-import type { createFullscreenToggle } from '../session/createFullscreenToggle';
-import type { createSessionWindows } from '../session/createSessionWindows';
 import type { createSymmetry } from '../symmetry';
 import type { createTransform } from '../transform';
 import type { OperatorUnavailable } from './createOperatorRegistry';
@@ -48,9 +44,11 @@ export type PaintOperatorSession = {
   images: ReturnType<typeof createImagePlacement<void | OperatorUnavailable>>;
   transform: Pick<ReturnType<typeof createTransform>, 'active' | 'end' | 'cancel'>;
   localUndo: Pick<ReturnType<typeof createLocalUndo>, 'open' | 'apply' | 'cancel'>;
-  fullscreen: ReturnType<typeof createFullscreenToggle>;
+  /** The full screen toggle's button (`createFullscreenToggle` in the session) and whether it belongs in the UI. */
+  fullscreen: { shown: boolean; props: { readonly disabled: boolean; onClick: () => void } };
   recentColors: Pick<ReturnType<typeof createRecentColors>, 'remember'>;
-  windows: Pick<ReturnType<typeof createSessionWindows>, 'open' | 'close' | 'toggle'>;
+  /** The session's floating windows (`createSessionWindows`). */
+  windows: Record<'open' | 'close' | 'toggle', (id: z.infer<typeof sessionWindowSchema>) => void>;
   pressureCalibration: Pick<ReturnType<typeof createPressureCalibration>, 'calibration' | 'save' | 'reset'>;
   quickShape: Pick<ReturnType<typeof createQuickShape>, 'settings' | 'update' | 'cancel'>;
   developer: ReturnType<typeof createDeveloperSettings>;
@@ -583,7 +581,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       description: 'Imports brushes from a `.paintbrush` archive into the library.',
       params: z.object({ file: z.instanceof(File) }),
       run: async (s, { file }) => {
-        const { importPaintbrush } = await import('../brush-library/paintbrushFile');
+        const { importPaintbrush } = await loadPaintbrushFile();
         const rejected = await importPaintbrush(new Uint8Array(await file.arrayBuffer()), s.library);
         if (rejected.length) {
           throw new Error(rejected.join('\n'));
@@ -607,7 +605,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
           throw new Error(images.error.message);
         }
 
-        const { exportPaintbrush } = await import('../brush-library/paintbrushFile');
+        const { exportPaintbrush } = await loadPaintbrushFile();
         const bytes = await exportPaintbrush(selected, images.value);
         downloadBlob(new Blob([new Uint8Array(bytes)], { type: 'application/zip' }), `${selected.name}.paintbrush`);
       }

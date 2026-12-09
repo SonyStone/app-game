@@ -1,6 +1,5 @@
 import { curvePosition, curveValue } from '@app-game/abr-brush/sliderCurves';
-import { brushSettingName } from '../../../features/brush-editor/brushSettingName';
-import { brushCategories, numberSettings } from '../../../features/brush-editor/schema';
+import { brushCategories, brushSettingName, numberSettings } from '../../../features/brush-editor';
 import type { LegoServices } from '../LegoServices';
 import { unitSuffix } from './ValueEntry';
 import type { ValueChannel } from './values';

@@ -1,3 +1,4 @@
+import panelStyles from '../../shared/ui/ToolPanel.module.css';
 import styles from './BrushPanel.module.css';
 
 /** Mixer Brush reservoir buttons shown with the colors of a native Mixer Brush preset. */
@@ -20,7 +21,7 @@ export function MixerActions(props: {
       <button class={styles.mixerPick} disabled={props.disabled} onClick={() => props.onPick()}>
         Load from canvas
       </button>
-      <p class={styles.panelNote}>
+      <p class={panelStyles.panelNote}>
         Alt/Option-click also loads canvas paint. Choose solid or multiple colors in the preset’s Tool Options.
       </p>
     </div>

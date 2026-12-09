@@ -1,6 +1,6 @@
 import type { ViewSize } from '@app-game/paint-core/camera';
 import { makeTimer } from '@solid-primitives/timer';
-import { observePaintCanvas, paintCanvasVersion } from '../engine/paintCanvasUpdates';
+import { observePaintCanvas, paintCanvasVersion } from '../../shared/paintCanvasUpdates';
 
 /**
  * Samples before the main canvas's swapchain expires. Replays the cache on attach and requests a frame if stale

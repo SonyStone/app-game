@@ -9,12 +9,9 @@ import { clearRoundBrush, createBrushTools } from '../brush';
 import { createBrushLibrary, createBrushStorage } from '../brush-library';
 import { createPaintCamera, createViewSize } from '../camera';
 import { createColorWheelSettings } from '../color-wheel';
-import { createRecentColors } from '../color/createRecentColors';
-import { createCoolorusSettings } from '../coolorus-wheel/createCoolorusSettings';
-import { capturePaintErrors } from '../debug/capturePaintErrors';
-import { paintFrameBreadcrumbsEnabled } from '../debug/paintBreadcrumbs';
-import { installPaintDebug } from '../debug/paintDebug';
-import { createPaintTrace } from '../debug/paintTrace';
+import { createRecentColors } from '../color';
+import { createCoolorusSettings } from '../coolorus-wheel';
+import { capturePaintErrors, createPaintTrace, installPaintDebug, paintFrameBreadcrumbsEnabled } from '../debug';
 import { createDeveloperSettings } from '../developer';
 import { createPaintEngine, type FrameEvent } from '../engine';
 import { arrivalStorageWaitMs } from '../fresh-tab';
@@ -24,6 +21,7 @@ import {
   createOperatorDispatcher,
   createOperatorRegistry,
   createPaintOperators,
+  createPaintShortcuts,
   type PaintOperatorSession
 } from '../operators';
 import { createPerformanceMonitor } from '../performance';
@@ -34,7 +32,6 @@ import { createCanvasInput } from './createCanvasInput';
 import { createDeviceGuards } from './createDeviceGuards';
 import { boundsCorners, createDocumentFeatures, visibleAreaOf } from './createDocumentFeatures';
 import { createEditGate } from './createEditGate';
-import { createPaintShortcuts } from './createPaintShortcuts';
 import { createSessionOverlays } from './createSessionOverlays';
 import { createSessionTools, type SessionTools } from './createSessionTools';
 import { createSessionWindows } from './createSessionWindows';

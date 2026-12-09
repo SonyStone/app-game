@@ -1,3 +1,4 @@
+/// <reference types="vite-plugin-pwa/client" />
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createPageVisibility } from '@solid-primitives/page-utilities';
 import { makeTimer } from '@solid-primitives/timer';

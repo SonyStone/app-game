@@ -1,7 +1,7 @@
 import type { Point } from '@app-game/paint-core/camera';
 import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
 import { createPickerPixels } from '../../shared/ui/createPickerPixels';
-import { hexToHsv, hsvToHex, type Hsv } from '../color/hsv';
+import { hexToHsv, type Hsv, hsvToHex } from '../color';
 import styles from './HueTriangle.module.css';
 import { paintTriangle } from './paintTriangle';
 import { hueAt, pointFromSv, size, svFromPoint, triangleRadius } from './triangleGeometry';

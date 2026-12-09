@@ -4,9 +4,9 @@ import { createElementSize } from '@solid-primitives/resize-observer';
 import type { JSX } from '@solidjs/web';
 import { createEffect, createSignal, Match, Show, Switch, untrack, useContext } from 'solid-js';
 import { AbrViewerDialog } from '../../features/abr';
-import { brushSettingName } from '../../features/brush-editor/brushSettingName';
-import { BrushStudioDialog } from '../../features/brush/BrushStudioDialog';
-import { PaintDebugHost } from '../../features/debug/paintDebug';
+import { brushSettingName } from '../../features/brush-editor';
+import { BrushStudioDialog } from '../../features/brush';
+import { PaintDebugHost } from '../../features/debug';
 import {
   createPaintSession,
   PaintEditor,

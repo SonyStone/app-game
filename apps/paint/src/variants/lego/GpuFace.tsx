@@ -2,9 +2,13 @@ import { makeEventListener } from '@solid-primitives/event-listener';
 import { makeIntersectionObserver } from '@solid-primitives/intersection-observer';
 import { makeResizeObserver } from '@solid-primitives/resize-observer';
 import { createContext, createEffect, createRoot, onCleanup, Show, untrack, useContext } from 'solid-js';
-import { createFaceHost, type FaceLayout } from '../../features/gpu-faces/createFaceHost';
-import { faceRect } from '../../features/gpu-faces/faceRect';
-import { observeMainCanvas, observeWorkerCanvas } from '../../features/gpu-faces/observeOverviewCanvas';
+import {
+  createFaceHost,
+  type FaceLayout,
+  faceRect,
+  observeMainCanvas,
+  observeWorkerCanvas
+} from '../../features/gpu-faces';
 import type { PaintSession } from '../../features/session';
 import styles from './LegoStudio.module.css';
 

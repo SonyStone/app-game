@@ -5,7 +5,7 @@ import { err, ok, type Result } from 'neverthrow';
 import { engineError, type EngineError } from '../../shared/errors';
 import { openLocalEngine } from './openLocalEngine';
 import PaintWorker from './paint.worker?worker';
-import { notifyPaintCanvas } from './paintCanvasUpdates';
+import { notifyPaintCanvas } from '../../shared/paintCanvasUpdates';
 
 /**
  * Opens a drawing engine for one canvas and posts its `init` command. In `worker` mode the canvas is transferred to an

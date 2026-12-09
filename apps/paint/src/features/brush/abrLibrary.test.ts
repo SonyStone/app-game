@@ -11,15 +11,19 @@ import { Blob } from 'node:buffer';
 import { webcrypto } from 'node:crypto';
 import { createRoot, flush } from 'solid-js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { clearAbrBrush } from '../abr/clearAbrBrush';
-import { createBrushSettingsEditor } from '../brush/createBrushSettingsEditor';
-import { createBrushTools } from '../brush/createBrushTools';
-import type { PaintSession } from '../session';
-import { convertAbr, resolveAbrText } from './abrPresetDocument';
-import { createBrushLibrary } from './createBrushLibrary';
-import { createBrushStorage } from './createBrushStorage';
-import { patchFormValues } from './documentSettings';
-import { exportPaintbrush, importPaintbrush } from './paintbrushFile';
+import { clearAbrBrush } from '../abr';
+import {
+  createBrushLibrary,
+  createBrushStorage,
+  loadAbrConversion,
+  loadPaintbrushFile,
+  patchFormValues
+} from '../brush-library';
+import { createBrushSettingsEditor, type BrushStudioSession } from './createBrushSettingsEditor';
+import { createBrushTools } from './createBrushTools';
+
+const { convertAbr, resolveAbrText } = await loadAbrConversion();
+const { exportPaintbrush, importPaintbrush } = await loadPaintbrushFile();
 
 const asset: BrushAsset = {
   id: 'sample',
@@ -52,7 +56,7 @@ function open(name: string) {
       clear: (b) => (b.engine?.id === 'abr' ? clearAbrBrush(b) : { ...b, tool: 'eraser' })
     });
     const engine = { putResources: vi.fn(async () => ok()) };
-    const editor = createBrushSettingsEditor({ tools, brush: tools.brush, library, engine } as unknown as PaintSession);
+    const editor = createBrushSettingsEditor({ tools, brush: tools.brush, library, engine } as unknown as BrushStudioSession);
     return { storage, library, tools, editor, onError, engine };
   });
 }

@@ -1,5 +1,5 @@
 import { For } from 'solid-js';
-import styles from '../brush/BrushPanel.module.css';
+import panelStyles from '../../shared/ui/ToolPanel.module.css';
 import { gradientKinds, gradientPresets, gradientRepeats, type GradientSettings } from './createGradient';
 import gradientStyles from './Gradient.module.css';
 import { GradientStops } from './GradientStops';
@@ -16,7 +16,7 @@ export function GradientPanel(props: {
 }) {
   return (
     <section>
-      <label class={styles.mixing}>
+      <label class={panelStyles.mixing}>
         Shape
         <select
           aria-label="Gradient shape"
@@ -28,7 +28,7 @@ export function GradientPanel(props: {
           <For each={gradientKinds}>{(kind) => <option value={kind}>{kindLabels[kind]}</option>}</For>
         </select>
       </label>
-      <label class={styles.mixing}>
+      <label class={panelStyles.mixing}>
         Past the end
         <select
           aria-label="Gradient repeat"
@@ -59,7 +59,7 @@ export function GradientPanel(props: {
         linear={props.settings.mixing === 'linear'}
         onChange={(stops) => props.onChange({ stops })}
       />
-      <label class={styles.mixing}>
+      <label class={panelStyles.mixing}>
         Mixing
         <select
           aria-label="Gradient mixing"
@@ -72,7 +72,7 @@ export function GradientPanel(props: {
           <option value="classic">Classic</option>
         </select>
       </label>
-      <label class={styles.range}>
+      <label class={panelStyles.range}>
         <span>
           Opacity
           <output>{Math.round(props.settings.opacity * 100)}%</output>
@@ -86,7 +86,7 @@ export function GradientPanel(props: {
           onInput={(event) => props.onChange({ opacity: event.currentTarget.valueAsNumber / 100 })}
         />
       </label>
-      <p class={styles.panelNote}>
+      <p class={panelStyles.panelNote}>
         Drag on the canvas from where the gradient starts to where it ends; an angle gradient turns clockwise around the
         start, a diamond has a corner at the end. Press the bar to add a color stop; drag a stop to move it. Smooth
         color mixes in linear light, without the dark middle of Classic. The gradient covers the lasso selection, or

@@ -8,11 +8,10 @@ import { errorMessage } from '@app-game/solid-gpu/errors';
 import { ok } from 'neverthrow';
 import { createMemo, createSignal, type Accessor, type Setter } from 'solid-js';
 import { vi } from 'vitest';
-import { createBrushSettingsEditor } from '../../features/brush/createBrushSettingsEditor';
-import { createColorWheelSettings, hexToWheel, wheelToHex } from '../../features/color-wheel';
-import { createRecentColors } from '../../features/color/createRecentColors';
-import { hexToHsv } from '../../features/color/hsv';
-import { createCoolorusSettings } from '../../features/coolorus-wheel/createCoolorusSettings';
+import { createBrushSettingsEditor } from '../../features/brush';
+import { createColorWheelSettings } from '../../features/color-wheel';
+import { createRecentColors, hexToHsv, hexToWheel, wheelToHex } from '../../features/color';
+import { createCoolorusSettings } from '../../features/coolorus-wheel';
 import {
   createOperatorDispatcher,
   createOperatorRegistry,

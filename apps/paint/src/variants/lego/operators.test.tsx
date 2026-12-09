@@ -5,20 +5,20 @@ import { runInNewContext } from 'node:vm';
 import { createMemo, createRoot, createSignal, flush } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { LegoServicesContext } from '../../variants/lego/LegoServices';
-import { createLegoOperators } from '../../variants/lego/legoOperators';
-import { PartFrame } from '../../variants/lego/PartFrame';
-import { partDefinitions } from '../../variants/lego/parts';
-import { createTestServices } from '../../variants/lego/testServices';
-import { createPaintTrace } from '../debug/paintTrace';
-import { paintKeymap } from '../session/createPaintShortcuts';
+import { createPaintTrace } from '../../features/debug';
 import {
   createOperatorDispatcher,
   createOperatorRegistry,
   createPaintOperators,
   defineOperator,
+  paintKeymap,
   type OperatorDispatchEvent
-} from './index';
+} from '../../features/operators';
+import { LegoServicesContext } from './LegoServices';
+import { createLegoOperators } from './legoOperators';
+import { PartFrame } from './PartFrame';
+import { partDefinitions } from './parts';
+import { createTestServices } from './testServices';
 
 const disposers: (() => void)[] = [];
 afterEach(() => {

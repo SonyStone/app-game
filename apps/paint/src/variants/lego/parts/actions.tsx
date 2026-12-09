@@ -1,5 +1,5 @@
 import { For, merge, omit, Show } from 'solid-js';
-import { BrushLibrary } from '../../../features/brush-library/BrushLibrary';
+import { BrushLibraryView } from '../../../features/brush-library';
 import { SketchIcon, type SketchIconName } from '../../../shared/ui/SketchIcon';
 import type { Span } from '../board';
 import { FileMenu } from '../FileMenu';
@@ -119,11 +119,11 @@ export const actionParts = [
         const library = omit(props, 'eraser');
         return (
           <section class={styles.brushesCard}>
-            <BrushLibrary title="Brushes" sidebar {...library}>
+            <BrushLibraryView title="Brushes" sidebar {...library}>
               <Show when={props.eraser.shown}>
                 <EraserMode on={props.eraser.on} disabled={props.eraser.disabled} onToggle={props.eraser.toggle} />
               </Show>
-            </BrushLibrary>
+            </BrushLibraryView>
           </section>
         );
       }

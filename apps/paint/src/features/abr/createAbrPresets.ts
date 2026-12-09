@@ -4,7 +4,7 @@ import type { Brush } from '@app-game/paint-core/brush';
 import { errorMessage } from '@app-game/solid-gpu/errors';
 import { err, Result } from 'neverthrow';
 import { brushError, engineError, type PaintError } from '../../shared/errors';
-import type { BrushLibrary, BrushPreset } from '../brush-library';
+import { loadAbrConversion, type BrushLibrary, type BrushPreset } from '../brush-library';
 
 /**
  * Imports ABR presets chosen in the ABR viewer into the brush library and applies them to the ABR brush. Importing
@@ -27,7 +27,7 @@ export function createAbrPresets(options: {
    */
   async function useBrush(asset: BrushAsset, source = 'abr:' + asset.id): Promise<Result<void, PaintError>> {
     try {
-      const { convertAbr } = await import('../brush-library/abrPresetDocument');
+      const { convertAbr } = await loadAbrConversion();
       const { preset, resources } = await convertAbr(asset);
       if (!options.canChange()) {
         return err(engineError('busy', 'Wait for Paint to finish the current operation.'));
