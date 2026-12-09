@@ -1,7 +1,6 @@
 import { Show } from 'solid-js';
-import { hexToHsv, hsvToHex, type Hsv } from '@app-game/paint/features/color/hsv.ts';
-import { withHue } from '@app-game/paint/features/color/toneLock.ts';
-import { pressHandlers, type Press } from '@app-game/paint/shared/ui/pressHandlers.ts';
+import { hexToHsv, hsvToHex, type Hsv, withHue } from '@app-game/paint/features/color';
+import { pressHandlers, type Press } from '@app-game/paint/shared/ui/pressHandlers';
 import styles from './ColorPanel.module.css';
 import { InfiniteIcon } from './icons';
 

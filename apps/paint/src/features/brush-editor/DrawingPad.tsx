@@ -1,11 +1,11 @@
 import type { BrushResource } from '@app-game/abr-paint/resources';
 import { BrushPreview, type BrushPreviewActions } from '@app-game/brush-preview';
 import type { Brush } from '@app-game/paint-core/brush';
+import { studioBrushRecipe } from '@app-game/paint-core/composition/studioBrushRecipe';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createElementSize } from '@solid-primitives/resize-observer';
 import { createEffect, createSignal, createUniqueId, Show, untrack } from 'solid-js';
 import { SketchIcon } from '../../shared/ui/SketchIcon';
-import { studioBrushRecipe } from '../engine/studioBrushes';
 import styles from './BrushEditor.module.css';
 import { brushErases } from './brushErases';
 

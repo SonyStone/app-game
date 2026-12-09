@@ -1,3 +1,4 @@
+import { dispatchPropertyWrite } from '../../../features/operators';
 import { GpuFace } from '../GpuFace';
 import { createMemo, merge } from 'solid-js';
 import {
@@ -28,7 +29,7 @@ export const colorParts = [
     owned: { parts: swatchPanelParts },
     needs: (s, f) => ({
       get color() {
-        return s.color.value();
+        return s.properties.get('color.value').read();
       },
       get span() {
         return f.span;
@@ -69,7 +70,9 @@ export const colorParts = [
           wheel: s.color.oklch.wheel,
           settings: s.color.oklch.settings,
           edit: f.command(s.color.oklch.edit),
-          settle: f.command(() => s.operators.dispatch('color.remember', { color: s.color.value() }, { source: 'part' })),
+          settle: f.command(() =>
+            s.operators.dispatch('color.remember', { color: s.properties.get('color.value').read() }, { source: 'part' })
+          ),
           update: f.command(s.color.oklch.update)
         },
         coolorus: { settings: s.color.coolorus.settings, update: f.command(s.color.coolorus.update) }
@@ -84,7 +87,10 @@ export const colorParts = [
     label: 'Fore/back',
     defaultSpan: { columns: 2, rows: 1 },
     needs: (s, f) => {
-      const colors = createMemo(() => ({ foreground: s.color.value(), background: s.color.background() }));
+      const colors = createMemo(() => ({
+        foreground: s.properties.get('color.value').read(),
+        background: s.properties.get('color.background').read()
+      }));
       return {
         get colors() {
           return colors();
@@ -170,9 +176,9 @@ export const colorParts = [
 function colorInput(s: LegoServices, f: PartBinding) {
   return {
     get color() {
-      return s.color.value();
+      return s.properties.get('color.value').read();
     },
-    onInput: f.command((color: string) => s.operators.dispatch('color.set', { color }, { source: 'part' })),
+    onInput: f.command((color: string) => dispatchPropertyWrite(s.operators, s.properties.get('color.value'), color, 'part')),
     onCommit: f.command((color: string) => s.operators.dispatch('color.remember', { color }, { source: 'part' }))
   };
 }

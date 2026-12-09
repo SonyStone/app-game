@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js';
-import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon.tsx';
+import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon';
 import { tools, type ToolId } from '../../kit/catalog';
 import type { Point } from '../../kit/createSketchCanvas';
 import type { Studio } from '../../kit/createStudio';

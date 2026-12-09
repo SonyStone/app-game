@@ -5,8 +5,7 @@ import { render } from '@solidjs/web';
 import { ok } from 'neverthrow';
 import { createRoot, createSignal, flush, onSettled, Show } from 'solid-js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createPaintEngine } from '../engine';
-import type { EngineCommand, EngineHandlers } from '../engine/openPaintTransport';
+import { createPaintEngine, type EngineCommand, type EngineHandlers } from '../engine';
 import { createLayerThumbnails } from './createLayerThumbnails';
 
 const transports = vi.hoisted(() => ({
@@ -99,7 +98,6 @@ it('lets a mounted panel want thumbnails, which the engine is asked for whenever
     engine = createPaintEngine({
       settings: { debug: () => false, liveTail: () => true, adaptiveQuality: () => true },
       onError: () => {},
-      onSelection: () => {},
       observers: [thumbnails.observer]
     });
     return (

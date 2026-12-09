@@ -1,5 +1,5 @@
-import { hsvToHex, type Hsv } from '../color/hsv';
-import { hexToWheel } from '../color-wheel/oklch';
+import { type Hsv, hsvToHex } from '../color';
+import { hexToWheel } from '../color';
 
 /**
  * Turns a hue on the painter's RYB wheel into the RGB hue it shows, both in degrees `[0, 360)`. On the RYB wheel red,

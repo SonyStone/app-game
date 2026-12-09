@@ -1,6 +1,7 @@
 import { errorMessage } from '@app-game/solid-gpu/errors';
 import { paintDebugEnabled } from '../paintDebugEnabled';
 import type { EditReceipt } from '../protocol';
+import type { createEditLifecycle } from './lifecycle';
 
 type InterruptPolicy = 'commit' | 'rollback' | 'block';
 
@@ -33,10 +34,11 @@ type Interaction = {
 };
 
 /** Owns the one active interaction and publishes completed receipts in operation order. */
-export function createEditTransactions({ revision, captureHash, post }: {
+export function createEditTransactions({ revision, captureHash, lifecycle, post }: {
   revision: () => number;
   /** Captures the current versions synchronously and optionally returns deferred hash work. */
   captureHash?: () => (() => Promise<string>) | undefined;
+  lifecycle?: ReturnType<typeof createEditLifecycle>;
   post: (receipt: EditReceipt) => void;
 }) {
   let active: Interaction | undefined;
@@ -44,9 +46,11 @@ export function createEditTransactions({ revision, captureHash, post }: {
   let nextReceipt = 1;
   const ready = new Map<number, EditReceipt | null>();
   const hashes = new Set<Promise<void>>();
+  const openMilestones = new WeakMap<EditTransaction, NonNullable<ReturnType<NonNullable<typeof lifecycle>['start']>>>();
 
   return {
     start, run, activate, interrupt,
+    lifecycle,
     /** The active interaction's identity, if one currently holds a preview. */
     get active(): { opId: number; kind: EditReceipt['kind'] } | undefined {
       return active ? { opId: active.transaction.opId, kind: active.transaction.kind } : undefined;
@@ -74,6 +78,7 @@ export function createEditTransactions({ revision, captureHash, post }: {
 
   function start(kind: EditTransaction['kind'], requestId?: string, onInterrupt: InterruptPolicy = 'commit'): EditTransaction {
     const opId = ++lastId;
+    const milestones = lifecycle?.start(opId, kind, requestId);
     let settled = false;
     let extra: Partial<Pick<EditReceipt, 'stroke'>> | undefined;
     const transaction: EditTransaction = {
@@ -97,14 +102,24 @@ export function createEditTransactions({ revision, captureHash, post }: {
           ...(completingRequestId === undefined ? {} : { requestId: completingRequestId }),
           ...(paintDebugEnabled && extra ? extra : {})
         };
-        const hash = captureHash?.();
+        milestones?.accept(receipt.revision, false);
+        milestones?.settle(receipt);
+        let hash: (() => Promise<string>) | undefined;
+        try {
+          hash = captureHash?.();
+        } catch {
+          // Diagnostics can fail independently of the operation's already known outcome.
+        }
         if (!hash) {
           publish(opId, receipt);
           return;
         }
 
         const pending = Promise.resolve().then(hash).then(
-          (documentHash) => publish(opId, { ...receipt, documentHash }),
+          (documentHash) => {
+            milestones?.hashed(documentHash);
+            publish(opId, { ...receipt, documentHash });
+          },
           () => publish(opId, receipt)
         ).finally(() => hashes.delete(pending));
         hashes.add(pending);
@@ -116,6 +131,9 @@ export function createEditTransactions({ revision, captureHash, post }: {
         }
       }
     };
+    if (milestones) {
+      openMilestones.set(transaction, milestones);
+    }
     return transaction;
 
     function release() {
@@ -142,11 +160,15 @@ export function createEditTransactions({ revision, captureHash, post }: {
     }
   }
 
-  function activate(transaction: EditTransaction, interaction: Omit<Interaction, 'transaction'>) {
-    if (active) {
+  /** Installs a preview, optionally replacing a predecessor the caller is about to complete. */
+  function activate(
+    transaction: EditTransaction, interaction: Omit<Interaction, 'transaction'>, requestId?: string, replaces?: EditTransaction
+  ) {
+    if (active && active.transaction !== replaces) {
       throw new Error(`Transaction ${active.transaction.opId} is still active.`);
     }
     active = { transaction, ...interaction };
+    openMilestones.get(transaction)?.accept(revision(), true, requestId);
   }
 
   function interrupt(reason: EditInterrupt, owner?: string): void | Promise<void> {

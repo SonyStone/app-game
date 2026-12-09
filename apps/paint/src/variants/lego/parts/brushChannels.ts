@@ -1,6 +1,6 @@
 import { curvePosition, curveValue } from '@app-game/abr-brush/sliderCurves';
-import { brushSettingName } from '../../../features/brush-editor/brushSettingName';
-import { brushCategories, numberSettings } from '../../../features/brush-editor/schema';
+import { dispatchPropertyWrite } from '../../../features/operators';
+import { brushSettingDefinitions, type PropertyHandle } from '../../../features/properties';
 import type { LegoServices } from '../LegoServices';
 import { unitSuffix } from './ValueEntry';
 import type { ValueChannel } from './values';
@@ -14,60 +14,51 @@ export function brushSettingKind(id: string) {
 }
 
 /**
- * A part for every number row of the brush studio's one registry, generated once; availability, bounds and values
- * resolve against the brush's document as the studio reads it (`brushEditor.view`), and edits go through the same
- * editor, so a part on the board and its row in the studio always agree. Size and Opacity are the board's own parts.
+ * A part for every number setting of the brush studio, generated once from the `brush.setting[<id>]` properties (Size
+ * and Opacity are the board's own parts, `brush.size` and `brush.opacity`). Availability, bounds, step, slider curve
+ * and value come from the session's property handle, and an edit is its `brush.setSetting` command, so a part on the
+ * board, its row in the studio and an MCP write always agree. Only the row's named levels and its number format come
+ * from the studio row itself. An unavailable part reads 0 over 0 to 1 and takes no edits.
  */
-export const brushChannels: readonly ValueChannel[] = brushCategories.flatMap((category) =>
-  numberSettings(category.settings).flatMap((setting): ValueChannel[] => {
-    if (setting.id === 'size' || setting.id === 'opacity') {
+export const brushChannels: readonly ValueChannel[] = brushSettingDefinitions.flatMap(
+  ({ setting, ui }): ValueChannel[] => {
+    if (setting.kind !== 'number') {
       return [];
     }
 
-    const view = (s: LegoServices) => s.brushEditor.view();
-    const active = (s: LegoServices) => {
-      const current = view(s);
-      return !!current && category.applies(current) && setting.applies(current) && setting.enabled(current);
-    };
+    const handle = (s: LegoServices) => s.properties.brushSetting(setting.id) as PropertyHandle<number>;
+    const active = (s: LegoServices) => handle(s).available();
+    const hints = (s: LegoServices) => handle(s).ui();
+    const label = ui!.label!;
     return [
       {
         id: `brush:${setting.id}`,
         group: 'brush-values',
-        label: brushSettingName(category, setting),
-        short: brushSettingName(category, setting),
+        label,
+        short: label,
         unit: setting.unit,
         colored: false,
         studioOnly: true,
         min: 0,
-        minimum: (s) => (active(s) ? setting.min(view(s)!) : 0),
-        max: (s) => (active(s) ? setting.max(view(s)!) : 1),
+        minimum: (s) => hints(s)?.min ?? 0,
+        max: (s) => hints(s)?.max ?? 1,
         step: setting.step,
         levels: setting.levels,
         active,
-        read: (s) => (active(s) ? setting.read(view(s)!) : 0),
-        write: (s, value) => {
-          if (!active(s)) {
-            return;
-          }
-
-          const current = view(s)!;
-          const next = setting.write(current, value);
-          if (next !== current.text) {
-            return s.brushEditor.update(next);
-          }
-        },
+        read: (s) => (active(s) ? handle(s).read() : 0),
+        write: (s, value) => (active(s) ? dispatchPropertyWrite(s.operators, handle(s), value, 'part') : undefined),
         toFraction: (value, max, s) => {
-          const curve = active(s) ? setting.curve?.(view(s)!) : undefined;
-          const min = active(s) ? setting.min(view(s)!) : 0;
-          return curve ? curvePosition(curve, value) : (value - min) / (max - min || 1);
+          const points = hints(s)?.points;
+          const min = hints(s)?.min ?? 0;
+          return points ? curvePosition(points, value) : (value - min) / (max - min || 1);
         },
         fromFraction: (fraction, max, s) => {
-          const curve = active(s) ? setting.curve?.(view(s)!) : undefined;
-          const min = active(s) ? setting.min(view(s)!) : 0;
-          return curve ? curveValue(curve, fraction) : min + fraction * (max - min);
+          const points = hints(s)?.points;
+          const min = hints(s)?.min ?? 0;
+          return points ? curveValue(points, fraction) : min + fraction * (max - min);
         },
         format: (value) => `${setting.format?.(value) ?? Number(value.toFixed(3))}${unitSuffix(setting.unit)}`
       }
     ];
-  })
+  }
 );

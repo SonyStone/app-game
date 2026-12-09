@@ -4,7 +4,7 @@ import { defaultCamera } from '@app-game/paint-core/camera';
 import { verifyBrushResourceTransport } from './resourceVerification';
 import { sampledFixture } from '../gpu/sampledFixture';
 import Worker from '../../src/features/engine/paint.worker?worker';
-import { readPaintFile } from '@app-game/paint-core/paintFile';
+import { readPaintFile } from '@app-game/paint-core/testing/paintFile';
 import type { PaintCommand, PaintEvent } from '@app-game/paint-core/protocol';
 import { unpackTile } from '@app-game/paint-core/tilePixels';
 import { createPaintEvents } from './paintEvents';

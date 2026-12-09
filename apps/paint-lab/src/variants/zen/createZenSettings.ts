@@ -1,5 +1,5 @@
 import type { Brush } from '@app-game/paint-core/brush';
-import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSignal.ts';
+import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSignal';
 import { defaultPlacement, mirrorPlacement, parsePlacement, type Placement } from './placement';
 import { defaultSlots, type ToolShape, type ToolSlot } from './tools';
 

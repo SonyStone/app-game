@@ -1,0 +1,24 @@
+/* A color picker's guide lists in two columns, such as the OKLCH wheel's harmony and gamut mask. */
+.guides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+
+  label {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+    color: var(--muted);
+    font-size: 11px;
+  }
+
+  select {
+    width: 100%;
+    min-width: 0;
+    min-height: 32px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: #fff;
+    color: var(--ink);
+  }
+}

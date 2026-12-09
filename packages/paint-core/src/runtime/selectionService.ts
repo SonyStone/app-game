@@ -15,7 +15,8 @@ type SelectionDependencies = {
 
 /** Owns selection and clipboard state, pixel edits and the marching-ants timer. */
 export function createSelectionService(
-  { document, post, onCleanup, transactions }: Pick<RuntimeContext, 'document' | 'post' | 'onCleanup' | 'transactions'>,
+  { document, post, onCleanup, transactions, clock, allocateId = () => crypto.randomUUID() }: Pick<RuntimeContext,
+    'document' | 'post' | 'onCleanup' | 'transactions' | 'clock' | 'allocateId'>,
   { viewport, storage }: SelectionDependencies
 ) {
   let clipboard: SelectionPixels | undefined;
@@ -23,7 +24,7 @@ export function createSelectionService(
   let selection: SelectionMask = emptySelection;
   let selectionPreview: SelectionPreview | undefined;
   let selectionAnimate = true;
-  let selectionTimer: ReturnType<typeof setTimeout> | undefined;
+  let selectionTimer: ReturnType<typeof clock.setTimeout> | undefined;
 
   onCleanup(stopAnimation);
 
@@ -32,6 +33,11 @@ export function createSelectionService(
     get editing() { return editingSelection; },
     /** Clipboard versions remain live for storage collection even when the selection changes. */
     clipboardTiles() { return clipboard?.tiles.values() ?? []; },
+    intentControls: () => ({ selection, clipboard, selectionPreview, selectionAnimate }),
+    restoreIntentControls(next: { selection: SelectionMask; clipboard?: SelectionPixels;
+      selectionPreview?: SelectionPreview; selectionAnimate: boolean }) {
+      ({ selection, clipboard, selectionPreview, selectionAnimate } = next);
+    },
     edit, changeSelection, setView, attach, framePresented
   };
 
@@ -53,12 +59,12 @@ export function createSelectionService(
   function framePresented(renderer: PaintRenderer | undefined, lost: boolean) {
     stopAnimation();
     if (renderer?.showsSelection() && selectionAnimate && !lost) {
-      selectionTimer = setTimeout(viewport.scheduleDraw, 33);
+      selectionTimer = clock.setTimeout(viewport.scheduleDraw, 33);
     }
   }
 
   function stopAnimation() {
-    clearTimeout(selectionTimer);
+    clock.clearTimeout(selectionTimer);
   }
 
   /** Replaces the selection, outlines it and tells the editor. */
@@ -92,7 +98,7 @@ export function createSelectionService(
       }
       const pixels = { read: storage.requireStore().read, write: storage.stage };
       const selected =
-        command.action === 'paste' ? clipboard : await captureSelection(target, selection, pixels);
+        command.action === 'paste' ? clipboard : await captureSelection(target, selection, pixels, clock);
       if (!selected) {
         throw new Error('Copy or cut a selection before pasting.');
       }
@@ -106,7 +112,7 @@ export function createSelectionService(
       const { tiles: _tiles, ...properties } = document.activeNode as Layer;
       const added =
         command.action === 'new-layer'
-          ? { ...properties, id: crypto.randomUUID(), name: `${properties.name} selection`, tiles: new Map() }
+          ? { ...properties, id: allocateId(), name: `${properties.name} selection`, tiles: new Map() }
           : undefined;
       const removing = command.action !== 'paste';
       const destination =
@@ -116,7 +122,8 @@ export function createSelectionService(
         source: removing ? target : undefined,
         destination,
         offset: command.action === 'move' ? command.offset : undefined,
-        storage: pixels
+        storage: pixels,
+        clock
       });
       await storage.requireStore().flush();
       const addedInfo = added ? { ...properties, id: added.id, name: added.name } : undefined;

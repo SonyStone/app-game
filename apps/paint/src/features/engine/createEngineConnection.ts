@@ -1,4 +1,4 @@
-import type { CheckpointedEvent, PaintEvent } from '@app-game/paint-core/protocol';
+import type { CheckpointedEvent, PaintConnectionEvent, PaintEvent } from '@app-game/paint-core/protocol';
 import type { WorkerFailure } from '@app-game/solid-gpu/worker/workerProtocol';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { err, type Result } from 'neverthrow';
@@ -21,7 +21,7 @@ import {
  * does on unmount), or the transport is never disposed.
  */
 export function createEngineConnection(
-  options: Pick<Parameters<typeof createPaintEngine>[0], 'onError' | 'prepare' | 'storageName' | 'storageWaitMs'>,
+  options: Pick<Parameters<typeof createPaintEngine>[0], 'onError' | 'storageName' | 'storageWaitMs'>,
   { debug, events, disconnectRequests, clearResources }: {
     /** Observes outgoing commands and transport failures when the debug bridge is enabled. */
     debug?: EngineDebugObserver;
@@ -45,6 +45,7 @@ export function createEngineConnection(
   const [storageLock, setStorageLock] = createSignal<'busy' | 'lost' | 'moved'>();
   /** The next engine takes the drawing's storage from the one holding it; see `takeOver`. */
   let takeOverNext = false;
+  let preparation: Parameters<typeof onPrepare>[0] | undefined;
   const switching = () => switchTarget() !== undefined;
   const canEdit = () => ready() && !switching();
 
@@ -81,6 +82,7 @@ export function createEngineConnection(
     storageLock,
     isDrawing,
     isSwitchRequested,
+    onPrepare,
     connect,
     send,
     switchMode,
@@ -89,6 +91,19 @@ export function createEngineConnection(
     moveOut,
     post
   };
+
+  /**
+   * Each ready handshake waits for the current handler before enabling edits. Returning undefined skips the wait.
+   * Throws if a handler already has an owner. Disposing that owner releases the registration.
+   */
+  function onPrepare(handler: () => Promise<Result<void, PaintError>> | undefined) {
+    if (preparation) {
+      throw new Error('Engine preparation already has an owner');
+    }
+
+    preparation = handler;
+    onCleanup(() => { preparation = undefined; });
+  }
 
   /**
    * Opens an engine for the mounted `canvas` in `executionMode`, normally the current `mode`, and returns its
@@ -105,7 +120,7 @@ export function createEngineConnection(
     takeOverNext = false;
     let phase: 'active' | 'closing' | 'closed' = 'active';
     let retiring = false;
-    /** Advances on every `ready` and recoverable error, so a slow `prepare` cannot mark a newer state ready. */
+    /** Invalidates pending preparation on a new handshake, transport failure, renderer pause, or storage handoff. */
     let readiness = 0;
     let graceTimer: ReturnType<typeof setTimeout> | undefined;
     const init: EngineInit = {
@@ -136,7 +151,7 @@ export function createEngineConnection(
 
     const transport = opened.value;
     connection = transport;
-    debug?.command({ type: 'init', ...init });
+    debug?.command({ type: 'init', ...init, generation: transport.generation });
     expireSwitch = stall;
     storageWaitMs = undefined;
     /** Settles the promise of a `handOver` in progress with whether the engine disposed. */
@@ -160,13 +175,13 @@ export function createEngineConnection(
 
     return disconnect;
 
-    function receive(event: PaintEvent) {
+    function receive(event: PaintConnectionEvent) {
       if (phase !== 'closed') {
-        events.observe(event);
+        events.observe(event, transport.generation);
       }
 
       if (phase === 'closing') {
-        if (event.type === 'disposed' || event.type === 'error') {
+        if (event.type === 'disposed' || (event.type === 'error' && !event.background)) {
           close(event.type === 'disposed');
         }
 
@@ -249,7 +264,7 @@ export function createEngineConnection(
 
     async function finishReady() {
       const current = ++readiness;
-      const preparing = options.prepare?.();
+      const preparing = preparation?.();
       if (preparing) {
         setReady(false);
         const prepared = await preparing;
@@ -280,6 +295,7 @@ export function createEngineConnection(
         return;
       }
 
+      readiness++;
       disconnectRequests();
       events.resetSelection();
       // The failed engine discarded any stroke in progress; the next pen-down must start a new one.

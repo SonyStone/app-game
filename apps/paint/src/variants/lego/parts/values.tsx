@@ -1,7 +1,8 @@
 import { createResizeObserver } from '@solid-primitives/resize-observer';
 import { createMemo, createSignal, For, onSettled, Show } from 'solid-js';
-import { wheelToHex } from '../../../features/color-wheel';
-import { hsvToHex, luminance, type Hsv } from '../../../features/color/hsv';
+import { hsvToHex, luminance, wheelToHex, type Hsv } from '../../../features/color';
+import { dispatchPropertyWrite } from '../../../features/operators';
+import { formatPropertyNumber, paintPropertyDefinitions, type PropertyDescriptor } from '../../../features/properties';
 import { geometricFraction, geometricValue } from '../../../shared/sliderScale';
 import { pressHandlers, type Press } from '../../../shared/ui/pressHandlers';
 import { ScrubNumber } from '../../../shared/ui/ScrubNumber';
@@ -62,8 +63,8 @@ export type ValueChannel = {
   colored: boolean;
   /** The parts this channel's part fuses with; see `PartGroup`. */
   group: Extract<PartGroup, 'color-channels' | 'brush-values' | 'layer-props' | 'interface'>;
-  /** Holds input locally and sends one undoable command at gesture completion. */
-  deferred?: boolean;
+  /** On-release edits hold input locally and send one command at gesture completion. Defaults to live. */
+  commit?: PropertyDescriptor['commit'];
   /** Captures the target identity at gesture start, so a selection change cannot redirect a pending edit. */
   capture?: (services: LegoServices) => (value: number, hsv: Hsv) => void;
   section?: 'Layers';
@@ -79,6 +80,8 @@ export type ValueChannel = {
   cancel?: (services: LegoServices, value: number) => void;
 };
 
+const { brushSize, brushOpacity } = paintPropertyDefinitions;
+
 const channels = [
   {
     id: 'layer-opacity',
@@ -93,50 +96,52 @@ const channels = [
     write: (s, value) => {
       const layer = activeRaster(s);
       if (layer) {
-        s.operators.dispatch('layer.setOpacity', { id: layer.id, opacity: value / 100 }, { source: 'part' });
+        writeLayerOpacity(s, layer.id, value);
       }
     },
     capture: (s) => {
       const id = activeRaster(s)?.id;
       return (value) => {
         if (id) {
-          s.operators.dispatch('layer.setOpacity', { id, opacity: value / 100 }, { source: 'part' });
+          writeLayerOpacity(s, id, value);
         }
       };
     },
     colored: false,
-    deferred: true,
+    commit: 'on-release',
     section: 'Layers'
   },
   {
     id: 'size',
     group: 'brush-values',
-    label: 'Size',
-    short: 'Sz',
-    unit: 'px',
-    min: 1,
-    max: (s) => s.brush.maxSize(),
-    read: (s) => s.brush.size(),
-    write: (s, value) => s.operators.dispatch('brush.setSize', { size: value }, { source: 'part' }),
+    label: brushSize.ui.label,
+    short: brushSize.ui.short,
+    unit: brushSize.ui.unit,
+    min: brushSize.ui.min,
+    max: (s) => s.properties.get('brush.size').ui()!.max!,
+    read: (s) => s.properties.get('brush.size').read(),
+    write: (s, value) => dispatchPropertyWrite(s.operators, s.properties.get('brush.size'), value, 'part'),
+    commit: brushSize.commit,
     colored: false,
-    scale: 'log',
-    format: (value) => `${Math.round(value)}`,
-    toFraction: (value, max) => geometricFraction(value, 1, max),
-    fromFraction: (fraction, max) => geometricValue(fraction, 1, max)
+    scale: brushSize.ui.curve,
+    format: (value) => formatPropertyNumber(value, brushSize.ui.format),
+    toFraction: (value, max) => geometricFraction(value, brushSize.ui.min, max),
+    fromFraction: (fraction, max) => geometricValue(fraction, brushSize.ui.min, max)
   },
   {
     id: 'opacity',
     group: 'brush-values',
-    label: 'Opacity',
-    short: 'Op',
-    unit: '%',
-    min: 1,
-    max: () => 100,
-    read: (s) => s.brush.opacity() * 100,
-    write: (s, value) => s.operators.dispatch('brush.setOpacity', { opacity: value / 100 }, { source: 'part' }),
+    label: brushOpacity.ui.label,
+    short: brushOpacity.ui.short,
+    unit: brushOpacity.ui.unit,
+    min: brushOpacity.ui.min,
+    max: () => brushOpacity.ui.max,
+    read: (s) => s.properties.get('brush.opacity').read() * 100,
+    write: (s, value) => dispatchPropertyWrite(s.operators, s.properties.get('brush.opacity'), value / 100, 'part'),
+    commit: brushOpacity.commit,
     colored: false,
     toFraction: (value, max) => value / max,
-    fromFraction: (fraction) => 1 + fraction * 99
+    fromFraction: (fraction, max) => brushOpacity.ui.min + fraction * (max - brushOpacity.ui.min)
   },
   {
     id: 'hue',
@@ -147,8 +152,7 @@ const channels = [
     min: 0,
     max: () => 360,
     read: (s) => s.color.hsv().h,
-    write: (s, value, hsv) =>
-      s.operators.dispatch('color.set', { color: hsvToHex({ ...hsv, h: value % 360 }) }, { source: 'part' }),
+    write: (s, value, hsv) => writeColor(s, hsvToHex({ ...hsv, h: value % 360 })),
     colored: true,
     wrap: true,
     fromFraction: (fraction) => Math.min(359.9, fraction * 360),
@@ -163,8 +167,7 @@ const channels = [
     min: 0,
     max: () => 100,
     read: (s) => s.color.hsv().s * 100,
-    write: (s, value, hsv) =>
-      s.operators.dispatch('color.set', { color: hsvToHex({ ...hsv, s: value / 100 }) }, { source: 'part' }),
+    write: (s, value, hsv) => writeColor(s, hsvToHex({ ...hsv, s: value / 100 })),
     colored: true,
     track: (s) => gradient([0, 1].map((v) => hsvToHex({ ...s.color.hsv(), s: v })))
   },
@@ -177,8 +180,7 @@ const channels = [
     min: 0,
     max: () => 100,
     read: (s) => s.color.hsv().v * 100,
-    write: (s, value, hsv) =>
-      s.operators.dispatch('color.set', { color: hsvToHex({ ...hsv, v: value / 100 }) }, { source: 'part' }),
+    write: (s, value, hsv) => writeColor(s, hsvToHex({ ...hsv, v: value / 100 })),
     colored: true,
     track: (s) => gradient([0, 1].map((v) => hsvToHex({ ...s.color.hsv(), v })))
   },
@@ -198,6 +200,11 @@ const channels = [
     cancel: (s, value) => s.color.oklch.edit({ ...s.color.oklch.wheel(), l: value / 100 })
   }
 ] as const satisfies readonly ValueChannel[];
+
+/** Writes the brush color a color channel made, through the `color.value` property's operator. */
+function writeColor(s: LegoServices, color: string) {
+  return dispatchPropertyWrite(s.operators, s.properties.get('color.value'), color, 'part');
+}
 
 /** Static definitions and their full-slider popups are generated from the same channel specs. */
 export const valueParts = channels.map(defineValuePart);
@@ -676,6 +683,7 @@ function LevelTicks(props: { levels: readonly (ValueLevel & { fraction: number }
 /** Selects one channel's observations and guarded edits, preserving exact gesture cancellation. */
 function valueNeeds(services: LegoServices, frame: PartBinding, channel: ValueChannel) {
   const { color } = services;
+  const colorValue = services.properties.get('color.value').read;
   const [draft, setDraft] = createSignal<number>();
   const active = createMemo(() => channel.active?.(services) ?? true);
   const min = createMemo(() => channel.minimum?.(services) ?? channel.min);
@@ -693,6 +701,7 @@ function valueNeeds(services: LegoServices, frame: PartBinding, channel: ValueCh
     channel.levels?.reduce((best, level) => (Math.abs(level.value - next) < Math.abs(best.value - next) ? level : best))
       .value ?? next;
   const formatted = (of: number) => formatValue(channel, of);
+  const commitsOnRelease = channel.commit === 'on-release';
   let start: { value: number; hsv: Hsv; color: string };
   let captured: ReturnType<NonNullable<ValueChannel['capture']>> | undefined;
   const write = (next: number, hsv: Hsv) => {
@@ -700,7 +709,7 @@ function valueNeeds(services: LegoServices, frame: PartBinding, channel: ValueCh
       return;
     }
 
-    if (channel.deferred) {
+    if (commitsOnRelease) {
       setDraft(next);
     } else {
       channel.write(services, next, hsv);
@@ -708,7 +717,7 @@ function valueNeeds(services: LegoServices, frame: PartBinding, channel: ValueCh
   };
   const commit = (next = draft()) => {
     setDraft(undefined);
-    if (channel.deferred && next !== undefined && next !== (captured ? start.value : channel.read(services))) {
+    if (commitsOnRelease && next !== undefined && next !== (captured ? start.value : channel.read(services))) {
       (captured ?? ((value: number, hsv: Hsv) => channel.write(services, value, hsv)))(next, color.hsv());
     }
 
@@ -716,7 +725,7 @@ function valueNeeds(services: LegoServices, frame: PartBinding, channel: ValueCh
     if (channel.colored) {
       // A typed value writes the color in this same event, and the color reads its old value until it settles.
       onSettled(() => {
-        void services.operators.dispatch('color.remember', { color: color.value() }, { source: 'part' });
+        void services.operators.dispatch('color.remember', { color: colorValue() }, { source: 'part' });
       });
     }
   };
@@ -773,7 +782,7 @@ function valueNeeds(services: LegoServices, frame: PartBinding, channel: ValueCh
       return valueTexts(channel, active() ? [value(), min(), max()] : undefined);
     },
     get color() {
-      return channel.colored ? color.value() : undefined;
+      return channel.colored ? colorValue() : undefined;
     },
     get track() {
       return channel.track?.(services);
@@ -781,7 +790,7 @@ function valueNeeds(services: LegoServices, frame: PartBinding, channel: ValueCh
     onStart: frame.command(() => {
       setDraft(undefined);
       captured = channel.capture?.(services);
-      start = { value: value(), hsv: color.hsv(), color: color.value() };
+      start = { value: value(), hsv: color.hsv(), color: colorValue() };
     }),
     onInput: frame.command((next: number) =>
       write(snap(channel.fromFraction?.(next, max(), services) ?? min() + next * (max() - min())), start.hsv)
@@ -793,7 +802,7 @@ function valueNeeds(services: LegoServices, frame: PartBinding, channel: ValueCh
     }),
     onCommit: frame.command(() => commit()),
     onCancel: frame.command(() => {
-      if (channel.deferred) {
+      if (commitsOnRelease) {
         setDraft(undefined);
         captured = undefined;
       } else if (channel.colored) {
@@ -856,6 +865,11 @@ function gradient(stops: readonly string[]) {
 export function roundedValue(value: number, step = 1) {
   const decimals = (String(step).split('.')[1] ?? '').length;
   return Number((Math.round(value / step) * step).toFixed(decimals));
+}
+
+/** Sets layer `id`'s opacity to `percent` through the property registry: one undo step, none for the value it has. */
+function writeLayerOpacity(s: LegoServices, id: string, percent: number) {
+  dispatchPropertyWrite(s.operators, s.properties.layer(id).opacity, percent / 100, 'part');
 }
 
 /** The active raster layer; undefined while a folder is active. */

@@ -1,5 +1,5 @@
 import { createSignal, flush, For, Show, untrack } from 'solid-js';
-import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon.tsx';
+import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon';
 import { blendLabel, blendModes, type BlendMode, type LayerId } from '../../kit/createSketchCanvas';
 import type { Studio } from '../../kit/createStudio';
 import { LayerThumb } from '../../kit/LayerThumb';

@@ -1,4 +1,4 @@
-import { commandBatch } from '@app-game/abr-paint/gpu/commandBatch';
+import { commandBatch } from '@app-game/paint-gpu/commandBatch';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createGpuTimer, timingFeatures } from './gpuTiming';
 

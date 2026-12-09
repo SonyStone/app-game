@@ -3,10 +3,11 @@ import type { Brush } from '../brush';
 import type { Point } from '../camera';
 import type { Layer } from '../document';
 import type { CheckpointedEvent } from '../protocol';
+import type { TileData } from '../tilePixels';
 import type { PaintBounds } from './paintBounds';
-import type { PaintRendererOptions } from './renderer';
-import type { createStrokeRaster, StrokeRaster } from './strokeRaster';
-import type { createMipmapEnsurer, StrokeScratch } from './tileTextures';
+import type { RendererComparisons } from './rendererAssembly';
+import type { StrokeRaster } from './strokeRaster';
+import type { PaintTile, StrokeScratch } from './tileTextures';
 
 /** A document-space brush mark. A solver may extend it with segment endpoints or other geometry. */
 export type BrushMark = { x: number; y: number; radius: number; flow: number };
@@ -110,18 +111,58 @@ export type CaptureCanvas = (
 ) => Promise<{ texture: TgpuTexture & SampledFlag; region: PaintBounds; width: number; height: number }>;
 
 /** A registered engine can request its solver by ID at contact and sample the canvas for ordered retouch. */
-export type BrushSolverFactory = ((
-  root: TgpuRoot,
-  raster: StrokeRaster,
-  capture: CaptureCanvas,
-  host: Parameters<typeof createStrokeRaster>[1] & {
-    ensureMipmaps: ReturnType<typeof createMipmapEnsurer>;
-    linearBlending(): boolean;
-    options: PaintRendererOptions;
-  }
-) => BrushSolver | Promise<BrushSolver>) & {
+export type BrushSolverFactory = ((root: TgpuRoot, host: BrushSolverHost) => BrushSolver | Promise<BrushSolver>) & {
   /** Stroke-only factories can compile after assembly. Idle services must be ready when assembly finishes. */
   background?: true;
+};
+
+/**
+ * What a renderer lends its GPU brush solvers: tile acquisition and deposit for the active stroke, committed sources
+ * and canvas capture for sampling tools, and stored tiles. Residency, the display cache, mip generation, eviction and
+ * the blend space stay behind these operations. Calls are serialized with painting and rendering.
+ */
+export type BrushSolverHost = {
+  /**
+   * Draws `marks` with `operation` (the stroke's solver by default) into the active stroke's writable tiles, in
+   * submission order: copies each tile's pre-stroke base, clips to the paint bounds and selection, and marks damage.
+   */
+  paint: StrokeRaster['paint'];
+  /** Makes a tile of the stroke's layer resident and writable for a direct deposit; encodes uploads into `commands`. */
+  acquireTile(layer: Layer, key: string, commands?: BrushCommands): Promise<PaintTile>;
+  /** Records a tile's pre-stroke pixels for undo before a direct deposit. True on its first write in this stroke. */
+  touch: StrokeRaster['touch'];
+  /** Reports a direct deposit into `tile`, invalidating its mips, cached display pixels and views. */
+  changed: StrokeRaster['changed'];
+  /** Whether a tile lies inside the paint bounds and the selection. */
+  allowsTile(key: string): boolean;
+  /**
+   * How many tiles one batched direct deposit may hold resident without eviction recycling a destination before its
+   * copy-back is encoded; 0 when the stroke cannot batch (per-tile scratch, paint bounds, a selection clip or a small
+   * cache).
+   */
+  directDepositCapacity(): number;
+  /** Resolves a stored tile reference through storage; raw pixels and absent tiles pass through. */
+  readTile(pixels: TileData | undefined): Promise<Uint8Array | undefined>;
+  /**
+   * The committed texture of a layer tile for canvas pickup, including the active stroke's ink and excluding
+   * previews, at full resolution; undefined when the tile is empty. With `minify`, mip levels up to `requiredMip` are
+   * ready. `flush` submits pending readers before a source texture they read is replaced.
+   */
+  sourceTile(
+    layer: Layer,
+    key: string,
+    minify: boolean,
+    flush: (source?: TgpuTexture) => void,
+    requiredMip: number
+  ): Promise<(TgpuTexture & SampledFlag) | undefined>;
+  /** Whether layers blend in linear light, read when a capture starts. */
+  linearBlending(): boolean;
+  /** Samples the canvas through the solver that provides capture; throws when none does. */
+  capture: CaptureCanvas;
+  /** Awaited between complete sampling dabs once their GPU writes are submitted; see `PaintRendererOptions`. */
+  onPaintProgress: (() => Promise<void>) | undefined;
+  /** Reference paths a GPU verification selected; empty in applications. Frozen: a solver cannot select one. */
+  readonly comparisons: Readonly<RendererComparisons>;
 };
 
 /** Starts factories together. Stroke-only background factories and first-use factories are awaited at contact. */

@@ -3,10 +3,27 @@ import { createDocument, TILE_BYTES, type Layer } from '../document';
 import { mergeTilePixels } from '../layerMerge';
 import { unpackTile } from '../tilePixels';
 import { compositionSignature, createFrameComposer } from './frameComposer';
+import { frameComposerPasses } from './frameComposerPasses';
+import * as renderGraph from './renderGraph';
 import { createTransientPool } from './renderGraph';
 import { createStrokeData } from './strokeState';
 import type { TargetView } from './targetView';
 import { createViewDamage } from './viewDamage';
+
+it('binds each declared frame pass condition to a composer predicate', () => {
+  const createGraph = vi.spyOn(renderGraph, 'createRenderGraph');
+  try {
+    presentationFixture();
+    const passes = createGraph.mock.calls[0]![1];
+    for (const pass of frameComposerPasses) {
+      if ('condition' in pass) {
+        expect(passes.find(({ name }) => name === pass.name)?.when, pass.condition).toBeTypeOf('function');
+      }
+    }
+  } finally {
+    createGraph.mockRestore();
+  }
+});
 
 it('notifies once per presenting target after submission and damage acknowledgement, including cached frames', async () => {
   const { composer, submit, onPresent } = presentationFixture();

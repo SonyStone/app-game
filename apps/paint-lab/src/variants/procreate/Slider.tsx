@@ -1,6 +1,6 @@
 import type { JSX } from '@solidjs/web';
-import { linearFraction, linearValue, trackFraction } from '@app-game/paint/shared/sliderScale.ts';
-import { pressHandlers, type Press } from '@app-game/paint/shared/ui/pressHandlers.ts';
+import { linearFraction, linearValue, trackFraction } from '@app-game/paint/shared/sliderScale';
+import { pressHandlers, type Press } from '@app-game/paint/shared/ui/pressHandlers';
 import styles from './Slider.module.css';
 
 /**

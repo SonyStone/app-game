@@ -1,4 +1,4 @@
-import { commandBatch } from '@app-game/abr-paint/gpu/commandBatch';
+import { commandBatch } from '@app-game/paint-gpu/commandBatch';
 import type { RenderFlag, TgpuRoot, TgpuTexture } from 'typegpu';
 import { TILE_SIZE } from '../brush';
 import { unpackTile } from '../tilePixels';
@@ -15,11 +15,7 @@ export function tileId(layerId: string, key: string) {
   return `${layerId}/${key}`;
 }
 
-/** Parses a tile key `x,y` into integer tile coordinates. */
-export function tileCoordinates(key: string): [number, number] {
-  const [x, y] = key.split(',').map(Number);
-  return [x!, y!];
-}
+export { tileCoordinates } from '../tilePixels';
 
 /** A resident, mipmapped document tile with its display binding and optional per-tile brush scratch. */
 export type PaintTile = ReturnType<typeof createTile>;
@@ -114,7 +110,7 @@ export function clearAttachment(encoder: GPUCommandEncoder, view: GPUTextureView
   encoder.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }] }).end();
 }
 
-export { transmittanceBlend } from '@app-game/abr-paint/gpu/paintRound';
+export { transmittanceBlend } from '@app-game/paint-gpu/paintRound';
 
 /** Resets round-brush transmittance to 1, meaning the stroke covers nothing yet. */
 export function clearTransmittance(encoder: GPUCommandEncoder, view: GPUTextureView) {

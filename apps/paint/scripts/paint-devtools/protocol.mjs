@@ -1,7 +1,8 @@
-import { DevtoolsOperatorError, devtoolsTools } from './tools.mjs';
+import { DevtoolsActionError, devtoolsTools } from './tools.mjs';
+import { DevtoolsBridgeError } from './bridgeClient.mjs';
 
 /**
- * @typedef {{ invoke: (method: string, args: unknown[], timeoutMs: number) => Promise<unknown> }} McpDeps
+ * @typedef {{ invoke: (method: string, args: unknown[], timeoutMs: number, sessionId?: string, selected?: (id: string) => void) => Promise<unknown> }} McpDeps
  */
 
 /**
@@ -114,12 +115,21 @@ export function createMcpSession(deps) {
     }
 
     try {
+      let sessionId = parsed.data.sessionId;
       const value = await found.run(parsed.data, (method, methodArgs = [], timeoutMs = found.timeoutMs(parsed.data)) =>
-        deps.invoke(method, methodArgs, timeoutMs));
+        deps.invoke(method, methodArgs, timeoutMs, sessionId, (id) => { sessionId ??= id; }));
       return rpcResult(id, content(value));
     } catch (error) {
-      if (error instanceof DevtoolsOperatorError) {
+      if (error instanceof DevtoolsActionError) {
         return rpcResult(id, content(error.outcome, true));
+      }
+
+      if (error instanceof DevtoolsBridgeError) {
+        return rpcResult(id, content({
+          error: error.message, code: error.code,
+          ...(error.sessionId && { sessionId: error.sessionId, breadcrumbs: error.breadcrumbs }),
+          ...(error.disconnectedAt !== undefined && { disconnectedAt: error.disconnectedAt })
+        }, true));
       }
 
       return rpcResult(id, content({ error: errorText(error) }, true));

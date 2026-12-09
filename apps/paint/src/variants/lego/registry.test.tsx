@@ -2,8 +2,7 @@
 import { render } from '@solidjs/web';
 import { createMemo, createRoot, createSignal, flush, Show } from 'solid-js';
 import { afterEach, beforeEach, expect, it, vi, type MockInstance } from 'vitest';
-import { builtInPresets } from '../../features/brush-library';
-import { StrokePreview } from '../../features/brush-library/StrokePreview';
+import { builtInPresets, StrokePreview } from '../../features/brush-library';
 import { createGrid } from './grid';
 import { createKits } from './kits';
 import { LegoServicesContext } from './LegoServices';

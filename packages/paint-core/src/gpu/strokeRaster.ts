@@ -1,4 +1,4 @@
-import { commandBatch } from './commandBatch';
+import { commandBatch } from '@app-game/paint-gpu/commandBatch';
 import type { TgpuRoot } from 'typegpu';
 import { TILE_SIZE } from '../brush';
 import type { Layer } from '../document';

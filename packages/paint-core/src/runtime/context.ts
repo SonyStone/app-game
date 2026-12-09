@@ -10,11 +10,32 @@ export type RuntimeContext = {
   transactions: ReturnType<typeof createEditTransactions>;
   post: (event: PaintEvent) => void;
   lifetime: Readonly<{ active: boolean }>;
-  /** Stops service timers during root disposal, before observer or engine resources are released. */
+  clock: RuntimeClock;
+  /** Overrides only stroke idle timing when an intent session is active. */
+  strokeIdle?: Pick<RuntimeClock, 'setTimeout' | 'clearTimeout'> & { elapsed: (elapsed: number) => number };
+  /** Allocates IDs for new document planes. Replay supplies the original allocations in order. */
+  allocateId?: () => string;
+  /** Registers service cleanup before observers and engine resources are released. */
   onCleanup: (cleanup: () => void) => void;
   enqueue: (action: () => void | Promise<void>) => void;
   background: (action: () => Promise<unknown>) => Promise<void>;
   failure: ReturnType<typeof createFailureReporter>;
+};
+
+/** Monotonic milliseconds and delayed callbacks for the runtime's ordered work. */
+export type RuntimeClock = {
+  now: () => number;
+  setTimeout: (callback: () => void, delayMs: number) => TimerHandle;
+  clearTimeout: (handle: TimerHandle | undefined) => void;
+};
+
+type TimerHandle = number | ReturnType<typeof globalThis.setTimeout>;
+
+/** Resolve host APIs when called so runtimes can use host timer overrides. */
+export const systemClock: RuntimeClock = {
+  now: () => performance.now(),
+  setTimeout: (callback, delayMs) => globalThis.setTimeout(callback, delayMs),
+  clearTimeout: (handle) => globalThis.clearTimeout(handle)
 };
 
 /** Selects commands even when several discriminants share the same protocol member. */

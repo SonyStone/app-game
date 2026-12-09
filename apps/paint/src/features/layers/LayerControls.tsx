@@ -1,10 +1,12 @@
-import type { LayerAction, RasterInfo } from '@app-game/paint-core/document';
+import type { createDocument, LayerAction, RasterInfo } from '@app-game/paint-core/document';
 import { flatLayerMove, siblingBelow, subtreeIds } from '@app-game/paint-core/layerTree';
 import { closestCenter, createDragContext, createDraggable, createDroppable } from '@solid-primitives/drag-drop';
 import { createEffect, createMemo, For, Show, untrack } from 'solid-js';
 import { SketchIcon, type SketchIconName } from '../../shared/ui/SketchIcon';
-import type { DocumentState } from './LayersPanel';
-import styles from './LayersPanel.module.css';
+import styles from './LayerControls.module.css';
+
+/** Layers, history and the active layer as reported by the engine. */
+export type DocumentState = ReturnType<ReturnType<typeof createDocument>['state']>;
 
 /**
  * Shared scrollable layer list. The host owns thumbnail demand and may supply its own classes and compact rows.

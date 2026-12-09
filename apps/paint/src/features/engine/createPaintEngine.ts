@@ -6,9 +6,9 @@ import type { ColorSample, PickedColor } from '@app-game/paint-core/colorSample'
 import type { DebugProbe } from '@app-game/paint-core/debugProtocol';
 import type { DocumentRect } from '@app-game/paint-core/layersInView';
 import type { LiveListing, LiveTileBytes } from '@app-game/paint-core/liveDrawing';
-import type { ObserverCommand, ObserverEvent, PaintEvent, SelectionEvent, TelemetryEvent } from '@app-game/paint-core/protocol';
+import type { ObserverCommand, ObserverEvent, PaintConnectionEvent, PaintEvent, TelemetryEvent } from '@app-game/paint-core/protocol';
 import { err, ok, type Result } from 'neverthrow';
-import { createEffect, type Accessor } from 'solid-js';
+import { createEffect, untrack, type Accessor } from 'solid-js';
 import { brushError, engineError, type PaintError } from '../../shared/errors';
 import { createEngineConnection } from './createEngineConnection';
 import { createEngineEvents, type EditReply } from './createEngineEvents';
@@ -32,18 +32,8 @@ export function createPaintEngine(options: {
   settings: { debug: Accessor<boolean>; liveTail: Accessor<boolean>; adaptiveQuality: Accessor<boolean> };
   /** Reports engine failures; `undefined` clears the previous one when a new connection starts. */
   onError: (error: PaintError | undefined) => void;
-  /** Receives the engine's selection summary and clipboard state, and an empty selection when an engine is replaced. */
-  onSelection: (event: SelectionEvent) => void;
-  /**
-   * Runs when a connection reports `ready`, before `ready` becomes true: for example re-uploading the selected brush
-   * preset. Returns `undefined` when there is nothing to prepare. A failure keeps the engine paused.
-   */
-  prepare?: () => Promise<Result<void, PaintError>> | undefined;
-  /**
-   * Per-frame timing for the performance monitor. While `enabled`, every connection sends `frame` events, with its CPU
-   * submission time and its wait for submitted GPU work, to `receive` once the frame's GPU work has finished.
-   */
-  frames?: { enabled: Accessor<boolean>; receive: (event: FrameEvent) => void };
+  /** While enabled, each connection sends frame timings to subscribers of `events.on('frame', receive)`. */
+  framesEnabled?: Accessor<boolean>;
   /** Session-owned observers resubscribe when a replacement connection becomes editable. */
   observers?: readonly EngineObserver[];
   /**
@@ -71,8 +61,10 @@ export function createPaintEngine(options: {
   });
   /** Resource ids resident in the current connection's cache; a new engine starts empty. */
   const resident = new Set<string>();
-  const events = createEngineEvents(options, debug, rpc.receive);
+  const events = createEngineEvents(options, debug, rpc.receive, rpc.receivePreview);
+
   const {
+    onPrepare,
     session,
     mode,
     switching,
@@ -100,8 +92,8 @@ export function createPaintEngine(options: {
   syncWhenEditable(options.settings.debug, (enabled) => ({ type: 'debug', enabled }));
   syncWhenEditable(events.telemetryEnabled, (enabled) => ({ type: 'telemetry', enabled }));
 
-  if (options.frames) {
-    syncWhenEditable(options.frames.enabled, (enabled) => ({ type: 'diagnostics', enabled }));
+  if (options.framesEnabled) {
+    syncWhenEditable(options.framesEnabled, (enabled) => ({ type: 'diagnostics', enabled }));
   }
 
   for (const observer of options.observers ?? []) {
@@ -110,6 +102,9 @@ export function createPaintEngine(options: {
 
   const { receipts } = events;
   return {
+    /** Observe selections, selection resets, and frame timing until unsubscribed or the subscribing owner disposes. */
+    events: { on: events.on },
+    onPrepare,
     /** The mounted engine; key the canvas on it so a switch or restart replaces the canvas. */
     session,
     /** Execution mode of the mounted engine. */
@@ -183,13 +178,20 @@ export function createPaintEngine(options: {
     debug: receipts && {
       receipts: receipts.items,
       clearReceipts: receipts.clear,
+      /**
+       * Arms or disarms per-frame render graph snapshots in the viewport. They cost work every frame, so they are off
+       * until a debug client asks. Replacing the engine disarms them again.
+       */
+      armRenderGraph: (armed: boolean) =>
+        void post({ type: 'telemetry', enabled: untrack(events.telemetryEnabled), renderGraph: armed }),
       // Concurrent settlement calls can share the idle condition without waiting on one another's fences.
       pendingRequests: () => rpc.pendingCount() - rpc.pendingCount('settle'),
       probe: (probe: DebugProbe, signal = new AbortController().signal) =>
         rpc.request(
           probe.kind === 'settle' ? 'settle' : 'probe',
           (requestId) => post({ type: 'debug-probe', requestId, probe }),
-          { signal }
+          { signal, ...(probe.kind === 'replay-intents' || probe.kind === 'start-intents' ||
+            probe.kind === 'export-intents' ? { timeoutMs: 110_000 } : {}) }
         )
     }
   };
@@ -246,11 +248,13 @@ export function createPaintEngine(options: {
    * Runs a module edit and resolves its reply, for edits that report back, such as a transform's bounds; see
    * `defineDocumentEdit`. The result also carries the ID of the surviving preview transaction, if any.
    * The edit's errors resolve as `failed` errors instead of reaching `onError`.
+   * `onPreviewAccepted` runs in the receive turn when the command opens a preview.
    */
   async function runEdit(
-    command: Omit<Extract<EngineCommand, { type: 'edit' }>, 'requestId'>
+    command: Omit<Extract<EngineCommand, { type: 'edit' }>, 'requestId'>,
+    onPreviewAccepted?: (opId: number) => void
   ): Promise<Result<unknown, PaintError> & { previewOpId?: number }> {
-    const result = await rpc.request('edit', (requestId) => post({ ...command, requestId }));
+    const result = await rpc.request('edit', (requestId) => post({ ...command, requestId }), { onPreviewAccepted });
     if (result.isErr()) {
       return err(result.error);
     }
@@ -320,8 +324,8 @@ export type PaintEngine = ReturnType<typeof createPaintEngine>;
 
 /** Diagnostics hooks for one connection owner, including mode changes and native transport errors. */
 export type EngineDebugObserver = {
-  command: (command: EngineCommand | ({ type: 'init' } & EngineInit)) => void;
-  event: (event: PaintEvent) => void;
+  command: (command: EngineCommand | ({ type: 'init'; generation?: number } & EngineInit)) => void;
+  event: (event: PaintConnectionEvent, generation?: number) => void;
   error: (error: PaintError) => void;
 };
 

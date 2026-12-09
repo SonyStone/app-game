@@ -1,6 +1,6 @@
 import { createDocument, TILE_BYTES, type BlendMode, type GroupBlendMode } from '@app-game/paint-core/document';
 import { createPaintRenderer } from '@app-game/paint-core/gpu/renderer';
-import { paperColor } from '@app-game/paint-core/gpu/shaders';
+import { paperColor } from '@app-game/paint-core/testing/gpu/shaders';
 import { composeStack, quantized } from '@app-game/paint-core/layerStack';
 import { MAX_FOLDER_DEPTH, type ShownLayer } from '@app-game/paint-core/layerTree';
 import { unpackTile } from '@app-game/paint-core/tilePixels';

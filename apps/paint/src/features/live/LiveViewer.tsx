@@ -3,8 +3,8 @@ import { worldToScreen } from '@app-game/paint-core/camera';
 import { createEffect, createSignal, Show } from 'solid-js';
 import type { PaintError } from '../../shared/errors';
 import { createPaintCamera, createViewSize } from '../camera';
-import { PaintCanvas, type CanvasInput } from '../canvas/PaintCanvas';
-import { createPaintEngine } from '../engine/createPaintEngine';
+import { type CanvasInput, PaintCanvas } from '../canvas';
+import { createPaintEngine } from '../engine';
 import { createLiveWatch, followCamera } from './createLiveWatch';
 import styles from './Live.module.css';
 
@@ -18,7 +18,6 @@ export function LiveViewer(props: { room: string; url: string }) {
   const engine = createPaintEngine({
     settings: { debug: () => false, liveTail: () => true, adaptiveQuality: () => true },
     onError: setError,
-    onSelection: () => {},
     // Every viewer tab keeps its own copy, in memory.
     storageName: `live:${props.room}:${crypto.randomUUID().slice(0, 8)}`
   });

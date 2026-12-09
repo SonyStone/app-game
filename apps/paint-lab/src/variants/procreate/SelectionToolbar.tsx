@@ -1,7 +1,7 @@
 import type { SelectionMode } from '@app-game/paint-core/selectionMask';
 import { createSignal, For, Show } from 'solid-js';
-import { maxFeatherRadius, type SelectionTool, type WandSettings } from '@app-game/paint/features/selection/index.ts';
-import { SketchIcon, type SketchIconName } from '@app-game/paint/shared/ui/SketchIcon.tsx';
+import { maxFeatherRadius, type SelectionTool, type WandSettings } from '@app-game/paint/features/selection';
+import { SketchIcon, type SketchIconName } from '@app-game/paint/shared/ui/SketchIcon';
 import styles from './SelectionToolbar.module.css';
 import { Slider } from './Slider';
 

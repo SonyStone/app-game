@@ -1,4 +1,4 @@
-import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSignal.ts';
+import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSignal';
 import type { PanelId } from './StudioPanel';
 
 /**

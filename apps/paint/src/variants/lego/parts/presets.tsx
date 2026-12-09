@@ -1,5 +1,5 @@
 import { createSignal, onSettled, Show } from 'solid-js';
-import { PresetStroke } from '../../../features/brush-library/PresetStroke';
+import { PresetStroke } from '../../../features/brush-library';
 import { SketchIcon } from '../../../shared/ui/SketchIcon';
 import { useGrid } from '../grid';
 import type { LegoServices } from '../LegoServices';
@@ -119,7 +119,7 @@ function presetNeeds(services: LegoServices, frame: PartBinding) {
       return services.presets.modified(id());
     },
     get color() {
-      return services.color.value();
+      return services.properties.get('color.value').read();
     },
     get span() {
       return frame.span;

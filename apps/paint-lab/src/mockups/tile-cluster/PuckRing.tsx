@@ -1,5 +1,5 @@
 import { For, Show } from 'solid-js';
-import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon.tsx';
+import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon';
 import styles from './mockup.module.css';
 import { ringActions, sectorAngles, type RingAction, type RingLayout } from './ringLayout';
 

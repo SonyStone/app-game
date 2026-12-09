@@ -5,10 +5,7 @@ import { defaultBrush } from '@app-game/paint-core/brush';
 import { brushSchema, parseDocument, patch } from '@app-game/paint-core/paintbrush/document';
 import { normalizeStrokeSettings, type StrokeSettings } from '@app-game/paint-core/strokeSettings';
 import { describe, expect, it } from 'vitest';
-import { convertAbr } from '../brush-library/abrPresetDocument';
-import { builtInPresets } from '../brush-library/brushPresets';
-import { roundDocumentText } from '../brush-library/documentSettings';
-import { resolveDocument } from '../brush-library/resolveDocument';
+import { builtInPresets, loadAbrConversion, resolveDocument, roundDocumentText } from '../brush-library';
 import { brushView, type BrushView } from './brushView';
 import {
   brushCategories,
@@ -18,6 +15,8 @@ import {
   type BrushSetting,
   type NumberSetting
 } from './schema';
+
+const { convertAbr } = await loadAbrConversion();
 
 await initAbr();
 

@@ -1,7 +1,7 @@
 import { screenToWorld } from '@app-game/paint-core/camera';
 import { Show } from 'solid-js';
-import type { PaintSession } from '@app-game/paint/features/session/index.ts';
-import { ScrubNumber } from '@app-game/paint/shared/ui/ScrubNumber.tsx';
+import type { PaintSession } from '@app-game/paint/features/session';
+import { ScrubNumber } from '@app-game/paint/shared/ui/ScrubNumber';
 import type { DesktopTool } from './createDesktopTools';
 import styles from './StatusBar.module.css';
 import { angleDegrees } from './viewDrag';
@@ -24,7 +24,11 @@ export function StatusBar(props: { session: PaintSession; tool: DesktopTool }) {
       <span class={styles.hint}>{hints[props.tool]}</span>
       <span class={styles.item} title="Cursor position in document pixels">
         <Show when={position()} fallback="X –  Y –">
-          {(point) => `X ${Math.round(point().x)}  Y ${Math.round(point().y)}`}
+          {(point) => (
+            <>
+              X {Math.round(point().x)}  Y {Math.round(point().y)}
+            </>
+          )}
         </Show>
       </span>
       <span class={styles.item} title="Active layer">

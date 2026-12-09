@@ -4,10 +4,9 @@ import { encodeDocument, snapshotDocument } from '@app-game/paint-core/storage';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createEffect, createSignal, Errored, For, Match, onSettled, Show, Switch, untrack } from 'solid-js';
 import type { PaintVariantProps } from '..';
-import { AbrViewerDialog } from '@app-game/paint/features/abr/index.ts';
-import { maxBrushSize } from '@app-game/paint/features/brush/index.ts';
-import { hexToHsv, hsvToHex, type Hsv } from '@app-game/paint/features/color/hsv.ts';
-import { mergeSimilar } from '@app-game/paint/features/color/mergeSimilar.ts';
+import { AbrViewerDialog } from '@app-game/paint/features/abr';
+import { maxBrushSize } from '@app-game/paint/features/brush';
+import { hexToHsv, hsvToHex, type Hsv, mergeSimilar } from '@app-game/paint/features/color';
 import {
   createPaintSession,
   PaintEditor,
@@ -15,9 +14,9 @@ import {
   SessionNotices,
   StageGuides,
   StageOverlays
-} from '@app-game/paint/features/session/index.ts';
-import { geometricFraction, geometricValue } from '@app-game/paint/shared/sliderScale.ts';
-import { watchTapTargets } from '@app-game/paint/shared/ui/watchTapTargets.ts';
+} from '@app-game/paint/features/session';
+import { geometricFraction, geometricValue } from '@app-game/paint/shared/sliderScale';
+import { watchTapTargets } from '@app-game/paint/shared/ui/watchTapTargets';
 import { Anchored } from './Anchored';
 import { BrushOpacityPopup, BrushSizePopup, type OpacityTarget } from './BrushPopups';
 import { BrushSelector } from './BrushSelector';
@@ -39,7 +38,7 @@ import { creativeTools, editingTools, findTool } from './toolCatalog';
 import { MiniBarButton, ToolMiniBars, type MiniBar } from './ToolMiniBars';
 import { ToolsMenu } from './ToolsMenu';
 import { TopBar, type TopBarMenu } from './TopBar';
-import { formatSize } from '@app-game/paint/shared/numbers.ts';
+import { formatSize } from '@app-game/paint/shared/numbers';
 
 /**
  * The Infinite Painter variant: a close copy of Infinite Painter 7.1 for Android on Paint's engine, after its

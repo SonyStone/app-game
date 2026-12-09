@@ -1,11 +1,11 @@
-import styles from '../brush/BrushPanel.module.css';
+import panelStyles from '../../shared/ui/ToolPanel.module.css';
 import type { FillSettings } from './createFill';
 
 /** Settings of the bucket fill. It fills with the current color, into the active layer. */
 export function FillPanel(props: { settings: FillSettings; onChange: (patch: Partial<FillSettings>) => void }) {
   return (
     <section>
-      <label class={styles.range}>
+      <label class={panelStyles.range}>
         <span>
           Tolerance
           <output>{props.settings.tolerance}</output>
@@ -19,7 +19,7 @@ export function FillPanel(props: { settings: FillSettings; onChange: (patch: Par
           onInput={(event) => props.onChange({ tolerance: event.currentTarget.valueAsNumber })}
         />
       </label>
-      <label class={styles.range}>
+      <label class={panelStyles.range}>
         <span>
           Expand
           <output>{props.settings.expand} px</output>
@@ -33,7 +33,7 @@ export function FillPanel(props: { settings: FillSettings; onChange: (patch: Par
           onInput={(event) => props.onChange({ expand: event.currentTarget.valueAsNumber })}
         />
       </label>
-      <label class={styles.range}>
+      <label class={panelStyles.range}>
         <span>
           Close gaps
           <output>{props.settings.gap ? `${props.settings.gap * 2} px` : 'Off'}</output>
@@ -47,7 +47,7 @@ export function FillPanel(props: { settings: FillSettings; onChange: (patch: Par
           onInput={(event) => props.onChange({ gap: event.currentTarget.valueAsNumber })}
         />
       </label>
-      <label class={styles.range}>
+      <label class={panelStyles.range}>
         <span>
           Opacity
           <output>{Math.round(props.settings.opacity * 100)}%</output>
@@ -61,7 +61,7 @@ export function FillPanel(props: { settings: FillSettings; onChange: (patch: Par
           onInput={(event) => props.onChange({ opacity: event.currentTarget.valueAsNumber / 100 })}
         />
       </label>
-      <label class={styles.check}>
+      <label class={panelStyles.check}>
         <input
           type="checkbox"
           checked={props.settings.antialias}
@@ -69,7 +69,7 @@ export function FillPanel(props: { settings: FillSettings; onChange: (patch: Par
         />
         Smooth edges
       </label>
-      <label class={styles.mixing}>
+      <label class={panelStyles.mixing}>
         Sample
         <select
           aria-label="Fill sample"
@@ -80,7 +80,7 @@ export function FillPanel(props: { settings: FillSettings; onChange: (patch: Par
           <option value="layer">Active layer</option>
         </select>
       </label>
-      <p class={styles.panelNote}>
+      <p class={panelStyles.panelNote}>
         Fills the area of similar color around the click with the current color, into the active layer. Tolerance
         decides how different a color may be; Expand grows the fill under line edges; Close gaps keeps it from leaking
         through openings in the line art up to that wide. The fill stays inside the view.

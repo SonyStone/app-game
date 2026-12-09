@@ -4,8 +4,9 @@ import {
   pixelFrameOverheadBytes,
   pixelRectFits
 } from '../../../scripts/paint-devtools/limits.mjs';
-import type { PaintDebugApi, PaintDebugState } from './paintDebug';
 import { paintDevtoolsSocketPath } from './devtoolsPath';
+import { observePaintBreadcrumbs, recentPaintBreadcrumbs, syncPaintFrameBreadcrumbs } from './paintBreadcrumbs';
+import type { PaintDebugApi, PaintDebugState } from './paintDebug';
 
 /**
  * Forwards DevTools bridge calls to `window.__paintDebug`.
@@ -16,10 +17,12 @@ import { paintDevtoolsSocketPath } from './devtoolsPath';
 const devtoolsMethods = [
   'getState',
   'getTelemetry',
+  'getRenderGraph',
   'waitSettled',
   'getDocumentHash',
   'getLayerTileHashes',
   'readPresentedPixels',
+  'readComposedPixels',
   'readLayerPixels',
   'inspectPixel',
   'getTrace',
@@ -27,15 +30,20 @@ const devtoolsMethods = [
   'clearTrace',
   'synthStroke',
   'replayRecording',
+  'replayIntents',
+  'startIntents',
+  'stopIntents',
+  'exportIntents',
   'injectFault',
   'exportPaintFile',
+  'exportPaintFileWithHash',
   'loadPaintFile',
   'executionMode',
   'listOperators',
+  'listProperties',
+  'setProperty',
   'dispatch'
 ] as const;
-
-type DevtoolsMethod = typeof devtoolsMethods[number];
 
 const allowedMethods = new Set<string>(devtoolsMethods);
 
@@ -60,12 +68,21 @@ export async function answerDevtoolsCall(api: PaintDebugApi | undefined, message
     return undefined;
   }
 
-  if (typeof call.method !== 'string' || !allowedMethods.has(call.method)) {
+  if (typeof call.method !== 'string' || (!allowedMethods.has(call.method) && !legoMethods.has(call.method))) {
     return result(id, false, `${typeof call.method === 'string' ? call.method : 'This method'} is not allowed.`);
   }
 
   if (call.args !== undefined && !Array.isArray(call.args)) {
     return result(id, false, 'Call arguments must be an array.');
+  }
+
+  if (legoMethods.has(call.method)) {
+    const lego = globalThis.__paintLegoDebug;
+    if (!lego) {
+      return result(id, false, 'The LEGO studio is not mounted.', 'unavailable');
+    }
+
+    return callDebugMethod(id, call.method, lego, call.args);
   }
 
   if (!api) {
@@ -80,19 +97,7 @@ export async function answerDevtoolsCall(api: PaintDebugApi | undefined, message
     }
   }
 
-  const method = call.method as DevtoolsMethod;
-  const fn = (api as unknown as Record<DevtoolsMethod, unknown>)[method];
-
-  if (typeof fn !== 'function') {
-    return result(id, false, `${method} is not available on this Paint build.`);
-  }
-
-  try {
-    const value = await (fn as (...args: unknown[]) => unknown).apply(api, call.args ?? []);
-    return result(id, true, toJson(value));
-  } catch (error) {
-    return result(id, false, errorText(error));
-  }
+  return callDebugMethod(id, call.method, api, call.args);
 }
 
 /** How often a dev page checks that `window.__paintDebug` is still installed. */
@@ -100,8 +105,10 @@ export const devtoolsHostPollMs = 100;
 
 /**
  * Connects this document to the Vite dev server once `window.__paintDebug` exists,
- * and drops the socket when that API is removed. Routes without a Paint debug host,
- * including the parts showcase, never register a tab.
+ * and drops the socket when that API is removed. Per-frame breadcrumbs stay off until the dev server reports a
+ * DevTools client reading this tab (`bridge.clients`: a client that called this tab recently), so an idle dev tab, or
+ * one no client addressed, runs the production frame path. Routes without a Paint debug host, including the parts
+ * showcase, never register a tab.
  *
  * The session id lives on this document's connector. A window opened from this one
  * does not inherit it, so the two tabs do not evict each other. A hot reload of this
@@ -113,6 +120,9 @@ export function connectPaintDevtools() {
   host.paintDevtoolsConnector?.stop();
 
   let socket: WebSocket | undefined;
+  let registered: WebSocket | undefined;
+  /** DevTools clients the dev server reports as reading this tab; per-frame diagnostics run only while one does. */
+  let clients = 0;
   let generation = 0;
   let attempt = 0;
   let stopped = false;
@@ -121,12 +131,9 @@ export function connectPaintDevtools() {
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   let watchTimer: ReturnType<typeof setInterval> | undefined;
 
-  const onVisible = () => {
-    if (document.visibilityState === 'visible') {
-      announce();
-    }
-  };
-  const onFocus = () => announce();
+  const onMetadataChange = () => announce();
+  const stopBreadcrumbs = observePaintBreadcrumbs((events) => forwardBreadcrumbs(events));
+  let lastAnnouncement = 0;
 
   const stop = () => {
     stopped = true;
@@ -144,8 +151,10 @@ export function connectPaintDevtools() {
     }
 
     unlisten();
+    stopBreadcrumbs();
     socket?.close();
     socket = undefined;
+    setRegistered(undefined);
   };
 
   host.paintDevtoolsConnector = { stop, sessionId };
@@ -179,8 +188,7 @@ export function connectPaintDevtools() {
       send(opened, {
         type: 'tab.hello',
         sessionId,
-        url: location.href,
-        title: document.title
+        ...metadata()
       });
     });
     opened.addEventListener('message', (event) => {
@@ -199,16 +207,43 @@ export function connectPaintDevtools() {
         return;
       }
 
+      setRegistered(undefined);
       scheduleReconnect();
     });
   }
 
   function announce() {
-    if (!socket || socket.readyState !== WebSocket.OPEN) {
+    if (!registered) {
       return;
     }
 
-    send(socket, { type: 'tab.active', url: location.href, title: document.title });
+    lastAnnouncement = Date.now();
+    send(registered, { type: 'tab.active', ...metadata() });
+  }
+
+  function metadata() {
+    return {
+      url: location.href.slice(0, 2_000),
+      title: document.title.slice(0, 500),
+      visibility: document.visibilityState,
+      executionMode: window.__paintDebug?.executionMode?.()
+    };
+  }
+
+  function forwardBreadcrumbs(events: ReturnType<typeof recentPaintBreadcrumbs>) {
+    if (registered && events.length && (registered.bufferedAmount ?? 0) < 1024 * 1024) {
+      send(registered, { type: 'tab.breadcrumbs', timeOrigin: performance.timeOrigin, events });
+    }
+  }
+
+  function setRegistered(socket: WebSocket | undefined, attached = 0) {
+    registered = socket;
+    clients = socket ? attached : 0;
+    syncFrameBreadcrumbs();
+  }
+
+  function syncFrameBreadcrumbs() {
+    syncPaintFrameBreadcrumbs(registered !== undefined && clients > 0);
   }
 
   async function respond(opened: WebSocket, data: unknown) {
@@ -220,8 +255,26 @@ export function connectPaintDevtools() {
       return;
     }
 
-    if (message && typeof message === 'object' && !Array.isArray(message) && (message as { type?: unknown }).type === 'bridge.registered') {
+    if (stopped || socket !== opened || opened.readyState !== WebSocket.OPEN) {
+      return;
+    }
+
+    const type = message && typeof message === 'object' && !Array.isArray(message) ? (message as { type?: unknown }).type : undefined;
+
+    if (type === 'bridge.registered') {
       attempt = 0;
+      setRegistered(opened, readClients(message));
+      lastAnnouncement = Date.now();
+      forwardBreadcrumbs(recentPaintBreadcrumbs());
+      return;
+    }
+
+    if (type === 'bridge.clients') {
+      if (registered === opened) {
+        clients = readClients(message);
+        syncFrameBreadcrumbs();
+      }
+
       return;
     }
 
@@ -256,6 +309,7 @@ export function connectPaintDevtools() {
       return;
     }
 
+    syncFrameBreadcrumbs();
     const present = window.__paintDebug != null;
 
     if (present && !linked) {
@@ -278,6 +332,11 @@ export function connectPaintDevtools() {
       unlisten();
       socket?.close();
       socket = undefined;
+      setRegistered(undefined);
+    }
+
+    if (present && Date.now() - lastAnnouncement >= 5_000) {
+      announce();
     }
   }
 
@@ -287,8 +346,8 @@ export function connectPaintDevtools() {
     }
 
     listening = true;
-    document.addEventListener('visibilitychange', onVisible);
-    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onMetadataChange);
+    window.addEventListener('focus', onMetadataChange);
   }
 
   function unlisten() {
@@ -297,8 +356,29 @@ export function connectPaintDevtools() {
     }
 
     listening = false;
-    document.removeEventListener('visibilitychange', onVisible);
-    window.removeEventListener('focus', onFocus);
+    document.removeEventListener('visibilitychange', onMetadataChange);
+    window.removeEventListener('focus', onMetadataChange);
+  }
+}
+
+function readClients(message: unknown) {
+  const { clients } = message as { clients?: unknown };
+  return typeof clients === 'number' && clients > 0 ? clients : 0;
+}
+
+const legoMethods = new Set(['getUiState', 'hitTest', 'act']);
+
+async function callDebugMethod(id: string, method: string, api: object, args: unknown[] = []) {
+  const fn: unknown = Reflect.get(api, method);
+  if (typeof fn !== 'function') {
+    return result(id, false, `${method} is not available on this Paint build.`);
+  }
+
+  try {
+    const value: unknown = await Reflect.apply(fn, api, args);
+    return result(id, true, toJson(value));
+  } catch (error) {
+    return result(id, false, errorText(error));
   }
 }
 
@@ -402,12 +482,12 @@ async function textData(data: unknown) {
   return String(data);
 }
 
-function result(id: string, ok: boolean, payload: unknown) {
+function result(id: string, ok: boolean, payload: unknown, code?: 'unavailable') {
   if (ok) {
     return JSON.stringify({ type: 'tab.result', id, ok: true, result: payload });
   }
 
-  return JSON.stringify({ type: 'tab.result', id, ok: false, error: payload });
+  return JSON.stringify({ type: 'tab.result', id, ok: false, error: payload, code });
 }
 
 function toJson(value: unknown): unknown {

@@ -25,23 +25,27 @@ type StorageDependencies = {
 
 /** Owns the storage lease, checkpoint versions and the autosave, view and collection clocks. */
 export function createStorageService(
-  { document, post, enqueue, background, onCleanup, transactions }: Pick<RuntimeContext,
-    'document' | 'post' | 'enqueue' | 'background' | 'onCleanup' | 'transactions'>,
+  { document, post, enqueue, background, onCleanup, transactions, clock }: Pick<RuntimeContext,
+    'document' | 'post' | 'enqueue' | 'background' | 'onCleanup' | 'transactions' | 'clock'>,
   deps: StorageDependencies
 ) {
   const { status, scheduleDraw } = deps;
+  const { lifecycle } = transactions;
   let tileStore: PaintStorage | undefined;
+  let memoryStorage = false;
   let storageLock: StorageLock | undefined;
   let stopped = false;
+  let leaseLost = false;
   let importing = false;
   let saved = true;
   let saveVersion = 0;
   let savedVersion = 0;
   let pendingSaves = 0;
-  let saveTimer: ReturnType<typeof setTimeout> | undefined;
-  let viewTimer: ReturnType<typeof setTimeout> | undefined;
-  let collectTimer: ReturnType<typeof setTimeout> | undefined;
-  let folderTimer: ReturnType<typeof setInterval> | undefined;
+  let saveTimer: ReturnType<typeof clock.setTimeout> | undefined;
+  let viewTimer: ReturnType<typeof clock.setTimeout> | undefined;
+  let collectTimer: ReturnType<typeof clock.setTimeout> | undefined;
+  type FolderPoll = { timer?: ReturnType<typeof clock.setTimeout> };
+  let folderPoll: FolderPoll | undefined;
   const pendingWrites = paintDebugEnabled ? new Set<Promise<void>>() : undefined;
 
   onCleanup(stop);
@@ -58,7 +62,7 @@ export function createStorageService(
     open, releaseLock, checkpoint, saveCommand, save, clearScheduledSave, changed, markUnsaved, viewChanged,
     beginImport, endImport, scheduleSave, pauseCollect, scheduleCollect, stage, loadTile, folder,
     /** The initial checkpoint bypasses autosave state and follows renderer preparation. */
-    writeInitialCheckpoint: () => requireStore().save(deps.snapshot()),
+    writeInitialCheckpoint: () => writeCheckpoint(requireStore(), deps.snapshot(), document.revision, saveVersion),
     ...(paintDebugEnabled ? {
       debugWrites: {
         idle: () => Promise.all(pendingWrites ?? []),
@@ -87,7 +91,9 @@ export function createStorageService(
       takeOver: command.takeOver ?? false,
       onLost() {
         // Another engine has the drawing now; this one stops writing it.
+        leaseLost = true;
         stop();
+        lifecycle?.loseLease();
         post({ type: 'storage-lock', state: 'lost' });
       }
     });
@@ -97,7 +103,9 @@ export function createStorageService(
     }
 
     const lock = storageLock;
-    tileStore = lockedStorage(await deps.openStorage(name), lock.held);
+    const opened = await deps.openStorage(name);
+    memoryStorage = opened.durability === 'memory';
+    tileStore = lockedStorage(opened, lock.held);
     return { previous: await tileStore.load() };
   }
 
@@ -157,21 +165,21 @@ export function createStorageService(
   }
 
   function pauseCollect() {
-    clearTimeout(collectTimer);
+    clock.clearTimeout(collectTimer);
   }
 
   function clearScheduledSave() {
-    clearTimeout(saveTimer);
+    clock.clearTimeout(saveTimer);
   }
 
   function stop() {
     stopped = true;
     clearScheduledSave();
-    clearTimeout(viewTimer);
+    clock.clearTimeout(viewTimer);
     viewTimer = undefined;
     pauseCollect();
-    clearInterval(folderTimer);
-    folderTimer = undefined;
+    clock.clearTimeout(folderPoll?.timer);
+    folderPoll = undefined;
   }
 
   /** Captures pixels of a large edit, flushing about every 8 MiB to bound retained RAM. */
@@ -241,17 +249,12 @@ export function createStorageService(
 
     const store = requireStore();
     const version = saveVersion;
+    const revision = document.revision;
     document.persist(store.capture);
     pendingSaves++;
     status();
     try {
-      const snapshot = deps.snapshot();
-      const checkpointHandoff = await handoff?.();
-      if (stopped) {
-        return;
-      }
-
-      await store.save(snapshot, checkpointHandoff);
+      await writeCheckpoint(store, deps.snapshot(), revision, version, handoff);
       if (stopped) {
         return;
       }
@@ -272,6 +275,30 @@ export function createStorageService(
     }
   }
 
+  /** Reports only the checkpoint that was passed to storage, even if a later edit lands while it writes. */
+  async function writeCheckpoint(
+    store: PaintStorage,
+    snapshot: ReturnType<typeof snapshotDocument>,
+    revision: number,
+    version: number,
+    handoff?: () => Promise<EngineHandoff>
+  ) {
+    const complete = lifecycle?.captureSave(revision, version);
+    try {
+      const checkpointHandoff = handoff ? await handoff() : undefined;
+      if (stopped) {
+        complete?.(leaseLost ? 'lease-lost' : 'closed');
+        return;
+      }
+
+      await store.save(snapshot, checkpointHandoff);
+    } catch (error) {
+      complete?.(leaseLost ? 'lease-lost' : 'failed');
+      throw error;
+    }
+    complete?.(leaseLost ? 'lease-lost' : memoryStorage ? 'memory' : undefined);
+  }
+
   /** While the drawing's folder is being written, reports its progress every second, and once more when done. */
   function reportFolder() {
     if (stopped) {
@@ -279,22 +306,30 @@ export function createStorageService(
     }
 
     const folder = requireStore().folder;
-    if (!folder?.status()?.writing || folderTimer) {
+    if (!folder?.status()?.writing || folderPoll) {
       return;
     }
 
-    const timer = setInterval(status, 1000);
-    folderTimer = timer;
+    const poll: FolderPoll = {};
+    folderPoll = poll;
+    poll.timer = clock.setTimeout(tick, 1000);
     void folder.idle().then(() => {
       // Disposal and lease loss clear the timer; a stopped runtime posts no more state.
-      if (folderTimer !== timer) {
+      if (folderPoll !== poll) {
         return;
       }
 
-      clearInterval(timer);
-      folderTimer = undefined;
+      clock.clearTimeout(poll.timer);
+      folderPoll = undefined;
       status();
     });
+
+    function tick() {
+      if (folderPoll === poll) {
+        poll.timer = clock.setTimeout(tick, 1000);
+        status();
+      }
+    }
   }
 
   /** Collects unreachable tile versions after edits settle; strokes, imports and selection edits postpone it. */
@@ -304,8 +339,8 @@ export function createStorageService(
       return;
     }
 
-    clearTimeout(collectTimer);
-    collectTimer = setTimeout(() => {
+    clock.clearTimeout(collectTimer);
+    collectTimer = clock.setTimeout(() => {
       if (!deps.isDrawing() && !importing && !deps.isEditingSelection()) {
         trackWrite(background(() => store.collect(liveTiles)));
       }
@@ -318,8 +353,8 @@ export function createStorageService(
       return;
     }
 
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => {
+    clock.clearTimeout(saveTimer);
+    saveTimer = clock.setTimeout(() => {
       enqueue(async () => {
         if (!saved) {
           trackWrite(background(save));
@@ -334,8 +369,8 @@ export function createStorageService(
       return;
     }
 
-    clearTimeout(viewTimer);
-    const timer = setTimeout(() => {
+    clock.clearTimeout(viewTimer);
+    const timer = clock.setTimeout(() => {
       enqueue(async () => {
         if (viewTimer === timer && tileStore) {
           trackWrite(background(saveView));
@@ -347,7 +382,7 @@ export function createStorageService(
 
   /** Starts the write for the latest camera and invalidates the queued debounce callback. */
   async function saveView() {
-    clearTimeout(viewTimer);
+    clock.clearTimeout(viewTimer);
     viewTimer = undefined;
     if (!stopped) {
       await requireStore().saveView(deps.camera());

@@ -1,5 +1,11 @@
 import { TILE_SIZE } from './brush';
 
+/** Parses a document tile key into column and row. */
+export function tileCoordinates(key: string): [number, number] {
+  const [x, y] = key.split(',').map(Number);
+  return [x!, y!];
+}
+
 /** Losslessly stores runs of empty RGBA pixels. Dense tiles keep their original bytes.
  * Packed tiles are shorter than TILE_BYTES; GPU uploads always use unpackTile().
  * Tiles are immutable, so packing an array this module already produced returns it without scanning again.

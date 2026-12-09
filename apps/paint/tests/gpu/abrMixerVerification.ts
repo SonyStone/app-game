@@ -3,7 +3,7 @@ import { createBrushResources } from '@app-game/abr-paint/resources';
 import { initAbr, percent, pixels as px } from '@app-game/abr-parser';
 import { defaultBrush, type Sample } from '@app-game/paint-core/brush';
 import { abrBrush } from '@app-game/paint-core/composition/abrBrushEngine';
-import { createResourceSession } from '@app-game/paint-core/composition/resourceSession';
+import { createResourceSession } from '@app-game/paint-core/testing/composition/resourceSession';
 import { createDocument } from '@app-game/paint-core/document';
 import { createPaintRenderer } from '@app-game/paint-core/gpu/renderer';
 import { createRawProcessor } from '@app-game/paint-core/strokeProcessors';

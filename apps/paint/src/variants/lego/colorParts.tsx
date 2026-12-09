@@ -12,9 +12,8 @@ import {
   WheelDisk,
   type Harmony
 } from '../../features/color-wheel';
-import wheelStyles from '../../features/color-wheel/ColorWheel.module.css';
-import { ColorDisc } from '../../features/color/ColorDisc';
-import { hexToHsv, hsvToHex, luminance, type Hsv } from '../../features/color/hsv';
+import guideStyles from '../../shared/ui/PickerGuides.module.css';
+import { ColorDisc, hexToHsv, type Hsv, hsvToHex, luminance } from '../../features/color';
 import { CoolorusWheel } from '../../features/coolorus-wheel';
 import { HueTriangle } from '../../features/hue-triangle';
 import { PickerScale } from '../../shared/ui/createPickerPixels';
@@ -350,7 +349,7 @@ function GuideField(props: { span: Span; caption: string; choice: string; glyph:
 
   return (
     <div
-      class={[wheelStyles.guides, styles.wheelField]}
+      class={[guideStyles.guides, styles.wheelField]}
       data-captioned={captioned() && !pictured() ? '' : undefined}
       data-pictured={pictured() ? '' : undefined}
     >

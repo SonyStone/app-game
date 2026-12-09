@@ -1,12 +1,17 @@
 // @vitest-environment jsdom
-import type { EditReceipt } from '@app-game/paint-core/protocol';
+import { createBrushResources } from '@app-game/abr-paint/resources';
+import { createMemoryStorage } from '@app-game/paint-core/composition/memoryStorage';
+import { createDocument, TILE_BYTES } from '@app-game/paint-core/document';
+import { createPaintRuntime } from '@app-game/paint-core/paintRuntime';
+import { encodePaintInput, type EditReceipt, type PaintEvent, type PaintRuntimeCommand } from '@app-game/paint-core/protocol';
 import { render } from '@solidjs/web';
-import { ok } from 'neverthrow';
+import { err, ok } from 'neverthrow';
 import { createSignal, flush } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { PaintEngine } from '../engine';
+import { createRendererDouble } from '../../../../../packages/paint-core/tests/fixtures/rendererDouble';
+import { engineError } from '../../shared/errors';
 import { createLocalUndo } from './createLocalUndo';
-import type { LocalUndoCommand, LocalUndoReply } from './localUndoEdit';
+import { localUndoEdit, type LocalUndoCommand, type LocalUndoReply } from './localUndoEdit';
 
 let dispose: (() => void) | undefined;
 afterEach(() => {
@@ -87,6 +92,98 @@ it('drops a queued tap when a rollback arrives while the first reply is pending'
   expect(sent()).toHaveLength(1);
   expect(localUndo.open()).toBe(false);
   expect(localUndo.shown()).toBeUndefined();
+});
+
+it('uses real runtime acceptance to close a Local Undo preview before its caller processes the reply', async () => {
+  const drawing = createDocument();
+  drawing.commit([{ layerId: drawing.activeId, key: '0,0', before: undefined, after: new Uint8Array(TILE_BYTES).fill(255) }]);
+  const host = document.body.appendChild(document.createElement('div'));
+  const canvas = host.appendChild(document.createElement('canvas'));
+  const onError = vi.fn();
+  const accepted = vi.fn();
+  const received = vi.fn();
+  let localUndo!: ReturnType<typeof createLocalUndo>;
+  let acceptPreview: ((opId: number) => void) | undefined;
+  let reply: ((result: Extract<PaintEvent, { type: 'edited' }>['result']) => void) | undefined;
+  let receipt: ((receipt: EditReceipt) => void) | undefined;
+  let ready = false;
+  let seq = 0;
+  let replyOpId: number | undefined;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const runtime = createPaintRuntime(() => {}, () => {}, {
+    document: () => drawing,
+    renderer: async () => createRendererDouble(),
+    storage: createMemoryStorage(),
+    resources: createBrushResources,
+    engines: {}, processors: {}, features: [], edits: [localUndoEdit],
+    selectEngine: () => 'none', selectProcessor: () => 'none'
+  }, {
+    postEnvelope({ payload }) {
+      if (payload.type === 'ready') {
+        ready = true;
+      } else if (payload.type === 'receipt' && 'receipt' in payload) {
+        receipt?.(payload.receipt);
+      } else if (payload.type === 'receipt' && payload.lifecycle.milestone === 'accepted' &&
+          payload.lifecycle.preview && payload.lifecycle.requestId !== undefined) {
+        accepted(payload.lifecycle.opId);
+        acceptPreview?.(payload.lifecycle.opId);
+      } else if (payload.type === 'edited') {
+        replyOpId = payload.previewOpId;
+        received(payload.result);
+        reply?.(payload.result);
+      }
+    }
+  });
+  const send = (command: PaintRuntimeCommand) => runtime.receive(encodePaintInput(command, 1, ++seq));
+  const engineSession = {};
+  dispose = render(() => {
+    localUndo = createLocalUndo({
+      active: () => true,
+      canStart: () => true,
+      engineSession: () => engineSession,
+      onReceipt(listener) {
+        receipt = listener;
+        return () => { receipt = undefined; };
+      },
+      onError,
+      async run(command, onPreviewAccepted) {
+        acceptPreview = onPreviewAccepted;
+        const result = await new Promise<Extract<PaintEvent, { type: 'edited' }>['result']>((resolve) => {
+          reply = resolve;
+          send({ ...command, requestId: 'local-undo' });
+        });
+        await held;
+        return Object.assign(result.ok ? ok(result.value) : err(engineError('failed', result.error)), { previewOpId: replyOpId });
+      }
+    });
+    return <div />;
+  }, host);
+
+  try {
+    send({ type: 'init', canvas, size: { width: 64, height: 64 }, dpr: 1 });
+    await vi.waitFor(() => expect(ready).toBe(true));
+    localUndo.update({ mode: 'tap' });
+    localUndo.canvasAction.run({ x: 5, y: 5 }, contact);
+    await vi.waitFor(() => expect(received).toHaveBeenCalledOnce());
+    expect(accepted).toHaveBeenCalledExactlyOnceWith(replyOpId);
+    expect(accepted.mock.invocationCallOrder[0]).toBeLessThan(received.mock.invocationCallOrder[0]!);
+    flush();
+    expect(localUndo.open()).toBe(true);
+
+    send({ type: 'layer', action: { type: 'select', id: drawing.activeId } });
+    await vi.waitFor(() => {
+      flush();
+      expect(localUndo.open()).toBe(false);
+    });
+    release();
+    await settle();
+    expect(localUndo.shown()).toBeUndefined();
+    expect(onError).not.toHaveBeenCalled();
+  } finally {
+    release();
+    await runtime.terminate();
+  }
 });
 
 it('drops queued taps and late replies after closing a known preview', async () => {
@@ -188,14 +285,14 @@ it('clears the old session when the engine is replaced at the same revision', as
 /** Mounts Local Undo with RPC replies and independent receipts, without publishing any engine state. */
 function mount(deferFinishReceipt = false) {
   const [active, setActive] = createSignal(true);
-  const [engineSession, setEngineSession] = createSignal<ReturnType<PaintEngine['session']>>({ mode: 'worker' });
+  const [engineSession, setEngineSession] = createSignal<object>({ mode: 'worker' });
   let nextOpId = 1;
   let activeOpId: number | undefined;
   let receive: ((receipt: EditReceipt) => void) | undefined;
   let heldReply: Promise<void> | undefined;
   let heldReceipt: EditReceipt | undefined;
   const commands: LocalUndoCommand[] = [];
-  const run = vi.fn<PaintEngine['runEdit']>(async (command) => {
+  const run = vi.fn<Parameters<typeof createLocalUndo>[0]['run']>(async (command, acceptPreview) => {
     const sent = command.command as LocalUndoCommand;
     commands.push(sent);
     if (sent.type === 'apply' || sent.type === 'cancel') {
@@ -210,7 +307,11 @@ function mount(deferFinishReceipt = false) {
       return ok(undefined);
     }
 
-    const opId = (activeOpId ??= nextOpId++);
+    if (activeOpId === undefined) {
+      activeOpId = nextOpId++;
+      acceptPreview(activeOpId);
+    }
+    const opId = activeOpId;
     const reply: LocalUndoReply = {
       kind: 'region',
       depth: sent.type === 'depth' ? sent.depth : 1,

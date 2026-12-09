@@ -1,7 +1,7 @@
 import type { Brush } from '@app-game/paint-core/brush';
 import type { Point } from '@app-game/paint-core/camera';
 import { createSignal, type Accessor } from 'solid-js';
-import { maxBrushSize } from './createBrushTools';
+import { maxBrushSize } from '../brush-library';
 
 /**
  * Adjusts the brush by dragging on the canvas with Ctrl+Alt (Cmd+Option on a Mac also works), as in Photoshop:

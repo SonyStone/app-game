@@ -4,14 +4,11 @@ import { identityPressureCurve, samePressureCurve } from '@app-game/paint-core/p
 import { PressureCalibration } from '@app-game/pressure-calibration';
 import type { JSX } from '@solidjs/web';
 import { createEffect, createMemo, createSignal, Show, untrack } from 'solid-js';
-import { BrushStudio } from '../brush-editor';
-import { BrushStrokePreview, previewPaper } from '../brush-editor/BrushStrokePreview';
-import { DrawingPad } from '../brush-editor/DrawingPad';
-import { newPresetName } from '../brush-library/newPresetName';
+import { BrushStrokePreview, BrushStudio, DrawingPad, previewPaper } from '../brush-editor';
+import { newPresetName } from '../brush-library';
 import { PenPressurePane, penPressureStatus } from '../pressure-calibration';
-import type { PaintSession } from '../session';
 import styles from './BrushStudioDialog.module.css';
-import type { createBrushSettingsEditor } from './createBrushSettingsEditor';
+import type { BrushStudioSession, createBrushSettingsEditor } from './createBrushSettingsEditor';
 
 /** The brush settings editor a studio edits through; see `createBrushSettingsEditor`. */
 type BrushSettingsEditor = ReturnType<typeof createBrushSettingsEditor>;
@@ -35,7 +32,7 @@ type BrushSettingsEditor = ReturnType<typeof createBrushSettingsEditor>;
  * was when Cancel would have returned to it. A failure shows in the error line and changes nothing.
  *
  * Cancel returns to the brush and its document as they were when the dialog mounted or, after that, when another
- * preset was chosen, as by "Save as new" (`editor.checkpoint`), and
+ * preset was chosen, as by "Save as new", or the preset was reset (`editor.checkpoint`), and
  * the pen's curve to what it was when the dialog mounted, and then calls `onClose`, as Done does, which keeps both. Escape closes it too, keeping the changes, unless a control inside used the key,
  * as a menu or a typed number does. While it is open the page behind it is inert, and no key or pointer event in it
  * reaches the page's listeners on the document or the window, so the drawing's shortcuts and gestures stay idle.
@@ -44,7 +41,7 @@ type BrushSettingsEditor = ReturnType<typeof createBrushSettingsEditor>;
  * out, taking no presses, and comes back as it was once `away` ends; it stays open throughout, keeping its state.
  */
 export function BrushStudioDialog(props: {
-  session: PaintSession;
+  session: BrushStudioSession;
   editor: BrushSettingsEditor;
   /** The host's rows for number settings; see `BrushStudio`. */
   hostRow?: Parameters<typeof BrushStudio>[0]['hostRow'];
@@ -96,9 +93,10 @@ export function BrushStudioDialog(props: {
       library.presets().map(({ name }) => name)
     )
   );
-  // Taken when the dialog opens and again whenever another preset is chosen; edits of the brush keep it.
+  // Taken when the dialog opens and again whenever the selection changes (another preset chosen, or this one chosen
+  // again or reset); edits of the brush keep it.
   const baseline = createMemo(() => {
-    preset();
+    tools.selection();
     return untrack(editor.checkpoint);
   });
   const { images, error: imagesError } = createPresetImages(session, preset);
@@ -247,7 +245,11 @@ export function BrushStudioDialog(props: {
  * chosen preset's saved images and the images of `editor`'s latest ABR edit, its pressures through the pen's
  * pressure curve, so editing the curve changes the sample too.
  */
-export function SessionStrokePreview(props: { session: PaintSession; editor: BrushSettingsEditor; height: number }) {
+export function SessionStrokePreview(props: {
+  session: Pick<BrushStudioSession, 'brush' | 'pressureCalibration' | 'library' | 'tools'>;
+  editor: BrushSettingsEditor;
+  height: number;
+}) {
   const { session, editor } = props;
 
   return (
@@ -278,7 +280,7 @@ export function SessionStrokePreview(props: { session: PaintSession; editor: Bru
  * is chosen; empty until they arrive. A late answer for a preset no longer chosen is dropped. `error` tells why the
  * latest load failed, or is empty.
  */
-function createPresetImages(session: PaintSession, preset: () => string) {
+function createPresetImages(session: Pick<BrushStudioSession, 'library'>, preset: () => string) {
   const [loaded, setLoaded] = createSignal<{ preset: string; resources: readonly BrushResource[] }>();
   const [error, setError] = createSignal('');
   createEffect(preset, (id) => {

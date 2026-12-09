@@ -42,8 +42,9 @@ try {
     const { paintDisk } = await import('/src/features/color-wheel/paintDisk.ts');
     const { paintDisc } = await import('/src/shared/ui/colorDisc.ts');
     const { paintTriangle } = await import('/src/features/hue-triangle/paintTriangle.ts');
-    const { referenceDisk, referenceDisc, referenceTriangle } =
-      await import('/src/features/color-wheel/testing/referencePickers.ts');
+    const { referenceDisk } = await import('/src/features/color-wheel/testing/referenceDisk.ts');
+    const { referenceDisc } = await import('/src/shared/ui/testing/referenceDisc.ts');
+    const { referenceTriangle } = await import('/src/features/hue-triangle/testing/referenceTriangle.ts');
     const { rgbToRybHue } = await import('/src/features/coolorus-wheel/coolorusColor.ts');
     const results = [];
     function measure(kind, version, size, paint, cells) {

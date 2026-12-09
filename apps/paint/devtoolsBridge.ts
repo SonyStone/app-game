@@ -31,8 +31,14 @@ const protocolToken = /^[!#$%&'*+\-.0-9A-Z^_`|a-z~]+$/;
  * loopback tab: `adb reverse tcp:<port> tcp:<port>`, then open
  * `http://localhost:<port>` on the device. Rejected upgrades get HTTP 401 or
  * 403 before the WebSocket handshake. A socket's role is fixed at upgrade time.
+ *
+ * The bridge pings each MCP client socket every {@link clientPingMs} and terminates one that missed
+ * {@link clientMissedPongs} pongs in a row, so a hung or suspended MCP process releases its attachment. `ws`
+ * answers protocol-level pings automatically; tab sockets are not pinged.
  */
-export function devtoolsBridge(): Plugin {
+export function devtoolsBridge(options: { clientPingMs?: number } = {}): Plugin {
+  const pingMs = options.clientPingMs ?? clientPingMs;
+
   return {
     name: 'paint-devtools-bridge',
     apply: 'serve',
@@ -118,6 +124,10 @@ export function devtoolsBridge(): Plugin {
           ws.on('error', () => router.disconnect(peer));
           ws.on('message', (data) => router.receive(peer, frameText(data)));
           ws.on('close', () => router.disconnect(peer));
+
+          if (decision.role === 'client') {
+            watchClientLiveness(ws, pingMs);
+          }
         });
       };
 
@@ -151,6 +161,31 @@ export function devtoolsBridge(): Plugin {
       server.config.logger.info(`Paint DevTools WebSocket listening on ${paintDevtoolsSocketPath}`);
     }
   };
+}
+
+/** Ping interval for MCP client sockets. */
+export const clientPingMs = 15_000;
+
+/** Consecutive unanswered pings after which a client socket is dropped. */
+export const clientMissedPongs = 2;
+
+/** Pings `ws` every `intervalMs` and terminates it once {@link clientMissedPongs} pings in a row went unanswered. */
+function watchClientLiveness(ws: WebSocket, intervalMs: number) {
+  let missed = 0;
+  ws.on('pong', () => {
+    missed = 0;
+  });
+  const timer = setInterval(() => {
+    if (missed >= clientMissedPongs) {
+      ws.terminate();
+      return;
+    }
+
+    missed += 1;
+    ws.ping();
+  }, intervalMs);
+  timer.unref();
+  ws.on('close', () => clearInterval(timer));
 }
 
 function selectProtocol(protocols: Set<string>, token: string) {

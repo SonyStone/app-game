@@ -1,12 +1,11 @@
 import { createEffect, createSignal, For, untrack } from 'solid-js';
-import { createRecentColors } from '@app-game/paint/features/color/createRecentColors.ts';
-import { hexToHsv, hsvToHex, type Hsv } from '@app-game/paint/features/color/hsv.ts';
+import { createRecentColors, hexToHsv, hsvToHex, type Hsv } from '@app-game/paint/features/color';
 import css from './cluster.module.css';
 import styles from './ColorCard.module.css';
 import { TapButton } from './controls';
-import { discColor, discPoint, paintDisc } from '@app-game/paint/shared/ui/colorDisc.ts';
+import { discColor, discPoint, paintDisc } from '@app-game/paint/shared/ui/colorDisc';
 import { placed, type Box } from './layout';
-import { pressHandlers, type Press } from '@app-game/paint/shared/ui/pressHandlers.ts';
+import { pressHandlers, type Press } from '@app-game/paint/shared/ui/pressHandlers';
 
 /**
  * Procreate's Colors popover in Disc mode, on the brush colors: a hue ring around a saturation-and-brightness disc

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
-import { createPaintBridge, devServerUnreachable, noPaintTab } from './bridgeClient.mjs';
+import { createPaintBridge, DevtoolsBridgeError, devServerUnreachable, noPaintTab } from './bridgeClient.mjs';
 import { devtoolsCredentialPath, readDevtoolsToken, removeDevtoolsCredential, writeDevtoolsCredential } from './credential.mjs';
 import { createFrameDecoder, encodeFrame } from './frames.mjs';
 import {
@@ -47,6 +47,8 @@ test('initialize, tools/list, and ping', async () => {
   assert.deepEqual(names, [
     'paint_state',
     'paint_list_operators',
+    'paint_properties',
+    'paint_set_property',
     'paint_dispatch',
     'paint_wait_settled',
     'paint_document_hash',
@@ -54,7 +56,24 @@ test('initialize, tools/list, and ping', async () => {
     'paint_synth_stroke',
     'paint_inspect_pixel',
     'paint_trace',
-    'paint_replay'
+    'paint_replay',
+    'paint_sessions',
+    'paint_telemetry',
+    'paint_layer_tile_hashes',
+    'paint_read_composed',
+    'paint_last_receipt',
+    'paint_inject_fault',
+    'paint_start_intents',
+    'paint_export_intents',
+    'paint_export_file',
+    'paint_load_file',
+    'paint_execution_mode',
+    'paint_screenshot',
+    'paint_visual_diff',
+    'paint_render_graph',
+    'paint_ui_state',
+    'paint_ui_hit_test',
+    'paint_ui_act'
   ]);
 
   for (const tool of listed.result.tools) {
@@ -62,15 +81,53 @@ test('initialize, tools/list, and ping', async () => {
     assert.ok(tool.inputSchema && typeof tool.inputSchema === 'object');
     assert.equal(tool.inputSchema.$schema, undefined);
     assert.equal(tool.inputSchema.type, 'object', tool.name);
+    assert.equal(tool.inputSchema.properties.sessionId.type, 'string', tool.name);
   }
 
   const dispatch = listed.result.tools.find((tool) => tool.name === 'paint_dispatch');
   assert.equal(dispatch.inputSchema.type, 'object');
   assert.equal(dispatch.inputSchema.additionalProperties, false);
   assert.deepEqual(dispatch.inputSchema.required, ['id']);
+  const setProperty = listed.result.tools.find((tool) => tool.name === 'paint_set_property');
+  assert.deepEqual(setProperty.inputSchema.required, ['key', 'value']);
   const pixels = listed.result.tools.find((tool) => tool.name === 'paint_read_pixels');
   assert.match(JSON.stringify(pixels.inputSchema), /presented/);
   assert.match(JSON.stringify(pixels.inputSchema), /layerId/);
+});
+
+test('routes supported queries and faults to the selected tab and validates capture arguments', async () => {
+  const session = createMcpSession({
+    async invoke(method, args, timeoutMs, sessionId) {
+      return { method, args, timeoutMs, sessionId };
+    }
+  });
+  await session.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: initParams('2024-11-05') });
+  const call = (name, args = {}) => session.handle({
+    jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: { ...args, sessionId: 'tab-a' } }
+  });
+  const rect = { x: 15, y: 20, width: 6, height: 7 };
+  for (const [tool, method, args, forwarded] of [
+    ['sessions', 'sessions', {}, []],
+    ['properties', 'listProperties', {}, []],
+    ['properties', 'listProperties', { layerId: 'layer-1', keys: ['layer[layer-1].opacity'] },
+      [{ layerId: 'layer-1', keys: ['layer[layer-1].opacity'] }]],
+    ['set_property', 'setProperty', { key: 'layer[layer-1].opacity', value: 0.5 }, ['layer[layer-1].opacity', 0.5]],
+    ['telemetry', 'getTelemetry', {}, []],
+    ['layer_tile_hashes', 'getLayerTileHashes', {}, []],
+    ['read_composed', 'readComposedPixels', { rect }, [rect]],
+    ['last_receipt', 'getLastReceipt', {}, []],
+    ['inject_fault', 'injectFault', { fault: 'device-lost' }, ['device-lost']],
+    ['execution_mode', 'executionMode', {}, []],
+    ['render_graph', 'getRenderGraph', {}, []]
+  ]) {
+    const result = await call(`paint_${tool}`, args);
+    assert.deepEqual(JSON.parse(result.result.content[0].text), { method, args: forwarded, timeoutMs: 30_000, sessionId: 'tab-a' });
+  }
+
+  assert.equal((await call('paint_execution_mode', { mode: 'main' })).error.code, -32602);
+  assert.equal((await call('paint_inject_fault', { fault: 'unknown' })).error.code, -32602);
+  assert.equal((await call('paint_screenshot', { target: 'layer' })).error.code, -32602);
+  assert.equal((await call('paint_visual_diff', { expectedPath: 'a.png', threshold: 256 })).error.code, -32602);
 });
 
 test('argument errors, unknown tools, and unknown methods do not call the editor', async () => {
@@ -126,6 +183,9 @@ test('tool failures are isError results and recordings keep unknown fields', asy
       if (method === 'replayRecording') {
         return args[0];
       }
+      if (method === 'replayIntents') {
+        return args;
+      }
 
       throw new Error('Paint dev server not reachable at http://127.0.0.1:3030; start it with pnpm --filter @app-game/paint dev');
     }
@@ -145,6 +205,19 @@ test('tool failures are isError results and recordings keep unknown fields', asy
     }
   });
   assert.equal(JSON.parse(replayed.result.content[0].text).note, 'kept');
+
+  const tape = { header: { schema: 'paint-intents', version: 1, seed: 4 }, body: [] };
+  const result = await session.handle({
+    jsonrpc: '2.0', id: 4, method: 'tools/call',
+    params: { name: 'paint_replay', arguments: { tape } }
+  });
+  assert.deepEqual(JSON.parse(result.result.content[0].text), [tape, { apply: false }]);
+
+  const ambiguous = await session.handle({
+    jsonrpc: '2.0', id: 5, method: 'tools/call',
+    params: { name: 'paint_replay', arguments: { tape, path: 'recording.json' } }
+  });
+  assert.equal(ambiguous.error.code, -32602);
 });
 
 test('newline and Content-Length frames round-trip, including parse errors', async () => {
@@ -455,6 +528,95 @@ test('logs go to stderr and stdout stays empty until a frame is written', async 
   input.destroy();
   output.destroy();
   error.destroy();
+});
+
+test('only the cached trace bypasses a pending mutation, and page trace timeouts are tool errors', async () => {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const breadcrumbs = [{ seq: 1, kind: 'request' }];
+  const mutation = Promise.withResolvers();
+  const seen = [];
+  startPaintDevtoolsMcp({
+    input, output,
+    createBridge: () => ({
+      async call(method) {
+        seen.push(method);
+        if (method === 'dispatch') {
+          return mutation.promise;
+        }
+
+        if (method === 'getTrace') {
+          throw new DevtoolsBridgeError('Trace timed out', 'timeout', 'tab-a', breadcrumbs);
+        }
+
+        assert.equal(method, 'getBreadcrumbs');
+        return { breadcrumbs };
+      }
+    })
+  });
+
+  const send = (id, method, params) => input.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+  const call = (id, name, args) => send(id, 'tools/call', { name, arguments: args });
+  const responses = readFrames(output, 4);
+  try {
+    send(1, 'initialize', initParams('2025-06-18'));
+    call(2, 'paint_dispatch', { id: 'history.undo' });
+    call(3, 'paint_trace', {});
+    call(4, 'paint_trace', { breadcrumbsOnly: true });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual([...seen].sort(), ['dispatch', 'getBreadcrumbs']);
+    mutation.resolve({ status: 'ok' });
+
+    const frames = await responses;
+    const trace = frames.map(({ text }) => JSON.parse(text)).find(({ id }) => id === 3);
+    assert.equal(trace.result.isError, true);
+    assert.deepEqual(JSON.parse(trace.result.content[0].text), {
+      error: 'Trace timed out', code: 'timeout', sessionId: 'tab-a', breadcrumbs
+    });
+  } finally {
+    mutation.resolve({ status: 'ok' });
+    await responses.catch(() => {});
+    input.destroy();
+    output.destroy();
+  }
+});
+
+test('pins a multi-step trace to the session selected by the bridge on its first call', async () => {
+  const calls = [];
+  const bridge = createPaintBridge({
+    url: 'http://127.0.0.1:9', token: 'test',
+    WebSocket: class extends scriptedSocket(null) {
+      send(data) {
+        const call = JSON.parse(data);
+        if (call.type !== 'client.call') {
+          return;
+        }
+
+        calls.push([call.method, call.sessionId]);
+        queueMicrotask(() => {
+          const frame = (payload) => this.dispatchEvent(new FrameEvent(JSON.stringify({ id: call.id, ...payload })));
+          if (call.method === 'clearTrace') {
+            frame({ type: 'bridge.selected', sessionId: 'tab-a' });
+          }
+
+          frame(call.method === 'clearTrace' || call.sessionId === 'tab-a'
+            ? { type: 'bridge.result', ok: true, result: {} }
+            : { type: 'bridge.result', ok: false, code: 'ambiguous-session', error: 'Two tabs are connected.' });
+        });
+      }
+    }
+  });
+  const session = createMcpSession({ invoke: bridge.call });
+  try {
+    await session.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: initParams('2025-06-18') });
+    const reply = await session.handle({
+      jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'paint_trace', arguments: { clear: true } }
+    });
+    assert.equal(reply.result.isError, undefined);
+    assert.deepEqual(calls, [['clearTrace', undefined], ['getTrace', 'tab-a']]);
+  } finally {
+    bridge.close();
+  }
 });
 
 test('initialize requires capabilities and clientInfo, and request ids are strings or integers', async () => {

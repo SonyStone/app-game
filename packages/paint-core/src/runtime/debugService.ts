@@ -2,9 +2,10 @@ import { attempt, unwrapResult } from '../asyncResult';
 import { checkPixelRect, debugLayerPixels, debugLayerTileHashes, pixelReadout } from '../debugDocument';
 import type { DebugProbe, DebugProbePhase, DebugProbeReply } from '../debugProtocol';
 import type { Layer } from '../document';
+import { waitForIntentWork } from '../intentLog/replay';
 import { checkPixelPoint, deviceHalfRounding, inspectPixel } from '../pixelProvenance';
 import { documentHash } from '../tileHash';
-import type { Command, RuntimeContext } from './context';
+import type { Command, RuntimeClock, RuntimeContext } from './context';
 import type { createStorageService } from './storageService';
 import type { createViewportService } from './viewportService';
 
@@ -17,12 +18,14 @@ type DebugDependencies = {
   isDrawing: () => boolean;
   isEditingSelection: () => boolean;
   observersIdle: () => Promise<unknown>;
+  replaySignal?: AbortSignal;
+  intents?: (probe: Extract<DebugProbe, { kind: `${string}-intents` }>) => Promise<DebugProbeReply>;
 };
 
 /** Coordinates opt-in probes on the same ordered queue as the document commands. */
 export function createDebugService(
-  { document, post, failure, transactions }: RuntimeContext,
-  { viewport, storage, shownLayers, isDrawing, isEditingSelection, observersIdle }: DebugDependencies
+  { document, post, failure, transactions, clock }: RuntimeContext,
+  { viewport, storage, shownLayers, isDrawing, isEditingSelection, observersIdle, intents, replaySignal }: DebugDependencies
 ) {
   let enabled = false;
   let injectSettledCheckpointFailure: (() => void) | undefined;
@@ -50,12 +53,25 @@ export function createDebugService(
 
   /** Handles probes from inside the command queue, with the same ordering in both execution modes. */
   async function runDebugProbe(probe: DebugProbe, progress: (phase: DebugProbePhase) => void): Promise<DebugProbeReply> {
+    switch (probe.kind) {
+      case 'start-intents':
+      case 'stop-intents':
+      case 'export-intents':
+      case 'replay-intents':
+        if (!intents) {
+          throw new Error('Paint intent capture is unavailable on this connection.');
+        }
+        return intents(probe);
+    }
+
     const tileStore = storage.store;
     if (!tileStore) {
       throw new Error('The drawing store is still opening.');
     }
 
-    const wait = debugProbeDeadline(probe.kind);
+    const wait: ReturnType<typeof debugProbeDeadline> = replaySignal
+      ? (work) => waitForIntentWork(work, replaySignal)
+      : debugProbeDeadline(probe.kind, clock);
     switch (probe.kind) {
       case 'settle': {
         if (isDrawing()) {
@@ -254,24 +270,24 @@ export function createDebugService(
 }
 
 /** Shares one deadline across the probe's awaits so an idle hook or device cannot pin the command queue. */
-function debugProbeDeadline(kind: DebugProbe['kind']) {
+function debugProbeDeadline(kind: DebugProbe['kind'], clock: RuntimeClock) {
   const timeoutMs = 15_000;
-  const expires = Date.now() + timeoutMs;
+  const expires = clock.now() + timeoutMs;
   return async <Value>(work: Value | PromiseLike<Value>, stage: string) => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timer: ReturnType<typeof clock.setTimeout> | undefined;
     try {
       const timeout = new Promise<never>((_resolve, reject) => {
-        const remaining = expires - Date.now();
+        const remaining = expires - clock.now();
         const expire = () => reject(new Error(`Paint ${kind} probe timed out after ${timeoutMs} ms waiting for ${stage}.`));
         if (remaining <= 0) {
           expire();
         } else {
-          timer = setTimeout(expire, remaining);
+          timer = clock.setTimeout(expire, remaining);
         }
       });
       return await Promise.race([timeout, work]);
     } finally {
-      clearTimeout(timer);
+      clock.clearTimeout(timer);
     }
   };
 }

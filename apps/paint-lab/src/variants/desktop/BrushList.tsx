@@ -1,6 +1,6 @@
 import { createSignal, For, untrack } from 'solid-js';
-import { PresetStroke } from '@app-game/paint/features/brush-library/PresetStroke.tsx';
-import type { PaintSession } from '@app-game/paint/features/session/index.ts';
+import { PresetStroke } from '@app-game/paint/features/brush-library';
+import type { PaintSession } from '@app-game/paint/features/session';
 import { brushSets, setOf, type BrushSet } from './brushSets';
 import { Choice, IconButton } from './controls';
 import styles from './panels.module.css';

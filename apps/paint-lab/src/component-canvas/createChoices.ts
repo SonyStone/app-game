@@ -1,5 +1,5 @@
 import { createSignal, onCleanup } from 'solid-js';
-import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSignal.ts';
+import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSignal';
 
 /**
  * The user's stars and comments on the canvas's specimens, kept in the repository's

@@ -4,7 +4,7 @@ import { err, ok, type Result } from 'neverthrow';
 import { createRoot, createSignal, flush } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { engineError, type PaintError } from '../../shared/errors';
-import { createCanvasInteractionRouter } from '../canvas/canvasInteractionRouter';
+import { createCanvasInteractionRouter } from '../canvas';
 import { createCanvasColorPicker } from './createCanvasColorPicker';
 
 let dispose: (() => void) | undefined;

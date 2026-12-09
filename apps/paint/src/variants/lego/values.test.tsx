@@ -122,7 +122,7 @@ it.each([
   binding.needs.onStart();
   binding.needs.onNumberCommit(typed);
   flush();
-  expect(binding.services.color.value()).toBe(color);
+  expect(binding.services.properties.get('color.value').read()).toBe(color);
   expect(binding.services.color.recent.colors()).toEqual([color]);
 });
 

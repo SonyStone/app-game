@@ -1,5 +1,7 @@
 import type { GroupBlendMode } from './document';
 import type { HalfRounding } from './layerStack';
+import type { PaintIntentReplay } from './intentLog/replay';
+import type { PaintIntentTape } from './intentLog/tape';
 
 /** Integer, half-open pixel rectangle. Each probe specifies its coordinate space. */
 export type PixelRect = { x: number; y: number; width: number; height: number };
@@ -25,7 +27,7 @@ export type LayerTileHashes = Record<string, Record<string, string>>;
 /** The runtime stage a settlement probe is waiting for. */
 export type DebugProbePhase = 'draw' | 'overview' | 'observers' | 'gpu' | 'checkpoint';
 
-/** Operations serialized with ordinary drawing commands. */
+/** Debug operations. Replay runs in an isolated runtime outside the live command queue. */
 export type DebugProbe =
   | { kind: 'settle'; persisted: boolean }
   | { kind: 'document-hash' }
@@ -34,7 +36,11 @@ export type DebugProbe =
   | { kind: 'composed-pixels'; rect?: PixelRect }
   | { kind: 'layer-pixels'; layerId: string; rect?: PixelRect; target: 'pixels' | 'mask' }
   | { kind: 'inspect-pixel'; x: number; y: number }
-  | { kind: 'inject-fault'; fault: PaintDebugFault };
+  | { kind: 'inject-fault'; fault: PaintDebugFault }
+  | { kind: 'start-intents'; history?: boolean; seed?: number }
+  | { kind: 'stop-intents' }
+  | { kind: 'export-intents' }
+  | { kind: 'replay-intents'; tape: unknown; presented?: PixelRect; document?: boolean };
 
 /** Successful probe results, discriminated by the operation that produced them. */
 export type DebugProbeReply =
@@ -45,7 +51,11 @@ export type DebugProbeReply =
   | { kind: 'composed-pixels'; pixels: ComposedReadout }
   | { kind: 'layer-pixels'; pixels: PixelReadout }
   | { kind: 'inspect-pixel'; provenance: PixelProvenance }
-  | { kind: 'inject-fault' };
+  | { kind: 'inject-fault' }
+  | { kind: 'start-intents' }
+  | { kind: 'stop-intents' }
+  | { kind: 'export-intents'; tape: PaintIntentTape }
+  | { kind: 'replay-intents'; replay: PaintIntentReplay };
 
 /**
  * Why one document pixel has its color: every node of the layer tree with what it stored at the pixel and what it

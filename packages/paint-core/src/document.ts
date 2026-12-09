@@ -134,7 +134,11 @@ export type PsdDocumentIdentity = {
  * changes it, or a node's properties, is one undo step that records the whole list before and after; history replays
  * those lists, so undoing restores structure and pixels together.
  */
-export function createDocument(options: { paged?: boolean } = {}) {
+export function createDocument({ paged, allocateId = () => crypto.randomUUID() }: {
+  paged?: boolean;
+  /** Supplies new layer and mask IDs. Defaults to random UUIDs in a normal document. */
+  allocateId?: () => string;
+} = {}) {
   let nodes: DocumentNode[] = [newLayer('layer-1', 'Layer 1')];
   let active = 'layer-1';
   /** Whether strokes and pixel edits change the active node's mask rather than its pixels; see `activeTarget`. */
@@ -181,7 +185,7 @@ export function createDocument(options: { paged?: boolean } = {}) {
     redo.length = 0;
     undo.push(entry);
     historyBytes += entry.bytes;
-    while (undo.length > 1 && (historyBytes > (options.paged ? 1024 * 1048576 : HISTORY_BYTES) || undo.length > 100)) {
+    while (undo.length > 1 && (historyBytes > (paged ? 1024 * 1048576 : HISTORY_BYTES) || undo.length > 100)) {
       const removed = undo.shift()!;
       historyBytes -= removed.bytes;
       baseHistoryId = removed.id;
@@ -396,7 +400,7 @@ export function createDocument(options: { paged?: boolean } = {}) {
         pixelBytes() + tiles.reduce((n, tile) => n + (tile.after?.byteLength ?? 0) - (tile.before?.byteLength ?? 0), 0);
       const count =
         tileCount() + tiles.reduce((n, tile) => n + Number(Boolean(tile.after)) - Number(Boolean(tile.before)), 0);
-      if ((!options.paged && bytes > MAX_DOCUMENT_BYTES) || count > MAX_DOCUMENT_TILES)
+      if ((!paged && bytes > MAX_DOCUMENT_BYTES) || count > MAX_DOCUMENT_TILES)
         throw new Error(
           'The drawing reached its storage budget. The last stroke was not added. Save your drawing before freeing space.'
         );
@@ -447,8 +451,8 @@ export function createDocument(options: { paged?: boolean } = {}) {
         case 'add-group': {
           const created =
             action.type === 'add'
-              ? newLayer(crypto.randomUUID(), `Layer ${rasters(nodes).length + 1}`)
-              : newGroup(crypto.randomUUID(), `Group ${folders(nodes).length + 1}`);
+              ? newLayer(allocateId(), `Layer ${rasters(nodes).length + 1}`)
+              : newGroup(allocateId(), `Group ${folders(nodes).length + 1}`);
           checkCapacity(nodes, created.kind === 'group' ? 0 : 1, created.kind === 'group' ? 1 : 0);
           const tree = editLayerTree(nodes);
           tree.insert(created, action.place ?? { parentId: null, side: 'above' });
@@ -477,11 +481,11 @@ export function createDocument(options: { paged?: boolean } = {}) {
             0
           );
           if (
-            (!options.paged && pixelBytes() + copiedBytes > MAX_DOCUMENT_BYTES) ||
+            (!paged && pixelBytes() + copiedBytes > MAX_DOCUMENT_BYTES) ||
             tileCount() + copiedTiles > MAX_DOCUMENT_TILES
           )
             throw new Error('The drawing reached its storage budget. The layer was not duplicated.');
-          const fresh = new Map(ids.map((id) => [id, crypto.randomUUID()]));
+          const fresh = new Map(ids.map((id) => [id, allocateId()]));
           // Tile versions are immutable, so the copies share them until either layer is painted.
           const copies = copied.map((source): DocumentNode => {
             const top = source.id === action.id;
@@ -489,7 +493,7 @@ export function createDocument(options: { paged?: boolean } = {}) {
               { ...source, id: fresh.get(source.id)!, name: top ? `${source.name} copy` : source.name },
               top ? source.parentId : fresh.get(source.parentId!)
             );
-            const mask = placed.mask && { ...placed.mask, id: crypto.randomUUID(), tiles: new Map(placed.mask.tiles) };
+            const mask = placed.mask && { ...placed.mask, id: allocateId(), tiles: new Map(placed.mask.tiles) };
             const copy = mask ? { ...placed, mask } : placed;
             return copy.kind === 'group' ? copy : { ...copy, tiles: new Map(copy.tiles) };
           });
@@ -546,7 +550,7 @@ export function createDocument(options: { paged?: boolean } = {}) {
           if (!members.length) return;
           checkCapacity(nodes, 0, 1);
           const top = node(members.at(-1)!)!;
-          const group = newGroup(crypto.randomUUID(), `Group ${folders(nodes).length + 1}`);
+          const group = newGroup(allocateId(), `Group ${folders(nodes).length + 1}`);
           const tree = editLayerTree(nodes);
           tree.insert(group, { parentId: top.parentId ?? null, anchorId: top.id, side: 'above' });
           // Bottom first, each member goes on top of the ones before it, keeping their order.
@@ -584,7 +588,7 @@ export function createDocument(options: { paged?: boolean } = {}) {
           const current = node(action.id);
           if (!current) return;
           if (current.mask) throw new Error('This layer already has a mask.');
-          const mask = newMask(crypto.randomUUID());
+          const mask = newMask(allocateId());
           next = nodes.map((node) => (node.id === action.id ? ({ ...node, mask } as DocumentNode) : node));
           active = action.id;
           maskTarget = true;

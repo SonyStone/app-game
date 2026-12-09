@@ -30,6 +30,12 @@ export const maxPayloadBytes = 100 * 1024 * 1024;
 /** Room for the JSON envelope around a base64 pixel payload. */
 export const pixelFrameOverheadBytes = 64 * 1024;
 
+/** Maximum raw bytes for a base64 artifact carried on the local bridge. */
+export const maxArtifactBytes = Math.floor((maxPayloadBytes - pixelFrameOverheadBytes) / 4) * 3;
+
+/** Number of breadcrumb events retained for each Paint tab. */
+export const breadcrumbCapacity = 128;
+
 /** Subprotocol prefix. The rest of the value is the per-server token. */
 export const devtoolsClientProtocolPrefix = 'paint-devtools.';
 

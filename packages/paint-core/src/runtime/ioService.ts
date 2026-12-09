@@ -1,6 +1,5 @@
 import type { PsdNewDocumentContext } from '@app-game/psd';
 import { attempt, unwrapResult } from '../asyncResult';
-import srgbProfileUrl from '../assets/sRGB.icc?url';
 import type { PaintRenderer } from '../composition/contracts';
 import type { Layer } from '../document';
 import type { DocumentRect } from '../layersInView';
@@ -23,7 +22,7 @@ type IoDependencies = {
 
 /** Opens and exports portable drawings and exports renderer views. */
 export function createIoService(
-  { document, post, transactions }: RuntimeContext,
+  { document, post, transactions, allocateId }: RuntimeContext,
   { viewport, storage, edit, snapshot, replaceDrawing }: IoDependencies
 ) {
   return { download, png, psd, open };
@@ -68,7 +67,8 @@ export function createIoService(
   async function psd(command: Command<'psd'>) {
     await transactions.interrupt('psd');
     const name = command.name ?? 'drawing.psd';
-    const profileResponse = await fetch(srgbProfileUrl);
+    const { default: profileUrl } = await import('../assets/sRGB.icc?url');
+    const profileResponse = await fetch(profileUrl);
     if (!profileResponse.ok) {
       throw new Error('Cannot load the document sRGB profile.');
     }
@@ -150,7 +150,7 @@ export function createIoService(
       const next =
         'file' in command
           ? (await isPsdFile(command.file))
-            ? await readPsdFile(command.file, viewport.size, storage.stage)
+            ? await readPsdFile(command.file, viewport.size, storage.stage, allocateId)
             : await readPaintFile(command.file, storage.stage)
           : decodeDocument(command.text);
       await storage.requireStore().flush();

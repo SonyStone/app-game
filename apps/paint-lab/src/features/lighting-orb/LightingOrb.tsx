@@ -1,5 +1,5 @@
 import { createEffect, For } from 'solid-js';
-import { pressHandlers, type Press } from '@app-game/paint/shared/ui/pressHandlers.ts';
+import { pressHandlers, type Press } from '@app-game/paint/shared/ui/pressHandlers';
 import styles from './LightingOrb.module.css';
 import { createOrbShader, orbColor, type OrbLights } from './shading';
 

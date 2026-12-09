@@ -2,7 +2,7 @@ import { equalDocuments } from './equalDocuments';
 import { unwrapResult } from '@app-game/paint-core/asyncResult';
 import { defaultBrush } from '@app-game/paint-core/brush';
 import { symmetryFeature } from '@app-game/paint-core/composition/symmetryFeature';
-import { readPaintFile, writePaintFile } from '@app-game/paint-core/paintFile';
+import { readPaintFile, writePaintFile } from '@app-game/paint-core/testing/paintFile';
 import { snapshotDocument } from '@app-game/paint-core/storage';
 import { defaultPaintSymmetry, type PaintSymmetry } from '@app-game/paint-core/symmetry';
 import { unpackTile } from '@app-game/paint-core/tilePixels';

@@ -11,7 +11,7 @@ import {
   StageHint,
   StageOverlays,
   type PaintSession
-} from '@app-game/paint/features/session/index.ts';
+} from '@app-game/paint/features/session';
 import styles from './LayoutStudio.module.css';
 import { placementOf, type PageLayout } from './pageLayout';
 import { layoutParts, type PartContext } from './parts';

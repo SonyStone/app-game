@@ -1,4 +1,4 @@
-import { maxChroma } from './oklch';
+import { maxChroma } from '../color';
 
 /**
  * Paints the OKLCH disk. Four backing sizes share geometry and the last bitmap across instances.

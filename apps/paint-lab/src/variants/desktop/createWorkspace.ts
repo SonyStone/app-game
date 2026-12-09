@@ -1,5 +1,5 @@
 import { createSignal } from 'solid-js';
-import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSignal.ts';
+import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSignal';
 import { clampDockWidth, defaultLayout, readLayout, type PanelId, type WorkspaceLayout } from './layout';
 
 /**

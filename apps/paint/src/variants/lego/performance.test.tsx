@@ -6,7 +6,8 @@ import 'fake-indexeddb/auto';
 import { createRoot, createSignal, flush, getOwner, OBSERVE, type Owner } from 'solid-js';
 import { attribution } from 'solid-js/attribution';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { PreviewAttachment } from '../../features/brush-library/previewAttachment';
+import { PreviewAttachment } from '../../features/brush-library';
+import { createPaintProperties } from '../../features/properties';
 import { createPaintSession } from '../../features/session';
 import { BoardView } from './BoardView';
 import { createBoard } from './createBoard';
@@ -128,10 +129,12 @@ it.each([undefined, true] as const)(
       createLegoServices({
         ...session,
         engine: { ...session.engine, state: layerState },
+        properties: createPaintProperties(
+          { ...session, tools: fixture.tools, brushSettings: fixture.brushSettings },
+          { state: layerState }
+        ),
         tools: fixture.tools,
-        brush: fixture.tools.brush,
-        library: fixture.library,
-        setColor: (color) => fixture.tools.updateBrush({ color })
+        library: fixture.library
       })
     );
     const board = owned(createBoard);
@@ -302,7 +305,12 @@ it.each([undefined, true] as const)(
     expect(size.presetRenders).toBe(0);
     expect(size.pickerPaints).toBe(0);
     const layers = await measure(() => {
-      setLayerState((state) => ({ ...state, layers: state.layers.map((layer) => ({ ...layer, name: 'Renamed' })) }));
+      // The registry and the layer parts read `nodes`; `layers` is the raster list older readers keep.
+      setLayerState((state) => ({
+        ...state,
+        layers: state.layers.map((layer) => ({ ...layer, name: 'Renamed' })),
+        nodes: state.nodes.map((node) => ({ ...node, name: 'Renamed' }))
+      }));
     });
     expect(layers.colorReruns).toBe(0);
     expect(layers.pickerPaints).toBe(0);

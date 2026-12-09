@@ -4,7 +4,7 @@ import { createEventListener } from '@solid-primitives/event-listener';
 import { createEffect, createSignal, For, Show } from 'solid-js';
 import { SettingsRow, SettingsRows } from '../../shared/ui/SettingsList';
 import { blendPreview } from './blendPreview';
-import styles from './LayersPanel.module.css';
+import styles from './LayerControls.module.css';
 
 /**
  * The layer blend mode as a dropdown, as in Photoshop's Layers panel: the button shows the current mode and opens a

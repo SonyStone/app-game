@@ -2,7 +2,13 @@
 export * from './BrushAdjustHud';
 export * from './BrushLibraryPanel';
 export * from './BrushPanel';
+export * from './brushFieldWrites';
 export * from './createBrushAdjust';
 export * from './createBrushTools';
 export * from './createMixerBrush';
 export * from './MixerActions';
+export { BrushStudioDialog, SessionStrokePreview } from './BrushStudioDialog';
+export { createBrushSettingsEditor, type BrushEdit, type BrushStudioSession } from './createBrushSettingsEditor';
+export { createOwnBrushes } from './createOwnBrushes';
+// The size limit belongs to the brush library; Lab variants still read it here.
+export { maxBrushSize } from '../brush-library';

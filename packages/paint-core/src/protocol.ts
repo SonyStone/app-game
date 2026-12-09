@@ -6,16 +6,23 @@ import type { Brush, Sample } from './brush';
 import type { Camera, Point, ViewSize } from './camera';
 import type { ColorSample, PickedColor } from './colorSample';
 import type { BrushEngine } from './composition/contracts';
+import type { RenderGraphSnapshot } from './gpu/renderGraph';
 import type { HistorySource, LayerAction, createDocument } from './document';
 import type { PassTiming } from './gpu/gpuTiming';
 import type { DocumentRect } from './layersInView';
 import type { DebugProbe, DebugProbePhase, DebugProbeReply } from './debugProtocol';
+import type { LayerThumbnailsUpdate } from './layerThumbnails';
 import type { LiveListing, LiveState, LiveTileBytes } from './liveDrawing';
 import type { SelectionPreview, SelectionSummary } from './selectionMask';
 
 /** Feature packages extend these maps with structured-cloneable payloads keyed by wire message type. */
-export interface ObserverCommands {}
-export interface ObserverEvents {}
+export interface ObserverCommands {
+  /** Requests thumbnail updates at this side length. Omitting the size stops updates. */
+  'layer-thumbnails': { size?: number };
+}
+export interface ObserverEvents {
+  'layer-thumbnails': LayerThumbnailsUpdate;
+}
 
 type Messages<Map> = { [K in keyof Map]: { type: K } & Map[K] }[keyof Map];
 export type ObserverCommand = Messages<ObserverCommands>;
@@ -58,7 +65,12 @@ export type PaintCommand =
   | { type: 'receipts'; hash: boolean }
   | { type: 'diagnostics'; enabled: boolean }
   /** Enables or disables on-demand `telemetry` events (GPU, storage and wireframe diagnostics). Off by default. */
-  | { type: 'telemetry'; enabled: boolean }
+  | {
+    type: 'telemetry';
+    enabled: boolean;
+    /** Debug builds only: builds per-frame render graph snapshots while true; omitted leaves the last value. */
+    renderGraph?: boolean;
+  }
   | { type: 'debug-probe'; requestId: string; probe: DebugProbe }
   /** Changes the data of a document feature registered with `DocumentFeatures`; see `defineDocumentFeature`. */
   | { type: 'feature'; feature: string; command: unknown }
@@ -105,6 +117,10 @@ export type PaintCommand =
       zoom?: number;
       /** Captured at contact and fixed for this stroke; never persisted with the preset. */
       modifiers?: Parameters<BrushEngine>[0]['modifiers'];
+      /** The engine's authoritative seed for tape capture and replay. Replacement retains this seed. */
+      seed?: number;
+      /** Resolved level from intent capture. Only an isolated replay can override the renderer's stroke LOD. */
+      lod?: number;
     }
   | {
       type: 'samples';
@@ -216,6 +232,7 @@ export type EditReceipt = {
 
 /** Lightweight status; pixel payloads are limited to explicit downloads and requested tool handoffs. */
 export type PaintEvent =
+  | IngressWarning
   | { type: 'receipt'; receipt: EditReceipt }
   | {
       type: 'frame';
@@ -283,6 +300,8 @@ export type PaintEvent =
       rasterDraws?: { preview: number; committed: number };
       /** Latest available timings for viewport passes, with null GPU durations while pending or unavailable. */
       passTimings?: PassTiming[];
+      /** Execution order, resource names, and frame-correlated timings for the debug viewport. */
+      renderGraph?: RenderGraphSnapshot;
       /** Bounded staging memory for asynchronous eviction snapshots, included in gpuBytes. */
       readback?: { buffers: number; pending: number; bytes: number; batches: number; capacityWaits: number };
       residentTiles: number;
@@ -359,6 +378,12 @@ export type PaintEvent =
 /** Document, view and save status posted after changes and frames. */
 export type StateEvent = Extract<PaintEvent, { type: 'state' }>;
 
+/** A debug-only diagnostic about input the v1 connection ignored or sanitized. */
+export type IngressWarning = { type: 'ingress-warning'; seq: number; generation: number } & (
+  | { reason: 'second-init' | 'wrong-generation' | 'out-of-order' | 'wrong-format' }
+  | { reason: 'invalid-samples'; discarded: number }
+);
+
 /** Opt-in GPU, storage and wireframe diagnostics posted while telemetry is enabled. */
 export type TelemetryEvent = Extract<PaintEvent, { type: 'telemetry' }>;
 
@@ -374,3 +399,10 @@ export type CheckpointedEvent = Extract<PaintEvent, { type: 'checkpointed' }>;
  * was copied.
  */
 export type SelectionAction = 'copy' | 'cut' | 'paste' | 'delete' | 'move' | 'new-layer';
+
+export type { ProtocolCommand } from './protocol/command';
+export type { ProtocolQuery } from './protocol/query';
+export type { ProtocolInputStream, ProtocolOutputStream } from './protocol/stream';
+export type { EditMilestone, MilestoneEvent, PaintConnectionEvent, ProtocolEvent, ProtocolReply } from './protocol/event';
+export type { PaintInputEnvelope, PaintOutputEnvelope } from './protocol/envelope';
+export { decodePaintInput, decodePaintOutput, encodePaintInput, encodePaintOutput } from './protocol/envelope';

@@ -1,5 +1,5 @@
 import { createSignal, flush, For, onSettled, untrack } from 'solid-js';
-import { LayersPanel } from '@app-game/paint/features/layers/index.ts';
+import { LayersPanel } from '../../layers/LayersPanel';
 import { createStudio } from '../../mockups/puck-gallery/kit/createStudio';
 import { createSolo, Mixer } from '../../mockups/puck-gallery/variants/pads/Mixer';
 import { LayersPanel as DesktopLayersPanel } from '../../variants/desktop/LayersPanel';
@@ -10,7 +10,7 @@ import { LayersCard } from '../../variants/puck/LayersCard';
 import styles from '../ComponentCanvas.module.css';
 import { DesktopFrame, InfiniteFrame, puckBoxes, PuckFrame } from '../frames';
 import { ProcreateFrame } from '../ProcreateFrame';
-import { fourLayers, SeededLayers, type LayerSeed } from '@app-game/paint/shared/seededLayers.tsx';
+import { fourLayers, SeededLayers, type LayerSeed } from '@app-game/paint/shared/seededLayers';
 import { CanvasGroup, CanvasRow, Specimen } from '../Specimen';
 
 /**

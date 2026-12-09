@@ -1,11 +1,14 @@
-import type { InitCommand, PaintCommand, PaintEvent } from '@app-game/paint-core/protocol';
+import {
+  decodePaintOutput, encodePaintInput,
+  type InitCommand, type PaintCommand, type PaintConnectionEvent, type PaintInputEnvelope, type PaintRuntimeCommand
+} from '@app-game/paint-core/protocol';
 import { openWorker, type WorkerFactory } from '@app-game/solid-gpu/worker/openWorker';
 import type { WorkerFailure } from '@app-game/solid-gpu/worker/workerProtocol';
 import { err, ok, type Result } from 'neverthrow';
 import { engineError, type EngineError } from '../../shared/errors';
 import { openLocalEngine } from './openLocalEngine';
 import PaintWorker from './paint.worker?worker';
-import { notifyPaintCanvas } from './paintCanvasUpdates';
+import { notifyPaintCanvas } from '../../shared/paintCanvasUpdates';
 
 /**
  * Opens a drawing engine for one canvas and posts its `init` command. In `worker` mode the canvas is transferred to an
@@ -22,24 +25,21 @@ export function openPaintTransport(
     return err(engineError('unsupported', noWebGpuMessage));
   }
 
+  const wire = createPaintWireClient((event) => {
+    handlers.message(event);
+    if (mode === 'worker' && event.type === 'state') {
+      notifyPaintCanvas(canvas);
+    }
+  });
   if (mode === 'main') {
-    return ok(openLocalEngine(canvas, init, handlers));
+    return ok(openLocalEngine(canvas, init, handlers, wire));
   }
 
   if (!canvas.transferControlToOffscreen) {
     return err(engineError('unsupported', noOffscreenCanvasMessage));
   }
 
-  const observed: EngineHandlers = {
-    ...handlers,
-    message(event) {
-      handlers.message(event);
-      if (event.type === 'state') {
-        notifyPaintCanvas(canvas);
-      }
-    }
-  };
-  return openPaintWorker(canvas, init, observed);
+  return openPaintWorker(canvas, init, handlers.error, wire);
 }
 
 /** Where the drawing engine runs. Both modes execute the same recipe; `main` avoids Worker and OffscreenCanvas. */
@@ -53,12 +53,14 @@ export type EngineInit = Omit<InitCommand, 'type' | 'canvas'>;
 
 /** Receives engine events and native transport failures. Callbacks must not throw. */
 export type EngineHandlers = {
-  message: (event: PaintEvent) => void;
+  message: (event: PaintConnectionEvent) => void;
   error: (failure: WorkerFailure) => void;
 };
 
 /** An open engine connection. */
 export type PaintTransport = {
+  /** Identifies the runtime's v1 envelope and operation milestones. */
+  generation: number;
   /** Posts one command after `init`, in order. Posting after `close()` is ignored. */
   post: (command: EngineCommand) => Result<void, EngineError>;
   /**
@@ -79,11 +81,12 @@ const noOffscreenCanvasMessage =
 function openPaintWorker(
   canvas: HTMLCanvasElement,
   init: EngineInit,
-  handlers: EngineHandlers
+  error: EngineHandlers['error'],
+  wire: PaintWireClient
 ): Result<PaintTransport, EngineError> {
   const opened = openWorker(createPaintWorker, {
-    message: ({ data }) => handlers.message(data),
-    error: handlers.error
+    message: ({ data }) => wire.receive(data),
+    error
   });
   if (opened.isErr()) {
     return err(engineError('stopped', 'Could not start the drawing worker.', opened.error));
@@ -97,22 +100,23 @@ function openPaintWorker(
     worker.close();
     return err(engineError('stopped', 'Could not transfer the drawing canvas.', cause));
   }
-  const started = worker.post({ type: 'init', canvas: offscreen, ...init }, [offscreen]);
+  const started = worker.post(wire.encode({ type: 'init', canvas: offscreen, ...init }), [offscreen]);
   if (started.isErr()) {
     worker.close();
     return err(engineError('stopped', 'Could not start the drawing worker.', started.error));
   }
 
   return ok({
+    generation: wire.generation,
     post(command) {
       if (command.type === 'brush-resources' && command.action === 'put') {
         const pixels = new Uint8Array(command.resource.pixels);
-        return worker.post({ ...command, resource: { ...command.resource, pixels } }, [pixels.buffer])
+        return worker.post(wire.encode({ ...command, resource: { ...command.resource, pixels } }), [pixels.buffer])
           .mapErr((cause) => engineError('stopped', 'Could not send brush pixels.', cause));
       }
 
       return worker
-        .post(command)
+        .post(wire.encode(command))
         .mapErr((failure) => engineError('stopped', 'Could not send the command to the drawing worker.', failure));
     },
     close: worker.close
@@ -120,4 +124,26 @@ function openPaintWorker(
 }
 
 /** The native module constructor carries no message types. Bind its Paint protocol here. */
-const createPaintWorker: WorkerFactory<PaintCommand, PaintEvent> = () => new PaintWorker();
+const createPaintWorker: WorkerFactory<PaintInputEnvelope, unknown> = () => new PaintWorker();
+
+/** Selects v1 before a canvas is transferred and rejects stale or replayed events. */
+export function createPaintWireClient(message: EngineHandlers['message']) {
+  const generation = ++lastGeneration;
+  let sent = 0;
+  let received = 0;
+  return {
+    generation,
+    encode: (command: PaintRuntimeCommand) => encodePaintInput(command, generation, ++sent),
+    receive(data: unknown) {
+      const event = decodePaintOutput(data);
+      if (event?.generation === generation && event.seq > received) {
+        received = event.seq;
+        message(event.payload);
+      }
+    }
+  };
+}
+
+export type PaintWireClient = ReturnType<typeof createPaintWireClient>;
+
+let lastGeneration = 0;

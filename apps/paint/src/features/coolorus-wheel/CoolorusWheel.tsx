@@ -2,10 +2,8 @@ import type { Point } from '@app-game/paint-core/camera';
 import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
 import { SketchIcon } from '../../shared/ui/SketchIcon';
 import { createPickerPixels } from '../../shared/ui/createPickerPixels';
-import { hexToHsv, hsvToHex, type Hsv } from '../color/hsv';
-import { hueAt, pointFromSv, svFromPoint } from '../hue-triangle';
-import { paintTriangle } from '../hue-triangle/paintTriangle';
-import { size, triangleRadius } from '../hue-triangle/triangleGeometry';
+import { hexToHsv, type Hsv, hsvToHex } from '../color';
+import { hueAt, paintTriangle, pointFromSv, size, svFromPoint, triangleRadius } from '../hue-triangle';
 import styles from './CoolorusWheel.module.css';
 import { keepLightness, rgbToRybHue, rybToRgbHue } from './coolorusColor';
 

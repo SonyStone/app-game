@@ -1,5 +1,5 @@
 import { pebbleRadius, type Point, type ViewSize } from './placement';
-import { clamp } from '@app-game/paint/shared/numbers.ts';
+import { clamp } from '@app-game/paint/shared/numbers';
 
 /**
  * Places the fan's rings of items around the pebble at `center`, opening toward `inward` (radians, screen angles):

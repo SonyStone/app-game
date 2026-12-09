@@ -1,6 +1,6 @@
 import type { JSX } from '@solidjs/web';
 import { createMemo, For, Show } from 'solid-js';
-import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon.tsx';
+import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon';
 import { colorRing, fanLayout, historyRing, toolRing } from './fanLayout';
 import type { Point, ViewSize } from './placement';
 import { tapOrHold } from './tapOrHold';

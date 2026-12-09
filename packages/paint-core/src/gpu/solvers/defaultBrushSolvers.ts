@@ -5,5 +5,5 @@ import { createRoundBrushSolver } from './roundBrushSolver';
 /** Standalone renderers support the round brush and canvas-dependent preset tools. */
 export const defaultBrushSolvers = {
   round: createRoundBrushSolver,
-  abr: (root, raster, _capture, host) => createAbrBrushSolver(root, raster, host, host.options)
+  abr: createAbrBrushSolver
 } satisfies Record<string, BrushSolverFactory>;

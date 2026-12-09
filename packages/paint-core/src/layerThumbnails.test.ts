@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { TILE_SIZE } from './brush';
 import type { Layer } from './document';
+import { createIntentClock } from './intentLog/clock';
 import { MASK_TILE_PIXELS, newMask, packMaskTile, type LayerMask } from './layerMask';
 import {
   createLayerThumbnailer,
@@ -109,6 +110,38 @@ it('makes nothing until asked, then images of every layer, and later only of the
   await vi.advanceTimersByTimeAsync(1000);
   expect(posts[3]).toMatchObject({ layerIds: ['a'], thumbnails: [] });
   thumbnailer.dispose();
+});
+
+it('uses the injected clock for thumbnail debounce and page budget yields', async () => {
+  const time = createIntentClock();
+  const setTimeout = vi.fn(time.clock.setTimeout);
+  let cpu = 0;
+  const post = vi.fn();
+  const thumbnailer = createLayerThumbnailer({
+    layers: () => [layer('red', { '0,0': solid(255), '1,0': solid(255) })],
+    read: async (data) => data as Uint8Array,
+    idle: () => true,
+    post,
+    encode: async () => new Blob(),
+    clock: { ...time.clock, now: () => time.clock.now() + (cpu += 2.1), setTimeout }
+  });
+  try {
+    thumbnailer.resize(16);
+    expect(setTimeout).toHaveBeenCalledExactlyOnceWith(expect.any(Function), 400);
+    await time.advanceTo(399_999);
+    expect(post).not.toHaveBeenCalled();
+    await time.advanceTo(400_000);
+    for (let turn = 0; turn < 50 && setTimeout.mock.calls.length === 1; turn++) {
+      await Promise.resolve();
+    }
+    expect(setTimeout.mock.calls.slice(1).some(([, delay]) => delay > 0 && delay <= 16)).toBe(true);
+    for (let turn = 0; turn < 100 && !post.mock.calls.length; turn++) {
+      await time.advanceTo(time.atUs + 16_000);
+    }
+    expect(post).toHaveBeenCalledOnce();
+  } finally {
+    thumbnailer.dispose();
+  }
 });
 
 it('waits for drawing to stop, retrying an update a stroke stopped, and starts over after being turned off', async () => {

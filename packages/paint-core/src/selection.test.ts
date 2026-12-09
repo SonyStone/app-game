@@ -1,10 +1,35 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createDocument, type Layer } from './document';
 import { captureSelection, editSelection, type SelectionStorage } from './selection';
 import { coverageAt, featherSelection, polygonSelection, type SelectionMask } from './selectionMask';
 import { TILE_BYTES, unpackTile, type TileData } from './tilePixels';
+import { createIntentClock } from './intentLog/clock';
 
 describe('lasso raster edits', () => {
+  it('yields selection tile work at the injected clock deadline', async () => {
+    const time = createIntentClock();
+    const setTimeout = vi.fn(time.clock.setTimeout);
+    const source = layer();
+    const pixels = new Uint8Array(TILE_BYTES);
+    pixels.set([255, 0, 0, 255]);
+    source.tiles.set('0,0', pixels);
+    source.tiles.set('1,0', pixels);
+    const read = vi.fn(async () => {
+      if (read.mock.calls.length === 1) {
+        await time.advanceTo(8_000);
+      }
+      return pixels;
+    });
+    const capture = captureSelection(source, { outside: 255, tiles: new Map() }, { ...storage, read }, {
+      ...time.clock, setTimeout
+    });
+    await vi.waitFor(() => expect(setTimeout).toHaveBeenCalledExactlyOnceWith(expect.any(Function), 0));
+    expect(read).toHaveBeenCalledOnce();
+    await time.advanceTo(8_000);
+    expect((await capture).tiles.size).toBe(2);
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
   it('captures a concave polygon from disk references, preserving premultiplied bytes', async () => {
     const pixels = new Uint8Array(TILE_BYTES);
     pixels.set([60, 30, 0, 128], 0);

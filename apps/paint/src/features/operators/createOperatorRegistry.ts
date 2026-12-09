@@ -20,14 +20,26 @@ export class OperatorUnavailable {
 }
 
 /** Serializable descriptor of one registered operator and its current enabled state. */
-export type OperatorDescriptor = {
+export type OperatorDescriptor = OperatorMetadata & {
+  readonly enabled: boolean;
+};
+
+/** Definition fields shared by static introspection and the live operator list. */
+type OperatorMetadata = {
   readonly id: string;
   readonly label: string;
   readonly category: string;
   readonly description?: string;
-  readonly enabled: boolean;
   readonly params?: Record<string, unknown>;
 };
+
+/** Describes the operator schema and whether availability depends on a guard, without running it. */
+export function describeOperator<Context>(definition: AnyOperator<Context>) {
+  return {
+    ...describeCompiledOperator(compileOperator(definition)),
+    availability: definition.when ? 'dynamic' : 'always'
+  } as const;
+}
 
 /** Event delivered to observers on every dispatch. */
 export type OperatorDispatchEvent = {
@@ -130,12 +142,8 @@ export function createOperatorDispatcher<Context>(
      */
     list(): OperatorDescriptor[] {
       return registry.all().map((operator) => ({
-        id: operator.id,
-        label: operator.label,
-        category: operator.category,
-        ...(operator.description !== undefined ? { description: operator.description } : {}),
-        enabled: !operator.when || checkAvailability(operator, undefined, false),
-        ...(operator.paramsSchema !== undefined ? { params: operator.paramsSchema } : {})
+        ...describeCompiledOperator(operator),
+        enabled: !operator.when || checkAvailability(operator, undefined, false)
       }));
     },
     /**
@@ -294,6 +302,16 @@ function compileOperator<Context>(definition: AnyOperator<Context>): CompiledOpe
     ...definition,
     category: definition.category ?? defaultCategory(definition.id),
     paramsSchema: describeParams(definition.params)
+  };
+}
+
+function describeCompiledOperator<Context>(operator: CompiledOperator<Context>): OperatorMetadata {
+  return {
+    id: operator.id,
+    label: operator.label,
+    category: operator.category,
+    ...(operator.description !== undefined ? { description: operator.description } : {}),
+    ...(operator.paramsSchema !== undefined ? { params: operator.paramsSchema } : {})
   };
 }
 

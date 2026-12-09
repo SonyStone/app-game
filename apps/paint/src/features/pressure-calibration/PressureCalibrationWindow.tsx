@@ -1,11 +1,11 @@
 import type { BrushResource } from '@app-game/abr-paint/resources';
 import type { Brush } from '@app-game/paint-core/brush';
+import { studioBrushRecipe } from '@app-game/paint-core/composition/studioBrushRecipe';
 import { createPressureCalibration, PressureCalibration } from '@app-game/pressure-calibration';
 import type { Result } from 'neverthrow';
 import { createEffect, createMemo, createSignal, Show, untrack } from 'solid-js';
 import type { PaintError } from '../../shared/errors';
 import { FloatingWindow } from '../../shared/ui/FloatingWindow';
-import { studioBrushRecipe } from '../engine/studioBrushes';
 import styles from './PressureCalibrationWindow.module.css';
 
 /**

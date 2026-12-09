@@ -1,8 +1,8 @@
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createSignal, For, onCleanup, Show } from 'solid-js';
-import { maxBrushSize, type PaintTool } from '@app-game/paint/features/brush/index.ts';
-import type { PaintSession } from '@app-game/paint/features/session/index.ts';
-import { SketchIcon, type SketchIconName } from '@app-game/paint/shared/ui/SketchIcon.tsx';
+import { maxBrushSize, type PaintTool } from '@app-game/paint/features/brush';
+import type { PaintSession } from '@app-game/paint/features/session';
+import { SketchIcon, type SketchIconName } from '@app-game/paint/shared/ui/SketchIcon';
 import { BrushLibrary, ToolCard } from './BrushCards';
 import css from './cluster.module.css';
 import { ColorCard } from './ColorCard';
@@ -14,7 +14,7 @@ import { placed, type Box, type ClusterLayout, type Point } from './layout';
 import { QuickMenu } from './QuickMenu';
 import { slots, type SlotId } from './slots';
 import { formatValue, percentSetting, sizeSetting } from './values';
-import { watchTapTargets } from '@app-game/paint/shared/ui/watchTapTargets.ts';
+import { watchTapTargets } from '@app-game/paint/shared/ui/watchTapTargets';
 
 /**
  * The open cluster, after Procreate on the iPad: the QuickMenu as the Puck under the pen, with size and opacity

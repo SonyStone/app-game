@@ -65,6 +65,8 @@ export function editedLayer(context: Pick<DocumentEditContext, 'active' | 'mask'
 
 /** What an edit reads: the document's layers and a reader for their tiles. */
 export type DocumentEditContext = {
+  /** Supplies the ID of a new layer created by this edit. */
+  allocateId?: () => string;
   /**
    * Current raster layers, bottom to top, as they show on the canvas (see `createDocument`'s `layers`), with the
    * folders around them that composite on their own; `composeStack` composites them. Tiles are immutable; replace

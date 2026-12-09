@@ -1,7 +1,7 @@
 import { defaultCamera, screenToWorld, worldToScreen, type Camera, type Point } from '@app-game/paint-core/camera';
 import { createDocument } from '@app-game/paint-core/document';
 import { createPaintRenderer } from '@app-game/paint-core/gpu/renderer';
-import { createSelectionOverlay } from '@app-game/paint-core/gpu/selectionOverlay';
+import { createSelectionOverlay } from '@app-game/paint-core/testing/gpu/selectionOverlay';
 import { captureSelection, editSelection, type SelectionStorage } from '@app-game/paint-core/selection';
 import {
   coverageAt,

@@ -2,7 +2,7 @@ import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import { render } from '@solidjs/web';
 import { lazy } from 'solid-js';
 import 'uno.css';
-import { PaintDebugHost } from './features/debug/paintDebug';
+import { loadDevtoolsConnector, PaintDebugHost } from './features/debug';
 import { PaintApp } from './app/PaintApp';
 
 /** Standalone entry: mounts the same editor that the playground embeds at /paint/lego, plus the PWA shell. */
@@ -19,7 +19,7 @@ const PartsShowcase = lazy(() =>
 // The connector opens a socket only while the Paint debug host is mounted, so a
 // route without one (the parts showcase) does not register a tab.
 if (import.meta.env.DEV) {
-  void import('./features/debug/devtoolsConnector').then(({ connectPaintDevtools }) => {
+  void loadDevtoolsConnector().then(({ connectPaintDevtools }) => {
     connectPaintDevtools();
   });
 }

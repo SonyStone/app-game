@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
-import type { EditReceipt } from '../protocol';
+import type { EditMilestone, EditReceipt } from '../protocol';
+import { createEditLifecycle } from './lifecycle';
 import { createEditTransactions } from './transactions';
 
 it.each(['commit', 'rollback', 'block'] as const)('resolves %s for the active transaction in one place', async (policy) => {
@@ -53,12 +54,18 @@ it('leaves an edit preview open for a layer command until the command changed th
 
 it('publishes captured revisions in operation order even when a later hash resolves first', async () => {
   const receipts: EditReceipt[] = [];
+  const milestones: EditMilestone[] = [];
   let revision = 1;
   let finishFirst!: (hash: string) => void;
   const firstHash = new Promise<string>((resolve) => { finishFirst = resolve; });
   const secondHash = vi.fn(async () => 'after');
   const transactions = createEditTransactions({
     revision: () => revision,
+    lifecycle: createEditLifecycle({
+      enabled: () => true,
+      identity: () => ({ generation: 3, ingressSeq: revision + 1 }),
+      post: (event) => milestones.push(event)
+    }),
     captureHash: () => revision === 1 ? () => firstHash : secondHash,
     post: (receipt) => receipts.push(receipt)
   });
@@ -67,12 +74,17 @@ it('publishes captured revisions in operation order even when a later hash resol
   transactions.start('edit').skip();
   revision = 2;
   transactions.start('layer').complete('committed');
+  expect(milestones.map(({ opId, milestone }) => [opId, milestone])).toEqual([
+    [1, 'accepted'], [1, 'committed'], [3, 'accepted'], [3, 'committed']
+  ]);
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
   expect(secondHash).toHaveBeenCalledOnce();
   expect(receipts).toEqual([]);
+  expect(milestones.at(-1)).toMatchObject({ generation: 3, ingressSeq: 3, opId: 3, milestone: 'hashed' });
 
   finishFirst('before');
   await transactions.whenHashed();
+  expect(milestones.at(-1)).toMatchObject({ generation: 3, ingressSeq: 2, opId: 1, milestone: 'hashed' });
   expect(receipts).toEqual([
     { opId: 1, kind: 'stroke', status: 'committed', revision: 1, documentHash: 'before', dirtyLayers: [] },
     { opId: 3, kind: 'layer', status: 'committed', revision: 2, documentHash: 'after', dirtyLayers: [] }

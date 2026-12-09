@@ -1,7 +1,7 @@
 import { NavigationPuck } from '@app-game/navigation-puck';
 import type { JSX } from '@solidjs/web';
 import { createSignal, For, Show, untrack } from 'solid-js';
-import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon.tsx';
+import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon';
 import {
   PaintEditor,
   PaintStage,
@@ -9,7 +9,7 @@ import {
   StageGuides,
   StageOverlays,
   type PaintSession
-} from '@app-game/paint/features/session/index.ts';
+} from '@app-game/paint/features/session';
 import styles from './FeatureDemo.module.css';
 
 /**

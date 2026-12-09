@@ -4,9 +4,11 @@ import { settingGroups } from '@app-game/abr-brush/settings-fields';
 import { initAbr, pixels } from '@app-game/abr-parser';
 import { defaultBrush } from '@app-game/paint-core/brush';
 import { describe, expect, it } from 'vitest';
-import { convertAbr } from '../brush-library/abrPresetDocument';
+import { loadAbrConversion } from '../brush-library';
 import { brushView, type BrushView } from './brushView';
 import { brushCategories } from './schema';
+
+const { convertAbr } = await loadAbrConversion();
 
 await initAbr();
 

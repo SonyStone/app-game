@@ -1,9 +1,9 @@
-import type { SelectionTool } from '@app-game/paint/features/selection/index.ts';
-import type { PaintSession } from '@app-game/paint/features/session/index.ts';
+import type { SelectionTool } from '@app-game/paint/features/selection';
+import type { PaintSession } from '@app-game/paint/features/session';
 import { parsedEntry, type PaletteContext, type PaletteEntry } from './catalog';
 import { swatchColors } from './colorNames';
 import type { Intent } from './commands';
-import { formatSize } from '@app-game/paint/shared/numbers.ts';
+import { formatSize } from '@app-game/paint/shared/numbers';
 
 /** What a single-key shortcut is about, so that the type-ahead offers what goes with it. */
 export type KeyContextId = 'brush' | 'eraser' | 'size' | 'selection' | 'fill' | 'local-undo' | 'colors' | 'view';
