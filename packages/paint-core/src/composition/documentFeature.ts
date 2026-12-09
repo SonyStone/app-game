@@ -1,5 +1,5 @@
 import type { Brush } from '../brush';
-import type { PaintRenderer } from './contracts';
+import type { BrushStrokeRenderer } from './contracts';
 
 /**
  * Defines a feature module that owns data of the document, such as paint symmetry: its validation and default, the
@@ -23,7 +23,7 @@ export function defineDocumentFeature<const Id extends string, Data, Command = n
    */
   commands?: { parse: (input: unknown) => Command; apply: (data: Data, command: Command) => Data };
   /** Wraps the renderer for one stroke, for example to paint mirrored copies. Called at pen-down. */
-  decorateStroke?: (context: { data: Data; brush: Brush; renderer: PaintRenderer }) => PaintRenderer;
+  decorateStroke?: (context: { data: Data; brush: Brush; renderer: BrushStrokeRenderer }) => BrushStrokeRenderer;
 }) {
   if (!definition.id.trim()) throw new Error('A document feature needs a nonempty ID.');
   const commands = definition.commands;
@@ -71,7 +71,7 @@ export type DocumentFeature = {
   parse: (input: unknown) => unknown;
   initial: () => unknown;
   apply?: (data: unknown, command: unknown) => unknown;
-  decorateStroke?: (context: { data: unknown; brush: Brush; renderer: PaintRenderer }) => PaintRenderer;
+  decorateStroke?: (context: { data: unknown; brush: Brush; renderer: BrushStrokeRenderer }) => BrushStrokeRenderer;
 };
 
 /**
