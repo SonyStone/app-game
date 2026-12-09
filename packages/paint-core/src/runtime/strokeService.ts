@@ -173,6 +173,8 @@ export function createStrokeService(
               settings?: Parameters<typeof strokeRenderer.begin>[3],
               firstUse?: Parameters<typeof strokeRenderer.begin>[4]
             ) {
+              // Annotated only once the renderer accepted the solver: a begin that throws never entered the registry.
+              const started = strokeRenderer.begin(layer, beginBrush, solverId, settings, firstUse);
               const resourceId = extractStrokeResourceId(settings);
               resolvedStroke = {
                 engineId,
@@ -180,7 +182,7 @@ export function createStrokeService(
                 ...(resourceId !== undefined ? { resourceId } : {})
               };
               op.annotate?.({ stroke: resolvedStroke });
-              return strokeRenderer.begin(layer, beginBrush, solverId, settings, firstUse);
+              return started;
             }
           }
         : strokeRenderer;
