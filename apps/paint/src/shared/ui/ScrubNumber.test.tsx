@@ -142,6 +142,122 @@ it('keeps a captured press and captures caller state only once', () => {
   expect(changes).toEqual([70]);
 });
 
+it('begins a session at the first input only, and ends it with the commit or the cancel', () => {
+  const events: string[] = [];
+  const { input, pointer } = mount({
+    onStart: () => events.push('start'),
+    onEnd: () => events.push('end')
+  });
+  // A press that moves nothing is a tap: it starts and ends a session, and focusing begins none.
+  pointer('pointerdown', 10, 0);
+  pointer('pointerup', 10, 0);
+  expect(document.activeElement).toBe(input());
+  expect(events).toEqual(['start', 'end']);
+
+  events.length = 0;
+  input().value = '7';
+  input().dispatchEvent(new Event('input', { bubbles: true }));
+  input().value = '72';
+  input().dispatchEvent(new Event('input', { bubbles: true }));
+  expect(events).toEqual(['start']);
+  input().dispatchEvent(new Event('change', { bubbles: true }));
+  expect(events).toEqual(['start', 'end']);
+
+  events.length = 0;
+  input().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+  expect(events).toEqual(['start', 'end']);
+
+  events.length = 0;
+  input().value = '9';
+  input().dispatchEvent(new Event('input', { bubbles: true }));
+  input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  expect(events).toEqual(['start', 'end']);
+});
+
+it('keeps typed text, and steps from it, while the value changes under it', () => {
+  const [value, setValue] = createSignal(50);
+  const changes: number[] = [];
+  const host = document.createElement('div');
+  document.body.append(host);
+  dispose = render(
+    () => <ScrubNumber label="Amount" value={value()} min={0} max={100} onChange={(next) => changes.push(next)} />,
+    host
+  );
+  flush();
+  const input = host.querySelector('input')!;
+  input.focus();
+  input.value = '37';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  setValue(80);
+  flush();
+  expect(input.value).toBe('37');
+
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+  flush();
+  expect(changes).toEqual([36]);
+  // The step ended the edit: the field shows the value again.
+  expect(input.value).toBe('80');
+});
+
+it('drops typed text for the value shown when the caller no longer holds the session, and writes nothing for it', () => {
+  const [held, setHeld] = createSignal(true);
+  const changes: number[] = [];
+  const events: string[] = [];
+  const host = document.createElement('div');
+  document.body.append(host);
+  dispose = render(
+    () => (
+      <ScrubNumber
+        label="Amount"
+        value={50}
+        held={held()}
+        onStart={() => events.push('start')}
+        onEnd={() => events.push('end')}
+        onChange={(next) => changes.push(next)}
+      />
+    ),
+    host
+  );
+  flush();
+  const input = host.querySelector('input')!;
+  input.focus();
+  input.value = '37';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  setHeld(false);
+  flush();
+  expect(input.value).toBe('50');
+
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+  expect(changes).toEqual([]);
+  expect(events).toEqual(['start', 'end']);
+
+  // The next typing is a new session.
+  setHeld(true);
+  flush();
+  input.value = '20';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+  expect(changes).toEqual([20]);
+  expect(events).toEqual(['start', 'end', 'start', 'end']);
+});
+
+it('cancels typing with Escape, which goes no further, and leaves the value alone', () => {
+  const { input, changes } = mount();
+  const reached = vi.fn();
+  window.addEventListener('keydown', reached);
+  input().focus();
+  input().value = '12';
+  input().dispatchEvent(new Event('input', { bubbles: true }));
+  const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+  input().dispatchEvent(escape);
+  window.removeEventListener('keydown', reached);
+  flush();
+  expect(escape.defaultPrevented).toBe(true);
+  expect(reached).not.toHaveBeenCalled();
+  expect(input().value).toBe('50');
+  expect(changes).toEqual([]);
+});
+
 function mount(options: Partial<Parameters<typeof ScrubNumber>[0]> = {}, echo = false) {
   const host = document.createElement('div');
   document.body.append(host);
