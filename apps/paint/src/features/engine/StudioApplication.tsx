@@ -17,7 +17,7 @@ import {
 import { placeImageEdit } from '@app-game/paint-core/composition/placeImageEdit';
 import { symmetryFeature } from '@app-game/paint-core/composition/symmetryFeature';
 import { createDocument } from '@app-game/paint-core/document';
-import { createPaintRenderer } from '@app-game/paint-core/gpu/renderer';
+import { createPaintRenderer, type PaintRendererOptions } from '@app-game/paint-core/gpu/renderer';
 import { createTileStore } from '@app-game/paint-core/tileStore';
 import { fillEdit } from '../fill/fillEdit';
 import { framesFeature } from '../frames/framesFeature';
@@ -32,8 +32,12 @@ import { studioBrushRecipe } from './studioBrushes';
  * delivers events to the editor and `close` ends the execution realm after a graceful `dispose`; both are supplied by
  * the worker entry or the main-thread transport, which also own the canvas.
  */
-export function createStudioRuntime(post: RuntimeBinding['post'], close: RuntimeBinding['close']) {
-  return createPaintApplication((binding) => <StudioApplication {...binding} />, post, close);
+export function createStudioRuntime(
+  post: RuntimeBinding['post'],
+  close: RuntimeBinding['close'],
+  onPresent?: PaintRendererOptions['onPresent']
+) {
+  return createPaintApplication((binding) => <StudioApplication {...binding} onPresent={onPresent} />, post, close);
 }
 
 /** A live viewer's drawing (storage `live:…`) stays in memory; every other drawing is kept in IndexedDB. */
@@ -46,11 +50,14 @@ const studioStorage: StorageFactory = (name) =>
  * feature modules: paint symmetry, frames, image placement, the bucket fill, the gradient, the transform and the local
  * undo.
  */
-export function StudioApplication(props: RuntimeBinding) {
+export function StudioApplication(props: RuntimeBinding & { onPresent?: PaintRendererOptions['onPresent'] }) {
+  const renderer: typeof createPaintRenderer = props.onPresent
+    ? (canvas, onLost, options) => createPaintRenderer(canvas, onLost, { ...options, onPresent: props.onPresent })
+    : createPaintRenderer;
   return (
     <Document document={() => createDocument({ paged: true })}>
       <Storage storage={studioStorage}>
-        <Renderer renderer={createPaintRenderer}>
+        <Renderer renderer={renderer}>
           <StrokeProcessor
             processors={studioBrushRecipe.processors}
             selectProcessor={studioBrushRecipe.selectProcessor}

@@ -2,6 +2,7 @@ import type { PaintRuntimeCommand } from '@app-game/paint-core/protocol';
 import { ok, Result } from 'neverthrow';
 import { engineError } from '../../shared/errors';
 import type { EngineCommand, EngineHandlers, EngineInit, PaintTransport } from './openPaintTransport';
+import { notifyPaintCanvas } from './paintCanvasUpdates';
 import type { createStudioRuntime } from './StudioApplication';
 
 /**
@@ -44,7 +45,11 @@ export function openLocalEngine(canvas: HTMLCanvasElement, init: EngineInit, han
       if (!closed) {
         handlers.message(structuredClone(event));
       }
-    }, close);
+    }, close, (presented) => {
+      if (!closed && presented === canvas) {
+        notifyPaintCanvas(canvas);
+      }
+    });
     runtime = started;
     for (const command of queued.splice(0)) {
       started.send(command);

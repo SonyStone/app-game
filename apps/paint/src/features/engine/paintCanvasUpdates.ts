@@ -1,19 +1,30 @@
-import { createEventBus } from '@solid-primitives/event-bus';
-
-/** Observes the status sent after each canvas render, including in-progress strokes. Other status updates may also notify. */
-export function observePaintCanvas(canvas: HTMLCanvasElement, notify: () => void): () => void {
-  let events = canvasStates.get(canvas);
-  if (!events) {
-    events = createEventBus<void>();
-    canvasStates.set(canvas, events);
+/** Observes canvas updates synchronously. Each caller owns its unsubscribe. */
+export function observePaintCanvas(canvas: HTMLCanvasElement, notify: (version: number) => void): () => void {
+  let state = canvasStates.get(canvas);
+  if (!state) {
+    state = { version: 0, listeners: new Set() };
+    canvasStates.set(canvas, state);
   }
 
-  return events.listen(notify);
+  const { listeners } = state;
+  listeners.add(notify);
+  return () => listeners.delete(notify);
 }
 
-/** Delivers a transport's state notification to consumers of that one displayed canvas. */
+/** Version of the latest update since this canvas was first observed. */
+export function paintCanvasVersion(canvas: HTMLCanvasElement) {
+  return canvasStates.get(canvas)?.version ?? 0;
+}
+
+/** Notifies this canvas's listeners in the submit task on main, or on a worker status message. */
 export function notifyPaintCanvas(canvas: HTMLCanvasElement) {
-  canvasStates.get(canvas)?.emit();
+  const state = canvasStates.get(canvas);
+  if (state) {
+    const version = ++state.version;
+    for (const listener of [...state.listeners]) {
+      listener(version);
+    }
+  }
 }
 
-const canvasStates = new WeakMap<HTMLCanvasElement, ReturnType<typeof createEventBus<void>>>();
+const canvasStates = new WeakMap<HTMLCanvasElement, { version: number; listeners: Set<(version: number) => void> }>();

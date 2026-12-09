@@ -49,6 +49,50 @@ for (const engine of ['worker', 'main'] as const) {
       expect(types.some((type) => type.startsWith('surface/'))).toBe(false);
     });
   }
+
+  test(`gpu-canvas shows an idle drawing when enabled with the ${engine} engine`, async ({ paint }) => {
+    const { page } = paint;
+    await seedWorkspace(page);
+    await paint.goto(engine);
+    await drawOverviewInk(page);
+    const { revision } = await paint.waitSettled();
+    await afterPresentation(page);
+    await page.evaluate(() => window.__paintDebug!.clearTrace());
+
+    await setFaceMode(page, 'gpu-canvas');
+    const overview = page.locator('[data-gpu-face="studio.overview"]');
+    await expect.poll(async () => (await readFace(page, overview)).ink).toBeGreaterThan(0);
+    expect((await paint.waitSettled()).revision).toBe(revision);
+    const views = await page.evaluate(() => window.__paintDebug!.getTrace().commands.filter(({ type }) => type === 'view'));
+    expect(views).toHaveLength(engine === 'main' ? 1 : 0);
+  });
+
+  test(`gpu-overlay restores idle ink when a board plate moves away with the ${engine} engine`, async ({ paint }) => {
+    const { page } = paint;
+    await seedWorkspace(page, [coverPanel]);
+    await paint.goto(engine);
+    await drawOverviewInk(page);
+    const { revision } = await paint.waitSettled();
+    await afterPresentation(page);
+    await setFaceMode(page, 'gpu-overlay');
+
+    const overview = page.locator('[data-gpu-face="studio.overview"]');
+    await expect.poll(async () => (await readFace(page, overview)).ink).toBeGreaterThan(0);
+    const box = (await overview.boundingBox())!;
+    const grip = page.getByLabel('Move floating panel');
+    const start = (await grip.boundingBox())!;
+    const origin = { x: start.x + start.width / 2, y: start.y + start.height / 2 };
+    await dragGrip(page, grip, { x: box.x + box.width * 0.7, y: box.y + box.height * 0.5 });
+    await expect.poll(async () => (await readFace(page, overview)).ink).toBe(0);
+    await expect(page.locator('canvas[data-gpu-faces="overlay"]')).toHaveCount(1);
+
+    await page.evaluate(() => window.__paintDebug!.clearTrace());
+    await dragGrip(page, grip, origin);
+    await expect.poll(async () => (await readFace(page, overview)).ink).toBeGreaterThan(0);
+    expect((await paint.waitSettled()).revision).toBe(revision);
+    const views = await page.evaluate(() => window.__paintDebug!.getTrace().commands.filter(({ type }) => type === 'view'));
+    expect(views).toHaveLength(0);
+  });
 }
 
 test('the mounted overview follows the replacement canvas on worker → main → worker switches', async ({ paint }) => {
@@ -117,12 +161,35 @@ test('a floating session window covers the shared GPU canvas until moved away', 
   await expect.poll(async () => (await readFace(page, overview)).paper).toBe(true);
 });
 
-async function seedWorkspace(page: Page) {
+async function seedWorkspace(page: Page, extraPanels: readonly (typeof coverPanel)[] = []) {
   await page.addInitScript((settings) => {
     for (const [key, value] of Object.entries(settings)) {
       localStorage.setItem(key, JSON.stringify(value));
     }
-  }, faceWorkspace);
+  }, { ...faceWorkspace, [boardKey]: { version: 5, board: { panels: [...faceWorkspace[boardKey].board.panels, ...extraPanels] } } });
+}
+
+async function drawOverviewInk(page: Page) {
+  expect(await page.evaluate(() => window.__paintDebug!.dispatch('color.set', { color: '#d03060' })))
+    .toMatchObject({ status: 'ok' });
+  const { x, y, width, height } = (await page.getByLabel(/^Drawing canvas/).boundingBox())!;
+  await page.mouse.move(x + width * 0.6, y + height * 0.65);
+  await page.mouse.down();
+  await page.mouse.move(x + width * 0.85, y + height * 0.75, { steps: 12 });
+  await page.mouse.up();
+}
+
+/** Lets the browser present the last stroke before a face requests its first sample. */
+async function afterPresentation(page: Page) {
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+}
+
+async function dragGrip(page: Page, grip: Locator, point: { x: number; y: number }) {
+  const box = (await grip.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(point.x, point.y, { steps: 8 });
+  await page.mouse.up();
 }
 
 async function setFaceMode(page: Page, mode: 'dom' | 'gpu-canvas' | 'gpu-overlay') {
@@ -130,10 +197,15 @@ async function setFaceMode(page: Page, mode: 'dom' | 'gpu-canvas' | 'gpu-overlay
     .toMatchObject({ status: 'ok' });
 }
 
+const boardKey = settingsStorageName(settingsKeys.workspace.board);
+const coverPanel = {
+  id: 'cover-panel', at: { x: 0.37, y: 0.5 }, floating: true,
+  parts: [{ id: 'undo', kind: 'action:undo', cell: { column: 0, row: 0 }, span: { columns: 2, rows: 2 } }]
+};
 const faceWorkspace = {
   [settingsStorageName(settingsKeys.prefs.windows)]: { pen: { open: false, position: { x: 205, y: 40 } } },
   [settingsStorageName(settingsKeys.workspace.choice)]: { version: 1, active: 'custom' },
-  [settingsStorageName(settingsKeys.workspace.board)]: {
+  [boardKey]: {
     version: 5,
     board: {
       panels: [{

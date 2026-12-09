@@ -2,10 +2,9 @@ import { makeEventListener } from '@solid-primitives/event-listener';
 import { makeIntersectionObserver } from '@solid-primitives/intersection-observer';
 import { makeResizeObserver } from '@solid-primitives/resize-observer';
 import { createContext, createEffect, createRoot, onCleanup, Show, untrack, useContext } from 'solid-js';
-import { observePaintCanvas } from '../../features/engine/paintCanvasUpdates';
 import { createFaceHost, type FaceLayout } from '../../features/gpu-faces/createFaceHost';
 import { faceRect } from '../../features/gpu-faces/faceRect';
-import { observeMainCanvas } from '../../features/gpu-faces/observeMainCanvas';
+import { observeMainCanvas, observeWorkerCanvas } from '../../features/gpu-faces/observeOverviewCanvas';
 import type { PaintSession } from '../../features/session';
 import styles from './LegoStudio.module.css';
 
@@ -55,9 +54,10 @@ function MountedFace(props: {
 type Anchor = { id: string; revision: number; anchor: HTMLElement; recipe: string; data: unknown };
 
 /** Coalesces layout changes into one measure per frame and supplies the resulting rectangles to the face host. */
-export function createFaceBoard(session: Pick<PaintSession, 'canvas' | 'setWorkerEnabled'> & {
+export function createFaceBoard(session: Pick<PaintSession, 'canvas' | 'size' | 'setWorkerEnabled'> & {
+  camera: Pick<PaintSession['camera'], 'current'>;
   developer: Pick<PaintSession['developer'], 'faceMode' | 'setFaceMode'>;
-  engine: Pick<PaintSession['engine'], 'mode' | 'switching'>;
+  engine: Pick<PaintSession['engine'], 'mode' | 'switching' | 'send'>;
 }) {
   const mode = session.developer.faceMode;
   const host = createFaceHost({
@@ -65,8 +65,10 @@ export function createFaceBoard(session: Pick<PaintSession, 'canvas' | 'setWorke
     source: session.canvas,
     observeSource(canvas, receive) {
       return untrack(session.engine.mode) === 'main'
-        ? observeMainCanvas(canvas, receive)
-        : observePaintCanvas(canvas, () => receive(canvas));
+        ? observeMainCanvas(canvas, receive, () => untrack(() => {
+          session.engine.send({ type: 'view', camera: session.camera.current(), size: session.size(), dpr: devicePixelRatio });
+        }))
+        : observeWorkerCanvas(canvas, receive);
     }
   });
   const faces = new Set<Anchor>();
@@ -91,7 +93,7 @@ export function createFaceBoard(session: Pick<PaintSession, 'canvas' | 'setWorke
       const dpr = window.devicePixelRatio;
       const viewport = { width: window.innerWidth, height: window.innerHeight };
       const layouts = new Map<HTMLElement, FaceLayout>();
-      const boards = new Map<HTMLElement, DOMRect>();
+      const boards = new Map<HTMLElement, ReturnType<typeof measureBoard>>();
       for (const { anchor, recipe, data, id, revision } of faces) {
         if (!visible.get(anchor) || !anchor.checkVisibility({ visibilityProperty: true, opacityProperty: true })) {
           continue;
@@ -100,17 +102,18 @@ export function createFaceBoard(session: Pick<PaintSession, 'canvas' | 'setWorke
         const bounds = anchor.getBoundingClientRect();
         // Previews outside the board follow their own stacking and clipping, even in shared-canvas mode.
         const board = current === 'gpu-overlay' ? anchor.closest<HTMLElement>(boardSelector) : null;
+        const measured = board && (boards.get(board) ?? measureBoard(board));
         let area = viewport;
         let relative = bounds;
-        if (board) {
-          const frame = boards.get(board) ?? board.getBoundingClientRect();
-          boards.set(board, frame);
+        if (board && measured) {
+          const { frame } = measured;
+          boards.set(board, measured);
           area = frame;
           relative = new DOMRect(bounds.left - frame.left, bounds.top - frame.top, bounds.width, bounds.height);
         }
 
         const rect = faceRect(relative, area, dpr, !!board);
-        if (!rect || (board && !uncovered(board, anchor, bounds))) {
+        if (!rect || (measured && isCovered(measured.stack, anchor, bounds))) {
           continue;
         }
 
@@ -223,14 +226,46 @@ function observeFaceLayout(faces: ReadonlySet<Anchor>, layout: (visible: Readonl
   }
 }
 
-/** Hide the shared-canvas face when another board element covers it. CSS stacks everything outside the board. */
-function uncovered(board: HTMLElement, anchor: HTMLElement, rect: DOMRect) {
-  return hitPoints.every(([x, y]) => {
-    const hit = document.elementsFromPoint(rect.left + rect.width * x, rect.top + rect.height * y)
-      .find((element) => element.closest(boardSelector) === board);
-    return !hit || anchor.parentElement?.contains(hit);
-  });
+/** Measures each plate and chrome element once, including elements that are transparent to pointer hit-testing. */
+function measureBoard(board: HTMLElement) {
+  const stack = new Map<Element, { order: number; zIndex: number; bounds: DOMRect }>();
+  for (const element of board.children) {
+    if (element.matches(boardUnderlaySelector)) {
+      continue;
+    }
+
+    const style = getComputedStyle(element);
+    if (style.visibility !== 'hidden' && style.opacity !== '0') {
+      stack.set(element, {
+        order: stack.size,
+        zIndex: Number(style.zIndex) || 0,
+        bounds: element.getBoundingClientRect()
+      });
+    }
+  }
+
+  return { frame: board.getBoundingClientRect(), stack };
+}
+
+/** An overlap with anything above the anchor's plate falls back to the DOM face and its native stacking. */
+function isCovered(stack: ReturnType<typeof measureBoard>['stack'], anchor: HTMLElement, rect: DOMRect) {
+  const plate = anchor.closest(plateSelector);
+  const layer = plate && stack.get(plate);
+  if (!layer) {
+    return false;
+  }
+
+  for (const { order, zIndex, bounds } of stack.values()) {
+    const above = zIndex > layer.zIndex || (zIndex === layer.zIndex && order > layer.order);
+    if (above && bounds.width > 0 && bounds.height > 0 &&
+        bounds.left < rect.right && bounds.right > rect.left && bounds.top < rect.bottom && bounds.bottom > rect.top) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 const boardSelector = `.${styles.board}`;
-const hitPoints = [[0.5, 0.5], [0.05, 0.05], [0.95, 0.05], [0.05, 0.95], [0.95, 0.95]] as const;
+const plateSelector = `.${styles.panel}`;
+const boardUnderlaySelector = `.${styles.bare}, canvas[data-gpu-faces='overlay']`;
