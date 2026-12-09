@@ -3,14 +3,20 @@ import { writeFile } from 'node:fs/promises';
 import type { PaintDebugApi } from '../../../src/features/debug/paintDebug';
 import type { PaintTraceError } from '../../../src/features/debug/paintTrace';
 import type { ExecutionMode } from '../../../src/features/engine/openPaintTransport';
+import { observeBlackbox, writePaintBlackbox } from './blackbox';
 
 export { expect } from '@playwright/test';
 
-/** Starts each Paint test with isolated browser storage and gathers diagnostics before the page closes. */
+/**
+ * Starts each Paint test with isolated browser storage.
+ * Console, worker, and breadcrumb events are buffered in Node during the test.
+ * On failure, paint-blackbox.json is written without waiting out a wedged page, then the failure bundle.
+ */
 export const test = base.extend<{ paint: PaintFixture }>({
   paint: [
     async ({ browser, page, baseURL, viewport, deviceScaleFactor }, use, testInfo) => {
       const paint = observePaintPage(page);
+      await observeBlackbox(page);
       const isolatedContexts: BrowserContext[] = [];
       const observedPages = [paint];
       let observed = paint;
@@ -22,7 +28,9 @@ export const test = base.extend<{ paint: PaintFixture }>({
           async newIsolatedPage() {
             const context = await browser.newContext({ baseURL, viewport, deviceScaleFactor });
             isolatedContexts.push(context);
-            observed = observePaintPage(await context.newPage());
+            const isolated = await context.newPage();
+            observed = observePaintPage(isolated);
+            await observeBlackbox(isolated);
             observedPages.push(observed);
             return observed;
           }
@@ -119,24 +127,7 @@ export function observePaintPage(page: Page) {
 const debugBridgeRequired = 'Paint E2E requires window.__paintDebug. Set PAINT_URL to a Paint development server.';
 
 async function attachFailureBundle({ page, pageErrors, consoleErrors }: PaintPage, testInfo: TestInfo) {
-  const snapshot = await page
-    .evaluate(async () => {
-      const debug = window.__paintDebug;
-      if (!debug) {
-        return null;
-      }
-
-      const { commands, events, gpuErrors, errors } = debug.getTrace();
-      const state = debug.getState();
-      const deadline = new Promise<null>((resolve) => setTimeout(() => resolve(null), 2_000));
-      const [layerTileHashes, documentHash] = await Promise.all([
-        Promise.race([debug.getLayerTileHashes().catch(() => null), deadline]),
-        Promise.race([debug.getDocumentHash().catch(() => null), deadline])
-      ]);
-      return { commands, events, gpuErrors, errors, state, layerTileHashes, documentHash };
-    })
-    .catch(() => null);
-
+  const blackbox = await writePaintBlackbox(page, testInfo).catch(() => undefined);
   const bundlePath = testInfo.outputPath('failure-bundle.json');
   const screenshotPath = testInfo.outputPath('failure-bundle.png');
   await Promise.allSettled([
@@ -151,9 +142,10 @@ async function attachFailureBundle({ page, pageErrors, consoleErrors }: PaintPag
           state: null,
           layerTileHashes: null,
           documentHash: null,
-          ...snapshot,
+          ...blackbox?.snapshot,
           pageErrors,
-          consoleErrors
+          consoleErrors,
+          evaluateTimedOut: blackbox?.evaluateTimedOut === true
         },
         null,
         2
