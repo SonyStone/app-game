@@ -410,7 +410,7 @@ export function LegoStudio(
                   <BrushStudioDialog
                     class={styles.brushStudio}
                     session={session}
-                    editor={services.brushEditor}
+                    editor={session.brushSettings}
                     away={boardControls()?.carrying() ?? false}
                     hostRow={(setting, category) => {
                       const kind = brushSettingKind(setting.id);

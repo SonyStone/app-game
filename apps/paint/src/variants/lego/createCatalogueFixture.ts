@@ -85,7 +85,14 @@ export function createCatalogueFixture() {
   const ready = createMemo(() => true);
   const cameraState = () => ({ x: 0, y: 0, zoom: 1.5, angle: Math.PI / 12, mirrored: false });
   const symmetry = createSymmetry({ restored: () => undefined, canUpdate: ready, send: () => {} });
+  const brushSettings = createBrushSettingsEditor({
+    tools,
+    brush: tools.brush,
+    library: catalogueLibrary,
+    engine: { putResources: async () => ok(undefined) }
+  } as unknown as PaintSession);
   const fakeSession = {
+    brushSettings,
     ready,
     tool: tools.tool,
     tools,
@@ -182,12 +189,8 @@ export function createCatalogueFixture() {
   const properties = legoPropertyServices(propertyRegistry);
   const services: LegoServices = {
     operators,
-    brushEditor: createBrushSettingsEditor({
-      tools,
-      brush: tools.brush,
-      library: catalogueLibrary,
-      engine: { putResources: async () => ok(undefined) }
-    } as unknown as PaintSession),
+    properties: propertyRegistry,
+    brushEditor: brushSettings,
     brush: properties.brush,
     color: {
       value: color,
@@ -254,7 +257,7 @@ export function createCatalogueFixture() {
     options: { cell: deviceCell, workspaces: undefined }
   };
 
-  return { services, tools, presets, error, library: catalogueLibrary };
+  return { services, tools, brushSettings, presets, error, library: catalogueLibrary };
 }
 
 /** Stable gallery sample provider. Paints a simple curve and never starts a PaintSession, worker, or cache write. */

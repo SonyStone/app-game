@@ -285,3 +285,45 @@ it('puts a space between a value and a unit that is a word, and none before a sy
   expect(fade.format!(80)).toBe('80\u00a0marks');
   expect(brushChannels.find((channel) => channel.id === 'brush:flow')!.format!(35)).toBe('35%');
 });
+
+it('edits a setting from a part and from outside the UI through the same brush.setSetting operator', async () => {
+  let dispose!: () => void;
+  const { services, brush } = createRoot((stop) => {
+    dispose = stop;
+    return createTestServices();
+  });
+  try {
+    const events: { id: string; params: unknown; source?: string; status: string }[] = [];
+    services.operators.observe(({ id, params, source, outcome }) => events.push({ id, params, source, status: outcome.status }));
+    const flow = brushChannels.find((channel) => channel.id === 'brush:flow')!;
+    // The default brush's flow is 35%, so writing it again is no edit.
+    expect(flow.write(services, 35, { h: 0, s: 1, v: 1 })).toBeUndefined();
+    await flow.write(services, 45, { h: 0, s: 1, v: 1 });
+    flush();
+
+    const write = services.properties.prepareWrite('brush.setting[flow]', 60);
+    expect(write).toEqual({ status: 'dispatch', id: 'brush.setSetting', params: { id: 'flow', value: 60 } });
+    if (write.status === 'dispatch') {
+      await services.operators.dispatch(write.id, write.params, { source: 'debug' });
+    }
+    flush();
+    expect(brush().flow).toBeCloseTo(0.6);
+    expect(services.properties.brushSetting('flow')!.read()).toBe(60);
+    expect(events).toEqual([
+      { id: 'brush.setSetting', params: { id: 'flow', value: 45 }, source: 'part', status: 'ok' },
+      { id: 'brush.setSetting', params: { id: 'flow', value: 60 }, source: 'debug', status: 'ok' }
+    ]);
+
+    // The value it already has, a switched-off group, an unknown row and a value of the wrong kind send nothing.
+    expect(services.properties.prepareWrite('brush.setting[flow]', 60)).toEqual({ status: 'ok', changed: false });
+    expect(services.properties.prepareWrite('brush.setting[abr-scattering-scatter]', 120)).toMatchObject({ status: 'disabled' });
+    expect(services.properties.prepareWrite('brush.setting[nope]', 1)).toMatchObject({ status: 'invalid-params' });
+    expect(services.properties.prepareWrite('brush.setting[flow]', true)).toMatchObject({ status: 'invalid-params' });
+    expect(await services.operators.dispatch('brush.setSetting', { id: 'flow', value: 'x' })).toMatchObject({
+      status: 'invalid-params'
+    });
+    expect(events).toHaveLength(3);
+  } finally {
+    dispose();
+  }
+});

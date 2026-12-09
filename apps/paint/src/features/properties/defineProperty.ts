@@ -23,6 +23,11 @@ export type PropertyUiHints = {
   /** Rounding interval of a numeric value, in display units. */
   readonly step?: number;
   readonly curve?: 'linear' | 'log';
+  /**
+   * A slider that is neither linear nor log maps its position, 0 to 1, to the value piecewise linearly through these
+   * `[position, value]` points, in display units.
+   */
+  readonly points?: readonly (readonly [position: number, value: number])[];
   readonly format?: 'integer' | 'percent' | 'degrees';
 };
 
@@ -73,12 +78,14 @@ export type PropertyDefinition<
     readonly isNoop?: (value: z.output<Schema>, current: z.output<Schema>, owners: Owners, target: Scope) => boolean;
   };
   readonly ui?: Omit<PropertyUiHints, DynamicHint> & {
-    readonly [Hint in DynamicHint]?: number | ((owners: Owners, target: Scope) => number);
+    readonly [Hint in DynamicHint]?: PropertyUiHints[Hint] | ((owners: Owners, target: Scope) => PropertyUiHints[Hint]);
   };
 };
 
-/** The numeric hints a definition may compute from its live owners. */
-type DynamicHint = 'min' | 'max';
+/** The hints a definition may compute from its live owners. */
+type DynamicHint = 'min' | 'max' | 'points';
+
+const dynamicHints = ['min', 'max', 'points'] as const satisfies readonly DynamicHint[];
 
 /** Transport-safe snapshot of a property's current value, capabilities and presentation hints. */
 export type PropertyDescriptor = PropertyPolicy & {
@@ -145,18 +152,19 @@ export function bindProperty<
       return undefined;
     }
 
-    const { min, max, ...hints } = definition.ui;
-    const minimum = typeof min === 'function' ? min(owners, scope) : min;
-    const maximum = typeof max === 'function' ? max(owners, scope) : max;
-    if (previous && previous.min === minimum && previous.max === maximum) {
-      return previous;
+    const hints: Record<string, unknown> = { ...definition.ui };
+    for (const name of dynamicHints) {
+      const hint = definition.ui[name];
+      hints[name] = typeof hint === 'function' ? hint(owners, scope) : hint;
+      if (hints[name] === undefined) {
+        delete hints[name];
+      }
     }
 
-    return {
-      ...hints,
-      ...(minimum !== undefined ? { min: minimum } : {}),
-      ...(maximum !== undefined ? { max: maximum } : {})
-    };
+    // Unchanged dynamic hints keep the previous object, so a reader of bounds reruns only when they change.
+    return previous && dynamicHints.every((name) => previous[name] === hints[name])
+      ? previous
+      : (hints as PropertyUiHints);
   });
   const key = scopedKey(definition.key, scope);
   let schema: Record<string, unknown> | undefined;
@@ -207,16 +215,13 @@ export function describePropertyFacts(
     readonly write?: { readonly operator: string };
     readonly available?: unknown;
     readonly ui?: Omit<PropertyUiHints, DynamicHint> & {
-      readonly [Hint in DynamicHint]?: number | ((...owners: never[]) => number);
+      readonly [Hint in DynamicHint]?: PropertyUiHints[Hint] | ((...owners: never[]) => PropertyUiHints[Hint]);
     };
   } & PropertyPolicy
 ): PropertyFacts {
-  const { min, max, ...hints } = definition.ui ?? {};
-  const dynamic = (['min', 'max'] as const).filter((hint) => typeof definition.ui?.[hint] === 'function');
+  const dynamic = dynamicHints.filter((hint) => typeof definition.ui?.[hint] === 'function');
   const ui = definition.ui && {
-    ...hints,
-    ...(typeof min === 'number' ? { min } : {}),
-    ...(typeof max === 'number' ? { max } : {}),
+    ...Object.fromEntries(Object.entries(definition.ui).filter(([, hint]) => typeof hint !== 'function')),
     ...(dynamic.length ? { dynamic } : {})
   };
 

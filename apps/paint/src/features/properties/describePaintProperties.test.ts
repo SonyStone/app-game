@@ -3,6 +3,7 @@ import { defaultCamera } from '@app-game/paint-core/camera';
 import { defaultPaintSymmetry } from '@app-game/paint-core/symmetry';
 import { createRoot } from 'solid-js';
 import { expect, it, vi } from 'vitest';
+import { brushSettingDefinitions } from './brushSettingProperties';
 import { createPaintProperties, describePaintProperties } from './createPaintProperties';
 
 it('describes the session properties and the keyed templates without owners, DOM, GPU or a Solid owner', () => {
@@ -15,6 +16,7 @@ it('describes the session properties and the keyed templates without owners, DOM
     'view.angle',
     'view.mirrored',
     'symmetry.mode',
+    ...brushSettingDefinitions.map((definition) => definition.key),
     'layer[id].name',
     'layer[id].visible',
     'layer[id].opacity',
@@ -30,6 +32,16 @@ it('describes the session properties and the keyed templates without owners, DOM
   });
   expect(facts.find((entry) => entry.key === 'brush.size')?.ui).not.toHaveProperty('max');
   expect(facts.find((entry) => entry.key === 'symmetry.mode')).toMatchObject({ available: 'dynamic' });
+  expect(facts.find((entry) => entry.key === 'brush.setting[spacing]')).toMatchObject({
+    scope: { kind: 'session' },
+    writeOperator: 'brush.setSetting',
+    available: 'dynamic',
+    ui: { label: 'Tip spacing', unit: '%', step: 1, dynamic: ['min', 'max', 'points'] }
+  });
+  expect(facts.find((entry) => entry.key === 'brush.setting[catch-up]')).toMatchObject({
+    schema: { type: 'boolean' },
+    ui: { label: expect.any(String) }
+  });
   expect(facts.find((entry) => entry.key === 'layer[id].opacity')).toMatchObject({
     scope: { kind: 'layerId' },
     writeOperator: 'layer.action',
@@ -46,7 +58,8 @@ it('agrees with the live registry on keys, schemas, scopes and policies', () => 
         tools: { brush: defaultBrush, updateBrush: vi.fn() },
         camera: { camera: defaultCamera },
         symmetry: { symmetry: defaultPaintSymmetry, setMode: vi.fn(() => true) },
-        canUpdateSymmetry: () => true
+        canUpdateSymmetry: () => true,
+        brushSettings: { view: () => undefined, update: vi.fn(async () => true) }
       }, { state: () => ({ nodes: [] }) });
       const live = properties.describe();
       const facts = describePaintProperties();
