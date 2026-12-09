@@ -47,6 +47,17 @@ describe('feature boundaries', () => {
     expect(ownerCycles(edges)).toEqual([]);
   });
 
+  it('treats an empty re-export as a value reference and a type-only one as a type reference', () => {
+    const kinds = (text: string) =>
+      moduleReferences(ts.createSourceFile('probe.ts', text, ts.ScriptTarget.Latest, true)).map((reference) => [
+        reference.kind,
+        reference.typeOnly
+      ]);
+
+    expect(kinds("export {} from './other';")).toEqual([['export', false]]);
+    expect(kinds("export { type Size } from './other';")).toEqual([['export', true]]);
+  });
+
   it('detects deep references and cycles from source text', () => {
     const root = mkdtempSync(join(tmpdir(), 'paint-boundary-'));
     try {
