@@ -54,8 +54,9 @@ import {
 } from './boardGeometry';
 
 /**
- * Pure reducer for the board's pointer, keyboard and timer input: returns the next state and the side effects for the
- * host to run, and reads no DOM. The host times `pending` and `press` itself: a new object starts a timer that ends in
+ * Reducer for the board's pointer, keyboard and timer input: returns the next state and the side effects for the host
+ * to run, and reads no DOM. It is not referentially pure: lifts of new parts allocate fresh IDs, so replaying an event
+ * gives different IDs. The host times `pending` and `press` itself: a new object starts a timer that ends in
  * `dwell-timeout` or `long-press-timeout`, and `undefined` stops it.
  */
 export function reduceBoardInteraction(
@@ -222,8 +223,12 @@ export type PartDrag = Lifted & {
   spawnAt?: Point;
   /** For a selection carried from the board, the selected part the press was on, if any. */
   pressed?: string;
-  /** The swatch whose panel was open as the drag began; carrying the swatch off closes it and Escape reopens it. */
-  openPanel: string | undefined;
+  /**
+   * Set when carrying a swatch off closed its open panel: the panel open before (`previous`) and the owner the close
+   * left open (`closedTo`). Escape reopens `previous` only while `closedTo` is still open, so it never undoes a change
+   * someone else made during the drag.
+   */
+  closedPanel?: { previous: string | undefined; closedTo: string | undefined };
   /** Whether the pointer moved at least `tapDistance` off `start`. */
   carried: boolean;
 };
@@ -317,6 +322,8 @@ export type BoardInteractionEvent =
       span?: Span;
       elementRect: Rect;
       spawnAt?: Point;
+      /** Lifts a part of exactly `kind`, as `BoardControls.lift` does; otherwise `'floating'` lifts an empty plate. */
+      literal?: boolean;
     }
   | { type: 'start-kit-drag'; pointer: number; point: Point; kit: Kit; elementRect: Rect; spawnAt?: Point }
   | { type: 'start-resize'; pointer: number; point: Point; panel: string; id: string; span: Span }
@@ -492,7 +499,7 @@ function startNewPart(
   ctx: BoardInteractionContext
 ): BoardInteractionResult {
   const span = event.span ?? ctx.policy?.defaultSpan?.(event.kind) ?? { columns: 1, rows: 1 };
-  if (event.kind === 'floating') {
+  if (event.kind === 'floating' && !event.literal) {
     const part = { id: newId('panel'), kind: 'kit', span };
     return startPartDrag(
       state,
@@ -550,7 +557,6 @@ function startPartDrag(state: BoardInteractionState, lift: PartLift, ctx: BoardI
       block: lift.block,
       spawnAt: lift.spawnAt,
       pressed: lift.pressed,
-      openPanel: ctx.openPanel,
       carried: false,
       ...lift.part
     };
@@ -819,13 +825,16 @@ function movePartDrag(
 ): BoardInteractionResult {
   const moved = distance(point, current.start) >= tapDistance;
   const effects: BoardInteractionEffect[] = [];
+  let closedPanel = current.closedPanel;
   if (moved && openChain(ctx.board, ctx.openPanel).has(current.id)) {
-    effects.push({ type: 'open-panel', owner: findPart(ctx.board, current.id)?.panel.owner });
+    const owner = findPart(ctx.board, current.id)?.panel.owner;
+    effects.push({ type: 'open-panel', owner });
+    closedPanel ??= { previous: ctx.openPanel, closedTo: owner };
   }
 
   const carried = current.carried || moved;
   const follow = (pending: PendingDwell | undefined, patch: Partial<PartDrag>): BoardInteractionResult => ({
-    state: { ...state, pending, drag: { ...current, point, carried, ...patch } },
+    state: { ...state, pending, drag: { ...current, point, carried, closedPanel, ...patch } },
     effects,
     handled: true
   });
@@ -1069,8 +1078,9 @@ function escape(state: BoardInteractionState, ctx: BoardInteractionContext): Boa
   }
 
   const lifted = drag?.type === 'part' ? drag : undefined;
+  const closed = lifted?.closedPanel;
   const effects: BoardInteractionEffect[] =
-    lifted && lifted.openPanel !== ctx.openPanel ? [{ type: 'open-panel', owner: lifted.openPanel }] : [];
+    closed && closed.closedTo === ctx.openPanel ? [{ type: 'open-panel', owner: closed.previous }] : [];
   return accept(
     {
       ...state,

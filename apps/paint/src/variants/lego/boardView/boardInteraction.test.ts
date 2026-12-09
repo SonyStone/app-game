@@ -560,6 +560,39 @@ describe('boardInteraction state machine', () => {
     expect(escaped.effects).toEqual([{ type: 'open-panel', owner: 'swatch-1' }]);
   });
 
+  it('leaves a panel someone else changed during the drag alone on Escape', () => {
+    const board: Board = {
+      panels: [
+        makePanel('main', 0, 0, [makePart('a', 'action:undo', 0, 0, 1, 1), makePart('b', 'action:redo', 1, 0, 1, 1)]),
+        makePanel('owned-1', 2, 0, [makePart('hex-1', 'color:hex', 0, 0, 2, 1)], { owner: 'swatch-1' })
+      ]
+    };
+    const open = makeContext(board, { openPanel: 'swatch-1' });
+    const origin = visiblePanels(pitch, board, 'swatch-1', true, view).find((entry) => entry.panel.id === 'main')!.frame
+      .origin;
+
+    let state = step(
+      idle(),
+      {
+        type: 'press-part',
+        pointer: 1,
+        point: { x: origin.x + 10, y: origin.y + 10 },
+        panel: board.panels[0]!,
+        part: board.panels[0]!.parts[0]!,
+        origin,
+        elementRect: { left: origin.x, top: origin.y, width: 28, height: 28 }
+      },
+      open
+    ).state;
+    const carried = step(state, { type: 'pointer-move', pointer: 1, point: { x: 600, y: 450 } }, open);
+    expect(carried.effects).not.toContainEqual(expect.objectContaining({ type: 'open-panel' }));
+    state = carried.state;
+
+    const escaped = step(state, { type: 'escape' }, makeContext(board, { openPanel: undefined }));
+    expect(escaped.state.drag).toBeUndefined();
+    expect(escaped.effects).toEqual([]);
+  });
+
   it('closes the spawn menu a part came from when Escape cancels its drag', () => {
     const ctx = makeContext({ panels: [] });
     const at = { x: 300, y: 240 };
