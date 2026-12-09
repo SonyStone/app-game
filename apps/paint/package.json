@@ -27,6 +27,7 @@
     "@app-game/pressure-calibration": "workspace:*",
     "@app-game/solid-gpu": "workspace:*",
     "@solid-primitives/drag-drop": "catalog:",
+    "@solid-primitives/event-bus": "catalog:",
     "@solid-primitives/event-listener": "catalog:",
     "@solid-primitives/fullscreen": "catalog:",
     "@solid-primitives/intersection-observer": "catalog:",

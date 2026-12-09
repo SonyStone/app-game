@@ -239,6 +239,35 @@ it('keeps the newest 100 edit receipts and clears them on request', async () => 
   expect(engine.debug!.receipts()).toEqual([]);
 });
 
+it('returns an edit preview ID and publishes receipts without debug or a state event', async () => {
+  const { engine } = await mount();
+  const transport = transports.opened[0]!;
+  const listener = vi.fn();
+  const unsubscribe = engine.onReceipt(listener);
+  reply(transport, { type: 'ready' });
+
+  const edited = engine.runEdit({ type: 'edit', edit: 'local-undo', command: { type: 'tap', point: { x: 5, y: 5 } } });
+  const command = transport.post.mock.lastCall?.[0];
+  expect(command).toMatchObject({ type: 'edit', requestId: expect.any(String) });
+  const value = { kind: 'taps', removed: 1 };
+  reply(transport, {
+    type: 'edited',
+    requestId: command?.type === 'edit' ? command.requestId! : '',
+    result: { ok: true, value },
+    previewOpId: 8
+  });
+  const rollback: EditReceipt = { ...testReceipt(8), kind: 'edit', status: 'rolled-back' };
+  reply(transport, { type: 'receipt', receipt: rollback });
+
+  expect(await edited).toMatchObject({ value, previewOpId: 8 });
+  expect(engine.transaction()).toBeUndefined();
+  expect(engine.debug).toBeUndefined();
+  expect(listener.mock.calls).toEqual([[rollback]]);
+  unsubscribe();
+  reply(transport, { type: 'receipt', receipt: testReceipt(9) });
+  expect(listener).toHaveBeenCalledTimes(1);
+});
+
 it('receives edit receipts across worker and main engine switches', async () => {
   const { engine } = await mount({ command: vi.fn(), event: vi.fn(), error: vi.fn() });
   const worker = transports.opened[0]!;

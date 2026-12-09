@@ -163,7 +163,14 @@ export type PaintCommand =
   /** A pixel edit of the engine's selection on layer `layerId` at document `revision`; see `SelectionAction`. */
   | { type: 'selection'; action: SelectionAction; offset?: Point; layerId: string; revision: number }
   /** Runs a pixel edit registered with `DocumentFeatures`, such as a bucket fill; see `defineDocumentEdit`. */
-  | { type: 'edit'; edit: string; command: unknown; requestId?: string }
+  | {
+      type: 'edit';
+      edit: string;
+      command: unknown;
+      requestId?: string;
+      /** When set, skip the command if this preview is no longer active for the edit. */
+      previewOpId?: number;
+    }
   | { type: 'import'; text: string; requestId?: string }
   /** A `.paint` file, a legacy JSON drawing, or a Photoshop document, recognized by its contents. */
   | { type: 'import'; file: Blob; requestId?: string }
@@ -301,7 +308,13 @@ export type PaintEvent =
   | { type: 'imported'; requestId: string; result: Result<void, string> }
   | { type: 'brush-command'; requestId: string; result: Result<void, string> }
   /** Outcome of an `edit` command that carried a `requestId`, with the edit's `reply`. */
-  | { type: 'edited'; requestId: string; result: Result<unknown, string> }
+  | {
+      type: 'edited';
+      requestId: string;
+      result: Result<unknown, string>;
+      /** ID of the transaction holding this edit's preview after the command, if one remains. */
+      previewOpId?: number;
+    }
   /** The `#rrggbb` color at a `pick-color` point, or `null` where the active layer has no paint to pick. */
   | { type: 'picked-color'; requestId: string; result: Result<PickedColor, string> }
   | { type: 'live-listed'; requestId: string; result: Result<LiveListing, string> }

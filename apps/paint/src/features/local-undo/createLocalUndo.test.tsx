@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import type { StateEvent } from '@app-game/paint-core/protocol';
+import type { EditReceipt } from '@app-game/paint-core/protocol';
 import { render } from '@solidjs/web';
 import { ok } from 'neverthrow';
 import { createSignal, flush } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
+import type { PaintEngine } from '../engine';
 import { createLocalUndo } from './createLocalUndo';
 import type { LocalUndoCommand, LocalUndoReply } from './localUndoEdit';
 
@@ -43,30 +44,6 @@ it('marks a lasso region, shows the reply, and applies the session when another 
   expect(localUndo.depth()).toBe(1);
 });
 
-it('ends the session without changes when the document changes, and cancels on request', async () => {
-  const { localUndo, sent, setRevision } = mount(6);
-  localUndo.update({ mode: 'tap' });
-  localUndo.canvasAction.run({ x: 5, y: 5 }, contact);
-  await settle();
-  expect(localUndo.open()).toBe(true);
-
-  // The engine replied for revision 7; the report of that earlier change may arrive later.
-  setRevision(7);
-  await settle();
-  expect(localUndo.open()).toBe(true);
-
-  setRevision(8);
-  await settle();
-  expect(localUndo.open()).toBe(false);
-  expect(sent().at(-1)).toEqual({ type: 'cancel' });
-
-  localUndo.canvasAction.run({ x: 5, y: 5 }, contact);
-  await settle();
-  await localUndo.cancel();
-  expect(sent().at(-1)).toEqual({ type: 'cancel' });
-  expect(localUndo.shown()).toBeUndefined();
-});
-
 it('sends a brush stroke in parts that continue each other, erasing with Alt', async () => {
   const { localUndo, sent } = mount();
   localUndo.canvasAction.run({ x: 0, y: 0 }, { ...contact, altKey: true, pressure: 0.5 });
@@ -82,60 +59,158 @@ it('sends a brush stroke in parts that continue each other, erasing with Alt', a
   expect(localUndo.gesture()).toBeUndefined();
 });
 
-it('closes the UI when the engine transaction ends or is replaced without a revision change', async () => {
-  const { localUndo, sent, setTransaction } = mount(7);
-  localUndo.update({ mode: 'tap' });
-  localUndo.canvasAction.run({ x: 5, y: 5 }, contact);
+it.each(['rolled-back', 'committed'] as const)('closes on a %s receipt with no state event', async (status) => {
+  const { localUndo, tap, sent, complete } = mount();
+  tap(5);
   await settle();
   expect(localUndo.open()).toBe(true);
   expect(localUndo.shown()).toBeDefined();
-  const countAfterOpen = sent().length;
 
-  // Engine rolls back the preview without bumping revision.
-  setTransaction(undefined);
+  complete(1, status);
   await settle();
   expect(localUndo.open()).toBe(false);
   expect(localUndo.shown()).toBeUndefined();
-  expect(sent()).toHaveLength(countAfterOpen);
-
-  // Opening a new session and replacing its edit transaction directly also closes it without sending cancel.
-  localUndo.canvasAction.run({ x: 8, y: 8 }, contact);
-  await settle();
-  expect(localUndo.open()).toBe(true);
-  expect(localUndo.shown()).toBeDefined();
-  const countAfterReopen = sent().length;
-
-  setTransaction({ opId: 99, kind: 'stroke' });
-  await settle();
-  expect(localUndo.open()).toBe(false);
-  expect(localUndo.shown()).toBeUndefined();
-  expect(sent()).toHaveLength(countAfterReopen);
+  expect(sent().map(({ type }) => type)).toEqual(['tap']);
 });
 
-/**
- * Mounts a local undo whose engine replies to every marking command with a region of three steps at document revision
- * 7, while the editor has heard of `revision` so far.
- */
-function mount(revision = 7) {
+it('drops a queued tap when a rollback arrives while the first reply is pending', async () => {
+  const { localUndo, tap, sent, complete, holdNextReply } = mount();
+  const release = holdNextReply();
+  tap(5);
+  await settle();
+  tap(8);
+  expect(sent()).toHaveLength(1);
+
+  complete(1);
+  release();
+  await settle();
+  expect(sent()).toHaveLength(1);
+  expect(localUndo.open()).toBe(false);
+  expect(localUndo.shown()).toBeUndefined();
+});
+
+it('drops queued taps and late replies after closing a known preview', async () => {
+  const { localUndo, tap, sent, complete, holdNextReply } = mount();
+  tap(5);
+  await settle();
+  const release = holdNextReply();
+  tap(8);
+  await settle();
+  tap(9);
+  complete(1);
+  await settle();
+  expect(localUndo.open()).toBe(false);
+  expect(localUndo.shown()).toBeUndefined();
+
+  release();
+  await settle();
+  expect(sent().map((command) => 'point' in command ? command.point.x : command.type)).toEqual([5, 8]);
+  expect(localUndo.shown()).toBeUndefined();
+});
+
+it('ignores receipts for older previews before and after the opening reply', async () => {
+  const { localUndo, tap, complete, holdNextReply } = mount();
+  tap(5);
+  await settle();
+  complete(1);
+  await settle();
+
+  const release = holdNextReply();
+  tap(8);
+  await settle();
+  complete(1);
+  release();
+  await settle();
+  complete(1, 'committed');
+  await settle();
+  expect(localUndo.open()).toBe(true);
+  expect(localUndo.shown()).toBeDefined();
+
+  complete(2);
+  await settle();
+  expect(localUndo.open()).toBe(false);
+});
+
+it.each([
+  { finish: 'apply', deferFinishReceipt: false },
+  { finish: 'cancel', deferFinishReceipt: true }
+] as const)('runs queued taps before $finish and leaves the next session open', async ({ finish, deferFinishReceipt }) => {
+  const { localUndo, tap, run, sent, publishFinishReceipt, holdNextReply } = mount(deferFinishReceipt);
+  const release = holdNextReply();
+  tap(5);
+  await settle();
+  tap(8);
+  const finished = localUndo[finish]();
+  flush();
+  expect(localUndo.open()).toBe(false);
+
+  tap(9);
+  release();
+  await finished;
+  await settle();
+  expect(sent().map(({ type }) => type)).toEqual(['tap', 'tap', finish, 'tap']);
+  expect(run.mock.calls.map(([command]) => command.previewOpId)).toEqual([undefined, 1, 1, undefined]);
+
+  publishFinishReceipt();
+  await settle();
+  expect(localUndo.open()).toBe(true);
+  expect(localUndo.shown()).toBeDefined();
+});
+
+it('drops an old queued depth without taking the new session’s depth', async () => {
+  const { localUndo, sent, complete, holdNextReply, lasso } = mount();
+  const release = holdNextReply();
+  lasso();
+  await settle();
+  localUndo.setDepth(2);
+  complete(1);
+  release();
+  await settle();
+  expect(sent().map(({ type }) => type)).toEqual(['lasso']);
+
+  lasso();
+  localUndo.setDepth(3);
+  await settle();
+  expect(sent().at(-1)).toEqual({ type: 'depth', depth: 3 });
+  expect(localUndo.shown()).toMatchObject({ depth: 3 });
+});
+
+it('clears the old session when the engine is replaced at the same revision', async () => {
+  const { localUndo, tap, replaceEngine } = mount();
+  tap(5);
+  await settle();
+  replaceEngine();
+  await settle();
+  expect(localUndo.open()).toBe(false);
+  expect(localUndo.shown()).toBeUndefined();
+});
+
+/** Mounts Local Undo with RPC replies and independent receipts, without publishing any engine state. */
+function mount(deferFinishReceipt = false) {
   const [active, setActive] = createSignal(true);
-  const [documentRevision, setRevision] = createSignal(revision);
-  const [transaction, setTransaction] = createSignal<StateEvent['transaction']>(undefined, {
-    equals: (a, b) => a === b || (!!a && !!b && a.opId === b.opId && a.kind === b.kind)
-  });
+  const [engineSession, setEngineSession] = createSignal<ReturnType<PaintEngine['session']>>({ mode: 'worker' });
   let nextOpId = 1;
+  let activeOpId: number | undefined;
+  let receive: ((receipt: EditReceipt) => void) | undefined;
+  let heldReply: Promise<void> | undefined;
+  let heldReceipt: EditReceipt | undefined;
   const commands: LocalUndoCommand[] = [];
-  const run = vi.fn(async (command: { command: unknown }) => {
+  const run = vi.fn<PaintEngine['runEdit']>(async (command) => {
     const sent = command.command as LocalUndoCommand;
     commands.push(sent);
     if (sent.type === 'apply' || sent.type === 'cancel') {
-      setTransaction(undefined);
+      const receipt = editReceipt(activeOpId!, sent.type === 'apply' ? 'committed' : 'rolled-back');
+      activeOpId = undefined;
+      if (deferFinishReceipt) {
+        heldReceipt = receipt;
+      } else {
+        receive?.(receipt);
+      }
+
       return ok(undefined);
     }
 
-    if (transaction()?.kind !== 'edit') {
-      setTransaction({ opId: nextOpId++, kind: 'edit' });
-    }
-
+    const opId = (activeOpId ??= nextOpId++);
     const reply: LocalUndoReply = {
       kind: 'region',
       depth: sent.type === 'depth' ? sent.depth : 1,
@@ -143,7 +218,10 @@ function mount(revision = 7) {
       outline: undefined,
       revision: 7
     };
-    return ok(reply);
+    const hold = heldReply;
+    heldReply = undefined;
+    await hold;
+    return Object.assign(ok(reply), { previewOpId: opId });
   });
   let localUndo!: ReturnType<typeof createLocalUndo>;
   const host = document.createElement('div');
@@ -153,14 +231,60 @@ function mount(revision = 7) {
       active,
       run,
       canStart: () => true,
-      revision: documentRevision,
-      transaction,
+      engineSession,
+      onReceipt(listener) {
+        receive = listener;
+        return () => {
+          receive = undefined;
+        };
+      },
       onError: () => {}
     });
     return <div />;
   }, host);
   flush();
-  return { localUndo, sent: () => commands, setActive, setRevision, setTransaction };
+  return {
+    localUndo,
+    run,
+    sent: () => commands,
+    setActive,
+    replaceEngine: () => setEngineSession({ mode: 'main' }),
+    complete,
+    publishFinishReceipt() {
+      if (heldReceipt) {
+        receive?.(heldReceipt);
+        heldReceipt = undefined;
+      }
+    },
+    holdNextReply() {
+      let release!: () => void;
+      heldReply = new Promise<void>((resolve) => { release = resolve; });
+      return release;
+    },
+    tap(x: number) {
+      localUndo.update({ mode: 'tap' });
+      localUndo.canvasAction.run({ x, y: 5 }, contact);
+    },
+    lasso() {
+      localUndo.update({ mode: 'lasso' });
+      localUndo.canvasAction.run({ x: 0, y: 0 }, contact);
+      localUndo.canvasAction.move!({ x: 10, y: 0 }, contact);
+      localUndo.canvasAction.move!({ x: 10, y: 10 }, contact);
+      localUndo.canvasAction.end!(false);
+    }
+  };
+
+  function complete(opId: number, status: EditReceipt['status'] = 'rolled-back') {
+    if (activeOpId === opId) {
+      activeOpId = undefined;
+    }
+
+    receive?.(editReceipt(opId, status));
+  }
+}
+
+function editReceipt(opId: number, status: EditReceipt['status']): EditReceipt {
+  return { opId, kind: 'edit', status, revision: 7, dirtyLayers: [] };
 }
 
 /** Lets queued commands and their replies run, then flushes Solid. */
