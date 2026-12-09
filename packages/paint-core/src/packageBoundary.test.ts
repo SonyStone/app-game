@@ -8,6 +8,8 @@ it('keeps source and test imports inside the package and uses Paint-owned GPU ut
   const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
   const manifest = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
   const dependencies = new Set(Object.keys(manifest.dependencies));
+  // Tests may also use dev dependencies and Node built-ins, but never another workspace package they do not declare.
+  const testDependencies = new Set([...dependencies, ...Object.keys(manifest.devDependencies ?? {})]);
   const src = resolve(root, 'src');
   const files = ts.sys.readDirectory(root, ['.ts', '.tsx'], undefined, ['src/**/*', 'tests/**/*']);
   for (const file of files) {
@@ -22,10 +24,12 @@ it('keeps source and test imports inside the package and uses Paint-owned GPU ut
       if (specifier.startsWith('.')) {
         const boundary = test ? root : src;
         expect(resolve(dirname(file), specifier).startsWith(boundary + sep), `${name}: ${specifier}`).toBe(true);
-      } else if (!test) {
+      } else if (!specifier.startsWith('node:')) {
         const parts = specifier.split('/');
         const dependency = specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0]!;
-        expect(dependencies.has(dependency), `${name}: undeclared dependency ${specifier}`).toBe(true);
+        expect((test ? testDependencies : dependencies).has(dependency), `${name}: undeclared dependency ${specifier}`).toBe(
+          true
+        );
       }
     }
 
