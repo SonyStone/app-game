@@ -1,4 +1,6 @@
+import { prepareAbrBrush } from '@app-game/abr-paint/preset';
 import { createBrushResources } from '@app-game/abr-paint/resources';
+import { percent, pixels } from '@app-game/abr-parser';
 import { describe, expect, it, vi } from 'vitest';
 import { createRendererDouble } from '../../tests/fixtures/rendererDouble';
 import { defaultBrush, TILE_SIZE, type Brush, type Dab } from '../brush';
@@ -20,15 +22,15 @@ import {
 } from '../composition/PaintApplication';
 import { ribbonBrush } from '../composition/ribbonBrushEngine';
 import { roundBrush } from '../composition/roundBrushEngine';
-import { roundAbrSelection } from '../composition/resolveRoundBrush';
 import { symmetryFeature } from '../composition/symmetryFeature';
 import { defaultPaintSymmetry } from '../symmetry';
 import type { DebugProbe, DebugProbeReply, LayerTileHashes } from '../debugProtocol';
 import { createDocument, type BlendMode, type GroupBlendMode, type TileChange } from '../document';
 import type { PaintCommand, PaintEvent, StateEvent } from '../protocol';
+import { toBase64 } from '../storage';
 import { studioProcessors } from '../strokeProcessors';
 import { TILE_BYTES } from '../tilePixels';
-import { parseFailureBundle } from './bundle';
+import { buildFailureBundle, defaultCanvasTarget, gremlinStartDocumentFile, parseFailureBundle } from './bundle';
 import {
   checkGremlinInvariants,
   defaultBrushEngines,
@@ -99,10 +101,10 @@ describe('generateGremlinSequence', () => {
     }
   });
 
-  it('supports adding brush engines purely via data', () => {
+  it('supports adding brush engines purely via data and respects supportsEraser=false', () => {
     const customEngines: readonly GremlinBrushEngineSpec[] = [
       ...defaultBrushEngines,
-      { id: 'charcoal', settings: { grain: 0.7 }, weight: 4 }
+      { id: 'charcoal', settings: { grain: 0.7 }, weight: 4, supportsEraser: false }
     ];
     const sequence = generateGremlinSequence({
       seed: 99,
@@ -112,13 +114,17 @@ describe('generateGremlinSequence', () => {
       strokeProbability: 0.8
     });
 
-    const enginesSeen = new Set(
-      sequence.filter((action): action is GremlinStrokeAction => action.kind === 'stroke').map((action) => action.engine.id)
-    );
+    const strokes = sequence.filter((action): action is GremlinStrokeAction => action.kind === 'stroke');
+    const enginesSeen = new Set(strokes.map((action) => action.engine.id));
     expect(enginesSeen.has('round')).toBe(true);
     expect(enginesSeen.has('abr')).toBe(true);
     expect(enginesSeen.has('ribbon')).toBe(true);
     expect(enginesSeen.has('charcoal')).toBe(true);
+    for (const stroke of strokes) {
+      if (stroke.engine.id === 'charcoal') {
+        expect(stroke.tool).toBe('brush');
+      }
+    }
   });
 });
 
@@ -130,21 +136,28 @@ describe('headless paint-core runtime gremlin fuzzing', () => {
     try {
       const result = await runGremlinSession(harness.target, {
         seed,
-        steps: 35,
+        steps: 40,
         engines: defaultBrushEngines,
+        strokeProbability: 0.45,
         includeFaults: true,
         faultProbability: 0.06,
+        requireNonZeroUndo: true,
+        // Headless runs on a CPU renderer double with no GPU buffer allocations, so only tile budgets apply here.
         budget: {
           maxTiles: 256,
-          maxTileBytes: 256 * TILE_BYTES,
-          maxGpuBytes: 64 * 1024 * 1024
+          maxTileBytes: 256 * TILE_BYTES
         }
       });
 
       expect(result.violations).toEqual([]);
       expect(result.ok).toBe(true);
-      expect(result.actions).toHaveLength(35);
+      expect(result.actions).toHaveLength(40);
+      expect(result.undoSteps).toBeGreaterThan(0);
       expect(result.redoSteps).toBe(result.undoSteps);
+      expect(result.strokeStats.byEngine.round ?? 0).toBeGreaterThan(0);
+      expect(result.strokeStats.byEngine.abr ?? 0).toBeGreaterThan(0);
+      expect(result.strokeStats.byEngine.ribbon ?? 0).toBeGreaterThan(0);
+      expect(result.strokeStats.sampledAbrStrokes).toBe(result.strokeStats.byEngine.abr);
       expect(result.documentHash).toMatch(/^[0-9a-f]{16}$/);
     } finally {
       harness.dispose();
@@ -307,6 +320,174 @@ describe('headless paint-core runtime gremlin fuzzing', () => {
     expect(kinds.has('save-reload-mismatch')).toBe(true);
   });
 
+  it('flags missing gpuBytes telemetry, skipped strokes, engine mismatches, and zero-undo walks', async () => {
+    const faultyTarget: GremlinTarget = {
+      listOperators: () => [],
+      dispatch: () => ({ status: 'ok' }),
+      stroke: (action) =>
+        action.engine.id === 'abr'
+          ? { applied: false, skippedReason: 'Sampled ABR brush unavailable.' }
+          : { applied: true, actualEngine: 'round' },
+      documentHash: () => '0123456789abcdef',
+      saveAndReload: () => {},
+      undoAll: () => 0,
+      redoAll: () => 0,
+      errors: () => ({ pageErrors: [], consoleErrors: [], gpuErrors: [], traceErrors: [] }),
+      memory: () => ({ tileCount: 1, tileBytes: TILE_BYTES })
+    };
+
+    const result = await runGremlinSequence(
+      faultyTarget,
+      [
+        {
+          kind: 'stroke',
+          engine: { id: 'abr', settings: {} },
+          points: [{ x: 10, y: 10, pressure: 0.5, time: 0 }]
+        },
+        {
+          kind: 'stroke',
+          engine: { id: 'ribbon', settings: { nibAngle: 30, nibAspect: 0.25 } },
+          points: [{ x: 20, y: 20, pressure: 0.5, time: 0 }]
+        }
+      ],
+      {
+        stopOnError: false,
+        requireNonZeroUndo: true,
+        budget: { maxGpuBytes: 10_000_000 }
+      }
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.violations.filter((v) => v.kind === 'stroke-error')).toHaveLength(2);
+    expect(result.violations.some((v) => v.kind === 'memory-budget' && v.message.includes('no gpuBytes'))).toBe(true);
+    expect(result.violations.some((v) => v.kind === 'undo-redo-mismatch' && v.message.includes('0 undo steps'))).toBe(
+      true
+    );
+  });
+
+  it('captures real console.error and STRICT_READ_UNTRACKED console.warn emitted during headless runtime execution', async () => {
+    const errorHarness = await createHeadlessRuntimeTarget({
+      onStrokeBegin: () => {
+        console.error('Injected runtime console error during stroke');
+      }
+    });
+
+    try {
+      const result = await runGremlinSequence(
+        errorHarness.target,
+        [
+          {
+            kind: 'stroke',
+            engine: { id: 'round', settings: {} },
+            tool: 'brush',
+            pointerType: 'pen',
+            points: [{ x: 50, y: 50, pressure: 0.8, time: 0 }]
+          }
+        ],
+        { checkUndoRedo: false, checkSaveReload: false }
+      );
+
+      expect(result.ok).toBe(false);
+      expect(
+        result.violations.some(
+          (v) => v.kind === 'console-error' && v.message.includes('Injected runtime console error during stroke')
+        )
+      ).toBe(true);
+    } finally {
+      errorHarness.dispose();
+    }
+
+    const strictHarness = await createHeadlessRuntimeTarget({
+      onStrokeBegin: () => {
+        console.warn('STRICT_READ_UNTRACKED: reactive read outside tracking scope');
+      }
+    });
+
+    try {
+      const result = await runGremlinSequence(
+        strictHarness.target,
+        [
+          {
+            kind: 'stroke',
+            engine: { id: 'round', settings: {} },
+            tool: 'brush',
+            pointerType: 'pen',
+            points: [{ x: 60, y: 60, pressure: 0.8, time: 0 }]
+          }
+        ],
+        { checkUndoRedo: false, checkSaveReload: false }
+      );
+
+      expect(result.ok).toBe(false);
+      expect(result.violations.some((v) => v.kind === 'strict-read-untracked')).toBe(true);
+    } finally {
+      strictHarness.dispose();
+    }
+  });
+
+  it('restores bundle.startDocument before replaying actions and projects viewport recording coordinates', async () => {
+    const harness = await createHeadlessRuntimeTarget();
+    try {
+      const startDocument = await harness.exportStartDocument();
+      const strokeAction: GremlinStrokeAction = {
+        kind: 'stroke',
+        engine: { id: 'round', settings: {} },
+        tool: 'brush',
+        pointerType: 'pen',
+        points: [
+          { x: 40, y: 40, pressure: 0.6, time: 0 },
+          { x: 90, y: 70, pressure: 0.8, time: 16 }
+        ]
+      };
+
+      const baseline = await runGremlinSequence(harness.target, [strokeAction], {
+        checkUndoRedo: false,
+        checkSaveReload: false
+      });
+      expect(baseline.ok).toBe(true);
+
+      const bundle = buildFailureBundle({
+        seed: 77,
+        originalLength: 1,
+        sequence: [strokeAction],
+        violations: [],
+        startDocument,
+        canvasOffset: { left: 120, top: 48 }
+      });
+
+      expect(bundle.startDocument).toBe(startDocument);
+      expect(bundle.recording.files.document).toBe(gremlinStartDocumentFile);
+      const pointerEvents = bundle.recording.events.filter((entry) => entry.kind === 'pointer');
+      expect(pointerEvents[0]).toMatchObject({
+        type: 'pointerdown',
+        clientX: 160,
+        clientY: 88,
+        target: defaultCanvasTarget
+      });
+      expect(pointerEvents.at(-1)).toMatchObject({
+        type: 'pointerup',
+        clientX: 210,
+        clientY: 118,
+        target: defaultCanvasTarget
+      });
+
+      // Dirty the document with extra edits, then replay the bundle and confirm startDocument resets the baseline.
+      await harness.target.dispatch('layer.add');
+      const dirtyHash = await harness.target.documentHash();
+      expect(dirtyHash).not.toBe(baseline.documentHash);
+
+      const parsed = parseFailureBundle(JSON.stringify(bundle));
+      const replayed = await replayGremlinBundle(harness.target, parsed, {
+        checkUndoRedo: false,
+        checkSaveReload: false
+      });
+      expect(replayed.ok).toBe(true);
+      expect(replayed.documentHash).toBe(baseline.documentHash);
+    } finally {
+      harness.dispose();
+    }
+  });
+
   it('replays a standalone sequence cleanly with runGremlinSequence', async () => {
     const harness = await createHeadlessRuntimeTarget();
     try {
@@ -359,20 +540,26 @@ describe('headless paint-core runtime gremlin fuzzing', () => {
 
 type HeadlessRuntimeHarness = {
   readonly target: GremlinTarget;
+  readonly exportStartDocument: () => Promise<string>;
   readonly dispose: () => void;
+};
+
+type HeadlessRuntimeOptions = {
+  readonly onStrokeBegin?: (brush: Brush, solver: string) => void;
 };
 
 /**
  * Mounts the real `paintRuntime` with `createDocument({ paged: true })`, `createMemoryStorage()`, real brush engines
- * (`round`, `abr`, `ribbon`), and a lightweight CPU tile-stamping renderer double.
+ * (`round`, sampled `abr`, `ribbon`), a CPU tile-stamping renderer double, and live console/rejection capture.
  */
-async function createHeadlessRuntimeTarget(): Promise<HeadlessRuntimeHarness> {
+async function createHeadlessRuntimeTarget(options: HeadlessRuntimeOptions = {}): Promise<HeadlessRuntimeHarness> {
   const memoryStorage = createMemoryStorage();
   const baseStorage = await memoryStorage('gremlin-headless');
   let failNextSave = false;
   const expectedErrors: string[] = [];
   const runtimeErrors: PaintEvent[] = [];
   const gpuErrors: PaintEvent[] = [];
+  const consoleCapture = attachConsoleCapture();
   const committedTiles = new Map<string, Map<string, Uint8Array>>();
 
   const storage: PaintStorage = {
@@ -390,16 +577,20 @@ async function createHeadlessRuntimeTarget(): Promise<HeadlessRuntimeHarness> {
     }
   };
 
+  const sampledAbrPreset = buildSampledAbrPreset();
   let strokeLayerId = '';
   let strokeBrush: Brush = defaultBrush();
+  let strokeSolver = 'round';
   let strokeDabs: Dab[] = [];
 
   const renderer = createRendererDouble({
     supportsPaintRound: true,
-    begin: vi.fn((layerId: string, brush: Brush) => {
+    begin: vi.fn((layerId: string, activeBrush: Brush, solver?: string) => {
       strokeLayerId = layerId;
-      strokeBrush = brush;
+      strokeBrush = activeBrush;
+      strokeSolver = solver ?? 'round';
       strokeDabs = [];
+      options.onStrokeBegin?.(activeBrush, strokeSolver);
     }),
     paint: vi.fn(async (dabs: Dab[]) => {
       strokeDabs.push(...dabs);
@@ -625,6 +816,17 @@ async function createHeadlessRuntimeTarget(): Promise<HeadlessRuntimeHarness> {
     debugBridge: true
   });
   await waitForEvent(initStart, (event): event is Extract<PaintEvent, { type: 'ready' }> => event.type === 'ready');
+  for (const resource of sampledAbrPreset.resources) {
+    const putId = `res-${++requestCounter}`;
+    const putStart = events.length;
+    send({ type: 'brush-resources', requestId: putId, action: 'put', resource });
+    await waitForEvent(
+      putStart,
+      (event): event is Extract<PaintEvent, { type: 'brush-resources' }> =>
+        event.type === 'brush-resources' && event.requestId === putId
+    );
+  }
+
   await settle();
 
   const currentDoc = () => latestState!.document;
@@ -903,7 +1105,13 @@ async function createHeadlessRuntimeTarget(): Promise<HeadlessRuntimeHarness> {
         action.engine.id === 'ribbon'
           ? { id: 'ribbon', settings: action.engine.settings }
           : action.engine.id === 'abr'
-            ? roundAbrSelection({ ...baseBrush, engine: undefined })
+            ? {
+                id: 'abr',
+                settings: {
+                  ...sampledAbrPreset.engine.settings,
+                  blendMode: baseBrush.tool === 'eraser' ? 'Cler' : 'Nrml'
+                }
+              }
             : { id: 'round', settings: {} }
     };
     const [first, ...rest] = action.points;
@@ -922,7 +1130,12 @@ async function createHeadlessRuntimeTarget(): Promise<HeadlessRuntimeHarness> {
 
     send({ type: 'end' });
     await settle();
-    return { applied: true };
+    return {
+      applied: true,
+      actualEngine: strokeSolver,
+      sampledAbr: strokeSolver === 'abr',
+      settingsApplied: true
+    };
   };
 
   const fault = async (kind: 'storage-error') => {
@@ -934,7 +1147,7 @@ async function createHeadlessRuntimeTarget(): Promise<HeadlessRuntimeHarness> {
 
   const layerTileHashes = async (): Promise<LayerTileHashes> => (await sendProbe({ kind: 'layer-tile-hashes' })).hashes;
 
-  const saveAndReload = async () => {
+  const exportStartDocument = async (): Promise<string> => {
     await settle(true);
     const requestId = `dl-${++requestCounter}`;
     const downloadStart = events.length;
@@ -944,10 +1157,14 @@ async function createHeadlessRuntimeTarget(): Promise<HeadlessRuntimeHarness> {
       (event): event is Extract<PaintEvent, { type: 'download' }> =>
         event.type === 'download' && event.requestId === requestId
     );
+    return toBase64(new Uint8Array(await downloaded.blob.arrayBuffer()));
+  };
 
+  const loadStartDocument = async (base64: string) => {
+    const bytes = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
     const importId = `imp-${++requestCounter}`;
     const importStart = events.length;
-    send({ type: 'import', file: downloaded.blob, requestId: importId });
+    send({ type: 'import', file: new Blob([bytes]), requestId: importId });
     const imported = await waitForEvent(
       importStart,
       (event): event is Extract<PaintEvent, { type: 'imported' }> =>
@@ -958,6 +1175,11 @@ async function createHeadlessRuntimeTarget(): Promise<HeadlessRuntimeHarness> {
     }
 
     await settle(true);
+  };
+
+  const saveAndReload = async () => {
+    const exported = await exportStartDocument();
+    await loadStartDocument(exported);
   };
 
   const undoAll = async () => {
@@ -999,8 +1221,8 @@ async function createHeadlessRuntimeTarget(): Promise<HeadlessRuntimeHarness> {
     });
 
     return {
-      pageErrors: [],
-      consoleErrors: [],
+      pageErrors: [...consoleCapture.pageErrors],
+      consoleErrors: [...consoleCapture.consoleErrors],
       gpuErrors: [...gpuErrors],
       traceErrors: unexpectedTrace
     };
@@ -1013,10 +1235,10 @@ async function createHeadlessRuntimeTarget(): Promise<HeadlessRuntimeHarness> {
       tileCount += Object.keys(tiles).length;
     }
 
+    // Headless uses a CPU tile-stamping double with no real GPU allocations; gpuBytes is measured on WebGPU in E2E.
     return {
       tileCount,
-      tileBytes: tileCount * TILE_BYTES,
-      gpuBytes: renderer.stats().gpuBytes
+      tileBytes: tileCount * TILE_BYTES
     };
   };
 
@@ -1028,6 +1250,7 @@ async function createHeadlessRuntimeTarget(): Promise<HeadlessRuntimeHarness> {
     fault,
     documentHash,
     saveAndReload,
+    loadStartDocument,
     undoAll,
     redoAll,
     errors,
@@ -1036,6 +1259,8 @@ async function createHeadlessRuntimeTarget(): Promise<HeadlessRuntimeHarness> {
       documentHash: await documentHash(),
       layerTileHashes: await layerTileHashes(),
       state: state(),
+      pageErrors: [...consoleCapture.pageErrors],
+      consoleErrors: [...consoleCapture.consoleErrors],
       gpuErrors: [...gpuErrors],
       errors: errors().traceErrors
     })
@@ -1043,8 +1268,116 @@ async function createHeadlessRuntimeTarget(): Promise<HeadlessRuntimeHarness> {
 
   return {
     target,
-    dispose: () => application.terminate()
+    exportStartDocument,
+    dispose: () => {
+      consoleCapture.release();
+      application.terminate();
+    }
   };
+}
+
+type ConsoleCollector = {
+  readonly consoleErrors: string[];
+  readonly pageErrors: string[];
+};
+
+const activeConsoleCollectors = new Set<ConsoleCollector>();
+let originalConsoleError: typeof console.error | undefined;
+let originalConsoleWarn: typeof console.warn | undefined;
+let unhandledRejectionListener: ((reason: unknown) => void) | undefined;
+
+/** Ref-counted tap capturing real `console.error`, `console.warn`, and unhandled rejections during headless runs. */
+function attachConsoleCapture() {
+  const collector: ConsoleCollector = { consoleErrors: [], pageErrors: [] };
+  if (activeConsoleCollectors.size === 0) {
+    originalConsoleError = console.error;
+    originalConsoleWarn = console.warn;
+    console.error = (...args: unknown[]) => {
+      const formatted = args.map(formatConsoleArg).join(' ');
+      for (const entry of activeConsoleCollectors) {
+        entry.consoleErrors.push(formatted);
+      }
+    };
+    console.warn = (...args: unknown[]) => {
+      const formatted = args.map(formatConsoleArg).join(' ');
+      for (const entry of activeConsoleCollectors) {
+        entry.consoleErrors.push(formatted);
+      }
+    };
+    unhandledRejectionListener = (reason: unknown) => {
+      const formatted = formatConsoleArg(reason);
+      for (const entry of activeConsoleCollectors) {
+        entry.pageErrors.push(formatted);
+      }
+    };
+    process.on('unhandledRejection', unhandledRejectionListener);
+  }
+
+  activeConsoleCollectors.add(collector);
+
+  return {
+    consoleErrors: collector.consoleErrors,
+    pageErrors: collector.pageErrors,
+    release() {
+      if (!activeConsoleCollectors.delete(collector)) {
+        return;
+      }
+
+      if (activeConsoleCollectors.size === 0) {
+        if (originalConsoleError) {
+          console.error = originalConsoleError;
+          originalConsoleError = undefined;
+        }
+
+        if (originalConsoleWarn) {
+          console.warn = originalConsoleWarn;
+          originalConsoleWarn = undefined;
+        }
+
+        if (unhandledRejectionListener) {
+          process.off('unhandledRejection', unhandledRejectionListener);
+          unhandledRejectionListener = undefined;
+        }
+      }
+    }
+  };
+}
+
+function formatConsoleArg(arg: unknown): string {
+  if (arg instanceof Error) {
+    return arg.stack ?? arg.message;
+  }
+
+  if (typeof arg === 'string') {
+    return arg;
+  }
+
+  try {
+    return JSON.stringify(arg);
+  } catch {
+    return String(arg);
+  }
+}
+
+function buildSampledAbrPreset() {
+  return prepareAbrBrush({
+    id: 'gremlin-sampled-abr',
+    name: 'Gremlin Sampled ABR',
+    preset: {
+      kind: 'brush',
+      sourceId: 'gremlin-sampled-abr',
+      tip: { kind: 'sampled', diameter: pixels(18), spacing: percent(15) }
+    },
+    tipImage: {
+      width: 4,
+      height: 4,
+      depth: 8,
+      sourceDepth: 8,
+      data: Uint8Array.from([0, 128, 128, 0, 128, 255, 255, 128, 128, 255, 255, 128, 0, 128, 128, 0])
+    },
+    resources: [],
+    source: { format: 'photoshop-abr/v1', bytes: new Uint8Array() }
+  });
 }
 
 function parseHexColor(color: string): readonly [number, number, number] {

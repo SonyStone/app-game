@@ -1,6 +1,7 @@
 import {
   buildFailureBundle,
   type GremlinBundleDiagnostics,
+  type GremlinCanvasOffset,
   type GremlinFailureBundle,
   type GremlinRecordingEnvironment
 } from './bundle';
@@ -28,6 +29,8 @@ export type GremlinBrushEngineSpec = {
   readonly weight?: number;
   /** Whether this engine can paint layer masks. Defaults to `id === 'round'`. */
   readonly maskCompatible?: boolean;
+  /** Whether this engine supports erasing on the same engine. Defaults to `true`. */
+  readonly supportsEraser?: boolean;
 };
 
 /** Serializable brush engine selection carried by a generated stroke action. */
@@ -109,9 +112,25 @@ export type GremlinDispatchOutcome = {
 
 /** Optional outcome returned by {@link GremlinTarget.stroke}. */
 export type GremlinStrokeOutcome = {
-  /** `false` when a replayed/shrunk stroke was skipped because the active target is not paintable. */
+  /** `false` when the stroke could not be applied; treated as a `stroke-error` violation. */
   readonly applied?: boolean;
   readonly skippedReason?: string;
+  /** Actual brush engine ID observed on the executed stroke; mismatches against `action.engine.id` fail the run. */
+  readonly actualEngine?: string;
+  /** Actual brush preset ID observed on the executed stroke, when applicable. */
+  readonly presetId?: string;
+  /** Whether an `'abr'` stroke executed with a genuine sampled tip texture (not an analytic round tip). */
+  readonly sampledAbr?: boolean;
+  /** Whether requested engine settings (such as ribbon nib angle/aspect) were applied, or `false` if unavailable. */
+  readonly settingsApplied?: boolean;
+};
+
+/** Per-engine stroke counts observed during a gremlin run. */
+export type GremlinStrokeStats = {
+  readonly total: number;
+  readonly byEngine: Readonly<Record<string, number>>;
+  readonly sampledAbrStrokes: number;
+  readonly unappliedSettingsStrokes: number;
 };
 
 /** Error channels collected from a target for invariant verification. */
@@ -179,8 +198,12 @@ export type GremlinTarget = {
   fault?(fault: GremlinFaultAction['fault']): void | Promise<void>;
   /** Returns the canonical content hash of the committed document. */
   documentHash(): string | Promise<string>;
-  /** Persists the current document and reloads it (via storage reload or `.paint` round-trip). */
+  /** Persists the current document and reloads it from durable storage (e.g. `page.reload()` in the browser). */
   saveAndReload(): void | Promise<void>;
+  /** Optional `.paint` archive export/import round-trip verified alongside storage reload. */
+  exportAndImport?(): void | Promise<void>;
+  /** Optional hook restoring a base64 `.paint` starting document before replaying a bundle. */
+  loadStartDocument?(base64: string): void | Promise<void>;
   /** Undoes until history can no longer undo and returns the number of undo steps performed. */
   undoAll(): number | Promise<number>;
   /** Redoes `steps` times and returns the number of redo steps performed. */
@@ -229,8 +252,12 @@ export type InvariantCheckOptions = {
   readonly budget?: GremlinBudget;
   /** Verify `undoAll -> redoAll` preserves `documentHash`. Defaults to `true`. */
   readonly checkUndoRedo?: boolean;
+  /** When `true` and `checkUndoRedo !== false`, fails if `undoAll()` performs 0 steps. Defaults to `false`. */
+  readonly requireNonZeroUndo?: boolean;
   /** Verify `saveAndReload` preserves `documentHash`. Defaults to `true`. */
   readonly checkSaveReload?: boolean;
+  /** Verify `exportAndImport` (when provided by the target) preserves `documentHash`. Defaults to `true`. */
+  readonly checkExportImport?: boolean;
 };
 
 /** Result returned by {@link checkGremlinInvariants}. */
@@ -273,6 +300,7 @@ export type GremlinRunResult = {
   readonly undoSteps: number;
   readonly redoSteps: number;
   readonly memory: GremlinMemorySnapshot;
+  readonly strokeStats: GremlinStrokeStats;
 };
 
 /** Options for {@link shrinkGremlinFailure}. */
@@ -283,11 +311,17 @@ export type ShrinkGremlinFailureOptions = {
   readonly createTarget: () => GremlinTarget | Promise<GremlinTarget>;
   /**
    * Optional custom async failure predicate. When omitted, runs {@link runGremlinSequence} on a fresh target and
-   * treats any invariant violation (`!result.ok`) as a failure.
+   * shrinks while preserving at least one violation kind seen on the original failing sequence.
    */
   readonly fails?: (candidate: readonly GremlinAction[], target: GremlinTarget) => boolean | Promise<boolean>;
   readonly runOptions?: RunGremlinOptions;
   readonly shrinkOptions?: ShrinkOptions;
+  /** Base64-encoded starting `.paint` document embedded into the emitted bundle. */
+  readonly startDocument?: string;
+  /** Canvas origin in viewport CSS pixels for genuine Phase 0 `InputRecording` coordinates. */
+  readonly canvasOffset?: GremlinCanvasOffset;
+  /** Target description matching `describeTarget(canvas)` for the embedded `InputRecording`. */
+  readonly canvasTarget?: string;
   readonly id?: string;
   readonly note?: string;
   readonly environment?: Partial<GremlinRecordingEnvironment>;
@@ -366,6 +400,7 @@ export async function runGremlinSession(
   const rng = createPrng(options.seed);
   const actions: GremlinAction[] = [];
   const executionViolations: GremlinViolation[] = [];
+  const strokeTracker = createStrokeStatsTracker();
   const stopOnError = options.stopOnError ?? true;
 
   for (let step = 0; step < options.steps; step++) {
@@ -374,7 +409,7 @@ export async function runGremlinSession(
     const action = generateGremlinAction(rng, operators, { ...options, state });
     actions.push(action);
 
-    const violation = await executeAction(target, action, step);
+    const violation = await executeAction(target, action, step, strokeTracker);
     if (violation) {
       executionViolations.push(violation);
       if (stopOnError) {
@@ -383,7 +418,7 @@ export async function runGremlinSession(
     }
   }
 
-  return finishRun(target, actions, executionViolations, options, options.seed >>> 0);
+  return finishRun(target, actions, executionViolations, strokeTracker.snapshot(), options, options.seed >>> 0);
 }
 
 /**
@@ -395,10 +430,11 @@ export async function runGremlinSequence(
   options: RunGremlinOptions = {}
 ): Promise<GremlinRunResult> {
   const executionViolations: GremlinViolation[] = [];
+  const strokeTracker = createStrokeStatsTracker();
   const stopOnError = options.stopOnError ?? true;
 
   for (let step = 0; step < actions.length; step++) {
-    const violation = await executeAction(target, actions[step]!, step);
+    const violation = await executeAction(target, actions[step]!, step, strokeTracker);
     if (violation) {
       executionViolations.push(violation);
       if (stopOnError) {
@@ -407,15 +443,22 @@ export async function runGremlinSequence(
     }
   }
 
-  return finishRun(target, actions, executionViolations, options);
+  return finishRun(target, actions, executionViolations, strokeTracker.snapshot(), options);
 }
 
-/** Replays a {@link GremlinFailureBundle}'s versioned `actions.sequence` against `target`. */
+/**
+ * Replays a {@link GremlinFailureBundle}'s versioned `actions.sequence` against `target`.
+ * Restores `bundle.startDocument` via `target.loadStartDocument` first when both are present.
+ */
 export async function replayGremlinBundle(
   target: GremlinTarget,
   bundle: GremlinFailureBundle,
   options: RunGremlinOptions = {}
 ): Promise<GremlinRunResult> {
+  if (bundle.startDocument !== undefined && target.loadStartDocument) {
+    await target.loadStartDocument(bundle.startDocument);
+  }
+
   const result = await runGremlinSequence(target, bundle.actions.sequence, options);
   return { ...result, seed: bundle.actions.seed };
 }
@@ -423,9 +466,10 @@ export async function replayGremlinBundle(
 /**
  * Verifies all gremlin invariants on `target`:
  * 1. Zero page, console, `STRICT_READ_UNTRACKED`, WebGPU uncaptured, and runtime trace errors.
- * 2. Tile and GPU memory within `options.budget`.
- * 3. `undoAll() -> redoAll(undone)` reproduces the exact pre-undo `documentHash`.
- * 4. `saveAndReload()` reproduces the exact pre-reload `documentHash`.
+ * 2. Tile and GPU memory within `options.budget` (missing `gpuBytes` fails when `budget.maxGpuBytes` is set).
+ * 3. `undoAll() -> redoAll(undone)` reproduces the exact pre-undo `documentHash` (and requires `undoSteps > 0` when
+ *    `requireNonZeroUndo` is true).
+ * 4. `saveAndReload()` (and optional `exportAndImport()`) reproduces the exact pre-reload `documentHash`.
  * 5. Re-checks errors and memory after history replay and reload.
  */
 export async function checkGremlinInvariants(
@@ -456,7 +500,13 @@ export async function checkGremlinInvariants(
     redoSteps = await target.redoAll(undoSteps);
     const afterRedoHash = await target.documentHash();
 
-    if (redoSteps !== undoSteps || afterRedoHash !== beforeUndoHash) {
+    if (options.requireNonZeroUndo && undoSteps === 0) {
+      violations.push({
+        kind: 'undo-redo-mismatch',
+        message: 'Undo/redo round-trip performed 0 undo steps; expected committed edits.',
+        details: { undoSteps, redoSteps, beforeUndoHash, afterRedoHash }
+      });
+    } else if (redoSteps !== undoSteps || afterRedoHash !== beforeUndoHash) {
       violations.push({
         kind: 'undo-redo-mismatch',
         message: `Undo/redo round-trip diverged (undid ${undoSteps}, redid ${redoSteps}, before=${beforeUndoHash}, after=${afterRedoHash}).`,
@@ -475,12 +525,28 @@ export async function checkGremlinInvariants(
     if (afterReloadHash !== beforeReloadHash) {
       violations.push({
         kind: 'save-reload-mismatch',
-        message: `Save/reload round-trip diverged (before=${beforeReloadHash}, after=${afterReloadHash}).`,
-        details: { beforeReloadHash, afterReloadHash }
+        message: `Storage save/reload round-trip diverged (before=${beforeReloadHash}, after=${afterReloadHash}).`,
+        details: { mode: 'storage', beforeReloadHash, afterReloadHash }
       });
     }
 
     hash = afterReloadHash;
+  }
+
+  if (options.checkExportImport !== false && target.exportAndImport) {
+    const beforeExportHash = hash;
+    await target.exportAndImport();
+    const afterExportHash = await target.documentHash();
+
+    if (afterExportHash !== beforeExportHash) {
+      violations.push({
+        kind: 'save-reload-mismatch',
+        message: `.paint export/import round-trip diverged (before=${beforeExportHash}, after=${afterExportHash}).`,
+        details: { mode: 'export-import', beforeExportHash, afterExportHash }
+      });
+    }
+
+    hash = afterExportHash;
   }
 
   await collectErrors('post-invariants');
@@ -503,6 +569,7 @@ export async function checkGremlinInvariants(
 export async function shrinkGremlinFailure(options: ShrinkGremlinFailureOptions): Promise<ShrunkGremlinFailure> {
   let latestViolations: readonly GremlinViolation[] = [];
   let latestDiagnostics: GremlinBundleDiagnostics = {};
+  let targetViolationKinds: Set<GremlinViolationKind> | undefined;
 
   const shrink = await shrinkSequence(
     options.actions,
@@ -525,9 +592,16 @@ export async function shrinkGremlinFailure(options: ShrinkGremlinFailureOptions)
 
       const result = await runGremlinSequence(target, candidate, options.runOptions);
       if (!result.ok) {
-        latestViolations = result.violations;
-        latestDiagnostics = await readTargetDiagnostics(target, result.documentHash);
-        return true;
+        if (!targetViolationKinds) {
+          targetViolationKinds = new Set(result.violations.map((violation) => violation.kind));
+        }
+
+        const matched = result.violations.filter((violation) => targetViolationKinds!.has(violation.kind));
+        if (matched.length > 0) {
+          latestViolations = result.violations;
+          latestDiagnostics = await readTargetDiagnostics(target, result.documentHash);
+          return true;
+        }
       }
 
       return false;
@@ -564,6 +638,9 @@ export async function shrinkGremlinFailure(options: ShrinkGremlinFailureOptions)
     shrinkSteps: shrink.evaluations,
     violations: latestViolations,
     diagnostics: latestDiagnostics,
+    startDocument: options.startDocument,
+    canvasOffset: options.canvasOffset,
+    canvasTarget: options.canvasTarget,
     id: options.id,
     note: options.note,
     environment: options.environment,
@@ -578,6 +655,7 @@ async function finishRun(
   target: GremlinTarget,
   actions: readonly GremlinAction[],
   executionViolations: GremlinViolation[],
+  strokeStats: GremlinStrokeStats,
   options: RunGremlinOptions,
   seed?: number
 ): Promise<GremlinRunResult> {
@@ -599,14 +677,16 @@ async function finishRun(
     documentHash: report.documentHash,
     undoSteps: report.undoSteps,
     redoSteps: report.redoSteps,
-    memory: report.memory
+    memory: report.memory,
+    strokeStats
   };
 }
 
 async function executeAction(
   target: GremlinTarget,
   action: GremlinAction,
-  step: number
+  step: number,
+  strokeTracker: StrokeStatsTracker
 ): Promise<GremlinViolation | undefined> {
   if (action.kind === 'dispatch') {
     const outcome = await target.dispatch(
@@ -629,7 +709,29 @@ async function executeAction(
 
   if (action.kind === 'stroke') {
     try {
-      await target.stroke(action);
+      const outcome = await target.stroke(action);
+      if (outcome?.applied === false) {
+        return {
+          kind: 'stroke-error',
+          message: `Step ${step}: stroke with engine "${action.engine.id}" was not applied${outcome.skippedReason ? ` (${outcome.skippedReason})` : ''}.`,
+          details: { step, engine: action.engine.id, skippedReason: outcome.skippedReason }
+        };
+      }
+
+      if (outcome?.actualEngine !== undefined && outcome.actualEngine !== action.engine.id) {
+        return {
+          kind: 'stroke-error',
+          message: `Step ${step}: requested brush engine "${action.engine.id}", but stroke executed with "${outcome.actualEngine}".`,
+          details: {
+            step,
+            requestedEngine: action.engine.id,
+            actualEngine: outcome.actualEngine,
+            presetId: outcome.presetId
+          }
+        };
+      }
+
+      strokeTracker.record(outcome?.actualEngine ?? action.engine.id, outcome ?? undefined);
       return undefined;
     } catch (cause) {
       return {
@@ -654,6 +756,37 @@ async function executeAction(
       details: { step, fault: action.fault }
     };
   }
+}
+
+type StrokeStatsTracker = ReturnType<typeof createStrokeStatsTracker>;
+
+function createStrokeStatsTracker() {
+  let total = 0;
+  const byEngine: Record<string, number> = {};
+  let sampledAbrStrokes = 0;
+  let unappliedSettingsStrokes = 0;
+
+  return {
+    record(engineId: string, outcome?: GremlinStrokeOutcome) {
+      total++;
+      byEngine[engineId] = (byEngine[engineId] ?? 0) + 1;
+      if (outcome?.sampledAbr) {
+        sampledAbrStrokes++;
+      }
+
+      if (outcome?.settingsApplied === false) {
+        unappliedSettingsStrokes++;
+      }
+    },
+    snapshot(): GremlinStrokeStats {
+      return {
+        total,
+        byEngine: { ...byEngine },
+        sampledAbrStrokes,
+        unappliedSettingsStrokes
+      };
+    }
+  };
 }
 
 async function readTargetDiagnostics(
@@ -749,12 +882,20 @@ function appendMemoryViolations(
     });
   }
 
-  if (budget.maxGpuBytes !== undefined && memory.gpuBytes !== undefined && memory.gpuBytes > budget.maxGpuBytes) {
-    violations.push({
-      kind: 'memory-budget',
-      message: `GPU memory ${memory.gpuBytes} bytes exceeded budget ${budget.maxGpuBytes} (${stage}).`,
-      details: { stage, ...memory, budget }
-    });
+  if (budget.maxGpuBytes !== undefined) {
+    if (memory.gpuBytes === undefined) {
+      violations.push({
+        kind: 'memory-budget',
+        message: `GPU memory budget ${budget.maxGpuBytes} bytes was configured, but target reported no gpuBytes telemetry (${stage}).`,
+        details: { stage, ...memory, budget }
+      });
+    } else if (memory.gpuBytes > budget.maxGpuBytes) {
+      violations.push({
+        kind: 'memory-budget',
+        message: `GPU memory ${memory.gpuBytes} bytes exceeded budget ${budget.maxGpuBytes} (${stage}).`,
+        details: { stage, ...memory, budget }
+      });
+    }
   }
 }
 
@@ -955,6 +1096,8 @@ function generateStrokeAction(
   const margin = Math.max(8, Math.min(48, Math.min(canvas.width, canvas.height) * 0.1));
   const points = buildStrokePoints(rng, style, canvas.width, canvas.height, margin);
 
+  const supportsEraser = spec.supportsEraser ?? true;
+
   return {
     kind: 'stroke',
     points,
@@ -963,7 +1106,7 @@ function generateStrokeAction(
       settings: spec.settings ? { ...spec.settings } : {}
     },
     pointerType: rng.bool(0.85) ? 'pen' : 'mouse',
-    tool: rng.bool(0.8) ? 'brush' : 'eraser'
+    tool: supportsEraser && rng.bool(0.2) ? 'eraser' : 'brush'
   };
 }
 
