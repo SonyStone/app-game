@@ -33,7 +33,7 @@ it('encodes each edit as one layer.action update of the captured layer', () => {
     const ink = properties.layer(ids.ink);
     const update = (patch: object) => ({ id: 'layer.action', params: { type: 'update', id: ids.ink, patch } });
     expect(ink.visible.command(false)).toEqual(update({ visible: false }));
-    expect(ink.opacity.command(0.424)).toEqual(update({ opacity: 0.42 }));
+    expect(ink.opacity.command(0.424)).toEqual(update({ opacity: 0.424 }));
     expect(ink.blend.command('multiply')).toEqual(update({ blend: 'multiply' }));
     expect(ink.alphaLock.command(false)).toEqual(update({ alphaLock: false }));
     expect(ink.clipping.command(true)).toEqual(update({ clipping: true }));
@@ -52,9 +52,7 @@ it('returns no command for an edit that changes nothing or that the engine would
     expect(ink.name.command('Ink')).toBeUndefined();
     expect(ink.name.command(' Ink ')).toBeUndefined();
     expect(ink.name.command('   ')).toBeUndefined();
-    // Within the same whole percent as now.
     expect(ink.opacity.command(1)).toBeUndefined();
-    expect(ink.opacity.command(0.996)).toBeUndefined();
     // Pass Through is a folder's only.
     expect(ink.blend.command('pass-through')).toBeUndefined();
 
@@ -87,6 +85,47 @@ it('keeps writing the layer it was bound to, and describes itself with the layer
       persistence: 'document',
       ui: { min: 0, max: 100, format: 'percent' }
     });
+  });
+});
+
+it('keeps the exact opacity the schema accepts, and compares it exactly', () => {
+  inRoot(() => {
+    const { ids, properties, change } = seeded();
+    const ink = properties.layer(ids.ink);
+    expect(ink.opacity.command(0.996)).toMatchObject({ params: { patch: { opacity: 0.996 } } });
+    change({ type: 'update', id: ids.ink, patch: { opacity: 0.996 } });
+    expect(ink.opacity.read()).toBe(0.996);
+    expect(ink.opacity.command(0.996)).toBeUndefined();
+    expect(ink.opacity.command(1)).toMatchObject({ params: { patch: { opacity: 1 } } });
+  });
+});
+
+it('judges an edit against the layer as it is now, even after its handle owner is gone', () => {
+  const { ids, properties, change } = seeded();
+  const handles = createRoot((dispose) => {
+    const ink = properties.layer(ids.ink);
+    ink.opacity.read();
+    ink.name.read();
+    return { ink, dispose };
+  });
+  expect(handles.ink.opacity.command(0.5)).toMatchObject({ params: { id: ids.ink } });
+
+  handles.dispose();
+  change({ type: 'update', id: ids.ink, patch: { opacity: 0.5, name: 'Lines' } });
+  expect(handles.ink.opacity.command(0.5)).toBeUndefined();
+  expect(handles.ink.name.command('Lines')).toBeUndefined();
+  expect(handles.ink.opacity.command(0.75)).toMatchObject({ params: { id: ids.ink, patch: { opacity: 0.75 } } });
+
+  change({ type: 'delete', id: ids.ink });
+  expect(handles.ink.opacity.command(0.75)).toBeUndefined();
+});
+
+it('keeps an ID with replacement patterns exactly as written in the described key', () => {
+  inRoot(() => {
+    const { properties, change, ids } = seeded();
+    change({ type: 'update', id: ids.ink, patch: { name: 'Ink' } });
+    const odd = "a$&b$'c";
+    expect(properties.layer(odd).opacity.describe().key).toBe(`layer[${odd}].opacity`);
   });
 });
 

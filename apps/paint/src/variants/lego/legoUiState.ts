@@ -12,6 +12,8 @@ import type { CatalogTarget } from './PartsTray';
  *   a measurement request is accepted while the studio is already open.
  * - An ordinary ABR viewer close keeps its lazy content mounted for a fast reopen; `abrViewerFailed` (its region
  *   boundary's Close) unmounts it.
+ * - Showing the popup that is open, with the same payload over the same rectangle, changes nothing, however the
+ *   caller built the event's objects.
  * - Options and the ABR viewer close the popup as they open.
  * - A workspace switch closes the popup and the swatch panel, keeping edit mode and Parts & Options.
  * - Entering or leaving edit mode closes the popup, the swatch panel and Parts & Options.
@@ -73,7 +75,7 @@ export function reduceLegoUi(state: LegoUi, event: LegoUiEvent): LegoUi {
       return withoutPanel(withoutPopup(state));
 
     case 'showPopup':
-      return state.popup === event.popup ? state : { ...state, popup: event.popup };
+      return samePopup(state.popup, event.popup) ? state : { ...state, popup: event.popup };
 
     case 'closePopup':
       return withoutPopup(state);
@@ -183,6 +185,25 @@ function closeModal(state: LegoUi, kind: LegoModalName): LegoUi {
 function sameModal(a: LegoModal, b: LegoModal) {
   const fields: Record<string, unknown> = a;
   return Object.entries(b).every(([key, value]) => fields[key] === value);
+}
+
+/** Whether two popups hold the same payload over the same client rectangle, by value. */
+function samePopup(a: LegoPopup | undefined, b: LegoPopup) {
+  return (
+    a !== undefined &&
+    (a === b ||
+      (samePayload(a.popup, b.popup) &&
+        a.rect.left === b.rect.left &&
+        a.rect.top === b.rect.top &&
+        a.rect.width === b.rect.width &&
+        a.rect.height === b.rect.height))
+  );
+}
+
+function samePayload(a: Popup, b: Popup) {
+  const fields: Record<string, unknown> = a;
+  const others = Object.entries(b);
+  return others.length === Object.keys(a).length && others.every(([key, value]) => fields[key] === value);
 }
 
 function withoutPopup(state: LegoUi): LegoUi {

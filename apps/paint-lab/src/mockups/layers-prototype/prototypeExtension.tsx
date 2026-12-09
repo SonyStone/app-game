@@ -4,7 +4,7 @@ import {
   type LayerNode,
   type LayersStripExtension
 } from '@app-game/paint/lego/layers-strip';
-import { For, Show } from 'solid-js';
+import { For, Show, type Accessor } from 'solid-js';
 import { BlendIfScale } from './BlendIfScale';
 import { defaultBlendIf, isDefaultBlendIfRange, layerColorHex, layerColorTags, lockToggles } from './layerExtras';
 import type { MockLayersService } from './mockLayers';
@@ -43,7 +43,7 @@ export function prototypeExtension(mock: Pick<MockLayersService, 'update'>): Lay
         label="Fill"
         value={layer().fill ?? 100}
         vertical
-        onChange={(fill) => mock.update(layer().id, { fill })}
+        onChange={fillEditor(mock, layer)}
       />
     ),
     pages: [
@@ -120,16 +120,12 @@ export function prototypeExtension(mock: Pick<MockLayersService, 'update'>): Lay
             <BlendIfScale
               title="This Layer"
               range={(layer().blendIf ?? defaultBlendIf()).thisLayer}
-              onChange={(thisLayer) =>
-                mock.update(layer().id, { blendIf: { ...(layer().blendIf ?? defaultBlendIf()), thisLayer } })
-              }
+              onChange={blendIfEditor(mock, layer, 'thisLayer')}
             />
             <BlendIfScale
               title="Underlying"
               range={(layer().blendIf ?? defaultBlendIf()).underlying}
-              onChange={(underlying) =>
-                mock.update(layer().id, { blendIf: { ...(layer().blendIf ?? defaultBlendIf()), underlying } })
-              }
+              onChange={blendIfEditor(mock, layer, 'underlying')}
             />
           </>
         )
@@ -174,4 +170,27 @@ function lockPatch(kind: LayerLockKind, locked: boolean) {
   const patch: Partial<NonNullable<LayerNode['locks']>> = {};
   patch[kind] = locked;
   return patch;
+}
+
+/**
+ * The Fill setter of the layer shown now. A slider takes it when a drag begins, so a popover that follows the selection
+ * mid-drag does not redirect the edit.
+ */
+function fillEditor(mock: Pick<MockLayersService, 'update'>, layer: Accessor<LayerNode>) {
+  const { id } = layer();
+  return (fill: number) => mock.update(id, { fill });
+}
+
+/**
+ * The setter of one half of the Blend If ranges of the layer shown now, taken by a scale when a drag begins: the layer
+ * and the other half are fixed then, so a popover that follows the selection mid-drag does not redirect the edit.
+ */
+function blendIfEditor(
+  mock: Pick<MockLayersService, 'update'>,
+  layer: Accessor<LayerNode>,
+  half: 'thisLayer' | 'underlying'
+) {
+  const { id, blendIf } = layer();
+  const ranges = blendIf ?? defaultBlendIf();
+  return (range: typeof ranges.thisLayer) => mock.update(id, { blendIf: { ...ranges, [half]: range } });
 }

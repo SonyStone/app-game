@@ -105,8 +105,9 @@ export type PropertyHandle<Value extends PropertyValue, Params = unknown> = {
   readonly available: Accessor<boolean>;
   readonly ui: Accessor<PropertyUiHints | undefined>;
   /**
-   * Returns undefined for an observation, and for a write the definition calls a no-op. Availability and validation
-   * are checked during dispatch.
+   * Returns undefined for an observation, and for a write the definition calls a no-op, judged against the owners'
+   * current state even after the handle's reactive owner is disposed. Availability and validation are checked during
+   * dispatch.
    */
   readonly command: (value: Value) => { readonly id: string; readonly params: Params } | undefined;
   readonly describe: () => PropertyDescriptor;
@@ -152,7 +153,9 @@ export function bindProperty<
     ui,
     command(value) {
       const binding = definition.write;
-      if (!binding || binding.isNoop?.(value, read(), owners, scope)) {
+      // The current value is read from the owners, not the memo: a handle whose owner is gone, such as a popover
+      // that moved to another layer, keeps editing its layer and must compare against what it holds now.
+      if (!binding || binding.isNoop?.(value, definition.read(owners, scope), owners, scope)) {
         return undefined;
       }
 
@@ -215,7 +218,7 @@ function jsonSchemaOf(schema: z.ZodType<PropertyValue>): Record<string, unknown>
 
 /** Fills a keyed template such as `layer[id].opacity` with the target the handle captured. */
 function scopedKey(key: string, target: PropertyScope): string {
-  return target.kind === 'layerId' ? key.replace('[id]', `[${target.layerId}]`) : key;
+  return target.kind === 'layerId' ? key.replace('[id]', () => `[${target.layerId}]`) : key;
 }
 
 /** Formats a numeric property using its presentation hint and canonical units. */

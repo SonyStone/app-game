@@ -74,7 +74,8 @@ test('MCP server drives the live editor through the dev bridge', async ({ paint,
     const options = { sessionId: session!.sessionId };
     const state = await mcp.call<PaintDebugState>('paint_state', options);
     const properties = await mcp.call<ReturnType<PaintDebugApi['listProperties']>>('paint_properties', options);
-    expect(properties).toMatchObject([
+    // The six live session values, then the keyed layer templates, which carry no value until a layer is bound.
+    expect(properties.filter(({ key }) => !key.startsWith('layer['))).toMatchObject([
       { key: 'brush.size', value: state.brush.size },
       { key: 'brush.opacity', value: state.brush.opacity },
       { key: 'view.zoom', value: state.camera.zoom },
@@ -82,6 +83,15 @@ test('MCP server drives the live editor through the dev bridge', async ({ paint,
       { key: 'view.mirrored', value: state.camera.mirrored },
       { key: 'symmetry.mode', value: expect.any(String) }
     ]);
+    const templates = properties.filter(({ key }) => key.startsWith('layer[id].'));
+    expect(templates).toMatchObject(
+      ['name', 'visible', 'opacity', 'blend', 'alphaLock', 'clipping'].map((name) => ({
+        key: `layer[id].${name}`,
+        scope: { kind: 'layerId' },
+        writeOperator: 'layer.action'
+      }))
+    );
+    expect(templates.every((template) => !('value' in template))).toBe(true);
 
     const baseline = await mcp.call<string>('paint_document_hash');
     expect(typeof baseline).toBe('string');

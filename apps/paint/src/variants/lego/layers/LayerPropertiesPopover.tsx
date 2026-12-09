@@ -48,12 +48,14 @@ export function LayerPropertiesPopover(props: {
   const model = () => props.model;
   const capabilities = () => props.model.capabilities;
   const busy = () => !props.model.ready();
-  /** The properties of the layer the popover follows; rebound when the selection moves to another. */
-  const fields = createMemo(() => props.model.properties(props.layer.id));
+
+  /** The followed layer's ID alone: an edit to another field rebuilds `props.layer` but must not restart the popover. */
+  const layerId = createMemo(() => props.layer.id);
+  const fields = createMemo(() => props.model.properties(layerId()));
 
   // Reset inline name editing and invalid mask subpage when selection switches to another layer.
   createEffect(
-    () => props.layer.id,
+    layerId,
     () => {
       nameDraft = false;
       setEditingName(false);
@@ -142,11 +144,14 @@ export function LayerPropertiesPopover(props: {
 
   /** Whether the name field still holds an edit to commit; Enter and the blur that may follow commit it once. */
   let nameDraft = false;
+  /** The name the field started from; a rename elsewhere meanwhile must not overwrite the draft. */
+  const [nameStart, setNameStart] = createSignal('');
   /** The name field of the layer whose rename began. */
   let nameField: LayerField<string> | undefined;
   const editName = () => {
     nameDraft = true;
     nameField = fields().name;
+    setNameStart(layer().name);
     setEditingName(true);
   };
 
@@ -234,7 +239,7 @@ export function LayerPropertiesPopover(props: {
                 class={styles.nameInput}
                 aria-label="Layer name"
                 maxlength={64}
-                value={layer().name}
+                value={nameStart()}
                 autofocus
                 onBlur={(event) => commitName(event.currentTarget.value)}
                 onKeyDown={(event) => {
@@ -662,8 +667,11 @@ export function LegoSlider(props: {
     event.stopPropagation();
     event.preventDefault();
     const pointer = event.pointerId;
-    // The edit lands on what the slider showed when the drag began, whatever the selection does meanwhile.
+    // The whole drag belongs to what the slider showed when it began, whatever the selection does meanwhile: the edit
+    // goes to that layer's setter and counts as a change against that layer's value. The model drops a value that
+    // equals the layer's current one.
     const commit = props.onChange;
+    const started = props.value;
     try {
       trackRef.setPointerCapture(pointer);
     } catch {
@@ -689,7 +697,7 @@ export function LegoSlider(props: {
 
       stopFollowing();
       setDraft(undefined);
-      if (endEvent.type === 'pointerup' && latest !== props.value) {
+      if (endEvent.type === 'pointerup' && latest !== started) {
         commit(latest);
       }
     };

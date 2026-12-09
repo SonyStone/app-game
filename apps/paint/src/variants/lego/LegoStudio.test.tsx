@@ -37,6 +37,7 @@ const wiring = vi.hoisted(() => ({
   posted: [] as EngineCommand[],
   panel: undefined as (() => string | undefined) | undefined,
   partMounts: 0,
+  invalidations: 0,
   colorReads: 0,
   recentInstances: 0,
   sampleUpdates: vi.fn(),
@@ -68,6 +69,22 @@ vi.mock('../../features/gpu-faces', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../features/gpu-faces')>()),
   createFaceHost: () => ({ update: vi.fn() })
 }));
+// Counts the face layout checks the studio asks for.
+vi.mock('./GpuFace', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./GpuFace')>();
+  return {
+    ...actual,
+    createFaceBoard: (...args: Parameters<typeof actual.createFaceBoard>) => {
+      const board = actual.createFaceBoard(...args);
+      const invalidate = board.invalidate;
+      board.invalidate = () => {
+        wiring.invalidations += 1;
+        invalidate();
+      };
+      return board;
+    }
+  };
+});
 vi.mock('./BoardView', async (importOriginal) =>
   failingIn(await importOriginal<typeof import('./BoardView')>(), 'BoardView', 'board')
 );
@@ -2756,6 +2773,23 @@ it('closes the popup on Escape, and edit mode on Back, one at a time', () => {
   pressBack();
   expect(document.querySelector('[aria-label="Edit layout"]')).toBeNull();
   expect(optionsSheet()).toBeNull();
+});
+
+it('does not ask the faces to lay out again when the open popup is opened again from its part', () => {
+  storeParts(['action:file']);
+  mount();
+  const open = () => {
+    document.querySelector<HTMLButtonElement>('[data-part-kind="action:file"] button')!.click();
+    flush();
+  };
+
+  open();
+  const menu = document.querySelector('[role="menu"]');
+  expect(menu).not.toBeNull();
+  const before = wiring.invalidations;
+  open();
+  expect(document.querySelector('[role="menu"]')).toBe(menu);
+  expect(wiring.invalidations).toBe(before);
 });
 
 it('dismisses the popup on a press outside it and lets the press go on', () => {

@@ -19,6 +19,13 @@ export function BlendIfScale(props: { title: string; range: BlendIfRange; onChan
     event.preventDefault();
     const startX = event.clientX;
     let moved = false;
+    // The drag belongs to the layer and range the handle was pressed on, whatever the popover follows meanwhile.
+    const commit = props.onChange;
+    let current = props.range;
+    const emit = (next: BlendIfRange) => {
+      current = next;
+      commit(next);
+    };
     const pointer = event.pointerId;
     const element = event.currentTarget as Element;
     try {
@@ -47,14 +54,14 @@ export function BlendIfScale(props: { title: string; range: BlendIfRange; onChan
       }
 
       const value = toValue(nextEvent.clientX);
-      const [b0, b1, w0, w1] = props.range;
+      const [b0, b1, w0, w1] = current;
       if (index === 'pair') {
         if (kind === 'black') {
           const clamped = Math.min(w0, value);
-          props.onChange([clamped, clamped, w0, w1]);
+          emit([clamped, clamped, w0, w1]);
         } else {
           const clamped = Math.max(b1, value);
-          props.onChange([b0, b1, clamped, clamped]);
+          emit([b0, b1, clamped, clamped]);
         }
 
         return;
@@ -71,7 +78,7 @@ export function BlendIfScale(props: { title: string; range: BlendIfRange; onChan
         next[3] = Math.max(w0, value);
       }
 
-      props.onChange(next);
+      emit(next);
     };
 
     const end = (endEvent: PointerEvent) => {
