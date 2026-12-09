@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { ok } from 'neverthrow';
+import { ok, type Result } from 'neverthrow';
+import type { PaintError } from '../../shared/errors';
 import { createEffect, createRoot, flush } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createEngineConnection } from './createEngineConnection';
@@ -92,7 +93,45 @@ it.each(['disposed', 'error', 'timeout'] as const)('settles a storage handoff on
   expect(transports[1]!.init).not.toHaveProperty('storageWaitMs');
 });
 
-function mount() {
+it('awaits preparation after recovery and reconnection, ignoring superseded ready handshakes', async () => {
+  const prepare = vi.fn(() => Promise.withResolvers<Result<void, PaintError>>());
+  const { connection } = mount(() => prepare().promise);
+  const first = transports[0]!;
+  first.handlers.message({ type: 'ready' });
+  first.handlers.message({ type: 'error', message: 'Device lost', recoverable: true });
+  first.handlers.message({ type: 'ready' });
+  expect(prepare).toHaveBeenCalledTimes(2);
+
+  async function finish(index: number) {
+    const work = prepare.mock.results[index]!.value;
+    work.resolve(ok());
+    await work.promise;
+    flush();
+  }
+
+  await finish(0);
+  expect(connection.canEdit()).toBe(false);
+  await finish(1);
+  expect(connection.canEdit()).toBe(true);
+
+  first.handlers.message({ type: 'ready' });
+  connection.takeOver();
+  flush();
+  transports[1]!.handlers.message({ type: 'ready' });
+  expect(prepare).toHaveBeenCalledTimes(4);
+  await finish(2);
+  expect(connection.canEdit()).toBe(false);
+  await finish(3);
+  expect(connection.canEdit()).toBe(true);
+
+  const second = transports[1]!;
+  second.handlers.message({ type: 'ready' });
+  second.handlers.error({ kind: 'error', cause: new ErrorEvent('error', { message: 'Worker stopped' }) });
+  await finish(4);
+  expect(connection.canEdit()).toBe(false);
+});
+
+function mount(prepare?: Parameters<ReturnType<typeof createEngineConnection>['onPrepare']>[0]) {
   vi.mocked(openPaintTransport).mockImplementation((_mode, _canvas, init, handlers) => {
     const transport = fakeTransport(init, handlers);
     transports.push(transport);
@@ -104,7 +143,6 @@ function mount() {
     const options = {
       settings: { debug: () => false, liveTail: () => false, adaptiveQuality: () => false },
       onError: vi.fn(),
-      onSelection: vi.fn(),
       storageWaitMs: 13_500
     };
     const rpc = createEngineRpc<{ export: Blob; other: unknown }>({ timeoutMs: 30_000 });
@@ -114,6 +152,10 @@ function mount() {
       disconnectRequests: rpc.disconnect,
       clearResources: vi.fn()
     });
+    if (prepare) {
+      connection.onPrepare(prepare);
+    }
+
     createEffect(connection.session, ({ mode }) => connection.connect(document.createElement('canvas'), mode));
 
     return {

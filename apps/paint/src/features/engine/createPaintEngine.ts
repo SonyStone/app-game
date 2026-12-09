@@ -33,7 +33,7 @@ export function createPaintEngine(options: {
   /** Reports engine failures; `undefined` clears the previous one when a new connection starts. */
   onError: (error: PaintError | undefined) => void;
   /** Receives the engine's selection summary and clipboard state, and an empty selection when an engine is replaced. */
-  onSelection: (event: SelectionEvent) => void;
+  onSelection?: (event: SelectionEvent) => void;
   /**
    * Runs when a connection reports `ready`, before `ready` becomes true: for example re-uploading the selected brush
    * preset. Returns `undefined` when there is nothing to prepare. A failure keeps the engine paused.
@@ -41,9 +41,10 @@ export function createPaintEngine(options: {
   prepare?: () => Promise<Result<void, PaintError>> | undefined;
   /**
    * Per-frame timing for the performance monitor. While `enabled`, every connection sends `frame` events, with its CPU
-   * submission time and its wait for submitted GPU work, to `receive` once the frame's GPU work has finished.
+   * submission time and its wait for submitted GPU work. Subscribe with `events.on('frame', receive)` or pass
+   * the receiver here at construction.
    */
-  frames?: { enabled: Accessor<boolean>; receive: (event: FrameEvent) => void };
+  frames?: { enabled: Accessor<boolean>; receive?: (event: FrameEvent) => void };
   /** Session-owned observers resubscribe when a replacement connection becomes editable. */
   observers?: readonly EngineObserver[];
   /**
@@ -72,7 +73,16 @@ export function createPaintEngine(options: {
   /** Resource ids resident in the current connection's cache; a new engine starts empty. */
   const resident = new Set<string>();
   const events = createEngineEvents(options, debug, rpc.receive);
+  if (options.onSelection) {
+    events.on('selection', options.onSelection);
+  }
+
+  if (options.frames?.receive) {
+    events.on('frame', options.frames.receive);
+  }
+
   const {
+    onPrepare,
     session,
     mode,
     switching,
@@ -110,6 +120,9 @@ export function createPaintEngine(options: {
 
   const { receipts } = events;
   return {
+    /** Observe selections, selection resets, and frame timing until unsubscribed or the subscribing owner disposes. */
+    events: { on: events.on },
+    onPrepare,
     /** The mounted engine; key the canvas on it so a switch or restart replaces the canvas. */
     session,
     /** Execution mode of the mounted engine. */

@@ -3,7 +3,7 @@ import type { RendererToolState } from '@app-game/abr-paint/gpu/toolState';
 import { defaultBrush } from '@app-game/paint-core/brush';
 import { defaultCamera } from '@app-game/paint-core/camera';
 import { createDocument } from '@app-game/paint-core/document';
-import type { EditReceipt, PaintEvent } from '@app-game/paint-core/protocol';
+import type { EditReceipt, PaintEvent, SelectionEvent } from '@app-game/paint-core/protocol';
 import { defaultPaintSymmetry } from '@app-game/paint-core/symmetry';
 import { render } from '@solidjs/web';
 import { ok } from 'neverthrow';
@@ -714,7 +714,7 @@ async function mount(debug?: Parameters<typeof createPaintEngine>[0]['debug']) {
 
 function assemble(debug?: Parameters<typeof createPaintEngine>[0]['debug']) {
   const [error, setError] = createSignal<PaintError>();
-  const onSelection = vi.fn<Parameters<typeof createPaintEngine>[0]['onSelection']>();
+  const onSelection = vi.fn<(event: SelectionEvent) => void>();
   const save = vi.fn<(blob: Blob, name: string) => void>();
   const developer = createDeveloperSettings();
   const library = createBrushLibrary({});
@@ -722,9 +722,7 @@ function assemble(debug?: Parameters<typeof createPaintEngine>[0]['debug']) {
   const engine = createPaintEngine({
     settings: developer,
     onError: setError,
-    onSelection,
     save,
-    prepare: () => uploads.restore(),
     debug
   });
   const symmetry = createSymmetry({
@@ -741,6 +739,8 @@ function assemble(debug?: Parameters<typeof createPaintEngine>[0]['debug']) {
     onUnavailable: (preset) => tools.abandonPreset(preset.id),
     loaded: tools.loaded
   });
+  engine.events.on('selection', onSelection);
+  engine.onPrepare(uploads.restore);
   const presets = createAbrPresets({
     library,
     choose: (preset) => uploads.choose(preset, tools.slot()),

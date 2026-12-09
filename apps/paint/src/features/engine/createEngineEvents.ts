@@ -9,7 +9,7 @@ import type {
 } from '@app-game/paint-core/protocol';
 import { emptySummary } from '@app-game/paint-core/selectionMask';
 import { gpuError } from '@app-game/solid-gpu/errors';
-import { createEventBus } from '@solid-primitives/event-bus';
+import { createEmitter, createEventBus } from '@solid-primitives/event-bus';
 import { createMemo, createSignal, latest, onSettled } from 'solid-js';
 import { downloadBlob } from '../../shared/downloadBlob';
 import { engineError, type PaintError } from '../../shared/errors';
@@ -21,10 +21,14 @@ import type { EngineDebugObserver, EnginePaging, MaskView, RestoredView, createP
  * events even during graceful disposal. The connection decides which events can still update editor state.
  */
 export function createEngineEvents(
-  options: Pick<Parameters<typeof createPaintEngine>[0], 'settings' | 'onError' | 'onSelection' | 'frames' | 'observers' | 'save'>,
+  options: Pick<Parameters<typeof createPaintEngine>[0], 'settings' | 'onError' | 'observers' | 'save'>,
   debug: EngineDebugObserver | undefined,
   receiveRpc: (requestId: string, result: RpcResult) => void
 ) {
+  const lifecycleEvents = createEmitter<{
+    selection: SelectionEvent;
+    frame: Extract<PaintEvent, { type: 'frame' }>;
+  }>();
   const receipts = debug ? ring<EditReceipt>(100) : undefined;
   const receiptEvents = createEventBus<EditReceipt>();
   const [state, setState] = createSignal(createDocument().state());
@@ -70,6 +74,7 @@ export function createEngineEvents(
 
   return {
     receipts,
+    on: lifecycleEvents.on,
     onReceipt: receiptEvents.listen,
     state,
     saveState,
@@ -121,7 +126,7 @@ export function createEngineEvents(
           lifecycle.disposed();
           break;
         case 'selection':
-          options.onSelection(event);
+          lifecycleEvents.emit('selection', event);
           break;
         case 'storage-lock':
           lifecycle.storageLock(event.state);
@@ -150,7 +155,7 @@ export function createEngineEvents(
           (options.save ?? downloadBlob)(event.blob, event.name);
           break;
         case 'frame':
-          options.frames?.receive(event);
+          lifecycleEvents.emit('frame', event);
           break;
         default:
           for (const observer of options.observers ?? []) {
@@ -212,7 +217,7 @@ export function createEngineEvents(
 
   /** Clears selection and clipboard state when the drawing engine is replaced or stops. */
   function resetSelection() {
-    options.onSelection(emptySelection);
+    lifecycleEvents.emit('selection', emptySelection);
   }
 
   /** Releases the reported transaction when its engine can no longer complete it. */
