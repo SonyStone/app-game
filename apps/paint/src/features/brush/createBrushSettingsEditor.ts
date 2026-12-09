@@ -152,9 +152,9 @@ export function createBrushSettingsEditor(session: PaintSession) {
     const current = () => version === revision && preset() === id;
     try {
       const document = parseDocument(next, brushSchema);
-      const round = chooseRenderPath(document);
-      if (round.path === 'round') {
-        publish(next, round.settings, []);
+      const native = chooseRenderPath(document);
+      if (native.path !== 'abr') {
+        publish(next, native.settings, []);
         return true;
       }
 

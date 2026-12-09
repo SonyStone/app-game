@@ -21,6 +21,10 @@ export async function resolveDocument(
   roundRoute: 'round' | 'abr' = 'round'
 ) {
   const native = chooseRenderPath(document);
+  if (native.path === 'ribbon') {
+    return { ...native, brush: { ...host, ...native.settings }, resources: [] };
+  }
+
   if (native.path === 'round') {
     const brush = resolveRoundBrush({ ...host, ...native.settings, engine: native.settings.engine }, roundRoute);
     return {

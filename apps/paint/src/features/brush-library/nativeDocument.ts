@@ -1,3 +1,4 @@
+import { ribbonSettings } from '@app-game/paint-core/composition/ribbonBrushEngine';
 import { featureFields } from '@app-game/abr-brush/settings-fields';
 import type { Brush } from '@app-game/paint-core/brush';
 import { compatibility } from '@app-game/paint-core/paintbrush/compatibility';
@@ -16,23 +17,26 @@ import { linearCoveragePrefix, paintCoverageScale } from './sampledCoverage';
 /** Engine identifier accepted only when decoding stored Paint presets and slot overrides. */
 export const legacySampledId = 'textured';
 
-/** Materializes the runtime settings from a round preset's saved document. */
-export function readRoundPreset<T extends BrushPreset>(
+/** Materializes round or ribbon settings from a saved native document. */
+export function readNativePreset<T extends BrushPreset>(
   preset: T,
   text = nativePresetText(preset)
 ): T & { nativeDocument: string } {
   const doc = parseDocument(text, brushSchema);
   const resolved = chooseRenderPath(doc);
-  if (resolved.path !== 'round' || resolved.status !== 'supported') {
+  if (resolved.path === 'abr') {
     throw new Error(resolved.reasons.join(', '));
   }
 
   if (doc.id !== preset.id) {
-    throw new Error('Expected a round document for ' + preset.id);
+    throw new Error('Expected a native document for ' + preset.id);
   }
 
   return { ...preset, nativeDocument: text, settings: resolved.settings };
 }
+
+/** Historical entry point for reading a native round preset. */
+export const readRoundPreset = readNativePreset;
 
 /** Serializes saved groups while preserving opaque fields and exact JSON numbers from imported files. */
 export function nativePresetText(preset: BrushPreset, resources?: BrushDocument['resources']): string {
@@ -93,10 +97,14 @@ export function nativePresetText(preset: BrushPreset, resources?: BrushDocument[
 export function nativeDocument(preset: BrushPreset, resources?: BrushDocument['resources']): BrushDocument {
   const b = preset.settings;
   const engine = b.engine;
-  if (engine && !['round', legacySampledId].includes(engine.id)) {
+  if (engine && !['round', 'ribbon', legacySampledId].includes(engine.id)) {
     throw new Error('Unsupported brush engine: ' + engine.id);
   }
-  const overrides = engineSettings(engine?.id ?? 'round').parse(engine?.settings ?? {});
+  const overrides = engine?.id === 'ribbon' ? undefined : engineSettings(engine?.id ?? 'round').parse(engine?.settings ?? {});
+  if (engine?.id === 'ribbon') {
+    ribbonSettings.parse(engine.settings);
+  }
+
   const sampled = engine?.id === legacySampledId || !!resources?.tip;
   if (sampled && !resources?.tip) {
     throw new Error('Missing sampled tip coverage');
@@ -109,12 +117,12 @@ export function nativeDocument(preset: BrushPreset, resources?: BrushDocument['r
           tip: {
             kind: 'sampled',
             resource: 'tip',
-            angleDeg: overrides.angle === undefined ? undefined : sampledAngleDegrees(overrides.angle)
+            angleDeg: overrides?.angle === undefined ? undefined : sampledAngleDegrees(overrides.angle)
           }
         }
-      : { round: { kind: 'round', hardness: overrides.hardness ?? b.hardness ?? 1 } },
+      : { round: { kind: 'round', hardness: overrides?.hardness ?? b.hardness ?? 1 } },
     sequence: { order: 'cycle', tips: [sampled ? 'tip' : 'round'] },
-    placement: { law: 'paint-distance-v1', spacing: overrides.spacing ?? b.spacing ?? defaults.placement.spacing }
+    placement: { law: 'paint-distance-v1', spacing: overrides?.spacing ?? b.spacing ?? defaults.placement.spacing }
   };
   if (b.size !== undefined) {
     definition.size = b.size;
@@ -180,7 +188,8 @@ export function nativeDocument(preset: BrushPreset, resources?: BrushDocument['r
 export function chooseRenderPath(doc: BrushDocument) {
   const native = resolveNative(doc);
   if (native.status === 'supported' && !native.ref) {
-    return { path: 'round' as const, status: native.status, reasons: [], settings: native.settings };
+    const path = native.settings.engine?.id === 'ribbon' ? ('ribbon' as const) : ('round' as const);
+    return { path, status: native.status, reasons: [], settings: native.settings };
   }
   const reasons = native.status === 'supported' ? ['Sampled tip'] : native.reasons;
   return { path: 'abr' as const, reasons };
@@ -340,13 +349,14 @@ export function paintDocumentFields(doc: BrushDocument) {
     }
     const { keys, engine, hardness, spacing } = native.data;
     if (engine) {
+      const schema = engine.id === 'ribbon' ? ribbonSettings : engineSettings(engine.id);
       if (
-        !engineSettings(engine.id).safeParse(engine.settings ?? {}).success ||
+        !schema.safeParse(engine.settings ?? {}).success ||
         (engine.id === legacySampledId) !== (tip.kind === 'sampled')
       ) {
         return { status: 'unavailable' as const, reasons: ['Invalid Paint engine overrides'] };
       }
-      if (engine.id === 'round') {
+      if (engine.id !== legacySampledId) {
         settings.engine = { id: engine.id, settings: engine.settings };
       }
     }
@@ -372,11 +382,12 @@ const featureSwitches = new Map(
   ])
 );
 
-const nativeId = 'paint.native-settings.v1';
+/** Version-one document extension carrying Paint's sparse host fields and native engine selection. */
+export const nativeId = 'paint.native-settings.v1';
 const nativeFields = z.object({
   keys: z.array(z.string()),
   engine: z
-    .object({ id: z.enum(['round', legacySampledId]), settings: z.record(z.string(), z.json()).optional() })
+    .object({ id: z.enum(['round', 'ribbon', legacySampledId]), settings: z.record(z.string(), z.json()).optional() })
     .optional(),
   hardness: z.number().min(0).max(1).optional(),
   spacing: z.number().positive().optional()

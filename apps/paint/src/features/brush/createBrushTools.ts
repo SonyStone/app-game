@@ -20,7 +20,7 @@ import {
 } from '../brush-library';
 import { patchAbrValues } from '../brush-library/abrDocument';
 import { hostExtension, hostSettings, syncAbrPreset } from '../brush-library/abrHost';
-import { nativePresetText, readRoundPreset } from '../brush-library/nativeDocument';
+import { nativePresetText, readNativePreset } from '../brush-library/nativeDocument';
 
 /**
  * Owns the active tool and the brush settings captured by the next stroke. The brush and the eraser each use a preset
@@ -388,12 +388,12 @@ export function createBrushTools(options: {
         }
         continue;
       }
-      if (entry.brush.engine && entry.brush.engine.id !== 'round') {
+      if (entry.brush.engine && !['round', 'ribbon'].includes(entry.brush.engine.id)) {
         continue;
       }
       const preset = { id: entry.preset, name: slot, settings: entry.brush, resourceIds: [] };
       try {
-        const resolved = readRoundPreset(preset);
+        const resolved = readNativePreset(preset);
         slots[slot] = {
           preset: entry.preset,
           brush: { ...entry.brush, ...resolved.settings },
@@ -760,15 +760,18 @@ function restoredState(
       : defaultSlot(slot, brush, find);
     if (
       preset &&
-      (!preset.settings.engine || preset.settings.engine.id === 'round') &&
+      (!preset.settings.engine || ['round', 'ribbon'].includes(preset.settings.engine.id)) &&
       typeof entry.nativeDocument === 'string'
     ) {
       try {
-        const resolved = readRoundPreset(preset, entry.nativeDocument);
+        const resolved = readNativePreset(preset, entry.nativeDocument);
         slots[slot].brush = {
           ...slots[slot].brush,
           ...resolved.settings,
-          engine: preset.settings.engine,
+          engine:
+            preset.settings.engine?.id === 'ribbon' && resolved.settings.engine?.id === 'ribbon'
+              ? resolved.settings.engine
+              : preset.settings.engine,
           tool: preset.settings.tool ?? 'brush'
         };
       } catch (cause) {

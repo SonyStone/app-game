@@ -1,3 +1,5 @@
+import { patch } from '@app-game/paint-core/paintbrush/document';
+import { nativeId } from '../brush-library/nativeDocument';
 import { brushSizeCurve, brushSpacingCurve, type SliderCurve } from '@app-game/abr-brush/sliderCurves';
 import { normalizeStrokeSettings } from '@app-game/paint-core/strokeSettings';
 import { patchFormValues, writeHost } from '../brush-library/documentSettings';
@@ -21,7 +23,7 @@ import { maxSmoothing, smoothingLevel, steadySmoothing, withSmoothing } from './
  * kinds of brush have is one row with one place in the document (see `writeHost`); a Photoshop group a round brush
  * switches on moves it to the ABR renderer, which the resolver decides from the document alone.
  */
-export const brushCategories: readonly BrushCategory[] = [
+export const brushCategories: readonly BrushCategory[] = categoriesForEngines([
   {
     id: 'painting',
     label: 'Painting',
@@ -67,12 +69,16 @@ export const brushCategories: readonly BrushCategory[] = [
     group: 'basics',
     applies: always,
     status: (view) =>
-      view.family === 'photoshop'
-        ? `${tipKinds[view.values.tipKind] ?? 'Tip'} · ${Math.round(view.brush.size)} px`
-        : view.values.tipKind === 'sampledBrush'
-          ? `Sampled tip · ${Math.round(view.brush.spacing * 100)}%`
-          : `Soft round · ${Math.round(view.brush.hardness * 100)}%`,
+      view.nib
+        ? `${view.nib.nibAngle}° · ${Math.round(view.nib.nibAspect * 100)}%`
+        : view.family === 'photoshop'
+          ? `${tipKinds[view.values.tipKind] ?? 'Tip'} · ${Math.round(view.brush.size)} px`
+          : view.values.tipKind === 'sampledBrush'
+            ? `Sampled tip · ${Math.round(view.brush.spacing * 100)}%`
+            : `Soft round · ${Math.round(view.brush.hardness * 100)}%`,
     settings: [
+      nibSetting('nibAngle'),
+      nibSetting('nibAspect'),
       { ...tipPercent('spacing', 'Spacing', 1, 1000), curve: () => brushSpacingCurve },
       photoshopTipRow('angle', 'Angle', -180, 180, '°'),
       photoshopTipRow('roundness', 'Roundness', 1, 100, '%'),
@@ -96,7 +102,52 @@ export const brushCategories: readonly BrushCategory[] = [
   strokeCorrection(),
   photoshopCategory('bristle', 'Bristle', 'advanced'),
   photoshopCategory('erodible', 'Erodible', 'advanced')
-];
+]);
+
+/** Ribbon reads host transfer, smoothing and nib geometry. Photoshop rows edit a different engine. */
+function categoriesForEngines(categories: BrushCategory[]): BrushCategory[] {
+  return categories.map((category) => ({
+    ...category,
+    applies: (view) =>
+      category.applies(view) && (!view.nib || ['painting', 'brush-tip', 'stroke-correction'].includes(category.id)),
+    settings: category.settings.map((setting) => ({
+      ...setting,
+      applies: (view) =>
+        setting.applies(view) &&
+        (!view.nib ||
+          [
+            'size',
+            'opacity',
+            'flow',
+            'color-mixing',
+            'smoothing',
+            'catch-up',
+            'ribbon-nib-angle',
+            'ribbon-nib-aspect'
+          ].includes(setting.id))
+    }))
+  }));
+}
+
+/** Edits the native engine section in degrees or percent, preserving other document fields. */
+function nibSetting(key: 'nibAngle' | 'nibAspect') {
+  const angle = key === 'nibAngle';
+  return number({
+    id: angle ? 'ribbon-nib-angle' : 'ribbon-nib-aspect',
+    label: angle ? 'Nib angle' : 'Nib aspect',
+    unit: angle ? '°' : '%',
+    applies: (view) => !!view.nib,
+    min: () => (angle ? -180 : 2),
+    max: () => (angle ? 180 : 100),
+    read: (view) => (view.nib?.[key] ?? 0) * (angle ? 1 : 100),
+    write: (view, value) =>
+      patch(
+        view.text,
+        '/definition/extensions/' + nativeId + '/value/engine/settings/' + key,
+        angle ? value : value / 100
+      )
+  });
+}
 
 /**
  * Rows the studio once had under another ID, by the ID of the row that replaced them with the same meaning and
