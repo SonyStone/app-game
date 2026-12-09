@@ -166,9 +166,11 @@ export function createVirtualTexture(
             throw new ObsoletePageError();
           }
 
+          // A blocking `prepare` may already have written these pixels; that costs the frame nothing.
+          const resident = entries.get(id(page))?.token === token;
           const written = upload(page, token, pixels);
           resolve();
-          return written;
+          return written && !resident;
         } catch (error) {
           reject(error);
           return false;
@@ -192,7 +194,7 @@ export function createVirtualTexture(
     }
   }
 
-  /** Skips stale pixels without counting them against the frame's allowance. */
+  /** Skips stale and already-resident pixels without counting them against the frame's allowance. */
   function drainRefinements(limit = Infinity) {
     let written = 0;
     while (written < limit && readyUploads.length) {

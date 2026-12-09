@@ -101,8 +101,27 @@ it('bounds pending refinement pixels and leaves page work slots available for bl
   virtual.destroy();
 });
 
-/** Exercises real demand, scheduling and upload logic without allocating a GPU atlas or generating pixels. */
-function fixture(detailCount: number) {
+it('does not spend a slow frame on a queued page that prepare already made resident', async () => {
+  const { virtual, request, write, document } = fixture(1, true);
+  const end = virtual.beginFrame();
+  request();
+  await vi.advanceTimersByTimeAsync(2);
+  expect(write).not.toHaveBeenCalled();
+
+  await virtual.prepare([...document.layers]);
+  expect(write).toHaveBeenCalledOnce();
+
+  end(1);
+  expect(write).toHaveBeenCalledTimes(2);
+  expect(virtual.hasRefinements()).toBe(false);
+  virtual.destroy();
+});
+
+/**
+ * Exercises real demand, scheduling and upload logic without allocating a GPU atlas or generating pixels.
+ * `visibleCoverage` also requests the coverage page as visible detail, so `prepare` can write a queued refinement.
+ */
+function fixture(detailCount: number, visibleCoverage = false) {
   const document = createDocument();
   const coverage: VirtualPage = { layerId: document.activeId, x: 0, y: 0, level: 1 };
   const detail = Array.from({ length: detailCount }, (_, x) => ({ ...coverage, x, level: 0 }));
@@ -117,7 +136,7 @@ function fixture(detailCount: number) {
     stats: () => ({}),
     sync: vi.fn(),
     token: () => 'current',
-    visible: () => detail
+    visible: () => (visibleCoverage ? [coverage, ...detail] : detail)
   };
   vi.mocked(createVirtualPages).mockReturnValue(pages as unknown as ReturnType<typeof createVirtualPages>);
 
