@@ -36,7 +36,8 @@ export function createIntrospectionServer() {
   });
 }
 
-async function main(args) {
+/** Writes the requested metadata. The server factory can supply a custom module loader. */
+export async function runPaintIntrospection(args, openServer = createIntrospectionServer) {
   const { values } = parseArgs({ args, options: {
     section: { type: 'string' },
     pretty: { type: 'boolean' },
@@ -56,22 +57,33 @@ async function main(args) {
     throw new Error(`Expected --section ${sectionNames.join('|')}.`);
   }
 
-  const server = await createIntrospectionServer();
-  const descriptions = {};
-  try {
-    const runner = server.environments.ssr.runner;
-    for (const name of values.section === undefined ? sectionNames : [values.section]) {
-      descriptions[name] = await sections[name](runner);
-    }
-  } finally {
-    await server.close();
-  }
-
-  const json = `${JSON.stringify(descriptions, null, values.pretty ? 2 : undefined)}\n`;
+  const json = await serializeSections(values.section === undefined ? sectionNames : [values.section], values.pretty, openServer);
   if (values.out !== undefined) {
     await writeFile(values.out, json);
   } else {
     process.stdout.write(json);
+  }
+}
+
+async function serializeSections(names, pretty, openServer) {
+  const { log, info, debug } = console;
+  const stderr = new Console(process.stderr);
+  console.log = console.info = console.debug = stderr.log;
+  try {
+    const server = await openServer();
+    try {
+      const descriptions = {};
+      const runner = server.environments.ssr.runner;
+      for (const name of names) {
+        descriptions[name] = await sections[name](runner);
+      }
+
+      return `${JSON.stringify(descriptions, null, pretty ? 2 : undefined)}\n`;
+    } finally {
+      await server.close();
+    }
+  } finally {
+    Object.assign(console, { log, info, debug });
   }
 }
 
@@ -120,7 +132,7 @@ function describePart({ kind, family, group, label, icon, section, studioOnly, s
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    await main(process.argv.slice(2));
+    await runPaintIntrospection(process.argv.slice(2));
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;

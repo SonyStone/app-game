@@ -45,7 +45,7 @@ export function createEngineConnection(
   const [storageLock, setStorageLock] = createSignal<'busy' | 'lost' | 'moved'>();
   /** The next engine takes the drawing's storage from the one holding it; see `takeOver`. */
   let takeOverNext = false;
-  let preparation: { run: Parameters<typeof onPrepare>[0] } | undefined;
+  let preparation: Parameters<typeof onPrepare>[0] | undefined;
   const switching = () => switchTarget() !== undefined;
   const canEdit = () => ready() && !switching();
 
@@ -94,16 +94,15 @@ export function createEngineConnection(
 
   /**
    * Each ready handshake waits for the current handler before enabling edits. Returning undefined skips the wait.
-   * A new registration replaces the previous one. Disposing its owner removes the current registration.
+   * Throws if a handler already has an owner. Disposing that owner releases the registration.
    */
   function onPrepare(handler: () => Promise<Result<void, PaintError>> | undefined) {
-    const registration = { run: handler };
-    preparation = registration;
-    onCleanup(() => {
-      if (preparation === registration) {
-        preparation = undefined;
-      }
-    });
+    if (preparation) {
+      throw new Error('Engine preparation already has an owner');
+    }
+
+    preparation = handler;
+    onCleanup(() => { preparation = undefined; });
   }
 
   /**
@@ -265,7 +264,7 @@ export function createEngineConnection(
 
     async function finishReady() {
       const current = ++readiness;
-      const preparing = preparation?.run();
+      const preparing = preparation?.();
       if (preparing) {
         setReady(false);
         const prepared = await preparing;
