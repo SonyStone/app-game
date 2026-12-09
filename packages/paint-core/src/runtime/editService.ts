@@ -90,6 +90,13 @@ export function createEditService(
 
   function undoRedo(command: Command<'undo' | 'redo'>) {
     return transactions.run('history', async (op) => {
+      // An empty stack leaves an open preview alone; a redo shortcut does not check it first.
+      const { canUndo, canRedo } = document.state();
+      if (!(command.type === 'undo' ? canUndo : canRedo)) {
+        skipUnchanged(op);
+        return;
+      }
+
       await transactions.interrupt(command.type);
       const before = document.nodes;
       const restored = command.type === 'undo' ? document.undo() : document.redo();
@@ -174,6 +181,8 @@ export function createEditService(
       return;
     }
 
+    // The preview's rollback receipt precedes the layer change's, at the revision that invalidated it.
+    await transactions.interrupt('layer-changed');
     op.complete('committed', dirtyDocumentLayers(previousNodes, document.nodes, merged));
 
     // A new mask is painted at once, with its red overlay.

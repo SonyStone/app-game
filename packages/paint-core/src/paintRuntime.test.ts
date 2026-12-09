@@ -544,6 +544,33 @@ it('rolls a preview back before applying history-source', async () => {
   await stop(paint);
 });
 
+it('keeps a tile preview open through commands that change nothing', async () => {
+  const preview = receiptPreview();
+  const paint = await start({ edits: [preview], debugBridge: true });
+  const { runtime, renderer, events, document, waitFor } = paint;
+  runtime.send(preview.command('tile', 'preview'));
+  await waitFor(() => events.some((event) => event.type === 'edited' && event.requestId === 'preview'));
+  runtime.send({ type: 'history-source', id: document.historySourceSnapshot().id });
+  runtime.send({ type: 'blending', linear: document.linearBlending() });
+  runtime.send({ type: 'redo' });
+  runtime.send({ type: 'layer', action: { type: 'update', id: document.activeId, patch: { name: document.active.name } } });
+  runtime.send({ type: 'layer', action: { type: 'move', id: document.activeId, direction: 1 } });
+  runtime.send({ type: 'checkpoint' });
+  await waitFor(() => events.some(({ type }) => type === 'checkpointed'));
+  await vi.advanceTimersByTimeAsync(10);
+
+  expect(receiptsFrom(events)).toEqual([]);
+  expect(renderer.render.mock.lastCall?.[0]).not.toBe(document.layers);
+
+  runtime.send({ type: 'layer', action: { type: 'add' } });
+  await waitFor(() => receiptsFrom(events).length === 2);
+  expect(receiptsFrom(events)).toMatchObject([
+    { opId: 1, kind: 'edit', status: 'rolled-back', reason: 'layer-changed' },
+    { kind: 'layer', status: 'committed' }
+  ]);
+  await stop(paint);
+});
+
 it('keeps a preview open and emits no receipt for a feature change', async () => {
   const preview = receiptPreview();
   const paint = await start({ edits: [preview], features: [symmetryFeature], debugBridge: true });

@@ -19,7 +19,7 @@ export type EditTransaction = {
 /** Identifies the boundary that closed a preview, including lifecycle events without an incoming edit. */
 export type EditInterrupt =
   | 'begin' | 'end' | 'cancel' | 'replace-stroke' | 'stroke-failed' | 'brush-command'
-  | 'undo' | 'redo' | 'layer' | 'edit' | 'selection' | 'live-apply' | 'stale-preview'
+  | 'undo' | 'redo' | 'layer' | 'layer-changed' | 'edit' | 'selection' | 'live-apply' | 'stale-preview'
   | 'checkpoint' | 'save' | 'download' | 'png' | 'psd' | 'pick-color' | 'feature' | 'history-source' | 'blending'
   | 'replace-drawing' | 'gpu-loss' | 'recover' | 'dispose' | 'terminate';
 
@@ -220,6 +220,11 @@ function interruptionPolicy({ kind, onInterrupt }: EditTransaction, reason: Edit
     // Feature data (symmetry, frames) is saved with the drawing but is not document content: it leaves previews open.
     case 'feature':
       return kind === 'stroke' ? onInterrupt : undefined;
+    // A layer command commits an active stroke first; an edit preview rolls back only once the command changed the
+    // tree (`layer-changed`), because many layer commands turn out to change nothing.
+    case 'layer':
+      return kind === 'edit' ? undefined : onInterrupt;
+    case 'layer-changed':
     case 'stale-preview':
       return kind === 'edit' ? 'rollback' : undefined;
     default:

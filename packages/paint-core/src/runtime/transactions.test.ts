@@ -12,7 +12,7 @@ it.each(['commit', 'rollback', 'block'] as const)('resolves %s for the active tr
 
   const startLayer = transactions.run('layer', async (op) => {
     expect(() => transactions.activate(op, { rollback })).toThrow('still active');
-    await transactions.interrupt('layer');
+    await transactions.interrupt('selection');
     transactions.activate(op, { rollback });
     op.complete('committed', ['layer-1']);
   }, 'second');
@@ -22,10 +22,10 @@ it.each(['commit', 'rollback', 'block'] as const)('resolves %s for the active tr
     expect(transactions.current('edit')).toBe(first);
     expect(receipts).toHaveLength(0);
     first.complete('committed');
-    expect(receipts[1]).toMatchObject({ status: 'rejected', requestId: 'second', reason: expect.stringContaining('layer') });
+    expect(receipts[1]).toMatchObject({ status: 'rejected', requestId: 'second', reason: expect.stringContaining('selection') });
   } else {
     await startLayer;
-    expect(receipts[0]).toMatchObject({ status: policy === 'commit' ? 'committed' : 'rolled-back', reason: 'layer' });
+    expect(receipts[0]).toMatchObject({ status: policy === 'commit' ? 'committed' : 'rolled-back', reason: 'selection' });
     expect(receipts[1]).toMatchObject({ status: 'committed', revision: 4, dirtyLayers: ['layer-1'] });
   }
 
@@ -34,6 +34,21 @@ it.each(['commit', 'rollback', 'block'] as const)('resolves %s for the active tr
   expect(receipts.map(({ opId }) => opId)).toEqual([1, 2]);
   expect(transactions.current('edit')).toBeUndefined();
   expect(transactions.current('layer')).toBeUndefined();
+});
+
+it('leaves an edit preview open for a layer command until the command changed the tree', async () => {
+  const receipts: EditReceipt[] = [];
+  const transactions = createEditTransactions({ revision: () => 4, post: (receipt) => receipts.push(receipt) });
+  const preview = transactions.start('edit', undefined, 'rollback');
+  const rollback = vi.fn();
+  transactions.activate(preview, { rollback });
+
+  await transactions.interrupt('layer');
+  expect(transactions.current('edit')).toBe(preview);
+
+  await transactions.interrupt('layer-changed');
+  expect(rollback).toHaveBeenCalledWith('layer-changed');
+  expect(receipts).toMatchObject([{ opId: 1, status: 'rolled-back', reason: 'layer-changed' }]);
 });
 
 it('publishes captured revisions in operation order even when a later hash resolves first', async () => {
