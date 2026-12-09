@@ -11,11 +11,11 @@ import type { createStudioRuntime } from './studioRuntime';
  * are cloned in both directions, as at a worker boundary, so UI and document state never alias.
  */
 export function openLocalEngine(
-  canvas: HTMLCanvasElement, init: EngineInit, handlers: EngineHandlers, wire?: PaintWireClient
+  canvas: HTMLCanvasElement, init: EngineInit, handlers: EngineHandlers, wire: PaintWireClient
 ): PaintTransport {
   let runtime: ReturnType<typeof createStudioRuntime> | undefined;
   let closed = false;
-  const queued: (PaintRuntimeCommand | PaintInputEnvelope)[] = [];
+  const queued: PaintInputEnvelope[] = [];
   deliver({ type: 'init', canvas, ...structuredClone(init) });
   // `catch` also reports a runtime that throws while starting, not only a module that fails to load.
   void import('./studioRuntime').then(start).catch((cause: unknown) => {
@@ -25,7 +25,7 @@ export function openLocalEngine(
   });
 
   return {
-    generation: wire?.generation,
+    generation: wire.generation,
     post(command: EngineCommand) {
       if (closed) {
         return ok();
@@ -44,7 +44,7 @@ export function openLocalEngine(
       return;
     }
 
-    const started = createStudioRuntime(postEvent, close, notifyPresentedCanvas, wire && {
+    const started = createStudioRuntime(() => {}, close, notifyPresentedCanvas, {
       postEnvelope(event) {
         if (!closed) {
           wire.receive(structuredClone(event));
@@ -53,13 +53,7 @@ export function openLocalEngine(
     });
     runtime = started;
     for (const command of queued.splice(0)) {
-      send(started, command);
-    }
-  }
-
-  function postEvent(event: Parameters<EngineHandlers['message']>[0]) {
-    if (!closed) {
-      handlers.message(structuredClone(event));
+      started.receive(command);
     }
   }
 
@@ -77,19 +71,11 @@ export function openLocalEngine(
   }
 
   function deliver(command: PaintRuntimeCommand) {
-    const message = wire?.encode(command) ?? command;
+    const message = wire.encode(command);
     if (runtime) {
-      send(runtime, message);
+      runtime.receive(message);
     } else {
       queued.push(message);
-    }
-  }
-
-  function send(started: NonNullable<typeof runtime>, message: PaintRuntimeCommand | PaintInputEnvelope) {
-    if ('version' in message) {
-      started.receive(message);
-    } else {
-      started.send(message);
     }
   }
 

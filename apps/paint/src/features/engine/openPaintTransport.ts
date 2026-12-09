@@ -60,7 +60,7 @@ export type EngineHandlers = {
 /** An open engine connection. */
 export type PaintTransport = {
   /** Identifies the runtime's v1 envelope and operation milestones. */
-  generation?: number;
+  generation: number;
   /** Posts one command after `init`, in order. Posting after `close()` is ignored. */
   post: (command: EngineCommand) => Result<void, EngineError>;
   /**
@@ -127,7 +127,7 @@ function openPaintWorker(
 const createPaintWorker: WorkerFactory<PaintInputEnvelope, unknown> = () => new PaintWorker();
 
 /** Selects v1 before a canvas is transferred and rejects stale or replayed events. */
-function createPaintWireClient(message: EngineHandlers['message']) {
+export function createPaintWireClient(message: EngineHandlers['message']) {
   const generation = ++lastGeneration;
   let sent = 0;
   let received = 0;

@@ -8,14 +8,17 @@ type OperationIdentity = {
   revision: number;
 } & ({ requestId: string; ingressSeq?: never } | { ingressSeq: number; requestId?: never });
 
-/** An operation's independently observed document, presentation and storage boundaries. */
+/**
+ * An operation's document, presentation and storage boundaries. A successful primary submission certifies
+ * every pending committed operation at or before the submitted document revision.
+ */
 export type EditMilestone = OperationIdentity & (
   | { milestone: 'accepted'; preview: boolean }
   | { milestone: 'committed' }
   | { milestone: 'rolled-back' | 'rejected'; reason?: string }
   | { milestone: 'hashed'; documentHash: string }
   | { milestone: 'presented'; rendererEpoch: number }
-  | { milestone: 'presentation-skipped'; reason: 'no-primary' | 'superseded' | 'device-lost' | 'failed' | 'closed'; rendererEpoch: number }
+  | { milestone: 'presentation-skipped'; reason: 'no-primary' | 'device-lost' | 'failed' | 'closed'; rendererEpoch: number }
   | { milestone: 'durable'; saveVersion: number; savedRevision: number }
   | { milestone: 'durability-skipped'; reason: 'memory' | 'failed' | 'closed' | 'lease-lost'; saveVersion: number; savedRevision: number }
 );
@@ -24,7 +27,7 @@ export type EditMilestone = OperationIdentity & (
 export type MilestoneEvent = { type: 'receipt'; lifecycle: EditMilestone };
 
 export const lifecycleTags = {
-  ready: true, receipt: true, disposed: true, 'storage-lock': true, restored: true, error: true
+  ready: true, receipt: true, disposed: true, 'storage-lock': true, restored: true, error: true, 'ingress-warning': true
 } as const satisfies Partial<Record<PaintEvent['type'], true>>;
 
 type Download = Tagged<PaintEvent, 'download'>;

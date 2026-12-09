@@ -6,6 +6,7 @@ import type { PaintStorage } from '../composition/contracts';
 import { createMemoryStorage } from '../composition/memoryStorage';
 import { createDocument } from '../document';
 import type { EditMilestone } from '../protocol';
+import { createIntentClock } from '../intentLog/clock';
 import { snapshotDocument } from '../storage';
 import { systemClock } from './context';
 import { createEditLifecycle } from './lifecycle';
@@ -185,8 +186,35 @@ it('guards writes when a busy lease leaves the store unopened', async () => {
   }
 });
 
+it('polls folder progress every second on the injected clock and posts once after completion', async () => {
+  const time = createIntentClock();
+  const { storage, folder, status, finishFirstWrite, dispose } = await start({ clock: time.clock });
+  let finishFolder!: () => void;
+  folder.idle.mockReturnValue(new Promise<void>((resolve) => { finishFolder = resolve; }));
+  try {
+    finishFirstWrite();
+    await storage.save();
+    status.mockClear();
+    await time.advanceTo(999_999);
+    expect(status).not.toHaveBeenCalled();
+    await time.advanceTo(1_000_000);
+    expect(status).toHaveBeenCalledOnce();
+    await time.advanceTo(1_999_999);
+    expect(status).toHaveBeenCalledOnce();
+    await time.advanceTo(2_000_000);
+    expect(status).toHaveBeenCalledTimes(2);
+    finishFolder();
+    await Promise.resolve();
+    expect(status).toHaveBeenCalledTimes(3);
+    await time.advanceTo(3_000_000);
+    expect(status).toHaveBeenCalledTimes(3);
+  } finally {
+    await dispose();
+  }
+});
+
 /** Uses an actual in-memory checkpoint with the first write held at its commit boundary. */
-async function start(options: { isDrawing?: () => boolean } = {}) {
+async function start(options: { isDrawing?: () => boolean; clock?: typeof systemClock } = {}) {
   const memory = await createMemoryStorage()('test');
   let finishFirstWrite!: () => void;
   const firstWrite = new Promise<void>((resolve) => { finishFirstWrite = resolve; });
@@ -202,7 +230,7 @@ async function start(options: { isDrawing?: () => boolean } = {}) {
     open: async () => { throw new Error('No directory was linked.'); },
     save: vi.fn(), unlink: vi.fn(), access: vi.fn(), detach: vi.fn(),
     status: vi.fn(() => ({ name: 'Drawing', access: 'granted' as const, writing: true, pending: 1 })),
-    idle: () => new Promise<void>(() => {})
+    idle: vi.fn(() => new Promise<void>(() => {}))
   } satisfies NonNullable<PaintStorage['folder']>;
   const document = createDocument();
   const milestones: EditMilestone[] = [];
@@ -223,7 +251,7 @@ async function start(options: { isDrawing?: () => boolean } = {}) {
       document,
       transactions,
       onCleanup,
-      clock: systemClock,
+      clock: options.clock ?? systemClock,
       post,
       enqueue: (action) => { void queue.run(action); },
       background: async (action) => { await action(); }

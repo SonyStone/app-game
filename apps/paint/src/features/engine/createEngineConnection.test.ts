@@ -252,5 +252,5 @@ function mount(prepare?: Parameters<ReturnType<typeof createEngineConnection>['o
 }
 
 function fakeTransport(init: EngineInit, handlers: EngineHandlers) {
-  return { init, handlers, post: vi.fn<PaintTransport['post']>(() => ok()), close: vi.fn() };
+  return { init, handlers, generation: 1, post: vi.fn<PaintTransport['post']>(() => ok()), close: vi.fn() };
 }

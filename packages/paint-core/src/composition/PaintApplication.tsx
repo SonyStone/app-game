@@ -10,7 +10,7 @@ import {
   type Element
 } from 'solid-js';
 import { createPaintRuntime } from '../paintRuntime';
-import type { PaintEvent, PaintRuntimeCommand } from '../protocol';
+import type { EditMilestone, PaintEvent, PaintRuntimeCommand } from '../protocol';
 import type { PaintModules } from './contracts';
 import type { DocumentEdit } from './documentEdit';
 import type { DocumentFeature } from './documentFeature';
@@ -62,7 +62,7 @@ export function PaintRuntime(props: RuntimeBinding & { children?: Element }) {
     ...useEngines(),
     ...useResourcesFactory(),
     ...useContext(FeaturesContext)
-  });
+  }, { onMilestone: props.onMilestone });
   onCleanup(() => runtime.terminate());
   props.ready(runtime);
   return createComponent(RuntimeContext, {
@@ -79,7 +79,8 @@ export function PaintRuntime(props: RuntimeBinding & { children?: Element }) {
 export function createPaintApplication(
   recipe: (binding: RuntimeBinding) => Element,
   post: RuntimeBinding['post'],
-  close: RuntimeBinding['close']
+  close: RuntimeBinding['close'],
+  onMilestone?: RuntimeBinding['onMilestone']
 ) {
   let runtime: ReturnType<typeof createPaintRuntime> | undefined;
   let stopped = false;
@@ -87,6 +88,7 @@ export function createPaintApplication(
   const dispose = createRoot((dispose) => {
     const content = recipe({
       post,
+      onMilestone,
       close() {
         stopped = true;
         dispose();
@@ -122,6 +124,8 @@ export function createPaintApplication(
 /** Transport hooks supplied by createPaintApplication; recipes pass these to their single PaintRuntime. */
 export type RuntimeBinding = {
   post: (event: PaintEvent) => void;
+  /** Subscribes to ordered preview acceptance and other milestones on the direct JSX connection. */
+  onMilestone?: (event: EditMilestone) => void;
   close: () => void;
   ready: (runtime: ReturnType<typeof createPaintRuntime>) => void;
 };

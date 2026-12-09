@@ -2,7 +2,8 @@
 import { ok } from 'neverthrow';
 import { afterEach, expect, it, vi } from 'vitest';
 import { openPaintTransport } from './openPaintTransport';
-import { encodePaintOutput } from '@app-game/paint-core/protocol';
+import { encodePaintInput, encodePaintOutput, type PaintInputEnvelope } from '@app-game/paint-core/protocol';
+import { createStudioRuntime } from './studioRuntime';
 
 const worker = vi.hoisted(() => ({ close: vi.fn(), post: vi.fn(), message: vi.fn<(event: { data: unknown }) => void>() }));
 vi.mock('@app-game/solid-gpu/worker/openWorker', () => ({
@@ -58,4 +59,36 @@ it('closes the newly opened worker when the primary canvas already has a context
   expect(result.isErr() && result.error).toMatchObject({ code: 'stopped', cause });
   expect(worker.post).not.toHaveBeenCalled();
   expect(worker.close).toHaveBeenCalledOnce();
+});
+
+it.each(['worker', 'main'] as const)('returns an error to the %s adapter when the init tools are invalid', async (mode) => {
+  vi.stubGlobal('navigator', { gpu: {} });
+  vi.stubGlobal('OffscreenCanvas', class {});
+  const canvas = document.createElement('canvas');
+  canvas.transferControlToOffscreen = () => new OffscreenCanvas(1, 1);
+  const runtime = createStudioRuntime(vi.fn(), vi.fn(), undefined, {
+    postEnvelope: (data) => worker.message({ data })
+  });
+  worker.post.mockImplementation((input: PaintInputEnvelope) => {
+    queueMicrotask(() => runtime.receive(input));
+    return ok();
+  });
+  const message = vi.fn();
+  const transport = openPaintTransport(mode, canvas, {
+    size: { width: 1, height: 1 }, dpr: 1, tools: { version: 1, invalid: true } as never
+  }, { message, error: vi.fn() })._unsafeUnwrap();
+  try {
+    await vi.waitFor(() => expect(message).toHaveBeenCalledExactlyOnceWith({
+      type: 'error', message: 'Invalid Paint protocol message.', recoverable: false
+    }));
+    runtime.receive(encodePaintInput({ type: 'undo' }, transport.generation, 2));
+    if (mode === 'worker') {
+      expect(message).toHaveBeenLastCalledWith({
+        type: 'error', message: 'The Paint connection must start with a supported init message.', recoverable: false
+      });
+    }
+  } finally {
+    transport.close();
+    await runtime.terminate();
+  }
 });

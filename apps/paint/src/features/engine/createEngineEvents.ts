@@ -127,6 +127,7 @@ export function createEngineEvents(
           }
           break;
         case 'debug-progress':
+        case 'ingress-warning':
           break;
         case 'checkpointed':
           lifecycle.checkpointed(event);

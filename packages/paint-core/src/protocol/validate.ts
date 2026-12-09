@@ -1,4 +1,5 @@
 import { rendererToolState } from '@app-game/abr-paint/gpu/toolState';
+import type { Sample } from '../brush';
 import type { ObserverCommand, PaintRuntimeCommand } from '../protocol';
 import type { PaintConnectionEvent } from './event';
 
@@ -8,9 +9,8 @@ export function validInput(
   hasObserver: (type: ObserverCommand['type']) => boolean
 ): value is Record<string, unknown> & PaintRuntimeCommand {
   const { type } = value;
-  // Samples are checked in place, before queue coalescing, with no schema or per-sample allocations.
   if (type === 'samples') {
-    return validSamples(value.samples) && optional(value.predicted, validSamples);
+    return Array.isArray(value.samples) && optional(value.predicted, Array.isArray);
   }
 
   switch (type) {
@@ -34,9 +34,9 @@ export function validInput(
     case 'watch-regions': return record(value.regions) && Object.values(value.regions).every(rect);
     case 'selection-view': return bool(value.animate) && optional(value.preview, selectionPreview);
     case 'begin':
-      return validBrush(value.brush) && validSamples(value.samples) && optional(value.zoom, positive) && optional(value.seed, uint32) &&
+      return validBrush(value.brush) && Array.isArray(value.samples) && optional(value.zoom, positive) && optional(value.seed, uint32) &&
         optional(value.modifiers, (modifiers) => record(modifiers) && bool(modifiers.altKey));
-    case 'replace-stroke': return validSamples(value.samples);
+    case 'replace-stroke': return Array.isArray(value.samples);
     case 'brush-resources':
       return id(value.requestId) && (value.action === 'stats' || (value.action === 'delete' && id(value.id)) ||
         (value.action === 'put' && brushResource(value.resource)));
@@ -106,32 +106,55 @@ export function validOutput(value: unknown): value is PaintConnectionEvent {
     case 'brush-resources': case 'brush-command': case 'imported': case 'picked-color':
     case 'debug-probed': case 'live-listed': case 'live-tiles':
       return id(value.requestId) && result(value.result);
+    case 'ingress-warning':
+      return positiveInteger(value.seq) && positiveInteger(value.generation) &&
+        (value.reason === 'invalid-samples'
+          ? positiveInteger(value.discarded)
+          : oneOf(value.reason, ['second-init', 'wrong-generation', 'out-of-order', 'wrong-format']));
     default: return false;
   }
 }
 
-/** Validates actual and predicted input with a single pass over each batch. */
-export function validSamples(value: unknown): boolean {
-  if (!Array.isArray(value)) {
+/** Removes bad points without losing contact or clear-prediction packets. Valid arrays keep their identity. */
+export function filterPaintSamples(command: PaintRuntimeCommand, discarded: (count: number) => void): PaintRuntimeCommand {
+  if (command.type !== 'begin' && command.type !== 'samples' && command.type !== 'replace-stroke') {
+    return command;
+  }
+
+  const samples = filterSamples(command.samples);
+  const predicted = command.type === 'samples' && command.predicted ? filterSamples(command.predicted) : undefined;
+  const count = command.samples.length - samples.length +
+    (command.type === 'samples' ? (command.predicted?.length ?? 0) - (predicted?.length ?? 0) : 0);
+  if (!count) {
+    return command;
+  }
+
+  discarded(count);
+  return command.type === 'samples' ? { ...command, samples, predicted } : { ...command, samples };
+}
+
+function filterSamples(samples: Sample[]) {
+  let valid: Sample[] | undefined;
+  for (const [index, sample] of samples.entries()) {
+    if (!validSample(sample)) {
+      valid ??= samples.slice(0, index);
+    } else {
+      valid?.push(sample);
+    }
+  }
+
+  return valid ?? samples;
+}
+
+function validSample(sample: unknown) {
+  if (!record(sample)) {
     return false;
   }
-  for (let i = 0; i < value.length; i++) {
-    const sample: unknown = value[i];
-    if (typeof sample !== 'object' || sample === null) {
-      return false;
-    }
-    const { x, y, pressure, time, pointerType, tiltX, tiltY, rotation, tangentialPressure } = sample as Record<string, unknown>;
-    if (
-      !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(pressure) || !Number.isFinite(time) ||
-      (pointerType !== undefined && typeof pointerType !== 'string') ||
-      (tiltX !== undefined && !Number.isFinite(tiltX)) || (tiltY !== undefined && !Number.isFinite(tiltY)) ||
-      (rotation !== undefined && !Number.isFinite(rotation)) ||
-      (tangentialPressure !== undefined && !Number.isFinite(tangentialPressure))
-    ) {
-      return false;
-    }
-  }
-  return true;
+
+  const { x, y, pressure, time, pointerType, tiltX, tiltY, rotation, tangentialPressure } = sample;
+  return finite(x) && finite(y) && finite(pressure) && finite(time) &&
+    optional(pointerType, string) && optional(tiltX, finite) && optional(tiltY, finite) &&
+    optional(rotation, finite) && optional(tangentialPressure, finite);
 }
 
 function validBrush(value: unknown) {
@@ -266,7 +289,7 @@ function milestone(value: unknown) {
     case 'hashed': return string(value.documentHash);
     case 'presented': return counter(value.rendererEpoch);
     case 'presentation-skipped':
-      return counter(value.rendererEpoch) && oneOf(value.reason, ['no-primary', 'superseded', 'device-lost', 'failed', 'closed']);
+      return counter(value.rendererEpoch) && oneOf(value.reason, ['no-primary', 'device-lost', 'failed', 'closed']);
     case 'durable': return counter(value.saveVersion) && counter(value.savedRevision);
     case 'durability-skipped':
       return counter(value.saveVersion) && counter(value.savedRevision) && oneOf(value.reason, ['memory', 'failed', 'closed', 'lease-lost']);

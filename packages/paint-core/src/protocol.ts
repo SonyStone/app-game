@@ -230,6 +230,7 @@ export type EditReceipt = {
 
 /** Lightweight status; pixel payloads are limited to explicit downloads and requested tool handoffs. */
 export type PaintEvent =
+  | IngressWarning
   | { type: 'receipt'; receipt: EditReceipt }
   | {
       type: 'frame';
@@ -374,6 +375,12 @@ export type PaintEvent =
 
 /** Document, view and save status posted after changes and frames. */
 export type StateEvent = Extract<PaintEvent, { type: 'state' }>;
+
+/** A debug-only diagnostic about input the v1 connection ignored or sanitized. */
+export type IngressWarning = { type: 'ingress-warning'; seq: number; generation: number } & (
+  | { reason: 'second-init' | 'wrong-generation' | 'out-of-order' | 'wrong-format' }
+  | { reason: 'invalid-samples'; discarded: number }
+);
 
 /** Opt-in GPU, storage and wireframe diagnostics posted while telemetry is enabled. */
 export type TelemetryEvent = Extract<PaintEvent, { type: 'telemetry' }>;

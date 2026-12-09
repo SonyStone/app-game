@@ -681,23 +681,68 @@ it('drops stale v1 generations and coalesces validated sample batches while a st
   const added = vi.fn(async (_samples: readonly import('./brush').Sample[]) => {});
   const { runtime, send, waitFor, milestones, events } = await start({
     generation: 19,
+    debugBridge: true,
     engine: () => ({ add: added, preview() {}, cancel() {}, finish: async () => [] })
   });
   const begin = beginPixelStroke();
-  send(begin);
+  send({ ...begin, samples: [{ x: NaN, y: 0, pressure: 1, time: 0 }, ...begin.samples] });
   await waitFor(() => added.mock.calls.length === 1);
   const sample = (time: number) => ({ x: time, y: 0, pressure: 1, time });
   send({ type: 'samples', samples: [sample(2)] });
   runtime.receive(encodePaintInput({ type: 'cancel' }, 18, 100));
   runtime.receive(encodePaintInput({ type: 'cancel' }, 19, 3));
-  send({ type: 'samples', samples: [sample(3)] });
+  runtime.receive(encodePaintInput({
+    type: 'init', canvas: new OffscreenCanvas(1, 1), size: { width: 1, height: 1 }, dpr: 1
+  }, 19, 100));
+  send({ type: 'samples', samples: [sample(3), { ...sample(4), pressure: NaN }], predicted: [{ ...sample(5), time: NaN }] });
   send({ type: 'cancel' });
   send({ type: 'dispose' });
   await waitFor(() => events.some(({ type }) => type === 'disposed'));
   expect(added.mock.calls.map(([samples]) => samples.map(({ time }) => time))).toEqual([[0], [2, 3]]);
-  expect(milestones).toMatchObject([
+  expect(events.filter(({ type }) => type === 'error')).toEqual([]);
+  expect(events.filter(({ type }) => type === 'ingress-warning')).toMatchObject([
+    { generation: 19, seq: 2, reason: 'invalid-samples', discarded: 1 },
+    { generation: 18, seq: 100, reason: 'wrong-generation' },
+    { generation: 19, seq: 3, reason: 'out-of-order' },
+    { generation: 19, seq: 100, reason: 'second-init' },
+    { generation: 19, seq: 4, reason: 'invalid-samples', discarded: 2 }
+  ]);
+  expect(milestones.slice(0, 2)).toMatchObject([
     { generation: 19, ingressSeq: 2, opId: 1, milestone: 'accepted', preview: true },
     { generation: 19, ingressSeq: 2, opId: 1, milestone: 'rolled-back', reason: 'cancel' }
+  ]);
+});
+
+it('certifies both revisions when the first primary frame submits the newer document', async () => {
+  const paint = await start({ presentFrames: true });
+  const { send, renderer, waitFor, milestones } = paint;
+  const submitted = renderer.submitted.mock.calls.length;
+  renderer.render.mockImplementationOnce(async () => {});
+  send({ type: 'layer', action: { type: 'add' } });
+  send({ type: 'layer', action: { type: 'add' } });
+  await waitFor(() => renderer.submitted.mock.calls.length > submitted);
+  const presentation = () => milestones.filter(({ milestone }) => milestone.startsWith('present'));
+  expect(presentation()).toEqual([]);
+
+  send({ type: 'view', camera: defaultCamera(), size: { width: 260, height: 260 }, dpr: 1 });
+  await waitFor(() => presentation().length === 2);
+  expect(presentation()).toMatchObject([
+    { milestone: 'presented', revision: 1, rendererEpoch: 1 },
+    { milestone: 'presented', revision: 2, rendererEpoch: 1 }
+  ]);
+  await stop(paint);
+});
+
+it('sends only preview acceptance for an ordinary v1 editor connection', async () => {
+  const float = receiptPreview();
+  const paint = await start({ generation: 24, presentFrames: true, subscribeMilestones: false, edits: [float] });
+  paint.send({ type: 'layer', action: { type: 'add' } });
+  paint.send(float.command('tile', 'local'));
+  paint.send({ type: 'undo' });
+  await stop(paint);
+  const milestones = paint.traffic.flatMap((event) => event.type === 'receipt' && 'lifecycle' in event ? [event.lifecycle] : []);
+  expect(milestones).toMatchObject([
+    { milestone: 'accepted', preview: true, kind: 'edit', requestId: 'local' }
   ]);
 });
 
@@ -1215,8 +1260,8 @@ it('reports a command for an omitted observer and continues processing commands'
 });
 
 /** Disposes a runtime gracefully, saving its document. */
-async function stop({ runtime, events, waitFor }: Awaited<ReturnType<typeof start>>) {
-  runtime.send({ type: 'dispose' });
+async function stop({ send, events, waitFor }: Awaited<ReturnType<typeof start>>) {
+  send({ type: 'dispose' });
   await waitFor(() => events.some((event) => event.type === 'disposed'));
 }
 
@@ -1273,6 +1318,7 @@ async function start(
     engine?: BrushEngine;
     generation?: number;
     presentFrames?: boolean;
+    subscribeMilestones?: boolean;
   } = {}
 ) {
   const openStorage = options.openStorage ?? createMemoryStorage();
@@ -1319,7 +1365,7 @@ async function start(
     () => {},
     modules,
     {
-      onMilestone: (event) => milestones.push(event),
+      onMilestone: options.subscribeMilestones === false ? undefined : (event) => milestones.push(event),
       postEnvelope({ payload }) {
         traffic.push(payload);
         if (payload.type !== 'receipt' || 'receipt' in payload) {

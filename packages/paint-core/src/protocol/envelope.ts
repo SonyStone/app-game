@@ -29,6 +29,13 @@ export type PaintOutputEnvelope =
 /** Payload and correlation retained when a wire message is queued for dispatch. */
 export type PaintIngress = { command: PaintRuntimeCommand; seq?: number; generation?: number };
 
+/** Identifies a v1 sender even if the first payload fails validation. */
+export function inputGeneration(value: unknown): number | undefined {
+  if (record(value) && value.version === 1 && positiveInteger(value.generation)) {
+    return value.generation;
+  }
+}
+
 /** Wraps an existing command without copying its payload or its transferables. */
 export function encodePaintInput(payload: PaintRuntimeCommand, generation: number, seq: number): PaintInputEnvelope {
   return { version: 1, generation, seq, channel: inputChannel(payload), payload } as PaintInputEnvelope;
