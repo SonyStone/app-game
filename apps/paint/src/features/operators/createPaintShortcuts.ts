@@ -84,7 +84,7 @@ export const paintKeymap: readonly ShortcutBinding[] = [
   },
   {
     match: ({ modifier, event, key }) =>
-      modifier && !event.altKey && !event.isComposing && !event.shiftKey && key === documentOperations.undo.shortcut,
+      modifier && !event.altKey && !event.isComposing && !event.shiftKey && key === 'z',
     operator: documentOperations.undo.id,
     preventDefault: true
   },

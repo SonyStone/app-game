@@ -92,7 +92,7 @@ export const devtoolsTools = [
   ),
   tool(
     'paint_set_property',
-    'Sets a property using its registered operator and the value units reported by paint_properties.',
+    'Sets a property in the units reported by paint_properties. Correlated writes return status and requestId.',
     z.strictObject({
       key: z.string().min(1).describe('Exact key of an editable session or live layer property.'),
       value: z.json().describe('Value in the property schema and units, such as 0.5 for 50% opacity.')
@@ -101,7 +101,7 @@ export const devtoolsTools = [
   ),
   tool(
     'paint_dispatch',
-    'Runs an operator by id. Pass params when that operator takes an argument object.',
+    'Runs an operator by id. Pass params when required. Correlated operators return status and requestId.',
     z.strictObject({
       id: z.string().min(1).describe('Operator id, for example "history.undo" or "tool.choose".'),
       params: z.unknown().optional().describe('Argument object for the operator. Omit it when the operator takes none.')
@@ -389,7 +389,14 @@ function readPixelsSchema() {
 /** @param {unknown} value */
 function requireOperatorSuccess(value) {
   if (value && typeof value === 'object' && !Array.isArray(value) && 'status' in value) {
-    if (value.status === 'unknown-operator' || value.status === 'invalid-params' || value.status === 'disabled' || value.status === 'failed' || value.status === 'refused') {
+    if (value.status === 'accepted') {
+      const reason = 'reason' in value && typeof value.reason === 'string' ? value.reason : undefined;
+      return { ...value, message: reason ? `Unconfirmed: ${reason}` : 'Operation unconfirmed.' };
+    }
+
+    if (['unknown-operator', 'invalid-params', 'disabled', 'failed', 'refused', 'rolled-back'].includes(
+      String(value.status)
+    )) {
       throw new DevtoolsActionError(/** @type {Record<string, unknown>} */ (value));
     }
   }

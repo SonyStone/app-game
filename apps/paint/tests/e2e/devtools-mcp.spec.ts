@@ -176,7 +176,7 @@ test('MCP lists the introspected operators and round-trips live properties throu
     expect(await list({ layerId, keys: ['brush.size', key] })).toEqual([layer.find((entry) => entry.key === key)]);
 
     expect(await mcp.toolResult('paint_set_property', { key, value: -1 })).toMatchObject({
-      isError: true, value: { status: 'refused', requestId: expect.any(String) }
+      isError: true, value: { status: 'invalid-params', id: 'layer.action' }
     });
     expect(await mcp.toolResult('paint_set_property', { key: 'view.zoom', value: 2 })).toMatchObject({
       isError: true, value: { status: 'disabled', id: 'view.zoom' }
@@ -210,7 +210,10 @@ test('MCP lists the introspected operators and round-trips live properties throu
     expect(await list({ layerId })).toEqual([]);
     expect(await list({ keys: [key] })).toEqual([]);
     expect(await mcp.toolResult('paint_set_property', { key, value: 0.5 })).toMatchObject({
-      isError: true, value: { status: 'refused', reason: `Layer ${layerId} does not exist.`, requestId: expect.any(String) }
+      isError: true,
+      value: {
+        status: 'refused', code: 'missing-target', reason: `Layer ${layerId} does not exist.`, requestId: expect.any(String)
+      }
     });
     await paint.assertNoUnexpectedErrors();
   } finally {

@@ -1,4 +1,6 @@
-import { documentOperations, opacityUpdateParams, type DocumentOperation, type OperationSettlement } from '@app-game/paint-core/operations/document';
+import {
+  documentOperations, type DocumentOperation, type OperationSettlement
+} from '@app-game/paint-core/operations/document';
 import { layerPlaceSchema } from '@app-game/paint-core/operations/layers';
 import type { PressureCurve } from '@app-game/paint-core/pressureCurve';
 import { latest } from 'solid-js';
@@ -28,6 +30,8 @@ import type { createTransform } from '../transform';
 import { OperatorUnavailable } from './createOperatorRegistry';
 import { defineDocumentOperator, defineOperator, type AnyOperator } from './defineOperator';
 
+type LegacyEditResult = void | OperatorUnavailable | Promise<void | OperatorUnavailable>;
+
 /** The slice of a drawing session read and invoked by session-level operators. */
 export type PaintOperatorSession = PaintPropertyOwners & {
   ready: PaintEngine['ready'];
@@ -41,15 +45,15 @@ export type PaintOperatorSession = PaintPropertyOwners & {
     ReturnType<typeof createSelection>,
     'isBusy' | 'drawing' | 'action' | 'selectAll' | 'clear' | 'invert' | 'finish' | 'cancel' | 'setTool'
   >;
-  edit: (...args: Parameters<PaintEngine['send']>) => void | OperatorUnavailable;
-  importFile: (file: Blob) => void | OperatorUnavailable | Promise<void>;
+  edit: (...args: Parameters<PaintEngine['send']>) => LegacyEditResult;
+  importFile: (file: Blob) => LegacyEditResult;
   camera: Pick<ReturnType<typeof createPaintCamera>, 'zoomBy' | 'resetZoom' | 'resetRotation' | 'toggleMirror' | 'reset'> & {
     navigation: Pick<ReturnType<typeof createPaintCamera>['navigation'], 'close'>;
   };
   symmetry: Pick<ReturnType<typeof createSymmetry>, 'toggle'>;
   mixer: Pick<ReturnType<typeof createMixerBrush>, 'cancelPick'>;
   colorPicker: Pick<ReturnType<typeof createCanvasColorPicker>, 'cancel'>;
-  images: Pick<ReturnType<typeof createImagePlacement<void | OperatorUnavailable>>, 'place'>;
+  images: Pick<ReturnType<typeof createImagePlacement<LegacyEditResult>>, 'place'>;
   transform: Pick<ReturnType<typeof createTransform>, 'active' | 'end' | 'cancel'>;
   localUndo: Pick<ReturnType<typeof createLocalUndo>, 'open' | 'apply' | 'cancel'>;
   /** The full screen toggle's button (`createFullscreenToggle` in the session) and whether it belongs in the UI. */
@@ -70,7 +74,7 @@ export type PaintOperatorSession = PaintPropertyOwners & {
   setColor: (color: string) => void;
   toggleTool: (next: 'eraser' | 'lasso' | 'fill' | 'local-undo') => boolean;
   operate: (operation: DocumentOperation, requestId: string) => Promise<OperationSettlement>;
-  redo: () => void | OperatorUnavailable;
+  redo: () => LegacyEditResult;
   selectionTool: () => 'lasso' | 'fill' | 'gradient' | undefined;
 };
 
@@ -342,7 +346,9 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     documentOperator({
       ...documentOperations.opacity,
       run: (s, { id, opacity }, requestId) =>
-        s.operate({ id: documentOperations.opacity.id, params: { id: id ?? latest(s.engine.state).activeId, opacity } }, requestId)
+        s.operate({
+          id: documentOperations.opacity.id, params: { id: id ?? latest(s.engine.state).activeId, opacity }
+        }, requestId)
     }),
     defineOperator<
       PaintOperatorSession,
@@ -441,12 +447,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
     documentOperator({
       ...documentOperations.layer,
-      run: (s, action, requestId) => {
-        const opacity = opacityUpdateParams(action);
-        return s.operate(opacity
-          ? { id: documentOperations.opacity.id, params: opacity }
-          : { id: documentOperations.layer.id, params: action }, requestId);
-      }
+      run: (s, params, requestId) => s.operate({ id: documentOperations.layer.id, params }, requestId)
     }),
 
     // Brush & Presets

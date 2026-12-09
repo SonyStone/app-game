@@ -35,6 +35,10 @@ export function createSelection(options: {
   /** Active layer and revision that a pixel command applies to. */
   document: () => { activeId: string; revision: number };
   ready: () => boolean;
+  /** Whether the selection can change while another tool owns a preview. */
+  canChange?: () => boolean;
+  /** Whether pixel operations can run while another tool owns a preview. */
+  canEditPixels?: () => boolean;
   /** The view's bounds in document pixels, which bound what the magic wand reaches. */
   area: () => { left: number; top: number; width: number; height: number };
   /** Document pixels within which a press closes a polygon at its first corner. */
@@ -290,7 +294,7 @@ export function createSelection(options: {
 
   /** Sends a selection change; ignored while another is applying. */
   function change(command: SelectionCommand) {
-    if (isBusy() || !options.ready()) {
+    if (isBusy() || !options.ready() || options.canChange?.() === false) {
       return;
     }
 
@@ -309,7 +313,8 @@ export function createSelection(options: {
    * during a gesture, before the engine is ready, or without a selection (except Paste).
    */
   function action(kind: SelectionAction) {
-    if (isBusy() || gesture || !options.ready() || (kind !== 'paste' && !currentSummary().selected)) {
+    if (isBusy() || gesture || !options.ready() || options.canEditPixels?.() === false ||
+        (kind !== 'paste' && !currentSummary().selected)) {
       return;
     }
 

@@ -1,4 +1,4 @@
-import { documentOperations, opacityUpdateParams } from '@app-game/paint-core/operations/document';
+import { documentOperations } from '@app-game/paint-core/operations/document';
 import type { EditCommand } from './createEditGate';
 import { boundsCorners } from './createDocumentFeatures';
 import { assemblePaintFeatures, type PaintSessionOptions } from './sessionRecipe';
@@ -21,7 +21,8 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
     setEditor, stage, setStage, canvas, setCanvas, error, setError, cursor, setCursor,
     developer, library, tools, brushSettings, engine, selection, editGate, size, monitor, camera, toolset, documentFeatures,
     transform, localUndo, guards, colorWheel, recentColors, coolorus, layerThumbnails, windows,
-    pressureCalibration, penPressure, properties, operators, canvasInput, restoreRenderer, visibleArea, createShortcuts
+    pressureCalibration, penPressure, properties, operators, canvasInput, touchHistory, canTouchHistory,
+    restoreRenderer, visibleArea, createShortcuts
   } = assemblePaintFeatures(options);
 
   return {
@@ -96,6 +97,10 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
     /** Self-describing operator registry and dispatcher shared by shortcuts, UI hosts, and debug tools. */
     operators,
     canvasInput,
+    /** Whether a two- or three-finger tap can perform history or close a modal preview. */
+    canTouchHistory,
+    /** Runs the normal session Undo or Redo for a two- or three-finger tap. */
+    touchHistory,
     createShortcuts,
     setWorkerEnabled,
     restoreRenderer,
@@ -105,21 +110,10 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
     boundsCorners
   };
 
-  /**
-   * Switches the execution mode unless a selection edit, preset upload or brush command must finish first. An engine
-   * that is not ready cannot checkpoint, so it is restarted in the other mode from the saved document instead.
-   */
-  /** Compatibility for hosts that still express opacity and Undo as low-level document commands. */
+  /** Compatibility for hosts that still express Undo as a low-level document command. */
   function edit(command: EditCommand) {
     if (command.type === 'undo') {
       return undo();
-    }
-
-    if (command.type === 'layer') {
-      const opacity = opacityUpdateParams(command.action);
-      if (opacity) {
-        return operators.dispatch(documentOperations.opacity.id, opacity, { source: 'session' });
-      }
     }
 
     return editGate.edit(command);
@@ -130,6 +124,10 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
     return operators.dispatch(documentOperations.undo.id, undefined, { source: 'session' });
   }
 
+  /**
+   * Switches the execution mode after pending selection edits, uploads and brush commands. An engine that cannot
+   * checkpoint is restarted in the other mode from the saved drawing.
+   */
   function setWorkerEnabled(enabled: boolean) {
     if (selection.isBusy() || toolset.uploads.isBusy() || engine.isCommandBusy()) {
       return;

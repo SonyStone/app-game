@@ -24,7 +24,7 @@ import {
   type PaintOperatorSession
 } from '../../features/operators';
 import { createPaintProperties } from '../../features/properties';
-import type { PaintSession } from '../../features/session';
+import { createEditGate, createModalFinishes, type PaintSession } from '../../features/session';
 import { engineError } from '../../shared/errors';
 import type { FileCommandSet } from './FileMenu';
 import { defaultCell } from './grid';
@@ -142,6 +142,38 @@ export function createTestServices() {
 
   const library = createBrushLibrary({});
   const brushSettings = createBrushEditor(brush, setBrush);
+  const gate = createEditGate({
+    engine: {
+      send: edit,
+      importFile: async (file) => {
+        spies.fileImport(file);
+        return ok(undefined);
+      },
+      async operate({ operation }) {
+        if (operation.id === documentOperations.undo.id) {
+          spies.undo();
+          return canUndo() ? { status: 'committed' } : { status: 'noop', reason: 'Nothing to undo.' };
+        }
+
+        const action: LayerAction = operation.id === documentOperations.layer.id
+          ? operation.params
+          : { type: 'update', id: operation.params.id, patch: { opacity: operation.params.opacity } };
+        if ('id' in action && !engineState().nodes.some(({ id }) => id === action.id)) {
+          return { status: 'refused', code: 'missing-target', reason: `Layer ${action.id} does not exist.` };
+        }
+
+        spies.layerAction(action);
+        return { status: 'committed' };
+      }
+    },
+    selection: { cancel: vi.fn() },
+    transform: { cancel: vi.fn() },
+    localUndo: { cancel: vi.fn() },
+    active: () => new Set(),
+    recorder: { command: vi.fn() },
+    finishes: createModalFinishes()
+  });
+
   const context = {
     brushSettings,
     ready,
@@ -229,21 +261,7 @@ export function createTestServices() {
     loadColor: (color: string) => spies.setColor(color),
     setColor: (color: string) => spies.setColor(color),
     toggleTool: () => spies.toggleTool(),
-    async operate(operation) {
-      switch (operation.id) {
-        case documentOperations.undo.id:
-          spies.undo();
-          break;
-        case documentOperations.layer.id:
-          spies.layerAction(operation.params);
-          break;
-        case documentOperations.opacity.id:
-          spies.layerAction({ type: 'update', id: operation.params.id, patch: { opacity: operation.params.opacity } });
-          break;
-      }
-
-      return { status: 'committed' };
-    },
+    operate: gate.operate,
     redo: () => spies.redo(),
     selectionTool: () => undefined
   } satisfies PaintOperatorSession;

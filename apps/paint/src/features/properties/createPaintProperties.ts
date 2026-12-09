@@ -1,6 +1,6 @@
-import { documentOperations } from '@app-game/paint-core/operations/document';
 import type { Brush } from '@app-game/paint-core/brush';
 import type { Camera, Point } from '@app-game/paint-core/camera';
+import type { OperationOutcome } from '@app-game/paint-core/operations/document';
 import { paintSymmetrySchema, type PaintSymmetry } from '@app-game/paint-core/symmetry';
 import { createEffect, createMemo, createRoot, getOwner, onCleanup, runWithOwner } from 'solid-js';
 import { z } from 'zod';
@@ -96,14 +96,20 @@ export function createPaintProperties(owners: PaintPropertyOwners, layers: Layer
     },
     /** Validates a value from outside the UI and returns the same write intent a bound control would send. */
     prepareWrite(key: string, value: unknown): PropertyWrite {
-      const [, id] = /^layer\[(.*)\]\.opacity$/s.exec(key) ?? [];
-      if (id !== undefined) {
-        return { status: 'dispatch', id: documentOperations.layer.id, params: {
-          type: 'update', id, patch: { opacity: value }
-        } };
+      const property = find(key);
+      if (property) {
+        return property.prepareWrite(value);
       }
 
-      return find(key)?.prepareWrite(value) ?? { status: 'invalid-params', id: key, message: `Unknown property "${key}".` };
+      const layer = layerKey(key);
+      if (layer) {
+        return {
+          status: 'refused', code: 'missing-target', requestId: crypto.randomUUID(),
+          reason: `Layer ${layer.id} does not exist.`
+        };
+      }
+
+      return { status: 'invalid-params', id: key, message: `Unknown property "${key}".` };
     }
   };
 
@@ -120,9 +126,9 @@ export function createPaintProperties(owners: PaintPropertyOwners, layers: Layer
       return describeProperty(setting, owners, paintPropertyScope);
     }
 
-    const [, id, field] = /^layer\[(.*)\]\.([^.]+)$/s.exec(key) ?? [];
-    return id !== undefined && liveLayerIds().has(id) && isLayerField(field)
-      ? describeLayerField(id, field)
+    const layer = layerKey(key);
+    return layer && liveLayerIds().has(layer.id)
+      ? describeLayerField(layer.id, layer.field)
       : undefined;
   }
 
@@ -151,9 +157,8 @@ export function createPaintProperties(owners: PaintPropertyOwners, layers: Layer
       return brushSetting(settingId);
     }
 
-    const [, id, field] = /^layer\[(.*)\]\.([^.]+)$/s.exec(key) ?? [];
-    const layer = id === undefined ? undefined : liveLayer(id);
-    return layer && isLayerField(field) ? layer[field] : undefined;
+    const target = layerKey(key);
+    return target ? liveLayer(target.id)?.[target.field] : undefined;
   }
 }
 
@@ -175,6 +180,7 @@ export function describePaintProperties(): PropertyFacts[] {
  * false`), a value the schema refuses, or a target that cannot take it now, with the reason.
  */
 type PropertyWrite =
+  | Extract<OperationOutcome, { status: 'refused' }>
   | { status: 'dispatch'; id: string; params: unknown }
   | { status: 'ok'; changed: false }
   | { status: 'invalid-params'; id: string; message: string }
@@ -263,8 +269,11 @@ function createLiveLayerLookup(layers: LayerPropertyOwners) {
 /** The fields of a layer, in the order the registry describes them. */
 const layerFields = Object.keys(layerPropertyDefinitions) as (keyof typeof layerPropertyDefinitions)[];
 
-function isLayerField(field: string | undefined): field is (typeof layerFields)[number] {
-  return field !== undefined && Object.hasOwn(layerPropertyDefinitions, field);
+function layerKey(key: string) {
+  const [, id, field] = /^layer\[(.*)\]\.([^.]+)$/s.exec(key) ?? [];
+  if (id && field && Object.hasOwn(layerPropertyDefinitions, field)) {
+    return { id, field: field as (typeof layerFields)[number] };
+  }
 }
 
 /** Retains the typed UI handle alongside a validated write entry point for untyped callers. */
@@ -294,7 +303,10 @@ function bindRegistryProperty<
       }
 
       if (!(setter.available ? setter.available(owners, scope) : handle.available())) {
-        return { status: 'disabled', id: setter.operator, message: 'Property is unavailable for this target.' };
+        return {
+          status: 'disabled', id: setter.operator,
+          message: handle.rejection(parsed.data) ?? 'Property is unavailable for this target.'
+        };
       }
 
       const rejection = handle.rejection(parsed.data);

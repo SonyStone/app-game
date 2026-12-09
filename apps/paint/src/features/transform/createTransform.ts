@@ -29,6 +29,8 @@ import {
 export function createTransform(options: {
   /** Runs an edit and resolves its reply; see `PaintEngine.runEdit`. */
   run: (command: Extract<PaintCommand, { type: 'edit' }>) => Promise<Result<unknown, PaintError>>;
+  /** Makes queued Apply and Cancel requests visible to the session's edit gate. */
+  trackFinish?: <T>(pending: Promise<T>) => Promise<T>;
   /** Whether a transform can start: the engine accepts edits and no stroke or other edit runs. */
   canStart: () => boolean;
   onError: (error: PaintError) => void;
@@ -252,7 +254,7 @@ export function createTransform(options: {
 
     setSession(undefined);
     const finishing = chain.then(() => send({ phase }, requestId));
-    chain = finishing;
+    chain = options.trackFinish?.(finishing) ?? finishing;
     const finished = await finishing;
     if (!isDisposed(owner) && finished.isErr()) {
       options.onError(finished.error);

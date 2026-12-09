@@ -152,7 +152,7 @@ export function createCatalogueFixture() {
     loadColor: setColor,
     setColor,
     toggleTool: () => true,
-    operate: async () => ({ status: 'refused', reason: 'The catalog preview has no editable drawing.' }),
+    operate: async () => ({ status: 'refused', code: 'disabled', reason: 'The catalog preview has no editable drawing.' }),
     redo: () => {},
     selectionTool: () => undefined
   } satisfies PaintOperatorSession;

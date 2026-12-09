@@ -15,7 +15,8 @@ import type { Command, RuntimeContext } from './context';
 import { paintTarget } from './paintTarget';
 import type { createStorageService } from './storageService';
 import type { createViewportService } from './viewportService';
-import type { EditInterrupt, EditTransaction } from './transactions';
+import type { EditInterrupt } from '../operations/modalPolicy';
+import type { EditTransaction } from './transactions';
 
 type StrokeDependencies = {
   viewport: Pick<ReturnType<typeof createViewportService>,

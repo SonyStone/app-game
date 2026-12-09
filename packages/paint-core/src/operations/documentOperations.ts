@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { layerActionSchema, layerOpacitySchema, type LayerAction } from './layerAction';
+import { layerActionSchema, layerOpacitySchema } from './layerAction';
+import type { ModalOperation } from './modalPolicy';
 
 /** Resolves a layer target in the editor before crossing the transport. */
 const resolvedOpacityParams = z.object({ id: z.string().min(1), opacity: layerOpacitySchema });
@@ -10,27 +11,33 @@ export const documentOperations = {
     id: 'layer.setOpacity',
     label: 'Set layer opacity',
     description: 'Sets opacity (0 to 1) on the active or specified layer.',
+    modal: 'edit',
     params: resolvedOpacityParams.partial({ id: true })
   },
   layer: {
     id: 'layer.action',
     label: 'Layer action',
     description: 'Dispatches a validated low-level layer tree command.',
+    modal: 'edit',
     params: layerActionSchema
   },
   undo: {
     id: 'history.undo',
     label: 'Undo',
     description: 'Undoes the last edit, or cancels an active transform or local undo session.',
-    shortcut: 'z'
+    modal: 'undo'
   }
-} as const;
+} as const satisfies Record<string, ModalOperation & { id: string; label: string; description: string; params?: z.ZodType }>;
 
-/** Recognizes an older layer update that writes only opacity, preserving its captured target. */
-export function opacityUpdateParams(action: LayerAction): z.infer<typeof resolvedOpacityParams> | undefined {
-  if (action.type === 'update' && action.patch.opacity !== undefined && Object.keys(action.patch).length === 1) {
-    return { id: action.id, opacity: action.patch.opacity };
-  }
+const definitionsById = {
+  [documentOperations.opacity.id]: documentOperations.opacity,
+  [documentOperations.layer.id]: documentOperations.layer,
+  [documentOperations.undo.id]: documentOperations.undo
+} satisfies Record<DocumentOperation['id'], ModalOperation>;
+
+/** Resolves an engine request to its operation metadata. */
+export function documentOperationDefinition(operation: DocumentOperation) {
+  return definitionsById[operation.id];
 }
 
 /** The operation as executed by the engine. All layer targets are already concrete. */
@@ -51,13 +58,18 @@ export const operationCommandSchema = z.object({
 
 export type OperationCommand = z.infer<typeof operationCommandSchema>;
 
+/** Why an operation could not start. */
+const refusalCodeSchema = z.enum(['invalid-params', 'unknown-operator', 'disabled', 'modal', 'missing-target', 'failed']);
+
 /**
  * The terminal result of an operation. Accepted indicates that the request was handed off and its final document
  * effect is unknown. Rolled back means an in-flight operation failed or a modal preview was discarded.
  */
 export const operationSettlementSchema = z.discriminatedUnion('status', [
   z.object({ status: z.literal('committed') }),
-  z.object({ status: z.literal(['noop', 'refused', 'rolled-back', 'accepted']), reason: z.string() })
+  z.object({ status: z.literal('refused'), code: refusalCodeSchema, reason: z.string() }),
+  z.object({ status: z.literal('rolled-back'), reason: z.string(), canceledModal: z.boolean().optional() }),
+  z.object({ status: z.literal(['noop', 'accepted']), reason: z.string() })
 ]);
 
 export type OperationSettlement = z.infer<typeof operationSettlementSchema>;
@@ -73,36 +85,3 @@ export const operationReplySchema = z.object({
 });
 
 export type OperationReply = z.infer<typeof operationReplySchema>;
-
-/** The document action a host should take while one of its previews is open. */
-export type ModalEditDecision =
-  | { action: 'allow' }
-  | { action: 'refuse'; reason: string }
-  | { action: 'cancel'; modal: 'localUndo' | 'transform'; reason: string };
-
-/** Undo cancels the top modal. Transform blocks document edits until canceled or applied. */
-export function modalEditPolicy(
-  command: string, active: { localUndo: boolean; transform: boolean }
-): ModalEditDecision {
-  const undo = command === 'undo' || command === documentOperations.undo.id;
-  if (undo && active.localUndo) {
-    return { action: 'cancel', modal: 'localUndo', reason: 'Local Undo canceled.' };
-  }
-
-  if (active.transform) {
-    if (undo) {
-      return { action: 'cancel', modal: 'transform', reason: 'Transform canceled.' };
-    }
-
-    if (!transformSafeCommands.has(command)) {
-      return { action: 'refuse', reason: 'Apply or cancel the transform before making this edit.' };
-    }
-  }
-
-  return { action: 'allow' };
-}
-
-const transformSafeCommands = new Set([
-  'view', 'selection-view', 'debug', 'live-tail', 'adaptive-quality', 'diagnostics', 'telemetry',
-  'download', 'png', 'cancel'
-]);

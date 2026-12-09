@@ -8,14 +8,15 @@ import { coverageReader } from '../layerMask';
 import { appliedMaskTiles, mergeDownTiles } from '../layerMerge';
 import { siblingBelow } from '../layerTree';
 import {
-  documentOperations, opacityUpdateParams, modalEditPolicy, type OperationSettlement
+  documentOperationDefinition, documentOperationSchema, documentOperations, type OperationSettlement
 } from '../operations/documentOperations';
+import { commandModalOperation, modalEditPolicy, type EditInterrupt } from '../operations/modalPolicy';
 import type { SelectionMask } from '../selectionMask';
 import { unpackTile, type TileData } from '../tilePixels';
 import type { Command, RuntimeContext } from './context';
 import { dirtyDocumentLayers } from './receiptDocument';
 import type { createStorageService } from './storageService';
-import type { EditInterrupt, EditTransaction } from './transactions';
+import type { EditTransaction } from './transactions';
 import type { createViewportService } from './viewportService';
 
 type EditDependencies = {
@@ -53,7 +54,8 @@ export function createEditService(
   let shown: { layers: Layer[]; revision: number; preview: typeof tilePreview; result: Layer[] } | undefined;
 
   return {
-    operate, edit, undoRedo, layer, setHistorySource, setBlending, reset, attach, shownLayers, dropStalePreview, withoutPreview,
+    operate, edit, undoRedo, layer, setHistorySource, setBlending, reset, attach, shownLayers, dropStalePreview,
+    withoutPreview,
     /** Versions staged by a layer edit are live until its command finishes. */
     stagedTiles: () => stagedLayerTiles.values()
   };
@@ -80,7 +82,8 @@ export function createEditService(
   }
 
   async function edit(command: Command<'edit'>) {
-    const result = await attempt(() => transactions.run('edit', (op) => runEdit(command, op), command.requestId, 'rollback'));
+    const result = await attempt(() =>
+      transactions.run('edit', (op) => runEdit(command, op), command.requestId, 'rollback'));
     if (command.requestId !== undefined) {
       const previewOpId = result.ok ? result.value.previewOpId : undefined;
       post({
@@ -95,7 +98,7 @@ export function createEditService(
   }
 
   /** Applies one correlated operation and replies after its mutation and state publication. */
-  async function operate({ operation, requestId }: Command<'operation'>) {
+  async function operate({ operation: input, requestId }: Command<'operation'>) {
     let committed = false;
     const markCommitted = () => { committed = true; };
     let outcome: OperationSettlement;
@@ -105,7 +108,10 @@ export function createEditService(
       post({
         type: 'operated',
         requestId,
-        result: { ok: true, value: committed ? { status: 'committed' } : { status: 'rolled-back', reason: errorMessage(cause) } }
+        result: {
+          ok: true,
+          value: committed ? { status: 'committed' } : { status: 'rolled-back', reason: errorMessage(cause) }
+        }
       });
       throw cause;
     }
@@ -113,17 +119,22 @@ export function createEditService(
     post({ type: 'operated', requestId, result: { ok: true, value: outcome } });
 
     async function runOperation(): Promise<OperationSettlement> {
-      const modal = modalEditPolicy(operation.id, {
-        localUndo: transactions.current('edit', 'local-undo') !== undefined,
-        transform: transactions.current('edit', 'transform') !== undefined
-      });
+      const parsed = documentOperationSchema.safeParse(input);
+      if (!parsed.success) {
+        return {
+          status: 'refused', code: 'invalid-params', reason: parsed.error.issues[0]?.message ?? 'Invalid parameters.'
+        };
+      }
+
+      const operation = parsed.data;
+      const modal = modalEditPolicy(documentOperationDefinition(operation), new Set([transactions.modal]));
       if (modal.action === 'cancel') {
-        await transactions.interrupt('undo');
-        return { status: 'rolled-back', reason: modal.reason };
+        await transactions.interrupt('undo', undefined, requestId);
+        return { status: 'rolled-back', reason: modal.reason, canceledModal: true };
       }
 
       if (modal.action === 'refuse') {
-        return { status: 'refused', reason: modal.reason };
+        return { status: 'refused', code: 'modal', reason: modal.reason };
       }
 
       if (operation.id === documentOperations.undo.id) {
@@ -139,10 +150,22 @@ export function createEditService(
   }
 
   async function undoRedo(command: Command<'undo' | 'redo'>) {
+    const modal = modalEditPolicy(commandModalOperation(command.type), new Set([transactions.modal]));
+    if (modal.action === 'cancel') {
+      await transactions.interrupt(command.type);
+      return;
+    }
+
+    if (modal.action === 'refuse') {
+      throw new Error(modal.reason);
+    }
+
     await transactions.run('history', (op) => changeHistory(command.type, op));
   }
 
-  async function changeHistory(type: 'undo' | 'redo', op: EditTransaction, markCommitted?: () => void): Promise<OperationSettlement> {
+  async function changeHistory(
+    type: 'undo' | 'redo', op: EditTransaction, markCommitted?: () => void
+  ): Promise<OperationSettlement> {
     const unchanged = { status: 'noop', reason: type === 'undo' ? 'Nothing to undo.' : 'Nothing to redo.' } as const;
     // With an empty stack, undo and redo still cancel an active stroke but leave a non-modal edit preview alone.
     const { canUndo, canRedo } = document.state();
@@ -221,16 +244,22 @@ export function createEditService(
     command: Command<'layer'>, op: EditTransaction, markCommitted?: () => void
   ): Promise<OperationSettlement> {
     const { action } = command;
-    if (op.requestId !== undefined && action.type === 'update') {
-      const target = document.nodes.find((node) => node.id === action.id);
-      if (!target) {
-        skipUnchanged(op);
-        return { status: 'refused', reason: `Layer ${action.id} does not exist.` };
-      }
+    const targets = 'id' in action ? [action.id] : 'ids' in action ? action.ids : [];
+    const place = action.type === 'relocate' ? action : 'place' in action ? action.place : undefined;
+    const missing = [...targets, place?.parentId, place?.anchorId].find((id) =>
+      id != null && !document.nodes.some((node) => node.id === id)
+    );
+    if (missing !== undefined) {
+      skipUnchanged(op);
+      return { status: 'refused', code: 'missing-target', reason: `Layer ${missing} does not exist.` };
+    }
 
-      if (opacityUpdateParams(action)?.opacity === target.opacity) {
+    if (action.type === 'update' || action.type === 'update-mask') {
+      const node = document.nodes.find(({ id }) => id === action.id);
+      const target = action.type === 'update' ? node : node?.mask;
+      if (target && Object.entries(action.patch).every(([key, value]) => Reflect.get(target, key) === value)) {
         skipUnchanged(op);
-        return { status: 'noop', reason: 'The layer already has that opacity.' };
+        return { status: 'noop', reason: 'The layer already has those values.' };
       }
     }
 
@@ -258,14 +287,17 @@ export function createEditService(
 
     markCommitted?.();
     // The preview's rollback receipt precedes the layer change's, at the revision that invalidated it.
-    await transactions.interrupt('layer-changed');
-    op.complete('committed', dirtyDocumentLayers(previousNodes, document.nodes, merged));
+    try {
+      await transactions.interrupt('layer-changed');
+    } finally {
+      op.complete('committed', dirtyDocumentLayers(previousNodes, document.nodes, merged));
+      changed();
+    }
 
     // A new mask is painted at once, with its red overlay.
     if (command.action.type === 'add-mask') {
       viewport.showMaskOverlay();
     }
-    changed();
     // Selection changes no pixels or composition, but may change the mask the overlay shows. Other actions
     // recomposite; only a deleted layer's resident tiles are released, and every other layer's GPU cache
     // survives.
@@ -308,7 +340,10 @@ export function createEditService(
       return { reply: undefined, previewOpId: undefined };
     }
 
-    await transactions.interrupt('edit', edit.id);
+    const { id: owner, modal } = edit;
+    const boundary = modal === 'selection-outline' ? modal : 'edit';
+    const keepsTransform = boundary === 'selection-outline' && transactions.modal === 'transform';
+    await transactions.interrupt(boundary, edit.id);
     if (viewport.lost || !viewport.renderer) {
       throw new Error('Restore the renderer before editing the drawing.');
     }
@@ -410,7 +445,7 @@ export function createEditService(
       if (clearPreview) {
         dropPreview();
       }
-      if (!interaction && (tilePreview || floating)) {
+      if (!interaction && !keepsTransform && (tilePreview || floating)) {
         rollbackPreview(edit.id);
       }
       if (interaction && !tilePreview && !floating) {
@@ -433,13 +468,14 @@ export function createEditService(
 
     const restored = [...reverted, ...result.changes];
     const committed = document.revision !== revision;
-    const previewRemaining = (floating && !clearFloating) || tilePreview;
+    const previewRemaining = !keepsTransform && ((floating && !clearFloating) || tilePreview);
     // A commit can replace an existing preview. Bind its successor before publishing the predecessor's receipt.
     if (committed && interaction && previewRemaining) {
       activatePreview(transactions.start('edit', command.requestId, 'rollback'), interaction);
     }
     if (committed) {
-      (interaction ?? op).complete('committed', dirtyDocumentLayers(before, document.nodes, restored), undefined, command.requestId);
+      const dirty = dirtyDocumentLayers(before, document.nodes, restored);
+      (interaction ?? op).complete('committed', dirty, undefined, command.requestId);
       if (interaction) {
         op.skip();
       }
@@ -505,7 +541,11 @@ export function createEditService(
     function activatePreview(transaction: EditTransaction, replaces?: EditTransaction) {
       transactions.activate(
         transaction,
-        { owner: command.edit, rollback: (reason) => rollbackPreview(command.edit, reason) },
+        {
+          owner,
+          modal: modal === 'selection-outline' ? undefined : modal,
+          rollback: (reason) => rollbackPreview(owner, reason)
+        },
         command.requestId,
         replaces
       );

@@ -351,6 +351,32 @@ test('initialize validates params and negotiates to the latest supported revisio
   assert.equal(old.result.protocolVersion, '2024-11-05');
 });
 
+test('correlated operator errors and unconfirmed replies keep their request IDs', async () => {
+  const results = [
+    { status: 'rolled-back', reason: 'Transform canceled.', requestId: 'undo' },
+    { status: 'refused', code: 'invalid-params', reason: 'Out of range.', requestId: 'write' },
+    { status: 'accepted', reason: 'Connection closed before reply.', requestId: 'forwarded' }
+  ];
+  const session = createMcpSession({ async invoke() { return results.shift(); } });
+  await session.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: initParams('2025-06-18') });
+
+  for (const [index, [status, requestId, isError]] of [
+    ['rolled-back', 'undo', true], ['refused', 'write', true], ['accepted', 'forwarded', undefined]
+  ].entries()) {
+    const response = await session.handle({
+      jsonrpc: '2.0', id: index + 2, method: 'tools/call',
+      params: { name: 'paint_dispatch', arguments: { id: 'history.undo' } }
+    });
+    const value = JSON.parse(response.result.content[0].text);
+    assert.equal(value.status, status);
+    assert.equal(value.requestId, requestId);
+    assert.equal(response.result.isError, isError);
+    if (status === 'accepted') {
+      assert.match(value.message, /unconfirmed/i);
+    }
+  }
+});
+
 test('failed operator outcomes are tool errors and huge pixel rects are rejected', async () => {
   const seen = [];
   const session = createMcpSession({

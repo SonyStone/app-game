@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { ActiveModal } from '@app-game/paint-core/operations/modal';
 import type { CanvasAction } from '../canvas';
 import { createSessionCanvasRouter } from './createCanvasInput';
 
@@ -25,7 +26,7 @@ describe('createSessionCanvasRouter', () => {
       localUndo: action(),
       fill: action(),
       gradient: action()
-    });
+    }, () => new Set());
 
     expect(router.routes.map((route) => route.id)).toEqual([
       'color-picker',
@@ -43,6 +44,7 @@ describe('createSessionCanvasRouter', () => {
     const mixer = action(true);
     const colorPicker = action(true);
     const transform = action(true);
+    const active = new Set<ActiveModal>(['transform']);
     const router = createSessionCanvasRouter({
       mixer,
       colorPicker,
@@ -51,7 +53,7 @@ describe('createSessionCanvasRouter', () => {
       localUndo: action(true),
       fill: action(true),
       gradient: action(true)
-    });
+    }, () => active);
 
     expect(router.enabled(altPen)).toBe(true);
     router.run({ x: 1, y: 1 }, contact);
@@ -67,6 +69,7 @@ describe('createSessionCanvasRouter', () => {
     router.end!(false);
 
     transform.enabled.mockReturnValue(false);
+    active.clear();
     expect(router.enabled(altPen)).toBe(true);
     router.run({ x: 3, y: 3 }, contact);
     expect(router.activeRoute()).toBe('mixer');
@@ -85,7 +88,7 @@ describe('createSessionCanvasRouter', () => {
       localUndo,
       fill,
       gradient: action(true)
-    });
+    }, () => new Set());
 
     expect(router.enabled(pen)).toBe(true);
     router.run({ x: 10, y: 10 }, contact);

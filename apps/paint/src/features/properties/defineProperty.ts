@@ -57,6 +57,8 @@ export type PropertyDefinition<
   readonly schema: Schema;
   readonly read: (owners: Owners, target: Scope) => z.output<Schema>;
   readonly available?: (owners: Owners, target: Scope) => boolean;
+  /** Explains an unavailable target to readers. The operator still validates captured writes. */
+  readonly unavailableReason?: (target: Scope) => string;
   readonly write?: {
     readonly operator: string;
     /** Encodes the existing operator's public arguments, possibly with the captured target ID. */
@@ -176,7 +178,8 @@ export function bindProperty<
 
       return { id: binding.operator, params: binding.params(value, scope) };
     },
-    rejection: (value) => definition.write?.rejects?.(value, owners, scope),
+    rejection: (value) => definition.write?.rejects?.(value, owners, scope) ??
+      (definition.unavailableReason && !available() ? definition.unavailableReason(scope) : undefined),
     describe: () => descriptorOf(definition, scope, read(), available(), ui())
   };
 }

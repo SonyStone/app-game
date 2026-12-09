@@ -704,7 +704,9 @@ it('posts LEGO opacity and blend changes while the connected engine prepares bru
   flush();
 
   expect(wiring.posted.filter(({ type }) => type === 'operation')).toEqual([
-    { type: 'operation', requestId: expect.any(String), operation: { id: 'layer.setOpacity', params: { id, opacity: 0.5 } } },
+    { type: 'operation', requestId: expect.any(String), operation: {
+      id: 'layer.action', params: { type: 'update', id, patch: { opacity: 0.5 } }
+    } },
     { type: 'operation', requestId: expect.any(String), operation: {
       id: 'layer.action', params: { type: 'update', id, patch: { blend: 'multiply' } }
     } }

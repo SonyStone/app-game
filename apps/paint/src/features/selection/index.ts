@@ -2,7 +2,6 @@
 // selection bar.
 export * from './createSelection';
 export * from './createSelectionView';
-export * from './guardEdits';
 export * from './SelectionActions';
 export * from './selectionClipPath';
 export * from './selectionEdit';

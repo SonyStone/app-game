@@ -23,6 +23,7 @@ import { areaAround, reachesLimit, sampleArea } from '../../shared/sampleArea';
  */
 export const selectionEdit = defineDocumentEdit({
   id: 'select',
+  modal: 'selection-outline',
   parse: (input: unknown) => selectionCommandSchema.parse(input),
   async run(context, command) {
     return { changes: [], selection: await selected(context, command) };

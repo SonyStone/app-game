@@ -2,7 +2,7 @@ import { documentOperations } from '@app-game/paint-core/operations/document';
 import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import type { Point } from '@app-game/paint-core/camera';
 import { errorMessage } from '@app-game/solid-gpu/errors';
-import { createSignal, onCleanup } from 'solid-js';
+import { createSignal, latest, onCleanup } from 'solid-js';
 import { brushError, engineError, type PaintError } from '../../shared/errors';
 import { clearAbrBrush } from '../abr';
 import { clearRoundBrush, createBrushSettingsEditor, createBrushTools } from '../brush';
@@ -195,7 +195,7 @@ function definePaintFeatures(options: PaintSessionOptions) {
     }),
     defineFeature({
       id: 'overlays',
-      provides: ['selection', 'transform', 'localUndo', 'canStartEdit'],
+      provides: ['selection', 'transform', 'localUndo', 'canStartEdit', 'finishes', 'activeModals'],
       requires: ['engine', 'camera', 'size', 'cursor', 'tools', 'visibleArea', 'setError'],
       init({ engine, tools, setError, ...view }) {
         const overlays = createSessionOverlays({ ...view, engine, tool: tools.tool, onError: setError });
@@ -241,12 +241,13 @@ function definePaintFeatures(options: PaintSessionOptions) {
     defineFeature({
       id: 'edit-gate',
       provides: ['editGate'],
-      requires: ['engine', 'selection', 'transform', 'localUndo', 'guards'],
-      init: ({ guards, transform, localUndo, ...owners }) => ({
+      requires: ['engine', 'selection', 'transform', 'localUndo', 'guards', 'finishes', 'activeModals'],
+      init: ({ guards, transform, localUndo, activeModals, ...owners }) => ({
         editGate: createEditGate({
           ...owners,
-          transform: { active: transform.active, cancel: transform.cancelAndWait },
-          localUndo: { open: localUndo.open, cancel: localUndo.cancelAndWait },
+          transform: { cancel: transform.cancelAndWait },
+          localUndo: { cancel: localUndo.cancelAndWait },
+          active: activeModals,
           recorder: guards.recorder
         })
       })
@@ -324,27 +325,41 @@ function definePaintFeatures(options: PaintSessionOptions) {
           tool: propertyOwners.tools.tool,
           fullscreen: guards.fullscreen
         };
-        return {
-          operators: createOperatorDispatcher(context, createOperatorRegistry(createPaintOperators()), {
-            onError: (cause) => setError(engineError('failed', errorMessage(cause), cause))
-          })
-        };
+        const operators = createOperatorDispatcher(context, createOperatorRegistry(createPaintOperators()), {
+          onError: (cause) => setError(engineError('failed', errorMessage(cause), cause))
+        });
+        operators.observe(({ source, outcome }) => {
+          if (source === 'part' && outcome.status === 'refused' && outcome.code === 'missing-target') {
+            setError(engineError('failed', outcome.reason));
+          }
+        });
+        return { operators };
       }
     }),
     defineFeature({
       id: 'canvas-input',
-      provides: ['canvasInput'],
+      provides: ['canvasInput', 'touchHistory', 'canTouchHistory'],
       requires: [
         'camera', 'size', 'stage', 'tools', 'engine', 'selection', 'transform', 'localUndo', 'toolset', 'guards',
         'developer', 'pressureCalibration', 'editGate', 'operators', 'setCursor'
       ],
-      init: ({ editGate, operators, ...owners }) => ({
-        canvasInput: createCanvasInput({
-          ...owners,
-          edit: editGate.edit,
-          undo: () => operators.dispatch(documentOperations.undo.id, undefined, { source: 'touch' })
-        })
-      })
+      init({ editGate, operators, ...owners }) {
+        const canTouchHistory = (fingers: number) => {
+          const state = latest(owners.engine.state);
+          return (fingers === 2 && editGate.canTapHistory(2, state.canUndo)) ||
+            (fingers === 3 && editGate.canTapHistory(3, state.canRedo));
+        };
+        const touchHistory = (fingers: number) => {
+          if (!canTouchHistory(fingers)) {
+            return false;
+          }
+
+          const operator = fingers === 2 ? documentOperations.undo.id : 'history.redo';
+          void operators.dispatch(operator, undefined, { source: 'touch' });
+          return true;
+        };
+        return { canvasInput: createCanvasInput({ ...owners, editGate, touchHistory }), touchHistory, canTouchHistory };
+      }
     }),
     defineFeature({
       id: 'debug',
@@ -435,6 +450,8 @@ export type SessionOwners = ReturnType<typeof createHostRefs> & ReturnType<typeo
   toolset: ReturnType<typeof createSessionTools>;
   documentFeatures: ReturnType<typeof createDocumentFeatures>;
   canvasInput: ReturnType<typeof createCanvasInput>;
+  touchHistory: (fingers: number) => boolean;
+  canTouchHistory: (fingers: number) => boolean;
   visibleArea: () => ReturnType<typeof visibleAreaOf>;
   restoreRenderer: () => void;
   propertyOwners: Pick<SessionOwners, 'tools' | 'camera' | 'brushSettings'> &
