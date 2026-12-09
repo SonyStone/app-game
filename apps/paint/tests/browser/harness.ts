@@ -20,6 +20,7 @@ import { verifyOverviewQuality } from '../gpu/overviewQualityVerification';
 import { verifyPatternRegions } from '../gpu/patternRegionVerification';
 import { verifyPatternRetouch } from '../gpu/patternRetouchVerification';
 import { verifyPersistentOverview } from '../gpu/persistentOverviewVerification';
+import { verifyPixelProvenance } from '../gpu/pixelProvenanceVerification';
 import { verifyPressureSpacing } from '../gpu/pressureVerification';
 import { verifyReadbackQueue } from '../gpu/readbackVerification';
 import { verifyRibbonBrush } from '../gpu/ribbonBrushVerification';
@@ -80,6 +81,7 @@ export const verifications = {
   'layer-folders': verifyLayerFolders,
   'isolated-folders': verifyIsolatedFolders,
   'layer-masks': verifyLayerMasks,
+  'pixel-provenance': verifyPixelProvenance,
   'mask-painting': verifyMaskPainting,
   pressure: verifyPressureSpacing,
   'stroke-filtering': verifyStrokeFiltering,

@@ -3,9 +3,9 @@ import { debugLayerTileHashes } from './debugDocument';
 import type { PixelProvenance, Rgba8 } from './debugProtocol';
 import { createDocument, TILE_BYTES, type BlendMode } from './document';
 import { MASK_TILE_PIXELS, packMaskTile } from './layerMask';
-import { composeStack, quantized, tileSources } from './layerStack';
-import { inspectPixel, replayPixelRepro } from './pixelProvenance';
-import type { TileData } from './tilePixels';
+import { composeStack, quantized, tileSources, type HalfRounding } from './layerStack';
+import { checkPixelPoint, inspectPixel, replayPixelRepro } from './pixelProvenance';
+import { packTile, type TileData } from './tilePixels';
 
 type Doc = ReturnType<typeof createDocument>;
 
@@ -51,6 +51,9 @@ describe('inspectPixel', () => {
         const result = await inspect(doc, 3, 4);
 
         expect(result.finalRgba, `${blend} ${linear ? 'linear' : 'encoded'}`).toEqual(await reference(doc, 3, 4));
+        // The exact 32-bit composite differs from the screen's storage by rounding at most.
+        const exact = await reference(doc, 3, 4, {});
+        expect(Math.max(...result.finalRgba.map((value, index) => Math.abs(value - exact[index]!)))).toBeLessThanOrEqual(1);
         expect(result.layers[1]).toMatchObject({ blendMode: blend, drawn: true });
       }
     }
@@ -189,6 +192,131 @@ describe('inspectPixel', () => {
     await expect(inspect(doc, Number.NaN, 0)).rejects.toThrow('integer');
   });
 
+  it('composites as the screen stores it: a masked clipping base rounds to 8 bits and levels to 16-bit floats', async () => {
+    // Base alpha 100 under mask coverage 1 is below half an 8-bit level, so the screen's clipping base is empty.
+    const doc = createDocument();
+    const base = doc.activeId;
+    fill(doc, base, [0, 0, 0, 100]);
+    doc.changeLayer({ type: 'add-mask', id: base });
+    doc.commit([{
+      layerId: doc.node(base)!.mask!.id, key: '0,0', before: undefined,
+      after: packMaskTile(new Uint8Array(MASK_TILE_PIXELS).fill(1))
+    }]);
+    const clipped = addLayer(doc, 'Clipped');
+    fill(doc, clipped, [0, 0, 0, 255]);
+    doc.changeLayer({ type: 'update', id: clipped, patch: { clipping: true } });
+
+    const result = await inspect(doc, 6, 6);
+
+    expect(result.finalRgba).toEqual([0, 0, 0, 0]);
+    expect(result.layers[1]).toMatchObject({ effectiveRgba: [0, 0, 0, 0], compositedRgba: [0, 0, 0, 0] });
+    expect(result.finalRgba).toEqual(await reference(doc, 6, 6));
+    expect(await reference(doc, 6, 6, {})).toEqual([0, 0, 0, 1]);
+  });
+
+  it('rounds levels as the device does, and a repro replays with the same rounding', async () => {
+    const doc = createDocument();
+    fill(doc, doc.activeId, [37, 91, 203, 255]);
+    const layer = addLayer(doc, 'Glaze');
+    fill(doc, layer, [90, 30, 60, 101]);
+    doc.changeLayer({ type: 'update', id: layer, patch: { opacity: 0.37 } });
+    const upper = addLayer(doc, 'Mist');
+    fill(doc, upper, [60, 70, 80, 57]);
+    doc.changeLayer({ type: 'update', id: upper, patch: { opacity: 0.61, blend: 'screen' } });
+
+    const nearest = await inspect(doc, 4, 4);
+    const truncated = await inspect(doc, 4, 4, null, 'toward-zero');
+
+    expect(nearest.repro.document.halfRounding).toBe('nearest-even');
+    expect(truncated.repro.document.halfRounding).toBe('toward-zero');
+    expect(truncated.finalRgba).toEqual(await reference(doc, 4, 4, { gpuStorage: { halfRounding: 'toward-zero' } }));
+    expect(await replayPixelRepro(JSON.parse(JSON.stringify(truncated.repro)))).toEqual(truncated.finalRgba);
+    expect(await replayPixelRepro(nearest.repro)).toEqual(nearest.finalRgba);
+  });
+
+  it('shows a fading Pass Through folder that draws nothing as adding nothing over the backdrop', async () => {
+    const doc = createDocument();
+    fill(doc, doc.activeId, [255, 0, 0, 255]);
+    doc.changeLayer({ type: 'add-group' });
+    const folder = doc.activeId;
+    doc.changeLayer({ type: 'update', id: folder, patch: { blend: 'pass-through', opacity: 0.5 } });
+    addLayer(doc, 'Blank', { type: 'add', place: { parentId: folder, side: 'above' } });
+
+    const result = await inspect(doc, 3, 3);
+
+    expect(result.layers[2]).toMatchObject({
+      layerId: folder, drawn: false, effectiveRgba: [0, 0, 0, 0], compositedRgba: [255, 0, 0, 255]
+    });
+    expect(result.finalRgba).toEqual([255, 0, 0, 255]);
+  });
+
+  it('gives implicit tiles no hash, as the sparse tile hash report omits them', async () => {
+    const doc = createDocument();
+    const layer = doc.activeId;
+    fillAt(doc, layer, '0,0', [0, 0, 0, 0]);
+    fillAt(doc, layer, '1,0', [4, 5, 6, 255]);
+    doc.changeLayer({ type: 'add-mask', id: layer });
+    const mask = doc.node(layer)!.mask!;
+    doc.commit([
+      { layerId: mask.id, key: '0,0', before: undefined, after: packMaskTile(new Uint8Array(MASK_TILE_PIXELS).fill(255)) },
+      { layerId: mask.id, key: '1,0', before: undefined, after: packMaskTile(new Uint8Array(MASK_TILE_PIXELS).fill(9)) }
+    ]);
+    const report = await hashes(doc);
+
+    expect(report[layer]).not.toHaveProperty(['0,0']);
+    expect(report[mask.id]).not.toHaveProperty(['0,0']);
+    const implicit = await inspect(doc, 1, 1);
+    expect(implicit.layers[0]).toMatchObject({ rawRgba: [0, 0, 0, 0], tileHash: null, maskTileHash: null });
+    const explicit = await inspect(doc, 257, 1);
+    expect(explicit.layers[0]).toMatchObject({
+      tileHash: report[layer]!['1,0'], maskTileHash: report[mask.id]!['1,0']
+    });
+
+    // A version storage lost reads back as the empty packet, which the report omits as well.
+    const lost = { storageId: 'lost', byteLength: 4000 };
+    (doc.node(layer) as unknown as { tiles: Map<string, TileData> }).tiles.set('2,0', lost);
+    const reread = (tile: TileData) => Promise.resolve(tile === lost ? packTile(new Uint8Array(TILE_BYTES)) : (tile as Uint8Array));
+    const stored = await inspectPixel(
+      { nodes: doc.nodes, linearBlending: false, halfRounding: 'nearest-even', revision: 0, documentHash: 'hash', transient: null },
+      { x: 512, y: 0 },
+      reread
+    );
+    expect(stored.layers[0]).toMatchObject({ rawRgba: [0, 0, 0, 0], tileHash: null });
+    expect(await debugLayerTileHashes(doc.nodes, reread)).toEqual(report);
+  });
+
+  it('reads each stored plane once and rejects a bad point before reading anything', async () => {
+    const doc = createDocument();
+    const layer = doc.activeId;
+    fill(doc, layer, [1, 2, 3, 255]);
+    doc.changeLayer({ type: 'add-mask', id: layer });
+    const upper = addLayer(doc, 'Upper');
+    fill(doc, upper, [9, 9, 9, 255]);
+    const reads: TileData[] = [];
+    const counting = (tile: TileData) => {
+      reads.push(tile);
+      return load(tile);
+    };
+    const nodes = {
+      nodes: doc.nodes,
+      linearBlending: false,
+      halfRounding: 'nearest-even' as const,
+      revision: 0,
+      documentHash: 'hash',
+      transient: null
+    };
+
+    await inspectPixel(nodes, { x: 5, y: 5 }, counting);
+
+    // The two rasters each read their tile once; the mask has no tile, so it reads nothing and allocates nothing.
+    expect(reads).toEqual([doc.layers.find((node) => node.id === layer)!.tiles.get('0,0'), doc.layers.find((node) => node.id === upper)!.tiles.get('0,0')]);
+    reads.length = 0;
+    await expect(inspectPixel(nodes, { x: 0.5, y: 5 }, counting)).rejects.toThrow('integer');
+    expect(reads).toEqual([]);
+    expect(() => checkPixelPoint({ x: 1, y: Number.POSITIVE_INFINITY })).toThrow('integer');
+    expect(() => checkPixelPoint({ x: 2 ** 60, y: 0 })).not.toThrow();
+  });
+
   it('carries the transient state it was given', async () => {
     const doc = createDocument();
     const transient = { transaction: { opId: 4, kind: 'stroke' }, drawing: true, editingSelection: false };
@@ -227,9 +355,22 @@ describe('inspectPixel', () => {
   });
 });
 
-function inspect(doc: Doc, x: number, y: number, transient: PixelProvenance['transient'] = null) {
+function inspect(
+  doc: Doc,
+  x: number,
+  y: number,
+  transient: PixelProvenance['transient'] = null,
+  halfRounding: HalfRounding = 'nearest-even'
+) {
   return inspectPixel(
-    { nodes: doc.nodes, linearBlending: doc.linearBlending(), revision: doc.revision, documentHash: 'hash', transient },
+    {
+      nodes: doc.nodes,
+      linearBlending: doc.linearBlending(),
+      halfRounding,
+      revision: doc.revision,
+      documentHash: 'hash',
+      transient
+    },
     { x, y },
     load
   );
@@ -243,11 +384,16 @@ async function hashes(doc: Doc) {
   return debugLayerTileHashes(doc.nodes, load);
 }
 
-/** The pixel of the whole-tile composite the display and exports use, at (x, y) of tile 0,0. */
-async function reference(doc: Doc, x: number, y: number): Promise<Rgba8> {
+/** The pixel of the whole-tile composite at (x, y) of tile 0,0, stored as the screen stores it unless `options` say so. */
+async function reference(
+  doc: Doc,
+  x: number,
+  y: number,
+  options: Parameters<typeof composeStack>[7] = { gpuStorage: {} }
+): Promise<Rgba8> {
   const sources = tileSources('0,0', (data) => data as Uint8Array);
   const image = await composeStack(
-    doc.layers, TILE_BYTES / 4, sources.read, doc.linearBlending(), undefined, sources.readMask
+    doc.layers, TILE_BYTES / 4, sources.read, doc.linearBlending(), undefined, sources.readMask, undefined, options
   );
   const index = (y * 256 + x) * 4;
   return [...quantized(image.subarray(index, index + 4))] as Rgba8;

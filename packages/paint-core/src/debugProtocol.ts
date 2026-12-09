@@ -1,10 +1,17 @@
 import type { GroupBlendMode } from './document';
+import type { HalfRounding } from './layerStack';
 
 /** Integer, half-open pixel rectangle. Each probe specifies its coordinate space. */
 export type PixelRect = { x: number; y: number; width: number; height: number };
 
 /** Base64 row-major bytes with no row padding. `nonZero` counts nonzero RGBA alpha or mask coverage pixels. */
 export type PixelReadout = PixelRect & { channels: 4 | 1; data: string; nonZero: number };
+
+/**
+ * The composed image of the primary canvas in backing pixels (see `readComposedPixels`), with its full `frame` size,
+ * which is the canvas size times the render scale.
+ */
+export type ComposedReadout = PixelReadout & { frame: { width: number; height: number } };
 
 /** One pixel as integer red, green, blue and alpha, 0–255. */
 export type Rgba8 = [number, number, number, number];
@@ -24,6 +31,7 @@ export type DebugProbe =
   | { kind: 'document-hash' }
   | { kind: 'layer-tile-hashes' }
   | { kind: 'presented-pixels'; rect?: PixelRect }
+  | { kind: 'composed-pixels'; rect?: PixelRect }
   | { kind: 'layer-pixels'; layerId: string; rect?: PixelRect; target: 'pixels' | 'mask' }
   | { kind: 'inspect-pixel'; x: number; y: number }
   | { kind: 'inject-fault'; fault: PaintDebugFault };
@@ -34,6 +42,7 @@ export type DebugProbeReply =
   | { kind: 'document-hash'; hash: string }
   | { kind: 'layer-tile-hashes'; hashes: LayerTileHashes }
   | { kind: 'presented-pixels'; pixels: PixelReadout }
+  | { kind: 'composed-pixels'; pixels: ComposedReadout }
   | { kind: 'layer-pixels'; pixels: PixelReadout }
   | { kind: 'inspect-pixel'; provenance: PixelProvenance }
   | { kind: 'inject-fault' };
@@ -60,7 +69,10 @@ export type PixelProvenance = {
   /**
    * The committed document's pixel after compositing, as the renderer resolves its 8-bit composed image, which the
    * canvas shows over the paper: premultiplied, encoded sRGB (also with `linearBlending`, which only decides the
-   * blending space), without paper or overlays. Equals the last `compositedRgba` of the root level.
+   * blending space), without paper or overlays. Equals the last `compositedRgba` of the root level. Computed with the
+   * screen's intermediate storage (16-bit float levels rounded as the device rounds them, an 8-bit masked clipping
+   * base), so it matches the composed image to the byte except where the GPU's own float arithmetic rounds a value
+   * across a level differently from the CPU's, a few bytes in a hundred thousand.
    */
   finalRgba: Rgba8;
   /** A self-contained bundle that reproduces `finalRgba`; see {@link PixelRepro}. */
@@ -127,7 +139,7 @@ export type PixelRepro = {
   format: 'paint-pixel-repro';
   version: 1;
   /** The document is an endless canvas of tiles this many pixels wide. */
-  document: { extent: 'unbounded'; tileSize: number; linearBlending: boolean };
+  document: { extent: 'unbounded'; tileSize: number; linearBlending: boolean; halfRounding: HalfRounding };
   point: { x: number; y: number };
   tile: { tx: number; ty: number; lx: number; ly: number };
   /** The nodes bottom to top, in the document's canonical order. */

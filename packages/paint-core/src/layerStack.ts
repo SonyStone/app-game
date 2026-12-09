@@ -166,7 +166,8 @@ export async function walkStack(items: readonly StackItem[], visitor: StackVisit
  * see the masked shape; a folder's scales its composite, or for a fading folder the fade, and its coverage as a
  * clipping base. Throws for a masked layer without `readMask`; {@link tileSources} reads both for one tile.
  *
- * `trace`, when given, observes every composited step as a {@link StackEvent}; it never changes the result.
+ * `trace`, when given, observes every composited step as a {@link StackEvent}; it receives copies and never changes the
+ * result. With `options.gpuStorage`, intermediates are stored as the screen stores them, see {@link ComposeOptions}.
  */
 export async function composeStack(
   layers: readonly ShownLayer[],
@@ -175,8 +176,13 @@ export async function composeStack(
   linear: boolean,
   backdrop?: Float32Array,
   readMask?: (mask: LayerMask) => Promise<Uint8Array> | Uint8Array,
-  trace?: (event: StackEvent) => void
+  trace?: (event: StackEvent) => void,
+  options: ComposeOptions = {}
 ): Promise<Float32Array> {
+  const { gpuStorage } = options;
+  const stored = gpuStorage ? (image: Float32Array) => roundedToHalf(image, gpuStorage.halfRounding) : (image: Float32Array) => image;
+  const storedBase = gpuStorage ? roundedTo8Bit : (image: Float32Array) => image;
+  const emit = trace && ((event: StackEvent) => trace(snapshot(event)));
   const levels: { image: Float32Array; kept?: Float32Array; rasterBase?: Float32Array }[] = [
     { image: backdrop ? backdrop.slice() : new Float32Array(pixels * 4) }
   ];
@@ -186,7 +192,11 @@ export async function composeStack(
       throw new Error('Read the masks of a masked stack to composite it.');
     }
 
-    return coverageFactors(await readMask(mask), mask.inverted);
+    const coverage = await readMask(mask);
+    // The screen reads an inverted mask's coverage as opaque minus stored, in 32-bit floats.
+    return gpuStorage && mask.inverted
+      ? Float32Array.from(coverage, (value) => Math.fround(1 - Math.fround(value / 255)))
+      : coverageFactors(coverage, mask.inverted);
   };
   /** Depth of the clipping-coverage passes of folders, which re-walk layers without compositing them for display. */
   let coverageDepth = 0;
@@ -207,12 +217,13 @@ export async function composeStack(
       const source = mask ? scaledPixels(normalized(own), await factors(mask)) : normalized(own);
       const coverage = clip ? (clip.type === 'layer' ? level.rasterBase : level.kept) : undefined;
       if (!clip && base) {
-        level.rasterBase = source;
+        // The screen keeps a clipping base in an 8-bit texture, which rounds a masked base's scaled pixels.
+        level.rasterBase = storedBase(source);
       }
 
-      level.image = compositePixels(level.image, source, coverage, layer.opacity, layer.blend, linear);
-      if (trace && !coverageDepth) {
-        trace({ type: 'layer', layer, effective: contribution(source, coverage, layer.opacity), image: level.image });
+      level.image = stored(compositePixels(level.image, source, coverage, layer.opacity, layer.blend, linear));
+      if (emit && !coverageDepth) {
+        emit({ type: 'layer', layer, effective: contribution(source, coverage, layer.opacity), image: level.image });
       }
 
       return true;
@@ -223,8 +234,8 @@ export async function composeStack(
       levels.push({ image: mode === 'fade' ? level.image.slice() : new Float32Array(pixels * 4) });
       if (mode === 'coverage') {
         coverageDepth++;
-      } else if (trace && !coverageDepth) {
-        trace({ type: 'enter', group, mode, image: levels.at(-1)!.image });
+      } else if (emit && !coverageDepth) {
+        emit({ type: 'enter', group, mode, image: levels.at(-1)!.image });
       }
     },
     async leave(group, mode, drew, keep) {
@@ -238,20 +249,46 @@ export async function composeStack(
       // A fade's mask scales how far it goes; any other level's mask scales the folder's own composite.
       const image = k && mode !== 'fade' ? scaledPixels(popped, k) : popped;
       if (drew && mode === 'isolated') {
-        level.image = compositePixels(level.image, image, undefined, group.opacity, group.blend as BlendMode, linear);
+        level.image = stored(
+          compositePixels(level.image, image, undefined, group.opacity, group.blend as BlendMode, linear)
+        );
       } else if (drew && mode === 'fade') {
-        level.image = fadePixels(level.image, image, group.opacity, linear, k);
+        level.image = stored(fadePixels(level.image, image, group.opacity, linear, k));
       }
 
-      level.kept = keep ? image : undefined;
-      if (trace && mode !== 'coverage' && !coverageDepth) {
-        const effective = mode === 'isolated' ? contribution(image, undefined, group.opacity) : image;
-        trace({ type: 'group', group, mode, drew, effective, image: level.image });
+      // The screen scales a folder's mask in the composite pass; only its coverage for clipped layers is stored.
+      level.kept = !keep ? undefined : image === popped ? image : stored(image.slice());
+      if (emit && mode !== 'coverage' && !coverageDepth) {
+        // A folder that drew nothing adds nothing, though a fading one's level still holds the backdrop it copied.
+        const effective = !drew
+          ? new Float32Array(image.length)
+          : mode === 'isolated'
+            ? contribution(image, undefined, group.opacity)
+            : image;
+        emit({ type: 'group', group, mode, drew, effective, image: level.image });
       }
     }
   });
   return levels[0]!.image;
 }
+
+/**
+ * How a GPU rounds a 32-bit float it writes to an `rgba16float` texture. WebGPU leaves the choice to the
+ * implementation: some round to the nearest 16-bit float (ties to even), others, Apple's among them, towards zero.
+ * `detectHalfRounding` of `gpu/halfRounding` measures a device.
+ */
+export type HalfRounding = 'nearest-even' | 'toward-zero';
+
+/** How {@link composeStack} stores what it computes. */
+export type ComposeOptions = {
+  /**
+   * Stores intermediates as the screen does, so the result equals the composed image apart from the rounding of the
+   * GPU's own float math: every level in 16-bit floats (`rgba16float`, rounded as `halfRounding` says, nearest even by
+   * default), a masked clipping base in 8 bits (`rgba8unorm`) and an inverted mask's coverage as the shader subtracts
+   * it. By default everything stays in 32-bit floats, the more exact composite that merges and exports use.
+   */
+  gpuStorage?: { halfRounding?: HalfRounding };
+};
 
 /**
  * A step of {@link composeStack}, for debugging: `layer`, a layer composited onto its level, with `effective`, its
@@ -264,6 +301,13 @@ export type StackEvent =
   | { type: 'layer'; layer: ShownLayer; effective: Float32Array; image: Float32Array }
   | { type: 'enter'; group: CompositeGroup; mode: 'isolated' | 'fade'; image: Float32Array }
   | { type: 'group'; group: CompositeGroup; mode: 'isolated' | 'fade'; drew: boolean; effective: Float32Array; image: Float32Array };
+
+/** A copy of `event`, so a trace callback can neither see later steps in its images nor change the composite. */
+function snapshot(event: StackEvent): StackEvent {
+  return 'effective' in event
+    ? { ...event, effective: event.effective.slice(), image: event.image.slice() }
+    : { ...event, image: event.image.slice() };
+}
 
 /**
  * Readers of one tile for {@link composeStack}: `read` for a layer's unpacked pixels at tile `key`, `readMask` for a
@@ -327,6 +371,55 @@ export function quantized(image: Float32Array): Uint8Array {
 
   return out;
 }
+
+/**
+ * `image` with every channel rounded to a 16-bit float, as the screen stores a composition level in `rgba16float`;
+ * changes and returns `image`, which the caller must own.
+ */
+export function roundedToHalf(image: Float32Array, rounding: HalfRounding = 'nearest-even'): Float32Array {
+  for (let index = 0; index < image.length; index++) {
+    image[index] = halfRound(image[index]!, rounding);
+  }
+
+  return image;
+}
+
+/** `image`, a premultiplied 0–1 image the caller owns, rounded to 8 bits per channel, as `rgba8unorm` stores it. */
+function roundedTo8Bit(image: Float32Array): Float32Array {
+  const out = new Float32Array(image.length);
+  for (let index = 0; index < image.length; index++) {
+    out[index] = Math.round(Math.min(1, Math.max(0, image[index]!)) * 255) / 255;
+  }
+
+  return out;
+}
+
+/**
+ * `value` as a 16-bit float, returned as a number: the nearest one with ties to even, or with `toward-zero` the nearest
+ * towards zero; infinite beyond the 16-bit range for the nearest.
+ */
+export function halfRound(value: number, rounding: HalfRounding = 'nearest-even'): number {
+  if (!Number.isFinite(value) || value === 0) {
+    return value;
+  }
+
+  const magnitude = Math.abs(value);
+  // Normal 16-bit floats from 2^-14 keep ten fraction bits; below that, the spacing stays 2^-24.
+  const exponent = Math.max(Math.floor(Math.log2(magnitude)), -14);
+  const spacing = 2 ** (exponent - 10);
+  const steps = magnitude / spacing;
+  const below = Math.floor(steps);
+  if (rounding === 'toward-zero') {
+    return Math.sign(value) * Math.min(below * spacing, HALF_MAX);
+  }
+
+  const rest = steps - below;
+  const rounded = (rest < 0.5 || (rest === 0.5 && below % 2 === 0) ? below : below + 1) * spacing;
+  return Math.sign(value) * (rounded > HALF_MAX ? Infinity : rounded);
+}
+
+/** The largest finite 16-bit float. */
+const HALF_MAX = 65504;
 
 /**
  * `source` composited onto `base` with `blend` and `opacity`, its alpha first multiplied by the alpha of `clip` when

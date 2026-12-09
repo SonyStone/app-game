@@ -11,6 +11,7 @@ import {
   MASK_TILE_PIXELS,
   maskBrushColor,
   maskCoverage,
+  maskCoverageAt,
   maskPixels,
   maskRgba,
   newMask,
@@ -100,6 +101,21 @@ describe('mask tiles', () => {
     expect(maskCoverage(packTile(new Uint8Array(TILE_BYTES)), 7)).toEqual(coverage(7));
     expect(coverageTile(coverage(255), 255)).toBeUndefined();
     expect(coverageTile(coverage(255, [254]), 255)).toBeDefined();
+  });
+
+  it('give one pixel of coverage as the expanded tile does, with the same fallbacks', () => {
+    const dense = packMaskTile(coverage(10, [3, 200]));
+    const uniform = packMaskTile(coverage(128));
+    const lost = packTile(new Uint8Array(TILE_BYTES));
+
+    for (const index of [0, 1, 5, 4464, MASK_TILE_PIXELS - 1]) {
+      for (const data of [dense, uniform, lost, undefined]) {
+        expect(maskCoverageAt(data, 7, index), `${index}`).toBe(maskCoverage(data, 7)[index]);
+      }
+    }
+
+    expect(() => maskCoverageAt({ storageId: 'x', byteLength: 12 }, 0, 0)).toThrow('Load this tile');
+    expect(() => maskCoverageAt(packTile(pixelsOf([1, 1, 1, 1])), 0, 0)).toThrow('mask tile');
   });
 
   it('survive storage compression unchanged', async () => {

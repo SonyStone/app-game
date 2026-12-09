@@ -2,7 +2,7 @@ import { attempt, unwrapResult } from '../asyncResult';
 import { checkPixelRect, debugLayerPixels, debugLayerTileHashes, pixelReadout } from '../debugDocument';
 import type { DebugProbe, DebugProbePhase, DebugProbeReply } from '../debugProtocol';
 import type { Layer } from '../document';
-import { inspectPixel } from '../pixelProvenance';
+import { checkPixelPoint, inspectPixel } from '../pixelProvenance';
 import { documentHash } from '../tileHash';
 import type { Command, RuntimeContext } from './context';
 import type { createStorageService } from './storageService';
@@ -129,6 +129,26 @@ export function createDebugService(
         );
         return { kind: probe.kind, pixels: pixelReadout({ x: probe.rect?.x ?? 0, y: probe.rect?.y ?? 0, width, height }, 4, data) };
       }
+      case 'composed-pixels': {
+        if (probe.rect) {
+          checkPixelRect(probe.rect);
+        }
+
+        await settleDebugFrame(progress, wait);
+        const { renderer } = viewport;
+        if (!viewport.primaryAttached || !renderer?.readDebugComposed) {
+          throw new Error('Attach the primary canvas before reading its pixels.');
+        }
+
+        const { width, height, data, frame } = await wait(
+          renderer.readDebugComposed(shownLayers(), viewport.camera, viewport.size, viewport.dpr, probe.rect),
+          'the composed pixels'
+        );
+        return {
+          kind: probe.kind,
+          pixels: { ...pixelReadout({ x: probe.rect?.x ?? 0, y: probe.rect?.y ?? 0, width, height }, 4, data), frame }
+        };
+      }
       case 'layer-pixels': {
         const node = document.node(probe.layerId);
         if (!node) {
@@ -141,10 +161,12 @@ export function createDebugService(
         };
       }
       case 'inspect-pixel': {
+        checkPixelPoint(probe);
         const { nodes } = document;
         const linearBlending = document.linearBlending();
         const transaction = transactions.active;
         const editingSelection = isEditingSelection();
+        const halfRounding = (await wait(viewport.renderer?.debugHalfRounding?.(), 'the GPU rounding mode')) ?? 'nearest-even';
         const hash = await wait(documentHash({
           nodes,
           activeId: document.activeId,
@@ -156,6 +178,7 @@ export function createDebugService(
           provenance: await wait(inspectPixel({
             nodes,
             linearBlending,
+            halfRounding,
             revision: document.revision,
             documentHash: hash,
             transient: transaction || isDrawing() || editingSelection

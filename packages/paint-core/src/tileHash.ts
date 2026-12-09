@@ -55,9 +55,25 @@ export function tileHash(tile: TileData, outside?: number): string {
   return digestTile(tile, outside, leafCache(outside)).hash;
 }
 
-/** The hash `readLayerTileHashes` reports for one tile version, reading a version in storage with `read`. */
-export async function readTileHash(tile: TileData, outside: number | undefined, read: ReadTile): Promise<string> {
-  return tile instanceof Uint8Array ? tileHash(tile, outside) : digestBytes(await read(tile), outside).hash;
+/**
+ * The hash `readLayerTileHashes` reports for tile version `tile`, whose loaded bytes are `bytes` (`tile` itself for a
+ * resident one), or null where that report omits the tile: it is implicit, as a transparent color tile, a mask tile
+ * uniformly equal to `outside` or a version storage lost. A digest already cached for the version is reused.
+ */
+export function leafHash(tile: TileData, bytes: Uint8Array, outside?: number): string | null {
+  const leaves = leafCache(outside);
+  const cached = leaves.get(tile);
+  if (cached) {
+    return cached.implicit ? null : cached.hash;
+  }
+
+  const leaf = digestBytes(bytes, outside);
+  // Storage substitutes the eight-byte empty packet on loss, as `readLeaves` notes; that says nothing of the version.
+  if (tile instanceof Uint8Array || bytes.byteLength === tile.byteLength || !isEmptyPackedTile(bytes)) {
+    leaves.set(tile, leaf);
+  }
+
+  return leaf.implicit ? null : leaf.hash;
 }
 
 /**

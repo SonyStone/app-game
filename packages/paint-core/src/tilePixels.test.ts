@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { defaultCamera } from './camera';
 import { createDocument } from './document';
 import { decodeDocument, encodeDocument, restoreDocument, snapshotDocument } from './storage';
-import { isEmptyPackedTile, packTile, packTileCopy, TILE_BYTES, tileHasAlpha, unpackTile } from './tilePixels';
+import { isEmptyPackedTile, packTile, packTileCopy, pixelAt, TILE_BYTES, tileHasAlpha, unpackTile } from './tilePixels';
 
 it('detects alpha in packed tiles without expanding them', () => {
   const empty = new Uint8Array(TILE_BYTES);
@@ -19,6 +19,25 @@ it('detects alpha in packed tiles without expanding them', () => {
     expect(tileHasAlpha(pixels)).toBe(expected);
     expect(tileHasAlpha(packTile(pixels))).toBe(expected);
   }
+});
+
+it('reads one pixel of a raw or packed tile as unpacking it would, without expanding it', () => {
+  const pixels = new Uint8Array(TILE_BYTES);
+  pixels.set([1, 2, 3, 4], 0);
+  pixels.set([9, 8, 7, 6], 8000);
+  pixels.set([5, 5, 5, 255], TILE_BYTES - 4);
+  const packed = packTile(pixels);
+  expect(packed.byteLength).toBeLessThan(TILE_BYTES);
+
+  for (const index of [0, 1, 1999, 2000, 2001, 40000, 65535]) {
+    const expected = [...unpackTile(packed).subarray(index * 4, index * 4 + 4)];
+    expect(pixelAt(packed, index)).toEqual(expected);
+    expect(pixelAt(pixels, index)).toEqual(expected);
+  }
+
+  expect(pixelAt(packTile(new Uint8Array(TILE_BYTES)), 777)).toEqual([0, 0, 0, 0]);
+  expect(() => pixelAt(packed, 65536)).toThrow('outside');
+  expect(() => pixelAt({ storageId: 'cold', byteLength: 10 }, 0)).toThrow('storage');
 });
 
 it('copies dense mapped views and recognizes already packed output', () => {
