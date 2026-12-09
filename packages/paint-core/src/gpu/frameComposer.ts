@@ -21,6 +21,7 @@ import type { createVirtualTexture } from './virtualTexture';
 type LayerDrawDependencies = Parameters<typeof createFrameLayerDraw>[1];
 type FrameComposerOptions = Parameters<typeof createFrameLayerDraw>[2] & {
   onPresent?: (canvas: TargetView['canvas']) => void;
+  shouldNotifyPresent?: (canvas: TargetView['canvas']) => boolean;
 };
 
 /** Selects the canvas to profile and observes timing updates, including asynchronous GPU results. */
@@ -50,7 +51,7 @@ type FrameState = {
   composition?: { pool: ReturnType<ViewTextures['compositionPool']['open']>; image: ViewTexture };
   swapchain?: GPUTexture;
   /** Callback for a presented canvas after all commands submit. */
-  afterSubmit?: () => void;
+  notifyPresent?: boolean;
   started: number;
   refinementUploads: number;
   refining: boolean;
@@ -123,7 +124,8 @@ export function createFrameComposer(
   const conditions: Record<PassCondition, (state: FrameState) => boolean> = {
     // Keep the previous preview on screen while the changed overview loads at the same camera.
     'preview-not-held': (state) => !state.held,
-    'has-present-callback': () => !!options.onPresent,
+    'has-present-callback': ({ target }) =>
+      !!options.onPresent && (options.shouldNotifyPresent?.(target.canvas) ?? true),
     'has-virtual-page-refinements': () => !!deps.virtual?.hasRefinements()
   };
   const runPass: Record<Pass['name'], PassRun> = {
@@ -134,7 +136,7 @@ export function createFrameComposer(
     'present-viewport': present,
     'schedule-present-callback'(state) {
       // Canvas observers can read the submitted swapchain synchronously.
-      state.afterSubmit = () => options.onPresent?.(state.target.canvas);
+      state.notifyPresent = true;
     },
     'upload-virtual-pages'(state) {
       // Queue writes must follow all draws that could sample the old atlas slots.
@@ -278,7 +280,9 @@ export function createFrameComposer(
 
     if (state.swapchain) {
       target.damage.presented(plan);
-      state.afterSubmit?.();
+      if (state.notifyPresent) {
+        options.onPresent?.(target.canvas);
+      }
       if (graph && timing === activeTiming && passes && cpuTimings) {
         resolveGraph = graph.present(++graphFrame, passes, cpuTimings);
       }

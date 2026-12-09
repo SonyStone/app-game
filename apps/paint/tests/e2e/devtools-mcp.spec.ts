@@ -105,6 +105,7 @@ test('MCP server drives the live editor through the dev bridge', async ({ paint,
 
     const baseline = await mcp.call<string>('paint_document_hash');
     expect(typeof baseline).toBe('string');
+    expect(await mcp.call('paint_start_intents')).toEqual({ recording: true });
     await mcp.call('paint_synth_stroke', {
       stroke: {
         coordinates: 'viewport',
@@ -139,8 +140,11 @@ test('MCP server drives the live editor through the dev bridge', async ({ paint,
       path: testInfo.outputPath('mcp.paint-intents.json')
     });
     expect(tape.inputs).toBeGreaterThan(0);
+    expect(await mcp.call('paint_dispatch', { id: 'history.undo' })).toEqual({ status: 'ok' });
     const replay = await mcp.call<{ documentHash: string }>('paint_replay', { path: tape.path });
     expect(replay.documentHash).toBe(painted);
+    expect(await mcp.call('paint_document_hash')).toBe(baseline);
+    await mcp.call('paint_replay', { path: tape.path, apply: true });
     expect(await mcp.call('paint_document_hash')).toBe(painted);
 
     const trace = await mcp.call<{ commands: unknown[] }>('paint_trace', {});

@@ -35,6 +35,10 @@ export function createStudioRuntime(
       createPaintRenderer(canvas, onLost, {
         ...options,
         brushSolvers: { ribbon: createRibbonBrushSolver, ...options?.brushSolvers },
+        shouldNotifyPresent: onPresent
+          ? (target) => (target === canvas) ||
+            (!!options?.onPresent && (options.shouldNotifyPresent?.(target) ?? true))
+          : options?.shouldNotifyPresent,
         onPresent(target) {
           options?.onPresent?.(target);
           onPresent?.(target);

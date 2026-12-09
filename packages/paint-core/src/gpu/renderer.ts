@@ -41,6 +41,8 @@ export type PaintRendererOptions = {
   onRefine?: () => void;
   /** Called in the submit task after a target presents, while its canvas texture can still be sampled. Must not throw. */
   onPresent?: (canvas: OffscreenCanvas | HTMLCanvasElement) => void;
+  /** Arms the submit callback for a target. When omitted, every presentation notifies `onPresent`. */
+  shouldNotifyPresent?: (canvas: OffscreenCanvas | HTMLCanvasElement) => boolean;
   /** Awaited between complete sampling dabs, after their GPU writes are submitted.
    * May render/present progress. Must not paint, finish, cancel, reset or replace this renderer.
    */

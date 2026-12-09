@@ -2,7 +2,7 @@ import { attempt, createTaskQueue, unwrapResult } from './asyncResult';
 import { validatePaintModules, type DocumentObserver, type PaintModules } from './composition/contracts';
 import { restoreFeatureData } from './composition/documentFeature';
 import { paintDebugEnabled } from './paintDebugEnabled';
-import { createIntentCapture } from './intentLog/capture';
+import { createIntentCapture, isIntentProbe } from './intentLog/capture';
 import { replayPaintIntents, type IntentReplayHooks } from './intentLog/replay';
 import {
   decodePaintInput, encodePaintOutput,
@@ -54,8 +54,16 @@ export function createPaintRuntime(
 ) {
   validatePaintModules(modules);
   let intentCapture: ReturnType<typeof createIntentCapture> | undefined;
+  let stoppedCapture: typeof intentCapture;
+  let deferredInputs: { command: PaintRuntimeCommand; seq: number }[] | undefined;
+  const replays = new Set<AbortController>();
+  let disposing = false;
   let nextStrokeIdle = 0;
-  const allocateId = intentReplay?.allocateId ?? (() => intentCapture?.allocateId() ?? crypto.randomUUID());
+  const allocateId = intentReplay?.allocateId ?? (() => {
+    const id = crypto.randomUUID();
+    intentCapture?.allocateId(id);
+    return id;
+  });
   const document = modules.document({ allocateId });
   let featureData = restoreFeatureData(modules.features);
   const resources = modules.resources();
@@ -96,9 +104,16 @@ export function createPaintRuntime(
     ...(paintDebugEnabled && {
       strokeIdle: intentReplay?.idle ?? {
         setTimeout(run, delay) {
+          const capture = intentCapture;
+          if (!capture) {
+            return clock.setTimeout(run, delay);
+          }
+
           const timer = ++nextStrokeIdle;
           return clock.setTimeout(() => {
-            intentCapture?.idleTimer(timer);
+            if (intentCapture === capture) {
+              capture.idleTimer(timer);
+            }
             run();
           }, delay);
         },
@@ -167,7 +182,15 @@ export function createPaintRuntime(
     changeSelection: selection.changeSelection
   });
   const stroke = createStrokeService(context, {
-    viewport, storage, selection: () => selection.mask, featureData: () => featureData, resources, debugEnabled
+    viewport, storage, selection: () => selection.mask, featureData: () => featureData, resources, debugEnabled,
+    ...(paintDebugEnabled && {
+      intentReplay: !!intentReplay,
+      recordStroke: (seed: number, lod: number) => intentCapture?.stroke(dispatchSeq, seed, lod),
+      drawProgress(draw: boolean) {
+        intentCapture?.progress(draw);
+        return intentReplay?.progress(draw) ?? draw;
+      }
+    })
   });
   const io = createIoService(context, { viewport, storage, edit, snapshot, replaceDrawing });
   const live = createLiveService(context, { viewport, storage });
@@ -176,26 +199,8 @@ export function createPaintRuntime(
         viewport, storage, shownLayers: edit.shownLayers, isDrawing: () => stroke.drawing,
         isEditingSelection: () => selection.editing,
         observersIdle: () => Promise.all([...observers.values()].map((observer) => observer.whenIdle?.())),
-        ...(intentReplay ? {} : {
-          async intents(probe) {
-            if (probe.kind === 'export-intents') {
-              if (!intentCapture) {
-                throw new Error('Paint intent capture needs a v1 debug connection.');
-              }
-              if (stroke.drawing) {
-                throw new Error('Finish the current stroke before exporting the Paint intent tape.');
-              }
-              return { kind: probe.kind, tape: await intentCapture.exportTape(dispatchSeq, probe.seed) };
-            }
-            const canvas = 'ownerDocument' in viewport.canvas
-              ? viewport.canvas.ownerDocument.createElement('canvas')
-              : new OffscreenCanvas(1, 1);
-            return {
-              kind: probe.kind,
-              replay: await replayPaintIntents(probe.tape, modules, canvas, probe)
-            };
-          }
-        })
+        replaySignal: intentReplay?.signal,
+        ...(intentReplay ? {} : { intents: runIntentProbe })
       })
     : undefined;
 
@@ -299,13 +304,8 @@ export function createPaintRuntime(
     inputSeq = seq ?? inputSeq + 1;
     const normalized = filterPaintSamples(command, reportDiscardedSamples);
     if (format === 'v1') {
-      if (paintDebugEnabled && command.type === 'init' && command.debugBridge && !intentReplay) {
-        intentCapture = createIntentCapture(clock, { generation, seq: inputSeq }, command);
-      }
-
-      const message = intentCapture?.admit(inputSeq, normalized) ?? normalized;
-      onAdmission?.({ generation, seq: inputSeq, message });
-      dispatchInput(message, inputSeq);
+      onAdmission?.({ generation, seq: inputSeq, message: normalized });
+      dispatchInput(normalized, inputSeq);
     } else {
       dispatchInput(normalized, inputSeq);
     }
@@ -346,7 +346,36 @@ export function createPaintRuntime(
       return;
     }
 
+    if (paintDebugEnabled && command.type === 'dispose') {
+      cancelReplays();
+    }
+    if (paintDebugEnabled && deferredInputs) {
+      deferredInputs.push({ command, seq });
+      return;
+    }
+
+    const intentProbe = paintDebugEnabled && debug?.enabled && command.type === 'debug-probe' &&
+      isIntentProbe(command.probe.kind) ? command : undefined;
+    if (intentProbe?.probe.kind === 'replay-intents') {
+      // An isolated runtime owns its GPU and memory store. A pending replay must never hold up this engine's saves.
+      void debug?.probe(intentProbe);
+      return;
+    }
+    if (intentProbe) {
+      // Defer all ingress across the baseline/stop watermark, including controls that normally run inline.
+      deferredInputs = [];
+    }
+
+    intentCapture?.admit(seq, command);
     switch (command.type) {
+      case 'init':
+        // Main-thread startup may deliver init and the first immediate controls in the same turn.
+        viewport.initialize(command);
+        if (paintDebugEnabled) {
+          debug?.enable(command.debugBridge === true);
+          receiptHashes?.enable(command.debugBridge === true);
+        }
+        break;
       case 'selection-view': return selection.setView(command);
       case 'warm': return viewport.warmGpu();
       case 'mask-overlay': return viewport.setMaskOverlay(command);
@@ -354,7 +383,10 @@ export function createPaintRuntime(
       case 'diagnostics': return viewport.setDiagnostics(command);
       case 'telemetry': return viewport.setTelemetry(command);
       case 'view':
-        if (!intentReplay?.queuedView(seq) && viewport.immediateView(command)) {
+        if (intentReplay ? !intentReplay.queuedView(seq) : viewport.immediateView(command)) {
+          if (intentReplay) {
+            viewport.view(command);
+          }
           return;
         }
         break;
@@ -364,26 +396,55 @@ export function createPaintRuntime(
     if (batch) {
       enqueue(() => {
         dispatchSeq = seq;
-        if (intentCapture || intentReplay) {
-          return dispatchWithFence(batch, seq);
+        if (intentReplay) {
+          return dispatchReplay(batch, seq);
         }
+        if (intentProbe) {
+          return dispatchIntentBoundary(intentProbe);
+        }
+        if (intentCapture && batch.type !== 'dispose' && batch.type !== 'init') {
+          return dispatchCaptured(batch, seq, intentCapture);
+        }
+
         return dispatch(batch);
       });
     }
   }
 
-  async function dispatchWithFence(command: PaintRuntimeCommand, seq: number) {
+  async function dispatchReplay(command: PaintRuntimeCommand, seq: number) {
     const permit = intentReplay?.beforeDispatch(seq);
     if (permit) {
       await permit;
     }
 
-    intentCapture?.dispatch(seq);
     try {
       await dispatch(command);
     } finally {
       intentReplay?.afterDispatch(seq);
-      intentCapture?.complete(seq);
+    }
+  }
+
+  async function dispatchCaptured(command: PaintRuntimeCommand, seq: number, capture: NonNullable<typeof intentCapture>) {
+    capture.dispatch(seq);
+    try {
+      const pending = dispatch(command);
+      if (pending) {
+        await pending;
+      }
+    } finally {
+      capture.complete(seq);
+    }
+  }
+
+  async function dispatchIntentBoundary(command: Command<'debug-probe'>) {
+    try {
+      await debug?.probe(command);
+    } finally {
+      const deferred = deferredInputs;
+      deferredInputs = undefined;
+      for (const { command, seq } of deferred ?? []) {
+        dispatchInput(command, seq);
+      }
     }
   }
 
@@ -403,41 +464,37 @@ export function createPaintRuntime(
   }
 
   async function init(command: Command<'init'>) {
-    viewport.initialize(command);
-    if (paintDebugEnabled) {
-      debug?.enable(command.debugBridge === true);
-      receiptHashes?.enable(command.debugBridge === true);
-    }
-
     const opened = await storage.open(command);
     if (!opened) {
       return;
     }
 
     const { previous } = opened;
-    let history: ReturnType<typeof document.history> | undefined;
     if (previous) {
       await transactions.run('import', (op) => {
         const before = document.nodes;
         replaceDocument(previous);
         restoreViewAndFeatures(previous);
         document.persist(storage.requireStore().capture);
-        if (continueHistory(previous.handoff) && intentCapture) {
-          history = document.history();
-        }
+        continueHistory(previous.handoff);
         op.complete('committed', dirtyDocumentLayers(before, document.nodes, [], true));
       });
     }
 
     const tools = command.tools ?? previous?.handoff?.tools;
-    if (intentCapture) {
-      await intentCapture.seal({
-        snapshot: snapshot(), read: storage.requireStore().read, camera: viewport.camera,
-        restored: !!previous, history, tools
-      });
+    if (intentReplay?.baseline) {
+      const { camera, controls } = intentReplay.baseline;
+      viewport.restoreCamera(camera);
+      if (controls) {
+        viewport.restoreIntentControls(controls.viewport);
+        selection.restoreIntentControls(controls.selection);
+        stroke.restoreIntentControls(controls.stroke);
+      }
     }
 
-    await viewport.startRenderer();
+    if (!(await viewport.startRenderer())) {
+      return;
+    }
     const { historySource } = command;
     if (historySource) {
       await transactions.run('history', () => document.restoreHistorySource(historySource));
@@ -448,7 +505,84 @@ export function createPaintRuntime(
     }
 
     await viewport.draw();
-    post({ type: 'ready' });
+    if (!viewport.lost) {
+      post({ type: 'ready' });
+    }
+  }
+
+  async function runIntentProbe(probe: Extract<import('./debugProtocol').DebugProbe, { kind: `${string}-intents` }>) {
+    switch (probe.kind) {
+      case 'start-intents': {
+        if (format !== 'v1' || !viewport.renderer || viewport.lost) {
+          throw new Error('Paint intent capture needs a ready v1 debug connection.');
+        }
+        if (intentCapture) {
+          throw new Error('Paint intent recording is already active.');
+        }
+        ensureIntentBoundary();
+        const capture = createIntentCapture(clock, { generation, seq: dispatchSeq }, probe.seed);
+        await capture.seal({
+          snapshot: snapshot(), read: storage.requireStore().read,
+          view: { camera: viewport.camera, size: viewport.size, dpr: viewport.dpr },
+          history: probe.history ? document.history() : undefined,
+          tools: await viewport.renderer.snapshotTools(),
+          controls: { viewport: viewport.intentControls(), selection: selection.intentControls(), stroke: stroke.intentControls() },
+          deviceLimits: viewport.renderer.deviceLimits
+        });
+        nextStrokeIdle = 0;
+        stoppedCapture = undefined;
+        intentCapture = capture;
+        return { kind: probe.kind } as const;
+      }
+      case 'stop-intents':
+        stopIntentCapture();
+        return { kind: probe.kind } as const;
+      case 'export-intents':
+        stopIntentCapture();
+        return { kind: probe.kind, tape: await stoppedCapture!.exportTape() } as const;
+      case 'replay-intents': {
+        if (disposing) {
+          throw new Error('The drawing engine is closing.');
+        }
+        const canvas = 'ownerDocument' in viewport.canvas
+          ? viewport.canvas.ownerDocument.createElement('canvas')
+          : new OffscreenCanvas(1, 1);
+        const replay = new AbortController();
+        replays.add(replay);
+        try {
+          return { kind: probe.kind, replay: await replayPaintIntents(probe.tape, modules, canvas, {
+            ...probe, signal: replay.signal
+          }) } as const;
+        } finally {
+          replays.delete(replay);
+        }
+      }
+    }
+  }
+
+  function ensureIntentBoundary() {
+    if (transactions.active || selection.editing) {
+      throw new Error('Finish the current stroke or edit before changing Paint intent recording.');
+    }
+  }
+
+  function stopIntentCapture() {
+    if (intentCapture) {
+      ensureIntentBoundary();
+      intentCapture.stop();
+      stoppedCapture = intentCapture;
+      intentCapture = undefined;
+    } else if (!stoppedCapture) {
+      throw new Error('Start a Paint intent recording before exporting it.');
+    }
+  }
+
+  function cancelReplays() {
+    disposing = true;
+    for (const replay of replays) {
+      replay.abort(new Error('Paint intent replay cancelled because the drawing engine is closing.'));
+    }
+    replays.clear();
   }
 
   /** Feature data has no revision, hash or receipt; changing it commits an active stroke first. */
@@ -486,6 +620,9 @@ export function createPaintRuntime(
 
   /** Releases local resources after in-flight commands finish, including failed initialization. */
   function terminate() {
+    if (paintDebugEnabled) {
+      cancelReplays();
+    }
     enqueue(shutdown);
     return queue.drain();
   }
@@ -507,6 +644,8 @@ export function createPaintRuntime(
     }
 
     lifetime.active = false;
+    intentCapture = stoppedCapture = undefined;
+    deferredInputs = undefined;
     const errors: unknown[] = [];
     release(() => receiptHashes?.cancel());
     release(storage.releaseLock);

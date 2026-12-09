@@ -2,6 +2,7 @@ import { attempt, unwrapResult } from '../asyncResult';
 import { checkPixelRect, debugLayerPixels, debugLayerTileHashes, pixelReadout } from '../debugDocument';
 import type { DebugProbe, DebugProbePhase, DebugProbeReply } from '../debugProtocol';
 import type { Layer } from '../document';
+import { waitForIntentWork } from '../intentLog/replay';
 import { checkPixelPoint, deviceHalfRounding, inspectPixel } from '../pixelProvenance';
 import { documentHash } from '../tileHash';
 import type { Command, RuntimeClock, RuntimeContext } from './context';
@@ -17,13 +18,14 @@ type DebugDependencies = {
   isDrawing: () => boolean;
   isEditingSelection: () => boolean;
   observersIdle: () => Promise<unknown>;
-  intents?: (probe: Extract<DebugProbe, { kind: 'export-intents' | 'replay-intents' }>) => Promise<DebugProbeReply>;
+  replaySignal?: AbortSignal;
+  intents?: (probe: Extract<DebugProbe, { kind: `${string}-intents` }>) => Promise<DebugProbeReply>;
 };
 
 /** Coordinates opt-in probes on the same ordered queue as the document commands. */
 export function createDebugService(
   { document, post, failure, transactions, clock }: RuntimeContext,
-  { viewport, storage, shownLayers, isDrawing, isEditingSelection, observersIdle, intents }: DebugDependencies
+  { viewport, storage, shownLayers, isDrawing, isEditingSelection, observersIdle, intents, replaySignal }: DebugDependencies
 ) {
   let enabled = false;
   let injectSettledCheckpointFailure: (() => void) | undefined;
@@ -51,12 +53,25 @@ export function createDebugService(
 
   /** Handles probes from inside the command queue, with the same ordering in both execution modes. */
   async function runDebugProbe(probe: DebugProbe, progress: (phase: DebugProbePhase) => void): Promise<DebugProbeReply> {
+    switch (probe.kind) {
+      case 'start-intents':
+      case 'stop-intents':
+      case 'export-intents':
+      case 'replay-intents':
+        if (!intents) {
+          throw new Error('Paint intent capture is unavailable on this connection.');
+        }
+        return intents(probe);
+    }
+
     const tileStore = storage.store;
     if (!tileStore) {
       throw new Error('The drawing store is still opening.');
     }
 
-    const wait = debugProbeDeadline(probe.kind, clock);
+    const wait: ReturnType<typeof debugProbeDeadline> = replaySignal
+      ? (work) => waitForIntentWork(work, replaySignal)
+      : debugProbeDeadline(probe.kind, clock);
     switch (probe.kind) {
       case 'settle': {
         if (isDrawing()) {
@@ -218,12 +233,6 @@ export function createDebugService(
 
         return { kind: probe.kind };
       }
-      case 'export-intents':
-      case 'replay-intents':
-        if (!intents) {
-          throw new Error('Paint intent capture is unavailable on this connection.');
-        }
-        return intents(probe);
     }
   }
 

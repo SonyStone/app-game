@@ -177,7 +177,7 @@ export function createEngineConnection(
 
     function receive(event: PaintConnectionEvent) {
       if (phase !== 'closed') {
-        events.observe(event);
+        events.observe(event, transport.generation);
       }
 
       if (phase === 'closing') {

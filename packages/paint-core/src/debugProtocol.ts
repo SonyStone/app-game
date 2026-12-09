@@ -27,7 +27,7 @@ export type LayerTileHashes = Record<string, Record<string, string>>;
 /** The runtime stage a settlement probe is waiting for. */
 export type DebugProbePhase = 'draw' | 'overview' | 'observers' | 'gpu' | 'checkpoint';
 
-/** Operations serialized with ordinary drawing commands. */
+/** Debug operations. Replay runs in an isolated runtime outside the live command queue. */
 export type DebugProbe =
   | { kind: 'settle'; persisted: boolean }
   | { kind: 'document-hash' }
@@ -37,7 +37,9 @@ export type DebugProbe =
   | { kind: 'layer-pixels'; layerId: string; rect?: PixelRect; target: 'pixels' | 'mask' }
   | { kind: 'inspect-pixel'; x: number; y: number }
   | { kind: 'inject-fault'; fault: PaintDebugFault }
-  | { kind: 'export-intents'; seed?: number }
+  | { kind: 'start-intents'; history?: boolean; seed?: number }
+  | { kind: 'stop-intents' }
+  | { kind: 'export-intents' }
   | { kind: 'replay-intents'; tape: unknown; presented?: PixelRect; document?: boolean };
 
 /** Successful probe results, discriminated by the operation that produced them. */
@@ -50,6 +52,8 @@ export type DebugProbeReply =
   | { kind: 'layer-pixels'; pixels: PixelReadout }
   | { kind: 'inspect-pixel'; provenance: PixelProvenance }
   | { kind: 'inject-fault' }
+  | { kind: 'start-intents' }
+  | { kind: 'stop-intents' }
   | { kind: 'export-intents'; tape: PaintIntentTape }
   | { kind: 'replay-intents'; replay: PaintIntentReplay };
 

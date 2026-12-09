@@ -33,6 +33,11 @@ export function createSelectionService(
     get editing() { return editingSelection; },
     /** Clipboard versions remain live for storage collection even when the selection changes. */
     clipboardTiles() { return clipboard?.tiles.values() ?? []; },
+    intentControls: () => ({ selection, clipboard, selectionPreview, selectionAnimate }),
+    restoreIntentControls(next: { selection: SelectionMask; clipboard?: SelectionPixels;
+      selectionPreview?: SelectionPreview; selectionAnimate: boolean }) {
+      ({ selection, clipboard, selectionPreview, selectionAnimate } = next);
+    },
     edit, changeSelection, setView, attach, framePresented
   };
 

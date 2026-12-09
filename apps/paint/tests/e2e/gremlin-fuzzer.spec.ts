@@ -28,13 +28,43 @@ import { prepareRecordingReplay, readRecording } from './support/recordingReplay
 
 const gremlinSeeds = [1001, 2002] as const;
 
+test('a multi-chunk sampled ABR stroke replays from a warmed brush cache', async ({ paint }) => {
+  await paint.goto('worker');
+  const { presets } = await setupBrowserEngines(paint);
+  const result = await paint.page.evaluate(async (preset) => {
+    const debug = window.__paintDebug!;
+    await debug.dispatch('brush.choosePreset', { id: preset });
+    const { width, height } = debug.getState().canvas;
+    const stroke = (y: number) => debug.synthStroke({ points: Array.from({ length: 65 }, (_, index) => ({
+      x: width / 2 - 120 + index * 4, y, time: index * 3, pressure: 0.8
+    })) });
+    // Warm the sampled tip before starting so replay must restore the cache from the baseline.
+    await stroke(height / 2 - 40);
+    await debug.startIntents();
+    await stroke(height / 2);
+    await debug.waitSettled();
+    const receipt = debug.getLastReceipt();
+    const hash = await debug.getDocumentHash();
+    const tape = await debug.exportIntents();
+    const replay = await debug.replayIntents(tape);
+    return { tape, hash, replay: replay.documentHash, solver: receipt?.stroke?.solverId };
+  }, presets.abr);
+  expect(result.solver).toBe('abr');
+  expect(result.tape.header.progress?.length).toBeGreaterThan(0);
+  expect(result.tape.body).toEqual(expect.arrayContaining([expect.objectContaining({
+    kind: 'input', message: expect.objectContaining({ type: 'begin', lod: expect.any(Number) })
+  })]));
+  expect(result.replay).toBe(result.hash);
+});
+
 for (const seed of gremlinSeeds) {
   test(`gremlin fuzzer preserves all invariants on GPU (seed=${seed})`, async ({ paint }, testInfo) => {
     await paint.goto('worker');
+    await paint.page.evaluate((seed) => window.__paintDebug!.startIntents({ seed }), seed);
     const setup = await setupBrowserEngines(paint);
     const target = {
       ...await createBrowserGremlinTarget(paint, setup.presets),
-      captureIntents: (seed?: number) => paint.page.evaluate((seed) => window.__paintDebug!.exportIntents(seed), seed)
+      captureIntents: () => paint.page.evaluate(() => window.__paintDebug!.exportIntents())
     };
     const canvas = await paint.page.evaluate(() => window.__paintDebug!.getState().canvas);
 

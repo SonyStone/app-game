@@ -63,6 +63,7 @@ test('initialize, tools/list, and ping', async () => {
     'paint_read_composed',
     'paint_last_receipt',
     'paint_inject_fault',
+    'paint_start_intents',
     'paint_export_intents',
     'paint_export_file',
     'paint_load_file',
@@ -208,7 +209,7 @@ test('tool failures are isError results and recordings keep unknown fields', asy
   const tape = { header: { schema: 'paint-intents', version: 1, seed: 4 }, body: [] };
   const result = await session.handle({
     jsonrpc: '2.0', id: 4, method: 'tools/call',
-    params: { name: 'paint_replay', arguments: { tape, apply: false } }
+    params: { name: 'paint_replay', arguments: { tape } }
   });
   assert.deepEqual(JSON.parse(result.result.content[0].text), [tape, { apply: false }]);
 

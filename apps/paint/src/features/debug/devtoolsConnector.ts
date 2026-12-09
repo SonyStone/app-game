@@ -31,6 +31,8 @@ const devtoolsMethods = [
   'synthStroke',
   'replayRecording',
   'replayIntents',
+  'startIntents',
+  'stopIntents',
   'exportIntents',
   'injectFault',
   'exportPaintFile',

@@ -654,7 +654,7 @@ it('correlates a tile preview with a queued Copy rollback before publishing its 
 
 it('acknowledges a replacement preview before publishing its predecessor’s receipt', async () => {
   const preview = receiptPreview();
-  const paint = await start({ edits: [preview], generation: 18 });
+  const paint = await start({ edits: [preview], generation: 18, subscribeMilestones: false });
   const { send, waitFor, traffic, document } = paint;
   send(preview.command('floating', 'first'));
   send(preview.command('commit-and-preview', 'replacement'));
@@ -671,9 +671,10 @@ it('acknowledges a replacement preview before publishing its predecessor’s rec
   const firstReceipt = traffic.find((event) => event.type === 'receipt' && 'receipt' in event && event.receipt.opId === 1);
   expect(firstReceipt).toMatchObject({ receipt: { requestId: 'replacement', status: 'committed' } });
   expect(traffic.indexOf(next!)).toBeLessThan(traffic.indexOf(firstReceipt!));
-  expect(traffic).toContainEqual(expect.objectContaining({ type: 'receipt', lifecycle: expect.objectContaining({
-    generation: 18, opId: 3, milestone: 'rolled-back', reason: 'undo'
+  expect(traffic).toContainEqual(expect.objectContaining({ type: 'receipt', receipt: expect.objectContaining({
+    opId: 3, status: 'rolled-back', reason: 'undo'
   }) }));
+  expect(traffic.filter((event) => event.type === 'receipt' && 'lifecycle' in event)).toEqual([first, next]);
   expect(document.state().canRedo).toBe(true);
 });
 
@@ -782,6 +783,45 @@ it('keeps a saved checkpoint when device loss invalidates a pending fence', asyn
     milestone: 'presentation-skipped', reason: 'device-lost', revision: 1, rendererEpoch: 1
   });
   expect(milestones.some(({ milestone }) => milestone === 'presented')).toBe(false);
+});
+
+it('rejects a replacement renderer that reports its own failure during startup', async () => {
+  const paint = await start({
+    onRendererStart(epoch, lose) {
+      if (epoch === 2) {
+        lose('Replacement device disconnected', gpuError('lost', 'Replacement device disconnected'));
+      }
+    }
+  });
+  const { send, renderer, loseDevice, waitFor, events } = paint;
+  loseDevice();
+  send({ type: 'recover' });
+  await waitFor(() => renderer.destroy.mock.calls.length === 2);
+  expect(events.filter(({ type }) => type === 'ready')).toHaveLength(1);
+  expect(events.filter((event) => event.type === 'error' && event.recoverable)).toHaveLength(2);
+
+  send({ type: 'recover' });
+  await waitFor(() => events.filter(({ type }) => type === 'ready').length === 2);
+  await stop(paint);
+});
+
+it('certifies the primary presentation while a secondary target is still rendering', async () => {
+  const paint = await start({ generation: 25, presentFrames: true });
+  const { runtime, send, renderer, waitFor, milestones } = paint;
+  const secondary = new OffscreenCanvas(1, 1);
+  let finishTarget!: () => void;
+  const pendingTarget = new Promise<void>((resolve) => { finishTarget = resolve; });
+  const render = renderer.render.getMockImplementation()!;
+  renderer.render.mockImplementation((...args) => args[5] === secondary ? pendingTarget : render(...args));
+  try {
+    runtime.setTarget('optional', { canvas: secondary, camera: defaultCamera(), size: { width: 1, height: 1 }, dpr: 1 });
+    send({ type: 'layer', action: { type: 'add' } });
+    await waitFor(() => renderer.render.mock.calls.some((args) => args[5] === secondary));
+    await waitFor(() => milestones.some((event) => event.milestone === 'presented' && event.revision === 1));
+  } finally {
+    finishTarget();
+    await stop(paint);
+  }
 });
 
 it('keeps a preview open and emits no receipt for a feature change', async () => {
@@ -1319,6 +1359,7 @@ async function start(
     generation?: number;
     presentFrames?: boolean;
     subscribeMilestones?: boolean;
+    onRendererStart?: (epoch: number, lose: Parameters<PaintModules['renderer']>[1]) => void;
   } = {}
 ) {
   const openStorage = options.openStorage ?? createMemoryStorage();
@@ -1328,6 +1369,7 @@ async function start(
   const document = createDocument();
   const renderer = createRendererDouble();
   let deviceLost: Parameters<PaintModules['renderer']>[1];
+  let epoch = 0;
 
   let storage!: PaintStorage & {
     save: ReturnType<typeof vi.fn<PaintStorage['save']>>;
@@ -1345,6 +1387,7 @@ async function start(
     },
     renderer: async (_canvas, onLost, config) => {
       deviceLost = onLost;
+      options.onRendererStart?.(++epoch, onLost);
       if (options.presentFrames) {
         renderer.render.mockImplementation(async (_layers, _camera, _size, _dpr, _exact, target) => {
           config?.onPresent?.(target as OffscreenCanvas);

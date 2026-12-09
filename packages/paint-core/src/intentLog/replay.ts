@@ -7,9 +7,13 @@ import { createPaintRuntime } from '../paintRuntime';
 import { decodePaintInput, encodePaintInput, type PaintConnectionEvent, type PaintRuntimeCommand } from '../protocol';
 import { toBase64, type EngineHandoff } from '../storage';
 import type { RuntimeContext } from '../runtime/context';
+import type { createSelectionService } from '../runtime/selectionService';
+import type { createStrokeService } from '../runtime/strokeService';
+import type { createViewportService } from '../runtime/viewportService';
 import { isIntentProbe } from './capture';
 import { createIntentClock } from './clock';
-import { createIntentDecoder, parseIntentTape, type IntentEntry } from './tape';
+import { createIntentDecoder, parseIntentTape, type IntentEntry, type PaintIntentTape } from './tape';
+import type { Result } from '../asyncResult';
 
 type Init = Extract<PaintRuntimeCommand, { type: 'init' }>;
 
@@ -25,7 +29,17 @@ export type PaintIntentReplay = {
 
 /** The ordered runtime queue waits for these fences while a tape is driving it. */
 export type IntentReplayHooks = {
+  signal: AbortSignal;
+  baseline: {
+    camera: PaintIntentTape['header']['view']['camera'];
+    controls?: {
+      viewport: ReturnType<ReturnType<typeof createViewportService>['intentControls']>;
+      selection: ReturnType<ReturnType<typeof createSelectionService>['intentControls']>;
+      stroke: ReturnType<ReturnType<typeof createStrokeService>['intentControls']>;
+    };
+  };
   allocateId: () => string;
+  progress: (draw: boolean) => boolean;
   queuedView: (seq: number) => boolean;
   beforeDispatch: (seq: number) => Promise<void> | undefined;
   afterDispatch: (seq: number) => void;
@@ -37,15 +51,23 @@ export async function replayPaintIntents(
   value: unknown,
   modules: PaintModules,
   canvas: Init['canvas'],
-  options: { presented?: PixelRect; document?: boolean } = {}
+  options: { presented?: PixelRect; document?: boolean; signal?: AbortSignal } = {}
 ): Promise<PaintIntentReplay> {
+  const deadline = AbortSignal.timeout(90_000);
+  const signal = options.signal ? AbortSignal.any([deadline, options.signal]) : deadline;
+  signal.throwIfAborted();
   const tape = parseIntentTape(value);
   const { header, body } = tape;
   const decoder = createIntentDecoder(header.resources);
-  const baseline = new Blob([await decoder.binary(header.baseline)], { type: 'application/x-paint' });
-  const history = await decoder.decode(header.history) as DocumentHistory | undefined;
-  const tools = await decoder.decode(header.tools) as Init['tools'];
-  const historySource = await decoder.decode(header.historySource) as Init['historySource'];
+  const [bytes, history, tools, historySource, controls] = await waitForIntentWork(Promise.all([
+    decoder.binary(header.baseline),
+    decoder.decode(header.history) as Promise<DocumentHistory | undefined>,
+    decoder.decode(header.tools) as Promise<Init['tools']>,
+    decoder.decode(header.historySource) as Promise<Init['historySource']>,
+    header.controls === undefined ? undefined
+      : decoder.decode(header.controls) as Promise<IntentReplayHooks['baseline']['controls']>
+  ]), signal);
+  const baseline = new Blob([bytes], { type: 'application/x-paint' });
   const timeline = createIntentClock();
   const readInput = async (entry: Extract<IntentEntry, { kind: 'input' }>) => {
     const payload = await decoder.decode(entry.message);
@@ -65,7 +87,7 @@ export async function replayPaintIntents(
     return { ...entry, message };
   };
   // A malformed resource or command fails before the renderer or queue is created.
-  const schedule = await Promise.all(body.map((entry) => entry.kind === 'input' ? readInput(entry) : entry));
+  const schedule = await waitForIntentWork(Promise.all(body.map((entry) => entry.kind === 'input' ? readInput(entry) : entry)), signal);
   const fences = new Map(body.flatMap((entry) => entry.kind === 'dispatch' ? [[entry.seq, makeFence()] as const] : []));
   const ingress = header.ingress;
   const finalSeq = schedule.reduce((max, entry) => 'seq' in entry ? Math.max(max, entry.seq) : max, ingress.seq);
@@ -73,6 +95,7 @@ export async function replayPaintIntents(
   let nextId = 0;
   let nextIdle = 0;
   let nextIdleElapsed = 0;
+  let nextProgress = 0;
   const idleTimers = new Map<number, ReturnType<typeof makeIdleTimer>>();
   let mismatch: Error | undefined;
   let eventListener: ((event: PaintConnectionEvent) => void) | undefined;
@@ -88,6 +111,19 @@ export async function replayPaintIntents(
     clock: timeline.clock,
     postEnvelope: ({ payload }) => receiveEvent(payload),
     intentReplay: {
+      signal,
+      baseline: { camera: header.view.camera, controls },
+      progress(draw) {
+        if (!header.progress) {
+          return draw;
+        }
+        const decision = header.progress[nextProgress++];
+        if (decision === undefined) {
+          mismatch ??= new Error('Paint replay made an unexpected stroke progress decision.');
+          throw mismatch;
+        }
+        return decision;
+      },
       idle: {
         setTimeout(run) {
           const id = ++nextIdle;
@@ -142,6 +178,7 @@ export async function replayPaintIntents(
 
     let inputs = 0;
     for (const entry of schedule) {
+      signal.throwIfAborted();
       await timeline.advanceTo(entry.atUs);
       switch (entry.kind) {
         case 'input':
@@ -150,17 +187,17 @@ export async function replayPaintIntents(
           break;
         case 'dispatch': {
           const fence = fences.get(entry.seq)!;
-          await wait(fence.arrived.promise, `dispatch ${entry.seq}`);
+          await wait(fence.arrived.promise);
           fence.permit.resolve();
           break;
         }
         case 'complete':
-          await wait(fences.get(entry.seq)!.complete.promise, `completion ${entry.seq}`);
+          await wait(fences.get(entry.seq)!.complete.promise);
           break;
         case 'stroke-idle': {
           const timer = idleTimers.get(entry.timer) ?? makeIdleTimer();
           idleTimers.set(entry.timer, timer);
-          const run = await wait(timer.promise, `stroke idle timer ${entry.timer}`);
+          const run = await wait(timer.promise);
           if (idleTimers.delete(entry.timer)) {
             run();
           }
@@ -178,6 +215,9 @@ export async function replayPaintIntents(
     if (nextIdleElapsed !== header.idleElapsedMs.length) {
       throw new Error('Paint replay did not consume all recorded stroke idle ticks.');
     }
+    if (header.progress && nextProgress !== header.progress.length) {
+      throw new Error('Paint replay did not consume all recorded stroke progress decisions.');
+    }
     const { hashes: tiles } = await probe({ kind: 'layer-tile-hashes' });
     const presented = options.presented && (await probe({ kind: 'presented-pixels', rect: options.presented })).pixels;
     const document = options.document && await exchange(
@@ -187,14 +227,17 @@ export async function replayPaintIntents(
     return {
       documentHash, tiles, inputs,
       ...(presented && { presented }),
-      ...(document && { document: toBase64(new Uint8Array(await document.arrayBuffer())) })
+      ...(document && { document: toBase64(new Uint8Array(await waitForIntentWork(document.arrayBuffer(), signal))) })
     };
   } finally {
     for (const fence of fences.values()) {
       fence.permit.resolve();
     }
     mismatch = undefined;
-    await wait(runtime.terminate(), 'shutdown');
+    const shutdown = runtime.terminate();
+    if (!signal.aborted) {
+      await wait(shutdown);
+    }
   }
 
   function send(command: PaintRuntimeCommand, sequence: number) {
@@ -238,31 +281,52 @@ export async function replayPaintIntents(
     });
     try {
       send(command, sequence);
-      return await wait(result, command.type);
+      return await wait(result);
     } finally {
       eventListener = undefined;
     }
   }
 
-  /** Only the watchdog and asynchronous GPU/I/O use host time. Zero-delay runtime yields keep their tape time. */
-  async function wait<Value>(promise: Promise<Value>, label: string): Promise<Value> {
-    const expiresAt = performance.now() + 15_000;
-    const pending = Symbol();
-    for (;;) {
+  /** Zero-delay runtime yields keep their tape time while GPU and I/O complete on host time. */
+  async function wait<Value>(promise: Promise<Value>): Promise<Value> {
+    let result: Result<Value, unknown> | undefined;
+    void promise.then(
+      (value) => { result = { ok: true, value }; },
+      (error: unknown) => { result = { ok: false, error }; }
+    );
+    while (!result) {
+      signal.throwIfAborted();
       if (mismatch) {
         throw mismatch;
       }
       await timeline.advanceTo(timeline.atUs);
-      const result = await Promise.race([
-        promise,
-        new Promise<typeof pending>((resolve) => setTimeout(resolve, 0, pending))
-      ]);
-      if (result !== pending) {
-        return result as Value;
+      if (!result) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
       }
-      if (performance.now() >= expiresAt) {
-        throw new Error(`Paint intent replay timed out at ${label}.`);
+    }
+    if (!result.ok) {
+      throw result.error;
+    }
+    return result.value;
+  }
+}
+
+/** Shares replay's cancellation and deadline with async work, including runtime debug reads. */
+export async function waitForIntentWork<Value>(work: Value | PromiseLike<Value>, signal: AbortSignal): Promise<Value> {
+  let cancel: (() => void) | undefined;
+  try {
+    const aborted = new Promise<never>((_resolve, reject) => {
+      cancel = () => reject(signal.reason);
+      if (signal.aborted) {
+        cancel();
+      } else {
+        signal.addEventListener('abort', cancel, { once: true });
       }
+    });
+    return await Promise.race([aborted, work]);
+  } finally {
+    if (cancel) {
+      signal.removeEventListener('abort', cancel);
     }
   }
 }

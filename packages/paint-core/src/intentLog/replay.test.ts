@@ -15,30 +15,55 @@ import { createRawProcessor } from '../strokeProcessors';
 import { compressTile } from '../tileCodec';
 import { packTile, TILE_BYTES } from '../tilePixels';
 import { createIntentClock } from './clock';
+import { createIntentCapture } from './capture';
 import { replayPaintIntents } from './replay';
-import { parseIntentTape } from './tape';
+import { maxIntentTapeBytes, parseIntentTape } from './tape';
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('marks a tape incomplete before cloning a payload that exceeds the recording budget', async () => {
+  const { clock } = createIntentClock();
+  const capture = createIntentCapture(clock, { generation: 1, seq: 1 });
+  const chunk = new Blob([new Uint8Array(1024 * 1024)]);
+  const file = new Blob(Array(maxIntentTapeBytes / chunk.size).fill(chunk));
+  const clone = vi.spyOn(globalThis, 'structuredClone');
+  try {
+    capture.admit(2, { type: 'import', file });
+    expect(clone).not.toHaveBeenCalled();
+    capture.stop();
+    await expect(capture.exportTape()).rejects.toThrow('Paint intent capture is incomplete');
+  } finally {
+    clone.mockRestore();
+  }
+});
 
 it('captures normalized v1 ingress and replays identical tile bytes, idle work and replacement seeds twice', async () => {
   // The protocol still checks the canvas brand in Node; the renderer double never calls canvas methods.
   vi.stubGlobal('OffscreenCanvas', class {});
   const makeCanvas = () => new OffscreenCanvas(1, 1);
-  const calls: { seed: number | undefined; samples: number[]; idle: number[] }[] = [];
-  const engine: BrushEngine = ({ layer, seed }) => {
-    const observation = { seed, samples: [] as number[], idle: [] as number[] };
+  const calls: { seed: number | undefined; lod: number; samples: number[]; idle: number[] }[] = [];
+  let executionMs = 0;
+  let sourceRenderer = true;
+  const engine: BrushEngine = ({ layer, seed, lod }) => {
+    const observation = { seed, lod: lod ?? 0, samples: [] as number[], idle: [] as number[] };
+    let previews = 0;
     calls.push(observation);
     return {
-      async add(samples) { observation.samples.push(...samples.map(({ time }) => time)); },
+      async add(samples) {
+        observation.samples.push(...samples.map(({ time }) => time));
+        if (sourceRenderer && samples.length === 16) {
+          executionMs += 20;
+        }
+      },
       async idle(elapsed) {
         observation.idle.push(elapsed);
         return true;
       },
-      preview() {},
+      preview() { previews++; },
       cancel() {},
       async finish() {
         const pixels = new Uint8Array(TILE_BYTES);
-        pixels.set([(seed ?? 0) & 255, observation.samples.reduce((sum, time) => sum + time, 0), observation.idle.length, 255]);
+        pixels.set([(seed ?? 0) & 255, previews, observation.idle.length, 255]);
         return [{ layerId: layer.id, key: '0,0', before: layer.tiles.get('0,0'), after: pixels }];
       }
     };
@@ -46,7 +71,10 @@ it('captures normalized v1 ingress and replays identical tile bytes, idle work a
   const timeline = createIntentClock();
   const modules: PaintModules = {
     document: createDocument,
-    renderer: async () => createRendererDouble(),
+    renderer: async () => createRendererDouble({
+      brushLod: () => sourceRenderer ? 5 : 1,
+      deviceLimits: { maxTextureDimension2D: 8192, maxTextureArrayLayers: 256 }
+    }),
     storage: createMemoryStorage(),
     resources: createBrushResources,
     processors: { raw: createRawProcessor },
@@ -61,6 +89,7 @@ it('captures normalized v1 ingress and replays identical tile bytes, idle work a
   const source = createPaintRuntime(() => {}, () => {}, modules, {
     clock: {
       ...timeline.clock,
+      now: () => timeline.clock.now() + executionMs,
       setTimeout: (run, delay) => timeline.clock.setTimeout(run, delay === 16 ? 19 : delay)
     },
     postEnvelope: ({ payload }) => events.push(payload),
@@ -85,6 +114,7 @@ it('captures normalized v1 ingress and replays identical tile bytes, idle work a
     await next(({ type }) => type === 'ready');
     source.receive(encodePaintInput({ type: 'undo' }, 42, 200));
     source.receive(encodePaintInput({ type: 'undo' }, 41, 1));
+    await probe('start', { kind: 'start-intents' });
     send({ type: 'brush-resources', action: 'put', requestId: 'tip', resource: {
       id: 'tip', width: 2, height: 1, format: 'r8unorm', pixels: new Uint8Array([11, 19])
     } });
@@ -97,7 +127,8 @@ it('captures normalized v1 ingress and replays identical tile bytes, idle work a
 
     send({ type: 'layer', action: { type: 'add' } });
     begin(30);
-    send({ type: 'samples', samples: [sample(31)], predicted: [sample(61)] });
+    const backlog = Array.from({ length: 17 }, (_, index) => sample(31 + index));
+    send({ type: 'samples', samples: backlog, predicted: [sample(61)] });
     send({ type: 'samples', samples: [sample(32)], predicted: [] });
     send({ type: 'replace-stroke', samples: [sample(80)] });
     send({ type: 'replace-stroke', samples: [sample(40), sample(50)] });
@@ -114,16 +145,20 @@ it('captures normalized v1 ingress and replays identical tile bytes, idle work a
     expect(admitted).toEqual(Array.from({ length: seq }, (_, index) => index + 1));
     const tape = parseIntentTape(JSON.parse(JSON.stringify(exported.tape)));
     expect(tape.header.ids).toHaveLength(1);
+    expect(tape.header.deviceLimits?.maxTextureDimension2D).toBe(8192);
+    expect(tape.header.progress).toContain(true);
     expect(Object.values(tape.header.resources).some(({ data }) => data === 'CxM=')).toBe(true);
     const packets = tape.body.flatMap((entry) => entry.kind === 'input' && typeof entry.message === 'object' &&
       entry.message !== null && 'type' in entry.message && entry.message.type === 'samples' ? [entry.seq] : []);
     expect(packets).toHaveLength(2);
     expect(tape.body.filter((entry) => entry.kind === 'dispatch' && packets.includes(entry.seq))).toHaveLength(1);
     const captured = calls.slice();
-    expect(captured.map(({ samples }) => samples)).toEqual([[3], [30, 31, 32], [40, 50]]);
+    expect(captured.map(({ samples }) => samples)).toEqual([[3], [30, ...backlog.map(({ time }) => time), 32], [40, 50]]);
+    expect(captured.map(({ lod }) => lod)).toEqual([5, 5, 5]);
     expect(captured[2]?.seed).toBe(captured[1]?.seed);
     expect(captured[2]?.idle).toEqual([]);
 
+    sourceRenderer = false;
     for (let run = 0; run < 2; run++) {
       const replay = await replayPaintIntents(tape, modules, makeCanvas());
       expect(replay.documentHash).toBe(actual.hash);
@@ -192,6 +227,7 @@ it('restores a nonempty checkpoint with undo history and carries imported and li
     send({ type: 'init', storageName: 'recorded-intent-history', canvas: canvas(), dpr: 1,
       size: { width: 64, height: 64 }, debugBridge: true });
     await vi.waitFor(() => expect(events).toContainEqual({ type: 'ready' }));
+    await probe({ kind: 'start-intents', history: true });
     send({ type: 'undo' });
     const undone = await probe({ kind: 'document-hash' });
     const before = await probe({ kind: 'export-intents' });
@@ -202,6 +238,7 @@ it('restores a nonempty checkpoint with undo history and carries imported and li
     expect(before.tape.header.view.camera).toEqual(camera);
     expect((await replayPaintIntents(before.tape, modules, canvas())).documentHash).toBe(undone.hash);
 
+    await probe({ kind: 'start-intents' });
     send({ type: 'import', file: imported });
     send({ type: 'live-apply', state: {
       layers: [{ id: layerId, name: 'Layer 1', visible: true, opacity: 1, blend: 'normal' }],
@@ -215,9 +252,69 @@ it('restores a nonempty checkpoint with undo history and carries imported and li
     }
     expect(after.tape.body.some((entry) => entry.kind === 'input' &&
       typeof entry.message === 'object' && entry.message !== null && 'state' in entry.message)).toBe(true);
-    expect(Object.keys(after.tape.header.resources).length).toBeGreaterThanOrEqual(4);
+    expect(after.tape.header.history).toEqual({ $paint: 'undefined' });
+    expect(Object.keys(after.tape.header.resources).length).toBeGreaterThanOrEqual(3);
     expect((await replayPaintIntents(after.tape, modules, canvas())).documentHash).toBe(undone.hash);
   } finally {
+    await runtime.terminate();
+  }
+});
+
+it('saves and disposes the live drawing while replay is opening its own renderer', async () => {
+  vi.stubGlobal('OffscreenCanvas', class {});
+  const canvas = () => new OffscreenCanvas(1, 1);
+  const liveRenderer = createRendererDouble();
+  const isolatedRenderer = createRendererDouble();
+  let releaseRenderer!: () => void;
+  const pendingRenderer = new Promise<void>((resolve) => { releaseRenderer = resolve; });
+  const renderer = vi.fn(async () => liveRenderer).mockImplementationOnce(async () => liveRenderer)
+    .mockImplementationOnce(async () => {
+      await pendingRenderer;
+      return isolatedRenderer;
+    });
+  const modules: PaintModules = {
+    document: createDocument, resources: createBrushResources, storage: createMemoryStorage(), renderer,
+    features: [], edits: [], processors: {}, engines: {}, selectProcessor: () => 'none', selectEngine: () => 'none'
+  };
+  const traffic: PaintConnectionEvent[] = [];
+  const runtime = createPaintRuntime(() => {}, () => {}, modules, { postEnvelope: ({ payload }) => traffic.push(payload) });
+  let seq = 0;
+  const send = (command: PaintRuntimeCommand) => runtime.receive(encodePaintInput(command, 15, ++seq));
+  const probe = (requestId: string, probe: Extract<PaintRuntimeCommand, { type: 'debug-probe' }>['probe']) =>
+    send({ type: 'debug-probe', requestId, probe });
+  try {
+    send({ type: 'init', canvas: canvas(), size: { width: 64, height: 64 }, dpr: 1, debugBridge: true });
+    // Commands in the same ingress turn after start must be in the tape, including an inline view.
+    probe('start', { kind: 'start-intents' });
+    send({ type: 'view', camera: { ...defaultCamera(), x: 64 }, size: { width: 64, height: 64 }, dpr: 1 });
+    send({ type: 'layer', action: { type: 'add' } });
+    probe('export', { kind: 'export-intents' });
+    const tape = await vi.waitFor(() => {
+      const exported = traffic.find((event) => event.type === 'debug-probed' && event.requestId === 'export');
+      if (exported?.type !== 'debug-probed' || !exported.result.ok || exported.result.value.kind !== 'export-intents') {
+        throw new Error('The source tape is unavailable.');
+      }
+      return exported.result.value.tape;
+    });
+    expect(tape.header.view.camera.x).toBe(0);
+    expect(tape.body).toContainEqual(expect.objectContaining({
+      kind: 'input', message: expect.objectContaining({ type: 'view', camera: expect.objectContaining({ x: 64 }) })
+    }));
+
+    probe('replay', { kind: 'replay-intents', tape });
+    await vi.waitFor(() => expect(renderer).toHaveBeenCalledTimes(2));
+    send({ type: 'checkpoint' });
+    await vi.waitFor(() => expect(traffic).toContainEqual({ type: 'checkpointed' }));
+    send({ type: 'dispose' });
+    await vi.waitFor(() => expect(traffic).toContainEqual({ type: 'disposed' }));
+    expect(liveRenderer.destroy).toHaveBeenCalledOnce();
+    releaseRenderer();
+    await vi.waitFor(() => expect(isolatedRenderer.destroy).toHaveBeenCalledOnce());
+    expect(traffic).not.toContainEqual(expect.objectContaining({
+      type: 'debug-probed', requestId: 'replay', result: expect.objectContaining({ ok: true })
+    }));
+  } finally {
+    releaseRenderer();
     await runtime.terminate();
   }
 });

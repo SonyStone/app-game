@@ -190,7 +190,8 @@ export function createPaintEngine(options: {
         rpc.request(
           probe.kind === 'settle' ? 'settle' : 'probe',
           (requestId) => post({ type: 'debug-probe', requestId, probe }),
-          { signal, ...(probe.kind === 'replay-intents' || probe.kind === 'export-intents' ? { timeoutMs: 110_000 } : {}) }
+          { signal, ...(probe.kind === 'replay-intents' || probe.kind === 'start-intents' ||
+            probe.kind === 'export-intents' ? { timeoutMs: 110_000 } : {}) }
         )
     }
   };
@@ -324,7 +325,7 @@ export type PaintEngine = ReturnType<typeof createPaintEngine>;
 /** Diagnostics hooks for one connection owner, including mode changes and native transport errors. */
 export type EngineDebugObserver = {
   command: (command: EngineCommand | ({ type: 'init'; generation?: number } & EngineInit)) => void;
-  event: (event: PaintConnectionEvent) => void;
+  event: (event: PaintConnectionEvent, generation?: number) => void;
   error: (error: PaintError) => void;
 };
 

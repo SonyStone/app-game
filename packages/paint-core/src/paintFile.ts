@@ -16,7 +16,8 @@ import { packTile, TILE_BYTES, unpackTile, type TileData } from './tilePixels';
  */
 export async function writePaintFile(
   snapshot: SavedDocument,
-  read: (data: TileData) => Promise<Uint8Array>
+  read: (data: TileData) => Promise<Uint8Array>,
+  maxBytes = Infinity
 ): Promise<Blob> {
   const version = snapshot.version === 6 ? 7 : snapshot.version === 5 ? 6 : 5;
   const magic = version === 7 ? MAGIC_V7 : version === 6 ? MAGIC_V6 : MAGIC_V5;
@@ -34,6 +35,9 @@ export async function writePaintFile(
       if (entry === undefined) {
         const packed = await read(tile.pixels);
         const stored = await compressTile(packed);
+        if (offset + stored.byteLength > maxBytes) {
+          throw new Error('The portable drawing exceeds the export budget.');
+        }
         entry = index.length;
         entries.set(identity, entry);
         index.push({ offset, length: stored.byteLength, byteLength: packed.byteLength });
@@ -61,6 +65,9 @@ export async function writePaintFile(
   const header = new TextEncoder().encode(JSON.stringify({ ...snapshot, version, layers, tiles: index }));
   if (header.byteLength > MAX_HEADER) {
     throw new Error('Drawing metadata is too large to export.');
+  }
+  if (offset + header.byteLength + TRAILER_BYTES > maxBytes) {
+    throw new Error('The portable drawing exceeds the export budget.');
   }
 
   const trailer = new Uint8Array(TRAILER_BYTES);
