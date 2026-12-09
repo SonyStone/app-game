@@ -1,4 +1,4 @@
-import { commandBatch } from '@app-game/abr-paint/gpu/commandBatch';
+import { commandBatch } from '@app-game/paint-gpu/commandBatch';
 import { d, type TgpuRoot } from 'typegpu';
 import type { Camera, ViewSize } from '../camera';
 import type { LayerMask } from '../layerMask';

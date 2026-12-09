@@ -1,7 +1,7 @@
 import { createAbrStamps, type AbrRasterSettings, type AbrTile } from '@app-game/abr-paint/gpu/abrStamps';
 import { expandToRasterGrid } from '@app-game/abr-paint/gpu/brushBatchSize';
 import { createCanvasPickup, type PickupRegion } from '@app-game/abr-paint/gpu/canvasPickup';
-import { commandBatch } from '@app-game/abr-paint/gpu/commandBatch';
+import { commandBatch } from '@app-game/paint-gpu/commandBatch';
 import { createAbrRetouch } from '@app-game/abr-paint/gpu/retouch';
 import { createSmudgeDepositBatch, planSmudgeDeposits } from '@app-game/abr-paint/gpu/smudgeDepositBatch';
 import { directStampBounds, stampBounds } from '@app-game/abr-paint/gpu/stampBounds';

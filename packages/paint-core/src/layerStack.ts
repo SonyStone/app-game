@@ -523,12 +523,12 @@ export function fadePixels(
   return out;
 }
 
-/** `decodePremultiplied` of `@app-game/abr-brush/effects`, in place: premultiplied sRGB to linear light. */
+/** `decodePremultiplied` of `@app-game/paint-gpu/colorMixing`, in place: premultiplied sRGB to linear light. */
 function decode(pixel: number[]) {
   transfer(pixel, (value) => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4));
 }
 
-/** `encodePremultiplied` of `@app-game/abr-brush/effects`, in place: premultiplied linear light to sRGB. */
+/** `encodePremultiplied` of `@app-game/paint-gpu/colorMixing`, in place: premultiplied linear light to sRGB. */
 function encode(pixel: number[]) {
   transfer(pixel, (value) => (value <= 0.0031308 ? value * 12.92 : 1.055 * value ** (1 / 2.4) - 0.055));
 }

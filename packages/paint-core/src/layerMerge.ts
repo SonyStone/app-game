@@ -5,7 +5,7 @@ import { TILE_BYTES, packTile, unpackTile, type TileData } from './tilePixels';
 
 /**
  * Composites one tile of an upper layer onto the same tile of the layer below, as the display does
- * (`@app-game/abr-paint/gpu/layerComposite`): the upper layer's `blend` and `opacity` apply, the lower layer's pixels
+ * (`@app-game/paint-gpu/layerComposite`): the upper layer's `blend` and `opacity` apply, the lower layer's pixels
  * are the base on their own. Tiles are premultiplied sRGB RGBA8, `undefined` when absent. Returns the merged tile, or
  * `undefined` when it is fully transparent. Keep the math in step with the shader; the `layer-merge` GPU verification
  * compares the display before and after a merge.
@@ -191,7 +191,7 @@ export function blendChannel(cb: number, cs: number, mode: number) {
   return cs;
 }
 
-/** `decodePremultiplied` from `@app-game/abr-brush/effects`: premultiplied sRGB to premultiplied linear light. */
+/** `decodePremultiplied` from `@app-game/paint-gpu/colorMixing`: premultiplied sRGB to premultiplied linear light. */
 function decodePremultiplied([r, g, b, a]: Rgba): Rgba {
   if (a <= 0) {
     return [0, 0, 0, 0];
@@ -200,7 +200,7 @@ function decodePremultiplied([r, g, b, a]: Rgba): Rgba {
   return [decodeChannel(clamp01(r / a)) * a, decodeChannel(clamp01(g / a)) * a, decodeChannel(clamp01(b / a)) * a, a];
 }
 
-/** `encodePremultiplied` from `@app-game/abr-brush/effects`: premultiplied linear light back to premultiplied sRGB. */
+/** `encodePremultiplied` from `@app-game/paint-gpu/colorMixing`: premultiplied linear light back to premultiplied sRGB. */
 function encodePremultiplied([r, g, b, a]: Rgba): Rgba {
   if (a <= 0) {
     return [0, 0, 0, 0];
@@ -213,7 +213,7 @@ function clamp01(value: number) {
   return Math.min(1, Math.max(0, value));
 }
 
-/** sRGB transfer function, as in `@app-game/abr-brush/effects`. */
+/** sRGB transfer function, as in `@app-game/paint-gpu/colorMixing`. */
 function decodeChannel(value: number) {
   return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
 }

@@ -1,5 +1,5 @@
-import { commandBatch } from '@app-game/abr-paint/gpu/commandBatch';
-import { commandSlots } from '@app-game/abr-paint/gpu/commandSlots';
+import { commandBatch } from '@app-game/paint-gpu/commandBatch';
+import { commandSlots } from '@app-game/paint-gpu/commandSlots';
 import type { TgpuRoot } from 'typegpu';
 import { attempt, unwrapResult, type Result } from '../asyncResult';
 import type { Layer } from '../document';

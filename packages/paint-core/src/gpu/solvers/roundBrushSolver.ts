@@ -1,4 +1,4 @@
-import { brushLayout, createPaintRoundPipelines, stampLayout, strokeLayout } from '@app-game/abr-paint/gpu/paintRound';
+import { brushLayout, createPaintRoundPipelines, stampLayout, strokeLayout } from '@app-game/paint-gpu/paintRound';
 import { stampBounds } from '@app-game/abr-paint/gpu/stampBounds';
 import { d, type TgpuRoot } from 'typegpu';
 import { brushRgb, dabTiles, TILE_SIZE } from '../../brush';
