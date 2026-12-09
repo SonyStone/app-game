@@ -1,5 +1,5 @@
 import { createBrushResources } from '@app-game/abr-paint/resources';
-import { onTestFinished } from 'vitest';
+import { onTestFinished, vi } from 'vitest';
 import { abrBrush } from '../../src/composition/abrBrushEngine';
 import { createAbrProcessor } from '../../src/composition/abrStrokeProcessor';
 import type { PaintStorage, RendererFactory } from '../../src/composition/contracts';
@@ -14,7 +14,8 @@ import { studioProcessors } from '../../src/strokeProcessors';
 /**
  * Starts the headless runtime with a Studio-like recipe (paged document, stroke processors, the round and ABR engines
  * and the symmetry feature) and a renderer and storage supplied by the test, and records the events it posts. The
- * runtime is terminated when the test ends. `edits` installs document edits, none by default.
+ * runtime is terminated when the test ends. `edits` installs document edits, none by default. Unlike Studio it has no
+ * id allocator, observers or ribbon solver, and `selectEngine` never picks `abr`.
  *
  * `renderer` is either a ready double or a factory that also receives the device-loss callback and renderer options.
  */
@@ -44,9 +45,17 @@ export function startStudioRuntime(options: {
     features: [symmetryFeature],
     edits: options.edits ?? []
   });
-  // Not awaited, so a test that leaves a renderer call pending cannot hold up teardown.
-  onTestFinished(() => {
-    void application.terminate();
+  // Shutdown must finish before the next test arms its timers; a stuck renderer call fails the test instead of
+  // leaking this runtime into the next one. Shutdown errors from partial storage doubles are not the test's subject.
+  onTestFinished(async () => {
+    vi.useRealTimers();
+    const result = await Promise.race([
+      application.terminate(),
+      new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), shutdownLimitMs))
+    ]);
+    if (result === 'timeout') {
+      throw new Error(`The test runtime did not shut down within ${shutdownLimitMs} ms.`);
+    }
   });
 
   return {
@@ -127,3 +136,6 @@ function createEventLog() {
 // Captured at import, before a test installs fake timers, so wait deadlines measure real time.
 const realSetTimeout = globalThis.setTimeout;
 const realClearTimeout = globalThis.clearTimeout;
+
+/** How long teardown waits for `terminate` before failing the finished test. */
+const shutdownLimitMs = 2000;

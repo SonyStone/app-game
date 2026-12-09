@@ -720,9 +720,12 @@ type HeadlessRuntimeOptions = {
 async function createHeadlessRuntimeTarget(options: HeadlessRuntimeOptions = {}): Promise<HeadlessRuntimeHarness> {
   const consoleCapture = attachConsoleCapture();
   let application: ReturnType<typeof createPaintRuntime> | undefined;
+  // Drop the handle before teardown runs so a late `send` cannot move the camera or schedule a frame after dispose.
   const dispose = () => {
     consoleCapture.release();
-    application?.terminate();
+    const disposed = application;
+    application = undefined;
+    disposed?.terminate();
   };
 
   try {
@@ -941,7 +944,7 @@ async function createHeadlessRuntimeTarget(options: HeadlessRuntimeOptions = {})
 
     const runScoped = <Result,>(fn: () => Result): Result => consoleScope.run(consoleCapture.collector, fn);
 
-    const send = (command: PaintCommand) => runScoped(() => application!.send(command));
+    const send = (command: PaintCommand) => runScoped(() => application?.send(command));
 
     const sendProbe = async <Kind extends DebugProbe['kind']>(
       probe: Extract<DebugProbe, { kind: Kind }>
