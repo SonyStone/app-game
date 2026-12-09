@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
 import type { PaintDebugApi } from './paintDebug';
-import { connectPaintDevtools, devtoolsHostPollMs } from './devtoolsConnector';
+import { answerDevtoolsCall, connectPaintDevtools, devtoolsHostPollMs } from './devtoolsConnector';
 
 class FakeSocket extends EventTarget {
   static OPEN = 1;
@@ -9,7 +9,7 @@ class FakeSocket extends EventTarget {
   readyState = 0;
   sent: string[] = [];
 
-  constructor(public url: string) {
+  constructor(public url: string, public protocols?: string | string[]) {
     super();
     sockets.push(this);
     queueMicrotask(() => {
@@ -42,6 +42,8 @@ afterEach(() => {
   const host = window as Window & { paintDevtoolsConnector?: { stop(): void } };
   host.paintDevtoolsConnector?.stop();
   delete window.__paintDebug;
+  sessionStorage.clear();
+  window.location.hash = '';
   sockets.length = 0;
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -80,6 +82,106 @@ it('drops the socket when the debug host is removed', async () => {
   await vi.advanceTimersByTimeAsync(devtoolsHostPollMs);
   expect(sockets[0]!.readyState).toBe(FakeSocket.CLOSED);
   expect(sockets).toHaveLength(1);
+});
+
+it('stores a LAN pairing token from the fragment and offers it as a subprotocol', async () => {
+  vi.stubGlobal('WebSocket', FakeSocket);
+  window.location.hash = '#paint-devtools-pair=abc123';
+  window.__paintDebug = {} as PaintDebugApi;
+  connectPaintDevtools();
+  await flush();
+  expect(sessionStorage.getItem('paint-devtools-pair')).toBe('abc123');
+  expect(window.location.hash).toBe('');
+  expect(sockets[0]!.protocols).toEqual(['paint-devtools-pair.abc123']);
+});
+
+it('does not reset reconnect backoff until the tab is registered', async () => {
+  vi.useFakeTimers();
+  const created: ManualSocket[] = [];
+
+  class ManualSocket extends EventTarget {
+    static OPEN = 1;
+    static CLOSED = 3;
+    readyState = 0;
+    sent: string[] = [];
+
+    constructor(public url: string) {
+      super();
+      created.push(this);
+    }
+
+    send(data: string) {
+      this.sent.push(data);
+    }
+
+    close() {
+      this.readyState = ManualSocket.CLOSED;
+      this.dispatchEvent(new Event('close'));
+    }
+  }
+
+  vi.stubGlobal('WebSocket', ManualSocket);
+  window.__paintDebug = {} as PaintDebugApi;
+  connectPaintDevtools();
+  await flush();
+  expect(created).toHaveLength(1);
+  created[0]!.readyState = ManualSocket.CLOSED;
+  created[0]!.dispatchEvent(new Event('close'));
+  await vi.advanceTimersByTimeAsync(299);
+  expect(created).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(created).toHaveLength(2);
+
+  created[1]!.readyState = ManualSocket.OPEN;
+  created[1]!.dispatchEvent(new Event('open'));
+  await flush();
+  created[1]!.readyState = ManualSocket.CLOSED;
+  created[1]!.dispatchEvent(new Event('close'));
+  await vi.advanceTimersByTimeAsync(599);
+  expect(created).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(created).toHaveLength(3);
+
+  created[2]!.readyState = ManualSocket.OPEN;
+  created[2]!.dispatchEvent(new Event('open'));
+  await flush();
+  created[2]!.dispatchEvent(new MessageEvent('message', {
+    data: JSON.stringify({ type: 'bridge.registered', sessionId: 'x' })
+  }));
+  await flush();
+  created[2]!.readyState = ManualSocket.CLOSED;
+  created[2]!.dispatchEvent(new Event('close'));
+  await vi.advanceTimersByTimeAsync(299);
+  expect(created).toHaveLength(3);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(created).toHaveLength(4);
+});
+
+it('refuses a presented read that exceeds the payload budget before calling the editor', async () => {
+  let read = false;
+  const huge = {
+    getState: () => ({ presented: { width: 5120, height: 4096 } }),
+    readPresentedPixels() {
+      read = true;
+      return { width: 1, height: 1 };
+    }
+  } as unknown as PaintDebugApi;
+  const denied = JSON.parse((await answerDevtoolsCall(huge, {
+    type: 'bridge.call', id: '1', method: 'readPresentedPixels', args: []
+  }))!);
+  expect(denied.ok).toBe(false);
+  expect(denied.error).toMatch(/presented frame/);
+  expect(denied.error).toMatch(/smaller rect/);
+  expect(read).toBe(false);
+
+  const small = {
+    getState: () => ({ presented: { width: 2, height: 2 } }),
+    readPresentedPixels: () => ({ width: 2, height: 2, data: 'aa' })
+  } as unknown as PaintDebugApi;
+  const allowed = JSON.parse((await answerDevtoolsCall(small, {
+    type: 'bridge.call', id: '2', method: 'readPresentedPixels'
+  }))!);
+  expect(allowed.ok).toBe(true);
 });
 
 it('mints a session id when randomUUID is unavailable', async () => {

@@ -14,8 +14,9 @@
  * Frames are newline-delimited JSON. Clients that send LSP Content-Length
  * headers get Content-Length responses. The dev server URL comes from `--url`
  * or `PAINT_DEVTOOLS_URL`, otherwise `http://127.0.0.1:3030`. The bridge token
- * is read from `os.tmpdir()/paint-devtools/<port>.json`, or from
- * `PAINT_DEVTOOLS_TOKEN` when that is set. The client connects from loopback
+ * is read on each connection from `os.tmpdir()/paint-devtools-<uid>/<port>.json`
+ * when that file's url and live pid match, or from `PAINT_DEVTOOLS_TOKEN` when
+ * that is set. The client connects from loopback
  * and sends the token as the `paint-devtools.<token>` subprotocol.
  */
 import { realpathSync } from 'node:fs';

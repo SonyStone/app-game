@@ -119,10 +119,21 @@ export const devtoolsTools = [
     'paint_read_pixels',
     'Reads pixels from the presented canvas, including paper, or from one layer in document coordinates.',
     readPixelsSchema(),
-    (args, invoke) => {
+    async (args, invoke) => {
       assertPixelRect(args);
 
       if (args.source === 'presented') {
+        if (args.rect === undefined) {
+          const state = await invoke('getState');
+          const frame = presentedFrame(state);
+
+          if (!frame) {
+            throw new Error('paint_state did not report the presented frame size, so the whole frame was not read.');
+          }
+
+          assertPixelBudget(frame.width, frame.height, 4, 'presented frame');
+        }
+
         return invoke('readPresentedPixels', args.rect === undefined ? [] : [args.rect]);
       }
 
@@ -255,7 +266,49 @@ function assertPixelRect(args) {
   const height = 'height' in rect ? rect.height : undefined;
   const channels = args.source === 'layer' && args.target === 'mask' ? 1 : 4;
 
-  if (typeof width !== 'number' || typeof height !== 'number' || pixelRectFits(width, height, channels)) {
+  if (typeof width !== 'number' || typeof height !== 'number') {
+    return;
+  }
+
+  assertPixelBudget(width, height, channels, 'rect');
+}
+
+/**
+ * Device-pixel size from `paint_state`. Missing or non-numeric sizes are refused
+ * so a whole-frame read cannot skip the byte budget.
+ *
+ * @param {unknown} state
+ * @returns {{ width: number, height: number } | undefined}
+ */
+function presentedFrame(state) {
+  if (!state || typeof state !== 'object' || !('presented' in state)) {
+    return undefined;
+  }
+
+  const presented = state.presented;
+
+  if (!presented || typeof presented !== 'object') {
+    return undefined;
+  }
+
+  const width = 'width' in presented ? presented.width : undefined;
+  const height = 'height' in presented ? presented.height : undefined;
+
+  if (typeof width !== 'number' || typeof height !== 'number' || !Number.isFinite(width) || !Number.isFinite(height)) {
+    return undefined;
+  }
+
+  return { width, height };
+}
+
+/**
+ * @param {number} width
+ * @param {number} height
+ * @param {number} channels
+ * @param {string} label
+ */
+function assertPixelBudget(width, height, channels, label) {
+  if (pixelRectFits(width, height, channels)) {
     return;
   }
 
@@ -263,7 +316,7 @@ function assertPixelRect(args) {
   const budget = maxPayloadBytes - pixelFrameOverheadBytes;
   const size = Number.isFinite(encoded) ? String(encoded) : 'too many';
   throw new Error(
-    `paint_read_pixels rect ${width}×${height} encodes to about ${size} bytes, above the ${budget}-byte budget. Request a smaller rect.`
+    `paint_read_pixels ${label} ${width}×${height} encodes to about ${size} bytes, above the ${budget}-byte budget. Request a smaller rect.`
   );
 }
 

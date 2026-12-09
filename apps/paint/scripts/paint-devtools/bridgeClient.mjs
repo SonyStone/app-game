@@ -41,7 +41,6 @@ export function devtoolsWebSocketUrl(pageUrl) {
  */
 export function createPaintBridge(options) {
   const WebSocketImpl = options.WebSocket ?? TransportWebSocket;
-  const token = options.token ?? readDevtoolsToken(options.url, options.env ?? process.env);
   const httpUrl = options.url;
   const openTimeoutMs = options.openTimeoutMs ?? 5_000;
   /** @type {WebSocket | undefined} */
@@ -103,6 +102,14 @@ export function createPaintBridge(options) {
       return opening;
     }
 
+    let token;
+
+    try {
+      token = resolveToken();
+    } catch {
+      return Promise.reject(new Error(devServerUnreachable(httpUrl)));
+    }
+
     opening = new Promise((resolve, reject) => {
       let settled = false;
       /** @type {WebSocket} */
@@ -158,6 +165,14 @@ export function createPaintBridge(options) {
     });
 
     return opening;
+  }
+
+  function resolveToken() {
+    if (typeof options.token === 'string' && options.token.length > 0) {
+      return options.token;
+    }
+
+    return readDevtoolsToken(options.url, options.env ?? process.env);
   }
 
   /** @param {MessageEvent} event */

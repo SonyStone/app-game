@@ -133,19 +133,35 @@ export function parseErrorResponse() {
 }
 
 /**
- * Validates `initialize` before the session is marked ready. A missing version
- * is an error. An unsupported version negotiates to the latest supported one.
+ * Validates `initialize` before the session is marked ready. Requires
+ * `protocolVersion`, a `capabilities` object, and `clientInfo` with string
+ * `name` and `version`. An unsupported version negotiates to the latest
+ * supported one.
  *
  * @param {unknown} params
  * @returns {{ error: string } | { result: Record<string, unknown> }}
  */
 function negotiateInitialize(params) {
   if (!params || typeof params !== 'object' || Array.isArray(params)) {
-    return { error: 'initialize params must be an object with protocolVersion.' };
+    return { error: 'initialize params must be an object with protocolVersion, capabilities, and clientInfo.' };
   }
 
   if (!('protocolVersion' in params) || typeof params.protocolVersion !== 'string' || !params.protocolVersion) {
     return { error: 'initialize params.protocolVersion must be a string.' };
+  }
+
+  if (!('capabilities' in params) || !isJsonObject(params.capabilities)) {
+    return { error: 'initialize params.capabilities must be an object.' };
+  }
+
+  if (!('clientInfo' in params) || !isJsonObject(params.clientInfo)) {
+    return { error: 'initialize params.clientInfo must be an object with name and version strings.' };
+  }
+
+  const info = params.clientInfo;
+
+  if (typeof info.name !== 'string' || !info.name || typeof info.version !== 'string' || !info.version) {
+    return { error: 'initialize params.clientInfo name and version must be strings.' };
   }
 
   const requested = params.protocolVersion;
@@ -193,13 +209,37 @@ function readRequest(message) {
     return { notification: true, method: record.method, params: record.params };
   }
 
-  const id = record.id;
+  const id = requestId(record.id);
 
-  if (id !== null && typeof id !== 'string' && typeof id !== 'number') {
-    return { error: 'id must be a string, number, or null.', code: invalidRequest, id: null };
+  if (!id) {
+    return { error: 'id must be a string or an integer.', code: invalidRequest, id: null };
   }
 
-  return { id, method: record.method, params: record.params };
+  return { id: id.value, method: record.method, params: record.params };
+}
+
+/**
+ * JSON-RPC request ids are strings or integers. `null`, fractions, and other
+ * JSON types are rejected so they are not echoed into a response.
+ *
+ * @param {unknown} value
+ * @returns {{ value: string | number } | undefined}
+ */
+function requestId(value) {
+  if (typeof value === 'string') {
+    return { value };
+  }
+
+  if (typeof value === 'number' && Number.isInteger(value)) {
+    return { value };
+  }
+
+  return undefined;
+}
+
+/** @param {unknown} value */
+function isJsonObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
 /** @param {Record<string, unknown>} record */
@@ -208,8 +248,7 @@ function idOf(record) {
     return null;
   }
 
-  const id = record.id;
-  return id === null || typeof id === 'string' || typeof id === 'number' ? id : null;
+  return requestId(record.id)?.value ?? null;
 }
 
 /** @param {string | number | null} id @param {unknown} result */
