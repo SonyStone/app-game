@@ -4,8 +4,7 @@ import { z } from 'zod';
 /** Identifies the state a property handle reads and edits. A scoped handle keeps its target for its lifetime. */
 export type PropertyScope =
   | { readonly kind: 'session' }
-  | { readonly kind: 'layerId'; readonly layerId: string }
-  | { readonly kind: 'host'; readonly hostId: string };
+  | { readonly kind: 'layerId'; readonly layerId: string };
 
 /** JSON values that can be included in a property descriptor. */
 export type PropertyValue =
@@ -23,9 +22,7 @@ export type PropertyUiHints = {
   readonly unit?: string;
   readonly min?: number;
   readonly max?: number;
-  readonly step?: number;
   readonly curve?: 'linear' | 'log';
-  readonly levels?: readonly { readonly value: number; readonly label: string }[];
   readonly format?: 'integer' | 'percent' | 'degrees';
 };
 
@@ -57,8 +54,7 @@ export type PropertyDefinition<
     /** Invoked only by the operator after validation and its availability check. */
     readonly apply: (owners: Owners, value: z.output<Schema>, target: Scope) => unknown;
   };
-  readonly ui?: Omit<PropertyUiHints, 'min' | 'max'> & {
-    readonly min?: number | ((owners: Owners, target: Scope) => number);
+  readonly ui?: Omit<PropertyUiHints, 'max'> & {
     readonly max?: number | ((owners: Owners, target: Scope) => number);
   };
 };
@@ -84,7 +80,7 @@ export type PropertyHandle<Value extends PropertyValue> = {
   readonly describe: () => PropertyDescriptor;
 };
 
-/** Binds a property on lookup under the caller's Solid owner, capturing the layer or host target if present. */
+/** Creates the reactive handle under the caller's Solid owner and captures its target for its lifetime. */
 export function bindProperty<
   Key extends string,
   Scope extends PropertyScope,
@@ -103,16 +99,14 @@ export function bindProperty<
       return undefined;
     }
 
-    const { min, max, ...hints } = definition.ui;
-    const minimum = typeof min === 'function' ? min(owners, scope) : min;
+    const { max, ...hints } = definition.ui;
     const maximum = typeof max === 'function' ? max(owners, scope) : max;
-    if (previous && previous.min === minimum && previous.max === maximum) {
+    if (previous && previous.max === maximum) {
       return previous;
     }
 
     return {
       ...hints,
-      ...(minimum !== undefined ? { min: minimum } : {}),
       ...(maximum !== undefined ? { max: maximum } : {})
     };
   });

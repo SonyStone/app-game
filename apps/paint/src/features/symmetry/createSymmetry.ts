@@ -25,28 +25,39 @@ export function createSymmetry(options: {
     symmetry,
     update,
     setMode,
-    /** Enables the last active mode at the view center, or turns the current mode off. */
+    /** Enables the remembered mode at the view center, or remembers the current mode and turns it off. */
     toggle(viewCenter: Point): boolean {
-      return setMode(latest(symmetry).mode === 'off' ? lastEnabledMode : 'off', viewCenter);
+      const mode = latest(symmetry).mode;
+      if (mode !== 'off' && latest(options.canUpdate)) {
+        lastEnabledMode = mode;
+      }
+
+      return setMode(mode === 'off' ? lastEnabledMode : 'off', viewCenter);
     }
   };
 
-  /** Changes modes, centering on enable and adapting the segment count to Mandala's supported range. */
+  /** Changes modes, recenters when currently off, and remembers accepted non-off selections. */
   function setMode(mode: PaintSymmetry['mode'], viewCenter: Point): boolean {
     const current = latest(symmetry);
-    const center = current.mode === 'off' && mode !== 'off' ? viewCenter : current;
-    return update({
+    const center = current.mode === 'off' ? viewCenter : current;
+    const accepted = update({
       ...current,
       x: center.x,
       y: center.y,
       mode,
       segments: mode === 'mandala' ? Math.max(3, Math.min(10, current.segments)) : current.segments
     });
+
+    if (accepted && mode !== 'off') {
+      lastEnabledMode = mode;
+    }
+
+    return accepted;
   }
 
   /**
    * Validates and saves settings with the document without creating an undo step. Returns false when document
-   * commands are suspended, leaving the guide and last enabled mode alone.
+   * commands are suspended. Only mode selection and toggling change the remembered mode.
    */
   function update(settings: PaintSymmetry): boolean {
     if (!latest(options.canUpdate)) {
@@ -54,11 +65,6 @@ export function createSymmetry(options: {
     }
 
     const command = symmetryFeature.command(settings);
-    const enabledMode = command.command.mode === 'off' ? latest(symmetry).mode : command.command.mode;
-    if (enabledMode !== 'off') {
-      lastEnabledMode = enabledMode;
-    }
-
     setSymmetry(command.command);
     options.send(command);
     return true;

@@ -35,7 +35,8 @@ export type PaintPropertyOwners = {
   canUpdateSymmetry: () => boolean;
 };
 
-const paintPropertyScope = { kind: 'session' } as const;
+/** Target shared by the session property handles and their operators. */
+export const paintPropertyScope = { kind: 'session' } as const;
 
 type PaintPropertyDefinition<Key extends string, Schema extends z.ZodType<PropertyValue>> = PropertyDefinition<
   Key,
@@ -128,7 +129,7 @@ export const paintPropertyDefinitions = {
     scope: 'session',
     schema: symmetryModeSchema,
     read: (s) => s.symmetry.symmetry().mode,
-    available: (s) => s.canUpdateSymmetry(),
+    available: (s, _scope) => s.canUpdateSymmetry(),
     write: {
       operator: 'symmetry.setMode',
       params: (mode) => ({ mode }),

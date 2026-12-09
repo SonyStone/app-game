@@ -19,6 +19,7 @@ import type { PaintError } from '../../shared/errors';
 import type { PaintTool } from '../brush';
 import type { ExecutionMode, PaintEngine } from '../engine';
 import type { DispatchResult, OperatorDescriptor, OperatorDispatcher } from '../operators';
+import type { createPaintProperties, PropertyDescriptor } from '../properties';
 import type { InputRecording } from '../recording';
 import { dispatchRecording } from './dispatchRecording';
 import type { createPaintTrace, PaintTrace, PaintTraceError } from './paintTrace';
@@ -82,6 +83,8 @@ export type PaintDebugApi = {
   executionMode(): ExecutionMode;
   /** Lists all registered operators (session and host-extended) with live enabled flags. */
   listOperators(): OperatorDescriptor[];
+  /** Lists the session's properties with their current values, schemas and write policies. */
+  listProperties(): PropertyDescriptor[];
   /** Dispatches an operator by id with optional params and resolves to its cloneable outcome. */
   dispatch(id: string, params?: unknown): Promise<PaintDebugDispatchResult>;
 };
@@ -107,7 +110,7 @@ export type PaintDebugState = {
   canUndo: boolean;
   canRedo: boolean;
   tool: PaintTool;
-  brush: { id: string; name?: string; size: number; color: string };
+  brush: { id: string; name?: string; size: number; opacity?: number; color: string };
   camera: Camera;
   /** Primary canvas size in CSS pixels. */
   canvas: ViewSize;
@@ -167,9 +170,11 @@ export function installPaintDebug(
     brush: () => PaintDebugState['brush'];
     error: () => PaintError | undefined;
     operators: Pick<OperatorDispatcher<never>, 'list' | 'dispatch'>;
+    /** Session registry used for property descriptors and brush opacity in snapshots. */
+    properties?: Pick<ReturnType<typeof createPaintProperties>, 'describe' | 'get'>;
   }
 ) {
-  const { engine } = session;
+  const { engine, properties } = session;
   const debug = engine.debug;
   if (!debug) {
     throw new Error('Paint debug needs an observed editor connection.');
@@ -273,6 +278,13 @@ export function installPaintDebug(
     },
     executionMode: () => untrack(engine.mode),
     listOperators: () => structuredClone(untrack(() => session.operators.list())),
+    listProperties() {
+      if (!properties) {
+        throw new Error('The Paint property registry is not installed.');
+      }
+
+      return structuredClone(untrack(properties.describe));
+    },
     async dispatch(id, params) {
       const outcome = await untrack(() => session.operators.dispatch(id, params, { source: 'debug' }));
       if (outcome.status === 'ok') {
@@ -330,6 +342,8 @@ export function installPaintDebug(
       const document = engine.state();
       const error = session.error();
       const surface = session.canvas();
+      const brush = session.brush();
+      const opacity = properties?.get('brush.opacity').read();
       return {
         revision: document.revision,
         layers: document.nodes.map(({ id, name, kind, visible, opacity, blend, mask }) => ({
@@ -342,7 +356,7 @@ export function installPaintDebug(
         canUndo: document.canUndo,
         canRedo: document.canRedo,
         tool: session.tool(),
-        brush: session.brush(),
+        brush: opacity === undefined ? brush : { ...brush, opacity },
         camera: { ...session.camera() },
         canvas: { ...session.size() },
         presented: { width: surface?.width ?? 0, height: surface?.height ?? 0 },

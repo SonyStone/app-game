@@ -82,6 +82,12 @@ export const devtoolsTools = [
     (_args, invoke) => invoke('listOperators')
   ),
   tool(
+    'paint_properties',
+    'Lists registered properties with their live values, schemas, availability, and write policies.',
+    z.strictObject({}),
+    (_args, invoke) => invoke('listProperties')
+  ),
+  tool(
     'paint_dispatch',
     'Runs an operator by id. Pass params when that operator takes an argument object.',
     z.strictObject({

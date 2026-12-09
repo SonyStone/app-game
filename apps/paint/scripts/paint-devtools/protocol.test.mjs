@@ -47,6 +47,7 @@ test('initialize, tools/list, and ping', async () => {
   assert.deepEqual(names, [
     'paint_state',
     'paint_list_operators',
+    'paint_properties',
     'paint_dispatch',
     'paint_wait_settled',
     'paint_document_hash',
@@ -102,6 +103,7 @@ test('routes supported queries and faults to the selected tab and validates capt
   const rect = { x: 15, y: 20, width: 6, height: 7 };
   for (const [tool, method, args, forwarded] of [
     ['sessions', 'sessions', {}, []],
+    ['properties', 'listProperties', {}, []],
     ['telemetry', 'getTelemetry', {}, []],
     ['layer_tile_hashes', 'getLayerTileHashes', {}, []],
     ['read_composed', 'readComposedPixels', { rect }, [rect]],
