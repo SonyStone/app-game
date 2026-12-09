@@ -56,14 +56,12 @@ describe('createDocumentLayers', () => {
     expect(sketch).toMatchObject({ type: 'raster', visible: false, opacity: 100, blend: 'normal' });
     expect(ink?.locks?.alpha).toBe(true);
     expect(shadows?.clipping).toBe(true);
-    expect(flat).toMatchObject({
-      clipping: false,
-      locks: { alpha: false }
-    });
-    expect(flat?.fill).toBeUndefined();
-    expect(flat?.blendIf).toBeUndefined();
-    expect(flat?.colorTag).toBeUndefined();
-    expect(flat?.reference).toBeUndefined();
+    expect(flat?.clipping).toBe(false);
+    // Only the alpha lock exists in the engine: Lab-only lock kinds and fields must be absent, not false.
+    expect(flat?.locks).toStrictEqual({ alpha: false });
+    for (const key of ['fill', 'blendIf', 'colorTag', 'reference'] as const) {
+      expect(flat, key).not.toHaveProperty(key);
+    }
     expect(model.layers().every((node) => node.children === undefined && node.mask === undefined)).toBe(true);
   });
 
@@ -82,10 +80,9 @@ describe('createDocumentLayers', () => {
       clipping: true,
       dropZones: ['before', 'after', 'into', 'clip']
     });
-    expect(model.capabilities.fill).toBeFalsy();
-    expect(model.capabilities.blendIf).toBeFalsy();
-    expect(model.capabilities.colorTags).toBeFalsy();
-    expect(model.capabilities.reference).toBeFalsy();
+    for (const key of ['fill', 'blendIf', 'colorTags', 'reference'] as const) {
+      expect(model.capabilities, key).not.toHaveProperty(key);
+    }
     // Folders that blend but are no layers otherwise, masks, and several layers selected for grouping and deleting.
     expect(model.groups).toMatchObject({ blendOnly: true });
     expect(model.selection).toBeDefined();
