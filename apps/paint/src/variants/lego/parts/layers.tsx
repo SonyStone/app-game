@@ -1,4 +1,4 @@
-import { createMemo, merge, onSettled, Show } from 'solid-js';
+import { createMemo, createSignal, merge, onSettled, Show } from 'solid-js';
 import {
   blendModeLabel,
   BlendModePicker,
@@ -168,9 +168,13 @@ export const layerParts = [
     icon: 'gradient',
     defaultSpan: { columns: 3, rows: 1 },
     needs: (s, f) => {
+      // While the list is open, the layer it was opened for stays the one shown and edited, whatever is selected.
+      const [opened, setOpened] = createSignal<string>();
       // A folder shows its layers as they are: it shows Normal here and takes no blend mode.
-      const active = createMemo(() => s.layers.state().layers.find((layer) => layer.id === s.layers.state().activeId));
-      const mode = createMemo(() => active()?.blend ?? 'normal');
+      const target = createMemo(() =>
+        s.layers.state().layers.find((layer) => layer.id === (opened() ?? s.layers.state().activeId))
+      );
+      const mode = createMemo(() => target()?.blend ?? 'normal');
       const linear = createMemo(() => s.layers.state().linearBlending);
       return {
         get mode() {
@@ -182,9 +186,10 @@ export const layerParts = [
         get compact() {
           return !fits(blendModeLabel(mode()), blendStyle, f.width - blendChrome);
         },
-        // A pick is one event, so the layer it lands on is the one shown as it is made.
+        onOpenChange: (open: boolean) => setOpened(open ? s.layers.state().activeId : undefined),
+        // A pick lands on the layer the list was opened for, which is the one it showed.
         onChange: f.command((blend: Parameters<typeof BlendModePicker>[0]['mode']) => {
-          const layer = active();
+          const layer = target();
           if (layer) {
             dispatchPropertyWrite(s.operators, s.properties.layer(layer.id).blend, blend, 'part');
           }
@@ -249,40 +254,49 @@ function BlendRings() {
 }
 
 /**
- * The active node's name as a field: committed on Enter or blur, a blank name restoring the old one. An edit stays on
- * the node the field was focused on, if the selection moves before it is committed.
+ * The active node's name as a field: committed on Enter or blur, a blank name restoring the old one, and Escape
+ * abandoning the edit. The field stays on the node it was focused on, with the draft, if the selection moves before
+ * the edit is committed.
  */
 function ActiveLayerName(props: {
   state: DocumentState;
   class?: string;
   onRename: (id: string, name: string) => void;
 }) {
-  const active = () => props.state.nodes.find((node) => node.id === props.state.activeId)!;
-  let focusedId: string | undefined;
+  /** The node the field was focused on, while it has the keyboard. */
+  const [focusedId, setFocusedId] = createSignal<string>();
+  const target = () =>
+    props.state.nodes.find((node) => node.id === (focusedId() ?? props.state.activeId)) ??
+    props.state.nodes.find((node) => node.id === props.state.activeId)!;
+  // A memo, so that the draft is written over only when the name changes, not when the document does.
+  const name = createMemo(() => target().name);
 
   return (
     <input
       class={props.class}
       aria-label="Layer name"
       maxlength={64}
-      value={active().name}
-      onFocus={() => (focusedId = active().id)}
+      value={name()}
+      onFocus={() => setFocusedId(props.state.activeId)}
       onChange={(event) => {
-        const target = props.state.nodes.find((node) => node.id === (focusedId ?? active().id));
-        const name = event.currentTarget.value.trim();
-        if (!target || !name) {
+        const node = target();
+        const next = event.currentTarget.value.trim();
+        if (!next) {
           // A blank name would leave the layer unlabelled in the list.
-          event.currentTarget.value = active().name;
+          event.currentTarget.value = node.name;
           return;
         }
 
-        if (name !== target.name) {
-          props.onRename(target.id, name);
+        if (next !== node.name) {
+          props.onRename(node.id, next);
         }
       }}
-      onBlur={() => (focusedId = undefined)}
+      onBlur={() => setFocusedId(undefined)}
       onKeyDown={(event) => {
         if (event.key === 'Enter') {
+          event.currentTarget.blur();
+        } else if (event.key === 'Escape') {
+          event.currentTarget.value = target().name;
           event.currentTarget.blur();
         }
       }}

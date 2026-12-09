@@ -495,6 +495,8 @@ function ValueControl(
     tap: (press) => {
       props.onCommit();
       if (fromChip) {
+        // The typed value belongs to the target the keypad opens on, not to the one selected when it is confirmed.
+        props.onStart();
         setEntry(press.target);
       }
     }
@@ -517,8 +519,11 @@ function ValueControl(
 
   const enter = (value: number) => {
     setEntry(undefined);
-    props.onStart();
     props.onNumberCommit(value);
+  };
+  const closeEntry = () => {
+    setEntry(undefined);
+    props.onEnd();
   };
   /** The keypad's key handler, which it hands over as it is made; see `NumberKeypad`'s `keys`. */
   let keypadKeys: ((event: KeyboardEvent) => boolean) | undefined;
@@ -550,6 +555,7 @@ function ValueControl(
                 scale={props.scale}
                 wrap={props.wrap}
                 onStart={props.onStart}
+                onEnd={props.onEnd}
                 onCancel={props.onCancel}
                 onInput={props.onNumberInput}
                 onChange={props.onNumberCommit}
@@ -622,7 +628,7 @@ function ValueControl(
           <ValueEntryCard
             anchor={anchor()}
             label={props.label}
-            onCancel={() => setEntry(undefined)}
+            onCancel={closeEntry}
             onKey={(event) => (props.levels ? moveLevelFocus(event) : (keypadKeys?.(event) ?? false))}
           >
             <Show
@@ -636,7 +642,7 @@ function ValueControl(
                   step={props.step}
                   unit={props.unit ? unitSuffix(props.unit) : ''}
                   onCommit={enter}
-                  onCancel={() => setEntry(undefined)}
+                  onCancel={closeEntry}
                   keys={(handler) => (keypadKeys = handler)}
                 />
               }
@@ -806,6 +812,10 @@ function valueNeeds(services: LegoServices, frame: PartBinding, channel: ValueCh
       write(next, color.hsv());
       commit(next);
     }),
+    /** Drops the target `onStart` captured, for an entry that ended without a commit. */
+    onEnd: () => {
+      captured = undefined;
+    },
     onCommit: frame.command(() => commit()),
     onCancel: frame.command(() => {
       if (commitsOnRelease) {
