@@ -53,7 +53,7 @@ export function createPaintProperties(owners: PaintPropertyOwners, layers: Layer
           return [];
         }
 
-        const descriptors = Object.values(layer).map((handle) => handle.describe());
+        const descriptors = layerFields.map((field) => layer[field].describe());
         return keys ? descriptors.filter(({ key }) => keys.includes(key)) : descriptors;
       }
 
@@ -81,7 +81,7 @@ export function createPaintProperties(owners: PaintPropertyOwners, layers: Layer
 
     const [, id, field] = /^layer\[(.*)\]\.([^.]+)$/s.exec(key) ?? [];
     const layer = id === undefined ? undefined : liveLayer(id);
-    return layer && Object.values(layer).find(({ definitionKey }) => definitionKey === `layer[id].${field}`);
+    return layer && isLayerField(field) ? layer[field] : undefined;
   }
 }
 
@@ -94,9 +94,13 @@ export function describePaintProperties(): PropertyFacts[] {
   return [...Object.values(paintPropertyDefinitions), ...Object.values(layerPropertyDefinitions)].map(describePropertyFacts);
 }
 
+/**
+ * What a write from outside the UI comes to: an operator to dispatch, a value the target already holds (`changed:
+ * false`), a value the schema refuses, or a target that cannot take it now, with the reason.
+ */
 type PropertyWrite =
   | { status: 'dispatch'; id: string; params: unknown }
-  | { status: 'ok' }
+  | { status: 'ok'; changed: false }
   | { status: 'invalid-params'; id: string; message: string }
   | { status: 'disabled'; id: string; message: string };
 
@@ -136,18 +140,52 @@ function createLiveLayerLookup(layers: LayerPropertyOwners) {
     return entry.handles;
   };
 
+  /** Binds each of the layer's handles under its root the first time it is read, so one field costs one binding. */
   function bindLayer(layerId: string) {
-    const { name, visible, opacity, blend, alphaLock, clipping } = layerPropertyDefinitions;
+    const root = getOwner();
     const target = { kind: 'layerId', layerId } as const;
+    const { name, visible, opacity, blend, alphaLock, clipping } = layerPropertyDefinitions;
+    const once = <Handle>(bind: () => Handle) => {
+      let handle: Handle | undefined;
+      return () => (handle ??= runWithOwner(root, bind) as Handle);
+    };
+    const handles = {
+      name: once(() => bindRegistryProperty(name, layers, target)),
+      visible: once(() => bindRegistryProperty(visible, layers, target)),
+      opacity: once(() => bindRegistryProperty(opacity, layers, target)),
+      blend: once(() => bindRegistryProperty(blend, layers, target)),
+      alphaLock: once(() => bindRegistryProperty(alphaLock, layers, target)),
+      clipping: once(() => bindRegistryProperty(clipping, layers, target))
+    };
+
     return {
-      name: bindRegistryProperty(name, layers, target),
-      visible: bindRegistryProperty(visible, layers, target),
-      opacity: bindRegistryProperty(opacity, layers, target),
-      blend: bindRegistryProperty(blend, layers, target),
-      alphaLock: bindRegistryProperty(alphaLock, layers, target),
-      clipping: bindRegistryProperty(clipping, layers, target)
+      get name() {
+        return handles.name();
+      },
+      get visible() {
+        return handles.visible();
+      },
+      get opacity() {
+        return handles.opacity();
+      },
+      get blend() {
+        return handles.blend();
+      },
+      get alphaLock() {
+        return handles.alphaLock();
+      },
+      get clipping() {
+        return handles.clipping();
+      }
     };
   }
+}
+
+/** The fields of a layer, in the order the registry describes them. */
+const layerFields = Object.keys(layerPropertyDefinitions) as (keyof typeof layerPropertyDefinitions)[];
+
+function isLayerField(field: string | undefined): field is (typeof layerFields)[number] {
+  return field !== undefined && Object.hasOwn(layerPropertyDefinitions, field);
 }
 
 /** Retains the typed UI handle alongside a validated write entry point for untyped callers. */
@@ -161,7 +199,6 @@ function bindRegistryProperty<
   const handle = bindProperty(definition, owners, scope);
   return {
     ...handle,
-    definitionKey: definition.key,
     prepareWrite(value: unknown): PropertyWrite {
       const setter = definition.write;
       if (!setter) {
@@ -173,14 +210,17 @@ function bindRegistryProperty<
         return { status: 'invalid-params', id: setter.operator, message: parsed.error.issues[0]?.message ?? 'Invalid value.' };
       }
 
-      const command = handle.command(parsed.data);
-      if (command) {
-        return { status: 'dispatch', ...command };
+      if (!handle.available()) {
+        return { status: 'disabled', id: setter.operator, message: 'Property is unavailable for this target.' };
       }
 
-      return handle.available()
-        ? { status: 'ok' }
-        : { status: 'disabled', id: setter.operator, message: 'Property is unavailable for this target.' };
+      const rejection = handle.rejection(parsed.data);
+      if (rejection !== undefined) {
+        return { status: 'disabled', id: setter.operator, message: rejection };
+      }
+
+      const command = handle.command(parsed.data);
+      return command ? { status: 'dispatch', ...command } : { status: 'ok', changed: false };
     }
   };
 }
@@ -207,7 +247,7 @@ type PaintPropertyDefinition<Key extends string, Schema extends z.ZodType<Proper
   PaintPropertyOwners
 >;
 
-const sizeSchema = z.number().positive();
+const sizeSchema = z.number().min(1);
 const opacitySchema = z.number().min(0).max(1);
 const zoomSchema = z.number().positive();
 const angleSchema = z.number();
@@ -226,6 +266,11 @@ export const paintPropertyDefinitions = {
     write: {
       operator: 'brush.setSize',
       params: (size) => ({ size }),
+      // Every control clamps to the brush's maximum; a value from outside the UI above it is refused, not clamped.
+      rejects: (size, s) => {
+        const max = maxBrushSize(s.tools.brush());
+        return size > max ? `Brush size ${size} px is above this brush's maximum of ${max} px.` : undefined;
+      },
       apply: (s, size) => s.tools.updateBrush({ size })
     },
     persistence: 'brush-tools',

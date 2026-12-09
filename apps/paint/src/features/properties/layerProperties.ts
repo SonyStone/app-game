@@ -89,7 +89,9 @@ export const layerPropertyDefinitions = {
     write: {
       operator: 'layer.action',
       params: (name, { layerId }) => update(layerId, { name: name.trim() }),
-      isNoop: (name, current, s, target) => !nodeOf(s, target) || name.trim() === '' || name.trim() === current
+      rejects: (name, s, target) =>
+        missing(name, s, target) ?? (name.trim() === '' ? 'A layer name cannot be blank.' : undefined),
+      isNoop: (name, current) => name.trim() === current
     },
     persistence: 'document',
     undo: 'document-step',
@@ -105,7 +107,8 @@ export const layerPropertyDefinitions = {
     write: {
       operator: 'layer.action',
       params: (visible, { layerId }) => update(layerId, { visible }),
-      isNoop: (visible, current, s, target) => !nodeOf(s, target) || visible === current
+      rejects: missing,
+      isNoop: (visible, current) => visible === current
     },
     persistence: 'document',
     undo: 'document-step',
@@ -123,7 +126,8 @@ export const layerPropertyDefinitions = {
       // Exact: the schema accepts any fraction of 0..1 and the engine keeps it. A control that works in whole percents
       // snaps its value before it asks for a command.
       params: (opacity, { layerId }) => update(layerId, { opacity }),
-      isNoop: (opacity, current, s, target) => !nodeOf(s, target) || opacity === current
+      rejects: missing,
+      isNoop: (opacity, current) => opacity === current
     },
     persistence: 'document',
     undo: 'document-step',
@@ -140,8 +144,10 @@ export const layerPropertyDefinitions = {
       operator: 'layer.action',
       params: (blend, { layerId }) => update(layerId, { blend }),
       // Pass Through is a folder's only; the engine rejects it on a raster layer.
-      isNoop: (blend, current, s, target) =>
-        !nodeOf(s, target) || blend === current || (blend === 'pass-through' && nodeOf(s, target)?.kind !== 'group')
+      rejects: (blend, s, target) =>
+        missing(blend, s, target) ??
+        (blend === 'pass-through' && nodeOf(s, target)?.kind !== 'group' ? 'Pass Through is a folder blend mode.' : undefined),
+      isNoop: (blend, current) => blend === current
     },
     persistence: 'document',
     undo: 'document-step',
@@ -160,8 +166,8 @@ export const layerPropertyDefinitions = {
     write: {
       operator: 'layer.action',
       params: (alphaLock, { layerId }) => update(layerId, { alphaLock }),
-      // A folder cannot be locked.
-      isNoop: (alphaLock, current, s, target) => nodeOf(s, target)?.kind !== 'raster' || alphaLock === current
+      rejects: notRaster('locked'),
+      isNoop: (alphaLock, current) => alphaLock === current
     },
     persistence: 'document',
     undo: 'document-step',
@@ -177,8 +183,8 @@ export const layerPropertyDefinitions = {
     write: {
       operator: 'layer.action',
       params: (clipping, { layerId }) => update(layerId, { clipping }),
-      // A folder cannot be clipped.
-      isNoop: (clipping, current, s, target) => nodeOf(s, target)?.kind !== 'raster' || clipping === current
+      rejects: notRaster('clipped'),
+      isNoop: (clipping, current) => clipping === current
     },
     persistence: 'document',
     undo: 'document-step',
@@ -195,6 +201,17 @@ function lazily<Handle>(bind: () => Handle) {
 
 function nodeOf(owners: LayerPropertyOwners, { layerId }: LayerTarget) {
   return owners.state().nodes.find((node) => node.id === layerId);
+}
+
+/** Why a write to a layer that is gone cannot apply; a `rejects` binding. */
+function missing(_value: unknown, owners: LayerPropertyOwners, target: LayerTarget) {
+  return nodeOf(owners, target) ? undefined : `Layer ${target.layerId} does not exist.`;
+}
+
+/** Rejects a write to anything but a raster layer, as a folder cannot be locked or clipped. */
+function notRaster(verb: string) {
+  return (_value: boolean, owners: LayerPropertyOwners, target: LayerTarget) =>
+    missing(_value, owners, target) ?? (nodeOf(owners, target)?.kind === 'raster' ? undefined : `A folder cannot be ${verb}.`);
 }
 
 function update(id: string, patch: LayerUpdate['patch']): LayerUpdate {

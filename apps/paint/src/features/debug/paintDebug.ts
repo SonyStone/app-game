@@ -25,9 +25,12 @@ import type { InputRecording } from '../recording';
 import { dispatchRecording } from './dispatchRecording';
 import type { createPaintTrace, PaintTrace, PaintTraceError } from './paintTrace';
 
-/** Cloneable dispatch outcome returned by `PaintDebugApi.dispatch`. */
+/**
+ * Cloneable dispatch outcome returned by `PaintDebugApi.dispatch`. `setProperty` adds `changed: false` for a value
+ * the property already holds, which runs no operator.
+ */
 export type PaintDebugDispatchResult =
-  | { status: 'ok'; value?: unknown }
+  | { status: 'ok'; value?: unknown; changed?: false }
   | Exclude<DispatchResult, { status: 'ok' }>;
 
 /** Developer and test access to the editor's primary drawing session. */
@@ -89,7 +92,10 @@ export type PaintDebugApi = {
    * layer values. Throws a ZodError if the filter has an invalid shape.
    */
   listProperties(filter?: PaintPropertyFilter): ReturnType<ReturnType<typeof createPaintProperties>['describe']>;
-  /** Dispatches the property's setter operator. Writes that change nothing produce no operator call. */
+  /**
+   * Dispatches the property's setter operator. A write that changes nothing runs no operator and reports
+   * `changed: false`; a value the target refuses, such as Pass Through on a raster layer, reports `disabled` and why.
+   */
   setProperty(key: string, value: unknown): Promise<PaintDebugDispatchResult>;
   /** Dispatches an operator by id with optional params and resolves to its cloneable outcome. */
   dispatch(id: string, params?: unknown): Promise<PaintDebugDispatchResult>;

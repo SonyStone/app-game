@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { defaultBrush } from '@app-game/paint-core/brush';
 import { createRoot, createSignal } from 'solid-js';
 import { expect, it, vi } from 'vitest';
 import { fourLayers, seededDocument } from '../../shared/seededLayers';
@@ -75,6 +76,28 @@ it('refuses a layer property value the operator schema does not accept', async (
 
       expect(outcome.status).toBe('invalid-params');
       expect(edit).not.toHaveBeenCalled();
+    } finally {
+      dispose();
+    }
+  });
+});
+
+it('refuses a brush size outside 1 to the brush’s maximum instead of applying it', () => {
+  createRoot((dispose) => {
+    try {
+      const updateBrush = vi.fn();
+      const dispatcher = createOperatorDispatcher(
+        { tools: { brush: defaultBrush, updateBrush } } as unknown as PaintOperatorSession,
+        createOperatorRegistry(createPaintOperators())
+      );
+
+      expect(dispatcher.dispatch('brush.setSize', { size: 0.01 })).toMatchObject({ status: 'invalid-params' });
+      expect(dispatcher.dispatch('brush.setSize', { size: 1e7 })).toMatchObject({
+        status: 'disabled',
+        message: expect.stringMatching(/maximum of 512 px/)
+      });
+      expect(dispatcher.dispatch('brush.setSize', { size: 512 })).toMatchObject({ status: 'ok' });
+      expect(updateBrush.mock.calls).toEqual([[{ size: 512 }]]);
     } finally {
       dispose();
     }

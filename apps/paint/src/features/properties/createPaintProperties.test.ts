@@ -89,7 +89,7 @@ it('describes the six session properties and the keyed templates in stable JSON 
             "key": "brush.size",
             "persistence": "brush-tools",
             "schema": {
-              "exclusiveMinimum": 0,
+              "minimum": 1,
               "type": "number",
             },
             "scope": {
@@ -230,7 +230,10 @@ it('describes the six session properties and the keyed templates in stable JSON 
       setCanUpdateSymmetry(true);
       flush();
       expect(size.describe().ui?.max).toBe(5000);
-      expect(size.command(6000)).toEqual({ id: 'brush.setSize', params: { size: 6000 } });
+      // Above the brush's maximum a size is refused rather than clamped; at it, it is a command.
+      expect(size.command(6000)).toBeUndefined();
+      expect(size.rejection(6000)).toMatch(/maximum of 5000 px/);
+      expect(size.command(5000)).toEqual({ id: 'brush.setSize', params: { size: 5000 } });
       expect(properties.get('view.mirrored').describe()).toMatchObject({ value: true });
       expect(properties.get('view.mirrored').command(false)).toBeUndefined();
       expect(properties.get('symmetry.mode').describe()).toMatchObject({ available: true });
@@ -280,3 +283,61 @@ it('captures a keyed property target when an interaction looks it up', () => {
     }
   });
 });
+
+it('tells a write that changes nothing from one the target refuses, with the reason', () => {
+  const document = createDocument();
+  const id = document.activeId;
+  const [state] = createSignal(document.state());
+  createRoot((dispose) => {
+    try {
+      const properties = createPaintProperties(owners(), { state });
+      expect(properties.prepareWrite(`layer[${id}].blend`, 'multiply')).toMatchObject({ status: 'dispatch', id: 'layer.action' });
+      expect(properties.prepareWrite(`layer[${id}].blend`, 'normal')).toEqual({ status: 'ok', changed: false });
+      expect(properties.prepareWrite(`layer[${id}].blend`, 'pass-through')).toEqual({
+        status: 'disabled',
+        id: 'layer.action',
+        message: 'Pass Through is a folder blend mode.'
+      });
+      expect(properties.prepareWrite(`layer[${id}].blend`, 'dissolve')).toMatchObject({ status: 'invalid-params' });
+      expect(properties.prepareWrite('brush.size', 0.01)).toMatchObject({ status: 'invalid-params', id: 'brush.setSize' });
+      expect(properties.prepareWrite('brush.size', 1e7)).toMatchObject({
+        status: 'disabled',
+        id: 'brush.setSize',
+        message: expect.stringMatching(/maximum of 512 px/)
+      });
+      expect(properties.prepareWrite('view.zoom', 2)).toMatchObject({ status: 'disabled', message: 'Property is read-only.' });
+    } finally {
+      dispose();
+    }
+  });
+});
+
+it('binds a layer property the first time that property is read, not its siblings', () => {
+  const document = createDocument();
+  const id = document.activeId;
+  const [state] = createSignal(document.state());
+  const read = vi.fn(() => state());
+  createRoot((dispose) => {
+    try {
+      const properties = createPaintProperties(owners(), { state: read });
+      read.mockClear();
+      expect(properties.layer(id).opacity.read()).toBe(1);
+      const reads = read.mock.calls.length;
+      expect(properties.layer(id).opacity).toBe(properties.layer(id).opacity);
+      expect(read.mock.calls.length).toBe(reads);
+      expect(properties.layer(id).visible.read()).toBe(true);
+      expect(read.mock.calls.length).toBeGreaterThan(reads);
+    } finally {
+      dispose();
+    }
+  });
+});
+
+function owners() {
+  return {
+    tools: { brush: defaultBrush, updateBrush: vi.fn() },
+    camera: { camera: defaultCamera },
+    symmetry: { symmetry: defaultPaintSymmetry, setMode: vi.fn(() => true) },
+    canUpdateSymmetry: () => true
+  };
+}
