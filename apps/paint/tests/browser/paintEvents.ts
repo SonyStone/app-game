@@ -1,21 +1,18 @@
-import type { PaintEvent } from '@app-game/paint-core/protocol';
+import type { PaintConnectionEvent } from '@app-game/paint-core/protocol';
 import { within } from '../waits';
-import type { PaintEndpoint } from './mainThreadEndpoint';
 
 /**
- * Event waits for a worker or main-thread paint endpoint, shared by every browser harness. `attach` routes an endpoint's
- * events here and can be called again after the harness replaces its endpoint (mode switch, restart). A wait resolves
- * with the next matching event posted after it was created; an `error` event or a failed worker rejects it, and so does
- * a wait longer than `waitLimitMs`.
+ * Event waits shared by the browser checks. Pass `receive` to each new transport. A wait resolves on the next
+ * matching event, rejects on an engine or transport error, and times out after `waitLimitMs`.
  */
 export function createPaintEvents() {
-  const listeners = new Set<(event: PaintEvent) => void>();
-  const deliver = (event: PaintEvent) => [...listeners].forEach((receive) => receive(event));
+  const listeners = new Set<(event: PaintConnectionEvent) => void>();
+  const deliver = (event: PaintConnectionEvent) => [...listeners].forEach((receive) => receive(event));
 
   /** Next event satisfying `matches`. */
-  const waitFor = (matches: (event: PaintEvent) => boolean, description = 'a matching event') => {
-    let receive!: (event: PaintEvent) => void;
-    const event = new Promise<PaintEvent>((resolve, reject) => {
+  const waitFor = (matches: (event: PaintConnectionEvent) => boolean, description = 'a matching event') => {
+    let receive!: (event: PaintConnectionEvent) => void;
+    const event = new Promise<PaintConnectionEvent>((resolve, reject) => {
       receive = (event) => {
         if (event.type === 'error') {
           reject(new Error(event.message));
@@ -31,18 +28,14 @@ export function createPaintEvents() {
   };
 
   return {
-    attach(endpoint: Pick<PaintEndpoint, 'onmessage' | 'onerror'>) {
-      endpoint.onmessage = ({ data }) => deliver(data);
-      endpoint.onerror = (event) =>
-        deliver({ type: 'error', message: event.message || 'Paint endpoint stopped.', recoverable: false });
-    },
+    receive: deliver,
     waitFor,
     /** Next event of `type` that `accept` (if given) approves. */
-    wait<T extends PaintEvent['type']>(type: T, accept?: (event: Extract<PaintEvent, { type: T }>) => boolean) {
+    wait<T extends PaintConnectionEvent['type']>(type: T, accept?: (event: Extract<PaintConnectionEvent, { type: T }>) => boolean) {
       return waitFor(
-        (event) => event.type === type && (!accept || accept(event as Extract<PaintEvent, { type: T }>)),
+        (event) => event.type === type && (!accept || accept(event as Extract<PaintConnectionEvent, { type: T }>)),
         type
-      ) as Promise<Extract<PaintEvent, { type: T }>>;
+      ) as Promise<Extract<PaintConnectionEvent, { type: T }>>;
     }
   };
 }

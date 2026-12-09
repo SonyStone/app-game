@@ -4,12 +4,12 @@ import { degrees, initAbr, percent, pixels } from '@app-game/abr-parser';
 import { defaultBrush, type Brush } from '@app-game/paint-core/brush';
 import { sampledFixture } from '../gpu/sampledFixture';
 import { readPaintFile } from '@app-game/paint-core/testing/paintFile';
-import type { PaintEvent, PaintRuntimeCommand } from '@app-game/paint-core/protocol';
+import type { PaintEvent } from '@app-game/paint-core/protocol';
 import { unpackTile } from '@app-game/paint-core/tilePixels';
 import { verifyBrushResourceTransport } from './resourceVerification';
 import { verifyEraserPersistence } from './eraserPersistenceVerification';
-import { createMainThreadEndpoint, type PaintEndpoint } from './mainThreadEndpoint';
-import Worker from '../../src/features/engine/paint.worker?worker';
+import { openHarnessEngine } from './openHarnessEngine';
+import type { EngineCommand } from '../../src/features/engine/openPaintTransport';
 import { verifySymmetryPersistence } from './symmetryPersistenceVerification';
 import { createPaintEvents } from './paintEvents';
 import { elapse } from '../waits';
@@ -18,13 +18,12 @@ import { elapse } from '../waits';
 export async function verifyMainThread(report: (message: string) => void) {
   await initAbr();
   const storageName = `paint-main-qa-${crypto.randomUUID()}`;
-  let endpoint: PaintEndpoint = createMainThreadEndpoint();
+  let endpoint!: ReturnType<typeof openHarnessEngine>;
   const events = createPaintEvents();
-  const connect = () => events.attach(endpoint);
   const wait = <T extends PaintEvent['type']>(type: T) => events.wait(type);
-  const command = async <T extends PaintEvent['type']>(message: PaintRuntimeCommand, response: T) => {
+  const command = async <T extends PaintEvent['type']>(message: EngineCommand, response: T) => {
     const result = wait(response);
-    endpoint.postMessage(message);
+    endpoint.send(message);
     return result;
   };
   const init = async (
@@ -32,18 +31,10 @@ export async function verifyMainThread(report: (message: string) => void) {
     tools?: Extract<PaintEvent, { type: 'checkpointed' }>['tools'],
     historySource?: Extract<PaintEvent, { type: 'checkpointed' }>['historySource']
   ) => {
-    connect();
-    const ready = wait('ready');
-    const size = { width: 256, height: 256 };
-    if (main) {
-      const canvas = document.createElement('canvas');
-      // No transferControlToOffscreen call: the renderer must use this exact DOM canvas.
-      endpoint.postMessage({ type: 'init', canvas, size, dpr: 1, storageName, tools, historySource });
-    } else {
-      const canvas = new OffscreenCanvas(256, 256);
-      endpoint.postMessage({ type: 'init', canvas, size, dpr: 1, storageName, tools, historySource }, [canvas]);
-    }
-    await ready;
+    endpoint = openHarnessEngine(main ? 'main' : 'worker', {
+      size: { width: 256, height: 256 }, dpr: 1, storageName, tools, historySource
+    }, events.receive);
+    await wait('ready');
     if (historySource) {
       const received = (await command({ type: 'checkpoint', includeTools: true }, 'checkpointed')).historySource;
       const json = (source: NonNullable<typeof historySource>) =>
@@ -120,7 +111,7 @@ export async function verifyMainThread(report: (message: string) => void) {
     );
     if (!idleResources.result.ok || idleResources.result.value.stats.pinnedBytes !== 0)
       throw new Error('An idle brush command leaked pinned resources.');
-    endpoint.postMessage({
+    endpoint.send({
       type: 'begin',
       brush,
       samples: [{ x: -40, y, pressure: 1, time: 1 }]
@@ -131,8 +122,8 @@ export async function verifyMainThread(report: (message: string) => void) {
     );
     if (during.result.ok || !during.result.error.includes('Lift the pen'))
       throw new Error('An idle brush command interrupted an active stroke.');
-    endpoint.postMessage({ type: 'samples', samples: [{ x: 40, y, pressure: 1, time: 100 }] });
-    endpoint.postMessage({ type: 'end' });
+    endpoint.send({ type: 'samples', samples: [{ x: 40, y, pressure: 1, time: 100 }] });
+    endpoint.send({ type: 'end' });
     const painted = (await command({ type: 'download' }, 'download')).blob;
     const decoded = await readPaintFile(painted);
     if (!decoded.layers[0]?.tiles.size) throw new Error('Mixer did not commit across the runtime boundary.');
@@ -167,9 +158,9 @@ export async function verifyMainThread(report: (message: string) => void) {
         stroke: { ...defaultBrush().stroke, mode: 'none' },
         engine: preset.engine
       };
-      endpoint.postMessage({ type: 'begin', brush, samples: [{ x: 0, y: 0, pressure: 1, time: 1 }] });
-      endpoint.postMessage({ type: 'samples', samples: [{ x: 20, y: 0, pressure: 1, time: 100 }] });
-      endpoint.postMessage({ type: 'end' });
+      endpoint.send({ type: 'begin', brush, samples: [{ x: 0, y: 0, pressure: 1, time: 1 }] });
+      endpoint.send({ type: 'samples', samples: [{ x: 20, y: 0, pressure: 1, time: 100 }] });
+      endpoint.send({ type: 'end' });
       const after = (await command({ type: 'download' }, 'download')).blob;
       const a = await readPaintFile(before),
         b = await readPaintFile(after);
@@ -182,11 +173,11 @@ export async function verifyMainThread(report: (message: string) => void) {
         })
       );
       if (!changed) throw new Error(`${type} did not filter existing ink through the runtime endpoint.`);
-      endpoint.postMessage({ type: 'undo' });
+      endpoint.send({ type: 'undo' });
       await equal(before, (await command({ type: 'download' }, 'download')).blob);
-      endpoint.postMessage({ type: 'redo' });
+      endpoint.send({ type: 'redo' });
       await equal(after, (await command({ type: 'download' }, 'download')).blob);
-      endpoint.postMessage({ type: 'undo' });
+      endpoint.send({ type: 'undo' });
       await equal(before, (await command({ type: 'download' }, 'download')).blob);
     }
     report('PASS: Blur/Sharpen filter existing pixels through this endpoint with exact undo/redo');
@@ -228,9 +219,9 @@ export async function verifyMainThread(report: (message: string) => void) {
       [255, 0, 0, 255],
       [0, 0, 255, 255]
     ]) {
-      endpoint.postMessage({ type: 'begin', brush, samples: [{ x: 16, y: 160, pressure: 1, time: 1 }] });
-      endpoint.postMessage({ type: 'samples', samples: [{ x: 40, y: 160, pressure: 1, time: 100 }] });
-      endpoint.postMessage({ type: 'end' });
+      endpoint.send({ type: 'begin', brush, samples: [{ x: 16, y: 160, pressure: 1, time: 1 }] });
+      endpoint.send({ type: 'samples', samples: [{ x: 40, y: 160, pressure: 1, time: 100 }] });
+      endpoint.send({ type: 'end' });
       const decoded = await readPaintFile((await command({ type: 'download' }, 'download')).blob);
       const tile = decoded.layers[0]!.tiles.get('0,0');
       if (!tile) throw new Error('Pencil runtime did not commit a tile.');
@@ -258,24 +249,24 @@ export async function verifyMainThread(report: (message: string) => void) {
       );
       if (!response.result.ok) throw new Error(response.result.error);
     }
-    endpoint.postMessage({
+    endpoint.send({
       type: 'begin',
       brush: { ...brush, opacity: eraser.opacity!, engine: eraser.engine },
       samples: [{ x: 16, y: 160, pressure: 1, time: 1 }]
     });
-    endpoint.postMessage({ type: 'samples', samples: [{ x: 40, y: 160, pressure: 1, time: 100 }] });
-    endpoint.postMessage({ type: 'end' });
+    endpoint.send({ type: 'samples', samples: [{ x: 40, y: 160, pressure: 1, time: 100 }] });
+    endpoint.send({ type: 'end' });
     const erased = (await command({ type: 'download' }, 'download')).blob;
     const tile = (await readPaintFile(erased)).layers[0]!.tiles.get('0,0');
     if (!tile) throw new Error('Pencil eraser lost the existing tile.');
     const pixel = unpackTile(tile).subarray((160 * 256 + 24) * 4, (160 * 256 + 24) * 4 + 4);
     if (pixel.some((value, i) => Math.abs(value - [0, 0, 191, 191][i]!) > 1))
       throw new Error('Pencil eraser did not apply 25% opacity independently of Flow.');
-    endpoint.postMessage({ type: 'undo' });
+    endpoint.send({ type: 'undo' });
     await equal(ink, (await command({ type: 'download' }, 'download')).blob);
-    endpoint.postMessage({ type: 'redo' });
+    endpoint.send({ type: 'redo' });
     await equal(erased, (await command({ type: 'download' }, 'download')).blob);
-    endpoint.postMessage({
+    endpoint.send({
       type: 'begin',
       zoom: 2,
       brush: {
@@ -292,16 +283,16 @@ export async function verifyMainThread(report: (message: string) => void) {
       },
       samples: [{ x: 24, y: 160, pressure: 0.01, time: 1 }]
     });
-    endpoint.postMessage({ type: 'end' });
+    endpoint.send({ type: 'end' });
     const blockFile = (await command({ type: 'download' }, 'download')).blob;
     const blockTile = (await readPaintFile(blockFile)).layers[0]!.tiles.get('0,0');
     if (!blockTile) throw new Error('Block runtime lost the existing tile.');
     const blockPixels = unpackTile(blockTile);
     if (blockPixels[(160 * 256 + 24) * 4 + 3] !== 0 || Math.abs(blockPixels[(160 * 256 + 30) * 4 + 3]! - 191) > 1)
       throw new Error('Block runtime ignored the contact zoom or opacity override.');
-    endpoint.postMessage({ type: 'undo' });
+    endpoint.send({ type: 'undo' });
     await equal(erased, (await command({ type: 'download' }, 'download')).blob);
-    for (let i = 0; i < 3; i++) endpoint.postMessage({ type: 'undo' });
+    for (let i = 0; i < 3; i++) endpoint.send({ type: 'undo' });
     await equal(before, (await command({ type: 'download' }, 'download')).blob);
     // A host color edit must reach Color Dynamics, without rewriting the selected ABR preset.
     const colorValues = structuredClone(preset.engine.settings.values);
@@ -313,7 +304,7 @@ export async function verifyMainThread(report: (message: string) => void) {
       ['#0000ff', 2],
       ['#00ff00', 1]
     ] as const) {
-      endpoint.postMessage({
+      endpoint.send({
         type: 'begin',
         brush: {
           ...brush,
@@ -322,13 +313,13 @@ export async function verifyMainThread(report: (message: string) => void) {
         },
         samples: [{ x: 24, y: 160, pressure: 0.25, time: 1 }]
       });
-      endpoint.postMessage({ type: 'end' });
+      endpoint.send({ type: 'end' });
       const file = await readPaintFile((await command({ type: 'download' }, 'download')).blob);
       const pixels = unpackTile(file.layers[0]!.tiles.get('0,0')!);
       const pixel = pixels.subarray((160 * 256 + 24) * 4, (160 * 256 + 24) * 4 + 4);
       if (pixel[3] !== 255 || pixel[channel]! <= pixel[0]! || pixel[0] === 0 || pixel[3 - channel] !== 0)
         throw new Error('Color Dynamics ignored the edited host background or pressure blend.');
-      endpoint.postMessage({ type: 'undo' });
+      endpoint.send({ type: 'undo' });
       await equal(before, (await command({ type: 'download' }, 'download')).blob);
     }
     report(
@@ -397,8 +388,8 @@ export async function verifyMainThread(report: (message: string) => void) {
             [255, 128, 0, 255],
             [0, 0, 255, 255]
           ]) {
-      endpoint.postMessage({ type: 'begin', brush, samples: [{ x: 160, y: 2100, pressure: 1, time: 1 }] });
-      endpoint.postMessage({ type: 'end' });
+      endpoint.send({ type: 'begin', brush, samples: [{ x: 160, y: 2100, pressure: 1, time: 1 }] });
+      endpoint.send({ type: 'end' });
       const file = await readPaintFile((await command({ type: 'download' }, 'download')).blob);
       const tile = file.layers[0]!.tiles.get('0,8');
       if (!tile) throw new Error('Saved color did not paint.');
@@ -407,8 +398,8 @@ export async function verifyMainThread(report: (message: string) => void) {
       if (pixel.some((value, index) => value !== expected[index]))
         throw new Error('Saved foreground/background was lost in rendering or Auto Erase.');
     }
-    endpoint.postMessage({ type: 'undo' });
-    endpoint.postMessage({ type: 'undo' });
+    endpoint.send({ type: 'undo' });
+    endpoint.send({ type: 'undo' });
     await equal(before, (await command({ type: 'download' }, 'download')).blob);
     report(`PASS: saved ${model} foreground/background render exact RGB pixels, drive Auto Erase and preserve Undo`);
   };
@@ -449,15 +440,15 @@ export async function verifyMainThread(report: (message: string) => void) {
           stroke: { ...defaultBrush().stroke, mode: 'none' },
           engine: { ...preset.engine, settings: { ...preset.engine.settings, values } }
         };
-        endpoint.postMessage({ type: 'begin', brush, samples: [{ x: 160, y: 2000, pressure, time: 1 }] });
-        endpoint.postMessage({ type: 'end' });
+        endpoint.send({ type: 'begin', brush, samples: [{ x: 160, y: 2000, pressure, time: 1 }] });
+        endpoint.send({ type: 'end' });
         const file = (await command({ type: 'download' }, 'download')).blob;
         const tile = (await readPaintFile(file)).layers[0]!.tiles.get('0,7');
         if (!tile) throw new Error('Pressure override did not paint.');
         const alpha = unpackTile(tile)[((2000 - 7 * 256) * 256 + 160) * 4 + 3]!;
         if (Math.abs(alpha - Math.round(255 * 0.6 * pressure)) > 1)
           throw new Error(`Pressure opacity retained saved minimum/jitter: ${alpha} at ${pressure}.`);
-        endpoint.postMessage({ type: 'undo' });
+        endpoint.send({ type: 'undo' });
         await equal(before, (await command({ type: 'download' }, 'download')).blob);
       }
     }
@@ -499,12 +490,12 @@ export async function verifyMainThread(report: (message: string) => void) {
         stroke: { ...defaultBrush().stroke, mode: mode === 'smoothed' || mode === 'slack' ? 'studio' : 'none' },
         engine: { ...preset.engine, settings: { ...preset.engine.settings, values } }
       };
-      endpoint.postMessage({ type: 'begin', brush, samples: [{ x: 160, y: 1900, pressure: 1, time: 1 }] });
+      endpoint.send({ type: 'begin', brush, samples: [{ x: 160, y: 1900, pressure: 1, time: 1 }] });
       // The pen stays still for 650 ms: build-up is derived from elapsed time, which is the input under test.
       await elapse(650);
       const state = await command({ type: 'debug', enabled: false }, 'state');
       if (state.saveState !== 'unsaved') throw new Error('Airbrush started saving an active stroke.');
-      endpoint.postMessage({ type: 'end' });
+      endpoint.send({ type: 'end' });
       const file = (await command({ type: 'download' }, 'download')).blob;
       if (mode === 'slack') {
         await equal(before, file);
@@ -513,7 +504,7 @@ export async function verifyMainThread(report: (message: string) => void) {
       const tile = (await readPaintFile(file)).layers[0]!.tiles.get('0,7');
       if (!tile) throw new Error(`Airbrush ${mode} did not paint.`);
       coverage[mode] = unpackTile(tile)[((1900 - 7 * 256) * 256 + 160) * 4 + 3]!;
-      endpoint.postMessage({ type: 'undo' });
+      endpoint.send({ type: 'undo' });
       await equal(before, (await command({ type: 'download' }, 'download')).blob);
     }
     if (
@@ -565,7 +556,7 @@ export async function verifyMainThread(report: (message: string) => void) {
         engine: { ...preset.engine, settings: { ...preset.engine.settings, values } },
         stroke: { ...defaultBrush().stroke, mode: mode === 'none' ? 'none' : 'studio' }
       };
-      endpoint.postMessage({
+      endpoint.send({
         type: 'begin',
         brush,
         samples: [
@@ -575,7 +566,7 @@ export async function verifyMainThread(report: (message: string) => void) {
       });
       // Held still for 1.6 s: catch-up advances with elapsed time, which is the input under test.
       if (mode === 'catch-up' || mode === 'pulled') await elapse(1600);
-      endpoint.postMessage({ type: 'end' });
+      endpoint.send({ type: 'end' });
       const file = (await command({ type: 'download' }, 'download')).blob;
       if (mode === 'slack') {
         await equal(before, file);
@@ -587,7 +578,7 @@ export async function verifyMainThread(report: (message: string) => void) {
       const at = (x: number) => pixels[((1800 - 7 * 256) * 256 + x) * 4 + 3]!;
       if (!at(50) || Boolean(at(112)) !== (mode === 'catch-up' || mode === 'none'))
         throw new Error(`Smoothing ${mode} did not honor held-stroke catch-up or the raw bypass.`);
-      endpoint.postMessage({ type: 'undo' });
+      endpoint.send({ type: 'undo' });
       await equal(before, (await command({ type: 'download' }, 'download')).blob);
     }
     report(
@@ -619,7 +610,7 @@ export async function verifyMainThread(report: (message: string) => void) {
       if (!result.result.ok) throw new Error(result.result.error);
     }
     const draw = async (restore: boolean, altKey = false, eraserMode = 2) => {
-      endpoint.postMessage({
+      endpoint.send({
         type: 'begin',
         modifiers: { altKey },
         brush: {
@@ -640,19 +631,19 @@ export async function verifyMainThread(report: (message: string) => void) {
         },
         samples: [{ x: 0, y: 0, pressure: 1, time: 1 }]
       });
-      endpoint.postMessage({ type: 'samples', samples: [{ x: 20, y: 0, pressure: 1, time: 100 }] });
-      endpoint.postMessage({ type: 'end' });
+      endpoint.send({ type: 'samples', samples: [{ x: 20, y: 0, pressure: 1, time: 100 }] });
+      endpoint.send({ type: 'end' });
       return (await command({ type: 'download' }, 'download')).blob;
     };
     const erased = await draw(false);
     const restored = await draw(true);
     await equal(before, restored);
-    endpoint.postMessage({ type: 'undo' });
+    endpoint.send({ type: 'undo' });
     await equal(erased, (await command({ type: 'download' }, 'download')).blob);
-    endpoint.postMessage({ type: 'redo' });
+    endpoint.send({ type: 'redo' });
     await equal(restored, (await command({ type: 'download' }, 'download')).blob);
-    endpoint.postMessage({ type: 'undo' });
-    endpoint.postMessage({ type: 'undo' });
+    endpoint.send({ type: 'undo' });
+    endpoint.send({ type: 'undo' });
     await equal(before, (await command({ type: 'download' }, 'download')).blob);
     // The same saved preset must erase normally again after the temporary Alt stroke.
     for (const mode of [1, 2, 3]) {
@@ -662,18 +653,18 @@ export async function verifyMainThread(report: (message: string) => void) {
       if (originalBytes.length === erasedBytes.length && originalBytes.every((byte, i) => byte === erasedBytes[i]))
         throw new Error('History eraser verification did not remove any ink.');
       const explicitRestore = await draw(true, false, mode);
-      endpoint.postMessage({ type: 'undo' });
+      endpoint.send({ type: 'undo' });
       await equal(erased, (await command({ type: 'download' }, 'download')).blob);
       await equal(explicitRestore, await draw(false, true, mode));
-      endpoint.postMessage({ type: 'undo' });
+      endpoint.send({ type: 'undo' });
       await equal(erased, (await command({ type: 'download' }, 'download')).blob);
-      endpoint.postMessage({ type: 'redo' });
+      endpoint.send({ type: 'redo' });
       await equal(explicitRestore, (await command({ type: 'download' }, 'download')).blob);
-      endpoint.postMessage({ type: 'undo' });
-      endpoint.postMessage({ type: 'undo' });
+      endpoint.send({ type: 'undo' });
+      endpoint.send({ type: 'undo' });
       await equal(before, (await command({ type: 'download' }, 'download')).blob);
       await equal(erased, await draw(false, false, mode));
-      endpoint.postMessage({ type: 'undo' });
+      endpoint.send({ type: 'undo' });
       await equal(before, (await command({ type: 'download' }, 'download')).blob);
     }
     report(
@@ -693,13 +684,13 @@ export async function verifyMainThread(report: (message: string) => void) {
       'brush-resources'
     );
     if (!uploaded.result.ok) throw new Error(uploaded.result.error);
-    endpoint.postMessage({
+    endpoint.send({
       type: 'begin',
       brush: sampled.brush,
       samples: [{ x: -40, y: -40, pressure: 0.4, time: 1 }]
     });
-    endpoint.postMessage({ type: 'samples', samples: [{ x: 40, y: 40, pressure: 0.8, time: 2 }] });
-    endpoint.postMessage({ type: 'end' });
+    endpoint.send({ type: 'samples', samples: [{ x: 40, y: 40, pressure: 0.8, time: 2 }] });
+    endpoint.send({ type: 'end' });
     const original = await paintMixer(0);
     const decoded = await readPaintFile(original);
     if (!decoded.layers[0]?.tiles.size) throw new Error('DOM canvas mode did not commit the stroke');
@@ -731,7 +722,7 @@ export async function verifyMainThread(report: (message: string) => void) {
     const mainTools = mainHandoff.tools;
     if (!mainTools?.mixer) throw new Error('Main renderer did not capture Mixer tool state.');
     await command({ type: 'dispose' }, 'disposed');
-    endpoint = new Worker();
+    endpoint.close();
     await init(false, mainTools, mainHandoff.historySource);
     await equal(original, (await command({ type: 'download' }, 'download')).blob);
     report('PASS: worker restores the exact document saved by main-thread mode');
@@ -745,9 +736,9 @@ export async function verifyMainThread(report: (message: string) => void) {
     await checkPressureOverrides();
     await checkAirbrush();
     const mixed = await paintMixer(80);
-    endpoint.postMessage({ type: 'undo' });
+    endpoint.send({ type: 'undo' });
     await equal(original, (await command({ type: 'download' }, 'download')).blob);
-    endpoint.postMessage({ type: 'redo' });
+    endpoint.send({ type: 'redo' });
     await equal(mixed, (await command({ type: 'download' }, 'download')).blob);
     report(
       'PASS: native MixB draws in both modes; Load/Clean/canvas sampling preserve document bytes, reject invalid and active-stroke commands; worker undo/redo is exact'
@@ -756,8 +747,7 @@ export async function verifyMainThread(report: (message: string) => void) {
     const workerTools = workerHandoff.tools;
     if (!workerTools?.mixer) throw new Error('Worker renderer did not capture Mixer tool state.');
     await command({ type: 'dispose' }, 'disposed');
-    endpoint.terminate();
-    endpoint = createMainThreadEndpoint();
+    endpoint?.close();
     await init(true, workerTools, workerHandoff.historySource);
     await equal(mixed, (await command({ type: 'download' }, 'download')).blob);
     await command({ type: 'dispose' }, 'disposed');
@@ -768,7 +758,7 @@ export async function verifyMainThread(report: (message: string) => void) {
     await verifySymmetryPersistence(report);
     report('ALL EXECUTION MODE CHECKS PASSED');
   } finally {
-    endpoint.terminate();
+    endpoint?.close();
     indexedDB.deleteDatabase(storageName);
   }
 }
