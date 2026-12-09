@@ -17,6 +17,7 @@ import type { LegoServices } from '../LegoServices';
 import { anyRoom, lookFits, type LookSpec } from '../looks';
 import { fits, fitsLines, type TextStyle } from '../textFit';
 import { definePart, type PartBinding } from './definition';
+import { createEditSession } from './editSession';
 
 /**
  * The layer list's looks: a picture of a stack of layers that opens the list in a popup, rows wrapped under their
@@ -168,13 +169,9 @@ export const layerParts = [
     icon: 'gradient',
     defaultSpan: { columns: 3, rows: 1 },
     needs: (s, f) => {
-      // While the list is open, the layer it was opened for stays the one shown and edited, whatever is selected.
-      const [opened, setOpened] = createSignal<string>();
       // A folder shows its layers as they are: it shows Normal here and takes no blend mode.
-      const target = createMemo(() =>
-        s.layers.state().layers.find((layer) => layer.id === (opened() ?? s.layers.state().activeId))
-      );
-      const mode = createMemo(() => target()?.blend ?? 'normal');
+      const active = createMemo(() => s.layers.state().layers.find((layer) => layer.id === s.layers.state().activeId));
+      const mode = createMemo(() => active()?.blend ?? 'normal');
       const linear = createMemo(() => s.layers.state().linearBlending);
       return {
         get mode() {
@@ -186,10 +183,10 @@ export const layerParts = [
         get compact() {
           return !fits(blendModeLabel(mode()), blendStyle, f.width - blendChrome);
         },
-        onOpenChange: (open: boolean) => setOpened(open ? s.layers.state().activeId : undefined),
-        // A pick lands on the layer the list was opened for, which is the one it showed.
+        // The list has no draft, so its session is clean until the pick, which is one event: it lands on the layer the
+        // list shows as it is made, however the selection moved while the list was open (see `createEditSession`).
         onChange: f.command((blend: Parameters<typeof BlendModePicker>[0]['mode']) => {
-          const layer = target();
+          const layer = active();
           if (layer) {
             dispatchPropertyWrite(s.operators, s.properties.layer(layer.id).blend, blend, 'part');
           }
@@ -255,48 +252,76 @@ function BlendRings() {
 
 /**
  * The active node's name as a field: committed on Enter or blur, a blank name restoring the old one, and Escape
- * abandoning the edit. The field stays on the node it was focused on, with the draft, if the selection moves before
- * the edit is committed.
+ * abandoning the edit and going no further. Typing starts an edit session (see `createEditSession`) on the node
+ * shown: the field then keeps that node and the draft if the selection moves, and the commit renames that node only,
+ * or nothing if it is gone.
  */
 function ActiveLayerName(props: {
   state: DocumentState;
   class?: string;
   onRename: (id: string, name: string) => void;
 }) {
-  /** The node the field was focused on, while it has the keyboard. */
-  const [focusedId, setFocusedId] = createSignal<string>();
-  const target = () =>
-    props.state.nodes.find((node) => node.id === (focusedId() ?? props.state.activeId)) ??
-    props.state.nodes.find((node) => node.id === props.state.activeId)!;
-  // A memo, so that the draft is written over only when the name changes, not when the document does.
-  const name = createMemo(() => target().name);
+  const node = (id: string) => props.state.nodes.find((candidate) => candidate.id === id);
+  const session = createEditSession<string>((id) => node(id) !== undefined);
+  const [draft, setDraft] = createSignal<string>();
+  const shownName = () => node(props.state.activeId)!.name;
+  // A memo, so that the field is written over only when its text changes, not when the document does.
+  const text = createMemo(() => (session.target !== undefined ? (draft() ?? shownName()) : shownName()));
+  /** Ends the edit; the field then shows the node selected. */
+  const end = (field: HTMLInputElement) => {
+    session.end();
+    setDraft(undefined);
+    field.value = shownName();
+  };
+  const commit = (field: HTMLInputElement) => {
+    if (session.lost) {
+      end(field);
+      return;
+    }
+
+    const id = session.target ?? props.state.activeId;
+    const named = node(id)!.name;
+    const next = field.value.trim();
+    session.end();
+    setDraft(undefined);
+    if (!next) {
+      // A blank name would leave the layer unlabelled in the list.
+      field.value = shownName();
+      return;
+    }
+
+    if (next !== named) {
+      props.onRename(id, next);
+    }
+  };
 
   return (
     <input
       class={props.class}
       aria-label="Layer name"
       maxlength={64}
-      value={name()}
-      onFocus={() => setFocusedId(props.state.activeId)}
-      onChange={(event) => {
-        const node = target();
-        const next = event.currentTarget.value.trim();
-        if (!next) {
-          // A blank name would leave the layer unlabelled in the list.
-          event.currentTarget.value = node.name;
-          return;
+      value={text()}
+      onInput={(event) => {
+        if (session.target === undefined) {
+          session.start(() => props.state.activeId);
         }
 
-        if (next !== node.name) {
-          props.onRename(node.id, next);
+        setDraft(event.currentTarget.value);
+      }}
+      onChange={(event) => commit(event.currentTarget)}
+      onBlur={(event) => {
+        if (session.active) {
+          commit(event.currentTarget);
         }
       }}
-      onBlur={() => setFocusedId(undefined)}
       onKeyDown={(event) => {
         if (event.key === 'Enter') {
           event.currentTarget.blur();
         } else if (event.key === 'Escape') {
-          event.currentTarget.value = target().name;
+          // Abandons the edit and nothing else: an open menu or popup stays for the next Escape.
+          event.preventDefault();
+          event.stopPropagation();
+          end(event.currentTarget);
           event.currentTarget.blur();
         }
       }}

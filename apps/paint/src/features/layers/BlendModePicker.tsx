@@ -23,11 +23,6 @@ export function BlendModePicker(props: {
   /** Whether the document blends in linear light, which the previews show. */
   linear: boolean;
   onChange: (mode: BlendMode) => void;
-  /**
-   * Called with `true` when the list opens and with `false` when it has closed, after a choice's `onChange`, so a host
-   * can keep the layer it opened for until the choice is made.
-   */
-  onOpenChange?: (open: boolean) => void;
 }) {
   const [open, setOpen] = createSignal(false);
   let menu!: HTMLDivElement;
@@ -59,7 +54,6 @@ export function BlendModePicker(props: {
   );
 
   createEffect(open, (isOpen) => {
-    props.onOpenChange?.(isOpen);
     if (!isOpen) {
       return;
     }
