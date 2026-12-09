@@ -3,12 +3,15 @@ import { defaultCamera } from '@app-game/paint-core/camera';
 import { render } from '@solidjs/web';
 import { flush, Show, createSignal } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { FaceMode } from '../../features/developer/createDeveloperSettings';
+import type { FaceMode } from '../../features/developer';
 import { createFaceBoard, FaceBoardContext, GpuFace } from './GpuFace';
 import styles from './LegoStudio.module.css';
 
 const update = vi.hoisted(() => vi.fn());
-vi.mock('../../features/gpu-faces/createFaceHost', () => ({ createFaceHost: () => ({ update }) }));
+vi.mock('../../features/gpu-faces', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../features/gpu-faces')>()),
+  createFaceHost: () => ({ update })
+}));
 
 afterEach(() => {
   document.body.replaceChildren();

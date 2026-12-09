@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
-import { hexToHsv, hsvToHex } from '../color/hsv';
-import { hexToWheel } from '../color-wheel/oklch';
+import { hexToHsv, hsvToHex } from '../color';
+import { hexToWheel } from '../color';
 import { keepLightness, rgbToRybHue, rybToRgbHue } from './coolorusColor';
 
 it('puts green opposite red and violet opposite yellow on the RYB wheel', () => {

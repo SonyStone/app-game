@@ -1,5 +1,5 @@
 import { createSignal, onSettled, Show } from 'solid-js';
-import { PresetStroke } from '../../../features/brush-library/PresetStroke';
+import { PresetStroke } from '../../../features/brush-library';
 import { SketchIcon } from '../../../shared/ui/SketchIcon';
 import { useGrid } from '../grid';
 import type { LegoServices } from '../LegoServices';

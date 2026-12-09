@@ -1,10 +1,15 @@
 // @vitest-environment jsdom
-import { legacySampledId } from '../brush-library/nativeDocument';
+import {
+  type BrushPreset,
+  createBrushLibrary,
+  createBrushStorage,
+  legacySampledId,
+  presetErases
+} from '../brush-library';
 import { createStrokeSampler, defaultBrush, type Brush } from '@app-game/paint-core/brush';
 import 'fake-indexeddb/auto';
 import { createRoot, flush } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
-import { createBrushLibrary, createBrushStorage, presetErases, type BrushPreset } from '../brush-library';
 import { clearRoundBrush, createBrushTools } from './createBrushTools';
 
 const disposers: (() => void)[] = [];

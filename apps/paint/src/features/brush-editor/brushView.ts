@@ -2,9 +2,14 @@ import type { BrushFormValues } from '@app-game/abr-brush/form';
 import { ribbonSettings } from '@app-game/paint-core/composition/ribbonBrushEngine';
 import type { Brush } from '@app-game/paint-core/brush';
 import { brushSchema, parseDocument, type BrushDocument } from '@app-game/paint-core/paintbrush/document';
-import { documentFormValues } from '../brush-library/abrDocument';
-import { documentFamily, documentHost, documentImages, roundDocumentText } from '../brush-library/documentSettings';
-import { chooseRenderPath } from '../brush-library/nativeDocument';
+import {
+  chooseRenderPath,
+  documentFamily,
+  documentFormValues,
+  documentHost,
+  documentImages,
+  roundDocumentText
+} from '../brush-library';
 
 /**
  * What every row of the brush studio reads: one brush document, whatever kind of brush it is. Rows write by returning

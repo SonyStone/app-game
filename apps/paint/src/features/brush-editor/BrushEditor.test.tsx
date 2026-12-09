@@ -8,10 +8,11 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createMemo, createSignal, flush } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
-import { convertAbr } from '../brush-library/abrPresetDocument';
-import { patchFormValues, roundDocumentText } from '../brush-library/documentSettings';
+import { loadAbrConversion, patchFormValues, roundDocumentText } from '../brush-library';
 import { BrushEditor } from './BrushEditor';
 import { brushView, roundBrushView, type BrushView } from './brushView';
+
+const { convertAbr } = await loadAbrConversion();
 
 await initAbr();
 

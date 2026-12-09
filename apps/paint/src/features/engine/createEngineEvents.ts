@@ -13,7 +13,7 @@ import { createEventBus } from '@solid-primitives/event-bus';
 import { createMemo, createSignal, latest, onSettled } from 'solid-js';
 import { downloadBlob } from '../../shared/downloadBlob';
 import { engineError, type PaintError } from '../../shared/errors';
-import { ring } from '../debug/paintTrace';
+import { ring } from '../../shared/ring';
 import type { EngineDebugObserver, EnginePaging, MaskView, RestoredView, createPaintEngine } from './createPaintEngine';
 
 /**

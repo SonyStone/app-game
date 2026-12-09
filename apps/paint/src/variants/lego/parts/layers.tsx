@@ -1,6 +1,12 @@
 import { createMemo, merge, onSettled, Show } from 'solid-js';
-import { blendModeLabel, BlendModePicker } from '../../../features/layers/BlendModePicker';
-import { layerCommand, LayerList, LayerName, type LayerCommand } from '../../../features/layers/LayerControls';
+import {
+  blendModeLabel,
+  BlendModePicker,
+  layerCommand,
+  type LayerCommand,
+  LayerList,
+  LayerName
+} from '../../../features/layers';
 import { SketchIcon } from '../../../shared/ui/SketchIcon';
 import styles from '../LayerParts.module.css';
 import { createDocumentLayers } from '../layers/documentLayers';

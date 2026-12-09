@@ -2,7 +2,7 @@
 import { createRoot, createSignal, flush } from 'solid-js';
 import tgpu from 'typegpu';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { FaceMode } from '../developer/createDeveloperSettings';
+import type { FaceMode } from '../developer';
 import { createFaceHost, type FaceLayout } from './createFaceHost';
 import { defineFaceRecipe } from './defineFaceRecipe';
 import { faceRect } from './faceRect';

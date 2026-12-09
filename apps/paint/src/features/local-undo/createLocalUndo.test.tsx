@@ -4,7 +4,6 @@ import { render } from '@solidjs/web';
 import { ok } from 'neverthrow';
 import { createSignal, flush } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { PaintEngine } from '../engine';
 import { createLocalUndo } from './createLocalUndo';
 import type { LocalUndoCommand, LocalUndoReply } from './localUndoEdit';
 
@@ -188,14 +187,14 @@ it('clears the old session when the engine is replaced at the same revision', as
 /** Mounts Local Undo with RPC replies and independent receipts, without publishing any engine state. */
 function mount(deferFinishReceipt = false) {
   const [active, setActive] = createSignal(true);
-  const [engineSession, setEngineSession] = createSignal<ReturnType<PaintEngine['session']>>({ mode: 'worker' });
+  const [engineSession, setEngineSession] = createSignal<object>({ mode: 'worker' });
   let nextOpId = 1;
   let activeOpId: number | undefined;
   let receive: ((receipt: EditReceipt) => void) | undefined;
   let heldReply: Promise<void> | undefined;
   let heldReceipt: EditReceipt | undefined;
   const commands: LocalUndoCommand[] = [];
-  const run = vi.fn<PaintEngine['runEdit']>(async (command) => {
+  const run = vi.fn<Parameters<typeof createLocalUndo>[0]['run']>(async (command) => {
     const sent = command.command as LocalUndoCommand;
     commands.push(sent);
     if (sent.type === 'apply' || sent.type === 'cancel') {

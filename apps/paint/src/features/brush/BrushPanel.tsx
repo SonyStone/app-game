@@ -8,8 +8,9 @@ import type { Brush } from '@app-game/paint-core/brush';
 import { stabilizerLabel } from '@app-game/paint-core/stabilizerStroke';
 import { maxStabilizerLevel, normalizeStrokeSettings, type StrokeSettings } from '@app-game/paint-core/strokeSettings';
 import { For, Show } from 'solid-js';
+import panelStyles from '../../shared/ui/ToolPanel.module.css';
 import styles from './BrushPanel.module.css';
-import { maxBrushSize } from './createBrushTools';
+import { maxBrushSize } from '../brush-library';
 
 /** Settings changed in everyday painting: size, opacity, flow and stroke smoothing. */
 export function BrushDailyControls(props: BrushControlsProps) {
@@ -43,7 +44,7 @@ export function BrushDailyControls(props: BrushControlsProps) {
         suffix="%"
         change={(flow) => props.onChange({ flow: flow / 100 })}
       />
-      <label class={styles.mixing}>
+      <label class={panelStyles.mixing}>
         Smoothing
         <select
           aria-label="Stroke smoothing"
@@ -65,7 +66,7 @@ export function BrushDailyControls(props: BrushControlsProps) {
         </select>
       </label>
       <Show when={props.brush.stroke.mode === 'none'}>
-        <p class={styles.panelNote}>No path smoothing or stabilization. Brush stamps connect input points directly.</p>
+        <p class={panelStyles.panelNote}>No path smoothing or stabilization. Brush stamps connect input points directly.</p>
       </Show>
       <Show when={isLeonardo(props.brush)}>
         <Range
@@ -127,7 +128,7 @@ export function BrushAdvancedControls(props: BrushControlsProps) {
         />
       </Show>
       <Show when={props.brush.engine?.id !== 'abr'}>
-        <label class={styles.check}>
+        <label class={panelStyles.check}>
           <input
             type="checkbox"
             checked={props.brush.pressureSize}
@@ -135,7 +136,7 @@ export function BrushAdvancedControls(props: BrushControlsProps) {
           />
           Pressure controls size
         </label>
-        <label class={styles.check}>
+        <label class={panelStyles.check}>
           <input
             type="checkbox"
             checked={props.brush.pressureFlow}
@@ -145,13 +146,13 @@ export function BrushAdvancedControls(props: BrushControlsProps) {
         </label>
       </Show>
       <Show when={isLeonardo(props.brush) || stroke().mode === 'stabilizer'}>
-        <p class={styles.panelNote}>
+        <p class={panelStyles.panelNote}>
           {stroke().mode === 'stabilizer'
             ? 'As in Paint Tool SAI: levels 0 to 15 average the latest 1 to 16 pen samples, S-1 to S-7 steady the hand more and trail further. Strokes ease in and taper out where the pen lifts.'
             : 'Higher stabilization smooths more and follows the pen more slowly. Zero keeps curve smoothing only.'}
         </p>
         <Show when={stroke().mode === 'smooth'}>
-          <label class={styles.check}>
+          <label class={panelStyles.check}>
             <input
               type="checkbox"
               checked={stroke().catchUp}
@@ -161,7 +162,7 @@ export function BrushAdvancedControls(props: BrushControlsProps) {
           </label>
         </Show>
       </Show>
-      <label class={styles.mixing}>
+      <label class={panelStyles.mixing}>
         Color mixing
         <select
           aria-label="Brush color mixing"
@@ -236,7 +237,7 @@ function Range(props: {
   };
 
   return (
-    <label class={styles.range}>
+    <label class={panelStyles.range}>
       <span>
         {props.label}
         <output>

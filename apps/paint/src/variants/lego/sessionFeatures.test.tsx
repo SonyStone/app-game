@@ -4,7 +4,7 @@ import { render } from '@solidjs/web';
 import { ok } from 'neverthrow';
 import { flush } from 'solid-js';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
-import type { EngineHandlers, EngineInit, ExecutionMode } from '../../features/engine/openPaintTransport';
+import type { EngineHandlers, EngineInit, ExecutionMode } from '../../features/engine';
 import { settingsKeys, settingsStorageName } from '../../shared/settings/settingsStore';
 import { LegoStudio } from './LegoStudio';
 

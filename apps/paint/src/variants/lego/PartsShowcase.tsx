@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For } from 'solid-js';
-import { PreviewAttachment } from '../../features/brush-library/previewAttachment';
+import { PreviewAttachment } from '../../features/brush-library';
 import { cellGap, type Span } from './board';
 import { attachCataloguePreview, createCatalogueFixture } from './createCatalogueFixture';
 import { createGrid, referenceCell, useGrid } from './grid';

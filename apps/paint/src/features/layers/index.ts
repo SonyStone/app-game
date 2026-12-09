@@ -2,4 +2,5 @@
 export * from './createImagePlacement';
 export * from './createLayerFilter';
 export * from './HistorySourceControl';
-export type { DocumentState } from './LayerControls';
+export { blendModeLabel, BlendModePicker } from './BlendModePicker';
+export { layerCommand, LayerList, LayerName, type DocumentState, type LayerCommand } from './LayerControls';

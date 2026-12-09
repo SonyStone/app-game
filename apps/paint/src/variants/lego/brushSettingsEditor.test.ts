@@ -12,15 +12,19 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { engineError } from '../../shared/errors';
 import type { LegoServices } from './LegoServices';
 import { brushChannels } from './parts/brushChannels';
-import { getBrushSetting } from '../../features/brush-editor/schema';
-import { convertAbr } from '../../features/brush-library/abrPresetDocument';
-import { createBrushLibrary } from '../../features/brush-library/createBrushLibrary';
-import { createBrushStorage } from '../../features/brush-library/createBrushStorage';
-import { exportPaintbrush, importPaintbrush } from '../../features/brush-library/paintbrushFile';
-import { resolveDocument } from '../../features/brush-library/resolveDocument';
+import { getBrushSetting } from '../../features/brush-editor';
+import {
+  createBrushLibrary,
+  createBrushStorage,
+  loadAbrConversion,
+  loadPaintbrushFile,
+  resolveDocument
+} from '../../features/brush-library';
 import type { PaintSession } from '../../features/session';
-import { createBrushSettingsEditor } from '../../features/brush/createBrushSettingsEditor';
-import { createBrushTools } from '../../features/brush/createBrushTools';
+import { createBrushSettingsEditor, createBrushTools } from '../../features/brush';
+
+const { convertAbr } = await loadAbrConversion();
+const { exportPaintbrush, importPaintbrush } = await loadPaintbrushFile();
 
 const disposers: (() => void)[] = [];
 beforeEach(async () => {

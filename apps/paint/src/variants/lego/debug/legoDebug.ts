@@ -1,6 +1,6 @@
 import { flush, onCleanup, untrack } from 'solid-js';
-import type { FaceMode } from '../../../features/developer/createDeveloperSettings';
-import type { ExecutionMode } from '../../../features/engine/openPaintTransport';
+import type { FaceMode } from '../../../features/developer';
+import type { ExecutionMode } from '../../../features/engine';
 import type { PaintSession } from '../../../features/session';
 import type { LegoModalName } from '../LegoStudio';
 import {

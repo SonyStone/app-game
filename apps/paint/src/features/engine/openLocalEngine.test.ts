@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { openLocalEngine } from './openLocalEngine';
-import * as canvasUpdates from './paintCanvasUpdates';
+import * as canvasUpdates from '../../shared/paintCanvasUpdates';
 import type { createStudioRuntime } from './StudioApplication';
 
 const runtime = vi.hoisted(() => ({

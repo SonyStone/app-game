@@ -16,14 +16,20 @@ import { createBrushTools } from '../brush';
 import { createBrushLibrary, createPresetUploads } from '../brush-library';
 import { PaintCanvas } from '../canvas';
 import { createDeveloperSettings } from '../developer';
-import { createOperatorDispatcher, createOperatorRegistry, defineOperator } from '../operators';
-import { createPaintShortcuts } from '../session/createPaintShortcuts';
+import { createOperatorDispatcher, createOperatorRegistry, createPaintShortcuts, defineOperator } from '../operators';
 import { createSymmetry } from '../symmetry';
-import { createPaintEngine } from './createPaintEngine';
-import type { EngineCommand, EngineHandlers, EngineInit, ExecutionMode } from './openPaintTransport';
+import {
+  createPaintEngine,
+  type EngineCommand,
+  type EngineHandlers,
+  type EngineInit,
+  type ExecutionMode
+} from '../engine';
 
+// The drawing engine assembled with the brush tools, preset uploads, symmetry and shortcuts that must survive its
+// replacement. The session composes these features, so the test lives here.
 const transports = vi.hoisted(() => ({ opened: [] as FakeTransport[] }));
-vi.mock('./openPaintTransport', () => ({
+vi.mock('../engine/openPaintTransport', () => ({
   openPaintTransport: (mode: ExecutionMode, canvas: HTMLCanvasElement, init: EngineInit, handlers: EngineHandlers) => {
     const transport = { mode, canvas, init, handlers, post: vi.fn(() => ok()), close: vi.fn() };
     transports.opened.push(transport);

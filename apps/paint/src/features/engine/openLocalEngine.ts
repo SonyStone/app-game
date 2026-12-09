@@ -2,7 +2,7 @@ import type { PaintRuntimeCommand } from '@app-game/paint-core/protocol';
 import { ok, Result } from 'neverthrow';
 import { engineError } from '../../shared/errors';
 import type { EngineCommand, EngineHandlers, EngineInit, PaintTransport } from './openPaintTransport';
-import { notifyPaintCanvas } from './paintCanvasUpdates';
+import { notifyPaintCanvas } from '../../shared/paintCanvasUpdates';
 import type { createStudioRuntime } from './StudioApplication';
 
 /**

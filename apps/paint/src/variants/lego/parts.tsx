@@ -1,4 +1,4 @@
-import { replacedSettings } from '../../features/brush-editor/schema';
+import { replacedSettings } from '../../features/brush-editor';
 import type { Part, Span } from './board';
 import type { Room } from './grid';
 import type { LegoServices } from './LegoServices';

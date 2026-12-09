@@ -1,7 +1,9 @@
 import { createDocument, type LayerAction, type RasterInfo } from '@app-game/paint-core/document';
 import type { JSX } from '@solidjs/web';
 import { createSignal, untrack } from 'solid-js';
-import type { DocumentState } from '../features/layers';
+
+/** Layers, history and the active layer of a paint-core document, as a layers panel reads them. */
+type DocumentState = ReturnType<ReturnType<typeof createDocument>['state']>;
 
 /**
  * A paint-core document of `layers` (bottom first) of its own, kept in memory, for a layers panel in `children`: its

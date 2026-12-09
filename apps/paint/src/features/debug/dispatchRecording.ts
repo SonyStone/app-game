@@ -1,9 +1,4 @@
-import {
-  describeTarget,
-  recordingVersion,
-  type InputRecording,
-  type RecordedPointer
-} from '../recording/inputRecording';
+import { describeTarget, type InputRecording, type RecordedPointer, recordingVersion } from '../recording';
 
 /** Dispatches recorded DOM input in order, preserving sample times. The caller sets the initial viewport. */
 export async function dispatchRecording(canvas: HTMLCanvasElement, recording: InputRecording, signal: AbortSignal) {

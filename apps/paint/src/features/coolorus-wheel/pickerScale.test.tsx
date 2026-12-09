@@ -2,11 +2,14 @@
 import { render } from '@solidjs/web';
 import { createSignal, flush } from 'solid-js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { WheelDisk } from '../../features/color-wheel/ColorWheel';
-import { ColorDisc } from '../../features/color/ColorDisc';
-import { CoolorusWheel } from '../../features/coolorus-wheel/CoolorusWheel';
-import { HueTriangle } from '../../features/hue-triangle/HueTriangle';
-import { PickerScale } from './createPickerPixels';
+import { PickerScale } from '../../shared/ui/createPickerPixels';
+import { ColorDisc } from '../color';
+import { WheelDisk } from '../color-wheel';
+import { HueTriangle } from '../hue-triangle';
+import { CoolorusWheel } from './CoolorusWheel';
+
+// `PickerScale` from shared/ui with each color picker that sizes its bitmap through it. The test lives with the
+// Coolorus wheel, the picker feature built on the other three.
 
 let dispose: (() => void) | undefined;
 const frames = new Map<number, FrameRequestCallback>();

@@ -1,7 +1,6 @@
 import { createResizeObserver } from '@solid-primitives/resize-observer';
 import { createMemo, createSignal, For, onSettled, Show } from 'solid-js';
-import { wheelToHex } from '../../../features/color-wheel';
-import { hsvToHex, luminance, type Hsv } from '../../../features/color/hsv';
+import { type Hsv, hsvToHex, luminance, wheelToHex } from '../../../features/color';
 import { geometricFraction, geometricValue } from '../../../shared/sliderScale';
 import { pressHandlers, type Press } from '../../../shared/ui/pressHandlers';
 import { ScrubNumber } from '../../../shared/ui/ScrubNumber';

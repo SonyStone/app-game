@@ -1,7 +1,7 @@
 import { editable } from '@app-game/paint-core/input';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { untrack } from 'solid-js';
-import type { OperatorDispatcher } from '../operators';
+import type { OperatorDispatcher } from './createOperatorRegistry';
 
 /** Normalized key press passed to declarative shortcut matchers. */
 export type ShortcutPress = {

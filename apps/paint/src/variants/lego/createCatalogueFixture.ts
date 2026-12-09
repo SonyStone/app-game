@@ -3,12 +3,15 @@ import { defaultPaintSymmetry } from '@app-game/paint-core/symmetry';
 import { errorMessage } from '@app-game/solid-gpu/errors';
 import { ok } from 'neverthrow';
 import { createMemo, createSignal } from 'solid-js';
-import { createBrushTools, maxBrushSize } from '../../features/brush';
-import { builtInPresets, createBrushLibrary, type BrushPreset } from '../../features/brush-library';
-import type { PreviewAttachment } from '../../features/brush-library/previewAttachment';
-import { createBrushSettingsEditor } from '../../features/brush/createBrushSettingsEditor';
-import { hexToWheel, wheelToHex, type ColorWheelSettings } from '../../features/color-wheel';
-import { hexToHsv } from '../../features/color/hsv';
+import { createBrushSettingsEditor, createBrushTools, maxBrushSize } from '../../features/brush';
+import {
+  type BrushPreset,
+  builtInPresets,
+  createBrushLibrary,
+  type PreviewAttachment
+} from '../../features/brush-library';
+import type { ColorWheelSettings } from '../../features/color-wheel';
+import { hexToHsv, hexToWheel, wheelToHex } from '../../features/color';
 import type { CoolorusSettings } from '../../features/coolorus-wheel';
 import {
   createOperatorDispatcher,

@@ -17,10 +17,9 @@ import { createContext, createEffect, getOwner, onCleanup, runWithOwner, untrack
 import { maxArtifactBytes } from '../../../scripts/paint-devtools/limits.mjs';
 import type { PaintError } from '../../shared/errors';
 import type { PaintTool } from '../brush';
-import type { PaintEngine } from '../engine/createPaintEngine';
-import type { ExecutionMode } from '../engine/openPaintTransport';
+import type { ExecutionMode, PaintEngine } from '../engine';
 import type { DispatchResult, OperatorDescriptor, OperatorDispatcher } from '../operators';
-import type { InputRecording } from '../recording/inputRecording';
+import type { InputRecording } from '../recording';
 import { dispatchRecording } from './dispatchRecording';
 import type { createPaintTrace, PaintTrace, PaintTraceError } from './paintTrace';
 

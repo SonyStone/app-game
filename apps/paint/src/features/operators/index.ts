@@ -2,3 +2,4 @@
 export * from './createOperatorRegistry';
 export * from './defineOperator';
 export * from './paintOperators';
+export { createPaintShortcuts, paintKeymap, type ShortcutBinding, type ShortcutPress } from './createPaintShortcuts';

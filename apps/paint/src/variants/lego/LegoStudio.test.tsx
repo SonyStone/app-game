@@ -11,9 +11,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createEffect, createSignal, flush, untrack } from 'solid-js';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
-import { getBrushSetting } from '../../features/brush-editor/schema';
-import { hexToWheel } from '../../features/color-wheel';
-import type { EngineCommand, EngineHandlers } from '../../features/engine/openPaintTransport';
+import { getBrushSetting } from '../../features/brush-editor';
+import { hexToWheel } from '../../features/color';
+import type { EngineCommand, EngineHandlers } from '../../features/engine';
 import type { PaintSession } from '../../features/session';
 import { settingsKeys, settingsStorageName, workspaceBoardKey } from '../../shared/settings/settingsStore';
 import type { LegoServices } from './LegoServices';
@@ -73,12 +73,8 @@ vi.mock('../../features/abr', async (importOriginal) => ({
 vi.mock('./PartsTray', async (importOriginal) =>
   failingIn(await importOriginal<typeof import('./PartsTray')>(), 'PartsTray', 'catalog')
 );
-vi.mock('../../features/brush/BrushStudioDialog', async (importOriginal) =>
-  failingIn(
-    await importOriginal<typeof import('../../features/brush/BrushStudioDialog')>(),
-    'BrushStudioDialog',
-    'studio'
-  )
+vi.mock('../../features/brush', async (importOriginal) =>
+  failingIn(await importOriginal<typeof import('../../features/brush')>(), 'BrushStudioDialog', 'studio')
 );
 
 // Keep the real session and its signal setters; only replace the GPU transport unavailable in jsdom.
@@ -119,9 +115,10 @@ vi.mock('./colorParts', async (importOriginal) => {
     }
   };
 });
-vi.mock('../../features/color/createRecentColors', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../features/color/createRecentColors')>();
+vi.mock('../../features/color', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../features/color')>();
   return {
+    ...actual,
     createRecentColors: () => {
       wiring.recentInstances += 1;
       return actual.createRecentColors();

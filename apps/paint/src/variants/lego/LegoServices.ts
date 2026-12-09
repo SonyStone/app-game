@@ -1,12 +1,8 @@
 import { createContext, createMemo, createSignal } from 'solid-js';
-import { maxBrushSize } from '../../features/brush';
-import { type BrushPreset } from '../../features/brush-library';
-import { drawnResources } from '../../features/brush-library/drawnResources';
-import { createBrushSettingsEditor } from '../../features/brush/createBrushSettingsEditor';
-import { createOwnBrushes } from '../../features/brush/createOwnBrushes';
-import { hexToWheel, wheelToHex, type WheelColor } from '../../features/color-wheel';
-import { hexToHsv, hsvToHex, type Hsv } from '../../features/color/hsv';
-import { layerPanelServices } from '../../features/layers/layerPanelServices';
+import { createBrushSettingsEditor, createOwnBrushes, maxBrushSize } from '../../features/brush';
+import { type BrushPreset, drawnResources } from '../../features/brush-library';
+import { hexToHsv, hexToWheel, type Hsv, hsvToHex, wheelToHex, type WheelColor } from '../../features/color';
+import { layerPanelServices } from './layerPanelServices';
 import type { PaintSession } from '../../features/session';
 import { createLegoOperators } from './legoOperators';
 import { deviceCell } from './options';

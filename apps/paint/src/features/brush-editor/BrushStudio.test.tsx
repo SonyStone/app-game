@@ -5,13 +5,14 @@ import { defaultBrush, type Brush } from '@app-game/paint-core/brush';
 import { render } from '@solidjs/web';
 import { createMemo, createSignal, flush } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
-import { convertAbr } from '../brush-library/abrPresetDocument';
-import { patchFormValues } from '../brush-library/documentSettings';
+import { loadAbrConversion, patchFormValues } from '../brush-library';
 import { rowGroups } from './BrushCategories';
 import { BrushEditor } from './BrushEditor';
 import { BrushStudio } from './BrushStudio';
 import { brushView, roundBrushView, type BrushView } from './brushView';
 import { inlineChoiceLimit } from './SettingRow';
+
+const { convertAbr } = await loadAbrConversion();
 
 await initAbr();
 
