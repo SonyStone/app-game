@@ -127,7 +127,9 @@ it('edits both ribbon nib controls and preserves them in a saved and exported co
   s.tools.selectPreset('builtin:ribbon', 'brush');
   flush();
   expect(s.tools.brush().engine).toEqual(selection);
-  expect(await s.editor.saveAs('Fine ribbon', checkpoint)).toBe(true);
+  // The checkpoint predates leaving ribbon and choosing it again; the dialog takes a new one on every selection change.
+  expect(await s.editor.saveAs('Fine ribbon', checkpoint)).toBe(false);
+  expect(await s.editor.saveAs('Fine ribbon', s.editor.checkpoint())).toBe(true);
   const copy = s.library.find(s.tools.preset())!;
   expect(copy.settings.engine).toEqual(selection);
   const target = open(crypto.randomUUID());
