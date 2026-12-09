@@ -17,9 +17,10 @@ test('stdout is one JSON document with definitions from the runtime registries',
   const server = await createIntrospectionServer();
   try {
     const runner = server.environments.ssr.runner;
-    const { paintPropertyDefinitions, layerPropertyDefinitions } = await runner.import('/src/features/properties/index.ts');
+    const { paintPropertyDefinitions, brushSettingDefinitions, layerPropertyDefinitions } =
+      await runner.import('/src/features/properties/index.ts');
     assert.deepEqual(properties.map(({ key }) => key), [
-      ...Object.values(paintPropertyDefinitions), ...Object.values(layerPropertyDefinitions)
+      ...Object.values(paintPropertyDefinitions), ...brushSettingDefinitions, ...Object.values(layerPropertyDefinitions)
     ].map(({ key }) => key));
     assert.deepEqual(properties.find(({ key }) => key === 'brush.size').ui.dynamic, ['max']);
     const layerProperties = properties.filter(({ scope }) => scope.kind === 'layerId');
