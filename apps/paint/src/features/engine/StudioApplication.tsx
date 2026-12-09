@@ -25,7 +25,6 @@ import { gradientEdit } from '../gradient/gradientEdit';
 import { localUndoEdit } from '../local-undo/localUndoEdit';
 import { selectionEdit } from '../selection/selectionEdit';
 import { transformEdit } from '../transform/transformEdit';
-import { studioSurfaces } from './studioSurfaces';
 import { studioBrushRecipe } from './studioBrushes';
 
 /**
@@ -42,9 +41,6 @@ const liveViewerStorage = createMemoryStorage();
 const studioStorage: StorageFactory = (name) =>
   name.startsWith('live:') ? liveViewerStorage(name) : createTileStore(name);
 
-const studioRenderer: typeof createPaintRenderer = (canvas, lost, options) =>
-  createPaintRenderer(canvas, lost, { ...options, surfaceRecipes: studioSurfaces });
-
 /**
  * The Studio recipe: paged document, IndexedDB tiles, the WebGPU renderer, stroke processors, brush engines and the
  * feature modules: paint symmetry, frames, image placement, the bucket fill, the gradient, the transform and the local
@@ -54,7 +50,7 @@ export function StudioApplication(props: RuntimeBinding) {
   return (
     <Document document={() => createDocument({ paged: true })}>
       <Storage storage={studioStorage}>
-        <Renderer renderer={studioRenderer}>
+        <Renderer renderer={createPaintRenderer}>
           <StrokeProcessor
             processors={studioBrushRecipe.processors}
             selectProcessor={studioBrushRecipe.selectProcessor}

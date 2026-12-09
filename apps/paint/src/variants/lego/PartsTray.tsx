@@ -120,6 +120,10 @@ export function PartsTray(props: {
   const selectedFamily = () => families().find((candidate) => candidate.id === categoryId());
 
   const needle = createMemo(() => query().trim().toLowerCase());
+  createEffect(
+    () => [props.open, props.away, categoryId(), view(), needle(), frameSize.width, frameSize.height],
+    () => faceBoard?.invalidate()
+  );
   const matchingFamilies = createMemo(() => {
     const search = needle();
     if (!search) {

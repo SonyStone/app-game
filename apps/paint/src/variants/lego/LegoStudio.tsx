@@ -2,7 +2,7 @@ import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createElementSize } from '@solid-primitives/resize-observer';
 import type { JSX } from '@solidjs/web';
-import { createSignal, Match, Show, Switch, useContext } from 'solid-js';
+import { createEffect, createSignal, Match, Show, Switch, useContext } from 'solid-js';
 import { AbrViewerDialog } from '../../features/abr';
 import { brushSettingName } from '../../features/brush-editor/brushSettingName';
 import { BrushStudioDialog } from '../../features/brush/BrushStudioDialog';
@@ -115,6 +115,14 @@ export function LegoStudio(
   /** Whether the studio's Pen page runs the calibration steps. */
   const [penMeasuring, setPenMeasuring] = createSignal(false);
   const [abrViewer, setAbrViewer] = createSignal<'open' | 'closed'>();
+  createEffect(
+    () => [
+      workspaces.active(), board.board(), grid.pitch(), editing(), catalog(), openPanel(), popup(),
+      popupSize.width, popupSize.height, studioOpen(), studioOnPen(), penMeasuring(), abrViewer(),
+      boardControls()?.carrying()
+    ],
+    faceBoard.invalidate
+  );
   /** Whether the user has put a setting on the board from the studio once, which retires the studio's pin hint. */
   const [pinHinted, setPinHinted] = createSignal(readPinHinted());
   const learnPin = () => {

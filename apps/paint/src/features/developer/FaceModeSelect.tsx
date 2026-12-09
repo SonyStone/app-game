@@ -167,7 +167,7 @@ const faceModeOptions: readonly {
     badge: 'Default',
     summary: 'Standard browser UI without live GPU faces',
     description:
-      'Draws parts as ordinary HTML/CSS. Most reliable and clips cleanly under popups, but cannot render live WebGPU engine textures directly inside parts.'
+      'Draws parts as ordinary HTML/CSS with no live GPU overview.'
   },
   {
     value: 'gpu-canvas',
@@ -175,14 +175,14 @@ const faceModeOptions: readonly {
     badge: 'Best for 3–5 parts',
     summary: 'Own WebGPU canvas per live part, exact clipping',
     description:
-      'Gives each live GPU part its own OffscreenCanvas in the drawing worker. Clean rounded corners and overlap handling; best when only a few live GPU parts are visible.'
+      'Gives each GPU face its own canvas on a dedicated UI device. The browser clips each face with its part.'
   },
   {
     value: 'gpu-overlay',
     label: 'Shared GPU overlay',
     badge: 'Fastest for many parts',
-    summary: 'Single WebGPU pass over the UI, lightest main thread',
+    summary: 'Single WebGPU pass over the UI',
     description:
-      'Draws all live GPU parts in one shared transparent canvas pass. Lightest on the main thread when many GPU parts are on screen, though overlap clipping is approximate.'
+      'Draws the GPU faces in one shared transparent canvas on the UI device. Covered faces fall back to their DOM appearance.'
   }
 ];

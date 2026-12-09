@@ -91,20 +91,6 @@ function openPaintWorker(
 
   return ok({
     post(command) {
-      if (command.type === 'surface/register') {
-        try {
-          const canvas =
-            'transferControlToOffscreen' in command.canvas
-              ? command.canvas.transferControlToOffscreen()
-              : command.canvas;
-          return worker
-            .post({ ...command, canvas }, [canvas])
-            .mapErr((cause) => engineError('stopped', 'Could not attach the face canvas.', cause));
-        } catch (cause) {
-          return err(engineError('stopped', 'Could not transfer the face canvas.', cause));
-        }
-      }
-
       if (command.type === 'brush-resources' && command.action === 'put') {
         const pixels = new Uint8Array(command.resource.pixels);
         return worker.post({ ...command, resource: { ...command.resource, pixels } }, [pixels.buffer])

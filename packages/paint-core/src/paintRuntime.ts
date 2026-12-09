@@ -179,9 +179,6 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
       edit: edit.edit,
       import: io.open,
       folder: storage.folder,
-      'surface/register': viewport.updateSurface,
-      'surface/update': viewport.updateSurface,
-      'surface/release': viewport.updateSurface,
       recover: viewport.recover,
       dispose: disposeRuntime
     } satisfies QueuedHandlers;

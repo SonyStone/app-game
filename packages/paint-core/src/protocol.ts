@@ -1,4 +1,3 @@
-import type { SurfaceCommand } from './composition/surfaceRecipe';
 import type { RendererToolState } from '@app-game/abr-paint/gpu/toolState';
 import type { BrushResource, createBrushResources } from '@app-game/abr-paint/resources';
 import type { GpuError } from '@app-game/solid-gpu/errors';
@@ -23,7 +22,6 @@ export type ObserverEvent = Messages<ObserverEvents>;
 
 /** Main-thread commands are processed in order; all sample batches precede their stroke end. */
 export type PaintCommand =
-  | SurfaceCommand
   | {
       type: 'init';
       canvas: OffscreenCanvas;
@@ -182,8 +180,7 @@ export type InitCommand = Extract<PaintCommand, { type: 'init' }>;
 
 /** Local execution accepts a DOM canvas; the worker protocol only permits a transferable canvas. */
 export type PaintRuntimeCommand =
-  | Exclude<PaintCommand, { type: 'init' | 'surface/register' }>
-  | SurfaceCommand<OffscreenCanvas | HTMLCanvasElement>
+  | Exclude<PaintCommand, { type: 'init' }>
   | (Omit<InitCommand, 'canvas'> & { canvas: OffscreenCanvas | HTMLCanvasElement });
 
 /** A completed document operation, ordered by its per-runtime operation ID. */
