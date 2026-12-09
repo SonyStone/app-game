@@ -17,6 +17,7 @@ import { createDisplayCache } from './displayCache';
 import { createFloatingPixels, type FloatingPixels } from './floatingPixels';
 import { createStrokeClip } from './strokeClip';
 import { createFrameComposer, renderScale } from './frameComposer';
+import { timingFeatures } from './gpuTiming';
 import type { SelectionMask, SelectionPreview } from '../selectionMask';
 import { createSelectionOverlay } from './selectionOverlay';
 import { capturePaintBounds, clipPaintBounds, type PaintBounds } from './paintBounds';
@@ -302,6 +303,7 @@ async function assemblePaintRenderer(
     },
     options
   );
+  resources.keep(composer);
 
   function recomposite() {
     for (const target of targets.all()) {
@@ -431,6 +433,8 @@ async function assemblePaintRenderer(
     prepareOverview: async (layers: Layer[]) => {
       await virtual?.prepare(layers);
     },
+    /** Configures on-demand profiling of the primary viewport. */
+    setPassTiming: composer.setPassTiming,
     /** Resident texture budget is bounded; the count also includes active-stroke resources. */
     stats() {
       const virtualStats = virtual?.stats();
@@ -445,6 +449,7 @@ async function assemblePaintRenderer(
         sourceTileDraws: frame.sourceTileDraws,
         folderLevels: frame.folderLevels,
         scratchTextures: frame.scratchTextures,
+        passTimings: frame.passTimings,
         virtual: virtualStats,
         displayTiles: displayCache.stats().tiles,
         brushTextures: abr.textureStats(),
@@ -698,7 +703,7 @@ async function openDevice(borrowed: GPUDevice | undefined, keep: KeepGpuResource
   }
 
   try {
-    return keep(await adapter.requestDevice());
+    return keep(await adapter.requestDevice({ requiredFeatures: timingFeatures(adapter) }));
   } catch (cause) {
     throw rendererError(gpuError('device', 'The WebGPU device could not be created.', cause));
   }

@@ -86,7 +86,7 @@ function fakeGpu() {
   };
   vi.stubGlobal('navigator', {
     gpu: {
-      requestAdapter: async () => ({ requestDevice: async () => device }),
+      requestAdapter: async () => ({ features: new Set<GPUFeatureName>(), requestDevice: async () => device }),
       getPreferredCanvasFormat: () => 'bgra8unorm'
     }
   });

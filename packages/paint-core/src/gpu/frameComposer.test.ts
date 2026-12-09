@@ -42,6 +42,35 @@ it('notifies once per presenting target after submission and damage acknowledgem
   expect(onPresent.mock.lastCall?.[0]).toBe(second.target.canvas);
 });
 
+it('reports CPU timings and prunes clean composition when the device lacks timestamps', async () => {
+  const { composer, createQuerySet } = presentationFixture();
+  const { target } = testTarget();
+  const camera = { x: 0, y: 0, zoom: 1, angle: 0, mirrored: false };
+  const size = { width: 16, height: 16 };
+  const onSample = vi.fn();
+  await composer.render(target, [], camera, size, 1, false);
+  expect(composer.stats().passTimings).toBeUndefined();
+
+  composer.setPassTiming({ target: () => target.canvas, onSample });
+  await composer.render(target, [], camera, size, 1, false);
+  expect(composer.stats().passTimings).toEqual([
+    { pass: 'present-viewport', gpuMs: null, cpuMs: expect.any(Number) }
+  ]);
+  expect(onSample).toHaveBeenCalledOnce();
+
+  target.damage.invalidate();
+  await composer.render(target, [], camera, size, 1, false);
+  expect(composer.stats().passTimings?.map(({ pass }) => pass)).toEqual([
+    'clear-composition', 'compose-layers', 'resolve-viewport', 'present-viewport'
+  ]);
+  expect(createQuerySet).not.toHaveBeenCalled();
+
+  composer.setPassTiming();
+  await composer.render(target, [], camera, size, 1, false);
+  expect(composer.stats().passTimings).toBeUndefined();
+  expect(onSample).toHaveBeenCalledTimes(2);
+});
+
 /**
  * A drawing of `Base` (opaque red), a folder holding `Ink` (half-transparent blue, Multiply) and `Shade` (green,
  * clipped to Ink), then `Top` (white at half opacity), and the same layers flat.
@@ -158,8 +187,11 @@ function sameBytes(a: Uint8Array | undefined, b: Uint8Array | undefined) {
 function presentationFixture() {
   const pass = { end: () => {}, setScissorRect: () => {} };
   const submit = vi.fn();
+  const createQuerySet = vi.fn();
   const root = {
     device: {
+      features: new Set<GPUFeatureName>(),
+      createQuerySet,
       queue: { submit },
       limits: { maxTextureDimension2D: 8192 },
       createCommandEncoder: () => ({ beginRenderPass: () => pass, finish: () => ({}) })
@@ -177,7 +209,7 @@ function presentationFixture() {
     overlay: () => undefined
   } as Parameters<typeof createFrameComposer>[2];
   const onPresent = vi.fn<(canvas: TargetView['canvas']) => void>();
-  return { composer: createFrameComposer(root, 'bgra8unorm', deps, { onPresent }), submit, onPresent };
+  return { composer: createFrameComposer(root, 'bgra8unorm', deps, { onPresent }), submit, onPresent, createQuerySet };
 }
 
 function testTarget() {

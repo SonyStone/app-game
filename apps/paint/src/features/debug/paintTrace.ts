@@ -1,5 +1,5 @@
 import type { DebugProbePhase } from '@app-game/paint-core/debugProtocol';
-import type { EditReceipt, PaintEvent } from '@app-game/paint-core/protocol';
+import type { EditReceipt, PaintEvent, TelemetryEvent } from '@app-game/paint-core/protocol';
 import type { EngineDebugObserver } from '../engine/createPaintEngine';
 import type { DispatchResult, OperatorDispatchEvent } from '../operators';
 
@@ -58,6 +58,7 @@ export function createPaintTrace(capacity = 500) {
   let ended = 0;
   let phase: DebugProbePhase | undefined;
   let pendingSaves = 0;
+  let telemetry: TelemetryEvent | undefined;
   const notify = () => {
     changes.dispatchEvent(new Event('change'));
   };
@@ -76,6 +77,7 @@ export function createPaintTrace(capacity = 500) {
         acknowledged = posted - 1;
         phase = undefined;
         pendingSaves = 0;
+        telemetry = undefined;
       }
 
       const { type, ...payload } = command;
@@ -83,8 +85,9 @@ export function createPaintTrace(capacity = 500) {
       notify();
     },
     event(event) {
-      if (event.type === 'telemetry' && event.debugPendingSaves !== undefined) {
-        pendingSaves = event.debugPendingSaves;
+      if (event.type === 'telemetry') {
+        telemetry = event;
+        pendingSaves = event.debugPendingSaves ?? pendingSaves;
       }
 
       if (event.type === 'debug-progress') {
@@ -127,6 +130,8 @@ export function createPaintTrace(capacity = 500) {
     endCount: () => ended,
     phase: () => phase,
     pendingSaves: () => pendingSaves,
+    /** Most recent full telemetry event since the latest runtime initialization. */
+    telemetry: () => telemetry,
     recentErrors: () => errors.items().slice(-10).map((entry) => ({ ...entry })),
     read(receipts: EditReceipt[] = []): PaintTrace {
       return structuredClone({
