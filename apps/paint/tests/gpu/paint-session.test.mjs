@@ -1,15 +1,8 @@
 /**
- * GPU-tier check for paint-session.mjs.
- *
- * The fast `node --test scripts/*.test.mjs` step skips this when Google Chrome
- * is missing. A machine with Chrome but no WebGPU adapter exits the session
- * with code 3 and this test skips. On this Mac both are present, so the test runs.
- *
- *   node --test scripts/paint-session.test.mjs
- *
- * To park it on the gpu tier of `pnpm verify:paint`, add a gpu step that runs
- * that command and drop this file from the fast `scripts/*.test.mjs` glob.
- * It is intentionally not part of `pnpm test`.
+ * GPU-tier check for scripts/paint-session.mjs, run by the `session` step of
+ * `pnpm verify:paint --tier gpu` (or `node --test tests/gpu/paint-session.test.mjs`
+ * from apps/paint). It skips when Google Chrome is missing, or when Chrome has no
+ * WebGPU adapter (the session exits with code 3). It is not part of `pnpm test`.
  */
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
@@ -19,14 +12,14 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-const script = fileURLToPath(new URL('./paint-session.mjs', import.meta.url));
+const script = fileURLToPath(new URL('../../scripts/paint-session.mjs', import.meta.url));
 
 test('serves Paint in Chrome and stops Chrome and Vite on SIGINT', {
   timeout: 180_000,
   skip: chromeInstalled() ? false : 'Google Chrome is not installed'
 }, async (t) => {
   const child = spawn(process.execPath, [script], {
-    cwd: fileURLToPath(new URL('..', import.meta.url)),
+    cwd: fileURLToPath(new URL('../..', import.meta.url)),
     stdio: ['ignore', 'pipe', 'pipe'],
     env: process.env
   });

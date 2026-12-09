@@ -13,9 +13,9 @@ test('tiers include the optional lab, deduplicate suites, and expose the bundle 
     'paint-typecheck', 'paint-unit', 'paint-lab-typecheck', 'paint-lab-unit', 'devtools-node', 'scripts-node'
   ]);
   assert.deepEqual(ids(createPlan(['fast'], undefined, false)), ids(createPlan(['fast'], undefined, true)).filter(id => !id.startsWith('paint-lab')));
-  assert.deepEqual(ids(createPlan(['gpu', 'lego', 'gpu'])), ['gpu', 'lego']);
+  assert.deepEqual(ids(createPlan(['gpu', 'lego', 'gpu'])), ['gpu', 'session', 'lego']);
   assert.deepEqual(ids(createPlan(['build'])), ['build']);
-  assert.deepEqual(ids(createPlan(['all'])).slice(-4), ['gpu', 'e2e', 'lego', 'build']);
+  assert.deepEqual(ids(createPlan(['all'])).slice(-5), ['gpu', 'session', 'e2e', 'lego', 'build']);
 });
 
 test('affected paths select downstream consumers and narrow only devtools-only e2e runs', () => {
@@ -174,7 +174,7 @@ test('parallel fast steps finish before each exclusive suite, counts require cur
   });
   assert.equal(code, 0);
   assert.ok(peak > 1);
-  assert.deepEqual(exclusive, [['gpu', 0], ['e2e', 0], ['lego', 0], ['build', 0]]);
+  assert.deepEqual(exclusive, [['gpu', 0], ['session', 0], ['e2e', 0], ['lego', 0], ['build', 0]]);
   const summary = JSON.parse(readFileSync(join(resultsDir, 'verify-summary.json')));
   assert.equal(summary.ok, true);
   assert.deepEqual(summary.affected, { base: null, files: [] });
