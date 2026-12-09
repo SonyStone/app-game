@@ -1,7 +1,7 @@
 import { editable } from '@app-game/paint-core/input';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
-import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSignal.ts';
+import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSignal';
 import type { PaintSession } from '@app-game/paint/features/session';
 import { parsedEntry, searchPalette, type PaletteContext, type PaletteEntry } from './catalog';
 import { intentKey, parseCommand, repeatable, type Intent } from './commands';

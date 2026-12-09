@@ -1,6 +1,6 @@
 import type { JSX } from '@solidjs/web';
 import { Show } from 'solid-js';
-import { pressHandlers, type Press } from '@app-game/paint/shared/ui/pressHandlers.ts';
+import { pressHandlers, type Press } from '@app-game/paint/shared/ui/pressHandlers';
 import { InfiniteIcon, type InfiniteIconName } from './icons';
 import styles from './MainToolbar.module.css';
 import theme from './theme.module.css';

@@ -4,7 +4,7 @@ import { maxBrushSize } from '@app-game/paint/features/brush';
 import { gradientKinds, gradientPresets, gradientRepeats, type GradientSettings } from '@app-game/paint/features/gradient';
 import { maximumDelay, minimumDelay } from '@app-game/paint/features/quickshape';
 import type { PaintSession } from '@app-game/paint/features/session';
-import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon.tsx';
+import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon';
 import { Choice, Divider, Group, IconButton, ScrubField, Segmented, TextButton, Toggle } from './controls';
 import type { DesktopTools } from './createDesktopTools';
 import styles from './OptionsBar.module.css';

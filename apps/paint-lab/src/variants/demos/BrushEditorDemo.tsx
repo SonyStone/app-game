@@ -19,9 +19,9 @@ import {
   StageGuides,
   StageOverlays
 } from '@app-game/paint/features/session';
-import { brushError } from '@app-game/paint/shared/errors.ts';
-import { pressHandlers } from '@app-game/paint/shared/ui/pressHandlers.ts';
-import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon.tsx';
+import { brushError } from '@app-game/paint/shared/errors';
+import { pressHandlers } from '@app-game/paint/shared/ui/pressHandlers';
+import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon';
 import styles from './BrushEditorDemo.module.css';
 import { createDemoStart } from './createDemoStart';
 

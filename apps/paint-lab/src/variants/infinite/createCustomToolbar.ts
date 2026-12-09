@@ -1,6 +1,6 @@
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createSignal } from 'solid-js';
-import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSignal.ts';
+import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSignal';
 import { findTool } from './toolCatalog';
 
 /**

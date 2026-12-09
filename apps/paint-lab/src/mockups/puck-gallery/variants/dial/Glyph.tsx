@@ -1,5 +1,5 @@
 import { Show } from 'solid-js';
-import { SketchIcon, type SketchIconName } from '@app-game/paint/shared/ui/SketchIcon.tsx';
+import { SketchIcon, type SketchIconName } from '@app-game/paint/shared/ui/SketchIcon';
 
 /**
  * A thin line icon: the app's `SketchIcon` set plus the few the dial adds (size, opacity, setting, color, history,

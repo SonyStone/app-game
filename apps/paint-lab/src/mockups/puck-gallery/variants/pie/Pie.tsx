@@ -1,6 +1,6 @@
 import type { JSX } from '@solidjs/web';
 import { For, Show } from 'solid-js';
-import { SketchIcon, type SketchIconName } from '@app-game/paint/shared/ui/SketchIcon.tsx';
+import { SketchIcon, type SketchIconName } from '@app-game/paint/shared/ui/SketchIcon';
 import type { Preset } from '../../kit/catalog';
 import type { Point } from '../../kit/createSketchCanvas';
 import type { NavigationKind } from '../../kit/navigationDrag';

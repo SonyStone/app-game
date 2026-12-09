@@ -1,15 +1,14 @@
 import type { LayerAction } from '@app-game/paint-core/document';
 import {
   BlendModePicker,
-  layerControlStyles as controlStyles,
   layerCommand,
   LayerList,
   LayerName,
   type DocumentState,
   type LayerCommand
 } from '@app-game/paint/features/layers';
-import { ScrubNumber } from '@app-game/paint/shared/ui/ScrubNumber.tsx';
-import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon.tsx';
+import { ScrubNumber } from '@app-game/paint/shared/ui/ScrubNumber';
+import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon';
 import { Show } from 'solid-js';
 import styles from './LayersPanel.module.css';
 
@@ -47,14 +46,6 @@ export function LayersPanel(props: {
   const selected = () => props.state.layers.find((item) => item.id === props.state.activeId);
   /** The active node, a folder too, whose name the name field edits. */
   const active = () => props.state.nodes.find((item) => item.id === props.state.activeId)!;
-  const listClasses = () =>
-    props.fillContainer
-      ? {
-          ...controlStyles,
-          layerList: `${controlStyles.layerList} ${styles.fillLayerList}`,
-          layerSelect: `${controlStyles.layerSelect} ${styles.fillLayerSelect}`
-        }
-      : undefined;
 
   return (
     <section class={['paint-layers', { [styles.fillContainer!]: props.fillContainer }]}>
@@ -77,7 +68,7 @@ export function LayersPanel(props: {
         </div>
         <LayerName
           layer={active()}
-          class={props.fillContainer ? `${controlStyles.layerName} ${styles.fillLayerName}` : undefined}
+          class={props.fillContainer ? styles.layerName : undefined}
           onAction={props.onAction}
         />
         <Show when={props.fillContainer}>
@@ -139,7 +130,7 @@ export function LayersPanel(props: {
         thumbnail={props.thumbnail}
         onAction={props.onAction}
         shown={props.filter?.shown}
-        classes={listClasses()}
+        classes={props.fillContainer ? styles : undefined}
       />
       <Show when={props.filter && props.filter.offScreen > 0 && props.filter}>
         {(filter) => (

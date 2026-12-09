@@ -3,7 +3,6 @@ import { readFile } from 'node:fs/promises';
 import { readPsd, readPsdSource, type PsdNewDocumentContext } from '@app-game/psd';
 import { createBrushResources } from '@app-game/abr-paint/resources';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { localUndoEdit } from '../../../apps/paint/src/features/local-undo/localUndoEdit';
 import { createRendererDouble } from '../tests/fixtures/rendererDouble';
 import { defaultBrush } from './brush';
 import { defaultCamera } from './camera';
@@ -604,7 +603,7 @@ it('keeps a tile preview open through commands that change nothing', async () =>
   await stop(paint);
 });
 
-it('correlates a local undo tap with a queued Copy rollback before publishing its preview state', async () => {
+it('correlates a tile preview with a queued Copy rollback before publishing its preview state', async () => {
   const seed = defineDocumentEdit({
     id: 'seed-selection',
     parse: () => undefined,
@@ -615,36 +614,36 @@ it('correlates a local undo tap with a queued Copy rollback before publishing it
       };
     }
   });
-  const paint = await start({ edits: [seed, localUndoEdit] });
+  const preview = receiptPreview();
+  const paint = await start({ edits: [seed, preview] });
   const { runtime, events, document, waitFor } = paint;
   runtime.send(seed.command(undefined, 'seed'));
   await waitFor(() => events.some((event) => event.type === 'edited' && event.requestId === 'seed'));
   const revision = document.revision;
 
-  const tap = { type: 'tap', point: { x: 5, y: 5 } } as const;
-  runtime.send(localUndoEdit.command(tap, 'tap'));
+  runtime.send(preview.command('tile', 'preview'));
   runtime.send({ type: 'selection', action: 'copy', layerId: document.activeId, revision });
   await waitFor(() => events.some((event) => event.type === 'selection' && event.hasClipboard));
 
-  const opened = events.filter((event) => event.type === 'edited').find((event) => event.requestId === 'tap');
+  const opened = events.filter((event) => event.type === 'edited').find((event) => event.requestId === 'preview');
   expect(opened).toMatchObject({
     previewOpId: expect.any(Number),
-    result: { ok: true, value: { kind: 'taps', found: true, removed: 1, revision } }
+    result: { ok: true, value: { revision } }
   });
   const previewOpId = opened?.previewOpId;
   const rollback = events.find((event) => event.type === 'receipt' && event.receipt.opId === previewOpId);
   expect(rollback).toMatchObject({
-    receipt: { kind: 'edit', status: 'rolled-back', requestId: 'tap', reason: 'selection', revision }
+    receipt: { kind: 'edit', status: 'rolled-back', requestId: 'preview', reason: 'selection', revision }
   });
   expect(events.indexOf(rollback!)).toBeGreaterThan(events.indexOf(opened!));
   expect(document.revision).toBe(revision);
   expect(events.some((event) => event.type === 'state' && event.transaction?.opId === previewOpId)).toBe(false);
 
   // A follow-up already posted when Copy interrupted the preview must not reopen it.
-  runtime.send({ ...localUndoEdit.command(tap, 'stale-tap'), previewOpId });
-  await waitFor(() => events.some((event) => event.type === 'edited' && event.requestId === 'stale-tap'));
-  const stale = events.find((event) => event.type === 'edited' && event.requestId === 'stale-tap');
-  expect(stale).toEqual({ type: 'edited', requestId: 'stale-tap', result: { ok: true, value: undefined } });
+  runtime.send({ ...preview.command('tile', 'stale-preview'), previewOpId });
+  await waitFor(() => events.some((event) => event.type === 'edited' && event.requestId === 'stale-preview'));
+  const stale = events.find((event) => event.type === 'edited' && event.requestId === 'stale-preview');
+  expect(stale).toEqual({ type: 'edited', requestId: 'stale-preview', result: { ok: true, value: undefined } });
   await stop(paint);
 });
 
@@ -1148,10 +1147,13 @@ function receiptPreview() {
   return defineDocumentEdit({
     id: 'receipt-preview',
     parse: (input: unknown) => input as 'tile' | 'floating' | 'commit-and-preview' | 'noop',
-    async run({ active, floating, preview }, command) {
+    async run({ active, floating, preview, revision }, command) {
       if (command === 'tile') {
         preview.show([{ layerId: active!.id, key: '0,0', pixels: new Uint8Array(TILE_BYTES).fill(128) }]);
-      } else if (command !== 'noop') {
+        return { changes: [], reply: { revision } };
+      }
+
+      if (command !== 'noop') {
         floating.show({
           layerId: active!.id, bounds: { left: 0, top: 0, right: 1, bottom: 1 }, pixels: new Uint8Array(4),
           matrix: [1, 0, 0, 0, 1, 0, 0, 0, 1], interpolation: 'smooth'

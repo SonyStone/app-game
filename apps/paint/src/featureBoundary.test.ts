@@ -1,4 +1,6 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -13,24 +15,24 @@ import { describe, expect, it } from 'vitest';
  * belongs to that feature.
  */
 describe('feature boundaries', () => {
-  const graph = scanSources(sourceRoot);
+  const edges = scanSources(sourceRoot);
 
   it('imports other features only through their index.ts', () => {
-    const deep = graph.edges
-      .filter((edge) => isDeepFeatureImport(edge) && !deepImportAllowlist.has(`${edge.from} -> ${edge.to}`))
+    const deep = edges
+      .filter(isForbiddenImport)
       .map((edge) => `${edge.from}:${edge.line} (${edge.kind}) -> ${edge.to}`);
 
     expect(deep).toEqual([]);
   });
 
   it('keeps every deep-import allowlist entry in use', () => {
-    const used = new Set(graph.edges.filter(isDeepFeatureImport).map((edge) => `${edge.from} -> ${edge.to}`));
+    const used = new Set(edges.filter(isDeepFeatureImport).map(exceptionKey));
 
     expect([...deepImportAllowlist].filter((entry) => !used.has(entry))).toEqual([]);
   });
 
   it('does not import its own feature through the index.ts', () => {
-    const selfBarrel = graph.edges
+    const selfBarrel = edges
       .filter((edge) => isFeatureIndex(edge.to) && ownerOf(edge.from) === ownerOf(edge.to))
       .map((edge) => `${edge.from}:${edge.line} -> ${edge.to}`);
 
@@ -38,83 +40,175 @@ describe('feature boundaries', () => {
   });
 
   it('has no value import cycles between features', () => {
-    expect(ownerCycles(graph.edges.filter((edge) => !edge.typeOnly))).toEqual([]);
+    expect(ownerCycles(edges.filter((edge) => !edge.typeOnly))).toEqual([]);
   });
 
   it('has no type-only import cycles between features', () => {
-    expect(ownerCycles(graph.edges)).toEqual([]);
+    expect(ownerCycles(edges)).toEqual([]);
   });
 
-  it('notices a planted deep import and a planted cycle', () => {
-    const planted: Edge[] = [
-      { from: 'features/color/x.ts', to: 'features/brush/BrushPanel.tsx', line: 1, kind: 'import', typeOnly: true },
-      { from: 'features/brush/y.ts', to: 'features/color/index.ts', line: 1, kind: 'import', typeOnly: false },
-    ];
-
-    expect(planted.filter(isDeepFeatureImport)).toHaveLength(1);
-    expect(ownerCycles(planted.filter((edge) => !edge.typeOnly))).toEqual([]);
-    expect(ownerCycles(planted)).toEqual(['features/brush <-> features/color']);
-  });
-
-  it.each(['..', '../../../packages/paint-core', '../../../packages/paint-gpu'])(
-    '%s exports only explicit entrypoints backed by files',
-    (packagePath) => {
-      const root = resolve(sourceRoot, packagePath);
-      const { exports } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
-        exports: Record<string, string>;
+  it('detects deep references and cycles from source text', () => {
+    const root = mkdtempSync(join(tmpdir(), 'paint-boundary-'));
+    try {
+      const sources = {
+        'features/brush-library/maxBrushSize.ts': "export * from '../color';",
+        'features/engine/paint.worker.ts': "import type { Palette } from '../color';",
+        'features/engine/openPaintTransport.ts': '',
+        'features/other/index.tsx': '',
+        'features/color/index.ts': `
+          import '@app-game/paint/features/brush-library/maxBrushSize.ts';
+          export * from '../brush-library/maxBrushSize.js';
+          void import('/src/features/engine/paint.worker.ts?worker');
+          type Size = import('../brush-library/maxBrushSize').Size;
+          import type Only = require('../brush-library/maxBrushSize');
+          import type { Size as BrushSize } from '../brush-library/maxBrushSize';
+          import Value = require('../brush-library/maxBrushSize');
+          import '../other';
+        `,
+        'shared/declarations.d.ts': `/// <reference path="../features/brush-library/maxBrushSize.ts" />
+          import { type Size } from '../features/brush-library/maxBrushSize.js';
+        `,
+        'shared/mocks.test.ts': `
+          vi.doMock('../features/engine/openPaintTransport');
+          vi.unmock('../features/engine/openPaintTransport');
+          vi.importActual('../features/engine/openPaintTransport');
+          vi.importMock('../features/engine/openPaintTransport');
+          require('../features/engine/openPaintTransport');
+        `,
+        'variants/lego/LegoStudio.test.tsx': `
+          vi.mock('@app-game/paint/testing/features/engine/openPaintTransport');
+          import '@app-game/paint/testing/features/engine/openPaintTransport';
+        `
       };
-
-      for (const [entry, target] of Object.entries(exports)) {
-        expect(entry).not.toContain('*');
-        const file = statSync(resolve(root, target), { throwIfNoEntry: false });
-        expect(file?.isFile(), `${entry} -> ${target}`).toBe(true);
+      for (const [name, source] of Object.entries(sources)) {
+        const file = join(root, 'src', name);
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, source);
       }
+      writeFileSync(
+        join(root, 'package.json'),
+        JSON.stringify({
+          name: '@app-game/paint',
+          exports: { './testing/features/engine/openPaintTransport': './src/features/engine/openPaintTransport.ts' }
+        })
+      );
+
+      const edges = scanSources(join(root, 'src'));
+      const violations = edges.filter(isForbiddenImport);
+      expect(
+        violations
+          .filter((edge) => edge.from === 'features/color/index.ts')
+          .map(({ kind, to, typeOnly }) => [kind, to, typeOnly])
+      ).toEqual([
+        ['import', 'features/brush-library/maxBrushSize.ts', false],
+        ['export', 'features/brush-library/maxBrushSize.ts', false],
+        ['import()', 'features/engine/paint.worker.ts', false],
+        ['import type', 'features/brush-library/maxBrushSize.ts', true],
+        ['import = require', 'features/brush-library/maxBrushSize.ts', true],
+        ['import', 'features/brush-library/maxBrushSize.ts', true],
+        ['import = require', 'features/brush-library/maxBrushSize.ts', false],
+        ['import', 'features/other/index.tsx', false]
+      ]);
+      expect(
+        violations.filter((edge) => edge.from.endsWith('.d.ts')).map(({ kind, typeOnly }) => [kind, typeOnly])
+      ).toEqual([
+        ['reference path', true],
+        ['import', true]
+      ]);
+      expect(violations.filter((edge) => edge.from === 'shared/mocks.test.ts').map((edge) => edge.kind)).toEqual([
+        'vi.doMock',
+        'vi.unmock',
+        'vi.importActual',
+        'vi.importMock',
+        'require'
+      ]);
+      expect(
+        edges.filter((edge) => edge.from.startsWith('variants/')).map((edge) => [edge.kind, isForbiddenImport(edge)])
+      ).toEqual([
+        ['vi.mock', false],
+        ['import', true]
+      ]);
+      expect(ownerCycles(edges.filter((edge) => !edge.typeOnly))).toEqual([
+        'features/brush-library <-> features/color'
+      ]);
+      expect(ownerCycles(edges)).toEqual(['features/brush-library <-> features/color <-> features/engine']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
-  );
+  });
+
+  it('requires a production workspace importer for every public subpath', () => {
+    const imports = productionImports(resolve(sourceRoot, '../../..'));
+    const unused = packageRoots.flatMap((root) => {
+      const manifest = readManifest(root);
+      return (
+        Object.keys(manifest.exports)
+          // A package root is its primary public contract, even without a workspace importer.
+          .filter((entry) => entry !== '.' && !entry.startsWith('./testing/'))
+          .map((entry) => manifest.name + entry.slice(1))
+          .filter((specifier) => !imports.has(specifier))
+      );
+    });
+    expect(unused).toEqual([]);
+  });
+
+  it.each(packageRoots)('%s exports only explicit extensionless keys backed by files', (root) => {
+    const { exports } = readManifest(root);
+    for (const [entry, target] of Object.entries(exports)) {
+      expect(entry).not.toContain('*');
+      expect(entry).not.toMatch(/\.[cm]?[jt]sx?$/);
+      const file = statSync(resolve(root, target), { throwIfNoEntry: false });
+      expect(file?.isFile(), `${entry} -> ${target}`).toBe(true);
+    }
+  });
 });
 
 /**
- * Deep imports that stay on purpose, keyed `from -> to` with paths relative to `src/`. Each entry needs a comment
+ * Deep imports that stay on purpose, keyed `from (kind) -> to` with paths relative to `src/`. Each entry needs a comment
  * saying why the owning feature's index.ts cannot serve it.
  */
 const deepImportAllowlist = new Set<string>([
   // The drawing engine's worker recipe mounts the engine halves of these features. Their index.ts files also carry the
   // editor halves (Solid UI and CSS modules); importing those barrels into the worker adds ~5 KB to the worker bundle
   // and emits a CSS asset for it, so the recipe imports the realm-neutral edit modules directly.
-  'features/engine/StudioApplication.tsx -> features/fill/fillEdit.ts',
-  'features/engine/StudioApplication.tsx -> features/frames/framesFeature.ts',
-  'features/engine/StudioApplication.tsx -> features/gradient/gradientEdit.ts',
-  'features/engine/StudioApplication.tsx -> features/local-undo/localUndoEdit.ts',
-  'features/engine/StudioApplication.tsx -> features/selection/selectionEdit.ts',
-  'features/engine/StudioApplication.tsx -> features/transform/transformEdit.ts',
+  'features/engine/StudioApplication.tsx (import) -> features/fill/fillEdit.ts',
+  'features/engine/StudioApplication.tsx (import) -> features/frames/framesFeature.ts',
+  'features/engine/StudioApplication.tsx (import) -> features/gradient/gradientEdit.ts',
+  'features/engine/StudioApplication.tsx (import) -> features/local-undo/localUndoEdit.ts',
+  'features/engine/StudioApplication.tsx (import) -> features/selection/selectionEdit.ts',
+  'features/engine/StudioApplication.tsx (import) -> features/transform/transformEdit.ts',
 
   // jsdom has no WebGPU or OffscreenCanvas, so these tests replace the engine's transport module, which
   // `createPaintEngine` imports internally; mocking the engine's index.ts would not reach that import. Their types
   // come from the index.
-  'features/layer-thumbnails/createLayerThumbnails.test.tsx -> features/engine/openPaintTransport.ts',
-  'features/session/engineAssembly.test.tsx -> features/engine/openPaintTransport.ts',
-  'variants/lego/LegoStudio.test.tsx -> features/engine/openPaintTransport.ts',
-  'variants/lego/debug/legoDebug.test.tsx -> features/engine/openPaintTransport.ts',
-  'variants/lego/sessionFeatures.test.tsx -> features/engine/openPaintTransport.ts'
+  'features/layer-thumbnails/createLayerThumbnails.test.tsx (vi.mock) -> features/engine/openPaintTransport.ts',
+  'features/session/engineAssembly.test.tsx (vi.mock) -> features/engine/openPaintTransport.ts',
+  'variants/lego/LegoStudio.test.tsx (vi.mock) -> features/engine/openPaintTransport.ts',
+  'variants/lego/debug/legoDebug.test.tsx (vi.mock) -> features/engine/openPaintTransport.ts',
+  'variants/lego/sessionFeatures.test.tsx (vi.mock) -> features/engine/openPaintTransport.ts'
 ]);
 
 const sourceRoot = dirname(fileURLToPath(import.meta.url));
+const packageRoots = ['..', '../../../packages/paint-core', '../../../packages/paint-gpu'].map((path) =>
+  resolve(sourceRoot, path)
+);
 
 /** One module reference between two source files, with paths relative to `src/`. */
 type Edge = {
   from: string;
   to: string;
   line: number;
-  /** `import`, `export`, `import()`, `import type`, or the `vi.*` call that names the path. */
+  /** Syntax or Vitest call that creates the dependency. */
   kind: string;
   /** True when the reference erases at compile time. */
   typeOnly: boolean;
 };
 
-/** Collects every resolvable relative module reference between files under `root`. */
+/** Resolves references from Paint source files, including ambient declarations. */
 function scanSources(root: string) {
+  const manifest = readManifest(dirname(root));
   const files = readdirSync(root, { recursive: true, encoding: 'utf8' })
-    .filter((file) => /\.(ts|tsx)$/.test(file) && !file.endsWith('.d.ts'))
+    .filter((file) => /\.(ts|tsx)$/.test(file))
     .map((file) => join(root, file));
   const edges: Edge[] = [];
 
@@ -122,7 +216,7 @@ function scanSources(root: string) {
     const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
 
     for (const reference of moduleReferences(source)) {
-      const target = resolveModule(file, reference.specifier);
+      const target = resolveModule(root, manifest, file, reference.specifier);
 
       if (!target) {
         continue;
@@ -131,28 +225,45 @@ function scanSources(root: string) {
       edges.push({
         from: relative(root, file),
         to: relative(root, target),
-        line: source.getLineAndCharacterOfPosition(reference.node.getStart(source)).line + 1,
+        line: source.getLineAndCharacterOfPosition(reference.position).line + 1,
         kind: reference.kind,
-        typeOnly: reference.typeOnly
+        typeOnly: source.isDeclarationFile || reference.typeOnly
       });
     }
   }
 
-  return { files, edges };
+  return edges;
 }
 
 /** Finds static, type, dynamic and mocked module paths in one source file. */
 function moduleReferences(source: ts.SourceFile) {
-  const references: { node: ts.Node; specifier: string; kind: string; typeOnly: boolean }[] = [];
+  const references = source.referencedFiles.map((ref) => ({
+    position: ref.pos,
+    specifier: ref.fileName,
+    kind: 'reference path',
+    typeOnly: true
+  }));
 
   const visit = (node: ts.Node) => {
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
       references.push({
-        node,
+        position: node.getStart(source),
         specifier: node.moduleSpecifier.text,
         kind: 'import',
         typeOnly: isTypeOnlyImport(node.importClause)
       });
+    }
+
+    if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
+      const specifier = node.moduleReference.expression;
+      if (ts.isStringLiteral(specifier)) {
+        references.push({
+          position: node.getStart(source),
+          specifier: specifier.text,
+          kind: 'import = require',
+          typeOnly: node.isTypeOnly
+        });
+      }
     }
 
     if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
@@ -160,23 +271,36 @@ function moduleReferences(source: ts.SourceFile) {
       const typeOnly =
         node.isTypeOnly ||
         (clause !== undefined && ts.isNamedExports(clause) && clause.elements.every((element) => element.isTypeOnly));
-      references.push({ node, specifier: node.moduleSpecifier.text, kind: 'export', typeOnly });
+      references.push({
+        position: node.getStart(source),
+        specifier: node.moduleSpecifier.text,
+        kind: 'export',
+        typeOnly
+      });
     }
 
     if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument) && ts.isStringLiteral(node.argument.literal)) {
-      references.push({ node, specifier: node.argument.literal.text, kind: 'import type', typeOnly: true });
+      references.push({
+        position: node.getStart(source),
+        specifier: node.argument.literal.text,
+        kind: 'import type',
+        typeOnly: true
+      });
     }
 
     if (ts.isCallExpression(node)) {
       const [first] = node.arguments;
       const callee = node.expression.getText(source);
 
-      if (node.expression.kind === ts.SyntaxKind.ImportKeyword && first && ts.isStringLiteralLike(first)) {
-        references.push({ node, specifier: first.text, kind: 'import()', typeOnly: false });
-      }
-
-      if (/^vi\.(mock|doMock|unmock|importActual|importMock)$/.test(callee) && first && ts.isStringLiteralLike(first)) {
-        references.push({ node, specifier: first.text, kind: callee, typeOnly: false });
+      if (first && ts.isStringLiteralLike(first)) {
+        const kind = node.expression.kind === ts.SyntaxKind.ImportKeyword ? 'import()' : callee;
+        if (
+          kind === 'require' ||
+          kind === 'import()' ||
+          /^vi\.(mock|doMock|unmock|importActual|importMock)$/.test(kind)
+        ) {
+          references.push({ position: node.getStart(source), specifier: first.text, kind, typeOnly: false });
+        }
       }
     }
 
@@ -208,17 +332,76 @@ function isTypeOnlyImport(clause: ts.ImportClause | undefined) {
   );
 }
 
-/** Resolves a relative specifier the way Vite does for this app; package specifiers are outside the check. */
-function resolveModule(from: string, specifier: string) {
-  if (!specifier.startsWith('.')) {
+/** Vite root and self-package paths share the same extension and directory resolution as relative references. */
+function resolveModule(root: string, manifest: ReturnType<typeof readManifest>, from: string, specifier: string) {
+  const path = specifier.split('?')[0]!;
+  let base: string;
+  if (path.startsWith('.')) {
+    base = resolve(dirname(from), path);
+  } else if (path.startsWith('/src/')) {
+    base = resolve(root, path.slice('/src/'.length));
+  } else if (path.startsWith(manifest.name + '/')) {
+    const subpath = path.slice(manifest.name.length + 1);
+    const target = manifest.exports['./' + subpath];
+    // Even a private feature path omitted from the export map is a boundary violation.
+    base = target ? resolve(dirname(root), target) : resolve(root, subpath);
+  } else {
     return undefined;
   }
 
-  const base = resolve(dirname(from), specifier);
+  const resolved = ts.resolveModuleName(base, from, { moduleResolution: ts.ModuleResolutionKind.Bundler }, ts.sys);
+  // Vite can import assets such as CSS modules directly.
+  return (
+    resolved.resolvedModule?.resolvedFileName ??
+    (statSync(base, { throwIfNoEntry: false })?.isFile() ? base : undefined)
+  );
+}
 
-  return ['', '.ts', '.tsx', '/index.ts', '/index.tsx']
-    .map((suffix) => base + suffix)
-    .find((candidate) => existsSync(candidate) && statSync(candidate).isFile());
+function readManifest(root: string) {
+  return JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
+    name: string;
+    exports: Record<string, string>;
+  };
+}
+
+/** Count actual module references, including new workspace sources, while excluding test files and build outputs. */
+function productionImports(workspace: string) {
+  const imports = new Set<string>();
+  const files = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
+    cwd: workspace,
+    encoding: 'utf8'
+  });
+  for (const file of files.split('\0')) {
+    if (
+      !/\.[cm]?[jt]sx?$/.test(file) ||
+      /(?:^|\/)(?:tests?|testing|__tests__|__mocks__|fixtures)\/|\.(?:test|spec)\.|(?:^|\/)(?:vitest|playwright)\./.test(
+        file
+      )
+    ) {
+      continue;
+    }
+    const path = join(workspace, file);
+    if (!statSync(path, { throwIfNoEntry: false })?.isFile()) {
+      continue;
+    }
+    const source = readFileSync(path, 'utf8');
+    if (source.includes('@app-game/paint')) {
+      for (const reference of moduleReferences(ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true))) {
+        if (!reference.kind.startsWith('vi.')) {
+          imports.add(reference.specifier.split('?')[0]!);
+        }
+      }
+    }
+  }
+  return imports;
+}
+
+function exceptionKey(edge: Edge) {
+  return `${edge.from} (${edge.kind}) -> ${edge.to}`;
+}
+
+function isForbiddenImport(edge: Edge) {
+  return isDeepFeatureImport(edge) && !deepImportAllowlist.has(exceptionKey(edge));
 }
 
 /** The unit a file belongs to: `features/<name>`, `variants/<name>`, or the top-level folder or file. */
@@ -233,7 +416,7 @@ function ownerOf(file: string) {
 }
 
 function isFeatureIndex(file: string) {
-  return /^features\/[^/]+\/index\.tsx?$/.test(file);
+  return /^features\/[^/]+\/index\.ts$/.test(file);
 }
 
 function isDeepFeatureImport(edge: Edge) {

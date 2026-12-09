@@ -1,5 +1,5 @@
 import { Show } from 'solid-js';
-import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon.tsx';
+import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon';
 import type { createFullscreenToggle } from '@app-game/paint/features/session';
 import styles from './PaintStudio.module.css';
 

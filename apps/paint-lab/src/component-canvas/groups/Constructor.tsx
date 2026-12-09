@@ -8,7 +8,7 @@ import { layoutId, parsePageLayout, type PageLayout } from '../../variants/layou
 import { layoutParts, type PartContext } from '../../variants/layout/parts';
 import styles from '../ComponentCanvas.module.css';
 import { PageConstructor } from '../createPageConstructor';
-import { fourLayers, seededDocument } from '@app-game/paint/shared/seededLayers.tsx';
+import { fourLayers, seededDocument } from '@app-game/paint/shared/seededLayers';
 import { CanvasGroup, CanvasRow } from '../Specimen';
 
 /**

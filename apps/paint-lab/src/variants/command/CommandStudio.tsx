@@ -31,13 +31,13 @@ import {
   StageGuides,
   StageOverlays
 } from '@app-game/paint/features/session';
-import { pressHandlers } from '@app-game/paint/shared/ui/pressHandlers.ts';
+import { pressHandlers } from '@app-game/paint/shared/ui/pressHandlers';
 import { CommandPalette, type RunVia } from './CommandPalette';
 import styles from './CommandStudio.module.css';
 import { createRecentCommands } from './createRecentCommands';
 import { createTwoFingerHold } from './createTwoFingerHold';
 import { createVoice } from './createVoice';
-import { formatSize } from '@app-game/paint/shared/numbers.ts';
+import { formatSize } from '@app-game/paint/shared/numbers';
 
 /**
  * The Command variant: no buttons. The screen is the drawing, one small button in the top corner away from the pen

@@ -22,8 +22,8 @@ import {
   linearValue,
   minBrushSize,
   minOpacity
-} from '@app-game/paint/shared/sliderScale.ts';
-import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon.tsx';
+} from '@app-game/paint/shared/sliderScale';
+import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon';
 import { ActionsPopover } from './ActionsPopover';
 import { ColorsPopover, type ColorMode } from './ColorsPopover';
 import { GalleryPopover } from './GalleryPopover';
@@ -35,8 +35,8 @@ import styles from './ProcreateStudio.module.css';
 import { SelectionToolbar } from './SelectionToolbar';
 import { BrushPreview, SidebarSlider } from './Sidebar';
 import sidebarStyles from './Sidebar.module.css';
-import { watchTapTargets } from '@app-game/paint/shared/ui/watchTapTargets.ts';
-import { formatSize } from '@app-game/paint/shared/numbers.ts';
+import { watchTapTargets } from '@app-game/paint/shared/ui/watchTapTargets';
+import { formatSize } from '@app-game/paint/shared/numbers';
 
 /**
  * The Procreate variant: a close copy of Procreate's iPad interface on Paint's engine, as the reference testers

@@ -1,7 +1,7 @@
 import { NavigationPuck } from '@app-game/navigation-puck';
 import type { JSX } from '@solidjs/web';
 import { createSignal, For, Show, untrack } from 'solid-js';
-import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon.tsx';
+import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon';
 import {
   PaintEditor,
   PaintStage,

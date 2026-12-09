@@ -7,7 +7,7 @@ import { type BrushPreset, DabPresetStroke as PresetStroke } from '@app-game/pai
 import { gradientKinds, gradientRepeats } from '@app-game/paint/features/gradient';
 import { maximumDelay, minimumDelay } from '@app-game/paint/features/quickshape';
 import type { PaintSession } from '@app-game/paint/features/session';
-import { SketchIcon, type SketchIconName } from '@app-game/paint/shared/ui/SketchIcon.tsx';
+import { SketchIcon, type SketchIconName } from '@app-game/paint/shared/ui/SketchIcon';
 import styles from './BrushCards.module.css';
 import css from './cluster.module.css';
 import { PillScrubber, scrollingList, Segmented, SwitchRow, TapButton } from './controls';

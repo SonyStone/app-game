@@ -1,5 +1,5 @@
 import type { JSX } from '@solidjs/web';
-import { SketchIcon, type SketchIconName } from '@app-game/paint/shared/ui/SketchIcon.tsx';
+import { SketchIcon, type SketchIconName } from '@app-game/paint/shared/ui/SketchIcon';
 import type { Point } from '../../kit/createSketchCanvas';
 import { galleryUi } from '../../kit/variant';
 import styles from './Orbit.module.css';

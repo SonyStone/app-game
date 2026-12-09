@@ -1,5 +1,5 @@
 import { createMemo } from 'solid-js';
-import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSignal.ts';
+import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSignal';
 import {
   defaultBlendIf,
   findNode,
@@ -11,7 +11,7 @@ import {
   type PsdBlendMode,
   type ReorderZone
 } from '@app-game/paint/lego/layers-strip';
-import { clamp } from '@app-game/paint/shared/numbers.ts';
+import { clamp } from '@app-game/paint/shared/numbers';
 
 type MockLayerNode = Omit<LayerNode, 'blendIf' | 'children'> & {
   adjustment?: 'curves' | 'levels' | 'hue-sat';

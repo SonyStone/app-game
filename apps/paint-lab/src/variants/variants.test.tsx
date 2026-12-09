@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import type { PaintEvent } from '@app-game/paint-core/protocol';
-import type { EngineHandlers, EngineInit, ExecutionMode } from '@app-game/paint/features/engine';
-import { settingsKeys, settingsStorageName } from '@app-game/paint/shared/settings/settingsStore.ts';
+import type { EngineHandlers, EngineInit, ExecutionMode } from '@app-game/paint/testing/features/engine';
+import { settingsKeys, settingsStorageName } from '@app-game/paint/testing/shared/settings/settingsStore';
 import { render } from '@solidjs/web';
 import { ok } from 'neverthrow';
 import { flush } from 'solid-js';
@@ -11,7 +11,7 @@ import { paintVariants as allVariants, featureDemos } from '.';
 const windowsStorageName = settingsStorageName(settingsKeys.prefs.windows);
 
 const transports = vi.hoisted(() => ({ opened: [] as FakeTransport[] }));
-vi.mock('@app-game/paint/features/engine/openPaintTransport.ts', () => ({
+vi.mock('@app-game/paint/testing/features/engine/openPaintTransport', () => ({
   openPaintTransport: (mode: ExecutionMode, canvas: HTMLCanvasElement, init: EngineInit, handlers: EngineHandlers) => {
     const transport = { mode, canvas, init, handlers, post: vi.fn(() => ok()), close: vi.fn() };
     transports.opened.push(transport);

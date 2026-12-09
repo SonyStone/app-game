@@ -1,9 +1,9 @@
 import { defaultBrush, type Brush } from '@app-game/paint-core/brush';
 import { createDocument, TILE_BYTES, type DocumentNode } from '@app-game/paint-core/document';
-import { maskPlane } from '@app-game/paint-core/gpu/maskPlane';
+import { maskPlane } from '@app-game/paint-core/testing/gpu/maskPlane';
 import { createPaintRenderer } from '@app-game/paint-core/gpu/renderer';
 import { MASK_TILE_PIXELS, maskCoverage, type LayerMask } from '@app-game/paint-core/layerMask';
-import { maskStrokeBrush } from '@app-game/paint-core/maskStroke';
+import { maskStrokeBrush } from '@app-game/paint-core/testing/maskStroke';
 
 /**
  * Paints masks through the real renderer, as the runtime does on a mask target (`maskStrokeBrush` on the mask's

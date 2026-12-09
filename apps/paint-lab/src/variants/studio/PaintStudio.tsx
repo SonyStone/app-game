@@ -3,7 +3,7 @@ import { screenToWorld, worldToScreen } from '@app-game/paint-core/camera';
 import { createEventListener } from '@solid-primitives/event-listener';
 import type { JSX } from '@solidjs/web';
 import { createEffect, createSignal, Match, Show, Switch } from 'solid-js';
-import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon.tsx';
+import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon';
 import { AbrViewerDialog } from '@app-game/paint/features/abr';
 import { BrushLibraryPanel, maxBrushSize, MixerActions, type PaintTool } from '@app-game/paint/features/brush';
 import { BrushSizeGrid } from '@app-game/paint/features/brush-size';

@@ -20,7 +20,7 @@ import { SymmetryPanel } from '@app-game/paint/features/symmetry';
 import { TransformActions, type TransformSettings } from '@app-game/paint/features/transform';
 import { ViewOptionsControls, type ViewOptions } from '@app-game/paint/features/view-options';
 import styles from '../ComponentCanvas.module.css';
-import { fourLayers, SeededLayers } from '@app-game/paint/shared/seededLayers.tsx';
+import { fourLayers, SeededLayers } from '@app-game/paint/shared/seededLayers';
 import { CanvasGroup, CanvasRow, Specimen } from '../Specimen';
 
 /**

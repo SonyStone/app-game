@@ -22,7 +22,7 @@ import { MoreSheet } from '../../variants/zen/MoreSheet';
 import styles from '../ComponentCanvas.module.css';
 import { DesktopFrame, InfiniteFrame, StudioFrame, ZenFrame } from '../frames';
 import { ProcreateFrame } from '../ProcreateFrame';
-import { fourLayers, SeededLayers } from '@app-game/paint/shared/seededLayers.tsx';
+import { fourLayers, SeededLayers } from '@app-game/paint/shared/seededLayers';
 import { CanvasGroup, CanvasRow, Specimen } from '../Specimen';
 
 /**
