@@ -15,6 +15,23 @@ export type PaintDocument = ReturnType<typeof createDocument>;
 export type PaintRenderer = Awaited<ReturnType<typeof createPaintRenderer>>;
 /** Renderer creation is scoped to a runtime/device lifetime, never to an individual target or stroke. */
 export type RendererFactory = typeof createPaintRenderer;
+/**
+ * The part of the renderer a brush engine borrows for one stroke or idle command: the five stroke operations, plus
+ * the committed-pixel read and Mixer services of canvas-sampling tools. Residency, targets, viewport and frame
+ * composition stay with the runtime, which also clips the stroke to the selection and picks its LOD before contact.
+ */
+export type BrushStrokeRenderer = Pick<
+  PaintRenderer,
+  | 'begin'
+  | 'paint'
+  | 'preview'
+  | 'finish'
+  | 'cancel'
+  | 'supportsPaintRound'
+  | 'readCommittedPixel'
+  | 'mixerCommand'
+  | 'loadMixerFromCanvas'
+>;
 
 /** Immutable tile versions plus atomic checkpoints. Adapters must preserve undo references during collect,
  * reading its `live` callback when collection actually runs rather than when it is requested.
@@ -69,7 +86,7 @@ export type BrushEngine = ((context: {
    */
   seed?: number;
   processor: StrokeProcessor;
-  renderer: PaintRenderer;
+  renderer: BrushStrokeRenderer;
 }) => BrushSession) & {
   /** Optional idle tool action. Ordered with strokes; must not modify document pixels or history. */
   command?: (context: BrushCommandContext) => void | Promise<void>;

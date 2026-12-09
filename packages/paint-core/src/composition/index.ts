@@ -11,6 +11,7 @@ export type {
   BrushCommandContext,
   BrushEngine,
   BrushSession,
+  BrushStrokeRenderer,
   CanvasTargetValue,
   PaintDocument,
   PaintModules,
