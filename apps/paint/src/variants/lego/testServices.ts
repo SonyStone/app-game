@@ -19,13 +19,14 @@ import {
   defineOperator,
   type PaintOperatorSession
 } from '../../features/operators';
+import { createPaintProperties } from '../../features/properties';
 import type { PaintSession } from '../../features/session';
 import { engineError } from '../../shared/errors';
 import { z } from 'zod';
 import type { FileCommandSet } from './FileMenu';
 import { defaultCell } from './grid';
 import { createLegoOperators } from './legoOperators';
-import { createLegoPropertyServices, type LegoServices } from './LegoServices';
+import { legoPropertyServices, type LegoServices } from './LegoServices';
 
 /** Spy file commands for mounting `PartsTray` or `BoardView` without a session; `ready` follows `ready`. */
 export function createTestFileCommands(ready: () => boolean = () => true) {
@@ -273,7 +274,8 @@ export function createTestServices() {
     reportError: vi.fn(rawOperators.reportError) as typeof rawOperators.reportError
   };
 
-  const properties = createLegoPropertyServices(fakeSession);
+  const propertyRegistry = createPaintProperties(fakeSession, { state: layerState });
+  const properties = legoPropertyServices(propertyRegistry);
   const services: LegoServices = {
     operators,
     brushEditor: createBrushEditor(brush, setBrush),
@@ -326,6 +328,7 @@ export function createTestServices() {
     },
     transform: { active: () => false },
     layers: {
+      properties: propertyRegistry,
       wantThumbnails: vi.fn(() => vi.fn()),
       thumbnail: vi.fn(() => undefined),
       state: layerState,

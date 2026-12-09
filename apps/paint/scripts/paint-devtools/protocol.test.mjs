@@ -48,6 +48,7 @@ test('initialize, tools/list, and ping', async () => {
     'paint_state',
     'paint_list_operators',
     'paint_properties',
+    'paint_set_property',
     'paint_dispatch',
     'paint_wait_settled',
     'paint_document_hash',
@@ -85,6 +86,8 @@ test('initialize, tools/list, and ping', async () => {
   assert.equal(dispatch.inputSchema.type, 'object');
   assert.equal(dispatch.inputSchema.additionalProperties, false);
   assert.deepEqual(dispatch.inputSchema.required, ['id']);
+  const setProperty = listed.result.tools.find((tool) => tool.name === 'paint_set_property');
+  assert.deepEqual(setProperty.inputSchema.required, ['key', 'value']);
   const pixels = listed.result.tools.find((tool) => tool.name === 'paint_read_pixels');
   assert.match(JSON.stringify(pixels.inputSchema), /presented/);
   assert.match(JSON.stringify(pixels.inputSchema), /layerId/);
@@ -104,6 +107,9 @@ test('routes supported queries and faults to the selected tab and validates capt
   for (const [tool, method, args, forwarded] of [
     ['sessions', 'sessions', {}, []],
     ['properties', 'listProperties', {}, []],
+    ['properties', 'listProperties', { layerId: 'layer-1', keys: ['layer[layer-1].opacity'] },
+      [{ layerId: 'layer-1', keys: ['layer[layer-1].opacity'] }]],
+    ['set_property', 'setProperty', { key: 'layer[layer-1].opacity', value: 0.5 }, ['layer[layer-1].opacity', 0.5]],
     ['telemetry', 'getTelemetry', {}, []],
     ['layer_tile_hashes', 'getLayerTileHashes', {}, []],
     ['read_composed', 'readComposedPixels', { rect }, [rect]],

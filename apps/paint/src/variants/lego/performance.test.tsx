@@ -7,6 +7,7 @@ import { createRoot, createSignal, flush, getOwner, OBSERVE, type Owner } from '
 import { attribution } from 'solid-js/attribution';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { PreviewAttachment } from '../../features/brush-library';
+import { createPaintProperties } from '../../features/properties';
 import { createPaintSession } from '../../features/session';
 import { BoardView } from './BoardView';
 import { createBoard } from './createBoard';
@@ -128,6 +129,7 @@ it.each([undefined, true] as const)(
       createLegoServices({
         ...session,
         engine: { ...session.engine, state: layerState },
+        properties: createPaintProperties({ ...session, tools: fixture.tools }, { state: layerState }),
         tools: fixture.tools,
         brush: fixture.tools.brush,
         library: fixture.library,

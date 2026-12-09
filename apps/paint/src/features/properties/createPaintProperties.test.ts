@@ -1,12 +1,57 @@
 // @vitest-environment jsdom
 import { defaultBrush } from '@app-game/paint-core/brush';
 import { defaultCamera } from '@app-game/paint-core/camera';
+import { createDocument } from '@app-game/paint-core/document';
 import { defaultPaintSymmetry } from '@app-game/paint-core/symmetry';
 import { createRoot, createSignal, flush } from 'solid-js';
 import { expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { createPaintProperties } from './createPaintProperties';
 import { bindProperty, type PropertyDefinition } from './defineProperty';
+
+it('shares keyed handles across callers and releases them when a layer is deleted', () => {
+  const document = createDocument();
+  const id = document.activeId;
+  const key = `layer[${id}].opacity`;
+  const [state, setState] = createSignal(document.state());
+  const { properties, dispose } = createRoot((dispose) => ({
+    properties: createPaintProperties({
+      tools: { brush: defaultBrush, updateBrush: vi.fn() },
+      camera: { camera: defaultCamera },
+      symmetry: { symmetry: defaultPaintSymmetry, setMode: vi.fn(() => true) },
+      canUpdateSymmetry: () => true
+    }, { state }),
+    dispose
+  }));
+  try {
+    const first = createRoot((release) => {
+      const handle = properties.layer(id).opacity;
+      expect(handle.read()).toBe(1);
+      release();
+      return handle;
+    });
+    expect(properties.layer(id).opacity).toBe(first);
+    document.changeLayer({ type: 'update', id, patch: { opacity: 0.65 } });
+    setState(document.state());
+    flush();
+    expect(first.read()).toBe(0.65);
+    expect(properties.describe({ keys: [key] })).toMatchObject([{ key, value: 0.65 }]);
+
+    document.changeLayer({ type: 'add' });
+    document.changeLayer({ type: 'delete', id });
+    setState(document.state());
+    flush();
+
+    // Undo without querying the deleted ID first. Deletion itself releases its bindings.
+    document.undo();
+    setState(document.state());
+    flush();
+    expect(properties.layer(id).opacity).not.toBe(first);
+    expect(properties.describe({ layerId: id, keys: [key] })).toMatchObject([{ key, value: 0.65 }]);
+  } finally {
+    dispose();
+  }
+});
 
 it('describes the six session properties and the keyed templates in stable JSON order and follows live bounds and availability', () => {
   createRoot((dispose) => {
@@ -21,7 +66,7 @@ it('describes the six session properties and the keyed templates in stable JSON 
         camera: { camera },
         symmetry: { symmetry: defaultPaintSymmetry, setMode },
         canUpdateSymmetry
-      });
+      }, { state: () => ({ nodes: [] }) });
 
       const description = properties.describe();
       const serialized = JSON.stringify(description);

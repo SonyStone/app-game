@@ -1,6 +1,7 @@
 import type { Brush } from '@app-game/paint-core/brush';
 import type { Camera, Point } from '@app-game/paint-core/camera';
 import { paintSymmetrySchema, type PaintSymmetry } from '@app-game/paint-core/symmetry';
+import { createEffect, createMemo, createRoot, getOwner, onCleanup, runWithOwner } from 'solid-js';
 import { z } from 'zod';
 import { maxBrushSize } from '../brush-library';
 import {
@@ -9,36 +10,79 @@ import {
   type PropertyDefinition,
   type PropertyDescriptor,
   type PropertyFacts,
+  type PropertyScope,
   type PropertyValue
 } from './defineProperty';
-import { layerPropertyDefinitions } from './layerProperties';
+import { createLayerProperties, layerPropertyDefinitions, type LayerPropertyOwners } from './layerProperties';
 
-/** Binds the session properties to their existing owners. Create once under the caller's Solid owner. */
-export function createPaintProperties(owners: PaintPropertyOwners) {
+/** Filters live descriptors by exact property keys, a layer ID, or both. */
+export type PaintPropertyFilter = { readonly keys?: readonly string[]; readonly layerId?: string };
+
+/** Creates the registry under the session's Solid owner and releases live bindings when their layers leave. */
+export function createPaintProperties(owners: PaintPropertyOwners, layers: LayerPropertyOwners) {
   const { brushSize, brushOpacity, viewZoom, viewAngle, viewMirrored, symmetryMode } = paintPropertyDefinitions;
   const handles = {
-    [brushSize.key]: bindProperty(brushSize, owners, paintPropertyScope),
-    [brushOpacity.key]: bindProperty(brushOpacity, owners, paintPropertyScope),
-    [viewZoom.key]: bindProperty(viewZoom, owners, paintPropertyScope),
-    [viewAngle.key]: bindProperty(viewAngle, owners, paintPropertyScope),
-    [viewMirrored.key]: bindProperty(viewMirrored, owners, paintPropertyScope),
-    [symmetryMode.key]: bindProperty(symmetryMode, owners, paintPropertyScope)
+    [brushSize.key]: bindRegistryProperty(brushSize, owners, paintPropertyScope),
+    [brushOpacity.key]: bindRegistryProperty(brushOpacity, owners, paintPropertyScope),
+    [viewZoom.key]: bindRegistryProperty(viewZoom, owners, paintPropertyScope),
+    [viewAngle.key]: bindRegistryProperty(viewAngle, owners, paintPropertyScope),
+    [viewMirrored.key]: bindRegistryProperty(viewMirrored, owners, paintPropertyScope),
+    [symmetryMode.key]: bindRegistryProperty(symmetryMode, owners, paintPropertyScope)
   };
+  const byKey = new Map(Object.entries(handles));
+  const liveLayer = createLiveLayerLookup(layers);
+  const missingLayer = createLayerProperties(layers).layer;
 
   return {
     /** Looks up a session handle by its stable property key. */
     get<Key extends keyof typeof handles>(key: Key) {
       return handles[key];
     },
+    /** Shares handles for an existing layer. Looking up a missing layer gives uncached handles with neutral reads. */
+    layer(layerId: string) {
+      return liveLayer(layerId) ?? missingLayer(layerId);
+    },
     /**
-     * Returns the session descriptors in registry order with current values, bounds and availability, then the keyed
-     * templates, such as `layer[id].opacity`, which have no value until a layer is bound.
+     * With no filter, returns live session values and keyed templates. A layer ID selects that layer's live values.
+     * Exact keys alone can select session values, live layer values or templates in the order requested.
      */
-    describe: (): (PropertyDescriptor | PropertyFacts)[] => [
-      ...Object.values(handles).map((handle) => handle.describe()),
-      ...describeKeyedProperties()
-    ]
+    describe({ keys, layerId }: PaintPropertyFilter = {}): (PropertyDescriptor | PropertyFacts)[] {
+      if (layerId !== undefined) {
+        const layer = liveLayer(layerId);
+        if (!layer) {
+          return [];
+        }
+
+        const descriptors = Object.values(layer).map((handle) => handle.describe());
+        return keys ? descriptors.filter(({ key }) => keys.includes(key)) : descriptors;
+      }
+
+      const templates = describeKeyedProperties();
+      if (keys === undefined) {
+        return [...Object.values(handles).map((handle) => handle.describe()), ...templates];
+      }
+
+      return [...new Set(keys)].flatMap((key) => {
+        const descriptor = find(key)?.describe() ?? templates.find((template) => template.key === key);
+        return descriptor ? [descriptor] : [];
+      });
+    },
+    /** Validates a value from outside the UI and returns the same write intent a bound control would send. */
+    prepareWrite(key: string, value: unknown): PropertyWrite {
+      return find(key)?.prepareWrite(value) ?? { status: 'invalid-params', id: key, message: `Unknown property "${key}".` };
+    }
   };
+
+  function find(key: string) {
+    const scalar = byKey.get(key);
+    if (scalar) {
+      return scalar;
+    }
+
+    const [, id, field] = /^layer\[(.*)\]\.([^.]+)$/s.exec(key) ?? [];
+    const layer = id === undefined ? undefined : liveLayer(id);
+    return layer && Object.values(layer).find(({ definitionKey }) => definitionKey === `layer[id].${field}`);
+  }
 }
 
 /**
@@ -47,16 +91,105 @@ export function createPaintProperties(owners: PaintPropertyOwners) {
  * Runs without a DOM, a GPU or a Solid owner.
  */
 export function describePaintProperties(): PropertyFacts[] {
-  return [...Object.values(paintPropertyDefinitions), ...Object.values(layerPropertyDefinitions)].map(
-    describePropertyFacts
-  );
+  return [...Object.values(paintPropertyDefinitions), ...Object.values(layerPropertyDefinitions)].map(describePropertyFacts);
+}
+
+type PropertyWrite =
+  | { status: 'dispatch'; id: string; params: unknown }
+  | { status: 'ok' }
+  | { status: 'invalid-params'; id: string; message: string }
+  | { status: 'disabled'; id: string; message: string };
+
+function createLiveLayerLookup(layers: LayerPropertyOwners) {
+  const owner = getOwner();
+  const ids = createMemo<ReadonlySet<string>>((previous) => {
+    const { nodes } = layers.state();
+    if (previous?.size === nodes.length && nodes.every(({ id }) => previous.has(id))) {
+      return previous;
+    }
+
+    return new Set(nodes.map(({ id }) => id));
+  });
+  const bound = new Map<string, { handles: ReturnType<typeof bindLayer>; dispose: () => void }>();
+  createEffect(ids, (present) => {
+    for (const [id, entry] of bound) {
+      if (!present.has(id)) {
+        entry.dispose();
+        bound.delete(id);
+      }
+    }
+  });
+  onCleanup(() => bound.clear());
+
+  return (layerId: string) => {
+    if (!ids().has(layerId)) {
+      return undefined;
+    }
+
+    let entry = bound.get(layerId);
+    if (!entry) {
+      // First access may come from a part, a hover popover or an ownerless MCP call.
+      entry = runWithOwner(owner, () => createRoot((dispose) => ({ handles: bindLayer(layerId), dispose })));
+      bound.set(layerId, entry);
+    }
+
+    return entry.handles;
+  };
+
+  function bindLayer(layerId: string) {
+    const { name, visible, opacity, blend, alphaLock, clipping } = layerPropertyDefinitions;
+    const target = { kind: 'layerId', layerId } as const;
+    return {
+      name: bindRegistryProperty(name, layers, target),
+      visible: bindRegistryProperty(visible, layers, target),
+      opacity: bindRegistryProperty(opacity, layers, target),
+      blend: bindRegistryProperty(blend, layers, target),
+      alphaLock: bindRegistryProperty(alphaLock, layers, target),
+      clipping: bindRegistryProperty(clipping, layers, target)
+    };
+  }
+}
+
+/** Retains the typed UI handle alongside a validated write entry point for untyped callers. */
+function bindRegistryProperty<
+  Key extends string,
+  Scope extends PropertyScope,
+  Schema extends z.ZodType<PropertyValue>,
+  Owners,
+  Params
+>(definition: PropertyDefinition<Key, Scope, Schema, Owners, Params>, owners: Owners, scope: Scope) {
+  const handle = bindProperty(definition, owners, scope);
+  return {
+    ...handle,
+    definitionKey: definition.key,
+    prepareWrite(value: unknown): PropertyWrite {
+      const setter = definition.write;
+      if (!setter) {
+        return { status: 'disabled', id: definition.key, message: 'Property is read-only.' };
+      }
+
+      const parsed = definition.schema.safeParse(value);
+      if (!parsed.success) {
+        return { status: 'invalid-params', id: setter.operator, message: parsed.error.issues[0]?.message ?? 'Invalid value.' };
+      }
+
+      const command = handle.command(parsed.data);
+      if (command) {
+        return { status: 'dispatch', ...command };
+      }
+
+      return handle.available()
+        ? { status: 'ok' }
+        : { status: 'disabled', id: setter.operator, message: 'Property is unavailable for this target.' };
+    }
+  };
 }
 
 function describeKeyedProperties() {
   return Object.values(layerPropertyDefinitions).map(describePropertyFacts);
 }
 
-/** Existing session capabilities used by the first set of properties. */
+/** Existing session capabilities used by the scalar properties. */
 export type PaintPropertyOwners = {
   tools: { brush: () => Brush; updateBrush: (patch: Partial<Brush>) => void };
   camera: { camera: () => Camera };

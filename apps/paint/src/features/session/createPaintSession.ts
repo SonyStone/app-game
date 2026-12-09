@@ -19,7 +19,7 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
     setEditor, stage, setStage, canvas, setCanvas, error, setError, cursor, setCursor,
     developer, library, tools, engine, selection, editGate, size, monitor, camera, toolset, documentFeatures,
     transform, localUndo, guards, colorWheel, recentColors, coolorus, layerThumbnails, windows,
-    pressureCalibration, penPressure, operators, canvasInput, restoreRenderer, visibleArea, createShortcuts
+    pressureCalibration, penPressure, properties, operators, canvasInput, restoreRenderer, visibleArea, createShortcuts
   } = assemblePaintFeatures(options);
 
   return {
@@ -85,6 +85,8 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
     pressureCalibration,
     /** The pen's raw pressure on the canvases where the curve is edited, such as the brush studio's drawing pad. */
     penPressure,
+    /** Live scalar and keyed layer properties shared by the variant and debug tools. */
+    properties,
     /** Self-describing operator registry and dispatcher shared by shortcuts, UI hosts, and debug tools. */
     operators,
     canvasInput,

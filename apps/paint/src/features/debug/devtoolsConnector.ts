@@ -37,6 +37,7 @@ const devtoolsMethods = [
   'executionMode',
   'listOperators',
   'listProperties',
+  'setProperty',
   'dispatch'
 ] as const;
 

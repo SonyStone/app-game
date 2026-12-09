@@ -83,9 +83,21 @@ export const devtoolsTools = [
   ),
   tool(
     'paint_properties',
-    'Lists registered properties with their live values, schemas, availability, and write policies.',
-    z.strictObject({}),
-    (_args, invoke) => invoke('listProperties')
+    'Lists current property values, schemas, availability, and write policies. Use a layer ID or concrete keys for live layer values.',
+    z.strictObject({
+      keys: z.array(z.string().min(1)).optional().describe('Exact keys such as "brush.size" or "layer[layer-1].opacity".'),
+      layerId: z.string().min(1).optional().describe('Selects the live properties of this layer or folder.')
+    }),
+    ({ keys, layerId }, invoke) => invoke('listProperties', keys === undefined && layerId === undefined ? [] : [{ keys, layerId }])
+  ),
+  tool(
+    'paint_set_property',
+    'Sets a property using its registered operator and the value units reported by paint_properties.',
+    z.strictObject({
+      key: z.string().min(1).describe('Exact key of an editable session or live layer property.'),
+      value: z.json().describe('Value in the property schema and units, such as 0.5 for 50% opacity.')
+    }),
+    async ({ key, value }, invoke) => requireOperatorSuccess(await invoke('setProperty', [key, value]))
   ),
   tool(
     'paint_dispatch',
@@ -94,15 +106,9 @@ export const devtoolsTools = [
       id: z.string().min(1).describe('Operator id, for example "history.undo" or "tool.choose".'),
       params: z.unknown().optional().describe('Argument object for the operator. Omit it when the operator takes none.')
     }),
-    async (args, invoke) => {
-      const outcome = await invoke('dispatch', args.params === undefined ? [args.id] : [args.id, args.params]);
-
-      if (failedOperator(outcome)) {
-        throw new DevtoolsActionError(/** @type {Record<string, unknown>} */ (outcome));
-      }
-
-      return outcome;
-    }
+    async (args, invoke) => requireOperatorSuccess(
+      await invoke('dispatch', args.params === undefined ? [args.id] : [args.id, args.params])
+    )
   ),
   tool(
     'paint_wait_settled',
@@ -358,15 +364,14 @@ function readPixelsSchema() {
 }
 
 /** @param {unknown} value */
-function failedOperator(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || !('status' in value)) {
-    return false;
+function requireOperatorSuccess(value) {
+  if (value && typeof value === 'object' && !Array.isArray(value) && 'status' in value) {
+    if (value.status === 'unknown-operator' || value.status === 'invalid-params' || value.status === 'disabled' || value.status === 'failed') {
+      throw new DevtoolsActionError(/** @type {Record<string, unknown>} */ (value));
+    }
   }
 
-  return value.status === 'unknown-operator'
-    || value.status === 'invalid-params'
-    || value.status === 'disabled'
-    || value.status === 'failed';
+  return value;
 }
 
 /** @param {unknown} value */
