@@ -21,7 +21,8 @@ it('shares keyed handles across callers and releases them when a layer is delete
       camera: { camera: defaultCamera },
       symmetry: { symmetry: defaultPaintSymmetry, setMode: vi.fn(() => true) },
       canUpdateSymmetry: () => true,
-      brushSettings: { view: () => undefined, update: vi.fn(async () => true) }
+      brushSettings: { view: () => undefined, update: vi.fn(async () => true) },
+      fullscreen: { isActive: () => false }
     }, { state }),
     dispose
   }));
@@ -55,7 +56,7 @@ it('shares keyed handles across callers and releases them when a layer is delete
   }
 });
 
-it('describes the eight session properties, the brush settings and the keyed templates in stable JSON order and follows live bounds and availability', () => {
+it('describes the nine session properties, the brush settings and the keyed templates in stable JSON order and follows live bounds and availability', () => {
   createRoot((dispose) => {
     try {
       const [brush, setBrush] = createSignal({ ...defaultBrush(), size: 27, opacity: 0.4 }, { ownedWrite: true });
@@ -68,7 +69,8 @@ it('describes the eight session properties, the brush settings and the keyed tem
         camera: { camera },
         symmetry: { symmetry: defaultPaintSymmetry, setMode },
         canUpdateSymmetry,
-        brushSettings: { view: () => undefined, update: vi.fn(async () => true) }
+        brushSettings: { view: () => undefined, update: vi.fn(async () => true) },
+        fullscreen: { isActive: () => false }
       }, { state: () => ({ nodes: [] }) });
 
       const description = properties.describe();
@@ -76,10 +78,10 @@ it('describes the eight session properties, the brush settings and the keyed tem
       expect(JSON.parse(serialized)).toEqual(description);
       expect(JSON.stringify(properties.describe())).toBe(serialized);
       // The brush settings follow the session values: without a brush document they read neutral and are unavailable.
-      const settings = description.slice(8, 8 + brushSettingDefinitions.length);
+      const settings = description.slice(9, 9 + brushSettingDefinitions.length);
       expect(settings.map((entry) => entry.key)).toEqual(brushSettingDefinitions.map((definition) => definition.key));
       expect(settings.every((entry) => 'value' in entry && entry.available === false)).toBe(true);
-      expect(description.slice(8 + brushSettingDefinitions.length).map((entry) => entry.key)).toEqual([
+      expect(description.slice(9 + brushSettingDefinitions.length).map((entry) => entry.key)).toEqual([
         'layer[id].name',
         'layer[id].visible',
         'layer[id].opacity',
@@ -88,9 +90,9 @@ it('describes the eight session properties, the brush settings and the keyed tem
         'layer[id].clipping'
       ]);
       expect(
-        description.slice(8 + brushSettingDefinitions.length).every((entry) => !('value' in entry) && entry.scope.kind === 'layerId')
+        description.slice(9 + brushSettingDefinitions.length).every((entry) => !('value' in entry) && entry.scope.kind === 'layerId')
       ).toBe(true);
-      expect(description.slice(0, 8)).toMatchInlineSnapshot(`
+      expect(description.slice(0, 9)).toMatchInlineSnapshot(`
         [
           {
             "available": true,
@@ -231,6 +233,23 @@ it('describes the eight session properties, the brush settings and the keyed tem
             },
             "ui": {
               "label": "Mirror canvas view",
+            },
+            "undo": "none",
+            "value": false,
+          },
+          {
+            "available": true,
+            "commit": "live",
+            "key": "view.fullscreen",
+            "persistence": "session",
+            "schema": {
+              "type": "boolean",
+            },
+            "scope": {
+              "kind": "session",
+            },
+            "ui": {
+              "label": "Full screen",
             },
             "undo": "none",
             "value": false,
@@ -385,6 +404,7 @@ function owners() {
     camera: { camera: defaultCamera },
     symmetry: { symmetry: defaultPaintSymmetry, setMode: vi.fn(() => true) },
     canUpdateSymmetry: () => true,
-    brushSettings: { view: () => undefined, update: vi.fn(async () => true) }
+    brushSettings: { view: () => undefined, update: vi.fn(async () => true) },
+    fullscreen: { isActive: () => false }
   };
 }

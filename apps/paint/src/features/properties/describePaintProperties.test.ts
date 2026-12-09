@@ -17,6 +17,7 @@ it('describes the session properties and the keyed templates without owners, DOM
     'view.zoom',
     'view.angle',
     'view.mirrored',
+    'view.fullscreen',
     'symmetry.mode',
     ...brushSettingDefinitions.map((definition) => definition.key),
     'layer[id].name',
@@ -61,7 +62,8 @@ it('agrees with the live registry on keys, schemas, scopes and policies', () => 
         camera: { camera: defaultCamera },
         symmetry: { symmetry: defaultPaintSymmetry, setMode: vi.fn(() => true) },
         canUpdateSymmetry: () => true,
-        brushSettings: { view: () => undefined, update: vi.fn(async () => true) }
+        brushSettings: { view: () => undefined, update: vi.fn(async () => true) },
+        fullscreen: { isActive: () => false }
       }, { state: () => ({ nodes: [] }) });
       const live = properties.describe();
       const facts = describePaintProperties();

@@ -134,10 +134,7 @@ it.each([undefined, true] as const)(
           { state: layerState }
         ),
         tools: fixture.tools,
-        brushSettings: fixture.brushSettings,
-        brush: fixture.tools.brush,
-        library: fixture.library,
-        setColor: (color) => fixture.tools.updateBrush({ color })
+        library: fixture.library
       })
     );
     const board = owned(createBoard);

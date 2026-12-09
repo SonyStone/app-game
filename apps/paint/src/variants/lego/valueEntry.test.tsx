@@ -245,11 +245,11 @@ function button(root: Element, text: string) {
 
 /** Mounts the real value part of `kind` as a four-cell slider against test services. */
 function mountPart(kind: string, mode: 'live' | 'edit' = 'live') {
-  const { services, brush, setBrush } = createRoot((dispose) => {
+  const { services, brush, setBrush, brushSettings } = createRoot((dispose) => {
     disposers.push(dispose);
     return createTestServices();
   });
-  const update = vi.spyOn(services.brushEditor, 'update');
+  const update = vi.spyOn(brushSettings, 'update');
   const host = document.createElement('div');
   document.body.append(host);
   disposers.push(

@@ -41,14 +41,13 @@ export type PaintOperatorSession = PaintPropertyOwners & {
   >;
   edit: (...args: Parameters<PaintEngine['send']>) => void | OperatorUnavailable;
   importFile: (file: Blob) => void | OperatorUnavailable | Promise<void>;
-  camera: Pick<
-    ReturnType<typeof createPaintCamera>,
-    'zoomBy' | 'resetZoom' | 'resetRotation' | 'toggleMirror' | 'reset' | 'navigation'
-  >;
+  camera: Pick<ReturnType<typeof createPaintCamera>, 'zoomBy' | 'resetZoom' | 'resetRotation' | 'toggleMirror' | 'reset'> & {
+    navigation: Pick<ReturnType<typeof createPaintCamera>['navigation'], 'close'>;
+  };
   symmetry: Pick<ReturnType<typeof createSymmetry>, 'toggle'>;
   mixer: Pick<ReturnType<typeof createMixerBrush>, 'cancelPick'>;
   colorPicker: Pick<ReturnType<typeof createCanvasColorPicker>, 'cancel'>;
-  images: ReturnType<typeof createImagePlacement<void | OperatorUnavailable>>;
+  images: Pick<ReturnType<typeof createImagePlacement<void | OperatorUnavailable>>, 'place'>;
   transform: Pick<ReturnType<typeof createTransform>, 'active' | 'end' | 'cancel'>;
   localUndo: Pick<ReturnType<typeof createLocalUndo>, 'open' | 'apply' | 'cancel'>;
   /** The full screen toggle's button (`createFullscreenToggle` in the session) and whether it belongs in the UI. */

@@ -292,10 +292,12 @@ function definePaintFeatures(options: PaintSessionOptions) {
     defineFeature({
       id: 'property-owners',
       provides: ['propertyOwners'],
-      requires: ['tools', 'camera', 'documentFeatures', 'brushSettings'],
-      init({ tools, camera, documentFeatures, brushSettings }) {
+      requires: ['tools', 'camera', 'documentFeatures', 'brushSettings', 'guards'],
+      init({ tools, camera, documentFeatures, brushSettings, guards }) {
         const { symmetry, canUpdateSymmetry } = documentFeatures;
-        return { propertyOwners: { tools, camera, symmetry, canUpdateSymmetry, brushSettings } };
+        return {
+          propertyOwners: { tools, camera, symmetry, canUpdateSymmetry, brushSettings, fullscreen: guards.fullscreen }
+        };
       }
     }),
     defineFeature({
@@ -422,7 +424,9 @@ export type SessionOwners = ReturnType<typeof createHostRefs> & ReturnType<typeo
   visibleArea: () => ReturnType<typeof visibleAreaOf>;
   restoreRenderer: () => void;
   propertyOwners: Pick<SessionOwners, 'tools' | 'camera' | 'brushSettings'> &
-    Pick<SessionOwners['documentFeatures'], 'symmetry' | 'canUpdateSymmetry'>;
+    Pick<SessionOwners['documentFeatures'], 'symmetry' | 'canUpdateSymmetry'> & {
+      fullscreen: SessionOwners['guards']['fullscreen'];
+    };
   properties: ReturnType<typeof createPaintProperties>;
   operators: OperatorDispatcher<PaintOperatorSession>;
   /** Installs shortcuts and binds browser and native Back for the calling variant. */

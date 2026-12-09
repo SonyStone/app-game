@@ -32,7 +32,7 @@ it('generates unique names across the registry, keeping the names parts had', ()
 
 it('uses the registry’s ranges, units, curves and writes, for a round brush and its Photoshop groups', async () => {
   let dispose!: () => void;
-  const { services, brush } = createRoot((stop) => {
+  const { services, brush, brushSettings } = createRoot((stop) => {
     dispose = stop;
     return createTestServices();
   });
@@ -51,7 +51,7 @@ it('uses the registry’s ranges, units, curves and writes, for a round brush an
     expect(angle.active!(services)).toBe(false);
     await angle.write(services, 45, hsv);
     flush();
-    expect(services.brushEditor.view()!.values.angle).toBe(0);
+    expect(brushSettings.view()!.values.angle).toBe(0);
     expect(brush().engine).toBeUndefined();
     const roundness = brushChannels.find((s) => s.id === 'brush:abr-tip-roundness')!;
     await roundness.write(services, 50, hsv);
@@ -69,7 +69,7 @@ it('uses the registry’s ranges, units, curves and writes, for a round brush an
     expect(scatter.active!(services)).toBe(false);
     await scatter.write(services, 120, hsv);
     flush();
-    expect(services.brushEditor.view()!.values.scattering.scatter).toBe(0);
+    expect(brushSettings.view()!.values.scattering.scatter).toBe(0);
   } finally {
     dispose();
   }
