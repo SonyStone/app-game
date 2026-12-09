@@ -31,7 +31,7 @@ export function LayerOpenerPart(props: {
       return 'MASK';
     }
 
-    const mode = blendModeInfo(node.blend);
+    const mode = blendModeInfo(props.model.capabilities.blendModes, node.blend);
     const nonDefaultMode = node.type === 'group' ? node.blend !== 'pass-through' : node.blend !== 'normal';
     if (nonDefaultMode && node.opacity < 100) {
       return `${mode.short} ${node.opacity}%`;

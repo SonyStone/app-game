@@ -447,7 +447,7 @@
   color: #ffffff;
   cursor: pointer;
 
-  &[data-solo] {
+  &[data-marked] {
     background: var(--lego-accent);
     color: #ffffff;
   }
@@ -740,55 +740,11 @@
     color: var(--lego-ink);
   }
 
-  &[data-solo],
+  &[data-marked],
   &[data-open] {
     background: var(--lego-accent);
     color: #ffffff;
   }
-}
-
-/* Paper row pinned at bottom */
-.paperBtn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  width: 100%;
-  min-width: 0;
-  max-width: 100%;
-  min-height: 28px;
-  padding: 4px 6px;
-  border: 0;
-  border-top: 1px solid color-mix(in srgb, var(--lego-quiet) 22%, transparent);
-  background: var(--lego-tile);
-  color: var(--lego-ink);
-  font-size: 10px;
-  font-weight: 600;
-  cursor: pointer;
-  touch-action: manipulation;
-
-  &:hover {
-    background: color-mix(in srgb, var(--lego-ink) 6%, var(--lego-tile));
-  }
-
-  &[data-hidden] {
-    opacity: 0.48;
-  }
-
-  > span:last-child {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-}
-
-.paperChip {
-  width: 16px;
-  height: 16px;
-  flex: none;
-  border: 1px solid color-mix(in srgb, var(--lego-ink) 26%, transparent);
-  border-radius: var(--lego-r-badge);
 }
 
 /* Compact 2-cell fit (e.g. 28px cell -> ~58px inner width): zero right-edge clipping */
@@ -867,18 +823,6 @@
     font-size: 8.5px;
     line-height: 1;
     padding: 1px 2px;
-  }
-
-  .paperBtn {
-    min-height: 24px;
-    padding: 3px 4px;
-    gap: 3px;
-    font-size: 10px;
-  }
-
-  .paperChip {
-    width: 12px;
-    height: 12px;
   }
 }
 
@@ -1454,26 +1398,6 @@
     .popMuted {
       color: rgb(255 255 255 / 0.82);
     }
-  }
-}
-
-.starBtn {
-  width: 26px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--lego-r-popup-tile);
-  background: transparent;
-  color: var(--lego-plate-quiet);
-  font-size: 13px;
-  cursor: pointer;
-
-  &:hover {
-    background: rgb(255 255 255 / 0.08);
-  }
-
-  &[aria-pressed='true'] {
-    color: #f2c94c;
   }
 }
 

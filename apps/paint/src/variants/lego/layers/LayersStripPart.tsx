@@ -1,13 +1,12 @@
 import { createMemo, createSignal, For, onCleanup, onSettled, Show, untrack } from 'solid-js';
 import { SketchIcon } from '../../../shared/ui/SketchIcon';
 import { createPressFollower } from './createPressFollower';
-import { LayerPropertiesPopover, PaperPopover } from './LayerPropertiesPopover';
+import { LayerPropertiesPopover } from './LayerPropertiesPopover';
 import type { LayersStripExtension } from './layersExtension';
 import {
   blendModeInfo,
   findNode,
   flattenVisibleTree,
-  isEffectivelyVisible,
   nodesAtGroupStack,
   type LayerField,
   type LayerNode,
@@ -20,14 +19,13 @@ import styles from './LayersStrip.module.css';
  * Displays the layer tree in the look selected by the host.
  *
  * - `strip` (width < 160 px, 2–3 cells): compact thumbnail tiles, group drill-in (`‹ GroupName`), mask toggle in
- *   the tile's bottom-right corner (or swipe left), and a pinned Paper row at the bottom.
+ *   the tile's bottom-right corner (or swipe left), and the host's pinned row at the bottom, if it adds one.
  * - `wide` (width >= 160 px, 4+ cells): indented tree with expand/collapse chevrons and a second mask thumbnail
  *   side by side with the layer thumbnail.
  *
  * Tap selects; a second tap, `⋯`, a 480 ms hold, right-click or the pen's side button opens the properties popover.
- * Drag reorders (pen and mouse after 10 px, touch after a 220 ms hold). Where `model` offers them: long press on the
- * eye for Solo, right swipe for multi-select, left swipe for the mask, two-finger pinch across tiles to group with an
- * undo toast, drop into groups (auto-enter on 500 ms hover, auto-exit on `‹ Back` 450 ms hover) and clip drops. A
+ * Drag reorders (pen and mouse after 10 px, touch after a 220 ms hold). Where `model` offers them: right swipe for
+ * multi-select, left swipe for the mask, two-finger pinch across tiles to group with a toast, drop into groups (auto-enter on 500 ms hover, auto-exit on `‹ Back` 450 ms hover) and clip drops. A
  * gesture or control whose feature `model` does not offer is absent. Structural commands wait for `model.ready()`.
  *
  * Thumbnails are asked for (`model.wantThumbnails`) only while `acquireThumbnails`, which a part sets outside its
@@ -44,7 +42,6 @@ export function LayersStripPart(props: {
   extension?: LayersStripExtension;
 }) {
   const [popover, setPopover] = createSignal<{ id: string; anchor: Element }>();
-  const [paperAnchor, setPaperAnchor] = createSignal<Element>();
   const [toast, setToast] = createSignal<string>();
   const [armedId, setArmedId] = createSignal<string>();
   const [draggingId, setDraggingId] = createSignal<string>();
@@ -54,7 +51,7 @@ export function LayersStripPart(props: {
 
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
   let eyeLongTimer: ReturnType<typeof setTimeout> | undefined;
-  let eyeSoloFired = false;
+  let eyeHeld = false;
   let hoverGroupTimer: ReturnType<typeof setTimeout> | undefined;
   let hoverGroupId: string | undefined;
   let hoverBackTimer: ReturnType<typeof setTimeout> | undefined;
@@ -87,7 +84,6 @@ export function LayersStripPart(props: {
   /** Structural commands (add, reorder, group, delete) run only live and once the model accepts them. */
   const structural = () => props.interactive && props.model.ready();
   const target = () => props.model.masks?.target() ?? 'layer';
-  const soloId = () => props.model.solo?.id();
   const selectedIds = () => props.model.selection?.ids() ?? [];
   const stripView = createMemo(() => nodesAtGroupStack(props.model.layers(), props.model.groups?.stack() ?? []));
   const wideRows = createMemo(() => flattenVisibleTree(props.model.layers(), props.model.groups?.expandedIds() ?? []));
@@ -108,19 +104,19 @@ export function LayersStripPart(props: {
     setBackDropHover(false);
   };
 
-  /** Handles eye pointerdown/up: quick tap toggles visibility; 420 ms hold toggles Solo where the model has it. */
+  /** Handles eye pointerdown/up: quick tap toggles visibility; a 420 ms hold goes to the host's `eye.longPress`. */
   const onEyePointerDown = (event: PointerEvent, id: string) => {
     event.stopPropagation();
-    const solo = props.model.solo;
-    if (!props.interactive || event.button !== 0 || !solo) {
+    const longPress = props.extension?.eye?.longPress;
+    if (!props.interactive || event.button !== 0 || !longPress) {
       return;
     }
 
-    eyeSoloFired = false;
+    eyeHeld = false;
     clearTimeout(eyeLongTimer);
     eyeLongTimer = setTimeout(() => {
-      eyeSoloFired = true;
-      solo.toggle(id);
+      eyeHeld = true;
+      longPress(id);
     }, 420);
   };
 
@@ -135,14 +131,12 @@ export function LayersStripPart(props: {
       return;
     }
 
-    if (eyeSoloFired) {
-      eyeSoloFired = false;
+    if (eyeHeld) {
+      eyeHeld = false;
       return;
     }
 
-    const solo = props.model.solo;
-    if (solo && solo.id() === node.id) {
-      solo.toggle(node.id);
+    if (props.extension?.eye?.tap?.(node)) {
       return;
     }
 
@@ -532,7 +526,7 @@ export function LayersStripPart(props: {
 
   /** Compact mode/opacity badge text shown on narrow strip tiles when not Normal 100%. */
   const compactBadge = (node: LayerNode) => {
-    const mode = blendModeInfo(node.blend);
+    const mode = blendModeInfo(props.model.capabilities.blendModes, node.blend);
     const defaultMode = node.type === 'group' ? node.blend === 'pass-through' : node.blend === 'normal';
     const showMode = !defaultMode;
     const showOpacity = node.opacity < 100;
@@ -776,10 +770,9 @@ export function LayersStripPart(props: {
                 const isActive = () => props.model.activeId() === node().id;
                 const isMaskTarget = () => isActive() && target() === 'mask' && !!node().mask;
                 const isSelected = () => selectedIds().includes(node().id);
-                const isSolo = () => soloId() === node().id;
                 /** The row's visibility property, bound where the row is made so the eye edits this layer. */
                 const visibility = untrack(() => props.model.properties(node().id).visible);
-                const visible = () => isEffectivelyVisible(props.model.layers(), node(), soloId());
+                const visible = () => props.extension?.eye?.shown?.(node()) ?? node().visible;
                 const dropZone = () => (dropTarget()?.id === node().id ? dropTarget()!.zone : undefined);
                 const thumb = () => (isMaskTarget() ? node().mask?.thumb : node().thumb);
 
@@ -859,7 +852,7 @@ export function LayersStripPart(props: {
                       <button
                         type="button"
                         class={styles.eyeBtn}
-                        data-solo={isSolo() ? '' : undefined}
+                        data-marked={props.extension?.eye?.marked?.(node().id) ? '' : undefined}
                         aria-label={`Toggle visibility for ${node().name}`}
                         onPointerDown={(event) => onEyePointerDown(event, node().id)}
                         onPointerUp={onEyePointerUp}
@@ -941,10 +934,9 @@ export function LayersStripPart(props: {
               const isActive = () => props.model.activeId() === node().id;
               const isMaskTarget = () => isActive() && target() === 'mask' && !!node().mask;
               const isSelected = () => selectedIds().includes(node().id);
-              const isSolo = () => soloId() === node().id;
               /** The row's visibility property, bound where the row is made so the eye edits this layer. */
               const visibility = untrack(() => props.model.properties(node().id).visible);
-              const visible = () => isEffectivelyVisible(props.model.layers(), node(), soloId());
+              const visible = () => props.extension?.eye?.shown?.(node()) ?? node().visible;
               const expanded = () => props.model.groups?.expandedIds().includes(node().id) ?? false;
               const dropZone = () => (dropTarget()?.id === node().id ? dropTarget()!.zone : undefined);
 
@@ -1048,7 +1040,8 @@ export function LayersStripPart(props: {
                       <span class={styles.wideName}>{node().name}</span>
                     </div>
                     <span class={styles.wideSub}>
-                      {blendModeInfo(node().blend).label} · {node().opacity}%{props.extension?.badges?.(node)}
+                      {blendModeInfo(props.model.capabilities.blendModes, node().blend).label} · {node().opacity}%
+                      {props.extension?.badges?.(node)}
                       <Show when={hasAnyLock(node())}>
                         <SketchIcon name="lock" size={10} />
                       </Show>
@@ -1077,7 +1070,7 @@ export function LayersStripPart(props: {
                   <button
                     type="button"
                     class={styles.wideEyeBtn}
-                    data-solo={isSolo() ? '' : undefined}
+                    data-marked={props.extension?.eye?.marked?.(node().id) ? '' : undefined}
                     aria-label={`Toggle visibility for ${node().name}`}
                     onPointerDown={(event) => onEyePointerDown(event, node().id)}
                     onPointerUp={onEyePointerUp}
@@ -1096,44 +1089,15 @@ export function LayersStripPart(props: {
         </Show>
       </div>
 
-      {/* Pinned Paper row */}
-      <Show when={props.model.paper}>
-        {(paper) => (
-          <button
-            type="button"
-            class={styles.paperBtn}
-            data-hidden={!paper().state().visible ? '' : undefined}
-            aria-label="Paper settings"
-            onClick={(event) => {
-              if (props.interactive) {
-                setPaperAnchor((current) => (current ? undefined : event.currentTarget));
-              }
-            }}
-          >
-            <span class={styles.paperChip} style={{ background: paper().state().color }} />
-            <span>{props.wide ? `Paper · ${paper().state().label}` : 'Paper'}</span>
-          </button>
-        )}
-      </Show>
+      {/* The host's pinned row, such as Paper */}
+      {props.extension?.footer?.({ wide: props.wide, interactive: props.interactive })}
 
-      {/* Pinch-to-group toast, with Undo where the model keeps an undo of its own */}
+      {/* Pinch-to-group toast, with the host's actions such as an Undo of its own */}
       <Show when={toast()}>
         {(message) => (
           <div class={styles.toast} role="status">
             <span>{message()}</span>
-            <Show when={props.model.localUndo?.canUndo() ? props.model.localUndo : undefined}>
-              {(undo) => (
-                <button
-                  type="button"
-                  onClick={() => {
-                    undo().undo();
-                    setToast(undefined);
-                  }}
-                >
-                  Undo
-                </button>
-              )}
-            </Show>
+            {props.extension?.toastActions?.(() => setToast(undefined))}
           </div>
         )}
       </Show>
@@ -1148,13 +1112,6 @@ export function LayersStripPart(props: {
             extension={props.extension}
             onClose={() => setPopover(undefined)}
           />
-        )}
-      </Show>
-
-      {/* Paper tone/visibility popover */}
-      <Show when={props.interactive && props.model.paper && paperAnchor()}>
-        {(anchor) => (
-          <PaperPopover anchor={anchor()} paper={props.model.paper!} onClose={() => setPaperAnchor(undefined)} />
         )}
       </Show>
     </div>

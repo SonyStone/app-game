@@ -1,6 +1,6 @@
-import type { BlendIfRange } from '@app-game/paint/lego/layers-strip';
 import { createPressFollower } from '@app-game/paint/lego/layers-strip';
 import { Show } from 'solid-js';
+import type { BlendIfRange } from './layerExtras';
 import styles from './PrototypeExtension.module.css';
 
 /**

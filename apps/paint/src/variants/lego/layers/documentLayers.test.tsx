@@ -87,8 +87,8 @@ describe('createDocumentLayers', () => {
     expect(model.groups).toMatchObject({ blendOnly: true });
     expect(model.selection).toBeDefined();
     expect(model.masks).toBeDefined();
-    for (const feature of ['solo', 'paper', 'favoriteBlends', 'clear', 'localUndo'] as const) {
-      expect(model[feature], feature).toBeUndefined();
+    for (const feature of ['solo', 'paper', 'favoriteBlends', 'clear', 'localUndo']) {
+      expect(model, feature).not.toHaveProperty(feature);
     }
   });
 
@@ -265,7 +265,7 @@ describe('layers:strip over the drawing', () => {
     pointer(eye, 'pointerdown', { x: 5, y: 5 });
     vi.advanceTimersByTime(600);
     flush();
-    expect(eye.hasAttribute('data-solo')).toBe(false);
+    expect(eye.hasAttribute('data-marked')).toBe(false);
     pointer(eye, 'pointerup', { x: 5, y: 5 });
     eye.click();
     flush();

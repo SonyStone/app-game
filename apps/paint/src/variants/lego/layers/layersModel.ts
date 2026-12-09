@@ -8,8 +8,11 @@ import type { Accessor } from 'solid-js';
  * control only where its model offers it, so that nothing looks operable and does nothing:
  *
  * - `capabilities` lists the layer properties the model keeps and the drop zones a drag may end in;
- * - a feature with its own state and commands (groups, masks, Solo, multi-selection, Paper, favourite blend modes,
- *   clearing pixels, a local undo for the strip's toast) is a member that is present only when the model offers it.
+ * - a feature with its own state and commands (groups, masks, multi-selection) is a member that is present only when
+ *   the model offers it.
+ *
+ * What a host adds beyond the drawing's own layers (Solo, Paper, favourite blend modes, clearing pixels, a toast Undo
+ * of its own, Fill, Blend If) plugs in through a `LayersStripExtension`.
  *
  * Commands that change the document's structure (add, duplicate, delete, merge, reorder, group) wait for `ready`;
  * selecting a layer and changing its properties do not, as in the older layer parts.
@@ -51,12 +54,6 @@ export type LayersModel = {
    * a mounted live view, never by a catalog preview; models whose thumbnails are always there leave it out.
    */
   wantThumbnails?: (cssSize: number) => () => void;
-  /** Erases the pixels of `id`. */
-  clear?: (id: string) => void;
-  favoriteBlends?: {
-    modes: () => readonly PsdBlendMode[];
-    toggle: (mode: PsdBlendMode) => void;
-  };
   /** Several layers selected at once by a swipe, and what can be done to all of them. */
   selection?: {
     ids: () => readonly string[];
@@ -64,33 +61,19 @@ export type LayersModel = {
     clear: () => void;
     delete: (ids: readonly string[]) => void;
   };
-  /** One layer shown alone (long press on its eye) without changing any layer's own visibility. */
-  solo?: {
-    id: () => string | undefined;
-    toggle: (id: string) => void;
-  };
   groups?: LayerGroups;
   masks?: LayerMasks;
-  paper?: {
-    state: () => PaperState;
-    set: (patch: Partial<PaperState>) => void;
-  };
-  /** An undo of the model's own, for the toast after a gesture such as pinch-to-group; the drawing uses the board's. */
-  localUndo?: {
-    canUndo: () => boolean;
-    undo: () => void;
-  };
 };
 
 /**
  * The layer properties a model keeps and the drop zones a drag may end in. What a host adds beyond them, such as Fill,
- * Blend If, colour tags and Reference, it plugs into the strip as a `LayersStripExtension`.
+ * Blend If, colour tags, Reference and further locks, it plugs into the strip as a `LayersStripExtension`.
  */
 type LayersCapabilities = {
   /** The blend modes offered for layers; groups also take the `groupOnly` ones. */
   blendModes: readonly BlendModeInfo[];
-  /** The lock kinds offered. */
-  locks: readonly LayerLockKind[];
+  /** The lock kinds offered; the popover's quick toggle offers the transparent-pixels lock where `alpha` is listed. */
+  locks: readonly string[];
   clipping: boolean;
   /** Where a dragged tile may land: above (`before`) or below (`after`) another, into a group, clipped onto a layer. */
   dropZones: readonly ReorderZone[];
@@ -150,32 +133,25 @@ type LayerMasks = {
   canApply?: (id: string) => boolean;
 };
 
-/** One node of the layer tree as the layers UI shows it. Properties a model does not keep may be omitted. */
+/**
+ * One node of the layer tree as the layers UI shows it. Properties a model does not keep may be omitted. A host that
+ * keeps more, such as Fill or colour tags, gives its nodes the fields and reads them in its `LayersStripExtension`.
+ */
 export type LayerNode = {
   id: string;
   name: string;
   type: 'raster' | 'group';
   visible: boolean;
-  blend: PsdBlendMode;
+  /** The ID of one of the model's `capabilities.blendModes`. */
+  blend: string;
   /** Opacity in percent, `0..100`. */
   opacity: number;
-  /** Fill opacity in percent, `0..100`; kept only by a host's extension (`LayersStripExtension`), as are the next fields. */
-  fill?: number;
   clipping: boolean;
-  /** Reference layer flag for fills and selections; omitted when the host keeps none. */
-  reference?: boolean;
-  /** Active locks; omitted or partial when a model supports only a subset of locks. */
-  locks?: Partial<LayerLocks>;
-  /** Optional color tag; omitted when the host keeps none. */
-  colorTag?: LayerColorTag;
+  /** Active locks by kind (`capabilities.locks`); omitted or partial when a model supports only a subset of locks. */
+  locks?: Readonly<Record<string, boolean | undefined>>;
   /** The layer's picture as an image URL; undefined while there is none, as before the engine has made one. */
   thumb: string | undefined;
   mask?: LayerMask;
-  /** Blend If channel ranges; omitted when the host keeps none. */
-  blendIf?: {
-    thisLayer: BlendIfRange;
-    underlying: BlendIfRange;
-  };
   children?: readonly LayerNode[];
 };
 
@@ -195,7 +171,7 @@ export type LayerProperties = {
   visible: LayerField<boolean>;
   /** In percent, `0..100`, as `LayerNode.opacity`. */
   opacity: LayerField<number>;
-  blend: LayerField<PsdBlendMode>;
+  blend: LayerField<string>;
   /** The lock on transparent pixels. */
   alphaLock: LayerField<boolean>;
   clipping: LayerField<boolean>;
@@ -204,124 +180,34 @@ export type LayerProperties = {
 /** Where a dragged tile lands relative to the tile under it. */
 export type ReorderZone = 'before' | 'after' | 'into' | 'clip';
 
-/** All 27 Photoshop-compatible PSD blend modes plus Pass Through for groups. */
-export type PsdBlendMode =
-  | 'pass-through'
-  | 'normal'
-  | 'dissolve'
-  | 'darken'
-  | 'multiply'
-  | 'color-burn'
-  | 'linear-burn'
-  | 'darker-color'
-  | 'lighten'
-  | 'screen'
-  | 'color-dodge'
-  | 'linear-dodge'
-  | 'lighter-color'
-  | 'overlay'
-  | 'soft-light'
-  | 'hard-light'
-  | 'vivid-light'
-  | 'linear-light'
-  | 'pin-light'
-  | 'hard-mix'
-  | 'difference'
-  | 'exclusion'
-  | 'subtract'
-  | 'divide'
-  | 'hue'
-  | 'saturation'
-  | 'color'
-  | 'luminosity';
-
-/** Semantic groups matching Photoshop's blend mode dropdown. */
-type BlendModeGroup = 'Normal' | 'Darken' | 'Lighten' | 'Contrast' | 'Inversion' | 'Component';
-
-/** Metadata for one PSD blend mode: display label, compact strip badge, and group. */
-type BlendModeInfo = {
-  id: PsdBlendMode;
+/** One blend mode a model offers: display label, compact strip badge, and the group its list section is titled by. */
+export type BlendModeInfo = {
+  id: string;
   label: string;
   short: string;
-  group: BlendModeGroup;
+  group: string;
+  /** Offered to folders only, as Pass Through is. */
   groupOnly?: true;
 };
 
-/** Ordered catalog of PSD blend modes (Pass Through + 27 layer modes). */
-export const psdBlendModes: readonly BlendModeInfo[] = [
+/** The blend modes of the drawing's engine: Pass Through for folders, and the four raster layers take. */
+export const layerBlendModes: readonly BlendModeInfo[] = [
   { id: 'pass-through', label: 'Pass Through', short: 'PT', group: 'Normal', groupOnly: true },
   { id: 'normal', label: 'Normal', short: 'N', group: 'Normal' },
-  { id: 'dissolve', label: 'Dissolve', short: 'Dis', group: 'Normal' },
-  { id: 'darken', label: 'Darken', short: 'Dk', group: 'Darken' },
   { id: 'multiply', label: 'Multiply', short: 'M', group: 'Darken' },
-  { id: 'color-burn', label: 'Color Burn', short: 'CB', group: 'Darken' },
-  { id: 'linear-burn', label: 'Linear Burn', short: 'LB', group: 'Darken' },
-  { id: 'darker-color', label: 'Darker Color', short: 'DC', group: 'Darken' },
-  { id: 'lighten', label: 'Lighten', short: 'Lt', group: 'Lighten' },
   { id: 'screen', label: 'Screen', short: 'Sc', group: 'Lighten' },
-  { id: 'color-dodge', label: 'Color Dodge', short: 'CD', group: 'Lighten' },
-  { id: 'linear-dodge', label: 'Linear Dodge (Add)', short: 'Add', group: 'Lighten' },
-  { id: 'lighter-color', label: 'Lighter Color', short: 'LC', group: 'Lighten' },
-  { id: 'overlay', label: 'Overlay', short: 'Ov', group: 'Contrast' },
-  { id: 'soft-light', label: 'Soft Light', short: 'SL', group: 'Contrast' },
-  { id: 'hard-light', label: 'Hard Light', short: 'HL', group: 'Contrast' },
-  { id: 'vivid-light', label: 'Vivid Light', short: 'VL', group: 'Contrast' },
-  { id: 'linear-light', label: 'Linear Light', short: 'LL', group: 'Contrast' },
-  { id: 'pin-light', label: 'Pin Light', short: 'PL', group: 'Contrast' },
-  { id: 'hard-mix', label: 'Hard Mix', short: 'HM', group: 'Contrast' },
-  { id: 'difference', label: 'Difference', short: 'Df', group: 'Inversion' },
-  { id: 'exclusion', label: 'Exclusion', short: 'Ex', group: 'Inversion' },
-  { id: 'subtract', label: 'Subtract', short: 'Sb', group: 'Inversion' },
-  { id: 'divide', label: 'Divide', short: 'Dv', group: 'Inversion' },
-  { id: 'hue', label: 'Hue', short: 'H', group: 'Component' },
-  { id: 'saturation', label: 'Saturation', short: 'S', group: 'Component' },
-  { id: 'color', label: 'Color', short: 'C', group: 'Component' },
-  { id: 'luminosity', label: 'Luminosity', short: 'L', group: 'Component' }
+  { id: 'overlay', label: 'Overlay', short: 'Ov', group: 'Contrast' }
 ];
 
-export const blendModeGroups: readonly BlendModeGroup[] = [
-  'Normal',
-  'Darken',
-  'Lighten',
-  'Contrast',
-  'Inversion',
-  'Component'
-];
-
-/** Looks up display info for a PSD blend mode. */
-export function blendModeInfo(mode: PsdBlendMode): BlendModeInfo {
-  return psdBlendModes.find((entry) => entry.id === mode) ?? psdBlendModes[1]!;
+/** Looks up display info for blend mode `id` among a model's `modes`; an ID they lack shows as itself. */
+export function blendModeInfo(modes: readonly BlendModeInfo[], id: string): BlendModeInfo {
+  return modes.find((entry) => entry.id === id) ?? { id, label: id, short: id, group: '' };
 }
 
-/** Optional color label on a layer tile. */
-export type LayerColorTag = 'none' | 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'purple' | 'gray';
-
-/** Paper layer state pinned at the bottom of the stack. */
-export type PaperState = {
-  visible: boolean;
-  color: string;
-  label: string;
-};
-
-export const paperPresets: readonly { label: string; color: string }[] = [
-  { label: 'Cream', color: '#f7f3eb' },
-  { label: 'White', color: '#ffffff' },
-  { label: 'Warm gray', color: '#e5e2dc' },
-  { label: 'Dark', color: '#26282e' }
-];
-
-/** Four-number PSD Blend If channel tuple: `[blackLow, blackHigh, whiteLow, whiteHigh]` in `0..255`. */
-export type BlendIfRange = [number, number, number, number];
-
-/** The PSD locks: transparent pixels, all pixels, position, everything. */
-export type LayerLocks = {
-  alpha: boolean;
-  pixels: boolean;
-  position: boolean;
-  all: boolean;
-};
-
-export type LayerLockKind = keyof LayerLocks;
+/** The titles of the groups `modes` fall in, in the order they first appear. */
+export function blendModeGroups(modes: readonly BlendModeInfo[]): string[] {
+  return [...new Set(modes.map((mode) => mode.group))];
+}
 
 type LayerMask = {
   /** The mask's picture as an image URL; undefined while there is none, as before the engine has made one. */
@@ -383,27 +269,4 @@ export function nodesAtGroupStack(nodes: readonly LayerNode[], stack: readonly s
   }
 
   return { items, currentGroup: breadcrumb.at(-1), breadcrumb };
-}
-
-/** Whether `node` is effectively visible taking `soloId` into account. */
-export function isEffectivelyVisible(nodes: readonly LayerNode[], node: LayerNode, soloId: string | undefined) {
-  if (!soloId) {
-    return node.visible;
-  }
-
-  if (node.id === soloId) {
-    return true;
-  }
-
-  // Keep ancestors and descendants of the soloed node visible so the soloed group/layer reads clearly.
-  const soloNode = findNode(nodes, soloId);
-  if (soloNode && findNode([soloNode], node.id)) {
-    return true;
-  }
-
-  if (node.children && findNode(node.children, soloId)) {
-    return true;
-  }
-
-  return false;
 }
