@@ -4,23 +4,39 @@ import { ribbonBrush } from '../composition/ribbonBrushEngine';
 import { createRibbonSampler } from '../composition/ribbonGeometry';
 import { createBrushSolverRegistry } from './brushSolver';
 import { ribbonBounds } from './solvers/ribbonBrushSolver';
+import { ribbonTiles } from './solvers/ribbonSegment';
 
-it('creates one solver per requested ID, accounts for live allocations and releases each once', () => {
-  const make = () => ({ prepare: vi.fn(), bytes: () => 72, destroy: vi.fn() });
+it('warms each registered solver at assembly and releases its allocations once', async () => {
+  const make = () => ({ prepare: vi.fn(), bytes: () => 72, textureStats: () => ({ uploads: 2 }), destroy: vi.fn() });
   const ink = vi.fn(make),
     dry = vi.fn(make);
-  const registry = createBrushSolverRegistry({ ink, dry }, (make) => make());
-  expect(registry.bytes()).toBe(0);
+  const registry = await createBrushSolverRegistry({ ink, dry }, (make) => make());
+  expect(registry.bytes()).toBe(144);
   expect(() => registry.get('constructor')).toThrow('not registered');
   const solver = registry.get('ink');
   expect(registry.get('ink')).toBe(solver);
   expect(ink).toHaveBeenCalledOnce();
-  expect(dry).not.toHaveBeenCalled();
-  expect(registry.bytes()).toBe(72);
+  expect(dry).toHaveBeenCalledOnce();
+  expect(registry.textureStats()).toEqual({ uploads: 4 });
   registry.destroy();
   registry.destroy();
   expect(solver.destroy).toHaveBeenCalledOnce();
   expect(registry.bytes()).toBe(0);
+});
+
+it('releases initialized solvers if a later pipeline fails to compile', async () => {
+  const solver = { prepare: vi.fn(), bytes: () => 0, destroy: vi.fn() };
+  const registry = createBrushSolverRegistry(
+    {
+      round: async () => solver,
+      ink: async () => {
+        throw new Error('pipeline failed');
+      }
+    },
+    (make) => make()
+  );
+  await expect(registry).rejects.toThrow('pipeline failed');
+  expect(solver.destroy).toHaveBeenCalledOnce();
 });
 
 describe('fixed-angle ribbon', () => {
@@ -31,11 +47,11 @@ describe('fixed-angle ribbon', () => {
   it('sweeps a narrower line parallel to the nib and scales with pressure', () => {
     const run = (x: number, y: number, pressure: number) =>
       createRibbonSampler(brush, nib).add([point(80, 80, pressure), point(x, y, pressure)])[1]!;
-    expect(ribbonBounds([run(160, 80, 1)], 0, 0)?.height).toBe(10);
-    expect(ribbonBounds([run(80, 160, 1)], 0, 0)?.width).toBe(42);
-    expect(ribbonBounds([run(80, 160, 0.5)], 0, 0)?.width).toBe(22);
+    expect(ribbonBounds([run(160, 80, 1)], 0, 0)?.height).toBe(14);
+    expect(ribbonBounds([run(80, 160, 1)], 0, 0)?.width).toBe(46);
+    expect(ribbonBounds([run(80, 160, 0.5)], 0, 0)?.width).toBe(26);
     const rotated = createRibbonSampler(brush, { ...nib, nibAngle: 90 }).add([point(80, 80), point(160, 80)]);
-    expect(ribbonBounds(rotated, 0, 0)?.height).toBe(42);
+    expect(ribbonBounds(rotated, 0, 0)?.height).toBe(46);
   });
 
   it('bounds signed tiles and emits identical segments across batches and discarded predictions', () => {
@@ -45,10 +61,20 @@ describe('fixed-angle ribbon', () => {
     sampler.preview([point(-500, -400)]);
     const segments = [...first, ...sampler.add(points.slice(1))];
     expect(segments).toEqual(createRibbonSampler(brush, nib).add(points));
-    expect(segments[2]!.tiles()).toEqual(['0,0', '1,0']);
-    expect(ribbonBounds(segments, -1, 0)?.x).toBe(227);
+    expect(ribbonTiles(segments[2]!)).toEqual(['0,0', '1,0']);
+    expect(ribbonBounds(segments, -1, 0)?.x).toBe(225);
     expect(ribbonBounds(segments, 4, 0)).toBeUndefined();
     expect(ribbonBounds(segments, 1, 0)?.x).toBe(0);
+  });
+
+  it('includes the thin nib AA fringe across a tile boundary and accepts copied segments', () => {
+    const sampler = createRibbonSampler(brush, { nibAngle: 0, nibAspect: 0.05 });
+    const [mark] = sampler.add([point(233, 100)]);
+    const copy = structuredClone(mark!);
+    expect(ribbonTiles(copy)).toContain('1,0');
+    expect(ribbonBounds([copy], 1, 0)).toMatchObject({ x: 0, width: 7 });
+    const invalid = { ...copy, nib: { ...copy.nib, aspect: 0 } };
+    expect(() => ribbonTiles(invalid)).toThrow('swept nib');
   });
 
   it('paints the current footprint when pressure changes without motion', () => {

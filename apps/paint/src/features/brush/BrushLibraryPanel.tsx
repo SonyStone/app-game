@@ -284,5 +284,9 @@ function presetKind(preset: BrushPreset) {
   }
 
   const engine = preset.settings.engine?.id;
+  if (engine === 'ribbon') {
+    return 'Ribbon';
+  }
+
   return engine === 'abr' ? 'ABR' : 'Round';
 }

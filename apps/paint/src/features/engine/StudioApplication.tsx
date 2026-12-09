@@ -51,9 +51,10 @@ const studioStorage: StorageFactory = (name) =>
  * undo.
  */
 export function StudioApplication(props: RuntimeBinding & { onPresent?: PaintRendererOptions['onPresent'] }) {
-  const renderer: typeof createPaintRenderer = props.onPresent
-    ? (canvas, onLost, options) => createPaintRenderer(canvas, onLost, { ...options, onPresent: props.onPresent })
-    : createPaintRenderer;
+  const renderer: typeof createPaintRenderer = (canvas, onLost, options) =>
+    createPaintRenderer(canvas, onLost, {
+      ...options, brushSolvers: studioBrushRecipe.brushSolvers, onPresent: props.onPresent ?? options?.onPresent
+    });
   return (
     <Document document={() => createDocument({ paged: true })}>
       <Storage storage={studioStorage}>

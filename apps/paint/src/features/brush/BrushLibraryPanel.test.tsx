@@ -26,9 +26,11 @@ it('chooses presets, marks changes, saves as new with chosen groups and confirms
     [...host.querySelectorAll('button')].find((candidate) => candidate.textContent?.trim().startsWith(name))!;
 
   const tiles = host.querySelectorAll('[aria-label="Brush presets"] button');
-  expect([...tiles].map((tile) => tile.textContent)).toEqual(['RoundSoft round', 'EraserEraser', 'ABRInk']);
-  expect(tiles[2]!.getAttribute('aria-pressed')).toBe('true');
-  expect(tiles[2]!.querySelector('[aria-label="changed"]')).not.toBeNull();
+  expect([...tiles].map((tile) => tile.textContent)).toEqual(['RoundSoft round', 'EraserEraser', 'RibbonRibbon ink', 'ABRInk']);
+  expect(tiles[3]!.getAttribute('aria-pressed')).toBe('true');
+  expect(tiles[3]!.querySelector('[aria-label="changed"]')).not.toBeNull();
+  (tiles[2] as HTMLButtonElement).click();
+  expect(actions.onSelect).toHaveBeenCalledWith('builtin:ribbon');
   (tiles[0] as HTMLButtonElement).click();
   expect(actions.onSelect).toHaveBeenCalledWith('builtin:soft-round');
 

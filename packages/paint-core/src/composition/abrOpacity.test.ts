@@ -37,7 +37,9 @@ it.each(['PbTl', 'PcTl', 'SmTl'])(
         renderer,
         processor: createRawProcessor()
       });
-      expect(begin.mock.lastCall?.[3]?.compositeOpacity).toBe(type === 'PbTl' ? 128 / 255 : 1);
+      expect(begin.mock.lastCall?.slice(2)).toEqual([
+        'abr', expect.objectContaining({ compositeOpacity: type === 'PbTl' ? 128 / 255 : 1 })
+      ]);
       session.cancel();
     } finally {
       resources.release();

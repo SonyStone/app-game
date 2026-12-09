@@ -41,6 +41,12 @@ export function defaultBrush(): Brush {
   };
 }
 
+/** Normalized RGB channels for a brush's #rrggbb color, in shader uniform order. */
+export function brushRgb(color: string): [number, number, number] {
+  const channel = (offset: number) => parseInt(color.slice(offset, offset + 2), 16) / 255;
+  return [channel(1), channel(3), channel(5)];
+}
+
 /** Resamples by distance measured in pressure-scaled brush diameters.
  * Carries fractional stamp spacing across input batches; linearly interpolated pressure ramps
  * produce the same stamps even when the browser subdivides their pointer samples.

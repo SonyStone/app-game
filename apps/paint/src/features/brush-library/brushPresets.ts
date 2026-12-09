@@ -2,6 +2,7 @@ import { record } from '@app-game/abr-brush/form';
 import type { BrushAsset } from '@app-game/abr-brush/library';
 import { defaultBrush, type Brush } from '@app-game/paint-core/brush';
 
+import { ribbonBrush } from '@app-game/paint-core/composition/ribbonBrushEngine';
 import { readRoundPreset } from './nativeDocument';
 
 /**
@@ -130,24 +131,35 @@ export function presetErases(preset: Pick<BrushPreset, 'settings'>) {
 }
 
 /** Presets that ship with Paint, before the user's own presets. */
-export const builtInPresets: readonly BrushPreset[] = (
-  [
-    {
-      id: 'builtin:soft-round',
-      name: 'Soft round',
-      settings: presetSettings(defaultBrush(), defaultPresetGroups),
-      resourceIds: [],
-      builtIn: true
-    },
-    {
-      id: 'builtin:eraser',
-      name: 'Eraser',
-      settings: presetSettings({ ...defaultBrush(), tool: 'eraser' }, defaultPresetGroups),
-      resourceIds: [],
-      builtIn: true
-    }
-  ] satisfies BrushPreset[]
-).map((preset) => readRoundPreset(preset));
+export const builtInPresets: readonly BrushPreset[] = [
+  readRoundPreset({
+    id: 'builtin:soft-round',
+    name: 'Soft round',
+    settings: presetSettings(defaultBrush(), defaultPresetGroups),
+    resourceIds: [],
+    builtIn: true
+  }),
+  readRoundPreset({
+    id: 'builtin:eraser',
+    name: 'Eraser',
+    settings: presetSettings({ ...defaultBrush(), tool: 'eraser' }, defaultPresetGroups),
+    resourceIds: [],
+    builtIn: true
+  }),
+  {
+    id: 'builtin:ribbon',
+    name: 'Ribbon ink',
+    settings: presetSettings(
+      {
+        ...defaultBrush(),
+        engine: ribbonBrush.select({ nibAngle: -35, nibAspect: 0.15 })
+      },
+      defaultPresetGroups
+    ),
+    resourceIds: [],
+    builtIn: true
+  }
+];
 
 /** Tip identity, replaced only by choosing another preset. */
 const fixedKeys = new Set<keyof Brush>(['engine', 'tool']);

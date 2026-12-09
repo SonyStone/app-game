@@ -14,7 +14,7 @@ export const roundBrush = defineBrushEngine({
       spacing: settings.spacing ?? input.spacing
     };
     const sampler = createStrokeSampler(brush, brushQualityAtLod(adaptiveQuality ?? false, lod)?.minimumSpacing);
-    renderer.begin(layer, brush);
+    renderer.begin(layer, brush, 'round', settings);
     return {
       // A processor that keeps moving while the pen holds still, such as the stabilizer, paints from the idle clock.
       ...(processor.idle

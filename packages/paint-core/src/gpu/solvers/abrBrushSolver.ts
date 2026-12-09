@@ -23,21 +23,6 @@ import {
   type StrokeScratch
 } from '../tileTextures';
 
-/** The synced ABR engine supplies decoded GPU resources in its legacy fourth renderer.begin argument. */
-export type AbrStrokeSettings = AbrRasterSettings<Layer>;
-
-/** The ABR engine can request analytic round coverage while keeping its own sampler and brush controls. */
-export function analyticRoundBrush(brush: Brush, settings: AbrStrokeSettings): Brush | undefined {
-  if (settings.coverage === 'paint-round-v1') {
-    return {
-      ...brush,
-      hardness: settings.values.hardness / 100,
-      opacity: settings.compositeOpacity ?? 1,
-      tool: settings.values.tool.type === 'ErTl' ? 'eraser' : 'brush'
-    };
-  }
-}
-
 /** ABR stamps, canvas pickup and retouch reservoirs share a device. The tile host owns damage and snapshots. */
 export function createAbrBrushSolver(
   root: TgpuRoot,
@@ -93,7 +78,7 @@ export function createAbrBrushSolver(
     }
   };
 
-  function prepare(layer: Layer, brush: Brush, settings: AbrStrokeSettings): BrushSolverStroke {
+  function prepare(layer: Layer, brush: Brush, settings: AbrRasterSettings<Layer>): BrushSolverStroke {
     if (!settings) {
       throw new Error('The ABR solver requires decoded raster settings from its engine.');
     }
@@ -103,11 +88,13 @@ export function createAbrBrushSolver(
     const transient =
       !!(settings.smudge || settings.filter || settings.mixer) && !(settings.values.useDualBrush && settings.dual);
     const coverage = abr.coveragePlan(transient);
-    retouch.begin(settings, brush.color, transient && options.sharedScratch !== false);
-    deposit = paintStamps;
 
     return {
       transient,
+      start() {
+        retouch.begin(settings, brush.color, transient && options.sharedScratch !== false);
+        deposit = paintStamps;
+      },
       tiles: dabTiles,
       bounds,
       draw: drawAccumulated,
@@ -116,7 +103,7 @@ export function createAbrBrushSolver(
       },
       coverageSources: (scratch) => coverage.sources(tileFor(scratch).coverage),
       restoreCoverage(scratch, pixels, commands) {
-        tileFor(scratch).coverage.restore(coverage.snapshot(pixels), unpackTile, commands);
+        tileFor(scratch).coverage.restore(pixels.length ? coverage.snapshot(pixels) : undefined, unpackTile, commands);
       },
       async paint(dabs) {
         if (retouch.active) {
@@ -246,6 +233,7 @@ export function createAbrBrushSolver(
             },
             {
               commands,
+              batch,
               onlyTile,
               sampled: !!sampled,
               reset(scratch, commands, first) {
@@ -310,6 +298,7 @@ export function createAbrBrushSolver(
       }
     }
   }
+
   /** Returns the stroke's resident copy of a history-source tile, uploading it on first use. At most HISTORY_TILES
    * stay resident; recycling the least recently used one first submits every encoded reader of it.
    */

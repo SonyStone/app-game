@@ -1,4 +1,4 @@
-import { commandBatch } from '@app-game/abr-paint/gpu/commandBatch';
+import { commandBatch } from './commandBatch';
 import type { TgpuRoot } from 'typegpu';
 import { TILE_SIZE } from '../brush';
 import type { Layer } from '../document';
@@ -62,6 +62,8 @@ export function createStrokeRaster(
       /** Already culled to this one writable tile by a sampling solver. */
       onlyTile?: string;
       commands?: BrushCommands;
+      /** Outer deposit batch whose sampled textures may still have pending reads. */
+      batch?: BrushCommands;
       /** Sampling tools may preserve part of their coverage across deposits. */
       reset?: (scratch: ReturnType<typeof prepareStroke>, commands: BrushCommands, first: boolean) => void;
       beforeTile?: (key: string, commands: BrushCommands) => Promise<void>;
@@ -110,7 +112,7 @@ export function createStrokeRaster(
 
         operation.draw({ tx, ty, target: tile.render, bounds, commands, scratch }, touching);
         deps.clip.restore(commands.encoder(), tile, scratch.base, key, bounds);
-        changed(current.layer, key, tile, options.commands);
+        changed(current.layer, key, tile, options.batch);
         if (++pendingTiles === (shared ? residency.scratchLimit : 32)) {
           commands.flush();
           pendingTiles = 0;
@@ -123,6 +125,7 @@ export function createStrokeRaster(
     }
   }
 
+  /** Groups marks by writable tile in input order before any raster work. */
   function groups(marks: readonly BrushMark[], onlyTile?: string) {
     const result = new Map<string, BrushMark[]>();
     if (onlyTile !== undefined) {
@@ -152,6 +155,7 @@ export function createStrokeRaster(
     return result;
   }
 
+  /** Records the pre-stroke tile for undo. Returns true on its first write. */
   function touch(layer: Layer, key: string) {
     const id = tileId(layer.id, key);
     if (stroke.tiles.has(id)) {
@@ -162,6 +166,7 @@ export function createStrokeRaster(
     return true;
   }
 
+  /** Invalidates mipmaps, cached display pixels and views after a tile write. */
   function changed(layer: Layer, key: string, tile: PaintTile, batch?: BrushCommands) {
     tile.mipLevelReady = 0;
     tile.strokeDirty = true;

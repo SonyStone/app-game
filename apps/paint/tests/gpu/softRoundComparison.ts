@@ -87,7 +87,7 @@ export async function compareSoftRound(report: (message: string) => void) {
       }
     }
     const legacy = softRoundCandidate();
-    for (const preset of builtInPresets) {
+    for (const preset of builtInPresets.filter((preset) => !!preset.nativeDocument)) {
       for (const mode of ['studio', 'none', 'normal', 'smooth', 'stabilizer'] as const) {
         for (const prediction of [false, true]) {
           const label = [preset.name, mode, prediction ? 'predicted' : 'real'].join(' ');
@@ -247,11 +247,11 @@ async function compareCell(
           processor,
           renderer: {
             ...target,
-            begin(layer, activeBrush, tip, settings) {
-              if (analytic && settings?.coverage !== 'paint-round-v1') {
+            begin(layer, activeBrush, solverId, settings) {
+              if (analytic && solverId !== 'round') {
                 throw new Error(label + ' did not select analytic coverage');
               }
-              target.begin(layer, activeBrush, tip, settings);
+              target.begin(layer, activeBrush, solverId, settings);
             },
             async paint(dabs) {
               const stamps = row.centres && dabs.length ? attributionDabs(row, brush, dabs[0]!) : dabs;
