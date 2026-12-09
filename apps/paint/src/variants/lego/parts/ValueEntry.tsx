@@ -1,6 +1,6 @@
 import { createEventListener } from '@solid-primitives/event-listener';
 import type { JSX } from '@solidjs/web';
-import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js';
 import styles from '../LegoStudio.module.css';
 
 /**
@@ -119,13 +119,6 @@ export function NumberKeypad(props: {
   step?: number;
   /** The value's unit as it follows a number, such as "%" or " marks". */
   unit: string;
-  /**
-   * Whether the edit session `onStart` began is still held by the caller; `false` once what it bound to is gone. The
-   * keys typed are then dropped for `value`, as at the start, and the next key starts a new session.
-   */
-  held?: boolean | undefined;
-  /** Called at the first key, and again at the first one after `held` turned false: the edit session starts there. */
-  onStart?: () => void;
   onCommit: (value: number) => void;
   onCancel: () => void;
   /** Receives the keypad's key handler, for the card that holds the keyboard. */
@@ -134,20 +127,13 @@ export function NumberKeypad(props: {
   const step = () => props.step ?? 1;
   const decimal = () => !Number.isInteger(step());
   const signed = () => props.min < 0;
-  const [draft, setDraft] = createSignal('');
-  /** Whether nothing was typed (or what was typed is lost): the keypad shows `value`, which the first digit replaces. */
+  const [draft, setDraft] = createSignal(untrack(() => String(props.value)));
+  /** Whether the value shown is still the one the keypad opened with, which the first digit replaces. */
   const [fresh, setFresh] = createSignal(true);
-  const clean = () => fresh() || props.held === false;
-  const shown = () => (clean() ? String(props.value) : draft());
-  const typed = createMemo(() => parseDraft(shown()));
+  const typed = createMemo(() => parseDraft(draft()));
   const settle = (value: number) => settleValue(value, { min: props.min, max: props.max, step: step() });
 
   const press = (key: KeypadKey) => {
-    const starting = clean();
-    if (starting) {
-      props.onStart?.();
-    }
-
     if (key === 'nudge-down' || key === 'nudge-up') {
       const from = typed() ?? props.value;
       setDraft(String(settle(from + (key === 'nudge-up' ? step() : -step()))));
@@ -155,7 +141,7 @@ export function NumberKeypad(props: {
       return;
     }
 
-    setDraft(editDraft(starting ? '' : draft(), key, { decimal: decimal(), signed: signed() }));
+    setDraft(editDraft(fresh() ? '' : draft(), key, { decimal: decimal(), signed: signed() }));
     setFresh(false);
   };
   const commit = () => {
@@ -191,8 +177,8 @@ export function NumberKeypad(props: {
           {props.unit}
         </span>
       </div>
-      <output class={styles.keypadValue} data-fresh={clean() ? '' : undefined} aria-live="polite">
-        <span>{shown() || '0'}</span>
+      <output class={styles.keypadValue} data-fresh={fresh() ? '' : undefined} aria-live="polite">
+        <span>{draft() || '0'}</span>
         <Show when={props.unit}>
           <small>{props.unit}</small>
         </Show>

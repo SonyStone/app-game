@@ -8,12 +8,8 @@ import styles from './ScrubNumber.module.css';
  * step it, ten steps with Shift. A bounded field fills in proportion to its value.
  *
  * `onInput` follows the drag; `onChange` receives the value when the drag ends or a typed entry is committed with
- * Enter or by leaving the field, so that a drag commits one change. Escape cancels typing, and goes no further, so
- * that an open menu or popup stays. An entry that is not a number keeps the value; others are clamped to `min` and
- * `max` and rounded to `step`.
- *
- * Typing is an edit session of its own (see `onStart`): the text typed stays in the field, and the Up and Down keys
- * step from it, until it is committed or cancelled, whatever `value` becomes meanwhile.
+ * Enter or by leaving the field, so that a drag commits one change. Escape cancels typing. An entry that is not a
+ * number keeps the value; others are clamped to `min` and `max` and rounded to `step`.
  */
 export function ScrubNumber(props: {
   /** Accessible name and tooltip. */
@@ -35,22 +31,8 @@ export function ScrubNumber(props: {
   /** Values past `max` continue from `min` and the reverse, as angles do; otherwise they stop at the bounds. */
   wrap?: boolean | undefined;
   disabled?: boolean;
-  /**
-   * Begins an edit session, once, at the first user input: a press, the first typed character or the first Up or
-   * Down, never at focus alone. A caller binds the edit to what the field shows then, so that `onInput`, `onChange`
-   * and `onCancel` of the session belong to it however the shown value changes meanwhile.
-   */
+  /** Captures caller state once when a pointer gesture begins, before any live input. */
   onStart?: () => void;
-  /**
-   * Ends the session after its last `onChange` or `onCancel`: a press released or cancelled, typed text committed
-   * (Enter, leaving the field, an Up or Down step) or cancelled (Escape). The next input starts a new session.
-   */
-  onEnd?: () => void;
-  /**
-   * Whether the caller still holds what `onStart` bound the session to; `false` when that is gone. Typed text is then
-   * dropped for the value shown, and committing it changes nothing.
-   */
-  held?: boolean | undefined;
   /** The value while it is dragged. */
   onInput?: (value: number) => void;
   /** Restores the gesture start value on cancellation; defaults to `onInput`. */
@@ -59,10 +41,6 @@ export function ScrubNumber(props: {
   onChange: (value: number) => void;
 }) {
   let input!: HTMLInputElement;
-  /** The typed edit in progress: the value the field had when it began, and the text typed since, if any. */
-  let typing: { from: number; text?: string } | undefined;
-  /** The text typed, shown instead of the value until the edit ends. */
-  const [typed, setTyped] = createSignal<string>();
   /** The value shown while dragging; the committed `value` otherwise. */
   const [draft, setDraft] = createSignal<number>();
   const [editing, setEditing] = createSignal(false);
@@ -87,7 +65,6 @@ export function ScrubNumber(props: {
     return Number(clamped.toFixed(decimals(step())));
   };
   const text = () => `${settle(shown())}`;
-  const fieldText = () => (props.held === false ? undefined : typed()) ?? text();
   const cancel = () => {
     const cancelled = press;
     if (!cancelled) {
@@ -99,8 +76,6 @@ export function ScrubNumber(props: {
     if (cancelled.scrubbing) {
       (props.onCancel ?? props.onInput)?.(cancelled.start);
     }
-
-    props.onEnd?.();
   };
   onSettled(() => cancel);
 
@@ -121,7 +96,7 @@ export function ScrubNumber(props: {
         aria-valuemax={props.max}
         inputmode="decimal"
         disabled={props.disabled}
-        value={fieldText()}
+        value={text()}
         onPointerDown={(event) => {
           if (
             (press && input.hasPointerCapture(press.id)) ||
@@ -184,12 +159,9 @@ export function ScrubNumber(props: {
               props.onChange(value);
             }
 
-            props.onEnd?.();
             return;
           }
 
-          // A tap only moves on to typing, which starts its own session at the first key.
-          props.onEnd?.();
           setEditing(true);
           input.focus();
           input.select();
@@ -211,10 +183,6 @@ export function ScrubNumber(props: {
           }
 
           if (event.key === 'Escape') {
-            // Cancels the typing and nothing else: an open menu or popup stays for the next Escape.
-            event.preventDefault();
-            event.stopPropagation();
-            endTyping();
             input.value = text();
             input.blur();
             return;
@@ -223,84 +191,27 @@ export function ScrubNumber(props: {
           const direction = event.key === 'ArrowUp' ? 1 : event.key === 'ArrowDown' ? -1 : 0;
           if (direction) {
             event.preventDefault();
-            const edit = startTyping();
-            const from = parseTyped(edit.text) ?? edit.from;
-            const next = settle(from + direction * step() * (event.shiftKey ? 10 : 1));
-            if (next !== edit.from) {
+            const next = settle(props.value + direction * step() * (event.shiftKey ? 10 : 1));
+            if (next !== props.value) {
               props.onChange(next);
             }
-
-            // A step commits what it steps from, so the edit is over.
-            endTyping();
           }
         }}
         onFocus={() => setEditing(true)}
-        onBlur={() => {
-          setEditing(false);
-          if (typing) {
-            commitTyping(input.value);
+        onBlur={() => setEditing(false)}
+        onChange={(event) => {
+          const typed = Number(event.currentTarget.value.replace(',', '.'));
+          const next = Number.isFinite(typed) && event.currentTarget.value.trim() !== '' ? settle(typed) : props.value;
+          // Show the settled value even when it equals the current one, which leaves the bound `value` unchanged.
+          event.currentTarget.value = `${next}`;
+          if (next !== props.value) {
+            props.onChange(next);
           }
         }}
-        onInput={(event) => {
-          const edit = startTyping();
-          edit.text = event.currentTarget.value;
-          setTyped(edit.text);
-        }}
-        onChange={(event) => commitTyping(event.currentTarget.value)}
       />
       {props.unit && <span class={styles.unit}>{props.unit}</span>}
     </span>
   );
-
-  /** The typed edit, begun now unless one is under way; one whose target the caller lost is over first. */
-  function startTyping() {
-    if (typing && props.held === false) {
-      endTyping();
-    }
-
-    if (!typing) {
-      props.onStart?.();
-      typing = { from: props.value };
-    }
-
-    return typing;
-  }
-
-  function endTyping() {
-    if (!typing) {
-      return;
-    }
-
-    typing = undefined;
-    setTyped(undefined);
-    props.onEnd?.();
-  }
-
-  /** Commits `text` as typed, unless the caller lost the edit's target, and ends the edit. */
-  function commitTyping(text: string) {
-    if (typing && props.held === false) {
-      endTyping();
-      input.value = fieldText();
-      return;
-    }
-
-    const edit = startTyping();
-    const entered = Number(text.replace(',', '.'));
-    const next = Number.isFinite(entered) && text.trim() !== '' ? settle(entered) : edit.from;
-    // Show the settled value even when it equals the current one, which leaves the bound `value` unchanged.
-    input.value = `${next}`;
-    if (next !== edit.from) {
-      props.onChange(next);
-    }
-
-    endTyping();
-  }
-
-  /** The number `text` reads as, if any. */
-  function parseTyped(text: string | undefined) {
-    const entered = Number(text?.replace(',', '.'));
-    return text !== undefined && text.trim() !== '' && Number.isFinite(entered) ? settle(entered) : undefined;
-  }
 
   /** The unrounded value after a sideways movement of `moved` CSS pixels from `raw`. */
   function advance(raw: number, moved: number) {
