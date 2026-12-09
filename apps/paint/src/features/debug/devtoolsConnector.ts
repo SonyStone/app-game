@@ -30,6 +30,8 @@ const devtoolsMethods = [
   'clearTrace',
   'synthStroke',
   'replayRecording',
+  'replayIntents',
+  'exportIntents',
   'injectFault',
   'exportPaintFile',
   'exportPaintFileWithHash',

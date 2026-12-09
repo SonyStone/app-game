@@ -11,6 +11,7 @@ import type {
   PixelRect
 } from '@app-game/paint-core/debugProtocol';
 import type { EditReceipt, StateEvent, TelemetryEvent } from '@app-game/paint-core/protocol';
+import type { PaintIntentReplay, PaintIntentTape } from '@app-game/paint-core/intentLog';
 import { toBase64 } from '@app-game/paint-core/storage';
 import type { Result } from 'neverthrow';
 import { createContext, createEffect, getOwner, onCleanup, runWithOwner, untrack } from 'solid-js';
@@ -75,6 +76,10 @@ export type PaintDebugApi = {
   synthStroke(stroke: PaintDebugStroke): Promise<void>;
   /** Replays input against the current drawing and returns the number of engine commands it posted. */
   replayRecording(recording: InputRecording): Promise<number>;
+  /** Exports the admitted input of this engine generation with its starting drawing. */
+  exportIntents(seed?: number): Promise<PaintIntentTape>;
+  /** Replays against the captured baseline in this execution mode. Apply imports the finished drawing into the editor. */
+  replayIntents(tape: unknown, options?: { presented?: PixelRect; apply?: boolean }): Promise<PaintIntentReplay>;
   /** Fails the next persisted settlement's checkpoint, or triggers a native GPU fault and waits for its report. */
   injectFault(fault: PaintDebugFault): Promise<void>;
   /** Returns the editor's portable .paint file as base64. */
@@ -258,6 +263,19 @@ export function installPaintDebug(
       await dispatchRecording(canvas, recording, lifetime.signal);
       await waitSettled();
       return trace.watermark() - start;
+    },
+    async exportIntents(seed) {
+      await waitSettled({ persisted: false });
+      return (await probe({ kind: 'export-intents', seed })).tape;
+    },
+    async replayIntents(tape, { presented, apply = false } = {}) {
+      await waitSettled({ persisted: false });
+      const { replay } = await probe({ kind: 'replay-intents', tape, presented, document: apply });
+      if (apply && replay.document) {
+        await api.loadPaintFile(replay.document);
+      }
+      const { document: _portable, ...result } = replay;
+      return result;
     },
     async injectFault(fault) {
       await probe({ kind: 'inject-fault', fault });

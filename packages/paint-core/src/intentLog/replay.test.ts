@@ -3,13 +3,17 @@ import { createBrushResources } from '@app-game/abr-paint/resources';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createRendererDouble } from '../../tests/fixtures/rendererDouble';
 import { defaultBrush, type Sample } from '../brush';
+import { defaultCamera } from '../camera';
 import type { BrushEngine, PaintModules } from '../composition/contracts';
 import { createMemoryStorage } from '../composition/memoryStorage';
 import { createDocument } from '../document';
+import { writePaintFile } from '../paintFile';
 import { createPaintRuntime } from '../paintRuntime';
 import { encodePaintInput, type PaintConnectionEvent, type PaintRuntimeCommand } from '../protocol';
+import { snapshotDocument } from '../storage';
 import { createRawProcessor } from '../strokeProcessors';
-import { TILE_BYTES } from '../tilePixels';
+import { compressTile } from '../tileCodec';
+import { packTile, TILE_BYTES } from '../tilePixels';
 import { createIntentClock } from './clock';
 import { replayPaintIntents } from './replay';
 import { parseIntentTape } from './tape';
@@ -139,5 +143,78 @@ it('captures normalized v1 ingress and replays identical tile bytes, idle work a
       expect(event).toBeDefined();
       return event!;
     });
+  }
+});
+
+it('restores a nonempty checkpoint with undo history and carries imported and live tile bytes by digest', async () => {
+  vi.stubGlobal('OffscreenCanvas', class {});
+  const canvas = () => new OffscreenCanvas(1, 1);
+  const storage = createMemoryStorage();
+  const camera = { ...defaultCamera(), x: 4, y: 8, zoom: 2 };
+  const persisted = await storage('recorded-intent-history');
+  const drawing = createDocument();
+  const layerId = drawing.activeId;
+  const red = new Uint8Array(TILE_BYTES).fill(255);
+  const blue = red.slice();
+  blue.set([0, 0, 255, 255]);
+  drawing.commit([{ layerId, key: '0,0', before: undefined, after: red }]);
+  drawing.commit([{ layerId, key: '0,0', before: drawing.active.tiles.get('0,0'), after: blue }]);
+  drawing.persist(persisted.capture);
+  const snapshot = snapshotDocument(drawing.nodes, layerId, camera);
+  const imported = await writePaintFile(snapshot, persisted.read);
+  await persisted.save(snapshot, { version: 1, history: drawing.history() });
+  await persisted.close();
+  const modules: PaintModules = {
+    document: createDocument, resources: createBrushResources, storage,
+    renderer: async () => createRendererDouble(),
+    features: [], edits: [], processors: {}, engines: {}, selectProcessor: () => 'none', selectEngine: () => 'none'
+  };
+  const events: PaintConnectionEvent[] = [];
+  const runtime = createPaintRuntime(() => {}, () => {}, modules, { postEnvelope: ({ payload }) => events.push(payload) });
+  let seq = 0;
+  const send = (command: PaintRuntimeCommand) => runtime.receive(encodePaintInput(command, 77, ++seq));
+  const probe = async (probe: Extract<PaintRuntimeCommand, { type: 'debug-probe' }>['probe']) => {
+    const requestId = `history-${seq}`;
+    send({ type: 'debug-probe', requestId, probe });
+    return vi.waitFor(() => {
+      const event = events.find((event) => event.type === 'debug-probed' && event.requestId === requestId);
+      if (event?.type !== 'debug-probed' || !event.result.ok) {
+        throw new Error(`Unexpected reply to ${probe.kind}.`);
+      }
+      return event.result.value;
+    });
+  };
+
+  try {
+    send({ type: 'init', storageName: 'recorded-intent-history', canvas: canvas(), dpr: 1,
+      size: { width: 64, height: 64 }, debugBridge: true });
+    await vi.waitFor(() => expect(events).toContainEqual({ type: 'ready' }));
+    send({ type: 'undo' });
+    const undone = await probe({ kind: 'document-hash' });
+    const before = await probe({ kind: 'export-intents' });
+    if (undone.kind !== 'document-hash' || before.kind !== 'export-intents') {
+      throw new Error('Expected the captured baseline and its undo hash.');
+    }
+    expect(before.tape.header.restored).toBe(true);
+    expect(before.tape.header.view.camera).toEqual(camera);
+    expect((await replayPaintIntents(before.tape, modules, canvas())).documentHash).toBe(undone.hash);
+
+    send({ type: 'import', file: imported });
+    send({ type: 'live-apply', state: {
+      layers: [{ id: layerId, name: 'Layer 1', visible: true, opacity: 1, blend: 'normal' }],
+      activeId: layerId,
+      linearBlending: true,
+      tiles: [{ layerId, key: '0,0', bytes: await compressTile(packTile(red)) }]
+    } });
+    const after = await probe({ kind: 'export-intents' });
+    if (after.kind !== 'export-intents') {
+      throw new Error('Expected the tape after import and live apply.');
+    }
+    expect(after.tape.body.some((entry) => entry.kind === 'input' &&
+      typeof entry.message === 'object' && entry.message !== null && 'state' in entry.message)).toBe(true);
+    expect(Object.keys(after.tape.header.resources).length).toBeGreaterThanOrEqual(4);
+    expect((await replayPaintIntents(after.tape, modules, canvas())).documentHash).toBe(undone.hash);
+  } finally {
+    await runtime.terminate();
   }
 });

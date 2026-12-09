@@ -190,7 +190,7 @@ export function createPaintEngine(options: {
         rpc.request(
           probe.kind === 'settle' ? 'settle' : 'probe',
           (requestId) => post({ type: 'debug-probe', requestId, probe }),
-          { signal }
+          { signal, ...(probe.kind === 'replay-intents' || probe.kind === 'export-intents' ? { timeoutMs: 110_000 } : {}) }
         )
     }
   };

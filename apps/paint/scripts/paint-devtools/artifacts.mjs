@@ -18,6 +18,32 @@ export async function exportPaintFile(args, invoke) {
   }
 
   const path = args.path ? resolve(args.path) : join(await mkdtemp(join(tmpdir(), 'paint-export-')), 'drawing.paint');
+  await writeArtifact(path, bytes);
+  return { path, size: bytes.length, documentHash: exported.documentHash };
+}
+
+/** Writes the current engine tape as portable JSON with its content-addressed resources. */
+export async function exportPaintIntents(args, invoke) {
+  const tape = await invoke('exportIntents', args.seed === undefined ? [] : [args.seed], 120_000);
+  const bytes = Buffer.from(JSON.stringify(tape));
+  if (tape?.header?.schema !== 'paint-intents' || bytes.length > maxArtifactBytes) {
+    throw new Error('Paint did not return an intent tape within the artifact size limit.');
+  }
+  const path = args.path ? resolve(args.path) : join(await mkdtemp(join(tmpdir(), 'paint-intents-')), 'session.paint-intents.json');
+  await writeArtifact(path, bytes);
+  return { path, size: bytes.length, inputs: tape.body.filter((entry) => entry.kind === 'input').length };
+}
+
+/** Replays the tape inline or from the file written by paint_export_intents. */
+export async function replayPaintInput(args, invoke) {
+  if (args.recording) {
+    return invoke('replayRecording', [args.recording], 120_000);
+  }
+  const tape = args.path ? JSON.parse((await readBoundedFile(resolve(args.path))).toString('utf8')) : args.tape;
+  return invoke('replayIntents', [tape, { apply: args.apply ?? true }], 120_000);
+}
+
+async function writeArtifact(path, bytes) {
   await mkdir(dirname(path), { recursive: true });
   const temporary = join(dirname(path), `.paint-export-${randomUUID()}.tmp`);
   try {
@@ -26,8 +52,6 @@ export async function exportPaintFile(args, invoke) {
   } finally {
     await rm(temporary, { force: true });
   }
-
-  return { path, size: bytes.length, documentHash: exported.documentHash };
 }
 
 /** Reads a local .paint file, then imports it and waits for settlement on the chosen tab. */

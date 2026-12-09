@@ -29,10 +29,13 @@ import { prepareRecordingReplay, readRecording } from './support/recordingReplay
 const gremlinSeeds = [1001, 2002] as const;
 
 for (const seed of gremlinSeeds) {
-  test(`gremlin fuzzer preserves all invariants on GPU (seed=${seed})`, async ({ paint }) => {
+  test(`gremlin fuzzer preserves all invariants on GPU (seed=${seed})`, async ({ paint }, testInfo) => {
     await paint.goto('worker');
     const setup = await setupBrowserEngines(paint);
-    const target = await createBrowserGremlinTarget(paint, setup.presets);
+    const target = {
+      ...await createBrowserGremlinTarget(paint, setup.presets),
+      captureIntents: (seed?: number) => paint.page.evaluate((seed) => window.__paintDebug!.exportIntents(seed), seed)
+    };
     const canvas = await paint.page.evaluate(() => window.__paintDebug!.getState().canvas);
 
     const result = await runGremlinSession(target, {
@@ -70,6 +73,13 @@ for (const seed of gremlinSeeds) {
     expect(result.strokeStats.unappliedSettingsStrokes).toBe(0);
     expect(result.memory.gpuBytes).toBeGreaterThan(0);
     expect(result.documentHash).toMatch(/^[0-9a-f]{16}$/);
+    expect(result.tape?.header.seed).toBe(seed);
+    const tapePath = testInfo.outputPath('gremlin.paint-intents.json');
+    await mkdir(testInfo.outputDir, { recursive: true });
+    await writeFile(tapePath, JSON.stringify(result.tape));
+    await testInfo.attach('gremlin intent tape', { path: tapePath, contentType: 'application/json' });
+    const replay = await paint.page.evaluate((json) => window.__paintDebug!.replayIntents(JSON.parse(json)), JSON.stringify(result.tape));
+    expect(replay.documentHash).toBe(result.documentHash);
 
     // Verify unknown engine IDs fail strictly rather than mapping to the round solver.
     const unknownEngine = await target.stroke({
