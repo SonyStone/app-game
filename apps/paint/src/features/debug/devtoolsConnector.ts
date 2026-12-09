@@ -100,8 +100,9 @@ export const devtoolsHostPollMs = 100;
 /**
  * Connects this document to the Vite dev server once `window.__paintDebug` exists,
  * and drops the socket when that API is removed. Per-frame breadcrumbs stay off until the dev server reports a
- * DevTools client attached to the router (`bridge.clients`), so an idle dev tab runs the production frame path. Routes without a Paint debug host,
- * including the parts showcase, never register a tab.
+ * DevTools client reading this tab (`bridge.clients`: a client that called this tab recently), so an idle dev tab, or
+ * one no client addressed, runs the production frame path. Routes without a Paint debug host, including the parts
+ * showcase, never register a tab.
  *
  * The session id lives on this document's connector. A window opened from this one
  * does not inherit it, so the two tabs do not evict each other. A hot reload of this
@@ -114,7 +115,7 @@ export function connectPaintDevtools() {
 
   let socket: WebSocket | undefined;
   let registered: WebSocket | undefined;
-  /** DevTools clients the dev server reports as attached; per-frame diagnostics run only while one can read them. */
+  /** DevTools clients the dev server reports as reading this tab; per-frame diagnostics run only while one does. */
   let clients = 0;
   let generation = 0;
   let attempt = 0;

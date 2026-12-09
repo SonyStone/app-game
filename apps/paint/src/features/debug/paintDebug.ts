@@ -179,12 +179,13 @@ export function installPaintDebug(
   const lifetime = new AbortController();
   const owner = getOwner();
   let releaseTelemetry: (() => void) | undefined;
+  /** Telemetry subscription held only while render graphs are armed, so one graph read does not keep profiling on. */
+  let releaseGraphTelemetry: (() => void) | undefined;
   let disarmRenderGraph: ReturnType<typeof setTimeout> | undefined;
   const api: PaintDebugApi = {
     getState,
     getTelemetry,
     async getRenderGraph() {
-      enableTelemetry();
       if (armRenderGraph() || !trace.telemetry()?.renderGraph) {
         await waitSettled({ persisted: false });
       }
@@ -286,6 +287,7 @@ export function installPaintDebug(
   createEffect(() => [engine.ready(), engine.switching(), engine.session()], trace.notify);
   onCleanup(() => {
     releaseTelemetry?.();
+    releaseGraphTelemetry?.();
     clearTimeout(disarmRenderGraph);
     lifetime.abort(new Error('The Paint debug session was disposed.'));
     if (window.__paintDebug === api) {
@@ -298,13 +300,19 @@ export function installPaintDebug(
     releaseTelemetry ??= runWithOwner(owner, engine.subscribeTelemetry);
   }
 
-  /** Asks the viewport for render graphs for the next {@link renderGraphArmMs}; true when none were wanted before. */
+  /**
+   * Asks the viewport for render graphs, and holds a telemetry subscription for them, for the next
+   * {@link renderGraphArmMs}; true when none were wanted before.
+   */
   function armRenderGraph() {
     lifetime.signal.throwIfAborted();
     const fresh = disarmRenderGraph === undefined;
     clearTimeout(disarmRenderGraph);
+    releaseGraphTelemetry ??= runWithOwner(owner, engine.subscribeTelemetry);
     disarmRenderGraph = setTimeout(() => {
       disarmRenderGraph = undefined;
+      releaseGraphTelemetry?.();
+      releaseGraphTelemetry = undefined;
       sendRenderGraphArmed(false);
     }, renderGraphArmMs);
     // Sent every time: a replaced engine starts disarmed while the timer is still running.

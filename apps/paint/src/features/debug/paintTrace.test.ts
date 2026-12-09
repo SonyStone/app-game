@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { observePaintBreadcrumbs } from './paintBreadcrumbs';
+import { observePaintBreadcrumbs, syncPaintFrameBreadcrumbs } from './paintBreadcrumbs';
 import type { PaintBreadcrumb } from './paintBreadcrumbSchema';
 import { createPaintTrace } from './paintTrace';
 
@@ -95,6 +95,7 @@ it('relays requests and errors immediately and coalesces frames to ten per secon
   vi.useFakeTimers();
   const events: PaintBreadcrumb[] = [];
   const stop = observePaintBreadcrumbs((batch) => events.push(...batch));
+  syncPaintFrameBreadcrumbs(true);
   try {
     const trace = createPaintTrace(3, true);
     trace.observer.command({ type: 'end' });
@@ -111,6 +112,31 @@ it('relays requests and errors immediately and coalesces frames to ten per secon
     expect(frames[0]!.frame).toBe(1);
     expect(frames.at(-1)!.frame).toBe(181);
   } finally {
+    syncPaintFrameBreadcrumbs(false);
+    stop();
+    vi.useRealTimers();
+  }
+});
+
+it('drops frame events the engine emits for the performance monitor while nothing can read frame breadcrumbs', () => {
+  vi.useFakeTimers();
+  const events: PaintBreadcrumb[] = [];
+  const stop = observePaintBreadcrumbs((batch) => events.push(...batch));
+  try {
+    const trace = createPaintTrace(3, true);
+    trace.observer.event({ type: 'frame', renderMs: 0, queueWaitMs: 0 });
+    vi.advanceTimersByTime(500);
+    expect(events).toEqual([]);
+
+    trace.observer.event({ type: 'error', message: 'Engine stopped', recoverable: false });
+    expect(events.map(({ kind }) => kind)).toEqual(['error']);
+
+    syncPaintFrameBreadcrumbs(true);
+    trace.observer.event({ type: 'frame', renderMs: 0, queueWaitMs: 0 });
+    vi.advanceTimersByTime(10);
+    expect(events.map(({ kind }) => kind)).toEqual(['error', 'frame']);
+  } finally {
+    syncPaintFrameBreadcrumbs(false);
     stop();
     vi.useRealTimers();
   }

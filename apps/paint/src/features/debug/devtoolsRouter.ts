@@ -48,7 +48,13 @@ export type DevtoolsRouterOptions = {
   defaultTimeoutMs?: number;
 };
 
-/** Routes tab and client frames. `disconnect` is safe to call more than once. */
+/**
+ * Routes tab and client frames. `disconnect` is safe to call more than once.
+ *
+ * A tab produces per-frame diagnostics only while some client reads it. A client reads a tab for
+ * {@link frameDemandLeaseMs} after each call routed to that tab, or until it detaches; attaching and listing sessions
+ * create no demand. The tab learns its reader count from `bridge.registered` and `bridge.clients`.
+ */
 export type DevtoolsRouter = {
   receive(peer: DevtoolsPeer, raw: string): void;
   /**
@@ -72,6 +78,8 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
   const sessionsByPeer = new WeakMap<DevtoolsPeer, string>();
   const retired = new WeakSet<DevtoolsPeer>();
   const clients = new Set<DevtoolsPeer>();
+  /** Per session id, the clients that called it recently and the timers that end each lease. Survives a tab reconnect. */
+  const frameReaders = new Map<string, Map<DevtoolsPeer, DevtoolsTimer>>();
   const tabs = new Map<string, TabRecord>();
   const disconnected = new Map<string, BreadcrumbHistory & { disconnectedAt: number }>();
   const pending = new Map<string, PendingCall>();
@@ -129,11 +137,7 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
     }
 
     if (message.type === 'client.hello') {
-      const attached = clients.size;
       clients.add(peer);
-      if (clients.size !== attached) {
-        announceClients();
-      }
 
       for (const history of [...tabs.values(), ...disconnected.values()]) {
         reply(peer, breadcrumbMessage(history, history.breadcrumbs, true));
@@ -205,8 +209,10 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
     }
 
     if (role.kind === 'client') {
-      if (clients.delete(peer)) {
-        announceClients();
+      clients.delete(peer);
+
+      for (const sessionId of [...frameReaders.keys()]) {
+        releaseFrameReader(peer, sessionId);
       }
 
       for (const [bridgeId, call] of pending) {
@@ -453,6 +459,7 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
     }
 
     reply(peer, { type: 'bridge.selected', id, sessionId: tab.sessionId });
+    leaseFrameReader(peer, tab.sessionId);
 
     const bridgeId = `b${++sequence}`;
     const timer = schedule(() => {
@@ -526,14 +533,47 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
     sessionsByPeer.delete(peer);
   }
 
-  /** Tells a tab how many clients are attached, so it produces per-frame diagnostics only while one can read them. */
+  /** Tells a tab how many clients read it, so it produces per-frame diagnostics only while one can use them. */
   function registered(peer: DevtoolsPeer, sessionId: string) {
-    reply(peer, { type: 'bridge.registered', sessionId, clients: clients.size });
+    reply(peer, { type: 'bridge.registered', sessionId, clients: frameReaders.get(sessionId)?.size ?? 0 });
   }
 
-  function announceClients() {
-    for (const tab of tabs.values()) {
-      reply(tab.peer, { type: 'bridge.clients', clients: clients.size });
+  /** Starts or renews `client`'s lease on `sessionId`; a new reader is announced to the tab. */
+  function leaseFrameReader(client: DevtoolsPeer, sessionId: string) {
+    const readers = frameReaders.get(sessionId) ?? new Map<DevtoolsPeer, DevtoolsTimer>();
+    const renewed = readers.get(client);
+    renewed?.cancel();
+    readers.set(client, schedule(() => releaseFrameReader(client, sessionId), frameDemandLeaseMs));
+    frameReaders.set(sessionId, readers);
+
+    if (!renewed) {
+      announceReaders(sessionId);
+    }
+  }
+
+  function releaseFrameReader(client: DevtoolsPeer, sessionId: string) {
+    const readers = frameReaders.get(sessionId);
+    const lease = readers?.get(client);
+
+    if (!readers || !lease) {
+      return;
+    }
+
+    lease.cancel();
+    readers.delete(client);
+
+    if (!readers.size) {
+      frameReaders.delete(sessionId);
+    }
+
+    announceReaders(sessionId);
+  }
+
+  function announceReaders(sessionId: string) {
+    const tab = tabs.get(sessionId);
+
+    if (tab) {
+      reply(tab.peer, { type: 'bridge.clients', clients: frameReaders.get(sessionId)?.size ?? 0 });
     }
   }
 
@@ -563,6 +603,9 @@ type BreadcrumbHistory = {
   breadcrumbTimeOrigin?: number;
   disconnectedAt?: number;
 };
+
+/** How long a client keeps a tab producing frame diagnostics after its last call to that tab. */
+export const frameDemandLeaseMs = 60_000;
 
 const defaultTimeoutMs = 30_000;
 const disconnectedBreadcrumbCapacity = 4;

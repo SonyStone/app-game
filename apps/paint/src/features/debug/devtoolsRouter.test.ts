@@ -4,7 +4,7 @@ import { breadcrumbCapacity, maxBridgeTimeoutMs } from '../../../scripts/paint-d
 import type { PaintDebugApi } from './paintDebug';
 import { answerDevtoolsCall } from './devtoolsConnector';
 import { paintDevtoolsSocketPath } from './devtoolsPath';
-import { createDevtoolsRouter, type DevtoolsPeer } from './devtoolsRouter';
+import { createDevtoolsRouter, frameDemandLeaseMs, type DevtoolsPeer } from './devtoolsRouter';
 
 function matchesResult(message: unknown, id?: string) {
   const result = message as { type?: string; id?: string };
@@ -90,8 +90,8 @@ it('requires a tab id when several are present, lists metadata, and ignores late
 
   router.receive(client, callMessage('1', 'getState'));
   expect(client.sent.at(-1)).toMatchObject({ type: 'bridge.result', code: 'ambiguous-session', error: expect.stringMatching(/tab-a, tab-b/) });
-  expect(first.sent).toEqual([{ type: 'bridge.registered', sessionId: 'tab-a', clients: 0 }, { type: 'bridge.clients', clients: 1 }]);
-  expect(second.sent).toEqual([{ type: 'bridge.registered', sessionId: 'tab-b', clients: 0 }, { type: 'bridge.clients', clients: 1 }]);
+  expect(first.sent).toEqual([{ type: 'bridge.registered', sessionId: 'tab-a', clients: 0 }]);
+  expect(second.sent).toEqual([{ type: 'bridge.registered', sessionId: 'tab-b', clients: 0 }]);
 
   router.receive(first, JSON.stringify({ type: 'tab.active', url: 'http://a/next', title: 'A2', visibility: 'hidden', executionMode: 'main' }));
   router.receive(client, JSON.stringify({ type: 'client.sessions', id: 'list', sessionId: 'tab-a' }));
@@ -116,36 +116,78 @@ it('requires a tab id when several are present, lists metadata, and ignores late
   expect(client.sent.filter((message) => matchesResult(message, '3'))).toHaveLength(1);
 });
 
-it('tells tabs when a client attaches or detaches, and how many are attached when a tab registers', () => {
-  const { router } = manualRouter();
-  const tab = peer();
+it('wakes only the tab a client addresses, and sleeps it when the client detaches or goes quiet', () => {
+  const { router, timers } = manualRouter();
+  const tabA = peer();
+  const tabB = peer();
   const client = peer();
   const second = peer();
-  router.bind(tab, 'tab');
+  router.bind(tabA, 'tab');
+  router.bind(tabB, 'tab');
   router.bind(client, 'client');
   router.bind(second, 'client');
-  router.receive(tab, hello('tab-a', 'http://a', 'A'));
-  expect(tab.sent).toEqual([{ type: 'bridge.registered', sessionId: 'tab-a', clients: 0 }]);
+  router.receive(tabA, hello('tab-a', 'http://a', 'A'));
+  router.receive(tabB, hello('tab-b', 'http://b', 'B'));
+  router.receive(client, JSON.stringify({ type: 'client.hello' }));
+  router.receive(client, JSON.stringify({ type: 'client.sessions', id: 'list' }));
+  expect(tabA.sent).toEqual([{ type: 'bridge.registered', sessionId: 'tab-a', clients: 0 }]);
+  expect(tabB.sent).toEqual([{ type: 'bridge.registered', sessionId: 'tab-b', clients: 0 }]);
 
-  router.receive(client, JSON.stringify({ type: 'client.hello' }));
-  router.receive(client, JSON.stringify({ type: 'client.hello' }));
+  router.receive(client, callMessage('1', 'getState', 'tab-a'));
+  router.receive(client, callMessage('2', 'getState', 'tab-a'));
   router.receive(second, JSON.stringify({ type: 'client.hello' }));
+  router.receive(second, callMessage('3', 'getState', 'tab-a'));
+  expect(demandAnnouncements(tabA)).toEqual([1, 2]);
+  expect(demandAnnouncements(tabB)).toEqual([]);
+
   router.disconnect(client);
   router.disconnect(second);
-  expect(tab.sent.slice(1)).toEqual([
-    { type: 'bridge.clients', clients: 1 },
-    { type: 'bridge.clients', clients: 2 },
-    { type: 'bridge.clients', clients: 1 },
-    { type: 'bridge.clients', clients: 0 }
-  ]);
+  expect(demandAnnouncements(tabA)).toEqual([1, 2, 1, 0]);
+  expect(demandAnnouncements(tabB)).toEqual([]);
 
-  const attached = peer();
   const later = peer();
+  const attached = peer();
   router.bind(attached, 'client');
   router.bind(later, 'tab');
-  router.receive(attached, JSON.stringify({ type: 'client.hello' }));
-  router.receive(later, hello('tab-b', 'http://b', 'B'));
-  expect(later.sent).toEqual([{ type: 'bridge.registered', sessionId: 'tab-b', clients: 1 }]);
+  router.receive(attached, callMessage('4', 'getState', 'tab-a'));
+  router.disconnect(tabA);
+  router.receive(later, hello('tab-a', 'http://a', 'A'));
+  expect(later.sent).toEqual([{ type: 'bridge.registered', sessionId: 'tab-a', clients: 1 }]);
+});
+
+it('renews a client lease on each call and drops it when the lease expires', () => {
+  const { router, timers } = manualRouter();
+  const tab = peer();
+  const client = peer();
+  router.bind(tab, 'tab');
+  router.bind(client, 'client');
+  router.receive(tab, hello('tab-a', 'http://a', 'A'));
+
+  router.receive(client, callMessage('1', 'getState'));
+  const leases = () => timers.filter(({ ms }) => ms === frameDemandLeaseMs);
+  expect(leases()).toHaveLength(1);
+
+  router.receive(client, callMessage('2', 'getState'));
+  expect(leases()).toHaveLength(2);
+  expect(leases()[0]?.cancelled).toBe(true);
+  expect(demandAnnouncements(tab)).toEqual([1]);
+
+  leases()[1]?.callback();
+  expect(demandAnnouncements(tab)).toEqual([1, 0]);
+  leases()[1]?.callback();
+  expect(demandAnnouncements(tab)).toEqual([1, 0]);
+});
+
+it('creates no demand for breadcrumb reads of a disconnected tab', () => {
+  const { router, timers } = manualRouter();
+  const tab = peer();
+  const client = peer();
+  router.bind(tab, 'tab');
+  router.bind(client, 'client');
+  router.receive(tab, hello('tab-a', 'http://a', 'A'));
+  router.disconnect(tab);
+  router.receive(client, callMessage('1', 'getBreadcrumbs', 'tab-a'));
+  expect(timers.filter(({ ms }) => ms === frameDemandLeaseMs)).toHaveLength(0);
 });
 
 it('pushes bounded per-tab breadcrumbs and serves them before a stuck tab replies', () => {
@@ -332,6 +374,12 @@ it('drops client frames from a tab that is closing and does not grant that tab t
   expect(replacement.sent.at(-1)).toMatchObject({ type: 'bridge.call', method: 'getState' });
   expect(tab.sent.some((message) => (message as { type?: string }).type === 'bridge.call')).toBe(false);
 });
+
+function demandAnnouncements(tab: { sent: unknown[] }) {
+  return tab.sent
+    .filter((message): message is { type: 'bridge.clients'; clients: number } => (message as { type?: string }).type === 'bridge.clients')
+    .map(({ clients }) => clients);
+}
 
 function call(method: string) {
   return { type: 'bridge.call', id: '1', method, args: [] };
