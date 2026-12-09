@@ -1,8 +1,46 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { createDocument, TILE_BYTES, type Layer } from '../document';
 import { mergeTilePixels } from '../layerMerge';
 import { unpackTile } from '../tilePixels';
-import { compositionSignature } from './frameComposer';
+import { compositionSignature, createFrameComposer } from './frameComposer';
+import { createStrokeData } from './strokeState';
+import type { TargetView } from './targetView';
+import { createViewDamage } from './viewDamage';
+
+it('notifies once per presenting target after submission and damage acknowledgement, including cached frames', async () => {
+  const { composer, submit, onPresent } = presentationFixture();
+  const first = testTarget();
+  const second = testTarget();
+  const camera = { x: 0, y: 0, zoom: 1, angle: 0, mirrored: false };
+  const size = { width: 16, height: 16 };
+
+  await composer.render(first.target, [], camera, size, 1, false);
+  await composer.render(first.target, [], camera, size, 1, false);
+  expect(first.getCurrentTexture).toHaveBeenCalledTimes(2);
+  expect(second.getCurrentTexture).not.toHaveBeenCalled();
+  expect(onPresent).toHaveBeenCalledTimes(2);
+  expect(composer.stats().viewportUpdate.pixels).toBe(0);
+
+  for (const index of [0, 1]) {
+    expect(onPresent.mock.calls[index]?.[0]).toBe(first.target.canvas);
+    const acknowledged = first.presented.mock.invocationCallOrder[index]!;
+    expect(submit.mock.invocationCallOrder[index]).toBeLessThan(acknowledged);
+    expect(acknowledged).toBeLessThan(onPresent.mock.invocationCallOrder[index]!);
+  }
+
+  first.target.hold = first.target.presented;
+  first.debug.mockReturnValue([{ resident: false, fallback: true }]);
+  first.target.damage.invalidate();
+  await composer.render(first.target, [], camera, size, 1, false);
+  expect(submit).toHaveBeenCalledTimes(3);
+  expect(first.getCurrentTexture).toHaveBeenCalledTimes(2);
+  expect(first.presented).toHaveBeenCalledTimes(2);
+  expect(onPresent).toHaveBeenCalledTimes(2);
+
+  await composer.render(second.target, [], camera, size, 1, false);
+  expect(onPresent).toHaveBeenCalledTimes(3);
+  expect(onPresent.mock.lastCall?.[0]).toBe(second.target.canvas);
+});
 
 /**
  * A drawing of `Base` (opaque red), a folder holding `Ink` (half-transparent blue, Multiply) and `Shade` (green,
@@ -114,4 +152,50 @@ it('tells a folder’s blend mode, opacity and nesting apart in the composition 
 /** Whether two composited tiles hold the same bytes; a deep `toEqual` would walk them an element at a time. */
 function sameBytes(a: Uint8Array | undefined, b: Uint8Array | undefined) {
   return !!a && !!b && Buffer.compare(a, b) === 0;
+}
+
+/** Runs the real composer and command batch with inert pipelines and an observable queue. */
+function presentationFixture() {
+  const pass = { end: () => {}, setScissorRect: () => {} };
+  const submit = vi.fn();
+  const root = {
+    device: {
+      queue: { submit },
+      limits: { maxTextureDimension2D: 8192 },
+      createCommandEncoder: () => ({ beginRenderPass: () => pass, finish: () => ({}) })
+    },
+    createRenderPipeline: () => ({
+      with: () => ({ with: () => ({ draw: () => {} }), draw: () => {} })
+    })
+  } as unknown as Parameters<typeof createFrameComposer>[0];
+  // Empty layers exercise composition and presentation without allocating a tile or invoking the stroke rasterizer.
+  const deps = {
+    stroke: createStrokeData(),
+    animateSelection: () => false,
+    pixelGrid: () => false,
+    linearBlending: () => false,
+    overlay: () => undefined
+  } as Parameters<typeof createFrameComposer>[2];
+  const onPresent = vi.fn<(canvas: TargetView['canvas']) => void>();
+  return { composer: createFrameComposer(root, 'bgra8unorm', deps, { onPresent }), submit, onPresent };
+}
+
+function testTarget() {
+  const damage = createViewDamage();
+  const presented = vi.spyOn(damage, 'presented');
+  const debug = vi.fn<() => { resident: boolean; fallback: boolean }[]>(() => []);
+  const getCurrentTexture = vi.fn(() => ({ createView: () => ({}) }));
+  const target = {
+    canvas: { width: 16, height: 16 },
+    context: { getCurrentTexture },
+    view: {
+      width: 16, height: 16, a: {}, aRender: {}, entries: { a: {} }, composedRender: {}, resolveOf: () => ({}), present: {}
+    },
+    damage,
+    hold: '',
+    presented: '',
+    pages: () => ({ begin: () => {}, end: () => {}, debug }),
+    selection: () => ({ render: () => {} })
+  } as unknown as TargetView;
+  return { target, presented, debug, getCurrentTexture };
 }

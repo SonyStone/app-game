@@ -82,7 +82,7 @@ it('recreates on device loss and disposes each source, target and pending draw o
 });
 
 it('coalesces new presentations at 15 Hz and releases the sample when the last live face is removed', async () => {
-  const { owner, anchor, source, first, notify } = setup({ live: true });
+  const { owner, anchor, source, first, notify, stop } = setup({ live: true });
   owner.setMode('gpu-canvas');
   await settle();
   expect(first.device.queue.copyExternalImageToTexture).toHaveBeenCalledOnce();
@@ -110,6 +110,7 @@ it('coalesces new presentations at 15 Hz and releases the sample when the last l
   owner.host.update(new Map());
   expect(anchor.querySelector('canvas')).toBeNull();
   expect(first.texture.destroy).toHaveBeenCalledOnce();
+  expect(stop).toHaveBeenCalledExactlyOnceWith(source);
   notify(source);
   expect(vi.getTimerCount()).toBe(0);
   expect(first.device.queue.copyExternalImageToTexture).toHaveBeenCalledTimes(3);
@@ -117,6 +118,9 @@ it('coalesces new presentations at 15 Hz and releases the sample when the last l
   owner.host.update(layout(anchor));
   await settle();
   expect(first.device.queue.copyExternalImageToTexture).toHaveBeenCalledTimes(4);
+  notify(source);
+  await vi.advanceTimersByTimeAsync(70);
+  expect(first.device.queue.copyExternalImageToTexture).toHaveBeenCalledTimes(5);
 });
 
 it('draws dirty layout immediately even with a trailing overview upload scheduled', async () => {
@@ -276,7 +280,7 @@ function setup({ live = false } = {}) {
       observeSource(canvas, notify) {
         observers.set(canvas, () => notify(canvas));
         notify(canvas);
-        return () => stop(canvas);
+        return { stop: () => stop(canvas) };
       }
     });
     host.update(layout(anchor));

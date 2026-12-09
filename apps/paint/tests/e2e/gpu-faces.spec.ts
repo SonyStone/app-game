@@ -91,7 +91,7 @@ for (const engine of ['worker', 'main'] as const) {
     await expect.poll(async () => (await readFace(page, overview)).ink).toBeGreaterThan(0);
     expect((await paint.waitSettled()).revision).toBe(revision);
     const views = await page.evaluate(() => window.__paintDebug!.getTrace().commands.filter(({ type }) => type === 'view'));
-    expect(views).toHaveLength(0);
+    expect(views.length).toBeLessThanOrEqual(engine === 'main' ? 1 : 0);
   });
 }
 

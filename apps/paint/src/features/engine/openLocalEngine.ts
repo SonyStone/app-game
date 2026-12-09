@@ -41,18 +41,29 @@ export function openLocalEngine(canvas: HTMLCanvasElement, init: EngineInit, han
       return;
     }
 
-    const started = createStudioRuntime((event) => {
-      if (!closed) {
-        handlers.message(structuredClone(event));
-      }
-    }, close, (presented) => {
-      if (!closed && presented === canvas) {
-        notifyPaintCanvas(canvas);
-      }
-    });
+    const started = createStudioRuntime(postEvent, close, notifyPresentedCanvas);
     runtime = started;
     for (const command of queued.splice(0)) {
       started.send(command);
+    }
+  }
+
+  function postEvent(event: Parameters<EngineHandlers['message']>[0]) {
+    if (!closed) {
+      handlers.message(structuredClone(event));
+    }
+  }
+
+  /** Publishes only this transport's canvas and keeps UI errors out of the engine's submit task. */
+  function notifyPresentedCanvas(presented: HTMLCanvasElement | OffscreenCanvas) {
+    if (closed || presented !== canvas) {
+      return;
+    }
+
+    try {
+      notifyPaintCanvas(canvas);
+    } catch (error) {
+      console.warn('Could not notify observers of the presented paint canvas.', error);
     }
   }
 
