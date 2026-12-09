@@ -21,8 +21,12 @@ export function createEditLifecycle({ identity, enabled, detailed = enabled, pos
   const durability = new Set<Identity>();
   let rendererEpoch = 0;
   let lastSave = { saveVersion: 0, savedRevision: 0 };
+  let leaseLost = false;
 
-  return { start, frame, noPresentation, setRendererEpoch, captureSave, close };
+  return {
+    start, frame, noPresentation, setRendererEpoch, captureSave, loseLease, close,
+    get needsPresentation() { return presentation.size !== 0; }
+  };
 
   /** Allocates milestone state only for connections that consume it. */
   function start(opId: number, kind: EditReceipt['kind'], requestId?: string) {
@@ -56,8 +60,12 @@ export function createEditLifecycle({ identity, enabled, detailed = enabled, pos
         settled = operation;
         if (status === 'committed') {
           presentation.add(operation);
-          durability.add(operation);
           publish(operation, { milestone: 'committed' });
+          if (leaseLost) {
+            publish(operation, { milestone: 'durability-skipped', reason: 'lease-lost', ...lastSave });
+          } else {
+            durability.add(operation);
+          }
         } else {
           publish(operation, { milestone: status, ...(reason === undefined ? {} : { reason }) });
         }
@@ -152,9 +160,19 @@ export function createEditLifecycle({ identity, enabled, detailed = enabled, pos
 
   function close() {
     noPresentation('closed');
+    skipDurability('closed');
+  }
+
+  /** A lost lease permanently ends durability tracking for this runtime. */
+  function loseLease() {
+    leaseLost = true;
+    skipDurability('lease-lost');
+  }
+
+  function skipDurability(reason: 'closed' | 'lease-lost') {
     for (const op of durability) {
       durability.delete(op);
-      publish(op, { milestone: 'durability-skipped', reason: 'closed', ...lastSave });
+      publish(op, { milestone: 'durability-skipped', reason, ...lastSave });
     }
   }
 

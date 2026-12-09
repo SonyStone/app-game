@@ -365,7 +365,7 @@ export function createEditService(
     const previewRemaining = (floating && !clearFloating) || tilePreview;
     // A commit can replace an existing preview. Bind its successor before publishing the predecessor's receipt.
     if (committed && interaction && previewRemaining) {
-      activatePreview(transactions.start('edit', undefined, 'rollback'), interaction);
+      activatePreview(transactions.start('edit', command.requestId, 'rollback'), interaction);
     }
     if (committed) {
       (interaction ?? op).complete('committed', dirtyDocumentLayers(before, document.nodes, restored), undefined, command.requestId);
@@ -380,7 +380,7 @@ export function createEditService(
     }
 
     if (previewRemaining && !interaction) {
-      activatePreview(committed ? transactions.start('edit', undefined, 'rollback') : op);
+      activatePreview(committed ? transactions.start('edit', command.requestId, 'rollback') : op);
     } else if (!previewRemaining && interaction && !committed) {
       interaction.complete('rolled-back', [], 'preview-cleared', command.requestId);
     }
