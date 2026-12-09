@@ -2,4 +2,4 @@
 export * from './createImagePlacement';
 export * from './createLayerFilter';
 export * from './HistorySourceControl';
-export * from './LayersPanel';
+export type { DocumentState } from './LayerControls';

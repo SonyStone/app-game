@@ -3,8 +3,8 @@ import { createDocument } from '@app-game/paint-core/document';
 import { render } from '@solidjs/web';
 import { createSignal, flush } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
+import controlStyles from '@app-game/paint/features/layers/LayerControls.module.css';
 import { LayersPanel } from './LayersPanel';
-import styles from './LayersPanel.module.css';
 
 let dispose: (() => void) | undefined;
 afterEach(() => {
@@ -49,8 +49,8 @@ it('preserves controls across worker snapshots and reorders, keeping focus on pr
     layers: [...previous.layers].reverse().map((item) => ({ ...item }))
   }));
   flush();
-  expect(host.querySelector(`.${styles.layerEye}`)).toBe(eye);
-  expect(eye.closest(`.${styles.layer}`)?.classList.contains(styles.selected!)).toBe(true);
+  expect(host.querySelector(`.${controlStyles.layerEye}`)).toBe(eye);
+  expect(eye.closest(`.${controlStyles.layer}`)?.classList.contains(controlStyles.selected!)).toBe(true);
   const select = host.querySelector<HTMLButtonElement>(`[aria-label="Select ${first.name}"]`)!;
   select.click();
   expect(layer).toHaveBeenLastCalledWith({ type: 'select', id: first.id });
