@@ -191,6 +191,20 @@ describe('mockLayers', () => {
     expect(service.canUndo()).toBe(false);
   });
 
+  it('keeps an equal Blend If out of the history and the redo stack, whatever the order of its ranges', () => {
+    const service = createTestLayers();
+    service.update('layer-glow', { opacity: 40 });
+    service.undo();
+    flush();
+    expect(service.canRedo()).toBe(true);
+
+    service.update('layer-glow', { blendIf: { underlying: [0, 0, 255, 255], thisLayer: [0, 0, 255, 255] } });
+    service.update('layer-glow', { locks: {} });
+    flush();
+    expect(service.canRedo()).toBe(true);
+    expect(service.canUndo()).toBe(false);
+  });
+
   it('caps local Undo history at 30 steps', () => {
     const service = createTestLayers();
     for (let i = 0; i < 35; i += 1) {

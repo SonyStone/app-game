@@ -509,3 +509,126 @@ it('reads no brush document until something asks for the view', async () => {
   expect(editor.view()?.photoshopPath).toBe(false);
   expect(documentText).toHaveBeenCalled();
 });
+
+it('lands the last of a round brush’s writes in one turn, even one back to the value the turn began with', async () => {
+  const s = open(crypto.randomUUID());
+  await s.tools.loaded;
+  s.tools.selectPreset('builtin:soft-round', 'brush');
+  flush();
+  await s.services.operators.dispatch('brush.setSetting', { id: 'flow', value: 35 });
+  flush();
+  expect(s.tools.brush().flow).toBeCloseTo(0.35);
+
+  const raised = s.services.operators.dispatch('brush.setSetting', { id: 'flow', value: 45 });
+  const lowered = s.services.operators.dispatch('brush.setSetting', { id: 'flow', value: 35 });
+  expect(await raised).toEqual({ status: 'ok', value: 'published' });
+  expect(await lowered).toEqual({ status: 'ok', value: 'published' });
+  flush();
+  expect(s.tools.brush().flow).toBeCloseTo(0.35);
+  expect(row(s, 'flow')).toBeCloseTo(35);
+});
+
+it('keeps a size set during an edit’s upload when a later edit overtakes it', async () => {
+  const s = open(crypto.randomUUID());
+  await s.tools.loaded;
+  s.tools.selectPreset('builtin:soft-round', 'brush');
+  flush();
+  s.tools.updateBrush({ size: 32 });
+  flush();
+  let release!: () => void;
+  s.engine.putResources.mockImplementationOnce(
+    () => new Promise((resolve) => (release = () => resolve(ok(undefined)))) as never
+  );
+  const enable = s.services.operators.dispatch('brush.setSetting', { id: 'abr-scattering-useScattering', value: true });
+  await vi.waitFor(() => expect(s.engine.putResources).toHaveBeenCalled());
+  s.tools.updateBrush({ size: 99 });
+  flush();
+
+  const scatter = s.services.operators.dispatch('brush.setSetting', { id: 'abr-scattering-scatter', value: 150 });
+  release();
+  expect(await enable).toEqual({ status: 'ok', value: 'superseded' });
+  expect(await scatter).toEqual({ status: 'ok', value: 'published' });
+  flush();
+  expect(s.tools.brush().engine?.id).toBe('abr');
+  expect(s.tools.brush().size).toBe(99);
+  expect(row(s, 'size')).toBe(99);
+  expect(row(s, 'abr-scattering-scatter')).toBe(150);
+});
+
+it('drops an edit still uploading when its preset is left, so coming back shows the brush as it draws', async () => {
+  const s = open(crypto.randomUUID());
+  await s.tools.loaded;
+  s.tools.selectPreset('builtin:soft-round', 'brush');
+  flush();
+  let release!: () => void;
+  s.engine.putResources.mockImplementationOnce(
+    () => new Promise((resolve) => (release = () => resolve(ok(undefined)))) as never
+  );
+  const edit = s.services.operators.dispatch('brush.setSetting', { id: 'abr-scattering-useScattering', value: true });
+  await vi.waitFor(() => expect(s.engine.putResources).toHaveBeenCalled());
+  s.tools.selectPreset('builtin:ribbon', 'brush');
+  flush();
+  release();
+  expect(await edit).toEqual({ status: 'ok', value: 'superseded' });
+
+  s.tools.selectPreset('builtin:soft-round', 'brush');
+  flush();
+  expect(s.tools.brush().engine).toBeUndefined();
+  expect(row(s, 'abr-scattering-useScattering')).toBe(false);
+});
+
+it('reports an edit whose preset was left and chosen again before its upload failed as overtaken, with no alert', async () => {
+  const s = open(crypto.randomUUID());
+  await s.tools.loaded;
+  s.tools.selectPreset('builtin:soft-round', 'brush');
+  flush();
+  let refuse!: () => void;
+  s.engine.putResources.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => (refuse = () => resolve(err(engineError('failed', 'The GPU refused the masks'))))) as never
+  );
+  const edit = s.services.operators.dispatch('brush.setSetting', { id: 'abr-scattering-useScattering', value: true });
+  await vi.waitFor(() => expect(s.engine.putResources).toHaveBeenCalled());
+  s.tools.selectPreset('builtin:ribbon', 'brush');
+  flush();
+  s.tools.selectPreset('builtin:soft-round', 'brush');
+  flush();
+  refuse();
+  expect(await edit).toEqual({ status: 'ok', value: 'superseded' });
+  flush();
+  expect(s.operatorErrors).not.toHaveBeenCalled();
+  expect(s.editor.editError()).toBe('');
+  expect(row(s, 'abr-scattering-useScattering')).toBe(false);
+});
+
+it('writes nothing for a value that rounds to the setting’s current one', async () => {
+  const s = open(crypto.randomUUID());
+  await s.tools.loaded;
+  s.tools.selectPreset('builtin:soft-round', 'brush');
+  flush();
+  await s.services.operators.dispatch('brush.setSetting', { id: 'flow', value: 45 });
+  flush();
+  expect(s.services.properties.prepareWrite('brush.setting[flow]', 45.1)).toEqual({ status: 'ok', changed: false });
+  expect(s.services.properties.prepareWrite('brush.setting[flow]', 46)).toMatchObject({ status: 'dispatch' });
+});
+
+it('describes a setting the same through its bound handle and without one in the turn its group is switched on', async () => {
+  const s = open(crypto.randomUUID());
+  await s.tools.loaded;
+  s.tools.selectPreset('builtin:soft-round', 'brush');
+  flush();
+  const key = 'brush.setting[abr-scattering-scatter]';
+  const handle = s.services.properties.brushSetting('abr-scattering-scatter')!;
+  const unbound = () => s.services.properties.describe({ keys: [key] })[0];
+  expect(handle.describe()).toEqual(unbound());
+
+  const enable = s.services.operators.dispatch('brush.setSetting', { id: 'abr-scattering-useScattering', value: true });
+  expect(handle.describe()).toEqual(unbound());
+  // A write may still follow the one that switched the group on in the same turn.
+  const scatter = s.services.operators.dispatch('brush.setSetting', { id: 'abr-scattering-scatter', value: 150 });
+  await enable;
+  expect(await scatter).toEqual({ status: 'ok', value: 'published' });
+  flush();
+  expect(handle.describe()).toEqual(unbound());
+  expect(unbound()).toMatchObject({ available: true, value: 150 });
+});

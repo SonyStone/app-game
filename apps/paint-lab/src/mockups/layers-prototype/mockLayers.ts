@@ -715,12 +715,19 @@ function patchedNode(node: MockLayerNode, patch: LayerPatch): MockLayerNode {
   };
 }
 
-/** Whether `next` differs from `node` in a property a patch can set; `blendIf` and `locks` compare by value. */
+/**
+ * Whether `next` differs from `node` in a property a patch can set; `blendIf` compares its named ranges element by
+ * element and `locks` lock by lock, whatever the order of their keys.
+ */
 function patchChangesNode(node: MockLayerNode, next: MockLayerNode) {
   const keys = new Set([...Object.keys(node), ...Object.keys(next)]) as Set<keyof MockLayerNode>;
   for (const key of keys) {
-    if (key === 'locks' || key === 'blendIf') {
-      if (JSON.stringify(node[key]) !== JSON.stringify(next[key])) {
+    if (key === 'blendIf') {
+      if (!sameBlendIf(node.blendIf, next.blendIf)) {
+        return true;
+      }
+    } else if (key === 'locks') {
+      if (!sameLocks(node.locks, next.locks)) {
         return true;
       }
     } else if (node[key] !== next[key]) {
@@ -729,6 +736,18 @@ function patchChangesNode(node: MockLayerNode, next: MockLayerNode) {
   }
 
   return false;
+}
+
+function sameBlendIf(a: MockLayerNode['blendIf'], b: MockLayerNode['blendIf']) {
+  const ranges = ['thisLayer', 'underlying'] as const;
+  return ranges.every(
+    (range) => a[range].length === b[range].length && a[range].every((value, index) => value === b[range][index])
+  );
+}
+
+function sameLocks(a: MockLayerNode['locks'], b: MockLayerNode['locks']) {
+  const kinds = new Set([...Object.keys(a ?? {}), ...Object.keys(b ?? {})]) as Set<keyof NonNullable<typeof a>>;
+  return [...kinds].every((kind) => !!a?.[kind] === !!b?.[kind]);
 }
 
 const maxUndoSteps = 30;

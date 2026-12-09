@@ -285,7 +285,7 @@ function bindRegistryProperty<
         };
       }
 
-      if (!handle.available()) {
+      if (!(setter.available ? setter.available(owners, scope) : handle.available())) {
         return { status: 'disabled', id: setter.operator, message: 'Property is unavailable for this target.' };
       }
 
