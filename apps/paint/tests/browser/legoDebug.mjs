@@ -28,8 +28,13 @@ export async function verifyLegoDebug(browser, url) {
 
   try {
     // 1. Fresh desktop Photoshop workspace: independent DOM enumeration + elementFromPoint parity.
+    await recordFirstVisibleFrame(page);
     await page.goto(`${url}/`);
     await waitForBoard(page);
+    // The first frame that shows the board already has its measured layout: no part grows into place on load.
+    const firstFrame = await page.waitForFunction(() => window.__legoFirstVisibleFrame).then((handle) => handle.jsonValue());
+    assert.ok(firstFrame.parts > 0, 'the first visible board frame shows parts');
+    assert.deepEqual(firstFrame.heightTransitions, [], 'no part runs a height transition from the first visible frame on');
     await waitForDebugApi(page);
 
     const initial = await page.evaluate(() => {
@@ -385,11 +390,45 @@ export async function verifyLegoDebug(browser, url) {
   }
 }
 
+/**
+ * Records the parts that run a height transition on the first animation frame where a `[data-part]` is visible and
+ * the `frames - 1` frames after it, while the board's first layout settles. Reading visibility and animations flushes
+ * style, so a transition a frame's layout would start shows up in that frame.
+ */
+async function recordFirstVisibleFrame(page, frames = 12) {
+  await page.addInitScript((count) => {
+    const heightTransitions = new Set();
+    let parts = 0;
+    let seen = 0;
+    const tick = () => {
+      const visible = [...document.querySelectorAll('[data-part]')].filter((part) =>
+        part.checkVisibility({ visibilityProperty: true })
+      );
+      if (visible.length > 0 || seen > 0) {
+        parts ||= visible.length;
+        seen += 1;
+        for (const part of visible) {
+          if (part.getAnimations().some((animation) => animation.transitionProperty === 'height')) {
+            heightTransitions.add(part.dataset.part);
+          }
+        }
+      }
+
+      if (seen >= count) {
+        window.__legoFirstVisibleFrame = { parts, heightTransitions: [...heightTransitions] };
+        return;
+      }
+
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }, frames);
+}
+
 async function waitForDebugApi(page) {
   await page.waitForFunction(() => Boolean(window.__paintLegoDebug));
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  // A freshly loaded sidebar's stretched part (ps-layers) still runs its 120 ms height transition here, so its DOM box
-  // trails the reported target rect by up to ~1 px.
+  // Part moves and resizes animate for 120 ms; let any still running finish before comparing DOM boxes with the API.
   await waitForPartAnimations(page);
 }
 

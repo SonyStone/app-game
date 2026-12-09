@@ -137,8 +137,8 @@ export type LegoDebugApi = {
    * Returns an untracked, JSON-serializable snapshot of the live LEGO board, parts, workspace, and overlays.
    *
    * Part rects are the laid-out target geometry. A `.part` animates `left`, `top`, `width` and `height` for 120 ms, so
-   * while one runs (a part just moved or resized, or the stretched part of a freshly loaded sidebar) its DOM box still
-   * differs from the reported rect. Await `document.getAnimations()` before comparing the two.
+   * while one runs (a part just moved or resized) its DOM box still differs from the reported rect. Await
+   * `document.getAnimations()` before comparing the two. A freshly loaded board shows its parts in place, unanimated.
    */
   getUiState(): LegoUiState;
   /**

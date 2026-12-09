@@ -1,5 +1,6 @@
 import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
-import { createEffect, For, onCleanup, Show, useContext } from 'solid-js';
+import { createEffect, createSignal, For, onCleanup, Show, useContext } from 'solid-js';
+import { isViewMeasured } from '../../features/camera';
 import type { PaintSession } from '../../features/session';
 import type { Span } from './board';
 import { BoardSelectionOverlay, DiscardCapsule, EditBar } from './boardView/BoardEditChrome';
@@ -79,6 +80,25 @@ export function BoardView(props: {
     }
   );
 
+  // Laid out from the unmeasured stage, docked parts take placeholder sizes: the board stays hidden then, and its
+  // parts slide and resize with transitions only from the frame after its first measured one, which so shows them
+  // where they belong instead of growing into place (see `data-view` in LegoStudio.module.css).
+  const measured = () => isViewMeasured(props.session.size());
+  const [settled, setSettled] = createSignal(false);
+  createEffect(measured, (ready) => {
+    if (!ready) {
+      setSettled(false);
+      return;
+    }
+
+    // The first frame is styled with transitions off; the second turns them on with nothing left to animate.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => setSettled(true));
+    });
+    return () => cancelAnimationFrame(frame);
+  });
+  const viewState = () => (!measured() ? 'unmeasured' : settled() ? undefined : 'settling');
+
   const openLooksPopup = () => {
     const id = interaction.sizable()?.part.id;
     const scope = paintDebugEnabled ? interaction.debug?.layer() : undefined;
@@ -128,6 +148,7 @@ export function BoardView(props: {
       <div
         ref={interaction.setLayer}
         class={styles.board}
+        data-view={viewState()}
         data-editing={props.editing ? '' : undefined}
         data-carrying={interaction.lifted()?.carried ? '' : undefined}
       >
