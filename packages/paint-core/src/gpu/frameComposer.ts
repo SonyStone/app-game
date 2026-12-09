@@ -30,8 +30,6 @@ type TimingSubscription = {
   onGraph?: (snapshot: RenderGraphSnapshot) => void;
 };
 
-export type { RenderGraphSnapshot } from './renderGraph';
-
 /** Graph values for composition, presentation and work that follows the viewport draw. */
 type FrameResource = 'stackTextures' | 'blendedStack' | 'composed' | 'swapchain' | 'refinement' | 'notification' | 'capture';
 
