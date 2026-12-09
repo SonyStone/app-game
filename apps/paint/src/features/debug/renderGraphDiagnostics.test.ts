@@ -1,4 +1,4 @@
-import { createRenderGraphDiagnostics, type RenderGraphSnapshot } from '@app-game/paint-core/gpu/renderGraph';
+import { createRenderGraphDiagnostics, type RenderGraphSnapshot } from '@app-game/paint-core/testing/gpu/renderGraph';
 import { expect, it } from 'vitest';
 
 it('reports delayed and out-of-order GPU readbacks while newer graphs keep presenting', () => {

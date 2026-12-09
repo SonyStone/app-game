@@ -388,6 +388,9 @@ export async function verifyLegoDebug(browser, url) {
 async function waitForDebugApi(page) {
   await page.waitForFunction(() => Boolean(window.__paintLegoDebug));
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  // A freshly loaded sidebar's stretched part (ps-layers) still runs its 120 ms height transition here, so its DOM box
+  // trails the reported target rect by up to ~1 px.
+  await waitForPartAnimations(page);
 }
 
 async function waitForPartAnimations(page) {

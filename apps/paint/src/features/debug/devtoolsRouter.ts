@@ -51,9 +51,13 @@ export type DevtoolsRouterOptions = {
 /**
  * Routes tab and client frames. `disconnect` is safe to call more than once.
  *
- * A tab produces per-frame diagnostics only while some client reads it. A client reads a tab for
- * {@link frameDemandLeaseMs} after each call routed to that tab, or until it detaches; attaching and listing sessions
- * create no demand. The tab learns its reader count from `bridge.registered` and `bridge.clients`.
+ * A tab produces per-frame diagnostics only while some client reads it. A call routed to a tab starts a lease for its
+ * client. The lease is held while that client has any call pending on the tab, then lasts {@link frameDemandLeaseMs}
+ * after the last one finishes (answered, timed out, or failed), so a long `paint_replay` keeps its frames. A breadcrumb
+ * read of a connected tab renews an existing lease but never starts one, so an agent polling `paint_trace` keeps its
+ * frames without a prior call and passive reads create no demand. A detaching client releases every lease at once.
+ * Attaching, listing sessions, and reading a disconnected tab's breadcrumbs create no demand. The tab learns its reader
+ * count from `bridge.registered` and `bridge.clients`.
  */
 export type DevtoolsRouter = {
   receive(peer: DevtoolsPeer, raw: string): void;
@@ -78,8 +82,8 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
   const sessionsByPeer = new WeakMap<DevtoolsPeer, string>();
   const retired = new WeakSet<DevtoolsPeer>();
   const clients = new Set<DevtoolsPeer>();
-  /** Per session id, the clients that called it recently and the timers that end each lease. Survives a tab reconnect. */
-  const frameReaders = new Map<string, Map<DevtoolsPeer, DevtoolsTimer>>();
+  /** Per session id, the clients that called it recently and each client's lease. Survives a tab reconnect. */
+  const frameReaders = new Map<string, Map<DevtoolsPeer, FrameLease>>();
   const tabs = new Map<string, TabRecord>();
   const disconnected = new Map<string, BreadcrumbHistory & { disconnectedAt: number }>();
   const pending = new Map<string, PendingCall>();
@@ -443,6 +447,10 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
     if (method === 'getBreadcrumbs') {
       const history = tab ?? (sessionId ? disconnected.get(sessionId) : undefined);
       if (history) {
+        if (tab) {
+          renewFrameReader(peer, tab.sessionId);
+        }
+
         const { sessionId, breadcrumbs, disconnectedAt } = history;
         reply(peer, { type: 'bridge.selected', id, sessionId });
         finishClient(peer, id, { ok: true, result: { sessionId, breadcrumbs, disconnectedAt } });
@@ -459,7 +467,6 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
     }
 
     reply(peer, { type: 'bridge.selected', id, sessionId: tab.sessionId });
-    leaseFrameReader(peer, tab.sessionId);
 
     const bridgeId = `b${++sequence}`;
     const timer = schedule(() => {
@@ -469,7 +476,8 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
         error: `Timed out after ${timeoutMs} ms waiting for ${method}.`
       });
     }, timeoutMs);
-    pending.set(bridgeId, { client: peer, clientId: id, tab: tab.peer, timer });
+    pending.set(bridgeId, { client: peer, clientId: id, sessionId: tab.sessionId, tab: tab.peer, timer });
+    leaseFrameReader(peer, tab.sessionId);
     reply(tab.peer, { type: 'bridge.call', id: bridgeId, method, args });
   }
 
@@ -508,6 +516,7 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
 
     call.timer.cancel();
     pending.delete(bridgeId);
+    renewFrameReader(call.client, call.sessionId);
     finishClient(call.client, call.clientId, outcome);
   }
 
@@ -540,15 +549,43 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
 
   /** Starts or renews `client`'s lease on `sessionId`; a new reader is announced to the tab. */
   function leaseFrameReader(client: DevtoolsPeer, sessionId: string) {
-    const readers = frameReaders.get(sessionId) ?? new Map<DevtoolsPeer, DevtoolsTimer>();
-    const renewed = readers.get(client);
-    renewed?.cancel();
-    readers.set(client, schedule(() => releaseFrameReader(client, sessionId), frameDemandLeaseMs));
+    const readers = frameReaders.get(sessionId) ?? new Map<DevtoolsPeer, FrameLease>();
+    const lease = readers.get(client) ?? {};
+    const created = !readers.has(client);
+    readers.set(client, lease);
     frameReaders.set(sessionId, readers);
+    armLease(client, sessionId, lease);
 
-    if (!renewed) {
+    if (created) {
       announceReaders(sessionId);
     }
+  }
+
+  /** Renews `client`'s lease on `sessionId` if it has one. It never starts a lease. */
+  function renewFrameReader(client: DevtoolsPeer, sessionId: string) {
+    const lease = frameReaders.get(sessionId)?.get(client);
+
+    if (lease) {
+      armLease(client, sessionId, lease);
+    }
+  }
+
+  /** Restarts the expiry, which only runs while `client` has no call pending on the tab. */
+  function armLease(client: DevtoolsPeer, sessionId: string, lease: FrameLease) {
+    lease.expiry?.cancel();
+    lease.expiry = holdsCall(client, sessionId)
+      ? undefined
+      : schedule(() => releaseFrameReader(client, sessionId), frameDemandLeaseMs);
+  }
+
+  function holdsCall(client: DevtoolsPeer, sessionId: string) {
+    for (const call of pending.values()) {
+      if (call.client === client && call.sessionId === sessionId) {
+        return true;
+      }
+    }
+
+    return false;
   }
 
   function releaseFrameReader(client: DevtoolsPeer, sessionId: string) {
@@ -559,7 +596,7 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
       return;
     }
 
-    lease.cancel();
+    lease.expiry?.cancel();
     readers.delete(client);
 
     if (!readers.size) {
@@ -604,7 +641,7 @@ type BreadcrumbHistory = {
   disconnectedAt?: number;
 };
 
-/** How long a client keeps a tab producing frame diagnostics after its last call to that tab. */
+/** How long a client keeps a tab producing frame diagnostics after its last pending call to that tab finishes. */
 export const frameDemandLeaseMs = 60_000;
 
 const defaultTimeoutMs = 30_000;
@@ -613,9 +650,13 @@ const disconnectedBreadcrumbGraceMs = 5 * 60_000;
 
 type Role = { kind: 'tab' } | { kind: 'client' };
 
+/** One client's claim on a tab's frames. `expiry` is unset while the client has a call pending on that tab. */
+type FrameLease = { expiry?: DevtoolsTimer };
+
 type PendingCall = {
   client: DevtoolsPeer;
   clientId: string;
+  sessionId: string;
   tab: DevtoolsPeer;
   timer: DevtoolsTimer;
 };
