@@ -73,7 +73,7 @@ export type PaintCommand =
     renderGraph?: boolean;
   }
   | { type: 'debug-probe'; requestId: string; probe: DebugProbe }
-  /** Changes the data of a document feature registered with `DocumentFeatures`; see `defineDocumentFeature`. */
+  /** Changes the data of a document feature registered in `PaintModules.features`; see `defineDocumentFeature`. */
   | { type: 'feature'; feature: string; command: unknown }
   | { type: 'history-source'; id: number }
   | { type: 'brush-command'; requestId: string; brush: Brush; command: unknown }
@@ -181,7 +181,7 @@ export type PaintCommand =
   | { type: 'live-apply'; state: LiveState }
   /** A pixel edit of the engine's selection on layer `layerId` at document `revision`; see `SelectionAction`. */
   | { type: 'selection'; action: SelectionAction; offset?: Point; layerId: string; revision: number }
-  /** Runs a pixel edit registered with `DocumentFeatures`, such as a bucket fill; see `defineDocumentEdit`. */
+  /** Runs a pixel edit registered in `PaintModules.edits`, such as a bucket fill; see `defineDocumentEdit`. */
   | {
       type: 'edit';
       edit: string;

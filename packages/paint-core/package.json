@@ -9,7 +9,6 @@
     "./brush": "./src/brush.ts",
     "./camera": "./src/camera.ts",
     "./colorSample": "./src/colorSample.ts",
-    "./composition/PaintApplication": "./src/composition/PaintApplication.tsx",
     "./composition/abrBrushEngine": "./src/composition/abrBrushEngine.ts",
     "./composition/abrStrokeProcessor": "./src/composition/abrStrokeProcessor.ts",
     "./composition/contracts": "./src/composition/contracts.ts",

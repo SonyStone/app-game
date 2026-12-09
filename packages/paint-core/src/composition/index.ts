@@ -6,7 +6,6 @@ export { createLeonardoProcessor } from '../leonardoStroke';
 export { createRawProcessor, createStudioProcessor, studioProcessors } from '../strokeProcessors';
 export type { StrokeProcessorFactory, StrokeProcessor as StrokeProcessorSession } from '../strokeProcessors';
 export { createTileStore } from '../tileStore';
-export { CanvasTarget } from './CanvasTarget';
 export type {
   BrushCommandContext,
   BrushEngine,
@@ -21,19 +20,8 @@ export type {
   StorageFactory
 } from './contracts';
 export { createMemoryStorage } from './memoryStorage';
-export {
-  BrushEngines,
-  BrushResources,
-  Document,
-  DocumentFeatures,
-  PaintRuntime,
-  Renderer,
-  Storage,
-  StrokeProcessor,
-  createPaintApplication,
-  usePaintRuntime
-} from './PaintApplication';
-export type { RuntimeBinding } from './PaintApplication';
+export { createPaintRuntime } from '../paintRuntime';
+export type { PaintRuntimeOptions, RuntimeClock } from '../paintRuntime';
 export { roundBrushEngine } from './roundBrushEngine';
 
 export { defineBrushEngine } from './defineBrushEngine';
