@@ -140,8 +140,11 @@ it('postpones collection while drawing and stops every clock on disposal', async
 it.each(['disposal', 'lease loss'] as const)('keeps storage clocks stopped when an in-flight save resolves after %s', async (end) => {
   vi.useFakeTimers();
   const loseLease = fakeStorageLock();
-  const { storage, save, saveView, collect, folder, status, post, finishFirstWrite, dispose, disposeRoot } = await start();
+  const { storage, save, saveView, collect, folder, status, post, document, transactions, milestones,
+    finishFirstWrite, dispose, disposeRoot } = await start();
   try {
+    document.changeLayer({ type: 'add' });
+    transactions.start('layer').complete('committed');
     storage.changed();
     await vi.advanceTimersByTimeAsync(300);
     expect(save).toHaveBeenCalledOnce();
@@ -150,9 +153,15 @@ it.each(['disposal', 'lease loss'] as const)('keeps storage clocks stopped when 
     if (end === 'disposal') {
       disposeRoot();
     } else {
+      document.changeLayer({ type: 'add' });
+      transactions.start('layer').complete('committed');
+      storage.changed();
       loseLease();
       await vi.advanceTimersByTimeAsync(0);
       expect(post).toHaveBeenLastCalledWith({ type: 'storage-lock', state: 'lost' });
+      expect(milestones.filter(({ milestone }) => milestone === 'durability-skipped')).toMatchObject([
+        { opId: 1, reason: 'lease-lost' }, { opId: 2, reason: 'lease-lost' }
+      ]);
     }
 
     status.mockClear();
@@ -167,6 +176,9 @@ it.each(['disposal', 'lease loss'] as const)('keeps storage clocks stopped when 
     expect(save).toHaveBeenCalledOnce();
     expect(saveView).not.toHaveBeenCalled();
     expect(collect).not.toHaveBeenCalled();
+    if (end === 'lease loss') {
+      expect(milestones.some(({ milestone }) => milestone === 'durable')).toBe(false);
+    }
   } finally {
     finishFirstWrite();
     await dispose();

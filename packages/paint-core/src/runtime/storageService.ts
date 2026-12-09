@@ -93,6 +93,7 @@ export function createStorageService(
         // Another engine has the drawing now; this one stops writing it.
         leaseLost = true;
         stop();
+        lifecycle?.loseLease();
         post({ type: 'storage-lock', state: 'lost' });
       }
     });
