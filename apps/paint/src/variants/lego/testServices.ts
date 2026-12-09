@@ -25,7 +25,7 @@ import { z } from 'zod';
 import type { FileCommandSet } from './FileMenu';
 import { defaultCell } from './grid';
 import { createLegoOperators } from './legoOperators';
-import type { LegoServices } from './LegoServices';
+import { createLegoPropertyServices, type LegoServices } from './LegoServices';
 
 /** Spy file commands for mounting `PartsTray` or `BoardView` without a session; `ready` follows `ready`. */
 export function createTestFileCommands(ready: () => boolean = () => true) {
@@ -49,7 +49,7 @@ export function createTestServices() {
   const errors = vi.fn();
   const [penCurve, setPenCurve] = createSignal<PressureCurve>();
   const [gridCell, setGridCell] = createSignal(defaultCell);
-  const [view, setView] = createSignal({ zoom: 1, angle: 0 });
+  const [view, setView] = createSignal({ zoom: 1, angle: 0, mirrored: false });
   const [symmetryMode, setSymmetryModeSignal] = createSignal<PaintSymmetry['mode']>('off');
   const [canUndo, setCanUndo] = createSignal(true);
   const [canRedo, setCanRedo] = createSignal(true);
@@ -126,6 +126,7 @@ export function createTestServices() {
     ready,
     tool: () => 'brush' as const,
     tools: {
+      brush,
       updateBrush: (patch: Partial<Brush>) => {
         if ('color' in patch && patch.color !== undefined && Object.keys(patch).length === 1) {
           spies.restoreColor(patch.color);
@@ -158,18 +159,22 @@ export function createTestServices() {
     edit,
     importFile: (file: Blob) => spies.fileImport(file),
     camera: {
-      camera: () => ({ x: 0, y: 0, zoom: view().zoom, angle: view().angle, mirrored: false }),
+      camera: () => ({ x: 0, y: 0, ...view() }),
       zoomBy: vi.fn(),
       resetZoom: () => spies.resetZoom(),
       resetRotation: () => spies.resetRotation(),
-      toggleMirror: vi.fn(),
+      toggleMirror: () => setView((current) => ({ ...current, mirrored: !current.mirrored })),
       reset: vi.fn(),
       navigation: { close: vi.fn() }
     },
     symmetry: {
       symmetry: () => ({ ...defaultPaintSymmetry(), mode: symmetryMode() }),
-      update: (next: PaintSymmetry) => {
-        spies.symmetrySetMode(next.mode);
+      setMode: (mode: PaintSymmetry['mode']) => {
+        spies.symmetrySetMode(mode);
+        return true;
+      },
+      toggle: () => {
+        spies.symmetryToggle();
         return true;
       }
     },
@@ -223,18 +228,11 @@ export function createTestServices() {
     selectionTool: () => undefined
   } as unknown as PaintOperatorSession;
 
-  // Replace the few operators whose test assertions spy directly on mock behavior (symmetry toggle, brush zip import/export, choosePreset).
-  const overridden = new Set(['symmetry.toggle', 'brush.importFile', 'brush.exportFile', 'brush.choosePreset']);
+  // Replace preset I/O with spies that do not need a preset library.
+  const overridden = new Set(['brush.importFile', 'brush.exportFile', 'brush.choosePreset']);
   const baseOperators = createPaintOperators().filter((op) => !overridden.has(op.id));
   const registry = createOperatorRegistry<PaintOperatorSession>([
     ...baseOperators,
-    defineOperator<PaintOperatorSession>({
-      id: 'symmetry.toggle',
-      label: 'Toggle symmetry',
-      category: 'symmetry',
-      when: (s) => s.canUpdateSymmetry(),
-      run: () => spies.symmetryToggle()
-    }),
     defineOperator<PaintOperatorSession, z.ZodObject<{ id: z.ZodString }>>({
       id: 'brush.choosePreset',
       label: 'Choose brush preset',
@@ -275,14 +273,11 @@ export function createTestServices() {
     reportError: vi.fn(rawOperators.reportError) as typeof rawOperators.reportError
   };
 
+  const properties = createLegoPropertyServices(fakeSession);
   const services: LegoServices = {
     operators,
     brushEditor: createBrushEditor(brush, setBrush),
-    brush: {
-      size: createMemo(() => brush().size),
-      opacity: createMemo(() => brush().opacity),
-      maxSize: createMemo(() => 5000 as const)
-    },
+    brush: properties.brush,
     color: {
       value,
       background: createMemo(() => brush().backgroundColor ?? '#ffffff'),
@@ -313,7 +308,7 @@ export function createTestServices() {
       marker: () => undefined,
       measured: () => []
     },
-    symmetry: { mode: createMemo(symmetryMode) },
+    symmetry: properties.symmetry,
     quickShape: { enabled: createMemo(() => true) },
     presets: {
       all: () => [],
@@ -338,8 +333,7 @@ export function createTestServices() {
       maskView: createMemo(() => ({ overlay: false, paint: 'reveal' as const }))
     },
     view: {
-      zoom: createMemo(() => view().zoom),
-      angle: createMemo(() => view().angle),
+      ...properties.view,
       fullscreen: { active: () => false }
     },
     options: { cell: () => gridCell(), workspaces: undefined }

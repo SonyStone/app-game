@@ -1,7 +1,8 @@
 import { createContext, createMemo, createSignal } from 'solid-js';
-import { createBrushSettingsEditor, createOwnBrushes, maxBrushSize } from '../../features/brush';
+import { createBrushSettingsEditor, createOwnBrushes } from '../../features/brush';
 import { type BrushPreset, drawnResources } from '../../features/brush-library';
 import { hexToHsv, hexToWheel, type Hsv, hsvToHex, wheelToHex, type WheelColor } from '../../features/color';
+import { createPaintProperties, type PaintPropertyOwners } from '../../features/properties';
 import { layerPanelServices } from './layerPanelServices';
 import type { PaintSession } from '../../features/session';
 import { createLegoOperators } from './legoOperators';
@@ -50,9 +51,7 @@ export function createLegoServices(
 
   const color = createMemo(() => session.brush().color);
   const background = createMemo(() => session.brush().backgroundColor ?? '#ffffff');
-  const size = createMemo(() => session.brush().size);
-  const opacity = createMemo(() => session.brush().opacity);
-  const maxSize = createMemo(() => maxBrushSize(session.brush()));
+  const properties = createLegoPropertyServices(session);
   const tool = createMemo(session.tool);
   const preset = createMemo(session.tools.preset);
   const hsv = createMemo<Hsv>((previous) =>
@@ -66,7 +65,6 @@ export function createLegoServices(
     return kept && wheelToHex(kept) === hex ? kept : hexToWheel(hex, kept);
   });
 
-  const symmetryMode = createMemo(() => session.symmetry.symmetry().mode);
   const settings = createBrushSettingsEditor(session);
   const own = createOwnBrushes({ library: session.library, tools: session.tools, choose: session.usePreset });
   const layers = layerPanelServices(session);
@@ -75,7 +73,7 @@ export function createLegoServices(
     /** Session and LEGO-host operator dispatcher for part actions. */
     operators: session.operators,
     brushEditor: settings,
-    brush: { size, opacity, maxSize },
+    brush: properties.brush,
     color: {
       value: color,
       background,
@@ -121,7 +119,7 @@ export function createLegoServices(
       marker: session.penPressure.marker,
       measured: session.penPressure.measured
     },
-    symmetry: { mode: symmetryMode },
+    symmetry: properties.symmetry,
     quickShape: { enabled: createMemo(() => session.quickShape.settings().enabled) },
     presets: {
       /** The brushes that can be chosen: the library's, less those being deleted. */
@@ -138,10 +136,9 @@ export function createLegoServices(
       /** Renaming and undoable deleting of the user's own brushes; see `createOwnBrushes`. */
       own
     },
-    /** The canvas view state: zoom (1 is 100%), rotation in radians, and fullscreen active flag. */
+    /** The canvas view state and fullscreen flag. */
     view: {
-      zoom: createMemo(() => session.camera.camera().zoom),
-      angle: createMemo(() => session.camera.camera().angle),
+      ...properties.view,
       fullscreen: { active: session.fullscreen.isActive }
     },
     transform: { active: session.transform.active },
@@ -155,6 +152,20 @@ export function createLegoServices(
     options: {
       cell: options.cell,
       workspaces: options.workspaces
+    }
+  };
+}
+
+/** Adapts the same property bindings for the live board, catalogue and part test fixtures. */
+export function createLegoPropertyServices(owners: PaintPropertyOwners) {
+  const properties = createPaintProperties(owners);
+  return {
+    brush: { size: properties.get('brush.size'), opacity: properties.get('brush.opacity') },
+    symmetry: { mode: properties.get('symmetry.mode') },
+    view: {
+      zoom: properties.get('view.zoom'),
+      angle: properties.get('view.angle'),
+      mirrored: properties.get('view.mirrored')
     }
   };
 }
