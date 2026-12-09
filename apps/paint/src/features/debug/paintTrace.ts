@@ -137,6 +137,9 @@ export function createPaintTrace(capacity = 500, breadcrumbs = false) {
       if (event.type === 'error') {
         const { message, code, recoverable, background } = event;
         recordError({ source: code ? 'webgpu' : 'engine', message, code, recoverable, background });
+      } else if (event.type === 'ingress-warning') {
+        const detail = event.reason === 'invalid-samples' ? `Dropped ${event.discarded} invalid stroke samples` : event.reason;
+        recordError({ source: 'engine', message: `Input ${event.generation}/${event.seq}: ${detail}`, warning: true });
       } else if ('result' in event && !event.result.ok) {
         recordError({ source: 'engine', message: event.result.error });
       }

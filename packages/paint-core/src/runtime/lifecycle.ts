@@ -9,9 +9,11 @@ type PresentationReason = Extract<EditMilestone, { milestone: 'presentation-skip
 type SaveReason = Extract<EditMilestone, { milestone: 'durability-skipped' }>['reason'];
 
 /** Tracks each operation through its document boundary and independent render and storage work. */
-export function createEditLifecycle({ identity, enabled, post }: {
+export function createEditLifecycle({ identity, enabled, detailed = enabled, post }: {
   identity: () => { generation: number; ingressSeq: number };
   enabled: () => boolean;
+  /** Detailed milestones are only allocated when a diagnostic subscriber is active. */
+  detailed?: () => boolean;
   post: (event: EditMilestone) => void;
 }) {
   const presentation = new Set<Identity>();
@@ -24,7 +26,8 @@ export function createEditLifecycle({ identity, enabled, post }: {
 
   /** Allocates milestone state only for connections that consume it. */
   function start(opId: number, kind: EditReceipt['kind'], requestId?: string) {
-    if (!enabled()) {
+    const trackDetails = detailed();
+    if (!enabled() || (!trackDetails && (kind !== 'edit' || requestId === undefined))) {
       return;
     }
 
@@ -36,7 +39,7 @@ export function createEditLifecycle({ identity, enabled, post }: {
 
     return {
       accept(revision: number, preview: boolean, previewRequestId?: string) {
-        if (!accepted) {
+        if (!accepted && (trackDetails || preview)) {
           accepted = true;
           if (previewRequestId !== undefined) {
             correlation = { requestId: previewRequestId };
@@ -45,6 +48,10 @@ export function createEditLifecycle({ identity, enabled, post }: {
         }
       },
       settle({ revision, status, reason }: EditReceipt) {
+        if (!trackDetails) {
+          return;
+        }
+
         const operation = { generation, opId, kind, revision, ...correlation };
         settled = operation;
         if (status === 'committed') {
@@ -63,7 +70,7 @@ export function createEditLifecycle({ identity, enabled, post }: {
     };
   }
 
-  /** Captures an exact revision after its primary submission. Older missed revisions are superseded. */
+  /** Captures all committed operations represented by this primary submission. */
   function frame(revision: number, epoch: number) {
     if (presentation.size === 0 || epoch !== rendererEpoch) {
       return;
@@ -76,12 +83,8 @@ export function createEditLifecycle({ identity, enabled, post }: {
       }
 
       presentation.delete(op);
-      if (op.revision === revision) {
-        inFlight.add(op);
-        captured.push(op);
-      } else {
-        skipPresentation(op, 'superseded', epoch);
-      }
+      inFlight.add(op);
+      captured.push(op);
     }
 
     return (reason?: PresentationReason) => {

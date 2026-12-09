@@ -3,6 +3,7 @@ import type { DebugProbeReply } from '../debugProtocol';
 import { createDocument } from '../document';
 import type { PaintEvent } from '../protocol';
 import type { HalfRounding } from '../layerStack';
+import { createIntentClock } from '../intentLog/clock';
 import { systemClock } from './context';
 import { createDebugService } from './debugService';
 
@@ -33,6 +34,33 @@ it('falls back to the assumed rounding when the measurement fails, or there is n
     .toMatchObject({ halfRounding: 'nearest-even', halfRoundingAssumed: true });
   expect((await inspect({ lost: false, renderer: undefined })).document)
     .toMatchObject({ halfRounding: 'nearest-even', halfRoundingAssumed: true });
+});
+
+it('expires the settlement deadline at 15 seconds on the injected clock', async () => {
+  const time = createIntentClock();
+  const post = vi.fn();
+  const observersIdle = vi.fn(() => new Promise<void>(() => {}));
+  const service = createDebugService(
+    { document: createDocument(), post, clock: time.clock } as unknown as Parameters<typeof createDebugService>[0],
+    {
+      viewport: { renderer: { submitted: async () => {} }, debugFrame: { redraw: false } },
+      storage: { store: {} },
+      isDrawing: () => false,
+      observersIdle
+    } as unknown as Dependencies
+  );
+  service.enable(true);
+  const result = service.probe({ type: 'debug-probe', requestId: 'deadline', probe: { kind: 'settle', persisted: false } });
+  await vi.waitFor(() => expect(observersIdle).toHaveBeenCalledOnce());
+  await time.advanceTo(14_999_999);
+  expect(post.mock.lastCall?.[0]).toMatchObject({ type: 'debug-progress', phase: 'observers' });
+  await time.advanceTo(15_000_000);
+  await result;
+  expect(post).toHaveBeenLastCalledWith({
+    type: 'debug-probed', requestId: 'deadline', result: {
+      ok: false, error: 'Paint settle probe timed out after 15000 ms waiting for document observers.'
+    }
+  });
 });
 
 /** Runs one `inspect-pixel` probe against a document and a viewport double. */

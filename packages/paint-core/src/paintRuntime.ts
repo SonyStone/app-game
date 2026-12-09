@@ -6,9 +6,11 @@ import { createIntentCapture } from './intentLog/capture';
 import { replayPaintIntents, type IntentReplayHooks } from './intentLog/replay';
 import {
   decodePaintInput, encodePaintOutput,
-  type EditMilestone, type ObserverCommand, type PaintConnectionEvent, type PaintEvent, type PaintOutputEnvelope,
+  type EditMilestone, type IngressWarning, type ObserverCommand, type PaintConnectionEvent, type PaintEvent, type PaintOutputEnvelope,
   type PaintRuntimeCommand
 } from './protocol';
+import { inputGeneration } from './protocol/envelope';
+import { filterPaintSamples } from './protocol/validate';
 import { emptySelection } from './selectionMask';
 import { snapshotDocument, type EngineHandoff, type restoreDocument } from './storage';
 import { createFailureReporter, systemClock, type Command, type RuntimeClock, type RuntimeContext } from './runtime/context';
@@ -67,6 +69,7 @@ export function createPaintRuntime(
   let inputSeq = 0;
   let outputSeq = 0;
   let dispatchSeq = 1;
+  let traceIngress = false;
   const stopTimers: (() => void)[] = [];
   const receiptHashes = paintDebugEnabled && !intentReplay
     ? createReceiptHashes(document, () => storage.store, lifetime, clock)
@@ -74,6 +77,7 @@ export function createPaintRuntime(
   const lifecycle = createEditLifecycle({
     identity: () => ({ generation, ingressSeq: dispatchSeq }),
     enabled: () => format === 'v1' || onMilestone !== undefined,
+    detailed: () => onMilestone !== undefined || (paintDebugEnabled && debug?.enabled === true && !intentReplay),
     post(lifecycle) {
       onMilestone?.(lifecycle);
       if (format === 'v1') {
@@ -265,36 +269,45 @@ export function createPaintRuntime(
 
     const decoded = decodePaintInput(value, hasObserver);
     if (!decoded) {
-      failure(new Error('Invalid Paint protocol message.'), false, undefined, format !== undefined);
+      rejectInput('Invalid Paint protocol message.', inputGeneration(value));
       return;
     }
 
     const { command, seq } = decoded;
     if (format === undefined) {
       if (command.type !== 'init' || (seq !== undefined && !postEnvelope)) {
-        failure(new Error('The Paint connection must start with a supported init message.'));
+        rejectInput('The Paint connection must start with a supported init message.', decoded.generation);
         return;
       }
       format = seq === undefined ? 'legacy' : 'v1';
       generation = decoded.generation ?? generation;
-    } else if (
-      command.type === 'init' || (format === 'legacy' && seq !== undefined) ||
-      (format === 'v1' && (decoded.generation !== generation || seq === undefined || seq <= inputSeq))
-    ) {
-      return;
+      traceIngress = paintDebugEnabled && command.debugBridge === true;
+    } else {
+      const reason = command.type === 'init' ? 'second-init'
+        : (format === 'v1') !== (seq !== undefined) ? 'wrong-format'
+        : seq !== undefined && decoded.generation !== generation ? 'wrong-generation'
+        : seq !== undefined && seq <= inputSeq ? 'out-of-order'
+        : undefined;
+      if (reason) {
+        if (traceIngress) {
+          post({ type: 'ingress-warning', reason, generation: decoded.generation ?? generation, seq: seq ?? inputSeq });
+        }
+        return;
+      }
     }
 
     inputSeq = seq ?? inputSeq + 1;
+    const normalized = filterPaintSamples(command, reportDiscardedSamples);
     if (format === 'v1') {
       if (paintDebugEnabled && command.type === 'init' && command.debugBridge && !intentReplay) {
         intentCapture = createIntentCapture(clock, { generation, seq: inputSeq }, command);
       }
 
-      const message = intentCapture?.admit(inputSeq, command) ?? command;
+      const message = intentCapture?.admit(inputSeq, normalized) ?? normalized;
       onAdmission?.({ generation, seq: inputSeq, message });
       dispatchInput(message, inputSeq);
     } else {
-      dispatchInput(command, inputSeq);
+      dispatchInput(normalized, inputSeq);
     }
   }
 
@@ -304,7 +317,24 @@ export function createPaintRuntime(
       throw new Error('Use receive() for a versioned Paint connection.');
     }
     format = 'legacy';
-    dispatchInput(command, ++inputSeq);
+    inputSeq++;
+    dispatchInput(filterPaintSamples(command, reportDiscardedSamples), inputSeq);
+  }
+
+  function rejectInput(message: string, sender: number | undefined) {
+    if (format === undefined && sender !== undefined && postEnvelope) {
+      postEnvelope(encodePaintOutput({ type: 'error', message, recoverable: false }, sender, ++outputSeq));
+      return;
+    }
+
+    failure(new Error(message), false, undefined, format !== undefined);
+  }
+
+  function reportDiscardedSamples(discarded: number) {
+    if (traceIngress) {
+      const warning: IngressWarning = { type: 'ingress-warning', reason: 'invalid-samples', generation, seq: inputSeq, discarded };
+      post(warning);
+    }
   }
 
   function hasObserver(type: ObserverCommand['type']) {
