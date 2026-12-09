@@ -67,6 +67,33 @@ it('releases an encoding slot only after submission when profiling is disabled m
   expect(publish).not.toHaveBeenCalled();
 });
 
+it('publishes resolved GPU timings even after newer frames overflow the ring', async () => {
+  const { device, reads, createQuerySet } = fakeDevice();
+  const publish = vi.fn();
+  const timer = createGpuTimer(device, 1, publish);
+  for (const pass of ['first', 'second', 'third', 'overflow', 'overflow']) {
+    const frame = commandBatch(device);
+    const profile = timer.begin(frame);
+    profile.start(pass)();
+    profile.finish();
+    frame.flush();
+  }
+
+  expect(createQuerySet).toHaveBeenCalledTimes(3);
+  expect(publish).toHaveBeenCalledExactlyOnceWith([{ pass: 'first', gpuMs: null, cpuMs: expect.any(Number) }]);
+
+  reads[0]!.resolve();
+  await vi.waitFor(() =>
+    expect(publish).toHaveBeenLastCalledWith([{ pass: 'first', gpuMs: 1.5, cpuMs: expect.any(Number) }])
+  );
+
+  reads[2]!.resolve();
+  await vi.waitFor(() =>
+    expect(publish).toHaveBeenLastCalledWith([{ pass: 'third', gpuMs: 1.5, cpuMs: expect.any(Number) }])
+  );
+  timer.destroy();
+});
+
 /** Minimal GPU double with explicit, independently controlled readback mappings. */
 function fakeDevice() {
   vi.stubGlobal('GPUBufferUsage', { QUERY_RESOLVE: 1, COPY_SRC: 2, MAP_READ: 4, COPY_DST: 8 });

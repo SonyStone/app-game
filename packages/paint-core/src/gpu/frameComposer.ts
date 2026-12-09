@@ -36,9 +36,9 @@ export function createFrameComposer(
     virtual: ReturnType<typeof createVirtualTexture> | undefined;
     /** Whether the selection outline animates; read at presentation. */
     animateSelection: () => boolean;
-    /** Whether the pixel grid shows over presented frames. */
+    /** Whether the pixel grid shows over presented frames, from `pixelGridZoom`. */
     pixelGrid: () => boolean;
-    /** Whether layers blend in linear light. */
+    /** Whether layers blend in linear light. See the composite shader's `settings.w`. */
     linearBlending: () => boolean;
     /** The mask shown as a red overlay and its strength, 0–1. Read every frame. */
     overlay: () => { mask: LayerMask; strength: number } | undefined;
@@ -85,58 +85,85 @@ export function createFrameComposer(
 
   const graph = createRenderGraph<FrameState, FrameResource>(
     {
-      layerSources: { lifetime: 'persistent' },
-      clearedStack: { lifetime: 'transient' },
-      blendedStack: {
+      stackTextures: {
         lifetime: 'transient',
-        release: (state) => {
-          state.blended = undefined;
+        acquire(state) {
+          const pool = state.view.compositionPool.open();
+          state.composition = { pool, image: pool.take() };
+          return () => {
+            pool.close();
+            state.composition = undefined;
+          };
         }
       },
-      composed: { lifetime: 'persistent' },
-      overlay: { lifetime: 'persistent' },
-      swapchain: {
-        lifetime: 'transient',
-        release: (state) => {
-          state.swapchain = undefined;
-        }
-      },
-      capture: { lifetime: 'persistent' }
+      blendedStack: { lifetime: 'transient' },
+      composed: { lifetime: 'persistent', valid: ({ plan }) => !plan.region },
+      swapchain: { lifetime: 'transient' },
+      refinement: { lifetime: 'transient' },
+      overview: { lifetime: 'transient' },
+      capture: { lifetime: 'transient' }
     },
     [
       {
         name: 'clear-composition',
         inputs: [],
-        outputs: ['clearedStack'],
+        outputs: ['stackTextures'],
         priority: 'viewport-present',
         clip: 'damage',
-        run: ({ frame, view, plan }, clip) => stack.clear(frame, view, clip, plan.full)
+        damageOnly: true,
+        run: ({ frame, composition, plan }, clip) => stack.clear(frame, composition!.image, clip, plan.full)
       },
       {
         name: 'compose-layers',
-        inputs: ['layerSources', 'clearedStack'],
-        outputs: ['blendedStack', 'overlay'],
+        inputs: ['stackTextures'],
+        outputs: ['blendedStack'],
         priority: 'interactive-stroke',
         clip: 'damage',
         run: compose
       },
       {
         name: 'resolve-viewport',
-        inputs: ['blendedStack'],
+        inputs: ['blendedStack', 'stackTextures'],
         outputs: ['composed'],
         priority: 'viewport-present',
         clip: 'damage',
-        when: canPresent,
+        // Keep the previous preview on screen while the changed overview loads at the same camera.
+        when: (state) => !state.held,
         run: resolve
       },
       {
         name: 'present-viewport',
-        inputs: ['composed', 'overlay'],
+        inputs: ['composed'],
         outputs: ['swapchain'],
         priority: 'viewport-present',
         clip: 'viewport',
-        when: canPresent,
         run: present
+      },
+      {
+        name: 'upload-virtual-pages',
+        inputs: [],
+        outputs: ['refinement'],
+        priority: 'virtual-page-refine',
+        clip: 'viewport',
+        when: () => !!deps.virtual?.hasRefinements(),
+        deferrable: true,
+        run({ frame }) {
+          // Queue writes must follow all draws that could sample the old atlas slots.
+          frame.flush();
+          deps.virtual!.uploadRefinements();
+        }
+      },
+      {
+        name: 'schedule-overview-capture',
+        inputs: ['swapchain'],
+        outputs: ['overview'],
+        priority: 'overview-lod',
+        clip: 'viewport',
+        when: () => !!options.onPresent,
+        run(state) {
+          // The browser's canvas capture reads the submitted swapchain synchronously.
+          state.afterSubmit = () => options.onPresent?.(state.target.canvas);
+        }
       },
       ...(paintDebugEnabled
         ? [
@@ -146,17 +173,17 @@ export function createFrameComposer(
               outputs: ['capture'],
               priority: 'readback',
               clip: 'viewport',
-              when: canPresent,
-              run: ({ frame, swapchain, capture }) => capture?.(swapchain!, frame.encoder())
+              run: ({ frame, swapchain, capture }) => capture!(swapchain!, frame.encoder())
             } satisfies GraphPass<FrameState, FrameResource>
           ]
         : [])
     ]
   );
-  const damaged = graph.plan(['swapchain'], true);
-  const cached = graph.plan(['swapchain'], false);
-  const damagedCapture = paintDebugEnabled ? graph.plan(['capture'], true) : undefined;
-  const cachedCapture = paintDebugEnabled ? graph.plan(['capture'], false) : undefined;
+  const outputs: FrameResource[] = ['overview', 'refinement'];
+  const damaged = graph.plan(outputs, true);
+  const cached = graph.plan(outputs, false);
+  const damagedCapture = paintDebugEnabled ? graph.plan([...outputs, 'capture'], true) : undefined;
+  const cachedCapture = paintDebugEnabled ? graph.plan([...outputs, 'capture'], false) : undefined;
   let timing: { subscription: TimingSubscription; timer: ReturnType<typeof createGpuTimer> } | undefined;
 
   return {
@@ -182,6 +209,7 @@ export function createFrameComposer(
     exact: boolean,
     capture?: FrameState['capture']
   ) {
+    const start = performance.now();
     const scale = renderScale(size, dpr, device.limits.maxTextureDimension2D);
     const width = Math.max(1, Math.round(size.width * scale));
     const height = Math.max(1, Math.round(size.height * scale));
@@ -191,6 +219,7 @@ export function createFrameComposer(
         : target.resize(width, height);
     const pages = target.pages();
     const cameraSignature = viewSignature(camera, size, width, height);
+    // An exact render, for an export or a capture, never shows the overlay.
     const overlay = exact ? undefined : deps.overlay();
     const signature = `${exact}|${deps.virtual?.uploadedBytes() ?? ''}|${cameraSignature}|${compositionSignature(layers)}${overlay ? `|overlay${maskSignature(overlay.mask)}` : ''}`;
     const plan = target.damage.plan(signature, camera, size, { width, height });
@@ -220,23 +249,32 @@ export function createFrameComposer(
       overlay,
       capture,
       refining: false,
-      held: false
+      held: false,
+      reproject: false
     };
 
+    const endFrame = deps.virtual?.beginFrame();
     try {
-      await execution.run(state, { x: 0, y: 0, width, height }, region, profile);
+      await execution.run(state, { x: 0, y: 0, width, height }, region, {
+        profiler: profile,
+        admit: () => performance.now() - start < frameBackgroundBudgetMs
+      });
     } finally {
       try {
         profile?.finish();
       } finally {
         // Mip passes already advanced tile state. Submit them even when the frame stops early or fails.
-        frame.flush();
+        try {
+          frame.flush();
+        } finally {
+          endFrame?.();
+        }
       }
     }
 
-    if (!state.held) {
+    if (state.swapchain) {
       target.damage.presented(plan);
-      options.onPresent?.(target.canvas);
+      state.afterSubmit?.();
     }
   }
 
@@ -256,11 +294,14 @@ export function createFrameComposer(
   async function compose(state: FrameState, region: RenderClip) {
     const { target, frame, view, layers, pages, camera, size, scale, exact, overlay, cameraSignature } = state;
     const stream = !!deps.virtual && layers.filter((layer) => layer.visible && layer.opacity > 0).length <= 24;
+    const composition = state.composition!;
     pages?.begin(layers);
     const { drawLayer, drawMask } = layerSources(frame, view, region, camera, size, scale, exact, pages, stream);
-    state.blended = await stack.compose(
+    composition.image = await stack.compose(
       frame,
       view,
+      composition.pool,
+      composition.image,
       layers,
       region,
       drawLayer,
@@ -274,12 +315,12 @@ export function createFrameComposer(
 
     pages?.end();
     state.refining = !exact && !!pages?.debug().some((page) => !page.resident || page.fallback);
-    state.held = state.refining && !deps.stroke.current && target.hold === cameraSignature;
+    state.reproject = state.refining && !deps.stroke.current;
+    state.held = state.reproject && target.hold === cameraSignature;
   }
 
   function resolve(state: FrameState, region: RenderClip) {
-    const { target, frame, view, camera, size, cameraSignature, refining } = state;
-    const reproject = refining && !deps.stroke.current;
+    const { target, frame, view, camera, size, cameraSignature, refining, reproject } = state;
     if (reproject && target.complete) {
       // Capture the previous composed image before resolving the new region over it.
       target.fallback?.capture(root.unwrap(view.composed), target.complete.camera, target.complete.size);
@@ -292,7 +333,7 @@ export function createFrameComposer(
       colorAttachments: [{ view: view.composedRender, loadOp: 'load', storeOp: 'store' }]
     });
     pass.setScissorRect(region.x, region.y, region.width, region.height);
-    pipelines.resolve.with(pass).with(view.resolveOf(state.blended!)).draw(3);
+    pipelines.resolve.with(pass).with(view.resolveOf(state.composition!.image)).draw(3);
     pass.end();
     if (reproject) {
       // Reprojection submits its own pass, which must draw over the resolved region.
@@ -348,15 +389,17 @@ export function createFrameComposer(
   }
 }
 
+/** Graph values for composition, presentation and work completed after the viewport draw. */
 type FrameResource =
-  | 'layerSources'
-  | 'clearedStack'
+  | 'stackTextures'
   | 'blendedStack'
   | 'composed'
-  | 'overlay'
   | 'swapchain'
+  | 'refinement'
+  | 'overview'
   | 'capture';
 
+/** View inputs and graph outputs for one command batch. */
 type FrameState = {
   target: TargetView;
   layers: ShownLayer[];
@@ -371,16 +414,19 @@ type FrameState = {
   cameraSignature: string;
   overlay: { mask: LayerMask; strength: number } | undefined;
   capture?: (texture: GPUTexture, encoder: GPUCommandEncoder) => void;
-  blended?: ViewTexture;
+  /** Pooled stack images, with the current result read by resolve. */
+  composition?: { pool: ReturnType<ViewTextures['compositionPool']['open']>; image: ViewTexture };
   swapchain?: GPUTexture;
+  /** Work scheduled by the graph that reads the swapchain after all commands submit. */
+  afterSubmit?: () => void;
   refining: boolean;
   held: boolean;
+  /** Whether fallback reprojection should follow a partial resolve. Snapshotted alongside `held`. */
+  reproject: boolean;
 };
 
-/** Keeps the last brush preview on screen until its refreshed overview is available at the same camera. */
-function canPresent(state: FrameState) {
-  return !state.held;
-}
+/** CPU time available before optional work gives way to the next render or the idle upload timer. */
+const frameBackgroundBudgetMs = 8;
 
 /** Shared target pixel budget for presentation and contact-time LOD selection. */
 export function renderScale(size: ViewSize, dpr: number, maxDimension: number) {

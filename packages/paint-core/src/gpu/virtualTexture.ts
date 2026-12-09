@@ -51,6 +51,9 @@ export function createVirtualTexture(
   const demand = createPageRequests<VirtualPage>();
   const views = new Set<ReturnType<typeof createView>>();
   const inflight = new Set<string>();
+  const readyUploads: (() => void)[] = [];
+  let encoding = 0;
+  let idleUpload: ReturnType<typeof setTimeout> | undefined;
   let idleWaiters: (() => void)[] | undefined;
   let free = Array.from({ length: capacity }, (_, i) => i),
     frame = 0,
@@ -130,7 +133,7 @@ export function createVirtualTexture(
       void work
         .task(async () => {
           const pixels = await pages.bordered(page, valid);
-          await work.run(() => upload(page, token, pixels), valid, pixels.byteLength);
+          await work.run(() => queueRefinement(page, token, pixels, valid), valid, pixels.byteLength);
         }, valid)
         .catch((error: unknown) => {
           if (error instanceof ObsoletePageError) {
@@ -150,6 +153,43 @@ export function createVirtualTexture(
       idleWaiters = undefined;
     }
   };
+  /** Holds the loaded pixels until a render drains the upload queue or the renderer goes idle. */
+  function queueRefinement(page: VirtualPage, token: string, pixels: Uint8Array, valid: () => boolean) {
+    return new Promise<void>((resolve, reject) => {
+      readyUploads.push(() => {
+        try {
+          if (!valid()) {
+            throw new ObsoletePageError();
+          }
+
+          upload(page, token, pixels);
+          resolve();
+        } catch (error) {
+          reject(error);
+        }
+      });
+      scheduleIdleUpload();
+    });
+  }
+
+  /** Services held and idle views that may have no next render until after an upload. */
+  function scheduleIdleUpload() {
+    if (!encoding && readyUploads.length && idleUpload === undefined) {
+      idleUpload = setTimeout(() => {
+        idleUpload = undefined;
+        if (!encoding) {
+          uploadRefinements();
+        }
+      }, 16);
+    }
+  }
+
+  function uploadRefinements() {
+    for (const write of readyUploads.splice(0)) {
+      write();
+    }
+  }
+
   const sync = (layers: Layer[]) => {
     pages.sync(layers);
     if (coverageLayers !== layers) {
@@ -336,6 +376,18 @@ export function createVirtualTexture(
     return view;
   }
   return {
+    /** Prevents idle uploads from recycling atlas slots while a frame is encoding. */
+    beginFrame() {
+      encoding++;
+      return () => {
+        encoding--;
+        scheduleIdleUpload();
+      };
+    },
+    /** Whether a frame can refine the atlas without waiting on page preparation. */
+    hasRefinements: () => readyUploads.length > 0,
+    /** Writes prepared pages after submitting the frame that read the current atlas. */
+    uploadRefinements,
     /** Registers a canvas target. Each target begins, draws and ends its own frames. */
     view() {
       const view = createView(demand.demand());
@@ -411,6 +463,8 @@ export function createVirtualTexture(
     uploadedBytes: () => uploaded,
     destroy() {
       disposed = true;
+      clearTimeout(idleUpload);
+      uploadRefinements(); // Reject queued jobs and let them release their page-work slots.
       idleWaiters?.forEach((resolve) => resolve());
       idleWaiters = undefined;
       work.dispose();

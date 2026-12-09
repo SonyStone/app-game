@@ -3,6 +3,7 @@ import { createDocument, TILE_BYTES, type Layer } from '../document';
 import { mergeTilePixels } from '../layerMerge';
 import { unpackTile } from '../tilePixels';
 import { compositionSignature, createFrameComposer } from './frameComposer';
+import { createTransientPool } from './renderGraph';
 import { createStrokeData } from './strokeState';
 import type { TargetView } from './targetView';
 import { createViewDamage } from './viewDamage';
@@ -54,14 +55,15 @@ it('reports CPU timings and prunes clean composition when the device lacks times
   composer.setPassTiming({ target: () => target.canvas, onSample });
   await composer.render(target, [], camera, size, 1, false);
   expect(composer.stats().passTimings).toEqual([
-    { pass: 'present-viewport', gpuMs: null, cpuMs: expect.any(Number) }
+    { pass: 'present-viewport', gpuMs: null, cpuMs: expect.any(Number) },
+    { pass: 'schedule-overview-capture', gpuMs: null, cpuMs: expect.any(Number) }
   ]);
   expect(onSample).toHaveBeenCalledOnce();
 
   target.damage.invalidate();
   await composer.render(target, [], camera, size, 1, false);
   expect(composer.stats().passTimings?.map(({ pass }) => pass)).toEqual([
-    'clear-composition', 'compose-layers', 'resolve-viewport', 'present-viewport'
+    'clear-composition', 'compose-layers', 'resolve-viewport', 'present-viewport', 'schedule-overview-capture'
   ]);
   expect(createQuerySet).not.toHaveBeenCalled();
 
@@ -69,6 +71,46 @@ it('reports CPU timings and prunes clean composition when the device lacks times
   await composer.render(target, [], camera, size, 1, false);
   expect(composer.stats().passTimings).toBeUndefined();
   expect(onSample).toHaveBeenCalledTimes(2);
+});
+
+it('keeps prepared pages pending past the frame budget and uploads them after the next viewport submission', async () => {
+  let now = 0;
+  let overBudget = true;
+  let pending = true;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+  const endFrame = vi.fn();
+  const uploadRefinements = vi.fn(() => {
+    pending = false;
+  });
+  const virtual = {
+    beginFrame: () => endFrame,
+    uploadedBytes: () => 0,
+    hasRefinements() {
+      now += overBudget ? 100 : 1;
+      return pending;
+    },
+    uploadRefinements
+  } as unknown as Parameters<typeof createFrameComposer>[2]['virtual'];
+  const { composer, submit, onPresent } = presentationFixture(virtual);
+  const { target } = testTarget();
+  const camera = { x: 0, y: 0, zoom: 1, angle: 0, mirrored: false };
+  const size = { width: 16, height: 16 };
+
+  try {
+    await composer.render(target, [], camera, size, 1, false);
+    expect(uploadRefinements).not.toHaveBeenCalled();
+    expect(onPresent).toHaveBeenCalledOnce();
+
+    overBudget = false;
+    await composer.render(target, [], camera, size, 1, false);
+    expect(uploadRefinements).toHaveBeenCalledOnce();
+    expect(submit).toHaveBeenCalledTimes(2);
+    expect(submit.mock.invocationCallOrder[1]!).toBeLessThan(uploadRefinements.mock.invocationCallOrder[0]!);
+    expect(uploadRefinements.mock.invocationCallOrder[0]!).toBeLessThan(onPresent.mock.invocationCallOrder[1]!);
+    expect(endFrame).toHaveBeenCalledTimes(2);
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 /**
@@ -184,7 +226,7 @@ function sameBytes(a: Uint8Array | undefined, b: Uint8Array | undefined) {
 }
 
 /** Runs the real composer and command batch with inert pipelines and an observable queue. */
-function presentationFixture() {
+function presentationFixture(virtual?: Parameters<typeof createFrameComposer>[2]['virtual']) {
   const pass = { end: () => {}, setScissorRect: () => {} };
   const submit = vi.fn();
   const createQuerySet = vi.fn();
@@ -203,6 +245,7 @@ function presentationFixture() {
   // Empty layers exercise composition and presentation without allocating a tile or invoking the stroke rasterizer.
   const deps = {
     stroke: createStrokeData(),
+    virtual,
     animateSelection: () => false,
     pixelGrid: () => false,
     linearBlending: () => false,
@@ -221,7 +264,12 @@ function testTarget() {
     canvas: { width: 16, height: 16 },
     context: { getCurrentTexture },
     view: {
-      width: 16, height: 16, a: {}, aRender: {}, entries: { a: {} }, composedRender: {}, resolveOf: () => ({}), present: {}
+      width: 16,
+      height: 16,
+      compositionPool: createTransientPool(() => ({ render: {} }), () => {}),
+      composedRender: {},
+      resolveOf: () => ({}),
+      present: {}
     },
     damage,
     hold: '',

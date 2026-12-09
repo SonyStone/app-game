@@ -1,5 +1,6 @@
 import { d, type TgpuBindGroup, type TgpuBuffer, type TgpuRoot, type UniformFlag } from 'typegpu';
 import type { Camera, ViewSize } from '../camera';
+import { createTransientPool } from './renderGraph';
 import type { createSelectionOverlay } from './selectionOverlay';
 import * as shader from './shaders';
 import { createViewDamage } from './viewDamage';
@@ -168,9 +169,8 @@ function createTargetView(
      */
     bytes() {
       const pixels = this.view ? this.view.width * this.view.height : 0;
-      // Two rgba16float composition textures, those of folders that composite on their own, three rgba8unorm images
-      // and, once a mask has been composited, the rgba8unorm mask texture.
-      const levels = 2 + (this.view?.scratchCount() ?? 0);
+      // Pooled rgba16float composition textures, three rgba8unorm images and optional mask and overlay textures.
+      const levels = this.view?.compositionPool.size() ?? 0;
       const images = 3 + (this.view?.hasMask() ? 1 : 0) + (this.view?.hasOverlay() ? 1 : 0);
       return (this.fallback?.bytes() ?? 0) + pixels * (8 * levels + 4 * images + swapChainBytesPerPixel);
     },
@@ -190,12 +190,9 @@ function createTargetView(
 }
 
 /**
- * Ping-pong composition textures, the per-layer scratch target and the presented image of one target. Layers blend
- * into `a`/`b` in rgba16float, so rounding does not accumulate across many translucent layers; `layer` holds 8-bit
- * tile pixels, `clip` a copy of the clipping base layer's pixels for the layers clipped to it, and `composed` the
- * 8-bit result. Folders that composite on their own blend into further rgba16float textures of the same size, made
- * on first use by `scratch` and kept with the others; a mask's coverage is drawn into the rgba8unorm `mask` texture,
- * made on first use too, so a drawing without masks never allocates it.
+ * The composition pool and persistent textures of one target. Layers and folders blend into pooled rgba16float
+ * textures to avoid accumulating rounding errors. `layer` holds 8-bit tile pixels, `clip` holds the clipping base,
+ * and `composed` retains the 8-bit result. The mask and overlay textures are allocated on first use.
  */
 export type ViewTextures = ReturnType<typeof createViewTextures>;
 
@@ -207,16 +204,11 @@ type TgpuTexture = ReturnType<ReturnType<TgpuRoot['createTexture']>['$usage']>;
 function createViewTextures(root: TgpuRoot, width: number, height: number) {
   const texture = <F extends 'rgba8unorm' | 'rgba16float'>(format: F) =>
     root.createTexture({ size: [width, height], format }).$usage('sampled', 'render');
-  const a = texture(compositionFormat),
-    b = texture(compositionFormat),
-    layer = texture('rgba8unorm'),
+  const layer = texture('rgba8unorm'),
     clip = texture('rgba8unorm'),
     composed = texture('rgba8unorm');
   const slots: {
     settings: TgpuBuffer<d.Vec4f> & UniformFlag;
-    fromA: TgpuBindGroup;
-    fromB: TgpuBindGroup;
-    /** Bindings of the folder compositor by the textures they read; see `bindComposite`. */
     bindings: Map<string, TgpuBindGroup>;
   }[] = [];
   let nextId = 0;
@@ -225,60 +217,24 @@ function createViewTextures(root: TgpuRoot, width: number, height: number) {
     render: root.unwrap(texture).createView(),
     id: nextId++
   });
-  const entries = { a: entry(a), b: entry(b), layer: entry(layer), clip: entry(clip), composed: entry(composed) };
-  const scratch: ViewTexture[] = [];
+  const entries = { layer: entry(layer), clip: entry(clip) };
+  const compositionPool = createTransientPool(
+    () => entry(texture(compositionFormat)),
+    (image) => image.texture.destroy()
+  );
   let mask: ViewTexture | undefined;
   let overlay: { image: ViewTexture; settings: TgpuBuffer<d.Vec4f> & UniformFlag; binding: TgpuBindGroup } | undefined;
   const resolves = new Map<number, TgpuBindGroup>();
   return {
     width,
     height,
-    a,
-    b,
-    layer,
-    clip,
     composed,
-    aRender: root.unwrap(a).createView(),
-    bRender: root.unwrap(b).createView(),
-    layerRender: root.unwrap(layer).createView(),
+    layerRender: entries.layer.render,
     composedRender: root.unwrap(composed).createView(),
-    /** Sources of the resolve pass that writes the final ping-pong texture into `composed`. */
-    resolveA: root.createBindGroup(shader.presentLayout, { image: a }),
-    resolveB: root.createBindGroup(shader.presentLayout, { image: b }),
-    /** Composite bindings for the frame's `slot`-th visible layer. Distinct settings buffers let one encoder
-     * hold every layer's composite pass; slots are created on first use and reused by later frames.
-     */
-    composite(slot: number) {
-      const existing = slots[slot];
-      if (existing) {
-        return existing;
-      }
-
-      const settings = root.createBuffer(d.vec4f).$usage('uniform');
-      const created = {
-        settings,
-        fromA: root.createBindGroup(shader.compositeLayout, { base: a, layer, clip, settings }),
-        fromB: root.createBindGroup(shader.compositeLayout, { base: b, layer, clip, settings }),
-        bindings: new Map<string, TgpuBindGroup>()
-      };
-      slots[slot] = created;
-      return created;
-    },
-    /** `a`, `b`, `layer` and `clip` with their render views, for the folder compositor. */
+    /** The current layer and clipping base with their render views. */
     entries,
-    /**
-     * The `index`-th further composition texture, for a folder that composites on its own, made on first use and kept
-     * until the view is destroyed.
-     */
-    scratch(index: number): ViewTexture {
-      while (scratch.length <= index) {
-        scratch.push(entry(texture(compositionFormat)));
-      }
-
-      return scratch[index]!;
-    },
-    /** How many further composition textures `scratch` has made. */
-    scratchCount: () => scratch.length,
+    /** Lends same-size composition textures to the frame graph. */
+    compositionPool,
     /** The rgba8unorm texture a mask's coverage is drawn into before a masked pass reads it; made on first use. */
     mask(): ViewTexture {
       return (mask ??= entry(texture('rgba8unorm')));
@@ -314,7 +270,7 @@ function createViewTextures(root: TgpuRoot, width: number, height: number) {
       pass: 'composite' | 'fade' | 'apply',
       textures: { base?: ViewTexture; source: ViewTexture; clip?: ViewTexture; mask: ViewTexture }
     ) {
-      const target = this.composite(slot);
+      const target = compositeSlot(slot);
       const { base, source, clip, mask } = textures;
       const key = `masked-${pass}|${base?.id}|${source.id}|${clip?.id}|${mask.id}`;
       let binding = target.bindings.get(key);
@@ -350,7 +306,7 @@ function createViewTextures(root: TgpuRoot, width: number, height: number) {
      * `layer` for `fadeFragment` (`fade`). Bindings are cached by slot and textures.
      */
     bindComposite(slot: number, base: ViewTexture, source: ViewTexture, mask: ViewTexture, fade = false) {
-      const target = this.composite(slot);
+      const target = compositeSlot(slot);
       const key = `${fade ? 'fade' : 'composite'}|${base.id}|${source.id}|${mask.id}`;
       let binding = target.bindings.get(key);
       if (!binding) {
@@ -373,14 +329,6 @@ function createViewTextures(root: TgpuRoot, width: number, height: number) {
     },
     /** The resolve pass's binding for the composition texture `image`, which holds the final result. */
     resolveOf(image: ViewTexture) {
-      if (image.texture === a) {
-        return this.resolveA;
-      }
-
-      if (image.texture === b) {
-        return this.resolveB;
-      }
-
       let binding = resolves.get(image.id);
       if (!binding) {
         binding = root.createBindGroup(shader.presentLayout, { image: image.texture });
@@ -391,15 +339,10 @@ function createViewTextures(root: TgpuRoot, width: number, height: number) {
     },
     present: root.createBindGroup(shader.presentLayout, { image: composed }),
     destroy() {
-      a.destroy();
-      b.destroy();
+      compositionPool.destroy();
       layer.destroy();
       clip.destroy();
       composed.destroy();
-      for (const extra of scratch) {
-        extra.texture.destroy();
-      }
-
       mask?.texture.destroy();
       overlay?.image.texture.destroy();
       overlay?.settings.destroy();
@@ -409,6 +352,14 @@ function createViewTextures(root: TgpuRoot, width: number, height: number) {
       }
     }
   };
+
+  /** Gives each encoded pass its own settings buffer and caches its texture bindings across frames. */
+  function compositeSlot(slot: number) {
+    return (slots[slot] ??= {
+      settings: root.createBuffer(d.vec4f).$usage('uniform'),
+      bindings: new Map<string, TgpuBindGroup>()
+    });
+  }
 }
 
 /** Format of the textures layers are blended into. */

@@ -17,9 +17,10 @@ export function createGpuTimer(device: GPUDevice, passCapacity: number, publish:
   let closed = false;
   let sequence = 0;
   let lastSample = 0;
+  let publishedInitial = false;
 
   return {
-    /** Samples CPU time even if the feature is unavailable or the GPU ring is occupied. */
+    /** Publishes CPU-only frames when timestamps are unavailable. A full ring keeps its pending GPU samples. */
     begin(frame: ReturnType<typeof commandBatch>): GraphProfiler & { finish: () => void } {
       const id = ++sequence;
       const timings: PassTiming[] = [];
@@ -58,7 +59,10 @@ export function createGpuTimer(device: GPUDevice, passCapacity: number, publish:
 
       function finish() {
         if (!slot) {
-          post(id, timings);
+          if (!supported) {
+            post(id, timings);
+          }
+
           return;
         }
 
@@ -75,7 +79,8 @@ export function createGpuTimer(device: GPUDevice, passCapacity: number, publish:
         }
 
         // Publish CPU data while waiting for the first GPU sample. Subsequent events can report the latest resolved frame.
-        if (!lastSample) {
+        if (!publishedInitial) {
+          publishedInitial = true;
           publish(timings);
         }
 
@@ -135,8 +140,10 @@ export function createGpuTimer(device: GPUDevice, passCapacity: number, publish:
         post(id, measured);
       })
       .catch(() => {
-        // A rejected map can follow device loss. Pending CPU samples still describe the frame.
-        post(id, timings);
+        // A rejected map can follow device loss. Leave the last resolved sample and its sequence intact.
+        if (!closed && !lastSample) {
+          publish(timings);
+        }
       })
       .finally(() => {
         slot.state = 'idle';

@@ -1,37 +1,41 @@
-/** Ready passes in the same tier run in declaration order. Dependencies always come first. */
-const priority = {
-  'interactive-stroke': 0,
-  'viewport-present': 0,
-  'virtual-page-refine': 1,
-  'overview-lod': 2,
-  thumbnails: 3,
-  readback: 4
-} as const;
-
 /** Rectangle in backing pixels, supplied to passes as their clip. */
 export type RenderClip = { x: number; y: number; width: number; height: number };
 
-/** Persistent textures can be imported or read from a clean frame. Transients are local to one execution. */
+/** An imported or retained value, or a value owned by one graph execution. */
 export type GraphResource<Context> =
-  | { lifetime: 'persistent' }
+  | {
+      lifetime: 'persistent';
+      /** Whether a previous value is usable if the producer does not run. Imports default to valid. */
+      valid?: (context: Context) => boolean;
+    }
   | {
       lifetime: 'transient';
-      /** Releases the frame's reference after encoding. Defer texture destruction until submission.
-       * Must tolerate partial initialization on failure and must not throw.
-       */
-      release?: (context: Context) => void;
+      /** Opens a resource scope before its producer runs. Its cleanup runs after the last use, including on error. */
+      acquire?: (context: Context) => () => void;
     };
 
-/** A pass produces a distinct version of each output. Its damage policy also selects its clipping rectangle. */
+/** Scheduling tier for a ready pass. Dependencies always come first. */
+export type RenderPriority = keyof typeof priority;
+
+/** A pass produces a distinct version of each output. */
 export type GraphPass<Context, Resource extends string> = {
+  /** Name shown in timing samples. */
   name: string;
+  /** Resources that must be available before this pass can run. */
   inputs: readonly Resource[];
+  /** Resources made available to readers after successful execution. */
   outputs: readonly Resource[];
-  priority: keyof typeof priority;
-  /** Damaged passes are skipped on a clean viewport. Viewport passes run with the full backing rectangle. */
+  /** Order among ready passes. Declaration order breaks ties. */
+  priority: RenderPriority;
+  /** Selects the clipping rectangle. A clean frame has only the viewport rectangle. */
   clip: 'damage' | 'viewport';
-  /** Tests a condition discovered by a dependency during execution. Readers must also handle the skipped output. */
+  /** Prunes the pass from clean frames. Independent of the clip setting. */
+  damageOnly?: boolean;
+  /** Tests state discovered during execution. Unavailable outputs also skip their readers. */
   when?: (context: Context) => boolean;
+  /** Allows a frame budget to defer this pass. Its caller must keep pending work for a later execution. */
+  deferrable?: boolean;
+  /** Encodes the pass. The graph keeps its inputs live across any awaits. */
   run: (context: Context, clip: RenderClip) => void | Promise<void>;
 };
 
@@ -55,7 +59,7 @@ export function createRenderGraph<Context, Resource extends string>(
   }
 
   return {
-    /** Plans only passes reachable from the requested outputs. Clean persistent textures stop the traversal. */
+    /** Plans only passes reachable from requested outputs, omitting damage-only passes on clean frames. */
     plan(outputs: readonly Resource[], damaged: boolean) {
       const live = new Set<GraphPass<Context, Resource>>();
       for (const output of outputs) {
@@ -65,7 +69,7 @@ export function createRenderGraph<Context, Resource extends string>(
       const pending = passes
         .filter((pass) => live.has(pass))
         .sort((a, b) => priority[a.priority] - priority[b.priority]);
-      const ordered = [];
+      const ordered: GraphPass<Context, Resource>[] = [];
       while (pending.length) {
         const index = pending.findIndex((pass) =>
           pass.inputs.every((input) => {
@@ -85,69 +89,92 @@ export function createRenderGraph<Context, Resource extends string>(
       const lastUse = new Map<Resource, number>();
       for (const [index, pass] of ordered.entries()) {
         for (const resource of [...pass.inputs, ...pass.outputs]) {
-          lastUse.set(resource, index);
+          if (resources[resource].lifetime === 'transient') {
+            lastUse.set(resource, index);
+          }
         }
       }
 
-      const steps = ordered.map((pass) => ({ pass, releases: [] as ((context: Context) => void)[] }));
+      const steps = ordered.map((pass) => ({ pass, releases: [] as Resource[] }));
       for (const [key, index] of lastUse) {
-        const resource = resources[key];
-        if (resource.lifetime === 'transient' && resource.release) {
-          steps[index]!.releases.push(resource.release);
-        }
+        steps[index]!.releases.push(key);
       }
 
       return {
-        /** Number of logical passes, including ones a dependency may skip at execution time. */
+        /** Maximum number of timed passes in this plan. */
         passCount: steps.length,
-        /** Runs in dependency order. Releases frame-local textures when their final readers finish encoding. */
-        async run(context: Context, viewport: RenderClip, damage: RenderClip | undefined, profiler?: GraphProfiler) {
+        /** Runs in dependency order and closes transient scopes when their final readers finish encoding. */
+        async run(
+          context: Context,
+          viewport: RenderClip,
+          damage: RenderClip | undefined,
+          options?: {
+            profiler?: GraphProfiler;
+            /** Called immediately before a ready, deferrable pass. False leaves its work pending. */
+            admit?: (pass: Pick<GraphPass<Context, Resource>, 'name' | 'priority'>) => boolean;
+          }
+        ) {
           if (damaged !== !!damage) {
             throw new Error('Render damage does not match the compiled graph plan.');
           }
 
-          let index = 0;
+          const produced = new Set<Resource>();
+          const leases = new Map<Resource, () => void>();
           try {
-            for (; index < steps.length; index++) {
-              const { pass, releases } = steps[index]!;
-              if (!pass.when || pass.when(context)) {
-                const end = profiler?.start(pass.name);
+            for (const { pass, releases } of steps) {
+              if (
+                pass.inputs.every(available) &&
+                (!pass.when || pass.when(context)) &&
+                (!pass.deferrable || options?.admit?.(pass) !== false)
+              ) {
+                for (const key of pass.outputs) {
+                  const resource = resources[key];
+                  if (resource.lifetime === 'transient' && resource.acquire) {
+                    leases.set(key, resource.acquire(context));
+                  }
+                }
+
+                const end = options?.profiler?.start(pass.name);
                 try {
-                  const work = pass.run(context, pass.clip === 'damage' ? damage! : viewport);
+                  const work = pass.run(context, pass.clip === 'damage' ? damage ?? viewport : viewport);
                   if (work) {
                     await work;
+                  }
+
+                  for (const output of pass.outputs) {
+                    produced.add(output);
                   }
                 } finally {
                   end?.();
                 }
               }
 
-              for (const release of releases) {
-                release(context);
+              for (const key of releases) {
+                const release = leases.get(key);
+                leases.delete(key);
+                release?.();
               }
             }
           } finally {
-            // A producer can acquire a texture before throwing, even if its reader never runs.
-            for (; index < steps.length; index++) {
-              for (const release of steps[index]!.releases) {
-                release(context);
-              }
+            for (const release of leases.values()) {
+              release();
             }
+          }
+
+          function available(key: Resource) {
+            if (produced.has(key)) {
+              return true;
+            }
+
+            const resource = resources[key];
+            return resource.lifetime === 'persistent' && (resource.valid?.(context) ?? !producers.has(key));
           }
         }
       };
 
       function requireResource(resource: Resource) {
         const producer = producers.get(resource);
-        if (!producer || (producer.clip === 'damage' && !damaged)) {
-          if (resources[resource].lifetime === 'transient') {
-            throw new Error(`No active render pass produces transient resource ${resource}.`);
-          }
-
-          return;
-        }
-
-        if (live.has(producer)) {
+        if (!producer || (producer.damageOnly && !damaged) || live.has(producer)) {
           return;
         }
 
@@ -159,3 +186,68 @@ export function createRenderGraph<Context, Resource extends string>(
     }
   };
 }
+
+/** Pools compatible textures for one target. A released texture may be reused by later commands in queue order. */
+export function createTransientPool<T>(create: () => T, destroy: (resource: T) => void) {
+  const free: T[] = [];
+  let size = 0;
+
+  return {
+    /** Counts allocated textures, including those available for reuse. */
+    size: () => size,
+    /** Opens a scope shared by a producer and its readers. */
+    open() {
+      const inUse = new Set<T>();
+      let peak = 0;
+
+      return {
+        /** Acquires a texture whose previous contents are undefined to the caller. */
+        take() {
+          if (!free.length) {
+            free.push(create());
+            size++;
+          }
+
+          const resource = free.pop()!;
+          inUse.add(resource);
+          peak = Math.max(peak, inUse.size);
+          return resource;
+        },
+        /** Returns a texture after its last encoded reader within the scope. */
+        release(resource: T) {
+          if (inUse.delete(resource)) {
+            free.push(resource);
+          }
+        },
+        /** Highest number of simultaneous leases in this scope. */
+        peak: () => peak,
+        /** Returns all remaining textures after the graph's last reader. */
+        close() {
+          for (const resource of inUse) {
+            free.push(resource);
+          }
+
+          inUse.clear();
+        }
+      };
+    },
+    /** Destroys the pool after all scopes close and their encoded commands are submitted. */
+    destroy() {
+      for (const resource of free) {
+        destroy(resource);
+      }
+
+      free.length = 0;
+      size = 0;
+    }
+  };
+}
+
+const priority = {
+  'interactive-stroke': 0,
+  'viewport-present': 0,
+  'virtual-page-refine': 1,
+  'overview-lod': 2,
+  thumbnails: 3,
+  readback: 4
+} as const;
