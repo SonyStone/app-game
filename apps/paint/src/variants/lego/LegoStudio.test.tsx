@@ -862,7 +862,7 @@ it('disables symmetry until the restored document accepts commands, including af
 
   buttons[0]!.click();
   flush();
-  expect(chooser.value).toBe('mandala');
+  expect(chooser.value).toBe('vertical');
   wiring.handlers!.message({ type: 'error', recoverable: true, message: 'Renderer stopped' });
   flush();
   expect(chooser.disabled).toBe(true);
