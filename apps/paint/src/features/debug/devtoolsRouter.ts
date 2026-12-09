@@ -54,8 +54,8 @@ export type DevtoolsRouterOptions = {
  * A tab produces per-frame diagnostics only while some client reads it. A call routed to a tab starts a lease for its
  * client. The lease is held while that client has any call pending on the tab, then lasts {@link frameDemandLeaseMs}
  * after the last one finishes (answered, timed out, or failed), so a long `paint_replay` keeps its frames. A breadcrumb
- * read of a connected tab renews an existing lease but never starts one, so an agent polling `paint_trace` keeps its
- * frames without a prior call and passive reads create no demand. A detaching client releases every lease at once.
+ * read of a connected tab renews an existing lease but never starts one: an agent that called the tab once keeps its
+ * frames while it polls `paint_trace`, and reads without an earlier call create no demand. A detaching client releases every lease at once.
  * Attaching, listing sessions, and reading a disconnected tab's breadcrumbs create no demand. The tab learns its reader
  * count from `bridge.registered` and `bridge.clients`.
  */
