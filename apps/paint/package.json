@@ -7,7 +7,8 @@
     "dev": "vite --port 3030",
     "build": "vite build",
     "preview": "vite preview --port 4030",
-    "test": "vitest run",
+    "test": "vitest run && node --test scripts/paint-devtools/*.test.mjs",
+    "mcp:devtools": "node scripts/paint-devtools-mcp.mjs",
     "test:e2e": "playwright test",
     "test:browser": "node tests/browser/verifications.browser.mjs",
     "test:performance": "node --test scripts/compare-brush-performance.test.mjs",
@@ -45,6 +46,7 @@
     "@playwright/test": "catalog:",
     "@testing-library/jest-dom": "catalog:",
     "@types/node": "catalog:",
+    "@types/ws": "^8.18.1",
     "@unocss/vite": "catalog:",
     "@webgpu/types": "^0.1.70",
     "fake-indexeddb": "catalog:",
@@ -55,7 +57,8 @@
     "vite-plugin-pwa": "catalog:",
     "vite-plugin-solid": "catalog:",
     "vitest": "catalog:",
-    "workbox-window": "catalog:"
+    "workbox-window": "catalog:",
+    "ws": "^8.20.1"
   },
   "exports": {
     "./native-shell": "./src/features/native-shell/index.ts",
