@@ -34,9 +34,8 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
     /** The latest failure to show, until dismissed or restored; see `SessionNotices`. */
     error,
     setError,
-    /** The hovering or drawing pointer in canvas CSS pixels, while over the canvas. */
+    /** The hovering or drawing pointer in canvas CSS pixels, while over the canvas; canvas input sets it. */
     cursor,
-    setCursor,
     developer,
     library,
     tools,

@@ -165,7 +165,6 @@ export function createSessionTools(options: {
     toggleTool,
     canChangeBrush,
     selectionTool,
-    paintsColor,
     paintsWithBrush,
     supportsSymmetry,
     masksWithBrush,
