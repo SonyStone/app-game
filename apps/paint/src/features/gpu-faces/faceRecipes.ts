@@ -1,8 +1,8 @@
-import { defineSurfaceRecipe } from '@app-game/paint-core/composition/surfaceRecipe';
 import { common, d, std, tgpu, type TgpuBindGroup } from 'typegpu';
+import { defineFaceRecipe } from './defineFaceRecipe';
 
 /** A shaded strip of the selected swatch. Blend constants carry the per-face color without a buffer. */
-const swatch = defineSurfaceRecipe({
+const swatch = defineFaceRecipe({
   id: 'studio.swatch',
   parse(input) {
     const rgb = typeof input === 'string' && /^#[0-9a-f]{6}$/i.test(input) ? parseInt(input.slice(1), 16) : 0;
@@ -33,8 +33,8 @@ const overviewFragment = tgpu.fragmentFn({ in: { uv: d.vec2f }, out: d.vec4f })(
   return d.vec4f(std.add(color.rgb, std.mul(d.vec3f(0.98, 0.974, 0.957), 1 - color.a)), 1);
 });
 
-/** Samples the composed primary viewport, including in-progress brush marks. */
-const overview = defineSurfaceRecipe({
+/** Samples the displayed primary canvas, including in-progress brush marks. */
+const overview = defineFaceRecipe({
   id: 'studio.overview',
   live: true,
   parse: () => undefined,
@@ -46,18 +46,21 @@ const overview = defineSurfaceRecipe({
     });
     const sampler = root.createSampler({ minFilter: 'linear', magFilter: 'linear' });
     const bindings = new WeakMap<GPUTextureView, TgpuBindGroup>();
-    return (_, pass, { composed }) => {
-      if (!composed) {
+    return (_, pass, image) => {
+      if (!image) {
         return;
       }
-      let group = bindings.get(composed);
+
+      let group = bindings.get(image);
       if (!group) {
-        group = root.createBindGroup(imageLayout, { image: composed, sampler });
-        bindings.set(composed, group);
+        group = root.createBindGroup(imageLayout, { image, sampler });
+        bindings.set(image, group);
       }
+
       pipeline.with(pass).with(group).draw(3);
     };
   }
 });
 
-export const studioSurfaces = [swatch, overview];
+/** Face recipes installed by the Studio UI. */
+export const faceRecipes = [swatch, overview];

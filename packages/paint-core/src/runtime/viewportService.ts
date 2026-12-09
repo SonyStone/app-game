@@ -4,7 +4,6 @@ import { defaultCamera, screenToWorld, type Camera } from '../camera';
 import { averageOpaque, defaultColorSample, sampleLayer, type PickedColor } from '../colorSample';
 import { layersInRect, layersInView, type DocumentRect } from '../layersInView';
 import type { CanvasTargetValue } from '../composition/CanvasTarget';
-import type { SurfaceCommand } from '../composition/surfaceRecipe';
 import type { PaintRenderer, PaintStorage } from '../composition/contracts';
 import type { Layer } from '../document';
 import type { StateEvent } from '../protocol';
@@ -97,7 +96,7 @@ export function createViewportService(
     get warming() { return warmup.warming; },
     initialize, setTarget, view, immediateView, draw, scheduleDraw, status, syncBlending,
     setMaskOverlay, setMaskPaint, watchRegions, setDiagnostics, setTelemetry, setDebug, setPixelView, warmGpu: warmup.warmGpu,
-    updateSurface, pickColor, recover, startRenderer,
+    pickColor, recover, startRenderer,
     /** Restores the stored camera during drawing replacement without saving it as navigation input. */
     restoreCamera(next: Camera) { camera = next; },
     /** A new mask shows its overlay as part of the layer change notification. */
@@ -107,7 +106,6 @@ export function createViewportService(
     ...(paintDebugEnabled ? {
       debugFrame: {
         get redraw() { return redraw; },
-        get renderScheduled() { return renderTimer !== undefined; },
         get previous() { return previousFrame; },
         draw: () => {
           redraw = false;
@@ -190,13 +188,6 @@ export function createViewportService(
     pixelView = { smooth: command.smooth, grid: command.grid };
     renderer?.setPixelView(pixelView);
     scheduleDraw();
-  }
-
-  function updateSurface(command: SurfaceCommand<CanvasTargetValue['canvas']>) {
-    if (!lost) {
-      renderer?.updateSurface?.(command);
-      scheduleFrame();
-    }
   }
 
   async function recover() {
@@ -293,7 +284,6 @@ export function createViewportService(
       }
     }
 
-    renderer.drawSurfaces?.(canvas);
     const waitStart = performance.now();
     const timing = deps.frameTiming(renderMs);
     const frameRenderer = renderer;
@@ -321,21 +311,16 @@ export function createViewportService(
 
   function scheduleDraw() {
     redraw = true;
-    scheduleFrame();
-  }
-
-  function scheduleFrame() {
     if (renderTimer !== undefined) {
       return;
     }
+
     renderTimer = setTimeout(() => {
       enqueue(async () => {
         try {
           if (redraw) {
             redraw = false;
             await draw();
-          } else if (!lost) {
-            renderer?.drawSurfaces?.(canvas);
           }
         } finally {
           renderTimer = undefined;
@@ -386,7 +371,6 @@ export function createViewportService(
         ...(paintDebugEnabled && deps.debugEnabled() ? { debugBridge: true } : {}),
         onRefine: scheduleDraw,
         onPaintProgress: deps.getPaintProgress(),
-        onSurfaceError: (error) => failure(error, false, undefined, true),
         onError: failure
       }
     );

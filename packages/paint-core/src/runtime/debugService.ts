@@ -125,7 +125,6 @@ export function createDebugService(
           renderer.readDebugPresented(shownLayers(), viewport.camera, viewport.size, viewport.dpr, probe.rect),
           'the presented pixels'
         );
-        renderer.drawSurfaces?.(viewport.canvas);
         return { kind: probe.kind, pixels: pixelReadout({ x: probe.rect?.x ?? 0, y: probe.rect?.y ?? 0, width, height }, 4, data) };
       }
       case 'layer-pixels': {
@@ -181,8 +180,6 @@ export function createDebugService(
       progress('draw');
       if (frame.redraw) {
         await wait(frame.draw(), 'the frame draw');
-      } else if (frame.renderScheduled) {
-        current.drawSurfaces?.(viewport.canvas);
       }
 
       progress('overview');

@@ -1,6 +1,4 @@
 import { paintDebugEnabled } from '../paintDebugEnabled';
-import type { SurfaceRecipe } from '../composition/surfaceRecipe';
-import { createSurfaces } from './surfaces';
 import type { AbrRasterSettings } from '@app-game/abr-paint/gpu/abrStamps';
 import { createAbrRetouch } from '@app-game/abr-paint/gpu/retouch';
 import { gpuError, type GpuError } from '@app-game/solid-gpu/errors';
@@ -52,10 +50,6 @@ export async function createPaintRenderer(
 
 /** Renderer configuration. Verification-only switches default to the production behavior. */
 export type PaintRendererOptions = {
-  /** Presentation recipes installed in this execution realm, prepared lazily on this renderer's device. */
-  surfaceRecipes?: readonly SurfaceRecipe[];
-  /** A face could not parse its inputs or draw. Other faces and the document can still render. */
-  onSurfaceError?: (error: unknown) => void;
   device?: GPUDevice;
   /** Fixed write extent, including live previews and retouch tools. Omit for infinite drawing. */
   bounds?: PaintBounds;
@@ -332,18 +326,7 @@ async function assemblePaintRenderer(
     targets.invalidate();
   }
 
-  const recomposed = new WeakSet<typeof canvas>();
-  const surfaces = options.surfaceRecipes && resources.keep(
-    createSurfaces(root, options.surfaceRecipes, format, (error) => options.onSurfaceError?.(error))
-  );
   return {
-    updateSurface: surfaces?.update,
-    drawSurfaces(target: typeof canvas) {
-      surfaces?.draw(
-        { composed: targets.get(target)?.view?.composedRender, tile: residency.borrowView },
-        recomposed.delete(target)
-      );
-    },
     /** Captures transient tool paint for a planned renderer replacement, never for document autosave. */
     async snapshotTools() {
       if (stroke.current) {
@@ -643,10 +626,7 @@ async function assemblePaintRenderer(
       }
 
       const view = targets.attach(target);
-      const changed = await composer.render(view, layers, camera, size, dpr, exact);
-      if (surfaces && changed) {
-        recomposed.add(target);
-      }
+      await composer.render(view, layers, camera, size, dpr, exact);
     },
     /** Applies GPU backpressure to the worker frame scheduler, without blocking incoming messages. */
     async submitted() {
@@ -662,13 +642,9 @@ async function assemblePaintRenderer(
 
         let readback: ReturnType<typeof encodeReadback> | undefined;
         try {
-          const changed = await composer.render(target, layers, camera, size, dpr, false, (texture, encoder) => {
+          await composer.render(target, layers, camera, size, dpr, false, (texture, encoder) => {
             readback = encodeReadback(texture, encoder, rect);
           });
-          if (surfaces && changed) {
-            recomposed.add(canvas);
-          }
-
           if (!readback) {
             throw new Error('The renderer is still holding the previous frame while its overview loads.');
           }
