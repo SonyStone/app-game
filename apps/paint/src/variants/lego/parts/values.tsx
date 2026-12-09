@@ -1,6 +1,6 @@
 import { createResizeObserver } from '@solid-primitives/resize-observer';
 import { createMemo, createSignal, For, onSettled, Show } from 'solid-js';
-import { type Hsv, hsvToHex, luminance, wheelToHex } from '../../../features/color';
+import { hsvToHex, luminance, wheelToHex, type Hsv } from '../../../features/color';
 import { dispatchPropertyWrite } from '../../../features/operators';
 import { formatPropertyNumber, paintPropertyDefinitions, type PropertyDescriptor } from '../../../features/properties';
 import { geometricFraction, geometricValue } from '../../../shared/sliderScale';
