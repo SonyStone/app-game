@@ -381,8 +381,13 @@ it('publishes a size the board sets back to the published one while the studioâ€
   const upload = hold(s);
   const edit = s.editor.edit(getBrushSetting('size')!.write(s.editor.latest()!, (size + 30) as never));
   await upload.started;
+  flush();
+  expect(row(s, 'size')).toBe(size + 30);
   expect(await s.operators.dispatch('brush.setSize', { size })).toMatchObject({ status: 'ok' });
   expect(s.editor.latest()!.brush.size).toBe(size);
+  // The brush keeps its values, so only the ledger tells the view the board's write is the size's latest.
+  flush();
+  expect(row(s, 'size')).toBe(size);
 
   upload.ok();
   expect(await edit).toEqual({ status: 'published' });
@@ -450,6 +455,44 @@ it('cancels nothing on a preset chosen in the same turn as Cancel', async () => 
   flush();
   expect(s.tools.preset()).toBe(ribbon);
   expect(s.tools.currentBrush().engine?.id).toBe('ribbon');
+});
+
+it('saves no copy and restores nothing when the preset is reset while Save As waits for the edit', async () => {
+  const s = await start();
+  const checkpoint = s.editor.checkpoint();
+  const count = s.library.presets().length;
+  const upload = hold(s);
+  const edit = change(s, 'abr-scattering-scatter', 150);
+  await upload.started;
+  const saved = s.editor.saveAs('Soft round 2', checkpoint);
+  s.tools.resetPreset(softRound);
+  flush();
+  const reset = s.tools.currentBrush();
+
+  upload.ok();
+  expect(await edit).toEqual({ status: 'ok', value: 'superseded' });
+  expect(await saved).toBe(false);
+  flush();
+  expect(s.library.presets()).toHaveLength(count);
+  expect(s.tools.preset()).toBe(softRound);
+  expect(s.tools.documentEdit(softRound)).toBeUndefined();
+  expect(s.tools.currentBrush()).toBe(reset);
+  expect(s.editor.editError()).toBe('');
+});
+
+it('saves no copy when another preset is chosen in the turn Save As is asked', async () => {
+  const s = await start();
+  const checkpoint = s.editor.checkpoint();
+  const count = s.library.presets().length;
+  const edited = s.tools.documentEdit(softRound);
+  const saved = s.editor.saveAs('Soft round 2', checkpoint);
+  s.tools.selectPreset(ribbon, 'brush');
+  s.tools.selectPreset(softRound, 'brush');
+  expect(await saved).toBe(false);
+  flush();
+  expect(s.library.presets()).toHaveLength(count);
+  expect(s.tools.preset()).toBe(softRound);
+  expect(s.tools.documentEdit(softRound)).toBe(edited);
 });
 
 it('reopens an ABR edit of a round preset with the brush as last published', async () => {
@@ -897,6 +940,15 @@ it(`matches a reference of last writer wins per field over ${runs} seeded runs o
           s.editor.revert(checkpoint);
           reference.revert();
         }
+
+        // What the studio shows after every action: `latest` at once, and on odd seeds the view after a flush, which
+        // the even seeds leave out so the rest of the turn still runs over reactive reads from before it.
+        const context = `seed ${seed}, turn ${turn}, after the action:\n${trace.join('\n')}`;
+        checkShown(s.editor.latest()!, `${context}\nlatest`);
+        if (seed % 2) {
+          flush();
+          checkShown(s.editor.view()!, `${context}\nview`);
+        }
       }
 
       // After the turn: its ABR edits but the current one are overtaken, the current one uploads, and the uploads
@@ -959,28 +1011,37 @@ it(`matches a reference of last writer wins per field over ${runs} seeded runs o
 
     /** The brush, the view and the drawn and shown documents against the reference, field by field. */
     function checkFields(context: string) {
-      const echo = reference.echo();
       const brush = s.tools.brush();
-      const view = s.editor.view()!;
       for (const field of modelFields) {
         const want = read(reference.brush, field);
-        const shown = read(echo.brush, field);
         if (typeof want === 'number') {
           expect(read(brush, field) as number, `${context}\nbrush ${field}`).toBeCloseTo(want, 9);
-          expect(read(view.brush, field) as number, `${context}\nview ${field}`).toBeCloseTo(shown as number, 9);
         } else {
           expect(read(brush, field), `${context}\nbrush ${field}`).toEqual(want);
-          expect(read(view.brush, field), `${context}\nview ${field}`).toEqual(shown);
         }
       }
 
+      checkShown(s.editor.view()!, `${context}\nview`);
       expect(scatterOf(brush), `${context}\ndrawn scatter`).toBe(reference.accepted);
-      if (echo.scatter !== undefined) {
-        expect(view.values.scattering.scatter, `${context}\nshown scatter`).toBe(echo.scatter);
-      }
-
       if (reference.preset === ribbon) {
         expect(brush.engine?.id, context).toBe('ribbon');
+      }
+    }
+
+    /** A document as the studio shows it, `view` or `latest`, against the reference's echo, field by field. */
+    function checkShown(view: NonNullable<ReturnType<Scope['editor']['view']>>, context: string) {
+      const echo = reference.echo();
+      for (const field of modelFields) {
+        const shown = read(echo.brush, field);
+        if (typeof shown === 'number') {
+          expect(read(view.brush, field) as number, `${context} ${field}`).toBeCloseTo(shown, 9);
+        } else {
+          expect(read(view.brush, field), `${context} ${field}`).toEqual(shown);
+        }
+      }
+
+      if (echo.scatter !== undefined) {
+        expect(view.values.scattering.scatter, `${context} scatter`).toBe(echo.scatter);
       }
     }
   }
