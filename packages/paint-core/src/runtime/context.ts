@@ -21,9 +21,11 @@ export type RuntimeContext = {
 /** Monotonic milliseconds and delayed callbacks for the runtime's ordered work. */
 export type RuntimeClock = {
   now: () => number;
-  setTimeout: (callback: () => void, delayMs: number) => ReturnType<typeof globalThis.setTimeout>;
-  clearTimeout: (handle: ReturnType<typeof globalThis.setTimeout> | undefined) => void;
+  setTimeout: (callback: () => void, delayMs: number) => TimerHandle;
+  clearTimeout: (handle: TimerHandle | undefined) => void;
 };
+
+type TimerHandle = number | ReturnType<typeof globalThis.setTimeout>;
 
 /** Resolve host APIs when called so runtimes can use host timer overrides. */
 export const systemClock: RuntimeClock = {
