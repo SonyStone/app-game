@@ -1,7 +1,6 @@
 # SolidGPU Example Sketches
 
-These examples are proposal sketches for the API described in
-[`../DESIGN.md`](../DESIGN.md). They are not implementation files yet.
+These examples are proposal sketches for future `@app-game/solid-gpu` APIs. They are not implementation files yet.
 
 The examples are intentionally split by scale:
 
@@ -15,7 +14,7 @@ The examples are intentionally split by scale:
 - [`06-photoshop-like-app.md`](./06-photoshop-like-app.md): layered image editor
   sketch with documents, tools, compositing, masks, selections, and history
 - [`07-offscreen-worker.md`](./07-offscreen-worker.md): worker-first
-  OffscreenCanvas setup inspired by `packages/paint/offscreen-canvas-paint`
+  OffscreenCanvas setup inspired by `packages/paint-examples/offscreen-canvas-paint`
 
 The goal is to make the proposed usage concrete enough to critique before
 implementation.

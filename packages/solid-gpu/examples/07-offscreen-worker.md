@@ -1,7 +1,7 @@
 # Example 07: OffscreenCanvas Worker
 
 This sketch is inspired by
-`packages/paint/offscreen-canvas-paint/offscreen-canvas-paint.tsx` and
+`packages/paint-examples/offscreen-canvas-paint/offscreen-canvas-paint.tsx` and
 `packages/pixijs-examples/offscreen-canvas.worker.tsx`.
 
 The pattern:

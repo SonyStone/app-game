@@ -21,7 +21,7 @@ pnpm --filter @app-game/paint-lab test:ui   # Classic editor UI smoke test
 pnpm --filter @app-game/paint-lab test:safari # smoke test in the real Safari (WebKit's Metal WebGPU)
 ```
 
-`src/main.tsx` mounts `PaintApp`, the standalone shell that adds PWA installation and build identity to LEGO’s File menu. Importing the editor elsewhere never registers a service worker. Test harnesses are not exported. `tests/browser/harness.html` runs them for `test:browser` (see [Maintenance](docs/maintenance.md#verifying-a-change)); the manual GPU QA page `apps/web/paint-studio-qa.html` (served by `pnpm dev` at the repository root, http://localhost:3120/paint-studio-qa.html) imports the same functions and adds the benchmarks.
+`src/main.tsx` mounts `PaintApp`, the standalone shell that adds PWA installation and build identity to LEGO’s File menu. Importing the editor elsewhere never registers a service worker. Test harnesses are not exported. `tests/browser/harness.html` runs them for `test:browser`; the manual GPU QA page `apps/web/paint-studio-qa.html` (served by `pnpm dev` at the repository root, http://localhost:3120/paint-studio-qa.html) imports the same functions and adds the benchmarks.
 
 ## Feature structure
 
@@ -56,7 +56,7 @@ tests/
   gpu/             Real-GPU renderer checks
   waits.ts         The only waiting primitives harnesses use (events first, bounded polls last)
   performance/     Device brush benchmark (scripts/brush-performance.mjs)
-docs/              Editor behavior, maintenance, engine composition, design QA
+docs/refs/         Visual references (blending modes cheat sheet)
 performance/       Accepted tablet brush baselines
 ```
 
@@ -68,7 +68,7 @@ Unit tests live beside the feature they exercise and cover only app code. Runtim
 - `features/canvas`, `camera`, `selection`, `symmetry`, `layers`, `fill`, `brush`, `abr` and `developer` each provide a factory for their state and components for their UI. `features/session/createPaintShortcuts.ts` is the single keyboard handler.
 - Expected failures are `PaintError` values (`src/shared/errors.ts`) returned as `neverthrow` results. Renderer failures reuse `GpuError`, and cancelled work `AbortedError`, from `@app-game/solid-gpu/errors`. A paused renderer offers **Restore renderer**; a busy editor asks the user to retry.
 
-Each feature folder's `index.ts` lists its public API; the layout imports from the folder, while files inside a feature import each other directly. The drawing runtime (document, tiles, storage, GPU renderer, input and stroke processing) is `@app-game/paint-core`; ABR brush engines are `@app-game/abr-paint`; the navigation puck is `@app-game/navigation-puck`. Older playground drawing experiments remain in `packages/paint` (`@app-game/paint-examples`).
+Each feature folder's `index.ts` lists its public API; the layout imports from the folder, while files inside a feature import each other directly. The drawing runtime (document, tiles, storage, GPU renderer, input and stroke processing) is `@app-game/paint-core`; ABR brush engines are `@app-game/abr-paint`; the navigation puck is `@app-game/navigation-puck`. Older playground drawing experiments remain in `packages/paint-examples` (`@app-game/paint-examples`).
 
 ## Composing the editor
 
@@ -120,8 +120,4 @@ New versions use the [Vite PWA waiting-worker strategy](https://vite-pwa-org.net
 
 ## Documentation
 
-- [Editor](docs/editor.md): features, controls, rendering, storage, virtual pages and their browser checks.
-- [Maintenance](docs/maintenance.md): where to change behavior, error contracts, queue limits and required checks.
-- [Composing the drawing engine](docs/composition.md): `@app-game/paint-core` providers and custom recipes.
-- [Design QA](docs/design-qa.md): layout review screenshots.
 - [Brush performance regression checks](performance/README.md): adaptive LOD contracts, CI checks and the Wacom baseline.
