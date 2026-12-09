@@ -26,6 +26,7 @@ import type { Result } from 'neverthrow';
 import { createEffect, createMemo, createSignal, untrack } from 'solid-js';
 import { createImmediateSignal } from '../../shared/createImmediateSignal';
 import type { PaintError } from '../../shared/errors';
+import { changedBrushFields, createBrushFieldWrites } from './brushFieldWrites';
 
 /**
  * Owns the active tool and the brush settings captured by the next stroke. The brush and the eraser each use a preset
@@ -59,6 +60,11 @@ export function createBrushTools(options: {
   // Commands build on the last written state, so several commands in one event compose.
   const [state, publish, currentState] = createImmediateSignal<ToolState>(documentSlots(initialState()));
   const brush = createMemo(() => toolBrush(state(), state().slot));
+  const writes = createBrushFieldWrites();
+  const [selection, setSelection, currentSelection] = createImmediateSignal<BrushSelection>({
+    preset: selectedPreset(untrack(currentState)),
+    generation: 0
+  });
   /**
    * Each preset's changes but its size, as `asDrawn` shows them; unchanged while only sizes or colors change, so the
    * samples of every preset do not follow each stroke of a slider.
@@ -66,7 +72,16 @@ export function createBrushTools(options: {
   const characters = createMemo(() => withoutSizes(state().changes), {
     equals: (a, b) => JSON.stringify(a) === JSON.stringify(b)
   });
-  const currentBrush = () => toolBrush(currentState(), currentState().slot);
+  let lastBrush: { state: ToolState; brush: Brush } | undefined;
+  /** The brush as last written, one object per tool state. */
+  const currentBrush = () => {
+    const current = currentState();
+    if (lastBrush?.state !== current) {
+      lastBrush = { state: current, brush: toolBrush(current, current.slot) };
+    }
+
+    return lastBrush.brush;
+  };
   /** Changes are saved once the stored state has been read, so the initial state never overwrites it. */
   let persisting = false;
   /** Resolves once the stored state has been applied, or when there was none to apply. */
@@ -85,6 +100,21 @@ export function createBrushTools(options: {
     slot: () => state().slot,
     /** The preset the active brush tool paints with; the brush's preset while the eraser erases with the brush. */
     preset: () => state().slots[presetSlot(state())].preset,
+    /**
+     * `preset` with its selection generation, which grows by one whenever `preset` changes, so that a preset left and
+     * chosen again, even within one turn, is told from one never left. Reactive; see `currentSelection`.
+     */
+    selection,
+    /** `selection` as last written, this turn's changes included; not reactive. */
+    currentSelection,
+    /** `brush` as last written, this turn's changes included; one object until the tool state changes. Not reactive. */
+    currentBrush,
+    /**
+     * The write ledger of `brush`'s fields: every change of a field of the brush, whoever makes it, is recorded under
+     * the preset `preset` names, and the brush studio records its edits there when it makes them; see
+     * `createBrushFieldWrites`.
+     */
+    writes,
     /** Settings of `id` changed on the fly, relative to the saved preset; `undefined` when unchanged. */
     changes: (id: string) => state().changes[id] ?? (documentEdit(id) ? {} : undefined),
     /**
@@ -363,8 +393,27 @@ export function createBrushTools(options: {
     return added;
   }
 
+  /**
+   * Publishes `next`: a change of the selected preset starts a new selection generation, and the fields of the brush it
+   * changes otherwise are recorded as written.
+   */
   function setState(next: ToolState) {
-    publish(documentSlots(next, currentState()));
+    const previous = currentState();
+    const slotted = documentSlots(next, previous);
+    const preset = selectedPreset(slotted);
+    const selected = untrack(currentSelection);
+    if (preset !== selected.preset) {
+      setSelection({ preset, generation: selected.generation + 1 });
+    } else {
+      writes.record(preset, changedBrushFields(currentBrush(), toolBrush(slotted, slotted.slot)));
+    }
+
+    publish(slotted);
+  }
+
+  /** The preset the active brush tool paints with in `current`; see `preset`. */
+  function selectedPreset(current: ToolState) {
+    return current.slots[presetSlot(current)].preset;
   }
 
   /** Keep the resolved brush for stroke start and for older readers of the stored state. */
@@ -650,6 +699,9 @@ export type EraserMode = 'clear' | 'preset';
 
 /** The tool state at one moment, opaque to callers but for the presets each brush tool uses. */
 export type ToolSnapshot = { readonly slots: Readonly<Record<BrushSlot, { readonly preset: string }>> };
+
+/** The preset the brush tools paint with and its selection generation; see the tools' `selection`. */
+export type BrushSelection = { readonly preset: string; readonly generation: number };
 
 const brushSlots: readonly BrushSlot[] = ['brush', 'eraser'];
 

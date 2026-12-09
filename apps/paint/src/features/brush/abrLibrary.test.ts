@@ -200,11 +200,13 @@ it('copies, edits, saves, reloads and round-trips a Photoshop document and relea
   const waiting = new Promise<void>((resolve) => {
     release = resolve;
   });
-  vi.spyOn(s.library, 'assets').mockImplementationOnce(async (p) => {
+  const read = vi.spyOn(s.library, 'assets').mockImplementationOnce(async (p) => {
     await waiting;
     return originalRead(p);
   });
   const slow = update(true, 20);
+  // The first edit reads its images after its turn, and is still reading them when the second is made.
+  await vi.waitFor(() => expect(read).toHaveBeenCalled());
   await update(true, 75);
   release();
   await slow;

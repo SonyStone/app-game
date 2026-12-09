@@ -6,10 +6,10 @@ import { identityPressureCurve, isIdentityPressureCurve, type PressureCurve } fr
 import { defaultPaintSymmetry, type PaintSymmetry } from '@app-game/paint-core/symmetry';
 import { errorMessage } from '@app-game/solid-gpu/errors';
 import { ok } from 'neverthrow';
-import { createMemo, createSignal, type Accessor, type Setter } from 'solid-js';
+import { createMemo, createSignal, untrack, type Accessor, type Setter } from 'solid-js';
 import { vi } from 'vitest';
 import { z } from 'zod';
-import { createBrushSettingsEditor } from '../../features/brush';
+import { createBrushFieldWrites, createBrushSettingsEditor } from '../../features/brush';
 import { createBrushLibrary } from '../../features/brush-library';
 import { createRecentColors } from '../../features/color';
 import { createColorWheelSettings } from '../../features/color-wheel';
@@ -332,8 +332,13 @@ function createBrushEditor(brush: Accessor<Brush>, setBrush: Setter<Brush>) {
   const [edit, setEdit] = createSignal<ReturnType<PaintSession['tools']['documentEdit']>>(undefined, {
     ownedWrite: true
   });
+  const selection = { preset: '', generation: 0 };
   const tools = {
     preset: () => '',
+    selection: () => selection,
+    currentSelection: () => selection,
+    currentBrush: () => untrack(brush),
+    writes: createBrushFieldWrites(),
     documentText: () => edit()?.abrDocument,
     documentEdit: () => edit(),
     setDocumentEdit: (_id: string, abrDocument: string, engine: Brush['engine'], resources: readonly BrushResource[]) =>
