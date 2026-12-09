@@ -138,14 +138,8 @@ export function ZenStudio(props: PaintVariantProps) {
         input={{
           touchGestures: {
             tap(fingers) {
-              if (fingers === 2 && engine.state().canUndo) {
-                session.undo();
-                showFlash('Undo');
-              }
-
-              if (fingers === 3 && engine.state().canRedo) {
-                session.redo();
-                showFlash('Redo');
+              if (session.touchHistory(fingers)) {
+                showFlash(fingers === 2 ? 'Undo' : 'Redo');
               }
             },
             // Touch and hold: the eyedropper follows the finger under a loupe and picks the color where it lifts.

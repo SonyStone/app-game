@@ -197,13 +197,7 @@ export function ProcreateStudio(props: PaintVariantProps) {
         input={{
           touchGestures: {
             tap(fingers) {
-              if (fingers === 2 && engine.state().canUndo) {
-                session.undo();
-              }
-
-              if (fingers === 3 && engine.state().canRedo) {
-                session.redo();
-              }
+              session.touchHistory(fingers);
 
               if (fingers === 4) {
                 setPopover(undefined);

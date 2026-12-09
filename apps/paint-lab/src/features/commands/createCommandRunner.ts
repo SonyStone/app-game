@@ -1,4 +1,5 @@
 import { documentOperations, type OperationOutcome } from '@app-game/paint-core/operations/document';
+import type { LayerAction } from '@app-game/paint-core/operations/layers';
 import type { PaintSymmetry } from '@app-game/paint-core/symmetry';
 import { createMemo, latest } from 'solid-js';
 import { maxBrushSize } from '@app-game/paint/features/brush';
@@ -47,8 +48,9 @@ export function createCommandRunner(options: {
       for (const intent of intents) {
         const revision = latest(engine.state).revision;
         const outcome = runOne(intent);
-        outcomes.push(outcome instanceof Promise ? await outcome : outcome);
-        if (intents.length > 1 && changesLayers(intent)) {
+        const settled = outcome instanceof Promise ? await outcome : outcome;
+        outcomes.push(settled);
+        if (intents.length > 1 && settled.ok && intent.type === 'history' && intent.action === 'redo') {
           await documentChange(revision);
         }
       }
@@ -134,8 +136,8 @@ export function createCommandRunner(options: {
         }
 
         const value = intent.value ?? !layer[intent.flag];
-        edit({ type: 'layer', action: { type: 'update', id: layer.id, patch: { [intent.flag]: value } } });
-        return done(describeIntent({ ...intent, value }, options.context()));
+        return runLayerAction({ type: 'update', id: layer.id, patch: { [intent.flag]: value } },
+          () => done(describeIntent({ ...intent, value }, options.context())), refuse);
       }
       case 'layer-opacity': {
         const layer = layerAt(intent.layer);
@@ -143,18 +145,7 @@ export function createCommandRunner(options: {
           return refuse(missingLayer(intent.layer));
         }
 
-        return Promise.resolve(session.operators.dispatch(
-          documentOperations.opacity.id, { id: layer.id, opacity: intent.value }, { source: 'lab' }
-        )).then((outcome) => {
-          if (!('requestId' in outcome)) {
-            return refuse(outcome.status);
-          }
-
-          const display = outcome.status === 'committed' ? done()
-            : outcome.status === 'noop' ? done(outcome.reason)
-            : refuse(outcome.reason);
-          return { ...display, operations: [outcome] };
-        });
+        return runLayerAction({ type: 'update', id: layer.id, patch: { opacity: intent.value } }, done, refuse);
       }
       case 'layer-blend':
       case 'layer-rename': {
@@ -164,8 +155,7 @@ export function createCommandRunner(options: {
         }
 
         const patch = intent.type === 'layer-blend' ? { blend: intent.blend } : { name: intent.name };
-        edit({ type: 'layer', action: { type: 'update', id: layer.id, patch } });
-        return done();
+        return runLayerAction({ type: 'update', id: layer.id, patch }, done, refuse);
       }
       case 'selection':
         return runSelection(intent.action, done, refuse);
@@ -268,10 +258,9 @@ export function createCommandRunner(options: {
     intent: Extract<Intent, { type: 'layer' }>,
     done: (message?: string) => Outcome,
     refuse: (message: string) => Outcome
-  ): Outcome {
+  ): Outcome | Promise<Outcome> {
     if (intent.action === 'add') {
-      edit({ type: 'layer', action: { type: 'add' } });
-      return done();
+      return runLayerAction({ type: 'add' }, done, refuse);
     }
 
     const layer = layerAt(intent.layer);
@@ -283,26 +272,22 @@ export function createCommandRunner(options: {
     const index = layers.findIndex((candidate) => candidate.id === layer.id);
     switch (intent.action) {
       case 'select':
-        edit({ type: 'layer', action: { type: 'select', id: layer.id } });
-        return done(`Layer ${layer.name}`);
+        return runLayerAction({ type: 'select', id: layer.id }, () => done(`Layer ${layer.name}`), refuse);
       case 'delete':
         if (layers.length < 2) {
           return refuse('The last layer cannot be deleted.');
         }
 
-        edit({ type: 'layer', action: { type: 'delete', id: layer.id } });
-        return done();
+        return runLayerAction({ type: 'delete', id: layer.id }, done, refuse);
       case 'duplicate':
-        edit({ type: 'layer', action: { type: 'duplicate', id: layer.id } });
-        return done();
+        return runLayerAction({ type: 'duplicate', id: layer.id }, done, refuse);
       case 'merge-down': {
         const below = layers[index - 1];
         if (!below || !layer.visible || !below.visible) {
           return refuse(below ? 'Both layers must be visible to merge.' : 'There is no layer below to merge into.');
         }
 
-        edit({ type: 'layer', action: { type: 'merge-down', id: layer.id } });
-        return done();
+        return runLayerAction({ type: 'merge-down', id: layer.id }, done, refuse);
       }
       case 'up':
       case 'down': {
@@ -311,9 +296,26 @@ export function createCommandRunner(options: {
           return refuse(`${layer.name} is already at the ${intent.action === 'up' ? 'top' : 'bottom'}.`);
         }
 
-        edit({ type: 'layer', action: { type: 'move', id: layer.id, direction: intent.action === 'up' ? 1 : -1 } });
-        return done();
+        const direction = intent.action === 'up' ? 1 : -1;
+        return runLayerAction({ type: 'move', id: layer.id, direction }, done, refuse);
       }
+    }
+  }
+
+  /** Waits for the layer operation so a stale target or an engine rejection reaches the palette. */
+  async function runLayerAction(
+    action: LayerAction, done: (message?: string) => Outcome, refuse: (message: string) => Outcome
+  ): Promise<Outcome> {
+    const outcome = await session.operators.dispatch(documentOperations.layer.id, action, { source: 'lab' });
+    if (!('requestId' in outcome)) {
+      return refuse(('message' in outcome && outcome.message) || outcome.status);
+    }
+
+    switch (outcome.status) {
+      case 'committed': return { ...done(), operations: [outcome] };
+      case 'noop': return { ...done(outcome.reason), operations: [outcome] };
+      case 'accepted': return { ...done(`Unconfirmed: ${outcome.reason}`), operations: [outcome] };
+      default: return { ...refuse(outcome.reason), operations: [outcome] };
     }
   }
 
@@ -408,13 +410,13 @@ export function createCommandRunner(options: {
     return done();
   }
 
-  /** The layer with number `index` from 1 at the bottom, or the active layer. */
+  /** Stops at the first Undo that did not commit a history step. */
   async function runUndo(count: number, done: (message?: string) => Outcome, refuse: (message: string) => Outcome) {
     const operations: OperationOutcome[] = [];
     for (let step = 0; step < count; step++) {
       const outcome = await session.operators.dispatch(documentOperations.undo.id, undefined, { source: 'lab' });
       if (!('requestId' in outcome)) {
-        return { ...refuse(outcome.status), operations };
+        return { ...refuse(('message' in outcome && outcome.message) || outcome.status), operations };
       }
 
       operations.push(outcome);
@@ -422,12 +424,16 @@ export function createCommandRunner(options: {
         continue;
       }
 
-      if (outcome.status === 'rolled-back') {
+      if (outcome.status === 'rolled-back' && outcome.canceledModal) {
         return { ...done(outcome.reason), operations };
       }
 
+      if (outcome.status === 'accepted') {
+        return { ...done(`Undo unconfirmed: ${outcome.reason}`), operations };
+      }
+
       if (outcome.status === 'noop' && step > 0) {
-        break;
+        return { ...done(`Undid ${step} ${step === 1 ? 'step' : 'steps'}. ${outcome.reason}`), operations };
       }
 
       return { ...refuse(outcome.reason), operations };
@@ -436,6 +442,7 @@ export function createCommandRunner(options: {
     return { ...done(), operations };
   }
 
+  /** The layer with number `index` from 1 at the bottom, or the active layer. */
   function layerAt(index: number | undefined) {
     const state = latest(engine.state);
     return index === undefined ? state.layers.find((layer) => layer.id === state.activeId) : state.layers[index - 1];
@@ -486,11 +493,6 @@ export function summarize(outcomes: readonly Outcome[], heard?: string): Outcome
   const failed = outcomes.find((outcome) => !outcome.ok);
   const message = (failed ? [failed] : outcomes).map((outcome) => outcome.message).join(' · ');
   return { ok: !failed, message: heard ? `“${heard}” → ${message}` : message };
-}
-
-/** Intents after which the next one may address a different layer, once the engine has applied them. */
-function changesLayers(intent: Intent) {
-  return intent.type === 'layer' || (intent.type === 'history' && intent.action === 'redo');
 }
 
 function missingLayer(index: number | undefined) {
