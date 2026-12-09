@@ -544,6 +544,23 @@ it('rolls a preview back before applying history-source', async () => {
   await stop(paint);
 });
 
+it.each(['undo', 'redo'] as const)('%s with an empty stack still cancels an active stroke', async (type) => {
+  const cancel = vi.fn();
+  const engine: BrushEngine = () => ({ add: async () => {}, preview() {}, cancel, finish: async () => [] });
+  const paint = await start({ engine, debugBridge: true });
+  const { runtime, events, document, waitFor } = paint;
+  runtime.send(beginPixelStroke());
+  runtime.send({ type });
+  runtime.send({ type: 'checkpoint' });
+  await waitFor(() => events.some(({ type: event }) => event === 'checkpointed'));
+  await vi.advanceTimersByTimeAsync(10);
+
+  expect(receiptsFrom(events)).toMatchObject([{ kind: 'stroke', status: 'rolled-back', reason: type }]);
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(document.state().canUndo).toBe(false);
+  await stop(paint);
+});
+
 it('keeps a tile preview open through commands that change nothing', async () => {
   const preview = receiptPreview();
   const paint = await start({ edits: [preview], debugBridge: true });
