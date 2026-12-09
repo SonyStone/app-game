@@ -191,6 +191,7 @@ export function createPaintRuntime(
   try {
     for (const observer of modules.observers ?? []) {
       observers.set(observer.id, observer.open({
+        clock,
         document,
         storage: () => storage.requireStore(),
         idle: () => lifetime.active && !!storage.store && !stroke.drawing && !storage.importing && !selection.editing && !viewport.warming,

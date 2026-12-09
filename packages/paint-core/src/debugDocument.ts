@@ -1,11 +1,10 @@
 import { TILE_SIZE } from './brush';
 import type { LayerTileHashes, PixelReadout, PixelRect } from './debugProtocol';
 import type { DocumentNode } from './document';
-import { tileCoordinates } from './gpu/tileTextures';
 import { maskCoverage } from './layerMask';
 import { toBase64 } from './storage';
 import { documentHash, readLayerTileHashes } from './tileHash';
-import { unpackTile, type TileData } from './tilePixels';
+import { tileCoordinates, unpackTile, type TileData } from './tilePixels';
 
 /** Hashes tree and plane content across sessions. The legacy probe has no active-target input. */
 export async function debugDocumentHash(nodes: readonly DocumentNode[], linear: boolean, read: ReadTile) {

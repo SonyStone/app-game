@@ -92,7 +92,7 @@ export function createSelectionService(
       }
       const pixels = { read: storage.requireStore().read, write: storage.stage };
       const selected =
-        command.action === 'paste' ? clipboard : await captureSelection(target, selection, pixels);
+        command.action === 'paste' ? clipboard : await captureSelection(target, selection, pixels, clock);
       if (!selected) {
         throw new Error('Copy or cut a selection before pasting.');
       }
@@ -116,7 +116,8 @@ export function createSelectionService(
         source: removing ? target : undefined,
         destination,
         offset: command.action === 'move' ? command.offset : undefined,
-        storage: pixels
+        storage: pixels,
+        clock
       });
       await storage.requireStore().flush();
       const addedInfo = added ? { ...properties, id: added.id, name: added.name } : undefined;

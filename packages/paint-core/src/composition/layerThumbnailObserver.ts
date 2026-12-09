@@ -13,8 +13,9 @@ declare module '../protocol' {
 /** Produces layer and mask images between strokes while an editor requests them. */
 export const layerThumbnailObserver = {
   id: 'layer-thumbnails',
-  open({ document, storage, idle, post, onError }) {
+  open({ document, storage, idle, post, onError, clock }) {
     const thumbnails = createLayerThumbnailer({
+      clock,
       layers: () => document.layers,
       masks: () => document.nodes.flatMap((node) => (node.mask ? [node.mask] : [])),
       read: (data) => storage().read(data),

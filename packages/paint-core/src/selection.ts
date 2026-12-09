@@ -2,7 +2,8 @@ import { TILE_SIZE } from './brush';
 import type { Point } from './camera';
 import type { Layer, TileChange } from './document';
 import { tileCoverage, type SelectionMask } from './selectionMask';
-import { packTile, TILE_BYTES, unpackTile, type TileData } from './tilePixels';
+import { systemClock, type RuntimeClock } from './runtime/context';
+import { packTile, tileCoordinates, TILE_BYTES, unpackTile, type TileData } from './tilePixels';
 
 /**
  * Session-only clipboard: the selected pixels, already scaled by the selection's coverage, and the selection they
@@ -20,7 +21,7 @@ export type SelectionStorage = {
  * Stages each result immediately; memory does not grow with the selected area. Failed reads/writes leave the document
  * intact. Throws when the selection holds no pixels of the layer.
  */
-export async function captureSelection(layer: Layer, mask: SelectionMask, storage: SelectionStorage) {
+export async function captureSelection(layer: Layer, mask: SelectionMask, storage: SelectionStorage, clock = systemClock) {
   const candidates = [...layer.tiles]
     .filter(([key]) => mask.outside === 255 || mask.tiles.has(key))
     .sort(([a], [b]) => {
@@ -29,7 +30,7 @@ export async function captureSelection(layer: Layer, mask: SelectionMask, storag
       return ay - by || ax - bx;
     });
   const tiles = new Map<string, TileData>();
-  const yieldWork = workYield();
+  const yieldWork = workYield(clock);
   for (const [key, data] of candidates) {
     const [tx, ty] = tileOrigin(key).map((origin) => origin / TILE_SIZE) as [number, number];
     const coverage = tileCoverage(mask, tx, ty);
@@ -75,8 +76,9 @@ export async function editSelection(options: {
   destination?: Layer;
   offset?: Point;
   storage: SelectionStorage;
+  clock?: RuntimeClock;
 }): Promise<TileChange[]> {
-  const { selection, source, destination, storage } = options;
+  const { selection, source, destination, storage, clock = systemClock } = options;
   const dx = Math.round(options.offset?.x ?? 0),
     dy = Math.round(options.offset?.y ?? 0);
   if (!Number.isSafeInteger(dx) || !Number.isSafeInteger(dy)) throw new Error('Invalid selection offset.');
@@ -99,7 +101,7 @@ export async function editSelection(options: {
           plan(destination, `${tx},${ty}`).inputs.push(key);
     }
   const changes: TileChange[] = [];
-  const yieldWork = workYield();
+  const yieldWork = workYield(clock);
   for (const { layer, key, erase, inputs } of edits.values()) {
     const before = layer.tiles.get(key);
     const pixels = before ? unpackTile(await storage.read(before)).slice() : new Uint8Array(TILE_BYTES);
@@ -152,15 +154,17 @@ export async function editSelection(options: {
 }
 
 function tileOrigin(key: string): [number, number] {
-  const [x, y] = key.split(',').map(Number);
-  return [x! * TILE_SIZE, y! * TILE_SIZE];
+  const [x, y] = tileCoordinates(key);
+  return [x * TILE_SIZE, y * TILE_SIZE];
 }
 /** Yield on elapsed CPU time instead of paying a timer delay for every sparse tile. */
-function workYield() {
-  let deadline = performance.now() + 8;
+function workYield(clock: RuntimeClock) {
+  let deadline = clock.now() + 8;
   return async () => {
-    if (performance.now() < deadline) return;
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
-    deadline = performance.now() + 8;
+    if (clock.now() < deadline) {
+      return;
+    }
+    await new Promise<void>((resolve) => clock.setTimeout(resolve, 0));
+    deadline = clock.now() + 8;
   };
 }
