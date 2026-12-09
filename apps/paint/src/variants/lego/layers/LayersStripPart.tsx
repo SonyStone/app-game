@@ -545,7 +545,7 @@ export function LayersStripPart(props: {
   };
 
   const hasAnyLock = (node: LayerNode) =>
-    node.locks.alpha || node.locks.pixels || node.locks.position || node.locks.all;
+    !!(node.locks?.alpha || node.locks?.pixels || node.locks?.position || node.locks?.all);
 
   return (
     <div class={styles.stripRoot} data-layers-strip="" data-layers-look={props.wide ? 'wide' : 'strip'}>

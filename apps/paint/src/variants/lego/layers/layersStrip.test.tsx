@@ -7,7 +7,7 @@ import { createGrid, defaultCell, GridContext } from '../grid';
 import { partDefinition } from '../parts';
 import { FolderButtonPart, LayerOpenerPart } from './LayerOpenerPart';
 import { LayersStripPart } from './LayersStripPart';
-import { defaultBlendIf, emptyLocks, findNode, psdBlendModes, type LayerNode, type LayersModel } from './layersModel';
+import { defaultBlendIf, findNode, psdBlendModes, type LayerNode, type LayersModel } from './layersModel';
 
 let dispose: (() => void) | undefined;
 
@@ -147,7 +147,7 @@ describe('LayersStripPart', () => {
     )!;
     lockPixelsBtn.click();
     flush();
-    expect(findNode(model.layers(), 'layer-glow')?.locks.pixels).toBe(true);
+    expect(findNode(model.layers(), 'layer-glow')?.locks?.pixels).toBe(true);
     popover.querySelector<HTMLButtonElement>('button')!.click();
     flush();
 
@@ -165,7 +165,7 @@ describe('LayersStripPart', () => {
     flush();
     popover.querySelector<HTMLButtonElement>('[aria-label="This Layer black handle"]')!.click();
     flush();
-    const range = findNode(model.layers(), 'layer-glow')!.blendIf.thisLayer;
+    const range = findNode(model.layers(), 'layer-glow')!.blendIf!.thisLayer;
     expect(range[0]).not.toBe(range[1]);
     expect(popover.querySelector('[aria-label="This Layer black low"]')).not.toBeNull();
     expect(popover.querySelector('[aria-label="This Layer black high"]')).not.toBeNull();
@@ -173,7 +173,7 @@ describe('LayersStripPart', () => {
       .find((btn) => btn.textContent?.trim() === 'Reset')!
       .click();
     flush();
-    expect(findNode(model.layers(), 'layer-glow')!.blendIf.thisLayer).toEqual([0, 0, 255, 255]);
+    expect(findNode(model.layers(), 'layer-glow')!.blendIf!.thisLayer).toEqual([0, 0, 255, 255]);
 
     // 3) Popover follows selection when tapping another tile without closing.
     const curvesTile = document.querySelector<HTMLElement>('[data-layer-tile="layer-curves"]')!;
@@ -432,7 +432,7 @@ function createLayers() {
     blend: 'normal',
     clipping: false,
     reference: false,
-    locks: emptyLocks(),
+    locks: {},
     colorTag: 'none',
     thumb: undefined,
     blendIf: defaultBlendIf()

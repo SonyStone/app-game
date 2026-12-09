@@ -54,12 +54,16 @@ describe('createDocumentLayers', () => {
 
     const [sketch, ink, shadows, flat] = model.layers();
     expect(sketch).toMatchObject({ type: 'raster', visible: false, opacity: 100, blend: 'normal' });
-    expect(ink?.locks.alpha).toBe(true);
+    expect(ink?.locks?.alpha).toBe(true);
     expect(shadows?.clipping).toBe(true);
     expect(flat).toMatchObject({
       clipping: false,
-      locks: { alpha: false, pixels: false, position: false, all: false }
+      locks: { alpha: false }
     });
+    expect(flat?.fill).toBeUndefined();
+    expect(flat?.blendIf).toBeUndefined();
+    expect(flat?.colorTag).toBeUndefined();
+    expect(flat?.reference).toBeUndefined();
     expect(model.layers().every((node) => node.children === undefined && node.mask === undefined)).toBe(true);
   });
 
@@ -76,12 +80,12 @@ describe('createDocumentLayers', () => {
     expect(model.capabilities).toMatchObject({
       locks: ['alpha'],
       clipping: true,
-      fill: false,
-      blendIf: false,
-      colorTags: false,
-      reference: false,
       dropZones: ['before', 'after', 'into', 'clip']
     });
+    expect(model.capabilities.fill).toBeFalsy();
+    expect(model.capabilities.blendIf).toBeFalsy();
+    expect(model.capabilities.colorTags).toBeFalsy();
+    expect(model.capabilities.reference).toBeFalsy();
     // Folders that blend but are no layers otherwise, masks, and several layers selected for grouping and deleting.
     expect(model.groups).toMatchObject({ blendOnly: true });
     expect(model.selection).toBeDefined();

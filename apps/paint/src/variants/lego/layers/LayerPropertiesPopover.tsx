@@ -168,9 +168,9 @@ export function LayerPropertiesPopover(props: {
     capabilities().blendModes.filter((mode) => (layer().type === 'group' ? true : !mode.groupOnly));
   const hasLock = (kind: LayerLockKind) => capabilities().locks.includes(kind);
   /** The Locks page has more than the alpha lock that the quick toggles already carry. */
-  const hasLocksPage = () => capabilities().locks.some((kind) => kind !== 'alpha') || capabilities().reference;
+  const hasLocksPage = () => capabilities().locks.some((kind) => kind !== 'alpha') || !!capabilities().reference;
   const hasQuickToggles = () => hasLock('alpha') || capabilities().clipping || !!model().masks;
-  const hasNavigation = () => hasLocksPage() || capabilities().colorTags || capabilities().blendIf;
+  const hasNavigation = () => hasLocksPage() || !!capabilities().colorTags || !!capabilities().blendIf;
 
   /** Adds a mask, or opens the Mask page of a node that has one; a folder has it too. Nothing without masks. */
   const maskButton = () => (
@@ -198,19 +198,19 @@ export function LayerPropertiesPopover(props: {
 
   const locksSummary = () => {
     const active: string[] = [];
-    if (layer().locks.alpha) {
+    if (layer().locks?.alpha) {
       active.push('Alpha');
     }
 
-    if (layer().locks.pixels) {
+    if (layer().locks?.pixels) {
       active.push('Pixels');
     }
 
-    if (layer().locks.position) {
+    if (layer().locks?.position) {
       active.push('Move');
     }
 
-    if (layer().locks.all) {
+    if (layer().locks?.all) {
       active.push('All');
     }
 
@@ -223,6 +223,10 @@ export function LayerPropertiesPopover(props: {
 
   const blendIfModified = () => {
     const range = layer().blendIf;
+    if (!range) {
+      return false;
+    }
+
     const isDefault = (r: BlendIfRange) => r[0] === 0 && r[1] === 0 && r[2] === 255 && r[3] === 255;
     return !isDefault(range.thisLayer) || !isDefault(range.underlying);
   };
@@ -318,8 +322,8 @@ export function LayerPropertiesPopover(props: {
                 <button
                   type="button"
                   class={styles.fusedBtn}
-                  aria-pressed={layer().locks.alpha ? 'true' : 'false'}
-                  onClick={() => update({ locks: { alpha: !layer().locks.alpha } })}
+                  aria-pressed={layer().locks?.alpha ? 'true' : 'false'}
+                  onClick={() => update({ locks: { alpha: !layer().locks?.alpha } })}
                 >
                   <span aria-hidden="true">α</span>
                   <span>Lock</span>
@@ -548,7 +552,7 @@ export function LayerPropertiesPopover(props: {
           <div class={styles.verticalSliders}>
             <LegoSlider label="Opacity" value={layer().opacity} vertical onChange={(opacity) => update({ opacity })} />
             <Show when={capabilities().fill}>
-              <LegoSlider label="Fill" value={layer().fill} vertical onChange={(fill) => update({ fill })} />
+              <LegoSlider label="Fill" value={layer().fill ?? 100} vertical onChange={(fill) => update({ fill })} />
             </Show>
           </div>
         </div>
@@ -674,8 +678,8 @@ export function LayerPropertiesPopover(props: {
                 <button
                   type="button"
                   class={styles.lightToggleTile}
-                  aria-pressed={layer().locks[toggle.kind] ? 'true' : 'false'}
-                  onClick={() => update({ locks: lockPatch(toggle.kind, !layer().locks[toggle.kind]) })}
+                  aria-pressed={layer().locks?.[toggle.kind] ? 'true' : 'false'}
+                  onClick={() => update({ locks: lockPatch(toggle.kind, !layer().locks?.[toggle.kind]) })}
                 >
                   {toggle.label}
                 </button>
@@ -711,7 +715,7 @@ export function LayerPropertiesPopover(props: {
                   type="button"
                   class={styles.tagDot}
                   aria-label={`Tag ${tag.label}`}
-                  aria-pressed={layer().colorTag === tag.id ? 'true' : 'false'}
+                  aria-pressed={(layer().colorTag ?? 'none') === tag.id ? 'true' : 'false'}
                   data-none={tag.hex === undefined ? '' : undefined}
                   style={tag.hex ? { background: tag.hex } : undefined}
                   onClick={() => update({ colorTag: tag.id })}
@@ -737,13 +741,13 @@ export function LayerPropertiesPopover(props: {
           <p class={styles.popHint}>Tap a handle to split feathering halves; drag any handle across 0–255.</p>
           <BlendIfScale
             title="This Layer"
-            range={layer().blendIf.thisLayer}
-            onChange={(thisLayer) => update({ blendIf: { ...layer().blendIf, thisLayer } })}
+            range={(layer().blendIf ?? defaultBlendIf()).thisLayer}
+            onChange={(thisLayer) => update({ blendIf: { ...(layer().blendIf ?? defaultBlendIf()), thisLayer } })}
           />
           <BlendIfScale
             title="Underlying"
-            range={layer().blendIf.underlying}
-            onChange={(underlying) => update({ blendIf: { ...layer().blendIf, underlying } })}
+            range={(layer().blendIf ?? defaultBlendIf()).underlying}
+            onChange={(underlying) => update({ blendIf: { ...(layer().blendIf ?? defaultBlendIf()), underlying } })}
           />
         </div>
       </Show>

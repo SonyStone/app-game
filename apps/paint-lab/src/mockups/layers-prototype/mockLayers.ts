@@ -1,11 +1,8 @@
 import { createMemo } from 'solid-js';
 import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSignal.ts';
 import {
-  countLayers,
   defaultBlendIf,
-  emptyLocks,
   findNode,
-  findNodeWithParent,
   psdBlendModes,
   type LayerNode,
   type LayerPatch,
@@ -16,8 +13,14 @@ import {
 } from '@app-game/paint/lego/layers-strip';
 import { clamp } from '@app-game/paint/shared/numbers.ts';
 
+type MockLayerNode = Omit<LayerNode, 'blendIf' | 'children'> & {
+  adjustment?: 'curves' | 'levels' | 'hue-sat';
+  blendIf: NonNullable<LayerNode['blendIf']>;
+  children?: readonly MockLayerNode[];
+};
+
 type PrototypeSnapshot = {
-  layers: LayerNode[];
+  layers: MockLayerNode[];
   activeId: string;
   target: 'layer' | 'mask';
   maskOverlay: boolean;
@@ -93,7 +96,7 @@ export function createMockLayers() {
     /** Selects `id` (and optionally switches the paint target between `'layer'` and `'mask'`). */
     select(id: string, nextTarget?: 'layer' | 'mask') {
       commit((current) => {
-        const node = findNode(current.layers, id);
+        const node = findNode(current.layers, id) as MockLayerNode | undefined;
         if (!node) {
           return current;
         }
@@ -130,7 +133,7 @@ export function createMockLayers() {
     /** Adds a new raster layer above the active layer (or at the top of the current group). */
     addLayer() {
       const id = `mock-layer-${nextLayerNumber++}`;
-      const created: LayerNode = {
+      const created: MockLayerNode = {
         id,
         name: `Layer ${nextLayerNumber - 1}`,
         type: 'raster',
@@ -158,7 +161,7 @@ export function createMockLayers() {
     /** Adds a new empty group above the active layer and expands it in wide view. */
     addGroup() {
       const id = `mock-group-${nextGroupNumber++}`;
-      const created: LayerNode = {
+      const created: MockLayerNode = {
         id,
         name: `Group ${nextGroupNumber - 1}`,
         type: 'group',
@@ -188,7 +191,7 @@ export function createMockLayers() {
     /** Duplicates layer `id` (defaults to the active layer) right above itself. */
     duplicate(id = state().activeId) {
       commit((current) => {
-        const node = findNode(current.layers, id);
+        const node = findNode(current.layers, id) as MockLayerNode | undefined;
         if (!node) {
           return current;
         }
@@ -252,7 +255,7 @@ export function createMockLayers() {
       commit((current) => ({
         ...current,
         layers: mapNode(current.layers, id, (node) =>
-          node.type === 'raster' ? { ...node, thumb: thumbEmpty() } : node
+          node.type === 'raster' && !node.adjustment ? { ...node, thumb: thumbEmpty() } : node
         )
       }));
     },
@@ -277,7 +280,7 @@ export function createMockLayers() {
     /** Adds a reveal-all mask to `id` and immediately targets it with Rubylith enabled. */
     addMask(id = state().activeId) {
       commit((current) => {
-        const node = findNode(current.layers, id);
+        const node = findNode(current.layers, id) as MockLayerNode | undefined;
         if (!node || node.mask) {
           return current;
         }
@@ -435,10 +438,10 @@ export function createMockLayers() {
         }
 
         const extracted = flatOrder
-          .map((id) => findNode(current.layers, id))
-          .filter((node): node is LayerNode => node !== undefined);
+          .map((id) => findNode(current.layers, id) as MockLayerNode | undefined)
+          .filter((node): node is MockLayerNode => node !== undefined);
         const stripped = removeNodes(current.layers, topSet);
-        const group: LayerNode = {
+        const group: MockLayerNode = {
           id: groupId,
           name: `Group ${nextGroupNumber - 1}`,
           type: 'group',
@@ -481,8 +484,8 @@ export function createMockLayers() {
       }
 
       commit((current) => {
-        const dragged = findNode(current.layers, dragId);
-        const targetNode = findNode(current.layers, targetId);
+        const dragged = findNode(current.layers, dragId) as MockLayerNode | undefined;
+        const targetNode = findNode(current.layers, targetId) as MockLayerNode | undefined;
         if (!dragged || !targetNode) {
           return current;
         }
@@ -494,7 +497,7 @@ export function createMockLayers() {
 
         const stripped = removeNodes(current.layers, new Set([dragId]));
         if (zone === 'into' && targetNode.type === 'group') {
-          const moved: LayerNode = { ...dragged, clipping: false };
+          const moved: MockLayerNode = { ...dragged, clipping: false };
           return {
             ...current,
             layers: insertIntoParent(stripped, targetId, 0, moved),
@@ -503,14 +506,14 @@ export function createMockLayers() {
         }
 
         if (zone === 'clip') {
-          const moved: LayerNode = { ...dragged, clipping: true };
+          const moved: MockLayerNode = { ...dragged, clipping: true };
           return {
             ...current,
             layers: insertBeside(stripped, targetId, moved, 'before')
           };
         }
 
-        const moved: LayerNode = { ...dragged, clipping: zone === 'before' ? dragged.clipping : false };
+        const moved: MockLayerNode = { ...dragged, clipping: zone === 'before' ? dragged.clipping : false };
         return {
           ...current,
           layers: insertBeside(stripped, targetId, moved, zone === 'after' ? 'after' : 'before')
@@ -702,7 +705,11 @@ function normalizeSnapshot(snapshot: PrototypeSnapshot): PrototypeSnapshot {
   };
 }
 
-function mapNode(nodes: readonly LayerNode[], id: string, transform: (node: LayerNode) => LayerNode): LayerNode[] {
+function mapNode(
+  nodes: readonly MockLayerNode[],
+  id: string,
+  transform: (node: MockLayerNode) => MockLayerNode
+): MockLayerNode[] {
   return nodes.map((node) => {
     if (node.id === id) {
       return transform(node);
@@ -716,18 +723,18 @@ function mapNode(nodes: readonly LayerNode[], id: string, transform: (node: Laye
   });
 }
 
-function removeNodes(nodes: readonly LayerNode[], ids: ReadonlySet<string>): LayerNode[] {
+function removeNodes(nodes: readonly MockLayerNode[], ids: ReadonlySet<string>): MockLayerNode[] {
   return nodes
     .filter((node) => !ids.has(node.id))
     .map((node) => (node.children ? { ...node, children: removeNodes(node.children, ids) } : node));
 }
 
 function insertBeside(
-  nodes: readonly LayerNode[],
+  nodes: readonly MockLayerNode[],
   targetId: string,
-  item: LayerNode,
+  item: MockLayerNode,
   side: 'before' | 'after'
-): LayerNode[] {
+): MockLayerNode[] {
   const index = nodes.findIndex((node) => node.id === targetId);
   if (index >= 0) {
     const at = side === 'before' ? index : index + 1;
@@ -740,11 +747,11 @@ function insertBeside(
 }
 
 function insertIntoParent(
-  nodes: readonly LayerNode[],
+  nodes: readonly MockLayerNode[],
   parentId: string | undefined,
   index: number,
-  item: LayerNode
-): LayerNode[] {
+  item: MockLayerNode
+): MockLayerNode[] {
   if (!parentId) {
     const at = clamp(index, 0, nodes.length);
     return [...nodes.slice(0, at), item, ...nodes.slice(at)];
@@ -758,11 +765,11 @@ function insertIntoParent(
 }
 
 function insertAboveActive(
-  nodes: readonly LayerNode[],
+  nodes: readonly MockLayerNode[],
   activeId: string,
   groupStack: readonly string[],
-  item: LayerNode
-): LayerNode[] {
+  item: MockLayerNode
+): MockLayerNode[] {
   if (findNode(nodes, activeId)) {
     return insertBeside(nodes, activeId, item, 'before');
   }
@@ -770,11 +777,44 @@ function insertAboveActive(
   return insertIntoParent(nodes, groupStack.at(-1), 0, item);
 }
 
-function collectIds(nodes: readonly LayerNode[]): string[] {
+/** Counts every node (layers and groups) in the mock tree. */
+function countLayers(nodes: readonly MockLayerNode[]): number {
+  return nodes.reduce((sum, node) => sum + 1 + (node.children ? countLayers(node.children) : 0), 0);
+}
+
+/** Finds node `id` along with its parent group id, sibling array, and index. */
+function findNodeWithParent(
+  nodes: readonly MockLayerNode[],
+  id: string,
+  parentId?: string
+): { node: MockLayerNode; parentId: string | undefined; siblings: readonly MockLayerNode[]; index: number } | undefined {
+  for (let index = 0; index < nodes.length; index++) {
+    const node = nodes[index]!;
+    if (node.id === id) {
+      return { node, parentId, siblings: nodes, index };
+    }
+
+    if (node.children) {
+      const found = findNodeWithParent(node.children, id, node.id);
+      if (found) {
+        return found;
+      }
+    }
+  }
+
+  return undefined;
+}
+
+/** All PSD lock flags initialized off for seeded and newly created mock layers. */
+function emptyLocks(): NonNullable<LayerNode['locks']> {
+  return { alpha: false, pixels: false, position: false, all: false };
+}
+
+function collectIds(nodes: readonly MockLayerNode[]): string[] {
   return nodes.flatMap((node) => [node.id, ...(node.children ? collectIds(node.children) : [])]);
 }
 
-function hasSelectedAncestor(nodes: readonly LayerNode[], id: string, selected: ReadonlySet<string>): boolean {
+function hasSelectedAncestor(nodes: readonly MockLayerNode[], id: string, selected: ReadonlySet<string>): boolean {
   let located = findNodeWithParent(nodes, id);
   while (located?.parentId) {
     if (selected.has(located.parentId)) {
@@ -787,7 +827,7 @@ function hasSelectedAncestor(nodes: readonly LayerNode[], id: string, selected: 
   return false;
 }
 
-function cloneNode(node: LayerNode, makeId: () => string): LayerNode {
+function cloneNode(node: MockLayerNode, makeId: () => string): MockLayerNode {
   return {
     ...node,
     id: makeId(),
@@ -824,7 +864,7 @@ function initialSnapshot(): PrototypeSnapshot {
       {
         id: 'layer-curves',
         name: 'Curves',
-        type: 'adjustment',
+        type: 'raster',
         adjustment: 'curves',
         visible: true,
         blend: 'normal',

@@ -76,24 +76,24 @@ export type LayersModel = {
 };
 
 /** The layer properties a model keeps and the drop zones a drag may end in. */
-export type LayersCapabilities = {
+type LayersCapabilities = {
   /** The blend modes offered for layers; groups also take the `groupOnly` ones. */
   blendModes: readonly BlendModeInfo[];
   /** The lock kinds offered. */
   locks: readonly LayerLockKind[];
   clipping: boolean;
   /** Fill opacity, which leaves layer effects at full strength. */
-  fill: boolean;
-  blendIf: boolean;
-  colorTags: boolean;
+  fill?: boolean;
+  blendIf?: boolean;
+  colorTags?: boolean;
   /** Marking a layer as the reference that fills and selections read. */
-  reference: boolean;
+  reference?: boolean;
   /** Where a dragged tile may land: above (`before`) or below (`after`) another, into a group, clipped onto a layer. */
   dropZones: readonly ReorderZone[];
 };
 
 /** Folders of layers: drill-in in the narrow strip, an expandable tree in the wide one. */
-export type LayerGroups = {
+type LayerGroups = {
   /**
    * Folders blend but have nothing else a layer has: a blend mode, Pass Through too, and an opacity, and they can be
    * the clipping base of the layers right above them (a clip drop onto a folder), but they have no locks, mask or
@@ -119,7 +119,7 @@ export type LayerGroups = {
 };
 
 /** Layer masks and painting on them, with the red overlay that shows a mask on the canvas. */
-export type LayerMasks = {
+type LayerMasks = {
   /** Whether the brush paints the active layer's pixels or its mask. */
   target: () => 'layer' | 'mask';
   /** The red overlay is shown while painting a mask. */
@@ -146,26 +146,29 @@ export type LayerMasks = {
   canApply?: (id: string) => boolean;
 };
 
-/** One node of the layer tree as the layers UI shows it. Properties a model does not keep hold their defaults. */
+/** One node of the layer tree as the layers UI shows it. Properties a model does not keep may be omitted. */
 export type LayerNode = {
   id: string;
   name: string;
-  type: 'raster' | 'group' | 'adjustment';
-  adjustment?: 'curves' | 'levels' | 'hue-sat';
+  type: 'raster' | 'group';
   visible: boolean;
   blend: PsdBlendMode;
   /** Opacity in percent, `0..100`. */
   opacity: number;
-  /** Fill opacity in percent, `0..100`. */
-  fill: number;
+  /** Fill opacity in percent, `0..100`; omitted by models without `capabilities.fill`. */
+  fill?: number;
   clipping: boolean;
-  reference: boolean;
-  locks: LayerLocks;
-  colorTag: LayerColorTag;
+  /** Reference layer flag for fills and selections; omitted by models without `capabilities.reference`. */
+  reference?: boolean;
+  /** Active locks; omitted or partial when a model supports only a subset of locks. */
+  locks?: Partial<LayerLocks>;
+  /** Optional color tag; omitted by models without `capabilities.colorTags`. */
+  colorTag?: LayerColorTag;
   /** The layer's picture as an image URL; undefined while there is none, as before the engine has made one. */
   thumb: string | undefined;
   mask?: LayerMask;
-  blendIf: {
+  /** Blend If channel ranges; omitted by models without `capabilities.blendIf`. */
+  blendIf?: {
     thisLayer: BlendIfRange;
     underlying: BlendIfRange;
   };
@@ -214,10 +217,10 @@ export type PsdBlendMode =
   | 'luminosity';
 
 /** Semantic groups matching Photoshop's blend mode dropdown. */
-export type BlendModeGroup = 'Normal' | 'Darken' | 'Lighten' | 'Contrast' | 'Inversion' | 'Component';
+type BlendModeGroup = 'Normal' | 'Darken' | 'Lighten' | 'Contrast' | 'Inversion' | 'Component';
 
 /** Metadata for one PSD blend mode: display label, compact strip badge, and group. */
-export type BlendModeInfo = {
+type BlendModeInfo = {
   id: PsdBlendMode;
   label: string;
   short: string;
@@ -272,7 +275,7 @@ export function blendModeInfo(mode: PsdBlendMode): BlendModeInfo {
 }
 
 /** Optional color label on a layer tile. */
-export type LayerColorTag = 'none' | 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'purple' | 'gray';
+type LayerColorTag = 'none' | 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'purple' | 'gray';
 
 export const layerColorTags: readonly { id: LayerColorTag; label: string; hex: string | undefined }[] = [
   { id: 'none', label: 'None', hex: undefined },
@@ -285,9 +288,9 @@ export const layerColorTags: readonly { id: LayerColorTag; label: string; hex: s
   { id: 'gray', label: 'Gray', hex: '#8e939e' }
 ];
 
-/** Returns the swatch hex for `tag`, or `undefined` for `'none'`. */
-export function layerColorHex(tag: LayerColorTag) {
-  return layerColorTags.find((entry) => entry.id === tag)?.hex;
+/** Returns the swatch hex for `tag`, or `undefined` when omitted or `'none'`. */
+export function layerColorHex(tag: LayerColorTag | undefined) {
+  return tag ? layerColorTags.find((entry) => entry.id === tag)?.hex : undefined;
 }
 
 /** Paper layer state pinned at the bottom of the stack. */
@@ -317,7 +320,7 @@ export type LayerLocks = {
 
 export type LayerLockKind = keyof LayerLocks;
 
-export type LayerMask = {
+type LayerMask = {
   /** The mask's picture as an image URL; undefined while there is none, as before the engine has made one. */
   thumb: string | undefined;
   enabled: boolean;
@@ -325,13 +328,8 @@ export type LayerMask = {
   inverted: boolean;
 };
 
-/** Locks all off. */
-export function emptyLocks(): LayerLocks {
-  return { alpha: false, pixels: false, position: false, all: false };
-}
-
 /** Default Blend If ranges: full 0..255 with unsplit paired handles. */
-export function defaultBlendIf(): LayerNode['blendIf'] {
+export function defaultBlendIf(): NonNullable<LayerNode['blendIf']> {
   return {
     thisLayer: [0, 0, 255, 255],
     underlying: [0, 0, 255, 255]
@@ -347,29 +345,6 @@ export function findNode(nodes: readonly LayerNode[], id: string): LayerNode | u
 
     if (node.children) {
       const found = findNode(node.children, id);
-      if (found) {
-        return found;
-      }
-    }
-  }
-
-  return undefined;
-}
-
-/** Finds node `id` along with its parent group id, sibling array, and index. */
-export function findNodeWithParent(
-  nodes: readonly LayerNode[],
-  id: string,
-  parentId?: string
-): { node: LayerNode; parentId: string | undefined; siblings: readonly LayerNode[]; index: number } | undefined {
-  for (let index = 0; index < nodes.length; index++) {
-    const node = nodes[index]!;
-    if (node.id === id) {
-      return { node, parentId, siblings: nodes, index };
-    }
-
-    if (node.children) {
-      const found = findNodeWithParent(node.children, id, node.id);
       if (found) {
         return found;
       }
@@ -413,11 +388,6 @@ export function nodesAtGroupStack(nodes: readonly LayerNode[], stack: readonly s
   }
 
   return { items, currentGroup: breadcrumb.at(-1), breadcrumb };
-}
-
-/** Counts every node (layers and groups) in the tree. */
-export function countLayers(nodes: readonly LayerNode[]): number {
-  return nodes.reduce((sum, node) => sum + 1 + (node.children ? countLayers(node.children) : 0), 0);
 }
 
 /** Whether `node` is effectively visible taking `soloId` into account. */
