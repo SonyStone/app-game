@@ -222,7 +222,7 @@ export function connectPaintDevtools() {
 
   function forwardBreadcrumbs(events: ReturnType<typeof recentPaintBreadcrumbs>) {
     if (registered && events.length && (registered.bufferedAmount ?? 0) < 1024 * 1024) {
-      send(registered, { type: 'tab.breadcrumbs', events });
+      send(registered, { type: 'tab.breadcrumbs', timeOrigin: performance.timeOrigin, events });
     }
   }
 
