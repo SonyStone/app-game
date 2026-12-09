@@ -291,6 +291,12 @@ function definePaintFeatures(options: PaintSessionOptions) {
       }
     }),
     defineFeature({
+      id: 'properties',
+      provides: ['properties'],
+      requires: ['propertyOwners', 'engine'],
+      init: ({ propertyOwners, engine }) => ({ properties: createPaintProperties(propertyOwners, engine) })
+    }),
+    defineFeature({
       id: 'operators',
       provides: ['operators'],
       requires: [
@@ -319,8 +325,8 @@ function definePaintFeatures(options: PaintSessionOptions) {
     defineFeature({
       id: 'debug',
       provides: [],
-      requires: ['trace', 'engine', 'canvas', 'error', 'size', 'tools', 'camera', 'library', 'operators', 'propertyOwners'],
-      init({ trace, engine, canvas, error, size, tools, camera, library, operators, propertyOwners }) {
+      requires: ['trace', 'engine', 'canvas', 'error', 'size', 'tools', 'camera', 'library', 'operators', 'properties'],
+      init({ trace, engine, canvas, error, size, tools, camera, library, operators, properties }) {
         if (trace) {
           operators.observe(trace.recordOperator);
         }
@@ -339,7 +345,7 @@ function definePaintFeatures(options: PaintSessionOptions) {
               return { id, name: library.find(id)?.name, size: brushSize, color };
             },
             operators,
-            properties: createPaintProperties(propertyOwners)
+            properties
           });
         }
       }
@@ -408,6 +414,7 @@ export type SessionOwners = ReturnType<typeof createHostRefs> & ReturnType<typeo
   restoreRenderer: () => void;
   propertyOwners: Pick<SessionOwners, 'tools' | 'camera'> &
     Pick<SessionOwners['documentFeatures'], 'symmetry' | 'canUpdateSymmetry'>;
+  properties: ReturnType<typeof createPaintProperties>;
   operators: OperatorDispatcher<PaintOperatorSession>;
   /** Installs shortcuts and binds browser and native Back for the calling variant. */
   createShortcuts: (variant: {

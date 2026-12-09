@@ -2,9 +2,8 @@ import { createContext, createMemo, createSignal } from 'solid-js';
 import { createBrushSettingsEditor, createOwnBrushes } from '../../features/brush';
 import { type BrushPreset, drawnResources } from '../../features/brush-library';
 import { hexToHsv, hexToWheel, type Hsv, hsvToHex, wheelToHex, type WheelColor } from '../../features/color';
-import { createPaintProperties, type PaintPropertyOwners } from '../../features/properties';
-import { layerPanelServices } from './layerPanelServices';
 import type { PaintSession } from '../../features/session';
+import { layerPanelServices } from './layerPanelServices';
 import { createLegoOperators } from './legoOperators';
 import { deviceCell } from './options';
 import type { WorkspaceControls } from './workspaces';
@@ -51,7 +50,7 @@ export function createLegoServices(
 
   const color = createMemo(() => session.brush().color);
   const background = createMemo(() => session.brush().backgroundColor ?? '#ffffff');
-  const properties = createLegoPropertyServices(session);
+  const properties = legoPropertyServices(session.properties);
   const tool = createMemo(session.tool);
   const preset = createMemo(session.tools.preset);
   const hsv = createMemo<Hsv>((previous) =>
@@ -143,6 +142,7 @@ export function createLegoServices(
     },
     transform: { active: session.transform.active },
     layers: {
+      properties: session.properties,
       wantThumbnails: layers.wantThumbnails,
       thumbnail: layers.thumbnail,
       state: layers.state,
@@ -156,9 +156,8 @@ export function createLegoServices(
   };
 }
 
-/** Adapts the same property bindings for the live board, catalogue and part test fixtures. */
-export function createLegoPropertyServices(owners: PaintPropertyOwners) {
-  const properties = createPaintProperties(owners);
+/** Names the registry handles that LEGO parts use without binding new ones. */
+export function legoPropertyServices(properties: PaintSession['properties']) {
   return {
     brush: { size: properties.get('brush.size'), opacity: properties.get('brush.opacity') },
     symmetry: { mode: properties.get('symmetry.mode') },

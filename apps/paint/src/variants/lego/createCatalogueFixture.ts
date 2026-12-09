@@ -18,12 +18,13 @@ import {
   createPaintOperators,
   type PaintOperatorSession
 } from '../../features/operators';
+import { createPaintProperties } from '../../features/properties';
 import type { PaintSession } from '../../features/session';
 import { createSymmetry } from '../../features/symmetry';
 import { engineError, type PaintError } from '../../shared/errors';
 import { fourLayers, seededDocument } from '../../shared/seededLayers';
 import { createLegoOperators } from './legoOperators';
-import { createLegoPropertyServices, type LegoServices } from './LegoServices';
+import { legoPropertyServices, type LegoServices } from './LegoServices';
 import { deviceCell } from './options';
 
 /** One in-memory catalogue scope, shared by all specimens. Uses real brush tools; never reads or writes user storage. */
@@ -177,7 +178,8 @@ export function createCatalogueFixture() {
     })
   );
 
-  const properties = createLegoPropertyServices(fakeSession);
+  const propertyRegistry = createPaintProperties(fakeSession, { state });
+  const properties = legoPropertyServices(propertyRegistry);
   const services: LegoServices = {
     operators,
     brushEditor: createBrushSettingsEditor({
@@ -242,6 +244,7 @@ export function createCatalogueFixture() {
     },
     transform: { active: () => false },
     layers: {
+      properties: propertyRegistry,
       wantThumbnails: () => () => {},
       thumbnail: () => undefined,
       state,

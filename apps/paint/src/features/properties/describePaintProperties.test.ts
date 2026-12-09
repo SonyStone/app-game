@@ -47,7 +47,7 @@ it('agrees with the live registry on keys, schemas, scopes and policies', () => 
         camera: { camera: defaultCamera },
         symmetry: { symmetry: defaultPaintSymmetry, setMode: vi.fn(() => true) },
         canUpdateSymmetry: () => true
-      });
+      }, { state: () => ({ nodes: [] }) });
       const live = properties.describe();
       const facts = describePaintProperties();
 

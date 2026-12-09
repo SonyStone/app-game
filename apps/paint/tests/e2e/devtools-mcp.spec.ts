@@ -1,9 +1,10 @@
 import type { RenderGraphSnapshot } from '@app-game/paint-core/testing/gpu/renderGraph';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { WebSocket } from 'ws';
 import { paintDevtoolsSocketPath } from '../../src/features/debug/devtoolsPath';
 import type { PaintBreadcrumb } from '../../src/features/debug/paintBreadcrumbSchema';
@@ -127,6 +128,63 @@ test('MCP server drives the live editor through the dev bridge', async ({ paint,
 
     const trace = await mcp.call<{ commands: unknown[] }>('paint_trace', {});
     expect(trace.commands).toEqual(expect.any(Array));
+    await paint.assertNoUnexpectedErrors();
+  } finally {
+    await mcp.close();
+  }
+});
+
+test('MCP lists the introspected operators and round-trips live properties through their setters', async ({ paint, baseURL }) => {
+  await paint.goto();
+  const mcp = await connectMcp(baseURL);
+  try {
+    const introspect = fileURLToPath(new URL('../../scripts/paint-introspect.mjs', import.meta.url));
+    const { stdout } = await promisify(execFile)(process.execPath, [introspect, '--section=operators'], { timeout: 60_000 });
+    const { operators: definitions } = JSON.parse(stdout) as { operators: { id: string }[] };
+    const operators = await mcp.call<ReturnType<PaintDebugApi['listOperators']>>('paint_list_operators');
+    expect(operators.map(({ id }) => id)).toEqual(definitions.map(({ id }) => id));
+
+    await mcp.call('paint_dispatch', { id: 'layer.action', params: { type: 'add' } });
+    const { activeId: layerId } = await mcp.call<PaintDebugState>('paint_wait_settled');
+    const key = `layer[${layerId}].opacity`;
+    const list = (filter: NonNullable<Parameters<PaintDebugApi['listProperties']>[0]>) =>
+      mcp.call<ReturnType<PaintDebugApi['listProperties']>>('paint_properties', filter);
+    const layer = await list({ layerId });
+    expect(layer).toHaveLength(6);
+    expect(layer).toEqual(expect.arrayContaining([expect.objectContaining({ key, value: 1, writeOperator: 'layer.action' })]));
+    expect(await list({ layerId, keys: ['brush.size', key] })).toEqual([layer.find((entry) => entry.key === key)]);
+
+    expect(await mcp.toolResult('paint_set_property', { key, value: -1 })).toMatchObject({
+      isError: true, value: { status: 'invalid-params', id: 'layer.action' }
+    });
+    expect(await mcp.toolResult('paint_set_property', { key: 'view.zoom', value: 2 })).toMatchObject({
+      isError: true, value: { status: 'disabled', id: 'view.zoom' }
+    });
+    expect(await mcp.call('paint_set_property', { key: 'brush.size', value: 37 })).toMatchObject({ status: 'ok' });
+    expect(await mcp.call('paint_set_property', { key, value: 0.437 })).toMatchObject({ status: 'ok' });
+    await mcp.call('paint_wait_settled');
+    expect(await list({ keys: ['brush.size', key] })).toMatchObject([
+      { key: 'brush.size', value: 37 }, { key, value: 0.437, scope: { kind: 'layerId', layerId } }
+    ]);
+
+    expect(await mcp.call('paint_set_property', { key, value: 0.437 })).toEqual({ status: 'ok' });
+    const trace = await mcp.call<PaintTrace>('paint_trace');
+    expect(trace.operators.filter(({ id, params }) => id === 'layer.action' && (params as { type?: string })?.type === 'update'))
+      .toMatchObject([{ id: 'layer.action', source: 'debug', status: 'ok', params: { type: 'update', id: layerId, patch: { opacity: 0.437 } } }]);
+    expect(trace.operators).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'brush.setSize', source: 'debug', status: 'ok', params: { size: 37 } })
+    ]));
+
+    await mcp.call('paint_dispatch', { id: 'history.undo' });
+    await mcp.call('paint_wait_settled');
+    expect(await list({ keys: [key] })).toMatchObject([{ key, value: 1 }]);
+    await mcp.call('paint_dispatch', { id: 'layer.action', params: { type: 'delete', id: layerId } });
+    await mcp.call('paint_wait_settled');
+    expect(await list({ layerId })).toEqual([]);
+    expect(await list({ keys: [key] })).toEqual([]);
+    expect(await mcp.toolResult('paint_set_property', { key, value: 0.5 })).toMatchObject({
+      isError: true, value: { status: 'invalid-params', id: key }
+    });
     await paint.assertNoUnexpectedErrors();
   } finally {
     await mcp.close();

@@ -19,7 +19,7 @@ import type { PaintError } from '../../shared/errors';
 import type { PaintTool } from '../brush';
 import type { ExecutionMode, PaintEngine } from '../engine';
 import type { DispatchResult, OperatorDescriptor, OperatorDispatcher } from '../operators';
-import type { createPaintProperties } from '../properties';
+import type { createPaintProperties, PaintPropertyFilter } from '../properties';
 import type { InputRecording } from '../recording';
 import { dispatchRecording } from './dispatchRecording';
 import type { createPaintTrace, PaintTrace, PaintTraceError } from './paintTrace';
@@ -84,10 +84,12 @@ export type PaintDebugApi = {
   /** Lists all registered operators (session and host-extended) with live enabled flags. */
   listOperators(): OperatorDescriptor[];
   /**
-   * Lists the session's properties with their current values, schemas and write policies, then the keyed templates
-   * such as `layer[id].opacity`, which carry no value.
+   * Lists live session properties and keyed templates by default. Select a layer ID or concrete keys for live
+   * layer values.
    */
-  listProperties(): ReturnType<ReturnType<typeof createPaintProperties>['describe']>;
+  listProperties(filter?: PaintPropertyFilter): ReturnType<ReturnType<typeof createPaintProperties>['describe']>;
+  /** Dispatches the property's setter operator. Writes that change nothing produce no operator call. */
+  setProperty(key: string, value: unknown): Promise<PaintDebugDispatchResult>;
   /** Dispatches an operator by id with optional params and resolves to its cloneable outcome. */
   dispatch(id: string, params?: unknown): Promise<PaintDebugDispatchResult>;
 };
@@ -174,7 +176,7 @@ export function installPaintDebug(
     error: () => PaintError | undefined;
     operators: Pick<OperatorDispatcher<never>, 'list' | 'dispatch'>;
     /** Session registry used for property descriptors and brush opacity in snapshots. */
-    properties?: Pick<ReturnType<typeof createPaintProperties>, 'describe' | 'get'>;
+    properties?: Pick<ReturnType<typeof createPaintProperties>, 'describe' | 'get' | 'prepareWrite'>;
   }
 ) {
   const { engine, properties } = session;
@@ -281,12 +283,12 @@ export function installPaintDebug(
     },
     executionMode: () => untrack(engine.mode),
     listOperators: () => structuredClone(untrack(() => session.operators.list())),
-    listProperties() {
-      if (!properties) {
-        throw new Error('The Paint property registry is not installed.');
-      }
-
-      return structuredClone(untrack(properties.describe));
+    listProperties(filter) {
+      return structuredClone(untrack(() => propertyRegistry().describe(filter)));
+    },
+    async setProperty(key, value) {
+      const write = untrack(() => propertyRegistry().prepareWrite(key, value));
+      return write.status === 'dispatch' ? api.dispatch(write.id, write.params) : write;
     },
     async dispatch(id, params) {
       const outcome = await untrack(() => session.operators.dispatch(id, params, { source: 'debug' }));
@@ -309,6 +311,14 @@ export function installPaintDebug(
       delete window.__paintDebug;
     }
   });
+
+  function propertyRegistry() {
+    if (!properties) {
+      throw new Error('The Paint property registry is not installed.');
+    }
+
+    return properties;
+  }
 
   function enableTelemetry() {
     lifetime.signal.throwIfAborted();
