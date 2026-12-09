@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
+import { maxBridgeTimeoutMs } from '../../../scripts/paint-devtools/limits.mjs';
 import type { PaintDebugApi } from './paintDebug';
 import { answerDevtoolsCall } from './devtoolsConnector';
 import { paintDevtoolsSocketPath } from './devtoolsPath';
@@ -128,6 +129,35 @@ it('fails in-flight calls when the tab disconnects or reconnects', () => {
   expect(client.sent.at(-1)).toMatchObject({ id: '4', ok: false, code: 'no-tab' });
   router.disconnect(client);
   router.disconnect(client);
+});
+
+it('caps call timeouts at the shared bridge limit', () => {
+  const { router, timers } = manualRouter();
+  const tab = peer();
+  const client = peer();
+  router.receive(tab, hello('tab-a', 'http://a', 'A'));
+  router.receive(client, JSON.stringify({ type: 'client.hello' }));
+  router.receive(client, JSON.stringify({
+    type: 'client.call', id: '1', method: 'getState', timeoutMs: maxBridgeTimeoutMs + 50_000
+  }));
+  expect(timers.at(-1)?.ms).toBe(maxBridgeTimeoutMs);
+});
+
+it('keeps an upgrade role from becoming the other role', () => {
+  const { router } = manualRouter();
+  const tab = peer();
+  const client = peer();
+  router.bind(tab, 'tab');
+  router.bind(client, 'client');
+  router.receive(tab, JSON.stringify({ type: 'client.hello' }));
+  expect(tab.sent.at(-1)).toMatchObject({ type: 'bridge.error' });
+  router.receive(client, JSON.stringify({ type: 'tab.hello', sessionId: 'x', url: 'http://a', title: 'A' }));
+  expect(client.sent.at(-1)).toMatchObject({ type: 'bridge.error' });
+
+  router.receive(tab, hello('tab-a', 'http://a', 'A'));
+  router.receive(client, JSON.stringify({ type: 'client.hello' }));
+  router.receive(client, callMessage('1', 'getState'));
+  expect(tab.sent.at(-1)).toMatchObject({ type: 'bridge.call', method: 'getState' });
 });
 
 it('reports a missing session and a call that arrives before hello', () => {

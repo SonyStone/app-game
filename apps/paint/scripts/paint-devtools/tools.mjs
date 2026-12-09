@@ -1,4 +1,12 @@
 import { z } from 'zod';
+import {
+  encodedPixelBytes,
+  maxEditorTimeoutMs,
+  maxPayloadBytes,
+  pixelFrameOverheadBytes,
+  pixelRectFits,
+  toolGraceMs
+} from './limits.mjs';
 
 /**
  * @typedef {(method: string, args?: unknown[], timeoutMs?: number) => Promise<unknown>} ToolInvoke
@@ -6,10 +14,24 @@ import { z } from 'zod';
  *   name: string,
  *   description: string,
  *   inputSchema: Record<string, unknown>,
+ *   schema: import('zod').ZodType,
  *   timeoutMs: (args: Record<string, unknown>) => number,
  *   run: (args: Record<string, unknown>, invoke: ToolInvoke) => Promise<unknown>
  * }} DevtoolsTool
  */
+
+/** Operator outcome that the editor completed without doing the work. Preserved on `isError` results. */
+export class DevtoolsOperatorError extends Error {
+  /**
+   * @param {Record<string, unknown>} outcome
+   */
+  constructor(outcome) {
+    const message = typeof outcome.message === 'string' ? outcome.message : String(outcome.status ?? 'failed');
+    super(message);
+    this.name = 'DevtoolsOperatorError';
+    this.outcome = outcome;
+  }
+}
 
 const defaultTimeoutMs = 30_000;
 
@@ -54,29 +76,37 @@ export const devtoolsTools = [
       id: z.string().min(1).describe('Operator id, for example "history.undo" or "tool.choose".'),
       params: z.unknown().optional().describe('Argument object for the operator. Omit it when the operator takes none.')
     }),
-    (args, invoke) => invoke('dispatch', args.params === undefined ? [args.id] : [args.id, args.params])
+    async (args, invoke) => {
+      const outcome = await invoke('dispatch', args.params === undefined ? [args.id] : [args.id, args.params]);
+
+      if (failedOperator(outcome)) {
+        throw new DevtoolsOperatorError(/** @type {Record<string, unknown>} */ (outcome));
+      }
+
+      return outcome;
+    }
   ),
   tool(
     'paint_wait_settled',
     'Waits until rendering and, by default, the IndexedDB checkpoint have caught up. Returns the editor snapshot.',
     z.strictObject({
       persisted: z.boolean().optional().describe('When true, the checkpoint must finish. Defaults to true.'),
-      timeoutMs: z.number().positive().finite().max(2_147_483_647).optional()
-        .describe('How long the editor may take, in milliseconds. Defaults to 30000.')
+      timeoutMs: z.number().positive().finite().max(maxEditorTimeoutMs).optional()
+        .describe(`How long the editor may take, in milliseconds. Defaults to 30000. The maximum is ${maxEditorTimeoutMs}, so the bridge timeout and both grace periods stay inside the shared cap.`)
     }),
     (args, invoke) => {
       const options = {};
+      const editorTimeout = editorTimeoutMs(args.timeoutMs);
 
       if (args.persisted !== undefined) {
         options.persisted = args.persisted;
       }
 
       if (args.timeoutMs !== undefined) {
-        options.timeoutMs = args.timeoutMs;
+        options.timeoutMs = editorTimeout;
       }
 
-      const timeoutMs = (typeof args.timeoutMs === 'number' ? args.timeoutMs : defaultTimeoutMs) + 5_000;
-      return invoke('waitSettled', Object.keys(options).length ? [options] : [], timeoutMs);
+      return invoke('waitSettled', Object.keys(options).length ? [options] : [], editorTimeout + toolGraceMs);
     }
   ),
   tool(
@@ -88,19 +118,10 @@ export const devtoolsTools = [
   tool(
     'paint_read_pixels',
     'Reads pixels from the presented canvas, including paper, or from one layer in document coordinates.',
-    z.discriminatedUnion('source', [
-      z.strictObject({
-        source: z.literal('presented').describe('The canvas, including paper and overlays.'),
-        rect: rect.optional()
-      }),
-      z.strictObject({
-        source: z.literal('layer').describe('Stored layer pixels or a mask, in document coordinates.'),
-        layerId: z.string().min(1).describe('Raster layer or mask owner id.'),
-        rect: rect.optional(),
-        target: z.enum(['pixels', 'mask']).optional().describe('Defaults to pixels.')
-      })
-    ]),
+    readPixelsSchema(),
     (args, invoke) => {
+      assertPixelRect(args);
+
       if (args.source === 'presented') {
         return invoke('readPresentedPixels', args.rect === undefined ? [] : [args.rect]);
       }
@@ -180,6 +201,70 @@ function tool(name, description, schema, run) {
     run,
     timeoutMs: () => defaultTimeoutMs
   };
+}
+
+/** Object schema. Source-specific requirements stay in the refinement so the MCP root stays `type: object`. */
+function readPixelsSchema() {
+  return z.strictObject({
+    source: z.enum(['presented', 'layer']).describe('presented reads the canvas, including paper. layer reads stored pixels or a mask.'),
+    layerId: z.string().min(1).optional().describe('Raster layer or mask owner id. Required when source is layer.'),
+    rect: rect.optional(),
+    target: z.enum(['pixels', 'mask']).optional().describe('layer only. Defaults to pixels.')
+  }).superRefine((value, ctx) => {
+    if (value.source === 'layer' && value.layerId === undefined) {
+      ctx.addIssue({ code: 'custom', path: ['layerId'], message: 'layerId is required when source is layer.' });
+    }
+
+    if (value.source === 'presented' && value.layerId !== undefined) {
+      ctx.addIssue({ code: 'custom', path: ['layerId'], message: 'layerId is only valid when source is layer.' });
+    }
+
+    if (value.source === 'presented' && value.target !== undefined) {
+      ctx.addIssue({ code: 'custom', path: ['target'], message: 'target is only valid when source is layer.' });
+    }
+  });
+}
+
+/** @param {unknown} value */
+function failedOperator(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || !('status' in value)) {
+    return false;
+  }
+
+  return value.status === 'unknown-operator'
+    || value.status === 'invalid-params'
+    || value.status === 'disabled'
+    || value.status === 'failed';
+}
+
+/** @param {unknown} value */
+function editorTimeoutMs(value) {
+  const requested = typeof value === 'number' ? value : defaultTimeoutMs;
+  return Math.min(Math.max(1, requested), maxEditorTimeoutMs);
+}
+
+/** @param {Record<string, unknown>} args */
+function assertPixelRect(args) {
+  const rect = args.rect;
+
+  if (!rect || typeof rect !== 'object') {
+    return;
+  }
+
+  const width = 'width' in rect ? rect.width : undefined;
+  const height = 'height' in rect ? rect.height : undefined;
+  const channels = args.source === 'layer' && args.target === 'mask' ? 1 : 4;
+
+  if (typeof width !== 'number' || typeof height !== 'number' || pixelRectFits(width, height, channels)) {
+    return;
+  }
+
+  const encoded = encodedPixelBytes(width, height, channels);
+  const budget = maxPayloadBytes - pixelFrameOverheadBytes;
+  const size = Number.isFinite(encoded) ? String(encoded) : 'too many';
+  throw new Error(
+    `paint_read_pixels rect ${width}×${height} encodes to about ${size} bytes, above the ${budget}-byte budget. Request a smaller rect.`
+  );
 }
 
 /** @param {import('zod').ZodType} schema */

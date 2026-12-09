@@ -51,21 +51,9 @@ export function createFrameDecoder() {
         return null;
       }
 
-      const first = buffer[0];
+      const header = headerNameMatch(buffer);
 
-      if (first === 0x7b) {
-        const newline = buffer.indexOf(0x0a);
-
-        if (newline < 0) {
-          return null;
-        }
-
-        const text = buffer.subarray(0, newline).toString('utf8').replace(/\r$/, '');
-        buffer = buffer.subarray(newline + 1);
-        return { framing: 'ndjson', text };
-      }
-
-      if (first === 0x43 || first === 0x63) {
+      if (header === 'exact') {
         return takeContentLength();
       }
 
@@ -75,15 +63,24 @@ export function createFrameDecoder() {
         return null;
       }
 
-      const text = buffer.subarray(0, newline).toString('utf8').trim();
-      buffer = buffer.subarray(newline + 1);
-
-      if (text) {
-        return { framing: 'ndjson', text };
-      }
+      // A finished line that never became "Content-Length:" is NDJSON, including
+      // one that starts with "C" and ends with CRLF.
+      return takeLine(newline);
     }
 
     return null;
+  }
+
+  /** @returns {DevtoolsFrame | null} */
+  function takeLine(newline) {
+    const text = buffer.subarray(0, newline).toString('utf8').replace(/\r$/, '').trim();
+    buffer = buffer.subarray(newline + 1);
+
+    if (!text) {
+      return take();
+    }
+
+    return { framing: 'ndjson', text };
   }
 
   /** @returns {DevtoolsFrame | null} */
@@ -91,16 +88,10 @@ export function createFrameDecoder() {
     const separator = buffer.indexOf('\r\n\r\n');
     const newline = buffer.indexOf(0x0a);
 
-    // A plain line that happens to start with "C" is newline-delimited JSON, not a header.
+    // The header name matched, but this line uses LF only. Treat it as NDJSON
+    // so a malformed line cannot wait forever for a blank CRLF line.
     if (newline >= 0 && (separator < 0 || newline < separator) && !buffer.subarray(0, newline).includes(0x0d)) {
-      const text = buffer.subarray(0, newline).toString('utf8').trim();
-      buffer = buffer.subarray(newline + 1);
-
-      if (!text) {
-        return take();
-      }
-
-      return { framing: 'ndjson', text };
+      return takeLine(newline);
     }
 
     if (separator < 0) {
@@ -149,4 +140,31 @@ export function encodeFrame(message, framing) {
   }
 
   return `${json}\n`;
+}
+
+const contentLengthHeader = 'content-length:';
+
+/**
+ * `exact` once the full header name is in the buffer. `prefix` while the bytes
+ * so far could still grow into that name. Anything else is an NDJSON line.
+ *
+ * @param {Buffer} buffer
+ * @returns {'exact' | 'prefix' | 'none'}
+ */
+function headerNameMatch(buffer) {
+  const length = contentLengthHeader.length;
+  const available = Math.min(buffer.length, length);
+
+  for (let index = 0; index < available; index += 1) {
+    if (lowerByte(buffer[index]) !== contentLengthHeader.charCodeAt(index)) {
+      return 'none';
+    }
+  }
+
+  return available === length ? 'exact' : 'prefix';
+}
+
+/** @param {number} byte */
+function lowerByte(byte) {
+  return byte >= 0x41 && byte <= 0x5a ? byte + 0x20 : byte;
 }

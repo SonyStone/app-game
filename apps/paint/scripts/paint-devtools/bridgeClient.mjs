@@ -1,3 +1,7 @@
+import { WebSocket as TransportWebSocket } from 'ws';
+import { readDevtoolsToken } from './credential.mjs';
+import { clientTimerDelay, devtoolsClientProtocolPrefix, maxPayloadBytes } from './limits.mjs';
+
 /** Must match `paintDevtoolsSocketPath` in src/features/debug/devtoolsPath.ts. */
 export const paintDevtoolsSocketPath = '/__paint_devtools_ws';
 
@@ -29,12 +33,15 @@ export function devtoolsWebSocketUrl(pageUrl) {
  *
  * @param {{
  *   url: string,
+ *   token?: string,
+ *   env?: Record<string, string | undefined>,
  *   WebSocket?: typeof WebSocket,
  *   openTimeoutMs?: number
  * }} options
  */
 export function createPaintBridge(options) {
-  const WebSocketImpl = options.WebSocket ?? globalThis.WebSocket;
+  const WebSocketImpl = options.WebSocket ?? TransportWebSocket;
+  const token = options.token ?? readDevtoolsToken(options.url, options.env ?? process.env);
   const httpUrl = options.url;
   const openTimeoutMs = options.openTimeoutMs ?? 5_000;
   /** @type {WebSocket | undefined} */
@@ -61,7 +68,7 @@ export function createPaintBridge(options) {
       const timer = setTimeout(() => {
         pending.delete(id);
         reject(new Error(`Timed out after ${timeoutMs} ms waiting for ${method}.`));
-      }, timeoutMs + 2_000);
+      }, clientTimerDelay(timeoutMs));
       pending.set(id, { resolve, reject, timer });
 
       /** @type {Record<string, unknown>} */
@@ -102,7 +109,9 @@ export function createPaintBridge(options) {
       let ws;
 
       try {
-        ws = new WebSocketImpl(devtoolsWebSocketUrl(httpUrl));
+        ws = new WebSocketImpl(devtoolsWebSocketUrl(httpUrl), [`${devtoolsClientProtocolPrefix}${token}`], {
+          maxPayload: maxPayloadBytes
+        });
       } catch {
         settled = true;
         opening = undefined;

@@ -1,6 +1,8 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { WebSocket } from 'ws';
+import { paintDevtoolsSocketPath } from '../../src/features/debug/devtoolsPath';
 import { expect, test } from './support/fixtures';
 
 const script = fileURLToPath(new URL('../../scripts/paint-devtools-mcp.mjs', import.meta.url));
@@ -95,6 +97,47 @@ test('MCP server drives the live editor through the dev bridge', async ({ paint,
     await mcp.close();
   }
 });
+
+test('rejects an unauthenticated client and a tab from the wrong origin', async ({ baseURL }) => {
+  if (!baseURL) {
+    throw new Error('Playwright baseURL is required.');
+  }
+
+  const url = socketUrl(baseURL);
+  const unauthenticated = await closedSocket(url);
+  expect(unauthenticated.code).toBe(1008);
+  expect(unauthenticated.reason).toMatch(/token|Origin/);
+
+  const wrongOrigin = await closedSocket(url, 'https://evil.example');
+  expect(wrongOrigin.code).toBe(1008);
+  expect(wrongOrigin.reason).toMatch(/Origin/);
+});
+
+function socketUrl(baseURL: string) {
+  const parsed = new URL(baseURL);
+  parsed.protocol = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
+  parsed.pathname = paintDevtoolsSocketPath;
+  parsed.search = '';
+  parsed.hash = '';
+  return parsed.href;
+}
+
+function closedSocket(url: string, origin?: string) {
+  return new Promise<{ code: number; reason: string }>((resolve, reject) => {
+    const ws = new WebSocket(url, { handshakeTimeout: 5_000, origin });
+    const timer = setTimeout(() => {
+      ws.terminate();
+      reject(new Error('Timed out waiting for the DevTools socket to close.'));
+    }, 5_000);
+    ws.on('error', () => {
+      // The close event carries the code.
+    });
+    ws.on('close', (code, reason) => {
+      clearTimeout(timer);
+      resolve({ code, reason: reason.toString() });
+    });
+  });
+}
 
 function startDevtoolsMcp(url: string) {
   const child = spawn(process.execPath, [script, '--url', url], {

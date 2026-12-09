@@ -1,10 +1,15 @@
-import { devtoolsTools } from './tools.mjs';
+import { DevtoolsOperatorError, devtoolsTools } from './tools.mjs';
 
 /**
  * @typedef {{ invoke: (method: string, args: unknown[], timeoutMs: number) => Promise<unknown> }} McpDeps
  */
 
-const protocolVersions = ['2024-11-05', '2025-03-26', '2025-06-18'];
+/**
+ * Revisions this server implements. 2025-03-26 required JSON-RPC batches, which
+ * this server rejects, so it is not offered. A client that asks for it is
+ * answered with the latest revision here. 2025-06-18 dropped the batch requirement.
+ */
+export const supportedProtocolVersions = ['2024-11-05', '2025-06-18'];
 const parseError = -32700;
 const invalidRequest = -32600;
 const methodNotFound = -32601;
@@ -55,8 +60,14 @@ export function createMcpSession(deps) {
     }
 
     if (request.method === 'initialize') {
+      const negotiated = negotiateInitialize(request.params);
+
+      if (negotiated.error) {
+        return rpcError(request.id, invalidParams, negotiated.error);
+      }
+
       initialized = true;
-      return rpcResult(request.id, initializeResult(request.params));
+      return rpcResult(request.id, negotiated.result);
     }
 
     if (!initialized) {
@@ -107,6 +118,10 @@ export function createMcpSession(deps) {
         deps.invoke(method, methodArgs, timeoutMs));
       return rpcResult(id, content(value));
     } catch (error) {
+      if (error instanceof DevtoolsOperatorError) {
+        return rpcResult(id, content(error.outcome, true));
+      }
+
       return rpcResult(id, content({ error: errorText(error) }, true));
     }
   }
@@ -117,20 +132,34 @@ export function parseErrorResponse() {
   return rpcError(null, parseError, 'Parse error');
 }
 
-/** @param {unknown} params */
-function initializeResult(params) {
-  const requested = params && typeof params === 'object' && 'protocolVersion' in params
-    ? params.protocolVersion
-    : undefined;
-  const protocolVersion = typeof requested === 'string' && protocolVersions.includes(requested)
+/**
+ * Validates `initialize` before the session is marked ready. A missing version
+ * is an error. An unsupported version negotiates to the latest supported one.
+ *
+ * @param {unknown} params
+ * @returns {{ error: string } | { result: Record<string, unknown> }}
+ */
+function negotiateInitialize(params) {
+  if (!params || typeof params !== 'object' || Array.isArray(params)) {
+    return { error: 'initialize params must be an object with protocolVersion.' };
+  }
+
+  if (!('protocolVersion' in params) || typeof params.protocolVersion !== 'string' || !params.protocolVersion) {
+    return { error: 'initialize params.protocolVersion must be a string.' };
+  }
+
+  const requested = params.protocolVersion;
+  const protocolVersion = supportedProtocolVersions.includes(requested)
     ? requested
-    : protocolVersions[0];
+    : supportedProtocolVersions[supportedProtocolVersions.length - 1];
 
   return {
-    protocolVersion,
-    capabilities: { tools: { listChanged: false } },
-    serverInfo: { name: 'paint-devtools', version: '0.0.0' },
-    instructions: 'Drives the live Paint editor. Start it with pnpm --filter @app-game/paint dev, open it in a browser, then call the paint_* tools.'
+    result: {
+      protocolVersion,
+      capabilities: { tools: { listChanged: false } },
+      serverInfo: { name: 'paint-devtools', version: '0.0.0' },
+      instructions: 'Drives the live Paint editor. Start it with pnpm --filter @app-game/paint dev, open it in a browser, then call the paint_* tools. Launch this MCP server with node apps/paint/scripts/paint-devtools-mcp.mjs so stdout stays JSON-RPC only.'
+    }
   };
 }
 
