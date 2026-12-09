@@ -10,6 +10,7 @@
     "test": "vitest run && node --test scripts/paint-devtools/*.test.mjs scripts/verify-paint.test.mjs",
     "verify": "node scripts/verify-paint.mjs",
     "mcp:devtools": "node scripts/paint-devtools-mcp.mjs",
+    "paint:session": "node scripts/paint-session.mjs",
     "test:e2e": "playwright test",
     "test:browser": "node tests/browser/verifications.browser.mjs",
     "test:performance": "node --test scripts/compare-brush-performance.test.mjs",
