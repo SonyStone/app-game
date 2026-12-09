@@ -71,6 +71,7 @@ export function SelectionBar(props: {
       class={styles.selectionBar}
       role="toolbar"
       aria-label="Selected parts"
+      data-lego-overlay="selectionBar"
       data-keeps-panel
       style={{
         left: `${place().left}px`,

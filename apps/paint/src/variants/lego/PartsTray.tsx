@@ -226,6 +226,7 @@ export function PartsTray(props: {
       <dialog
         ref={setDialog}
         class={dialogStyles.dialog}
+        data-lego-overlay="catalog"
         data-away={props.away ? '' : undefined}
         aria-label="Parts and Options"
         onCancel={(event) => {

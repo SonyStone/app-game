@@ -103,7 +103,13 @@ export function SpawnMenu(props: {
     );
 
   return (
-    <div ref={setRoot} class={styles.spawn} data-hidden={props.hidden ? '' : undefined} data-keeps-panel>
+    <div
+      ref={setRoot}
+      class={styles.spawn}
+      data-lego-overlay="spawnMenu"
+      data-hidden={props.hidden ? '' : undefined}
+      data-keeps-panel
+    >
       <div class={styles.spawnRing} style={{ left: `${props.at.x}px`, top: `${props.at.y}px` }}>
         <span class={styles.spawnCenter} />
         <For each={families()} keyed={(family) => family.id}>

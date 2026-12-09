@@ -2,7 +2,7 @@ import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createElementSize } from '@solid-primitives/resize-observer';
 import type { JSX } from '@solidjs/web';
-import { createEffect, createSignal, Match, Show, Switch, useContext } from 'solid-js';
+import { createEffect, createSignal, Match, Show, Switch, untrack, useContext } from 'solid-js';
 import { AbrViewerDialog } from '../../features/abr';
 import { brushSettingName } from '../../features/brush-editor/brushSettingName';
 import { BrushStudioDialog } from '../../features/brush/BrushStudioDialog';
@@ -18,7 +18,7 @@ import {
 import { SketchIcon } from '../../shared/ui/SketchIcon';
 import { besideRect, findPart, safeArea, type Span } from './board';
 import { BoardView, type BoardControls } from './BoardView';
-import { installLegoDebugSurface } from './debug/legoDebug';
+import { installLegoDebugSurface, type LegoModalName } from './debug/legoDebug';
 import { FileApplicationControls, type FileCommandSet } from './FileMenu';
 import { createFaceBoard, FaceBoardContext } from './GpuFace';
 import { cellGap, createGrid, GridContext, plateRadius, referenceCell } from './grid';
@@ -117,6 +117,46 @@ export function LegoStudio(
   /** Whether the studio's Pen page runs the calibration steps. */
   const [penMeasuring, setPenMeasuring] = createSignal(false);
   const [abrViewer, setAbrViewer] = createSignal<'open' | 'closed'>();
+  /** Open modal dialogs in bottom-to-top stacking order, matching the browser top layer. */
+  const [modalOrder, setModalOrder] = createSignal<readonly LegoModalName[]>([]);
+  const pushModal = (name: LegoModalName) =>
+    setModalOrder((stack) => [...stack.filter((entry) => entry !== name), name]);
+  const dropModal = (name: LegoModalName) =>
+    setModalOrder((stack) => stack.filter((entry) => entry !== name));
+  const openCatalog = (target: CatalogTarget) => {
+    const wasOpen = untrack(catalog) !== undefined;
+    setCatalog(target);
+    if (!wasOpen) {
+      pushModal('catalog');
+    }
+  };
+  const closeCatalog = () => {
+    setCatalog(undefined);
+    dropModal('catalog');
+  };
+  const openStudio = () => {
+    const wasOpen = untrack(studioOpen);
+    setStudioOpen(true);
+    if (!wasOpen) {
+      pushModal('brushStudio');
+    }
+  };
+  const closeStudio = () => {
+    setPenMeasuring(false);
+    setStudioOpen(false);
+    dropModal('brushStudio');
+  };
+  const openAbrViewer = () => {
+    const wasOpen = untrack(abrViewer) === 'open';
+    setAbrViewer('open');
+    if (!wasOpen) {
+      pushModal('abrViewer');
+    }
+  };
+  const closeAbrViewer = () => {
+    setAbrViewer('closed');
+    dropModal('abrViewer');
+  };
   createEffect(
     () => [
       workspaces.active(), board.board(), grid.pitch(), editing(), catalog(), openPanel(), popup(),
@@ -157,13 +197,13 @@ export function LegoStudio(
   const enterEdit = () => {
     setPopup(undefined);
     setOpenPanel(undefined);
-    setCatalog(undefined);
+    closeCatalog();
     setEditing(true);
   };
   const exitEdit = () => {
     setPopup(undefined);
     setOpenPanel(undefined);
-    setCatalog(undefined);
+    closeCatalog();
     setEditing(false);
   };
 
@@ -171,7 +211,7 @@ export function LegoStudio(
     session,
     () => {
       setStudioOnPen(false);
-      setStudioOpen(true);
+      openStudio();
     },
     (measure) => {
       if (measure) {
@@ -180,19 +220,19 @@ export function LegoStudio(
 
       if (!studioOpen()) {
         setStudioOnPen(true);
-        setStudioOpen(true);
+        openStudio();
       }
     },
     () => {
       setPopup(undefined);
-      setAbrViewer('open');
+      openAbrViewer();
     },
     {
       cell: grid.cell,
       setCell: options.setCell,
       open: () => {
         setPopup(undefined);
-        setCatalog('interface');
+        openCatalog('interface');
       },
       editLayout: enterEdit,
       workspaces: workspaceControls
@@ -200,10 +240,6 @@ export function LegoStudio(
   );
   /** A setting's part as it leaves the studio: a slider with room for its full name and value. */
   const liftedSpan = (kind: string) => namedSliderSpan(kind, services, grid.minimumSpan) ?? studioPartSpan;
-  const closeStudio = () => {
-    setPenMeasuring(false);
-    setStudioOpen(false);
-  };
   /** Whether a part of `kind` lies on the board. */
   const onBoard = (kind: string) =>
     board.board().panels.some((panel) => panel.parts.some((part) => currentKind(part.kind) === kind));
@@ -228,14 +264,35 @@ export function LegoStudio(
   };
 
   const closePanel = () => {
-    // Escape and the Android back gesture close a dialog first, keeping its changes, as Done does.
+    // Escape and the Android back gesture close the topmost dialog first, keeping its changes, as Done does.
+    const topModal = untrack(modalOrder).at(-1);
+    if (topModal === 'catalog' && catalog() !== undefined) {
+      closeCatalog();
+      return true;
+    }
+
+    if (topModal === 'brushStudio' && studioOpen()) {
+      closeStudio();
+      return true;
+    }
+
+    if (topModal === 'abrViewer' && abrViewer() === 'open') {
+      closeAbrViewer();
+      return true;
+    }
+
     if (catalog() !== undefined) {
-      setCatalog(undefined);
+      closeCatalog();
       return true;
     }
 
     if (studioOpen()) {
       closeStudio();
+      return true;
+    }
+
+    if (abrViewer() === 'open') {
+      closeAbrViewer();
       return true;
     }
 
@@ -259,7 +316,7 @@ export function LegoStudio(
 
   session.createShortcuts({
     // A Back with nothing to close opens Parts & Options, which leads to Edit layout: the way in on an empty board.
-    openMenu: () => setCatalog('interface'),
+    openMenu: () => openCatalog('interface'),
     closePanel
   });
 
@@ -312,8 +369,8 @@ export function LegoStudio(
       editing,
       exitEdit,
       catalog,
-      openCatalog: setCatalog,
-      closeCatalog: () => setCatalog(undefined),
+      openCatalog,
+      closeCatalog,
       openPanel,
       setOpenPanel,
       popup,
@@ -326,7 +383,8 @@ export function LegoStudio(
       penMeasuring,
       closeStudio,
       abrViewer,
-      closeAbrViewer: () => setAbrViewer('closed'),
+      closeAbrViewer,
+      modalOrder,
       closeTopmostOverlay: closePanel
     });
   }
@@ -375,8 +433,8 @@ export function LegoStudio(
                     editing={editing()}
                     catalog={catalog()}
                     files={files}
-                    onOpenCatalog={setCatalog}
-                    onCloseCatalog={() => setCatalog(undefined)}
+                    onOpenCatalog={openCatalog}
+                    onCloseCatalog={closeCatalog}
                     onEnterEdit={() => {
                       void services.operators.dispatch('studio.editLayout', undefined, { source: 'menu' });
                     }}
@@ -394,6 +452,10 @@ export function LegoStudio(
                     <div
                       ref={setPopupElement}
                       class={styles.popup}
+                      data-lego-overlay={(() => {
+                        const open = popup()?.popup;
+                        return open?.kind === 'part' && open.partKind === 'action:file' ? 'fileMenu' : 'popup';
+                      })()}
                       data-keeps-panel
                       style={{
                         left: `${place().x}px`,
@@ -452,10 +514,16 @@ export function LegoStudio(
                 )}
               </Show>
               <Show when={abrViewer() !== undefined}>
-                <RegionBoundary name="The brush file viewer" onClose={() => setAbrViewer(undefined)}>
+                <RegionBoundary
+                  name="The brush file viewer"
+                  onClose={() => {
+                    setAbrViewer(undefined);
+                    dropModal('abrViewer');
+                  }}
+                >
                   <AbrViewerDialog
                     open={abrViewer() === 'open'}
-                    close={() => setAbrViewer('closed')}
+                    close={closeAbrViewer}
                     mixing={session.brush().mixing}
                     onMixingChange={(mixing) => session.tools.updateBrush({ mixing })}
                     onUseBrush={session.presets.useBrush}
