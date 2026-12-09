@@ -1,7 +1,7 @@
 /*
  * LEGO Paint layer tiles for the narrow 2-cell strip (`strip`) and wide
  * indented tree (`wide`), compact `@container (max-width: 76px)` fit for 28px cells, dark-chrome LEGO second-tap
- * properties popover with nested pages (Blend modes + touch Blend If), layers swatch button and drawer button.
+ * properties popover with nested pages (Blend modes, masks and the host's own), layers swatch button and drawer button.
  */
 .stripRoot {
   position: relative;
@@ -324,27 +324,6 @@
   }
 }
 
-.colorDot {
-  width: 6px;
-  height: 6px;
-  flex: none;
-  border-radius: 999px;
-  corner-shape: round;
-  pointer-events: none;
-
-  &[data-strip-dot] {
-    position: absolute;
-    top: 3px;
-    left: 3px;
-    z-index: 2;
-    box-shadow: 0 0 0 1px rgb(255 255 255 / 0.85);
-  }
-
-  &[data-strip-dot][data-shifted] {
-    left: 26px;
-  }
-}
-
 .propsBtn {
   position: absolute;
   top: 2px;
@@ -487,7 +466,6 @@
 
 .modeBadge,
 .maskBadge,
-.refBadge,
 .lockBadge {
   max-width: 100%;
   padding: 1px 3px;
@@ -504,10 +482,6 @@
 
 .maskBadge {
   background: #e04444;
-}
-
-.refBadge {
-  background: var(--lego-accent);
 }
 
 .maskCorner {
@@ -877,10 +851,6 @@
     height: 16px;
   }
 
-  .colorDot[data-strip-dot][data-shifted] {
-    left: 20px;
-  }
-
   .eyeBtn svg,
   .propsBtn svg {
     width: 10px;
@@ -893,7 +863,6 @@
 
   .modeBadge,
   .maskBadge,
-  .refBadge,
   .lockBadge {
     font-size: 8.5px;
     line-height: 1;
@@ -1016,13 +985,6 @@
   color: var(--lego-plate-ink);
   font-size: 13px;
   font-weight: 700;
-}
-
-.popHint {
-  margin: 0 2px;
-  color: var(--lego-plate-quiet);
-  font-size: 11px;
-  line-height: 1.3;
 }
 
 /* 1. Light header card: 1x1 thumb + 5x1 inline rename */
@@ -1380,14 +1342,6 @@
   font-size: 11px;
 }
 
-.navColorDot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  corner-shape: round;
-  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.45);
-}
-
 .navChevron {
   color: var(--lego-plate-quiet);
   font-size: 13px;
@@ -1440,37 +1394,6 @@
 
   &[data-danger] {
     color: #c93636;
-  }
-}
-
-.tagTile {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 10px;
-  border-radius: var(--lego-r-popup-tile);
-  background: var(--lego-tile);
-}
-
-.tagDot {
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 2px solid transparent;
-  border-radius: 50%;
-  corner-shape: round;
-  cursor: pointer;
-
-  &[data-none] {
-    background: #ffffff;
-    border-color: color-mix(in srgb, var(--lego-quiet) 45%, transparent);
-  }
-
-  &[aria-pressed='true'] {
-    border-color: var(--lego-ink);
-    box-shadow: 0 0 0 2px var(--lego-accent);
   }
 }
 
@@ -1552,77 +1475,6 @@
   &[aria-pressed='true'] {
     color: #f2c94c;
   }
-}
-
-/* Touch Blend If widget on light LEGO tile */
-.blendIfCard {
-  display: grid;
-  gap: 6px;
-  padding: 8px;
-  border-radius: var(--lego-r-popup-tile);
-  background: var(--lego-tile);
-  color: var(--lego-ink);
-}
-
-.blendIfTitle {
-  margin: 0;
-  color: var(--lego-ink);
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.blendIfTrack {
-  position: relative;
-  height: 30px;
-  border-radius: var(--lego-r-inner);
-  background: linear-gradient(to right, #181a20, #f5f5f5);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lego-ink) 18%, transparent);
-  touch-action: none;
-}
-
-.blendIfHandle {
-  position: absolute;
-  top: 2px;
-  width: 18px;
-  height: 26px;
-  margin-left: -9px;
-  padding: 0;
-  border: 1.5px solid #ffffff;
-  border-radius: var(--lego-r-badge);
-  background: #24262c;
-  color: #ffffff;
-  font-size: 9px;
-  font-weight: 700;
-  box-shadow: 0 1px 3px rgb(0 0 0 / 0.35);
-  cursor: ew-resize;
-  touch-action: none;
-
-  &[data-tone='white'] {
-    border-color: #24262c;
-    background: #ffffff;
-    color: #24262c;
-  }
-
-  &[data-split] {
-    width: 12px;
-    margin-left: -6px;
-  }
-}
-
-.blendIfReadout {
-  display: flex;
-  justify-content: space-between;
-  gap: 6px;
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-
-.blendIfChip {
-  padding: 1px 6px;
-  border-radius: var(--lego-r-badge);
-  background: color-mix(in srgb, var(--lego-ink) 8%, var(--lego-tile));
-  color: var(--lego-ink);
-  font-weight: 600;
 }
 
 /* Layers button (owned swatch) and Drawer button */

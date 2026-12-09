@@ -1,7 +1,4 @@
-import { createMemo } from 'solid-js';
-import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSignal';
 import {
-  defaultBlendIf,
   findNode,
   psdBlendModes,
   type LayerNode,
@@ -11,7 +8,10 @@ import {
   type PsdBlendMode,
   type ReorderZone
 } from '@app-game/paint/lego/layers-strip';
+import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSignal';
 import { clamp } from '@app-game/paint/shared/numbers';
+import { createMemo } from 'solid-js';
+import { defaultBlendIf } from './layerExtras';
 
 type MockLayerNode = Omit<LayerNode, 'blendIf' | 'children'> & {
   adjustment?: 'curves' | 'levels' | 'hue-sat';
@@ -596,7 +596,7 @@ export type MockLayersService = ReturnType<typeof createMockLayers>;
 
 /**
  * The prototype as a `LayersModel` offering everything the layers UI can show: every PSD blend mode with favourites,
- * fill, Blend If, colour tags, all four locks and Reference, groups, masks, Solo, multi-selection, Paper, clearing
+ * all four locks, groups, masks, Solo, multi-selection, Paper, clearing
  * and its own undo for the strip's toast. Forwards to `mock`, so it holds no state of its own and may be made per view.
  */
 export function prototypeLayersModel(mock: MockLayersService): LayersModel {
@@ -605,10 +605,6 @@ export function prototypeLayersModel(mock: MockLayersService): LayersModel {
       blendModes: psdBlendModes,
       locks: ['alpha', 'pixels', 'position', 'all'],
       clipping: true,
-      fill: true,
-      blendIf: true,
-      colorTags: true,
-      reference: true,
       dropZones: ['before', 'after', 'into', 'clip']
     },
     ready: () => true,
@@ -787,7 +783,9 @@ function findNodeWithParent(
   nodes: readonly MockLayerNode[],
   id: string,
   parentId?: string
-): { node: MockLayerNode; parentId: string | undefined; siblings: readonly MockLayerNode[]; index: number } | undefined {
+):
+  | { node: MockLayerNode; parentId: string | undefined; siblings: readonly MockLayerNode[]; index: number }
+  | undefined {
   for (let index = 0; index < nodes.length; index++) {
     const node = nodes[index]!;
     if (node.id === id) {
