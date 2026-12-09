@@ -1,7 +1,7 @@
 import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createElementSize } from '@solid-primitives/resize-observer';
-import { createSignal, For, Show } from 'solid-js';
+import { createSignal, For, Show, untrack } from 'solid-js';
 import { besideRect, type Point } from './board';
 import { useGrid } from './grid';
 import type { createKits, Kit } from './kits';
@@ -40,7 +40,7 @@ export function SpawnMenu(props: {
   const [card, setCard] = createSignal<HTMLElement>();
   const cardSize = createElementSize(card);
   const [chosen, setChosen] = createSignal<string>();
-  const [holding, setHolding] = createSignal(props.held !== undefined);
+  const [holding, setHolding] = createSignal(untrack(() => props.held !== undefined));
   const families = () => [
     ...partFamilies(props.presets).filter((family) => family.kinds.length > 0),
     { id: kitsTitle, title: kitsTitle, kinds: [] }
