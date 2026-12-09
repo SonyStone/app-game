@@ -134,7 +134,7 @@ export function createPlan(tiers, files, hasLab = existsSync(join(root, 'apps/pa
   }
 
   for (const [name, directory] of [
-    ['paint-core', 'packages/paint-core'], ['brush-preview', 'packages/brush-preview'],
+    ['paint-gpu', 'packages/paint-gpu'], ['paint-core', 'packages/paint-core'], ['brush-preview', 'packages/brush-preview'],
     ['paint', 'apps/paint'], ...(hasLab ? [['paint-lab', 'apps/paint-lab']] : [])
   ]) {
     const cwd = join(root, directory);
@@ -324,7 +324,8 @@ const affectedPaths = [
   { pattern: /^apps\/paint-lab\//, targets: ['paint-lab'] },
   { pattern: /^apps\/paint\//, targets: ['paint', 'paint-lab'] },
   { pattern: /^packages\/brush-preview\//, targets: ['brush-preview', 'paint', 'paint-lab'] },
-  { pattern: /^packages\/paint-core\//, targets: ['paint-core', 'brush-preview', 'paint', 'paint-lab'] }
+  { pattern: /^packages\/paint-core\//, targets: ['paint-core', 'brush-preview', 'paint', 'paint-lab'] },
+  { pattern: /^packages\/paint-gpu\//, targets: ['paint-gpu', 'paint-core', 'brush-preview', 'paint', 'paint-lab'] }
 ];
 
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(new URL(import.meta.url))) {

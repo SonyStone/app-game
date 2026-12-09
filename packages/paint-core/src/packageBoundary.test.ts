@@ -1,25 +1,78 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 import { expect, it } from 'vitest';
 
-it('keeps runtime imports inside the package and its declared dependencies', () => {
+it('keeps runtime imports inside the package and uses Paint-owned GPU utilities', () => {
   const root = fileURLToPath(new URL('..', import.meta.url));
   const manifest = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
   const dependencies = new Set(Object.keys(manifest.dependencies));
   const src = resolve(root, 'src');
   for (const name of readdirSync(src, { recursive: true, encoding: 'utf8' })) {
-    if (!/\.tsx?$/.test(name) || /\.test\.tsx?$/.test(name)) continue;
-    const file = resolve(src, name), text = readFileSync(file, 'utf8');
-    for (const match of text.matchAll(/(?:from\s+|import\s*\(\s*)['"]([^'"]+)['"]/g)) {
-      const specifier = match[1]!;
-      if (specifier.startsWith('.'))
+    if (!/\.tsx?$/.test(name) || name === 'packageBoundary.test.ts') {
+      continue;
+    }
+
+    const file = resolve(src, name);
+    const source = readFileSync(file, 'utf8');
+    const imports = ts.preProcessFile(source, true, true).importedFiles;
+    for (const { fileName: specifier } of imports) {
+      expect(abrGpuModules.has(specifier), `${name}: import ${specifier.split('/').at(-1)} from paint-gpu`).toBe(false);
+      if (/\.test\.tsx?$/.test(name)) {
+        continue;
+      }
+
+      if (specifier.startsWith('.')) {
         expect(resolve(dirname(file), specifier).startsWith(src + sep), `${name}: ${specifier}`).toBe(true);
-      else {
+      } else {
         const parts = specifier.split('/');
         const dependency = specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0]!;
         expect(dependencies.has(dependency), `${name}: undeclared dependency ${specifier}`).toBe(true);
       }
     }
+
+    if (source.includes(abrEffects)) {
+      checkColorImports(name, source, imports.filter(({ fileName }) => fileName === abrEffects).length);
+    }
   }
 });
+
+/** Require named imports of ABR effects so aliases cannot hide a moved color utility. */
+function checkColorImports(name: string, source: string, importCount: number) {
+  const file = ts.createSourceFile(name, source, ts.ScriptTarget.Latest);
+  let checked = 0;
+  for (const statement of file.statements) {
+    if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) {
+      continue;
+    }
+    const specifier = statement.moduleSpecifier;
+    if (!specifier || !ts.isStringLiteral(specifier) || specifier.text !== abrEffects) {
+      continue;
+    }
+
+    const bindings = ts.isImportDeclaration(statement) ? statement.importClause?.namedBindings : statement.exportClause;
+    if (bindings && (ts.isNamedImports(bindings) || ts.isNamedExports(bindings))) {
+      checked++;
+      for (const binding of bindings.elements) {
+        const symbol = (binding.propertyName ?? binding.name).text;
+        expect(colorMixingSymbols.has(symbol), `${name}: import ${symbol} from paint-gpu/colorMixing`).toBe(false);
+      }
+    } else {
+      throw new Error(`${name}: use named imports or exports for ${abrEffects}`);
+    }
+  }
+  expect(checked, `${name}: use named imports or exports for ${abrEffects}`).toBe(importCount);
+}
+
+const abrGpuModules = new Set([
+  '@app-game/abr-paint/gpu/commandBatch',
+  '@app-game/abr-paint/gpu/commandSlots',
+  '@app-game/abr-paint/gpu/layerComposite',
+  '@app-game/abr-paint/gpu/paintRound'
+]);
+const abrEffects = '@app-game/abr-brush/effects';
+const colorMixingSymbols = new Set([
+  'ColorMixing', 'decodePremultiplied', 'encodePremultiplied', 'linearSourceOver',
+  'lockAlpha', 'mixPremultiplied', 'sampleMixing'
+]);

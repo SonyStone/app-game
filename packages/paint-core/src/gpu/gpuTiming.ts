@@ -1,4 +1,4 @@
-import type { commandBatch } from '@app-game/abr-paint/gpu/commandBatch';
+import type { commandBatch } from '@app-game/paint-gpu/commandBatch';
 import type { GraphProfiler } from './renderGraph';
 
 /** CPU elapsed time includes encoding and any awaits. GPU elapsed time is null until sampled or when unavailable. */

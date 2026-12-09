@@ -9,7 +9,7 @@ import { createPlan, executeStep, gitChanges, verify } from './verify-paint.mjs'
 test('tiers include the optional lab, deduplicate suites, and expose the bundle gate in build and all', () => {
   const ids = plan => plan.map(step => step.id);
   assert.deepEqual(ids(createPlan(['fast'], undefined, true)), [
-    'paint-core-typecheck', 'paint-core-unit', 'brush-preview-typecheck', 'brush-preview-unit',
+    'paint-gpu-typecheck', 'paint-gpu-unit', 'paint-core-typecheck', 'paint-core-unit', 'brush-preview-typecheck', 'brush-preview-unit',
     'paint-typecheck', 'paint-unit', 'paint-lab-typecheck', 'paint-lab-unit', 'devtools-node', 'scripts-node'
   ]);
   assert.deepEqual(ids(createPlan(['fast'], undefined, false)), ids(createPlan(['fast'], undefined, true)).filter(id => !id.startsWith('paint-lab')));
@@ -22,7 +22,9 @@ test('affected paths select downstream consumers and narrow only devtools-only e
   const affected = (...files) => createPlan(['all'], files, true);
   assert.deepEqual(affected('apps/paint/README.md', 'docs/example.png'), []);
   assert.deepEqual(affected(), []);
-  assert.deepEqual(affected('packages/paint-core/src/tiles.ts'), createPlan(['all'], undefined, true));
+  const fullPlan = createPlan(['all'], undefined, true);
+  assert.deepEqual(affected('packages/paint-gpu/src/paintRound.ts'), fullPlan);
+  assert.deepEqual(affected('packages/paint-core/src/tiles.ts'), fullPlan.filter(step => !step.id.startsWith('paint-gpu-')));
   assert.deepEqual(affected('pnpm-lock.yaml'), createPlan(['all'], undefined, true));
   assert.deepEqual(affected('apps/paint-lab/src/variants.ts').map(step => step.id), ['paint-lab-typecheck', 'paint-lab-unit']);
   for (const path of ['apps/paint-lab/docs/component-choices.json', 'apps/paint-lab/src/docs/icon.svg']) {
@@ -147,7 +149,7 @@ test('bail stops at the first failure even with parallel requested', async t => 
     resultsDir: tempDirectory(t), print() {}, runStep({ id }) { ids.push(id); return 9; }
   });
   assert.equal(code, 1);
-  assert.deepEqual(ids, ['paint-core-typecheck']);
+  assert.deepEqual(ids, ['paint-gpu-typecheck']);
 });
 
 test('parallel fast steps finish before each exclusive suite, counts require current evidence', async t => {
