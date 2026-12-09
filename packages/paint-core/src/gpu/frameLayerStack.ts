@@ -13,6 +13,7 @@ import { clearAttachment } from './tileTextures';
 type Frame = ReturnType<typeof commandBatch>;
 type DrawLayer = (layer: Layer) => Promise<boolean>;
 type DrawMask = (mask: LayerMask) => Promise<ViewTexture>;
+type CompositionScope = ReturnType<ViewTextures['compositionPool']['open']>;
 
 /** Composites layer, mask and folder textures inside the damaged viewport region. */
 export function createFrameLayerStack(root: TgpuRoot, stats: { folderLevels: number; scratchTextures: number }) {
@@ -58,12 +59,12 @@ export function createFrameLayerStack(root: TgpuRoot, stats: { folderLevels: num
 
   return {
     /** Initializes the first stack texture. Later passes read it only inside the damage clip. */
-    clear(frame: Frame, view: ViewTextures, region: Region, full: boolean) {
+    clear(frame: Frame, image: ViewTexture, region: Region, full: boolean) {
       if (full) {
-        clearAttachment(frame.encoder(), view.aRender);
+        clearAttachment(frame.encoder(), image.render);
       } else {
         const pass = frame.encoder().beginRenderPass({
-          colorAttachments: [{ view: view.aRender, loadOp: 'load', storeOp: 'store' }]
+          colorAttachments: [{ view: image.render, loadOp: 'load', storeOp: 'store' }]
         });
         pass.setScissorRect(region.x, region.y, region.width, region.height);
         pipelines.clear.with(pass).draw(3);
@@ -72,18 +73,22 @@ export function createFrameLayerStack(root: TgpuRoot, stats: { folderLevels: num
     },
 
     /** Returns the texture holding the blended stack in the damage region. */
-    compose(
+    async compose(
       frame: Frame,
       view: ViewTextures,
+      pool: CompositionScope,
+      image: ViewTexture,
       layers: readonly ShownLayer[],
       region: Region,
       drawLayer: DrawLayer,
       drawMask: DrawMask,
       linear: number
     ) {
-      return isFlatStack(layers)
-        ? composeFlat(frame, view, layers, region, drawLayer, drawMask, linear)
-        : composeFolders(frame, view, layers, region, drawLayer, drawMask, linear);
+      const result = isFlatStack(layers)
+        ? await composeFlat(frame, view, pool, image, layers, region, drawLayer, drawMask, linear)
+        : await composeFolders(frame, view, pool, image, layers, region, drawLayer, drawMask, linear);
+      stats.scratchTextures = Math.max(0, pool.peak() - 2);
+      return result;
     },
 
     copyRegion
@@ -91,19 +96,19 @@ export function createFrameLayerStack(root: TgpuRoot, stats: { folderLevels: num
 
   /**
    * Composites a flat stack (`isFlatStack`): each layer is drawn into `view.layer`, then blended over the result in
-   * `a`/`b`. Returns the texture holding the result.
+   * two pooled textures. Returns the texture holding the result.
    */
   async function composeFlat(
     frame: Frame,
     view: ViewTextures,
+    pool: CompositionScope,
+    read: ViewTexture,
     layers: readonly ShownLayer[],
     region: Region,
     drawLayer: DrawLayer,
     drawMask: DrawMask,
     linear: number
   ): Promise<ViewTexture> {
-    let read = view.a,
-      write = view.b;
     let slot = 0;
     /**
      * The clipping base for clipped layers that follow: none before the first unclipped layer, hidden when the
@@ -147,13 +152,14 @@ export function createFrameLayerStack(root: TgpuRoot, stats: { folderLevels: num
         }
       }
 
+      const write = pool.take();
       const pass = frame.encoder().beginRenderPass({
-        colorAttachments: [{ view: write === view.a ? view.aRender : view.bRender, loadOp: 'clear', storeOp: 'store' }]
+        colorAttachments: [{ view: write.render, loadOp: 'clear', storeOp: 'store' }]
       });
       pass.setScissorRect(region.x, region.y, region.width, region.height);
       if (mask) {
         const bound = view.bindMasked(slot++, 'composite', {
-          base: read === view.a ? view.entries.a : view.entries.b,
+          base: read,
           source: view.entries.layer,
           clip: view.entries.clip,
           mask: maskTexture!
@@ -164,19 +170,17 @@ export function createFrameLayerStack(root: TgpuRoot, stats: { folderLevels: num
         pipelines.maskedComposite.with(pass).with(bound.binding).draw(3);
       } else {
         // Each composited layer owns a settings slot, so every composite pass can share the frame encoder.
-        const composite = view.composite(slot++);
+        const composite = view.bindComposite(slot++, read, view.entries.layer, view.entries.clip);
         composite.settings.write(d.vec4f(layer.opacity, blendModes.indexOf(layer.blend), clipped ? 1 : 0, linear));
-        pipelines.composite
-          .with(pass)
-          .with(read === view.a ? composite.fromA : composite.fromB)
-          .draw(3);
+        pipelines.composite.with(pass).with(composite.binding).draw(3);
       }
 
       pass.end();
-      [read, write] = [write, read];
+      pool.release(read);
+      read = write;
     }
 
-    return read === view.a ? view.entries.a : view.entries.b;
+    return read;
   }
 
   /**
@@ -208,31 +212,23 @@ export function createFrameLayerStack(root: TgpuRoot, stats: { folderLevels: num
 
   /**
    * Composites a stack with folders that composite on their own, following `walkStack` as the CPU compositor
-   * (`composeStack`) does. Every level is a composition texture of its own: `a` starts the root, cleared in the
-   * region; a folder's level comes from the free textures, `b` first, then `view.scratch`. A composite writes into a
-   * free texture and frees the one it read, so each live level holds one texture and the frame needs one more
-   * than its deepest nesting, plus one for a folder whose coverage clipped layers use. Returns the result's texture.
+   * (`composeStack`) does. Each level holds its current texture and may keep a folder's coverage for clipped layers.
+   * A blend borrows a destination from the graph's pool and returns its old base after encoding the read.
    */
   async function composeFolders(
     frame: Frame,
     view: ViewTextures,
+    pool: CompositionScope,
+    image: ViewTexture,
     layers: readonly ShownLayer[],
     region: Region,
     drawLayer: DrawLayer,
     drawMask: DrawMask,
     linear: number
   ): Promise<ViewTexture> {
-    const free: ViewTexture[] = [view.entries.b];
-    let scratch = 0;
     let slot = 0;
-    const take = () => free.pop() ?? view.scratch(scratch++);
-    const release = (texture: ViewTexture | undefined) => {
-      if (texture) {
-        free.push(texture);
-      }
-    };
     /** Each level's result so far, and the folder coverage it keeps for clipped layers right above that folder. */
-    const levels: { image: ViewTexture; kept?: ViewTexture }[] = [{ image: view.entries.a }];
+    const levels: { image: ViewTexture; kept?: ViewTexture }[] = [{ image }];
     /**
      * Writes the `fade`, or the composite, of `source` onto the top level's result, with `settings`; `clip` is the
      * clipping base a composite reads. With `masked`, a mask drawn into that texture scales the source, or the fade.
@@ -245,7 +241,7 @@ export function createFrameLayerStack(root: TgpuRoot, stats: { folderLevels: num
       masked?: ViewTexture
     ) => {
       const level = levels.at(-1)!;
-      const target = take();
+      const target = pool.take();
       const bound = masked
         ? view.bindMasked(slot++, fade ? 'fade' : 'composite', { base: level.image, source, clip, mask: masked })
         : view.bindComposite(slot++, level.image, source, clip, fade);
@@ -263,19 +259,21 @@ export function createFrameLayerStack(root: TgpuRoot, stats: { folderLevels: num
           : pipelines.composite;
       pipeline.with(pass).with(bound.binding).draw(3);
       pass.end();
-      release(level.image);
+      pool.release(level.image);
       level.image = target;
     };
     /** `image` scaled by `mask`, drawn into `masked`, in a texture of its own; `image` is released. */
     const maskedCopy = (image: ViewTexture, masked: ViewTexture, mask: LayerMask) => {
-      const target = take();
+      const target = pool.take();
       applyMask(frame, view, slot++, image, masked, target, mask, region);
-      release(image);
+      pool.release(image);
       return target;
     };
     const dropKept = (level: (typeof levels)[number]) => {
-      release(level.kept);
-      level.kept = undefined;
+      if (level.kept) {
+        pool.release(level.kept);
+        level.kept = undefined;
+      }
     };
 
     await walkStack(stackItems(layers), {
@@ -314,7 +312,7 @@ export function createFrameLayerStack(root: TgpuRoot, stats: { folderLevels: num
       enter(_group, mode) {
         const level = levels.at(-1)!;
         dropKept(level);
-        const image = take();
+        const image = pool.take();
         if (mode === 'fade') {
           copyRegion(frame, level.image, image, region);
         } else {
@@ -346,11 +344,11 @@ export function createFrameLayerStack(root: TgpuRoot, stats: { folderLevels: num
         if (keep) {
           level.kept = masked ? maskedCopy(image, masked, mask!) : image;
         } else {
-          release(image);
+          pool.release(image);
         }
       }
     });
-    stats.scratchTextures = Math.max(stats.scratchTextures, scratch);
+    dropKept(levels[0]!);
     return levels[0]!.image;
   }
 
