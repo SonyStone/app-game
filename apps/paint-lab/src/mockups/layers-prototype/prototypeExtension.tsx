@@ -1,6 +1,8 @@
 import {
+  findNode,
   LegoSlider,
   type LayerLockKind,
+  type BlendIfRange,
   type LayerNode,
   type LayersStripExtension
 } from '@app-game/paint/lego/layers-strip';
@@ -15,7 +17,7 @@ import styles from './PrototypeExtension.module.css';
  * Fill beside Opacity on the Blending page, and the Locks, Color tag and Blend If pages. Edits go to `mock`, which
  * keeps them as it does every other layer property.
  */
-export function prototypeExtension(mock: Pick<MockLayersService, 'update'>): LayersStripExtension {
+export function prototypeExtension(mock: Pick<MockLayersService, 'layers' | 'update'>): LayersStripExtension {
   return {
     badges: (node) => (
       <Show when={node().reference}>
@@ -174,23 +176,31 @@ function lockPatch(kind: LayerLockKind, locked: boolean) {
 
 /**
  * The Fill setter of the layer shown now. A slider takes it when a drag begins, so a popover that follows the selection
- * mid-drag does not redirect the edit.
+ * mid-drag does not redirect the edit. A value the layer already has is no edit, so a gesture that ends where the layer
+ * is adds nothing to the history.
  */
-function fillEditor(mock: Pick<MockLayersService, 'update'>, layer: Accessor<LayerNode>) {
+function fillEditor(mock: Pick<MockLayersService, 'layers' | 'update'>, layer: Accessor<LayerNode>) {
   const { id } = layer();
-  return (fill: number) => mock.update(id, { fill });
+  return (fill: number) => {
+    if (fill !== (findNode(mock.layers(), id)?.fill ?? 100)) {
+      mock.update(id, { fill });
+    }
+  };
 }
 
 /**
  * The setter of one half of the Blend If ranges of the layer shown now, taken by a scale when a drag begins: the layer
- * and the other half are fixed then, so a popover that follows the selection mid-drag does not redirect the edit.
+ * is fixed then, so a popover that follows the selection mid-drag does not redirect the edit. The other half is read
+ * when the edit is made, so a change to it meanwhile, such as a split by a second input, stays.
  */
 function blendIfEditor(
-  mock: Pick<MockLayersService, 'update'>,
+  mock: Pick<MockLayersService, 'layers' | 'update'>,
   layer: Accessor<LayerNode>,
   half: 'thisLayer' | 'underlying'
 ) {
-  const { id, blendIf } = layer();
-  const ranges = blendIf ?? defaultBlendIf();
-  return (range: typeof ranges.thisLayer) => mock.update(id, { blendIf: { ...ranges, [half]: range } });
+  const { id } = layer();
+  return (range: BlendIfRange) => {
+    const ranges = findNode(mock.layers(), id)?.blendIf ?? defaultBlendIf();
+    mock.update(id, { blendIf: { ...ranges, [half]: range } });
+  };
 }

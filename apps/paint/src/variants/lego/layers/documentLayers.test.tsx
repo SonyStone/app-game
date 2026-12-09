@@ -1049,6 +1049,36 @@ describe('layer properties in the popover and the strip', () => {
     expect(input.value).toBe('Lines');
   });
 
+  it('sends a drag back to its start value when the layer was changed meanwhile', () => {
+    const { popover, layers, ids } = openInk();
+    const slider = opacitySlider(popover);
+
+    pointer(slider, 'pointerdown', { x: 74, y: 17 });
+    layers.action({ type: 'update', id: ids.ink, patch: { opacity: 0.3 } });
+    flush();
+    vi.mocked(layers.action).mockClear();
+    pointer(window, 'pointermove', { x: 200, y: 17 });
+    pointer(window, 'pointerup', { x: 200, y: 17 });
+    expect(layers.action).toHaveBeenCalledExactlyOnceWith({ type: 'update', id: ids.ink, patch: { opacity: 1 } });
+    expect(slider.getAttribute('aria-valuenow')).toBe('100');
+  });
+
+  it('keeps a rename made elsewhere when the name field closes untouched', () => {
+    const { popover, layers, ids } = openInk();
+    button(popover, 'Ink').click();
+    flush();
+    const input = popover.querySelector<HTMLInputElement>('[aria-label="Layer name"]')!;
+
+    layers.action({ type: 'update', id: ids.ink, patch: { name: 'Lines' } });
+    flush();
+    vi.mocked(layers.action).mockClear();
+    input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    input.dispatchEvent(new FocusEvent('blur'));
+    flush();
+    expect(layers.action).not.toHaveBeenCalled();
+    expect(popover.textContent).toContain('Lines');
+  });
+
   it('changes the opacity by 5 percent per arrow key and sends nothing at the ends', () => {
     const { popover, layers, ids } = openInk();
     const slider = opacitySlider(popover);
@@ -1172,6 +1202,83 @@ describe('layer properties in the popover and the strip', () => {
     flush();
     expect(layers.action).toHaveBeenLastCalledWith({ type: 'update', id: ids.sketch, patch: { visible: true } });
     expect(layers.action).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('layer handles across a delete and its undo', () => {
+  /**
+   * The drawing model over the session's own property registry, which releases a layer's handles while it is gone, with
+   * `state` standing for the engine's: a delete takes the layer out of it, an undo puts the same ID back.
+   */
+  function overSession() {
+    const created = owned(createTestServices);
+    const drawing = seededDocument(fourLayers);
+    const full = drawing.state();
+    const ink = full.nodes.find((node) => node.name === 'Ink')!.id;
+    const send = vi.fn();
+    const model = owned(() =>
+      createDocumentLayers({
+        layers: created.services.layers,
+        layerProperties: created.services.layers.properties,
+        send,
+        view: vi.fn(),
+        thumbnails: () => false
+      })
+    );
+    const edited = (patch: { opacity?: number; visible?: boolean }): typeof full => ({
+      ...full,
+      activeId: ink,
+      nodes: full.nodes.map((node) => (node.id === ink ? { ...node, ...patch } : node))
+    });
+    const deleted = (): typeof full => ({
+      ...full,
+      activeId: full.nodes.find((node) => node.id !== ink)!.id,
+      nodes: full.nodes.filter((node) => node.id !== ink)
+    });
+    created.setLayerState(edited({}));
+    flush();
+    return { model, ink, send, setState: created.setLayerState, edited, deleted };
+  }
+
+  it('reads live state through a handle held across the delete and the undo', () => {
+    const { model, ink, setState, edited, deleted } = overSession();
+    const held = model.properties(ink);
+    expect(held.opacity.read()).toBe(100);
+
+    setState(deleted());
+    flush();
+    setState(edited({ opacity: 0.3 }));
+    flush();
+    expect(held.opacity.read()).toBe(30);
+
+    setState(edited({ opacity: 0.6, visible: false }));
+    flush();
+    expect(held.opacity.read()).toBe(60);
+    expect(held.visible.read()).toBe(false);
+  });
+
+  it('shows the live opacity in the popover and the live visibility on the eye after the undo', () => {
+    const { model, ink, send, setState, edited, deleted } = overSession();
+    mountStrip(model);
+    document.querySelector<HTMLButtonElement>('[aria-label="Layer properties for Ink"]')!.click();
+    flush();
+
+    setState(deleted());
+    flush();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    setState(edited({ opacity: 0.3, visible: false }));
+    flush();
+    const popover = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Layer properties: Ink"]')!;
+    const slider = () => popover.querySelector('[role="slider"][aria-label="Opacity"]')!;
+    expect(slider().getAttribute('aria-valuenow')).toBe('30');
+    setState(edited({ opacity: 0.6, visible: false }));
+    flush();
+    expect(slider().getAttribute('aria-valuenow')).toBe('60');
+
+    send.mockClear();
+    document.querySelector<HTMLButtonElement>(`[data-layer-tile="${ink}"] [aria-label^="Toggle visibility"]`)!.click();
+    flush();
+    expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'update', id: ink, patch: { visible: true } });
   });
 });
 

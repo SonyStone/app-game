@@ -2779,8 +2779,12 @@ it('closes the popup on Escape, and edit mode on Back, one at a time', () => {
 it('does not ask the faces to lay out again when the open popup is opened again from its part', () => {
   storeParts(['action:file']);
   mount();
+  /** A real press on the part: the pointer events, then the click they end in. */
   const open = () => {
-    document.querySelector<HTMLButtonElement>('[data-part-kind="action:file"] button')!.click();
+    const opener = document.querySelector<HTMLButtonElement>('[data-part-kind="action:file"] button')!;
+    pointer(opener, 'pointerdown', 0, 0);
+    pointer(opener, 'pointerup', 0, 0);
+    opener.click();
     flush();
   };
 

@@ -163,7 +163,10 @@ export function LayerPropertiesPopover(props: {
 
     nameDraft = false;
     setEditingName(false);
-    nameField?.set(value);
+    // A field closed without a change keeps whatever the name became meanwhile.
+    if (value.trim() !== nameStart()) {
+      nameField?.set(value);
+    }
   };
 
   const modeLabel = () => blendModeInfo(fields().blend.read()).label;
@@ -630,7 +633,9 @@ export function LayerPropertiesPopover(props: {
  * Native LEGO Paint pointer slider tile (`--lego-track`, `--lego-accent` fill, white thumb, readable value chip).
  * Supports both horizontal (main page `Opacity`) and vertical (`Blending` page `Opacity` and the host's sliders)
  * orientations.
- * A drag shows its value as it goes and calls `onChange` once, on release; an arrow key changes it by 5 at once.
+ * A drag shows its value as it goes and calls `onChange` once, on release, with the value under the pointer even when
+ * that is where the drag began (the layer may have changed meanwhile), so `onChange` drops a value that changes nothing;
+ * a cancelled drag calls nothing. An arrow key changes it by 5 at once.
  */
 export function LegoSlider(props: {
   label: string;
@@ -668,10 +673,8 @@ export function LegoSlider(props: {
     event.preventDefault();
     const pointer = event.pointerId;
     // The whole drag belongs to what the slider showed when it began, whatever the selection does meanwhile: the edit
-    // goes to that layer's setter and counts as a change against that layer's value. The model drops a value that
-    // equals the layer's current one.
+    // goes to that layer's setter, which compares it with that layer's value at release.
     const commit = props.onChange;
-    const started = props.value;
     try {
       trackRef.setPointerCapture(pointer);
     } catch {
@@ -697,7 +700,7 @@ export function LegoSlider(props: {
 
       stopFollowing();
       setDraft(undefined);
-      if (endEvent.type === 'pointerup' && latest !== started) {
+      if (endEvent.type === 'pointerup') {
         commit(latest);
       }
     };

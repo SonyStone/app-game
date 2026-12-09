@@ -29,7 +29,8 @@ export type LayersModel = {
   /**
    * The editable properties of layer or folder `id`, bound to it for the life of the caller's owner: a control calls
    * it where it starts an interaction, so the edit lands on that layer even if the selection moves meanwhile. Each
-   * field's `set` is one change of the model; call this under a component's owner, not in an event handler.
+   * field's `set` is one change of the model, and its `read` follows the layer live, also through a delete and an undo
+   * that brings the same ID back; call this under a component's owner, not in an event handler.
    */
   properties: (id: string) => LayerProperties;
   /** Adds an empty layer and makes it active. */

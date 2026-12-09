@@ -150,24 +150,31 @@ export function createDocumentLayers(options: {
     totalCount: () => engineNodes().length,
     select,
     properties(id) {
+      /** The handles bound now: edits keep them, since a command judges the owners' current state, not a memo. */
       const handles = layerProperties.layer(id);
+      /**
+       * The registry's handles for the layer as it is now. A read resolves them again, tracked, because the session's
+       * handles are released while the layer is deleted and a new set serves it once an undo brings it back; a read
+       * through `handles` would keep a released memo and its last value.
+       */
+      const live = () => layerProperties.layer(id);
       const commit = (command: { params: LayerAction } | undefined) => command && send(command.params);
-      const field = <Value extends string | boolean>(handle: {
-        read: () => Value;
-        command: (value: Value) => { params: LayerAction } | undefined;
-      }): LayerField<Value> => ({ read: handle.read, set: (value) => commit(handle.command(value)) });
+      const field = <Value extends string | boolean>(
+        handle: { command: (value: Value) => { params: LayerAction } | undefined },
+        read: () => Value
+      ): LayerField<Value> => ({ read, set: (value) => commit(handle.command(value)) });
 
       return {
         get name() {
-          return field(handles.name);
+          return field(handles.name, () => live().name.read());
         },
         get visible() {
-          return field(handles.visible);
+          return field(handles.visible, () => live().visible.read());
         },
         get opacity() {
           const { opacity } = handles;
           return {
-            read: () => Math.round(opacity.read() * 100),
+            read: () => Math.round(live().opacity.read() * 100),
             set(percent: number) {
               // The slider works in whole percents, so a value that rounds to what it shows is no change, however
               // fine the stored fraction is; the property itself keeps exact values.
@@ -182,7 +189,7 @@ export function createDocumentLayers(options: {
         get blend() {
           const { blend } = handles;
           return {
-            read: () => blend.read(),
+            read: () => live().blend.read(),
             set: (mode: PsdBlendMode) => {
               const accepted = layerBlendSchema.safeParse(mode);
               if (accepted.success) {
@@ -192,10 +199,10 @@ export function createDocumentLayers(options: {
           };
         },
         get alphaLock() {
-          return field(handles.alphaLock);
+          return field(handles.alphaLock, () => live().alphaLock.read());
         },
         get clipping() {
-          return field(handles.clipping);
+          return field(handles.clipping, () => live().clipping.read());
         }
       };
     },
