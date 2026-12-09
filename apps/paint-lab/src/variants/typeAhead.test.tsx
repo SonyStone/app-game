@@ -5,7 +5,7 @@ import { ok } from 'neverthrow';
 import { flush } from 'solid-js';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { paintVariants } from '.';
-import type { EngineHandlers, EngineInit } from '@app-game/paint/features/engine/openPaintTransport.ts';
+import type { EngineHandlers, EngineInit } from '@app-game/paint/features/engine';
 
 const transports = vi.hoisted(() => ({ opened: [] as FakeTransport[] }));
 vi.mock('@app-game/paint/features/engine/openPaintTransport.ts', () => ({

@@ -1,8 +1,8 @@
 import type { JSX } from '@solidjs/web';
 import { createEffect, createSignal, For, Show, untrack } from 'solid-js';
-import { arrivedByMove, createFreshTab, FreshTabNotice } from '@app-game/paint/features/fresh-tab/index.ts';
-import { createPalmRejection, createPalmRejectionSettings } from '@app-game/paint/features/palm-rejection/index.ts';
-import { createPenHover } from '@app-game/paint/features/pen-hover/index.ts';
+import { arrivedByMove, createFreshTab, FreshTabNotice } from '@app-game/paint/features/fresh-tab';
+import { createPalmRejection, createPalmRejectionSettings } from '@app-game/paint/features/palm-rejection';
+import { createPenHover } from '@app-game/paint/features/pen-hover';
 import { watchTapTargets } from '../mockups/puck-gallery/kit/watchTapTargets';
 import { layoutParts } from '../variants/layout/parts';
 import styles from './ComponentCanvas.module.css';

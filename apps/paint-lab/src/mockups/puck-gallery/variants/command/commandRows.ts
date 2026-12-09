@@ -1,4 +1,4 @@
-import { hsvToHex, parseHex } from '@app-game/paint/features/color/hsv.ts';
+import { hsvToHex, parseHex } from '@app-game/paint/features/color';
 import type { SketchIconName } from '@app-game/paint/shared/ui/SketchIcon.tsx';
 import { palette, presets, tools, type Preset, type Setting } from '../../kit/catalog';
 import { blendLabel, blendModes, type Layer } from '../../kit/createSketchCanvas';

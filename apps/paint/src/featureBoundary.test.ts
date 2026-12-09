@@ -56,17 +56,21 @@ describe('feature boundaries', () => {
     expect(ownerCycles(planted)).toEqual(['features/brush <-> features/color']);
   });
 
-  // Follow-up task "replace the package export wildcards" (Paint architecture v2, phase 2): Lab still imports
-  // `@app-game/paint/features/*` and `@app-game/paint-core/*` deep paths, so the wildcards stay until that task lands.
-  it.todo('exposes no wildcard package exports from @app-game/paint and @app-game/paint-core', () => {
-    for (const manifest of ['../package.json', '../../../packages/paint-core/package.json']) {
-      const { exports } = JSON.parse(readFileSync(resolve(sourceRoot, manifest), 'utf8')) as {
-        exports?: Record<string, unknown>;
+  it.each(['..', '../../../packages/paint-core', '../../../packages/paint-gpu'])(
+    '%s exports only explicit entrypoints backed by files',
+    (packagePath) => {
+      const root = resolve(sourceRoot, packagePath);
+      const { exports } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
+        exports: Record<string, string>;
       };
 
-      expect(Object.keys(exports ?? {}).filter((key) => key.includes('*'))).toEqual([]);
+      for (const [entry, target] of Object.entries(exports)) {
+        expect(entry).not.toContain('*');
+        const file = statSync(resolve(root, target), { throwIfNoEntry: false });
+        expect(file?.isFile(), `${entry} -> ${target}`).toBe(true);
+      }
     }
-  });
+  );
 });
 
 /**

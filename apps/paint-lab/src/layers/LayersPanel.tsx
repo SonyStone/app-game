@@ -1,13 +1,13 @@
 import type { LayerAction } from '@app-game/paint-core/document';
-import { BlendModePicker } from '@app-game/paint/features/layers/BlendModePicker.tsx';
-import controlStyles from '@app-game/paint/features/layers/LayerControls.module.css';
 import {
+  BlendModePicker,
+  layerControlStyles as controlStyles,
   layerCommand,
   LayerList,
   LayerName,
   type DocumentState,
   type LayerCommand
-} from '@app-game/paint/features/layers/LayerControls.tsx';
+} from '@app-game/paint/features/layers';
 import { ScrubNumber } from '@app-game/paint/shared/ui/ScrubNumber.tsx';
 import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon.tsx';
 import { Show } from 'solid-js';

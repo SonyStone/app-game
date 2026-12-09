@@ -1,8 +1,8 @@
 import type { BrushResource } from '@app-game/abr-paint/resources';
 import type { Brush } from '@app-game/paint-core/brush';
 import { Show } from 'solid-js';
-import { maxBrushSize } from '@app-game/paint/features/brush/index.ts';
-import { StrokePreview } from '@app-game/paint/features/brush-library/StrokePreview.tsx';
+import { maxBrushSize } from '@app-game/paint/features/brush';
+import { StrokePreview } from '@app-game/paint/features/brush-library';
 import { geometricFraction, geometricValue } from '@app-game/paint/shared/sliderScale.ts';
 import styles from './BrushPopups.module.css';
 import { InfiniteIcon } from './icons';

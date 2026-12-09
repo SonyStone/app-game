@@ -1,7 +1,7 @@
 import type { PaintSymmetry } from '@app-game/paint-core/symmetry';
 import { createMemo, latest } from 'solid-js';
-import { maxBrushSize } from '@app-game/paint/features/brush/index.ts';
-import type { PaintSession } from '@app-game/paint/features/session/index.ts';
+import { maxBrushSize } from '@app-game/paint/features/brush';
+import type { PaintSession } from '@app-game/paint/features/session';
 import type { PaletteContext } from './catalog';
 import { describeIntent, type CommandContext, type Intent } from './commands';
 import { clamp, formatSize } from '@app-game/paint/shared/numbers.ts';

@@ -1,17 +1,17 @@
 import { defaultBrush, type Brush } from '@app-game/paint-core/brush';
 import { ok } from 'neverthrow';
 import { createSignal, untrack } from 'solid-js';
-import { BrushLibraryPanel } from '@app-game/paint/features/brush/index.ts';
+import { BrushLibraryPanel } from '@app-game/paint/features/brush';
 import {
   applyPreset,
   builtInPresets,
   defaultPresetGroups,
   presetChanges,
   presetSettings,
-  type BrushPreset
-} from '@app-game/paint/features/brush-library/index.ts';
-import { BrushLibrary } from '@app-game/paint/features/brush-library/BrushLibrary.tsx';
-import { DabPresetStroke as PresetStroke } from '@app-game/paint/features/brush-library/DabPresetStroke.tsx';
+  type BrushPreset,
+  BrushLibraryView as BrushLibrary,
+  DabPresetStroke as PresetStroke
+} from '@app-game/paint/features/brush-library';
 import { BrushOpacityPopup, BrushSizePopup, type OpacityTarget } from '../../variants/infinite/BrushPopups';
 import { BrushSelector } from '../../variants/infinite/BrushSelector';
 import { PresetChooser } from '../../variants/zen/PresetChooser';

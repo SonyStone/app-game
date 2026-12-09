@@ -1,7 +1,7 @@
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createSignal, For, onCleanup, Show } from 'solid-js';
-import { maxBrushSize, type PaintTool } from '@app-game/paint/features/brush/index.ts';
-import type { PaintSession } from '@app-game/paint/features/session/index.ts';
+import { maxBrushSize, type PaintTool } from '@app-game/paint/features/brush';
+import type { PaintSession } from '@app-game/paint/features/session';
 import { SketchIcon, type SketchIconName } from '@app-game/paint/shared/ui/SketchIcon.tsx';
 import { BrushLibrary, ToolCard } from './BrushCards';
 import css from './cluster.module.css';

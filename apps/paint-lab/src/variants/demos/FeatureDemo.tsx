@@ -9,7 +9,7 @@ import {
   StageGuides,
   StageOverlays,
   type PaintSession
-} from '@app-game/paint/features/session/index.ts';
+} from '@app-game/paint/features/session';
 import styles from './FeatureDemo.module.css';
 
 /**

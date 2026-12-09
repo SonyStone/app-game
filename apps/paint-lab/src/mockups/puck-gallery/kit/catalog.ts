@@ -1,4 +1,4 @@
-import { BRUSH_SIZE_PRESETS } from '@app-game/paint/features/brush-size/index.ts';
+import { BRUSH_SIZE_PRESETS } from '@app-game/paint/features/brush-size';
 import type { SketchIconName } from '@app-game/paint/shared/ui/SketchIcon.tsx';
 
 /**

@@ -1,6 +1,6 @@
 import type { BlendMode, LayerAction } from '@app-game/paint-core/document';
 import { createSignal, For, Show } from 'solid-js';
-import type { DocumentState } from '@app-game/paint/features/layers/index.ts';
+import type { DocumentState } from '@app-game/paint/features/layers';
 import { PopoverHeader } from '@app-game/paint/shared/ui/PopoverHeader.tsx';
 import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon.tsx';
 import { ProcreateIcon } from './icons';

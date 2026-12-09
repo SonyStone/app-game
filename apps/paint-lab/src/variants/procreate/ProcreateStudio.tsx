@@ -4,10 +4,9 @@ import { createEventListener } from '@solid-primitives/event-listener';
 import type { JSX } from '@solidjs/web';
 import { createEffect, createSignal, Errored, Match, Show, Switch } from 'solid-js';
 import type { PaintVariantProps } from '..';
-import { AbrViewerDialog } from '@app-game/paint/features/abr/index.ts';
-import { maxBrushSize } from '@app-game/paint/features/brush/index.ts';
-import { BrushLibrary } from '@app-game/paint/features/brush-library/BrushLibrary.tsx';
-import { drawnResources } from '@app-game/paint/features/brush-library/drawnResources.ts';
+import { AbrViewerDialog } from '@app-game/paint/features/abr';
+import { maxBrushSize } from '@app-game/paint/features/brush';
+import { BrushLibraryView as BrushLibrary, drawnResources } from '@app-game/paint/features/brush-library';
 import {
   createPaintSession,
   PaintEditor,
@@ -15,7 +14,7 @@ import {
   SessionNotices,
   StageGuides,
   StageOverlays
-} from '@app-game/paint/features/session/index.ts';
+} from '@app-game/paint/features/session';
 import {
   geometricFraction,
   geometricValue,

@@ -2,12 +2,15 @@ import { NavigationPuck } from '@app-game/navigation-puck';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createMemo, createSignal, For, Show, untrack } from 'solid-js';
 import type { PaintVariantProps } from '..';
-import { AbrViewerDialog } from '@app-game/paint/features/abr/index.ts';
-import { BrushLibraryPanel } from '@app-game/paint/features/brush/index.ts';
-import { BrushEditor } from '@app-game/paint/features/brush-editor/index.ts';
-import type { BrushLibrary } from '@app-game/paint/features/brush-library/index.ts';
-import { BrushStudioDialog, SessionStrokePreview } from '@app-game/paint/features/brush/BrushStudioDialog.tsx';
-import { createBrushSettingsEditor } from '@app-game/paint/features/brush/createBrushSettingsEditor.ts';
+import { AbrViewerDialog } from '@app-game/paint/features/abr';
+import {
+  BrushLibraryPanel,
+  BrushStudioDialog,
+  SessionStrokePreview,
+  createBrushSettingsEditor
+} from '@app-game/paint/features/brush';
+import { BrushEditor } from '@app-game/paint/features/brush-editor';
+import { loadAbrConversion, type BrushLibrary } from '@app-game/paint/features/brush-library';
 import {
   createPaintSession,
   PaintEditor,
@@ -15,7 +18,7 @@ import {
   SessionNotices,
   StageGuides,
   StageOverlays
-} from '@app-game/paint/features/session/index.ts';
+} from '@app-game/paint/features/session';
 import { brushError } from '@app-game/paint/shared/errors.ts';
 import { pressHandlers } from '@app-game/paint/shared/ui/pressHandlers.ts';
 import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon.tsx';
@@ -254,7 +257,7 @@ async function addGrainSample(library: BrushLibrary) {
 
   const tip = grainTip(96);
   const name = 'Grain (sampled tip)';
-  const { prepareSampledPreset } = await import('@app-game/paint/features/brush-library/abrPresetDocument.ts');
+  const { prepareSampledPreset } = await loadAbrConversion();
   const sample = await prepareSampledPreset(
     {
       id: source,

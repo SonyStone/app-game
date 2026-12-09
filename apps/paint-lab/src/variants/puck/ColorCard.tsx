@@ -1,6 +1,5 @@
 import { createEffect, createSignal, For, untrack } from 'solid-js';
-import { createRecentColors } from '@app-game/paint/features/color/createRecentColors.ts';
-import { hexToHsv, hsvToHex, type Hsv } from '@app-game/paint/features/color/hsv.ts';
+import { createRecentColors, hexToHsv, hsvToHex, type Hsv } from '@app-game/paint/features/color';
 import css from './cluster.module.css';
 import styles from './ColorCard.module.css';
 import { TapButton } from './controls';

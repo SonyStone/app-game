@@ -1,5 +1,5 @@
 import { createEffect, createSignal, For, Match, Switch } from 'solid-js';
-import { hexToHsv, hsvToHex, luminance, type Hsv } from '@app-game/paint/features/color/hsv.ts';
+import { hexToHsv, hsvToHex, luminance, type Hsv } from '@app-game/paint/features/color';
 import styles from './ColorsPopover.module.css';
 import { discColor, discPoint, paintDisc } from '@app-game/paint/shared/ui/colorDisc.ts';
 import { PopoverHeader } from '@app-game/paint/shared/ui/PopoverHeader.tsx';

@@ -1,6 +1,16 @@
 import { For } from 'solid-js';
-import { cmykToHex, hexToCmyk, hexToLab, hexToRgb, labToHex, rgbToHex } from '@app-game/paint/features/color/colorModels.ts';
-import { hexToHsv, hsvToHex, parseHex, type Hsv } from '@app-game/paint/features/color/hsv.ts';
+import {
+  cmykToHex,
+  hexToCmyk,
+  hexToLab,
+  hexToRgb,
+  labToHex,
+  rgbToHex,
+  hexToHsv,
+  hsvToHex,
+  parseHex,
+  type Hsv
+} from '@app-game/paint/features/color';
 import styles from './ColorPanel.module.css';
 import { createColorCoordinates } from './createColorCoordinates';
 import type { InfiniteColorModel } from './createInfiniteColorSettings';
