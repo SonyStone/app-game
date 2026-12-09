@@ -50,7 +50,8 @@ export function createBrushSolverHost(deps: {
     comparisons
   };
 
-  async function sourceTile(...[layer, key, minify, flush, requiredMip]: Parameters<BrushSolverHost['sourceTile']>) {
+  type SourceTile = Parameters<BrushSolverHost['sourceTile']>;
+  async function sourceTile(layer: SourceTile[0], key: SourceTile[1], minify: SourceTile[2], flush: SourceTile[3], requiredMip: SourceTile[4]) {
     const id = tileId(layer.id, key);
     const snapshot = stroke.tiles.get(id);
     if (!layer.tiles.has(key) && !snapshot) {

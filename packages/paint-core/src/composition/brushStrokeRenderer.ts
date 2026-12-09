@@ -8,13 +8,13 @@ import type { BrushStrokeRenderer } from './contracts';
 export function brushStrokeRenderer(renderer: BrushStrokeRenderer): BrushStrokeRenderer {
   return {
     supportsPaintRound: renderer.supportsPaintRound,
-    begin: (...args) => renderer.begin(...args),
-    paint: (...args) => renderer.paint(...args),
-    preview: (...args) => renderer.preview(...args),
-    finish: (...args) => renderer.finish(...args),
-    cancel: (...args) => renderer.cancel(...args),
-    readCommittedPixel: (...args) => renderer.readCommittedPixel(...args),
-    mixerCommand: (...args) => renderer.mixerCommand(...args),
-    loadMixerFromCanvas: (...args) => renderer.loadMixerFromCanvas(...args)
+    begin: (layer, brush, solver, settings, firstUse) => renderer.begin(layer, brush, solver, settings, firstUse),
+    paint: (dabs) => renderer.paint(dabs),
+    preview: (dabs) => renderer.preview(dabs),
+    finish: () => renderer.finish(),
+    cancel: () => renderer.cancel(),
+    readCommittedPixel: (layer, point) => renderer.readCommittedPixel(layer, point),
+    mixerCommand: (action, key, color, settings) => renderer.mixerCommand(action, key, color, settings),
+    loadMixerFromCanvas: (load) => renderer.loadMixerFromCanvas(load)
   };
 }
