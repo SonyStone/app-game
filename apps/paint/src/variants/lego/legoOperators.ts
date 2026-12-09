@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { defineOperator, type AnyOperator } from '../../features/operators';
+import { defineOperator, describeOperator, type AnyOperator } from '../../features/operators';
 import type { WorkspaceControls, WorkspaceId } from './workspaces';
 
 /** Workspace identifier schema matching `workspaceList`. */
@@ -22,27 +22,38 @@ export type LegoHostActions = {
  * studio UI commands alongside session operators.
  */
 export function createLegoOperators<Context = unknown>(actions: LegoHostActions): readonly AnyOperator<Context>[] {
+  return defineLegoOperators(() => actions);
+}
+
+/** Describes the shared host definitions without a studio or access to its callbacks. */
+export function describeLegoOperators() {
+  return defineLegoOperators(() => {
+    throw new Error('A LEGO host is required to run an operator or evaluate its availability.');
+  }).map(describeOperator);
+}
+
+function defineLegoOperators<Context>(actions: () => LegoHostActions): readonly AnyOperator<Context>[] {
   return [
     defineOperator<Context>({
       id: 'studio.openBrushEditor',
       label: 'Brush settings',
       category: 'studio',
       description: 'Opens the brush studio dialog.',
-      run: () => actions.openBrushStudio()
+      run: () => actions().openBrushStudio()
     }),
     defineOperator<Context>({
       id: 'studio.openOptions',
       label: 'Options',
       category: 'studio',
       description: 'Opens the Parts and Options dialog on the Interface section.',
-      run: () => actions.openOptions()
+      run: () => actions().openOptions()
     }),
     defineOperator<Context>({
       id: 'studio.editLayout',
       label: 'Edit layout',
       category: 'studio',
       description: 'Enters LEGO board layout edit mode.',
-      run: () => actions.editLayout()
+      run: () => actions().editLayout()
     }),
     defineOperator<Context, z.ZodOptional<z.ZodObject<{ measure: z.ZodOptional<z.ZodBoolean> }>>>({
       id: 'studio.openPen',
@@ -50,15 +61,15 @@ export function createLegoOperators<Context = unknown>(actions: LegoHostActions)
       category: 'studio',
       description: 'Opens the brush studio on its Pen page, optionally starting pressure measurement.',
       params: z.object({ measure: z.boolean().optional() }).optional(),
-      run: (_ctx, params) => actions.openPen(params?.measure ?? false)
+      run: (_ctx, params) => actions().openPen(params?.measure ?? false)
     }),
     defineOperator<Context>({
       id: 'studio.openAbrViewer',
       label: 'Open ABR brush viewer',
       category: 'studio',
       description: 'Opens the Photoshop `.abr` brush file viewer when supported by the host.',
-      when: () => actions.openAbr !== undefined,
-      run: () => actions.openAbr?.()
+      when: () => actions().openAbr !== undefined,
+      run: () => actions().openAbr?.()
     }),
     defineOperator<Context, z.ZodObject<{ cell: z.ZodNumber }>>({
       id: 'studio.setGridCell',
@@ -66,7 +77,7 @@ export function createLegoOperators<Context = unknown>(actions: LegoHostActions)
       category: 'studio',
       description: 'Sets the LEGO grid cell size in CSS pixels.',
       params: z.object({ cell: z.number().positive() }),
-      run: (_ctx, { cell }) => actions.setCell(cell)
+      run: (_ctx, { cell }) => actions().setCell(cell)
     }),
     defineOperator<Context, z.ZodObject<{ id: typeof workspaceIdSchema }>>({
       id: 'workspace.switch',
@@ -74,8 +85,8 @@ export function createLegoOperators<Context = unknown>(actions: LegoHostActions)
       category: 'workspace',
       description: 'Switches the active LEGO board workspace.',
       params: z.object({ id: workspaceIdSchema }),
-      when: () => actions.workspaces !== undefined,
-      run: (_ctx, { id }) => actions.workspaces?.switchTo(id as WorkspaceId)
+      when: () => actions().workspaces !== undefined,
+      run: (_ctx, { id }) => actions().workspaces?.switchTo(id as WorkspaceId)
     })
   ];
 }

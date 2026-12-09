@@ -31,13 +31,27 @@ export function defineFeature<const Id extends string, Provides extends Key, Req
  * any initializer, then call each synchronously under the caller's Solid owner. There is no topological sort.
  */
 export function assembleFeatures<Provides extends Key>(
-  features: readonly {
-    id: string;
-    provides: readonly Provides[];
-    requires: readonly Key[];
+  features: readonly (FeatureMetadata<Provides> & {
     install: (owners: Partial<SessionOwners>) => void;
-  }[]
+  })[]
 ): Pick<SessionOwners, Provides> {
+  validateFeatures(features);
+  const owners: Partial<SessionOwners> = {};
+  for (const feature of features) {
+    feature.install(owners);
+  }
+
+  return owners as Pick<SessionOwners, Provides>;
+}
+
+type FeatureMetadata<Provides extends Key = Key> = {
+  id: string;
+  provides: readonly Provides[];
+  requires: readonly Key[];
+};
+
+/** Checks provider uniqueness and dependency order without installing any features. */
+export function validateFeatures(features: readonly FeatureMetadata[]) {
   const providers = new Map<Key, string>();
   for (const feature of features) {
     for (const key of feature.requires) {
@@ -54,13 +68,6 @@ export function assembleFeatures<Provides extends Key>(
       providers.set(key, feature.id);
     }
   }
-
-  const owners: Partial<SessionOwners> = {};
-  for (const feature of features) {
-    feature.install(owners);
-  }
-
-  return owners as Pick<SessionOwners, Provides>;
 }
 
 /** Copies only declared keys, including providers whose value is explicitly undefined. */
