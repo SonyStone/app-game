@@ -64,7 +64,11 @@ export function observeMainCanvas(
   function onPresent(version: number) {
     const now = performance.now();
     if (now < cached.nextCapture) {
-      scheduleFrame();
+      // During a failure streak only an eligible natural present may capture; asking again would poll the engine.
+      if (!retriedFailure) {
+        scheduleFrame();
+      }
+
       return;
     }
 

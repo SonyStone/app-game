@@ -141,6 +141,30 @@ it('asks again after the engine drops a frame request, and retries a failed capt
   observation.stop();
 });
 
+it('never polls the engine while captures keep failing between natural presents', () => {
+  vi.useFakeTimers();
+  const { source, context } = setup();
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  context.drawImage.mockImplementation(() => {
+    throw new Error('copy failed');
+  });
+  const requestFrame = vi.fn(() => present(source));
+  const observation = observeMainCanvas(source, vi.fn(), () => ({ width: 500, height: 400 }), requestFrame);
+  for (let index = 0; index < 10; index++) {
+    vi.advanceTimersByTime(100);
+    notifyPaintCanvas(source);
+  }
+
+  vi.runAllTimers();
+  expect(requestFrame.mock.calls.length).toBeLessThanOrEqual(2);
+
+  context.drawImage.mockImplementation(() => {});
+  vi.advanceTimersByTime(100);
+  notifyPaintCanvas(source);
+  expect(context.drawImage).toHaveBeenCalled();
+  observation.stop();
+});
+
 /** Stands in for the engine: presents the canvas and accepts the request. */
 function present(source: HTMLCanvasElement) {
   notifyPaintCanvas(source);

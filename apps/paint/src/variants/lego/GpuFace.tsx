@@ -66,7 +66,9 @@ export function createFaceBoard(session: Pick<PaintSession, 'canvas' | 'size' | 
     observeSource(canvas, receive, size) {
       return untrack(session.engine.mode) === 'main'
         ? observeMainCanvas(canvas, receive, size, () => untrack(() => {
-          // The connection drops commands while it switches; report that so the overview asks again later.
+          // The connection drops commands while it switches; report that so the overview asks again later. Right
+          // after a switch request `switching()` may still read false until Solid flushes; such a dropped request
+          // waits for the next natural present instead.
           if (session.engine.switching()) {
             return false;
           }
