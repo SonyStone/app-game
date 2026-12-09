@@ -1,5 +1,5 @@
 import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
-import { createEffect, createSignal, For, onCleanup, Show, useContext } from 'solid-js';
+import { createEffect, createSignal, For, onSettled, Show, useContext } from 'solid-js';
 import { isViewMeasured } from '../../features/camera';
 import type { PaintSession } from '../../features/session';
 import type { Span } from './board';
@@ -114,20 +114,24 @@ export function BoardView(props: {
     return false;
   };
 
-  props.ref?.({
-    lift: interaction.liftExternalPart,
-    place: interaction.placeExternalPart,
-    carrying: () => interaction.lifted()?.carried === true,
-    ...(paintDebugEnabled && interaction.debug
-      ? {
-          debug: {
-            ...interaction.debug,
-            openLooksPopup
+  // Handed out once the board has settled, not while it renders: the host keeps the controls in a signal.
+  onSettled(() => {
+    props.ref?.({
+      lift: interaction.liftExternalPart,
+      place: interaction.placeExternalPart,
+      carrying: () => interaction.lifted()?.carried === true,
+      ...(paintDebugEnabled && interaction.debug
+        ? {
+            debug: {
+              ...interaction.debug,
+              openLooksPopup
+            }
           }
-        }
-      : {})
+        : {})
+    });
+
+    return () => props.ref?.(undefined);
   });
-  onCleanup(() => props.ref?.(undefined));
 
   const discardDrag = () => {
     const lifted = interaction.lifted();

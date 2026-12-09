@@ -111,7 +111,7 @@ export function LegoStudio(
   });
   const faceBoard = createFaceBoard(session);
   /** The board's commands, which the studio's rows lift new parts with; set by the board as it is made. */
-  const [boardControls, setBoardControls] = createSignal<BoardControls | undefined>(undefined, { ownedWrite: true });
+  const [boardControls, setBoardControls] = createSignal<BoardControls | undefined>(undefined);
   const reportSavingError = (message: string) =>
     session.setError((current) => current ?? { kind: 'lego', code: 'storage', message });
   /** The workspaces on this device; the board shown and edited is the active one's. */
