@@ -104,7 +104,12 @@ export function createEditTransactions({ revision, captureHash, lifecycle, post 
         };
         milestones?.accept(receipt.revision, false);
         milestones?.settle(receipt);
-        const hash = captureHash?.();
+        let hash: (() => Promise<string>) | undefined;
+        try {
+          hash = captureHash?.();
+        } catch {
+          // Diagnostics can fail independently of the operation's already known outcome.
+        }
         if (!hash) {
           publish(opId, receipt);
           return;
@@ -155,8 +160,11 @@ export function createEditTransactions({ revision, captureHash, lifecycle, post 
     }
   }
 
-  function activate(transaction: EditTransaction, interaction: Omit<Interaction, 'transaction'>, requestId?: string) {
-    if (active) {
+  /** Installs a preview, optionally replacing a predecessor the caller is about to complete. */
+  function activate(
+    transaction: EditTransaction, interaction: Omit<Interaction, 'transaction'>, requestId?: string, replaces?: EditTransaction
+  ) {
+    if (active && active.transaction !== replaces) {
       throw new Error(`Transaction ${active.transaction.opId} is still active.`);
     }
     active = { transaction, ...interaction };

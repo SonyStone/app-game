@@ -5,8 +5,10 @@ import { defaultCamera } from '../camera';
 import type { PaintStorage } from '../composition/contracts';
 import { createMemoryStorage } from '../composition/memoryStorage';
 import { createDocument } from '../document';
+import type { EditMilestone } from '../protocol';
 import { snapshotDocument } from '../storage';
 import { systemClock } from './context';
+import { createEditLifecycle } from './lifecycle';
 import { createStorageService } from './storageService';
 import { createEditTransactions } from './transactions';
 
@@ -17,13 +19,15 @@ afterEach(() => {
 
 it('debounces checkpoints and keeps edits made during a write unsaved until the next checkpoint', async () => {
   vi.useFakeTimers();
-  const { storage, save, document, finishFirstWrite, dispose } = await start();
+  const { storage, save, document, transactions, milestones, finishFirstWrite, dispose } = await start();
   try {
     document.changeLayer({ type: 'add' });
+    transactions.start('layer').complete('committed');
     storage.changed();
     await vi.advanceTimersByTimeAsync(200);
 
     document.changeLayer({ type: 'add' });
+    transactions.start('layer').complete('committed');
     storage.changed();
     await vi.advanceTimersByTimeAsync(299);
     expect(save).not.toHaveBeenCalled();
@@ -33,16 +37,46 @@ it('debounces checkpoints and keeps edits made during a write unsaved until the 
     expect(storage.saveState()).toBe('saving');
 
     document.changeLayer({ type: 'add' });
+    transactions.start('layer').complete('committed');
     storage.changed();
     finishFirstWrite();
     await vi.advanceTimersByTimeAsync(0);
     expect(storage.saveState()).toBe('unsaved');
     expect((await storage.requireStore().load())?.nodes).toHaveLength(3);
+    expect(milestones.filter(({ milestone }) => milestone === 'durable')).toMatchObject([
+      { opId: 1, savedRevision: 2, saveVersion: 2 },
+      { opId: 2, savedRevision: 2, saveVersion: 2 }
+    ]);
 
     await vi.advanceTimersByTimeAsync(300);
     expect(save).toHaveBeenCalledTimes(2);
     expect(storage.saveState()).toBe('saved');
     expect((await storage.requireStore().load())?.nodes).toHaveLength(4);
+    expect(milestones.at(-1)).toMatchObject({ milestone: 'durable', opId: 3, savedRevision: 3, saveVersion: 3 });
+  } finally {
+    finishFirstWrite();
+    await dispose();
+  }
+});
+
+it('reports a failed checkpoint and certifies durability only after a successful retry', async () => {
+  vi.useFakeTimers();
+  const { storage, save, document, transactions, milestones, finishFirstWrite, dispose } = await start();
+  try {
+    document.changeLayer({ type: 'add' });
+    transactions.start('layer', 'edit').complete('committed');
+    storage.markUnsaved();
+    save.mockReset().mockRejectedValueOnce(new Error('disk full')).mockResolvedValueOnce(undefined);
+
+    await expect(storage.save()).rejects.toThrow('disk full');
+    expect(storage.saveState()).toBe('unsaved');
+    expect(milestones.at(-1)).toMatchObject({
+      milestone: 'durability-skipped', reason: 'failed', requestId: 'edit', savedRevision: 1, saveVersion: 1
+    });
+    expect(milestones.some(({ milestone }) => milestone === 'durable')).toBe(false);
+
+    await storage.save();
+    expect(milestones.at(-1)).toMatchObject({ milestone: 'durable', requestId: 'edit', savedRevision: 1, saveVersion: 1 });
   } finally {
     finishFirstWrite();
     await dispose();
@@ -171,20 +205,30 @@ async function start(options: { isDrawing?: () => boolean } = {}) {
     idle: () => new Promise<void>(() => {})
   } satisfies NonNullable<PaintStorage['folder']>;
   const document = createDocument();
+  const milestones: EditMilestone[] = [];
+  const transactions = createEditTransactions({
+    revision: () => document.revision,
+    post: vi.fn(),
+    lifecycle: createEditLifecycle({
+      identity: () => ({ generation: 5, ingressSeq: 3 }),
+      enabled: () => true,
+      post: (event) => milestones.push(event)
+    })
+  });
   const camera = defaultCamera();
   const queue = createTaskQueue();
   const { storage, dispose } = createRoot((dispose) => ({
     dispose,
     storage: createStorageService({
       document,
-      transactions: createEditTransactions({ revision: () => document.revision, post: vi.fn() }),
+      transactions,
       onCleanup,
       clock: systemClock,
       post,
       enqueue: (action) => { void queue.run(action); },
       background: async (action) => { await action(); }
     }, {
-      openStorage: async () => ({ ...memory, save, saveView, collect, folder }),
+      openStorage: async () => ({ ...memory, durability: 'persistent', save, saveView, collect, folder }),
       camera: () => camera,
       snapshot: () => snapshotDocument(document.nodes, document.activeId, camera),
       renderer: () => undefined,
@@ -200,7 +244,7 @@ async function start(options: { isDrawing?: () => boolean } = {}) {
   }));
   const opened = await storage.open({});
   return {
-    storage, save, saveView, collect, document, finishFirstWrite, folder, status, post, opened,
+    storage, save, saveView, collect, document, transactions, milestones, finishFirstWrite, folder, status, post, opened,
     /** Ends the service's owner, as runtime teardown does, without closing storage. */
     disposeRoot: dispose,
     async dispose() {

@@ -11,12 +11,18 @@ import type { HistorySource, LayerAction, createDocument } from './document';
 import type { PassTiming } from './gpu/gpuTiming';
 import type { DocumentRect } from './layersInView';
 import type { DebugProbe, DebugProbePhase, DebugProbeReply } from './debugProtocol';
+import type { LayerThumbnailsUpdate } from './layerThumbnails';
 import type { LiveListing, LiveState, LiveTileBytes } from './liveDrawing';
 import type { SelectionPreview, SelectionSummary } from './selectionMask';
 
 /** Feature packages extend these maps with structured-cloneable payloads keyed by wire message type. */
-export interface ObserverCommands {}
-export interface ObserverEvents {}
+export interface ObserverCommands {
+  /** Requests thumbnail updates at this side length. Omitting the size stops updates. */
+  'layer-thumbnails': { size?: number };
+}
+export interface ObserverEvents {
+  'layer-thumbnails': LayerThumbnailsUpdate;
+}
 
 type Messages<Map> = { [K in keyof Map]: { type: K } & Map[K] }[keyof Map];
 export type ObserverCommand = Messages<ObserverCommands>;

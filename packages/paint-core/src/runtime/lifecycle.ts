@@ -32,7 +32,7 @@ export function createEditLifecycle({ identity, enabled, post }: {
     let correlation: { requestId: string } | { ingressSeq: number } =
       requestId === undefined ? { ingressSeq } : { requestId };
     let accepted = false;
-    let committed: Identity | undefined;
+    let settled: Identity | undefined;
 
     return {
       accept(revision: number, preview: boolean, previewRequestId?: string) {
@@ -46,8 +46,8 @@ export function createEditLifecycle({ identity, enabled, post }: {
       },
       settle({ revision, status, reason }: EditReceipt) {
         const operation = { generation, opId, kind, revision, ...correlation };
+        settled = operation;
         if (status === 'committed') {
-          committed = operation;
           presentation.add(operation);
           durability.add(operation);
           publish(operation, { milestone: 'committed' });
@@ -56,8 +56,8 @@ export function createEditLifecycle({ identity, enabled, post }: {
         }
       },
       hashed(documentHash: string) {
-        if (committed) {
-          publish(committed, { milestone: 'hashed', documentHash });
+        if (settled) {
+          publish(settled, { milestone: 'hashed', documentHash });
         }
       }
     };

@@ -2,6 +2,7 @@ import { layerThumbnailObserver } from './composition/layerThumbnailObserver';
 import { readFile } from 'node:fs/promises';
 import { readPsd, readPsdSource, type PsdNewDocumentContext } from '@app-game/psd';
 import { createBrushResources } from '@app-game/abr-paint/resources';
+import { gpuError } from '@app-game/solid-gpu/errors';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createRendererDouble } from '../tests/fixtures/rendererDouble';
 import { defaultBrush } from './brush';
@@ -13,7 +14,7 @@ import { createMemoryStorage } from './composition/memoryStorage';
 import { symmetryFeature } from './composition/symmetryFeature';
 import { createDocument, type Layer, type TileChange } from './document';
 import { createPaintRuntime } from './paintRuntime';
-import type { PaintEvent, PaintRuntimeCommand } from './protocol';
+import { encodePaintInput, type EditMilestone, type PaintConnectionEvent, type PaintEvent, type PaintRuntimeCommand } from './protocol';
 import { polygonSelection, selectionBounds, type SelectionMask } from './selectionMask';
 import { encodeDocument, snapshotDocument } from './storage';
 import { defaultPaintSymmetry } from './symmetry';
@@ -638,6 +639,10 @@ it('correlates a tile preview with a queued Copy rollback before publishing its 
   expect(events.indexOf(rollback!)).toBeGreaterThan(events.indexOf(opened!));
   expect(document.revision).toBe(revision);
   expect(events.some((event) => event.type === 'state' && event.transaction?.opId === previewOpId)).toBe(false);
+  expect(paint.milestones.filter(({ opId }) => opId === previewOpId)).toMatchObject([
+    { milestone: 'accepted', preview: true, requestId: 'preview', revision },
+    { milestone: 'rolled-back', reason: 'selection', requestId: 'preview', revision }
+  ]);
 
   // A follow-up already posted when Copy interrupted the preview must not reopen it.
   runtime.send({ ...preview.command('tile', 'stale-preview'), previewOpId });
@@ -645,6 +650,93 @@ it('correlates a tile preview with a queued Copy rollback before publishing its 
   const stale = events.find((event) => event.type === 'edited' && event.requestId === 'stale-preview');
   expect(stale).toEqual({ type: 'edited', requestId: 'stale-preview', result: { ok: true, value: undefined } });
   await stop(paint);
+});
+
+it('acknowledges a replacement preview before publishing its predecessor’s receipt', async () => {
+  const preview = receiptPreview();
+  const paint = await start({ edits: [preview], generation: 18 });
+  const { send, waitFor, traffic, document } = paint;
+  send(preview.command('floating', 'first'));
+  send(preview.command('commit-and-preview', 'replacement'));
+  send({ type: 'undo' });
+  send({ type: 'dispose', handoff: true });
+  await waitFor(() => traffic.some(({ type }) => type === 'disposed'));
+
+  const accepted = (requestId: string) => traffic.find((event) => event.type === 'receipt' && 'lifecycle' in event &&
+    event.lifecycle.requestId === requestId && event.lifecycle.milestone === 'accepted' && event.lifecycle.preview);
+  const first = accepted('first');
+  const next = accepted('replacement');
+  expect(first).toMatchObject({ lifecycle: { generation: 18, opId: 1, revision: 0 } });
+  expect(next).toMatchObject({ lifecycle: { generation: 18, opId: 3, revision: 1 } });
+  const firstReceipt = traffic.find((event) => event.type === 'receipt' && 'receipt' in event && event.receipt.opId === 1);
+  expect(firstReceipt).toMatchObject({ receipt: { requestId: 'replacement', status: 'committed' } });
+  expect(traffic.indexOf(next!)).toBeLessThan(traffic.indexOf(firstReceipt!));
+  expect(traffic).toContainEqual(expect.objectContaining({ type: 'receipt', lifecycle: expect.objectContaining({
+    generation: 18, opId: 3, milestone: 'rolled-back', reason: 'undo'
+  }) }));
+  expect(document.state().canRedo).toBe(true);
+});
+
+it('drops stale v1 generations and coalesces validated sample batches while a stroke is active', async () => {
+  const added = vi.fn(async (_samples: readonly import('./brush').Sample[]) => {});
+  const { runtime, send, waitFor, milestones, events } = await start({
+    generation: 19,
+    engine: () => ({ add: added, preview() {}, cancel() {}, finish: async () => [] })
+  });
+  const begin = beginPixelStroke();
+  send(begin);
+  await waitFor(() => added.mock.calls.length === 1);
+  const sample = (time: number) => ({ x: time, y: 0, pressure: 1, time });
+  send({ type: 'samples', samples: [sample(2)] });
+  runtime.receive(encodePaintInput({ type: 'cancel' }, 18, 100));
+  runtime.receive(encodePaintInput({ type: 'cancel' }, 19, 3));
+  send({ type: 'samples', samples: [sample(3)] });
+  send({ type: 'cancel' });
+  send({ type: 'dispose' });
+  await waitFor(() => events.some(({ type }) => type === 'disposed'));
+  expect(added.mock.calls.map(([samples]) => samples.map(({ time }) => time))).toEqual([[0], [2, 3]]);
+  expect(milestones).toMatchObject([
+    { generation: 19, ingressSeq: 2, opId: 1, milestone: 'accepted', preview: true },
+    { generation: 19, ingressSeq: 2, opId: 1, milestone: 'rolled-back', reason: 'cancel' }
+  ]);
+});
+
+it('finishes a queued save before the frame and records a rejected primary fence', async () => {
+  const paint = await start({ presentFrames: true });
+  const { send, renderer, waitFor, milestones, events } = paint;
+  renderer.submitted.mockRejectedValueOnce(new Error('Primary fence failed'));
+  send({ type: 'layer', action: { type: 'add' } });
+  send({ type: 'save' });
+  await waitFor(() => events.some((event) => event.type === 'error' && event.message === 'Primary fence failed'));
+
+  expect(milestones).toMatchObject([
+    { milestone: 'accepted', opId: 1 },
+    { milestone: 'committed', opId: 1, revision: 1 },
+    { milestone: 'durability-skipped', reason: 'memory', opId: 1, savedRevision: 1, saveVersion: 1 },
+    { milestone: 'presentation-skipped', reason: 'failed', opId: 1, revision: 1, rendererEpoch: 1 }
+  ]);
+  await stop(paint);
+});
+
+it('keeps a saved checkpoint when device loss invalidates a pending fence', async () => {
+  const paint = await start({ presentFrames: true });
+  const { send, storage, renderer, loseDevice, waitFor, milestones } = paint;
+  let finishFence!: () => void;
+  const fence = new Promise<void>((resolve) => { finishFence = resolve; });
+  const submitted = renderer.submitted.mock.calls.length;
+  renderer.submitted.mockReturnValueOnce(fence);
+  send({ type: 'layer', action: { type: 'add' } });
+  send({ type: 'save' });
+  await waitFor(() => renderer.submitted.mock.calls.length > submitted);
+  expect(storage.save).toHaveBeenCalledOnce();
+  expect(milestones.at(-1)).toMatchObject({ milestone: 'durability-skipped', reason: 'memory', savedRevision: 1 });
+  loseDevice();
+  finishFence();
+  await stop(paint);
+  expect(milestones.at(-1)).toMatchObject({
+    milestone: 'presentation-skipped', reason: 'device-lost', revision: 1, rendererEpoch: 1
+  });
+  expect(milestones.some(({ milestone }) => milestone === 'presented')).toBe(false);
 });
 
 it('keeps a preview open and emits no receipt for a feature change', async () => {
@@ -1179,12 +1271,17 @@ async function start(
     openStorage?: ReturnType<typeof createMemoryStorage>;
     debugBridge?: boolean;
     engine?: BrushEngine;
+    generation?: number;
+    presentFrames?: boolean;
   } = {}
 ) {
   const openStorage = options.openStorage ?? createMemoryStorage();
   const events: PaintEvent[] = [];
+  const milestones: EditMilestone[] = [];
+  const traffic: PaintConnectionEvent[] = [];
   const document = createDocument();
   const renderer = createRendererDouble();
+  let deviceLost: Parameters<PaintModules['renderer']>[1];
 
   let storage!: PaintStorage & {
     save: ReturnType<typeof vi.fn<PaintStorage['save']>>;
@@ -1200,7 +1297,15 @@ async function start(
       storage = { ...inner, save: vi.fn(inner.save), saveView: vi.fn(inner.saveView), read: vi.fn(inner.read), close: vi.fn(inner.close) };
       return storage;
     },
-    renderer: (async () => renderer) as unknown as PaintModules['renderer'],
+    renderer: async (_canvas, onLost, config) => {
+      deviceLost = onLost;
+      if (options.presentFrames) {
+        renderer.render.mockImplementation(async (_layers, _camera, _size, _dpr, _exact, target) => {
+          config?.onPresent?.(target as OffscreenCanvas);
+        });
+      }
+      return renderer;
+    },
     processors: options.engine ? { none: () => ({ add: (samples) => [...samples], preview: () => [], finish: () => [] }) } : {},
     engines: options.engine ? { none: options.engine } : {},
     selectEngine: () => 'none',
@@ -1212,7 +1317,16 @@ async function start(
   const runtime = createPaintRuntime(
     (event) => events.push(event),
     () => {},
-    modules
+    modules,
+    {
+      onMilestone: (event) => milestones.push(event),
+      postEnvelope({ payload }) {
+        traffic.push(payload);
+        if (payload.type !== 'receipt' || 'receipt' in payload) {
+          events.push(payload);
+        }
+      }
+    }
   );
   // Tile codecs run on real (De)CompressionStream I/O that fake timers do not advance, so the budget is wall time:
   // a fixed tick count runs out before that I/O finishes on a busy CI runner.
@@ -1224,15 +1338,31 @@ async function start(
 
     expect(condition()).toBe(true);
   };
-  runtime.send({
-    type: 'init', canvas: {} as OffscreenCanvas, size: { width: 256, height: 256 }, dpr: 1,
+  const { generation } = options;
+  let seq = 0;
+  const send = (command: PaintRuntimeCommand) => {
+    if (generation === undefined) {
+      runtime.send(command);
+    } else {
+      runtime.receive(encodePaintInput(command, generation, ++seq));
+    }
+  };
+  if (generation !== undefined) {
+    vi.stubGlobal('OffscreenCanvas', class {});
+  }
+  send({
+    type: 'init', canvas: generation === undefined ? {} as OffscreenCanvas : new OffscreenCanvas(256, 256),
+    size: { width: 256, height: 256 }, dpr: 1,
     debugBridge: options.debugBridge
   });
   await waitFor(() => events.some((event) => event.type === 'ready'));
   // Renderer start writes one full checkpoint; tests measure what happens afterwards.
   storage.save.mockClear();
 
-  return { runtime, renderer, storage, document, events, waitFor };
+  return {
+    runtime, send, renderer, storage, document, events, milestones, traffic, waitFor,
+    loseDevice: () => deviceLost('Device lost in test', gpuError('lost', 'Device lost in test'))
+  };
 }
 
 it('ignores strokes and refuses pixel edits while a folder is active, saying so in its state', async () => {
