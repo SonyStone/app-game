@@ -69,7 +69,7 @@ export function devtoolsBridge(): Plugin {
 
         credentialPort = port;
         const https = Boolean(server.config.server.https);
-        const url = `${https ? 'https' : 'http'}://127.0.0.1:${port}`;
+        const url = `${https ? 'https' : 'http'}://${loopbackHost(typeof address === 'object' ? address?.address : undefined)}:${port}`;
 
         try {
           writeDevtoolsCredential(port, { url, token, pid: process.pid, instance });
@@ -252,4 +252,12 @@ function rejectUpgrade(socket: Duplex, status: 401 | 403, reason: string) {
     clearTimeout(force);
     fail();
   });
+}
+
+/**
+ * The loopback host an MCP client dials for a server bound to `bound`: `[::1]` for an IPv6-only loopback bind,
+ * otherwise `127.0.0.1`, which reaches IPv4 and wildcard binds (Node's `::` wildcard also accepts IPv4).
+ */
+export function loopbackHost(bound: string | undefined) {
+  return bound === '::1' ? '[::1]' : '127.0.0.1';
 }

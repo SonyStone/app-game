@@ -4,7 +4,7 @@ import { connect, type AddressInfo } from 'node:net';
 import { afterEach, expect, it } from 'vitest';
 import type { Plugin } from 'vite';
 import { WebSocket } from 'ws';
-import { devtoolsBridge } from '../../../devtoolsBridge';
+import { devtoolsBridge, loopbackHost } from '../../../devtoolsBridge';
 import { devtoolsCredentialPath } from '../../../scripts/paint-devtools/credential.mjs';
 import { devtoolsClientProtocolPrefix, devtoolsInstanceProtocolPrefix } from '../../../scripts/paint-devtools/limits.mjs';
 import { paintDevtoolsSocketPath } from './devtoolsPath';
@@ -231,3 +231,11 @@ function onceClose(ws: WebSocket) {
 function delay(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
+
+it('publishes the loopback address a client can dial for the address Vite bound', () => {
+  expect(loopbackHost('::1')).toBe('[::1]');
+  expect(loopbackHost('127.0.0.1')).toBe('127.0.0.1');
+  expect(loopbackHost('0.0.0.0')).toBe('127.0.0.1');
+  expect(loopbackHost('::')).toBe('127.0.0.1');
+  expect(loopbackHost(undefined)).toBe('127.0.0.1');
+});

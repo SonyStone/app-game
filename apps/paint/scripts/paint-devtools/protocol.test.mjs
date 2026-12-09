@@ -508,6 +508,15 @@ test('leading spaces count toward the NDJSON frame cap, across chunks', () => {
   const [oversized, next] = decoder.push(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' })}\n{"jsonrpc":"2.0","id":2,"method":"ping"}\n`);
   assert.match(oversized.error ?? '', /exceeded 64MB/);
   assert.equal(JSON.parse(next.text).id, 2);
+
+  // The same spaces before a Content-Length frame count too, whether its header name arrives whole or split.
+  for (const split of ['Content-Length: 2\r\n\r\n{}', 'Content-']) {
+    const framed = createFrameDecoder();
+    framed.push(spaces);
+    framed.push(spaces);
+    const [first] = [...framed.push(split), ...framed.push(split === 'Content-' ? 'Length: 2\r\n\r\n{}' : '')];
+    assert.match(first?.error ?? '', /exceeded 64MB/, split);
+  }
 });
 
 test('Content-Length trailing junk and an over-long length do not stall the next frame', () => {
@@ -750,7 +759,7 @@ test('reads the credential on each connection and does not exit while Vite is do
           super();
           dialed.push(target);
           queueMicrotask(() => {
-            this.dispatchEvent(Object.assign(new Event('error'), { message: 'Unexpected server response: 401' }));
+            this.dispatchEvent(Object.assign(new Event('error'), { message: `Unexpected server response: ${dialed.length === 1 ? 401 : 403}` }));
             this.dispatchEvent(new Event('close'));
           });
         }
@@ -760,6 +769,7 @@ test('reads the credential on each connection and does not exit while Vite is do
     });
     await assert.rejects(alias.call('getState'), /rejected the DevTools credential/);
     assert.deepEqual(dialed, [`ws://127.0.0.1:${port}/__paint_devtools_ws`]);
+    await assert.rejects(alias.call('getState'), /only loopback clients may connect/);
   } finally {
     removeDevtoolsCredential(port, 'instance');
     removeDevtoolsCredential(port, 'fresh-instance');
