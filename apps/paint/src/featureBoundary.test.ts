@@ -187,15 +187,13 @@ describe('feature boundaries', () => {
  * saying why the owning feature's index.ts cannot serve it.
  */
 const deepImportAllowlist = new Set<string>([
-  // The drawing engine's worker recipe mounts the engine halves of these features. Their index.ts files also carry the
-  // editor halves (Solid UI and CSS modules); importing those barrels into the worker adds ~5 KB to the worker bundle
-  // and emits a CSS asset for it, so the recipe imports the realm-neutral edit modules directly.
-  'features/engine/StudioApplication.tsx (import) -> features/fill/fillEdit.ts',
-  'features/engine/StudioApplication.tsx (import) -> features/frames/framesFeature.ts',
-  'features/engine/StudioApplication.tsx (import) -> features/gradient/gradientEdit.ts',
-  'features/engine/StudioApplication.tsx (import) -> features/local-undo/localUndoEdit.ts',
-  'features/engine/StudioApplication.tsx (import) -> features/selection/selectionEdit.ts',
-  'features/engine/StudioApplication.tsx (import) -> features/transform/transformEdit.ts',
+  // Both execution modes import the edit modules directly because the feature indexes also load Solid UI and CSS.
+  'features/engine/studioRuntime.ts (import) -> features/fill/fillEdit.ts',
+  'features/engine/studioRuntime.ts (import) -> features/frames/framesFeature.ts',
+  'features/engine/studioRuntime.ts (import) -> features/gradient/gradientEdit.ts',
+  'features/engine/studioRuntime.ts (import) -> features/local-undo/localUndoEdit.ts',
+  'features/engine/studioRuntime.ts (import) -> features/selection/selectionEdit.ts',
+  'features/engine/studioRuntime.ts (import) -> features/transform/transformEdit.ts',
 
   // jsdom has no WebGPU or OffscreenCanvas, so these tests replace the engine's transport module, which
   // `createPaintEngine` imports internally; mocking the engine's index.ts would not reach that import. Their types
