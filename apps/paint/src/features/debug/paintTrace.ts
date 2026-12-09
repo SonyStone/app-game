@@ -3,7 +3,8 @@ import type { EditReceipt, PaintEvent, TelemetryEvent } from '@app-game/paint-co
 import type { EngineDebugObserver } from '../engine';
 import type { DispatchResult, OperatorDispatchEvent } from '../operators';
 import { stackOf, type PageErrorSource } from './capturePaintErrors';
-import { emitPaintBreadcrumb } from './paintBreadcrumbs';
+import { untrack } from 'solid-js';
+import { emitPaintBreadcrumb, paintFrameBreadcrumbsEnabled } from './paintBreadcrumbs';
 import { ring } from '../../shared/ring';
 
 /** Recent editor traffic, with GPU errors retained separately from command and event traffic. */
@@ -108,7 +109,8 @@ export function createPaintTrace(capacity = 500, breadcrumbs = false) {
     },
     event(event) {
       if (event.type === 'frame') {
-        if (breadcrumbs) {
+        // The performance monitor can make the engine emit frames while no client or sink wants breadcrumbs for them.
+        if (breadcrumbs && untrack(paintFrameBreadcrumbsEnabled)) {
           recordActivity(event);
         }
 

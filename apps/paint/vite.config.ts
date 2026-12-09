@@ -60,8 +60,9 @@ export default defineConfig(({ command }) => ({
   ],
   server: {
     host: '0.0.0.0',
-    // `capturePaintErrors` wraps console.error and console.warn; DevTools and Playwright's ConsoleMessage.location()
-    // would otherwise report every dev error at the wrapper instead of its caller.
+    // `capturePaintErrors` wraps console.error and console.warn. Ignore-listing the wrapper makes browser DevTools skip
+    // it when showing a console message's origin. Playwright's Chromium `ConsoleMessage.location()` takes the first CDP
+    // call frame and does not apply this list, so it still reports the wrapper.
     sourcemapIgnoreList: (sourcePath) =>
       sourcePath.includes('node_modules') || sourcePath.endsWith('/features/debug/capturePaintErrors.ts')
   },

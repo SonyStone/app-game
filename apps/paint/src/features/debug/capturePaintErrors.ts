@@ -4,7 +4,9 @@ export type PageErrorSource = 'console.error' | 'console.warn' | 'solid-strict-r
 /**
  * Shares page listeners across debug owners and returns a disposer for this subscription. While captured,
  * `console.error` and `console.warn` run through a wrapper in this file, so `vite.config.ts` lists the file in
- * `server.sourcemapIgnoreList` to keep DevTools and Playwright's `ConsoleMessage.location()` pointing at the caller.
+ * `server.sourcemapIgnoreList`, which lets browser DevTools skip the wrapper when it shows a message's origin.
+ * Playwright's `ConsoleMessage.location()` reads the first CDP call frame and ignores that list, so it still reports
+ * this file.
  */
 export function capturePaintErrors(page: Window & typeof globalThis, capture: Capture) {
   const observer = installed.get(page) ?? observePage(page);
