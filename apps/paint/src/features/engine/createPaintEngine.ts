@@ -8,7 +8,7 @@ import type { DocumentRect } from '@app-game/paint-core/layersInView';
 import type { LiveListing, LiveTileBytes } from '@app-game/paint-core/liveDrawing';
 import type { ObserverCommand, ObserverEvent, PaintEvent, SelectionEvent, TelemetryEvent } from '@app-game/paint-core/protocol';
 import { err, ok, type Result } from 'neverthrow';
-import { createEffect, type Accessor } from 'solid-js';
+import { createEffect, untrack, type Accessor } from 'solid-js';
 import { brushError, engineError, type PaintError } from '../../shared/errors';
 import { createEngineConnection } from './createEngineConnection';
 import { createEngineEvents, type EditReply } from './createEngineEvents';
@@ -183,6 +183,12 @@ export function createPaintEngine(options: {
     debug: receipts && {
       receipts: receipts.items,
       clearReceipts: receipts.clear,
+      /**
+       * Arms or disarms per-frame render graph snapshots in the viewport. They cost work every frame, so they are off
+       * until a debug client asks. Replacing the engine disarms them again.
+       */
+      armRenderGraph: (armed: boolean) =>
+        void post({ type: 'telemetry', enabled: untrack(events.telemetryEnabled), renderGraph: armed }),
       // Concurrent settlement calls can share the idle condition without waiting on one another's fences.
       pendingRequests: () => rpc.pendingCount() - rpc.pendingCount('settle'),
       probe: (probe: DebugProbe, signal = new AbortController().signal) =>

@@ -3,22 +3,23 @@ import { writeFile } from 'node:fs/promises';
 import type { Page, TestInfo } from '@playwright/test';
 import type { PaintDebugApi, PaintDebugState } from '../../../src/features/debug/paintDebug';
 import type { PaintTrace } from '../../../src/features/debug/paintTrace';
-import type { PaintBreadcrumb } from '../../../src/features/debug/paintBreadcrumbs';
+import { readPaintBreadcrumb, type PaintBreadcrumb } from '../../../src/features/debug/paintBreadcrumbSchema';
 
-export type { PaintBreadcrumb } from '../../../src/features/debug/paintBreadcrumbs';
+export type { PaintBreadcrumb } from '../../../src/features/debug/paintBreadcrumbSchema';
 
 /**
  * Buffers console, page, worker, crash, request, and breadcrumb events for `page`.
  * Install this before navigation. The returned promise resolves once `__paintBreadcrumbSink` is exposed.
- * The first call may also subscribe to each delivered breadcrumb. Later calls reuse the binding.
+ * The first call may also subscribe to each delivered breadcrumb. Later calls reuse the binding. With
+ * `sink: false` the binding is not exposed, so the page runs without breadcrumb consumers, as in production.
  */
-export function observeBlackbox(page: Page, onBreadcrumb?: (event: PaintBreadcrumb) => void) {
+export function observeBlackbox(page: Page, onBreadcrumb?: (event: PaintBreadcrumb) => void, options: { sink?: boolean } = {}) {
   const existing = sessions.get(page);
   if (existing) {
     return existing.ready;
   }
 
-  const session = startBlackbox(page, onBreadcrumb);
+  const session = startBlackbox(page, onBreadcrumb, options.sink ?? true);
   sessions.set(page, session);
   return session.ready;
 }
@@ -114,8 +115,6 @@ const bufferLimits = {
   requestFailed: 100
 };
 
-const breadcrumbKinds = new Set(['request', 'reply', 'receipt', 'frame', 'phase', 'error']);
-
 function sessionFor(page: Page) {
   const session = sessions.get(page);
   if (!session) {
@@ -125,7 +124,7 @@ function sessionFor(page: Page) {
   return session;
 }
 
-function startBlackbox(page: Page, onBreadcrumb?: (event: PaintBreadcrumb) => void) {
+function startBlackbox(page: Page, onBreadcrumb: ((event: PaintBreadcrumb) => void) | undefined, sink: boolean) {
   const consoleMessages: ConsoleEntry[] = [];
   const pageErrors: string[] = [];
   const crashes: CrashEntry[] = [];
@@ -160,8 +159,8 @@ function startBlackbox(page: Page, onBreadcrumb?: (event: PaintBreadcrumb) => vo
     }, bufferLimits.requestFailed);
   });
 
-  const ready = page.exposeBinding('__paintBreadcrumbSink', (_source, event: unknown) => {
-    const breadcrumb = normalizeBreadcrumb(event);
+  const ready = !sink ? Promise.resolve() : page.exposeBinding('__paintBreadcrumbSink', (_source, event: unknown) => {
+    const breadcrumb = readPaintBreadcrumb(event);
     if (breadcrumb) {
       if (breadcrumb.requestId && breadcrumb.kind === 'request') {
         openRequests.add(breadcrumb.requestId);
@@ -175,33 +174,6 @@ function startBlackbox(page: Page, onBreadcrumb?: (event: PaintBreadcrumb) => vo
   }).then(() => undefined);
 
   return { ready, console: consoleMessages, pageErrors, crashes, workers, requestFailed, breadcrumbs, openRequests };
-}
-
-function normalizeBreadcrumb(value: unknown): PaintBreadcrumb | undefined {
-  if (!value || typeof value !== 'object') {
-    return undefined;
-  }
-
-  const event = value as Record<string, unknown>;
-  if (typeof event.seq !== 'number' || typeof event.t !== 'number' || typeof event.kind !== 'string') {
-    return undefined;
-  }
-
-  if (!breadcrumbKinds.has(event.kind)) {
-    return undefined;
-  }
-
-  return {
-    seq: event.seq,
-    t: event.t,
-    kind: event.kind as PaintBreadcrumb['kind'],
-    ...(typeof event.requestId === 'string' ? { requestId: event.requestId.slice(0, 200) } : {}),
-    ...(typeof event.opId === 'number' ? { opId: event.opId } : {}),
-    ...(typeof event.generation === 'number' ? { generation: event.generation } : {}),
-    ...(typeof event.phase === 'string' ? { phase: event.phase.slice(0, 200) } : {}),
-    ...(typeof event.frame === 'number' ? { frame: event.frame } : {}),
-    ...(typeof event.detail === 'string' ? { detail: event.detail.slice(0, 512) } : {})
-  };
 }
 
 /** Reads the debug bridge. Hash reads give up after 2 seconds so a slow GPU does not eat the outer limit. */

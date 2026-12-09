@@ -259,7 +259,7 @@ export const devtoolsTools = [
     comparePngs
   ),
   tool(
-    'paint_render_graph', 'Reads the last viewport frame’s pass order, resources, and available GPU timings.',
+    'paint_render_graph', 'Reads the last viewport frame’s pass order, resources, and available GPU timings. Graphs are built only while asked for: the first call arms them for 10 seconds (each call renews it) and may return {pending: true} before a frame has presented, so call again for the data.',
     z.strictObject({}), (_args, invoke) => invoke('getRenderGraph')
   ),
   tool('paint_ui_state', "Reads the LEGO studio's workspace, panels, parts, client rectangles, and open overlays.",

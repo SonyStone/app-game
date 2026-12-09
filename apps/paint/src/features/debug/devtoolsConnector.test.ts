@@ -71,7 +71,7 @@ it('does not register until a Paint debug host exists, and ignores a copied sess
   expect(again.sessionId).toBe(hello.sessionId);
 });
 
-it('drops the socket when the debug host is removed', async () => {
+it('makes frame breadcrumbs follow the attached DevTools clients and drops the socket when the debug host is removed', async () => {
   vi.stubGlobal('WebSocket', FakeSocket);
   vi.useFakeTimers();
   window.__paintDebug = {} as PaintDebugApi;
@@ -79,8 +79,17 @@ it('drops the socket when the debug host is removed', async () => {
   await flush();
   expect(sockets).toHaveLength(1);
   expect(paintFrameBreadcrumbsEnabled()).toBe(false);
-  sockets[0]!.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ type: 'bridge.registered' }) }));
-  await flush();
+  const tell = (message: object) => {
+    sockets[0]!.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(message) }));
+    return flush();
+  };
+  await tell({ type: 'bridge.registered', clients: 0 });
+  expect(paintFrameBreadcrumbsEnabled()).toBe(false);
+  await tell({ type: 'bridge.clients', clients: 1 });
+  expect(paintFrameBreadcrumbsEnabled()).toBe(true);
+  await tell({ type: 'bridge.clients', clients: 0 });
+  expect(paintFrameBreadcrumbsEnabled()).toBe(false);
+  await tell({ type: 'bridge.clients', clients: 2 });
   expect(paintFrameBreadcrumbsEnabled()).toBe(true);
 
   delete window.__paintDebug;

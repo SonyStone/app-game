@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import type { PaintBreadcrumb } from '../../src/features/debug/paintBreadcrumbs';
+import type { PaintBreadcrumb } from '../../src/features/debug/paintBreadcrumbSchema';
 import { paintBlackboxSoFar, writePaintBlackbox } from './support/blackbox';
 import { attachFailureBundle, expect, test, type PaintPage } from './support/fixtures';
 

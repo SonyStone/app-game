@@ -18,7 +18,7 @@ import {
 import { SketchIcon } from '../../shared/ui/SketchIcon';
 import { besideRect, findPart, safeArea, type Span } from './board';
 import { BoardView, type BoardControls } from './BoardView';
-import { installLegoDebugSurface, type LegoModalName } from './debug/legoDebug';
+import { installLegoDebugSurface } from './debug/legoDebug';
 import { FileApplicationControls, type FileCommandSet } from './FileMenu';
 import { createFaceBoard, FaceBoardContext } from './GpuFace';
 import { cellGap, createGrid, GridContext, plateRadius, referenceCell } from './grid';
@@ -452,10 +452,7 @@ export function LegoStudio(
                     <div
                       ref={setPopupElement}
                       class={styles.popup}
-                      data-lego-overlay={(() => {
-                        const open = popup()?.popup;
-                        return open?.kind === 'part' && open.partKind === 'action:file' ? 'fileMenu' : 'popup';
-                      })()}
+                      data-lego-overlay={paintDebugEnabled ? popupOverlay(popup()?.popup) : undefined}
                       data-keeps-panel
                       style={{
                         left: `${place().x}px`,
@@ -598,6 +595,14 @@ export function LegoStudio(
     </GridContext>
   );
 }
+
+/** The `data-lego-overlay` name the debug surface finds an open popup by. */
+function popupOverlay(open: Popup | undefined) {
+  return open?.kind === 'part' && open.partKind === 'action:file' ? 'fileMenu' : 'popup';
+}
+
+/** Modal dialog identifiers tracked in bottom-to-top browser top-layer order; Escape and Back close the last first. */
+export type LegoModalName = 'catalog' | 'abrViewer' | 'brushStudio';
 
 /** Whether the studio's pin hint was learned on this device: a setting was put on the board from the studio once. */
 function readPinHinted() {

@@ -1,3 +1,4 @@
+import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import { createElementSize } from '@solid-primitives/resize-observer';
 import { createSignal, Show } from 'solid-js';
 import { SketchIcon } from '../../shared/ui/SketchIcon';
@@ -71,7 +72,7 @@ export function SelectionBar(props: {
       class={styles.selectionBar}
       role="toolbar"
       aria-label="Selected parts"
-      data-lego-overlay="selectionBar"
+      data-lego-overlay={paintDebugEnabled ? 'selectionBar' : undefined}
       data-keeps-panel
       style={{
         left: `${place().left}px`,

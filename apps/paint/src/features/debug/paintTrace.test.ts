@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
-import { observePaintBreadcrumbs, type PaintBreadcrumb } from './paintBreadcrumbs';
+import { observePaintBreadcrumbs } from './paintBreadcrumbs';
+import type { PaintBreadcrumb } from './paintBreadcrumbSchema';
 import { createPaintTrace } from './paintTrace';
 
 it('keeps bounded ordered traffic, abbreviates payloads and retains GPU errors separately', () => {

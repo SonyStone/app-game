@@ -1,7 +1,11 @@
 /** Sources of page errors captured independently of the engine message channel. */
 export type PageErrorSource = 'console.error' | 'console.warn' | 'solid-strict-read' | 'window.error' | 'unhandledrejection';
 
-/** Shares page listeners across debug owners and returns a disposer for this subscription. */
+/**
+ * Shares page listeners across debug owners and returns a disposer for this subscription. While captured,
+ * `console.error` and `console.warn` run through a wrapper in this file, so `vite.config.ts` lists the file in
+ * `server.sourcemapIgnoreList` to keep DevTools and Playwright's `ConsoleMessage.location()` pointing at the caller.
+ */
 export function capturePaintErrors(page: Window & typeof globalThis, capture: Capture) {
   const observer = installed.get(page) ?? observePage(page);
   installed.set(page, observer);

@@ -65,7 +65,7 @@ it('keeps the socket path and call names aligned across the bridge', () => {
   expect(connector).toContain('paintDevtoolsSocketPath');
   expect(client).toContain(paintDevtoolsSocketPath);
 
-  for (const token of ['tab.hello', 'tab.active', 'tab.result', 'bridge.call', 'bridge.registered']) {
+  for (const token of ['tab.hello', 'tab.active', 'tab.result', 'bridge.call', 'bridge.registered', 'bridge.clients']) {
     expect(connector).toContain(`'${token}'`);
     expect(router).toContain(`'${token}'`);
   }
@@ -90,8 +90,8 @@ it('requires a tab id when several are present, lists metadata, and ignores late
 
   router.receive(client, callMessage('1', 'getState'));
   expect(client.sent.at(-1)).toMatchObject({ type: 'bridge.result', code: 'ambiguous-session', error: expect.stringMatching(/tab-a, tab-b/) });
-  expect(first.sent).toEqual([{ type: 'bridge.registered', sessionId: 'tab-a' }]);
-  expect(second.sent).toEqual([{ type: 'bridge.registered', sessionId: 'tab-b' }]);
+  expect(first.sent).toEqual([{ type: 'bridge.registered', sessionId: 'tab-a', clients: 0 }, { type: 'bridge.clients', clients: 1 }]);
+  expect(second.sent).toEqual([{ type: 'bridge.registered', sessionId: 'tab-b', clients: 0 }, { type: 'bridge.clients', clients: 1 }]);
 
   router.receive(first, JSON.stringify({ type: 'tab.active', url: 'http://a/next', title: 'A2', visibility: 'hidden', executionMode: 'main' }));
   router.receive(client, JSON.stringify({ type: 'client.sessions', id: 'list', sessionId: 'tab-a' }));
@@ -114,6 +114,38 @@ it('requires a tab id when several are present, lists metadata, and ignores late
 
   router.receive(second, JSON.stringify({ type: 'tab.result', id: pending.id, ok: true, result: { late: true } }));
   expect(client.sent.filter((message) => matchesResult(message, '3'))).toHaveLength(1);
+});
+
+it('tells tabs when a client attaches or detaches, and how many are attached when a tab registers', () => {
+  const { router } = manualRouter();
+  const tab = peer();
+  const client = peer();
+  const second = peer();
+  router.bind(tab, 'tab');
+  router.bind(client, 'client');
+  router.bind(second, 'client');
+  router.receive(tab, hello('tab-a', 'http://a', 'A'));
+  expect(tab.sent).toEqual([{ type: 'bridge.registered', sessionId: 'tab-a', clients: 0 }]);
+
+  router.receive(client, JSON.stringify({ type: 'client.hello' }));
+  router.receive(client, JSON.stringify({ type: 'client.hello' }));
+  router.receive(second, JSON.stringify({ type: 'client.hello' }));
+  router.disconnect(client);
+  router.disconnect(second);
+  expect(tab.sent.slice(1)).toEqual([
+    { type: 'bridge.clients', clients: 1 },
+    { type: 'bridge.clients', clients: 2 },
+    { type: 'bridge.clients', clients: 1 },
+    { type: 'bridge.clients', clients: 0 }
+  ]);
+
+  const attached = peer();
+  const later = peer();
+  router.bind(attached, 'client');
+  router.bind(later, 'tab');
+  router.receive(attached, JSON.stringify({ type: 'client.hello' }));
+  router.receive(later, hello('tab-b', 'http://b', 'B'));
+  expect(later.sent).toEqual([{ type: 'bridge.registered', sessionId: 'tab-b', clients: 1 }]);
 });
 
 it('pushes bounded per-tab breadcrumbs and serves them before a stuck tab replies', () => {

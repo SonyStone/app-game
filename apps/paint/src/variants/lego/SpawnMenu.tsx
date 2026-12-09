@@ -1,3 +1,4 @@
+import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createElementSize } from '@solid-primitives/resize-observer';
 import { createSignal, For, Show } from 'solid-js';
@@ -106,7 +107,7 @@ export function SpawnMenu(props: {
     <div
       ref={setRoot}
       class={styles.spawn}
-      data-lego-overlay="spawnMenu"
+      data-lego-overlay={paintDebugEnabled ? 'spawnMenu' : undefined}
       data-hidden={props.hidden ? '' : undefined}
       data-keeps-panel
     >

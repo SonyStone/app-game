@@ -99,7 +99,8 @@ export const devtoolsHostPollMs = 100;
 
 /**
  * Connects this document to the Vite dev server once `window.__paintDebug` exists,
- * and drops the socket when that API is removed. Routes without a Paint debug host,
+ * and drops the socket when that API is removed. Per-frame breadcrumbs stay off until the dev server reports a
+ * DevTools client attached to the router (`bridge.clients`), so an idle dev tab runs the production frame path. Routes without a Paint debug host,
  * including the parts showcase, never register a tab.
  *
  * The session id lives on this document's connector. A window opened from this one
@@ -113,6 +114,8 @@ export function connectPaintDevtools() {
 
   let socket: WebSocket | undefined;
   let registered: WebSocket | undefined;
+  /** DevTools clients the dev server reports as attached; per-frame diagnostics run only while one can read them. */
+  let clients = 0;
   let generation = 0;
   let attempt = 0;
   let stopped = false;
@@ -226,9 +229,14 @@ export function connectPaintDevtools() {
     }
   }
 
-  function setRegistered(socket: WebSocket | undefined) {
+  function setRegistered(socket: WebSocket | undefined, attached = 0) {
     registered = socket;
-    syncPaintFrameBreadcrumbs(registered !== undefined);
+    clients = socket ? attached : 0;
+    syncFrameBreadcrumbs();
+  }
+
+  function syncFrameBreadcrumbs() {
+    syncPaintFrameBreadcrumbs(registered !== undefined && clients > 0);
   }
 
   async function respond(opened: WebSocket, data: unknown) {
@@ -244,11 +252,22 @@ export function connectPaintDevtools() {
       return;
     }
 
-    if (message && typeof message === 'object' && !Array.isArray(message) && (message as { type?: unknown }).type === 'bridge.registered') {
+    const type = message && typeof message === 'object' && !Array.isArray(message) ? (message as { type?: unknown }).type : undefined;
+
+    if (type === 'bridge.registered') {
       attempt = 0;
-      setRegistered(opened);
+      setRegistered(opened, readClients(message));
       lastAnnouncement = Date.now();
       forwardBreadcrumbs(recentPaintBreadcrumbs());
+      return;
+    }
+
+    if (type === 'bridge.clients') {
+      if (registered === opened) {
+        clients = readClients(message);
+        syncFrameBreadcrumbs();
+      }
+
       return;
     }
 
@@ -283,7 +302,7 @@ export function connectPaintDevtools() {
       return;
     }
 
-    syncPaintFrameBreadcrumbs(registered !== undefined);
+    syncFrameBreadcrumbs();
     const present = window.__paintDebug != null;
 
     if (present && !linked) {
@@ -333,6 +352,11 @@ export function connectPaintDevtools() {
     document.removeEventListener('visibilitychange', onMetadataChange);
     window.removeEventListener('focus', onMetadataChange);
   }
+}
+
+function readClients(message: unknown) {
+  const { clients } = message as { clients?: unknown };
+  return typeof clients === 'number' && clients > 0 ? clients : 0;
 }
 
 const legoMethods = new Set(['getUiState', 'hitTest', 'act']);

@@ -35,8 +35,12 @@ export type PaintDebugApi = {
   getState(): PaintDebugState;
   /** Enables telemetry for this debug session. Returns the latest event, or undefined before the first sample. */
   getTelemetry(): TelemetryEvent | undefined;
-  /** Returns the latest presented frame's render graph after enabling telemetry. */
-  getRenderGraph(): Promise<TelemetryEvent['renderGraph']>;
+  /**
+   * Returns the latest presented frame's render graph. The viewport builds graphs only while one is wanted, so the
+   * first call arms them for {@link renderGraphArmMs} (each call renews it) and may answer `{ pending: true }`
+   * before a frame has presented; call again for the data.
+   */
+  getRenderGraph(): Promise<NonNullable<TelemetryEvent['renderGraph']> | { pending: true }>;
   /** Waits for rendering, observers and, by default, the IndexedDB drawing and camera writes. Defaults to 30 seconds. */
   waitSettled(options?: { persisted?: boolean; timeoutMs?: number }): Promise<PaintDebugState>;
   /** Hashes committed pixels and ordered layer metadata. Layer positions stand in for session-specific IDs. */
@@ -146,6 +150,9 @@ declare global {
   }
 }
 
+/** How long one `getRenderGraph` call keeps the viewport building render graph snapshots. */
+export const renderGraphArmMs = 10_000;
+
 /** Opts the standalone editor tree in to the bridge. Its primary LEGO session consumes this. */
 export const PaintDebugHost = createContext(false);
 
@@ -169,20 +176,22 @@ export function installPaintDebug(
     throw new Error('Paint debug needs an observed editor connection.');
   }
 
-  const { pendingRequests, probe: sendProbe } = debug;
+  const { pendingRequests, probe: sendProbe, armRenderGraph: sendRenderGraphArmed } = debug;
   const lifetime = new AbortController();
   const owner = getOwner();
   let releaseTelemetry: (() => void) | undefined;
+  let disarmRenderGraph: ReturnType<typeof setTimeout> | undefined;
   const api: PaintDebugApi = {
     getState,
     getTelemetry,
     async getRenderGraph() {
       enableTelemetry();
-      if (!trace.telemetry()?.renderGraph) {
+      if (armRenderGraph() || !trace.telemetry()?.renderGraph) {
         await waitSettled({ persisted: false });
       }
 
-      return structuredClone(trace.telemetry()?.renderGraph);
+      const graph = trace.telemetry()?.renderGraph;
+      return graph ? structuredClone(graph) : { pending: true };
     },
     waitSettled,
     async getDocumentHash() {
@@ -278,6 +287,7 @@ export function installPaintDebug(
   createEffect(() => [engine.ready(), engine.switching(), engine.session()], trace.notify);
   onCleanup(() => {
     releaseTelemetry?.();
+    clearTimeout(disarmRenderGraph);
     lifetime.abort(new Error('The Paint debug session was disposed.'));
     if (window.__paintDebug === api) {
       delete window.__paintDebug;
@@ -287,6 +297,20 @@ export function installPaintDebug(
   function enableTelemetry() {
     lifetime.signal.throwIfAborted();
     releaseTelemetry ??= runWithOwner(owner, engine.subscribeTelemetry);
+  }
+
+  /** Asks the viewport for render graphs for the next {@link renderGraphArmMs}; true when none were wanted before. */
+  function armRenderGraph() {
+    lifetime.signal.throwIfAborted();
+    const fresh = disarmRenderGraph === undefined;
+    clearTimeout(disarmRenderGraph);
+    disarmRenderGraph = setTimeout(() => {
+      disarmRenderGraph = undefined;
+      sendRenderGraphArmed(false);
+    }, renderGraphArmMs);
+    // Sent every time: a replaced engine starts disarmed while the timer is still running.
+    sendRenderGraphArmed(true);
+    return fresh;
   }
 
   function getTelemetry() {

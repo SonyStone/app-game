@@ -10,13 +10,17 @@ export { expect } from '@playwright/test';
 /**
  * Starts each Paint test with isolated browser storage.
  * Console, worker, and breadcrumb events are buffered in Node during the test.
- * Exposing the sink enables frame diagnostics during E2E runs. Production leaves them off by default.
+ * Exposing the sink enables frame diagnostics during E2E runs. Production leaves them off by default, so a spec that
+ * should run the production frame path sets `test.use({ breadcrumbSink: false })`; it still gets Node-side console,
+ * worker and failure diagnostics, only no breadcrumbs.
  * On failure, paint-blackbox.json is written without waiting out a wedged page, then the failure bundle.
  */
-export const test = base.extend<{ paint: PaintFixture }>({
+export const test = base.extend<{ paint: PaintFixture; breadcrumbSink: boolean }>({
+  /** Whether pages expose `__paintBreadcrumbSink`, which turns on frame breadcrumbs; on unless a spec opts out. */
+  breadcrumbSink: [true, { option: true }],
   paint: [
-    async ({ browser, page, baseURL, viewport, deviceScaleFactor }, use, testInfo) => {
-      const paint = await observePaintPage(page, testInfo);
+    async ({ browser, page, baseURL, viewport, deviceScaleFactor, breadcrumbSink }, use, testInfo) => {
+      const paint = await observePaintPage(page, testInfo, undefined, { sink: breadcrumbSink });
       const isolatedContexts: BrowserContext[] = [];
       const observedPages = [paint];
       let failedErrorCheck = false;
@@ -28,7 +32,7 @@ export const test = base.extend<{ paint: PaintFixture }>({
             const context = await browser.newContext({ baseURL, viewport, deviceScaleFactor });
             isolatedContexts.push(context);
             const isolated = await context.newPage();
-            const observed = await observePaintPage(isolated, testInfo);
+            const observed = await observePaintPage(isolated, testInfo, undefined, { sink: breadcrumbSink });
             observedPages.push(observed);
             return observed;
           }
@@ -71,10 +75,15 @@ const diagnosticPages = new WeakMap<TestInfo, PaintPage>();
 type ExpectedError = { code: 'lost' | 'validation' } | { message: string };
 
 /** Installs the binding before navigation and selects this page for the test's failure bundle, even after close. */
-export async function observePaintPage(page: Page, testInfo: TestInfo, onBreadcrumb?: Parameters<typeof observeBlackbox>[1]) {
+export async function observePaintPage(
+  page: Page,
+  testInfo: TestInfo,
+  onBreadcrumb?: Parameters<typeof observeBlackbox>[1],
+  options?: Parameters<typeof observeBlackbox>[2]
+) {
   const observed = createPaintPage(page);
   diagnosticPages.set(testInfo, observed);
-  await observeBlackbox(page, onBreadcrumb);
+  await observeBlackbox(page, onBreadcrumb, options);
   return observed;
 }
 
