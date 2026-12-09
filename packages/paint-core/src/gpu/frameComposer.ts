@@ -4,6 +4,7 @@ import type { Camera, ViewSize } from '../camera';
 import type { LayerMask } from '../layerMask';
 import { shownMask, type ShownLayer } from '../layerTree';
 import { paintDebugEnabled } from '../paintDebugEnabled';
+import { frameComposerPasses, type FrameResource } from './frameComposerPasses';
 import { createFrameLayerDraw } from './frameLayerDraw';
 import { createFrameLayerStack } from './frameLayerStack';
 import { createGpuTimer, type PassTiming } from './gpuTiming';
@@ -29,9 +30,6 @@ type TimingSubscription = {
   /** Observes the most recently presented frame and the latest resolved GPU sample. */
   onGraph?: (snapshot: RenderGraphSnapshot) => void;
 };
-
-/** Graph values for composition, presentation and work that follows the viewport draw. */
-type FrameResource = 'stackTextures' | 'blendedStack' | 'composed' | 'swapchain' | 'refinement' | 'notification' | 'capture';
 
 /** View inputs and graph outputs for one command batch. */
 type FrameState = {
@@ -119,6 +117,32 @@ export function createFrameComposer(
     })
   };
 
+  type Pass = (typeof frameComposerPasses)[number];
+  type PassRun = GraphPass<FrameState, FrameResource>['run'];
+  type PassCondition = Extract<Pass, { condition: string }>['condition'];
+  const conditions: Record<PassCondition, (state: FrameState) => boolean> = {
+    // Keep the previous preview on screen while the changed overview loads at the same camera.
+    'preview-not-held': (state) => !state.held,
+    'has-present-callback': () => !!options.onPresent,
+    'has-virtual-page-refinements': () => !!deps.virtual?.hasRefinements()
+  };
+  const runPass: Record<Pass['name'], PassRun> = {
+    'clear-composition': ({ frame, composition, plan }, clip) =>
+      stack.clear(frame, composition!.image, clip, plan.full),
+    'compose-layers': compose,
+    'resolve-viewport': resolve,
+    'present-viewport': present,
+    'schedule-present-callback'(state) {
+      // Canvas observers can read the submitted swapchain synchronously.
+      state.afterSubmit = () => options.onPresent?.(state.target.canvas);
+    },
+    'upload-virtual-pages'(state) {
+      // Queue writes must follow all draws that could sample the old atlas slots.
+      state.frame.flush();
+      state.refinementUploads = deps.virtual!.uploadRefinements(refinementAllowance(state));
+    },
+    'copy-presented-pixels': ({ frame, swapchain, capture }) => capture!(swapchain!, frame.encoder())
+  };
   const graph = createRenderGraph<FrameState, FrameResource>(
     {
       stackTextures: {
@@ -139,80 +163,13 @@ export function createFrameComposer(
       notification: { lifetime: 'transient' },
       capture: { lifetime: 'transient' }
     },
-    [
-      {
-        name: 'clear-composition',
-        inputs: [],
-        outputs: ['stackTextures'],
-        priority: 'viewport-present',
-        clip: 'damage',
-        damageOnly: true,
-        run: ({ frame, composition, plan }, clip) => stack.clear(frame, composition!.image, clip, plan.full)
-      },
-      {
-        name: 'compose-layers',
-        inputs: ['stackTextures'],
-        outputs: ['blendedStack'],
-        priority: 'interactive-stroke',
-        clip: 'damage',
-        run: compose
-      },
-      {
-        name: 'resolve-viewport',
-        inputs: ['blendedStack', 'stackTextures'],
-        outputs: ['composed'],
-        priority: 'viewport-present',
-        clip: 'damage',
-        // Keep the previous preview on screen while the changed overview loads at the same camera.
-        when: (state) => !state.held,
-        run: resolve
-      },
-      {
-        name: 'present-viewport',
-        inputs: ['composed'],
-        outputs: ['swapchain'],
-        priority: 'viewport-present',
-        clip: 'viewport',
-        run: present
-      },
-      {
-        name: 'schedule-present-callback',
-        inputs: ['swapchain'],
-        outputs: ['notification'],
-        priority: 'present-callback',
-        clip: 'viewport',
-        when: () => !!options.onPresent,
-        run(state) {
-          // Canvas observers can read the submitted swapchain synchronously.
-          state.afterSubmit = () => options.onPresent?.(state.target.canvas);
-        }
-      },
-      {
-        name: 'upload-virtual-pages',
-        inputs: [],
-        outputs: ['refinement'],
-        priority: 'virtual-page-refine',
-        clip: 'viewport',
-        when: () => !!deps.virtual?.hasRefinements(),
-        run(state) {
-          // Queue writes must follow all draws that could sample the old atlas slots.
-          state.frame.flush();
-          state.refinementUploads = deps.virtual!.uploadRefinements(refinementAllowance(state));
-        }
-      },
-      ...(paintDebugEnabled
-        ? [
-            {
-              name: 'copy-presented-pixels',
-              inputs: ['swapchain'],
-              outputs: ['capture'],
-              priority: 'readback',
-              clip: 'viewport',
-              run: ({ frame, swapchain, capture }) => capture!(swapchain!, frame.encoder())
-            } satisfies GraphPass<FrameState, FrameResource>
-          ]
-        : [])
-    ]
+    frameComposerPasses
+      .filter((pass) => paintDebugEnabled || !('debugOnly' in pass && pass.debugOnly))
+      .map((pass) => ({
+        ...pass,
+        when: 'condition' in pass ? conditions[pass.condition] : undefined,
+        run: runPass[pass.name]
+      }))
   );
   const outputs: FrameResource[] = ['notification', 'refinement'];
   const damaged = graph.plan(outputs, true);
