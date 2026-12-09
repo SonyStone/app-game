@@ -3,7 +3,7 @@ import { ok, Result } from 'neverthrow';
 import { engineError } from '../../shared/errors';
 import type { EngineCommand, EngineHandlers, EngineInit, PaintTransport } from './openPaintTransport';
 import { notifyPaintCanvas } from '../../shared/paintCanvasUpdates';
-import type { createStudioRuntime } from './StudioApplication';
+import type { createStudioRuntime } from './studioRuntime';
 
 /**
  * Runs the Studio engine on the main thread, drawing into the DOM canvas without a Worker or OffscreenCanvas. The
@@ -16,7 +16,7 @@ export function openLocalEngine(canvas: HTMLCanvasElement, init: EngineInit, han
   const queued: PaintRuntimeCommand[] = [];
   deliver({ type: 'init', canvas, ...structuredClone(init) });
   // `catch` also reports a runtime that throws while starting, not only a module that fails to load.
-  void import('./StudioApplication').then(start).catch((cause: unknown) => {
+  void import('./studioRuntime').then(start).catch((cause: unknown) => {
     if (!closed) {
       handlers.error({ kind: 'create', cause });
     }
@@ -36,7 +36,7 @@ export function openLocalEngine(canvas: HTMLCanvasElement, init: EngineInit, han
     close
   };
 
-  function start({ createStudioRuntime }: typeof import('./StudioApplication')) {
+  function start({ createStudioRuntime }: typeof import('./studioRuntime')) {
     if (closed) {
       return;
     }

@@ -25,8 +25,8 @@ type StorageDependencies = {
 
 /** Owns the storage lease, checkpoint versions and the autosave, view and collection clocks. */
 export function createStorageService(
-  { document, post, enqueue, background, onCleanup, transactions }: Pick<RuntimeContext,
-    'document' | 'post' | 'enqueue' | 'background' | 'onCleanup' | 'transactions'>,
+  { document, post, enqueue, background, onCleanup, transactions, clock }: Pick<RuntimeContext,
+    'document' | 'post' | 'enqueue' | 'background' | 'onCleanup' | 'transactions' | 'clock'>,
   deps: StorageDependencies
 ) {
   const { status, scheduleDraw } = deps;
@@ -38,9 +38,9 @@ export function createStorageService(
   let saveVersion = 0;
   let savedVersion = 0;
   let pendingSaves = 0;
-  let saveTimer: ReturnType<typeof setTimeout> | undefined;
-  let viewTimer: ReturnType<typeof setTimeout> | undefined;
-  let collectTimer: ReturnType<typeof setTimeout> | undefined;
+  let saveTimer: ReturnType<typeof clock.setTimeout> | undefined;
+  let viewTimer: ReturnType<typeof clock.setTimeout> | undefined;
+  let collectTimer: ReturnType<typeof clock.setTimeout> | undefined;
   let folderTimer: ReturnType<typeof setInterval> | undefined;
   const pendingWrites = paintDebugEnabled ? new Set<Promise<void>>() : undefined;
 
@@ -157,17 +157,17 @@ export function createStorageService(
   }
 
   function pauseCollect() {
-    clearTimeout(collectTimer);
+    clock.clearTimeout(collectTimer);
   }
 
   function clearScheduledSave() {
-    clearTimeout(saveTimer);
+    clock.clearTimeout(saveTimer);
   }
 
   function stop() {
     stopped = true;
     clearScheduledSave();
-    clearTimeout(viewTimer);
+    clock.clearTimeout(viewTimer);
     viewTimer = undefined;
     pauseCollect();
     clearInterval(folderTimer);
@@ -304,8 +304,8 @@ export function createStorageService(
       return;
     }
 
-    clearTimeout(collectTimer);
-    collectTimer = setTimeout(() => {
+    clock.clearTimeout(collectTimer);
+    collectTimer = clock.setTimeout(() => {
       if (!deps.isDrawing() && !importing && !deps.isEditingSelection()) {
         trackWrite(background(() => store.collect(liveTiles)));
       }
@@ -318,8 +318,8 @@ export function createStorageService(
       return;
     }
 
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => {
+    clock.clearTimeout(saveTimer);
+    saveTimer = clock.setTimeout(() => {
       enqueue(async () => {
         if (!saved) {
           trackWrite(background(save));
@@ -334,8 +334,8 @@ export function createStorageService(
       return;
     }
 
-    clearTimeout(viewTimer);
-    const timer = setTimeout(() => {
+    clock.clearTimeout(viewTimer);
+    const timer = clock.setTimeout(() => {
       enqueue(async () => {
         if (viewTimer === timer && tileStore) {
           trackWrite(background(saveView));
@@ -347,7 +347,7 @@ export function createStorageService(
 
   /** Starts the write for the latest camera and invalidates the queued debounce callback. */
   async function saveView() {
-    clearTimeout(viewTimer);
+    clock.clearTimeout(viewTimer);
     viewTimer = undefined;
     if (!stopped) {
       await requireStore().saveView(deps.camera());

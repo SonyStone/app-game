@@ -3,8 +3,7 @@ import { attempt, type Result } from '../asyncResult';
 import { defaultCamera, screenToWorld, type Camera } from '../camera';
 import { averageOpaque, defaultColorSample, sampleLayer, type PickedColor } from '../colorSample';
 import { layersInRect, layersInView, type DocumentRect } from '../layersInView';
-import type { CanvasTargetValue } from '../composition/CanvasTarget';
-import type { PaintRenderer, PaintStorage } from '../composition/contracts';
+import type { CanvasTargetValue, PaintRenderer, PaintStorage } from '../composition/contracts';
 import type { Layer } from '../document';
 import type { RenderGraphSnapshot } from '../gpu/renderGraph';
 import type { StateEvent } from '../protocol';
@@ -46,7 +45,7 @@ export function createViewportService(
   context: RuntimeContext,
   deps: ViewportDependencies
 ) {
-  const { document, modules, post, enqueue, failure, lifetime, onCleanup, transactions } = context;
+  const { document, modules, post, enqueue, failure, lifetime, onCleanup, transactions, clock } = context;
   let renderer: PaintRenderer | undefined;
   let canvas: CanvasTargetValue['canvas'];
   const targets = new Map<string, CanvasTargetValue>();
@@ -65,7 +64,7 @@ export function createViewportService(
   let lost = false;
   let renderMs = 0;
   let redraw = false;
-  let renderTimer: ReturnType<typeof setTimeout> | undefined;
+  let renderTimer: ReturnType<typeof clock.setTimeout> | undefined;
   let previousFrame: Promise<Result<void>> | undefined;
   let diagnostics = false;
   let telemetry = false;
@@ -84,7 +83,7 @@ export function createViewportService(
   const warmup = createViewportWarmup(context, drawIdleFrame);
 
   onCleanup(() => {
-    clearTimeout(renderTimer);
+    clock.clearTimeout(renderTimer);
     telemetryPending = false;
   });
 
@@ -292,13 +291,13 @@ export function createViewportService(
     // The overlay follows the mask being painted, which edits replace with new objects.
     renderer.setMaskOverlay(maskOverlay ? document.activeMask : undefined);
     const layers = deps.shownLayers();
-    const start = performance.now();
+    const start = clock.now();
     if (primaryAttached) {
       await renderer.render(layers, camera, size, dpr, exact, canvas);
     }
 
     // Present and report the editing view before optional targets can wait or fail.
-    renderMs = performance.now() - start;
+    renderMs = clock.now() - start;
     status();
     if (!exact) {
       for (const [id, target] of targets) {
@@ -317,13 +316,13 @@ export function createViewportService(
       }
     }
 
-    const waitStart = performance.now();
+    const waitStart = clock.now();
     const timing = deps.frameTiming(renderMs);
     const frameRenderer = renderer;
     const completion = attempt(async () => {
       await frameRenderer.submitted();
       if (diagnostics && lifetime.active && renderer === frameRenderer) {
-        post({ type: 'frame', ...timing, queueWaitMs: performance.now() - waitStart });
+        post({ type: 'frame', ...timing, queueWaitMs: clock.now() - waitStart });
       }
     });
     // While drawing, prepare the next frame while this one runs on GPU. Waiting
@@ -343,12 +342,16 @@ export function createViewportService(
   }
 
   function scheduleDraw() {
+    if (!lifetime.active) {
+      return;
+    }
+
     redraw = true;
     if (renderTimer !== undefined) {
       return;
     }
 
-    renderTimer = setTimeout(() => {
+    renderTimer = clock.setTimeout(() => {
       enqueue(async () => {
         try {
           if (redraw) {
@@ -379,7 +382,7 @@ export function createViewportService(
     renderer = await modules.renderer(
       canvas,
       (message, error) => {
-        if (lost) {
+        if (lost || !lifetime.active) {
           return;
         }
         lost = true;
@@ -519,9 +522,9 @@ export function createViewportService(
   }
 
   function postTelemetry() {
-    const sendDebug = debug && performance.now() >= debugAt;
+    const sendDebug = debug && clock.now() >= debugAt;
     if (sendDebug) {
-      debugAt = performance.now() + 100;
+      debugAt = clock.now() + 100;
     }
 
     const stats = renderer?.stats();

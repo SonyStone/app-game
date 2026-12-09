@@ -38,6 +38,7 @@
     "./layersInView": "./src/layersInView.ts",
     "./liveDrawing": "./src/liveDrawing.ts",
     "./paintDebugEnabled": "./src/paintDebugEnabled.ts",
+    "./paintRuntime": "./src/paintRuntime.ts",
     "./paintbrush/archive": "./src/paintbrush/archive.ts",
     "./paintbrush/asset": "./src/paintbrush/asset.ts",
     "./paintbrush/compatibility": "./src/paintbrush/compatibility.ts",

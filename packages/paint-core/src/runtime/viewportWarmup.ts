@@ -2,18 +2,18 @@ import type { RuntimeContext } from './context';
 
 /** Keeps the GPU warm briefly after pen hover, using the viewport's ordered idle frame. */
 export function createViewportWarmup(
-  { lifetime, enqueue, onCleanup }: Pick<RuntimeContext, 'lifetime' | 'enqueue' | 'onCleanup'>,
+  { lifetime, enqueue, onCleanup, clock }: Pick<RuntimeContext, 'lifetime' | 'enqueue' | 'onCleanup' | 'clock'>,
   drawIdleFrame: () => Promise<void> | undefined
 ) {
   let warmUntil = 0;
-  let warmTimer: ReturnType<typeof setTimeout> | undefined;
+  let warmTimer: ReturnType<typeof clock.setTimeout> | undefined;
   let warming = false;
 
-  onCleanup(() => clearTimeout(warmTimer));
+  onCleanup(() => clock.clearTimeout(warmTimer));
 
   return {
     /** Whether hover is still within the warm window, even if a stroke is drawing its own frames. */
-    get warming() { return performance.now() < warmUntil; },
+    get warming() { return clock.now() < warmUntil; },
     warmGpu
   };
 
@@ -23,14 +23,14 @@ export function createViewportWarmup(
    * need several loaded frames to raise it, which made the first frames of a stroke two to three times slower.
    */
   function warmGpu() {
-    warmUntil = performance.now() + warmWindowMs;
+    warmUntil = clock.now() + warmWindowMs;
     if (warming) {
       return;
     }
     warming = true;
     const tick = () => {
       warmTimer = undefined;
-      if (!lifetime.active || performance.now() >= warmUntil) {
+      if (!lifetime.active || clock.now() >= warmUntil) {
         warming = false;
         return;
       }
@@ -42,7 +42,7 @@ export function createViewportWarmup(
             await drawing;
           }
         } finally {
-          warmTimer = setTimeout(tick, warmIntervalMs);
+          warmTimer = clock.setTimeout(tick, warmIntervalMs);
         }
       });
     };

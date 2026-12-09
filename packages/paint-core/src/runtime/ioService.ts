@@ -1,6 +1,5 @@
 import type { PsdNewDocumentContext } from '@app-game/psd';
 import { attempt, unwrapResult } from '../asyncResult';
-import srgbProfileUrl from '../assets/sRGB.icc?url';
 import type { PaintRenderer } from '../composition/contracts';
 import type { Layer } from '../document';
 import type { DocumentRect } from '../layersInView';
@@ -68,7 +67,8 @@ export function createIoService(
   async function psd(command: Command<'psd'>) {
     await transactions.interrupt('psd');
     const name = command.name ?? 'drawing.psd';
-    const profileResponse = await fetch(srgbProfileUrl);
+    const { default: profileUrl } = await import('../assets/sRGB.icc?url');
+    const profileResponse = await fetch(profileUrl);
     if (!profileResponse.ok) {
       throw new Error('Cannot load the document sRGB profile.');
     }
