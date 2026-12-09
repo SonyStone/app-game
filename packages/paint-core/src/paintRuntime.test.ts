@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { readPsd, readPsdSource, type PsdNewDocumentContext } from '@app-game/psd';
 import { createBrushResources } from '@app-game/abr-paint/resources';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { localUndoEdit } from '../../../apps/paint/src/features/local-undo/localUndoEdit';
 import { createRendererDouble } from '../tests/fixtures/rendererDouble';
 import { defaultBrush } from './brush';
 import { defaultCamera } from './camera';
@@ -585,6 +586,50 @@ it('keeps a tile preview open through commands that change nothing', async () =>
     { opId: 1, kind: 'edit', status: 'rolled-back', reason: 'layer-changed' },
     { kind: 'layer', status: 'committed' }
   ]);
+  await stop(paint);
+});
+
+it('correlates a local undo tap with a queued Copy rollback before publishing its preview state', async () => {
+  const seed = defineDocumentEdit({
+    id: 'seed-selection',
+    parse: () => undefined,
+    async run({ active }) {
+      return {
+        changes: [{ layerId: active!.id, key: '0,0', before: undefined, after: new Uint8Array(TILE_BYTES).fill(255) }],
+        selection: polygonSelection([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }])
+      };
+    }
+  });
+  const paint = await start({ edits: [seed, localUndoEdit] });
+  const { runtime, events, document, waitFor } = paint;
+  runtime.send(seed.command(undefined, 'seed'));
+  await waitFor(() => events.some((event) => event.type === 'edited' && event.requestId === 'seed'));
+  const revision = document.revision;
+
+  const tap = { type: 'tap', point: { x: 5, y: 5 } } as const;
+  runtime.send(localUndoEdit.command(tap, 'tap'));
+  runtime.send({ type: 'selection', action: 'copy', layerId: document.activeId, revision });
+  await waitFor(() => events.some((event) => event.type === 'selection' && event.hasClipboard));
+
+  const opened = events.filter((event) => event.type === 'edited').find((event) => event.requestId === 'tap');
+  expect(opened).toMatchObject({
+    previewOpId: expect.any(Number),
+    result: { ok: true, value: { kind: 'taps', found: true, removed: 1, revision } }
+  });
+  const previewOpId = opened?.previewOpId;
+  const rollback = events.find((event) => event.type === 'receipt' && event.receipt.opId === previewOpId);
+  expect(rollback).toMatchObject({
+    receipt: { kind: 'edit', status: 'rolled-back', requestId: 'tap', reason: 'selection', revision }
+  });
+  expect(events.indexOf(rollback!)).toBeGreaterThan(events.indexOf(opened!));
+  expect(document.revision).toBe(revision);
+  expect(events.some((event) => event.type === 'state' && event.transaction?.opId === previewOpId)).toBe(false);
+
+  // A follow-up already posted when Copy interrupted the preview must not reopen it.
+  runtime.send({ ...localUndoEdit.command(tap, 'stale-tap'), previewOpId });
+  await waitFor(() => events.some((event) => event.type === 'edited' && event.requestId === 'stale-tap'));
+  const stale = events.find((event) => event.type === 'edited' && event.requestId === 'stale-tap');
+  expect(stale).toEqual({ type: 'edited', requestId: 'stale-tap', result: { ok: true, value: undefined } });
   await stop(paint);
 });
 

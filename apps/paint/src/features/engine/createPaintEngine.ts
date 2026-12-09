@@ -11,7 +11,7 @@ import { err, ok, type Result } from 'neverthrow';
 import { createEffect, type Accessor } from 'solid-js';
 import { brushError, engineError, type PaintError } from '../../shared/errors';
 import { createEngineConnection } from './createEngineConnection';
-import { createEngineEvents } from './createEngineEvents';
+import { createEngineEvents, type EditReply } from './createEngineEvents';
 import { createEngineRpc } from './createEngineRpc';
 import type { EngineCommand, EngineInit } from './openPaintTransport';
 
@@ -130,6 +130,8 @@ export function createPaintEngine(options: {
     missingTiles: events.missingTiles,
     /** Active edit transaction holding a preview (e.g. a stroke or transform); undefined when idle. */
     transaction: events.transaction,
+    /** Observes completions from the current engine, even without debug or telemetry. Returns an unsubscribe. */
+    onReceipt: events.onReceipt,
     /** GPU cache bytes, resident tiles and the last frame's CPU submission time; updated while telemetry is subscribed. */
     metrics: events.metrics,
     /** Storage, virtual texture and readback statistics for the canvas wireframe; updated while telemetry is subscribed. */
@@ -242,10 +244,19 @@ export function createPaintEngine(options: {
 
   /**
    * Runs a module edit and resolves its reply, for edits that report back, such as a transform's bounds; see
-   * `defineDocumentEdit`. The edit's errors resolve as `failed` errors instead of reaching `onError`.
+   * `defineDocumentEdit`. The result also carries the ID of the surviving preview transaction, if any.
+   * The edit's errors resolve as `failed` errors instead of reaching `onError`.
    */
-  function runEdit(command: Omit<Extract<EngineCommand, { type: 'edit' }>, 'requestId'>) {
-    return rpc.request('edit', (requestId) => post({ ...command, requestId }));
+  async function runEdit(
+    command: Omit<Extract<EngineCommand, { type: 'edit' }>, 'requestId'>
+  ): Promise<Result<unknown, PaintError> & { previewOpId?: number }> {
+    const result = await rpc.request('edit', (requestId) => post({ ...command, requestId }));
+    if (result.isErr()) {
+      return err(result.error);
+    }
+
+    const { reply, previewOpId } = result.value;
+    return previewOpId === undefined ? ok(reply) : Object.assign(ok(reply), { previewOpId });
   }
 
   /**
@@ -343,7 +354,7 @@ type WireReply<Type extends PaintEvent['type']> = Extract<
 type EngineReplies = {
   resources: WireReply<'brush-resources'>;
   color: WireReply<'picked-color'>;
-  edit: WireReply<'edited'>;
+  edit: EditReply;
   liveList: WireReply<'live-listed'>;
   liveTiles: WireReply<'live-tiles'>;
   export: Blob;

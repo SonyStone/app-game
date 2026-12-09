@@ -9,13 +9,13 @@ import { createTransform } from '../transform';
 
 /**
  * Interactive modal overlay controllers backed directly by engine RPCs: selection (with polygon hover tracking and
- * selection-view synchronization), transform, and local undo (closing on revision change or engine transaction rollback).
+ * selection-view synchronization), transform, and local undo (closing when its engine preview ends).
  *
  * Built ahead of {@link createEditGate} so the edit gate receives these controllers directly without forward closures.
  * Must be created within a Solid owner.
  */
 export function createSessionOverlays(options: {
-  engine: Pick<PaintEngine, 'send' | 'runEdit' | 'state' | 'canEdit' | 'isDrawing' | 'transaction'>;
+  engine: Pick<PaintEngine, 'send' | 'runEdit' | 'state' | 'canEdit' | 'isDrawing' | 'onReceipt' | 'session'>;
   camera: { camera: () => Camera; current: () => Camera };
   size: Accessor<ViewSize>;
   cursor: Accessor<Point | undefined>;
@@ -66,8 +66,8 @@ export function createSessionOverlays(options: {
     active: () => options.tool() === 'local-undo',
     run: engine.runEdit,
     canStart: canStartEdit,
-    revision: () => engine.state().revision,
-    transaction: engine.transaction,
+    onReceipt: engine.onReceipt,
+    engineSession: engine.session,
     onError: options.onError
   });
 

@@ -1,12 +1,12 @@
 import type { Point } from '@app-game/paint-core/camera';
 import type { CanvasContact } from '@app-game/paint-core/input';
-import type { PaintCommand, StateEvent } from '@app-game/paint-core/protocol';
+import type { EditReceipt } from '@app-game/paint-core/protocol';
 import type { StrokePoint } from '@app-game/paint-core/selectionMask';
-import type { Result } from 'neverthrow';
 import { createEffect, createSignal, getOwner, isDisposed, onCleanup, untrack } from 'solid-js';
 import { createImmediateSignal } from '../../shared/createImmediateSignal';
 import { createStoredSettings } from '../../shared/createStoredSettings';
 import type { PaintError } from '../../shared/errors';
+import type { PaintEngine } from '../engine';
 import { localUndoEdit, type LocalUndoCommand, type LocalUndoReply } from './localUndoEdit';
 import { jsonSetting, settingsKeys } from '../../shared/settings/settingsStore';
 
@@ -26,17 +26,13 @@ export function createLocalUndo(options: {
   /** The local undo tool is active. */
   active: () => boolean;
   /** Runs an edit and resolves its reply; see `PaintEngine.runEdit`. */
-  run: (command: Extract<PaintCommand, { type: 'edit' }>) => Promise<Result<unknown, PaintError>>;
+  run: PaintEngine['runEdit'];
   /** Whether a session can start or continue: the engine accepts edits and no stroke or other edit runs. */
   canStart: () => boolean;
-  /** The document's revision as the engine reports it; see `DocumentEditContext.revision`. */
-  revision: () => number;
-  /**
-   * The engine's active preview transaction, if any; see `PaintEngine.transaction`. When the session's `'edit'`
-   * transaction ends or is replaced without a document revision change (such as an engine-side rollback), the UI
-   * closes without sending a cancel command that could interrupt a newer operation.
-   */
-  transaction?: () => StateEvent['transaction'];
+  /** Observes completed engine operations, including same-revision preview rollbacks. */
+  onReceipt: PaintEngine['onReceipt'];
+  /** Identifies the engine instance, since operation IDs start over on replacement. */
+  engineSession: PaintEngine['session'];
   onError: (error: PaintError) => void;
 }) {
   const owner = getOwner()!;
@@ -46,22 +42,19 @@ export function createLocalUndo(options: {
   /** What the open session shows, once the engine replied; see `open`. */
   const [shown, setShown] = createSignal<LocalUndoReply>();
   const [gesture, setGesture] = createSignal<LocalUndoGesture>();
-  /** A session is open: its first command was sent and neither `apply` nor `cancel` followed. */
-  const [open, setOpen, currentOpen] = createImmediateSignal(false);
+  const [session, setSession, currentSession] = createImmediateSignal<UndoSession | undefined>(undefined);
   /** Commands in sending order; each starts after the previous one's reply. */
-  let chain: Promise<unknown> = Promise.resolve();
-  /** Counts sessions, so that replies of a closed session do not show. */
-  let generation = 0;
-  /** Operation id of the engine `'edit'` transaction observed for the open session, if any. */
-  let sessionTransaction: number | undefined;
+  let chain = Promise.resolve();
+  /** The session that owns or is opening a preview, even if Apply or Cancel has already hidden its UI. */
+  let runningSession: UndoSession | undefined;
+  /** Receipts delivered before the opening request resumes with its preview ID. */
+  let pendingReceipts: Set<number> | undefined;
   /** The brush stroke in progress: dabs not sent yet, the last one sent, whether it erases and has ended. */
   let brushing: { pending: StrokePoint[]; last?: StrokePoint; erase: boolean; ended?: boolean } | undefined;
   let lassoing: { points: Point[]; mode: 'replace' | 'add' | 'subtract' } | undefined;
   /** A brush command is waiting for its reply. */
   let sending = false;
   let frame: number | undefined;
-  /** The latest depth waiting in `chain`; later changes replace it. */
-  let queuedDepth: number | undefined;
 
   // Choosing another tool applies the session.
   createEffect(options.active, (active) => {
@@ -69,39 +62,19 @@ export function createLocalUndo(options: {
       void untrack(apply);
     }
   });
-  // Anything else that changed the document ended the session in the engine. The reply carries the revision the
-  // engine saw, so a report of an earlier change arriving late does not end a session made after it; the reply is
-  // therefore read, not tracked.
-  createEffect(options.revision, (revision) => {
-    const current = untrack(shown);
-    if (untrack(currentOpen) && current && revision !== current.revision) {
-      close();
-      send({ type: 'cancel' });
+  createEffect(options.engineSession, (engine) => {
+    if (runningSession && runningSession.engine !== engine) {
+      interrupt(runningSession);
+    }
+
+    const current = untrack(currentSession);
+    if (current && current.engine !== engine) {
+      interrupt(current);
     }
   });
-  if (options.transaction) {
-    // An engine-side rollback can drop the preview without changing the document revision. Once this session's
-    // edit transaction has been observed, its end or replacement closes the UI without interrupting the newcomer.
-    createEffect(options.transaction, (transaction) => {
-      if (!untrack(currentOpen)) {
-        sessionTransaction = undefined;
-        return;
-      }
-
-      if (sessionTransaction === undefined) {
-        if (transaction?.kind === 'edit') {
-          sessionTransaction = transaction.opId;
-        }
-
-        return;
-      }
-
-      if (transaction?.kind !== 'edit' || transaction.opId !== sessionTransaction) {
-        close();
-      }
-    });
-  }
+  const unsubscribe = options.onReceipt(receiveReceipt);
   onCleanup(() => {
+    unsubscribe();
     if (frame !== undefined) {
       cancelAnimationFrame(frame);
     }
@@ -123,22 +96,23 @@ export function createLocalUndo(options: {
     /** Shows the region as it was before the `next`-th newest step that touched it. */
     setDepth(next: number) {
       setDepth(next);
-      if (!currentOpen() || kindOf(currentSettings().mode) !== 'region') {
+      const current = currentSession();
+      if (!current || kindOf(currentSettings().mode) !== 'region') {
         return;
       }
 
-      const waiting = queuedDepth !== undefined;
-      queuedDepth = next;
+      const waiting = current.queuedDepth !== undefined;
+      current.queuedDepth = next;
       if (!waiting) {
-        chain = chain.then(() => {
-          const latest = queuedDepth!;
-          queuedDepth = undefined;
-          return request({ type: 'depth', depth: latest });
+        enqueue(current, () => {
+          const latest = current.queuedDepth!;
+          current.queuedDepth = undefined;
+          return { type: 'depth', depth: latest };
         });
       }
     },
     /** A session is open. */
-    open,
+    open: () => session() !== undefined,
     /** What the open session shows: its depth or removed steps and its outline, once the engine replied. */
     shown,
     /** The brush stroke or lasso outline being drawn, in document pixels. */
@@ -155,8 +129,7 @@ export function createLocalUndo(options: {
 
         const { mode, area } = currentSettings();
         if (mode === 'tap') {
-          setOpen(true);
-          send({ type: 'tap', point });
+          mark({ type: 'tap', point });
           return;
         }
 
@@ -194,8 +167,7 @@ export function createLocalUndo(options: {
         lassoing = undefined;
         setGesture(undefined);
         if (lasso && !cancelled && lasso.points.length >= 3 && options.canStart()) {
-          setOpen(true);
-          send({ type: 'lasso', points: lasso.points, mode: lasso.mode, depth: currentDepth() });
+          mark({ type: 'lasso', points: lasso.points, mode: lasso.mode, depth: currentDepth() });
         }
 
         if (brushing) {
@@ -221,24 +193,51 @@ export function createLocalUndo(options: {
   }
 
   async function finish(type: 'apply' | 'cancel') {
-    if (!currentOpen()) {
+    const current = currentSession();
+    if (!current) {
       return;
     }
 
-    close();
-    await send({ type });
+    close(current);
+    await enqueue(current, () => ({ type }));
   }
 
-  /** Forgets the session in the editor; its later replies are dropped. */
-  function close() {
-    generation++;
-    sessionTransaction = undefined;
+  /** Clears the visible session without disturbing a newer one. */
+  function close(current: UndoSession) {
+    if (untrack(currentSession) !== current) {
+      return;
+    }
+
     brushing = undefined;
     lassoing = undefined;
     setGesture(undefined);
-    setOpen(false);
+    setSession(undefined);
     setShown(undefined);
     setDepth(1);
+  }
+
+  /** Invalidates queued commands along with the preview they were for. */
+  function interrupt(current: UndoSession) {
+    current.interrupted = true;
+    if (runningSession === current) {
+      runningSession = undefined;
+    }
+
+    close(current);
+  }
+
+  /** Matches completions even when no state snapshot ever contained the preview. */
+  function receiveReceipt(receipt: EditReceipt) {
+    const current = runningSession;
+    if (!current || current.engine !== options.engineSession() || receipt.kind !== 'edit' || receipt.status === 'rejected') {
+      return;
+    }
+
+    if (current.opId === receipt.opId) {
+      interrupt(current);
+    } else if (current.opId === undefined) {
+      pendingReceipts?.add(receipt.opId);
+    }
   }
 
   /** A brush dab at `point`, its size following the pen pressure. */
@@ -282,9 +281,8 @@ export function createLocalUndo(options: {
     stroke.last = stroke.pending.at(-1);
     stroke.pending = [];
     sending = true;
-    setOpen(true);
     const { hardness } = currentSettings();
-    void send({ type: 'brush', points, hardness, erase: stroke.erase, depth: currentDepth() }).finally(() => {
+    void mark({ type: 'brush', points, hardness, erase: stroke.erase, depth: currentDepth() }).finally(() => {
       sending = false;
       if (brushing === stroke) {
         sendBrush(false);
@@ -292,18 +290,42 @@ export function createLocalUndo(options: {
     });
   }
 
-  /** Queues `command` behind the earlier ones. */
-  function send(command: LocalUndoCommand) {
-    const sent = chain.then(() => request(command));
+  /** Joins the visible session or opens one, capturing its identity when the mark is queued. */
+  function mark(command: Extract<LocalUndoCommand, { type: 'tap' | 'lasso' | 'brush' }>) {
+    const current = currentSession() ?? { engine: options.engineSession() };
+    setSession(current);
+    return enqueue(current, () => command);
+  }
+
+  /** Queues work for this session, including an explicit finish after its marks. */
+  function enqueue(current: UndoSession, command: () => LocalUndoCommand) {
+    const sent = chain.then(() => {
+      if (current.interrupted || isDisposed(owner) || current.engine !== options.engineSession()) {
+        return;
+      }
+
+      return request(current, command());
+    });
     chain = sent;
     return sent;
   }
 
-  /** Runs `command` and shows its reply while its session is open. */
-  async function request(command: LocalUndoCommand) {
-    const session = generation;
-    const result = await options.run(localUndoEdit.command(command));
-    if (isDisposed(owner)) {
+  /** Runs the command against this session's preview and publishes replies for the visible session. */
+  async function request(current: UndoSession, command: LocalUndoCommand) {
+    const finishing = command.type === 'apply' || command.type === 'cancel';
+    const previewOpId = current.opId;
+    if (finishing && previewOpId === undefined) {
+      return;
+    }
+
+    // The finish command closes its own preview, so release ownership before posting it.
+    runningSession = finishing ? undefined : current;
+    const earlyReceipts = previewOpId === undefined ? new Set<number>() : undefined;
+    pendingReceipts = earlyReceipts;
+    const edit = localUndoEdit.command(command);
+    const result = await options.run(previewOpId === undefined ? edit : { ...edit, previewOpId });
+    pendingReceipts = undefined;
+    if (current.interrupted || isDisposed(owner) || current.engine !== options.engineSession()) {
       return;
     }
 
@@ -312,11 +334,30 @@ export function createLocalUndo(options: {
       return;
     }
 
-    if (session === generation && result.value) {
+    if (finishing) {
+      return;
+    }
+
+    const opId = result.previewOpId;
+    if (opId === undefined || earlyReceipts?.has(opId)) {
+      interrupt(current);
+      return;
+    }
+
+    current.opId = opId;
+    if (currentSession() === current && result.value) {
       setShown(result.value as LocalUndoReply);
     }
   }
 }
+
+/** Identity captured by queued work for one UI session, scoped to the engine that can own its preview. */
+type UndoSession = {
+  engine: ReturnType<PaintEngine['session']>;
+  opId?: number;
+  interrupted?: boolean;
+  queuedDepth?: number;
+};
 
 /** The local undo state and canvas action. */
 export type LocalUndo = ReturnType<typeof createLocalUndo>;

@@ -146,7 +146,7 @@ export function createPaintSession(options: {
     pressureCalibration,
     error,
     onError: setError,
-    panel: options.panel
+    panel: () => options.panel?.()
   });
 
   const editGate = createEditGate({
@@ -157,6 +157,7 @@ export function createPaintSession(options: {
     recorder: guards.recorder
   });
 
+  /** Clears the failure and restarts the renderer, which repeats the ready handshake and the preset upload. */
   const restoreRenderer = () => {
     setError(undefined);
     editGate.edit({ type: 'recover' });

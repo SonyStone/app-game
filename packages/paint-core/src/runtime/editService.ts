@@ -78,10 +78,12 @@ export function createEditService(
   async function edit(command: Command<'edit'>) {
     const result = await attempt(() => transactions.run('edit', (op) => runEdit(command, op), command.requestId, 'rollback'));
     if (command.requestId !== undefined) {
+      const previewOpId = result.ok ? result.value.previewOpId : undefined;
       post({
         type: 'edited',
         requestId: command.requestId,
-        result: result.ok ? result : { ok: false, error: result.error.message }
+        result: result.ok ? { ok: true, value: result.value.reply } : { ok: false, error: result.error.message },
+        ...(previewOpId === undefined ? {} : { previewOpId })
       });
     } else if (!result.ok) {
       throw result.error;
@@ -222,17 +224,23 @@ export function createEditService(
     viewport.status();
   }
 
-  /** Runs a module edit, committing or amending its undo step; returns the edit's reply. */
+  /** Runs a module edit and returns its reply and surviving preview ID. */
   async function runEdit(command: Command<'edit'>, op: EditTransaction) {
     const edit = modules.edits.find((candidate) => candidate.id === command.edit);
     if (!edit) {
       throw new Error(`Document edit "${command.edit}" is not installed.`);
     }
+
+    const interaction = transactions.current('edit', edit.id);
+    if (command.previewOpId !== undefined && command.previewOpId !== interaction?.opId) {
+      op.skip();
+      return { reply: undefined, previewOpId: undefined };
+    }
+
     await transactions.interrupt('edit', edit.id);
     if (viewport.lost || !viewport.renderer) {
       throw new Error('Restore the renderer before editing the drawing.');
     }
-    const interaction = transactions.current('edit', edit.id);
     const before = document.nodes;
     const revision = document.revision;
     /** The edit asked to stop showing its floating pixels once its changes are committed. */
@@ -413,11 +421,12 @@ export function createEditService(
       throw error;
     }
 
-    if (!committed && transactions.current('edit', edit.id) !== op) {
+    const preview = transactions.current('edit', edit.id);
+    if (!committed && preview !== op) {
       op.skip();
     }
 
-    return result.reply;
+    return { reply: result.reply, previewOpId: preview?.opId };
   }
 
   /** Drops the rendered preview. Keep tile-preview state so an edit can report that its source revision went stale. */

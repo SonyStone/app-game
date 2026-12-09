@@ -9,6 +9,7 @@ import type {
 } from '@app-game/paint-core/protocol';
 import { emptySummary } from '@app-game/paint-core/selectionMask';
 import { gpuError } from '@app-game/solid-gpu/errors';
+import { createEventBus } from '@solid-primitives/event-bus';
 import { createMemo, createSignal, latest, onSettled } from 'solid-js';
 import { downloadBlob } from '../../shared/downloadBlob';
 import { engineError, type PaintError } from '../../shared/errors';
@@ -22,9 +23,10 @@ import type { EngineDebugObserver, EnginePaging, MaskView, RestoredView, createP
 export function createEngineEvents(
   options: Pick<Parameters<typeof createPaintEngine>[0], 'settings' | 'onError' | 'onSelection' | 'frames' | 'observers' | 'save'>,
   debug: EngineDebugObserver | undefined,
-  receiveRpc: (requestId: string, result: ReplyEvent['result'] | { ok: true; value: Blob }) => void
+  receiveRpc: (requestId: string, result: RpcResult) => void
 ) {
   const receipts = debug ? ring<EditReceipt>(100) : undefined;
+  const receiptEvents = createEventBus<EditReceipt>();
   const [state, setState] = createSignal(createDocument().state());
   const [saveState, setSaveState] = createSignal<StateEvent['saveState']>('saved');
   const [folder, setFolder] = createSignal<StateEvent['folder']>(undefined, {
@@ -68,6 +70,7 @@ export function createEngineEvents(
 
   return {
     receipts,
+    onReceipt: receiptEvents.listen,
     state,
     saveState,
     folder,
@@ -107,6 +110,8 @@ export function createEngineEvents(
 
       switch (event.type) {
         case 'receipt':
+          receiptEvents.emit(event.receipt);
+          break;
         case 'debug-progress':
           break;
         case 'checkpointed':
@@ -242,6 +247,13 @@ export function createEngineEvents(
 
   /** Routes protocol replies to the RPC client; returns true when the event was consumed as a reply. */
   function receiveReply(event: PaintEvent): event is RpcReplyEvent {
+    if (event.type === 'edited') {
+      receiveRpc(event.requestId, event.result.ok
+        ? { ok: true, value: { reply: event.result.value, previewOpId: event.previewOpId } }
+        : event.result);
+      return true;
+    }
+
     if ('result' in event && 'requestId' in event) {
       receiveRpc(event.requestId, event.result);
       return true;
@@ -287,6 +299,16 @@ type RpcReplyEvent =
   | (Extract<PaintEvent, { type: 'download' }> & { requestId: string });
 
 type ReplyEvent = Extract<PaintEvent, { requestId: string; result: unknown }>;
+
+type EditedEvent = Extract<ReplyEvent, { type: 'edited' }>;
+
+/** Edit payload and preview metadata delivered together to the RPC client. */
+export type EditReply = {
+  reply: Extract<EditedEvent['result'], { ok: true }>['value'];
+  previewOpId: EditedEvent['previewOpId'];
+};
+
+type RpcResult = Exclude<ReplyEvent, EditedEvent>['result'] | { ok: true; value: Blob | EditReply };
 
 /** Selection reset sent to the editor when an engine is replaced or fails; the clipboard belongs to the engine. */
 const emptySelection: SelectionEvent = { type: 'selection', selection: emptySummary, hasClipboard: false };
