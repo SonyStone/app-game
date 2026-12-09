@@ -24,7 +24,7 @@ type EditDependencies = {
 
 /** Runs document edits and owns their interactive state, floating pixels and tile previews. */
 export function createEditService(
-  { document, modules, post, transactions }: RuntimeContext,
+  { document, modules, post, transactions, allocateId }: RuntimeContext,
   { viewport, storage, selection, changeSelection }: EditDependencies
 ) {
   const { loadTile, changed } = storage;
@@ -265,6 +265,7 @@ export function createEditService(
     try {
       result = await edit.run(
         {
+          allocateId,
           layers: document.layers,
           active: document.activeLayer,
           mask: document.activeMask,

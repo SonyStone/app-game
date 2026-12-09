@@ -29,7 +29,7 @@ export function createStudioRuntime(
   options?: PaintRuntimeOptions
 ) {
   return createPaintRuntime(post, close, {
-    document: () => createDocument({ paged: true }),
+    document: ({ allocateId }) => createDocument({ paged: true, allocateId }),
     storage: studioStorage,
     renderer: (canvas, onLost, options) =>
       createPaintRenderer(canvas, onLost, {

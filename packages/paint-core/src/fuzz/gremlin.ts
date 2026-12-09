@@ -7,6 +7,7 @@ import {
 } from './bundle';
 import { createPrng, type SeededPrng } from './prng';
 import { shrinkSequence, type ShrinkOptions, type ShrinkResult } from './shrink';
+import type { PaintIntentTape } from '../intentLog/tape';
 
 /** One pointer sample in a synthetic gremlin stroke, in canvas CSS pixels with monotonic `time` in ms. */
 export type GremlinStrokePoint = {
@@ -220,6 +221,8 @@ export type GremlinTarget = {
   memory(): GremlinMemorySnapshot | Promise<GremlinMemorySnapshot>;
   /** Optional Phase 0 diagnostic payload attached when exporting a failure bundle. */
   diagnostics?(): GremlinBundleDiagnostics | Promise<GremlinBundleDiagnostics>;
+  /** Captures the actual engine input before invariants reload the session. */
+  captureIntents?(seed?: number): Promise<PaintIntentTape>;
 };
 
 /** Options controlling action generation in {@link generateGremlinAction} and {@link generateGremlinSequence}. */
@@ -307,6 +310,7 @@ export type GremlinRunResult = {
   readonly redoSteps: number;
   readonly memory: GremlinMemorySnapshot;
   readonly strokeStats: GremlinStrokeStats;
+  readonly tape?: PaintIntentTape;
 };
 
 /** Options for {@link shrinkGremlinFailure}. */
@@ -608,6 +612,7 @@ export function violationFingerprint(violation: GremlinViolation): string {
 export async function shrinkGremlinFailure(options: ShrinkGremlinFailureOptions): Promise<ShrunkGremlinFailure> {
   let latestViolations: readonly GremlinViolation[] = [];
   let latestDiagnostics: GremlinBundleDiagnostics = {};
+  let latestTape: PaintIntentTape | undefined;
   let originalViolations: readonly GremlinViolation[] | undefined;
   let targetFingerprints: Set<string> | undefined;
   let needsHistoryStep = options.requireHistoryStep;
@@ -656,6 +661,7 @@ export async function shrinkGremlinFailure(options: ShrinkGremlinFailureOptions)
         if (matched.length > 0) {
           latestViolations = result.violations;
           latestDiagnostics = await readTargetDiagnostics(target, result.documentHash);
+          latestTape = result.tape;
           return true;
         }
       }
@@ -684,6 +690,7 @@ export async function shrinkGremlinFailure(options: ShrinkGremlinFailureOptions)
       const result = await runGremlinSequence(target, shrink.minimized, options.runOptions);
       latestViolations = result.violations;
       latestDiagnostics = await readTargetDiagnostics(target, result.documentHash);
+      latestTape = result.tape;
     }
   }
 
@@ -694,6 +701,7 @@ export async function shrinkGremlinFailure(options: ShrinkGremlinFailureOptions)
     shrinkSteps: shrink.evaluations,
     violations: latestViolations,
     diagnostics: latestDiagnostics,
+    tape: latestTape,
     startDocument: options.startDocument,
     canvasOffset: options.canvasOffset,
     canvasTarget: options.canvasTarget,
@@ -715,6 +723,7 @@ async function finishRun(
   options: RunGremlinOptions,
   seed?: number
 ): Promise<GremlinRunResult> {
+  const tape = await target.captureIntents?.(seed);
   const report = await checkGremlinInvariants(target, options);
   const violations = [...executionViolations, ...report.violations];
 
@@ -729,6 +738,7 @@ async function finishRun(
     ok: violations.length === 0,
     ...(seed !== undefined ? { seed } : {}),
     actions,
+    ...(tape && { tape }),
     violations,
     documentHash: report.documentHash,
     undoSteps: report.undoSteps,

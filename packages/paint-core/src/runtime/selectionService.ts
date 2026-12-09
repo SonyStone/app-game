@@ -15,7 +15,8 @@ type SelectionDependencies = {
 
 /** Owns selection and clipboard state, pixel edits and the marching-ants timer. */
 export function createSelectionService(
-  { document, post, onCleanup, transactions, clock }: Pick<RuntimeContext, 'document' | 'post' | 'onCleanup' | 'transactions' | 'clock'>,
+  { document, post, onCleanup, transactions, clock, allocateId = () => crypto.randomUUID() }: Pick<RuntimeContext,
+    'document' | 'post' | 'onCleanup' | 'transactions' | 'clock' | 'allocateId'>,
   { viewport, storage }: SelectionDependencies
 ) {
   let clipboard: SelectionPixels | undefined;
@@ -106,7 +107,7 @@ export function createSelectionService(
       const { tiles: _tiles, ...properties } = document.activeNode as Layer;
       const added =
         command.action === 'new-layer'
-          ? { ...properties, id: crypto.randomUUID(), name: `${properties.name} selection`, tiles: new Map() }
+          ? { ...properties, id: allocateId(), name: `${properties.name} selection`, tiles: new Map() }
           : undefined;
       const removing = command.action !== 'paste';
       const destination =

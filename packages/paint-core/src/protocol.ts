@@ -117,6 +117,8 @@ export type PaintCommand =
       zoom?: number;
       /** Captured at contact and fixed for this stroke; never persisted with the preset. */
       modifiers?: Parameters<BrushEngine>[0]['modifiers'];
+      /** The engine's authoritative seed for tape capture and replay. Replacement retains this seed. */
+      seed?: number;
     }
   | {
       type: 'samples';

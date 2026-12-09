@@ -17,12 +17,13 @@ type DebugDependencies = {
   isDrawing: () => boolean;
   isEditingSelection: () => boolean;
   observersIdle: () => Promise<unknown>;
+  intents?: (probe: Extract<DebugProbe, { kind: 'export-intents' | 'replay-intents' }>) => Promise<DebugProbeReply>;
 };
 
 /** Coordinates opt-in probes on the same ordered queue as the document commands. */
 export function createDebugService(
   { document, post, failure, transactions, clock }: RuntimeContext,
-  { viewport, storage, shownLayers, isDrawing, isEditingSelection, observersIdle }: DebugDependencies
+  { viewport, storage, shownLayers, isDrawing, isEditingSelection, observersIdle, intents }: DebugDependencies
 ) {
   let enabled = false;
   let injectSettledCheckpointFailure: (() => void) | undefined;
@@ -217,6 +218,12 @@ export function createDebugService(
 
         return { kind: probe.kind };
       }
+      case 'export-intents':
+      case 'replay-intents':
+        if (!intents) {
+          throw new Error('Paint intent capture is unavailable on this connection.');
+        }
+        return intents(probe);
     }
   }
 
