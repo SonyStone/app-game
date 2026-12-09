@@ -33,7 +33,10 @@ import { createPaintSession } from './createPaintSession';
 const transports = vi.hoisted(() => ({ opened: [] as FakeTransport[] }));
 vi.mock('../engine/openPaintTransport', () => ({
   openPaintTransport: (mode: ExecutionMode, canvas: HTMLCanvasElement, init: EngineInit, handlers: EngineHandlers) => {
-    const transport = { mode, canvas, init, handlers, post: vi.fn(() => ok()), close: vi.fn() };
+    const transport = {
+      mode, canvas, init, handlers, generation: transports.opened.length + 1,
+      post: vi.fn(() => ok()), close: vi.fn()
+    };
     transports.opened.push(transport);
     return ok(transport);
   }
@@ -44,6 +47,7 @@ type FakeTransport = {
   canvas: HTMLCanvasElement;
   init: EngineInit;
   handlers: EngineHandlers;
+  generation: number;
   post: ReturnType<typeof vi.fn<(command: EngineCommand) => ReturnType<typeof ok>>>;
   close: ReturnType<typeof vi.fn>;
 };
@@ -270,7 +274,7 @@ it('correlates debug replies by ID and observes the transport traffic', async ()
   expect(await tiles).toEqual(ok({ kind: 'layer-tile-hashes', hashes: {} }));
   expect(await hash).toEqual(ok({ kind: 'document-hash', hash: '1234' }));
   expect(observer.command).toHaveBeenCalledWith(first);
-  expect(observer.event).toHaveBeenCalledWith(tileReply);
+  expect(observer.event).toHaveBeenCalledWith(tileReply, transport.generation);
 });
 
 it('keeps the newest 100 edit receipts and clears them on request', async () => {

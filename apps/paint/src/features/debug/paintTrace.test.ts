@@ -141,3 +141,28 @@ it('drops frame events the engine emits for the performance monitor while nothin
     vi.useRealTimers();
   }
 });
+
+it('keeps the retired transport generation on late receipts and disposal', () => {
+  vi.useFakeTimers();
+  const events: PaintBreadcrumb[] = [];
+  const stop = observePaintBreadcrumbs((batch) => events.push(...batch));
+  try {
+    const { observer } = createPaintTrace(8, true);
+    observer.command({ type: 'init', generation: 8, size: { width: 1, height: 1 }, dpr: 1 });
+    observer.command({ type: 'init', generation: 9, size: { width: 1, height: 1 }, dpr: 1 });
+    observer.event({ type: 'receipt', receipt: {
+      kind: 'stroke', status: 'committed', opId: 2, revision: 1, dirtyLayers: []
+    } }, 8);
+    observer.event({ type: 'disposed' }, 8);
+    observer.event({ type: 'ready' }, 9);
+    vi.runOnlyPendingTimers();
+    expect(events.filter(({ kind }) => kind === 'receipt' || kind === 'phase')).toMatchObject([
+      { kind: 'receipt', generation: 8, opId: 2 },
+      { kind: 'phase', generation: 8, phase: 'disposed' },
+      { kind: 'phase', generation: 9, phase: 'ready' }
+    ]);
+  } finally {
+    stop();
+    vi.useRealTimers();
+  }
+});
