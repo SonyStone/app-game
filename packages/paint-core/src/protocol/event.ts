@@ -23,7 +23,7 @@ export type EditMilestone = OperationIdentity & (
   | { milestone: 'durability-skipped'; reason: 'memory' | 'failed' | 'closed' | 'lease-lost'; saveVersion: number; savedRevision: number }
 );
 
-/** Milestones travel on the receipt tag in v1. Legacy receipts retain their shape and ordering. */
+/** Lifecycle milestones share the receipt tag with completed edit receipts. */
 export type MilestoneEvent = { type: 'receipt'; lifecycle: EditMilestone };
 
 export const lifecycleTags = {

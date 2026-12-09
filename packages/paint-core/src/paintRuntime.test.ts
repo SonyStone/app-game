@@ -1404,18 +1404,17 @@ async function start(
     edits: options.edits ?? []
   };
   const runtime = createPaintRuntime(
-    (event) => events.push(event),
-    () => {},
-    modules,
-    {
-      onMilestone: options.subscribeMilestones === false ? undefined : (event) => milestones.push(event),
+    options.generation === undefined ? (event) => events.push(event) : {
       postEnvelope({ payload }) {
         traffic.push(payload);
         if (payload.type !== 'receipt' || 'receipt' in payload) {
           events.push(payload);
         }
       }
-    }
+    },
+    () => {},
+    modules,
+    { onMilestone: options.subscribeMilestones === false ? undefined : (event) => milestones.push(event) }
   );
   // Tile codecs run on real (De)CompressionStream I/O that fake timers do not advance, so the budget is wall time:
   // a fixed tick count runs out before that I/O finishes on a busy CI runner.

@@ -383,7 +383,7 @@ export type StateEvent = Extract<PaintEvent, { type: 'state' }>;
 
 /** A debug-only diagnostic about input the v1 connection ignored or sanitized. */
 export type IngressWarning = { type: 'ingress-warning'; seq: number; generation: number } & (
-  | { reason: 'second-init' | 'wrong-generation' | 'out-of-order' | 'wrong-format' }
+  | { reason: 'second-init' | 'wrong-generation' | 'out-of-order' }
   | { reason: 'invalid-samples'; discarded: number }
 );
 

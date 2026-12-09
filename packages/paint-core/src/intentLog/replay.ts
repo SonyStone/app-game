@@ -4,7 +4,8 @@ import type { DebugProbe, DebugProbeReply, LayerTileHashes, PixelReadout, PixelR
 import type { DocumentHistory } from '../document';
 import { readPaintFile } from '../paintFile';
 import { createPaintRuntime } from '../paintRuntime';
-import { decodePaintInput, encodePaintInput, type PaintConnectionEvent, type PaintRuntimeCommand } from '../protocol';
+import { encodePaintInput, type PaintConnectionEvent, type PaintRuntimeCommand } from '../protocol';
+import { validInput } from '../protocol/validate';
 import { toBase64, type EngineHandoff } from '../storage';
 import type { RuntimeContext } from '../runtime/context';
 import type { createSelectionService } from '../runtime/selectionService';
@@ -70,15 +71,13 @@ export async function replayPaintIntents(
   const baseline = new Blob([bytes], { type: 'application/x-paint' });
   const timeline = createIntentClock();
   const readInput = async (entry: Extract<IntentEntry, { kind: 'input' }>) => {
-    const payload = await decoder.decode(entry.message);
-    const decoded = decodePaintInput(payload, (type) => modules.observers?.some(({ id }) => id === type) ?? false);
-    if (!decoded || decoded.seq !== undefined || decoded.command.type === 'init' ||
-        decoded.command.type === 'dispose' || decoded.command.type === 'folder' ||
-        (decoded.command.type === 'debug-probe' && isIntentProbe(decoded.command.probe.kind))) {
+    const command = await decoder.decode(entry.message);
+    if (!validInput(command, (type) => modules.observers?.some(({ id }) => id === type) ?? false) ||
+        command.type === 'init' || command.type === 'dispose' || command.type === 'folder' ||
+        (command.type === 'debug-probe' && isIntentProbe(command.probe.kind))) {
       throw new Error(`Invalid Paint intent input ${entry.seq}.`);
     }
 
-    const command = decoded.command;
     // Keep the original queue fence for read-only probes without running another diagnostic readback.
     const message: PaintRuntimeCommand = command.type === 'debug-probe' &&
       command.probe.kind !== 'settle' && command.probe.kind !== 'inject-fault'
@@ -100,7 +99,7 @@ export async function replayPaintIntents(
   let mismatch: Error | undefined;
   let eventListener: ((event: PaintConnectionEvent) => void) | undefined;
   const memory = createMemoryStorage();
-  const runtime = createPaintRuntime(receiveEvent, () => {}, {
+  const runtime = createPaintRuntime({ postEnvelope: ({ payload }) => receiveEvent(payload) }, () => {}, {
     ...modules,
     // Observer output is external to the drawing. Preserve command admission, without waiting for UI thumbnails.
     observers: modules.observers?.map(({ id }) => ({ id, open: () => ({ receive() {}, changed() {}, dispose() {} }) })),
@@ -109,7 +108,6 @@ export async function replayPaintIntents(
     }
   }, {
     clock: timeline.clock,
-    postEnvelope: ({ payload }) => receiveEvent(payload),
     intentReplay: {
       signal,
       baseline: { camera: header.view.camera, controls },

@@ -13,13 +13,13 @@ const runtime = vi.hoisted(() => ({
   present: undefined as Parameters<typeof createStudioRuntime>[2]
 }));
 vi.mock('./studioRuntime', () => ({
-  createStudioRuntime: (...[, , onPresent, options]: Parameters<typeof createStudioRuntime>) => {
+  createStudioRuntime: (...[post, , onPresent]: Parameters<typeof createStudioRuntime>) => {
     if (runtime.failStart) {
       throw new Error('No adapter');
     }
 
     let seq = 0;
-    runtime.emit = (event) => options?.postEnvelope?.(encodePaintOutput(event, runtime.sent[0]!.generation, ++seq));
+    runtime.emit = (event) => post(encodePaintOutput(event, runtime.sent[0]!.generation, ++seq));
     runtime.present = onPresent;
     return { receive: (command: PaintInputEnvelope) => runtime.sent.push(command), terminate: runtime.terminate };
   }

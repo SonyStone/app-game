@@ -44,13 +44,11 @@ export function openLocalEngine(
       return;
     }
 
-    const started = createStudioRuntime(() => {}, close, notifyPresentedCanvas, {
-      postEnvelope(event) {
-        if (!closed) {
-          wire.receive(structuredClone(event));
-        }
+    const started = createStudioRuntime((event) => {
+      if (!closed) {
+        wire.receive(structuredClone(event));
       }
-    });
+    }, close, notifyPresentedCanvas);
     runtime = started;
     for (const command of queued.splice(0)) {
       started.receive(command);

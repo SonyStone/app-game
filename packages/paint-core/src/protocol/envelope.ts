@@ -26,9 +26,6 @@ export type PaintOutputEnvelope =
   | Envelope<'reply', ProtocolReply>
   | Envelope<'event', ProtocolEvent>;
 
-/** Payload and correlation retained when a wire message is queued for dispatch. */
-export type PaintIngress = { command: PaintRuntimeCommand; seq?: number; generation?: number };
-
 /** Identifies a v1 sender even if the first payload fails validation. */
 export function inputGeneration(value: unknown): number | undefined {
   if (record(value) && value.version === 1 && positiveInteger(value.generation)) {
@@ -46,24 +43,16 @@ export function encodePaintOutput(payload: PaintConnectionEvent, generation: num
   return { version: 1, generation, seq, channel: outputChannel(payload), payload } as PaintOutputEnvelope;
 }
 
-/** Accepts the legacy payload or a v1 envelope. The runtime pins the format at its first init. */
+/** Validates the v1 header, payload and channel before admitting a command. */
 export function decodePaintInput(
   value: unknown,
   hasObserver: (type: ObserverCommand['type']) => boolean
-): PaintIngress | undefined {
-  if (!record(value)) {
+): PaintInputEnvelope | undefined {
+  if (!record(value) || !validEnvelope(value) || !validInput(value.payload, hasObserver) || inputChannel(value.payload) !== value.channel) {
     return;
   }
 
-  if (!('version' in value)) {
-    return validInput(value, hasObserver) ? { command: value } : undefined;
-  }
-
-  if (!validEnvelope(value) || !record(value.payload) || !validInput(value.payload, hasObserver) || inputChannel(value.payload) !== value.channel) {
-    return;
-  }
-
-  return { command: value.payload, generation: value.generation, seq: value.seq };
+  return value as PaintInputEnvelope;
 }
 
 /** Reads a runtime event after checking its header, tag and transport fields. */

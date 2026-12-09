@@ -3,8 +3,8 @@ import { layerThumbnailObserver } from '@app-game/paint-core/composition/layerTh
 import { createBrushResources } from '@app-game/abr-paint/resources';
 import type { StorageFactory } from '@app-game/paint-core/composition/contracts';
 import { createMemoryStorage } from '@app-game/paint-core/composition/memoryStorage';
-import { createPaintRuntime, type PaintRuntimeOptions } from '@app-game/paint-core/paintRuntime';
-import type { PaintEvent } from '@app-game/paint-core/protocol';
+import { createPaintRuntime } from '@app-game/paint-core/paintRuntime';
+import type { PaintOutputEnvelope } from '@app-game/paint-core/protocol';
 import { placeImageEdit } from '@app-game/paint-core/composition/placeImageEdit';
 import { symmetryFeature } from '@app-game/paint-core/composition/symmetryFeature';
 import { createDocument } from '@app-game/paint-core/document';
@@ -23,12 +23,11 @@ import { studioBrushRecipe } from './studioBrushes';
  * the canvas with `init` and receives `close` after a graceful `dispose`. `onPresent` runs at GPU submission.
  */
 export function createStudioRuntime(
-  post: (event: PaintEvent) => void,
+  postEnvelope: (event: PaintOutputEnvelope) => void,
   close: () => void,
-  onPresent?: PaintRendererOptions['onPresent'],
-  options?: PaintRuntimeOptions
+  onPresent?: PaintRendererOptions['onPresent']
 ) {
-  return createPaintRuntime(post, close, {
+  return createPaintRuntime({ postEnvelope }, close, {
     document: ({ allocateId }) => createDocument({ paged: true, allocateId }),
     storage: studioStorage,
     renderer: (canvas, onLost, options) =>
@@ -49,7 +48,7 @@ export function createStudioRuntime(
     observers: [layerThumbnailObserver],
     features: [symmetryFeature, framesFeature],
     edits: [placeImageEdit, selectionEdit, fillEdit, gradientEdit, transformEdit, localUndoEdit]
-  }, options);
+  });
 }
 
 /** A live viewer's drawing (storage `live:…`) stays in memory; every other drawing is kept in IndexedDB. */

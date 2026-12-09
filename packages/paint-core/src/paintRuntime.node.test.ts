@@ -144,7 +144,7 @@ it('releases allocated brush resources if an observer throws during open', async
   const renderer = vi.fn(async () => createRendererDouble());
   const storage = vi.fn(createMemoryStorage());
   const failure = new Error('Observer did not open');
-  expect(() => createPaintRuntime(vi.fn(), vi.fn(), nodeModules({
+  expect(() => createPaintRuntime(() => {}, vi.fn(), nodeModules({
     renderer, storage, resources: () => resources,
     observers: [{ id: 'layer-thumbnails', open() { throw failure; } }]
   }))).toThrow(failure);

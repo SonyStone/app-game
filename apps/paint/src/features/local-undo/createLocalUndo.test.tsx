@@ -111,14 +111,7 @@ it('uses real runtime acceptance to close a Local Undo preview before its caller
   let replyOpId: number | undefined;
   let release!: () => void;
   const held = new Promise<void>((resolve) => { release = resolve; });
-  const runtime = createPaintRuntime(() => {}, () => {}, {
-    document: () => drawing,
-    renderer: async () => createRendererDouble(),
-    storage: createMemoryStorage(),
-    resources: createBrushResources,
-    engines: {}, processors: {}, features: [], edits: [localUndoEdit],
-    selectEngine: () => 'none', selectProcessor: () => 'none'
-  }, {
+  const runtime = createPaintRuntime({
     postEnvelope({ payload }) {
       if (payload.type === 'ready') {
         ready = true;
@@ -134,6 +127,13 @@ it('uses real runtime acceptance to close a Local Undo preview before its caller
         reply?.(payload.result);
       }
     }
+  }, () => {}, {
+    document: () => drawing,
+    renderer: async () => createRendererDouble(),
+    storage: createMemoryStorage(),
+    resources: createBrushResources,
+    engines: {}, processors: {}, features: [], edits: [localUndoEdit],
+    selectEngine: () => 'none', selectProcessor: () => 'none'
   });
   const send = (command: PaintRuntimeCommand) => runtime.receive(encodePaintInput(command, 1, ++seq));
   const engineSession = {};
