@@ -85,6 +85,10 @@ export function createBrushFieldWrites() {
       }
 
       return sequence;
+    },
+    /** Drops the writes of preset `id`, as when it is deleted. */
+    forget(id: string) {
+      presets.delete(id);
     }
   };
 }

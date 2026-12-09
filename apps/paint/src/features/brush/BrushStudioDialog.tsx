@@ -32,7 +32,7 @@ type BrushSettingsEditor = ReturnType<typeof createBrushSettingsEditor>;
  * was when Cancel would have returned to it. A failure shows in the error line and changes nothing.
  *
  * Cancel returns to the brush and its document as they were when the dialog mounted or, after that, when another
- * preset was chosen, as by "Save as new" (`editor.checkpoint`), and
+ * preset was chosen, as by "Save as new", or the preset was reset (`editor.checkpoint`), and
  * the pen's curve to what it was when the dialog mounted, and then calls `onClose`, as Done does, which keeps both. Escape closes it too, keeping the changes, unless a control inside used the key,
  * as a menu or a typed number does. While it is open the page behind it is inert, and no key or pointer event in it
  * reaches the page's listeners on the document or the window, so the drawing's shortcuts and gestures stay idle.
@@ -93,9 +93,10 @@ export function BrushStudioDialog(props: {
       library.presets().map(({ name }) => name)
     )
   );
-  // Taken when the dialog opens and again whenever another preset is chosen; edits of the brush keep it.
+  // Taken when the dialog opens and again whenever the selection changes (another preset chosen, or this one chosen
+  // again or reset); edits of the brush keep it.
   const baseline = createMemo(() => {
-    preset();
+    tools.selection();
     return untrack(editor.checkpoint);
   });
   const { images, error: imagesError } = createPresetImages(session, preset);

@@ -13,7 +13,13 @@ import {
 } from '../brush-library';
 import type { PaintEngine } from '../engine';
 import type { createPenPressureProbe, createPressureCalibration } from '../pressure-calibration';
-import { brushField, brushFieldPaths, changedBrushFields, putBrushField, type BrushFieldPath } from './brushFieldWrites';
+import {
+  brushField,
+  brushFieldPaths,
+  changedBrushFields,
+  putBrushField,
+  type BrushFieldPath
+} from './brushFieldWrites';
 import type { BrushSelection, createBrushTools } from './createBrushTools';
 
 /**
@@ -117,10 +123,15 @@ export function createBrushSettingsEditor(session: Pick<BrushStudioSession, 'too
       const edits = edited();
       return edits?.preset === preset() ? edits.resources : [];
     },
-    /** What Cancel returns to, now: the chosen preset, its document edit, its document and its brush settings. */
+    /**
+     * What Cancel returns to, now: the chosen preset in its selection generation, its document edit, its document and
+     * its brush settings.
+     */
     checkpoint(): Checkpoint {
-      const id = preset();
+      const selection = tools.selection();
+      const id = selection.preset;
       return {
+        selection,
         preset: id,
         edit: tools.documentEdit(id),
         changes: tools.rememberedChanges(id),
@@ -131,18 +142,22 @@ export function createBrushSettingsEditor(session: Pick<BrushStudioSession, 'too
     /** Whether the brush or its document differs from `checkpoint`. */
     changedSince(checkpoint: Checkpoint) {
       return (
-        checkpoint.preset === preset() &&
+        sameSelection(checkpoint.selection, tools.selection()) &&
         (checkpoint.text !== text() || JSON.stringify(editableSettings(brush())) !== JSON.stringify(checkpoint.brush))
       );
     },
-    /** Puts back the document edit and the brush settings of `checkpoint`, dropping any edit still resolving. */
+    /**
+     * Puts back the document edit and the brush settings of `checkpoint`, dropping any edit still resolving. Does
+     * nothing once the tools select another preset or selection generation, this turn's choice included: the
+     * checkpoint is not that selection's.
+     */
     revert(checkpoint: Checkpoint) {
-      setPending(undefined);
-      setEditError('');
-      if (checkpoint.preset !== preset()) {
+      if (!sameSelection(checkpoint.selection, tools.currentSelection())) {
         return;
       }
 
+      setPending(undefined);
+      setEditError('');
       tools.restoreDocumentEdit(checkpoint.preset, checkpoint.edit);
       tools.updateBrush(structuredClone(checkpoint.brush));
     },
@@ -188,7 +203,9 @@ export function createBrushSettingsEditor(session: Pick<BrushStudioSession, 'too
     try {
       if (edit && sameSelection(edit.selection, selection)) {
         // Nothing written since the latest edit: its document is the echo.
-        return tools.writes.latest(selection.preset) === edit.known ? edit.text : syncHost(edit.text, overlay(edit, host));
+        return tools.writes.latest(selection.preset) === edit.known
+          ? edit.text
+          : syncHost(edit.text, overlay(edit, host));
       }
 
       const chosen = library.find(selection.preset);
@@ -226,7 +243,13 @@ export function createBrushSettingsEditor(session: Pick<BrushStudioSession, 'too
 
     const host = tools.currentBrush();
     // The library gives a new preset object on every read: its document stands for it.
-    const from = [selection, edit, host, tools.documentEdit(selection.preset), library.find(selection.preset)?.abrDocument];
+    const from = [
+      selection,
+      edit,
+      host,
+      tools.documentEdit(selection.preset),
+      library.find(selection.preset)?.abrDocument
+    ];
     if (latestCache?.from.every((part, index) => part === from[index])) {
       return latestCache.view;
     }
@@ -423,6 +446,7 @@ function sameSelection(a: BrushSelection, b: BrushSelection) {
 
 /** What Cancel returns to; see `checkpoint`. */
 type Checkpoint = {
+  selection: BrushSelection;
   preset: string;
   edit: ReturnType<BrushStudioSession['tools']['documentEdit']>;
   changes: ReturnType<BrushStudioSession['tools']['rememberedChanges']>;
