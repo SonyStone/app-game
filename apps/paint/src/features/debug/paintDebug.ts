@@ -14,6 +14,7 @@ import type { EditReceipt, StateEvent, TelemetryEvent } from '@app-game/paint-co
 import { toBase64 } from '@app-game/paint-core/storage';
 import type { Result } from 'neverthrow';
 import { createContext, createEffect, getOwner, onCleanup, runWithOwner, untrack } from 'solid-js';
+import { z } from 'zod';
 import { maxArtifactBytes } from '../../../scripts/paint-devtools/limits.mjs';
 import type { PaintError } from '../../shared/errors';
 import type { PaintTool } from '../brush';
@@ -85,7 +86,7 @@ export type PaintDebugApi = {
   listOperators(): OperatorDescriptor[];
   /**
    * Lists live session properties and keyed templates by default. Select a layer ID or concrete keys for live
-   * layer values.
+   * layer values. Throws a ZodError if the filter has an invalid shape.
    */
   listProperties(filter?: PaintPropertyFilter): ReturnType<ReturnType<typeof createPaintProperties>['describe']>;
   /** Dispatches the property's setter operator. Writes that change nothing produce no operator call. */
@@ -284,7 +285,8 @@ export function installPaintDebug(
     executionMode: () => untrack(engine.mode),
     listOperators: () => structuredClone(untrack(() => session.operators.list())),
     listProperties(filter) {
-      return structuredClone(untrack(() => propertyRegistry().describe(filter)));
+      const parsed = propertyFilterSchema.parse(filter);
+      return structuredClone(untrack(() => propertyRegistry().describe(parsed)));
     },
     async setProperty(key, value) {
       const write = untrack(() => propertyRegistry().prepareWrite(key, value));
@@ -497,6 +499,11 @@ function matches<Kind extends DebugProbeReply['kind']>(
 ): reply is Extract<DebugProbeReply, { kind: Kind }> {
   return reply.kind === kind;
 }
+
+const propertyFilterSchema = z.object({
+  keys: z.array(z.string()).optional(),
+  layerId: z.string().optional()
+}).optional() satisfies z.ZodType<PaintPropertyFilter | undefined>;
 
 function unwrap<Value>(result: Result<Value, PaintError>): Value {
   if (result.isErr()) {

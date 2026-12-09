@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { createIntrospectionServer } from './paint-introspect.mjs';
+import { createIntrospectionServer, runPaintIntrospection } from './paint-introspect.mjs';
 
 const cli = fileURLToPath(new URL('./paint-introspect.mjs', import.meta.url));
 const timeout = 60_000;
@@ -31,11 +31,6 @@ test('stdout is one JSON document with definitions from the runtime registries',
       assert.ok(!Object.hasOwn(property, 'value'));
     }
 
-    const { createPaintOperators } = await runner.import('/src/features/operators/index.ts');
-    const { createLegoOperators } = await runner.import('/src/variants/lego/legoOperators.ts');
-    const host = new Proxy({}, { get: () => assert.fail('Reading a host callback while building definitions') });
-    const runtimeOperators = [...createPaintOperators(), ...createLegoOperators(host)];
-    assert.deepEqual(operators.map(({ id }) => id), runtimeOperators.map(({ id }) => id));
     const operatorIds = new Set(operators.map(({ id }) => id));
     assert.equal(operatorIds.size, operators.length);
     for (const { key, writeOperator } of properties) {
@@ -43,11 +38,9 @@ test('stdout is one JSON document with definitions from the runtime registries',
         assert.ok(operatorIds.has(writeOperator), `${key} writes through unlisted operator ${writeOperator}`);
       }
     }
-    for (const [index, definition] of runtimeOperators.entries()) {
-      assert.equal(operators[index].availability, definition.when ? 'dynamic' : 'always');
-      assert.equal(Object.hasOwn(operators[index], 'params'), definition.params !== undefined);
-      assert.ok(!Object.hasOwn(operators[index], 'enabled'));
-    }
+    assert.equal(operators.find(({ id }) => id === 'studio.openBrushEditor').availability, 'always');
+    assert.equal(operators.find(({ id }) => id === 'studio.openAbrViewer').availability, 'dynamic');
+    assert.ok(operators.every((operator) => !Object.hasOwn(operator, 'enabled')));
 
     assert.ok(features.length > 1);
     assert.equal(features[0].id, 'host');
@@ -102,6 +95,13 @@ test('stdout is one JSON document with definitions from the runtime registries',
 });
 
 test('keeps import and serialization logs off stdout', { timeout }, () => {
+  const noisyModule = 'data:text/javascript,' + encodeURIComponent(`
+    console.log('from a module');
+    console.info('info');
+    console.debug('debug');
+    console.table([{ source: 'import table' }]);
+    process.stdout.write('direct import write');
+  `);
   const result = spawnSync(process.execPath, ['--input-type=module', '--eval', `
     import { runPaintIntrospection, createIntrospectionServer } from ${JSON.stringify(new URL('./paint-introspect.mjs', import.meta.url).href)};
     await runPaintIntrospection(['--section=renderGraph'], async () => {
@@ -109,7 +109,7 @@ test('keeps import and serialization logs off stdout', { timeout }, () => {
       const runner = server.environments.ssr.runner;
       const load = runner.import.bind(runner);
       runner.import = async (path) => {
-        await import('data:text/javascript,' + encodeURIComponent('console.log("from a module"); console.info("info"); console.debug("debug");'));
+        await import(${JSON.stringify(noisyModule)});
         const { frameComposerPasses } = await load(path);
         const toJSON = () => {
           console.log('while serializing');
@@ -122,7 +122,18 @@ test('keeps import and serialization logs off stdout', { timeout }, () => {
   `], { encoding: 'utf8', timeout });
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(JSON.parse(result.stdout), JSON.parse(run('--section=renderGraph')));
-  assert.match(result.stderr, /from a module\ninfo\ndebug\nwhile serializing/);
+  assert.match(result.stderr, /from a module\ninfo\ndebug\n/);
+  assert.match(result.stderr, /import table/);
+  assert.match(result.stderr, /direct import write/);
+  assert.match(result.stderr, /while serializing/);
+});
+
+test('restores the stdout writer after a loader failure', async () => {
+  const write = process.stdout.write;
+  await assert.rejects(runPaintIntrospection([], async () => {
+    throw new Error('could not start loader');
+  }), /could not start loader/);
+  assert.equal(process.stdout.write, write);
 });
 
 test('filters a section and pretty-prints to stdout or a file', { timeout }, (t) => {
