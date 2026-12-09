@@ -6,7 +6,8 @@ import { createResourceSession } from '../composition/resourceSession';
 import { nodeShows, type Layer } from '../document';
 import { maskPlane } from '../gpu/maskPlane';
 import { maskStrokeBrush, maskStrokeRefusal } from '../maskStroke';
-import type { PaintRuntimeCommand } from '../protocol';
+import { paintDebugEnabled } from '../paintDebugEnabled';
+import type { PaintRuntimeCommand, StrokeResolution } from '../protocol';
 import { isSelected, type SelectionMask } from '../selectionMask';
 import { withPrediction } from '../strokePrediction';
 import { createReplacementProcessor } from '../strokeProcessors';
@@ -23,12 +24,13 @@ type StrokeDependencies = {
   selection: () => SelectionMask;
   resources: ReturnType<PaintModules['resources']>;
   featureData: () => Readonly<Record<string, unknown>>;
+  debugEnabled?: () => boolean;
 };
 
 /** Owns input batching and the pinned engine, processor and resources for each active stroke. */
 export function createStrokeService(
   { document, modules, post, enqueue, lifetime, failure, onCleanup, transactions }: RuntimeContext,
-  { viewport, storage, selection, featureData, resources }: StrokeDependencies
+  { viewport, storage, selection, featureData, resources, debugEnabled }: StrokeDependencies
 ) {
   const { draw, scheduleDraw } = viewport;
   const { changed } = storage;
@@ -39,6 +41,7 @@ export function createStrokeService(
   let strokeStart: {
     engine: BrushEngine;
     context: Omit<Parameters<BrushEngine>[0], 'resources' | 'processor'>;
+    resolution?: StrokeResolution;
   } | undefined;
   let strokeReplaced = false;
   let replacing = false;
@@ -158,6 +161,29 @@ export function createStrokeService(
         decorated,
       viewport.renderer
     );
+    let resolvedStroke: StrokeResolution | undefined;
+    const observedRenderer =
+      paintDebugEnabled && debugEnabled?.()
+        ? {
+            ...strokeRenderer,
+            begin(
+              layer: Parameters<typeof strokeRenderer.begin>[0],
+              beginBrush: Parameters<typeof strokeRenderer.begin>[1],
+              solverId?: Parameters<typeof strokeRenderer.begin>[2],
+              settings?: Parameters<typeof strokeRenderer.begin>[3],
+              firstUse?: Parameters<typeof strokeRenderer.begin>[4]
+            ) {
+              const resourceId = extractStrokeResourceId(settings);
+              resolvedStroke = {
+                engineId,
+                solverId: solverId ?? 'round',
+                ...(resourceId !== undefined ? { resourceId } : {})
+              };
+              op.annotate?.({ stroke: resolvedStroke });
+              return strokeRenderer.begin(layer, beginBrush, solverId, settings, firstUse);
+            }
+          }
+        : strokeRenderer;
     const { camera, size, dpr } = viewport;
     const zoom = command.zoom ?? camera.zoom;
     strokeStart = {
@@ -181,10 +207,14 @@ export function createStrokeService(
     strokeSession = createResourceSession(resources, (resources) =>
       start.engine({
         ...start.context,
+        renderer: observedRenderer,
         resources,
         processor: withPrediction(processor(brush, zoom), () => prediction)
       })
     );
+    if (paintDebugEnabled && resolvedStroke) {
+      start.resolution = resolvedStroke;
+    }
     activateStroke(op);
     storage.markUnsaved();
     try {
@@ -458,12 +488,30 @@ export function createStrokeService(
       strokeSession = createResourceSession(resources, (resources) =>
         start.engine({ ...start.context, resources, processor: createReplacementProcessor() })
       );
+      if (paintDebugEnabled && start.resolution) {
+        op.annotate?.({ stroke: start.resolution });
+      }
       activateStroke(op);
       await addSamples(samples);
     } finally {
       replacing = false;
     }
   }
+}
+
+/** Extracts the resolved tip resource ID from ABR raster settings when available (dev bridge only). */
+function extractStrokeResourceId(settings: unknown): string | undefined {
+  if (typeof settings !== 'object' || settings === null) {
+    return undefined;
+  }
+
+  const tip = (settings as { tip?: unknown }).tip;
+  if (typeof tip !== 'object' || tip === null) {
+    return undefined;
+  }
+
+  const id = (tip as { id?: unknown }).id;
+  return typeof id === 'string' && id.length > 0 ? id : undefined;
 }
 
 /** At most 60 intermediate redraws per second; first contact and packet completion still present immediately. */

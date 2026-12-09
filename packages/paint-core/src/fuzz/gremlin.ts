@@ -115,8 +115,12 @@ export type GremlinStrokeOutcome = {
   /** `false` when the stroke could not be applied; treated as a `stroke-error` violation. */
   readonly applied?: boolean;
   readonly skippedReason?: string;
-  /** Actual brush engine ID observed on the executed stroke; mismatches against `action.engine.id` fail the run. */
+  /** Authoritative brush engine ID resolved by the runtime; mismatches against `action.engine.id` fail the run. */
   readonly actualEngine?: string;
+  /** Authoritative raster solver ID resolved by the runtime (e.g. `'round'`, `'abr'`, `'ribbon'`). */
+  readonly solverId?: string;
+  /** Authoritative sampled tip resource ID resolved by the runtime for ABR strokes. */
+  readonly resourceId?: string;
   /** Actual brush preset ID observed on the executed stroke, when applicable. */
   readonly presetId?: string;
   /** Whether an `'abr'` stroke executed with a genuine sampled tip texture (not an analytic round tip). */
@@ -125,10 +129,12 @@ export type GremlinStrokeOutcome = {
   readonly settingsApplied?: boolean;
 };
 
-/** Per-engine stroke counts observed during a gremlin run. */
+/** Per-engine and per-resolved-solver stroke counts observed during a gremlin run. */
 export type GremlinStrokeStats = {
   readonly total: number;
   readonly byEngine: Readonly<Record<string, number>>;
+  /** Counts keyed by the authoritative runtime `solverId` reported on each stroke. */
+  readonly bySolver: Readonly<Record<string, number>>;
   readonly sampledAbrStrokes: number;
   readonly unappliedSettingsStrokes: number;
 };
@@ -311,9 +317,23 @@ export type ShrinkGremlinFailureOptions = {
   readonly createTarget: () => GremlinTarget | Promise<GremlinTarget>;
   /**
    * Optional custom async failure predicate. When omitted, runs {@link runGremlinSequence} on a fresh target and
-   * shrinks while preserving at least one violation kind seen on the original failing sequence.
+   * shrinks while preserving a narrow violation fingerprint seen on the original failing sequence.
    */
   readonly fails?: (candidate: readonly GremlinAction[], target: GremlinTarget) => boolean | Promise<boolean>;
+  /**
+   * Optional narrow matcher deciding whether a candidate violation reproduces the original failure.
+   * Defaults to exact {@link violationFingerprint} equality (`kind` + normalized message/fingerprint).
+   */
+  readonly matchViolation?: (
+    candidate: GremlinViolation,
+    original: readonly GremlinViolation[]
+  ) => boolean;
+  /**
+   * When `true`, shrunk candidates must keep at least one committed history step (`undoSteps >= 1`).
+   * Defaults to `true` automatically when the original failure had `undoSteps > 0` and involved history or persistence
+   * (`undo-redo-mismatch` or `save-reload-mismatch`).
+   */
+  readonly requireHistoryStep?: boolean;
   readonly runOptions?: RunGremlinOptions;
   readonly shrinkOptions?: ShrinkOptions;
   /** Base64-encoded starting `.paint` document embedded into the emitted bundle. */
@@ -563,13 +583,34 @@ export async function checkGremlinInvariants(
 }
 
 /**
+ * Produces a narrow, step- and hash-invariant fingerprint (`kind:normalized-message`) for matching the same root
+ * failure across delta-debugging shrink candidates. Callers may supply `violation.details.fingerprint` to override.
+ */
+export function violationFingerprint(violation: GremlinViolation): string {
+  if (typeof violation.details?.fingerprint === 'string' && violation.details.fingerprint.length > 0) {
+    return `${violation.kind}:${violation.details.fingerprint}`;
+  }
+
+  const normalized = violation.message
+    .replace(/^Step \d+:\s*/, '')
+    .replace(/\b(before|after)=[0-9a-f]{16}\b/g, '$1=<hash>')
+    .replace(/\bundid \d+, redid \d+/g, 'undid <n>, redid <n>')
+    .replace(/\b\d+ bytes\b/g, '<n> bytes')
+    .replace(/\bTile count \d+\b/g, 'Tile count <n>');
+  return `${violation.kind}:${normalized}`;
+}
+
+/**
  * Shrinks a failing gremlin action sequence with delta debugging and exports a replayable Phase 0-compatible
- * {@link GremlinFailureBundle}.
+ * {@link GremlinFailureBundle}. Matches the original failure narrowly by {@link violationFingerprint} (not broad
+ * `kind`-only matching) and preserves at least one history step whenever the original failure involves history.
  */
 export async function shrinkGremlinFailure(options: ShrinkGremlinFailureOptions): Promise<ShrunkGremlinFailure> {
   let latestViolations: readonly GremlinViolation[] = [];
   let latestDiagnostics: GremlinBundleDiagnostics = {};
-  let targetViolationKinds: Set<GremlinViolationKind> | undefined;
+  let originalViolations: readonly GremlinViolation[] | undefined;
+  let targetFingerprints: Set<string> | undefined;
+  let needsHistoryStep = options.requireHistoryStep;
 
   const shrink = await shrinkSequence(
     options.actions,
@@ -592,11 +633,26 @@ export async function shrinkGremlinFailure(options: ShrinkGremlinFailureOptions)
 
       const result = await runGremlinSequence(target, candidate, options.runOptions);
       if (!result.ok) {
-        if (!targetViolationKinds) {
-          targetViolationKinds = new Set(result.violations.map((violation) => violation.kind));
+        if (!originalViolations) {
+          originalViolations = result.violations;
+          targetFingerprints = new Set(result.violations.map(violationFingerprint));
+          if (needsHistoryStep === undefined) {
+            needsHistoryStep =
+              Boolean(options.runOptions?.requireNonZeroUndo) ||
+              (result.undoSteps > 0 &&
+                result.violations.some(
+                  (violation) => violation.kind === 'undo-redo-mismatch' || violation.kind === 'save-reload-mismatch'
+                ));
+          }
         }
 
-        const matched = result.violations.filter((violation) => targetViolationKinds!.has(violation.kind));
+        if (needsHistoryStep && result.undoSteps < 1) {
+          return false;
+        }
+
+        const matched = options.matchViolation
+          ? result.violations.filter((violation) => options.matchViolation!(violation, originalViolations!))
+          : result.violations.filter((violation) => targetFingerprints!.has(violationFingerprint(violation)));
         if (matched.length > 0) {
           latestViolations = result.violations;
           latestDiagnostics = await readTargetDiagnostics(target, result.documentHash);
@@ -726,6 +782,21 @@ async function executeAction(
             step,
             requestedEngine: action.engine.id,
             actualEngine: outcome.actualEngine,
+            solverId: outcome.solverId,
+            presetId: outcome.presetId
+          }
+        };
+      }
+
+      if (outcome?.solverId !== undefined && outcome.solverId !== action.engine.id) {
+        return {
+          kind: 'stroke-error',
+          message: `Step ${step}: requested brush engine "${action.engine.id}", but runtime resolved solver "${outcome.solverId}".`,
+          details: {
+            step,
+            requestedEngine: action.engine.id,
+            solverId: outcome.solverId,
+            resourceId: outcome.resourceId,
             presetId: outcome.presetId
           }
         };
@@ -763,6 +834,7 @@ type StrokeStatsTracker = ReturnType<typeof createStrokeStatsTracker>;
 function createStrokeStatsTracker() {
   let total = 0;
   const byEngine: Record<string, number> = {};
+  const bySolver: Record<string, number> = {};
   let sampledAbrStrokes = 0;
   let unappliedSettingsStrokes = 0;
 
@@ -770,6 +842,10 @@ function createStrokeStatsTracker() {
     record(engineId: string, outcome?: GremlinStrokeOutcome) {
       total++;
       byEngine[engineId] = (byEngine[engineId] ?? 0) + 1;
+      if (outcome?.solverId !== undefined) {
+        bySolver[outcome.solverId] = (bySolver[outcome.solverId] ?? 0) + 1;
+      }
+
       if (outcome?.sampledAbr) {
         sampledAbrStrokes++;
       }
@@ -782,6 +858,7 @@ function createStrokeStatsTracker() {
       return {
         total,
         byEngine: { ...byEngine },
+        bySolver: { ...bySolver },
         sampledAbrStrokes,
         unappliedSettingsStrokes
       };

@@ -69,6 +69,7 @@ export function createViewportService(
   let diagnostics = false;
   let telemetry = false;
   let telemetryPending = false;
+  let telemetrySequence = 0;
   let documentState = document.state();
   let inView = { signature: '', ids: [] as string[] };
   let watched: { regions: Record<string, DocumentRect>; revision: number; layers: Record<string, string[]> } = {
@@ -514,7 +515,13 @@ export function createViewportService(
       readback: stats?.readback,
       passTimings: stats?.passTimings,
       rasterDraws: { preview: stats?.previewTileDraws ?? 0, committed: stats?.sourceTileDraws ?? 0 },
-      ...(paintDebugEnabled && deps.debugEnabled() ? { debugPendingSaves: deps.pendingSaves() } : {}),
+      ...(paintDebugEnabled && deps.debugEnabled()
+        ? {
+            debugPendingSaves: deps.pendingSaves(),
+            debugRevision: document.revision,
+            debugSequence: ++telemetrySequence
+          }
+        : {}),
       renderMs,
       gpuBytes: stats?.gpuBytes ?? 0,
       storage: tileStore?.stats(),

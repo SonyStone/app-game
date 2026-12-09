@@ -191,6 +191,13 @@ export type PaintRuntimeCommand =
   | Exclude<PaintCommand, { type: 'init' }>
   | (Omit<InitCommand, 'canvas'> & { canvas: OffscreenCanvas | HTMLCanvasElement });
 
+/** Resolved runtime engine, solver, and sampled tip resource ID for a stroke (dev/debug bridge only). */
+export type StrokeResolution = {
+  engineId: string;
+  solverId: string;
+  resourceId?: string;
+};
+
 /** A completed document operation, ordered by its per-runtime operation ID. */
 export type EditReceipt = {
   opId: number;
@@ -203,6 +210,8 @@ export type EditReceipt = {
   dirtyLayers: readonly string[];
   reason?: string;
   requestId?: string;
+  /** Resolved stroke engine, solver, and sampled tip resource ID (dev/debug bridge only). */
+  stroke?: StrokeResolution;
 };
 
 /** Lightweight status; pixel payloads are limited to explicit downloads and requested tool handoffs. */
@@ -252,6 +261,10 @@ export type PaintEvent =
       type: 'telemetry';
       /** Checkpoints in flight, reported while the dev bridge is enabled. */
       debugPendingSaves?: number;
+      /** Document revision observed when this telemetry sample was emitted (dev bridge only). */
+      debugRevision?: number;
+      /** Monotonic telemetry emission sequence number per runtime instance (dev bridge only). */
+      debugSequence?: number;
       gpuBytes: number;
       storage?: {
         ramBytes: number;

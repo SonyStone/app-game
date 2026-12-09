@@ -99,7 +99,7 @@ export function createPaintRuntime(post: (event: PaintEvent) => void, close: () 
       changeSelection: selection.changeSelection
     });
     const stroke = createStrokeService(context, {
-      viewport, storage, selection: () => selection.mask, featureData: () => featureData, resources
+      viewport, storage, selection: () => selection.mask, featureData: () => featureData, resources, debugEnabled
     });
     const io = createIoService(context, { viewport, storage, edit, snapshot, replaceDrawing });
     const live = createLiveService(context, { viewport, storage });

@@ -8,6 +8,7 @@ import {
   runGremlinSequence,
   runGremlinSession,
   shrinkGremlinFailure,
+  violationFingerprint,
   type GremlinAction,
   type GremlinBrushEngineSpec,
   type GremlinCanvasOffset,
@@ -62,21 +63,36 @@ for (const seed of gremlinSeeds) {
     expect(result.strokeStats.byEngine.round ?? 0).toBeGreaterThan(0);
     expect(result.strokeStats.byEngine.abr ?? 0).toBeGreaterThan(0);
     expect(result.strokeStats.byEngine.ribbon ?? 0).toBeGreaterThan(0);
-    expect(result.strokeStats.sampledAbrStrokes).toBe(result.strokeStats.byEngine.abr);
+    expect(result.strokeStats.bySolver.round ?? 0).toBeGreaterThan(0);
+    expect(result.strokeStats.bySolver.abr ?? 0).toBeGreaterThan(0);
+    expect(result.strokeStats.bySolver.ribbon ?? 0).toBeGreaterThan(0);
+    expect(result.strokeStats.sampledAbrStrokes).toBe(result.strokeStats.bySolver.abr);
     expect(result.strokeStats.unappliedSettingsStrokes).toBe(0);
     expect(result.memory.gpuBytes).toBeGreaterThan(0);
     expect(result.documentHash).toMatch(/^[0-9a-f]{16}$/);
+
+    // Verify unknown engine IDs fail strictly rather than mapping to the round solver.
+    const unknownEngine = await target.stroke({
+      kind: 'stroke',
+      engine: { id: 'unknown-engine', settings: {} },
+      tool: 'brush',
+      pointerType: 'pen',
+      points: [{ x: Math.round(canvas.width / 2), y: Math.round(canvas.height / 2), pressure: 0.7, time: 0 }]
+    });
+    expect(unknownEngine).toMatchObject({ applied: false });
     await paint.assertNoUnexpectedErrors();
   });
 }
 
-test('gremlin shrinker minimizes a real product-level fault with all invariants on and replays the bundle', async ({
+test('gremlin shrinker minimizes a synthetic post-fault persistence defect with full invariants and replays in a fresh context', async ({
   paint
 }, testInfo) => {
   const { page } = paint;
   await paint.goto('worker');
   const setup = await setupBrowserEngines(paint);
+  const baseline = await captureEditorBaseline(paint, setup.presets);
   const startDocument = await page.evaluate(() => window.__paintDebug!.exportPaintFile());
+  const baselineHash = await page.evaluate(() => window.__paintDebug!.getDocumentHash());
   const { environment, canvasOffset, canvasTarget } = await captureCanvasContext(paint);
   const canvas = await page.evaluate(() => window.__paintDebug!.getState().canvas);
   const center = { x: Math.round(canvas.width / 2), y: Math.round(canvas.height / 2) };
@@ -111,13 +127,18 @@ test('gremlin shrinker minimizes a real product-level fault with all invariants 
     { kind: 'dispatch', id: 'camera.toggleMirror' }
   ];
 
+  // The shipped product recovers cleanly from every injectable storage fault, so we attach an explicitly labelled
+  // synthetic harness-boundary invariant breach (post-fault committed-edit loss across saveAndReload). Healthy
+  // recovery (fault-only or edit-only candidates) passes with zero violations; shrinking requires >= 1 history step.
   const resetTarget = async () => {
-    await resetEditorState(paint, startDocument);
-    return createBrowserGremlinTarget(paint, setup.presets, { expectFaults: false });
+    await resetEditorState(paint, startDocument, setup.presets, baseline);
+    const baseTarget = await createBrowserGremlinTarget(paint, setup.presets, { expectFaults: true });
+    return withSyntheticPostFaultDataLossDefect(baseTarget, paint, startDocument, baselineHash);
   };
 
   const fullInvariantOptions = {
     checkUndoRedo: true,
+    requireNonZeroUndo: true,
     checkSaveReload: true,
     checkExportImport: true,
     budget: {
@@ -137,14 +158,22 @@ test('gremlin shrinker minimizes a real product-level fault with all invariants 
     canvasOffset,
     canvasTarget,
     environment,
-    note: 'Real storage-error fault shrunk with all invariants enabled on WebGPU.'
+    note: 'Synthetic harness-boundary invariant breach (post-fault committed-edit loss across IndexedDB reload) shrunk with all invariants enabled on WebGPU.'
   });
+
+  console.info(
+    `[gremlin shrink] ${failingSequence.length}->${shrunk.bundle.actions.sequence.length} evals=${shrunk.shrink.evaluations} sequence=${JSON.stringify(shrunk.bundle.actions.sequence.map((a) => (a.kind === 'dispatch' ? a.id : a.kind === 'stroke' ? `stroke:${a.engine.id}` : `fault:${a.fault}`)))} fingerprints=${JSON.stringify(shrunk.bundle.actions.violations.map(violationFingerprint))}`
+  );
 
   expect(shrunk.shrink.reproduced).toBe(true);
   expect(shrunk.shrink.reduced).toBe(true);
-  expect(shrunk.bundle.actions.sequence).toEqual([injectedFault]);
-  expect(shrunk.bundle.actions.violations.some((violation) => violation.kind === 'trace-error')).toBe(true);
-  expect(shrunk.bundle.errors.length).toBeGreaterThan(0);
+  expect(shrunk.bundle.actions.sequence).toHaveLength(2);
+  expect(shrunk.bundle.actions.sequence.some((action) => action.kind === 'fault' && action.fault === 'storage-error')).toBe(true);
+  expect(shrunk.bundle.actions.sequence.some((action) => action.kind !== 'fault')).toBe(true);
+  expect(shrunk.bundle.actions.violations.some((violation) => violation.kind === 'trace-error')).toBe(false);
+  expect(shrunk.bundle.actions.violations.map(violationFingerprint)).toContain(
+    'save-reload-mismatch:Storage save/reload round-trip diverged (before=<hash>, after=<hash>).'
+  );
   expect(shrunk.bundle.startDocument).toBe(startDocument);
   expect(shrunk.bundle.recording.files.document).toBe(gremlinStartDocumentFile);
 
@@ -162,29 +191,135 @@ test('gremlin shrinker minimizes a real product-level fault with all invariants 
   expect(parsed.pageErrors).toEqual([]);
   expect(parsed.consoleErrors).toEqual([]);
 
-  // Dirty the canvas first so replayGremlinBundle proves it restores bundle.startDocument before replaying.
-  await page.evaluate(async () => {
-    const debug = window.__paintDebug!;
-    await debug.dispatch('layer.add');
-    await debug.waitSettled({ persisted: true });
-    debug.clearTrace();
-  });
+  // Verify the final minimal bundle replays and reproduces the exact failure in a completely fresh browser context.
+  const freshPage = await paint.newIsolatedPage();
+  await freshPage.goto('worker');
+  const freshSetup = await setupBrowserEngines(freshPage);
+  const freshBaseTarget = await createBrowserGremlinTarget(freshPage, freshSetup.presets, { expectFaults: true });
+  const freshTarget = withSyntheticPostFaultDataLossDefect(freshBaseTarget, freshPage, startDocument, baselineHash);
+  const replayed = await replayGremlinBundle(freshTarget, parsed, fullInvariantOptions);
 
-  const replayTarget = await createBrowserGremlinTarget(paint, setup.presets, { expectFaults: false });
-  const replayed = await replayGremlinBundle(replayTarget, parsed, fullInvariantOptions);
   expect(replayed.ok).toBe(false);
-  expect(
-    replayed.violations.some(
-      (violation) => violation.kind === 'trace-error' && violation.message.includes(injectedStorageErrorMessage)
-    )
-  ).toBe(true);
+  expect(replayed.undoSteps).toBeGreaterThanOrEqual(1);
+  expect(replayed.violations.some((violation) => violation.kind === 'trace-error')).toBe(false);
+  expect(replayed.violations.map(violationFingerprint)).toContain(
+    'save-reload-mismatch:Storage save/reload round-trip diverged (before=<hash>, after=<hash>).'
+  );
 
-  // Clear the intentionally unfiltered test trace before fixture teardown checks page hygiene.
-  await page.evaluate(() => window.__paintDebug!.clearTrace());
+  await freshPage.assertNoUnexpectedErrors();
   await paint.assertNoUnexpectedErrors();
 });
 
-test('emitted failure bundle recording replays faithfully through Phase 0 readRecording and replayRecording', async ({
+test('mixed-action bundle replays state-changing dispatches, multi-engine strokes, and undo identically in a fresh context', async ({
+  paint
+}) => {
+  await paint.goto('worker');
+  const setup = await setupBrowserEngines(paint);
+  const startDocument = await paint.page.evaluate(() => window.__paintDebug!.exportPaintFile());
+  const { environment, canvasOffset, canvasTarget } = await captureCanvasContext(paint);
+  const canvas = await paint.page.evaluate(() => window.__paintDebug!.getState().canvas);
+  const center = { x: Math.round(canvas.width / 2), y: Math.round(canvas.height / 2) };
+
+  const mixedSequence: GremlinAction[] = [
+    { kind: 'dispatch', id: 'layer.add' },
+    { kind: 'dispatch', id: 'color.set', params: { color: '#d9480f' } },
+    { kind: 'dispatch', id: 'brush.setSize', params: { size: 22 } },
+    { kind: 'dispatch', id: 'layer.setBlend', params: { blend: 'multiply' } },
+    { kind: 'dispatch', id: 'layer.setOpacity', params: { opacity: 0.75 } },
+    {
+      kind: 'stroke',
+      engine: { id: 'ribbon', settings: { ...customRibbonSettings } },
+      tool: 'brush',
+      pointerType: 'pen',
+      points: [
+        { x: center.x - 50, y: center.y - 25, pressure: 0.55, tiltX: 12, tiltY: -6, time: 0 },
+        { x: center.x + 10, y: center.y - 5, pressure: 0.85, tiltX: 14, tiltY: -4, time: 20 },
+        { x: center.x + 60, y: center.y + 15, pressure: 0.65, tiltX: 10, tiltY: -2, time: 40 }
+      ]
+    },
+    { kind: 'dispatch', id: 'color.set', params: { color: '#1971c2' } },
+    {
+      kind: 'stroke',
+      engine: { id: 'abr', settings: {} },
+      tool: 'brush',
+      pointerType: 'pen',
+      points: [
+        { x: center.x - 35, y: center.y + 30, pressure: 0.7, tiltX: 0, tiltY: 0, time: 0 },
+        { x: center.x + 45, y: center.y - 20, pressure: 0.9, tiltX: 6, tiltY: 4, time: 22 }
+      ]
+    },
+    { kind: 'dispatch', id: 'layer.add' },
+    {
+      kind: 'stroke',
+      engine: { id: 'round', settings: {} },
+      tool: 'brush',
+      pointerType: 'pen',
+      points: [
+        { x: center.x - 20, y: center.y - 40, pressure: 0.8, tiltX: 0, tiltY: 0, time: 0 },
+        { x: center.x + 25, y: center.y + 35, pressure: 0.85, tiltX: 0, tiltY: 0, time: 18 }
+      ]
+    },
+    { kind: 'dispatch', id: 'history.undo' },
+    {
+      kind: 'stroke',
+      engine: { id: 'round', settings: {} },
+      tool: 'brush',
+      pointerType: 'pen',
+      points: [
+        { x: center.x - 10, y: center.y + 10, pressure: 0.75, tiltX: 0, tiltY: 0, time: 0 },
+        { x: center.x + 30, y: center.y + 40, pressure: 0.8, tiltX: 0, tiltY: 0, time: 20 }
+      ]
+    }
+  ];
+
+  const target = await createBrowserGremlinTarget(paint, setup.presets);
+  const original = await runGremlinSequence(target, mixedSequence, {
+    checkUndoRedo: false,
+    checkSaveReload: false,
+    checkExportImport: false
+  });
+  expect(original.violations).toEqual([]);
+  expect(original.ok).toBe(true);
+  expect(original.strokeStats.bySolver).toEqual({ ribbon: 1, abr: 1, round: 2 });
+  const expectedLayers = await captureOrderedLayerSnapshot(paint);
+
+  const bundle = buildFailureBundle({
+    seed: 6666,
+    originalLength: mixedSequence.length,
+    sequence: mixedSequence,
+    violations: [],
+    diagnostics: await target.diagnostics?.(),
+    startDocument,
+    canvasOffset,
+    canvasTarget,
+    environment,
+    note: 'Mixed-action bundle verified through complete actions-channel replay in a fresh context.'
+  });
+
+  const parsed = parseFailureBundle(JSON.stringify(bundle));
+  const replayPage = await paint.newIsolatedPage();
+  await replayPage.goto('worker');
+  const replaySetup = await setupBrowserEngines(replayPage);
+  const replayTarget = await createBrowserGremlinTarget(replayPage, replaySetup.presets);
+
+  // Dirty the fresh page before replaying so replayGremlinBundle proves it restores startDocument first.
+  await replayTarget.dispatch('layer.add');
+  const replayed = await replayGremlinBundle(replayTarget, parsed, {
+    checkUndoRedo: false,
+    checkSaveReload: false,
+    checkExportImport: false
+  });
+
+  expect(replayed.violations).toEqual([]);
+  expect(replayed.ok).toBe(true);
+  expect(replayed.documentHash).toBe(original.documentHash);
+  expect(replayed.strokeStats.bySolver).toEqual(original.strokeStats.bySolver);
+  expect(await captureOrderedLayerSnapshot(replayPage)).toEqual(expectedLayers);
+  await replayPage.assertNoUnexpectedErrors();
+  await paint.assertNoUnexpectedErrors();
+});
+
+test('emitted failure bundle Phase 0 recording replays pointer strokes faithfully through readRecording and replayRecording', async ({
   paint
 }, testInfo) => {
   await paint.goto('worker');
@@ -237,7 +372,7 @@ test('emitted failure bundle recording replays faithfully through Phase 0 readRe
     canvasOffset,
     canvasTarget,
     environment,
-    note: 'Gremlin stroke bundle verified via Phase 0 readRecording + replayRecording.'
+    note: 'Gremlin pointer-stroke bundle verified via Phase 0 readRecording + replayRecording.'
   });
 
   // Materialize the bundle's embedded Phase 0 InputRecording and start.paint on disk and load with readRecording.
@@ -261,24 +396,32 @@ test('emitted failure bundle recording replays faithfully through Phase 0 readRe
 type BrowserPresetMap = {
   readonly round: string;
   readonly abr: string;
+  readonly abrTipSha256: string;
   readonly ribbon: string;
+};
+
+type EditorBaseline = {
+  readonly brushId: string;
+  readonly color: string;
+  readonly sizesByPreset: Readonly<Record<string, number>>;
 };
 
 /**
  * Imports genuine `.paintbrush` archives via `brush.importFile` for a sampled ABR brush and a custom-nib ribbon brush
  * (`nibAngle: 30, nibAspect: 0.25`), verifies all three engines are selectable in the live LEGO app, and returns the
- * engine catalog and preset map.
+ * engine catalog and preset map (including the sampled ABR tip asset SHA-256).
  */
 async function setupBrowserEngines(paint: PaintPage): Promise<{
   readonly engines: GremlinBrushEngineSpec[];
   readonly presets: BrowserPresetMap;
 }> {
-  const abrArchiveBytes = Array.from(await buildSampledAbrArchive());
+  const abrArchive = await buildSampledAbrArchive();
+  const abrArchiveBytes = Array.from(abrArchive.bytes);
   const ribbonArchiveBytes = Array.from(
     buildRibbonArchive(customRibbonPresetId, customRibbonSettings.nibAngle, customRibbonSettings.nibAspect)
   );
   const presets = await paint.page.evaluate(
-    async ({ abrBytes, abrId, ribbonBytes, ribbonId }) => {
+    async ({ abrBytes, abrId, abrTipSha256, ribbonBytes, ribbonId }) => {
       const debug = window.__paintDebug!;
       const chooseAndCheck = async (id: string) => {
         const outcome = await debug.dispatch('brush.choosePreset', { id });
@@ -311,11 +454,12 @@ async function setupBrowserEngines(paint: PaintPage): Promise<{
 
       await debug.waitSettled({ persisted: true });
       debug.clearTrace();
-      return { round: 'builtin:soft-round', abr: abrId, ribbon: ribbonId } as const;
+      return { round: 'builtin:soft-round', abr: abrId, abrTipSha256, ribbon: ribbonId } as const;
     },
     {
       abrBytes: abrArchiveBytes,
       abrId: sampledAbrPresetId,
+      abrTipSha256: abrArchive.tipSha256,
       ribbonBytes: ribbonArchiveBytes,
       ribbonId: customRibbonPresetId
     }
@@ -367,8 +511,8 @@ function buildRibbonArchive(id: string, nibAngle: number, nibAspect: number): Ui
   return writeArchive(manifest, new Map([[file, doc]]));
 }
 
-/** Builds a minimal valid `.paintbrush` archive with a real 8×8 sampled R8 tip image. */
-async function buildSampledAbrArchive(): Promise<Uint8Array> {
+/** Builds a minimal valid `.paintbrush` archive with a real 8×8 sampled R8 tip image and returns its asset SHA-256. */
+async function buildSampledAbrArchive(): Promise<{ readonly bytes: Uint8Array; readonly tipSha256: string }> {
   const width = 8;
   const height = 8;
   const pixels = new Uint8Array(width * height);
@@ -405,7 +549,35 @@ async function buildSampledAbrArchive(): Promise<Uint8Array> {
     }
   });
   const png = encodePng(image);
-  return writeArchive(manifest, new Map([[file, doc]]), new Map([[`assets/${sha256}.png`, png]]));
+  return {
+    bytes: writeArchive(manifest, new Map([[file, doc]]), new Map([[`assets/${sha256}.png`, png]])),
+    tipSha256: sha256
+  };
+}
+
+/** Captures the initial preset, color, and per-preset sizes so resets restore exact fresh-page brush state. */
+async function captureEditorBaseline(paint: PaintPage, presets: BrowserPresetMap): Promise<EditorBaseline> {
+  return paint.page.evaluate(async (presetIds) => {
+    const debug = window.__paintDebug!;
+    const current = debug.getState().brush;
+    const sizesByPreset: Record<string, number> = {};
+
+    for (const id of [presetIds.abr, presetIds.ribbon, presetIds.round]) {
+      await debug.dispatch('brush.choosePreset', { id });
+      await debug.waitSettled({ persisted: false });
+      sizesByPreset[id] = debug.getState().brush.size;
+    }
+
+    await debug.dispatch('brush.choosePreset', { id: current.id });
+    await debug.waitSettled({ persisted: false });
+    debug.clearTrace();
+
+    return {
+      brushId: current.id,
+      color: current.color,
+      sizesByPreset
+    };
+  }, presets);
 }
 
 /** Captures viewport environment, canvas viewport offset, and `describeTarget`-compatible canvas selector. */
@@ -434,25 +606,121 @@ async function captureCanvasContext(paint: PaintPage): Promise<{
   });
 }
 
-/** Restores the editor back to `startDocument` and baseline brush/camera/trace state. */
-async function resetEditorState(paint: PaintPage, startDocument: string): Promise<void> {
-  await paint.page.evaluate(async (base64) => {
+/** Captures UUID-independent ordered layer metadata and tile hashes for cross-context replay parity checks. */
+async function captureOrderedLayerSnapshot(paint: PaintPage) {
+  return paint.page.evaluate(async () => {
     const debug = window.__paintDebug!;
-    await debug.dispatch('session.cancel');
-    await debug.loadPaintFile(base64);
-    await debug.dispatch('tool.choose', { tool: 'brush' });
-    await debug.dispatch('brush.choosePreset', { id: 'builtin:soft-round' });
-    await debug.dispatch('camera.reset');
-    await debug.waitSettled({ persisted: true });
-    debug.clearTrace();
-  }, startDocument);
+    const state = debug.getState();
+    const tileHashes = await debug.getLayerTileHashes();
+    return {
+      activeIndex: state.layers.findIndex((layer) => layer.id === state.activeId),
+      activeTarget: state.activeTarget,
+      linearBlending: state.linearBlending,
+      layers: state.layers.map((layer) => ({
+        kind: layer.kind,
+        visible: layer.visible,
+        opacity: layer.opacity,
+        blend: layer.blend,
+        hasMask: layer.hasMask,
+        tiles: tileHashes[layer.id] ?? {},
+        maskTiles: layer.maskId ? (tileHashes[layer.maskId] ?? {}) : {}
+      }))
+    };
+  });
+}
+
+/**
+ * Restores a complete editor baseline per shrink candidate: document, selection, symmetry, camera, shared colors,
+ * shared brush size, per-preset opacity overrides, and eraser mode so no candidate can inherit mutations from an
+ * earlier evaluation.
+ */
+async function resetEditorState(
+  paint: PaintPage,
+  startDocument: string,
+  presets: BrowserPresetMap,
+  baseline: EditorBaseline
+): Promise<void> {
+  await paint.page.evaluate(
+    async ({ base64, presetIds, initial }) => {
+      const debug = window.__paintDebug!;
+      await debug.dispatch('session.cancel');
+      await debug.dispatch('selection.deselect');
+      await debug.loadPaintFile(base64);
+      await debug.dispatch('symmetry.setMode', { mode: 'off' });
+      await debug.dispatch('camera.reset');
+      await debug.dispatch('color.reset');
+      await debug.dispatch('color.set', { color: initial.color });
+
+      // Reset per-preset size and remembered opacity across every preset and both brush/eraser slots.
+      for (const id of [presetIds.abr, presetIds.ribbon, presetIds.round]) {
+        const size = initial.sizesByPreset[id] ?? initial.sizesByPreset[presetIds.round] ?? 16;
+        await debug.dispatch('brush.choosePreset', { id });
+        await debug.dispatch('brush.setSize', { size });
+        await debug.dispatch('brush.setOpacity', { opacity: 1 });
+      }
+
+      const defaultSize = initial.sizesByPreset[initial.brushId] ?? initial.sizesByPreset[presetIds.round] ?? 16;
+      await debug.dispatch('tool.choose', { tool: 'eraser' });
+      await debug.dispatch('brush.setSize', { size: defaultSize });
+      await debug.dispatch('tool.setEraserMode', { mode: 'clear' });
+      await debug.dispatch('tool.choose', { tool: 'brush' });
+      await debug.dispatch('brush.choosePreset', { id: initial.brushId });
+      await debug.dispatch('brush.setSize', { size: defaultSize });
+      await debug.dispatch('brush.setOpacity', { opacity: 1 });
+      await debug.waitSettled({ persisted: true });
+      debug.clearTrace();
+    },
+    { base64: startDocument, presetIds: presets, initial: baseline }
+  );
+}
+
+/**
+ * Explicitly labelled synthetic harness-boundary defect wrapper for shrinker verification.
+ *
+ * Because the shipped Paint storage recovers cleanly from every injectable `storage-error` fault, this wrapper
+ * simulates a post-fault persistence data-loss bug at the harness boundary: after a real `storage-error` fault
+ * occurs and recovers, if the document contains committed edits (`documentHash !== baselineHash`), `saveAndReload()`
+ * performs the real IndexedDB `page.reload()` and then reverts the document to `startDocument`, triggering a genuine
+ * `save-reload-mismatch` invariant failure. Fault-only candidates (no committed edits) and edit-only candidates (no
+ * storage fault) both pass cleanly.
+ */
+function withSyntheticPostFaultDataLossDefect(
+  base: GremlinTarget,
+  paint: PaintPage,
+  startDocument: string,
+  baselineHash: string
+): GremlinTarget {
+  let sawStorageFault = false;
+
+  return {
+    ...base,
+    async fault(kind) {
+      await base.fault?.(kind);
+      if (kind === 'storage-error') {
+        sawStorageFault = true;
+      }
+    },
+    async loadStartDocument(base64) {
+      sawStorageFault = false;
+      await base.loadStartDocument?.(base64);
+    },
+    async saveAndReload() {
+      const beforeHash = await base.documentHash();
+      await base.saveAndReload();
+      if (sawStorageFault && beforeHash !== baselineHash) {
+        await paint.page.evaluate(async (base64) => {
+          await window.__paintDebug!.loadPaintFile(base64);
+          await window.__paintDebug!.waitSettled({ persisted: true });
+        }, startDocument);
+      }
+    }
+  };
 }
 
 type BrowserTargetOptions = {
   /**
-   * When `true` (default), `fault('storage-error')` registers its exact expected trace rows (1 background error + 1
-   * settle probe rejection per injection) and marks it expected on `paint`. Set `false` to leave injected faults
-   * unfiltered so real invariant checks catch them.
+   * When `true` (default), each checkpoint that actually consumes an injected `storage-error` reserves its exact
+   * 2 expected trace rows scoped to that checkpoint's sequence window.
    */
   readonly expectFaults?: boolean;
 };
@@ -460,6 +728,8 @@ type BrowserTargetOptions = {
 type ExpectedTraceRow = {
   readonly message: string;
   readonly background: boolean;
+  readonly minSeq: number;
+  readonly maxSeq: number;
 };
 
 /** Wraps a live LEGO editor page behind the environment-agnostic {@link GremlinTarget} interface. */
@@ -470,6 +740,7 @@ async function createBrowserGremlinTarget(
 ): Promise<GremlinTarget> {
   const { page } = paint;
   const expectFaults = options.expectFaults ?? true;
+  const initialBaseline = await captureEditorBaseline(paint, presets);
   let storageFaultArmed = false;
   let hasClipboard = false;
   let lastMutationDirty = false;
@@ -480,7 +751,7 @@ async function createBrowserGremlinTarget(
   const archivedUnexpectedTraceErrors: PaintTraceError[] = [];
   const archivedRawErrors: PaintTraceError[] = [];
 
-  // Subscribe telemetry at session start so gpuBytes samples are already flowing before memory checks run.
+  // Subscribe telemetry at session start so gpuBytes samples flow with monotonic debugSequence numbers.
   const subscribeTelemetry = async () => {
     await page.evaluate(() => {
       window.__paintDebug?.getTelemetry();
@@ -492,7 +763,11 @@ async function createBrowserGremlinTarget(
     const remaining = [...expectedTraceRows];
     return traceErrors.filter((entry) => {
       const matchIndex = remaining.findIndex(
-        (allowed) => entry.message === allowed.message && Boolean(entry.background) === allowed.background
+        (allowed) =>
+          entry.sequence >= allowed.minSeq &&
+          entry.sequence <= allowed.maxSeq &&
+          entry.message === allowed.message &&
+          Boolean(entry.background) === allowed.background
       );
       if (matchIndex >= 0) {
         remaining.splice(matchIndex, 1);
@@ -517,6 +792,7 @@ async function createBrowserGremlinTarget(
       storageFaultArmed = false;
       lastMutationDirty = false;
       await page.evaluate(() => window.__paintDebug!.waitSettled({ persisted: false }));
+      const beforeErrorSeq = await page.evaluate(() => window.__paintDebug!.getTrace().errors.at(-1)?.sequence ?? 0);
       const rejected = await page.evaluate(async () => {
         try {
           await window.__paintDebug!.waitSettled({ persisted: true });
@@ -532,6 +808,27 @@ async function createBrowserGremlinTarget(
       const recovered = await page.evaluate(() => window.__paintDebug!.waitSettled({ persisted: true }));
       if (recovered.saveState !== 'saved') {
         throw new Error(`Expected checkpoint recovery to reach saved state, got "${recovered.saveState}".`);
+      }
+
+      const afterErrorSeq = await page.evaluate(() => window.__paintDebug!.getTrace().errors.at(-1)?.sequence ?? 0);
+      if (expectFaults) {
+        // Reserve the exact 2 trace rows (1 background runtime error + 1 rejected settle probe) for this consumed
+        // checkpoint only, bounded to its sequence window so consecutive fault injections never leak spare rows.
+        expectedTraceRows.push(
+          {
+            message: injectedStorageErrorMessage,
+            background: true,
+            minSeq: beforeErrorSeq + 1,
+            maxSeq: afterErrorSeq
+          },
+          {
+            message: injectedStorageErrorMessage,
+            background: false,
+            minSeq: beforeErrorSeq + 1,
+            maxSeq: afterErrorSeq
+          }
+        );
+        paint.expectErrors([{ message: injectedStorageErrorMessage }]);
       }
 
       return;
@@ -698,7 +995,7 @@ async function createBrowserGremlinTarget(
 
     const desiredTool = action.tool ?? 'brush';
     const observed = await page.evaluate(
-      async ({ engineId, requestedSettings, preset, tool, points, pointerType }) => {
+      async ({ engineId, requestedSettings, preset, abrTipSha256, tool, points, pointerType }) => {
         const debug = window.__paintDebug!;
         const state = debug.getState();
         const transformActive = debug.listOperators().some((op) => op.id === 'transform.confirm' && op.enabled);
@@ -738,54 +1035,86 @@ async function createBrowserGremlinTarget(
           };
         }
 
-        const beforeCommands = debug.getTrace().commands;
-        const beforeSeq = beforeCommands.at(-1)?.sequence ?? 0;
+        const beforeTrace = debug.getTrace();
+        const beforeSeq = beforeTrace.commands.at(-1)?.sequence ?? 0;
+        const beforeReceiptOpId = beforeTrace.receipts.at(-1)?.opId ?? 0;
 
         await debug.synthStroke({
           points: points.map((point) => ({ ...point })),
           pointerType,
           coordinates: 'canvas'
         });
+        await debug.waitSettled({ persisted: false });
 
-        const afterCommands = debug.getTrace().commands;
-        const beginCommand = [...afterCommands]
-          .reverse()
-          .find((entry) => entry.sequence > beforeSeq && entry.type === 'begin');
-        if (!beginCommand) {
-          return { applied: false as const, skippedReason: 'No engine begin command was recorded for stroke.' };
+        const afterTrace = debug.getTrace();
+        const strokeReceipts = afterTrace.receipts.filter(
+          (receipt) => receipt.opId > beforeReceiptOpId && receipt.kind === 'stroke'
+        );
+        const rejectedReceipt = strokeReceipts.find((receipt) => receipt.status !== 'committed');
+        if (rejectedReceipt) {
+          return {
+            applied: false as const,
+            skippedReason: `Stroke receipt was ${rejectedReceipt.status}${rejectedReceipt.reason ? ` (${rejectedReceipt.reason})` : ''}.`
+          };
         }
 
-        const beginBrush = beginCommand.details.brush as
+        const committedReceipt = strokeReceipts.at(-1);
+        if (!committedReceipt) {
+          return { applied: false as const, skippedReason: 'No committed stroke receipt was emitted at settlement.' };
+        }
+
+        const resolved = committedReceipt.stroke;
+        if (!resolved || !resolved.engineId || !resolved.solverId) {
+          return {
+            applied: false as const,
+            skippedReason: 'Committed stroke receipt did not report authoritative engineId/solverId.'
+          };
+        }
+
+        // Normalize only the known eraser->round routing; unknown engines/solvers are never mapped to round.
+        const actualEngine =
+          resolved.engineId === 'eraser' && tool === 'eraser' && resolved.solverId === 'round'
+            ? 'round'
+            : resolved.engineId;
+        const solverId = resolved.solverId;
+        const resourceId = resolved.resourceId;
+        const sampledAbr =
+          solverId === 'abr' &&
+          typeof resourceId === 'string' &&
+          resourceId.length > 0 &&
+          resourceId !== 'paint-analytic-round' &&
+          resourceId.endsWith(abrTipSha256);
+
+        if (engineId === 'abr' && !sampledAbr) {
+          return {
+            applied: false as const,
+            skippedReason: `ABR stroke did not resolve sampled tip resource "${abrTipSha256}" (solver="${solverId}", resourceId="${String(resourceId)}").`
+          };
+        }
+
+        const beginCommand = [...afterTrace.commands]
+          .reverse()
+          .find((entry) => entry.sequence > beforeSeq && entry.type === 'begin');
+        const beginBrush = beginCommand?.details.brush as
           | {
               tool?: string;
               engine?: { id?: string; settings?: Record<string, unknown> } | null;
             }
           | undefined;
-        const beginEngineId = beginBrush?.engine?.id;
-        const actualEngine = beginEngineId === 'ribbon' ? 'ribbon' : beginEngineId === 'abr' ? 'abr' : 'round';
         const engineSettings = beginBrush?.engine?.settings ?? {};
-        const tipId = typeof engineSettings.tipId === 'string' ? engineSettings.tipId : '';
-        const sampledAbr = actualEngine === 'abr' && tipId.length > 0 && tipId !== 'paint-analytic-round';
 
         if (tool === 'eraser') {
           const erased =
-            actualEngine === 'abr' ? engineSettings.blendMode === 'Cler' : beginBrush?.tool === 'eraser';
+            solverId === 'abr' ? engineSettings.blendMode === 'Cler' : beginBrush?.tool === 'eraser';
           if (!erased) {
             return {
               applied: false as const,
-              skippedReason: `Eraser stroke on engine "${actualEngine}" did not configure erasing.`
+              skippedReason: `Eraser stroke on solver "${solverId}" did not configure erasing.`
             };
           }
         }
 
-        if (engineId === 'abr' && !sampledAbr) {
-          return {
-            applied: false as const,
-            skippedReason: `ABR stroke did not use a sampled tip texture (tipId="${tipId}").`
-          };
-        }
-
-        // Check whether requested ribbon nib settings match the active preset (no ribbon settings editor operator yet).
+        // Check whether requested ribbon nib settings match the active preset.
         let settingsApplied = true;
         if (engineId === 'ribbon') {
           for (const [key, expectedValue] of Object.entries(requestedSettings)) {
@@ -803,6 +1132,8 @@ async function createBrowserGremlinTarget(
         return {
           applied: true as const,
           actualEngine,
+          solverId,
+          ...(resourceId !== undefined ? { resourceId } : {}),
           presetId: selectedPreset,
           sampledAbr,
           settingsApplied
@@ -812,6 +1143,7 @@ async function createBrowserGremlinTarget(
         engineId: action.engine.id,
         requestedSettings: action.engine.settings,
         preset: presetId,
+        abrTipSha256: presets.abrTipSha256,
         tool: desiredTool,
         points: action.points,
         pointerType: action.pointerType ?? 'pen'
@@ -828,23 +1160,8 @@ async function createBrowserGremlinTarget(
   };
 
   const fault = async (kind: 'storage-error') => {
-    if (expectFaults) {
-      // One injected storage fault emits 1 background runtime error + 1 rejected settle probe row.
-      expectedTraceRows.push(
-        { message: injectedStorageErrorMessage, background: true },
-        { message: injectedStorageErrorMessage, background: false }
-      );
-      paint.expectErrors([{ message: injectedStorageErrorMessage }]);
-    }
-
     await page.evaluate((faultKind) => window.__paintDebug!.injectFault(faultKind), kind);
     storageFaultArmed = true;
-
-    if (!expectFaults) {
-      // Trigger the checkpoint immediately so the real unfiltered error lands in trace.errors, then recover cleanly.
-      lastMutationDirty = true;
-      await settle(true);
-    }
   };
 
   const flushPendingFault = async () => {
@@ -919,7 +1236,7 @@ async function createBrowserGremlinTarget(
   };
 
   const loadStartDocument = async (base64: string) => {
-    await resetEditorState(paint, base64);
+    await resetEditorState(paint, base64, presets, initialBaseline);
     storageFaultArmed = false;
     lastMutationDirty = false;
     hasClipboard = false;
@@ -981,19 +1298,49 @@ async function createBrowserGremlinTarget(
 
   const memory = async () => {
     await subscribeTelemetry();
-    // Condition-based poll waiting for a real WebGPU telemetry sample (no fixed sleeps).
+    const { minSequence, targetRevision } = await page.evaluate(() => {
+      const debug = window.__paintDebug!;
+      return {
+        minSequence: debug.getTelemetry()?.debugSequence ?? 0,
+        targetRevision: debug.getState().revision
+      };
+    });
+
+    // Trigger a post-action settle so the runtime publishes a fresh telemetry sample reflecting the final state.
+    await settle(false);
+
     await page
-      .waitForFunction(() => window.__paintDebug?.getTelemetry()?.gpuBytes !== undefined, undefined, {
-        timeout: 5_000
-      })
+      .waitForFunction(
+        ({ minSeq, minRev }) => {
+          const telemetry = window.__paintDebug?.getTelemetry();
+          return (
+            telemetry !== undefined &&
+            typeof telemetry.gpuBytes === 'number' &&
+            telemetry.gpuBytes > 0 &&
+            (telemetry.debugSequence ?? 0) > minSeq &&
+            (telemetry.debugRevision ?? -1) >= minRev
+          );
+        },
+        { minSeq: minSequence, minRev: targetRevision },
+        { timeout: 5_000 }
+      )
       .catch(() => undefined);
 
-    const snapshot = await page.evaluate(async () => {
-      const debug = window.__paintDebug!;
-      const tileHashes = await debug.getLayerTileHashes();
-      const telemetry = debug.getTelemetry();
-      return { tileHashes, gpuBytes: telemetry?.gpuBytes };
-    });
+    const snapshot = await page.evaluate(
+      async ({ minSeq, minRev }) => {
+        const debug = window.__paintDebug!;
+        const tileHashes = await debug.getLayerTileHashes();
+        const telemetry = debug.getTelemetry();
+        const fresh =
+          telemetry !== undefined &&
+          typeof telemetry.gpuBytes === 'number' &&
+          telemetry.gpuBytes > 0 &&
+          (telemetry.debugSequence ?? 0) > minSeq &&
+          (telemetry.debugRevision ?? -1) >= minRev;
+        return { tileHashes, gpuBytes: fresh ? telemetry.gpuBytes : undefined };
+      },
+      { minSeq: minSequence, minRev: targetRevision }
+    );
     let tileCount = 0;
     for (const tiles of Object.values(snapshot.tileHashes)) {
       tileCount += Object.keys(tiles).length;
