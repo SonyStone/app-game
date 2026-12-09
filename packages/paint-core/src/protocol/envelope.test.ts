@@ -9,7 +9,7 @@ it('routes shared wire tags by action and keeps binary payloads intact', () => {
   const resource = { id: 'tip', width: 1, height: 1, format: 'r8unorm' as const, pixels: new Uint8Array([240]) };
   const put = encodePaintInput({ type: 'brush-resources', requestId: 'tip', action: 'put', resource }, 1, 5);
   expect([stats.channel, fault.channel, settle.channel, put.channel]).toEqual(['query', 'command', 'query', 'command']);
-  expect(decodePaintInput(put, () => false)?.command).toBe(put.payload);
+  expect(decodePaintInput(put, () => false)).toBe(put);
   expect(decodePaintInput({ ...put, version: 2 }, () => false)).toBeUndefined();
   expect(decodePaintInput({ ...put, channel: 'query' }, () => false)).toBeUndefined();
   expect(decodePaintInput({ ...put, generation: 0 }, () => false)).toBeUndefined();
@@ -22,13 +22,17 @@ it('routes shared wire tags by action and keeps binary payloads intact', () => {
 
 it('rejects malformed input before coalescing or invoking an unregistered observer', () => {
   const input = { type: 'samples', samples: [{ x: 0, y: -10, pressure: 1, time: 20, tiltY: 30 }] } as const;
-  expect(decodePaintInput(input, () => false)).toEqual({ command: input });
-  expect(decodePaintInput({ ...input, predicted: 20 }, () => false)).toBeUndefined();
-  expect(decodePaintInput({ type: 'selection', action: 'cut', layerId: 'x', revision: '2' }, () => false)).toBeUndefined();
-  expect(decodePaintInput({ type: 'layer', action: { type: 'update', id: 'x', patch: { visible: null } } }, () => false)).toBeUndefined();
-  expect(decodePaintInput({ type: 'layer-thumbnails', size: 48 }, () => false)).toBeUndefined();
-  expect(decodePaintInput({ type: 'layer-thumbnails', size: NaN }, () => true)).toBeUndefined();
-  expect(decodePaintInput({ type: 'layer-thumbnails', size: 48 }, () => true)).toBeDefined();
+  const stream = { version: 1, generation: 1, seq: 1, channel: 'stream', payload: input };
+  expect(decodePaintInput(input, () => false)).toBeUndefined();
+  expect(decodePaintInput(stream, () => false)?.payload).toEqual(input);
+  expect(decodePaintInput({ ...stream, payload: { ...input, predicted: 20 } }, () => false)).toBeUndefined();
+  const command = { ...stream, channel: 'command' };
+  expect(decodePaintInput({ ...command, payload: { type: 'selection', action: 'cut', layerId: 'x', revision: '2' } }, () => false)).toBeUndefined();
+  expect(decodePaintInput({ ...command, payload: { type: 'layer', action: { type: 'update', id: 'x', patch: { visible: null } } } }, () => false)).toBeUndefined();
+  const observer = encodePaintInput({ type: 'layer-thumbnails', size: 48 }, 1, 2);
+  expect(decodePaintInput(observer, () => false)).toBeUndefined();
+  expect(decodePaintInput({ ...observer, payload: { type: 'layer-thumbnails', size: NaN } }, () => true)).toBeUndefined();
+  expect(decodePaintInput(observer, () => true)).toBeDefined();
 });
 
 it('retains an admitted sample packet while dropping a malformed prediction', () => {
@@ -37,6 +41,6 @@ it('retains an admitted sample packet while dropping a malformed prediction', ()
   const input = decodePaintInput(packet, () => false);
   expect(input).toMatchObject({ generation: 3, seq: 2 });
   const counts: number[] = [];
-  expect(filterPaintSamples(input!.command, (count) => counts.push(count))).toEqual({ type: 'samples', samples, predicted: [] });
+  expect(filterPaintSamples(input!.payload, (count) => counts.push(count))).toEqual({ type: 'samples', samples, predicted: [] });
   expect(counts).toEqual([1]);
 });

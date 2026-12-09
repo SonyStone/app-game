@@ -7,9 +7,13 @@ import type { PaintConnectionEvent } from './event';
 
 /** Checks the transport controls before any command can reach the scheduler. */
 export function validInput(
-  value: Record<string, unknown>,
+  value: unknown,
   hasObserver: (type: ObserverCommand['type']) => boolean
-): value is Record<string, unknown> & PaintRuntimeCommand {
+): value is PaintRuntimeCommand {
+  if (!record(value)) {
+    return false;
+  }
+
   const { type } = value;
   if (type === 'samples') {
     return Array.isArray(value.samples) && optional(value.predicted, Array.isArray);
@@ -115,7 +119,7 @@ export function validOutput(value: unknown): value is PaintConnectionEvent {
       return positiveInteger(value.seq) && positiveInteger(value.generation) &&
         (value.reason === 'invalid-samples'
           ? positiveInteger(value.discarded)
-          : oneOf(value.reason, ['second-init', 'wrong-generation', 'out-of-order', 'wrong-format']));
+          : oneOf(value.reason, ['second-init', 'wrong-generation', 'out-of-order']));
     default: return false;
   }
 }

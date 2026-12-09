@@ -30,9 +30,7 @@ import { createViewportService } from './runtime/viewportService';
 export type PaintRuntimeOptions = {
   /** Uses the host's monotonic clock and timers by default. */
   clock?: RuntimeClock;
-  /** Receives v1 events once a v1 init selects the format. */
-  postEnvelope?: (event: PaintOutputEnvelope) => void;
-  /** Observes lifecycle milestones in-process, including with the legacy send API. */
+  /** Observes ordered milestones directly on the runtime. */
   onMilestone?: (milestone: EditMilestone) => void;
   /** Observes normalized v1 commands before batching. Values belong to the runtime and must be treated as immutable. */
   onAdmission?: (input: { generation: number; seq: number; message: PaintRuntimeCommand }) => void;
@@ -44,13 +42,15 @@ export type { RuntimeClock } from './runtime/context';
 
 /**
  * Creates a drawing runtime with explicit document, storage and rendering dependencies. Send `init` to open
- * storage and attach the primary target. `dispose` saves and calls `close`; `terminate` queues local teardown.
+ * storage and attach the primary target. A local event callback pairs with `send`. A wire output pairs with
+ * `receive`, which requires v1 envelopes and throws if the first invalid input has no generation for an error reply.
+ * `dispose` saves and calls `close`. `terminate` queues local teardown.
  */
 export function createPaintRuntime(
-  emit: (event: PaintEvent) => void,
+  output: ((event: PaintEvent) => void) | { postEnvelope(event: PaintOutputEnvelope): void },
   close: () => void,
   modules: PaintModules,
-  { clock = systemClock, postEnvelope, onMilestone, onAdmission, intentReplay }: PaintRuntimeOptions = {}
+  { clock = systemClock, onMilestone, onAdmission, intentReplay }: PaintRuntimeOptions = {}
 ) {
   validatePaintModules(modules);
   let intentCapture: ReturnType<typeof createIntentCapture> | undefined;
@@ -72,7 +72,6 @@ export function createPaintRuntime(
   const lifetime = { active: true };
   const failure = createFailureReporter(post);
   const reportCommandFailure = createFailureReporter(write);
-  let format: 'legacy' | 'v1' | undefined;
   let generation = ++nextRuntimeGeneration;
   let inputSeq = 0;
   let outputSeq = 0;
@@ -84,11 +83,11 @@ export function createPaintRuntime(
     : undefined;
   const lifecycle = createEditLifecycle({
     identity: () => ({ generation, ingressSeq: dispatchSeq }),
-    enabled: () => format === 'v1' || onMilestone !== undefined,
+    enabled: () => typeof output !== 'function' || onMilestone !== undefined,
     detailed: () => onMilestone !== undefined || (paintDebugEnabled && debug?.enabled === true && !intentReplay),
     post(lifecycle) {
       onMilestone?.(lifecycle);
-      if (format === 'v1') {
+      if (typeof output !== 'function') {
         write({ type: 'receipt', lifecycle });
       }
     }
@@ -273,62 +272,64 @@ export function createPaintRuntime(
       return;
     }
 
+    if (typeof output === 'function') {
+      throw new Error('Use send() for an in-process Paint runtime.');
+    }
+
     const decoded = decodePaintInput(value, hasObserver);
     if (!decoded) {
-      rejectInput('Invalid Paint protocol message.', inputGeneration(value));
+      const sender = inputGeneration(value);
+      const message = sender === undefined ? 'Expected a v1 Paint protocol envelope.' : 'Invalid Paint protocol message.';
+      rejectInput(message, sender);
       return;
     }
 
-    const { command, seq } = decoded;
-    if (format === undefined) {
-      if (command.type !== 'init' || (seq !== undefined && !postEnvelope)) {
+    const { payload: command, seq } = decoded;
+    if (inputSeq === 0) {
+      if (command.type !== 'init') {
         rejectInput('The Paint connection must start with a supported init message.', decoded.generation);
         return;
       }
-      format = seq === undefined ? 'legacy' : 'v1';
-      generation = decoded.generation ?? generation;
+      generation = decoded.generation;
       traceIngress = paintDebugEnabled && command.debugBridge === true;
     } else {
       const reason = command.type === 'init' ? 'second-init'
-        : (format === 'v1') !== (seq !== undefined) ? 'wrong-format'
-        : seq !== undefined && decoded.generation !== generation ? 'wrong-generation'
-        : seq !== undefined && seq <= inputSeq ? 'out-of-order'
+        : decoded.generation !== generation ? 'wrong-generation'
+        : seq <= inputSeq ? 'out-of-order'
         : undefined;
       if (reason) {
         if (traceIngress) {
-          post({ type: 'ingress-warning', reason, generation: decoded.generation ?? generation, seq: seq ?? inputSeq });
+          post({ type: 'ingress-warning', reason, generation: decoded.generation, seq });
         }
         return;
       }
     }
 
-    inputSeq = seq ?? inputSeq + 1;
+    inputSeq = seq;
     const normalized = filterPaintSamples(command, reportDiscardedSamples);
-    if (format === 'v1') {
-      onAdmission?.({ generation, seq: inputSeq, message: normalized });
-      dispatchInput(normalized, inputSeq);
-    } else {
-      dispatchInput(normalized, inputSeq);
+    onAdmission?.({ generation, seq, message: normalized });
+    dispatchInput(normalized, seq);
+  }
+
+  function rejectInput(message: string, sender: number | undefined) {
+    if (inputSeq > 0) {
+      failure(new Error(message), false, undefined, true);
+      return;
     }
+    if (sender === undefined) {
+      // Before init there is no generation to address. A worker error reaches the client waiting for ready.
+      throw new Error(message);
+    }
+    write({ type: 'error', message, recoverable: false }, sender);
   }
 
   /** In-process callers already own typed payloads and the canvas. */
   function send(command: PaintRuntimeCommand) {
-    if (format === 'v1') {
+    if (typeof output !== 'function') {
       throw new Error('Use receive() for a versioned Paint connection.');
     }
-    format = 'legacy';
     inputSeq++;
     dispatchInput(filterPaintSamples(command, reportDiscardedSamples), inputSeq);
-  }
-
-  function rejectInput(message: string, sender: number | undefined) {
-    if (format === undefined && sender !== undefined && postEnvelope) {
-      postEnvelope(encodePaintOutput({ type: 'error', message, recoverable: false }, sender, ++outputSeq));
-      return;
-    }
-
-    failure(new Error(message), false, undefined, format !== undefined);
   }
 
   function reportDiscardedSamples(discarded: number) {
@@ -514,7 +515,7 @@ export function createPaintRuntime(
   async function runIntentProbe(probe: Extract<import('./debugProtocol').DebugProbe, { kind: `${string}-intents` }>) {
     switch (probe.kind) {
       case 'start-intents': {
-        if (format !== 'v1' || !viewport.renderer || viewport.lost) {
+        if (typeof output === 'function' || !viewport.renderer || viewport.lost) {
           throw new Error('Paint intent capture needs a ready v1 debug connection.');
         }
         if (intentCapture) {
@@ -739,11 +740,11 @@ export function createPaintRuntime(
     }
   }
 
-  function write(event: PaintConnectionEvent) {
-    if (format === 'v1') {
-      postEnvelope?.(encodePaintOutput(event, generation, ++outputSeq));
+  function write(event: PaintConnectionEvent, recipient = generation) {
+    if (typeof output !== 'function') {
+      output.postEnvelope(encodePaintOutput(event, recipient, ++outputSeq));
     } else if (event.type !== 'receipt' || 'receipt' in event) {
-      emit(event);
+      output(event);
     }
   }
 

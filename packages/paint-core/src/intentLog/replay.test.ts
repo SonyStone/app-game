@@ -86,13 +86,12 @@ it('captures normalized v1 ingress and replays identical tile bytes, idle work a
   };
   const events: PaintConnectionEvent[] = [];
   const admitted: number[] = [];
-  const source = createPaintRuntime(() => {}, () => {}, modules, {
+  const source = createPaintRuntime({ postEnvelope: ({ payload }) => events.push(payload) }, () => {}, modules, {
     clock: {
       ...timeline.clock,
       now: () => timeline.clock.now() + executionMs,
       setTimeout: (run, delay) => timeline.clock.setTimeout(run, delay === 16 ? 19 : delay)
     },
-    postEnvelope: ({ payload }) => events.push(payload),
     onAdmission: ({ seq }) => admitted.push(seq)
   });
   let seq = 0;
@@ -220,7 +219,7 @@ it('restores a nonempty checkpoint with undo history and carries imported and li
     features: [], edits: [], processors: {}, engines: {}, selectProcessor: () => 'none', selectEngine: () => 'none'
   };
   const events: PaintConnectionEvent[] = [];
-  const runtime = createPaintRuntime(() => {}, () => {}, modules, { postEnvelope: ({ payload }) => events.push(payload) });
+  const runtime = createPaintRuntime({ postEnvelope: ({ payload }) => events.push(payload) }, () => {}, modules);
   let seq = 0;
   const send = (command: PaintRuntimeCommand) => runtime.receive(encodePaintInput(command, 77, ++seq));
   const probe = async (probe: Extract<PaintRuntimeCommand, { type: 'debug-probe' }>['probe']) => {
@@ -289,7 +288,7 @@ it('saves and disposes the live drawing while replay is opening its own renderer
     features: [], edits: [], processors: {}, engines: {}, selectProcessor: () => 'none', selectEngine: () => 'none'
   };
   const traffic: PaintConnectionEvent[] = [];
-  const runtime = createPaintRuntime(() => {}, () => {}, modules, { postEnvelope: ({ payload }) => traffic.push(payload) });
+  const runtime = createPaintRuntime({ postEnvelope: ({ payload }) => traffic.push(payload) }, () => {}, modules);
   let seq = 0;
   const send = (command: PaintRuntimeCommand) => runtime.receive(encodePaintInput(command, 15, ++seq));
   const probe = (requestId: string, probe: Extract<PaintRuntimeCommand, { type: 'debug-probe' }>['probe']) =>

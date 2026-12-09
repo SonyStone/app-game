@@ -61,14 +61,24 @@ it('closes the newly opened worker when the primary canvas already has a context
   expect(worker.close).toHaveBeenCalledOnce();
 });
 
+it('rejects an unwrapped init synchronously so the worker reports an error', async () => {
+  const post = vi.fn();
+  const runtime = createStudioRuntime(post, vi.fn());
+  try {
+    const init = { type: 'init', canvas: document.createElement('canvas'), size: { width: 1, height: 1 }, dpr: 1 };
+    expect(() => runtime.receive(init)).toThrow('Expected a v1 Paint protocol envelope.');
+    expect(post).not.toHaveBeenCalled();
+  } finally {
+    await runtime.terminate();
+  }
+});
+
 it.each(['worker', 'main'] as const)('returns an error to the %s adapter when the init tools are invalid', async (mode) => {
   vi.stubGlobal('navigator', { gpu: {} });
   vi.stubGlobal('OffscreenCanvas', class {});
   const canvas = document.createElement('canvas');
   canvas.transferControlToOffscreen = () => new OffscreenCanvas(1, 1);
-  const runtime = createStudioRuntime(vi.fn(), vi.fn(), undefined, {
-    postEnvelope: (data) => worker.message({ data })
-  });
+  const runtime = createStudioRuntime((data) => worker.message({ data }), vi.fn());
   worker.post.mockImplementation((input: PaintInputEnvelope) => {
     queueMicrotask(() => runtime.receive(input));
     return ok();

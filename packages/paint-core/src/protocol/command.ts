@@ -1,6 +1,6 @@
 import type { PaintRuntimeCommand } from '../protocol';
 
-/** Selects a tag even when the legacy payload groups several tags in one union member. */
+/** Selects a tag even when a payload type groups several tags in one union member. */
 export type Tagged<Message, Tag> = Message extends { type: infer Type }
   ? Tag extends Type ? Message & { type: Tag } : never
   : never;
@@ -14,7 +14,7 @@ export const commandTags = {
   'adaptive-quality': true, blending: true, 'pixel-view': true, 'mask-overlay': true, 'mask-paint': true
 } as const satisfies Partial<Record<PaintRuntimeCommand['type'], true>>;
 
-/** V1 commands use the existing payloads. Fault injection keeps its legacy debug-probe tag. */
+/** Fault injection changes runtime state and shares the debug-probe tag with read-only queries. */
 export type ProtocolCommand =
   | Tagged<PaintRuntimeCommand, Exclude<keyof typeof commandTags, 'brush-resources'>>
   | Exclude<Tagged<PaintRuntimeCommand, 'brush-resources'>, { action: 'stats' }>
