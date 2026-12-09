@@ -90,9 +90,14 @@ export function createEditService(
 
   function undoRedo(command: Command<'undo' | 'redo'>) {
     return transactions.run('history', async (op) => {
-      // An empty stack leaves an open preview alone; a redo shortcut does not check it first.
+      // With an empty stack, undo and redo still cancel an active stroke but leave an open edit preview alone: the
+      // redo shortcut does not check the stack first.
       const { canUndo, canRedo } = document.state();
       if (!(command.type === 'undo' ? canUndo : canRedo)) {
+        if (transactions.current('stroke')) {
+          await transactions.interrupt(command.type);
+        }
+
         skipUnchanged(op);
         return;
       }
