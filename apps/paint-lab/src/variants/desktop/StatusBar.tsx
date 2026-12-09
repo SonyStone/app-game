@@ -24,7 +24,11 @@ export function StatusBar(props: { session: PaintSession; tool: DesktopTool }) {
       <span class={styles.hint}>{hints[props.tool]}</span>
       <span class={styles.item} title="Cursor position in document pixels">
         <Show when={position()} fallback="X –  Y –">
-          {(point) => `X ${Math.round(point().x)}  Y ${Math.round(point().y)}`}
+          {(point) => (
+            <>
+              X {Math.round(point().x)}  Y {Math.round(point().y)}
+            </>
+          )}
         </Show>
       </span>
       <span class={styles.item} title="Active layer">
