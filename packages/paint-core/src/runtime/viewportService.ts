@@ -129,17 +129,16 @@ export function createViewportService(
       return false;
     }
 
-    camera = command.camera;
-    size = command.size;
-    dpr = command.dpr;
-    deps.viewChanged();
-    scheduleDraw();
+    view(command);
     return true;
   }
 
   function view(command: Command<'view'>) {
-    const moved = JSON.stringify(camera) !== JSON.stringify(command.camera);
-    camera = command.camera;
+    const { camera: next } = command;
+    const moved =
+      camera.x !== next.x || camera.y !== next.y || camera.zoom !== next.zoom ||
+      camera.angle !== next.angle || camera.mirrored !== next.mirrored;
+    camera = next;
     size = command.size;
     dpr = command.dpr;
     if (moved) {
@@ -171,11 +170,24 @@ export function createViewportService(
 
   /** Enables or disables on-demand telemetry; turning it on publishes a coalesced snapshot once ready. */
   function setTelemetry(command: Command<'telemetry'>) {
-    const was = telemetry;
-    telemetry = command.enabled;
-    if (telemetry && !was && (renderer || deps.getStore())) {
-      scheduleTelemetry();
+    if (telemetry === command.enabled) {
+      return;
     }
+
+    telemetry = command.enabled;
+    configurePassTiming();
+    if (telemetry && (renderer || deps.getStore())) {
+      scheduleTelemetry();
+      if (renderer && primaryAttached && !lost) {
+        scheduleDraw();
+      }
+    }
+  }
+
+  function configurePassTiming() {
+    renderer?.setPassTiming(
+      telemetry ? { target: () => (primaryAttached ? canvas : undefined), onSample: scheduleTelemetry } : undefined
+    );
   }
 
   function setDebug(command: Command<'debug'>) {
@@ -376,6 +388,9 @@ export function createViewportService(
     );
     lost = false;
     previousFrame = undefined;
+    if (telemetry) {
+      configurePassTiming();
+    }
     deps.attachSelection(renderer);
     deps.attachEdit(renderer);
     rendererLinear = false;
@@ -497,6 +512,7 @@ export function createViewportService(
         : {}),
       virtual: stats?.virtual,
       readback: stats?.readback,
+      passTimings: stats?.passTimings,
       rasterDraws: { preview: stats?.previewTileDraws ?? 0, committed: stats?.sourceTileDraws ?? 0 },
       ...(paintDebugEnabled && deps.debugEnabled() ? { debugPendingSaves: deps.pendingSaves() } : {}),
       renderMs,

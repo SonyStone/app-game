@@ -7,6 +7,7 @@ import type { Camera, Point, ViewSize } from './camera';
 import type { ColorSample, PickedColor } from './colorSample';
 import type { BrushEngine } from './composition/contracts';
 import type { HistorySource, LayerAction, createDocument } from './document';
+import type { PassTiming } from './gpu/gpuTiming';
 import type { DocumentRect } from './layersInView';
 import type { DebugProbe, DebugProbePhase, DebugProbeReply } from './debugProtocol';
 import type { LiveListing, LiveState, LiveTileBytes } from './liveDrawing';
@@ -267,6 +268,8 @@ export type PaintEvent =
       };
       /** Last submitted frame's individual tile draws; virtual page draws are reported separately. */
       rasterDraws?: { preview: number; committed: number };
+      /** Latest available timings for viewport passes, with null GPU durations while pending or unavailable. */
+      passTimings?: PassTiming[];
       /** Bounded staging memory for asynchronous eviction snapshots, included in gpuBytes. */
       readback?: { buffers: number; pending: number; bytes: number; batches: number; capacityWaits: number };
       residentTiles: number;

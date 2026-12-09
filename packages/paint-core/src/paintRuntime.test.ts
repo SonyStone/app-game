@@ -7,7 +7,7 @@ import { localUndoEdit } from '../../../apps/paint/src/features/local-undo/local
 import { createRendererDouble } from '../tests/fixtures/rendererDouble';
 import { defaultBrush } from './brush';
 import { defaultCamera } from './camera';
-import type { BrushEngine, PaintModules, PaintStorage } from './composition/contracts';
+import type { BrushEngine, PaintModules, PaintRenderer, PaintStorage } from './composition/contracts';
 import { defineDocumentEdit, type DocumentEdit } from './composition/documentEdit';
 import type { DocumentFeature } from './composition/documentFeature';
 import { createMemoryStorage } from './composition/memoryStorage';
@@ -85,6 +85,21 @@ it('persists navigation in the view record without a full checkpoint', async () 
   await waitFor(() => storage.saveView.mock.calls.length === 1);
   expect(storage.saveView).toHaveBeenCalledWith(camera);
   expect(storage.save).not.toHaveBeenCalled();
+});
+
+it('redraws an immediate same-camera view update without saving the camera again', async () => {
+  const { runtime, renderer, storage, waitFor } = await start();
+  const camera = { ...defaultCamera(), x: 120, zoom: 2 };
+  runtime.send({ type: 'view', camera, size: { width: 256, height: 256 }, dpr: 1 });
+  await waitFor(() => storage.saveView.mock.calls.length === 1);
+
+  const size = { width: 320, height: 256 };
+  runtime.send({ type: 'view', camera: { ...camera }, size, dpr: 2 });
+  await waitFor(() => renderer.render.mock.lastCall?.[2] === size);
+  await vi.advanceTimersByTimeAsync(400);
+
+  expect(renderer.render.mock.lastCall?.slice(1, 4)).toEqual([camera, size, 2]);
+  expect(storage.saveView).toHaveBeenCalledExactlyOnceWith(camera);
 });
 
 it.each(['debounced', 'in flight'])('waits for a %s camera save during persisted settlement', async (phase) => {
@@ -1310,7 +1325,7 @@ it('keeps state events free of diagnostics and publishes telemetry only while en
   for (const state of states()) {
     for (const key of [
       'gpuBytes', 'residentTiles', 'renderMs', 'storage', 'rasterDraws',
-      'readback', 'virtual', 'debugTiles', 'debugPages', 'debugPendingSaves'
+      'readback', 'virtual', 'debugTiles', 'debugPages', 'debugPendingSaves', 'passTimings'
     ]) {
       expect(state).not.toHaveProperty(key);
     }
@@ -1341,10 +1356,20 @@ it('keeps state events free of diagnostics and publishes telemetry only while en
   });
   expect(statsSpy).toHaveBeenCalledTimes(1);
 
+  const profiling = renderer.setPassTiming.mock.lastCall?.[0];
+  expect(profiling?.target()).toBeDefined();
+  const passTimings = [{ pass: 'present-viewport', gpuMs: 0.18, cpuMs: 0.1 }];
+  const { stats }: Pick<PaintRenderer, 'stats'> = renderer;
+  statsSpy.mockReturnValue({ ...stats(), passTimings });
+  profiling?.onSample();
+  await Promise.resolve();
+  expect(telemetries().at(-1)?.passTimings).toEqual(passTimings);
+
   // Disabling telemetry stops further diagnostic computation and publication.
   const count = telemetries().length;
   statsSpy.mockClear();
   runtime.send({ type: 'telemetry', enabled: false });
+  expect(renderer.setPassTiming).toHaveBeenLastCalledWith(undefined);
   const beforeWatchStates = states().length;
   runtime.send({ type: 'watch-regions', regions: {} });
   expect(states().length).toBeGreaterThan(beforeWatchStates);
