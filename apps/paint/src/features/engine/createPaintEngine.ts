@@ -246,16 +246,10 @@ export function createPaintEngine(options: {
     return rpc.request('command', (requestId) => post({ type: 'brush-command', requestId, brush, command }));
   }
 
-  /**
-   * Runs a module edit and resolves its reply, for edits that report back, such as a transform's bounds; see
-   * `defineDocumentEdit`. The result also carries the ID of the surviving preview transaction, if any.
-   * The edit's errors resolve as `failed` errors instead of reaching `onError`.
-   * `onPreviewAccepted` runs in the receive turn when the command opens a preview.
-   */
   /** Posts a document operation and waits for its correlated result from the current connection. */
   async function operate(command: OperationCommand): Promise<OperationSettlement> {
     if (isSwitchRequested()) {
-      return { status: 'refused', reason: 'Wait for the drawing engine to finish switching.' };
+      return { status: 'refused', code: 'disabled', reason: 'Wait for the drawing engine to finish switching.' };
     }
 
     let posted = false;
@@ -269,9 +263,15 @@ export function createPaintEngine(options: {
       return result.value;
     }
 
-    return { status: posted ? 'accepted' : 'refused', reason: result.error.message };
+    return posted
+      ? { status: 'accepted', reason: result.error.message }
+      : { status: 'refused', code: 'failed', reason: result.error.message };
   }
 
+  /**
+   * Runs a module edit and resolves its reply and surviving preview ID. Errors resolve as `failed` results.
+   * `onPreviewAccepted` runs in the receive turn when the command opens a preview.
+   */
   async function runEdit(
     command: Extract<EngineCommand, { type: 'edit' }>,
     onPreviewAccepted?: (opId: number) => void

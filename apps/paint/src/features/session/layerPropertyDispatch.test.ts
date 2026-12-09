@@ -1,23 +1,38 @@
 // @vitest-environment jsdom
 import { defaultBrush } from '@app-game/paint-core/brush';
+import type { OperationCommand, OperationSettlement } from '@app-game/paint-core/operations/document';
 import { createRoot, createSignal } from 'solid-js';
 import { expect, it, vi } from 'vitest';
 import { fourLayers, seededDocument } from '../../shared/seededLayers';
 import { createLayerProperties } from '../properties';
-import { createOperatorDispatcher, createOperatorRegistry, type OperatorDispatchEvent } from './createOperatorRegistry';
-import { dispatchPropertyWrite } from './dispatchPropertyWrite';
-import { createPaintOperators, type PaintOperatorSession } from './paintOperators';
+import {
+  createOperatorDispatcher, createOperatorRegistry, createPaintOperators, dispatchPropertyWrite,
+  type OperatorDispatchEvent, type PaintOperatorSession
+} from '../operators';
+import { createEditGate, createModalFinishes } from './createEditGate';
 
-it('dispatches the property handle and explicit operator to the same resolved opacity operation', async () => {
+it('routes property and explicit opacity writes through the gate with their own request IDs', async () => {
   await createRoot(async (dispose) => {
     try {
       const drawing = seededDocument(fourLayers);
       const [state] = createSignal(drawing.state());
       const ink = state().nodes.find((node) => node.name === 'Ink')!.id;
-      const operate = vi.fn<PaintOperatorSession['operate']>(async () => ({ status: 'committed' }));
+      const operate = vi.fn<(command: OperationCommand) => Promise<OperationSettlement>>();
+      operate.mockResolvedValueOnce({ status: 'committed' }).mockResolvedValueOnce({
+        status: 'noop', reason: 'The layer already has those values.'
+      });
+      const gate = createEditGate({
+        engine: { operate, send: vi.fn(), importFile: vi.fn() },
+        selection: { cancel: vi.fn() },
+        transform: { cancel: vi.fn() },
+        localUndo: { cancel: vi.fn() },
+        active: () => new Set(),
+        recorder: { command: vi.fn() },
+        finishes: createModalFinishes()
+      });
       const events: OperatorDispatchEvent[] = [];
       const dispatcher = createOperatorDispatcher(
-        { operate } as unknown as PaintOperatorSession,
+        gate as unknown as PaintOperatorSession,
         createOperatorRegistry(createPaintOperators())
       );
       dispatcher.observe((event) => events.push(event));
@@ -27,12 +42,17 @@ it('dispatches the property handle and explicit operator to the same resolved op
       const debug = await dispatcher.dispatch('layer.setOpacity', { id: ink, opacity: 0.5 }, { source: 'debug' });
 
       expect(part).toMatchObject({ status: 'committed', requestId: expect.any(String) });
-      expect(debug).toMatchObject({ status: 'committed', requestId: expect.any(String) });
+      expect(debug).toMatchObject({ status: 'noop', requestId: expect.any(String) });
       expect(part).not.toEqual(debug);
-      const operation = { id: 'layer.setOpacity', params: { id: ink, opacity: 0.5 } };
-      expect(operate.mock.calls).toEqual([
-        [operation, part && 'requestId' in part && part.requestId],
-        [operation, 'requestId' in debug && debug.requestId]
+      expect(operate.mock.calls.flat()).toMatchObject([
+        {
+          type: 'operation', requestId: part && 'requestId' in part && part.requestId,
+          operation: { id: 'layer.action', params: { type: 'update', id: ink, patch: { opacity: 0.5 } } }
+        },
+        {
+          type: 'operation', requestId: 'requestId' in debug && debug.requestId,
+          operation: { id: 'layer.setOpacity', params: { id: ink, opacity: 0.5 } }
+        }
       ]);
       expect(events.map(({ source, outcome }) => ({ source, outcome }))).toEqual([
         { source: 'part', outcome: part },
@@ -59,7 +79,7 @@ it('refuses a layer property value the operator schema does not accept', async (
         { source: 'debug' }
       );
 
-      expect(outcome).toMatchObject({ status: 'refused', requestId: expect.any(String) });
+      expect(outcome).toMatchObject({ status: 'refused', code: 'invalid-params', requestId: expect.any(String) });
       expect(operate).not.toHaveBeenCalled();
     } finally {
       dispose();

@@ -1,6 +1,7 @@
 import type { HistoryStep, Layer, LayerMask, RasterInfo, TileChange } from '../document';
 import type { FloatingPixels } from '../gpu/floatingPixels';
 import type { ShownLayer } from '../layerTree';
+import type { PreviewModal } from '../operations/modalPolicy';
 import type { SelectionMask } from '../selectionMask';
 import type { TileData } from '../tilePixels';
 
@@ -20,6 +21,8 @@ import type { TileData } from '../tilePixels';
  */
 export function defineDocumentEdit<const Id extends string, Command>(definition: {
   id: Id;
+  /** Identifies a modal preview owner or an outline-only selection change. */
+  modal?: DocumentEdit['modal'];
   /** Validates the untrusted command payload. */
   parse: (input: unknown) => Command;
   /** Computes the edit. Return no changes to leave the document and its history unchanged. */
@@ -28,6 +31,7 @@ export function defineDocumentEdit<const Id extends string, Command>(definition:
   if (!definition.id.trim()) throw new Error('A document edit needs a nonempty ID.');
   const edit: DocumentEdit = {
     id: definition.id,
+    modal: definition.modal,
     run: (context, command) => definition.run(context, definition.parse(command))
   };
 
@@ -181,6 +185,8 @@ export type DocumentEditResult = {
 
 /** A document edit as the runtime sees it, with an untyped command; see {@link defineDocumentEdit}. */
 export type DocumentEdit = {
+  /** Identifies a modal preview owner or an outline-only selection change. */
+  modal?: PreviewModal | 'selection-outline';
   id: string;
   run: (context: DocumentEditContext, command: unknown) => Promise<DocumentEditResult>;
 };

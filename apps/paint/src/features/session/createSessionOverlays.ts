@@ -1,11 +1,13 @@
 import { screenToWorld, type Camera, type Point, type ViewSize } from '@app-game/paint-core/camera';
-import { createEffect, type Accessor } from 'solid-js';
+import { modalEditPolicy, type ActiveModal } from '@app-game/paint-core/operations/modal';
+import { createEffect, latest, type Accessor } from 'solid-js';
 import type { PaintError } from '../../shared/errors';
 import type { PaintTool } from '../brush';
 import type { PaintEngine } from '../engine';
 import { createLocalUndo } from '../local-undo';
 import { createSelection, createSelectionView } from '../selection';
 import { createTransform } from '../transform';
+import { createModalFinishes } from './createEditGate';
 
 /**
  * Interactive modal overlay controllers backed directly by engine RPCs: selection (with polygon hover tracking and
@@ -24,12 +26,15 @@ export function createSessionOverlays(options: {
   onError: (error: PaintError) => void;
 }) {
   const { engine, camera, size, cursor } = options;
+  const finishes = createModalFinishes();
 
   const selection = createSelection({
     send: engine.send,
     run: engine.runEdit,
     document: engine.state,
     ready: engine.canEdit,
+    canChange: () => modalEditPolicy({ modal: 'selection-outline' }, activeModals()).action === 'allow',
+    canEditPixels: () => modalEditPolicy({ modal: 'selection' }, activeModals()).action === 'allow',
     area: options.visibleArea,
     // A press this close to a polygon's first corner on screen closes it.
     closeDistance: () => 10 / camera.camera().zoom,
@@ -47,10 +52,12 @@ export function createSessionOverlays(options: {
   );
 
   /** Whether a new modal edit (transform, local undo, image placement) may start now. */
-  const canStartEdit = () => engine.canEdit() && !selection.isBusy() && !engine.isDrawing();
+  const canStartEdit = () => engine.canEdit() && !finishes.pending() &&
+    modalEditPolicy({ modal: 'start-preview' }, activeModals()).action === 'allow';
 
   const transform = createTransform({
     run: engine.runEdit,
+    trackFinish: finishes.track,
     canStart: canStartEdit,
     onError: options.onError
   });
@@ -65,13 +72,32 @@ export function createSessionOverlays(options: {
   const localUndo = createLocalUndo({
     active: () => options.tool() === 'local-undo',
     run: engine.runEdit,
+    trackFinish: finishes.track,
     canStart: canStartEdit,
     onReceipt: engine.onReceipt,
     engineSession: engine.session,
     onError: options.onError
   });
 
-  return { selection, transform, localUndo, canStartEdit };
+  return { selection, transform, localUndo, canStartEdit, finishes, activeModals };
+
+  /** Projects the controllers' immediate state without creating a second owner of any interaction. */
+  function activeModals(): ReadonlySet<ActiveModal> {
+    const state = new Set<ActiveModal>();
+    if (latest(transform.active)) {
+      state.add('transform');
+    }
+    if (latest(localUndo.open)) {
+      state.add('localUndo');
+    }
+    if (selection.isBusy()) {
+      state.add('selectionEdit');
+    }
+    if (latest(engine.isDrawing)) {
+      state.add('stroke');
+    }
+    return state;
+  }
 }
 
 /** Modal overlay controllers for one session; see {@link createSessionOverlays}. */

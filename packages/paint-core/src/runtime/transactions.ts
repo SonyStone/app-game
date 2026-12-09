@@ -1,9 +1,10 @@
 import { errorMessage } from '@app-game/solid-gpu/errors';
+import {
+  boundaryRefusal, interruptionPolicy, type EditInterrupt, type InterruptPolicy, type PreviewModal
+} from '../operations/modalPolicy';
 import { paintDebugEnabled } from '../paintDebugEnabled';
 import type { EditReceipt } from '../protocol';
 import type { createEditLifecycle } from './lifecycle';
-
-type InterruptPolicy = 'commit' | 'rollback' | 'block';
 
 /** An operation may own a preview until it completes or another command interrupts it. */
 export type EditTransaction = {
@@ -19,16 +20,10 @@ export type EditTransaction = {
   skip(): void;
 };
 
-/** Identifies the boundary that closed a preview, including lifecycle events without an incoming edit. */
-export type EditInterrupt =
-  | 'begin' | 'end' | 'cancel' | 'replace-stroke' | 'stroke-failed' | 'brush-command'
-  | 'undo' | 'redo' | 'layer' | 'layer-changed' | 'edit' | 'selection' | 'live-apply' | 'stale-preview'
-  | 'checkpoint' | 'save' | 'download' | 'png' | 'psd' | 'pick-color' | 'feature' | 'history-source' | 'blending'
-  | 'replace-drawing' | 'gpu-loss' | 'recover' | 'dispose' | 'terminate';
-
 type Interaction = {
   transaction: EditTransaction;
   owner?: string;
+  modal?: PreviewModal;
   commit?: (reason: EditInterrupt) => void | Promise<void>;
   rollback: (reason: EditInterrupt) => void;
 };
@@ -51,6 +46,10 @@ export function createEditTransactions({ revision, captureHash, lifecycle, post 
   return {
     start, run, activate, interrupt,
     lifecycle,
+    /** Only the activated transaction owns a worker preview. */
+    get modal() {
+      return active ? activeModal(active) : 'none';
+    },
     /** The active interaction's identity, if one currently holds a preview. */
     get active(): { opId: number; kind: EditReceipt['kind'] } | undefined {
       return active ? { opId: active.transaction.opId, kind: active.transaction.kind } : undefined;
@@ -171,21 +170,22 @@ export function createEditTransactions({ revision, captureHash, lifecycle, post 
     openMilestones.get(transaction)?.accept(revision(), true, requestId);
   }
 
-  function interrupt(reason: EditInterrupt, owner?: string): void | Promise<void> {
+  function interrupt(reason: EditInterrupt, owner?: string, requestId?: string): void | Promise<void> {
     const session = active;
     if (!session || (owner !== undefined && owner === session.owner)) {
       return;
     }
 
     const { transaction } = session;
-    const policy = interruptionPolicy(transaction, reason);
+    const modal = activeModal(session);
+    const policy = interruptionPolicy(modal, reason, transaction.onInterrupt);
     if (policy === undefined) {
       return;
     }
     if (policy === 'block') {
       throw new Error(reason === 'brush-command'
         ? 'Lift the pen before changing the brush load.'
-        : `Finish the active ${transaction.kind} before running ${reason}.`);
+        : boundaryRefusal(modal, reason) ?? `Finish the active ${transaction.kind} before running ${reason}.`);
     }
 
     if (policy === 'commit') {
@@ -194,7 +194,7 @@ export function createEditTransactions({ revision, captureHash, lifecycle, post 
 
     try {
       session.rollback(reason);
-      transaction.complete('rolled-back', [], reason);
+      transaction.complete('rolled-back', [], reason, requestId);
     } catch (error) {
       throw rolledBack(error);
     }
@@ -209,7 +209,7 @@ export function createEditTransactions({ revision, captureHash, lifecycle, post 
     }
 
     function rolledBack(error: unknown) {
-      transaction.complete('rolled-back', [], errorMessage(error));
+      transaction.complete('rolled-back', [], errorMessage(error), requestId);
       return error;
     }
   }
@@ -226,42 +226,8 @@ export function createEditTransactions({ revision, captureHash, lifecycle, post 
   }
 }
 
-/** Strokes commit for ordinary interruptions, with overrides for history, brush load and lifecycle commands. */
-function interruptionPolicy({ kind, onInterrupt }: EditTransaction, reason: EditInterrupt): InterruptPolicy | undefined {
-  switch (reason) {
-    case 'replace-drawing':
-    case 'terminate':
-      return 'rollback';
-    case 'undo':
-    case 'redo':
-      return kind === 'stroke' ? 'rollback' : onInterrupt;
-    case 'cancel':
-    case 'replace-stroke':
-    case 'stroke-failed':
-    case 'gpu-loss':
-    case 'recover':
-      return kind === 'stroke' ? 'rollback' : undefined;
-    case 'brush-command':
-      return kind === 'stroke' ? 'block' : undefined;
-    case 'end':
-    case 'checkpoint':
-    case 'save':
-    case 'download':
-    case 'png':
-    case 'psd':
-    case 'pick-color':
-    // Feature data (symmetry, frames) is saved with the drawing but is not document content: it leaves previews open.
-    case 'feature':
-      return kind === 'stroke' ? onInterrupt : undefined;
-    // A layer command commits an active stroke first; an edit preview rolls back only once the command changed the
-    // tree (`layer-changed`), because many layer commands turn out to change nothing.
-    case 'layer':
-      return kind === 'edit' ? undefined : onInterrupt;
-    case 'layer-changed':
-    case 'stale-preview':
-      return kind === 'edit' ? 'rollback' : undefined;
-    default:
-      return onInterrupt;
-  }
+/** Selection commands run to completion on the queue. Only strokes and module previews outlive a command. */
+function activeModal(interaction: Interaction) {
+  return interaction.modal ?? (interaction.transaction.kind === 'stroke' ? 'stroke' : 'editPreview');
 }
 

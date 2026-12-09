@@ -44,6 +44,9 @@ it('shares keyed handles across callers and releases them when a layer is delete
     document.changeLayer({ type: 'delete', id });
     setState(document.state());
     flush();
+    expect(first.describe().available).toBe(false);
+    expect(first.rejection(0.5)).toBe(`Layer ${id} does not exist.`);
+    expect(properties.prepareWrite(key, 0.5)).toMatchObject({ status: 'refused', code: 'missing-target' });
 
     // Undo without querying the deleted ID first. Deletion itself releases its bindings.
     document.undo();
@@ -356,6 +359,7 @@ it('tells a write that changes nothing from one the target refuses, with the rea
   createRoot((dispose) => {
     try {
       const properties = createPaintProperties(owners(), { state });
+      expect(properties.prepareWrite(`layer[${id}].opacity`, -1)).toMatchObject({ status: 'invalid-params' });
       expect(properties.prepareWrite(`layer[${id}].blend`, 'multiply')).toMatchObject({ status: 'dispatch', id: 'layer.action' });
       expect(properties.prepareWrite(`layer[${id}].blend`, 'normal')).toEqual({ status: 'ok', changed: false });
       expect(properties.prepareWrite(`layer[${id}].blend`, 'pass-through')).toEqual({

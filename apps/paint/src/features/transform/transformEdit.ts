@@ -32,6 +32,7 @@ import { maxWarpCells, warpCells, warpNumbers, warpTriangles, type Warp } from '
  */
 export const transformEdit = defineDocumentEdit({
   id: 'transform',
+  modal: 'transform',
   parse: (input: unknown) => transformCommandSchema.parse(input),
   async run(context, command) {
     const session = context.state.get() as TransformSession | undefined;

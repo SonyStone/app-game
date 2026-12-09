@@ -547,6 +547,27 @@ describe('headless paint-core runtime gremlin fuzzing', () => {
     }
   });
 
+  it('fails the run when an operation refuses generated parameters', async () => {
+    const harness = await createHeadlessRuntimeTarget();
+    try {
+      const dispatch = async (): Promise<GremlinDispatchOutcome> => ({
+        status: 'refused', code: 'invalid-params', requestId: 'generated', reason: 'Opacity must be at most 1.'
+      });
+      const result = await runGremlinSequence(
+        { ...harness.target, dispatch },
+        [{ kind: 'dispatch', id: 'layer.setOpacity', params: { opacity: 1.2 } }],
+        { checkUndoRedo: false, checkSaveReload: false }
+      );
+
+      expect(result.ok).toBe(false);
+      expect(result.violations).toContainEqual(expect.objectContaining({
+        kind: 'dispatch-error', message: expect.stringContaining('Opacity must be at most 1.')
+      }));
+    } finally {
+      harness.dispose();
+    }
+  });
+
   it('rejects unknown brush engines and treats rejected stroke receipts as violations', async () => {
     const harness = await createHeadlessRuntimeTarget();
     try {

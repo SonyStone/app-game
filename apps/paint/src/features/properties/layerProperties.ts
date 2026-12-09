@@ -122,6 +122,7 @@ export const layerPropertyDefinitions = {
     schema: layerOpacitySchema,
     read: (s, target) => nodeOf(s, target)?.opacity ?? 1,
     available: (s, target) => !!nodeOf(s, target),
+    unavailableReason: ({ layerId }) => `Layer ${layerId} does not exist.`,
     write: {
       operator: documentOperations.layer.id,
       // The dispatcher and worker own validation and settlement, including deleted targets and unchanged values.

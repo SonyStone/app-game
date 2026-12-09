@@ -13,6 +13,7 @@ import type { DocumentFeature } from './composition/documentFeature';
 import { createMemoryStorage } from './composition/memoryStorage';
 import { symmetryFeature } from './composition/symmetryFeature';
 import { createDocument, type Layer, type TileChange } from './document';
+import type { DocumentOperation } from './operations/documentOperations';
 import { createPaintRuntime } from './paintRuntime';
 import { encodePaintInput, type EditMilestone, type PaintConnectionEvent, type PaintEvent, type PaintRuntimeCommand } from './protocol';
 import { polygonSelection, selectionBounds, type SelectionMask } from './selectionMask';
@@ -28,6 +29,71 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it('settles document operations against real previews, history, targets and receipts', async () => {
+  const outline = defineDocumentEdit({
+    id: 'outline',
+    modal: 'selection-outline',
+    parse: () => undefined,
+    async run() {
+      return { changes: [], selection: polygonSelection([{ x: 0, y: 0 }, { x: 5, y: 0 }, { x: 0, y: 5 }]) };
+    }
+  });
+  const session = await start({ edits: [{ ...receiptPreview(), id: 'transform', modal: 'transform' }, outline] });
+  const { document, events, renderer, send, waitFor } = session;
+  const id = document.activeId;
+  const undo = { id: 'history.undo' } as const;
+  const opacity = (opacity: number) => ({ id: 'layer.setOpacity', params: { id, opacity } }) as const;
+
+  async function operate(requestId: string, operation: DocumentOperation) {
+    send({ type: 'operation', requestId, operation });
+    const reply = () => events.find((event): event is Extract<PaintEvent, { type: 'operated' }> =>
+      event.type === 'operated' && event.requestId === requestId);
+    await waitFor(() => reply() !== undefined);
+    return reply()?.result.value;
+  }
+
+  send({ type: 'edit', edit: 'transform', command: 'floating', requestId: 'begin-transform' });
+  await waitFor(() => events.some((event) => event.type === 'edited' && event.requestId === 'begin-transform'));
+  send({ type: 'edit', edit: 'outline', command: undefined, requestId: 'outline' });
+  await waitFor(() => events.some((event) => event.type === 'edited' && event.requestId === 'outline' && event.result.ok));
+  expect(await operate('blocked', opacity(0.5))).toMatchObject({ status: 'refused', code: 'modal' });
+  expect(await operate('cancel-preview', undo)).toMatchObject({ status: 'rolled-back', canceledModal: true });
+  expect(receiptsFrom(events)).toContainEqual(expect.objectContaining({
+    requestId: 'cancel-preview', status: 'rolled-back', revision: document.revision
+  }));
+  expect(document.state().canUndo).toBe(false);
+
+  expect(await operate('same', opacity(1))).toMatchObject({ status: 'noop' });
+  expect(await operate('invalid-params', opacity(-1))).toMatchObject({ status: 'refused', code: 'invalid-params' });
+  for (const params of [
+    { type: 'delete', id: 'deleted' }, { type: 'duplicate', id: 'deleted' }, { type: 'select', id: 'deleted' }
+  ] as const) {
+    expect(await operate(params.type, { id: 'layer.action', params })).toMatchObject({
+      status: 'refused', code: 'missing-target'
+    });
+  }
+
+  const before = document.revision;
+  expect(await operate('rejected-patch', {
+    id: 'layer.action', params: { type: 'update', id, patch: { opacity: 0.5, blend: 'pass-through' } }
+  })).toMatchObject({ status: 'rolled-back' });
+  expect(receiptsFrom(events)).toContainEqual(expect.objectContaining({
+    requestId: 'rejected-patch', status: 'rejected', revision: before
+  }));
+  expect(document.revision).toBe(before);
+
+  renderer.prepareOverview.mockRejectedValueOnce(new Error('Overview failed after commit.'));
+  expect(await operate('post-commit-error', opacity(0.5))).toMatchObject({ status: 'committed' });
+  expect(receiptsFrom(events)).toContainEqual(expect.objectContaining({
+    requestId: 'post-commit-error', status: 'committed', revision: document.revision
+  }));
+  expect(document.activeNode.opacity).toBe(0.5);
+  expect(receiptsFrom(events).filter(({ requestId }) =>
+    ['blocked', 'same', 'invalid-params', 'delete', 'duplicate', 'select'].includes(requestId ?? '')
+  )).toEqual([]);
+  await stop(session);
 });
 
 it('settles an ordered debug probe after the new frame, observers and checkpoint complete', async () => {

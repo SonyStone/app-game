@@ -217,7 +217,7 @@ export function createOperatorDispatcher<Context>(
         }
 
         const reason = 'message' in outcome && outcome.message ? outcome.message : `Operator "${id}" is unavailable.`;
-        return finish({ status: 'refused', requestId, reason });
+        return finish({ status: 'refused', requestId, code: outcome.status, reason });
       };
       const succeed = (value: unknown) => {
         if (requestId !== undefined) {
@@ -231,9 +231,7 @@ export function createOperatorDispatcher<Context>(
       const fail = (cause: unknown) => {
         reportError(cause);
         const reason = errorMessage(cause);
-        return requestId === undefined
-          ? finish({ status: 'failed', id, message: reason })
-          : finish({ status: 'rolled-back', requestId, reason });
+        return refuse({ status: 'failed', id, message: reason });
       };
 
       try {

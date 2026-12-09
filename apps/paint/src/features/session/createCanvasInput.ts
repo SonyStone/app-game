@@ -1,4 +1,5 @@
 import type { ViewSize, Point } from '@app-game/paint-core/camera';
+import { modalEditPolicy, type ActiveModal, type ModalOperation } from '@app-game/paint-core/operations/modal';
 import type { Accessor } from 'solid-js';
 import type { createBrushTools } from '../brush';
 import type { createPaintCamera } from '../camera';
@@ -46,46 +47,53 @@ export function createSessionCanvasRouter(actions: {
   localUndo: CanvasAction;
   fill: CanvasAction;
   gradient: CanvasAction;
-}) {
+}, active: () => ReadonlySet<ActiveModal>) {
   const routes: readonly CanvasInteractionRoute<SessionCanvasRouteId>[] = [
     {
       id: 'color-picker',
       priority: 'Alt/Option or armed eyedropper picks color even while transforming or on a hidden layer',
-      action: actions.colorPicker
+      action: admitted(actions.colorPicker, { modal: 'sample' })
     },
     {
       id: 'transform',
       priority: 'active transform consumes non-touch contacts before tool actions or strokes',
-      action: actions.transform
+      action: admitted(actions.transform, { modal: 'transform-contact' })
     },
     {
       id: 'hidden-layer',
       priority: 'refuses non-Alt brush/eraser strokes on a hidden layer or folder before painting starts',
-      action: actions.hiddenLayer
+      action: admitted(actions.hiddenLayer, { modal: 'edit' })
     },
     {
       id: 'mixer',
       priority: 'Mixer Brush Alt/Option or armed canvas-load fills the reservoir when no transform or refusal applies',
-      action: actions.mixer
+      action: admitted(actions.mixer, { modal: 'edit' })
     },
     {
       id: 'local-undo',
       priority: 'local-undo brush/lasso/tap claims pen/mouse contacts before the fallback paint brush',
-      action: actions.localUndo
+      action: admitted(actions.localUndo, { modal: 'edit' })
     },
     {
       id: 'fill',
       priority: 'bucket fill claims non-Alt pen/mouse contacts while the fill tool is active',
-      action: actions.fill
+      action: admitted(actions.fill, { modal: 'edit' })
     },
     {
       id: 'gradient',
       priority: 'gradient drag claims non-Alt pen/mouse contacts while the gradient tool is active',
-      action: actions.gradient
+      action: admitted(actions.gradient, { modal: 'edit' })
     }
   ];
 
   return createCanvasInteractionRouter(routes);
+
+  function admitted(action: CanvasAction, operation: ModalOperation): CanvasAction {
+    return {
+      ...action,
+      enabled: (event) => modalEditPolicy(operation, active()).action === 'allow' && action.enabled(event)
+    };
+  }
 }
 
 /** Named canvas interaction routes handled by {@link createSessionCanvasRouter}. */
@@ -107,7 +115,7 @@ export function createCanvasInput(options: {
   size: Accessor<ViewSize>;
   stage: Accessor<HTMLElement | undefined>;
   tools: Pick<ReturnType<typeof createBrushTools>, 'brush' | 'eraser' | 'tool'>;
-  engine: Pick<PaintEngine, 'canEdit' | 'state'>;
+  engine: Pick<PaintEngine, 'canEdit'>;
   selection: Selection;
   transform: Pick<Transform, 'canvasAction'>;
   localUndo: Pick<LocalUndo, 'canvasAction'>;
@@ -118,9 +126,8 @@ export function createCanvasInput(options: {
   guards: Pick<DeviceGuards, 'warmup' | 'inkTrail'>;
   developer: Pick<ReturnType<typeof createDeveloperSettings>, 'showPenCursor' | 'markRawReceived' | 'predictStrokes'>;
   pressureCalibration: Pick<ReturnType<typeof createPressureCalibration>, 'mapPressure'>;
-  edit: EditGate['edit'];
-  /** Dispatches the same Undo as the keyboard and toolbar. */
-  undo: () => void;
+  editGate: Pick<EditGate, 'edit' | 'active'>;
+  touchHistory: (fingers: number) => void;
   setCursor: (point: Point | undefined) => void;
 }) {
   const {
@@ -136,7 +143,7 @@ export function createCanvasInput(options: {
     guards,
     developer,
     pressureCalibration,
-    edit,
+    editGate,
     setCursor
   } = options;
 
@@ -151,12 +158,12 @@ export function createCanvasInput(options: {
       size,
       brush: tools.brush,
       eraser: tools.eraser,
-      ready: () => engine.canEdit() && !selection.isBusy() && !toolset.uploads.isBusy(),
+      ready: () => engine.canEdit() && !editGate.active().has('selectionEdit') && !toolset.uploads.isBusy(),
       navigate: camera.navigate,
       send(command) {
         // Input never starts an engine; `init` belongs to the transport.
         if (command.type !== 'init') {
-          edit(command);
+          editGate.edit(command);
         }
       },
       cursor: setCursor,
@@ -175,20 +182,10 @@ export function createCanvasInput(options: {
         localUndo: localUndo.canvasAction,
         fill: toolset.fill.canvasAction,
         gradient: toolset.gradient.canvasAction
-      }),
+      }, editGate.active),
       adjust: toolset.brushAdjust.adjust,
       strokeHold: toolset.quickShape.strokeHold,
-      touchGestures: extra.touchGestures ?? {
-        tap(fingers) {
-          if (fingers === 2 && engine.state().canUndo) {
-            options.undo();
-          }
-
-          if (fingers === 3 && engine.state().canRedo) {
-            edit({ type: 'redo' });
-          }
-        }
-      },
+      touchGestures: extra.touchGestures ?? { tap: options.touchHistory },
       puck: camera.navigation,
       puckPicker: extra.puckPicker,
       // Overlays such as the transform box sit over the canvas; the puck opens over them too.

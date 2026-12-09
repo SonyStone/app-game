@@ -9,7 +9,6 @@ import { ok } from 'neverthrow';
 import { flush } from 'solid-js';
 import { expect, it, vi } from 'vitest';
 import { createSelection, spannedShape } from './createSelection';
-import { guardEdits } from './guardEdits';
 import { selectionEdit, type SelectionCommand } from './selectionEdit';
 
 it('applies a lasso through the engine, and moves only the outline when dragged inside it', async () => {
@@ -173,18 +172,6 @@ it('runs one change or pixel command at a time, and pastes without a selection',
   expect(send).toHaveBeenCalledOnce();
   selection.action('paste');
   expect(send).toHaveBeenLastCalledWith({ type: 'selection', action: 'paste', layerId: 'layer-1', revision: 4 });
-});
-
-it('ends a gesture when a drawing is opened, and keeps the selection through edits and history', () => {
-  const cancel = vi.fn();
-  const guard = guardEdits({ isBusy: () => false, cancel });
-  for (const type of ['undo', 'redo', 'end', 'edit'] as const) {
-    expect(guard(type)).toBeUndefined();
-  }
-
-  expect(cancel).not.toHaveBeenCalled();
-  expect(guard('import')).toBeUndefined();
-  expect(cancel).toHaveBeenCalledOnce();
 });
 
 it('spans rectangles on whole pixels and ellipses inside the same box, whichever way they are dragged', () => {

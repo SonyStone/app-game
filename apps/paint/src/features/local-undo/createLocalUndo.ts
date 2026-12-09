@@ -23,6 +23,8 @@ import { jsonSetting, settingsKeys } from '../../shared/settings/settingsStore';
  * engine then drops the preview. Must be created within a Solid owner; replies after disposal are dropped.
  */
 export function createLocalUndo(options: {
+  /** Makes queued Apply and Cancel requests visible to the session's edit gate. */
+  trackFinish?: <T>(pending: Promise<T>) => Promise<T>;
   /** The local undo tool is active. */
   active: () => boolean;
   /** Binds a new preview before its receipt can arrive, then resolves the edit reply. */
@@ -202,7 +204,8 @@ export function createLocalUndo(options: {
     }
 
     close(current);
-    return enqueue(current, () => ({ type }), requestId);
+    const finishing = enqueue(current, () => ({ type }), requestId);
+    return options.trackFinish?.(finishing) ?? finishing;
   }
 
   /** Clears the visible session without disturbing a newer one. */

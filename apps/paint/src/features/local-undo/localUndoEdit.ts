@@ -38,6 +38,7 @@ import { z } from 'zod';
  */
 export const localUndoEdit = defineDocumentEdit({
   id: 'local-undo',
+  modal: 'localUndo',
   parse: (input: unknown) => localUndoCommandSchema.parse(input),
   async run(context, command): Promise<{ changes: TileChange[]; reply?: LocalUndoReply }> {
     const stored = context.state.get() as Session | undefined;

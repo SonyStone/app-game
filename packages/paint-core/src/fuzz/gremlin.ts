@@ -765,8 +765,9 @@ async function executeAction(
 
     // `disabled` is benign during shrinking when earlier setup actions have been removed.
     if (outcome.status === 'ok' || outcome.status === 'disabled' || outcome.status === 'committed' ||
-        outcome.status === 'noop' || outcome.status === 'refused' ||
-        (outcome.status === 'rolled-back' && action.id === documentOperations.undo.id)) {
+        outcome.status === 'noop' ||
+        (outcome.status === 'refused' && ['disabled', 'modal', 'missing-target'].includes(outcome.code)) ||
+        (outcome.status === 'rolled-back' && outcome.canceledModal)) {
       return undefined;
     }
 
