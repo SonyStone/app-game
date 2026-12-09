@@ -1880,7 +1880,7 @@ function category(dialog: HTMLElement, name: string) {
 
 /** Makes the brush `size` px through the open studio's document, as its Size row does, and waits for the edit. */
 async function studioSize(size: number) {
-  const editor = wiring.services!.brushEditor;
+  const editor = wiring.session!.brushSettings;
   expect(await editor.update(getBrushSetting('size')!.write(editor.view()!, size as never))).toBe(true);
   flush();
 }
@@ -2584,7 +2584,7 @@ it('redraws a brush tile with the brush as edited in the studio, marked modified
   const painted = wiring.sampleUpdates.mock.calls.length;
 
   const dialog = openStudio();
-  const editor = wiring.services!.brushEditor;
+  const editor = wiring.session!.brushSettings;
   expect(await editor.update(getBrushSetting('flow')!.write(editor.view()!, 20 as never))).toBe(true);
   flush();
   click('Done');

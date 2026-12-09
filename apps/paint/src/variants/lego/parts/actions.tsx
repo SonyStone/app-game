@@ -1,3 +1,4 @@
+import type { PaintSymmetry } from '@app-game/paint-core/symmetry';
 import { For, merge, omit, Show } from 'solid-js';
 import { BrushLibraryView } from '../../../features/brush-library';
 import { dispatchPropertyWrite } from '../../../features/operators';
@@ -145,17 +146,17 @@ export const actionParts = [
         return f.span;
       },
       get mode() {
-        return s.symmetry.mode.read();
+        return s.properties.get('symmetry.mode').read();
       },
       get disabled() {
-        return !s.symmetry.mode.available();
+        return !s.properties.get('symmetry.mode').available();
       },
       get showModes() {
         return f.look === 'modes';
       },
       onToggle: f.command(() => s.operators.dispatch('symmetry.toggle', undefined, { source: 'part' })),
-      onMode: f.command((mode: ReturnType<LegoServices['symmetry']['mode']['read']>) =>
-        dispatchPropertyWrite(s.operators, s.symmetry.mode, mode, 'part')
+      onMode: f.command((mode: PaintSymmetry['mode']) =>
+        dispatchPropertyWrite(s.operators, s.properties.get('symmetry.mode'), mode, 'part')
       )
     }),
     View: SymmetryPart
@@ -186,10 +187,10 @@ export const actionParts = [
   }),
   action('fullscreen', 'view', 'Full screen', 'fullscreen', (s, f) => ({
     get icon(): SketchIconName {
-      return s.view.fullscreen.active() ? 'fullscreenExit' : 'fullscreen';
+      return s.properties.get('view.fullscreen').read() ? 'fullscreenExit' : 'fullscreen';
     },
     get active() {
-      return s.view.fullscreen.active();
+      return s.properties.get('view.fullscreen').read();
     },
     get disabled() {
       return !s.operators.canRun('view.toggleFullscreen');
@@ -199,19 +200,19 @@ export const actionParts = [
   })),
   readout('zoom', paintPropertyDefinitions.viewZoom.ui.label, 'zoom', (s, f) => ({
     get text() {
-      return formatPropertyNumber(s.view.zoom.read(), paintPropertyDefinitions.viewZoom.ui.format);
+      return formatPropertyNumber(s.properties.get('view.zoom').read(), paintPropertyDefinitions.viewZoom.ui.format);
     },
     get disabled() {
-      return Math.abs(s.view.zoom.read() - 1) < 0.005;
+      return Math.abs(s.properties.get('view.zoom').read() - 1) < 0.005;
     },
     onPress: f.command(() => s.operators.dispatch('camera.resetZoom', undefined, { source: 'part' }))
   })),
   readout('rotation', paintPropertyDefinitions.viewAngle.ui.label, 'rotate', (s, f) => ({
     get text() {
-      return formatPropertyNumber(s.view.angle.read(), paintPropertyDefinitions.viewAngle.ui.format);
+      return formatPropertyNumber(s.properties.get('view.angle').read(), paintPropertyDefinitions.viewAngle.ui.format);
     },
     get disabled() {
-      return Math.abs(s.view.angle.read()) <= 0.005;
+      return Math.abs(s.properties.get('view.angle').read()) <= 0.005;
     },
     onPress: f.command(() => s.operators.dispatch('camera.resetRotation', undefined, { source: 'part' }))
   })),
@@ -473,12 +474,12 @@ const fillNote = 'Fill paints inside a selection: circle an area with the lasso,
 /** Compact toggle with a mode label; the larger look also chooses the symmetry axes. */
 function SymmetryPart(props: {
   span: Span;
-  mode: ReturnType<LegoServices['symmetry']['mode']['read']>;
+  mode: PaintSymmetry['mode'];
   showModes: boolean;
   /** Prevents native input changes while the session rejects document commands. */
   disabled: boolean;
   onToggle: () => void;
-  onMode: (mode: ReturnType<LegoServices['symmetry']['mode']['read']>) => void;
+  onMode: (mode: PaintSymmetry['mode']) => void;
 }) {
   return (
     <div class={styles.symmetryPart} data-modes={props.showModes ? '' : undefined}>
@@ -525,4 +526,4 @@ const symmetryModeLabels = {
   diagonal: 'Diagonal',
   radial: 'Radial',
   mandala: 'Mandala'
-} satisfies Record<ReturnType<LegoServices['symmetry']['mode']['read']>, string>;
+} satisfies Record<PaintSymmetry['mode'], string>;

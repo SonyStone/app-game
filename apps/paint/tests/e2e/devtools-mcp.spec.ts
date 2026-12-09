@@ -75,7 +75,7 @@ test('MCP server drives the live editor through the dev bridge', async ({ paint,
     const options = { sessionId: session!.sessionId };
     const state = await mcp.call<PaintDebugState>('paint_state', options);
     const properties = await mcp.call<ReturnType<PaintDebugApi['listProperties']>>('paint_properties', options);
-    // The eight live session values, the brush studio's settings, then the keyed layer templates, which carry no
+    // The nine live session values, the brush studio's settings, then the keyed layer templates, which carry no
     // value until a layer is bound.
     const scalar = ({ key }: { key: string }) => !key.startsWith('layer[') && !key.startsWith('brush.setting[');
     expect(properties.filter(scalar)).toMatchObject([
@@ -86,6 +86,7 @@ test('MCP server drives the live editor through the dev bridge', async ({ paint,
       { key: 'view.zoom', value: state.camera.zoom },
       { key: 'view.angle', value: state.camera.angle },
       { key: 'view.mirrored', value: state.camera.mirrored },
+      { key: 'view.fullscreen', value: expect.any(Boolean) },
       { key: 'symmetry.mode', value: expect.any(String) }
     ]);
     expect(properties.find(({ key }) => key === 'brush.setting[flow]')).toMatchObject({

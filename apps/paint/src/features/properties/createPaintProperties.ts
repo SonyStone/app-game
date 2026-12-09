@@ -21,8 +21,17 @@ export type PaintPropertyFilter = { readonly keys?: readonly string[]; readonly 
 
 /** Creates the registry under the session's Solid owner and releases live bindings when their layers leave. */
 export function createPaintProperties(owners: PaintPropertyOwners, layers: LayerPropertyOwners) {
-  const { brushSize, brushOpacity, colorValue, colorBackground, viewZoom, viewAngle, viewMirrored, symmetryMode } =
-    paintPropertyDefinitions;
+  const {
+    brushSize,
+    brushOpacity,
+    colorValue,
+    colorBackground,
+    viewZoom,
+    viewAngle,
+    viewMirrored,
+    viewFullscreen,
+    symmetryMode
+  } = paintPropertyDefinitions;
   const handles = {
     [brushSize.key]: bindRegistryProperty(brushSize, owners, paintPropertyScope),
     [brushOpacity.key]: bindRegistryProperty(brushOpacity, owners, paintPropertyScope),
@@ -31,6 +40,7 @@ export function createPaintProperties(owners: PaintPropertyOwners, layers: Layer
     [viewZoom.key]: bindRegistryProperty(viewZoom, owners, paintPropertyScope),
     [viewAngle.key]: bindRegistryProperty(viewAngle, owners, paintPropertyScope),
     [viewMirrored.key]: bindRegistryProperty(viewMirrored, owners, paintPropertyScope),
+    [viewFullscreen.key]: bindRegistryProperty(viewFullscreen, owners, paintPropertyScope),
     [symmetryMode.key]: bindRegistryProperty(symmetryMode, owners, paintPropertyScope)
   };
   const byKey = new Map(Object.entries(handles));
@@ -284,6 +294,8 @@ export type PaintPropertyOwners = {
   camera: { camera: () => Camera };
   symmetry: { symmetry: () => PaintSymmetry; setMode: (mode: PaintSymmetry['mode'], viewCenter: Point) => boolean };
   canUpdateSymmetry: () => boolean;
+  /** Whether the editor is in full screen; see `createFullscreenToggle`. */
+  fullscreen: { isActive: () => boolean };
   /** The session's one brush settings editor, which the `brush.setting[<id>]` properties read and edit. */
   brushSettings: BrushSettingsOwner;
 };
@@ -304,6 +316,7 @@ const colorSchema = z.string().min(1);
 const zoomSchema = z.number().positive();
 const angleSchema = z.number();
 const mirroredSchema = z.boolean();
+const fullscreenSchema = z.boolean();
 
 /** Symmetry modes accepted by Paint's document feature and setter operator. */
 export const symmetryModeSchema = paintSymmetrySchema.shape.mode;
@@ -406,6 +419,17 @@ export const paintPropertyDefinitions = {
     commit: 'live',
     ui: { label: 'Mirror canvas view' }
   } satisfies PaintPropertyDefinition<'view.mirrored', typeof mirroredSchema>,
+  viewFullscreen: {
+    key: 'view.fullscreen',
+    scope: 'session',
+    schema: fullscreenSchema,
+    // Read-only: the browser enters full screen only from a user gesture, which `view.toggleFullscreen` answers.
+    read: (s) => s.fullscreen.isActive(),
+    persistence: 'session',
+    undo: 'none',
+    commit: 'live',
+    ui: { label: 'Full screen' }
+  } satisfies PaintPropertyDefinition<'view.fullscreen', typeof fullscreenSchema>,
   symmetryMode: {
     key: 'symmetry.mode',
     scope: 'session',

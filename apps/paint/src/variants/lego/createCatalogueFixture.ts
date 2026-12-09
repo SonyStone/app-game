@@ -10,7 +10,6 @@ import {
   type PreviewAttachment
 } from '../../features/brush-library';
 import type { ColorWheelSettings } from '../../features/color-wheel';
-import { hexToHsv, hexToWheel, wheelToHex } from '../../features/color';
 import type { CoolorusSettings } from '../../features/coolorus-wheel';
 import {
   createOperatorDispatcher,
@@ -19,15 +18,16 @@ import {
   type PaintOperatorSession
 } from '../../features/operators';
 import { createPaintProperties } from '../../features/properties';
-import type { PaintSession } from '../../features/session';
 import { createSymmetry } from '../../features/symmetry';
 import { engineError, type PaintError } from '../../shared/errors';
 import { fourLayers, seededDocument } from '../../shared/seededLayers';
-import { createLegoOperators } from './legoOperators';
-import { legoPropertyServices, type LegoServices } from './LegoServices';
-import { deviceCell } from './options';
+import { createLegoServices } from './LegoServices';
 
-/** One in-memory catalogue scope, shared by all specimens. Uses real brush tools; never reads or writes user storage. */
+/**
+ * One in-memory catalogue scope, shared by all specimens: the real `createLegoServices` over real brush tools, a
+ * seeded four-layer drawing and the real operator set, property registry and brush settings editor, with colors,
+ * wheel settings and developer switches kept in memory. Never reads or writes user storage.
+ */
 export function createCatalogueFixture() {
   const [penCurve, setPenCurve] = createSignal<PressureCurve>(samplePenCurve);
   const library = createBrushLibrary({});
@@ -47,7 +47,6 @@ export function createCatalogueFixture() {
     library: catalogueLibrary,
     storage: { readState: async () => undefined, writeState: () => {} }
   });
-  const color = createMemo(() => tools.brush().color);
   const [recent, setRecent] = createSignal<readonly string[]>([
     '#c4463a',
     '#3d6a8c',
@@ -66,12 +65,16 @@ export function createCatalogueFixture() {
   const [coolorus, setCoolorus] = createSignal<CoolorusSettings>({ hues: 'ryb', lockLightness: false });
   const drawing = seededDocument(fourLayers);
   const [state, setState] = createSignal(drawing.state());
+  const engineState = createMemo(() => ({ ...state(), canUndo: true, canRedo: false }));
   const [error, setError] = createSignal<PaintError>();
   const setColor = (next: string) => {
     tools.updateBrush({ color: next });
   };
-  const remember = (hex: string) => {
-    setRecent((colors) => [hex, ...colors.filter((entry) => entry !== hex)].slice(0, 12));
+  const recentColors = {
+    colors: recent,
+    remember: (hex: string) => {
+      setRecent((colors) => [hex, ...colors.filter((entry) => entry !== hex)].slice(0, 12));
+    }
   };
   const edit: PaintOperatorSession['edit'] = (command) => {
     if (command.type === 'layer') {
@@ -83,23 +86,25 @@ export function createCatalogueFixture() {
     }
   };
   const ready = createMemo(() => true);
-  const cameraState = () => ({ x: 0, y: 0, zoom: 1.5, angle: Math.PI / 12, mirrored: false });
-  const symmetry = createSymmetry({ restored: () => undefined, canUpdate: ready, send: () => {} });
+  const off = createMemo(() => false);
+  const quickShape = createMemo(() => ({ enabled: true, delay: 500 }));
+  const calibration = createMemo(() => ({ curve: penCurve(), date: '', userAgent: '' }));
+  const cameraState = createMemo(() => ({ x: 0, y: 0, zoom: 1.5, angle: Math.PI / 12, mirrored: false }));
   const brushSettings = createBrushSettingsEditor({
     tools,
     brush: tools.brush,
     library: catalogueLibrary,
     engine: { putResources: async () => ok(undefined) }
-  } as unknown as PaintSession);
-  const fakeSession = {
+  });
+  const context = {
     brushSettings,
     ready,
     tool: tools.tool,
     tools,
-    engine: { state: () => ({ ...state(), canUndo: true, canRedo: false }), canEdit: ready },
+    engine: { state: engineState, canEdit: ready },
     selection: {
       isBusy: () => false,
-      drawing: () => false,
+      drawing: off,
       action: () => {},
       selectAll: () => {},
       clear: () => {},
@@ -119,48 +124,29 @@ export function createCatalogueFixture() {
       reset: () => {},
       navigation: { close: () => {} }
     },
-    symmetry,
+    symmetry: createSymmetry({ restored: () => undefined, canUpdate: ready, send: () => {} }),
+    canUpdateSymmetry: () => true,
     mixer: { cancelPick: () => {} },
     colorPicker: { cancel: () => {} },
-    images: { place: async () => {} },
-    transform: { active: () => false, end: async () => {}, cancel: async () => {} },
+    images: { place: () => {} },
+    transform: { active: off, end: async () => {}, cancel: async () => {} },
     localUndo: { open: () => false, apply: async () => {}, cancel: async () => {} },
-    fullscreen: { shown: true, isActive: () => false, props: { disabled: false, onClick: async () => {} } },
-    recentColors: { colors: recent, remember },
-    windows: { isOpen: () => false, toggle: () => {}, open: () => {}, close: () => {} },
+    fullscreen: { shown: true, isActive: () => false, props: { disabled: false, onClick: () => {} } },
+    recentColors,
+    windows: { toggle: () => {}, open: () => {}, close: () => {} },
     pressureCalibration: {
-      curve: penCurve,
-      calibration: () => penCurve(),
+      calibration,
       save: setPenCurve,
       reset: () => setPenCurve(samplePenCurve)
     },
-    quickShape: { settings: () => ({ enabled: true }), update: () => {}, cancel: () => {} },
-    developer: {
-      debug: () => false,
-      setDebug: () => {},
-      liveTail: () => true,
-      setLiveTail: () => {},
-      adaptiveQuality: () => true,
-      setAdaptiveQuality: () => {},
-      showPenCursor: () => false,
-      setShowPenCursor: () => {},
-      predictStrokes: () => false,
-      setPredictStrokes: () => {},
-      inkTrail: () => false,
-      setInkTrail: () => {},
-      warmGpu: () => true,
-      setWarmGpu: () => {},
-      performanceMonitor: () => false,
-      setPerformanceMonitor: () => {},
-      faceMode: () => 'dom' as const,
-      setFaceMode: () => {}
-    },
+    quickShape: { settings: quickShape, update: () => {}, cancel: () => {} },
+    developer: inMemoryDeveloperSettings(),
     library: catalogueLibrary,
     chooseTool: tools.chooseTool,
     chooseLocalUndo: () => {},
     toggleTransform: () => {},
     choosePreset: async (id: string, slot: 'brush' | 'eraser' = 'brush') => {
-      await tools.selectPreset(id, slot);
+      tools.selectPreset(id, slot);
     },
     usePreset: () => {},
     loadColor: setColor,
@@ -168,94 +154,79 @@ export function createCatalogueFixture() {
     toggleTool: () => true,
     undo: () => {},
     redo: () => {},
-    canUpdateSymmetry: () => true,
     selectionTool: () => undefined
-  } as unknown as PaintOperatorSession;
+  } satisfies PaintOperatorSession;
 
-  const operators = createOperatorDispatcher(fakeSession, createOperatorRegistry(createPaintOperators()), {
+  const operators = createOperatorDispatcher(context, createOperatorRegistry(createPaintOperators()), {
     onError: (cause) => setError(engineError('failed', errorMessage(cause), cause))
   });
-  operators.register(
-    createLegoOperators({
-      openBrushStudio: () => {},
-      openPen: () => {},
-      openOptions: () => {},
-      editLayout: () => {},
-      setCell: () => {}
-    })
-  );
-
-  const propertyRegistry = createPaintProperties(fakeSession, { state });
-  const properties = legoPropertyServices(propertyRegistry);
-  const services: LegoServices = {
+  const services = createLegoServices({
     operators,
-    properties: propertyRegistry,
-    brushEditor: brushSettings,
-    brush: properties.brush,
-    color: {
-      hsv: createMemo(() => hexToHsv(color())),
-      recent: { colors: recent, remember },
-      coolorus: {
-        settings: coolorus,
-        update: (patch) => {
-          setCoolorus((current) => ({ ...current, ...patch }));
-        }
-      },
-      oklch: {
-        wheel: createMemo(() => hexToWheel(color())),
-        edit: (wheel) => {
-          void operators.dispatch('color.set', { color: wheelToHex(wheel) }, { source: 'part' });
-        },
-        settings,
-        update: (patch) => {
-          setSettings((current) => ({ ...current, ...patch }));
-        }
+    properties: createPaintProperties(context, { state }),
+    recentColors,
+    coolorus: {
+      settings: coolorus,
+      update: (patch) => {
+        setCoolorus((current) => ({ ...current, ...patch }));
       }
     },
-    tools: {
-      current: createMemo(tools.tool),
-      preset: createMemo(tools.preset),
-      eraserMode: tools.eraserMode,
-      canClear: tools.canClear,
-      erasesWithBrush: tools.erasesWithBrush
+    colorWheel: {
+      settings,
+      update: (patch) => {
+        setSettings((current) => ({ ...current, ...patch }));
+      }
     },
-    history: { canUndo: () => true, canRedo: () => false },
-    files: { ready },
+    tool: tools.tool,
+    ready,
+    usePreset: context.usePreset,
+    tools,
+    library: catalogueLibrary,
+    engine: { state: engineState, maskView: createMemo(() => ({ overlay: false, paint: 'reveal' as const })) },
     windows: { isOpen: () => false },
-    pen: {
-      curve: penCurve,
-      calibrated: () => true,
-      marker: () => undefined,
-      measured: () => []
-    },
-    symmetry: properties.symmetry,
-    quickShape: { enabled: createMemo(() => true) },
-    presets: {
-      all: () => presets,
-      listed: () => presets,
-      resources: library.resources,
-      drawn: tools.asDrawn,
-      modified: tools.modified,
-      recent: () => presets.slice(0, 7).map((preset) => preset.id),
-      own: { deleting: () => new Map(), rename: () => false, remove: () => false, undo: () => {} }
-    },
-    view: {
-      ...properties.view,
-      fullscreen: { active: () => false }
-    },
-    transform: { active: () => false },
-    layers: {
-      properties: propertyRegistry,
-      wantThumbnails: () => () => {},
-      thumbnail: () => undefined,
-      state,
-      ready,
-      maskView: createMemo(() => ({ overlay: false, paint: 'reveal' as const }))
-    },
-    options: { cell: deviceCell, workspaces: undefined }
-  };
+    pressureCalibration: { curve: penCurve, calibration },
+    penPressure: { marker: () => undefined, measured: () => [] },
+    quickShape: context.quickShape,
+    recentPresets: { recent: () => presets.slice(0, 6).map((preset) => preset.id) },
+    transform: context.transform
+  });
 
   return { services, tools, brushSettings, presets, error, library: catalogueLibrary };
+}
+
+/** Developer switches at their defaults, kept in memory. */
+function inMemoryDeveloperSettings(): PaintOperatorSession['developer'] {
+  const [faceMode, setFaceMode] = createSignal<ReturnType<PaintOperatorSession['developer']['faceMode']>>('dom');
+  const [debug, setDebug] = createSignal(false);
+  const [liveTail, setLiveTail] = createSignal(true);
+  const [adaptiveQuality, setAdaptiveQuality] = createSignal(true);
+  const [showPenCursor, setShowPenCursor] = createSignal(false);
+  const [predictStrokes, setPredictStrokes] = createSignal(false);
+  const [inkTrail, setInkTrail] = createSignal(false);
+  const [warmGpu, setWarmGpu] = createSignal(true);
+  const [performanceMonitor, setPerformanceMonitor] = createSignal(false);
+  const [rawReceived, setRawReceived] = createSignal(false);
+  return {
+    faceMode,
+    setFaceMode,
+    debug,
+    setDebug,
+    liveTail,
+    setLiveTail,
+    adaptiveQuality,
+    setAdaptiveQuality,
+    showPenCursor,
+    setShowPenCursor,
+    predictStrokes,
+    setPredictStrokes,
+    inkTrail,
+    setInkTrail,
+    warmGpu,
+    setWarmGpu,
+    performanceMonitor,
+    setPerformanceMonitor,
+    rawReceived,
+    markRawReceived: () => setRawReceived(true)
+  };
 }
 
 /** Stable gallery sample provider. Paints a simple curve and never starts a PaintSession, worker, or cache write. */

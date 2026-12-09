@@ -152,10 +152,10 @@ it.each(['knob', 'slider', 'number'] as const)('restores the exact brush opacity
   slider.getBoundingClientRect = () => new DOMRect(0, 0, 100, 40);
   pointer(slider, 'pointerdown', 30);
   pointer(slider, 'pointermove', 60);
-  expect(services.brush.opacity.read()).not.toBe(0.50342);
+  expect(services.properties.get('brush.opacity').read()).not.toBe(0.50342);
   pointer(slider, 'lostpointercapture', 60);
   pointer(slider, 'pointerup', 60);
-  expect(services.brush.opacity.read()).toBe(0.50342);
+  expect(services.properties.get('brush.opacity').read()).toBe(0.50342);
 });
 
 it('renders future kinds loaded from both board and kit storage without halting siblings', () => {
