@@ -76,6 +76,11 @@ export type PropertyDefinition<
      * sends no empty step. Without it every accepted value produces a command.
      */
     readonly isNoop?: (value: z.output<Schema>, current: z.output<Schema>, owners: Owners, target: Scope) => boolean;
+    /**
+     * Whether a write can be made now, when that is judged on other state than the property's `available`, such as
+     * edits of this turn that reactive reads do not show yet. Defaults to `available`.
+     */
+    readonly available?: (owners: Owners, target: Scope) => boolean;
   };
   readonly ui?: Omit<PropertyUiHints, DynamicHint> & {
     readonly [Hint in DynamicHint]?: PropertyUiHints[Hint] | ((owners: Owners, target: Scope) => PropertyUiHints[Hint]);

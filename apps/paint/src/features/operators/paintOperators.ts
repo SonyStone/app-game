@@ -521,7 +521,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
         'and clamped to its bounds. Resolves `published` once the edited brush is the brush, `superseded` when a ' +
         'later edit overtook it; fails with the reason when the edit could not be resolved or its images uploaded.',
       params: brushSettingParams,
-      when: (s, params) => !params || brushSettingDefinition(params.id)?.available?.(s, paintPropertyScope) !== false,
+      when: (s, params) => !params || brushSettingDefinition(params.id)?.write.available(s) !== false,
       run: (s, { id, value }) =>
         brushSettingDefinition(id)!
           .write.apply(s, value)

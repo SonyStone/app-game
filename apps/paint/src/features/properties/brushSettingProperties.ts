@@ -10,8 +10,10 @@ import type { PropertyDefinition } from './defineProperty';
  * through the session's one brush settings editor (`createBrushSettingsEditor`): a write is `brush.setSetting`, which
  * patches the document with every edit made so far (the editor's `latest`, so writes in one turn all land) and resolves
  * it asynchronously, ABR images included, so the value echoes at once and the brush follows once the edit settles. A
- * number is rounded to its step and clamped to its current bounds, as in the studio. A setting is available while its
- * category and row apply to the brush and are enabled.
+ * number is rounded to its step and clamped to its current bounds, as in the studio, and a value that rounds to the
+ * current one writes nothing. A setting is available while its category and row apply to the brush and are enabled.
+ * What a setting reads, its availability and its bounds come from the document as reactive reads show it (`view`),
+ * so a bound handle and a description agree; whether a write is allowed and what it patches come from `latest`.
  */
 export const brushSettingDefinitions: readonly BrushSettingDefinition[] = brushCategories.flatMap((category) =>
   category.settings
@@ -31,6 +33,7 @@ export type BrushSettingDefinition = PropertyDefinition<
   readonly setting: BrushSetting;
   readonly write: {
     readonly apply: (owners: PaintPropertyOwners, value: number | boolean | string) => Promise<BrushEdit> | undefined;
+    readonly available: (owners: PaintPropertyOwners) => boolean;
   };
 };
 
@@ -78,12 +81,15 @@ export const brushSettingParams = z
 
 function defineBrushSetting(category: BrushCategory, setting: BrushSetting): BrushSettingDefinition {
   const view = (s: PaintPropertyOwners) => s.brushSettings.view();
-  // Judged on the latest document, so a write may follow the one that switched its group on in the same turn.
-  const active = (s: PaintPropertyOwners) => {
-    const current = s.brushSettings.latest();
-    return !!current && category.applies(current) && setting.applies(current) && setting.enabled(current);
-  };
+  const activeIn = (current: BrushView | undefined): current is BrushView =>
+    !!current && category.applies(current) && setting.applies(current) && setting.enabled(current);
+  const active = (s: PaintPropertyOwners) => activeIn(view(s));
   const number = setting.kind === 'number' ? setting : undefined;
+  /** A bound of the setting in the document as reactive reads show it, `fallback` while the setting is unavailable. */
+  const bound = <T>(s: PaintPropertyOwners, measure: (current: BrushView) => T, fallback: T) => {
+    const current = view(s);
+    return activeIn(current) ? measure(current) : fallback;
+  };
   // Patches the latest document once; a value that patches nothing, such as one that rounds to the current one, sends
   // no edit.
   const apply = (s: PaintPropertyOwners, value: number | boolean | string) => {
@@ -106,11 +112,14 @@ function defineBrushSetting(category: BrushCategory, setting: BrushSetting): Bru
     write: {
       operator: 'brush.setSetting',
       params: (value) => ({ id: setting.id, value }),
-      // Compares the one setting, not a patched document: a drag asks this on every move.
+      // Compares the one setting, as a write would round and clamp it, not a patched document: a drag asks this on
+      // every move.
       isNoop: (value, _current, s) => {
         const current = s.brushSettings.latest();
-        return !current || setting.read(current) === value;
+        return !current || same(setting.read(current), normalized(current, value));
       },
+      // Judged on the latest document, so a write may follow the one that switched its group on in the same turn.
+      available: (s) => activeIn(s.brushSettings.latest()),
       apply
     },
     persistence: 'brush-tools',
@@ -121,14 +130,31 @@ function defineBrushSetting(category: BrushCategory, setting: BrushSetting): Bru
       ...(number && {
         unit: number.unit,
         step: number.step,
-        min: (s: PaintPropertyOwners) => (active(s) ? number.min(view(s)!) : 0),
-        max: (s: PaintPropertyOwners) => (active(s) ? number.max(view(s)!) : 1),
+        min: (s: PaintPropertyOwners) => bound(s, number.min, 0),
+        max: (s: PaintPropertyOwners) => bound(s, number.max, 1),
         ...(number.curve && {
-          points: (s: PaintPropertyOwners) => (active(s) ? number.curve?.(view(s)!) : undefined)
+          points: (s: PaintPropertyOwners) => bound(s, (current) => number.curve?.(current), undefined)
         })
       })
     }
   };
+
+  /** `value` as a write stores it: a number rounded to its step and clamped to the bounds of `current`. */
+  function normalized(current: BrushView, value: number | boolean | string) {
+    if (setting.kind !== 'number' || typeof value !== 'number' || Number.isNaN(value)) {
+      return value;
+    }
+
+    const stepped = Math.round(value / setting.step) * setting.step;
+    return Math.max(setting.min(current), Math.min(setting.max(current), stepped));
+  }
+
+  /** Whether two values of the setting are one, numbers to within their step's round-off. */
+  function same(a: number | boolean | string, b: number | boolean | string) {
+    return typeof a === 'number' && typeof b === 'number' && setting.kind === 'number'
+      ? Math.abs(a - b) <= setting.step * 1e-9
+      : a === b;
+  }
 
   /** The document's next text with `value`, which the schema has accepted for this setting's kind. */
   function write(current: BrushView, value: number | boolean | string) {
