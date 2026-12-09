@@ -24,7 +24,7 @@ it('keeps source and test imports inside the package and uses Paint-owned GPU ut
       if (specifier.startsWith('.')) {
         const boundary = test ? root : src;
         expect(resolve(dirname(file), specifier).startsWith(boundary + sep), `${name}: ${specifier}`).toBe(true);
-      } else if (!specifier.startsWith('node:')) {
+      } else if (!(test && specifier.startsWith('node:'))) {
         const parts = specifier.split('/');
         const dependency = specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0]!;
         expect((test ? testDependencies : dependencies).has(dependency), `${name}: undeclared dependency ${specifier}`).toBe(
