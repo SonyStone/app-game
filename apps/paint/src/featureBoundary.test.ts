@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
@@ -137,8 +137,8 @@ describe('feature boundaries', () => {
     }
   });
 
-  it('requires a production workspace importer for every public subpath', () => {
-    const imports = productionImports(resolve(sourceRoot, '../../..'));
+  it('requires a production importer outside the exporting package for every public subpath', () => {
+    const importers = productionImports(resolve(sourceRoot, '../../..'));
     const unused = packageRoots.flatMap((root) => {
       const manifest = readManifest(root);
       return (
@@ -146,10 +146,18 @@ describe('feature boundaries', () => {
           // A package root is its primary public contract, even without a workspace importer.
           .filter((entry) => entry !== '.' && !entry.startsWith('./testing/'))
           .map((entry) => manifest.name + entry.slice(1))
-          .filter((specifier) => !imports.has(specifier))
+          .filter((specifier) => ![...(importers.get(specifier) ?? [])].some((file) => !file.startsWith(root + sep)))
       );
     });
     expect(unused).toEqual([]);
+  });
+
+  it('keeps testing entries out of production code', () => {
+    const workspace = resolve(sourceRoot, '../../..');
+    const leaks = [...productionImports(workspace)]
+      .filter(([specifier]) => /^@app-game\/paint(?:-core|-gpu)?\/testing(?:\/|$)/.test(specifier))
+      .flatMap(([specifier, files]) => [...files].map((file) => `${relative(workspace, file)} -> ${specifier}`));
+    expect(leaks).toEqual([]);
   });
 
   it.each(packageRoots)('%s exports only explicit extensionless keys backed by files', (root) => {
@@ -270,7 +278,10 @@ function moduleReferences(source: ts.SourceFile) {
       const clause = node.exportClause;
       const typeOnly =
         node.isTypeOnly ||
-        (clause !== undefined && ts.isNamedExports(clause) && clause.elements.every((element) => element.isTypeOnly));
+        (clause !== undefined &&
+          ts.isNamedExports(clause) &&
+          clause.elements.length > 0 &&
+          clause.elements.every((element) => element.isTypeOnly));
       references.push({
         position: node.getStart(source),
         specifier: node.moduleSpecifier.text,
@@ -364,9 +375,12 @@ function readManifest(root: string) {
   };
 }
 
-/** Count actual module references, including new workspace sources, while excluding test files and build outputs. */
+/**
+ * Maps each `@app-game/paint*` specifier to the production files that reference it (absolute paths), including new
+ * workspace sources. Tests, test helpers (files importing a test runner), scripts and build outputs do not count.
+ */
 function productionImports(workspace: string) {
-  const imports = new Set<string>();
+  const importers = new Map<string, Set<string>>();
   const files = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
     cwd: workspace,
     encoding: 'utf8'
@@ -374,27 +388,43 @@ function productionImports(workspace: string) {
   for (const file of files.split('\0')) {
     if (
       !/\.[cm]?[jt]sx?$/.test(file) ||
-      /(?:^|\/)(?:tests?|testing|__tests__|__mocks__|fixtures)\/|\.(?:test|spec)\.|(?:^|\/)(?:vitest|playwright)\./.test(
+      /(?:^|\/)(?:tests?|testing|scripts|__tests__|__mocks__|fixtures)\/|\.(?:test|spec)\.|(?:^|\/)(?:vitest|playwright)\./.test(
         file
       )
     ) {
       continue;
     }
+
     const path = join(workspace, file);
     if (!statSync(path, { throwIfNoEntry: false })?.isFile()) {
       continue;
     }
+
     const source = readFileSync(path, 'utf8');
-    if (source.includes('@app-game/paint')) {
-      for (const reference of moduleReferences(ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true))) {
-        if (!reference.kind.startsWith('vi.')) {
-          imports.add(reference.specifier.split('?')[0]!);
-        }
+    if (!source.includes('@app-game/paint')) {
+      continue;
+    }
+
+    const references = moduleReferences(ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true));
+    if (references.some(({ specifier }) => testRunners.has(specifier))) {
+      continue;
+    }
+
+    for (const reference of references) {
+      if (reference.kind.startsWith('vi.')) {
+        continue;
       }
+
+      const specifier = reference.specifier.split('?')[0]!;
+      const set = importers.get(specifier) ?? new Set<string>();
+      set.add(path);
+      importers.set(specifier, set);
     }
   }
-  return imports;
+  return importers;
 }
+
+const testRunners = new Set(['vitest', '@playwright/test', 'node:test']);
 
 function exceptionKey(edge: Edge) {
   return `${edge.from} (${edge.kind}) -> ${edge.to}`;
