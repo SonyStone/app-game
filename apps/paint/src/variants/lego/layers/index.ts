@@ -1,20 +1,15 @@
 import styles from '../LegoStudio.module.css';
 
 export { createPressFollower } from './createPressFollower';
-export { LegoSlider } from './LayerPropertiesPopover';
-export type { LayerPropertiesPage, LayersStripExtension } from './layersExtension';
+export { LayerActionTile, LayerBlendRow, LegoSlider } from './LayerPropertiesPopover';
+export type { LayerEyeHooks, LayerPropertiesPage, LayersStripExtension } from './layersExtension';
 export {
   findNode,
-  psdBlendModes,
-  type BlendIfRange,
-  type LayerColorTag,
+  type BlendModeInfo,
   type LayerField,
-  type LayerLockKind,
   type LayerNode,
   type LayerProperties,
   type LayersModel,
-  type PaperState,
-  type PsdBlendMode,
   type ReorderZone
 } from './layersModel';
 export { LayersStripPart } from './LayersStripPart';

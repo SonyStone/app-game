@@ -6,11 +6,10 @@ import { layerBlendSchema } from '../../../features/properties';
 import type { LegoServices } from '../LegoServices';
 import {
   findNode,
-  psdBlendModes,
+  layerBlendModes,
   type LayerField,
   type LayerNode,
   type LayersModel,
-  type PsdBlendMode,
   type ReorderZone
 } from './layersModel';
 
@@ -29,7 +28,7 @@ import {
  * a mask each (`masks`): adding one, switching the paint target between a node's pixels and its mask, enabling,
  * linking, inverting, applying (rasters only) and deleting it are one engine action and one undo step each; Reveal and
  * Hide and the red overlay are view settings of the engine (`view`). It offers no adjustment layers, fill, Blend If,
- * colour tags, Reference, other locks, Paper or clearing, and no Solo: the engine has no action that shows one layer
+ * colour tags, Reference, other locks, Paper, favourite blend modes or clearing, and no Solo: the engine has no action that shows one layer
  * alone, so hiding the others would take one undo step each.
  *
  * `send` is the part's guarded command (`frame.command(layers.action)`), so previews never edit. Thumbnails are read
@@ -137,7 +136,7 @@ export function createDocumentLayers(options: {
   return {
     capabilities: {
       // Pass Through is a folder's only (`groupOnly`), first for folders.
-      blendModes: psdBlendModes.filter((mode) => isDocumentBlend(mode.id) || mode.id === 'pass-through'),
+      blendModes: layerBlendModes,
       locks: ['alpha'],
       clipping: true,
       dropZones: ['before', 'after', 'into', 'clip']
@@ -189,7 +188,7 @@ export function createDocumentLayers(options: {
           const { blend } = handles;
           return {
             read: () => live().blend.read(),
-            set: (mode: PsdBlendMode) => {
+            set: (mode: string) => {
               const accepted = layerBlendSchema.safeParse(mode);
               if (accepted.success) {
                 commit(blend.command(accepted.data));
@@ -482,6 +481,6 @@ const documentBlendModes = { normal: true, multiply: true, screen: true, overlay
   true
 >;
 
-function isDocumentBlend(mode: PsdBlendMode): mode is BlendMode {
+function isDocumentBlend(mode: string): mode is BlendMode {
   return Object.hasOwn(documentBlendModes, mode);
 }

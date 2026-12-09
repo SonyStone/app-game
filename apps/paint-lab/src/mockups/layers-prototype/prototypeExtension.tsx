@@ -1,31 +1,107 @@
 import {
-  findNode,
+  LayerActionTile,
+  LayerBlendRow,
   LegoSlider,
-  type LayerLockKind,
-  type BlendIfRange,
   type LayerNode,
   type LayersStripExtension
 } from '@app-game/paint/lego/layers-strip';
 import { For, Show, type Accessor } from 'solid-js';
 import { BlendIfScale } from './BlendIfScale';
-import { defaultBlendIf, isDefaultBlendIfRange, layerColorHex, layerColorTags, lockToggles } from './layerExtras';
+import {
+  defaultBlendIf,
+  findPrototypeNode,
+  isDefaultBlendIfRange,
+  isEffectivelyVisible,
+  layerColorHex,
+  layerColorTags,
+  lockToggles,
+  prototypeNode,
+  isPsdBlendMode,
+  type BlendIfRange,
+  type LayerLocks,
+  type LayerLockKind
+} from './layerExtras';
 import type { MockLayersService } from './mockLayers';
+import { PaperRow } from './PaperRow';
 import styles from './PrototypeExtension.module.css';
 
 /**
  * What the prototype adds to the layers strip beyond the drawing's properties: a Reference badge, a colour tag dot,
- * Fill beside Opacity on the Blending page, and the Locks, Color tag and Blend If pages. Edits go to `mock`, which
+ * Fill beside Opacity on the Blending page, the Locks, Color tag and Blend If pages, Solo on a long press of the eye,
+ * the pinned Paper row, favourite blend modes, Clear, and an Undo of its own in the toast. Edits go to `mock`, which
  * keeps them as it does every other layer property.
  */
-export function prototypeExtension(mock: Pick<MockLayersService, 'layers' | 'update'>): LayersStripExtension {
+export function prototypeExtension(
+  mock: Pick<
+    MockLayersService,
+    | 'layers'
+    | 'update'
+    | 'soloId'
+    | 'toggleSolo'
+    | 'paper'
+    | 'setPaper'
+    | 'favoriteBlends'
+    | 'toggleFavoriteBlend'
+    | 'clear'
+    | 'canUndo'
+    | 'undo'
+  >
+): LayersStripExtension {
   return {
+    eye: {
+      longPress: mock.toggleSolo,
+      tap(node) {
+        // A press on the eye of the soloed layer ends the Solo instead of hiding the layer.
+        if (mock.soloId() === node.id) {
+          mock.toggleSolo(node.id);
+          return true;
+        }
+
+        return false;
+      },
+      shown: (node) => isEffectivelyVisible(mock.layers(), node, mock.soloId()),
+      marked: (id) => mock.soloId() === id
+    },
+    footer: (view) => <PaperRow paper={mock.paper} set={mock.setPaper} {...view} />,
+    toastActions: (dismiss) => (
+      <Show when={mock.canUndo()}>
+        <button
+          type="button"
+          onClick={() => {
+            mock.undo();
+            dismiss();
+          }}
+        >
+          Undo
+        </button>
+      </Show>
+    ),
+    actions: (layer) => <LayerActionTile icon="erase" label="Clear" onClick={() => mock.clear(layer().id)} />,
+    blendListHead: ({ modes, selected, choose }) => (
+      <Show when={mock.favoriteBlends().length > 0}>
+        <p class={styles.sectionLabel}>Favorites</p>
+        <For each={mock.favoriteBlends().flatMap((id) => modes().filter((mode) => mode.id === id))}>
+          {(mode) => (
+            <LayerBlendRow
+              label={mode.label}
+              short={mode.short}
+              selected={selected() === mode.id}
+              onSelect={() => choose(mode.id)}
+            >
+              <FavoriteStar mock={mock} id={mode.id} label={mode.label} />
+            </LayerBlendRow>
+          )}
+        </For>
+      </Show>
+    ),
+    blendRowEnd: (mode) => <FavoriteStar mock={mock} id={mode.id} label={mode.label} />,
     badges: (node) => (
-      <Show when={node().reference}>
+      <Show when={prototypeNode(node()).reference}>
         <span class={styles.refBadge}>Ref</span>
       </Show>
     ),
     marker: (node, place) => (
-      <Show when={layerColorHex(node().colorTag)}>
+      <Show when={layerColorHex(prototypeNode(node()).colorTag)}>
         {(hex) =>
           place.kind === 'tile' ? (
             <span
@@ -43,7 +119,7 @@ export function prototypeExtension(mock: Pick<MockLayersService, 'layers' | 'upd
     blendingSliders: (layer) => (
       <LegoSlider
         label="Fill"
-        value={layer().fill ?? 100}
+        value={prototypeNode(layer()).fill ?? 100}
         vertical
         onChange={fillEditor(mock, layer)}
       />
@@ -62,9 +138,9 @@ export function prototypeExtension(mock: Pick<MockLayersService, 'layers' | 'upd
                   <button
                     type="button"
                     class={styles.lightToggleTile}
-                    aria-pressed={layer().locks?.[toggle.kind] ? 'true' : 'false'}
+                    aria-pressed={prototypeNode(layer()).locks?.[toggle.kind] ? 'true' : 'false'}
                     onClick={() =>
-                      mock.update(layer().id, { locks: lockPatch(toggle.kind, !layer().locks?.[toggle.kind]) })
+                      mock.update(layer().id, { locks: lockPatch(toggle.kind, !prototypeNode(layer()).locks?.[toggle.kind]) })
                     }
                   >
                     {toggle.label}
@@ -75,8 +151,8 @@ export function prototypeExtension(mock: Pick<MockLayersService, 'layers' | 'upd
             <button
               type="button"
               class={styles.lightToggleTile}
-              aria-pressed={layer().reference ? 'true' : 'false'}
-              onClick={() => mock.update(layer().id, { reference: !layer().reference })}
+              aria-pressed={prototypeNode(layer()).reference ? 'true' : 'false'}
+              onClick={() => mock.update(layer().id, { reference: !prototypeNode(layer()).reference })}
             >
               Reference layer
             </button>
@@ -88,7 +164,7 @@ export function prototypeExtension(mock: Pick<MockLayersService, 'layers' | 'upd
         title: 'Color tag',
         icon: 'picker',
         summary: (layer) => (
-          <Show when={layerColorHex(layer().colorTag)} fallback="None">
+          <Show when={layerColorHex(prototypeNode(layer()).colorTag)} fallback="None">
             {(hex) => <span class={styles.navColorDot} style={{ background: hex() }} />}
           </Show>
         ),
@@ -100,7 +176,7 @@ export function prototypeExtension(mock: Pick<MockLayersService, 'layers' | 'upd
                   type="button"
                   class={styles.tagDot}
                   aria-label={`Tag ${tag.label}`}
-                  aria-pressed={(layer().colorTag ?? 'none') === tag.id ? 'true' : 'false'}
+                  aria-pressed={(prototypeNode(layer()).colorTag ?? 'none') === tag.id ? 'true' : 'false'}
                   data-none={tag.hex === undefined ? '' : undefined}
                   style={tag.hex ? { background: tag.hex } : undefined}
                   onClick={() => mock.update(layer().id, { colorTag: tag.id })}
@@ -121,12 +197,12 @@ export function prototypeExtension(mock: Pick<MockLayersService, 'layers' | 'upd
             <p class={styles.popHint}>Tap a handle to split feathering halves; drag any handle across 0–255.</p>
             <BlendIfScale
               title="This Layer"
-              range={(layer().blendIf ?? defaultBlendIf()).thisLayer}
+              range={(prototypeNode(layer()).blendIf ?? defaultBlendIf()).thisLayer}
               onChange={blendIfEditor(mock, layer, 'thisLayer')}
             />
             <BlendIfScale
               title="Underlying"
-              range={(layer().blendIf ?? defaultBlendIf()).underlying}
+              range={(prototypeNode(layer()).blendIf ?? defaultBlendIf()).underlying}
               onChange={blendIfEditor(mock, layer, 'underlying')}
             />
           </>
@@ -137,7 +213,8 @@ export function prototypeExtension(mock: Pick<MockLayersService, 'layers' | 'upd
 }
 
 /** The Locks row's trailing text: the locks and the Reference flag that are on, or `Off`. */
-function locksSummary(layer: LayerNode) {
+function locksSummary(node: LayerNode) {
+  const layer = prototypeNode(node);
   const active: string[] = [];
   if (layer.locks?.alpha) {
     active.push('Alpha');
@@ -162,14 +239,14 @@ function locksSummary(layer: LayerNode) {
   return active.length > 0 ? active.join(', ') : 'Off';
 }
 
-function blendIfModified(layer: LayerNode) {
-  const range = layer.blendIf;
+function blendIfModified(node: LayerNode) {
+  const range = prototypeNode(node).blendIf;
   return !!range && (!isDefaultBlendIfRange(range.thisLayer) || !isDefaultBlendIfRange(range.underlying));
 }
 
 /** A `locks` patch setting the one lock `kind`. */
 function lockPatch(kind: LayerLockKind, locked: boolean) {
-  const patch: Partial<NonNullable<LayerNode['locks']>> = {};
+  const patch: Partial<LayerLocks> = {};
   patch[kind] = locked;
   return patch;
 }
@@ -182,7 +259,7 @@ function lockPatch(kind: LayerLockKind, locked: boolean) {
 function fillEditor(mock: Pick<MockLayersService, 'layers' | 'update'>, layer: Accessor<LayerNode>) {
   const { id } = layer();
   return (fill: number) => {
-    const current = findNode(mock.layers(), id);
+    const current = findPrototypeNode(mock.layers(), id);
     if (current && fill !== (current.fill ?? 100)) {
       mock.update(id, { fill });
     }
@@ -201,7 +278,7 @@ function blendIfEditor(
 ) {
   const { id } = layer();
   return (range: BlendIfRange) => {
-    const current = findNode(mock.layers(), id);
+    const current = findPrototypeNode(mock.layers(), id);
     if (!current) {
       return;
     }
@@ -209,4 +286,23 @@ function blendIfEditor(
     const ranges = current.blendIf ?? defaultBlendIf();
     mock.update(id, { blendIf: { ...ranges, [half]: range } });
   };
+}
+
+/** The star at the end of a blend mode's row, which makes the mode a favourite or not. */
+function FavoriteStar(props: { mock: Pick<MockLayersService, 'favoriteBlends' | 'toggleFavoriteBlend'>; id: string; label: string }) {
+  return (
+    <button
+      type="button"
+      class={styles.starBtn}
+      aria-label={`Favorite ${props.label}`}
+      aria-pressed={props.mock.favoriteBlends().some((mode) => mode === props.id) ? 'true' : 'false'}
+      onClick={() => {
+        if (isPsdBlendMode(props.id)) {
+          props.mock.toggleFavoriteBlend(props.id);
+        }
+      }}
+    >
+      {props.mock.favoriteBlends().some((mode) => mode === props.id) ? '★' : '☆'}
+    </button>
+  );
 }

@@ -8,7 +8,7 @@ import { partDefinition } from '../parts';
 import { FolderButtonPart, LayerOpenerPart } from './LayerOpenerPart';
 import { LayersStripPart } from './LayersStripPart';
 import type { LayersStripExtension } from './layersExtension';
-import { findNode, psdBlendModes, type LayerNode, type LayersModel } from './layersModel';
+import { findNode, layerBlendModes, type LayerNode, type LayersModel } from './layersModel';
 
 let dispose: (() => void) | undefined;
 
@@ -57,10 +57,11 @@ describe('LayersStripPart', () => {
     expect(document.querySelector('[data-layer-tile="layer-blush"]')).toBeNull();
   });
 
-  it('toggles layer/mask via corner badge and left swipe, and activates Solo on long-press of the eye', () => {
+  it('toggles layer/mask via corner badge and left swipe, and hands a long press of the eye to the host', () => {
     vi.useFakeTimers();
     const model = createLayers();
-    mountStrip(model, false);
+    const longPress = vi.fn();
+    mountStrip(model, false, true, { eye: { longPress, marked: (id) => id === 'layer-curves' } });
 
     // Mask corner click toggles mask target on Glow.
     const maskBtn = document.querySelector<HTMLButtonElement>('[aria-label="Toggle mask target for Glow"]')!;
@@ -76,13 +77,17 @@ describe('LayersStripPart', () => {
     pointerEvent(window, 'pointerup', { x: 20, y: 40, pointerId: 2, pointerType: 'touch' });
     expect(model.masks.target()).toBe('layer');
 
-    // Long-press eye button enables Solo.
+    // A long press on the eye goes to the host, which may mark the eye.
     const eyeBtn = document.querySelector<HTMLButtonElement>('[aria-label="Toggle visibility for Glow"]')!;
     pointerEvent(eyeBtn, 'pointerdown', { x: 10, y: 10, pointerId: 3, pointerType: 'touch' });
     vi.advanceTimersByTime(450);
     flush();
     pointerEvent(eyeBtn, 'pointerup', { x: 10, y: 10, pointerId: 3, pointerType: 'touch' });
-    expect(model.solo.toggle).toHaveBeenCalledWith('layer-glow');
+    expect(longPress).toHaveBeenCalledExactlyOnceWith('layer-glow');
+    expect(document.querySelector('[aria-label="Toggle visibility for Curves"]')?.hasAttribute('data-marked')).toBe(
+      true
+    );
+    expect(eyeBtn.hasAttribute('data-marked')).toBe(false);
   });
 
   it('opens native LEGO LayerPropertiesPopover via second tap, hold, properties button or right-click, follows selection without flicker, and uses native sliders across all subpages', () => {
@@ -114,13 +119,13 @@ describe('LayersStripPart', () => {
     pointerEvent(window, 'pointerup', { x: 80, y: 17, pointerId: 5, pointerType: 'pen' });
     expect(findNode(model.layers(), 'layer-glow')?.opacity).toBe(40);
 
-    // 2) Subpage: Blending (27 modes + a vertical Opacity slider; Fill is the prototype's, not the strip's).
+    // 2) Subpage: Blending (the model's modes + a vertical Opacity slider; Fill is the prototype's, not the strip's).
     popover.querySelector<HTMLButtonElement>('[aria-label="Open blend modes"]')!.click();
     flush();
     expect(popover.querySelector('[role="slider"][aria-label="Fill"]')).toBeNull();
 
     const options = [...popover.querySelectorAll<HTMLButtonElement>('[role="option"]')];
-    expect(options).toHaveLength(27);
+    expect(options).toHaveLength(4);
     expect(options.map((button) => button.textContent)).not.toContainEqual(expect.stringContaining('Pass Through'));
     options.find((btn) => btn.textContent?.includes('Overlay'))!.click();
     flush();
@@ -233,9 +238,22 @@ describe('LayersStripPart', () => {
     }
   );
 
-  it('groups layers on two-finger touch pinch with an Undo toast and supports right-swipe multi-select', () => {
+  it("groups layers on two-finger touch pinch with a toast carrying the host's actions and supports right-swipe multi-select", () => {
     const model = createLayers();
-    mountStrip(model, false);
+    const undo = vi.fn();
+    mountStrip(model, false, true, {
+      toastActions: (dismiss) => (
+        <button
+          type="button"
+          onClick={() => {
+            undo();
+            dismiss();
+          }}
+        >
+          Undo
+        </button>
+      )
+    });
 
     const glowTile = document.querySelector<HTMLElement>('[data-layer-tile="layer-glow"]')!;
     const curvesTile = document.querySelector<HTMLElement>('[data-layer-tile="layer-curves"]')!;
@@ -252,7 +270,9 @@ describe('LayersStripPart', () => {
     expect(toast?.textContent).toContain('Grouped 2 layers');
     expect(model.groups.group).toHaveBeenCalledExactlyOnceWith(['layer-glow', 'layer-curves']);
     toast!.querySelector<HTMLButtonElement>('button')!.click();
-    expect(model.localUndo.undo).toHaveBeenCalledTimes(1);
+    flush();
+    expect(undo).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[role="status"]')).toBeNull();
 
     // Right-swipe on Glow activates multi-select bar.
     const glowAfter = document.querySelector<HTMLElement>('[data-layer-tile="layer-glow"]')!;
@@ -478,7 +498,7 @@ function createLayers() {
     activeLayer: () => findNode(layers(), activeId()),
     totalCount: () => 4,
     capabilities: {
-      blendModes: psdBlendModes,
+      blendModes: layerBlendModes,
       locks: ['alpha'],
       clipping: true,
       dropZones: ['before', 'after', 'into']
@@ -551,8 +571,6 @@ function createLayers() {
       remove: vi.fn(),
       toggleOverlay: vi.fn()
     },
-    selection: { ids, toggle: (id) => setIds([id]), clear: () => setIds([]), delete: vi.fn() },
-    solo: { id: () => undefined, toggle: vi.fn() },
-    localUndo: { canUndo: () => true, undo: vi.fn() }
+    selection: { ids, toggle: (id) => setIds([id]), clear: () => setIds([]), delete: vi.fn() }
   } satisfies LayersModel;
 }

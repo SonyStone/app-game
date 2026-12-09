@@ -1,6 +1,7 @@
 /*
  * What Paint Lab's layers prototype plugs into the layers strip beyond the drawing's properties: Reference badges,
- * colour tag dots, and the Locks, Color tag and Blend If pages (see `prototypeExtension.tsx`). It reads the LEGO
+ * colour tag dots, the Locks, Color tag and Blend If pages, the Paper row, favourite stars and the Solo mark (see
+ * `prototypeExtension.tsx`). It reads the LEGO
  * custom properties the hosting stage supplies (`layersStripTheme`).
  */
 .refBadge {
@@ -180,7 +181,161 @@
   }
 }
 
+/* Paper row pinned at the bottom of the strip */
+.paperBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 4px 6px;
+  border: 0;
+  border-top: 1px solid color-mix(in srgb, var(--lego-quiet) 22%, transparent);
+  background: var(--lego-tile);
+  color: var(--lego-ink);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+
+  &:hover {
+    background: color-mix(in srgb, var(--lego-ink) 6%, var(--lego-tile));
+  }
+
+  &[data-hidden] {
+    opacity: 0.48;
+  }
+
+  > span:last-child {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+.paperChip {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  border: 1px solid color-mix(in srgb, var(--lego-ink) 26%, transparent);
+  border-radius: var(--lego-r-badge);
+}
+
+/* The Paper popover: a dark plate like the layer properties popover, over light tiles */
+.paperPopover {
+  position: fixed;
+  inset: auto;
+  z-index: 965;
+  box-sizing: border-box;
+  display: grid;
+  gap: var(--lego-gap);
+  width: 220px;
+  max-width: calc(100vw - 16px);
+  margin: 0;
+  padding: 8px;
+  border: 0;
+  border-radius: var(--lego-r-plate);
+  background: rgb(36 38 44);
+  color: var(--lego-plate-ink);
+  box-shadow: var(--lego-shadow);
+
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  &::backdrop {
+    background: transparent;
+  }
+}
+
+.popHeader {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 2px 4px;
+}
+
+.popTitle {
+  flex: 1;
+  margin: 0;
+  color: var(--lego-plate-ink);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.popToggle {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--lego-r-popup-tile);
+  background: var(--lego-plate-raise);
+  color: var(--lego-plate-ink);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+
+  &:hover {
+    background: rgb(255 255 255 / 0.16);
+  }
+
+  &[aria-pressed='true'] {
+    background: var(--lego-accent);
+    color: #ffffff;
+  }
+}
+
+/* Title of the Favorites section above the blend mode list */
+.sectionLabel {
+  margin: 6px 6px 2px;
+  color: var(--lego-plate-quiet);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* Favourite star at the end of a blend mode's row */
+.starBtn {
+  width: 26px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--lego-r-popup-tile);
+  background: transparent;
+  color: var(--lego-plate-quiet);
+  font-size: 13px;
+  cursor: pointer;
+
+  &:hover {
+    background: rgb(255 255 255 / 0.08);
+  }
+
+  &[aria-pressed='true'] {
+    color: #f2c94c;
+  }
+}
+
 @container (max-width: 76px) {
+  .paperBtn {
+    min-height: 24px;
+    padding: 3px 4px;
+    gap: 3px;
+    font-size: 10px;
+  }
+
+  .paperChip {
+    width: 12px;
+    height: 12px;
+  }
+
   .refBadge {
     font-size: 8.5px;
     line-height: 1;

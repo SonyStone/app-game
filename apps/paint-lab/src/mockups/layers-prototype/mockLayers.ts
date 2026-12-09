@@ -1,24 +1,31 @@
 import {
   findNode,
-  psdBlendModes,
-  type LayerLockKind,
   type LayerNode,
   type LayerProperties,
   type LayersModel,
-  type PaperState,
-  type PsdBlendMode,
   type ReorderZone
 } from '@app-game/paint/lego/layers-strip';
 import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSignal';
 import { clamp } from '@app-game/paint/shared/numbers';
 import { createMemo } from 'solid-js';
-import { defaultBlendIf } from './layerExtras';
+import {
+  defaultBlendIf,
+  isPsdBlendMode,
+  psdBlendModes,
+  type LayerLockKind,
+  type LayerLocks,
+  type PaperState,
+  type PrototypeFields,
+  type PsdBlendMode
+} from './layerExtras';
 
-type MockLayerNode = Omit<LayerNode, 'blendIf' | 'children'> & {
-  adjustment?: 'curves' | 'levels' | 'hue-sat';
-  blendIf: NonNullable<LayerNode['blendIf']>;
-  children?: readonly MockLayerNode[];
-};
+type MockLayerNode = Omit<LayerNode, 'blend' | 'locks' | 'children'> &
+  Omit<PrototypeFields, 'blendIf'> & {
+    blend: PsdBlendMode;
+    adjustment?: 'curves' | 'levels' | 'hue-sat';
+    blendIf: NonNullable<PrototypeFields['blendIf']>;
+    children?: readonly MockLayerNode[];
+  };
 
 type PrototypeSnapshot = {
   layers: MockLayerNode[];
@@ -602,7 +609,10 @@ export type MockLayersService = ReturnType<typeof createMockLayers>;
 
 /** The layer properties `MockLayersService.update` changes; `locks` merges into the current ones. */
 export type LayerPatch = Partial<
-  Pick<LayerNode, 'name' | 'visible' | 'blend' | 'opacity' | 'fill' | 'clipping' | 'reference' | 'colorTag' | 'blendIf'>
+  Pick<
+    MockLayerNode,
+    'name' | 'visible' | 'blend' | 'opacity' | 'fill' | 'clipping' | 'reference' | 'colorTag' | 'blendIf'
+  >
 > & {
   locks?: Partial<Record<LayerLockKind, boolean>>;
 };
@@ -642,15 +652,12 @@ export function prototypeLayersModel(mock: MockLayersService): LayersModel {
     },
     mergeDown: (id) => mock.mergeDown(id),
     reorder: mock.reorder,
-    clear: (id) => mock.clear(id),
-    favoriteBlends: { modes: mock.favoriteBlends, toggle: mock.toggleFavoriteBlend },
     selection: {
       ids: mock.selectedIds,
       toggle: mock.toggleSelect,
       clear: mock.clearSelection,
       delete: (ids) => mock.delete(ids)
     },
-    solo: { id: mock.soloId, toggle: mock.toggleSolo },
     groups: {
       stack: mock.groupStack,
       expandedIds: mock.expandedIds,
@@ -677,9 +684,7 @@ export function prototypeLayersModel(mock: MockLayersService): LayersModel {
       remove: (id) => mock.deleteMask(id),
       toggleOverlay: mock.toggleRubylith,
       setBrush: mock.setMaskBrush
-    },
-    paper: { state: mock.paper, set: mock.setPaper },
-    localUndo: { canUndo: mock.canUndo, undo: mock.undo }
+    }
   };
 }
 
@@ -698,7 +703,14 @@ function prototypeProperties(mock: Pick<MockLayersService, 'layers' | 'update'>,
     },
     visible: { read: () => node()?.visible ?? false, set: (visible) => mock.update(id, { visible }) },
     opacity: { read: () => node()?.opacity ?? 100, set: (opacity) => mock.update(id, { opacity }) },
-    blend: { read: () => node()?.blend ?? 'normal', set: (blend) => mock.update(id, { blend }) },
+    blend: {
+      read: () => node()?.blend ?? 'normal',
+      set(blend) {
+        if (isPsdBlendMode(blend)) {
+          mock.update(id, { blend });
+        }
+      }
+    },
     alphaLock: { read: () => !!node()?.locks?.alpha, set: (alpha) => mock.update(id, { locks: { alpha } }) },
     clipping: { read: () => !!node()?.clipping, set: (clipping) => mock.update(id, { clipping }) }
   };
@@ -758,7 +770,7 @@ function unique<T>(items: readonly T[]) {
 
 function normalizeSnapshot(snapshot: PrototypeSnapshot): PrototypeSnapshot {
   const validStack: string[] = [];
-  let current: readonly LayerNode[] = snapshot.layers;
+  let current: readonly MockLayerNode[] = snapshot.layers;
   for (const id of snapshot.groupStack) {
     const found = current.find((node) => node.id === id && node.type === 'group');
     if (!found) {
@@ -884,7 +896,7 @@ function findNodeWithParent(
 }
 
 /** All PSD lock flags initialized off for seeded and newly created mock layers. */
-function emptyLocks(): NonNullable<LayerNode['locks']> {
+function emptyLocks(): LayerLocks {
   return { alpha: false, pixels: false, position: false, all: false };
 }
 

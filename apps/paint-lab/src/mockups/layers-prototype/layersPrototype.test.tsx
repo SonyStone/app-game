@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { findNode, LayersStripPart } from '@app-game/paint/lego/layers-strip';
+import { LayersStripPart } from '@app-game/paint/lego/layers-strip';
 import { render } from '@solidjs/web';
 import { createRoot, flush } from 'solid-js';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { findPrototypeNode as findNode } from './layerExtras';
 import { LayersPrototype } from './LayersPrototype';
 import { createMockLayers, prototypeLayersModel } from './mockLayers';
 import { prototypeExtension } from './prototypeExtension';
@@ -513,6 +514,129 @@ describe('controls the prototype plugs into the layers strip', () => {
     expect(row.querySelector('[data-strip-dot]')).toBeNull();
     expect(row.textContent).toContain('Ref');
     expect(popover.isConnected).toBe(true);
+  });
+});
+
+describe('what else the prototype plugs into the strip', () => {
+  /** The prototype's narrow strip on its own mock layers, with Glow active. */
+  function mountStrip() {
+    const layers = createTestLayers();
+    layers.select('layer-glow', 'layer');
+    flush();
+    const stopLayers = dispose!;
+    const stopView = render(
+      () => (
+        <LayersStripPart
+          model={prototypeLayersModel(layers)}
+          extension={prototypeExtension(layers)}
+          wide={false}
+          interactive
+        />
+      ),
+      document.body
+    );
+    dispose = () => {
+      stopView();
+      stopLayers();
+    };
+    flush();
+    return layers;
+  }
+
+  it('opens the Paper popover beside its row, sets the tone, and hides it again when the row is pressed again', () => {
+    // jsdom has no popovers: a stand-in keeps which are open, so that their teardown can be seen.
+    const open = new WeakSet<Element>();
+    const matches = Element.prototype.matches;
+    Object.defineProperties(HTMLElement.prototype, {
+      showPopover: {
+        configurable: true,
+        value: function (this: Element) {
+          open.add(this);
+        }
+      },
+      hidePopover: {
+        configurable: true,
+        value: function (this: Element) {
+          open.delete(this);
+        }
+      }
+    });
+    Element.prototype.matches = function (this: Element, selector: string) {
+      return selector === ':popover-open' ? open.has(this) : matches.call(this, selector);
+    } as typeof matches;
+
+    try {
+      const layers = mountStrip();
+      const row = document.querySelector<HTMLButtonElement>('button[aria-label="Paper settings"]')!;
+      row.click();
+      flush();
+      const popover = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Paper settings"]')!;
+      expect(popover).not.toBeNull();
+      expect(open.has(popover)).toBe(true);
+
+      [...popover.querySelectorAll<HTMLButtonElement>('button')]
+        .find((button) => button.textContent === 'Dark')!
+        .click();
+      flush();
+      expect(layers.paper()).toMatchObject({ label: 'Dark', color: '#26282e', visible: true });
+      expect(row.textContent).toBe('Paper');
+
+      row.click();
+      flush();
+      expect(document.querySelector('[role="dialog"][aria-label="Paper settings"]')).toBeNull();
+      expect(open.has(popover)).toBe(false);
+    } finally {
+      Element.prototype.matches = matches;
+      delete (HTMLElement.prototype as Partial<HTMLElement>).showPopover;
+      delete (HTMLElement.prototype as Partial<HTMLElement>).hidePopover;
+    }
+  });
+
+  it('solos a layer on a long press of its eye, marks the eye, and ends the Solo on a short press', () => {
+    vi.useFakeTimers();
+    try {
+      const layers = mountStrip();
+      const eye = document.querySelector<HTMLButtonElement>('[aria-label="Toggle visibility for Curves"]')!;
+      pointer(eye, 'pointerdown');
+      vi.advanceTimersByTime(450);
+      pointer(eye, 'pointerup');
+      eye.click();
+      flush();
+      expect(layers.soloId()).toBe('layer-curves');
+      expect(findNode(layers.layers(), 'layer-curves')!.visible).toBe(true);
+      expect(eye.hasAttribute('data-marked')).toBe(true);
+
+      eye.click();
+      flush();
+      expect(layers.soloId()).toBeUndefined();
+      expect(eye.hasAttribute('data-marked')).toBe(false);
+      expect(findNode(layers.layers(), 'layer-curves')!.visible).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stars blend modes as favourites, lists them in a section of their own, and clears a layer from the popover', () => {
+    const layers = mountStrip();
+    document.querySelector<HTMLButtonElement>('[aria-label="Layer properties for Glow"]')!.click();
+    flush();
+    const popover = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Layer properties: Glow"]')!;
+    const thumb = findNode(layers.layers(), 'layer-glow')!.thumb;
+    [...popover.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent === 'Clear')!
+      .click();
+    flush();
+    expect(findNode(layers.layers(), 'layer-glow')!.thumb).not.toBe(thumb);
+
+    popover.querySelector<HTMLButtonElement>('[aria-label="Open blend modes"]')!.click();
+    flush();
+    expect(layers.favoriteBlends()).not.toContain('color-dodge');
+    expect(popover.querySelectorAll('[aria-label="Favorite Color Dodge"]')).toHaveLength(1);
+    popover.querySelector<HTMLButtonElement>('[aria-label="Favorite Color Dodge"]')!.click();
+    flush();
+    expect(layers.favoriteBlends()).toContain('color-dodge');
+    expect(popover.querySelectorAll('[aria-label="Favorite Color Dodge"]')).toHaveLength(2);
+    expect(popover.querySelectorAll('[role="option"]').length).toBeGreaterThanOrEqual(28);
   });
 });
 

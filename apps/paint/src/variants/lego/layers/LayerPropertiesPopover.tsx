@@ -1,18 +1,16 @@
 import { createEventListener } from '@solid-primitives/event-listener';
+import type { JSX } from '@solidjs/web';
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js';
-import { SketchIcon } from '../../../shared/ui/SketchIcon';
+import { SketchIcon, type SketchIconName } from '../../../shared/ui/SketchIcon';
 import { besideRect } from '../board';
 import { createPressFollower } from './createPressFollower';
 import type { LayersStripExtension } from './layersExtension';
 import {
   blendModeGroups,
   blendModeInfo,
-  paperPresets,
   type LayerField,
-  type LayerLockKind,
   type LayerNode,
-  type LayersModel,
-  type PsdBlendMode
+  type LayersModel
 } from './layersModel';
 import styles from './LayersStrip.module.css';
 
@@ -26,7 +24,7 @@ type PopoverPage = string;
  * plugs in through `extension`). Follows selection across tiles without closing-and-reopening flicker.
  *
  * Shows only what `model` and `extension` offer (see `LayersModel` and `LayersStripExtension`): the model's blend
- * modes, alpha lock, clipping, masks, groups and clearing, and the host's pages and sliders. A folder of a model whose folders only blend (`groups.blendOnly`) shows
+ * modes, alpha lock, clipping, masks and groups, and the host's pages, sliders, actions and blend list additions. A folder of a model whose folders only blend (`groups.blendOnly`) shows
  * its name, blend mode (Pass Through first) and opacity, visibility in place of the layer toggles, and Dup, Group,
  * Ungroup and Delete. A name is committed on Enter or blur and a slider on release, so each edit is one change of the
  * model. Duplicate, Group, Merge and Delete wait for `model.ready()`.
@@ -169,13 +167,13 @@ export function LayerPropertiesPopover(props: {
     }
   };
 
-  const modeLabel = () => blendModeInfo(fields().blend.read()).label;
+  const modeLabel = () => blendModeInfo(capabilities().blendModes, fields().blend.read()).label;
   /** A folder that blends but has no locks, clipping, mask or merging of its own; see `groups.blendOnly`. */
   const blendOnly = () => layer().type === 'group' && !!model().groups?.blendOnly;
   const isActiveMask = () => model().activeId() === layer().id && model().masks?.target() === 'mask';
   const availableModes = () =>
     capabilities().blendModes.filter((mode) => (layer().type === 'group' ? true : !mode.groupOnly));
-  const hasLock = (kind: LayerLockKind) => capabilities().locks.includes(kind);
+  const hasLock = (kind: string) => capabilities().locks.includes(kind);
   const hasQuickToggles = () => hasLock('alpha') || capabilities().clipping || !!model().masks;
   const pages = () => props.extension?.pages ?? [];
   const hasNavigation = () => pages().length > 0;
@@ -380,14 +378,7 @@ export function LayerPropertiesPopover(props: {
                 </button>
               )}
             </Show>
-            <Show when={model().clear}>
-              {(clear) => (
-                <button type="button" class={styles.actionTile} onClick={() => clear()(layer().id)}>
-                  <SketchIcon name="erase" size={16} />
-                  <span>Clear</span>
-                </button>
-              )}
-            </Show>
+            {props.extension?.actions?.(layer, props.onClose)}
             <span class={styles.actionSpacer} aria-hidden="true" />
             <button
               type="button"
@@ -441,34 +432,13 @@ export function LayerPropertiesPopover(props: {
         </div>
         <div class={styles.blendingSplit}>
           <div class={styles.blendList} role="listbox" aria-label="Blend modes">
-            <Show when={model().favoriteBlends}>
-              {(favorites) => (
-                <>
-                  <p class={styles.sectionLabel}>Favorites</p>
-                  <For
-                    each={favorites()
-                      .modes()
-                      .filter((id) => availableModes().some((m) => m.id === id))}
-                  >
-                    {(modeId) => {
-                      const info = () => blendModeInfo(modeId);
-                      return (
-                        <BlendRow
-                          mode={modeId}
-                          label={info().label}
-                          selected={fields().blend.read() === modeId}
-                          favorite={true}
-                          onSelect={() => fields().blend.set(modeId)}
-                          onToggleFav={() => favorites().toggle(modeId)}
-                        />
-                      );
-                    }}
-                  </For>
-                </>
-              )}
-            </Show>
+            {props.extension?.blendListHead?.({
+              modes: availableModes,
+              selected: () => fields().blend.read(),
+              choose: (id) => fields().blend.set(id)
+            })}
 
-            <For each={blendModeGroups}>
+            <For each={blendModeGroups(availableModes())}>
               {(groupName) => {
                 const entries = () => availableModes().filter((mode) => mode.group === groupName);
                 return (
@@ -476,14 +446,14 @@ export function LayerPropertiesPopover(props: {
                     <p class={styles.sectionLabel}>{groupName}</p>
                     <For each={entries()}>
                       {(mode) => (
-                        <BlendRow
-                          mode={mode.id}
+                        <LayerBlendRow
                           label={mode.label}
+                          short={mode.short}
                           selected={fields().blend.read() === mode.id}
-                          favorite={model().favoriteBlends?.modes().includes(mode.id)}
                           onSelect={() => fields().blend.set(mode.id)}
-                          onToggleFav={model().favoriteBlends && (() => model().favoriteBlends?.toggle(mode.id))}
-                        />
+                        >
+                          {props.extension?.blendRowEnd?.(mode)}
+                        </LayerBlendRow>
                       )}
                     </For>
                   </Show>
@@ -741,121 +711,16 @@ export function LegoSlider(props: {
   );
 }
 
-/** Compact popover for choosing the pinned Paper tone and visibility in native LEGO popup style. */
-export function PaperPopover(props: {
-  anchor: Element;
-  paper: NonNullable<LayersModel['paper']>;
-  onClose: () => void;
-}) {
-  const [element, setElement] = createSignal<HTMLDivElement>();
-  const [place, setPlace] = createSignal<{ x: number; y: number }>({ x: 16, y: 16 });
-
-  createEffect(element, (popover) => {
-    if (!popover) {
-      return;
-    }
-
-    const anchorRect = props.anchor.getBoundingClientRect();
-    const view = {
-      width: Math.max(320, window.innerWidth || 1024),
-      height: Math.max(320, window.innerHeight || 768)
-    };
-    setPlace(
-      besideRect(
-        {
-          left: anchorRect.left,
-          top: anchorRect.top,
-          width: anchorRect.width || 60,
-          height: anchorRect.height || 30
-        },
-        { width: 220, height: 140 },
-        view
-      )
-    );
-
-    try {
-      if (!popover.matches(':popover-open')) {
-        popover.showPopover?.();
-      }
-    } catch {
-      // Popover unsupported in jsdom.
-    }
-
-    onCleanup(() => {
-      try {
-        if (popover.matches(':popover-open')) {
-          popover.hidePopover?.();
-        }
-      } catch {
-        // Ignore jsdom popover teardown.
-      }
-    });
-  });
-
-  createEventListener(
-    window,
-    'pointerdown',
-    (event) => {
-      const popover = element();
-      if (popover && event.target instanceof Element && !popover.contains(event.target)) {
-        props.onClose();
-      }
-    },
-    { capture: true }
-  );
-
-  const paper = () => props.paper.state();
-
-  return (
-    <div
-      ref={setElement}
-      class={styles.popover}
-      popover="manual"
-      role="dialog"
-      aria-label="Paper settings"
-      data-keeps-panel
-      style={{ left: `${place().x}px`, top: `${place().y}px`, width: '220px' }}
-      onPointerDown={(event) => event.stopPropagation()}
-    >
-      <div class={styles.popGrid}>
-        <div class={styles.subHeader}>
-          <h3 class={styles.popTitle}>Paper</h3>
-          <button
-            type="button"
-            class={styles.popBack}
-            aria-pressed={paper().visible ? 'true' : 'false'}
-            onClick={() => props.paper.set({ visible: !paper().visible })}
-          >
-            {paper().visible ? 'Visible' : 'Hidden'}
-          </button>
-        </div>
-        <div class={styles.lightToggleGrid}>
-          <For each={paperPresets}>
-            {(preset) => (
-              <button
-                type="button"
-                class={styles.lightToggleTile}
-                aria-pressed={paper().color === preset.color ? 'true' : 'false'}
-                onClick={() => props.paper.set({ color: preset.color, label: preset.label, visible: true })}
-              >
-                {preset.label}
-              </button>
-            )}
-          </For>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/** One blend mode in the Blending list, with its favourite star where the model keeps favourites. */
-function BlendRow(props: {
-  mode: PsdBlendMode;
+/**
+ * One mode in the Blending list: its name and short badge as a selectable option, and `children` after it, such as a
+ * host's favourite star. Shared with a host that lists modes of its own, as in a Favorites section.
+ */
+export function LayerBlendRow(props: {
   label: string;
+  short: string;
   selected: boolean;
-  favorite?: boolean;
   onSelect: () => void;
-  onToggleFav?: () => void;
+  children?: JSX.Element;
 }) {
   return (
     <div class={styles.blendItem}>
@@ -867,21 +732,32 @@ function BlendRow(props: {
         onClick={() => props.onSelect()}
       >
         <span>{props.label}</span>
-        <span class={styles.popMuted}>{blendModeInfo(props.mode).short}</span>
+        <span class={styles.popMuted}>{props.short}</span>
       </button>
-      <Show when={props.onToggleFav}>
-        {(toggle) => (
-          <button
-            type="button"
-            class={styles.starBtn}
-            aria-label={`Favorite ${props.label}`}
-            aria-pressed={props.favorite ? 'true' : 'false'}
-            onClick={() => toggle()()}
-          >
-            {props.favorite ? '★' : '☆'}
-          </button>
-        )}
-      </Show>
+      {props.children}
     </div>
+  );
+}
+
+/** An action tile of the popover's action row, such as Delete: an icon over a label. A host's actions use it too. */
+export function LayerActionTile(props: {
+  icon: SketchIconName;
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  /** Marks a destructive action. */
+  danger?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      class={styles.actionTile}
+      data-danger={props.danger ? '' : undefined}
+      disabled={props.disabled}
+      onClick={() => props.onClick()}
+    >
+      <SketchIcon name={props.icon} size={16} />
+      <span>{props.label}</span>
+    </button>
   );
 }
