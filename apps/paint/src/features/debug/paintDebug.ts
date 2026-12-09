@@ -1,5 +1,6 @@
 import type { Camera, ViewSize } from '@app-game/paint-core/camera';
 import type {
+  ComposedReadout,
   DebugProbe,
   DebugProbePhase,
   DebugProbeReply,
@@ -41,6 +42,11 @@ export type PaintDebugApi = {
   getLayerTileHashes(): Promise<LayerTileHashes>;
   /** Reads the primary canvas in device pixels, including paper and GPU overlays. Defaults to the whole frame. */
   readPresentedPixels(rect?: PixelRect): Promise<PixelReadout>;
+  /**
+   * Reads the composed image in backing pixels (canvas size times the render scale, which `frame` reports): the
+   * document's premultiplied 8-bit RGBA after compositing, before paper, overlays and the swapchain. Defaults to all.
+   */
+  readComposedPixels(rect?: PixelRect): Promise<ComposedReadout>;
   /** Reads premultiplied RGBA or stored mask coverage at document coordinates. Empty bounds return a 0×0 readout. */
   readLayerPixels(layerId: string, rect?: PixelRect, options?: { target?: 'pixels' | 'mask' }): Promise<PixelReadout>;
   /**
@@ -169,6 +175,9 @@ export function installPaintDebug(
     },
     async readPresentedPixels(rect) {
       return (await probe({ kind: 'presented-pixels', rect })).pixels;
+    },
+    async readComposedPixels(rect) {
+      return (await probe({ kind: 'composed-pixels', rect })).pixels;
     },
     async readLayerPixels(layerId, rect, options) {
       return (await probe({ kind: 'layer-pixels', layerId, rect, target: options?.target ?? 'pixels' })).pixels;

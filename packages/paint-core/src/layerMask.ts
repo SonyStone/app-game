@@ -120,6 +120,35 @@ export function unpackMaskTile(data: TileData): Uint8Array {
 }
 
 /**
+ * The stored coverage of pixel `index` (row-major, 0 to {@link MASK_TILE_PIXELS} − 1) of tile data `data`, without
+ * expanding the tile: what {@link maskCoverage} holds there, with the same fallbacks for a missing or lost tile.
+ */
+export function maskCoverageAt(data: TileData | undefined, outside: number, index: number): number {
+  if (data === undefined || isEmptyPackedTile(data)) {
+    return outside;
+  }
+
+  if (!(data instanceof Uint8Array)) {
+    throw new Error('Load this tile from storage before decoding it.');
+  }
+
+  if (!isMaskTile(data)) {
+    throw new Error('Invalid mask tile header.');
+  }
+
+  const kind = new DataView(data.buffer, data.byteOffset, data.byteLength).getUint32(4, true);
+  if (kind === UNIFORM && data.byteLength === UNIFORM_BYTES) {
+    return data[HEADER_BYTES]!;
+  }
+
+  if (kind === DENSE && data.byteLength === HEADER_BYTES + MASK_TILE_PIXELS) {
+    return data[HEADER_BYTES + index]!;
+  }
+
+  throw new Error('Invalid mask tile.');
+}
+
+/**
  * The stored coverage at every pixel of tile data `data` of a mask whose `outside` is `outside`: the tile's own, or
  * `outside` where it has none. A tile storage lost, which it reads as an empty RGBA tile, reads as `outside` too.
  */

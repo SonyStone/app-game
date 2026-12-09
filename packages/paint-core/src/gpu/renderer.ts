@@ -8,6 +8,7 @@ import { makeGpuResources, type KeepGpuResource } from '@app-game/solid-gpu/gpu/
 import { tgpu } from 'typegpu';
 import { TILE_SIZE, type Brush, type Dab } from '../brush';
 import type { Camera, Point, ViewSize } from '../camera';
+import type { HalfRounding } from '../layerStack';
 import type { PixelRect } from '../debugProtocol';
 import type { Layer, LayerMask, TileChange } from '../document';
 import type { ShownLayer } from '../layerTree';
@@ -16,6 +17,7 @@ import { viewLod, type OverviewStorage } from '../virtualPages';
 import { createDisplayCache } from './displayCache';
 import { createFloatingPixels, type FloatingPixels } from './floatingPixels';
 import { createStrokeClip } from './strokeClip';
+import { detectHalfRounding } from './halfRounding';
 import { createFrameComposer, renderScale } from './frameComposer';
 import { timingFeatures } from './gpuTiming';
 import type { SelectionMask, SelectionPreview } from '../selectionMask';
@@ -201,6 +203,7 @@ async function assemblePaintRenderer(
   if (!primaryContext) {
     throw rendererError(gpuError('canvas', 'The canvas could not start WebGPU.'));
   }
+  let halfRounding: Promise<HalfRounding> | undefined;
 
   const captureFrame = paintDebugEnabled && options.debugBridge;
   primaryContext.configure({
@@ -642,6 +645,35 @@ async function assemblePaintRenderer(
               data[pixel + 2] = blue;
             }
           }
+      /**
+       * Renders the primary canvas and copies its 8-bit composed image in backing pixels, as `composeStack` stores it:
+       * premultiplied, before paper and overlays. Also returns the composed image's size.
+       */
+      async readDebugComposed(layers: ShownLayer[], camera: Camera, size: ViewSize, dpr: number, rect?: PixelRect) {
+        const target = targets.get(canvas);
+        if (!captureFrame || !target) {
+          throw new Error('The primary canvas is not configured for debug frame capture.');
+        }
+
+        let readback: ReturnType<typeof encodeReadback> | undefined;
+        let frame: { width: number; height: number } | undefined;
+        try {
+          await composer.render(target, layers, camera, size, dpr, false, (_swapchain, encoder) => {
+            const composed = root.unwrap(target.view!.composed);
+            frame = { width: composed.width, height: composed.height };
+            readback = encodeReadback(composed, encoder, rect);
+          });
+          if (!readback || !frame) {
+            throw new Error('The renderer is still holding the previous frame while its overview loads.');
+          }
+
+          return { ...(await readback.read()), frame };
+        } finally {
+          readback?.destroy();
+        }
+      },
+      /** How this device rounds writes to the 16-bit float composition levels; measured once. */
+      debugHalfRounding: () => (halfRounding ??= detectHalfRounding(device)),
 
           return result;
         } finally {

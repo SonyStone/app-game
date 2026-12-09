@@ -8,16 +8,18 @@ import type {
   Rgba8
 } from './debugProtocol';
 import type { BlendMode, DocumentNode, Layer, LayerGroup } from './document';
-import { effectiveCoverage, maskCoverage, type LayerMask } from './layerMask';
-import { composeStack, quantized, type StackEvent } from './layerStack';
+import { effectiveCoverage, maskCoverageAt, type LayerMask } from './layerMask';
+import { composeStack, quantized, type HalfRounding, type StackEvent } from './layerStack';
 import { clipBases, shownLayers, type ShownLayer } from './layerTree';
-import { readTileHash } from './tileHash';
-import { unpackTile, type TileData } from './tilePixels';
+import { leafHash } from './tileHash';
+import { pixelAt, type TileData } from './tilePixels';
 
 /** What {@link inspectPixel} reads of the document; the committed state between edits. */
 export type PixelInspection = {
   nodes: readonly DocumentNode[];
   linearBlending: boolean;
+  /** How the device the document renders on rounds its 16-bit float composition levels. */
+  halfRounding: HalfRounding;
   revision: number;
   documentHash: string;
   transient: PixelTransient | null;
@@ -25,31 +27,22 @@ export type PixelInspection = {
 
 /**
  * Explains the composite at document pixel `point`: reads what every node stores there and composites the stack on the
- * CPU with `composeStack`, the compositor every CPU composite shares and that the GPU verifications compare with the
- * screen. Throws for a point that is not an integer; one beyond the safe integer range is out of bounds, not an error.
- * `read` loads a tile version from storage.
+ * CPU with `composeStack`, the compositor every CPU composite shares, storing intermediates as the screen does
+ * (`gpuStorage`) so `finalRgba` is the byte the renderer composes. Throws for a point that is not an integer (see
+ * {@link checkPixelPoint}); one beyond the safe integer range is out of bounds, not an error. `read` loads a tile
+ * version from storage.
  */
 export async function inspectPixel(
-  { nodes, linearBlending, revision, documentHash, transient }: PixelInspection,
+  { nodes, linearBlending, halfRounding, revision, documentHash, transient }: PixelInspection,
   point: { x: number; y: number },
   read: (tile: TileData) => Promise<Uint8Array>
 ): Promise<PixelProvenance> {
-  if (!Number.isFinite(point.x) || !Number.isFinite(point.y) || !Number.isInteger(point.x) || !Number.isInteger(point.y)) {
-    throw new Error('A pixel needs integer document coordinates.');
-  }
-
+  checkPixelPoint(point);
   const inBounds = Number.isSafeInteger(point.x) && Number.isSafeInteger(point.y);
   const tile = tileAt(point.x, point.y);
-  const slices = inBounds ? await readSlices(nodes, tile, read) : [];
-  const { composite, steps } = await composeSlices(slices, linearBlending);
+  const { slices, hashes } = inBounds ? await readNodes(nodes, tile, read) : { slices: [], hashes: [] };
+  const { composite, steps } = await composeSlices(slices, linearBlending, halfRounding);
   const clips = clipBases(nodes);
-  const hashes = new Map<string, { tile: string | null; mask: string | null }>();
-  if (inBounds) {
-    for (const node of nodes) {
-      hashes.set(node.id, await readHashes(node, tile, read));
-    }
-  }
-
   const byId = new Map(nodes.map((node) => [node.id, node]));
   /** Whether `node` and every folder around it are visible. */
   const shows = (node: DocumentNode | undefined): boolean => !node || (node.visible && shows(byId.get(node.parentId!)));
@@ -57,7 +50,7 @@ export async function inspectPixel(
   const layers = nodes.flatMap((node, index): PixelProvenanceLayer[] => {
     const slice = slices[index];
     return slice
-      ? [layerProvenance(node, slice, steps.get(node.id)!, clips.get(node.id), shows(node), hashes.get(node.id)!)]
+      ? [layerProvenance(node, slice, steps.get(node.id)!, clips.get(node.id), shows(node), hashes[index]!)]
       : [];
   });
   return {
@@ -72,7 +65,7 @@ export async function inspectPixel(
     repro: {
       format: 'paint-pixel-repro',
       version: 1,
-      document: { extent: 'unbounded', tileSize: TILE_SIZE, linearBlending },
+      document: { extent: 'unbounded', tileSize: TILE_SIZE, linearBlending, halfRounding },
       point: { x: point.x, y: point.y },
       tile,
       layers: slices,
@@ -82,11 +75,24 @@ export async function inspectPixel(
 }
 
 /**
+ * Throws unless `point` has integer coordinates; one beyond the safe integer range is out of bounds for
+ * {@link inspectPixel}, not an error. Callers check before doing any work for the probe.
+ */
+export function checkPixelPoint(point: { x: number; y: number }) {
+  if (!Number.isFinite(point.x) || !Number.isFinite(point.y) || !Number.isInteger(point.x) || !Number.isInteger(point.y)) {
+    throw new Error('A pixel needs integer document coordinates.');
+  }
+}
+
+/**
  * Composites a {@link PixelRepro} again, with the same compositor, and returns the pixel it gives: `finalRgba` of the
  * probe that made it. Shows what a bug report's stack does without the document it came from.
  */
 export async function replayPixelRepro(repro: PixelRepro): Promise<Rgba8> {
-  return rgba8((await composeSlices(repro.layers, repro.document.linearBlending)).composite);
+  return rgba8(
+    (await composeSlices(repro.layers, repro.document.linearBlending, repro.document.halfRounding ?? 'nearest-even'))
+      .composite
+  );
 }
 
 /** A node's tile coordinates for the pixel and its offset in the tile. */
@@ -96,20 +102,27 @@ function tileAt(x: number, y: number) {
   return { tx, ty, lx: x - tx * TILE_SIZE, ly: y - ty * TILE_SIZE };
 }
 
-/** What each node stores at the pixel; a node with no tile there reads as transparent or as its mask's outside. */
-async function readSlices(
+/** What a node's tiles at the pixel hash to, as `getLayerTileHashes` reports them; null for an implicit tile. */
+type NodeHashes = { tile: string | null; mask: string | null };
+
+/**
+ * What each node stores at the pixel and what its tiles hash to; a node with no tile there reads as transparent or as
+ * its mask's outside. Reads each plane's tile once and takes the pixel out of it without expanding the tile.
+ */
+async function readNodes(
   nodes: readonly DocumentNode[],
   { tx, ty, lx, ly }: PixelProvenance['tile'],
   read: (tile: TileData) => Promise<Uint8Array>
-): Promise<PixelReproLayer[]> {
+) {
   const key = `${tx},${ty}`;
   const offset = ly * TILE_SIZE + lx;
   const slices: PixelReproLayer[] = [];
+  const hashes: NodeHashes[] = [];
   for (const node of nodes) {
     const data = node.kind === 'group' ? undefined : node.tiles.get(key);
-    const pixels = data && unpackTile(await read(data));
+    const bytes = data && (await read(data));
     const maskData = node.mask?.tiles.get(key);
-    const coverage = node.mask && maskCoverage(maskData && (await read(maskData)), node.mask.outside);
+    const maskBytes = maskData && (await read(maskData));
     slices.push({
       id: node.id,
       parentId: node.parentId ?? null,
@@ -120,8 +133,8 @@ async function readSlices(
       blendMode: node.blend,
       clipping: !!node.clipping,
       alphaLock: node.kind !== 'group' && !!node.alphaLock,
-      rgba: node.kind === 'group' ? null : pixels ? [...pixels.subarray(offset * 4, offset * 4 + 4)] as Rgba8 : [0, 0, 0, 0],
-      hasTile: !!pixels,
+      rgba: node.kind === 'group' ? null : bytes ? (pixelAt(bytes, offset) as Rgba8) : [0, 0, 0, 0],
+      hasTile: !!bytes,
       mask: node.mask
         ? {
             id: node.mask.id,
@@ -129,24 +142,17 @@ async function readSlices(
             linked: node.mask.linked,
             inverted: node.mask.inverted,
             outside: node.mask.outside,
-            coverage: coverage![offset]!
+            coverage: maskCoverageAt(maskBytes, node.mask.outside, offset)
           }
         : null
     });
+    hashes.push({
+      tile: data && bytes ? leafHash(data, bytes) : null,
+      mask: node.mask && maskData && maskBytes ? leafHash(maskData, maskBytes, node.mask.outside) : null
+    });
   }
 
-  return slices;
-}
-
-/** The tile hashes of a node's pixels and mask at the pixel's tile. */
-async function readHashes(node: DocumentNode, { tx, ty }: PixelProvenance['tile'], read: (tile: TileData) => Promise<Uint8Array>) {
-  const key = `${tx},${ty}`;
-  const data = node.kind === 'group' ? undefined : node.tiles.get(key);
-  const maskData = node.mask?.tiles.get(key);
-  return {
-    tile: data ? await readTileHash(data, undefined, read) : null,
-    mask: node.mask && maskData ? await readTileHash(maskData, node.mask.outside, read) : null
-  };
+  return { slices, hashes };
 }
 
 /** The result of one node's step, as `composeStack` traced it; absent for a node the compositor never visited. */
@@ -156,7 +162,7 @@ type Step = { effective: Float32Array; image: Float32Array; drawn: boolean };
  * Composites the one-pixel stack `slices` and records each node's step. Rebuilds the nodes without tiles and serves the
  * stored values from the slices, so a probe and a replay run the same code on the same facts.
  */
-async function composeSlices(slices: readonly PixelReproLayer[], linear: boolean) {
+async function composeSlices(slices: readonly PixelReproLayer[], linear: boolean, halfRounding: HalfRounding) {
   const nodes = slices.map(sliceNode);
   const values = new Map(slices.map((slice) => [slice.id, slice]));
   const coverage = new Map(slices.flatMap(({ mask }) => (mask ? [[mask.id, mask.coverage] as const] : [])));
@@ -171,7 +177,8 @@ async function composeSlices(slices: readonly PixelReproLayer[], linear: boolean
     linear,
     undefined,
     (mask) => Uint8Array.of(coverage.get(mask.id)!),
-    (event) => events.push(event)
+    (event) => events.push(event),
+    { gpuStorage: { halfRounding } }
   );
   return { composite, steps: levelSteps(nodes, events) };
 }
@@ -261,7 +268,7 @@ function layerProvenance(
   step: Step,
   base: DocumentNode | undefined,
   shown: boolean,
-  hashes: { tile: string | null; mask: string | null }
+  hashes: NodeHashes
 ): PixelProvenanceLayer {
   return {
     layerId: node.id,

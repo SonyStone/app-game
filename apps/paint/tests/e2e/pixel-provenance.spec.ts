@@ -5,28 +5,51 @@ import { expect, test } from './support/fixtures';
 const paper = [0.98, 0.974, 0.957].map((channel) => channel * 255);
 
 for (const mode of ['worker', 'main'] as const) {
-  test(`inspectPixel explains the exact pixel the canvas presents, in ${mode}`, async ({ paint }) => {
+  test(`inspectPixel explains the exact composed pixel the canvas presents, in ${mode}`, async ({ paint }) => {
     const { page } = paint;
     const initial = await paint.goto(mode);
     expect(initial.camera).toMatchObject({ angle: 0, mirrored: false });
     const base = initial.activeId;
 
+    // Draw around the middle of the view at 100%, so the pixels sampled below stay in view once it is magnified.
+    await dispatch(paint, 'camera.reset');
+    const { canvas } = await paint.waitSettled();
+    const [cx, cy] = [Math.round(canvas.width / 2), Math.round(canvas.height / 2)];
     await dispatch(paint, 'color.set', { color: '#d03030' });
-    await stroke(paint, [{ x: 360, y: 400 }, { x: 440, y: 405 }, { x: 520, y: 400 }, { x: 600, y: 395 }]);
+    await stroke(paint, [{ x: cx - 36, y: cy }, { x: cx - 12, y: cy + 4 }, { x: cx + 12, y: cy }, { x: cx + 36, y: cy - 4 }]);
     await dispatch(paint, 'layer.add');
     await dispatch(paint, 'layer.setBlend', { blend: 'multiply' });
     await dispatch(paint, 'layer.setOpacity', { opacity: 0.7 });
     await dispatch(paint, 'color.set', { color: '#3070e0' });
-    await stroke(paint, [{ x: 440, y: 380 }, { x: 480, y: 410 }, { x: 520, y: 430 }]);
+    await stroke(paint, [{ x: cx - 12, y: cy - 16 }, { x: cx, y: cy - 2 }, { x: cx + 12, y: cy + 10 }]);
     const state = await paint.waitSettled();
     const [, top] = state.layers.map(({ id }) => id);
     expect(state.layers.map(({ blend }) => blend)).toEqual(['normal', 'multiply']);
 
     // Sample along the second stroke's path: where it covers the first stroke, only it, and the edge of its brush.
-    const probes = [{ x: 480, y: 410 }, { x: 440, y: 380 }, { x: 600, y: 395 }, { x: 481, y: 417 }, { x: 600, y: 600 }];
+    const probes = [
+      { x: cx, y: cy - 2 }, { x: cx - 12, y: cy - 16 }, { x: cx + 36, y: cy - 4 }, { x: cx + 1, y: cy + 4 }, { x: cx + 40, y: cy + 30 }
+    ].map((screen) => documentPixel(state, screen));
+
+    // Magnify so that every document pixel covers a block of composed pixels: its center is then a flat texel of the
+    // composed image whatever the view's size, and the composed readout shows the document pixel itself.
+    await dispatch(paint, 'camera.zoomBy', { factor: 8 });
+    const magnified = await paint.waitSettled();
+    expect(magnified.camera).toMatchObject({ angle: 0, mirrored: false, zoom: 8 });
+    const dpr = await page.evaluate(() => window.devicePixelRatio);
+    const { frame } = await readComposed(paint, { x: 0, y: 0, width: 1, height: 1 });
+    // The swapchain read below uses the same coordinates, which holds while the render scale is the device ratio.
+    expect(frame.width).toBe(Math.round(magnified.canvas.width * dpr));
+    const scale = frame.width / magnified.canvas.width;
+    expect(Number.isInteger(8 * scale)).toBe(true);
+
     let blended = 0;
-    for (const screen of probes) {
-      const point = documentPixel(state, screen);
+    for (const point of probes) {
+      const device = composedPixelOf(magnified, scale, point);
+      expect(device.x).toBeGreaterThanOrEqual(0);
+      expect(device.y).toBeGreaterThanOrEqual(0);
+      expect(device.x).toBeLessThan(frame.width);
+      expect(device.y).toBeLessThan(frame.height);
       const inspected = await page.evaluate((target) => window.__paintDebug!.inspectPixel(target), point);
 
       expect(inspected).toMatchObject({ inBounds: true, revision: state.revision, transient: null });
@@ -43,16 +66,22 @@ for (const mode of ['worker', 'main'] as const) {
           ({ id, x, y }) => window.__paintDebug!.readLayerPixels(id, { x, y, width: 1, height: 1 }),
           { id: layer.layerId, ...point }
         );
-        expect([...Uint8Array.from(atob(pixels.data), (character) => character.charCodeAt(0))]).toEqual(layer.rawRgba);
+        expect(bytes(pixels.data)).toEqual(layer.rawRgba);
       }
 
-      // The presented device pixel is the composite over the paper, to the byte, as `readPresented` adds the paper.
-      const presented = await presentedPixel(paint, state, point);
+      // The renderer's composed pixel, before paper, is the probe's final color to the byte: no information is lost.
+      const { data } = await readComposed(paint, { ...device, width: 1, height: 1 });
+      expect(bytes(data), `composed pixel of ${point.x},${point.y}`).toEqual(inspected.finalRgba);
+
+      // The swapchain shows that pixel over the paper, which covers the camera and the present pass.
+      const presented = bytes((await page.evaluate((rect) => window.__paintDebug!.readPresentedPixels(rect), {
+        ...device, width: 1, height: 1
+      })).data);
       const [red, green, blue, alpha] = inspected.finalRgba;
       const expected = [red, green, blue].map((channel, index) =>
         Math.round(channel + paper[index]! * (1 - alpha / 255))
       );
-      expect(presented, `pixel ${point.x},${point.y}`).toEqual([...expected, 255]);
+      expect(presented, `presented pixel of ${point.x},${point.y}`).toEqual([...expected, 255]);
     }
 
     // The probes must include pixels of both layers blended, or the test proves nothing about the blend mode.
@@ -86,15 +115,19 @@ function documentPixel({ camera, canvas }: State, screen: { x: number; y: number
   };
 }
 
-/** The presented RGBA of the device pixel at the center of document pixel `point`. */
-async function presentedPixel({ page }: PaintPage, { camera, canvas }: State, point: { x: number; y: number }) {
-  const dpr = await page.evaluate(() => window.devicePixelRatio);
-  const device = {
-    x: Math.floor(((point.x + 0.5 - camera.x) * camera.zoom + canvas.width / 2) * dpr),
-    y: Math.floor(((point.y + 0.5 - camera.y) * camera.zoom + canvas.height / 2) * dpr)
+/** The composed image, in backing pixels; see `PaintDebugApi.readComposedPixels`. */
+function readComposed({ page }: PaintPage, rect: { x: number; y: number; width: number; height: number }) {
+  return page.evaluate((target) => window.__paintDebug!.readComposedPixels(target), rect);
+}
+
+/** The composed pixel at the center of document pixel `point` for an unrotated, unmirrored camera, `scale` pixels per CSS pixel. */
+function composedPixelOf({ camera, canvas }: State, scale: number, point: { x: number; y: number }) {
+  return {
+    x: Math.floor(((point.x + 0.5 - camera.x) * camera.zoom + canvas.width / 2) * scale),
+    y: Math.floor(((point.y + 0.5 - camera.y) * camera.zoom + canvas.height / 2) * scale)
   };
-  const readout = await page.evaluate(
-    (rect) => window.__paintDebug!.readPresentedPixels({ ...rect, width: 1, height: 1 }), device
-  );
-  return [...Uint8Array.from(atob(readout.data), (character) => character.charCodeAt(0))];
+}
+
+function bytes(base64: string) {
+  return [...Uint8Array.from(atob(base64), (character) => character.charCodeAt(0))];
 }

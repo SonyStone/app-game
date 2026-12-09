@@ -80,11 +80,11 @@ export async function verifyLayerMasks(report: (message: string) => void) {
   }
 }
 
-type Doc = ReturnType<typeof createDocument>;
-type Rgb = [number, number, number];
+export type Doc = ReturnType<typeof createDocument>;
+export type Rgb = [number, number, number];
 
 /** Builders of the compared drawings, each adding its layers above the optional backdrop. */
-const scenarios: Record<string, (doc: Doc) => void> = {
+export const scenarios: Record<string, (doc: Doc) => void> = {
   // The flat path without masks, for the rounding the two compositors differ by.
   'no masks (flat path)': (doc) => {
     addLayer(doc, null, 'Red', [220, 40, 30], (x) => x, {});
@@ -164,7 +164,7 @@ const scenarios: Record<string, (doc: Doc) => void> = {
 };
 
 /** Adds a folder at the top of folder `parent` (the root for `null`) with `patch`; returns its id. */
-function addFolder(doc: Doc, parent: string | null, patch: { blend?: GroupBlendMode; opacity?: number }) {
+export function addFolder(doc: Doc, parent: string | null, patch: { blend?: GroupBlendMode; opacity?: number }) {
   doc.changeLayer({ type: 'add-group', place: { parentId: parent, side: 'above' } });
   const id = doc.activeId;
   if (Object.keys(patch).length) {
@@ -178,7 +178,7 @@ function addFolder(doc: Doc, parent: string | null, patch: { blend?: GroupBlendM
  * Adds a raster at the top of folder `parent` (the root for `null`) whose tile 0,0 is `color` at the premultiplied
  * alpha `alpha(x, y)`, with `patch`; returns its id.
  */
-function addLayer(
+export function addLayer(
   doc: Doc,
   parent: string | null,
   name: string,
@@ -202,7 +202,7 @@ function addLayer(
 }
 
 /** Gives node `id` a mask whose tile 0,0 has stored coverage `value(x, y)`, then `patch`, over `outside`. */
-function addMask(doc: Doc, id: string, value: (x: number, y: number) => number, patch: MaskPatch = {}, outside = 255) {
+export function addMask(doc: Doc, id: string, value: (x: number, y: number) => number, patch: MaskPatch = {}, outside = 255) {
   doc.changeLayer({ type: 'add-mask', id });
   const tile = new Uint8Array(MASK_TILE_PIXELS);
   for (let y = 0; y < 256; y++) {
