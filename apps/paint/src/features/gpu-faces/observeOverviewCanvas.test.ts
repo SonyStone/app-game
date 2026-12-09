@@ -12,7 +12,7 @@ it('captures synchronously at face resolution and checks for stale pixels across
   vi.useFakeTimers();
   const { source, context } = setup();
   const receive = vi.fn();
-  const requestFrame = vi.fn();
+  const requestFrame = vi.fn(() => true);
   const size = () => ({ width: 1120, height: 1000 });
   const first = observeMainCanvas(source, receive, size, requestFrame);
   expect(requestFrame).toHaveBeenCalledOnce();
@@ -47,7 +47,7 @@ it('samples during a burst and requests one trailing present if the last frame w
   vi.useFakeTimers();
   const { source, context } = setup();
   const receive = vi.fn();
-  const requestFrame = vi.fn(() => notifyPaintCanvas(source));
+  const requestFrame = vi.fn(() => present(source));
   const observation = observeMainCanvas(source, receive, () => ({ width: 500, height: 400 }), requestFrame);
 
   for (let index = 0; index < 16; index++) {
@@ -78,7 +78,7 @@ it('coalesces idle resizes and captures at the latest live size', () => {
   vi.useFakeTimers();
   const { source, context } = setup();
   const size = { width: 600, height: 400 };
-  const requestFrame = vi.fn(() => notifyPaintCanvas(source));
+  const requestFrame = vi.fn(() => present(source));
   const observation = observeMainCanvas(source, vi.fn(), () => size, requestFrame);
   expect(context.drawImage).toHaveBeenLastCalledWith(source, 0, 0, 600, 400);
 
@@ -102,7 +102,7 @@ it('warns once for repeated sampling failures on a canvas, including after reatt
   context.drawImage.mockImplementation(() => { throw error; });
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   const receive = vi.fn();
-  const requestFrame = () => notifyPaintCanvas(source);
+  const requestFrame = () => present(source);
   observeMainCanvas(source, receive, size, requestFrame).stop();
   vi.advanceTimersByTime(Math.ceil(overviewInterval));
   const observation = observeMainCanvas(source, receive, size, requestFrame);
@@ -111,6 +111,41 @@ it('warns once for repeated sampling failures on a canvas, including after reatt
   expect(receive).not.toHaveBeenCalled();
   observation.stop();
 });
+
+it('asks again after the engine drops a frame request, and retries a failed capture only once', () => {
+  vi.useFakeTimers();
+  const { source, context } = setup();
+  let switching = true;
+  const requestFrame = vi.fn(() => (switching ? false : present(source)));
+  const receive = vi.fn();
+  const observation = observeMainCanvas(source, receive, () => ({ width: 500, height: 400 }), requestFrame);
+  expect(requestFrame).toHaveBeenCalledOnce();
+  expect(context.drawImage).not.toHaveBeenCalled();
+
+  vi.advanceTimersByTime(Math.ceil(overviewInterval));
+  expect(requestFrame).toHaveBeenCalledTimes(2);
+  switching = false;
+  vi.advanceTimersByTime(Math.ceil(overviewInterval));
+  expect(requestFrame).toHaveBeenCalledTimes(3);
+  expect(receive).toHaveBeenCalledOnce();
+
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  context.drawImage.mockImplementation(() => {
+    throw new Error('copy failed');
+  });
+  vi.advanceTimersByTime(Math.ceil(overviewInterval));
+  notifyPaintCanvas(source);
+  vi.runAllTimers();
+  expect(requestFrame).toHaveBeenCalledTimes(4);
+  expect(vi.getTimerCount()).toBe(0);
+  observation.stop();
+});
+
+/** Stands in for the engine: presents the canvas and accepts the request. */
+function present(source: HTMLCanvasElement) {
+  notifyPaintCanvas(source);
+  return true;
+}
 
 function setup() {
   const source = document.createElement('canvas');
