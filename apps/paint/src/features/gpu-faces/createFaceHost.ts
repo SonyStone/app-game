@@ -4,6 +4,7 @@ import { createEffect, createMemo, createRoot, untrack, type Accessor } from 'so
 import type { FaceMode } from '../developer/createDeveloperSettings';
 import type { Face, FaceRecipe } from './defineFaceRecipe';
 import { faceRecipes } from './faceRecipes';
+import { overviewInterval } from './observeOverviewCanvas';
 
 /** The faces sharing a canvas and a key that changes when their geometry or recipe inputs change. */
 export type FaceLayout = {
@@ -18,8 +19,12 @@ export type FaceLayout = {
 export function createFaceHost(options: {
   mode: Accessor<FaceMode>;
   source: Accessor<HTMLCanvasElement | undefined>;
-  /** Supplies the worker's displayed canvas or a stable main-thread snapshot. Returns a disposer. */
-  observeSource: (canvas: HTMLCanvasElement, receive: (frame: HTMLCanvasElement) => void) => () => void;
+  /** Supplies the worker canvas or a stable main-thread snapshot sized to the live faces' backing pixels. */
+  observeSource: (
+    canvas: HTMLCanvasElement,
+    receive: (frame: HTMLCanvasElement) => void,
+    sampleSize: () => { width: number; height: number }
+  ) => { stop: () => void; resize?: () => void };
   recipes?: readonly FaceRecipe[];
 }) {
   let layouts: ReadonlyMap<HTMLElement, FaceLayout> = new Map();
@@ -81,7 +86,7 @@ function createPresentation(gpu: GpuRoot, { observeSource, recipes = faceRecipes
   const targets = new Map<HTMLElement, Target>();
   const image = createOverviewImage(device);
   let pendingDraw: { deadline: number; cancel: () => void } | undefined;
-  let stopObserving: (() => void) | undefined;
+  let observation: ReturnType<typeof observeSource> | undefined;
   let source: HTMLCanvasElement | undefined;
   let sampleSource: HTMLCanvasElement | undefined;
   let sampleSize = { width: 0, height: 0 };
@@ -216,23 +221,25 @@ function createPresentation(gpu: GpuRoot, { observeSource, recipes = faceRecipes
 
     sampleSize = { width, height };
     if (width > 0) {
+      observation?.resize?.();
       observeCurrentSource();
       requestSample();
     } else {
+      stopSource();
+      sampleSource = undefined;
       samplePending = false;
       nextSample = 0;
       image.destroy();
     }
   }
 
-  // Keep the observer during occlusion so the cache can pick up strokes made while a face is covered.
   function observeCurrentSource() {
-    if (!stopObserving && source && sampleSize.width > 0) {
+    if (!observation && source && sampleSize.width > 0) {
       try {
-        stopObserving = observeSource(source, (frame) => {
+        observation = observeSource(source, (frame) => {
           sampleSource = frame;
           requestSample();
-        });
+        }, () => sampleSize);
       } catch (error) {
         reportError(error);
       }
@@ -240,9 +247,9 @@ function createPresentation(gpu: GpuRoot, { observeSource, recipes = faceRecipes
   }
 
   function stopSource() {
-    const stop = stopObserving;
-    stopObserving = undefined;
-    stop?.();
+    const previous = observation;
+    observation = undefined;
+    previous?.stop();
   }
 
   function requestSample() {
@@ -500,6 +507,3 @@ function createOverviewImage(device: GPUDevice) {
     texture = view = context = snapshot = undefined;
   }
 }
-
-/** Limit cross-device copies to 15 per second, only while at least one overview is visible. */
-const overviewInterval = 1000 / 15;

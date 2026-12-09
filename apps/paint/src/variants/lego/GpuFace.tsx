@@ -63,12 +63,12 @@ export function createFaceBoard(session: Pick<PaintSession, 'canvas' | 'size' | 
   const host = createFaceHost({
     mode,
     source: session.canvas,
-    observeSource(canvas, receive) {
+    observeSource(canvas, receive, size) {
       return untrack(session.engine.mode) === 'main'
-        ? observeMainCanvas(canvas, receive, () => untrack(() => {
+        ? observeMainCanvas(canvas, receive, size, () => untrack(() => {
           session.engine.send({ type: 'view', camera: session.camera.current(), size: session.size(), dpr: devicePixelRatio });
         }))
-        : observeWorkerCanvas(canvas, receive);
+        : { stop: observeWorkerCanvas(canvas, receive) };
     }
   });
   const faces = new Set<Anchor>();
@@ -247,7 +247,11 @@ function measureBoard(board: HTMLElement) {
   return { frame: board.getBoundingClientRect(), stack };
 }
 
-/** An overlap with anything above the anchor's plate falls back to the DOM face and its native stacking. */
+/**
+ * An overlap with a higher plate or board chrome falls back to the DOM face and its native stacking.
+ * The stack measures only direct children of `.board`. The `.selection` box already masks the selected face,
+ * so nested plate chrome such as the `.corner` resize handle can use native DOM stacking.
+ */
 function isCovered(stack: ReturnType<typeof measureBoard>['stack'], anchor: HTMLElement, rect: DOMRect) {
   const plate = anchor.closest(plateSelector);
   const layer = plate && stack.get(plate);

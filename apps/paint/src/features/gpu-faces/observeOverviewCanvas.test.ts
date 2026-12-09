@@ -1,42 +1,122 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
 import { notifyPaintCanvas } from '../engine/paintCanvasUpdates';
-import { observeMainCanvas } from './observeOverviewCanvas';
+import { observeMainCanvas, overviewInterval } from './observeOverviewCanvas';
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
-it('captures synchronously at bounded size and replays the cached sample across remounts', () => {
-  const source = document.createElement('canvas');
-  source.width = 1600;
-  source.height = 800;
-  const context = { drawImage: vi.fn(), globalCompositeOperation: 'source-over' };
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as unknown as GPUCanvasContext);
+it('captures synchronously at face resolution and checks for stale pixels across remounts', () => {
+  vi.useFakeTimers();
+  const { source, context } = setup();
   const receive = vi.fn();
   const requestFrame = vi.fn();
-  const stop = observeMainCanvas(source, receive, requestFrame);
+  const size = () => ({ width: 1120, height: 1000 });
+  const first = observeMainCanvas(source, receive, size, requestFrame);
   expect(requestFrame).toHaveBeenCalledOnce();
   expect(context.drawImage).not.toHaveBeenCalled();
 
   notifyPaintCanvas(source);
   const [sample] = receive.mock.lastCall!;
-  expect(sample).toMatchObject({ width: 320, height: 160 });
+  expect(sample).toMatchObject({ width: 1120, height: 800 });
   expect(context.globalCompositeOperation).toBe('copy');
-  expect(context.drawImage).toHaveBeenCalledWith(source, 0, 0, 320, 160);
+  expect(context.drawImage).toHaveBeenCalledWith(source, 0, 0, 1120, 800);
   expect(context.drawImage.mock.invocationCallOrder[0]).toBeLessThan(receive.mock.invocationCallOrder[0]!);
-  stop();
+  first.stop();
 
-  const remount = observeMainCanvas(source, receive, requestFrame);
+  const remount = observeMainCanvas(source, receive, size, requestFrame);
   expect(receive.mock.lastCall?.[0]).toBe(sample);
   expect(context.drawImage).toHaveBeenCalledOnce();
   expect(requestFrame).toHaveBeenCalledOnce();
-  remount();
+  remount.stop();
 
+  vi.advanceTimersByTime(Math.ceil(overviewInterval));
   notifyPaintCanvas(source);
-  const resume = observeMainCanvas(source, receive, requestFrame);
+  const resume = observeMainCanvas(source, receive, size, requestFrame);
   expect(receive.mock.lastCall?.[0]).toBe(sample);
   expect(context.drawImage).toHaveBeenCalledOnce();
   expect(requestFrame).toHaveBeenCalledTimes(2);
   notifyPaintCanvas(source);
   expect(context.drawImage).toHaveBeenCalledTimes(2);
-  resume();
+  resume.stop();
 });
+
+it('samples during a burst and requests one trailing present if the last frame was skipped', () => {
+  vi.useFakeTimers();
+  const { source, context } = setup();
+  const receive = vi.fn();
+  const requestFrame = vi.fn(() => notifyPaintCanvas(source));
+  const observation = observeMainCanvas(source, receive, () => ({ width: 500, height: 400 }), requestFrame);
+
+  for (let index = 0; index < 16; index++) {
+    vi.advanceTimersByTime(16);
+    notifyPaintCanvas(source);
+  }
+
+  expect(context.drawImage).toHaveBeenCalledTimes(4);
+  expect(receive).toHaveBeenCalledTimes(4);
+  expect(requestFrame).toHaveBeenCalledOnce();
+  vi.advanceTimersByTime(Math.floor(overviewInterval));
+  expect(requestFrame).toHaveBeenCalledOnce();
+  vi.advanceTimersByTime(1);
+  expect(requestFrame).toHaveBeenCalledTimes(2);
+  expect(context.drawImage).toHaveBeenCalledTimes(5);
+  expect(receive).toHaveBeenCalledTimes(5);
+  expect(vi.getTimerCount()).toBe(0);
+
+  notifyPaintCanvas(source);
+  expect(vi.getTimerCount()).toBe(1);
+  observation.stop();
+  vi.runAllTimers();
+  expect(requestFrame).toHaveBeenCalledTimes(2);
+  expect(context.drawImage).toHaveBeenCalledTimes(5);
+});
+
+it('coalesces idle resizes and captures at the latest live size', () => {
+  vi.useFakeTimers();
+  const { source, context } = setup();
+  const size = { width: 600, height: 400 };
+  const requestFrame = vi.fn(() => notifyPaintCanvas(source));
+  const observation = observeMainCanvas(source, vi.fn(), () => size, requestFrame);
+  expect(context.drawImage).toHaveBeenLastCalledWith(source, 0, 0, 600, 400);
+
+  size.width = 800;
+  observation.resize?.();
+  size.width = 900;
+  size.height = 850;
+  observation.resize?.();
+  expect(requestFrame).toHaveBeenCalledOnce();
+  vi.runAllTimers();
+  expect(requestFrame).toHaveBeenCalledTimes(2);
+  expect(context.drawImage).toHaveBeenLastCalledWith(source, 0, 0, 900, 800);
+  observation.stop();
+});
+
+it('warns once for repeated sampling failures on a canvas, including after reattaching', () => {
+  vi.useFakeTimers();
+  const { source, context } = setup();
+  const size = () => ({ width: 500, height: 400 });
+  const error = new Error('copy failed');
+  context.drawImage.mockImplementation(() => { throw error; });
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const receive = vi.fn();
+  const requestFrame = () => notifyPaintCanvas(source);
+  observeMainCanvas(source, receive, size, requestFrame).stop();
+  vi.advanceTimersByTime(Math.ceil(overviewInterval));
+  const observation = observeMainCanvas(source, receive, size, requestFrame);
+  expect(context.drawImage).toHaveBeenCalledTimes(2);
+  expect(warn).toHaveBeenCalledExactlyOnceWith(expect.any(String), error);
+  expect(receive).not.toHaveBeenCalled();
+  observation.stop();
+});
+
+function setup() {
+  const source = document.createElement('canvas');
+  source.width = 1600;
+  source.height = 800;
+  const context = { drawImage: vi.fn(), globalCompositeOperation: 'source-over' };
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as unknown as GPUCanvasContext);
+  return { source, context };
+}

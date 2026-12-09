@@ -16,13 +16,23 @@ export function paintCanvasVersion(canvas: HTMLCanvasElement) {
   return canvasStates.get(canvas)?.version ?? 0;
 }
 
-/** Notifies this canvas's listeners in the submit task on main, or on a worker status message. */
+/** Notifies this canvas's listeners independently in the submit task on main, or on a worker status message. */
 export function notifyPaintCanvas(canvas: HTMLCanvasElement) {
   const state = canvasStates.get(canvas);
-  if (state) {
-    const version = ++state.version;
-    for (const listener of [...state.listeners]) {
+  if (!state) {
+    return;
+  }
+
+  const version = ++state.version;
+  if (state.listeners.size === 0) {
+    return;
+  }
+
+  for (const listener of [...state.listeners]) {
+    try {
       listener(version);
+    } catch (error) {
+      console.warn('A paint canvas update listener failed.', error);
     }
   }
 }

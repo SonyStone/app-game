@@ -1,47 +1,90 @@
+import type { ViewSize } from '@app-game/paint-core/camera';
 import { makeTimer } from '@solid-primitives/timer';
 import { observePaintCanvas, paintCanvasVersion } from '../engine/paintCanvasUpdates';
 
-/** Samples before the main canvas's swapchain expires. Replays the canvas's cache and requests one frame if stale or empty. */
+/**
+ * Samples before the main canvas's swapchain expires. Replays the cache on attach and requests a frame if stale
+ * or empty. If a burst ends on a skipped present, requests one more frame after the burst.
+ */
 export function observeMainCanvas(
   source: HTMLCanvasElement,
   receive: (frame: HTMLCanvasElement) => void,
+  size: () => ViewSize,
   requestFrame: () => void
-): () => void {
+) {
   let sample = mainSamples.get(source);
   if (!sample) {
     const canvas = document.createElement('canvas');
     const context = canvas.getContext('2d');
     if (!context) {
-      return () => {};
+      return { stop() {} };
     }
 
-    sample = { canvas, context, version: undefined };
+    sample = { canvas, context, version: undefined, nextCapture: -Infinity, warned: false };
     mainSamples.set(source, sample);
   }
 
   const cached = sample;
-  const stop = observePaintCanvas(source, (version) => {
-    if (cached.version !== version && !capture(source, cached, version)) {
-      return;
-    }
-
-    receive(cached.canvas);
-  });
+  let cancelFrameRequest: (() => void) | undefined;
+  const unsubscribe = observePaintCanvas(source, onPresent);
   if (cached.version !== undefined) {
     receive(cached.canvas);
   }
 
-  if (cached.version !== paintCanvasVersion(source)) {
-    requestFrame();
+  if (cached.version !== paintCanvasVersion(source) || needsResize()) {
+    if (performance.now() >= cached.nextCapture) {
+      requestFrame();
+    } else {
+      scheduleFrame();
+    }
   }
 
-  return stop;
+  return {
+    stop() {
+      unsubscribe();
+      cancelFrameRequest?.();
+    },
+    resize() {
+      if (needsResize()) {
+        scheduleFrame();
+      }
+    }
+  };
+
+  function onPresent(version: number) {
+    const now = performance.now();
+    if (now < cached.nextCapture) {
+      scheduleFrame();
+      return;
+    }
+
+    cancelFrameRequest?.();
+    cancelFrameRequest = undefined;
+    cached.nextCapture = now + overviewInterval;
+    if (capture(source, cached, version, sampleDimensions(source, size()))) {
+      receive(cached.canvas);
+    }
+  }
+
+  /** Wait for presents to go quiet so a natural frame can satisfy the refresh first. */
+  function scheduleFrame() {
+    cancelFrameRequest?.();
+    cancelFrameRequest = makeTimer(() => {
+      cancelFrameRequest = undefined;
+      requestFrame();
+    }, Math.ceil(overviewInterval), setTimeout);
+  }
+
+  function needsResize() {
+    const { width, height } = sampleDimensions(source, size());
+    return cached.canvas.width !== width || cached.canvas.height !== height;
+  }
 }
 
 /** Waits for the worker's placeholder canvas to publish before handing it to the throttled GPU face. */
 export function observeWorkerCanvas(canvas: HTMLCanvasElement, receive: (frame: HTMLCanvasElement) => void): () => void {
   let cancel: (() => void) | undefined;
-  const stop = observePaintCanvas(canvas, schedule);
+  const stop = observePaintCanvas(canvas, () => schedule());
   schedule();
   return () => {
     stop();
@@ -63,33 +106,45 @@ export function observeWorkerCanvas(canvas: HTMLCanvasElement, receive: (frame: 
   }
 }
 
-type MainSample = { canvas: HTMLCanvasElement; context: CanvasRenderingContext2D; version: number | undefined };
+type MainSample = {
+  canvas: HTMLCanvasElement;
+  context: CanvasRenderingContext2D;
+  version: number | undefined;
+  nextCapture: number;
+  warned: boolean;
+};
 const mainSamples = new WeakMap<HTMLCanvasElement, MainSample>();
 
-/** Bound the cost per main-thread render, independently of the overview's mounted size or display DPR. */
-const maxSampleEdge = 320;
+/** Limit overview captures and uploads to about 15 per second. */
+export const overviewInterval = 1000 / 15;
 
-function capture(source: HTMLCanvasElement, sample: MainSample, version: number) {
-  if (!source.width || !source.height) {
+function sampleDimensions(source: HTMLCanvasElement, size: ViewSize): ViewSize {
+  return { width: Math.min(size.width, source.width), height: Math.min(size.height, source.height) };
+}
+
+function capture(source: HTMLCanvasElement, sample: MainSample, version: number, { width, height }: ViewSize) {
+  if (!width || !height) {
     return false;
   }
 
   const { canvas, context } = sample;
-  const scale = Math.min(1, maxSampleEdge / Math.max(source.width, source.height));
-  const width = Math.max(1, Math.round(source.width * scale));
-  const height = Math.max(1, Math.round(source.height * scale));
-  if (canvas.width !== width || canvas.height !== height) {
-    canvas.width = width;
-    canvas.height = height;
-  }
-
   try {
+    if (canvas.width !== width || canvas.height !== height) {
+      sample.version = undefined;
+      canvas.width = width;
+      canvas.height = height;
+    }
+
     context.globalCompositeOperation = 'copy';
     context.drawImage(source, 0, 0, width, height);
     sample.version = version;
     return true;
   } catch (error) {
-    console.warn('Could not sample the displayed paint canvas.', error);
+    if (!sample.warned) {
+      sample.warned = true;
+      console.warn('Could not sample the displayed paint canvas.', error);
+    }
+
     return false;
   }
 }
