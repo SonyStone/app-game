@@ -2,6 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { PaintDebugApi } from './paintDebug';
 import { answerDevtoolsCall, connectPaintDevtools, devtoolsHostPollMs } from './devtoolsConnector';
+import { paintFrameBreadcrumbsEnabled } from './paintBreadcrumbs';
 
 class FakeSocket extends EventTarget {
   static OPEN = 1;
@@ -77,11 +78,24 @@ it('drops the socket when the debug host is removed', async () => {
   connectPaintDevtools();
   await flush();
   expect(sockets).toHaveLength(1);
+  expect(paintFrameBreadcrumbsEnabled()).toBe(false);
+  sockets[0]!.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ type: 'bridge.registered' }) }));
+  await flush();
+  expect(paintFrameBreadcrumbsEnabled()).toBe(true);
 
   delete window.__paintDebug;
   await vi.advanceTimersByTimeAsync(devtoolsHostPollMs);
   expect(sockets[0]!.readyState).toBe(FakeSocket.CLOSED);
   expect(sockets).toHaveLength(1);
+  expect(paintFrameBreadcrumbsEnabled()).toBe(false);
+  vi.stubGlobal('__paintBreadcrumbSink', vi.fn());
+  expect(paintFrameBreadcrumbsEnabled()).toBe(true);
+});
+
+it('returns a structured unavailable error when a tab has no LEGO debug host', async () => {
+  vi.stubGlobal('__paintLegoDebug', undefined);
+  const call = { type: 'bridge.call', id: 'ui', method: 'getUiState' };
+  expect(JSON.parse((await answerDevtoolsCall(undefined, call))!)).toMatchObject({ ok: false, code: 'unavailable' });
 });
 
 it('does not log a rejected handshake more than once per reconnect', async () => {

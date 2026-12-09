@@ -1,4 +1,5 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import { observePaintBreadcrumbs, type PaintBreadcrumb } from './paintBreadcrumbs';
 import { createPaintTrace } from './paintTrace';
 
 it('keeps bounded ordered traffic, abbreviates payloads and retains GPU errors separately', () => {
@@ -44,22 +45,72 @@ it('keeps bounded ordered traffic, abbreviates payloads and retains GPU errors s
     { id: 'tool.choose', source: 'debug', status: 'ok', params: { tool: 'eraser' } }
   ]);
   trace.clear();
-  expect(trace.read()).toEqual({ commands: [], events: [], operators: [], errors: [], gpuErrors: [], receipts: [] });
+  expect(trace.read()).toEqual({ commands: [], events: [], operators: [], errors: [], warnings: [], gpuErrors: [], receipts: [] });
   expect(trace.unacknowledged()).toBe(0);
 });
 
-it('deduplicates recent errors by source and message, counts repeats, and bounds details', () => {
+it('deduplicates and bounds page diagnostics in separate warning and error rings', () => {
   const trace = createPaintTrace(2);
   trace.recordPageError({ source: 'console.warn', message: 'repeat', stack: 's'.repeat(5_000) });
   trace.recordPageError({ source: 'window.error', message: 'repeat' });
   trace.recordPageError({ source: 'console.warn', message: 'repeat' });
-  const [warn, thrown] = trace.read().errors;
+  trace.recordPageError({ source: 'window.error', message: 'repeat' });
+  const { warnings: [warn], errors: [thrown] } = trace.read();
   expect(warn).toMatchObject({ source: 'console.warn', count: 2, stack: 's'.repeat(4_096) });
   expect(warn!.lastTime).toBeGreaterThanOrEqual(warn!.time);
-  expect(thrown).toMatchObject({ source: 'window.error', count: 1 });
+  expect(thrown).toMatchObject({ source: 'window.error', count: 2 });
+  expect(trace.recentErrors()).toEqual([thrown]);
 
   trace.recordPageError({ source: 'unhandledrejection', message: 'x'.repeat(3_000) });
+  trace.recordPageError({ source: 'console.error', message: 'different error' });
+  trace.recordPageError({ source: 'console.warn', message: 'another warning' });
+  trace.recordPageError({ source: 'solid-strict-read', warning: true, message: 'strict warning' });
   expect(trace.read().errors.map(({ source, message }) => [source, message])).toEqual([
-    ['window.error', 'repeat'], ['unhandledrejection', 'x'.repeat(2_048)]
+    ['unhandledrejection', 'x'.repeat(2_048)], ['console.error', 'different error']
   ]);
+  expect(trace.read().warnings.map(({ message }) => message)).toEqual(['another warning', 'strict warning']);
+});
+
+it('records a repeated storage fault in each sequence window', () => {
+  const trace = createPaintTrace(3);
+  const storageFault = { type: 'error', message: 'Checkpoint write failed', recoverable: true } as const;
+  trace.observer.event(storageFault);
+  const sequence = trace.read().errors.at(-1)!.sequence;
+
+  trace.observer.event(storageFault);
+  const errorsSince = trace.recentErrors().filter((entry) => entry.sequence > sequence);
+  expect(errorsSince).toMatchObject([{ source: 'engine', message: storageFault.message, count: 1 }]);
+  expect(trace.read().errors).toHaveLength(2);
+
+  const gpuFault = { ...storageFault, code: 'validation' } as const;
+  trace.observer.event(gpuFault);
+  trace.observer.event(gpuFault);
+  expect(trace.read().errors).toHaveLength(3);
+  expect(trace.read().gpuErrors).toEqual(trace.read().errors.slice(-2));
+  expect(trace.read().gpuErrors[0]!.sequence).toBeLessThan(trace.read().gpuErrors[1]!.sequence);
+});
+
+it('relays requests and errors immediately and coalesces frames to ten per second', () => {
+  vi.useFakeTimers();
+  const events: PaintBreadcrumb[] = [];
+  const stop = observePaintBreadcrumbs((batch) => events.push(...batch));
+  try {
+    const trace = createPaintTrace(3, true);
+    trace.observer.command({ type: 'end' });
+    trace.observer.event({ type: 'error', message: 'Engine stopped', recoverable: false });
+    expect(events.map(({ kind }) => kind)).toEqual(['request', 'error']);
+
+    for (let i = 0; i < 200; i++) {
+      trace.observer.event({ type: 'frame', renderMs: 0, queueWaitMs: 0 });
+      vi.advanceTimersByTime(5);
+    }
+
+    const frames = events.filter(({ kind }) => kind === 'frame');
+    expect(frames).toHaveLength(10);
+    expect(frames[0]!.frame).toBe(1);
+    expect(frames.at(-1)!.frame).toBe(181);
+  } finally {
+    stop();
+    vi.useRealTimers();
+  }
 });

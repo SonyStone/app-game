@@ -1,10 +1,7 @@
 /** Sources of page errors captured independently of the engine message channel. */
 export type PageErrorSource = 'console.error' | 'console.warn' | 'solid-strict-read' | 'window.error' | 'unhandledrejection';
 
-type Capture = (error: { source: PageErrorSource; message: string; stack?: string }) => void;
-const installed = new WeakMap<Window, { captures: Set<Capture>; dispose: () => void }>();
-
-/** Shares one console wrapper and one set of page listeners across overlapping debug owners. */
+/** Shares page listeners across debug owners and returns a disposer for this subscription. */
 export function capturePaintErrors(page: Window & typeof globalThis, capture: Capture) {
   const observer = installed.get(page) ?? observePage(page);
   installed.set(page, observer);
@@ -17,6 +14,26 @@ export function capturePaintErrors(page: Window & typeof globalThis, capture: Ca
     }
   };
 }
+
+/** Extracts an available stack from structured engine diagnostics or page exceptions. */
+export function stackOf(value: unknown): string | undefined {
+  try {
+    if (value && typeof value === 'object' && 'stack' in value && typeof value.stack === 'string') {
+      return value.stack;
+    }
+  } catch {
+    // A diagnostic getter may throw.
+  }
+}
+
+type Capture = (error: {
+  source: PageErrorSource;
+  message: string;
+  stack?: string;
+  warning?: true;
+  fallbackStack?: () => string | undefined;
+}) => void;
+const installed = new WeakMap<Window, { captures: Set<Capture>; dispose: () => void }>();
 
 function observePage(page: Window & typeof globalThis) {
   const captures = new Set<Capture>();
@@ -46,9 +63,15 @@ function observePage(page: Window & typeof globalThis) {
     const wrapped = (...args: unknown[]) => {
       original.apply(console, args);
       try {
-        const message = args.slice(0, 12).map((arg) => messageOf(arg).slice(0, 2_048)).join(' ');
+        const values = args.slice(0, 12);
+        const message = values.map((arg) => messageOf(arg).slice(0, 2_048)).join(' ');
         const source: PageErrorSource = message.includes('STRICT_READ_UNTRACKED') ? 'solid-strict-read' : `console.${level}`;
-        report(source, message, args.slice(0, 12).map(stackOf).find(Boolean) ?? new Error().stack);
+        const stack = values.map(stackOf).find(Boolean);
+        if (level === 'warn') {
+          report(source, message, stack, { warning: true });
+        } else {
+          report(source, message, stack, { fallbackStack: () => new Error().stack });
+        }
       } catch {
         // Diagnostics must preserve console behavior even for exotic or revoked objects.
       }
@@ -61,9 +84,9 @@ function observePage(page: Window & typeof globalThis) {
     };
   }
 
-  function report(source: PageErrorSource, message: string, stack?: string) {
+  function report(source: PageErrorSource, message: string, stack?: string, options?: Pick<Parameters<Capture>[0], 'warning' | 'fallbackStack'>) {
     for (const record of captures) {
-      record({ source, message, stack });
+      record({ source, message, stack, ...options });
     }
   }
 }
@@ -77,16 +100,5 @@ function messageOf(value: unknown): string {
     return String(value);
   } catch {
     return '[unprintable value]';
-  }
-}
-
-/** Extracts an available stack from structured engine diagnostics or page exceptions. */
-export function stackOf(value: unknown): string | undefined {
-  try {
-    if (value && typeof value === 'object' && 'stack' in value && typeof value.stack === 'string') {
-      return value.stack;
-    }
-  } catch {
-    // A diagnostic getter may throw.
   }
 }

@@ -11,6 +11,7 @@ export type PaintTrace = {
   events: PaintTraceMessage[];
   operators: PaintTraceOperator[];
   errors: PaintTraceError[];
+  warnings: PaintTraceError[];
   gpuErrors: PaintTraceError[];
   receipts: EditReceipt[];
 };
@@ -58,6 +59,7 @@ export function createPaintTrace(capacity = 500, breadcrumbs = false) {
   const events = ring<PaintTraceMessage>(capacity);
   const operators = ring<PaintTraceOperator>(capacity);
   const errors = ring<PaintTraceError>(capacity);
+  const warnings = ring<PaintTraceError>(capacity);
   const gpuErrors = ring<PaintTraceError>(capacity);
   const changes = new EventTarget();
   let sequence = 0;
@@ -167,7 +169,7 @@ export function createPaintTrace(capacity = 500, breadcrumbs = false) {
     endCount: () => ended,
     phase: () => phase,
     pendingSaves: () => pendingSaves,
-    /** Adds a console or window diagnostic to the same log as engine failures. */
+    /** Records page diagnostics, deduplicating repeats and routing console warnings to their own ring. */
     recordPageError: recordError,
     /** Most recent full telemetry event since the latest runtime initialization. */
     telemetry: () => telemetry,
@@ -178,6 +180,7 @@ export function createPaintTrace(capacity = 500, breadcrumbs = false) {
         events: events.items(),
         operators: operators.items(),
         errors: errors.items(),
+        warnings: warnings.items(),
         gpuErrors: gpuErrors.items(),
         receipts
       });
@@ -199,6 +202,7 @@ export function createPaintTrace(capacity = 500, breadcrumbs = false) {
       events.clear();
       operators.clear();
       errors.clear();
+      warnings.clear();
       gpuErrors.clear();
     }
   };
@@ -225,24 +229,31 @@ export function createPaintTrace(capacity = 500, breadcrumbs = false) {
     }
   }
 
-  function recordError(error: Omit<PaintTraceError, 'sequence' | 'time' | 'lastTime' | 'count' | 'stack'> & { stack?: string }) {
-    const { source, code } = error;
+  function recordError({
+    stack, warning, fallbackStack, ...error
+  }: Omit<PaintTraceError, 'sequence' | 'time' | 'lastTime' | 'count' | 'stack'> & {
+    stack?: string; warning?: true; fallbackStack?: () => string | undefined
+  }) {
+    const { source } = error;
     const message = error.message.slice(0, 2_048);
-    if (breadcrumbs) {
+    const isWarning = warning || source === 'console.warn';
+    if (breadcrumbs && !isWarning) {
       emitPaintBreadcrumb({ kind: 'error', generation, detail: `${source}: ${message}` });
     }
 
-    const previous = errors.items().find((entry) => entry.source === source && entry.message === message &&
-      entry.code === code && entry.background === error.background && entry.recoverable === error.recoverable);
-    if (previous) {
-      previous.count++;
-      previous.lastTime = performance.now();
-      return;
+    const log = isWarning ? warnings : errors;
+    if (source !== 'engine' && source !== 'worker' && source !== 'webgpu') {
+      const previous = log.items().find((entry) => entry.source === source && entry.message === message);
+      if (previous) {
+        previous.count++;
+        previous.lastTime = performance.now();
+        return;
+      }
     }
 
     const { sequence, time } = stamp();
-    const entry = { ...error, sequence, time, lastTime: time, count: 1, message, stack: error.stack?.slice(0, 4_096) ?? null };
-    errors.push(entry);
+    const entry = { ...error, sequence, time, lastTime: time, count: 1, message, stack: (stack ?? fallbackStack?.())?.slice(0, 4_096) ?? null };
+    log.push(entry);
     if (source === 'webgpu') {
       gpuErrors.push(entry);
     }

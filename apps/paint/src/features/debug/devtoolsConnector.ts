@@ -5,7 +5,7 @@ import {
   pixelRectFits
 } from '../../../scripts/paint-devtools/limits.mjs';
 import { paintDevtoolsSocketPath } from './devtoolsPath';
-import { observePaintBreadcrumbs, recentPaintBreadcrumbs } from './paintBreadcrumbs';
+import { observePaintBreadcrumbs, recentPaintBreadcrumbs, syncPaintFrameBreadcrumbs } from './paintBreadcrumbs';
 import type { PaintDebugApi, PaintDebugState } from './paintDebug';
 
 /**
@@ -39,8 +39,6 @@ const devtoolsMethods = [
   'dispatch'
 ] as const;
 
-type DevtoolsMethod = typeof devtoolsMethods[number];
-
 const allowedMethods = new Set<string>(devtoolsMethods);
 
 /**
@@ -64,12 +62,21 @@ export async function answerDevtoolsCall(api: PaintDebugApi | undefined, message
     return undefined;
   }
 
-  if (typeof call.method !== 'string' || !allowedMethods.has(call.method)) {
+  if (typeof call.method !== 'string' || (!allowedMethods.has(call.method) && !legoMethods.has(call.method))) {
     return result(id, false, `${typeof call.method === 'string' ? call.method : 'This method'} is not allowed.`);
   }
 
   if (call.args !== undefined && !Array.isArray(call.args)) {
     return result(id, false, 'Call arguments must be an array.');
+  }
+
+  if (legoMethods.has(call.method)) {
+    const lego = globalThis.__paintLegoDebug;
+    if (!lego) {
+      return result(id, false, 'The LEGO studio is not mounted.', 'unavailable');
+    }
+
+    return callDebugMethod(id, call.method, lego, call.args);
   }
 
   if (!api) {
@@ -84,19 +91,7 @@ export async function answerDevtoolsCall(api: PaintDebugApi | undefined, message
     }
   }
 
-  const method = call.method as DevtoolsMethod;
-  const fn = (api as unknown as Record<DevtoolsMethod, unknown>)[method];
-
-  if (typeof fn !== 'function') {
-    return result(id, false, `${method} is not available on this Paint build.`);
-  }
-
-  try {
-    const value = await (fn as (...args: unknown[]) => unknown).apply(api, call.args ?? []);
-    return result(id, true, toJson(value));
-  } catch (error) {
-    return result(id, false, errorText(error));
-  }
+  return callDebugMethod(id, call.method, api, call.args);
 }
 
 /** How often a dev page checks that `window.__paintDebug` is still installed. */
@@ -149,7 +144,7 @@ export function connectPaintDevtools() {
     stopBreadcrumbs();
     socket?.close();
     socket = undefined;
-    registered = undefined;
+    setRegistered(undefined);
   };
 
   host.paintDevtoolsConnector = { stop, sessionId };
@@ -202,7 +197,7 @@ export function connectPaintDevtools() {
         return;
       }
 
-      registered = undefined;
+      setRegistered(undefined);
       scheduleReconnect();
     });
   }
@@ -231,6 +226,11 @@ export function connectPaintDevtools() {
     }
   }
 
+  function setRegistered(socket: WebSocket | undefined) {
+    registered = socket;
+    syncPaintFrameBreadcrumbs(registered !== undefined);
+  }
+
   async function respond(opened: WebSocket, data: unknown) {
     let message: unknown;
 
@@ -246,7 +246,7 @@ export function connectPaintDevtools() {
 
     if (message && typeof message === 'object' && !Array.isArray(message) && (message as { type?: unknown }).type === 'bridge.registered') {
       attempt = 0;
-      registered = opened;
+      setRegistered(opened);
       lastAnnouncement = Date.now();
       forwardBreadcrumbs(recentPaintBreadcrumbs());
       return;
@@ -283,6 +283,7 @@ export function connectPaintDevtools() {
       return;
     }
 
+    syncPaintFrameBreadcrumbs(registered !== undefined);
     const present = window.__paintDebug != null;
 
     if (present && !linked) {
@@ -305,7 +306,7 @@ export function connectPaintDevtools() {
       unlisten();
       socket?.close();
       socket = undefined;
-      registered = undefined;
+      setRegistered(undefined);
     }
 
     if (present && Date.now() - lastAnnouncement >= 5_000) {
@@ -331,6 +332,22 @@ export function connectPaintDevtools() {
     listening = false;
     document.removeEventListener('visibilitychange', onMetadataChange);
     window.removeEventListener('focus', onMetadataChange);
+  }
+}
+
+const legoMethods = new Set(['getUiState', 'hitTest', 'act']);
+
+async function callDebugMethod(id: string, method: string, api: object, args: unknown[] = []) {
+  const fn: unknown = Reflect.get(api, method);
+  if (typeof fn !== 'function') {
+    return result(id, false, `${method} is not available on this Paint build.`);
+  }
+
+  try {
+    const value: unknown = await Reflect.apply(fn, api, args);
+    return result(id, true, toJson(value));
+  } catch (error) {
+    return result(id, false, errorText(error));
   }
 }
 
@@ -434,12 +451,12 @@ async function textData(data: unknown) {
   return String(data);
 }
 
-function result(id: string, ok: boolean, payload: unknown) {
+function result(id: string, ok: boolean, payload: unknown, code?: 'unavailable') {
   if (ok) {
     return JSON.stringify({ type: 'tab.result', id, ok: true, result: payload });
   }
 
-  return JSON.stringify({ type: 'tab.result', id, ok: false, error: payload });
+  return JSON.stringify({ type: 'tab.result', id, ok: false, error: payload, code });
 }
 
 function toJson(value: unknown): unknown {
