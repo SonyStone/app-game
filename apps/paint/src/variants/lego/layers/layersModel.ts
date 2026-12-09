@@ -75,19 +75,16 @@ export type LayersModel = {
   };
 };
 
-/** The layer properties a model keeps and the drop zones a drag may end in. */
+/**
+ * The layer properties a model keeps and the drop zones a drag may end in. What a host adds beyond them, such as Fill,
+ * Blend If, colour tags and Reference, it plugs into the strip as a `LayersStripExtension`.
+ */
 type LayersCapabilities = {
   /** The blend modes offered for layers; groups also take the `groupOnly` ones. */
   blendModes: readonly BlendModeInfo[];
   /** The lock kinds offered. */
   locks: readonly LayerLockKind[];
   clipping: boolean;
-  /** Fill opacity, which leaves layer effects at full strength. */
-  fill?: boolean;
-  blendIf?: boolean;
-  colorTags?: boolean;
-  /** Marking a layer as the reference that fills and selections read. */
-  reference?: boolean;
   /** Where a dragged tile may land: above (`before`) or below (`after`) another, into a group, clipped onto a layer. */
   dropZones: readonly ReorderZone[];
 };
@@ -155,19 +152,19 @@ export type LayerNode = {
   blend: PsdBlendMode;
   /** Opacity in percent, `0..100`. */
   opacity: number;
-  /** Fill opacity in percent, `0..100`; omitted by models without `capabilities.fill`. */
+  /** Fill opacity in percent, `0..100`; kept only by a host's extension (`LayersStripExtension`), as are the next fields. */
   fill?: number;
   clipping: boolean;
-  /** Reference layer flag for fills and selections; omitted by models without `capabilities.reference`. */
+  /** Reference layer flag for fills and selections; omitted when the host keeps none. */
   reference?: boolean;
   /** Active locks; omitted or partial when a model supports only a subset of locks. */
   locks?: Partial<LayerLocks>;
-  /** Optional color tag; omitted by models without `capabilities.colorTags`. */
+  /** Optional color tag; omitted when the host keeps none. */
   colorTag?: LayerColorTag;
   /** The layer's picture as an image URL; undefined while there is none, as before the engine has made one. */
   thumb: string | undefined;
   mask?: LayerMask;
-  /** Blend If channel ranges; omitted by models without `capabilities.blendIf`. */
+  /** Blend If channel ranges; omitted when the host keeps none. */
   blendIf?: {
     thisLayer: BlendIfRange;
     underlying: BlendIfRange;
@@ -275,23 +272,7 @@ export function blendModeInfo(mode: PsdBlendMode): BlendModeInfo {
 }
 
 /** Optional color label on a layer tile. */
-type LayerColorTag = 'none' | 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'purple' | 'gray';
-
-export const layerColorTags: readonly { id: LayerColorTag; label: string; hex: string | undefined }[] = [
-  { id: 'none', label: 'None', hex: undefined },
-  { id: 'red', label: 'Red', hex: '#ef5350' },
-  { id: 'orange', label: 'Orange', hex: '#ff9800' },
-  { id: 'yellow', label: 'Yellow', hex: '#f2c94c' },
-  { id: 'green', label: 'Green', hex: '#4caf7d' },
-  { id: 'blue', label: 'Blue', hex: '#3d7eff' },
-  { id: 'purple', label: 'Purple', hex: '#a864fd' },
-  { id: 'gray', label: 'Gray', hex: '#8e939e' }
-];
-
-/** Returns the swatch hex for `tag`, or `undefined` when omitted or `'none'`. */
-export function layerColorHex(tag: LayerColorTag | undefined) {
-  return tag ? layerColorTags.find((entry) => entry.id === tag)?.hex : undefined;
-}
+export type LayerColorTag = 'none' | 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'purple' | 'gray';
 
 /** Paper layer state pinned at the bottom of the stack. */
 export type PaperState = {
@@ -327,14 +308,6 @@ type LayerMask = {
   linked: boolean;
   inverted: boolean;
 };
-
-/** Default Blend If ranges: full 0..255 with unsplit paired handles. */
-export function defaultBlendIf(): NonNullable<LayerNode['blendIf']> {
-  return {
-    thisLayer: [0, 0, 255, 255],
-    underlying: [0, 0, 255, 255]
-  };
-}
 
 /** Finds node `id` anywhere in the layer tree. */
 export function findNode(nodes: readonly LayerNode[], id: string): LayerNode | undefined {

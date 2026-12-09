@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
+import { findNode, LayersStripPart } from '@app-game/paint/lego/layers-strip';
 import { render } from '@solidjs/web';
 import { createRoot, flush } from 'solid-js';
 import { afterEach, describe, expect, it } from 'vitest';
-import { findNode } from '@app-game/paint/lego/layers-strip';
 import { LayersPrototype } from './LayersPrototype';
-import { createMockLayers } from './mockLayers';
+import { createMockLayers, prototypeLayersModel } from './mockLayers';
+import { prototypeExtension } from './prototypeExtension';
 
 let dispose: (() => void) | undefined;
 
@@ -177,3 +178,141 @@ describe('mockLayers', () => {
     expect(undone).toBe(30);
   });
 });
+
+describe('controls the prototype plugs into the layers strip', () => {
+  /** The prototype's strip with Glow active and its properties popover open. */
+  function openGlow(wide = false) {
+    const layers = createTestLayers();
+    layers.select('layer-glow', 'layer');
+    flush();
+    const stopLayers = dispose!;
+    const stopView = render(
+      () => (
+        <LayersStripPart
+          model={prototypeLayersModel(layers)}
+          extension={prototypeExtension(layers)}
+          wide={wide}
+          interactive
+        />
+      ),
+      document.body
+    );
+    dispose = () => {
+      stopView();
+      stopLayers();
+    };
+    flush();
+    document.querySelector<HTMLButtonElement>('[aria-label="Layer properties for Glow"]')!.click();
+    flush();
+    const popover = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Layer properties: Glow"]')!;
+    return { layers, popover, glow: () => findNode(layers.layers(), 'layer-glow')! };
+  }
+
+  const click = (popover: HTMLElement, label: string) => {
+    popover.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click();
+    flush();
+  };
+  const back = (popover: HTMLElement) => {
+    [...popover.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.includes('Back'))!
+      .click();
+    flush();
+  };
+
+  it('sets Fill from a vertical slider on the Blending page, next to Opacity', () => {
+    const { popover, glow } = openGlow();
+    click(popover, 'Open blend modes');
+
+    // Every PSD mode, and the favourites once more at the top.
+    expect(popover.querySelectorAll('[role="option"]').length).toBeGreaterThanOrEqual(27);
+    const fill = popover.querySelector<HTMLElement>('[role="slider"][aria-label="Fill"]')!;
+    fill.getBoundingClientRect = () => new DOMRect(0, 0, 34, 200);
+    pointer(fill, 'pointerdown', { x: 17, y: 50 });
+    pointer(window, 'pointerup', { x: 17, y: 50 });
+    expect(glow().fill).toBe(75);
+    expect(popover.querySelector('[role="slider"][aria-label="Opacity"]')).not.toBeNull();
+  });
+
+  it('toggles the extra locks and Reference on a Locks page, shown on the row and the tile', () => {
+    const { popover, glow } = openGlow();
+    const row = popover.querySelector<HTMLButtonElement>('[aria-label="Open Locks"]')!;
+    expect(row.textContent).toContain('Off');
+    row.click();
+    flush();
+
+    const toggle = (label: string) =>
+      [...popover.querySelectorAll<HTMLButtonElement>('button')].find(
+        (button) => button.textContent?.trim() === label
+      )!;
+    toggle('Lock Pixels').click();
+    flush();
+    expect(glow().locks?.pixels).toBe(true);
+    expect(toggle('Lock Pixels').getAttribute('aria-pressed')).toBe('true');
+    toggle('Reference layer').click();
+    flush();
+    expect(glow().reference).toBe(true);
+
+    const tile = document.querySelector<HTMLElement>('[data-layer-tile="layer-glow"]')!;
+    expect(tile.textContent).toContain('Ref');
+    expect(tile.querySelector('[aria-label="Locked"]')).not.toBeNull();
+    back(popover);
+    expect(popover.querySelector('[aria-label="Open Locks"]')!.textContent).toContain('Pixels, Ref');
+  });
+
+  it('tags a layer with a colour that the tile shows as a dot, and takes it off again', () => {
+    const { popover, glow } = openGlow();
+    click(popover, 'Open Color tag');
+    click(popover, 'Tag Red');
+    expect(glow().colorTag).toBe('red');
+    const tile = document.querySelector<HTMLElement>('[data-layer-tile="layer-glow"]')!;
+    expect(tile.querySelector('[data-strip-dot]')).not.toBeNull();
+    back(popover);
+    expect(popover.querySelector('[aria-label="Open Color tag"] [class*="navColorDot"]')).not.toBeNull();
+
+    click(popover, 'Open Color tag');
+    click(popover, 'Tag None');
+    expect(glow().colorTag).toBe('none');
+    expect(tile.querySelector('[data-strip-dot]')).toBeNull();
+  });
+
+  it('splits a Blend If handle on tap and resets the ranges from the page header', () => {
+    const { popover, glow } = openGlow();
+    expect(popover.querySelector('[aria-label="Open Blend If"]')!.textContent).toContain('Default');
+    click(popover, 'Open Blend If');
+    click(popover, 'This Layer black handle');
+    const range = glow().blendIf!.thisLayer;
+    expect(range[0]).not.toBe(range[1]);
+    expect(popover.querySelector('[aria-label="This Layer black low"]')).not.toBeNull();
+    [...popover.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.trim() === 'Reset')!
+      .click();
+    flush();
+    expect(glow().blendIf!.thisLayer).toEqual([0, 0, 255, 255]);
+    back(popover);
+    expect(popover.querySelector('[aria-label="Open Blend If"]')!.textContent).toContain('Default');
+  });
+
+  it('shows the colour dot before a wide row’s name and Ref after its blend mode', () => {
+    const { popover, layers } = openGlow(true);
+    layers.update('layer-glow', { colorTag: 'blue', reference: true });
+    flush();
+    const row = document.querySelector<HTMLElement>('[data-layer-tile="layer-glow"]')!;
+    expect(row.querySelector('[class*="colorDot"]')).not.toBeNull();
+    expect(row.querySelector('[data-strip-dot]')).toBeNull();
+    expect(row.textContent).toContain('Ref');
+    expect(popover.isConnected).toBe(true);
+  });
+});
+
+function pointer(target: EventTarget, type: string, options: { x?: number; y?: number } = {}) {
+  const event = new MouseEvent(type, {
+    clientX: options.x ?? 0,
+    clientY: options.y ?? 0,
+    button: 0,
+    bubbles: true,
+    cancelable: true
+  });
+  Object.defineProperties(event, { pointerId: { value: 1 }, pointerType: { value: 'pen' } });
+  target.dispatchEvent(event);
+  flush();
+}

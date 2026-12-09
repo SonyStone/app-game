@@ -3,32 +3,29 @@ import { createEffect, createSignal, For, onCleanup, Show, untrack } from 'solid
 import { SketchIcon } from '../../../shared/ui/SketchIcon';
 import { besideRect } from '../board';
 import { createPressFollower } from './createPressFollower';
+import type { LayersStripExtension } from './layersExtension';
 import {
   blendModeGroups,
   blendModeInfo,
-  defaultBlendIf,
-  layerColorHex,
-  layerColorTags,
   paperPresets,
-  type BlendIfRange,
   type LayerLockKind,
-  type LayerLocks,
   type LayerNode,
   type LayersModel,
   type PsdBlendMode
 } from './layersModel';
 import styles from './LayersStrip.module.css';
 
-type PopoverPage = 'main' | 'blending' | 'mask' | 'locks' | 'color' | 'blendif';
+/** The popover's own pages, `main`, `blending` and `mask`, or the ID of a page the host plugs in. */
+type PopoverPage = string;
 
 /**
  * Native LEGO Paint Layer Properties popover (`popover="manual"`): a dark `.popup` plate carrying light
  * `--lego-tile` tiles, a native pointer-driven `Opacity` slider, fused toggle segments, icon actions, and
- * `.settingsRows` navigation to nested subpages (`Blending` with vertical Opacity & Fill sliders, `Mask`, `Locks`,
- * `Color tag`, and touch `Blend If`). Follows selection across tiles without closing-and-reopening flicker.
+ * `.settingsRows` navigation to nested subpages (`Blending` with a vertical Opacity slider, `Mask`, and the pages a host
+ * plugs in through `extension`). Follows selection across tiles without closing-and-reopening flicker.
  *
- * Shows only what `model` offers (see `LayersModel`): its blend modes, and fill, locks, masks, groups, clearing,
- * colour tags and Blend If where it has them. A folder of a model whose folders only blend (`groups.blendOnly`) shows
+ * Shows only what `model` and `extension` offer (see `LayersModel` and `LayersStripExtension`): the model's blend
+ * modes, alpha lock, clipping, masks, groups and clearing, and the host's pages and sliders. A folder of a model whose folders only blend (`groups.blendOnly`) shows
  * its name, blend mode (Pass Through first) and opacity, visibility in place of the layer toggles, and Dup, Group,
  * Ungroup and Delete. A name is committed on Enter or blur and a slider on release, so each edit is one change of the
  * model. Duplicate, Group, Merge and Delete wait for `model.ready()`.
@@ -37,6 +34,8 @@ export function LayerPropertiesPopover(props: {
   anchor: Element;
   layer: LayerNode;
   model: LayersModel;
+  /** The pages and Blending sliders the host adds. */
+  extension?: LayersStripExtension;
   onClose: () => void;
 }) {
   const [page, setPage] = createSignal<PopoverPage>('main');
@@ -167,10 +166,10 @@ export function LayerPropertiesPopover(props: {
   const availableModes = () =>
     capabilities().blendModes.filter((mode) => (layer().type === 'group' ? true : !mode.groupOnly));
   const hasLock = (kind: LayerLockKind) => capabilities().locks.includes(kind);
-  /** The Locks page has more than the alpha lock that the quick toggles already carry. */
-  const hasLocksPage = () => capabilities().locks.some((kind) => kind !== 'alpha') || !!capabilities().reference;
   const hasQuickToggles = () => hasLock('alpha') || capabilities().clipping || !!model().masks;
-  const hasNavigation = () => hasLocksPage() || !!capabilities().colorTags || !!capabilities().blendIf;
+  const pages = () => props.extension?.pages ?? [];
+  const hasNavigation = () => pages().length > 0;
+  const openPage = () => pages().find((candidate) => candidate.id === page());
 
   /** Adds a mask, or opens the Mask page of a node that has one; a folder has it too. Nothing without masks. */
   const maskButton = () => (
@@ -195,41 +194,6 @@ export function LayerPropertiesPopover(props: {
       )}
     </Show>
   );
-
-  const locksSummary = () => {
-    const active: string[] = [];
-    if (layer().locks?.alpha) {
-      active.push('Alpha');
-    }
-
-    if (layer().locks?.pixels) {
-      active.push('Pixels');
-    }
-
-    if (layer().locks?.position) {
-      active.push('Move');
-    }
-
-    if (layer().locks?.all) {
-      active.push('All');
-    }
-
-    if (layer().reference) {
-      active.push('Ref');
-    }
-
-    return active.length > 0 ? active.join(', ') : 'Off';
-  };
-
-  const blendIfModified = () => {
-    const range = layer().blendIf;
-    if (!range) {
-      return false;
-    }
-
-    const isDefault = (r: BlendIfRange) => r[0] === 0 && r[1] === 0 && r[2] === 255 && r[3] === 255;
-    return !isDefault(range.thisLayer) || !isDefault(range.underlying);
-  };
 
   return (
     <div
@@ -433,62 +397,31 @@ export function LayerPropertiesPopover(props: {
           {/* 6. SettingsRows-style navigation block on the dark plate */}
           <Show when={hasNavigation()}>
             <div class={styles.navList} role="group" aria-label="More layer settings">
-              <Show when={hasLocksPage()}>
-                <button type="button" class={styles.navRow} aria-label="Open Locks" onClick={() => setPage('locks')}>
-                  <span class={styles.navIcon}>
-                    <SketchIcon name="lock" size={14} />
-                  </span>
-                  <span class={styles.navLabel}>Locks</span>
-                  <span class={styles.navTrailing}>{locksSummary()}</span>
-                  <span class={styles.navChevron} aria-hidden="true">
-                    ›
-                  </span>
-                </button>
-              </Show>
-              <Show when={capabilities().colorTags}>
-                <button
-                  type="button"
-                  class={styles.navRow}
-                  aria-label="Open Color tag"
-                  onClick={() => setPage('color')}
-                >
-                  <span class={styles.navIcon}>
-                    <SketchIcon name="picker" size={14} />
-                  </span>
-                  <span class={styles.navLabel}>Color tag</span>
-                  <span class={styles.navTrailing}>
-                    <Show when={layerColorHex(layer().colorTag)} fallback="None">
-                      {(hex) => <span class={styles.navColorDot} style={{ background: hex() }} />}
-                    </Show>
-                  </span>
-                  <span class={styles.navChevron} aria-hidden="true">
-                    ›
-                  </span>
-                </button>
-              </Show>
-              <Show when={capabilities().blendIf}>
-                <button
-                  type="button"
-                  class={styles.navRow}
-                  aria-label="Open Blend If"
-                  onClick={() => setPage('blendif')}
-                >
-                  <span class={styles.navIcon}>
-                    <SketchIcon name="sliders" size={14} />
-                  </span>
-                  <span class={styles.navLabel}>Blend If</span>
-                  <span class={styles.navTrailing}>{blendIfModified() ? 'Custom' : 'Default'}</span>
-                  <span class={styles.navChevron} aria-hidden="true">
-                    ›
-                  </span>
-                </button>
-              </Show>
+              <For each={pages()}>
+                {(entry) => (
+                  <button
+                    type="button"
+                    class={styles.navRow}
+                    aria-label={`Open ${entry.title}`}
+                    onClick={() => setPage(entry.id)}
+                  >
+                    <span class={styles.navIcon}>
+                      <SketchIcon name={entry.icon} size={14} />
+                    </span>
+                    <span class={styles.navLabel}>{entry.title}</span>
+                    <span class={styles.navTrailing}>{entry.summary(layer)}</span>
+                    <span class={styles.navChevron} aria-hidden="true">
+                      ›
+                    </span>
+                  </button>
+                )}
+              </For>
             </div>
           </Show>
         </div>
       </Show>
 
-      {/* SUBPAGE: BLENDING (the model's modes on the left + vertical Opacity and, where offered, Fill on the right) */}
+      {/* SUBPAGE: BLENDING (the model's modes on the left + vertical Opacity and the host's sliders on the right) */}
       <Show when={page() === 'blending'}>
         <div class={styles.subHeader}>
           <button type="button" class={styles.popBack} onClick={() => setPage('main')}>
@@ -551,9 +484,7 @@ export function LayerPropertiesPopover(props: {
 
           <div class={styles.verticalSliders}>
             <LegoSlider label="Opacity" value={layer().opacity} vertical onChange={(opacity) => update({ opacity })} />
-            <Show when={capabilities().fill}>
-              <LegoSlider label="Fill" value={layer().fill ?? 100} vertical onChange={(fill) => update({ fill })} />
-            </Show>
+            {props.extension?.blendingSliders?.(layer)}
           </div>
         </div>
       </Show>
@@ -663,119 +594,43 @@ export function LayerPropertiesPopover(props: {
         )}
       </Show>
 
-      {/* SUBPAGE: LOCKS */}
-      <Show when={page() === 'locks'}>
-        <div class={styles.popGrid}>
-          <div class={styles.subHeader}>
-            <button type="button" class={styles.popBack} onClick={() => setPage('main')}>
-              ‹ Back
-            </button>
-            <h3 class={styles.popTitle}>Locks</h3>
+      {/* SUBPAGES the host plugs in */}
+      <Show when={openPage()}>
+        {(entry) => (
+          <div class={styles.popGrid}>
+            <div class={styles.subHeader}>
+              <button type="button" class={styles.popBack} onClick={() => setPage('main')}>
+                ‹ Back
+              </button>
+              <h3 class={styles.popTitle}>{entry().title}</h3>
+              <Show when={entry().headerAction}>
+                {(action) => (
+                  <button type="button" class={styles.popBack} onClick={() => action().run(layer())}>
+                    {action().label}
+                  </button>
+                )}
+              </Show>
+            </div>
+            {entry().body(layer)}
           </div>
-          <div class={styles.lightToggleGrid}>
-            <For each={lockToggles.filter((toggle) => hasLock(toggle.kind))}>
-              {(toggle) => (
-                <button
-                  type="button"
-                  class={styles.lightToggleTile}
-                  aria-pressed={layer().locks?.[toggle.kind] ? 'true' : 'false'}
-                  onClick={() => update({ locks: lockPatch(toggle.kind, !layer().locks?.[toggle.kind]) })}
-                >
-                  {toggle.label}
-                </button>
-              )}
-            </For>
-          </div>
-          <Show when={capabilities().reference}>
-            <button
-              type="button"
-              class={styles.lightToggleTile}
-              aria-pressed={layer().reference ? 'true' : 'false'}
-              onClick={() => update({ reference: !layer().reference })}
-            >
-              Reference layer
-            </button>
-          </Show>
-        </div>
-      </Show>
-
-      {/* SUBPAGE: COLOR TAG */}
-      <Show when={page() === 'color'}>
-        <div class={styles.popGrid}>
-          <div class={styles.subHeader}>
-            <button type="button" class={styles.popBack} onClick={() => setPage('main')}>
-              ‹ Back
-            </button>
-            <h3 class={styles.popTitle}>Color tag</h3>
-          </div>
-          <div class={styles.tagTile} role="group" aria-label="Color tag">
-            <For each={layerColorTags}>
-              {(tag) => (
-                <button
-                  type="button"
-                  class={styles.tagDot}
-                  aria-label={`Tag ${tag.label}`}
-                  aria-pressed={(layer().colorTag ?? 'none') === tag.id ? 'true' : 'false'}
-                  data-none={tag.hex === undefined ? '' : undefined}
-                  style={tag.hex ? { background: tag.hex } : undefined}
-                  onClick={() => update({ colorTag: tag.id })}
-                />
-              )}
-            </For>
-          </div>
-        </div>
-      </Show>
-
-      {/* SUBPAGE: BLEND IF */}
-      <Show when={page() === 'blendif'}>
-        <div class={styles.popGrid}>
-          <div class={styles.subHeader}>
-            <button type="button" class={styles.popBack} onClick={() => setPage('main')}>
-              ‹ Back
-            </button>
-            <h3 class={styles.popTitle}>Blend If</h3>
-            <button type="button" class={styles.popBack} onClick={() => update({ blendIf: defaultBlendIf() })}>
-              Reset
-            </button>
-          </div>
-          <p class={styles.popHint}>Tap a handle to split feathering halves; drag any handle across 0–255.</p>
-          <BlendIfScale
-            title="This Layer"
-            range={(layer().blendIf ?? defaultBlendIf()).thisLayer}
-            onChange={(thisLayer) => update({ blendIf: { ...(layer().blendIf ?? defaultBlendIf()), thisLayer } })}
-          />
-          <BlendIfScale
-            title="Underlying"
-            range={(layer().blendIf ?? defaultBlendIf()).underlying}
-            onChange={(underlying) => update({ blendIf: { ...(layer().blendIf ?? defaultBlendIf()), underlying } })}
-          />
-        </div>
+        )}
       </Show>
     </div>
   );
 }
 
-/** A `locks` patch setting the one lock `kind`. */
-function lockPatch(kind: LayerLockKind, locked: boolean) {
-  const patch: Partial<LayerLocks> = {};
-  patch[kind] = locked;
-  return patch;
-}
-
-/** The Locks page's toggles, in PSD order. */
-const lockToggles: readonly { kind: LayerLockKind; label: string }[] = [
-  { kind: 'alpha', label: 'Alpha Lock' },
-  { kind: 'pixels', label: 'Lock Pixels' },
-  { kind: 'position', label: 'Lock Position' },
-  { kind: 'all', label: 'Lock All' }
-];
-
 /**
  * Native LEGO Paint pointer slider tile (`--lego-track`, `--lego-accent` fill, white thumb, readable value chip).
- * Supports both horizontal (main page `Opacity`) and vertical (`Blending` page `Opacity` & `Fill`) orientations.
+ * Supports both horizontal (main page `Opacity`) and vertical (`Blending` page `Opacity` and the host's sliders)
+ * orientations.
  * A drag shows its value as it goes and calls `onChange` once, on release; an arrow key changes it by 5 at once.
  */
-function LegoSlider(props: { label: string; value: number; vertical?: boolean; onChange: (next: number) => void }) {
+export function LegoSlider(props: {
+  label: string;
+  value: number;
+  vertical?: boolean;
+  onChange: (next: number) => void;
+}) {
   let trackRef!: HTMLDivElement;
   /** The value under the pointer during a drag, shown instead of `value` until release. */
   const [draft, setDraft] = createSignal<number>();
@@ -1012,195 +867,6 @@ function BlendRow(props: {
           </button>
         )}
       </Show>
-    </div>
-  );
-}
-
-/**
- * Touch-friendly Blend If scale on a light LEGO tile: paired black/white handles split into feathering halves on tap
- * (replacing Photoshop's Alt-drag) and slide smoothly across `0..255`.
- */
-function BlendIfScale(props: { title: string; range: BlendIfRange; onChange: (next: BlendIfRange) => void }) {
-  /** Follows a handle's drag on the window, stopped if the popover closes mid-drag. */
-  const followPress = createPressFollower();
-  let trackRef!: HTMLDivElement;
-  const blackSplit = () => props.range[0] !== props.range[1];
-  const whiteSplit = () => props.range[2] !== props.range[3];
-
-  const startHandleDrag = (event: PointerEvent, kind: 'black' | 'white', index: 0 | 1 | 2 | 3 | 'pair') => {
-    event.stopPropagation();
-    event.preventDefault();
-    const startX = event.clientX;
-    let moved = false;
-    const pointer = event.pointerId;
-    const element = event.currentTarget as Element;
-    try {
-      element.setPointerCapture(pointer);
-    } catch {
-      // Unsupported in jsdom.
-    }
-
-    const toValue = (clientX: number) => {
-      const rect = trackRef.getBoundingClientRect();
-      const width = rect.width || 255;
-      return Math.max(0, Math.min(255, Math.round(((clientX - rect.left) / width) * 255)));
-    };
-
-    const move = (nextEvent: PointerEvent) => {
-      if (nextEvent.pointerId !== pointer) {
-        return;
-      }
-
-      if (Math.abs(nextEvent.clientX - startX) >= 5) {
-        moved = true;
-      }
-
-      if (!moved) {
-        return;
-      }
-
-      const value = toValue(nextEvent.clientX);
-      const [b0, b1, w0, w1] = props.range;
-      if (index === 'pair') {
-        if (kind === 'black') {
-          const clamped = Math.min(w0, value);
-          props.onChange([clamped, clamped, w0, w1]);
-        } else {
-          const clamped = Math.max(b1, value);
-          props.onChange([b0, b1, clamped, clamped]);
-        }
-
-        return;
-      }
-
-      const next: BlendIfRange = [b0, b1, w0, w1];
-      if (index === 0) {
-        next[0] = Math.min(b1, value);
-      } else if (index === 1) {
-        next[1] = Math.max(b0, Math.min(w0, value));
-      } else if (index === 2) {
-        next[2] = Math.max(b1, Math.min(w1, value));
-      } else {
-        next[3] = Math.max(w0, value);
-      }
-
-      props.onChange(next);
-    };
-
-    const end = (endEvent: PointerEvent) => {
-      if (endEvent.pointerId !== pointer) {
-        return;
-      }
-
-      stopFollowing();
-    };
-
-    const stopFollowing = followPress({ move, end });
-  };
-
-  const splitHandle = (kind: 'black' | 'white') => {
-    const [b0, b1, w0, w1] = props.range;
-    if (kind === 'black') {
-      const low = Math.max(0, b0 - 16);
-      const high = Math.min(w0, Math.max(low + 24, b1 + 16));
-      props.onChange([low, high, w0, w1]);
-      return;
-    }
-
-    const high = Math.min(255, w1 + 16);
-    const low = Math.max(b1, Math.min(high - 24, w0 - 16));
-    props.onChange([b0, b1, low, high]);
-  };
-
-  return (
-    <div class={styles.blendIfCard}>
-      <p class={styles.blendIfTitle}>{props.title}</p>
-      <div ref={trackRef} class={styles.blendIfTrack}>
-        <Show
-          when={blackSplit()}
-          fallback={
-            <button
-              type="button"
-              class={styles.blendIfHandle}
-              aria-label={`${props.title} black handle`}
-              style={{ left: `${(props.range[0] / 255) * 100}%` }}
-              onPointerDown={(event) => startHandleDrag(event, 'black', 'pair')}
-              onClick={() => splitHandle('black')}
-            >
-              ◢
-            </button>
-          }
-        >
-          <button
-            type="button"
-            class={styles.blendIfHandle}
-            data-split=""
-            aria-label={`${props.title} black low`}
-            style={{ left: `${(props.range[0] / 255) * 100}%` }}
-            onPointerDown={(event) => startHandleDrag(event, 'black', 0)}
-          >
-            ‹
-          </button>
-          <button
-            type="button"
-            class={styles.blendIfHandle}
-            data-split=""
-            aria-label={`${props.title} black high`}
-            style={{ left: `${(props.range[1] / 255) * 100}%` }}
-            onPointerDown={(event) => startHandleDrag(event, 'black', 1)}
-          >
-            ›
-          </button>
-        </Show>
-
-        <Show
-          when={whiteSplit()}
-          fallback={
-            <button
-              type="button"
-              class={styles.blendIfHandle}
-              data-tone="white"
-              aria-label={`${props.title} white handle`}
-              style={{ left: `${(props.range[3] / 255) * 100}%` }}
-              onPointerDown={(event) => startHandleDrag(event, 'white', 'pair')}
-              onClick={() => splitHandle('white')}
-            >
-              ◣
-            </button>
-          }
-        >
-          <button
-            type="button"
-            class={styles.blendIfHandle}
-            data-tone="white"
-            data-split=""
-            aria-label={`${props.title} white low`}
-            style={{ left: `${(props.range[2] / 255) * 100}%` }}
-            onPointerDown={(event) => startHandleDrag(event, 'white', 2)}
-          >
-            ‹
-          </button>
-          <button
-            type="button"
-            class={styles.blendIfHandle}
-            data-tone="white"
-            data-split=""
-            aria-label={`${props.title} white high`}
-            style={{ left: `${(props.range[3] / 255) * 100}%` }}
-            onPointerDown={(event) => startHandleDrag(event, 'white', 3)}
-          >
-            ›
-          </button>
-        </Show>
-      </div>
-      <div class={styles.blendIfReadout} data-blendif-readout={props.title}>
-        <span class={styles.blendIfChip}>
-          {props.range[0]} / {props.range[1]}
-        </span>
-        <span class={styles.blendIfChip}>
-          {props.range[2]} / {props.range[3]}
-        </span>
-      </div>
     </div>
   );
 }

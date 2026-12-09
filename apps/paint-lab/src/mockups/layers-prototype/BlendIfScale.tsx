@@ -1,0 +1,193 @@
+import type { BlendIfRange } from '@app-game/paint/lego/layers-strip';
+import { createPressFollower } from '@app-game/paint/lego/layers-strip';
+import { Show } from 'solid-js';
+import styles from './PrototypeExtension.module.css';
+
+/**
+ * Touch-friendly Blend If scale on a light LEGO tile: paired black/white handles split into feathering halves on tap
+ * (replacing Photoshop's Alt-drag) and slide smoothly across `0..255`.
+ */
+export function BlendIfScale(props: { title: string; range: BlendIfRange; onChange: (next: BlendIfRange) => void }) {
+  /** Follows a handle's drag on the window, stopped if the popover closes mid-drag. */
+  const followPress = createPressFollower();
+  let trackRef!: HTMLDivElement;
+  const blackSplit = () => props.range[0] !== props.range[1];
+  const whiteSplit = () => props.range[2] !== props.range[3];
+
+  const startHandleDrag = (event: PointerEvent, kind: 'black' | 'white', index: 0 | 1 | 2 | 3 | 'pair') => {
+    event.stopPropagation();
+    event.preventDefault();
+    const startX = event.clientX;
+    let moved = false;
+    const pointer = event.pointerId;
+    const element = event.currentTarget as Element;
+    try {
+      element.setPointerCapture(pointer);
+    } catch {
+      // Unsupported in jsdom.
+    }
+
+    const toValue = (clientX: number) => {
+      const rect = trackRef.getBoundingClientRect();
+      const width = rect.width || 255;
+      return Math.max(0, Math.min(255, Math.round(((clientX - rect.left) / width) * 255)));
+    };
+
+    const move = (nextEvent: PointerEvent) => {
+      if (nextEvent.pointerId !== pointer) {
+        return;
+      }
+
+      if (Math.abs(nextEvent.clientX - startX) >= 5) {
+        moved = true;
+      }
+
+      if (!moved) {
+        return;
+      }
+
+      const value = toValue(nextEvent.clientX);
+      const [b0, b1, w0, w1] = props.range;
+      if (index === 'pair') {
+        if (kind === 'black') {
+          const clamped = Math.min(w0, value);
+          props.onChange([clamped, clamped, w0, w1]);
+        } else {
+          const clamped = Math.max(b1, value);
+          props.onChange([b0, b1, clamped, clamped]);
+        }
+
+        return;
+      }
+
+      const next: BlendIfRange = [b0, b1, w0, w1];
+      if (index === 0) {
+        next[0] = Math.min(b1, value);
+      } else if (index === 1) {
+        next[1] = Math.max(b0, Math.min(w0, value));
+      } else if (index === 2) {
+        next[2] = Math.max(b1, Math.min(w1, value));
+      } else {
+        next[3] = Math.max(w0, value);
+      }
+
+      props.onChange(next);
+    };
+
+    const end = (endEvent: PointerEvent) => {
+      if (endEvent.pointerId !== pointer) {
+        return;
+      }
+
+      stopFollowing();
+    };
+
+    const stopFollowing = followPress({ move, end });
+  };
+
+  const splitHandle = (kind: 'black' | 'white') => {
+    const [b0, b1, w0, w1] = props.range;
+    if (kind === 'black') {
+      const low = Math.max(0, b0 - 16);
+      const high = Math.min(w0, Math.max(low + 24, b1 + 16));
+      props.onChange([low, high, w0, w1]);
+      return;
+    }
+
+    const high = Math.min(255, w1 + 16);
+    const low = Math.max(b1, Math.min(high - 24, w0 - 16));
+    props.onChange([b0, b1, low, high]);
+  };
+
+  return (
+    <div class={styles.blendIfCard}>
+      <p class={styles.blendIfTitle}>{props.title}</p>
+      <div ref={trackRef} class={styles.blendIfTrack}>
+        <Show
+          when={blackSplit()}
+          fallback={
+            <button
+              type="button"
+              class={styles.blendIfHandle}
+              aria-label={`${props.title} black handle`}
+              style={{ left: `${(props.range[0] / 255) * 100}%` }}
+              onPointerDown={(event) => startHandleDrag(event, 'black', 'pair')}
+              onClick={() => splitHandle('black')}
+            >
+              ◢
+            </button>
+          }
+        >
+          <button
+            type="button"
+            class={styles.blendIfHandle}
+            data-split=""
+            aria-label={`${props.title} black low`}
+            style={{ left: `${(props.range[0] / 255) * 100}%` }}
+            onPointerDown={(event) => startHandleDrag(event, 'black', 0)}
+          >
+            ‹
+          </button>
+          <button
+            type="button"
+            class={styles.blendIfHandle}
+            data-split=""
+            aria-label={`${props.title} black high`}
+            style={{ left: `${(props.range[1] / 255) * 100}%` }}
+            onPointerDown={(event) => startHandleDrag(event, 'black', 1)}
+          >
+            ›
+          </button>
+        </Show>
+
+        <Show
+          when={whiteSplit()}
+          fallback={
+            <button
+              type="button"
+              class={styles.blendIfHandle}
+              data-tone="white"
+              aria-label={`${props.title} white handle`}
+              style={{ left: `${(props.range[3] / 255) * 100}%` }}
+              onPointerDown={(event) => startHandleDrag(event, 'white', 'pair')}
+              onClick={() => splitHandle('white')}
+            >
+              ◣
+            </button>
+          }
+        >
+          <button
+            type="button"
+            class={styles.blendIfHandle}
+            data-tone="white"
+            data-split=""
+            aria-label={`${props.title} white low`}
+            style={{ left: `${(props.range[2] / 255) * 100}%` }}
+            onPointerDown={(event) => startHandleDrag(event, 'white', 2)}
+          >
+            ‹
+          </button>
+          <button
+            type="button"
+            class={styles.blendIfHandle}
+            data-tone="white"
+            data-split=""
+            aria-label={`${props.title} white high`}
+            style={{ left: `${(props.range[3] / 255) * 100}%` }}
+            onPointerDown={(event) => startHandleDrag(event, 'white', 3)}
+          >
+            ›
+          </button>
+        </Show>
+      </div>
+      <div class={styles.blendIfReadout} data-blendif-readout={props.title}>
+        <span class={styles.blendIfChip}>
+          {props.range[0]} / {props.range[1]}
+        </span>
+        <span class={styles.blendIfChip}>
+          {props.range[2]} / {props.range[3]}
+        </span>
+      </div>
+    </div>
+  );
+}

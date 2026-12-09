@@ -3,9 +3,8 @@ import type { LayerAction } from '@app-game/paint-core/document';
 import { render } from '@solidjs/web';
 import { createMemo, createRoot, createSignal, flush } from 'solid-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fourLayers, seededDocument } from '../../../shared/seededLayers';
 import type { MaskView } from '../../../features/engine';
-import type { LegoServices } from '../LegoServices';
+import { fourLayers, seededDocument } from '../../../shared/seededLayers';
 import { LegoServicesContext } from '../LegoServices';
 import { PartFrame } from '../PartFrame';
 import type { PartMode } from '../parts/definition';
@@ -894,6 +893,181 @@ function withFolderOutside() {
   const folder = seededModel.model.layers()[1]!.id;
   return { ...seededModel, folder };
 }
+
+describe('layer properties in the popover and the strip', () => {
+  /** Opens the properties popover of `Ink` (alpha-locked in the seeded drawing), with the action spy cleared. */
+  function openInk() {
+    const seededModel = owned(() => seeded());
+    seededModel.model.select(seededModel.ids.ink);
+    flush();
+    mountStrip(seededModel.model);
+    document.querySelector<HTMLButtonElement>('[aria-label="Layer properties for Ink"]')!.click();
+    flush();
+    vi.mocked(seededModel.layers.action).mockClear();
+    const popover = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Layer properties: Ink"]')!;
+    return { ...seededModel, popover };
+  }
+
+  const opacitySlider = (popover: HTMLElement) => {
+    const slider = popover.querySelector<HTMLElement>('[role="slider"][aria-label="Opacity"]')!;
+    slider.getBoundingClientRect = () => new DOMRect(0, 0, 200, 34);
+    return slider;
+  };
+
+  const button = (popover: HTMLElement, text: string) =>
+    [...popover.querySelectorAll<HTMLButtonElement>('button')].find(
+      (candidate) => candidate.textContent?.trim() === text
+    )!;
+
+  it('sends the opacity once on release, and nothing when the drag ends where it began or is cancelled', () => {
+    const { popover, layers, ids } = openInk();
+    const slider = opacitySlider(popover);
+
+    // The release takes the last value the pointer showed, which is the one it began at.
+    pointer(slider, 'pointerdown', { x: 200, y: 17 });
+    pointer(window, 'pointermove', { x: 150, y: 17 });
+    pointer(window, 'pointermove', { x: 200, y: 17 });
+    pointer(window, 'pointerup', { x: 200, y: 17 });
+    expect(layers.action).not.toHaveBeenCalled();
+
+    pointer(slider, 'pointerdown', { x: 200, y: 17 });
+    pointer(window, 'pointermove', { x: 100, y: 17 });
+    pointer(window, 'pointercancel', { x: 100, y: 17 });
+    expect(layers.action).not.toHaveBeenCalled();
+    expect(slider.getAttribute('aria-valuenow')).toBe('100');
+
+    pointer(slider, 'pointerdown', { x: 200, y: 17 });
+    pointer(window, 'pointermove', { x: 120, y: 17 });
+    pointer(window, 'pointermove', { x: 60, y: 17 });
+    pointer(window, 'pointerup', { x: 60, y: 17 });
+    expect(layers.action).toHaveBeenCalledExactlyOnceWith({ type: 'update', id: ids.ink, patch: { opacity: 0.3 } });
+  });
+
+  it('changes the opacity by 5 percent per arrow key and sends nothing at the ends', () => {
+    const { popover, layers, ids } = openInk();
+    const slider = opacitySlider(popover);
+    const key = (name: string) => {
+      slider.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
+      flush();
+    };
+
+    key('ArrowRight');
+    expect(layers.action).not.toHaveBeenCalled();
+    key('ArrowLeft');
+    expect(layers.action).toHaveBeenLastCalledWith({ type: 'update', id: ids.ink, patch: { opacity: 0.95 } });
+    key('ArrowDown');
+    expect(layers.action).toHaveBeenLastCalledWith({ type: 'update', id: ids.ink, patch: { opacity: 0.9 } });
+    key('ArrowUp');
+    expect(layers.action).toHaveBeenLastCalledWith({ type: 'update', id: ids.ink, patch: { opacity: 0.95 } });
+    expect(layers.action).toHaveBeenCalledTimes(3);
+  });
+
+  it('commits a name on blur once, trimmed, and not on Enter after it', () => {
+    const { popover, layers, ids } = openInk();
+    button(popover, 'Ink').click();
+    flush();
+    const input = popover.querySelector<HTMLInputElement>('[aria-label="Layer name"]')!;
+    input.value = '  Lines  ';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(layers.action).not.toHaveBeenCalled();
+    input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    input.dispatchEvent(new FocusEvent('blur'));
+    flush();
+    expect(layers.action).toHaveBeenCalledExactlyOnceWith({ type: 'update', id: ids.ink, patch: { name: 'Lines' } });
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    flush();
+    expect(layers.action).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the old name on Escape, for an empty name and for an unchanged one', () => {
+    const { popover, layers } = openInk();
+    const rename = (value: string, finish: (input: HTMLInputElement) => void) => {
+      button(popover, document.querySelector('[aria-label="Rename layer"]')!.textContent!.trim()).click();
+      flush();
+      const input = popover.querySelector<HTMLInputElement>('[aria-label="Layer name"]')!;
+      input.value = value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      finish(input);
+      flush();
+    };
+
+    rename('Lines', () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(popover.querySelector('[aria-label="Layer name"]')).toBeNull();
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    rename('   ', (input) => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    rename('Ink', (input) => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    expect(layers.action).not.toHaveBeenCalled();
+    expect(popover.textContent).toContain('Ink');
+  });
+
+  it('toggles the alpha lock and the clipping at once, one action each', () => {
+    const { popover, layers, ids } = openInk();
+
+    button(popover, 'αLock').click();
+    flush();
+    expect(layers.action).toHaveBeenLastCalledWith({ type: 'update', id: ids.ink, patch: { alphaLock: false } });
+    expect(button(popover, 'αLock').getAttribute('aria-pressed')).toBe('false');
+    button(popover, '↳Clip').click();
+    flush();
+    expect(layers.action).toHaveBeenLastCalledWith({ type: 'update', id: ids.ink, patch: { clipping: true } });
+    expect(button(popover, '↳Clip').getAttribute('aria-pressed')).toBe('true');
+    button(popover, 'αLock').click();
+    flush();
+    expect(layers.action).toHaveBeenLastCalledWith({ type: 'update', id: ids.ink, patch: { alphaLock: true } });
+    expect(layers.action).toHaveBeenCalledTimes(3);
+  });
+
+  it('sets a raster layer’s opacity and a folder’s own, each on the node its popover was opened for', () => {
+    const { model, layers, ids, folder } = withFolderOutside();
+    mountStrip(model);
+    const open = (name: string) => {
+      document.querySelector<HTMLButtonElement>(`[aria-label="Layer properties for ${name}"]`)!.click();
+      flush();
+      return document.querySelector<HTMLElement>(`[role="dialog"][aria-label="Layer properties: ${name}"]`)!;
+    };
+    const release = (popover: HTMLElement, x: number) => {
+      const slider = opacitySlider(popover);
+      pointer(slider, 'pointerdown', { x: 200, y: 17 });
+      pointer(window, 'pointermove', { x, y: 17 });
+      pointer(window, 'pointerup', { x, y: 17 });
+    };
+    vi.mocked(layers.action).mockClear();
+
+    model.select(ids.flat);
+    flush();
+    release(open('Flat colors'), 80);
+    expect(layers.action).toHaveBeenLastCalledWith({ type: 'update', id: ids.flat, patch: { opacity: 0.4 } });
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    model.select(folder);
+    flush();
+    release(open('Group 1'), 40);
+    expect(layers.action).toHaveBeenLastCalledWith({ type: 'update', id: folder, patch: { opacity: 0.2 } });
+    expect(
+      [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].map((candidate) =>
+        candidate.textContent?.trim()
+      )
+    ).not.toContain('αLock');
+  });
+
+  it('shows and hides a layer from its tile’s eye, as one action each way', () => {
+    const { model, layers, ids } = owned(() => seeded());
+    mountStrip(model);
+    const eye = (id: string) =>
+      document.querySelector<HTMLButtonElement>(`[data-layer-tile="${id}"] [aria-label^="Toggle visibility"]`)!;
+
+    eye(ids.ink).click();
+    flush();
+    expect(layers.action).toHaveBeenLastCalledWith({ type: 'update', id: ids.ink, patch: { visible: false } });
+    eye(ids.ink).click();
+    flush();
+    expect(layers.action).toHaveBeenLastCalledWith({ type: 'update', id: ids.ink, patch: { visible: true } });
+    eye(ids.sketch).click();
+    flush();
+    expect(layers.action).toHaveBeenLastCalledWith({ type: 'update', id: ids.sketch, patch: { visible: true } });
+    expect(layers.action).toHaveBeenCalledTimes(3);
+  });
+});
 
 describe('layers parts', () => {
   it.each(['layers:strip', 'layers:opener'])(

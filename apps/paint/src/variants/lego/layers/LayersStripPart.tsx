@@ -2,12 +2,12 @@ import { createMemo, createSignal, For, onCleanup, onSettled, Show } from 'solid
 import { SketchIcon } from '../../../shared/ui/SketchIcon';
 import { createPressFollower } from './createPressFollower';
 import { LayerPropertiesPopover, PaperPopover } from './LayerPropertiesPopover';
+import type { LayersStripExtension } from './layersExtension';
 import {
   blendModeInfo,
   findNode,
   flattenVisibleTree,
   isEffectivelyVisible,
-  layerColorHex,
   nodesAtGroupStack,
   type LayerNode,
   type LayersModel,
@@ -39,6 +39,8 @@ export function LayersStripPart(props: {
   interactive: boolean;
   /** Asks the model for thumbnails while mounted; false in catalog previews. */
   acquireThumbnails?: boolean;
+  /** What the host adds to the tiles and the properties popover; see `LayersStripExtension`. */
+  extension?: LayersStripExtension;
 }) {
   const [popover, setPopover] = createSignal<{ id: string; anchor: Element }>();
   const [paperAnchor, setPaperAnchor] = createSignal<Element>();
@@ -544,8 +546,7 @@ export function LayersStripPart(props: {
     return showMode ? mode.short : `${node.opacity}%`;
   };
 
-  const hasAnyLock = (node: LayerNode) =>
-    !!(node.locks?.alpha || node.locks?.pixels || node.locks?.position || node.locks?.all);
+  const hasAnyLock = (node: LayerNode) => Object.values(node.locks ?? {}).some(Boolean);
 
   return (
     <div class={styles.stripRoot} data-layers-strip="" data-layers-look={props.wide ? 'wide' : 'strip'}>
@@ -776,7 +777,6 @@ export function LayersStripPart(props: {
                 const isSelected = () => selectedIds().includes(node().id);
                 const isSolo = () => soloId() === node().id;
                 const visible = () => isEffectivelyVisible(props.model.layers(), node(), soloId());
-                const tagHex = () => layerColorHex(node().colorTag);
                 const dropZone = () => (dropTarget()?.id === node().id ? dropTarget()!.zone : undefined);
                 const thumb = () => (isMaskTarget() ? node().mask?.thumb : node().thumb);
 
@@ -832,16 +832,7 @@ export function LayersStripPart(props: {
                         </Show>
                       </Show>
 
-                      <Show when={tagHex()}>
-                        {(hex) => (
-                          <span
-                            class={styles.colorDot}
-                            data-strip-dot=""
-                            data-shifted={isActive() ? '' : undefined}
-                            style={{ background: hex() }}
-                          />
-                        )}
-                      </Show>
+                      {props.extension?.marker?.(node, { kind: 'tile', shifted: isActive })}
 
                       <Show when={isActive()}>
                         <button
@@ -881,9 +872,7 @@ export function LayersStripPart(props: {
                         <Show when={compactBadge(node())}>
                           {(text) => <span class={styles.modeBadge}>{text()}</span>}
                         </Show>
-                        <Show when={node().reference}>
-                          <span class={styles.refBadge}>Ref</span>
-                        </Show>
+                        {props.extension?.badges?.(node)}
                         <Show when={hasAnyLock(node())}>
                           <span class={styles.lockBadge} aria-label="Locked">
                             <SketchIcon name="lock" size={9} />
@@ -951,7 +940,6 @@ export function LayersStripPart(props: {
               const isSelected = () => selectedIds().includes(node().id);
               const isSolo = () => soloId() === node().id;
               const visible = () => isEffectivelyVisible(props.model.layers(), node(), soloId());
-              const tagHex = () => layerColorHex(node().colorTag);
               const expanded = () => props.model.groups?.expandedIds().includes(node().id) ?? false;
               const dropZone = () => (dropTarget()?.id === node().id ? dropTarget()!.zone : undefined);
 
@@ -1051,16 +1039,11 @@ export function LayersStripPart(props: {
 
                   <div class={styles.wideInfo}>
                     <div class={styles.wideNameRow}>
-                      <Show when={tagHex()}>
-                        {(hex) => <span class={styles.colorDot} style={{ background: hex() }} />}
-                      </Show>
+                      {props.extension?.marker?.(node, { kind: 'row' })}
                       <span class={styles.wideName}>{node().name}</span>
                     </div>
                     <span class={styles.wideSub}>
-                      {blendModeInfo(node().blend).label} · {node().opacity}%
-                      <Show when={node().reference}>
-                        <span class={styles.refBadge}>Ref</span>
-                      </Show>
+                      {blendModeInfo(node().blend).label} · {node().opacity}%{props.extension?.badges?.(node)}
                       <Show when={hasAnyLock(node())}>
                         <SketchIcon name="lock" size={10} />
                       </Show>
@@ -1157,6 +1140,7 @@ export function LayersStripPart(props: {
             anchor={popover()!.anchor}
             layer={layer()}
             model={props.model}
+            extension={props.extension}
             onClose={() => setPopover(undefined)}
           />
         )}

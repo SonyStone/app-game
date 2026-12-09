@@ -7,7 +7,8 @@ import { createGrid, defaultCell, GridContext } from '../grid';
 import { partDefinition } from '../parts';
 import { FolderButtonPart, LayerOpenerPart } from './LayerOpenerPart';
 import { LayersStripPart } from './LayersStripPart';
-import { defaultBlendIf, findNode, psdBlendModes, type LayerNode, type LayersModel } from './layersModel';
+import type { LayersStripExtension } from './layersExtension';
+import { findNode, psdBlendModes, type LayerNode, type LayersModel } from './layersModel';
 
 let dispose: (() => void) | undefined;
 
@@ -113,15 +114,10 @@ describe('LayersStripPart', () => {
     pointerEvent(window, 'pointerup', { x: 80, y: 17, pointerId: 5, pointerType: 'pen' });
     expect(findNode(model.layers(), 'layer-glow')?.opacity).toBe(40);
 
-    // 2) Subpage: Blending (27 modes + vertical Opacity and Fill sliders).
+    // 2) Subpage: Blending (27 modes + a vertical Opacity slider; Fill is the prototype's, not the strip's).
     popover.querySelector<HTMLButtonElement>('[aria-label="Open blend modes"]')!.click();
     flush();
-    const fillSlider = popover.querySelector<HTMLElement>('[role="slider"][aria-label="Fill"]')!;
-    expect(fillSlider).not.toBeNull();
-    fillSlider.getBoundingClientRect = () => new DOMRect(0, 0, 34, 200);
-    pointerEvent(fillSlider, 'pointerdown', { x: 17, y: 50, pointerId: 6, pointerType: 'pen' });
-    pointerEvent(window, 'pointerup', { x: 17, y: 50, pointerId: 6, pointerType: 'pen' });
-    expect(findNode(model.layers(), 'layer-glow')?.fill).toBe(75);
+    expect(popover.querySelector('[role="slider"][aria-label="Fill"]')).toBeNull();
 
     const options = [...popover.querySelectorAll<HTMLButtonElement>('[role="option"]')];
     expect(options).toHaveLength(27);
@@ -139,41 +135,8 @@ describe('LayersStripPart', () => {
     popover.querySelector<HTMLButtonElement>('button')!.click();
     flush();
 
-    // Open Locks subpage.
-    popover.querySelector<HTMLButtonElement>('[aria-label="Open Locks"]')!.click();
-    flush();
-    const lockPixelsBtn = [...popover.querySelectorAll<HTMLButtonElement>('button')].find(
-      (btn) => btn.textContent?.trim() === 'Lock Pixels'
-    )!;
-    lockPixelsBtn.click();
-    flush();
-    expect(findNode(model.layers(), 'layer-glow')?.locks?.pixels).toBe(true);
-    popover.querySelector<HTMLButtonElement>('button')!.click();
-    flush();
-
-    // Open Color tag subpage.
-    popover.querySelector<HTMLButtonElement>('[aria-label="Open Color tag"]')!.click();
-    flush();
-    popover.querySelector<HTMLButtonElement>('[aria-label="Tag Red"]')!.click();
-    flush();
-    expect(findNode(model.layers(), 'layer-glow')?.colorTag).toBe('red');
-    popover.querySelector<HTMLButtonElement>('button')!.click();
-    flush();
-
-    // Open Blend If subpage -> tap black handle to split, then Reset.
-    popover.querySelector<HTMLButtonElement>('[aria-label="Open Blend If"]')!.click();
-    flush();
-    popover.querySelector<HTMLButtonElement>('[aria-label="This Layer black handle"]')!.click();
-    flush();
-    const range = findNode(model.layers(), 'layer-glow')!.blendIf!.thisLayer;
-    expect(range[0]).not.toBe(range[1]);
-    expect(popover.querySelector('[aria-label="This Layer black low"]')).not.toBeNull();
-    expect(popover.querySelector('[aria-label="This Layer black high"]')).not.toBeNull();
-    [...popover.querySelectorAll<HTMLButtonElement>('button')]
-      .find((btn) => btn.textContent?.trim() === 'Reset')!
-      .click();
-    flush();
-    expect(findNode(model.layers(), 'layer-glow')!.blendIf!.thisLayer).toEqual([0, 0, 255, 255]);
+    // The strip offers no Locks, Color tag or Blend If page of its own.
+    expect(popover.querySelector('[aria-label="More layer settings"]')).toBeNull();
 
     // 3) Popover follows selection when tapping another tile without closing.
     const curvesTile = document.querySelector<HTMLElement>('[data-layer-tile="layer-curves"]')!;
@@ -210,6 +173,65 @@ describe('LayersStripPart', () => {
     pointerEvent(window, 'pointerup', { x: 20, y: 20, pointerId: 9, pointerType: 'touch' });
     expect(document.querySelector('[role="dialog"][aria-label="Layer properties: Glow"]')).not.toBeNull();
   });
+
+  it.each([false, true])(
+    'plugs the host’s marks, Blending sliders and pages into the tiles and the popover (wide: %s)',
+    (wide) => {
+      const model = createLayers();
+      model.select('layer-glow');
+      flush();
+      const reset = vi.fn();
+      mountStrip(model, wide, true, {
+        badges: (node) => <span data-host-badge={node().id} />,
+        marker: (node, place) => (
+          <span
+            data-host-marker={node().id}
+            data-place={place.kind}
+            data-shifted={'shifted' in place ? place.shifted() : undefined}
+          />
+        ),
+        blendingSliders: (layer) => <div data-host-slider={layer().id} />,
+        pages: [
+          {
+            id: 'notes',
+            title: 'Notes',
+            icon: 'pencil',
+            summary: (layer) => <span data-host-summary>{layer().name}</span>,
+            body: (layer) => <p data-host-body>{layer().id}</p>,
+            headerAction: { label: 'Reset', run: reset }
+          }
+        ]
+      });
+
+      const glow = document.querySelector<HTMLElement>('[data-layer-tile="layer-glow"]')!;
+      expect(glow.querySelector('[data-host-badge="layer-glow"]')).not.toBeNull();
+      expect(glow.querySelector('[data-host-marker="layer-glow"]')?.getAttribute('data-place')).toBe(
+        wide ? 'row' : 'tile'
+      );
+      expect(
+        document.querySelector('[data-layer-tile="layer-curves"] [data-host-badge="layer-curves"]')
+      ).not.toBeNull();
+
+      document.querySelector<HTMLButtonElement>('[aria-label="Layer properties for Glow"]')!.click();
+      flush();
+      const popover = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Layer properties: Glow"]')!;
+      const row = popover.querySelector<HTMLButtonElement>('[aria-label="Open Notes"]')!;
+      expect(row.textContent).toContain('Glow');
+      row.click();
+      flush();
+      expect(popover.querySelector('[data-host-body]')?.textContent).toBe('layer-glow');
+      expect(popover.querySelector('h3')?.textContent).toBe('Notes');
+      [...popover.querySelectorAll('button')].find((button) => button.textContent === 'Reset')!.click();
+      expect(reset).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'layer-glow' }));
+      [...popover.querySelectorAll('button')].find((button) => button.textContent?.includes('Back'))!.click();
+      flush();
+      expect(popover.querySelector('[data-host-body]')).toBeNull();
+
+      popover.querySelector<HTMLButtonElement>('[aria-label="Open blend modes"]')!.click();
+      flush();
+      expect(popover.querySelector('[data-host-slider="layer-glow"]')).not.toBeNull();
+    }
+  );
 
   it('groups layers on two-finger touch pinch with an Undo toast and supports right-swipe multi-select', () => {
     const model = createLayers();
@@ -415,8 +437,11 @@ function pointerEvent(
   flush();
 }
 
-function mountStrip(model: LayersModel, wide = false, interactive = true) {
-  dispose = render(() => <LayersStripPart model={model} wide={wide} interactive={interactive} />, document.body);
+function mountStrip(model: LayersModel, wide = false, interactive = true, extension?: LayersStripExtension) {
+  dispose = render(
+    () => <LayersStripPart model={model} wide={wide} interactive={interactive} extension={extension} />,
+    document.body
+  );
   flush();
 }
 
@@ -428,14 +453,10 @@ function createLayers() {
     type: 'raster',
     visible: true,
     opacity: 100,
-    fill: 100,
     blend: 'normal',
     clipping: false,
-    reference: false,
     locks: {},
-    colorTag: 'none',
-    thumb: undefined,
-    blendIf: defaultBlendIf()
+    thumb: undefined
   });
   const mask = { enabled: true, linked: true, inverted: false, thumb: undefined };
   const [layers, setLayers] = createSignal<LayerNode[]>([
@@ -458,12 +479,8 @@ function createLayers() {
     totalCount: () => 4,
     capabilities: {
       blendModes: psdBlendModes,
-      locks: ['alpha', 'pixels'],
+      locks: ['alpha'],
       clipping: true,
-      fill: true,
-      blendIf: true,
-      colorTags: true,
-      reference: false,
       dropZones: ['before', 'after', 'into']
     },
     ready: () => true,
