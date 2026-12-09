@@ -108,7 +108,7 @@ export function createPaintBridge(options) {
       return opening;
     }
 
-    /** @type {{ token: string, instance?: string }} */
+    /** @type {{ token: string, instance?: string, url?: string }} */
     let auth;
 
     try {
@@ -123,7 +123,7 @@ export function createPaintBridge(options) {
       let ws;
 
       try {
-        ws = new WebSocketImpl(devtoolsWebSocketUrl(httpUrl), clientProtocols(auth), {
+        ws = new WebSocketImpl(devtoolsWebSocketUrl(auth.url ?? httpUrl), clientProtocols(auth), {
           maxPayload: maxPayloadBytes
         });
       } catch {
@@ -135,7 +135,8 @@ export function createPaintBridge(options) {
 
       /** @type {ReturnType<typeof setTimeout> | undefined} */
       let openTimer;
-      const fail = () => {
+      /** @param {unknown} [event] The `ws` error event names the HTTP status of a refused upgrade. */
+      const fail = (event) => {
         if (settled) {
           return;
         }
@@ -143,7 +144,7 @@ export function createPaintBridge(options) {
         settled = true;
         clearTimeout(openTimer);
         opening = undefined;
-        reject(new Error(devServerUnreachable(httpUrl)));
+        reject(new Error(refusedUpgrade(event) ? credentialRejected(httpUrl) : devServerUnreachable(httpUrl)));
       };
       openTimer = setTimeout(fail, openTimeoutMs);
       ws.addEventListener('error', fail);
@@ -246,4 +247,21 @@ export function createPaintBridge(options) {
 
     pending.clear();
   }
+}
+
+/**
+ * Whether a WebSocket error event reports the bridge refusing the upgrade (HTTP 401 or 403): the server is up but the
+ * credential does not match it, as after a restart that replaced the token file.
+ *
+ * @param {unknown} event
+ */
+function refusedUpgrade(event) {
+  const error = /** @type {{ message?: unknown, error?: { message?: unknown } } | undefined} */ (event);
+  const message = String(error?.error?.message ?? error?.message ?? '');
+  return /Unexpected server response: 40[13]\b/.test(message);
+}
+
+/** @param {string} url */
+function credentialRejected(url) {
+  return `Paint dev server at ${url} rejected the DevTools credential; restart the MCP client after restarting the dev server`;
 }

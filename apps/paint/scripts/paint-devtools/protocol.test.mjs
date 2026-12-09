@@ -500,6 +500,16 @@ test('initialize requires capabilities and clientInfo, and request ids are strin
   assert.equal(ready.result.protocolVersion, '2025-06-18');
 });
 
+test('leading spaces count toward the NDJSON frame cap, across chunks', () => {
+  const decoder = createFrameDecoder();
+  const spaces = Buffer.alloc(32 * 1024 * 1024, 0x20);
+  assert.deepEqual(decoder.push(spaces), []);
+  assert.deepEqual(decoder.push(spaces), []);
+  const [oversized, next] = decoder.push(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' })}\n{"jsonrpc":"2.0","id":2,"method":"ping"}\n`);
+  assert.match(oversized.error ?? '', /exceeded 64MB/);
+  assert.equal(JSON.parse(next.text).id, 2);
+});
+
 test('Content-Length trailing junk and an over-long length do not stall the next frame', () => {
   const junk = createFrameDecoder();
   const frames = junk.push('Content-Length: 2 extra\r\n\r\n{"a":1}\n');
@@ -726,6 +736,30 @@ test('reads the credential on each connection and does not exit while Vite is do
       `${devtoolsClientProtocolPrefix}fresh`,
       `${devtoolsInstanceProtocolPrefix}fresh-instance`
     ]);
+
+    // An alias of the published address dials the published one: an IPv4-only Vite refuses [::1].
+    /** @type {string[]} */
+    const dialed = [];
+    const alias = createPaintBridge({
+      url: `http://[::1]:${port}`,
+      env: {},
+      openTimeoutMs: 50,
+      WebSocket: class extends EventTarget {
+        static OPEN = 1;
+        constructor(target) {
+          super();
+          dialed.push(target);
+          queueMicrotask(() => {
+            this.dispatchEvent(Object.assign(new Event('error'), { message: 'Unexpected server response: 401' }));
+            this.dispatchEvent(new Event('close'));
+          });
+        }
+        send() {}
+        close() {}
+      }
+    });
+    await assert.rejects(alias.call('getState'), /rejected the DevTools credential/);
+    assert.deepEqual(dialed, [`ws://127.0.0.1:${port}/__paint_devtools_ws`]);
   } finally {
     removeDevtoolsCredential(port, 'instance');
     removeDevtoolsCredential(port, 'fresh-instance');

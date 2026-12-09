@@ -14,7 +14,7 @@ export function readDevtoolsCredential(
   pageUrl: string,
   env?: Record<string, string | undefined>,
   directory?: string
-): { token: string; instance: string };
+): { token: string; instance: string; url: string };
 
 export function readDevtoolsToken(
   pageUrl: string,
