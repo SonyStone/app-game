@@ -12,6 +12,8 @@ export type EditTransaction = {
   readonly requestId?: string;
   /** Captures the receipt at this boundary. Calling it again has no effect. */
   complete(status: EditReceipt['status'], dirtyLayers?: readonly string[], reason?: string, requestId?: string): void;
+  /** Attaches dev-only metadata merged into the published receipt when `paintDebugEnabled` is active. */
+  annotate?(fields: Partial<Pick<EditReceipt, 'stroke'>>): void;
   /** Releases the ID for a command that neither changed the document nor completed a transaction. */
   skip(): void;
 };
@@ -73,8 +75,16 @@ export function createEditTransactions({ revision, captureHash, post }: {
   function start(kind: EditTransaction['kind'], requestId?: string, onInterrupt: InterruptPolicy = 'commit'): EditTransaction {
     const opId = ++lastId;
     let settled = false;
+    let extra: Partial<Pick<EditReceipt, 'stroke'>> | undefined;
     const transaction: EditTransaction = {
       opId, kind, onInterrupt, requestId,
+      ...(paintDebugEnabled
+        ? {
+            annotate(fields: Partial<Pick<EditReceipt, 'stroke'>>) {
+              extra = { ...extra, ...fields };
+            }
+          }
+        : {}),
       complete(status, dirtyLayers = [], reason, completingRequestId = requestId) {
         if (settled) {
           return;
@@ -84,7 +94,8 @@ export function createEditTransactions({ revision, captureHash, post }: {
         const receipt: EditReceipt = {
           opId, kind, status, revision: revision(), dirtyLayers,
           ...(reason === undefined ? {} : { reason }),
-          ...(completingRequestId === undefined ? {} : { requestId: completingRequestId })
+          ...(completingRequestId === undefined ? {} : { requestId: completingRequestId }),
+          ...(paintDebugEnabled && extra ? extra : {})
         };
         const hash = captureHash?.();
         if (!hash) {

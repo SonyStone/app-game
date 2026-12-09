@@ -20,14 +20,14 @@ export const defaultCanvasTarget = 'canvas[aria-label="Drawing canvas. Draw with
  * Replayable gremlin failure bundle combining three compatible layers:
  * - Top-level diagnostic fields (`commands`, `events`, `gpuErrors`, `errors`, `state`, `layerTileHashes`,
  *   `documentHash`, `pageErrors`, `consoleErrors`) match Phase 0's `failure-bundle.json` (`fixtures.ts`).
- * - `recording` is a genuine Phase 0 `InputRecording` (`version: 1`) whose pointer events carry viewport CSS
- *   coordinates (`canvasOffset + point`) and matching `describeTarget` labels, with `files.document` pointing to
- *   `start.paint` whenever `startDocument` is present. Writing `recording` as `recording.json` and decoding
- *   `startDocument` to `start.paint` lets Phase 0's `readRecording` and `window.__paintDebug.replayRecording`
- *   replay the pointer strokes directly (ignoring `kind: 'command'` observation entries, as `dispatchRecording` does).
- * - `actions` carries the lossless, versioned (`version: 1`) {@link GremlinAction} sequence (including operator
- *   dispatches, brush engine selections, and fault injections) replayed deterministically from `startDocument` by
- *   `replayGremlinBundle`.
+ * - `recording` is a genuine Phase 0 `InputRecording` (`version: 1`) for **pointer input replay only**: pointer events
+ *   carry viewport CSS coordinates (`canvasOffset + point`) and matching `describeTarget` labels, with `files.document`
+ *   pointing to `start.paint` whenever `startDocument` is present. Because Phase 0 `dispatchRecording` skips
+ *   `kind: 'command'` observation entries, `readRecording` + `window.__paintDebug.replayRecording` reproduces pointer
+ *   strokes only and does NOT execute operator dispatches, preset/engine switches, or fault injections.
+ * - `actions` is the **complete, lossless replay channel**: a versioned (`version: 1`) {@link GremlinAction} sequence
+ *   carrying every state-changing action (operator dispatches, brush engine/preset selections, synthetic strokes, and
+ *   fault injections) replayed in exact order from `startDocument` by `replayGremlinBundle`.
  */
 export type GremlinFailureBundle = {
   readonly commands: readonly unknown[];
@@ -41,9 +41,9 @@ export type GremlinFailureBundle = {
   readonly consoleErrors: readonly string[];
   /** Base64-encoded starting `.paint` document; restored by `replayGremlinBundle` and written as `start.paint`. */
   readonly startDocument?: string;
-  /** Genuine Phase 0 `InputRecording` (`version: 1`) for stroke replay via `readRecording` / `replayRecording`. */
+  /** Genuine Phase 0 `InputRecording` (`version: 1`) reproducing pointer input only via `readRecording` / `replayRecording`. */
   readonly recording: GremlinRecordingSnapshot;
-  /** Versioned lossless gremlin action sequence and shrink metadata replayed by `replayGremlinBundle`. */
+  /** Complete, lossless versioned gremlin action sequence (dispatches, engine switches, strokes, faults) replayed by `replayGremlinBundle`. */
   readonly actions: GremlinFailureActions;
 };
 
@@ -162,8 +162,8 @@ export type BuildFailureBundleOptions = {
 
 /**
  * Builds a JSON-serializable {@link GremlinFailureBundle} carrying Phase 0 failure-bundle diagnostics, a genuine
- * `version: 1` `InputRecording` for pointer-stroke replay (`readRecording` / `replayRecording`), the base64
- * `startDocument`, and the versioned `actions` channel for full deterministic replay via `replayGremlinBundle`.
+ * `version: 1` `InputRecording` (pointer input only, for Phase 0 `readRecording` / `replayRecording`), the base64
+ * `startDocument`, and the complete versioned `actions` channel replayed deterministically by `replayGremlinBundle`.
  */
 export function buildFailureBundle(options: BuildFailureBundleOptions): GremlinFailureBundle {
   const {
@@ -262,7 +262,8 @@ export function parseFailureBundle(json: string): GremlinFailureBundle {
 /**
  * Projects gremlin actions onto a monotonic Phase 0 `InputRecording` timeline: strokes become `pointerdown` /
  * `pointermove` / `pointerup` events in viewport CSS coordinates, and non-pointer actions become `command`
- * observation entries (which `dispatchRecording` skips while `replayGremlinBundle` executes them from `actions`).
+ * observation entries. Phase 0 `dispatchRecording` replays pointer events only and skips `command` entries; full
+ * mixed-action replay executes the lossless `actions` channel via `replayGremlinBundle`.
  */
 function projectActionsToRecordingEvents(
   actions: readonly GremlinAction[],
