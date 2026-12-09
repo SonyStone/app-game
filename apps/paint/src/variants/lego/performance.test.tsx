@@ -304,7 +304,12 @@ it.each([undefined, true] as const)(
     expect(size.presetRenders).toBe(0);
     expect(size.pickerPaints).toBe(0);
     const layers = await measure(() => {
-      setLayerState((state) => ({ ...state, layers: state.layers.map((layer) => ({ ...layer, name: 'Renamed' })) }));
+      // The registry and the layer parts read `nodes`; `layers` is the raster list older readers keep.
+      setLayerState((state) => ({
+        ...state,
+        layers: state.layers.map((layer) => ({ ...layer, name: 'Renamed' })),
+        nodes: state.nodes.map((node) => ({ ...node, name: 'Renamed' }))
+      }));
     });
     expect(layers.colorReruns).toBe(0);
     expect(layers.pickerPaints).toBe(0);

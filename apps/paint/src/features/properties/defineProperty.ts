@@ -20,6 +20,8 @@ export type PropertyUiHints = {
   readonly unit?: string;
   readonly min?: number;
   readonly max?: number;
+  /** Rounding interval of a numeric value, in display units. */
+  readonly step?: number;
   readonly curve?: 'linear' | 'log';
   readonly format?: 'integer' | 'percent' | 'degrees';
 };
@@ -60,15 +62,23 @@ export type PropertyDefinition<
      */
     readonly apply?: (owners: Owners, value: z.output<Schema>, target: Scope) => unknown;
     /**
-     * Whether writing `value` over the `current` one changes nothing or cannot apply, so that `command` returns
-     * undefined and a control sends no empty step. Without it every value produces a command.
+     * Why `value` cannot be written to the target now although the schema accepts it, such as a size above the
+     * brush's maximum; undefined when it can. A rejected value makes `command` return undefined.
+     */
+    readonly rejects?: (value: z.output<Schema>, owners: Owners, target: Scope) => string | undefined;
+    /**
+     * Whether writing `value` over the `current` one changes nothing, so that `command` returns undefined and a control
+     * sends no empty step. Without it every accepted value produces a command.
      */
     readonly isNoop?: (value: z.output<Schema>, current: z.output<Schema>, owners: Owners, target: Scope) => boolean;
   };
-  readonly ui?: Omit<PropertyUiHints, 'max'> & {
-    readonly max?: number | ((owners: Owners, target: Scope) => number);
+  readonly ui?: Omit<PropertyUiHints, DynamicHint> & {
+    readonly [Hint in DynamicHint]?: number | ((owners: Owners, target: Scope) => number);
   };
 };
+
+/** The numeric hints a definition may compute from its live owners. */
+type DynamicHint = 'min' | 'max';
 
 /** Transport-safe snapshot of a property's current value, capabilities and presentation hints. */
 export type PropertyDescriptor = PropertyPolicy & {
@@ -95,7 +105,7 @@ export type PropertyFacts = PropertyPolicy & {
   readonly available: true | 'dynamic';
   readonly ui?: PropertyUiHints & {
     /** The hint names that depend on live owners and so are left out of `ui`. */
-    readonly dynamic?: readonly 'max'[];
+    readonly dynamic?: readonly DynamicHint[];
   };
 };
 
@@ -110,6 +120,8 @@ export type PropertyHandle<Value extends PropertyValue, Params = unknown> = {
    * dispatch.
    */
   readonly command: (value: Value) => { readonly id: string; readonly params: Params } | undefined;
+  /** Why `value` cannot be written now, judged like `command`; undefined for a value that can be written or is a no-op. */
+  readonly rejection: (value: Value) => string | undefined;
   readonly describe: () => PropertyDescriptor;
 };
 
@@ -133,14 +145,16 @@ export function bindProperty<
       return undefined;
     }
 
-    const { max, ...hints } = definition.ui;
+    const { min, max, ...hints } = definition.ui;
+    const minimum = typeof min === 'function' ? min(owners, scope) : min;
     const maximum = typeof max === 'function' ? max(owners, scope) : max;
-    if (previous && previous.max === maximum) {
+    if (previous && previous.min === minimum && previous.max === maximum) {
       return previous;
     }
 
     return {
       ...hints,
+      ...(minimum !== undefined ? { min: minimum } : {}),
       ...(maximum !== undefined ? { max: maximum } : {})
     };
   });
@@ -155,12 +169,17 @@ export function bindProperty<
       const binding = definition.write;
       // The current value is read from the owners, not the memo: a handle whose owner is gone, such as a popover
       // that moved to another layer, keeps editing its layer and must compare against what it holds now.
-      if (!binding || binding.isNoop?.(value, definition.read(owners, scope), owners, scope)) {
+      if (
+        !binding ||
+        binding.rejects?.(value, owners, scope) !== undefined ||
+        binding.isNoop?.(value, definition.read(owners, scope), owners, scope)
+      ) {
         return undefined;
       }
 
       return { id: binding.operator, params: binding.params(value, scope) };
     },
+    rejection: (value) => definition.write?.rejects?.(value, owners, scope),
     describe() {
       const hints = ui();
       return {
@@ -187,15 +206,18 @@ export function describePropertyFacts(
     readonly schema: z.ZodType<PropertyValue>;
     readonly write?: { readonly operator: string };
     readonly available?: unknown;
-    readonly ui?: Omit<PropertyUiHints, 'max'> & { readonly max?: number | ((...owners: never[]) => number) };
+    readonly ui?: Omit<PropertyUiHints, DynamicHint> & {
+      readonly [Hint in DynamicHint]?: number | ((...owners: never[]) => number);
+    };
   } & PropertyPolicy
 ): PropertyFacts {
-  const { max, ...hints } = definition.ui ?? {};
-  const dynamic = typeof max === 'function';
+  const { min, max, ...hints } = definition.ui ?? {};
+  const dynamic = (['min', 'max'] as const).filter((hint) => typeof definition.ui?.[hint] === 'function');
   const ui = definition.ui && {
     ...hints,
+    ...(typeof min === 'number' ? { min } : {}),
     ...(typeof max === 'number' ? { max } : {}),
-    ...(dynamic ? { dynamic: ['max'] as const } : {})
+    ...(dynamic.length ? { dynamic } : {})
   };
 
   return {

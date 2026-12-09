@@ -16,7 +16,7 @@ import type { createQuickShape } from '../quickshape';
 import type { createSelection } from '../selection';
 import type { createSymmetry } from '../symmetry';
 import type { createTransform } from '../transform';
-import type { OperatorUnavailable } from './createOperatorRegistry';
+import { OperatorUnavailable } from './createOperatorRegistry';
 import { defineOperator, type AnyOperator } from './defineOperator';
 
 /** The slice of a drawing session read and invoked by session-level operators. */
@@ -499,9 +499,12 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       id: brushSize.write.operator,
       label: 'Set brush size',
       category: 'brush',
-      description: 'Sets the active brush diameter in pixels.',
+      description: 'Sets the active brush diameter in pixels, from 1 to the brush’s maximum.',
       params: z.object({ size: brushSize.schema }),
-      run: (s, { size }) => brushSize.write.apply(s, size)
+      run: (s, { size }) => {
+        const rejection = brushSize.write.rejects(size, s);
+        return rejection === undefined ? brushSize.write.apply(s, size) : new OperatorUnavailable(rejection);
+      }
     }),
     defineOperator<PaintOperatorSession, z.ZodObject<{ factor: z.ZodNumber }>>({
       id: 'brush.scaleSize',

@@ -167,7 +167,7 @@ test('MCP lists the introspected operators and round-trips live properties throu
       { key: 'brush.size', value: 37 }, { key, value: 0.437, scope: { kind: 'layerId', layerId } }
     ]);
 
-    expect(await mcp.call('paint_set_property', { key, value: 0.437 })).toEqual({ status: 'ok' });
+    expect(await mcp.call('paint_set_property', { key, value: 0.437 })).toEqual({ status: 'ok', changed: false });
     const trace = await mcp.call<PaintTrace>('paint_trace');
     expect(trace.operators.filter(({ id, params }) => id === 'layer.action' && (params as { type?: string })?.type === 'update'))
       .toMatchObject([{ id: 'layer.action', source: 'debug', status: 'ok', params: { type: 'update', id: layerId, patch: { opacity: 0.437 } } }]);
