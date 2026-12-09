@@ -4,8 +4,6 @@ import type { PaintCommand } from '@app-game/paint-core/protocol';
 import { createMemo, createSignal } from 'solid-js';
 import type { LegoServices } from '../LegoServices';
 import {
-  defaultBlendIf,
-  emptyLocks,
   findNode,
   psdBlendModes,
   type LayerNode,
@@ -138,10 +136,6 @@ export function createDocumentLayers(options: {
       blendModes: psdBlendModes.filter((mode) => isDocumentBlend(mode.id) || mode.id === 'pass-through'),
       locks: ['alpha'],
       clipping: true,
-      fill: false,
-      blendIf: false,
-      colorTags: false,
-      reference: false,
       dropZones: ['before', 'after', 'into', 'clip']
     },
     ready: document.ready,
@@ -321,7 +315,7 @@ type DocumentFolder = Extract<DocumentNode, { kind: 'group' }>;
  * under it. `thumb` gives a raster layer's thumbnail by its id and a mask's by the mask's id; folders have none of
  * their own.
  */
-export function layerTree(
+function layerTree(
   nodes: readonly DocumentNode[],
   thumb: (id: string) => string | undefined = () => undefined
 ): LayerNode[] {
@@ -371,7 +365,7 @@ function placed(nodes: readonly DocumentNode[], id: string, place: LayerPlace): 
   }
 }
 
-/** An engine raster layer as the layers UI shows it; what the engine does not keep holds its default. */
+/** An engine raster layer as the layers UI shows it. */
 function layerNode(layer: DocumentLayer, thumb: (id: string) => string | undefined): LayerNode {
   return {
     id: layer.id,
@@ -380,14 +374,10 @@ function layerNode(layer: DocumentLayer, thumb: (id: string) => string | undefin
     visible: layer.visible,
     blend: layer.blend,
     opacity: Math.round(layer.opacity * 100),
-    fill: 100,
     clipping: !!layer.clipping,
-    reference: false,
-    locks: { ...emptyLocks(), alpha: !!layer.alphaLock },
-    colorTag: 'none',
+    locks: { alpha: !!layer.alphaLock },
     thumb: thumb(layer.id),
-    ...maskNode(layer, thumb),
-    blendIf: defaultBlendIf()
+    ...maskNode(layer, thumb)
   };
 }
 
@@ -412,14 +402,9 @@ function folderNode(
     visible: folder.visible,
     blend: folder.blend,
     opacity: Math.round(folder.opacity * 100),
-    fill: 100,
     clipping: false,
-    reference: false,
-    locks: emptyLocks(),
-    colorTag: 'none',
     thumb: undefined,
     ...maskNode(folder, thumb),
-    blendIf: defaultBlendIf(),
     children
   };
 }
