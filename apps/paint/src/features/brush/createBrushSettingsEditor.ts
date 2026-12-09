@@ -20,8 +20,10 @@ import type { createBrushTools } from './createBrushTools';
  * document (`view`) and every edit is the document's next text (`update`), which is patched, resolved (choosing Paint's
  * round renderer or the ABR one from the document alone), its new images uploaded and then published under a
  * revision guard, so a late answer for an older edit or another preset is dropped. Until then the view echoes the
- * edit. The document is the preset's accepted edit, else its saved document, else the round brush's own; Paint's own
- * settings changed outside the studio, as on the board, are written into it as they change (see `syncHost`).
+ * edit, and `latest` holds it at once, so edits made in one turn build on each other. The document is the preset's
+ * accepted edit, else its saved document, else the round brush's own; Paint's own settings changed outside the studio,
+ * as on the board, are written into it as they change (see `syncHost`), and an edit publishes only the settings it
+ * changed, so a size set while its images upload stays. The view is parsed when first read, not at session start.
  *
  * `checkpoint` takes what Cancel returns to and `revert` returns to it: the document edit and the brush as they were.
  * `saveAs` saves the edited brush as a new preset and leaves the preset it came from as it was at a checkpoint.
@@ -33,34 +35,45 @@ export function createBrushSettingsEditor(session: Pick<BrushStudioSession, 'too
   const live = createMemo(brush, { equals: sameSettings });
   const [pending, setPending] = createSignal<{ preset: string; text: string }>();
   const [editError, setEditError] = createSignal('');
-  const text = createMemo(() => {
-    const id = preset();
-    const echo = pending();
-    if (echo?.preset === id) {
-      return echo.text;
-    }
-
-    const chosen = library.find(id);
-    const saved = tools.documentText(id) ?? chosen?.abrDocument;
-    try {
-      if (saved) {
-        return syncHost(saved, live());
+  const text = createMemo(
+    () => {
+      const id = preset();
+      const echo = pending();
+      if (echo?.preset === id) {
+        return echo.text;
       }
 
-      return live().engine?.id === 'abr' ? undefined : roundDocumentText(chosen, live());
-    } catch {
-      return undefined;
-    }
-  });
-  const view = createMemo(() => {
-    const current = text();
-    return current === undefined ? undefined : brushView(current, live());
-  });
+      const chosen = library.find(id);
+      const saved = tools.documentText(id) ?? chosen?.abrDocument;
+      try {
+        if (saved) {
+          return syncHost(saved, live());
+        }
+
+        return live().engine?.id === 'abr' ? undefined : roundDocumentText(chosen, live());
+      } catch {
+        return undefined;
+      }
+    },
+    { lazy: true }
+  );
+  const view = createMemo(
+    () => {
+      const current = text();
+      return current === undefined ? undefined : brushView(current, live());
+    },
+    { lazy: true }
+  );
+  /**
+   * The latest edit while reactive reads still show the one before it: from the edit until the turn's updates land.
+   * Its view is parsed when first asked for.
+   */
+  let draft: { preset: string; text: string; view?: ReturnType<typeof brushView> } | undefined;
   // The images of the latest edit, which the preset's saved images lack.
   const [edited, setEdited] = createSignal<{ preset: string; resources: readonly BrushResource[] }>();
   let revision = 0;
   /** The latest edit's resolution, which `saveAs` waits for. */
-  let resolving = Promise.resolve(true);
+  let resolving = Promise.resolve<BrushEdit>({ status: 'published' });
   onCleanup(() => {
     revision++;
   });
@@ -68,11 +81,28 @@ export function createBrushSettingsEditor(session: Pick<BrushStudioSession, 'too
   return {
     /** The current brush's document as the studio reads it; `undefined` for a brush that has none to edit. */
     view,
+    /**
+     * The current brush's document with every edit made so far, this turn's included, which `view` shows only once
+     * the turn's updates land. An edit composed in the same turn as another builds on this. Reactive like `view`.
+     */
+    latest(): ReturnType<typeof brushView> | undefined {
+      const current = view();
+      const id = untrack(preset);
+      return draft?.preset === id ? (draft.view ??= brushView(draft.text, untrack(live))) : current;
+    },
     editError,
-    /** Edits the current brush's document to `next`; resolves false when the edit failed. */
-    update(next: string) {
+    /**
+     * Edits the current brush's document to `next`. Resolves `published` once the edit is the brush, `superseded` when
+     * a later edit, a revert or another preset overtook it, and `failed` with the reason, also shown in `editError`.
+     */
+    edit(next: string): Promise<BrushEdit> {
       resolving = update(next);
       return resolving;
+    },
+    /** Edits the current brush's document to `next`, like `edit`; resolves false when the edit failed. */
+    update(next: string) {
+      resolving = update(next);
+      return resolving.then(({ status }) => status !== 'failed');
     },
     /** The images the latest edit of the chosen preset made, which its saved images lack; reactive. */
     resources: () => {
@@ -100,6 +130,7 @@ export function createBrushSettingsEditor(session: Pick<BrushStudioSession, 'too
     /** Puts back the document edit and the brush settings of `checkpoint`, dropping any edit still resolving. */
     revert(checkpoint: Checkpoint) {
       revision++;
+      draft = undefined;
       setPending(undefined);
       setEditError('');
       if (checkpoint.preset !== preset()) {
@@ -120,15 +151,15 @@ export function createBrushSettingsEditor(session: Pick<BrushStudioSession, 'too
    * nothing, and shows why in `editError`.
    */
   async function saveAs(name: string, checkpoint: Checkpoint) {
-    let waited: Promise<boolean>;
-    let edited: boolean;
+    let waited: Promise<BrushEdit>;
+    let edited: BrushEdit;
     do {
       waited = resolving;
       edited = await waited;
     } while (waited !== resolving);
 
     const source = preset();
-    if (!edited || source !== checkpoint.preset) {
+    if (edited.status === 'failed' || source !== checkpoint.preset) {
       return false;
     }
 
@@ -145,23 +176,32 @@ export function createBrushSettingsEditor(session: Pick<BrushStudioSession, 'too
 
   /**
    * Echoes `next` at once and publishes it once resolved and its new images are resident for the next stroke. A
-   * document Paint's round renderer draws publishes at once, as it needs neither images nor the ABR adapter. Resolves
-   * false when the edit failed, true otherwise, a later edit or another preset having overtaken it included.
+   * document Paint's round renderer draws publishes at once, as it needs neither images nor the ABR adapter.
    */
-  async function update(next: string): Promise<boolean> {
-    const id = preset();
+  async function update(next: string): Promise<BrushEdit> {
+    const id = untrack(preset);
     const chosen = library.find(id);
+    // The brush the edit was made over: Paint's settings the edit leaves as they were here are not published.
     const host = untrack(brush);
     const version = ++revision;
+    const echo = { preset: id, text: next };
+    draft = echo;
     setEditError('');
-    setPending({ preset: id, text: next });
-    const current = () => version === revision && preset() === id;
+    setPending(echo);
+    // Queued after the write above, so after the update it schedules: reactive reads show the edit from then on.
+    queueMicrotask(() => {
+      if (draft === echo) {
+        draft = undefined;
+      }
+    });
+    const current = () => version === revision && untrack(preset) === id;
+    const superseded = { status: 'superseded' } as const;
     try {
       const document = parseDocument(next, brushSchema);
       const native = chooseRenderPath(document);
       if (native.path !== 'abr') {
         publish(next, native.settings, []);
-        return true;
+        return { status: 'published' };
       }
 
       const images = chosen?.assetIds?.length ? await library.assets(chosen) : undefined;
@@ -176,7 +216,7 @@ export function createBrushSettingsEditor(session: Pick<BrushStudioSession, 'too
         reasons
       } = await resolveDocument(document, coverageMap(coverage), host);
       if (!current()) {
-        return true;
+        return superseded;
       }
 
       if (!resolved) {
@@ -186,7 +226,7 @@ export function createBrushSettingsEditor(session: Pick<BrushStudioSession, 'too
       if (resources.length) {
         const uploaded = await engine.putResources(resources);
         if (!current()) {
-          return true;
+          return superseded;
         }
 
         if (uploaded.isErr()) {
@@ -195,21 +235,29 @@ export function createBrushSettingsEditor(session: Pick<BrushStudioSession, 'too
       }
 
       publish(next, resolved, resources);
-      return true;
+      return { status: 'published' };
     } catch (error) {
       if (!current()) {
-        return true;
+        return superseded;
       }
 
+      if (draft === echo) {
+        draft = undefined;
+      }
+
+      const message = error instanceof Error ? error.message : String(error);
       setPending(undefined);
-      setEditError(error instanceof Error ? error.message : String(error));
-      return false;
+      setEditError(message);
+      return { status: 'failed', message };
     }
 
-    /** Publishes the resolved document: its edit, its images, and the brush settings it holds. */
+    /**
+     * Publishes the resolved document: its edit, its images, and the brush settings it holds that differ from `host`,
+     * so a setting changed elsewhere while the edit resolved keeps its newer value.
+     */
     function publish(text: string, resolved: Partial<Brush>, resources: readonly BrushResource[]) {
-      const settings = publishedSettings(resolved);
-      const published = { ...host, ...settings };
+      const settings = changedSettings(publishedSettings(resolved), host);
+      const published = { ...untrack(brush), ...settings };
       // A round brush whose document says no more than its settings needs no document edit.
       if (
         !chosen?.abrDocument &&
@@ -227,6 +275,12 @@ export function createBrushSettingsEditor(session: Pick<BrushStudioSession, 'too
     }
   }
 }
+
+/** How an edit of the brush's document ended; see the editor's `edit`. */
+export type BrushEdit =
+  | { readonly status: 'published' }
+  | { readonly status: 'superseded' }
+  | { readonly status: 'failed'; readonly message: string };
 
 /** What Cancel returns to; see `checkpoint`. */
 type Checkpoint = {
@@ -266,6 +320,18 @@ function publishedSettings(settings: Partial<Brush>): Partial<Brush> {
   }
 
   return published;
+}
+
+/** The settings of `published` that differ from `host`'s, the engine always included: the document owns it whole. */
+function changedSettings(published: Partial<Brush>, host: Brush): Partial<Brush> {
+  const changed: Partial<Brush> = { engine: published.engine };
+  for (const [key, value] of Object.entries(published) as [keyof Brush, unknown][]) {
+    if (key !== 'engine' && JSON.stringify(value) !== JSON.stringify(host[key])) {
+      Object.assign(changed, { [key]: value });
+    }
+  }
+
+  return changed;
 }
 
 /** Whether two brush settings differ only in their colors. */

@@ -1,4 +1,5 @@
 import { brushCategories, brushSettingName, type BrushCategory, type BrushSetting } from '../brush-editor';
+import type { BrushEdit } from '../brush';
 import { z } from 'zod';
 import type { PaintPropertyOwners, paintPropertyScope } from './createPaintProperties';
 import type { PropertyDefinition } from './defineProperty';
@@ -7,9 +8,10 @@ import type { PropertyDefinition } from './defineProperty';
  * The brush studio's settings as properties, `brush.setting[<id>]`, one per row of its registry (`brushCategories`)
  * but Size and Opacity, which are `brush.size` and `brush.opacity`. Each reads and edits the current brush's document
  * through the session's one brush settings editor (`createBrushSettingsEditor`): a write is `brush.setSetting`, which
- * patches the document text and resolves it asynchronously, ABR images included, so the value echoes at once and the
- * brush follows once the edit settles. A number is rounded to its step and clamped to its current bounds, as in the
- * studio. A setting is available while its category and row apply to the brush and are enabled.
+ * patches the document with every edit made so far (the editor's `latest`, so writes in one turn all land) and resolves
+ * it asynchronously, ABR images included, so the value echoes at once and the brush follows once the edit settles. A
+ * number is rounded to its step and clamped to its current bounds, as in the studio. A setting is available while its
+ * category and row apply to the brush and are enabled.
  */
 export const brushSettingDefinitions: readonly BrushSettingDefinition[] = brushCategories.flatMap((category) =>
   category.settings
@@ -27,7 +29,9 @@ export type BrushSettingDefinition = PropertyDefinition<
 > & {
   readonly category: BrushCategory;
   readonly setting: BrushSetting;
-  readonly write: { readonly apply: (owners: PaintPropertyOwners, value: number | boolean | string) => unknown };
+  readonly write: {
+    readonly apply: (owners: PaintPropertyOwners, value: number | boolean | string) => Promise<BrushEdit> | undefined;
+  };
 };
 
 /** The brush's document as the studio reads it, which every setting reads and writes. */
@@ -37,8 +41,10 @@ type BrushView = Parameters<BrushSetting['read']>[0];
 export type BrushSettingsOwner = {
   /** The current brush's document as the studio reads it; `undefined` for a brush that has none to edit. */
   view: () => BrushView | undefined;
-  /** Edits the document to `next`; resolves false when the edit failed. */
-  update: (next: string) => Promise<boolean>;
+  /** The document with every edit made so far, this turn's included; reactive like `view`. */
+  latest: () => BrushView | undefined;
+  /** Edits the document to `next`; see `BrushEdit`. */
+  edit: (next: string) => Promise<BrushEdit>;
 };
 
 /** The setting definition with key `brush.setting[<id>]`, by setting ID. */
@@ -72,15 +78,18 @@ export const brushSettingParams = z
 
 function defineBrushSetting(category: BrushCategory, setting: BrushSetting): BrushSettingDefinition {
   const view = (s: PaintPropertyOwners) => s.brushSettings.view();
+  // Judged on the latest document, so a write may follow the one that switched its group on in the same turn.
   const active = (s: PaintPropertyOwners) => {
-    const current = view(s);
+    const current = s.brushSettings.latest();
     return !!current && category.applies(current) && setting.applies(current) && setting.enabled(current);
   };
   const number = setting.kind === 'number' ? setting : undefined;
+  // Patches the latest document once; a value that patches nothing, such as one that rounds to the current one, sends
+  // no edit.
   const apply = (s: PaintPropertyOwners, value: number | boolean | string) => {
-    const current = view(s);
+    const current = s.brushSettings.latest();
     const next = current && write(current, value);
-    return next === undefined || next === current?.text ? undefined : s.brushSettings.update(next);
+    return next === undefined || next === current?.text ? undefined : s.brushSettings.edit(next);
   };
 
   return {
@@ -97,9 +106,10 @@ function defineBrushSetting(category: BrushCategory, setting: BrushSetting): Bru
     write: {
       operator: 'brush.setSetting',
       params: (value) => ({ id: setting.id, value }),
+      // Compares the one setting, not a patched document: a drag asks this on every move.
       isNoop: (value, _current, s) => {
-        const current = view(s);
-        return !current || write(current, value) === current.text;
+        const current = s.brushSettings.latest();
+        return !current || setting.read(current) === value;
       },
       apply
     },

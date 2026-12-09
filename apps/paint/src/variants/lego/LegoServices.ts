@@ -139,8 +139,6 @@ export function createLegoServices(
     transform: { active: session.transform.active },
     /** The layer tree and its images; a layer's own properties are `properties.layer(id)`. */
     layers: {
-      /** The registry again, as the layer parts take it; the same object as `properties`. */
-      properties: session.properties,
       /** Asks for layer images of `cssSize` while the returned release is not called; see `createLayerThumbnails`. */
       wantThumbnails: (cssSize?: number) => thumbnails?.want(cssSize) ?? (() => {}),
       thumbnail: (id: string) => thumbnails?.thumbnail(id)?.src,

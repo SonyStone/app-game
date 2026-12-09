@@ -512,16 +512,26 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
         return rejection === undefined ? brushSize.write.apply(s, size) : new OperatorUnavailable(rejection);
       }
     }),
-    defineOperator<PaintOperatorSession, typeof brushSettingParams, Promise<boolean> | undefined>({
+    defineOperator<PaintOperatorSession, typeof brushSettingParams, Promise<'published' | 'superseded'> | undefined>({
       id: 'brush.setSetting',
       label: 'Set brush setting',
       category: 'brush',
       description:
         'Sets brush studio setting `id` (`brush.setting[<id>]` in paint_properties) to `value`, rounded to its step ' +
-        'and clamped to its bounds. Resolves once the edited brush is published; false when the edit failed.',
+        'and clamped to its bounds. Resolves `published` once the edited brush is the brush, `superseded` when a ' +
+        'later edit overtook it; fails with the reason when the edit could not be resolved or its images uploaded.',
       params: brushSettingParams,
       when: (s, params) => !params || brushSettingDefinition(params.id)?.available?.(s, paintPropertyScope) !== false,
-      run: (s, { id, value }) => brushSettingDefinition(id)!.write.apply(s, value) as Promise<boolean> | undefined
+      run: (s, { id, value }) =>
+        brushSettingDefinition(id)!
+          .write.apply(s, value)
+          ?.then((edit) => {
+            if (edit.status === 'failed') {
+              throw new Error(edit.message);
+            }
+
+            return edit.status;
+          })
     }),
     defineOperator<PaintOperatorSession, z.ZodObject<{ factor: z.ZodNumber }>>({
       id: 'brush.scaleSize',

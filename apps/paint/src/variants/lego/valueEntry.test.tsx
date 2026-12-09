@@ -249,7 +249,7 @@ function mountPart(kind: string, mode: 'live' | 'edit' = 'live') {
     disposers.push(dispose);
     return createTestServices();
   });
-  const update = vi.spyOn(brushSettings, 'update');
+  const update = vi.spyOn(brushSettings, 'edit');
   const host = document.createElement('div');
   document.body.append(host);
   disposers.push(

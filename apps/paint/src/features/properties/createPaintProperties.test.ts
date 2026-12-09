@@ -21,7 +21,7 @@ it('shares keyed handles across callers and releases them when a layer is delete
       camera: { camera: defaultCamera },
       symmetry: { symmetry: defaultPaintSymmetry, setMode: vi.fn(() => true) },
       canUpdateSymmetry: () => true,
-      brushSettings: { view: () => undefined, update: vi.fn(async () => true) },
+      brushSettings: { view: () => undefined, latest: () => undefined, edit: vi.fn(async () => ({ status: 'published' as const })) },
       fullscreen: { isActive: () => false }
     }, { state }),
     dispose
@@ -69,7 +69,7 @@ it('describes the nine session properties, the brush settings and the keyed temp
         camera: { camera },
         symmetry: { symmetry: defaultPaintSymmetry, setMode },
         canUpdateSymmetry,
-        brushSettings: { view: () => undefined, update: vi.fn(async () => true) },
+        brushSettings: { view: () => undefined, latest: () => undefined, edit: vi.fn(async () => ({ status: 'published' as const })) },
         fullscreen: { isActive: () => false }
       }, { state: () => ({ nodes: [] }) });
 
@@ -398,13 +398,55 @@ it('binds a layer property the first time that property is read, not its sibling
   });
 });
 
+it('describes the brush settings and a layer’s values from their definitions, leaving no handle bound', () => {
+  const document = createDocument();
+  const id = document.activeId;
+  const [state, setState] = createSignal(document.state(), { ownedWrite: true });
+  const layerReads = vi.fn(() => state());
+  const [brushRevision, setBrushRevision] = createSignal(0, { ownedWrite: true });
+  const brushReads = vi.fn(() => void brushRevision());
+  const brushSettings = {
+    view: () => brushReads(),
+    latest: () => brushReads(),
+    edit: vi.fn(async () => ({ status: 'published' as const }))
+  };
+  createRoot((dispose) => {
+    try {
+      const properties = createPaintProperties({ ...owners(), brushSettings }, { state: layerReads });
+      /** How many owner reads one change of the brush document and one of the layers cost now. */
+      const costOfChanges = () => {
+        brushReads.mockClear();
+        layerReads.mockClear();
+        setBrushRevision((revision) => revision + 1);
+        setState(document.state());
+        flush();
+        return { brush: brushReads.mock.calls.length, layers: layerReads.mock.calls.length };
+      };
+      const before = costOfChanges();
+
+      const described = properties.describe();
+      expect(described.filter(({ key }) => key.startsWith('brush.setting['))).toHaveLength(
+        brushSettingDefinitions.length
+      );
+      expect(properties.describe({ layerId: id }).map(({ key }) => key)).toContain(`layer[${id}].opacity`);
+      expect(properties.describe({ keys: ['brush.setting[flow]', `layer[${id}].blend`] })).toMatchObject([
+        { key: 'brush.setting[flow]', value: 0, available: false },
+        { key: `layer[${id}].blend`, value: 'normal' }
+      ]);
+      expect(costOfChanges()).toEqual(before);
+    } finally {
+      dispose();
+    }
+  });
+});
+
 function owners() {
   return {
     tools: { brush: defaultBrush, updateBrush: vi.fn() },
     camera: { camera: defaultCamera },
     symmetry: { symmetry: defaultPaintSymmetry, setMode: vi.fn(() => true) },
     canUpdateSymmetry: () => true,
-    brushSettings: { view: () => undefined, update: vi.fn(async () => true) },
+    brushSettings: { view: () => undefined, latest: () => undefined, edit: vi.fn(async () => ({ status: 'published' as const })) },
     fullscreen: { isActive: () => false }
   };
 }

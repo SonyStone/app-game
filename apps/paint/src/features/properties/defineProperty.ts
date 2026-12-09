@@ -148,26 +148,10 @@ export function bindProperty<
   const read = createMemo(() => definition.read(owners, scope));
   const available = () => definition.available?.(owners, scope) ?? true;
   const ui = createMemo<PropertyUiHints | undefined>((previous) => {
-    if (!definition.ui) {
-      return undefined;
-    }
-
-    const hints: Record<string, unknown> = { ...definition.ui };
-    for (const name of dynamicHints) {
-      const hint = definition.ui[name];
-      hints[name] = typeof hint === 'function' ? hint(owners, scope) : hint;
-      if (hints[name] === undefined) {
-        delete hints[name];
-      }
-    }
-
+    const hints = hintsOf(definition, owners, scope);
     // Unchanged dynamic hints keep the previous object, so a reader of bounds reruns only when they change.
-    return previous && dynamicHints.every((name) => previous[name] === hints[name])
-      ? previous
-      : (hints as PropertyUiHints);
+    return previous && hints && dynamicHints.every((name) => previous[name] === hints[name]) ? previous : hints;
   });
-  const key = scopedKey(definition.key, scope);
-  let schema: Record<string, unknown> | undefined;
 
   return {
     read,
@@ -188,21 +172,78 @@ export function bindProperty<
       return { id: binding.operator, params: binding.params(value, scope) };
     },
     rejection: (value) => definition.write?.rejects?.(value, owners, scope),
-    describe() {
-      const hints = ui();
-      return {
-        key,
-        scope: { ...scope },
-        schema: (schema ??= jsonSchemaOf(definition.schema)),
-        value: read(),
-        available: available(),
-        ...(definition.write && { writeOperator: definition.write.operator }),
-        persistence: definition.persistence,
-        undo: definition.undo,
-        commit: definition.commit,
-        ...(hints && { ui: hints })
-      };
+    describe: () => descriptorOf(definition, scope, read(), available(), ui())
+  };
+}
+
+/**
+ * Describes `definition` for `target` from the owners' current values without binding a handle, so describing a
+ * keyed family retains nothing: what an unbound handle's `describe` would return.
+ */
+export function describeProperty<
+  Key extends string,
+  Scope extends PropertyScope,
+  Schema extends z.ZodType<PropertyValue>,
+  Owners,
+  Params
+>(
+  definition: PropertyDefinition<Key, Scope, Schema, Owners, Params>,
+  owners: Owners,
+  target: Scope
+): PropertyDescriptor {
+  return descriptorOf(
+    definition,
+    target,
+    definition.read(owners, target),
+    definition.available?.(owners, target) ?? true,
+    hintsOf(definition, owners, target)
+  );
+}
+
+/** The definition's hints with the dynamic ones computed for `target`; undefined without hints. */
+function hintsOf<Scope extends PropertyScope, Owners>(
+  definition: Pick<PropertyDefinition<string, Scope, z.ZodType<PropertyValue>, Owners>, 'ui'>,
+  owners: Owners,
+  target: Scope
+): PropertyUiHints | undefined {
+  if (!definition.ui) {
+    return undefined;
+  }
+
+  const hints: Record<string, unknown> = { ...definition.ui };
+  for (const name of dynamicHints) {
+    const hint = definition.ui[name];
+    hints[name] = typeof hint === 'function' ? hint(owners, target) : hint;
+    if (hints[name] === undefined) {
+      delete hints[name];
     }
+  }
+
+  return hints as PropertyUiHints;
+}
+
+function descriptorOf(
+  definition: PropertyPolicy & {
+    readonly key: string;
+    readonly schema: z.ZodType<PropertyValue>;
+    readonly write?: { readonly operator: string };
+  },
+  target: PropertyScope,
+  value: PropertyValue,
+  available: boolean,
+  hints: PropertyUiHints | undefined
+): PropertyDescriptor {
+  return {
+    key: scopedKey(definition.key, target),
+    scope: { ...target },
+    schema: jsonSchemaOf(definition.schema),
+    value,
+    available,
+    ...(definition.write && { writeOperator: definition.write.operator }),
+    persistence: definition.persistence,
+    undo: definition.undo,
+    commit: definition.commit,
+    ...(hints && { ui: hints })
   };
 }
 
@@ -238,10 +279,19 @@ export function describePropertyFacts(
   };
 }
 
+/** The schema's JSON Schema, computed once per schema. */
 function jsonSchemaOf(schema: z.ZodType<PropertyValue>): Record<string, unknown> {
-  const { $schema: _ignored, ...json } = z.toJSONSchema(schema, { unrepresentable: 'any' });
+  let json = jsonSchemas.get(schema);
+  if (!json) {
+    const { $schema: _ignored, ...rest } = z.toJSONSchema(schema, { unrepresentable: 'any' });
+    json = rest;
+    jsonSchemas.set(schema, json);
+  }
+
   return json;
 }
+
+const jsonSchemas = new WeakMap<z.ZodType<PropertyValue>, Record<string, unknown>>();
 
 /** Fills a keyed template such as `layer[id].opacity` with the target the handle captured. */
 function scopedKey(key: string, target: PropertyScope): string {

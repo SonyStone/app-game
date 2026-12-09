@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { maxBrushSize } from '../brush-library';
 import {
   bindProperty,
+  describeProperty,
   describePropertyFacts,
   type PropertyDefinition,
   type PropertyDescriptor,
@@ -45,7 +46,7 @@ export function createPaintProperties(owners: PaintPropertyOwners, layers: Layer
   };
   const byKey = new Map(Object.entries(handles));
   const brushSetting = createBrushSettingLookup(owners);
-  const liveLayer = createLiveLayerLookup(layers);
+  const { lookup: liveLayer, ids: liveLayerIds } = createLiveLayerLookup(layers);
   const missingLayer = createLayerProperties(layers).layer;
 
   return {
@@ -66,15 +67,15 @@ export function createPaintProperties(owners: PaintPropertyOwners, layers: Layer
      * With no filter, returns live session values, the brush settings, and keyed templates. A layer ID selects that
      * layer's live values.
      * Exact keys alone can select session values, live layer values or templates in the order requested.
+     * The brush settings and layer values are described from their definitions and current values, binding no handle.
      */
     describe({ keys, layerId }: PaintPropertyFilter = {}): (PropertyDescriptor | PropertyFacts)[] {
       if (layerId !== undefined) {
-        const layer = liveLayer(layerId);
-        if (!layer) {
+        if (!liveLayerIds().has(layerId)) {
           return [];
         }
 
-        const descriptors = layerFields.map((field) => layer[field].describe());
+        const descriptors = layerFields.map((field) => describeLayerField(layerId, field));
         return keys ? descriptors.filter(({ key }) => keys.includes(key)) : descriptors;
       }
 
@@ -82,13 +83,13 @@ export function createPaintProperties(owners: PaintPropertyOwners, layers: Layer
       if (keys === undefined) {
         return [
           ...Object.values(handles).map((handle) => handle.describe()),
-          ...brushSettingDefinitions.map(({ setting }) => brushSetting(setting.id)!.describe()),
+          ...brushSettingDefinitions.map((definition) => describeProperty(definition, owners, paintPropertyScope)),
           ...templates
         ];
       }
 
       return [...new Set(keys)].flatMap((key) => {
-        const descriptor = find(key)?.describe() ?? templates.find((template) => template.key === key);
+        const descriptor = describeKey(key) ?? templates.find((template) => template.key === key);
         return descriptor ? [descriptor] : [];
       });
     },
@@ -97,6 +98,39 @@ export function createPaintProperties(owners: PaintPropertyOwners, layers: Layer
       return find(key)?.prepareWrite(value) ?? { status: 'invalid-params', id: key, message: `Unknown property "${key}".` };
     }
   };
+
+  /** Describes the live property `key` without binding a handle; undefined for a key no live property has. */
+  function describeKey(key: string) {
+    const scalar = byKey.get(key);
+    if (scalar) {
+      return scalar.describe();
+    }
+
+    const [, settingId] = /^brush\.setting\[(.*)\]$/s.exec(key) ?? [];
+    const setting = settingId === undefined ? undefined : brushSettingDefinition(settingId);
+    if (setting) {
+      return describeProperty(setting, owners, paintPropertyScope);
+    }
+
+    const [, id, field] = /^layer\[(.*)\]\.([^.]+)$/s.exec(key) ?? [];
+    return id !== undefined && liveLayerIds().has(id) && isLayerField(field)
+      ? describeLayerField(id, field)
+      : undefined;
+  }
+
+  function describeLayerField(layerId: string, field: (typeof layerFields)[number]) {
+    const target = { kind: 'layerId', layerId } as const;
+    const { name, visible, opacity, blend, alphaLock, clipping } = layerPropertyDefinitions;
+    const describe = {
+      name: () => describeProperty(name, layers, target),
+      visible: () => describeProperty(visible, layers, target),
+      opacity: () => describeProperty(opacity, layers, target),
+      blend: () => describeProperty(blend, layers, target),
+      alphaLock: () => describeProperty(alphaLock, layers, target),
+      clipping: () => describeProperty(clipping, layers, target)
+    } satisfies Record<(typeof layerFields)[number], () => PropertyDescriptor>;
+    return describe[field]();
+  }
 
   function find(key: string) {
     const scalar = byKey.get(key);
@@ -159,7 +193,8 @@ function createLiveLayerLookup(layers: LayerPropertyOwners) {
   });
   onCleanup(() => bound.clear());
 
-  return (layerId: string) => {
+  /** The handles of live layer `layerId`, bound on first use; undefined for a layer the document lacks. */
+  const lookup = (layerId: string) => {
     if (!ids().has(layerId)) {
       return undefined;
     }
@@ -173,6 +208,8 @@ function createLiveLayerLookup(layers: LayerPropertyOwners) {
 
     return entry.handles;
   };
+
+  return { lookup, ids };
 
   /** Binds each of the layer's handles under its root the first time it is read, so one field costs one binding. */
   function bindLayer(layerId: string) {
@@ -241,7 +278,11 @@ function bindRegistryProperty<
 
       const parsed = definition.schema.safeParse(value);
       if (!parsed.success) {
-        return { status: 'invalid-params', id: setter.operator, message: parsed.error.issues[0]?.message ?? 'Invalid value.' };
+        return {
+          status: 'invalid-params',
+          id: setter.operator,
+          message: parsed.error.issues[0]?.message ?? 'Invalid value.'
+        };
       }
 
       if (!handle.available()) {
