@@ -6,7 +6,7 @@ import type { Brush, Sample } from './brush';
 import type { Camera, Point, ViewSize } from './camera';
 import type { ColorSample, PickedColor } from './colorSample';
 import type { BrushEngine } from './composition/contracts';
-import type { RenderGraphSnapshot } from './gpu/frameComposer';
+import type { RenderGraphSnapshot } from './gpu/renderGraph';
 import type { HistorySource, LayerAction, createDocument } from './document';
 import type { PassTiming } from './gpu/gpuTiming';
 import type { DocumentRect } from './layersInView';
@@ -59,7 +59,12 @@ export type PaintCommand =
   | { type: 'receipts'; hash: boolean }
   | { type: 'diagnostics'; enabled: boolean }
   /** Enables or disables on-demand `telemetry` events (GPU, storage and wireframe diagnostics). Off by default. */
-  | { type: 'telemetry'; enabled: boolean }
+  | {
+    type: 'telemetry';
+    enabled: boolean;
+    /** Debug builds only: builds per-frame render graph snapshots while true; omitted leaves the last value. */
+    renderGraph?: boolean;
+  }
   | { type: 'debug-probe'; requestId: string; probe: DebugProbe }
   /** Changes the data of a document feature registered with `DocumentFeatures`; see `defineDocumentFeature`. */
   | { type: 'feature'; feature: string; command: unknown }

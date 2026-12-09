@@ -1,18 +1,6 @@
-import { createSignal } from 'solid-js';
+import { createSignal, runWithOwner } from 'solid-js';
 import { breadcrumbCapacity } from '../../../scripts/paint-devtools/limits.mjs';
-
-/** Lightweight editor activity shared with the DevTools bridge and Playwright. */
-export type PaintBreadcrumb = {
-  seq: number;
-  t: number;
-  kind: 'request' | 'reply' | 'receipt' | 'frame' | 'phase' | 'error';
-  requestId?: string;
-  opId?: number;
-  generation?: number;
-  phase?: string;
-  frame?: number;
-  detail?: string;
-};
+import { paintBreadcrumbLimits, type PaintBreadcrumb } from './paintBreadcrumbSchema';
 
 declare global {
   var __paintBreadcrumbSink: ((event: PaintBreadcrumb) => unknown) | undefined;
@@ -28,7 +16,7 @@ export function emitPaintBreadcrumb(event: Omit<PaintBreadcrumb, 'seq' | 't'>) {
     batch.shift();
   }
 
-  batch.push({ seq: ++sequence, t: performance.now(), ...event, detail: event.detail?.slice(0, 512) });
+  batch.push({ seq: ++sequence, t: performance.now(), ...event, detail: event.detail?.slice(0, paintBreadcrumbLimits.detail) });
   if (event.kind === 'error' || event.kind === 'request' || event.kind === 'reply') {
     flush();
   } else {
@@ -47,18 +35,21 @@ export function recentPaintBreadcrumbs() {
   return [...history];
 }
 
-/** Enables frame notices only while a registered connector or external binding can read them. */
+/**
+ * Whether frame notices should be produced: a registered connector with a DevTools client attached, or an external
+ * binding, can read them. Reactive while a connector decides; false in production, which never reads it.
+ */
 export function paintFrameBreadcrumbsEnabled() {
-  return frameBreadcrumbsEnabled() || typeof globalThis.__paintBreadcrumbSink === 'function';
+  return frameBreadcrumbs()[0]() || typeof globalThis.__paintBreadcrumbSink === 'function';
 }
 
-/** Refreshes the observable frame subscription when either diagnostic consumer changes. */
-export function syncPaintFrameBreadcrumbs(registered: boolean) {
-  setFrameBreadcrumbsEnabled(registered || typeof globalThis.__paintBreadcrumbSink === 'function');
+/** Turns frame notices on or off for the connector; the external binding enables them regardless. */
+export function syncPaintFrameBreadcrumbs(wanted: boolean) {
+  frameBreadcrumbs()[1](wanted || typeof globalThis.__paintBreadcrumbSink === 'function');
 }
 
 type BreadcrumbBatch = (events: PaintBreadcrumb[]) => void;
-const [frameBreadcrumbsEnabled, setFrameBreadcrumbsEnabled] = createSignal(false);
+let frameBreadcrumbSignal: ReturnType<typeof createSignal<boolean>> | undefined;
 const listeners = new Set<BreadcrumbBatch>();
 let history: PaintBreadcrumb[] = [];
 let batch: PaintBreadcrumb[] = [];
@@ -90,4 +81,12 @@ function flush() {
       }
     }
   }
+}
+
+/**
+ * Created on first dev use, so a production bundle that never reads it carries no reactive state from this module.
+ * It belongs to no owner: the first reader is usually an effect, whose re-run would otherwise dispose it.
+ */
+function frameBreadcrumbs() {
+  return (frameBreadcrumbSignal ??= runWithOwner(null, () => createSignal(false))!);
 }

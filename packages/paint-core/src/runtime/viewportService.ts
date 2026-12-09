@@ -6,7 +6,7 @@ import { layersInRect, layersInView, type DocumentRect } from '../layersInView';
 import type { CanvasTargetValue } from '../composition/CanvasTarget';
 import type { PaintRenderer, PaintStorage } from '../composition/contracts';
 import type { Layer } from '../document';
-import type { RenderGraphSnapshot } from '../gpu/frameComposer';
+import type { RenderGraphSnapshot } from '../gpu/renderGraph';
 import type { StateEvent } from '../protocol';
 import type { GpuError } from '@app-game/solid-gpu/errors';
 import type { Command, RuntimeContext } from './context';
@@ -71,6 +71,8 @@ export function createViewportService(
   let telemetry = false;
   let telemetryPending = false;
   let telemetrySequence = 0;
+  /** A debug client asked for the render graph; frames build snapshots only while this and `telemetry` are on. */
+  let renderGraphArmed = false;
   let renderGraph: RenderGraphSnapshot | undefined;
   let documentState = document.state();
   let inView = { signature: '', ids: [] as string[] };
@@ -171,13 +173,19 @@ export function createViewportService(
     diagnostics = command.enabled;
   }
 
-  /** Enables or disables on-demand telemetry; turning it on publishes a coalesced snapshot once ready. */
+  /**
+   * Enables or disables on-demand telemetry; turning it on publishes a coalesced snapshot once ready. The render graph
+   * costs a snapshot per frame, so it is built only while the command's `renderGraph` flag, which stays as last set
+   * when omitted, has armed it in a debug build.
+   */
   function setTelemetry(command: Command<'telemetry'>) {
-    if (telemetry === command.enabled) {
+    const armed = paintDebugEnabled && deps.debugEnabled() && (command.renderGraph ?? renderGraphArmed);
+    if (telemetry === command.enabled && renderGraphArmed === armed) {
       return;
     }
 
     telemetry = command.enabled;
+    renderGraphArmed = armed;
     configurePassTiming();
     if (telemetry && (renderer || deps.getStore())) {
       scheduleTelemetry();
@@ -193,7 +201,7 @@ export function createViewportService(
       telemetry ? {
         target: () => (primaryAttached ? canvas : undefined),
         onSample: scheduleTelemetry,
-        ...(paintDebugEnabled && deps.debugEnabled() && {
+        ...(renderGraphArmed && {
           onGraph(snapshot: NonNullable<typeof renderGraph>) {
             renderGraph = snapshot;
             scheduleTelemetry();

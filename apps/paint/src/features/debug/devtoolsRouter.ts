@@ -1,5 +1,5 @@
 import { breadcrumbCapacity, maxBridgeTimeoutMs } from '../../../scripts/paint-devtools/limits.mjs';
-import type { PaintBreadcrumb } from './paintBreadcrumbs';
+import { readPaintBreadcrumb, type PaintBreadcrumb } from './paintBreadcrumbSchema';
 
 /**
  * Pairs Paint browser tabs with DevTools clients on one WebSocket endpoint.
@@ -129,7 +129,12 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
     }
 
     if (message.type === 'client.hello') {
+      const attached = clients.size;
       clients.add(peer);
+      if (clients.size !== attached) {
+        announceClients();
+      }
+
       for (const history of [...tabs.values(), ...disconnected.values()]) {
         reply(peer, breadcrumbMessage(history, history.breadcrumbs, true));
       }
@@ -200,7 +205,10 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
     }
 
     if (role.kind === 'client') {
-      clients.delete(peer);
+      if (clients.delete(peer)) {
+        announceClients();
+      }
+
       for (const [bridgeId, call] of pending) {
         if (call.client === peer) {
           call.timer.cancel();
@@ -333,13 +341,13 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
     // can also start from the same relative timestamp and sequence.
     const sameDocument = pageTimeOrigin !== undefined && pageTimeOrigin === tab.breadcrumbTimeOrigin;
     const replayThrough = last > 0 || !sameDocument ? -1 : payload.findIndex((value) => {
-      const event = readBreadcrumb(value);
+      const event = readPaintBreadcrumb(value);
       return event && event.seq === previous?.seq && event.t === previous.t;
     });
 
     const events: RoutedBreadcrumb[] = [];
     for (const value of payload.slice(replayThrough + 1)) {
-      const event = readBreadcrumb(value);
+      const event = readPaintBreadcrumb(value);
       if (event && event.seq > last) {
         events.push({ ...event, connectionGeneration: tab.connectionGeneration });
         last = event.seq;
@@ -518,8 +526,15 @@ export function createDevtoolsRouter(options: DevtoolsRouterOptions = {}): Devto
     sessionsByPeer.delete(peer);
   }
 
+  /** Tells a tab how many clients are attached, so it produces per-frame diagnostics only while one can read them. */
   function registered(peer: DevtoolsPeer, sessionId: string) {
-    reply(peer, { type: 'bridge.registered', sessionId });
+    reply(peer, { type: 'bridge.registered', sessionId, clients: clients.size });
+  }
+
+  function announceClients() {
+    for (const tab of tabs.values()) {
+      reply(tab.peer, { type: 'bridge.clients', clients: clients.size });
+    }
   }
 
   function reply(peer: DevtoolsPeer, message: unknown) {
@@ -602,30 +617,6 @@ function readText(value: unknown, max: number) {
 
 function breadcrumbMessage(history: BreadcrumbHistory, events: RoutedBreadcrumb[], replace: boolean) {
   return { type: 'bridge.breadcrumbs', sessionId: history.sessionId, events, replace, disconnectedAt: history.disconnectedAt };
-}
-
-function readBreadcrumb(value: unknown): PaintBreadcrumb | undefined {
-  if (!value || typeof value !== 'object') {
-    return;
-  }
-
-  const { seq, t, kind, requestId, opId, generation, phase, frame, detail } = value as Record<string, unknown>;
-  if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || typeof t !== 'number' || !Number.isFinite(t)) {
-    return;
-  }
-
-  if (kind !== 'request' && kind !== 'reply' && kind !== 'receipt' && kind !== 'frame' && kind !== 'phase' && kind !== 'error') {
-    return;
-  }
-
-  return {
-    seq, t, kind, requestId: readId(requestId), phase: readText(phase, 100), detail: readText(detail, 512),
-    opId: readCounter(opId), generation: readCounter(generation), frame: readCounter(frame)
-  };
-}
-
-function readCounter(value: unknown) {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
 function readArgs(value: unknown) {

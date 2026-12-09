@@ -58,7 +58,13 @@ export default defineConfig(({ command }) => ({
       }
     })
   ],
-  server: { host: '0.0.0.0' },
+  server: {
+    host: '0.0.0.0',
+    // `capturePaintErrors` wraps console.error and console.warn; DevTools and Playwright's ConsoleMessage.location()
+    // would otherwise report every dev error at the wrapper instead of its caller.
+    sourcemapIgnoreList: (sourcePath) =>
+      sourcePath.includes('node_modules') || sourcePath.endsWith('/features/debug/capturePaintErrors.ts')
+  },
   worker: { format: 'es', plugins: () => [solid(), typegpu()] },
   build: {
     target: 'esnext',

@@ -65,6 +65,11 @@ function failingIn<T extends Record<string, unknown>>(
 vi.mock('./BoardView', async (importOriginal) =>
   failingIn(await importOriginal<typeof import('./BoardView')>(), 'BoardView', 'board')
 );
+// jsdom has no modal dialogs, and the viewer's editor is heavy: a bare dialog that follows `open` is enough here.
+vi.mock('../../features/abr', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../features/abr')>()),
+  AbrViewerDialog: (props: { open: boolean }) => <dialog aria-label="ABR brush editor" open={props.open} />
+}));
 vi.mock('./PartsTray', async (importOriginal) =>
   failingIn(await importOriginal<typeof import('./PartsTray')>(), 'PartsTray', 'catalog')
 );
@@ -1438,6 +1443,41 @@ it('opens Options from its part and from the File menu, and closes it with Done,
   expect(optionsSheet()).toBeNull();
   expect(button('Edit')).toBeUndefined();
   expect(document.querySelector('[aria-label="Edit layout"]')).toBeNull();
+});
+
+it('closes the ABR viewer with Back instead of opening the catalog over it', () => {
+  storeParts(['action:undo']);
+  mount();
+  wiring.services!.operators.dispatch('studio.openAbrViewer');
+  flush();
+  const viewer = document.querySelector<HTMLDialogElement>('dialog[aria-label="ABR brush editor"]')!;
+  expect(viewer.open).toBe(true);
+
+  // A press arms the page's back guard; the browser's Back then lands on it as `popstate`.
+  window.dispatchEvent(new Event('pointerdown'));
+  window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+  flush();
+
+  expect(viewer.open).toBe(false);
+  expect(optionsSheet()).toBeNull();
+});
+
+it('closes the topmost modal first on Escape: the studio opened over the catalog, then the catalog', () => {
+  storeParts(['action:options', 'action:brush-editor']);
+  mount();
+  const catalog = openOptions();
+  expect(catalog.open).toBe(true);
+  wiring.services!.operators.dispatch('studio.openBrushEditor');
+  flush();
+  const studio = document.querySelector<HTMLDialogElement>('dialog[aria-label="Brush studio"]')!;
+  expect(studio.open).toBe(true);
+
+  pressShortcut('Escape');
+  expect(document.querySelector('dialog[aria-label="Brush studio"]')).toBeNull();
+  expect(optionsSheet()).toBe(catalog);
+
+  pressShortcut('Escape');
+  expect(optionsSheet()).toBeNull();
 });
 
 it("lays the grid out anew at once as Options' grid size changes, and keeps the size on the device", () => {

@@ -1,5 +1,8 @@
 import { expect, test } from './support/fixtures';
 
+// No breadcrumb sink: this spec runs the production frame path, without frame breadcrumbs.
+test.use({ breadcrumbSink: false });
+
 for (const mode of ['worker', 'main'] as const) {
   test(`reports committed edits and interrupted previews in ${mode}`, async ({ paint }) => {
     const { page } = paint;

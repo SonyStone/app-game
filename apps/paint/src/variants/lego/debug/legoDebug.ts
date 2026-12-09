@@ -2,6 +2,7 @@ import { flush, onCleanup, untrack } from 'solid-js';
 import type { FaceMode } from '../../../features/developer/createDeveloperSettings';
 import type { ExecutionMode } from '../../../features/engine/openPaintTransport';
 import type { PaintSession } from '../../../features/session';
+import type { LegoModalName } from '../LegoStudio';
 import {
   cellGap,
   findPart,
@@ -154,9 +155,6 @@ export type LegoDebugApi = {
    */
   act(action: LegoUiAction): Promise<LegoUiActionResult>;
 };
-
-/** Modal dialog identifiers tracked in bottom-to-top browser top-layer order. */
-export type LegoModalName = 'catalog' | 'abrViewer' | 'brushStudio';
 
 /** Live studio state accessors and callbacks supplied by `LegoStudio` to `installLegoDebugSurface`. */
 export type LegoDebugHost = {

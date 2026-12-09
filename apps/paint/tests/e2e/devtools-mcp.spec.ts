@@ -1,4 +1,4 @@
-import type { RenderGraphSnapshot } from '@app-game/paint-core/gpu/frameComposer';
+import type { RenderGraphSnapshot } from '@app-game/paint-core/gpu/renderGraph';
 import { spawn } from 'node:child_process';
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -6,7 +6,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
 import { paintDevtoolsSocketPath } from '../../src/features/debug/devtoolsPath';
-import type { PaintBreadcrumb } from '../../src/features/debug/paintBreadcrumbs';
+import type { PaintBreadcrumb } from '../../src/features/debug/paintBreadcrumbSchema';
 import type { PaintDebugState } from '../../src/features/debug/paintDebug';
 import type { PaintTrace, PaintTraceError } from '../../src/features/debug/paintTrace';
 import type { LegoUiActionResult, LegoUiHitTestResult, LegoUiState } from '../../src/variants/lego/debug/legoDebug';
@@ -226,7 +226,8 @@ test('reports real viewport pass resources and timestamps when the GPU can measu
     const graph = () => mcp.call<RenderGraphSnapshot>('paint_render_graph');
     await expect.poll(async () => {
       const snapshot = await graph();
-      return snapshot?.passes.find((pass) => pass.name === 'present-viewport');
+      // The first call arms graph building and may answer { pending: true } before a frame has presented.
+      return snapshot?.passes?.find((pass) => pass.name === 'present-viewport');
     }).toMatchObject({ name: 'present-viewport', inputs: ['composed'], outputs: ['swapchain'], cpuMs: expect.any(Number) });
 
     const snapshot = await graph();
