@@ -1,3 +1,4 @@
+import type { LayerAction } from './operations/layerAction';
 import type { PsdNewDocumentContext } from '@app-game/psd';
 import {
   coverageTile,
@@ -18,10 +19,10 @@ import {
   siblingBelow,
   subtreeIds,
   withParent,
-  type LayerPlace,
   type ShownLayer
 } from './layerTree';
 import { packTile, type TileData } from './tilePixels';
+export type { LayerAction } from './operations/layerAction';
 export type { LayerMask, MaskInfo, MaskPatch } from './layerMask';
 export { TILE_BYTES } from './tilePixels';
 
@@ -879,78 +880,6 @@ export type DocumentHistory = {
   bytes: number;
   source: HistorySource;
 };
-
-/**
- * Layer commands shared by UI and worker; each one that changes the drawing is one undo step. Siblings run from bottom
- * to top; a node is a raster layer or a folder, and a command on a folder takes everything inside it along.
- */
-export type LayerAction =
-  /**
-   * `select` makes a node active, a folder too. `delete` removes the node and everything inside it, unless that would
-   * leave no raster layer, when it does nothing. `duplicate` inserts a copy right above the node, with the same pixels
-   * and properties (a folder's copy holds copies of its contents), and selects it. `ungroup` puts a folder's contents
-   * in its place, in their order, and removes it. `merge-down` needs the layers' pixels, so the runtime computes it
-   * and applies it with `mergeDown`; `changeLayer` rejects it.
-   */
-  | { type: 'delete' | 'duplicate' | 'merge-down' | 'ungroup'; id: string }
-  /**
-   * Makes node `id` active, a folder too, and its `target` the paint target: its pixels (the default; none for a
-   * folder) or its mask, when it has one.
-   */
-  | { type: 'select'; id: string; target?: 'pixels' | 'mask' }
-  /**
-   * `add-mask` gives a raster layer or folder a new mask, Reveal all (see `newMask`), and makes the node active with
-   * the mask as the paint target; it throws when the node has a mask. `delete-mask` removes the mask, and does nothing
-   * for a node without one. `apply-mask` multiplies a raster layer's mask into its pixels and removes it; it needs the
-   * pixels, so the runtime computes it and applies it with `applyMask`, and `changeLayer` rejects it. A node that
-   * loses the mask it painted goes back to painting its pixels.
-   */
-  | { type: 'add-mask' | 'delete-mask' | 'apply-mask'; id: string }
-  /**
-   * Changes the mask of node `id`: `enabled` (a disabled mask has no effect), `linked` (it moves with the pixels in a
-   * whole-layer transform) and `inverted`. Throws for a node without a mask or a patch with other values.
-   */
-  | { type: 'update-mask'; id: string; patch: MaskPatch }
-  /** Deletes several nodes and everything inside them at once; ids inside other deleted folders are skipped. */
-  | { type: 'delete'; ids: readonly string[] }
-  /**
-   * Adds an empty raster layer (`add`) or folder (`add-group`) at `place`, the top of the root without one, and
-   * selects it; for example, right above the active node in its folder.
-   */
-  | { type: 'add' | 'add-group'; place?: LayerPlace }
-  /**
-   * Puts nodes `ids` into a new folder, in their order on the canvas, and selects it. The folder takes the place of
-   * the topmost of them; ids inside other grouped folders are skipped, and unknown ones ignored. The folder is Pass
-   * Through at full strength, so grouping siblings that are next to each other changes nothing on the canvas, apart
-   * from clipping, which is resolved among siblings (see `clipBases`).
-   */
-  | { type: 'group'; ids: readonly string[] }
-  /**
-   * Moves node `id`, and everything inside a folder, to a `LayerPlace`: into a folder, out of it or across folders.
-   * With `clipping`, a raster layer is also clipped to whatever ends up right below it, or unclipped, in the same undo
-   * step: a drop "onto" a layer or folder. Throws for a folder that does not exist, an anchor that is not in it, a
-   * folder moved into itself, or `clipping` on a folder.
-   */
-  | ({ type: 'relocate'; id: string; clipping?: boolean } & LayerPlace)
-  /** Swaps the node with the sibling above (1) or below (-1) it; nothing happens at the end of its folder. */
-  | { type: 'move'; id: string; direction: -1 | 1 }
-  /**
-   * Moves the node to position `index` among its siblings, bottom first, shifting the ones in between; out-of-range
-   * is ignored. In a drawing without folders, the position in the layer stack.
-   */
-  | { type: 'reorder'; id: string; index: number }
-  /**
-   * Changes node properties. `opacity` runs from 0 to 1. A folder takes `name`, `visible`, `opacity` and a `blend`
-   * that may be `pass-through`; it cannot be clipped or alpha-locked (see `LayerGroup`). A raster layer cannot be Pass
-   * Through. A patch that breaks these rules throws.
-   */
-  | {
-      type: 'update';
-      id: string;
-      patch: Partial<Pick<RasterInfo, 'name' | 'visible' | 'opacity' | 'alphaLock' | 'clipping'>> & {
-        blend?: GroupBlendMode;
-      };
-    };
 
 /** What strokes and pixel edits change; see `activeTarget` of {@link createDocument}. */
 export type ActiveTarget = { type: 'pixels' } | { type: 'mask'; id: string } | { type: 'none' };

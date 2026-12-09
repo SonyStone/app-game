@@ -1,3 +1,4 @@
+import type { LayerAction, LayerPlace } from './operations/layerAction';
 import type { DocumentNode, GroupBlendMode, Layer, LayerGroup } from './document';
 import type { LayerMask } from './layerMask';
 
@@ -18,7 +19,7 @@ export const MAX_FOLDERS = 128;
  * Where a node goes in the layer tree: into folder `parentId`, `null` for the root, right above or below its child
  * `anchorId`; without an anchor, at the top (`above`) or the bottom (`below`) of the folder.
  */
-export type LayerPlace = { parentId: string | null; anchorId?: string; side: 'above' | 'below' };
+export type { LayerPlace } from './operations/layerAction';
 
 /** What the tree reads of a node: a document node, a saved one or one of the UI state's. */
 export type TreeNode = { id: string; parentId?: string; kind?: 'raster' | 'group' };
@@ -447,4 +448,4 @@ export function flatLayerMove(nodes: readonly TreeNode[], id: string, index: num
 }
 
 /** A move `flatLayerMove` returns; both are `LayerAction`s. */
-type LayerMove = { type: 'reorder'; id: string; index: number } | ({ type: 'relocate'; id: string } & LayerPlace);
+type LayerMove = Extract<LayerAction, { type: 'reorder' | 'relocate' }>;

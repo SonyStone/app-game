@@ -37,7 +37,7 @@ export type ProtocolEvent = Tagged<PaintEvent, keyof typeof lifecycleTags> | Mil
   (Download & { requestId?: undefined });
 
 export const replyTags = {
-  'brush-resources': true, 'debug-probed': true, imported: true, 'brush-command': true, edited: true,
+  'brush-resources': true, 'debug-probed': true, imported: true, 'brush-command': true, edited: true, operated: true,
   'picked-color': true, 'live-listed': true, 'live-tiles': true, checkpointed: true
 } as const satisfies Partial<Record<PaintEvent['type'], true>>;
 

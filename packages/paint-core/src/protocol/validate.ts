@@ -1,3 +1,5 @@
+import { operationCommandSchema, operationReplySchema } from '../operations/documentOperations';
+import { layerActionSchema } from '../operations/layerAction';
 import { rendererToolState } from '@app-game/abr-paint/gpu/toolState';
 import type { Sample } from '../brush';
 import type { ObserverCommand, PaintRuntimeCommand } from '../protocol';
@@ -47,7 +49,8 @@ export function validInput(
     case 'history-source': return counter(value.id);
     case 'pick-color': return id(value.requestId) && point(value.point) && optional(value.sample, colorSample);
     case 'debug-probe': return id(value.requestId) && debugProbe(value.probe);
-    case 'layer': return layerAction(value.action);
+    case 'layer': return layerActionSchema.safeParse(value.action).success;
+    case 'operation': return operationCommandSchema.safeParse(value).success;
     case 'selection':
       return oneOf(value.action, ['copy', 'cut', 'paste', 'delete', 'move', 'new-layer']) &&
         id(value.layerId) && counter(value.revision) && optional(value.offset, point);
@@ -102,6 +105,7 @@ export function validOutput(value: unknown): value is PaintConnectionEvent {
     case 'download': return value.blob instanceof Blob && string(value.name) && optional(value.requestId, id);
     case 'debug-progress':
       return id(value.requestId) && oneOf(value.phase, ['draw', 'overview', 'observers', 'gpu', 'checkpoint']);
+    case 'operated': return operationReplySchema.safeParse(value).success;
     case 'edited':
       return id(value.requestId) && result(value.result) && optional(value.previewOpId, positiveInteger);
     case 'brush-resources': case 'brush-command': case 'imported': case 'picked-color':
@@ -229,38 +233,6 @@ function debugProbe(value: unknown) {
       return id(value.layerId) && (value.target === 'mask' || value.target === 'pixels') && optional(value.rect, pixelRect);
     default: return false;
   }
-}
-
-function layerAction(value: unknown) {
-  if (!record(value)) {
-    return false;
-  }
-  const place = (input: unknown) => record(input) && (input.parentId === null || id(input.parentId)) &&
-    optional(input.anchorId, id) && (input.side === 'above' || input.side === 'below');
-  switch (value.type) {
-    case 'add': case 'add-group': return optional(value.place, place);
-    case 'group': return list(value.ids, id);
-    case 'delete': return value.ids === undefined ? id(value.id) : list(value.ids, id);
-    case 'select': return id(value.id) && optional(value.target, (target) => target === 'pixels' || target === 'mask');
-    case 'duplicate': case 'merge-down': case 'ungroup': case 'add-mask': case 'delete-mask': case 'apply-mask':
-      return id(value.id);
-    case 'relocate': return id(value.id) && place(value) && optional(value.clipping, bool);
-    case 'move': return id(value.id) && (value.direction === -1 || value.direction === 1);
-    case 'reorder': return id(value.id) && Number.isSafeInteger(value.index);
-    case 'update-mask': return id(value.id) && record(value.patch) && patchKeys(value.patch, maskPatchFields);
-    case 'update': return id(value.id) && record(value.patch) && patchKeys(value.patch, layerPatchFields);
-    default: return false;
-  }
-}
-
-const maskPatchFields = { enabled: bool, linked: bool, inverted: bool };
-const layerPatchFields = {
-  name: string, visible: bool, opacity: finite, alphaLock: bool, clipping: bool,
-  blend: (value: unknown) => oneOf(value, ['normal', 'multiply', 'screen', 'overlay', 'pass-through'])
-};
-
-function patchKeys(value: Record<string, unknown>, fields: Record<string, (value: unknown) => boolean>) {
-  return Object.keys(value).every((key) => Object.hasOwn(fields, key) && optional(value[key], fields[key]!));
 }
 
 function historySource(value: unknown) {

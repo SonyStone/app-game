@@ -8,7 +8,7 @@ export type Tagged<Message, Tag> = Message extends { type: infer Type }
 /** Commands can change engine state. Stats and read probes are classified separately. */
 export const commandTags = {
   init: true, dispose: true, recover: true, checkpoint: true, save: true, import: true,
-  folder: true, layer: true, undo: true, redo: true, selection: true, edit: true, feature: true,
+  folder: true, layer: true, operation: true, undo: true, redo: true, selection: true, edit: true, feature: true,
   'history-source': true, 'brush-command': true, 'brush-resources': true, 'live-apply': true,
   debug: true, receipts: true, diagnostics: true, telemetry: true, 'live-tail': true,
   'adaptive-quality': true, blending: true, 'pixel-view': true, 'mask-overlay': true, 'mask-paint': true
