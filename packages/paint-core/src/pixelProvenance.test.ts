@@ -357,7 +357,6 @@ describe('inspectPixel', () => {
       layerId: doc.node(layer)!.mask!.id, key: '0,0', before: undefined,
       after: packMaskTile(new Uint8Array(MASK_TILE_PIXELS).fill(90))
     }]);
-    const expected = await inspect(doc, 3, 3);
     // One scratch buffer serves every read, as a tile reader may do: each read overwrites the previous tile's bytes.
     const scratch = new Uint8Array(TILE_BYTES + 16);
     const reuse = async (tile: TileData) => {
@@ -372,6 +371,8 @@ describe('inspectPixel', () => {
       { x: 3, y: 3 },
       reuse
     );
+    // Inspected second, so the digests cached by the first inspection cannot hide a hash taken from overwritten bytes.
+    const expected = await inspect(doc, 3, 3);
 
     expect(reused.layers).toEqual(expected.layers);
     expect(reused.repro).toEqual(expected.repro);

@@ -4,9 +4,10 @@ import type { HalfRounding } from '../layerStack';
  * Measures how `device` rounds a 32-bit float written to an `rgba16float` render target, the format of the composition
  * levels: WebGPU lets the implementation round to the nearest 16-bit float or towards zero. Draws one pixel whose red
  * is 0.75 steps above 1 (taken from a uniform, so the compiler cannot fold the conversion): nearest rounding gives one
- * step, truncation none. Falls back to `nearest-even` for any other answer.
+ * step, truncation none. Falls back to `nearest-even` for any other answer. Rejects when the readback does not map
+ * within `timeoutMs`, so a wedged device cannot hold a caller's own deadline.
  */
-export async function detectHalfRounding(device: GPUDevice): Promise<HalfRounding> {
+export async function detectHalfRounding(device: GPUDevice, timeoutMs = 2_000): Promise<HalfRounding> {
   const texture = device.createTexture({
     size: [1, 1],
     format: 'rgba16float',
@@ -36,7 +37,7 @@ export async function detectHalfRounding(device: GPUDevice): Promise<HalfRoundin
     pass.end();
     encoder.copyTextureToBuffer({ texture }, { buffer: readback, bytesPerRow: 256 }, [1, 1]);
     device.queue.submit([encoder.finish()]);
-    await readback.mapAsync(GPUMapMode.READ);
+    await withinTime(readback.mapAsync(GPUMapMode.READ), timeoutMs);
     const red = new Uint16Array(readback.getMappedRange(0, 8))[0];
     readback.unmap();
     return red === ONE ? 'toward-zero' : 'nearest-even';
@@ -64,3 +65,18 @@ fn fragment() -> @location(0) vec4f {
   return color;
 }
 `;
+
+/** Settles like `work`, or rejects once `timeoutMs` passes first. */
+async function withinTime<Value>(work: Promise<Value>, timeoutMs: number) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(`The GPU rounding measurement took over ${timeoutMs} ms.`)), timeoutMs);
+      })
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}

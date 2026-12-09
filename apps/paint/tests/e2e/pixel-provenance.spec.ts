@@ -7,7 +7,7 @@ type Rgba = [number, number, number, number];
 const paper = [0.98, 0.974, 0.957].map((channel) => channel * 255);
 
 for (const mode of ['worker', 'main'] as const) {
-  test(`inspectPixel explains the exact composed pixel the canvas presents, in ${mode}`, async ({ paint }) => {
+  test(`inspectPixel explains the composed pixel the canvas presents, in ${mode}`, async ({ paint }) => {
     const { page } = paint;
     const initial = await paint.goto(mode);
     expect(initial.camera).toMatchObject({ angle: 0, mirrored: false });
@@ -55,6 +55,8 @@ for (const mode of ['worker', 'main'] as const) {
       const inspected = await page.evaluate((target) => window.__paintDebug!.inspectPixel(target), point);
 
       expect(inspected).toMatchObject({ inBounds: true, revision: state.revision, transient: null });
+      // A live device is measured; an assumed rounding would hide broken wiring behind the one-level tolerance below.
+      expect(inspected.repro.document.halfRoundingAssumed).toBe(false);
       expect(inspected.layers.map(({ layerId }) => layerId)).toEqual([base, top]);
       expect(inspected.layers[1]).toMatchObject({ blendMode: 'multiply', opacity: 0.7, drawn: true });
       expect(inspected.layers[1]!.compositedRgba).toEqual(inspected.finalRgba);
@@ -76,8 +78,10 @@ for (const mode of ['worker', 'main'] as const) {
       // can round a value across a level differently from the CPU, so a device may differ by one in a channel.
       const { data } = await readComposed(paint, { ...device, width: 1, height: 1 });
       const composed = bytes(data);
+      // Where the multiply layer is empty only the base's stored pixel shows, which no blend arithmetic can round: exact.
+      const tolerance = inspected.layers[1]!.rawRgba![3] > 0 ? 1 : 0;
       composed.forEach((value, channel) => {
-        expect(Math.abs(value - inspected.finalRgba[channel]!), `composed pixel of ${point.x},${point.y}`).toBeLessThanOrEqual(1);
+        expect(Math.abs(value - inspected.finalRgba[channel]!), `composed pixel of ${point.x},${point.y}`).toBeLessThanOrEqual(tolerance);
       });
 
       // The swapchain shows the composed pixel over the paper, which covers the camera and the present pass: exact,
