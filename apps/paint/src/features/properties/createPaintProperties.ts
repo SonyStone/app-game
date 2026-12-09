@@ -3,7 +3,15 @@ import type { Camera, Point } from '@app-game/paint-core/camera';
 import { paintSymmetrySchema, type PaintSymmetry } from '@app-game/paint-core/symmetry';
 import { z } from 'zod';
 import { maxBrushSize } from '../brush-library';
-import { bindProperty, type PropertyDefinition, type PropertyValue } from './defineProperty';
+import {
+  bindProperty,
+  describePropertyFacts,
+  type PropertyDefinition,
+  type PropertyDescriptor,
+  type PropertyFacts,
+  type PropertyValue
+} from './defineProperty';
+import { layerPropertyDefinitions } from './layerProperties';
 
 /** Binds the session properties to their existing owners. Create once under the caller's Solid owner. */
 export function createPaintProperties(owners: PaintPropertyOwners) {
@@ -22,9 +30,30 @@ export function createPaintProperties(owners: PaintPropertyOwners) {
     get<Key extends keyof typeof handles>(key: Key) {
       return handles[key];
     },
-    /** Returns descriptors in registry order with current values, bounds and availability. */
-    describe: () => Object.values(handles).map((handle) => handle.describe())
+    /**
+     * Returns the session descriptors in registry order with current values, bounds and availability, then the keyed
+     * templates, such as `layer[id].opacity`, which have no value until a layer is bound.
+     */
+    describe: (): (PropertyDescriptor | PropertyFacts)[] => [
+      ...Object.values(handles).map((handle) => handle.describe()),
+      ...describeKeyedProperties()
+    ]
   };
+}
+
+/**
+ * Describes every property from the definitions `createPaintProperties` binds, without owners: the session
+ * properties first, then the keyed templates. A hint or availability that depends on live owners is marked dynamic.
+ * Runs without a DOM, a GPU or a Solid owner.
+ */
+export function describePaintProperties(): PropertyFacts[] {
+  return [...Object.values(paintPropertyDefinitions), ...Object.values(layerPropertyDefinitions)].map(
+    describePropertyFacts
+  );
+}
+
+function describeKeyedProperties() {
+  return Object.values(layerPropertyDefinitions).map(describePropertyFacts);
 }
 
 /** Existing session capabilities used by the first set of properties. */

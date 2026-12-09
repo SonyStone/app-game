@@ -19,7 +19,7 @@ import type { PaintError } from '../../shared/errors';
 import type { PaintTool } from '../brush';
 import type { ExecutionMode, PaintEngine } from '../engine';
 import type { DispatchResult, OperatorDescriptor, OperatorDispatcher } from '../operators';
-import type { createPaintProperties, PropertyDescriptor } from '../properties';
+import type { createPaintProperties } from '../properties';
 import type { InputRecording } from '../recording';
 import { dispatchRecording } from './dispatchRecording';
 import type { createPaintTrace, PaintTrace, PaintTraceError } from './paintTrace';
@@ -83,8 +83,11 @@ export type PaintDebugApi = {
   executionMode(): ExecutionMode;
   /** Lists all registered operators (session and host-extended) with live enabled flags. */
   listOperators(): OperatorDescriptor[];
-  /** Lists the session's properties with their current values, schemas and write policies. */
-  listProperties(): PropertyDescriptor[];
+  /**
+   * Lists the session's properties with their current values, schemas and write policies, then the keyed templates
+   * such as `layer[id].opacity`, which carry no value.
+   */
+  listProperties(): ReturnType<ReturnType<typeof createPaintProperties>['describe']>;
   /** Dispatches an operator by id with optional params and resolves to its cloneable outcome. */
   dispatch(id: string, params?: unknown): Promise<PaintDebugDispatchResult>;
 };

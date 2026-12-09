@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { createPaintProperties } from './createPaintProperties';
 import { bindProperty, type PropertyDefinition } from './defineProperty';
 
-it('describes all six properties in stable JSON order and follows live bounds and availability', () => {
+it('describes the six session properties and the keyed templates in stable JSON order and follows live bounds and availability', () => {
   createRoot((dispose) => {
     try {
       const [brush, setBrush] = createSignal({ ...defaultBrush(), size: 27, opacity: 0.4 }, { ownedWrite: true });
@@ -27,7 +27,16 @@ it('describes all six properties in stable JSON order and follows live bounds an
       const serialized = JSON.stringify(description);
       expect(JSON.parse(serialized)).toEqual(description);
       expect(JSON.stringify(properties.describe())).toBe(serialized);
-      expect(description).toMatchInlineSnapshot(`
+      expect(description.slice(6).map((entry) => entry.key)).toEqual([
+        'layer[id].name',
+        'layer[id].visible',
+        'layer[id].opacity',
+        'layer[id].blend',
+        'layer[id].alphaLock',
+        'layer[id].clipping'
+      ]);
+      expect(description.slice(6).every((entry) => !('value' in entry) && entry.scope.kind === 'layerId')).toBe(true);
+      expect(description.slice(0, 6)).toMatchInlineSnapshot(`
         [
           {
             "available": true,

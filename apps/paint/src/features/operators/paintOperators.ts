@@ -11,7 +11,7 @@ import type { PaintEngine } from '../engine';
 import { type createImagePlacement, layerCommand } from '../layers';
 import type { createLocalUndo } from '../local-undo';
 import type { createPressureCalibration } from '../pressure-calibration';
-import { paintPropertyDefinitions, paintPropertyScope, type PaintPropertyOwners } from '../properties';
+import { layerBlendSchema, paintPropertyDefinitions, paintPropertyScope, type PaintPropertyOwners } from '../properties';
 import type { createQuickShape } from '../quickshape';
 import type { createSelection } from '../selection';
 import type { createSymmetry } from '../symmetry';
@@ -80,9 +80,6 @@ export const eraserModeSchema = z.enum(['clear', 'preset']);
 
 /** Session floating window identifiers accepted by `window.*` operators. */
 export const sessionWindowSchema = z.enum(['palette', 'pen', 'pressure', 'local-undo']);
-
-/** Blend modes accepted by raster layers and folders. */
-export const layerBlendSchema = z.enum(['normal', 'multiply', 'screen', 'overlay', 'pass-through']);
 
 /** Developer face rendering modes accepted by `developer.setFaceMode`. */
 export const faceModeSchema = z.enum(['dom', 'gpu-canvas', 'gpu-overlay']);

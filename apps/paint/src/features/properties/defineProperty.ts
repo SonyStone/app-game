@@ -2,9 +2,7 @@ import { createMemo, type Accessor } from 'solid-js';
 import { z } from 'zod';
 
 /** Identifies the state a property handle reads and edits. A scoped handle keeps its target for its lifetime. */
-export type PropertyScope =
-  | { readonly kind: 'session' }
-  | { readonly kind: 'layerId'; readonly layerId: string };
+export type PropertyScope = { readonly kind: 'session' } | { readonly kind: 'layerId'; readonly layerId: string };
 
 /** JSON values that can be included in a property descriptor. */
 export type PropertyValue =
@@ -35,12 +33,17 @@ type PropertyPolicy = {
   readonly commit: 'live' | 'on-release';
 };
 
-/** One property and its owner bindings. A write binding pairs an operator's input with its validated owner call. */
+/**
+ * One property and its owner bindings. A write binding pairs an operator's input with its validated owner call.
+ * A keyed definition's `key` is a template such as `layer[id].opacity`; a bound handle fills in its target.
+ * `Params` is the operator input the write binding encodes, `unknown` when nothing needs it typed.
+ */
 export type PropertyDefinition<
   Key extends string,
   Scope extends PropertyScope,
   Schema extends z.ZodType<PropertyValue>,
-  Owners = undefined
+  Owners = undefined,
+  Params = unknown
 > = PropertyPolicy & {
   readonly key: Key;
   readonly scope: Scope['kind'];
@@ -50,9 +53,17 @@ export type PropertyDefinition<
   readonly write?: {
     readonly operator: string;
     /** Encodes the existing operator's public arguments, possibly with the captured target ID. */
-    readonly params: (value: z.output<Schema>, target: Scope) => unknown;
-    /** Invoked only by the operator after validation and its availability check. */
-    readonly apply: (owners: Owners, value: z.output<Schema>, target: Scope) => unknown;
+    readonly params: (value: z.output<Schema>, target: Scope) => Params;
+    /**
+     * Invoked only by the operator after validation and its availability check. A property written through a generic
+     * operator that takes `params` as its whole input, such as `layer.action`, leaves it out.
+     */
+    readonly apply?: (owners: Owners, value: z.output<Schema>, target: Scope) => unknown;
+    /**
+     * Whether writing `value` over the `current` one changes nothing or cannot apply, so that `command` returns
+     * undefined and a control sends no empty step. Without it every value produces a command.
+     */
+    readonly isNoop?: (value: z.output<Schema>, current: z.output<Schema>, owners: Owners, target: Scope) => boolean;
   };
   readonly ui?: Omit<PropertyUiHints, 'max'> & {
     readonly max?: number | ((owners: Owners, target: Scope) => number);
@@ -70,13 +81,34 @@ export type PropertyDescriptor = PropertyPolicy & {
   readonly ui?: PropertyUiHints;
 };
 
+/**
+ * A property's facts that need no owners: policy, schema, operator and presentation hints. A hint or availability
+ * that depends on live owners is marked dynamic instead of evaluated.
+ */
+export type PropertyFacts = PropertyPolicy & {
+  readonly key: string;
+  /** The scope kind. A `layerId` property has one value per layer, so its `key` is a template such as `layer[id].opacity`. */
+  readonly scope: { readonly kind: PropertyScope['kind'] };
+  readonly schema: Record<string, unknown>;
+  readonly writeOperator?: string;
+  /** `dynamic` when whether the property can be edited depends on live owners. */
+  readonly available: true | 'dynamic';
+  readonly ui?: PropertyUiHints & {
+    /** The hint names that depend on live owners and so are left out of `ui`. */
+    readonly dynamic?: readonly 'max'[];
+  };
+};
+
 /** Reactive read and write intent for one target. The intent must be dispatched by the operator registry. */
-export type PropertyHandle<Value extends PropertyValue> = {
+export type PropertyHandle<Value extends PropertyValue, Params = unknown> = {
   readonly read: Accessor<Value>;
   readonly available: Accessor<boolean>;
   readonly ui: Accessor<PropertyUiHints | undefined>;
-  /** Returns undefined for an observation. Availability and validation are checked during dispatch. */
-  readonly command: (value: Value) => { readonly id: string; readonly params: unknown } | undefined;
+  /**
+   * Returns undefined for an observation, and for a write the definition calls a no-op. Availability and validation
+   * are checked during dispatch.
+   */
+  readonly command: (value: Value) => { readonly id: string; readonly params: Params } | undefined;
   readonly describe: () => PropertyDescriptor;
 };
 
@@ -85,12 +117,13 @@ export function bindProperty<
   Key extends string,
   Scope extends PropertyScope,
   Schema extends z.ZodType<PropertyValue>,
-  Owners
+  Owners,
+  Params
 >(
-  definition: PropertyDefinition<Key, Scope, Schema, Owners>,
+  definition: PropertyDefinition<Key, Scope, Schema, Owners, Params>,
   owners: Owners,
   target: Scope
-): PropertyHandle<z.output<Schema>> {
+): PropertyHandle<z.output<Schema>, Params> {
   const scope = { ...target };
   const read = createMemo(() => definition.read(owners, scope));
   const available = () => definition.available?.(owners, scope) ?? true;
@@ -110,7 +143,8 @@ export function bindProperty<
       ...(maximum !== undefined ? { max: maximum } : {})
     };
   });
-  const { $schema: _ignored, ...schema } = z.toJSONSchema(definition.schema, { unrepresentable: 'any' });
+  const schema = jsonSchemaOf(definition.schema);
+  const key = scopedKey(definition.key, scope);
 
   return {
     read,
@@ -118,12 +152,16 @@ export function bindProperty<
     ui,
     command(value) {
       const binding = definition.write;
-      return binding && { id: binding.operator, params: binding.params(value, scope) };
+      if (!binding || binding.isNoop?.(value, read(), owners, scope)) {
+        return undefined;
+      }
+
+      return { id: binding.operator, params: binding.params(value, scope) };
     },
     describe() {
       const hints = ui();
       return {
-        key: definition.key,
+        key,
         scope: { ...scope },
         schema,
         value: read(),
@@ -136,6 +174,48 @@ export function bindProperty<
       };
     }
   };
+}
+
+/** Describes `definition` without owners, so a bounds hint or availability that needs them is marked dynamic. */
+export function describePropertyFacts(
+  definition: {
+    readonly key: string;
+    readonly scope: PropertyScope['kind'];
+    readonly schema: z.ZodType<PropertyValue>;
+    readonly write?: { readonly operator: string };
+    readonly available?: unknown;
+    readonly ui?: Omit<PropertyUiHints, 'max'> & { readonly max?: number | ((...owners: never[]) => number) };
+  } & PropertyPolicy
+): PropertyFacts {
+  const { max, ...hints } = definition.ui ?? {};
+  const dynamic = typeof max === 'function';
+  const ui = definition.ui && {
+    ...hints,
+    ...(typeof max === 'number' ? { max } : {}),
+    ...(dynamic ? { dynamic: ['max'] as const } : {})
+  };
+
+  return {
+    key: definition.key,
+    scope: { kind: definition.scope },
+    schema: jsonSchemaOf(definition.schema),
+    ...(definition.write && { writeOperator: definition.write.operator }),
+    available: definition.available ? 'dynamic' : true,
+    persistence: definition.persistence,
+    undo: definition.undo,
+    commit: definition.commit,
+    ...(ui && { ui })
+  };
+}
+
+function jsonSchemaOf(schema: z.ZodType<PropertyValue>): Record<string, unknown> {
+  const { $schema: _ignored, ...json } = z.toJSONSchema(schema, { unrepresentable: 'any' });
+  return json;
+}
+
+/** Fills a keyed template such as `layer[id].opacity` with the target the handle captured. */
+function scopedKey(key: string, target: PropertyScope): string {
+  return target.kind === 'layerId' ? key.replace('[id]', `[${target.layerId}]`) : key;
 }
 
 /** Formats a numeric property using its presentation hint and canonical units. */
