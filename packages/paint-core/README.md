@@ -9,14 +9,16 @@ use this implementation. The package imports no application code.
   `strokeRaster` (stroke lifecycle and GPU rasterization), `targetView` (per-canvas viewport, damage, fallback,
   virtual-texture page demand and selection outline) and `frameComposer` (one command encoder per presented frame).
 - `paintRuntime`: ordered input, frame backpressure, resource ownership and save coordination.
-- `composition`: Solid 2 providers, reactive canvas targets, engine registration and storage adapters.
+- `composition`: module contracts, brush engines and processors, document features and edits, storage adapters.
 - `input`: Studio's raw/coalesced stylus input and release behavior. Navigation puck is optional.
 - `selection`, `camera`, `tileStore`, `paintFile`: reusable editing, view, persistence and file operations.
 
-Configure applications through `composition/PaintApplication`, providing document/storage/renderer
-factories and engine/processor registries. `composition/CanvasTarget` can replace a canvas reactively
-without creating a second document or renderer. Main-thread and worker hosts instantiate the same recipe
-in their own execution realm. UI, keyboard shortcuts and the PWA stay in `apps/paint`.
+Every host assembles the kernel the same way: `createPaintRuntime(output, close, modules)` from
+`paintRuntime`, with a plain `PaintModules` object of document/storage/renderer factories, engine and
+processor registries, resources, features and edits. Studio's worker and main-thread engines, the brush
+preview, Paint Lab's test strips and the tests differ only in that object. The host owns the canvas, sends
+`init` with it and calls `terminate` on disposal; `setTarget` adds or replaces a presentation canvas without
+creating a second document or renderer. UI, keyboard shortcuts and the PWA stay in `apps/paint`.
 
 `createPaintRenderer` accepts optional immutable integer `bounds`. GPU writes and transient previews
 are clipped, including retouch tools; tiles wholly outside the extent are not painted. Omitting bounds
@@ -41,6 +43,6 @@ an engine adapter; these extractions alone do not make the renderer engine-neutr
 an ABR-specific contract to “universal” without a second engine exercising it.
 
 Unit tests live beside the modules in `src/`; `tests/fixtures/rendererDouble.ts` is the shared renderer and
-storage double and `tests/fixtures/studioRuntime.tsx` mounts the Studio recipe around them. Real-GPU checks
+storage double and `tests/fixtures/studioRuntime.ts` starts a Studio-like runtime around them. Real-GPU checks
 live in `apps/paint/tests/gpu` and run with `pnpm --filter @app-game/paint test:browser`; the tablet
 performance baseline stays in `apps/paint/performance`.
