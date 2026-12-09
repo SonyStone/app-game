@@ -21,7 +21,8 @@ for (const mode of ['worker', 'main'] as const) {
     await stroke(paint, [{ x: cx - 36, y: cy }, { x: cx - 12, y: cy + 4 }, { x: cx + 12, y: cy }, { x: cx + 36, y: cy - 4 }]);
     await dispatch(paint, 'layer.add');
     await dispatch(paint, 'layer.setBlend', { blend: 'multiply' });
-    await dispatch(paint, 'layer.setOpacity', { opacity: 0.7 });
+    const opacity = await page.evaluate(() => window.__paintDebug!.dispatch('layer.setOpacity', { opacity: 0.7 }));
+    expect(opacity).toMatchObject({ status: 'committed', requestId: expect.any(String) });
     await dispatch(paint, 'color.set', { color: '#3070e0' });
     await stroke(paint, [{ x: cx - 12, y: cy - 16 }, { x: cx, y: cy - 2 }, { x: cx + 12, y: cy + 10 }]);
     const state = await paint.waitSettled();
