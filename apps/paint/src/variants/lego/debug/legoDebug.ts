@@ -2,7 +2,7 @@ import { flush, onCleanup, untrack } from 'solid-js';
 import type { FaceMode } from '../../../features/developer';
 import type { ExecutionMode } from '../../../features/engine';
 import type { PaintSession } from '../../../features/session';
-import type { LegoModalName } from '../LegoStudio';
+import { openLegoModal, type LegoModalName, type LegoUi as LegoStudioUi, type LegoUiEvent } from '../legoUiState';
 import {
   cellGap,
   findPart,
@@ -41,7 +41,6 @@ import { partJoins, type Joins } from '../fusion';
 import { plateRadius, type createGrid } from '../grid';
 import type { createKits } from '../kits';
 import { kindLabel, lookOf, partDefaultSpan, partDefinition, partGroup, partStretch } from '../parts';
-import type { Popup } from '../parts/definition';
 import type { CatalogTarget } from '../PartsTray';
 import { openChain, visiblePanels } from '../windows';
 import type { WorkspaceId, Workspaces } from '../workspaces';
@@ -169,28 +168,13 @@ export type LegoDebugHost = {
   grid: ReturnType<typeof createGrid>;
   kits: Pick<ReturnType<typeof createKits>, 'findSame'>;
   boardControls: () => BoardControls | undefined;
-  editing: () => boolean;
-  exitEdit: () => void;
-  catalog: () => CatalogTarget | undefined;
-  openCatalog: (target: CatalogTarget) => void;
-  closeCatalog: () => void;
-  openPanel: () => string | undefined;
-  setOpenPanel: (owner: string | undefined) => void;
-  popup: () => { popup: Popup; rect: DOMRect } | undefined;
-  setPopup: (next: { popup: Popup; rect: DOMRect } | undefined) => void;
+  /** The studio's UI state as of the last transition, including ones Solid has not flushed yet. */
+  ui: () => LegoStudioUi;
+  /** Applies a UI transition through the studio's own reducer entry, as its UI events do. */
+  send: (event: LegoUiEvent) => void;
   popupElement: () => HTMLElement | undefined;
   popupPlace: () => Point | undefined;
   popupSize: { readonly width: number | null; readonly height: number | null };
-  studioOpen: () => boolean;
-  studioOnPen: () => boolean;
-  penMeasuring: () => boolean;
-  closeStudio: () => void;
-  abrViewer: () => 'open' | 'closed' | undefined;
-  closeAbrViewer: () => void;
-  /** Currently open modal dialogs in bottom-to-top stacking order. */
-  modalOrder: () => readonly LegoModalName[];
-  /** Runs the studio's Escape / Back close chain, returning whether an overlay or mode was closed. */
-  closeTopmostOverlay: () => boolean;
 };
 
 /** JSON-serializable snapshot of the live LEGO studio UI. */
@@ -620,8 +604,8 @@ function buildUiState(host: LegoDebugHost): LegoUiState {
 function readBoardLayout(host: LegoDebugHost): BoardLayoutSnapshot {
   const debug = host.boardControls()?.debug;
   const board = host.workspaces.board.board();
-  const editing = host.editing();
-  const openPanelOwner = host.openPanel();
+  const editing = isEditing(host);
+  const openPanelOwner = host.ui().openPanel;
   const cellSize = host.grid.cell();
   const pitch = host.grid.pitch();
   const view: BoardViewMetrics = debug ? debug.view() : { left: 0, top: 0, ...host.session.size() };
@@ -754,7 +738,7 @@ function collectOverlays(
 ): LegoUiOverlay[] {
   const { debug, editing, overlayOrigin, drag } = layout;
   const overlays: LegoUiOverlay[] = [];
-  const catalogTarget = host.catalog();
+  const catalog = catalogTarget(host);
   const carrying = host.boardControls()?.carrying() === true;
   const boardLayer = debug?.layer();
   const uiContainer = boardLayer?.parentElement ?? document;
@@ -780,7 +764,7 @@ function collectOverlays(
 
   // 2. EditBar (z-index 930)
   const editBarPos = debug?.editBarPos();
-  if (editing && catalogTarget === undefined && !drag && editBarPos) {
+  if (editing && catalog === undefined && !drag && editBarPos) {
     const editBarSize = debug!.editBarSize();
     const fallbackRect: LegoUiRect = {
       left: overlayOrigin.x + editBarPos.x,
@@ -812,7 +796,7 @@ function collectOverlays(
   }
 
   // 4. Popup / FileMenu (z-index 950)
-  const openPopup = host.popup();
+  const openPopup = host.ui().popup;
   if (openPopup) {
     const place = host.popupPlace();
     const width = host.popupSize.width ?? 0;
@@ -857,7 +841,7 @@ function collectOverlays(
 
   // 5. DiscardCapsule (z-index 955)
   const hasDiscard =
-    ((editing || catalogTarget !== undefined || lifted?.fromBox) && lifted?.carried) ||
+    ((editing || catalog !== undefined || lifted?.fromBox) && lifted?.carried) ||
     (editing && panelDrag?.carried && !panelDrag.owned);
   if (hasDiscard) {
     overlays.push({
@@ -869,17 +853,17 @@ function collectOverlays(
   }
 
   // 6. Top-layer modal dialogs in actual open order (bottom-to-top).
-  for (const modalName of orderedOpenModals(host)) {
-    if (modalName === 'catalog' && catalogTarget !== undefined) {
+  for (const modal of host.ui().modals) {
+    if (modal.kind === 'catalog') {
       const dialog = queryDialog(uiContainer, 'Parts and Options');
       const fallbackRect = viewport.width > 0 && viewport.height > 0 ? viewport : null;
       overlays.push({
         name: 'catalog',
         kind: 'modal',
         rect: readElementRect(dialog) ?? fallbackRect,
-        props: { target: catalogTarget, away: carrying }
+        props: { target: modal.target, away: carrying }
       });
-    } else if (modalName === 'abrViewer' && host.abrViewer() === 'open') {
+    } else if (modal.kind === 'abrViewer') {
       const dialog = queryDialog(uiContainer, 'ABR brush editor');
       overlays.push({
         name: 'abrViewer',
@@ -887,7 +871,7 @@ function collectOverlays(
         rect: readElementRect(dialog) ?? centeredModalFallback(viewport),
         props: {}
       });
-    } else if (modalName === 'brushStudio' && host.studioOpen()) {
+    } else {
       const dialog = queryDialog(uiContainer, 'Brush studio');
       const fallbackRect = viewport.width > 0 && viewport.height > 0 ? viewport : null;
       overlays.push({
@@ -895,8 +879,8 @@ function collectOverlays(
         kind: 'modal',
         rect: readElementRect(dialog) ?? fallbackRect,
         props: {
-          startOnPen: host.studioOnPen(),
-          measuring: host.penMeasuring(),
+          startOnPen: modal.startOnPen,
+          measuring: modal.measuring,
           away: carrying
         }
       });
@@ -906,34 +890,14 @@ function collectOverlays(
   return overlays;
 }
 
-/** Returns currently open modal names in bottom-to-top browser top-layer order. */
-function orderedOpenModals(host: LegoDebugHost): LegoModalName[] {
-  const isOpen = (name: LegoModalName): boolean => {
-    if (name === 'catalog') {
-      return host.catalog() !== undefined;
-    }
+/** Whether the board is in layout edit mode, as of the last transition. */
+function isEditing(host: LegoDebugHost) {
+  return host.ui().layout === 'editing';
+}
 
-    if (name === 'abrViewer') {
-      return host.abrViewer() === 'open';
-    }
-
-    return host.studioOpen();
-  };
-
-  const ordered: LegoModalName[] = [];
-  for (const name of host.modalOrder()) {
-    if (isOpen(name) && !ordered.includes(name)) {
-      ordered.push(name);
-    }
-  }
-
-  for (const fallback of modalNames) {
-    if (isOpen(fallback) && !ordered.includes(fallback)) {
-      ordered.push(fallback);
-    }
-  }
-
-  return ordered;
+/** The section Parts & Options is open on, or `undefined` while it is closed. */
+function catalogTarget(host: LegoDebugHost): CatalogTarget | undefined {
+  return openLegoModal(host.ui(), 'catalog')?.target;
 }
 
 /**
@@ -1268,7 +1232,7 @@ async function executeAction(host: LegoDebugHost, action: LegoUiAction): Promise
           return fail('precondition_failed', `Could not enter edit mode (${outcome.status}).`);
         }
       } else {
-        host.exitEdit();
+        host.send({ type: 'exitEdit' });
       }
 
       return {
@@ -1341,7 +1305,7 @@ async function openOverlayAction(
           return fail('precondition_failed', `Could not open Options catalog (${outcome.status}).`);
         }
       } else {
-        host.openCatalog('parts');
+        host.send({ type: 'openCatalog', target: 'parts' });
       }
 
       return { ok: true, waitForReady: overlayReadyPredicate(host, 'catalog', true) };
@@ -1382,7 +1346,7 @@ async function openOverlayAction(
     }
 
     case 'fileMenu': {
-      if (host.editing()) {
+      if (isEditing(host)) {
         return fail('precondition_failed', 'File menu cannot be opened while editing layout.');
       }
 
@@ -1391,7 +1355,7 @@ async function openOverlayAction(
         return resolved;
       }
 
-      host.setPopup({ popup: { kind: 'part', partKind: 'action:file' }, rect: resolved.anchor });
+      host.send({ type: 'showPopup', popup: { popup: { kind: 'part', partKind: 'action:file' }, rect: resolved.anchor } });
       return { ok: true, waitForReady: overlayReadyPredicate(host, 'fileMenu', true) };
     }
 
@@ -1406,7 +1370,7 @@ async function openOverlayAction(
           return fail('precondition_failed', `Part kind "${action.partKind}" does not have a popup.`);
         }
 
-        if (host.editing()) {
+        if (isEditing(host)) {
           return fail('precondition_failed', 'Part popups cannot be opened while editing layout.');
         }
 
@@ -1415,7 +1379,7 @@ async function openOverlayAction(
           return resolved;
         }
 
-        host.setPopup({ popup: { kind: 'part', partKind: action.partKind }, rect: resolved.anchor });
+        host.send({ type: 'showPopup', popup: { popup: { kind: 'part', partKind: action.partKind }, rect: resolved.anchor } });
         return { ok: true, waitForReady: overlayReadyPredicate(host, 'popup', true) };
       }
 
@@ -1425,7 +1389,7 @@ async function openOverlayAction(
           return fail('unknown_part', `Unknown part "${action.partId}".`);
         }
 
-        if (!host.editing()) {
+        if (!isEditing(host)) {
           return fail('precondition_failed', 'Look chooser requires edit mode with the part selected.');
         }
 
@@ -1460,7 +1424,7 @@ async function openOverlayAction(
     }
 
     case 'spawnMenu': {
-      if (!host.editing()) {
+      if (!isEditing(host)) {
         return fail('precondition_failed', 'Spawn menu requires edit mode. Enter edit mode first.');
       }
 
@@ -1511,11 +1475,11 @@ async function openOverlayAction(
         return fail('precondition_failed', `Part "${action.partId}" is not currently visible.`);
       }
 
-      if (!host.editing() && !hasOwnedPanel) {
+      if (!isEditing(host) && !hasOwnedPanel) {
         return fail('precondition_failed', `Part "${action.partId}" has no owned panel to open outside edit mode.`);
       }
 
-      host.setOpenPanel(action.partId);
+      host.send({ type: 'setOpenPanel', owner: action.partId });
       return { ok: true, waitForReady: overlayReadyPredicate(host, 'swatchPanel', true, action.partId) };
     }
 
@@ -1547,26 +1511,26 @@ function closeOverlayAction(
 
 /** Identifies the actual topmost open overlay or mode in browser stacking order. */
 function resolveTopmostOverlay(host: LegoDebugHost): LegoUiOverlayName | undefined {
-  const topModal = orderedOpenModals(host).at(-1);
+  const topModal: LegoModalName | undefined = host.ui().modals.at(-1)?.kind;
   if (topModal) {
     return topModal;
   }
 
-  const currentPopup = host.popup()?.popup;
+  const currentPopup = host.ui().popup?.popup;
   if (currentPopup) {
     return currentPopup.kind === 'part' && currentPopup.partKind === 'action:file' ? 'fileMenu' : 'popup';
   }
 
   const debug = host.boardControls()?.debug;
-  if (host.editing() && debug?.spawn()) {
+  if (isEditing(host) && debug?.spawn()) {
     return 'spawnMenu';
   }
 
-  if (host.openPanel() !== undefined) {
+  if (host.ui().openPanel !== undefined) {
     return 'swatchPanel';
   }
 
-  if (host.editing()) {
+  if (isEditing(host)) {
     return 'editLayout';
   }
 
@@ -1576,31 +1540,29 @@ function resolveTopmostOverlay(host: LegoDebugHost): LegoUiOverlayName | undefin
 function closeNamedOverlay(host: LegoDebugHost, overlay: LegoUiOverlayName): ActionExecutionOutcome {
   switch (overlay) {
     case 'catalog':
-      host.closeCatalog();
+      host.send({ type: 'closeCatalog' });
       return { ok: true, waitForReady: overlayReadyPredicate(host, 'catalog', false) };
 
     case 'brushStudio':
-      host.closeStudio();
+      host.send({ type: 'closeBrushStudio' });
       return { ok: true, waitForReady: overlayReadyPredicate(host, 'brushStudio', false) };
 
     case 'abrViewer':
-      if (host.abrViewer() === 'open') {
-        host.closeAbrViewer();
-      }
+      host.send({ type: 'closeAbrViewer' });
 
       return { ok: true, waitForReady: overlayReadyPredicate(host, 'abrViewer', false) };
 
     case 'fileMenu': {
-      const current = host.popup()?.popup;
+      const current = host.ui().popup?.popup;
       if (current?.kind === 'part' && current.partKind === 'action:file') {
-        host.setPopup(undefined);
+        host.send({ type: 'closePopup' });
       }
 
       return { ok: true, waitForReady: overlayReadyPredicate(host, 'fileMenu', false) };
     }
 
     case 'popup':
-      host.setPopup(undefined);
+      host.send({ type: 'closePopup' });
       return { ok: true, waitForReady: overlayReadyPredicate(host, 'popup', false) };
 
     case 'spawnMenu':
@@ -1608,11 +1570,11 @@ function closeNamedOverlay(host: LegoDebugHost, overlay: LegoUiOverlayName): Act
       return { ok: true, waitForReady: overlayReadyPredicate(host, 'spawnMenu', false) };
 
     case 'swatchPanel':
-      host.setOpenPanel(undefined);
+      host.send({ type: 'setOpenPanel', owner: undefined });
       return { ok: true, waitForReady: overlayReadyPredicate(host, 'swatchPanel', false) };
 
     case 'editLayout':
-      host.exitEdit();
+      host.send({ type: 'exitEdit' });
       return { ok: true, waitForReady: overlayReadyPredicate(host, 'editLayout', false) };
 
     default:
@@ -1644,7 +1606,7 @@ function selectPartAction(
     return idle;
   }
 
-  if (!host.editing()) {
+  if (!isEditing(host)) {
     return fail('precondition_failed', 'Cannot select parts outside edit mode. Enter edit mode first.');
   }
 
@@ -1753,7 +1715,7 @@ function movePartAction(
     return fail('unknown_panel', `Unknown panel "${targetPanelId}".`);
   }
 
-  if (!host.editing()) {
+  if (!isEditing(host)) {
     return fail('precondition_failed', 'Cannot move parts outside edit mode. Enter edit mode first.');
   }
 
@@ -1925,7 +1887,7 @@ function resizePartAction(
     return fail('unknown_part', `Unknown part "${action.partId}".`);
   }
 
-  if (!host.editing()) {
+  if (!isEditing(host)) {
     return fail('precondition_failed', 'Cannot resize parts outside edit mode. Enter edit mode first.');
   }
 
@@ -2181,7 +2143,7 @@ function removePartAction(
     return fail('unknown_part', `Unknown part "${action.partId}".`);
   }
 
-  if (!host.editing()) {
+  if (!isEditing(host)) {
     return fail('precondition_failed', 'Cannot remove parts outside edit mode. Enter edit mode first.');
   }
 
@@ -2199,9 +2161,9 @@ function removePartAction(
     debug.setSelected(remaining);
   }
 
-  const openOwner = host.openPanel();
+  const openOwner = host.ui().openPanel;
   if (openOwner !== undefined && !openChain(next, openOwner).has(openOwner)) {
-    host.setOpenPanel(undefined);
+    host.send({ type: 'setOpenPanel', owner: undefined });
   }
 
   return { ok: true };
@@ -2397,7 +2359,7 @@ function overlayReadyPredicate(
         }
 
         // Stop waiting if the region boundary caught an error or the viewer closed while loading.
-        if (host.abrViewer() !== 'open' || uiContainer.querySelector('[aria-label="The brush file viewer failed"]')) {
+        if (!openLegoModal(host.ui(), 'abrViewer') || uiContainer.querySelector('[aria-label="The brush file viewer failed"]')) {
           return true;
         }
 
@@ -2427,10 +2389,10 @@ function overlayReadyPredicate(
 
       case 'swatchPanel': {
         if (!expectOpen) {
-          return host.openPanel() === undefined && (boardLayer?.querySelector('[data-panel][data-owned]') ?? null) === null;
+          return host.ui().openPanel === undefined && (boardLayer?.querySelector('[data-panel][data-owned]') ?? null) === null;
         }
 
-        const expectedOwner = ownerId ?? host.openPanel();
+        const expectedOwner = ownerId ?? host.ui().openPanel;
         const visible = host.boardControls()?.debug?.visible() ?? [];
         const hasVisibleOwned = visible.some((entry) => entry.panel.owner === expectedOwner);
         return hasVisibleOwned && (boardLayer?.querySelector('[data-panel][data-owned]') ?? null) !== null;
@@ -2673,8 +2635,6 @@ function fail(code: LegoUiErrorCode, message: string): { ok: false; error: LegoU
 const installedSurfaces: LegoDebugApi[] = [];
 
 const emptyIdSet: ReadonlySet<string> = new Set();
-
-const modalNames: readonly LegoModalName[] = ['catalog', 'abrViewer', 'brushStudio'];
 
 const overlayTypes: ReadonlySet<LegoUiOverlayType> = new Set<LegoUiOverlayType>([
   'selectionBar',
