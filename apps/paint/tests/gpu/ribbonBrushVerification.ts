@@ -1,3 +1,4 @@
+import { createRibbonBrushSolver } from '@app-game/paint-core/gpu/solvers/ribbonBrushSolver';
 import { createBrushResources } from '@app-game/abr-paint/resources';
 import { defaultBrush, type Brush, type Sample } from '@app-game/paint-core/brush';
 import { defaultCamera } from '@app-game/paint-core/camera';
@@ -21,9 +22,8 @@ export async function verifyRibbonBrush(report: (message: string) => void) {
   const parsed = { nibAngle: 0, nibAspect: 0.02 };
   const renderer = await createPaintRenderer(new OffscreenCanvas(560, 220), (message) => errors.push(message), {
     brushSolvers: {
-      ...studioBrushRecipe.brushSolvers,
       ink: async (root) => {
-        const solver = await studioBrushRecipe.brushSolvers.ribbon(root);
+        const solver = await createRibbonBrushSolver(root);
         return {
           ...solver,
           prepare(layer, brush, settings) {
@@ -61,13 +61,12 @@ export async function verifyRibbonBrush(report: (message: string) => void) {
   const equal = (a: Uint8ClampedArray, b: Uint8ClampedArray) => a.length === b.length && a.every((v, i) => v === b[i]);
   const cache = createBrushResources();
   const resources = cache.open();
-  let expected: string | undefined;
+  const expected = '4f59777fd051b3cc';
   try {
     for (const batched of [false, true]) {
       renderer.reset();
       const doc = createDocument();
       const blankFrame = await frame(doc.layers);
-      const empty = planeHash(doc.active.tiles);
       const session = studioBrushRecipe.engines[selection.id]({
         layer: doc.active,
         brush,
@@ -105,11 +104,10 @@ export async function verifyRibbonBrush(report: (message: string) => void) {
       }
 
       const painted = planeHash(doc.active.tiles);
-      if (painted === empty || doc.active.tiles.size !== 3 || (expected !== undefined && painted !== expected)) {
-        throw new Error(`Ribbon tile hashes differ across batches or the stroke is empty: ${painted}`);
+      if (painted !== expected || doc.active.tiles.size !== 3) {
+        throw new Error(`Expected three ribbon tiles with hash ${expected}, got ${doc.active.tiles.size} with hash ${painted}.`);
       }
 
-      expected = painted;
       const history = createRegionHistory(async (pixels) => unpackTile(await memoryTile(pixels)));
       const changed = (x: number, y: number) => history.changedAt(doc.undoSteps()[0]!, doc.activeId, { x, y });
       // A horizontal nib draws a narrow horizontal line and a wide vertical one.
@@ -136,7 +134,7 @@ export async function verifyRibbonBrush(report: (message: string) => void) {
     }
 
     await verifyThinEdge(renderer, brush, parsed);
-    await verifyRuntimeStroke(brush, samples, expected!);
+    await verifyRuntimeStroke(brush, samples, expected);
     await renderer.submitted();
     if (errors.length) {
       throw new Error(errors.join('\n'));
@@ -150,13 +148,13 @@ export async function verifyRibbonBrush(report: (message: string) => void) {
   }
 }
 
-/** A copied nib still paints its faint AA fringe beyond the next tile edge. Invalid marks leave no history. */
+/** Checks subpixel coverage and touched tiles on both sides of the tile boundary, including copied marks. */
 async function verifyThinEdge(renderer: PaintRenderer, brush: Brush, settings: { nibAspect: number }) {
   renderer.reset();
   const doc = createDocument();
   const point = { x: 238, y: 64, radius: 16, flow: 1 };
   const mark = { ...point, start: point, end: point, nib: { cos: 1, sin: 0, aspect: settings.nibAspect } };
-  renderer.begin(doc.active, brush, 'ink', settings);
+  await renderer.begin(doc.active, brush, 'ink', settings);
   let rejected = false;
   try {
     await renderer.paint([mark, point]);
@@ -172,12 +170,51 @@ async function verifyThinEdge(renderer: PaintRenderer, brush: Brush, settings: {
     throw new Error('A malformed mark touched a ribbon tile.');
   }
 
-  renderer.begin(doc.active, brush, 'ink', settings);
+  await renderer.begin(doc.active, brush, 'ink', settings);
   await renderer.paint([structuredClone(mark)]);
-  doc.commit(await renderer.finish());
-  const alpha = (await renderer.readCommittedPixel(doc.active, { x: 256, y: 63 }))[3]!;
-  if (alpha < 23 || alpha > 28) {
-    throw new Error(`Thin ribbon AA fringe has alpha ${alpha}, expected about 25.`);
+  const changes = await renderer.finish();
+  doc.commit(changes);
+  if (changes.map((change) => change.key).join() !== '0,0') {
+    throw new Error('A ribbon ending at x=254 touched an invisible tile.');
+  }
+  for (const x of [255, 256, 260]) {
+    if ((await renderer.readCommittedPixel(doc.active, { x, y: 63 }))[3] !== 0) {
+      throw new Error(`Ribbon coverage escaped its cap at x=${x}.`);
+    }
+  }
+
+  const end = { ...point, x: 272 };
+  await renderer.begin(doc.active, brush, 'ink', settings);
+  const segment = { ...mark, end };
+  await renderer.paint([segment]);
+  const crossing = await renderer.finish();
+  doc.commit(crossing);
+  if (
+    crossing
+      .map((change) => change.key)
+      .sort()
+      .join() !== '0,0,1,0'
+  ) {
+    throw new Error('A crossing ribbon must touch exactly the two visible tiles.');
+  }
+  for (const x of [255, 256]) {
+    for (const y of [62, 63, 64, 65]) {
+      const alpha = (await renderer.readCommittedPixel(doc.active, { x, y }))[3]!;
+      const expected = y === 63 || y === 64 ? Math.round(0.32 * brush.opacity * 255) : 0;
+      if (Math.abs(alpha - expected) > 1) {
+        throw new Error(`Ribbon at (${x}, ${y}) has alpha ${alpha}, expected ${expected}.`);
+      }
+    }
+  }
+
+  let missingId: unknown;
+  try {
+    await renderer.begin(doc.active, brush, undefined, settings);
+  } catch (cause) {
+    missingId = cause;
+  }
+  if (!(missingId instanceof Error) || !missingId.message.includes('explicit solver ID')) {
+    throw new Error('Settings without a solver ID must be rejected at contact.');
   }
 }
 

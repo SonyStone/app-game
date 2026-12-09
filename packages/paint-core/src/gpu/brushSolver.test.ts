@@ -3,8 +3,8 @@ import { defaultBrush } from '../brush';
 import { ribbonBrush } from '../composition/ribbonBrushEngine';
 import { createRibbonSampler } from '../composition/ribbonGeometry';
 import { createBrushSolverRegistry } from './brushSolver';
-import { ribbonBounds } from './solvers/ribbonBrushSolver';
-import { ribbonTiles } from './solvers/ribbonSegment';
+import { createRibbonBrushSolver, ribbonBounds } from './solvers/ribbonBrushSolver';
+import { ribbonTiles, validateRibbonMarks } from './solvers/ribbonSegment';
 
 it('warms each registered solver at assembly and releases its allocations once', async () => {
   const make = () => ({ prepare: vi.fn(), bytes: () => 72, textureStats: () => ({ uploads: 2 }), destroy: vi.fn() });
@@ -13,7 +13,7 @@ it('warms each registered solver at assembly and releases its allocations once',
   const registry = await createBrushSolverRegistry({ ink, dry }, (make) => make());
   expect(registry.bytes()).toBe(144);
   expect(() => registry.get('constructor')).toThrow('not registered');
-  const solver = registry.get('ink');
+  const solver = await registry.get('ink');
   expect(registry.get('ink')).toBe(solver);
   expect(ink).toHaveBeenCalledOnce();
   expect(dry).toHaveBeenCalledOnce();
@@ -39,6 +39,41 @@ it('releases initialized solvers if a later pipeline fails to compile', async ()
   expect(solver.destroy).toHaveBeenCalledOnce();
 });
 
+it('serves round strokes while another factory compiles and releases a late result after disposal', async () => {
+  const solver = { prepare: vi.fn(), bytes: () => 0, destroy: vi.fn() };
+  let finish!: (value: typeof solver) => void;
+  const ribbon = () =>
+    new Promise<typeof solver>((resolve) => {
+      finish = resolve;
+    });
+  const round = () => ({ ...solver, destroy: vi.fn() });
+  const registry = await createBrushSolverRegistry(
+    { ribbon, round },
+    (factory) => factory(),
+    (factory) => factory === ribbon
+  );
+  expect(registry.get('round')).not.toBeInstanceOf(Promise);
+  const first = registry.get('ribbon');
+  expect(registry.get('ribbon')).toBe(first);
+  registry.destroy();
+  finish(solver);
+  await expect(first).rejects.toThrow('disposed');
+  expect(solver.destroy).toHaveBeenCalledOnce();
+});
+
+it('preserves the GPU error code and compiler diagnostic for a failed ribbon pipeline', async () => {
+  const diagnostic = new Error('invalid ribbon shader');
+  const root = {
+    device: {
+      createShaderModule: vi.fn(),
+      createRenderPipelineAsync: vi.fn().mockRejectedValue(diagnostic)
+    }
+  } as unknown as Parameters<typeof createRibbonBrushSolver>[0];
+  await expect(createRibbonBrushSolver(root)).rejects.toMatchObject({
+    cause: { kind: 'gpu', code: 'device', cause: diagnostic }
+  });
+});
+
 describe('fixed-angle ribbon', () => {
   const brush = { ...defaultBrush(), size: 40 };
   const nib = { nibAngle: 0, nibAspect: 0.2 };
@@ -47,11 +82,11 @@ describe('fixed-angle ribbon', () => {
   it('sweeps a narrower line parallel to the nib and scales with pressure', () => {
     const run = (x: number, y: number, pressure: number) =>
       createRibbonSampler(brush, nib).add([point(80, 80, pressure), point(x, y, pressure)])[1]!;
-    expect(ribbonBounds([run(160, 80, 1)], 0, 0)?.height).toBe(14);
-    expect(ribbonBounds([run(80, 160, 1)], 0, 0)?.width).toBe(46);
-    expect(ribbonBounds([run(80, 160, 0.5)], 0, 0)?.width).toBe(26);
+    expect(ribbonBounds([run(160, 80, 1)], 0, 0)?.height).toBe(8);
+    expect(ribbonBounds([run(80, 160, 1)], 0, 0)?.width).toBe(40);
+    expect(ribbonBounds([run(80, 160, 0.5)], 0, 0)?.width).toBe(20);
     const rotated = createRibbonSampler(brush, { ...nib, nibAngle: 90 }).add([point(80, 80), point(160, 80)]);
-    expect(ribbonBounds(rotated, 0, 0)?.height).toBe(46);
+    expect(ribbonBounds(rotated, 0, 0)?.height).toBe(40);
   });
 
   it('bounds signed tiles and emits identical segments across batches and discarded predictions', () => {
@@ -62,19 +97,30 @@ describe('fixed-angle ribbon', () => {
     const segments = [...first, ...sampler.add(points.slice(1))];
     expect(segments).toEqual(createRibbonSampler(brush, nib).add(points));
     expect(ribbonTiles(segments[2]!)).toEqual(['0,0', '1,0']);
-    expect(ribbonBounds(segments, -1, 0)?.x).toBe(225);
+    expect(ribbonBounds(segments, -1, 0)?.x).toBe(228);
     expect(ribbonBounds(segments, 4, 0)).toBeUndefined();
     expect(ribbonBounds(segments, 1, 0)?.x).toBe(0);
   });
 
-  it('includes the thin nib AA fringe across a tile boundary and accepts copied segments', () => {
+  it('culls tiles outside the thin nib and validates copied segments before painting', () => {
     const sampler = createRibbonSampler(brush, { nibAngle: 0, nibAspect: 0.05 });
     const [mark] = sampler.add([point(233, 100)]);
     const copy = structuredClone(mark!);
-    expect(ribbonTiles(copy)).toContain('1,0');
-    expect(ribbonBounds([copy], 1, 0)).toMatchObject({ x: 0, width: 7 });
+    expect(ribbonTiles(copy)).toEqual(['0,0']);
+    expect(ribbonBounds([copy], 1, 0)).toBeUndefined();
+    expect(() => validateRibbonMarks([copy])).not.toThrow();
     const invalid = { ...copy, nib: { ...copy.nib, aspect: 0 } };
-    expect(() => ribbonTiles(invalid)).toThrow('swept nib');
+    expect(() => validateRibbonMarks([invalid])).toThrow('swept nib');
+  });
+
+  it('skips the empty corner tile under a rotated cap and the narrow end of a tapered sweep', () => {
+    const diagonal = createRibbonSampler(brush, { nibAngle: -45, nibAspect: 0.02 });
+    const cap = diagonal.add([point(246, 246)])[0]!;
+    expect(ribbonTiles(cap)).toEqual(['0,0', '1,0', '0,1']);
+
+    const taper = createRibbonSampler({ ...brush, size: 70 }, { nibAngle: 0, nibAspect: 0.02 });
+    const sweep = taper.add([point(240, 1, 0.02), point(240, 767)])[1]!;
+    expect(ribbonTiles(sweep)).toEqual(['0,0', '0,1', '1,1', '0,2', '1,2']);
   });
 
   it('paints the current footprint when pressure changes without motion', () => {

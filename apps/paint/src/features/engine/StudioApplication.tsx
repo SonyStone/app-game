@@ -1,3 +1,4 @@
+import { createRibbonBrushSolver } from '@app-game/paint-core/gpu/solvers/ribbonBrushSolver';
 import { layerThumbnailObserver } from '@app-game/paint-core/composition/layerThumbnailObserver';
 import { createBrushResources } from '@app-game/abr-paint/resources';
 import type { StorageFactory } from '@app-game/paint-core/composition/contracts';
@@ -53,7 +54,9 @@ const studioStorage: StorageFactory = (name) =>
 export function StudioApplication(props: RuntimeBinding & { onPresent?: PaintRendererOptions['onPresent'] }) {
   const renderer: typeof createPaintRenderer = (canvas, onLost, options) =>
     createPaintRenderer(canvas, onLost, {
-      ...options, brushSolvers: studioBrushRecipe.brushSolvers, onPresent: props.onPresent ?? options?.onPresent
+      ...options,
+      brushSolvers: { ribbon: createRibbonBrushSolver, ...options?.brushSolvers },
+      onPresent: props.onPresent ?? options?.onPresent
     });
   return (
     <Document document={() => createDocument({ paged: true })}>

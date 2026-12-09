@@ -1,5 +1,5 @@
 import { paintDebugEnabled } from '../paintDebugEnabled';
-import { createBrushSolverRegistry, type BrushMark, type BrushSolverFactory, type CaptureCanvas } from './brushSolver';
+import { createBrushSolverRegistry, type BrushMark, type BrushSolverFactory } from './brushSolver';
 import { defaultBrushSolvers } from './solvers/defaultBrushSolvers';
 import { gpuError, type GpuError } from '@app-game/solid-gpu/errors';
 import { makeGpuResources, type KeepGpuResource } from '@app-game/solid-gpu/gpu/resources';
@@ -54,7 +54,7 @@ export async function createPaintRenderer(
 /** Renderer configuration. Verification-only switches default to the production behavior. */
 export type PaintRendererOptions = {
   device?: GPUDevice;
-  /** Additional or replacement device-local solvers. Pipelines are warmed before this renderer is returned. */
+  /** Additional or replacement device-local solvers. Stroke-only background factories are awaited at first contact. */
   brushSolvers?: Readonly<Record<string, BrushSolverFactory>>;
   /** Fixed write extent, including live previews and retouch tools. Omit for infinite drawing. */
   bounds?: PaintBounds;
@@ -256,14 +256,15 @@ async function assemblePaintRenderer(
   const rasterDeps = { stroke, residency, displayCache, targets, sampler, paintBounds, allowsTile, clip };
   const raster = resources.keep(createStrokeRaster(root, rasterDeps));
   const host = { ...rasterDeps, ensureMipmaps, linearBlending: () => linearBlending, options };
-  const capture: CaptureCanvas = (...args) => solvers.captureRegion(...args);
   const solvers = resources.keep(
     await createBrushSolverRegistry<BrushSolverFactory>(
       { ...defaultBrushSolvers, ...options.brushSolvers },
-      (factory) => factory(root, raster, capture, host)
+      (factory, capture) => factory(root, raster, capture, host),
+      (factory) => !!factory.background
     )
   );
   const { retouch } = solvers;
+  let pendingContact: symbol | undefined;
   const strokes = createStrokeState(stroke, {
     residency,
     targets,
@@ -487,15 +488,43 @@ async function assemblePaintRenderer(
       return [...keys];
     },
     supportsPaintRound: true,
-    /** Begins a stroke with its engine's chosen solver and decoded device-local settings. */
-    begin(layer: Layer, brush: Brush, solverId = 'round', settings?: unknown) {
-      strokes.begin(layer, () => solvers.get(solverId).prepare(layer, brush, settings));
+    /** Begins synchronously for ready solvers. Await a compiling solver before submitting marks or previews.
+     * A first-use factory supplies this engine in renderers without a registered override.
+     */
+    begin(layer: Layer, brush: Brush, solverId?: string, settings?: unknown, firstUse?: BrushSolverFactory) {
+      if (settings !== undefined && solverId === undefined) {
+        throw new Error('Brush settings require an explicit solver ID.');
+      }
+
+      if (pendingContact || stroke.current) {
+        throw new Error('Finish the current stroke before beginning another.');
+      }
+
+      const solver = solvers.get(solverId ?? 'round', firstUse);
+      if (!(solver instanceof Promise)) {
+        strokes.begin(layer, () => solver.prepare(layer, brush, settings));
+        return;
+      }
+
+      const contact = Symbol();
+      pendingContact = contact;
+      return solver
+        .then((ready) => {
+          if (pendingContact === contact) {
+            strokes.begin(layer, () => ready.prepare(layer, brush, settings));
+          }
+        })
+        .finally(() => {
+          if (pendingContact === contact) {
+            pendingContact = undefined;
+          }
+        });
     },
     /** Samples current pixels for canvas-dependent tools, excluding disposable previews.
      * The borrowed GPU patch remains valid until the next capture or renderer disposal.
      * Call only between submitted paint operations; all renderer operations are serialized by the runtime.
      */
-    captureRegion: capture,
+    captureRegion: solvers.captureRegion,
     /** Reads one committed active-layer pixel, excluding display/background and uncommitted stroke pixels.
      * Resolves cold tile references through storage; does not introduce a GPU readback.
      */
@@ -533,10 +562,12 @@ async function assemblePaintRenderer(
     },
     /** Discards preview pixels and restores the committed document on the next render. */
     cancel() {
+      pendingContact = undefined;
       strokes.cancel();
     },
     /** Drops every cached pixel after an import or a failed stroke; committed tiles reload on demand. */
     reset() {
+      pendingContact = undefined;
       strokes.reset();
     },
     /** Reloads only `changes` after undo, redo or a selection edit, and recomposites for layer changes.
@@ -702,6 +733,7 @@ async function assemblePaintRenderer(
     } : {}),
     /** Releases this device and all resources. Does not modify committed document snapshots. */
     destroy() {
+      pendingContact = undefined;
       try {
         stroke.current?.solver.release?.(false);
       } finally {

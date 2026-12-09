@@ -12,7 +12,9 @@ export const abrBrush = defineBrushEngine({
   commands: { parse: (input: unknown) => abrBrushCommand.parse(input), run: (context) => runAbrBrushCommand(context) }
 });
 
-/** Adapts the synced engine's raster settings to the host solver selected for this stroke. */
+/** Translates abr-paint's legacy (layer, brush, undefined, settings) call to an explicit solver ID.
+ * Analytic Paint coverage uses the round solver. All other ABR raster settings go to the ABR solver.
+ */
 export function beginAbrStroke(context: Parameters<BrushEngine>[0] & { settings: AbrBrushSettings }) {
   const { renderer } = context;
   return createAbrStroke({

@@ -1,3 +1,4 @@
+import { createRibbonBrushSolver } from '../gpu/solvers/ribbonBrushSolver';
 import { z } from 'zod';
 import type { Sample } from '../brush';
 import { defineBrushEngine } from './defineBrushEngine';
@@ -17,8 +18,16 @@ export const ribbonBrush = defineBrushEngine({
   parse: (input) => ribbonSettings.parse(input),
   create({ brush, layer, settings, processor, renderer }) {
     const sampler = createRibbonSampler(brush, settings);
-    renderer.begin(layer, brush, 'ribbon', settings);
-    const paint = (points: readonly Sample[]) => renderer.paint(sampler.add(points));
+    const ready = renderer.begin(layer, brush, 'ribbon', settings, createRibbonBrushSolver);
+    // A session may be cancelled before its first sample. Keep a compilation failure for the next paint.
+    void ready?.catch(() => {});
+    const paint = async (points: readonly Sample[]) => {
+      if (ready) {
+        await ready;
+      }
+
+      await renderer.paint(sampler.add(points));
+    };
     return {
       add: (samples) => paint(processor.add(samples)),
       preview: (enabled) => renderer.preview(enabled ? sampler.preview(processor.preview()) : []),

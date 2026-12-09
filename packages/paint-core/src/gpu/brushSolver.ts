@@ -42,6 +42,8 @@ export type TileOperation = {
 
 /** Prepared stroke, used serially until release. Coverage sources are snapshotted in returned order on eviction. */
 export type BrushSolverStroke = TileOperation & {
+  /** Checks a complete input batch before any committed or preview tile changes. */
+  validate?(marks: readonly BrushMark[]): void;
   tiles(mark: BrushMark): readonly string[];
   /** Initialize coverage, or copy it from a committed scratch tile for a disposable tail. */
   copyCoverage(scratch: StrokeScratch, source: StrokeScratch | undefined, commands: BrushCommands): void;
@@ -108,7 +110,7 @@ export type CaptureCanvas = (
 ) => Promise<{ texture: TgpuTexture & SampledFlag; region: PaintBounds; width: number; height: number }>;
 
 /** A registered engine can request its solver by ID at contact and sample the canvas for ordered retouch. */
-export type BrushSolverFactory = (
+export type BrushSolverFactory = ((
   root: TgpuRoot,
   raster: StrokeRaster,
   capture: CaptureCanvas,
@@ -117,50 +119,57 @@ export type BrushSolverFactory = (
     linearBlending(): boolean;
     options: PaintRendererOptions;
   }
-) => BrushSolver | Promise<BrushSolver>;
+) => BrushSolver | Promise<BrushSolver>) & {
+  /** Stroke-only factories can compile after assembly. Idle services must be ready when assembly finishes. */
+  background?: true;
+};
 
-/** Warms registered pipelines at device assembly. A failed factory releases previously opened solvers. */
+/** Starts factories together. Stroke-only background factories and first-use factories are awaited at contact. */
 export async function createBrushSolverRegistry<Factory>(
   factories: Readonly<Record<string, Factory>>,
-  instantiate: (factory: Factory) => BrushSolver | Promise<BrushSolver>
+  instantiate: (factory: Factory, capture: CaptureCanvas) => BrushSolver | Promise<BrushSolver>,
+  background: (factory: Factory) => boolean = () => false
 ) {
   const instances = new Map<string, BrushSolver>();
+  const pending = new Map<string, Promise<BrushSolver>>();
+  let disposed = false;
+  let sampling: BrushSolver | undefined;
+
   try {
-    for (const [id, factory] of Object.entries(factories)) {
-      instances.set(id, await instantiate(factory));
-    }
+    await Promise.all(
+      Object.entries(factories).map(([id, factory]) => {
+        const task = open(id, factory);
+        return background(factory) ? undefined : task;
+      })
+    );
   } catch (error) {
     destroy();
     throw error;
   }
 
-  const all = [...instances.values()];
-  const sampling = all.find((solver) => solver.captureRegion);
-  const caches = all.filter((solver) => solver.textureStats);
+  const all = Object.keys(factories).flatMap((id) => instances.get(id) ?? []);
+  sampling = all.find((solver) => solver.captureRegion);
+
   return {
-    /** Looks up the device-local solver selected by the engine at contact. */
-    get(id: string) {
-      const solver = instances.get(id);
-      if (!solver) {
-        throw new Error(`Brush solver "${id}" is not registered.`);
+    /** The optional first-use factory lets an engine install its solver in a preview that never warmed it. */
+    get(id: string, fallback?: Factory) {
+      const solver = instances.get(id) ?? pending.get(id);
+      if (solver) {
+        return solver;
       }
 
-      return solver;
+      if (fallback) {
+        return open(id, fallback);
+      }
+
+      throw new Error(`Brush solver "${id}" is not registered.`);
     },
-    /** Idle tool operations, when provided by a registered solver. */
     retouch: all.find((solver) => solver.retouch)?.retouch,
-    /** Borrows canvas pixels from the registered sampling provider. */
-    captureRegion(...args: Parameters<CaptureCanvas>) {
-      if (!sampling?.captureRegion) {
-        throw new Error('No brush solver provides canvas sampling.');
-      }
-
-      return sampling.captureRegion(...args);
-    },
+    captureRegion,
     /** Sums the counters of all allocated brush image caches. */
     textureStats() {
       let totals: Record<string, number> | undefined;
-      for (const cache of caches) {
+      for (const cache of instances.values()) {
         const stats = cache.textureStats?.();
         if (stats) {
           totals ??= {};
@@ -177,8 +186,38 @@ export async function createBrushSolverRegistry<Factory>(
     destroy
   };
 
+  function open(id: string, factory: Factory) {
+    const task = Promise.resolve()
+      .then(() => instantiate(factory, captureRegion))
+      .then((solver) => {
+        if (disposed) {
+          solver.destroy();
+          throw new Error('The brush renderer was disposed.');
+        }
+
+        instances.set(id, solver);
+        pending.delete(id);
+        return solver;
+      });
+    pending.set(id, task);
+    // An unused background pipeline can reject before the first stroke observes its failure.
+    void task.catch(() => {});
+    return task;
+  }
+
+  /** Sampling is available after the idle service factories finish, before any stroke begins. */
+  function captureRegion(...args: Parameters<CaptureCanvas>) {
+    if (!sampling?.captureRegion) {
+      throw new Error('No brush solver provides canvas sampling.');
+    }
+
+    return sampling.captureRegion(...args);
+  }
+
   /** Releases each device-local solver once, including after partial initialization. */
   function destroy() {
+    disposed = true;
+    pending.clear();
     for (const solver of instances.values()) {
       solver.destroy();
     }

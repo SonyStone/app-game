@@ -9,10 +9,6 @@ import { transmittanceCoverage } from './transmittanceCoverage';
 /** Analytic round stamps accumulate transmittance before compositing the stroke's opacity once. */
 export function createRoundBrushSolver(root: TgpuRoot): BrushSolver {
   const pipelines = createPaintRoundPipelines(root);
-  // TypeGPU materializes native pipelines on first use. Pay that cost during device assembly.
-  root.unwrap(pipelines.stamp);
-  root.unwrap(pipelines.stroke);
-
   const uniform = root.createBuffer(brushLayout.entries.settings.uniform).$usage('uniform');
   const group = root.createBindGroup(brushLayout, { settings: uniform });
   const slots = new WeakMap<StrokeScratch, ReturnType<typeof allocate>>();
