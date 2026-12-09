@@ -6,7 +6,7 @@ import { makeGpuResources, type KeepGpuResource } from '@app-game/solid-gpu/gpu/
 import { tgpu } from 'typegpu';
 import { TILE_SIZE, type Brush } from '../brush';
 import type { Camera, Point, ViewSize } from '../camera';
-import type { PixelRect } from '../debugProtocol';
+import { maxPresentedReadbackBytes, presentedReadbackBytes, presentedReadbackFits, type PixelRect } from '../debugProtocol';
 import type { Layer, LayerMask, TileChange } from '../document';
 import type { HalfRounding } from '../layerStack';
 import type { ShownLayer } from '../layerTree';
@@ -655,6 +655,17 @@ async function assemblePaintRenderer(
         let readback: ReturnType<typeof encodeReadback> | undefined;
         try {
           await composer.render(target, layers, camera, size, dpr, false, (texture, encoder) => {
+            const width = rect?.width ?? texture.width;
+            const height = rect?.height ?? texture.height;
+
+            if (!presentedReadbackFits(width, height)) {
+              const bytes = presentedReadbackBytes(width, height);
+              const sizeText = Number.isFinite(bytes) ? String(bytes) : 'too many';
+              throw new Error(
+                `Presented frame ${width}×${height} is ${sizeText} bytes, above the ${maxPresentedReadbackBytes}-byte readback budget. Request a smaller rect.`
+              );
+            }
+
             readback = encodeReadback(texture, encoder, rect);
           });
           if (!readback) {

@@ -6,7 +6,7 @@ import type { Plugin } from 'vite';
 import { WebSocket } from 'ws';
 import { devtoolsBridge } from '../../../devtoolsBridge';
 import { devtoolsCredentialPath } from '../../../scripts/paint-devtools/credential.mjs';
-import { devtoolsClientProtocolPrefix } from '../../../scripts/paint-devtools/limits.mjs';
+import { devtoolsClientProtocolPrefix, devtoolsInstanceProtocolPrefix } from '../../../scripts/paint-devtools/limits.mjs';
 import { paintDevtoolsSocketPath } from './devtoolsPath';
 
 const servers: { close(): Promise<void> }[] = [];
@@ -56,8 +56,20 @@ it('writes a private credential and rejects unauthenticated or foreign-origin up
   expect(badToken.status).toBe(401);
   expect(badToken.body).toMatch(/token/);
 
-  const credential = JSON.parse(readFileSync(file, 'utf8')) as { token: string };
-  const client = new WebSocket(socketUrl(bridge.port), [`${devtoolsClientProtocolPrefix}${credential.token}`]);
+  const credential = JSON.parse(readFileSync(file, 'utf8')) as { token: string; instance: string };
+  const wrongInstance = await rawUpgrade(bridge.port, [
+    `Host: 127.0.0.1:${bridge.port}`,
+    `Origin: http://127.0.0.1:${bridge.port}`,
+    `Sec-WebSocket-Protocol: ${devtoolsClientProtocolPrefix}${credential.token}, ${devtoolsInstanceProtocolPrefix}not-the-instance`
+  ]);
+  expect(wrongInstance.status).toBe(401);
+  expect(wrongInstance.body).toMatch(/instance/);
+
+  const client = new WebSocket(socketUrl(bridge.port), [
+    `${devtoolsClientProtocolPrefix}${credential.token}`,
+    `${devtoolsInstanceProtocolPrefix}${credential.instance}`
+  ]);
+  client.on('error', () => {});
   await opened(client);
   client.send(JSON.stringify({ type: 'client.hello' }));
   await delay(30);

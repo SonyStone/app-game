@@ -1,6 +1,11 @@
 import { WebSocket as TransportWebSocket } from 'ws';
-import { readDevtoolsToken } from './credential.mjs';
-import { clientTimerDelay, devtoolsClientProtocolPrefix, maxPayloadBytes } from './limits.mjs';
+import { readDevtoolsCredential } from './credential.mjs';
+import {
+  clientTimerDelay,
+  devtoolsClientProtocolPrefix,
+  devtoolsInstanceProtocolPrefix,
+  maxPayloadBytes
+} from './limits.mjs';
 
 /** Must match `paintDevtoolsSocketPath` in src/features/debug/devtoolsPath.ts. */
 export const paintDevtoolsSocketPath = '/__paint_devtools_ws';
@@ -34,6 +39,7 @@ export function devtoolsWebSocketUrl(pageUrl) {
  * @param {{
  *   url: string,
  *   token?: string,
+ *   instance?: string,
  *   env?: Record<string, string | undefined>,
  *   WebSocket?: typeof WebSocket,
  *   openTimeoutMs?: number
@@ -102,12 +108,13 @@ export function createPaintBridge(options) {
       return opening;
     }
 
-    let token;
+    /** @type {{ token: string, instance?: string }} */
+    let auth;
 
     try {
-      token = resolveToken();
-    } catch {
-      return Promise.reject(new Error(devServerUnreachable(httpUrl)));
+      auth = resolveAuth();
+    } catch (error) {
+      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
     }
 
     opening = new Promise((resolve, reject) => {
@@ -116,7 +123,7 @@ export function createPaintBridge(options) {
       let ws;
 
       try {
-        ws = new WebSocketImpl(devtoolsWebSocketUrl(httpUrl), [`${devtoolsClientProtocolPrefix}${token}`], {
+        ws = new WebSocketImpl(devtoolsWebSocketUrl(httpUrl), clientProtocols(auth), {
           maxPayload: maxPayloadBytes
         });
       } catch {
@@ -167,12 +174,28 @@ export function createPaintBridge(options) {
     return opening;
   }
 
-  function resolveToken() {
+  function resolveAuth() {
     if (typeof options.token === 'string' && options.token.length > 0) {
-      return options.token;
+      return { token: options.token, instance: options.instance };
     }
 
-    return readDevtoolsToken(options.url, options.env ?? process.env);
+    return readDevtoolsCredential(options.url, options.env ?? process.env);
+  }
+
+  /**
+   * The token subprotocol, and the instance subprotocol when the credential
+   * file named this server. The bridge rejects a missing or different instance.
+   *
+   * @param {{ token: string, instance?: string }} auth
+   */
+  function clientProtocols(auth) {
+    const protocols = [`${devtoolsClientProtocolPrefix}${auth.token}`];
+
+    if (typeof auth.instance === 'string' && auth.instance.length > 0) {
+      protocols.push(`${devtoolsInstanceProtocolPrefix}${auth.instance}`);
+    }
+
+    return protocols;
   }
 
   /** @param {MessageEvent} event */

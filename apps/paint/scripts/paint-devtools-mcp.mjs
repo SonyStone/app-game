@@ -12,12 +12,19 @@
  * This process writes protocol frames to stdout and every log line to stderr.
  *
  * Frames are newline-delimited JSON. Clients that send LSP Content-Length
- * headers get Content-Length responses. The dev server URL comes from `--url`
- * or `PAINT_DEVTOOLS_URL`, otherwise `http://127.0.0.1:3030`. The bridge token
- * is read on each connection from `os.tmpdir()/paint-devtools-<uid>/<port>.json`
- * when that file's url and live pid match, or from `PAINT_DEVTOOLS_TOKEN` when
- * that is set. The client connects from loopback
- * and sends the token as the `paint-devtools.<token>` subprotocol.
+ * headers get Content-Length responses. A frame over 64 MiB is an error
+ * response and that frame is discarded; a Content-Length that is not a safe
+ * integer stops the stream and is reported on stderr.
+ *
+ * The dev server URL comes from `--url` or `PAINT_DEVTOOLS_URL`, otherwise
+ * `http://127.0.0.1:3030`. `localhost`, `127.0.0.1`, and `[::1]` with the same
+ * port are the same server. The bridge token and instance are read on each
+ * connection from `os.tmpdir()/paint-devtools-<uid>/<port>.json` when that
+ * file's loopback url and live pid match. `PAINT_DEVTOOLS_TOKEN` replaces the
+ * token, but the file is still required for the instance. The client connects
+ * from loopback and sends `paint-devtools.<token>` and
+ * `paint-devtools-instance.<instance>`. A missing or stale credential file is
+ * reported as a credential error, not as an unreachable dev server.
  */
 import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';

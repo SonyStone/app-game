@@ -103,7 +103,14 @@ export type PaintDebugState = {
   camera: Camera;
   /** Primary canvas size in CSS pixels. */
   canvas: ViewSize;
-  /** Presented canvas size in device pixels. Whole-frame reads budget against this. */
+  /**
+   * Presented frame size in device pixels. Whole-frame reads use it as a budget hint.
+   * This is the canvas element's bitmap size: the renderer's backing size in main-thread
+   * mode, after the renderer has resized that canvas. In worker mode the element is the
+   * placeholder left by `transferControlToOffscreen`, so the value is only an estimate.
+   * `readDebugPresented` enforces the byte budget on the renderer's real frame size
+   * before it allocates the readback.
+   */
   presented: ViewSize;
   saveState: StateEvent['saveState'];
   ready: boolean;

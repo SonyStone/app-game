@@ -34,13 +34,10 @@ export const pixelFrameOverheadBytes = 64 * 1024;
 export const devtoolsClientProtocolPrefix = 'paint-devtools.';
 
 /**
- * Subprotocol prefix for a LAN tab's pairing token. It does not start with
- * {@link devtoolsClientProtocolPrefix}, so a paired tab is not treated as a client.
+ * Subprotocol prefix for the server instance id. It does not start with
+ * {@link devtoolsClientProtocolPrefix}, so the token parser does not treat it as a token.
  */
-export const devtoolsPairProtocolPrefix = 'paint-devtools-pair.';
-
-/** URL fragment key. The Vite terminal prints `#paint-devtools-pair=<token>`. */
-export const devtoolsPairFragmentKey = 'paint-devtools-pair';
+export const devtoolsInstanceProtocolPrefix = 'paint-devtools-instance.';
 
 /**
  * Base64 length of a pixel rect. Non-finite or negative dimensions do not fit.
