@@ -46,6 +46,7 @@ for (const mode of ['worker', 'main'] as const) {
     expect(Number.isInteger(8 * scale)).toBe(true);
 
     let blended = 0;
+    let baseOnly = 0;
     for (const point of probes) {
       const device = composedPixelOf(magnified, scale, point);
       expect(device.x).toBeGreaterThanOrEqual(0);
@@ -63,6 +64,7 @@ for (const mode of ['worker', 'main'] as const) {
       expect(inspected.documentHash).toBe(await page.evaluate(() => window.__paintDebug!.getDocumentHash()));
       expect(inspected.repro.finalRgba).toEqual(inspected.finalRgba);
       blended += Number(inspected.layers[0]!.rawRgba![3] > 0 && inspected.layers[1]!.rawRgba![3] > 0);
+      baseOnly += Number(inspected.layers[0]!.rawRgba![3] > 0 && inspected.layers[1]!.rawRgba![3] === 0);
 
       // Stored pixels agree with the layer readbacks of the same pixel.
       for (const layer of inspected.layers) {
@@ -98,6 +100,8 @@ for (const mode of ['worker', 'main'] as const) {
 
     // The probes must include pixels of both layers blended, or the test proves nothing about the blend mode.
     expect(blended).toBeGreaterThan(0);
+    // And a base-only pixel, or the exact comparison above never runs on painted bytes.
+    expect(baseOnly).toBeGreaterThan(0);
     await paint.assertNoUnexpectedErrors();
   });
 }
