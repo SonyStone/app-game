@@ -9,10 +9,10 @@ import type {
   PixelReadout,
   PixelRect
 } from '@app-game/paint-core/debugProtocol';
-import type { EditReceipt, StateEvent } from '@app-game/paint-core/protocol';
+import type { EditReceipt, StateEvent, TelemetryEvent } from '@app-game/paint-core/protocol';
 import { toBase64 } from '@app-game/paint-core/storage';
 import type { Result } from 'neverthrow';
-import { createContext, createEffect, onCleanup, untrack } from 'solid-js';
+import { createContext, createEffect, getOwner, onCleanup, runWithOwner, untrack } from 'solid-js';
 import type { PaintError } from '../../shared/errors';
 import type { PaintTool } from '../brush';
 import type { PaintEngine } from '../engine/createPaintEngine';
@@ -31,6 +31,8 @@ export type PaintDebugDispatchResult =
 export type PaintDebugApi = {
   /** Returns a synchronous snapshot of editor state. */
   getState(): PaintDebugState;
+  /** Enables telemetry for this debug session. Returns the latest event, or undefined before the first sample. */
+  getTelemetry(): TelemetryEvent | undefined;
   /** Waits for rendering, observers and, by default, the IndexedDB drawing and camera writes. Defaults to 30 seconds. */
   waitSettled(options?: { persisted?: boolean; timeoutMs?: number }): Promise<PaintDebugState>;
   /** Hashes committed pixels and ordered layer metadata. Layer positions stand in for session-specific IDs. */
@@ -149,8 +151,15 @@ export function installPaintDebug(
 
   const { pendingRequests, probe: sendProbe } = debug;
   const lifetime = new AbortController();
+  const owner = getOwner();
+  let releaseTelemetry: (() => void) | undefined;
   const api: PaintDebugApi = {
     getState,
+    getTelemetry() {
+      lifetime.signal.throwIfAborted();
+      releaseTelemetry ??= runWithOwner(owner, engine.subscribeTelemetry);
+      return structuredClone(trace.telemetry());
+    },
     waitSettled,
     async getDocumentHash() {
       return (await probe({ kind: 'document-hash' })).hash;
@@ -222,9 +231,9 @@ export function installPaintDebug(
     }
   };
   window.__paintDebug = api;
-  engine.subscribeTelemetry();
   createEffect(() => [engine.ready(), engine.switching(), engine.session()], trace.notify);
   onCleanup(() => {
+    releaseTelemetry?.();
     lifetime.abort(new Error('The Paint debug session was disposed.'));
     if (window.__paintDebug === api) {
       delete window.__paintDebug;
