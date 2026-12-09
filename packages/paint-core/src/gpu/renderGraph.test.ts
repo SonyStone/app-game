@@ -105,7 +105,7 @@ it('runs the highest ready priority first and retains declaration order within a
       name: 'overview',
       inputs: [],
       outputs: ['overview'],
-      priority: 'overview-lod',
+      priority: 'present-callback',
       clip: 'viewport',
       run: () => {
         order.push('overview');
@@ -148,6 +148,34 @@ it('runs the highest ready priority first and retains declaration order within a
     .run({}, viewport, undefined);
 
   expect(order).toEqual(['canvas', 'stroke', 'page', 'overview', 'thumbnail', 'readback']);
+});
+
+it('reconsiders higher priority readers as their producers finish', async () => {
+  type Resource = 'copy' | 'canvas' | 'prepared' | 'thumbnail';
+  const order: Resource[] = [];
+  const graph = createRenderGraph<object, Resource>(
+    {
+      copy: { lifetime: 'transient' },
+      canvas: { lifetime: 'transient' },
+      prepared: { lifetime: 'transient' },
+      thumbnail: { lifetime: 'transient' }
+    },
+    [
+      { name: 'copy', inputs: [], outputs: ['copy'], priority: 'readback', clip: 'viewport', run: record('copy') },
+      { name: 'present', inputs: ['prepared'], outputs: ['canvas'], priority: 'viewport-present', clip: 'viewport', run: record('canvas') },
+      { name: 'thumbnail', inputs: [], outputs: ['thumbnail'], priority: 'thumbnails', clip: 'viewport', run: record('thumbnail') },
+      { name: 'prepare', inputs: [], outputs: ['prepared'], priority: 'virtual-page-refine', clip: 'viewport', run: record('prepared') }
+    ]
+  );
+
+  await graph.plan(['copy', 'canvas', 'thumbnail'], false).run({}, viewport, undefined);
+  expect(order).toEqual(['prepared', 'canvas', 'thumbnail', 'copy']);
+
+  function record(resource: Resource) {
+    return () => {
+      order.push(resource);
+    };
+  }
 });
 
 it.each([false, true])('reuses a texture only after its last reader or failed execution (%s)', async (fail) => {
@@ -245,6 +273,29 @@ it.each([false, true])('reuses a texture only after its last reader or failed ex
   expect(destroy).toHaveBeenCalledTimes(2);
 });
 
+it('destroys free textures at teardown and leased textures when their scopes close', () => {
+  let nextId = 0;
+  const destroy = vi.fn();
+  const pool = createTransientPool(() => ({ id: nextId++ }), destroy);
+  const scope = pool.open();
+  const idle = scope.take();
+  const leased = scope.take();
+  const released = scope.take();
+  scope.release(idle);
+
+  pool.destroy();
+  expect(destroy.mock.calls).toEqual([[idle]]);
+  expect(pool.size()).toBe(2);
+  expect(() => scope.take()).toThrow('The transient texture pool is destroyed.');
+
+  scope.release(released);
+  scope.close();
+  scope.close();
+  pool.destroy();
+  expect(destroy.mock.calls).toEqual([[idle], [released], [leased]]);
+  expect(pool.size()).toBe(0);
+});
+
 it.each(['skipped', 'pruned'])('skips readers of a %s producer unless its persistent output is valid', async (mode) => {
   type Frame = { cached: boolean };
   const produce = vi.fn();
@@ -290,7 +341,7 @@ it.each(['skipped', 'pruned'])('skips readers of a %s producer unless its persis
         name: 'overview',
         inputs: ['cached'],
         outputs: ['overview'],
-        priority: 'overview-lod',
+        priority: 'present-callback',
         clip: 'damage',
         run: useCache
       }

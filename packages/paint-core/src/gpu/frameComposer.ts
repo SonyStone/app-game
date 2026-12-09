@@ -25,6 +25,37 @@ type TimingSubscription = {
   onSample: () => void;
 };
 
+/** Graph values for composition, presentation and work that follows the viewport draw. */
+type FrameResource = 'stackTextures' | 'blendedStack' | 'composed' | 'swapchain' | 'refinement' | 'notification' | 'capture';
+
+/** View inputs and graph outputs for one command batch. */
+type FrameState = {
+  target: TargetView;
+  layers: ShownLayer[];
+  frame: ReturnType<typeof commandBatch>;
+  view: ViewTextures;
+  plan: DamagePlan;
+  pages: ReturnType<TargetView['pages']>;
+  camera: Camera;
+  size: ViewSize;
+  scale: number;
+  exact: boolean;
+  cameraSignature: string;
+  overlay: { mask: LayerMask; strength: number } | undefined;
+  capture?: (texture: GPUTexture, encoder: GPUCommandEncoder) => void;
+  /** Pooled stack images, with the current result read by resolve. */
+  composition?: { pool: ReturnType<ViewTextures['compositionPool']['open']>; image: ViewTexture };
+  swapchain?: GPUTexture;
+  /** Callback for a presented canvas after all commands submit. */
+  afterSubmit?: () => void;
+  started: number;
+  refinementUploads: number;
+  refining: boolean;
+  held: boolean;
+  /** Whether fallback reprojection should follow a partial resolve. Snapshotted alongside `held`. */
+  reproject: boolean;
+};
+
 /**
  * Composes changed regions from streamed pages, resident tiles, live stroke output and floating pixels.
  * Keeps composed pixels across frames and presents them with the current editor overlays.
@@ -100,7 +131,7 @@ export function createFrameComposer(
       composed: { lifetime: 'persistent', valid: ({ plan }) => !plan.region },
       swapchain: { lifetime: 'transient' },
       refinement: { lifetime: 'transient' },
-      overview: { lifetime: 'transient' },
+      notification: { lifetime: 'transient' },
       capture: { lifetime: 'transient' }
     },
     [
@@ -140,29 +171,28 @@ export function createFrameComposer(
         run: present
       },
       {
+        name: 'schedule-present-callback',
+        inputs: ['swapchain'],
+        outputs: ['notification'],
+        priority: 'present-callback',
+        clip: 'viewport',
+        when: () => !!options.onPresent,
+        run(state) {
+          // Canvas observers can read the submitted swapchain synchronously.
+          state.afterSubmit = () => options.onPresent?.(state.target.canvas);
+        }
+      },
+      {
         name: 'upload-virtual-pages',
         inputs: [],
         outputs: ['refinement'],
         priority: 'virtual-page-refine',
         clip: 'viewport',
         when: () => !!deps.virtual?.hasRefinements(),
-        deferrable: true,
-        run({ frame }) {
-          // Queue writes must follow all draws that could sample the old atlas slots.
-          frame.flush();
-          deps.virtual!.uploadRefinements();
-        }
-      },
-      {
-        name: 'schedule-overview-capture',
-        inputs: ['swapchain'],
-        outputs: ['overview'],
-        priority: 'overview-lod',
-        clip: 'viewport',
-        when: () => !!options.onPresent,
         run(state) {
-          // The browser's canvas capture reads the submitted swapchain synchronously.
-          state.afterSubmit = () => options.onPresent?.(state.target.canvas);
+          // Queue writes must follow all draws that could sample the old atlas slots.
+          state.frame.flush();
+          state.refinementUploads = deps.virtual!.uploadRefinements(refinementAllowance(state));
         }
       },
       ...(paintDebugEnabled
@@ -179,7 +209,7 @@ export function createFrameComposer(
         : [])
     ]
   );
-  const outputs: FrameResource[] = ['overview', 'refinement'];
+  const outputs: FrameResource[] = ['notification', 'refinement'];
   const damaged = graph.plan(outputs, true);
   const cached = graph.plan(outputs, false);
   const damagedCapture = paintDebugEnabled ? graph.plan([...outputs, 'capture'], true) : undefined;
@@ -248,6 +278,8 @@ export function createFrameComposer(
       cameraSignature,
       overlay,
       capture,
+      started: start,
+      refinementUploads: 0,
       refining: false,
       held: false,
       reproject: false
@@ -255,10 +287,7 @@ export function createFrameComposer(
 
     const endFrame = deps.virtual?.beginFrame();
     try {
-      await execution.run(state, { x: 0, y: 0, width, height }, region, {
-        profiler: profile,
-        admit: () => performance.now() - start < frameBackgroundBudgetMs
-      });
+      await execution.run(state, { x: 0, y: 0, width, height }, region, { profiler: profile });
     } finally {
       try {
         profile?.finish();
@@ -267,7 +296,7 @@ export function createFrameComposer(
         try {
           frame.flush();
         } finally {
-          endFrame?.();
+          endFrame?.(refinementAllowance(state));
         }
       }
     }
@@ -389,44 +418,12 @@ export function createFrameComposer(
   }
 }
 
-/** Graph values for composition, presentation and work completed after the viewport draw. */
-type FrameResource =
-  | 'stackTextures'
-  | 'blendedStack'
-  | 'composed'
-  | 'swapchain'
-  | 'refinement'
-  | 'overview'
-  | 'capture';
-
-/** View inputs and graph outputs for one command batch. */
-type FrameState = {
-  target: TargetView;
-  layers: ShownLayer[];
-  frame: ReturnType<typeof commandBatch>;
-  view: ViewTextures;
-  plan: DamagePlan;
-  pages: ReturnType<TargetView['pages']>;
-  camera: Camera;
-  size: ViewSize;
-  scale: number;
-  exact: boolean;
-  cameraSignature: string;
-  overlay: { mask: LayerMask; strength: number } | undefined;
-  capture?: (texture: GPUTexture, encoder: GPUCommandEncoder) => void;
-  /** Pooled stack images, with the current result read by resolve. */
-  composition?: { pool: ReturnType<ViewTextures['compositionPool']['open']>; image: ViewTexture };
-  swapchain?: GPUTexture;
-  /** Work scheduled by the graph that reads the swapchain after all commands submit. */
-  afterSubmit?: () => void;
-  refining: boolean;
-  held: boolean;
-  /** Whether fallback reprojection should follow a partial resolve. Snapshotted alongside `held`. */
-  reproject: boolean;
-};
-
-/** CPU time available before optional work gives way to the next render or the idle upload timer. */
+/** Wall time since render began, including awaited composition, before refinement drops to one upload. */
 const frameBackgroundBudgetMs = 8;
+
+function refinementAllowance({ started, refinementUploads }: FrameState) {
+  return performance.now() - started < frameBackgroundBudgetMs ? Infinity : Math.max(0, 1 - refinementUploads);
+}
 
 /** Shared target pixel budget for presentation and contact-time LOD selection. */
 export function renderScale(size: ViewSize, dpr: number, maxDimension: number) {
