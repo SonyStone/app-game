@@ -143,6 +143,7 @@ export function createPlan(tiers, files, hasLab = existsSync(join(root, 'apps/pa
   }
 
   add('devtools-node', 'fast', 'paint', paint, ['node', '--test', '--test-reporter=tap', 'scripts/paint-devtools/*.test.mjs']);
+  // Includes the headless introspection CLI contract alongside the other standalone scripts.
   add('scripts-node', 'fast', 'paint', paint, ['node', '--test', '--test-reporter=tap', 'scripts/*.test.mjs']);
   add('gpu', 'gpu', 'paint', paint, ['pnpm', 'test:browser'], { PAINT_BROWSER_CHANNEL: process.env.PAINT_BROWSER_CHANNEL ?? 'chrome' });
   add('session', 'gpu', 'paint', paint, ['node', '--test', '--test-reporter=tap', 'tests/gpu/paint-session.test.mjs']);
@@ -316,6 +317,7 @@ const affectedPaths = [
   { pattern: /^(?!(?:.*\/)?src\/).*\.(?:avif|bmp|gif|ico|jpe?g|png|svg|tiff?|webp)$/i, targets: [] },
   { pattern: /^apps\/paint\/scripts\/verify-paint\.mjs$/, targets: ['*'] },
   { pattern: /^apps\/paint\/scripts\/verify-paint\.test\.mjs$/, targets: ['scripts-node'] },
+  { pattern: /^apps\/paint\/scripts\/paint-introspect(?:\.test)?\.mjs$/, targets: ['scripts-node'] },
   { pattern: /^apps\/paint\/(?:tests\/e2e\/|playwright\.config\.ts$)/, targets: ['paint-typecheck', 'e2e'] },
   { pattern: /^apps\/paint\/scripts\/paint-devtools\/(?:limits|credential)\.(?:mjs|d\.mts)$/, targets: ['paint', 'paint-lab'] },
   { pattern: /^apps\/paint\/scripts\/paint-devtools\/bridgeClient\.mjs$/, targets: ['devtools-node', 'paint-unit'], e2eSpec: 'devtools-mcp.spec.ts' },

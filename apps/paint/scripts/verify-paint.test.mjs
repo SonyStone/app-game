@@ -27,6 +27,9 @@ test('affected paths select downstream consumers and narrow only devtools-only e
   assert.deepEqual(affected('packages/paint-core/src/tiles.ts'), fullPlan.filter(step => !step.id.startsWith('paint-gpu-')));
   assert.deepEqual(affected('pnpm-lock.yaml'), createPlan(['all'], undefined, true));
   assert.deepEqual(affected('apps/paint-lab/src/variants.ts').map(step => step.id), ['paint-lab-typecheck', 'paint-lab-unit']);
+  for (const path of ['apps/paint/scripts/paint-introspect.mjs', 'apps/paint/scripts/paint-introspect.test.mjs']) {
+    assert.deepEqual(affected(path).map(step => step.id), ['scripts-node']);
+  }
   for (const path of ['apps/paint-lab/docs/component-choices.json', 'apps/paint-lab/src/docs/icon.svg']) {
     assert.deepEqual(affected(path).map(step => step.id), ['paint-lab-typecheck', 'paint-lab-unit']);
   }

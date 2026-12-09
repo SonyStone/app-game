@@ -9,6 +9,7 @@
     "preview": "vite preview --port 4030",
     "test": "vitest run && node --test scripts/paint-devtools/*.test.mjs scripts/verify-paint.test.mjs",
     "verify": "node scripts/verify-paint.mjs",
+    "introspect": "node scripts/paint-introspect.mjs",
     "mcp:devtools": "node scripts/paint-devtools-mcp.mjs",
     "paint:session": "node scripts/paint-session.mjs",
     "test:e2e": "playwright test",

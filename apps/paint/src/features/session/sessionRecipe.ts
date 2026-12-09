@@ -36,7 +36,7 @@ import { createEditGate } from './createEditGate';
 import { createSessionOverlays } from './createSessionOverlays';
 import { createSessionTools } from './createSessionTools';
 import { createSessionWindows } from './createSessionWindows';
-import { assembleFeatures, defineFeature } from './defineFeature';
+import { assembleFeatures, defineFeature, validateFeatures } from './defineFeature';
 
 /** Host configuration shared by all variants of the Paint session. */
 export type PaintSessionOptions = {
@@ -53,7 +53,19 @@ export type PaintSessionOptions = {
 
 /** Constructs the controllers and binds the engine lifecycle before PaintStage can mount its canvas. */
 export function assemblePaintFeatures(options: PaintSessionOptions) {
-  return assembleFeatures([
+  return assembleFeatures(definePaintFeatures(options));
+}
+
+/** Describes the validated recipe in installation order, without initializing any owners. */
+export function describePaintFeatures() {
+  const features = definePaintFeatures({});
+  validateFeatures(features);
+  return features.map(({ id, provides, requires }) => ({ id, provides, requires }));
+}
+
+/** Session options enter the initializers through their declared dependencies. */
+function definePaintFeatures(options: PaintSessionOptions) {
+  return [
     defineFeature({
       id: 'host',
       provides: [
@@ -63,13 +75,6 @@ export function assemblePaintFeatures(options: PaintSessionOptions) {
       requires: [],
       init: () => ({ options, ...createHostRefs() })
     }),
-    ...defineSessionFeatures()
-  ]);
-}
-
-/** Session options enter these initializers through their declared dependencies. */
-function defineSessionFeatures() {
-  return [
     defineFeature({
       id: 'view-size',
       provides: ['size'],
