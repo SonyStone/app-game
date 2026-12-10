@@ -2,7 +2,7 @@ import type { z } from 'zod';
 import type { BrushSetting } from '../brush-editor';
 import type { propertyOperations } from './propertyOperations';
 import { propertyBrushSetting } from './brushSettingRules';
-import type { PropertyOperation, PropertyValue } from './defineProperty';
+import type { BoundProperty, PropertyOperation, PropertyScope, PropertyValue } from './defineProperty';
 import { layerPropertyDefinitions } from './layerProperties';
 import type { ConcretePropertyAddress, LayerPropertyField } from './propertyAddress.mjs';
 import { paintPropertyDefinitions } from './scalarProperties';
@@ -15,6 +15,13 @@ export type PropertyPath<
   Operation extends PropertyOperation = PropertyOperation,
   Address extends ConcretePropertyAddress = ConcretePropertyAddress
 > = Address & { readonly [propertyType]: { readonly value: Value; readonly operation: Operation } };
+
+/** The binding for a selected path, preserving the alternatives when a projection contains several kinds. */
+export type BoundPropertyPath<Path extends PropertyPath<PropertyValue>> =
+  Path extends PropertyPath<infer Value, infer Operation>
+    ? BoundProperty<Value, Operation, Extract<PropertyScope, { kind: Path['kind'] extends 'layer' ? 'layerId' : 'session' }>>
+      & { readonly path: Path }
+    : never;
 
 /**
  * Identifies properties for controls and data projections such as `{ path: path.layer(id).opacity, widget, look }`.

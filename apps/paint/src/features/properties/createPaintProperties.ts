@@ -2,21 +2,17 @@ import { createEffect, createMemo, createRoot, getOwner, onCleanup, runWithOwner
 import { brushSettingDefinition, brushSettingDefinitions } from './brushSettingProperties';
 import {
   bindProperty, describeProperty, describePropertyFacts, identifyProperty,
-  type BoundProperty, type PropertyDescriptor, type PropertyFacts, type PropertyIdentity, type PropertyOperation, type PropertyScope,
+  type PropertyDescriptor, type PropertyFacts, type PropertyIdentity,
   type PropertyValue, type PropertyWrite
 } from './defineProperty';
 import { createLayerProperties, layerPropertyDefinitions, type LayerPropertyOwners } from './layerProperties';
 import type { ConcretePropertyAddress, LayerPropertyField } from './propertyAddress.mjs';
 import { formatPropertyKey, parsePropertyKey } from './propertyKey';
-import type { PropertyPath } from './propertyPath';
+import type { BoundPropertyPath, PropertyPath } from './propertyPath';
 import { paintPropertyDefinitions, paintPropertyScope, type PaintPropertyOwners } from './scalarProperties';
 
 /** Filters live descriptors by exact legacy keys, a layer ID, or both. */
 export type PaintPropertyFilter = { readonly keys?: readonly string[]; readonly layerId?: string };
-
-type TargetFor<Address> = Address extends { kind: 'layer' }
-  ? Extract<PropertyScope, { kind: 'layerId' }>
-  : typeof paintPropertyScope;
 
 /** Creates the registry under the session's Solid owner and releases live bindings when their layers leave. */
 export function createPaintProperties(owners: PaintPropertyOwners, layers: LayerPropertyOwners) {
@@ -45,16 +41,14 @@ export function createPaintProperties(owners: PaintPropertyOwners, layers: Layer
      * Resolves a typed path to its schema, live read, UI hints, policies and write binding. Layer paths capture
      * the original ID even if the layer disappears. Dispatch `command(value)` through the operator registry.
      */
-    bind<Value extends PropertyValue, Operation extends PropertyOperation, Address extends ConcretePropertyAddress>(
-      path: PropertyPath<Value, Operation, Address>
-    ): BoundProperty<Value, Operation, TargetFor<Address>> {
+    bind<Path extends PropertyPath<PropertyValue>>(path: Path): BoundPropertyPath<Path> {
       const handle = path.kind === 'layer' ? layer(path.layerId)[path.field] : find(path);
       if (!handle) {
         throw new Error(`Unknown property "${formatPropertyKey(path)}".`);
       }
 
       // The path builder derives the value and operation type from the same definition used by each lookup.
-      return handle as unknown as BoundProperty<Value, Operation, TargetFor<Address>>;
+      return handle as unknown as BoundPropertyPath<Path>;
     },
     /** Compatibility lookup for scalar controls still using legacy keys. */
     get<Key extends keyof typeof handles>(key: Key) {
