@@ -1,4 +1,4 @@
-import { fork } from 'node:child_process';
+import { fork, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -8,11 +8,10 @@ import { killTree } from './processTree.mjs';
 
 if (process.send && process.argv[2] === '--runner') {
   // Install this before Playwright loads any config, including a custom reporter.
-  const stopGroup = () => killTree(process.pid);
-  process.once('disconnect', stopGroup);
+  process.once('disconnect', stopOrphanedRunner);
   process.channel?.unref();
   if (!process.connected) {
-    stopGroup();
+    stopOrphanedRunner();
   }
 
   process.argv.splice(1, 2, fileURLToPath(import.meta.resolve('@playwright/test/cli')));
@@ -60,4 +59,15 @@ async function runSuite() {
     clearTimeout(deadline);
     await rm(cacheParent, { recursive: true, force: true, maxRetries: 3 });
   }
+}
+
+/** Stop detached browser and Vite descendants before signalling the runner's own group kills this process. */
+function stopOrphanedRunner() {
+  if (process.platform !== 'win32') {
+    const children = spawnSync('pgrep', ['-P', String(process.pid)], { encoding: 'utf8' });
+    for (const child of children.stdout?.match(/\d+/g) ?? []) {
+      killTree(Number(child));
+    }
+  }
+  killTree(process.pid);
 }
