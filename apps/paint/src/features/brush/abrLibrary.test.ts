@@ -19,7 +19,7 @@ import {
   loadPaintbrushFile,
   patchFormValues
 } from '../brush-library';
-import { createBrushSettingsEditor, type BrushStudioSession } from './createBrushSettingsEditor';
+import { createBrushSettingsEditor } from './createBrushSettingsEditor';
 import { createBrushTools } from './createBrushTools';
 
 const { convertAbr, resolveAbrText } = await loadAbrConversion();
@@ -56,7 +56,7 @@ function open(name: string) {
       clear: (b) => (b.engine?.id === 'abr' ? clearAbrBrush(b) : { ...b, tool: 'eraser' })
     });
     const engine = { putResources: vi.fn(async () => ok()) };
-    const editor = createBrushSettingsEditor({ tools, brush: tools.brush, library, engine } as unknown as BrushStudioSession);
+    const editor = createBrushSettingsEditor({ tools, brush: tools.brush, library, engine });
     return { storage, library, tools, editor, onError, engine };
   });
 }
@@ -222,7 +222,7 @@ it('copies, edits, saves, reloads and round-trips a Photoshop document and relea
   const bytes = await exportPaintbrush(saved, (await reopened.library.assets(saved))._unsafeUnwrap());
   reopened.library.remove(copy.id);
   await reopened.storage.idle();
-  expect(await importPaintbrush(bytes, reopened.library)).toEqual([]);
+  expect((await importPaintbrush(bytes, reopened.library)).rejected).toEqual([]);
   const imported = reopened.library.find(copy.id)!;
   expect(imported.settings).toEqual(saved.settings);
   expect(imported.assetIds).toEqual(source.assetIds);
@@ -292,7 +292,7 @@ it('exports a clear-mode eraser copy with editable Clear tool options', async ()
   expect(copy.settings.engine?.settings).toMatchObject({ blendMode: 'Cler', values: { tool: { mode: 'Cler' } } });
   const other = open(crypto.randomUUID());
   const bytes = await exportPaintbrush(copy, (await s.library.assets(copy))._unsafeUnwrap());
-  expect(await importPaintbrush(bytes, other.library)).toEqual([]);
+  expect((await importPaintbrush(bytes, other.library)).rejected).toEqual([]);
   expect(other.library.find(copy.id)?.settings).toEqual(copy.settings);
 });
 

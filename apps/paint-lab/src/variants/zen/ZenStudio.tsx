@@ -47,7 +47,7 @@ export function ZenStudio(props: PaintVariantProps) {
   const owner = getOwner()!;
   const [open, setOpen] = createSignal<Open>();
   const session = createPaintSession({ panel: () => open()?.kind });
-  const { library, tools, brush, tool, engine, ready, camera, mixer, colorPicker, presets, fullscreen } =
+  const { library, tools, brush, tool, engine, ready, camera, colorPicker, presets, fullscreen } =
     session;
   const settings = createZenSettings();
   const { recentColors } = session;
@@ -353,7 +353,7 @@ export function ZenStudio(props: PaintVariantProps) {
           mixing={brush().mixing}
           onMixingChange={(mixing) => session.operators.dispatch('brush.update', { mixing })}
           onUseBrush={(asset) => {
-            mixer.cancelPick();
+            session.operators.dispatch('mixer.cancelPick');
             session.operators.dispatch('color.cancelPicker');
             return presets.useBrush(asset);
           }}

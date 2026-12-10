@@ -28,13 +28,8 @@ import type { InputRecording } from '../recording';
 import { dispatchRecording } from './dispatchRecording';
 import type { createPaintTrace, PaintTrace, PaintTraceError } from './paintTrace';
 
-/**
- * Cloneable dispatch outcome returned by `PaintDebugApi.dispatch`. `setProperty` adds `changed: false` for a value
- * an unmigrated property already holds, which runs no operator. Correlated operations return a request ID.
- */
-export type PaintDebugDispatchResult =
-  | DispatchResult
-  | Exclude<ReturnType<ReturnType<typeof createPaintProperties>['prepareWrite']>, { status: 'dispatch' }>;
+/** Cloneable settlement shared by operator dispatch and debug property writes. */
+export type PaintDebugDispatchResult = DispatchResult;
 
 /** Developer and test access to the editor's primary drawing session. */
 export type PaintDebugApi = {
@@ -128,6 +123,8 @@ export type PaintDebugState = {
   activeId: string;
   activeTarget: 'layer' | 'mask';
   activePaintable: boolean;
+  /** Whether the current engine holds copied pixels. */
+  hasClipboard: boolean;
   /** Whether the document composites layers in linear light. */
   linearBlending: boolean;
   canUndo: boolean;
@@ -192,6 +189,7 @@ export function installPaintDebug(
     tool: () => PaintTool;
     brush: () => PaintDebugState['brush'];
     error: () => PaintError | undefined;
+    hasClipboard?: () => boolean;
     operators: Pick<OperatorDispatcher<never>, 'list' | 'dispatch'>;
     /** Session registry used for property descriptors and brush opacity in snapshots. */
     properties?: Pick<ReturnType<typeof createPaintProperties>, 'describe' | 'get' | 'prepareWrite'>;
@@ -329,7 +327,7 @@ export function installPaintDebug(
     },
     async setProperty(key, value) {
       const write = untrack(() => propertyRegistry().prepareWrite(key, value));
-      return write.status === 'dispatch' ? api.dispatch(write.id, write.params) : write;
+      return write.status === 'dispatch' ? api.dispatch(write.id, write.params) : { ...write, requestId: crypto.randomUUID() };
     },
     async dispatch(id, params) {
       const outcome = await untrack(() => session.operators.dispatch(id, params, { source: 'debug' }));
@@ -403,6 +401,7 @@ export function installPaintDebug(
         activeId: document.activeId,
         activeTarget: document.activeTarget.type === 'mask' ? 'mask' : 'layer',
         activePaintable: document.activePaintable,
+        hasClipboard: session.hasClipboard?.() ?? false,
         linearBlending: document.linearBlending,
         canUndo: document.canUndo,
         canRedo: document.canRedo,

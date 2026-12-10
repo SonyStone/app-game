@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createRoot, flush } from 'solid-js';
 import { expect, it, vi } from 'vitest';
-import { createPaintSession } from './createPaintSession';
+import { assemblePaintFeatures } from './sessionRecipe';
 
 it('updates pen hover before recording and records rejected palms before touch-camera capture', async () => {
   vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
@@ -13,16 +13,16 @@ it('updates pen hover before recording and records rejected palms before touch-c
       disconnect() {}
     }
   );
-  const { session, dispose } = createRoot((dispose) => ({ session: createPaintSession(), dispose }));
+  const { session, dispose } = createRoot((dispose) => ({ session: assemblePaintFeatures({}), dispose }));
   try {
     session.setEditor(document.body);
     await session.tools.loaded;
     flush();
-    session.recorder.start();
+    session.guards.recorder.start();
     flush();
 
     // The recorder reads pressure as it samples a pointerdown. Observe the hover state at that exact point.
-    const readPressure = vi.fn(() => session.penHover.hovers());
+    const readPressure = vi.fn(() => session.guards.penHover.hovers());
     function press(pointerType: string, pointerId: number, clientX: number) {
       const event = Object.assign(new MouseEvent('pointerdown', { clientX, bubbles: true, cancelable: true }), {
         pointerId,
@@ -38,7 +38,7 @@ it('updates pen hover before recording and records rejected palms before touch-c
       return event;
     }
 
-    expect(session.penHover.hovers()).toBeUndefined();
+    expect(session.guards.penHover.hovers()).toBeUndefined();
     press('pen', 1, 500);
     expect(readPressure).toHaveLastReturnedWith(false);
     flush();

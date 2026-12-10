@@ -1,3 +1,4 @@
+import type { PaintCommand } from '@app-game/paint-core/protocol';
 import { documentOperations } from '@app-game/paint-core/operations/document';
 import type { BrushResource } from '@app-game/abr-paint/resources';
 import type { Brush } from '@app-game/paint-core/brush';
@@ -10,7 +11,7 @@ import { ok } from 'neverthrow';
 import { createMemo, createSignal, untrack, type Accessor, type Setter } from 'solid-js';
 import { vi } from 'vitest';
 import { z } from 'zod';
-import { createBrushFieldWrites, createBrushSettingsEditor } from '../../features/brush';
+import { createBrushFieldWrites, createBrushSettingsEditor, type createBrushTools } from '../../features/brush';
 import { createBrushLibrary } from '../../features/brush-library';
 import { createRecentColors } from '../../features/color';
 import { createColorWheelSettings } from '../../features/color-wheel';
@@ -24,7 +25,7 @@ import {
   type PaintOperatorSession
 } from '../../features/operators';
 import { createPaintProperties } from '../../features/properties';
-import { createEditGate, createModalFinishes, type PaintSession } from '../../features/session';
+import { createEditGate, createModalFinishes } from '../../features/session';
 import { engineError } from '../../shared/errors';
 import type { FileCommandSet } from './FileMenu';
 import { defaultCell } from './grid';
@@ -114,7 +115,7 @@ export function createTestServices() {
     fullscreenToggle: vi.fn(async () => {})
   };
 
-  const edit: PaintOperatorSession['edit'] = (command) => {
+  const edit = (command: PaintCommand) => {
     switch (command.type) {
       case 'layer':
         spies.layerAction(command.action);
@@ -166,6 +167,8 @@ export function createTestServices() {
         }
 
         switch (operation.id) {
+          case documentOperations.maskOverlay.id: edit({ type: 'mask-overlay', ...operation.params }); break;
+          case documentOperations.maskPaint.id: edit({ type: 'mask-paint', ...operation.params }); break;
           case documentOperations.blending.id: edit({ type: 'blending', ...operation.params }); break;
           case documentOperations.download.id: edit({ type: 'download' }); break;
           case documentOperations.png.id: edit({ type: 'png', ...operation.params }); break;
@@ -210,6 +213,12 @@ export function createTestServices() {
         spies.updateBrush(patch);
       },
       scaleSize: vi.fn(),
+      resetPreset: vi.fn(),
+      savePreset: vi.fn(),
+      savePresetAs: vi.fn(),
+      deletePreset: vi.fn(),
+      abandonPreset: vi.fn(),
+      setSharedSize: vi.fn(),
       swapColors: () => spies.swapColors(),
       resetColors: () => spies.resetColors(),
       canClear: () => true,
@@ -229,7 +238,6 @@ export function createTestServices() {
       setMode: vi.fn(),
       updateWand: vi.fn()
     },
-    edit,
     camera: {
       camera: () => ({ x: 0, y: 0, ...view() }),
       zoomBy: vi.fn(),
@@ -255,17 +263,21 @@ export function createTestServices() {
       },
       update: vi.fn()
     },
-    frames: { add: vi.fn(), activate: vi.fn(), rename: vi.fn(), resize: vi.fn(), remove: vi.fn(), goTo: vi.fn() },
+    frames: { canUpdate: ready, add: vi.fn(), activate: vi.fn(), rename: vi.fn(), resize: vi.fn(), remove: vi.fn(), goTo: vi.fn() },
     drawingFolder: { supported: false, save: vi.fn(), open: vi.fn(), unlink: vi.fn(), allow: vi.fn() },
     canUpdateSymmetry: () => true,
     mixer: { cancelPick: vi.fn(), command: vi.fn(), pick: vi.fn(), available: off },
-    colorPicker: { cancel: vi.fn(), arm: vi.fn() },
+    colorPicker: { cancel: vi.fn(), arm: vi.fn(), settings: { update: vi.fn() } },
+    fill: { update: vi.fn() },
     gradient: { fillSelection: vi.fn(), update: vi.fn() },
     placeImage: async (file: File) => {
       spies.filePlace(file);
       return { status: 'committed' };
     },
-    transform: { active: off, end: vi.fn(async () => undefined), cancelAndWait: vi.fn(async () => undefined), reset: vi.fn() },
+    transform: {
+      setBox: vi.fn(), setSettings: vi.fn(), flip: vi.fn(), rotate: vi.fn(),
+      distort: vi.fn(), warp: vi.fn(), warpGrid: vi.fn(),
+      active: off, end: vi.fn(async () => undefined), cancelAndWait: vi.fn(async () => undefined), reset: vi.fn() },
     localUndo: {
       open: () => false, apply: vi.fn(async () => undefined), cancelAndWait: vi.fn(async () => undefined),
       update: vi.fn(), setDepth: vi.fn()
@@ -360,9 +372,7 @@ export function createTestServices() {
         erasesWithBrush: () => false,
         editedResources: () => undefined,
         asDrawn: (preset) => preset,
-        modified: () => false,
-        abandonPreset: vi.fn(),
-        deletePreset: vi.fn(async () => {})
+        modified: () => false
       },
       library: { ...library, presets: () => [], resources: async () => ok([]) },
       engine: { state: engineState, maskView: createMemo(() => ({ overlay: false, paint: 'reveal' as const })) },
@@ -408,7 +418,7 @@ export function createTestServices() {
  * document edits held for the one unnamed preset and published into `brush`.
  */
 function createBrushEditor(brush: Accessor<Brush>, setBrush: Setter<Brush>) {
-  const [edit, setEdit] = createSignal<ReturnType<PaintSession['tools']['documentEdit']>>(undefined, {
+  const [edit, setEdit] = createSignal<ReturnType<ReturnType<typeof createBrushTools>['documentEdit']>>(undefined, {
     ownedWrite: true
   });
   const selection = { preset: '', generation: 0 };
@@ -422,7 +432,7 @@ function createBrushEditor(brush: Accessor<Brush>, setBrush: Setter<Brush>) {
     documentEdit: () => edit(),
     setDocumentEdit: (_id: string, abrDocument: string, engine: Brush['engine'], resources: readonly BrushResource[]) =>
       setEdit({ base: undefined, abrDocument, engine, resources }),
-    restoreDocumentEdit: (_id: string, restored: ReturnType<PaintSession['tools']['documentEdit']>) =>
+    restoreDocumentEdit: (_id: string, restored: ReturnType<ReturnType<typeof createBrushTools>['documentEdit']>) =>
       setEdit(restored),
     updateBrush: (patch: Partial<Brush>) => setBrush((current) => ({ ...current, ...patch }))
   };
@@ -431,5 +441,5 @@ function createBrushEditor(brush: Accessor<Brush>, setBrush: Setter<Brush>) {
     brush,
     library: { find: () => undefined },
     engine: { putResources: async () => ok(undefined) }
-  } as unknown as PaintSession);
+  } as unknown as Parameters<typeof createBrushSettingsEditor>[0]);
 }

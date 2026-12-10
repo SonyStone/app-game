@@ -11,12 +11,13 @@ import { z } from 'zod';
 import { downloadBlob } from '../../shared/downloadBlob';
 import type { PaintError } from '../../shared/errors';
 import type { createBrushTools, createMixerBrush, PaintTool } from '../brush';
-import { loadPaintbrushFile, presetErases, type createBrushLibrary } from '../brush-library';
+import { loadPaintbrushFile, presetErases, presetGroups, type createBrushLibrary } from '../brush-library';
 import type { createPaintCamera } from '../camera';
 import type { createCanvasColorPicker, createRecentColors } from '../color';
 import type { createDeveloperSettings } from '../developer';
 import type { DrawingFolderControl } from '../drawing-folder';
 import type { PaintEngine } from '../engine';
+import type { createFill } from '../fill';
 import type { createFrames } from '../frames';
 import type { createGradient } from '../gradient';
 import { layerCommand } from '../layers';
@@ -33,12 +34,10 @@ import {
 import type { createQuickShape } from '../quickshape';
 import type { createSelection } from '../selection';
 import type { createSymmetry } from '../symmetry';
-import type { createTransform } from '../transform';
+import { maxWarpCells, warpCells, type createTransform } from '../transform';
 import type { createViewOptions } from '../view-options';
 import { OperatorUnavailable, settleEdit } from './operatorSettlement';
 import { defineDocumentOperator, defineOperator, type AnyOperator, type OperatorDefinition } from './defineOperator';
-
-type LegacyEditResult = void | OperatorUnavailable | Promise<void | OperatorUnavailable>;
 
 /** The slice of a drawing session read and invoked by session-level operators. */
 export type PaintOperatorSession = PaintPropertyOwners & {
@@ -46,7 +45,8 @@ export type PaintOperatorSession = PaintPropertyOwners & {
   tool: () => PaintTool;
   tools: Pick<
     ReturnType<typeof createBrushTools>,
-    'scaleSize' | 'swapColors' | 'resetColors' | 'canClear' | 'setEraserMode'
+    'scaleSize' | 'swapColors' | 'resetColors' | 'canClear' | 'setEraserMode' |
+    'resetPreset' | 'savePreset' | 'savePresetAs' | 'deletePreset' | 'abandonPreset' | 'setSharedSize'
   >;
   engine: Pick<PaintEngine, 'state' | 'canEdit'>;
   selection: Pick<
@@ -54,20 +54,24 @@ export type PaintOperatorSession = PaintPropertyOwners & {
     'isBusy' | 'drawing' | 'selectAll' | 'clear' | 'invert' | 'finish' | 'cancel' | 'setTool' | 'setMode' | 'feather' | 'updateWand'
   >;
   selectionAction: (action: SelectionAction, requestId: string) => Promise<OperationSettlement>;
-  edit: (...args: Parameters<PaintEngine['send']>) => LegacyEditResult;
   camera: Pick<ReturnType<typeof createPaintCamera>,
     'zoomBy' | 'resetZoom' | 'resetRotation' | 'toggleMirror' | 'reset' | 'present'> & {
     navigate: (...args: Parameters<ReturnType<typeof createPaintCamera>['navigate']>) => void;
     navigation: Pick<ReturnType<typeof createPaintCamera>['navigation'], 'close'>;
   };
   symmetry: Pick<ReturnType<typeof createSymmetry>, 'toggle' | 'update'>;
-  frames: Pick<ReturnType<typeof createFrames>, 'add' | 'activate' | 'rename' | 'resize' | 'remove' | 'goTo'>;
+  frames: Pick<ReturnType<typeof createFrames>, 'canUpdate' | 'add' | 'activate' | 'rename' | 'resize' | 'remove' | 'goTo'>;
   drawingFolder: Pick<DrawingFolderControl, 'supported' | 'save' | 'open' | 'unlink' | 'allow'>;
   mixer: Pick<ReturnType<typeof createMixerBrush>, 'cancelPick' | 'command' | 'pick' | 'available'>;
-  colorPicker: Pick<ReturnType<typeof createCanvasColorPicker>, 'cancel' | 'arm'>;
+  colorPicker: Pick<ReturnType<typeof createCanvasColorPicker>, 'cancel' | 'arm'> & {
+    settings: Pick<ReturnType<typeof createCanvasColorPicker>['settings'], 'update'>;
+  };
+  fill: Pick<ReturnType<typeof createFill>, 'update'>;
   gradient: Pick<ReturnType<typeof createGradient>, 'fillSelection' | 'update'>;
   placeImage: (file: File, requestId: string) => Promise<OperationSettlement>;
-  transform: Pick<ReturnType<typeof createTransform>, 'active' | 'end' | 'cancelAndWait' | 'reset'>;
+  transform: Pick<ReturnType<typeof createTransform>,
+    'active' | 'end' | 'cancelAndWait' | 'reset' | 'setBox' | 'setSettings' | 'flip' | 'rotate' | 'distort' | 'warp' | 'warpGrid'
+  >;
   localUndo: Pick<ReturnType<typeof createLocalUndo>, 'open' | 'apply' | 'cancelAndWait' | 'update' | 'setDepth'>;
   /** The full screen toggle's button (`createFullscreenToggle` in the session) and whether it belongs in the UI. */
   fullscreen: { shown: boolean; props: { readonly disabled: boolean; onClick: () => void } };
@@ -140,9 +144,9 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       gremlin: { weight: 2, samples: ['eraser', 'lasso'].map((tool) => ({ tool })) },
       label: 'Toggle tool',
       category: 'tool',
-      description: 'Toggles a tool back to the previous brush slot; returns false when Fill needs a selection.',
+      description: 'Toggles a tool back to the previous brush slot. Fill requires a selection.',
       params: z.object({ tool: toggleToolSchema }),
-      run: (s, { tool }) => s.toggleTool(tool)
+      run: (s, { tool }) => s.toggleTool(tool) ? undefined : new OperatorUnavailable('Make a selection before using Fill.')
     }),
     localOperator({
       id: 'tool.chooseWand',
@@ -176,14 +180,26 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     localOperator({
       id: 'selection.configureWand',
       label: 'Configure Magic Wand',
+      description: 'Updates color tolerance, connectivity, sampling source, or antialiasing for the Magic Wand.',
       params: z.object({
         tolerance: z.number(), contiguous: z.boolean(), source: z.enum(['layer', 'all']), antialias: z.boolean()
       }).partial(),
       run: (s, patch) => s.selection.updateWand(patch)
     }),
     localOperator({
+      id: 'fill.configure',
+      label: 'Configure Fill',
+      description: 'Updates the bucket fill’s tolerance, coverage, sampling, or opacity.',
+      params: z.object({
+        tolerance: z.number(), expand: z.number(), gap: z.number(),
+        antialias: z.boolean(), opacity: z.number(), source: z.enum(['all', 'layer'])
+      }).partial(),
+      run: (s, patch) => s.fill.update(patch)
+    }),
+    localOperator({
       id: 'gradient.configure',
       label: 'Configure gradient',
+      description: 'Updates the gradient shape, repeat, stops, opacity, or color mixing.',
       params: z.object({
         kind: z.enum(['linear', 'radial', 'angle', 'diamond']), repeat: z.enum(['none', 'repeat', 'reflect']),
         stops: z.array(z.object({ position: z.number(), color: z.string(), alpha: z.number() })),
@@ -194,7 +210,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     documentOperator({
       id: 'selection.copy',
       gremlin: { weight: 2, selection: 'paintable' },
-      scope: 'session',
+      scope: 'document',
       modal: 'selection',
       label: 'Copy selection',
       category: 'selection',
@@ -242,10 +258,11 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     documentOperator({
       id: 'selection.fill',
       label: 'Fill with foreground',
+      description: 'Fills the current selection with the foreground color in one undo step.',
       scope: 'document',
       modal: 'edit',
-      run: (s, _params, requestId) => s.gradient.fillSelection(requestId) ??
-        { status: 'noop', reason: 'There is no selection to fill.' }
+      when: (s) => s.engine.canEdit(),
+      run: (s, _params, requestId) => s.gradient.fillSelection(requestId)
     }),
     documentOperator({
       id: 'selection.feather',
@@ -263,7 +280,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       label: 'Select all',
       category: 'selection',
       description: 'Selects the entire canvas.',
-      when: (s) => s.engine.canEdit() && !s.selection.isBusy(),
+      when: (s) => s.engine.canEdit(),
       run: (s, _params, requestId) => settleEdit(s.selection.selectAll(requestId))
     }),
     documentOperator({
@@ -284,7 +301,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       label: 'Invert selection',
       category: 'selection',
       description: 'Inverts the current selection.',
-      when: (s) => s.engine.canEdit() && !s.selection.isBusy(),
+      when: (s) => s.engine.canEdit(),
       run: (s, _params, requestId) => settleEdit(s.selection.invert(requestId))
     }),
     documentOperator({
@@ -409,7 +426,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       category: 'layer',
       description: 'Moves the active layer up one position among its siblings.',
       when: (s) => !layerCommand('up', s.engine.state(), s.ready()).disabled,
-      run: (s, _params, requestId) => runLayer(s, { type: 'move', id: s.engine.state().activeId, direction: 1 }, requestId)
+      run: (s, _params, requestId) => runLayer(s, { type: 'move', id: activeLayerId(s), direction: 1 }, requestId)
     }),
     documentOperator({
       id: 'layer.moveDown',
@@ -420,7 +437,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       category: 'layer',
       description: 'Moves the active layer down one position among its siblings.',
       when: (s) => !layerCommand('down', s.engine.state(), s.ready()).disabled,
-      run: (s, _params, requestId) => runLayer(s, { type: 'move', id: s.engine.state().activeId, direction: -1 }, requestId)
+      run: (s, _params, requestId) => runLayer(s, { type: 'move', id: activeLayerId(s), direction: -1 }, requestId)
     }),
     documentOperator({
       id: 'layer.toggleAlphaLock',
@@ -468,14 +485,14 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       params: z.object({ id: z.string().optional(), visible: z.boolean() }),
       when: (s) => s.ready(),
       run: (s, { id, visible }, requestId) =>
-        runLayer(s, { type: 'update', id: id ?? s.engine.state().activeId, patch: { visible } }, requestId)
+        runLayer(s, { type: 'update', id: activeLayerId(s, id), patch: { visible } }, requestId)
     }),
     documentOperator({
       ...documentOperations.opacity,
       gremlin: { weight: 3, samples: opacitySamples },
       run: (s, { id, opacity }, requestId) =>
         s.operate({
-          id: documentOperations.opacity.id, params: { id: id ?? latest(s.engine.state).activeId, opacity }
+          id: documentOperations.opacity.id, params: { id: activeLayerId(s, id), opacity }
         }, requestId)
     }),
     documentOperator({
@@ -488,7 +505,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       description: 'Sets the blend mode on the active or specified layer.',
       params: z.object({ id: z.string().optional(), blend: layerBlendSchema }),
       run: (s, { id, blend }, requestId) =>
-        runLayer(s, { type: 'update', id: id ?? s.engine.state().activeId, patch: { blend } }, requestId)
+        runLayer(s, { type: 'update', id: activeLayerId(s, id), patch: { blend } }, requestId)
     }),
     documentOperator({
       id: 'layer.setName',
@@ -500,7 +517,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       params: z.object({ id: z.string().optional(), name: z.string() }),
       when: (s) => s.ready(),
       run: (s, { id, name }, requestId) =>
-        runLayer(s, { type: 'update', id: id ?? s.engine.state().activeId, patch: { name } }, requestId)
+        runLayer(s, { type: 'update', id: activeLayerId(s, id), patch: { name } }, requestId)
     }),
     documentOperator({
       id: 'layer.move',
@@ -524,7 +541,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       params: z.object({ id: z.string().optional() }).optional(),
       when: (s) => s.ready(),
       run: (s, params, requestId) =>
-        runLayer(s, { type: 'add-mask', id: params?.id ?? s.engine.state().activeId }, requestId)
+        runLayer(s, { type: 'add-mask', id: activeLayerId(s, params?.id) }, requestId)
     }),
     documentOperator({
       id: 'layer.deleteMask',
@@ -537,7 +554,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       params: z.object({ id: z.string().optional() }).optional(),
       when: (s) => s.ready(),
       run: (s, params, requestId) =>
-        runLayer(s, { type: 'delete-mask', id: params?.id ?? s.engine.state().activeId }, requestId)
+        runLayer(s, { type: 'delete-mask', id: activeLayerId(s, params?.id) }, requestId)
     }),
     documentOperator({
       id: 'layer.applyMask',
@@ -550,29 +567,17 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       params: z.object({ id: z.string().optional() }).optional(),
       when: (s) => s.ready(),
       run: (s, params, requestId) =>
-        runLayer(s, { type: 'apply-mask', id: params?.id ?? s.engine.state().activeId }, requestId)
+        runLayer(s, { type: 'apply-mask', id: activeLayerId(s, params?.id) }, requestId)
     }),
-    localOperator({
-      id: 'layer.setMaskOverlay',
+    documentOperator({
+      ...documentOperations.maskOverlay,
       gremlin: { weight: 1, mask: 'present', samples: [{ enabled: true }, { enabled: false }] },
-      scope: 'view',
-      modal: 'edit',
-      label: 'Set mask overlay',
-      category: 'layer',
-      description: 'Shows or hides the red mask coverage overlay while painting a mask.',
-      params: z.object({ enabled: z.boolean() }),
-      run: (s, { enabled }) => s.edit({ type: 'mask-overlay', enabled })
+      run: (s, params, requestId) => s.operate({ id: documentOperations.maskOverlay.id, params }, requestId)
     }),
-    localOperator({
-      id: 'layer.setMaskPaint',
+    documentOperator({
+      ...documentOperations.maskPaint,
       gremlin: { weight: 2, mask: 'present', samples: [{ paint: 'reveal' }, { paint: 'hide' }] },
-      scope: 'view',
-      modal: 'edit',
-      label: 'Set mask paint mode',
-      category: 'layer',
-      description: 'Sets whether brush strokes on a mask reveal or hide pixels.',
-      params: z.object({ paint: z.enum(['reveal', 'hide']) }),
-      run: (s, { paint }) => s.edit({ type: 'mask-paint', paint })
+      run: (s, params, requestId) => s.operate({ id: documentOperations.maskPaint.id, params }, requestId)
     }),
     documentOperator({
       ...documentOperations.blending,
@@ -598,6 +603,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     localOperator({
       id: 'brush.update',
       label: 'Adjust brush',
+      description: 'Updates the supplied settings of the active brush.',
       params: z.object({
         color: z.string(), backgroundColor: z.string(), size: z.number(), hardness: z.number(),
         flow: z.number(), opacity: z.number(), spacing: z.number(), pressureSize: z.boolean(),
@@ -622,26 +628,30 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
         return rejection === undefined ? brushSize.write.apply(s, size) : new OperatorUnavailable(rejection);
       }
     }),
-    localOperator({
+    documentOperator({
       id: 'brush.setSetting',
       label: 'Set brush setting',
       category: 'brush',
+      scope: 'session',
+      modal: 'view',
       description:
         'Sets brush studio setting `id` (`brush.setting[<id>]` in paint_properties) to `value`, rounded to its step ' +
         'and clamped to its bounds. Resolves `published` once the edited brush is the brush, `superseded` when a ' +
         'later edit overtook it; fails with the reason when the edit could not be resolved or its images uploaded.',
       params: brushSettingParams,
       when: (s, params) => !params || brushSettingDefinition(params.id)?.write.available(s) !== false,
-      run: (s, { id, value }) =>
-        brushSettingDefinition(id)!
-          .write.apply(s, value)
-          ?.then((edit) => {
-            if (edit.status === 'failed') {
-              throw new Error(edit.message);
-            }
+      run: async (s, { id, value }) => {
+        const edit = await brushSettingDefinition(id)!.write.apply(s, value);
+        if (edit?.status === 'failed') {
+          throw new Error(edit.message);
+        }
 
-            return edit.status;
-          })
+        if (edit?.status === 'superseded') {
+          return { status: 'noop', reason: 'A later brush edit superseded this setting.', value: edit.status };
+        }
+
+        return edit ? { status: 'committed', value: edit.status } : { status: 'noop', reason: 'The setting is unchanged.' };
+      }
     }),
     localOperator({
       id: 'brush.scaleSize',
@@ -699,17 +709,36 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       }
     }),
     localOperator({
+      id: 'brush.managePreset',
+      label: 'Manage brush presets',
+      description: 'Resets, saves, or deletes a preset, stops using a preset pending deletion, or sets shared brush sizing.',
+      params: brushPresetParams,
+      run: (s, params) => {
+        switch (params.action) {
+          case 'reset': return s.tools.resetPreset(params.id);
+          case 'save': return s.tools.savePreset();
+          case 'save-as': return s.tools.savePresetAs(params.name, params.groups);
+          case 'delete': return s.tools.deletePreset(params.id);
+          case 'abandon': return s.tools.abandonPreset(params.id);
+          case 'shared-size': return s.tools.setSharedSize(params.shared);
+        }
+      }
+    }),
+    localOperator({
       id: 'brush.importFile',
+      hostOnly: true,
       label: 'Import brush file',
       category: 'brush',
       description: 'Imports brushes from a `.paintbrush` archive into the library.',
       params: z.object({ file: z.instanceof(File) }),
       run: async (s, { file }) => {
         const { importPaintbrush } = await loadPaintbrushFile();
-        const rejected = await importPaintbrush(new Uint8Array(await file.arrayBuffer()), s.library);
-        if (rejected.length) {
-          throw new Error(rejected.join('\n'));
+        const result = await importPaintbrush(new Uint8Array(await file.arrayBuffer()), s.library);
+        if (result.imported === 0 && result.rejected.length) {
+          throw new Error(result.rejected.join('\n'));
         }
+
+        return result;
       }
     }),
     localOperator({
@@ -737,6 +766,13 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
 
     // Color
     localOperator({
+      id: 'color.configurePicker',
+      label: 'Configure color picker',
+      description: 'Sets the sample size and whether the picker samples the view or the active layer.',
+      params: z.object({ source: z.enum(['view', 'layer']), size: z.literal([1, 3, 5]) }).partial(),
+      run: (s, patch) => s.colorPicker.settings.update(patch)
+    }),
+    localOperator({
       id: 'color.armPicker',
       label: 'Pick color from canvas',
       run: (s) => { s.colorPicker.arm(); }
@@ -745,6 +781,11 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       id: 'color.cancelPicker',
       label: 'Cancel color pick',
       run: (s) => s.colorPicker.cancel()
+    }),
+    localOperator({
+      id: 'mixer.cancelPick',
+      label: 'Cancel Mixer Brush pick',
+      run: (s) => s.mixer.cancelPick()
     }),
     localOperator({
       id: 'mixer.pick',
@@ -815,6 +856,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     localOperator({
       id: 'camera.navigate',
       label: 'Navigate canvas',
+      description: 'Sets the canvas center, rotation, zoom, and mirror state.',
       scope: 'view',
       params: z.object({ x: z.number(), y: z.number(), angle: z.number(), zoom: z.number().positive(), mirrored: z.boolean() }),
       run: (s, params) => s.camera.navigate(params)
@@ -927,7 +969,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
         }),
         z.object({ action: z.literal('remove'), id: z.string() })
       ]),
-      when: (s) => s.canUpdateSymmetry(),
+      when: (s) => s.frames.canUpdate(),
       run: (s, params, requestId) => runFeature(s, requestId, (send) => {
         switch (params.action) {
           case 'add': return s.frames.add(send);
@@ -947,6 +989,26 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
 
     // Transform
+    localOperator({
+      id: 'transform.editPreview',
+      label: 'Edit transform preview',
+      scope: 'view',
+      modal: 'transform-contact',
+      description: 'Moves the preview box or changes its settings, orientation, or warp.',
+      params: transformPreviewParams,
+      when: (s) => s.transform.active(),
+      run: (s, params) => {
+        switch (params.action) {
+          case 'box': return s.transform.setBox(params.box);
+          case 'settings': return s.transform.setSettings(params.patch);
+          case 'flip': return s.transform.flip(params.axis);
+          case 'rotate': return s.transform.rotate();
+          case 'distort': return s.transform.distort(params.on);
+          case 'warp': return s.transform.warp(params.on);
+          case 'warp-grid': return s.transform.warpGrid(params.cells);
+        }
+      }
+    }),
     localOperator({
       id: 'transform.reset',
       label: 'Reset transform preview',
@@ -1043,6 +1105,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     localOperator({
       id: 'quickShape.configure',
       label: 'Configure QuickShape',
+      description: 'Enables QuickShape or changes how long a held stroke takes to snap.',
       params: z.object({ enabled: z.boolean(), delay: z.number() }).partial(),
       run: (s, patch) => s.quickShape.update(patch)
     }),
@@ -1088,6 +1151,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
     documentOperator({
       id: 'file.placeImage',
+      hostOnly: true,
       scope: 'document',
       modal: 'edit',
       label: 'Place image',
@@ -1186,6 +1250,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     localOperator({
       id: 'view.configure',
       label: 'Configure pixel display',
+      description: 'Sets pixel smoothing or the pixel grid for the canvas view.',
       scope: 'view',
       params: z.object({ smoothPixels: z.boolean(), pixelGrid: z.boolean() }).partial(),
       run: (s, patch) => s.viewOptions.update(patch)
@@ -1303,6 +1368,11 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
   ];
 }
 
+/** Resolves an omitted layer target against the most recent editor state. */
+function activeLayerId(session: PaintOperatorSession, id?: string) {
+  return id ?? latest(session.engine.state).activeId;
+}
+
 function runFeature(
   session: PaintOperatorSession, requestId: string,
   update: (send: (command: Extract<PaintCommand, { type: 'feature' }>) => void) => void
@@ -1331,3 +1401,37 @@ async function settlePreset(reply: PresetReply): Promise<OperationSettlement> {
 
 const opacitySamples = [0, 0.1, 0.25, 0.33, 0.5, 0.66, 0.75, 0.9, 1].map((opacity) => ({ opacity }));
 const blendSamples = ['normal', 'multiply', 'screen', 'overlay'].map((blend) => ({ blend }));
+
+const brushPresetParams = z.discriminatedUnion('action', [
+  z.object({ action: z.enum(['reset', 'delete', 'abandon']), id: z.string().min(1) }),
+  z.object({ action: z.literal('save') }),
+  z.object({
+    action: z.literal('save-as'),
+    name: z.string().min(1),
+    groups: z.array(z.enum(Object.keys(presetGroups) as (keyof typeof presetGroups)[])).optional()
+  }),
+  z.object({ action: z.literal('shared-size'), shared: z.boolean() })
+]);
+
+const point = z.object({ x: z.number(), y: z.number() });
+const transformPreviewParams = z.discriminatedUnion('action', [
+  z.object({
+    action: z.literal('box'),
+    box: z.object({
+      offset: point, scale: point, angle: z.number(), pivot: point.optional(),
+      corners: z.tuple([point, point, point, point]).optional(),
+      warp: z.array(point).refine((points) => warpCells(points) !== undefined, 'Invalid warp grid.').optional()
+    })
+  }),
+  z.object({
+    action: z.literal('settings'),
+    patch: z.object({
+      proportional: z.boolean(), interpolation: z.enum(['smooth', 'pixels']), perspective: z.boolean()
+    }).partial()
+  }),
+  z.object({ action: z.literal('flip'), axis: z.enum(['x', 'y']) }),
+  z.object({ action: z.literal('rotate') }),
+  z.object({ action: z.literal('distort'), on: z.boolean() }),
+  z.object({ action: z.literal('warp'), on: z.boolean() }),
+  z.object({ action: z.literal('warp-grid'), cells: z.number().int().min(1).max(maxWarpCells) })
+]);

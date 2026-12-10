@@ -109,7 +109,7 @@ for (const mode of ['worker', 'main'] as const) {
 
 async function dispatch({ page }: PaintPage, id: string, params?: unknown) {
   const result = await page.evaluate(([operator, args]) => window.__paintDebug!.dispatch(operator as string, args), [id, params]);
-  expect(result).toEqual({ status: 'ok' });
+  expect(result).toMatchObject({ status: 'committed', requestId: expect.any(String) });
   await expect.poll(() => page.evaluate(() => window.__paintDebug!.getState().queue.outstandingRequests)).toBe(0);
 }
 

@@ -30,7 +30,7 @@ import type { SlotId } from './slots';
  */
 export function PuckStudio(props: PaintVariantProps) {
   const session = createPaintSession();
-  const { camera, engine, library, tools, brush, mixer, colorPicker, presets } = session;
+  const { camera, engine, library, tools, brush, colorPicker, presets } = session;
   const view = createViewDrag({
     camera: camera.current,
     navigate: camera.navigate,
@@ -157,7 +157,7 @@ export function PuckStudio(props: PaintVariantProps) {
           mixing={brush().mixing}
           onMixingChange={(mixing) => session.operators.dispatch('brush.update', { mixing })}
           onUseBrush={(asset) => {
-            mixer.cancelPick();
+            session.operators.dispatch('mixer.cancelPick');
             session.operators.dispatch('color.cancelPicker');
             return presets.useBrush(asset);
           }}

@@ -328,7 +328,16 @@ function definePaintFeatures(options: PaintSessionOptions) {
         const operators = createOperatorDispatcher(context, createOperatorRegistry(createPaintOperators()), {
           onError: (cause) => setError(engineError('failed', errorMessage(cause), cause))
         });
-        operators.observe(({ source, outcome }) => {
+        operators.observe(({ id, source, outcome }) => {
+          if (id === documentOperations.import.id && outcome.status === 'rolled-back') {
+            setError(engineError('failed', outcome.reason));
+          }
+
+          if (id === 'brush.importFile' && outcome.status === 'committed' &&
+            isBrushImportReport(outcome.value) && outcome.value.rejected.length) {
+            setError(brushError('restore', outcome.value.rejected.join('\n')));
+          }
+
           if (source === 'part' && outcome.status === 'refused' && outcome.code === 'missing-target') {
             setError(engineError('failed', outcome.reason));
           }
@@ -368,8 +377,8 @@ function definePaintFeatures(options: PaintSessionOptions) {
     defineFeature({
       id: 'debug',
       provides: [],
-      requires: ['trace', 'engine', 'canvas', 'error', 'size', 'tools', 'camera', 'library', 'operators', 'properties'],
-      init({ trace, engine, canvas, error, size, tools, camera, library, operators, properties }) {
+      requires: ['trace', 'engine', 'canvas', 'error', 'size', 'tools', 'camera', 'library', 'operators', 'properties', 'selection'],
+      init({ trace, engine, canvas, error, size, tools, camera, library, operators, properties, selection }) {
         if (trace) {
           operators.observe(trace.recordOperator);
         }
@@ -379,6 +388,7 @@ function definePaintFeatures(options: PaintSessionOptions) {
             engine,
             canvas,
             error,
+            hasClipboard: selection.hasClipboard,
             size,
             tool: tools.tool,
             camera: camera.current,
@@ -416,6 +426,11 @@ function definePaintFeatures(options: PaintSessionOptions) {
       }
     })
   ];
+}
+
+function isBrushImportReport(value: unknown): value is { rejected: string[] } {
+  return typeof value === 'object' && value !== null && 'rejected' in value &&
+    Array.isArray(value.rejected) && value.rejected.every((message) => typeof message === 'string');
 }
 
 /** Values that depend on host elements or are shared between input, error reporting, and the UI. */

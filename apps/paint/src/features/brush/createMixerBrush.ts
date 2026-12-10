@@ -62,7 +62,7 @@ export function createMixerBrush(options: {
     }
 
     const brush = latest(options.brush);
-    const result = await (requestId === undefined ? options.run(brush, next) : options.run(brush, next, requestId));
+    const result = await options.run(brush, next, requestId);
     if (result.isErr()) {
       options.onError(result.error);
     }

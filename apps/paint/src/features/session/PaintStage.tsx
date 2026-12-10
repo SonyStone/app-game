@@ -68,7 +68,7 @@ export function PaintStage(props: {
       <Show when={engine.session()} keyed>
         {(running) => (
           <PaintCanvas
-            connect={(element) => engine.connect(element, running.mode)}
+            connect={(element) => session.connectCanvas(element, running.mode)}
             input={input}
             crosshair={
               tool() === 'lasso' ||
@@ -121,6 +121,7 @@ export function StageOverlays(props: {
   const { camera, size, brush, transform, colorPicker, gradient, selection, mixer, quickShape, localUndo } = session;
   const toScreen = (point: { x: number; y: number }) => worldToScreen(point, camera.camera(), size());
   const toDocument = (point: { x: number; y: number }) => screenToWorld(point, camera.current(), size());
+  const dispatch = (id: string, params?: unknown) => session.operators.dispatch(id, params, { source: 'session' });
 
   return (
     <>
@@ -144,16 +145,16 @@ export function StageOverlays(props: {
             size={size()}
             toScreen={toScreen}
             toDocument={toDocument}
-            onChange={transform.setBox}
-            onSettings={transform.setSettings}
-            onFlip={transform.flip}
-            onRotate={transform.rotate}
-            onDistort={transform.distort}
-            onWarp={transform.warp}
-            onWarpGrid={transform.warpGrid}
-            onReset={transform.reset}
-            onCancel={() => void transform.cancel()}
-            onDone={() => void transform.end()}
+            onChange={(box) => dispatch('transform.editPreview', { action: 'box', box })}
+            onSettings={(patch) => dispatch('transform.editPreview', { action: 'settings', patch })}
+            onFlip={(axis) => dispatch('transform.editPreview', { action: 'flip', axis })}
+            onRotate={() => dispatch('transform.editPreview', { action: 'rotate' })}
+            onDistort={(on) => dispatch('transform.editPreview', { action: 'distort', on })}
+            onWarp={(on) => dispatch('transform.editPreview', { action: 'warp', on })}
+            onWarpGrid={(cells) => dispatch('transform.editPreview', { action: 'warp-grid', cells })}
+            onReset={() => dispatch('transform.reset')}
+            onCancel={() => dispatch('transform.cancel')}
+            onDone={() => dispatch('transform.confirm')}
           />
         )}
       </Show>

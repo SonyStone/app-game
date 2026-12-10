@@ -4,10 +4,8 @@ import { boundsCorners } from './createDocumentFeatures';
 import { assemblePaintFeatures, type PaintSessionOptions } from './sessionRecipe';
 
 /**
- * One open drawing without any layout: the engine, camera, brushes, tools, selection, layers, frames and the other
- * feature controllers, wired to each other, plus the commands that span several of them. Every Paint variant creates
- * one session and arranges its own UI around it, so variants differ only in presentation and all open the same
- * saved drawing.
+ * One open drawing without any layout. Variants read engine and tool state, bind their canvas and controls, and
+ * dispatch drawing commands through `operators`. Each variant arranges its UI around the same saved drawing.
  *
  * The session also takes over page behavior every variant needs: the context menu and browser page gestures are
  * blocked, the editor element gets the pointer type attribute, a paused renderer restores itself, palms beside the pen
@@ -28,7 +26,11 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
     canPlace: canStartEdit,
     place: (file) => void operators.dispatch('file.placeImage', { file }, { source: 'session' })
   });
-  const { placeImage: _placeImage, ...drawing } = documentFeatures;
+  const { symmetry, viewOptions, drawingFolder, frames, layerFilter, live, canUpdateSymmetry } = documentFeatures;
+  const {
+    uploads, mixer, presets, brushAdjust, colorPicker, fill, gradient, hiddenLayer, quickShape, recentPresets,
+    canChangeBrush, selectionTool, paintsWithBrush, supportsSymmetry, masksWithBrush, blockCursor, cursorSize
+  } = toolset;
 
   return {
     /** Binds the element that holds the whole variant: fullscreen and the pointer type attribute apply to it. */
@@ -46,7 +48,10 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
     cursor,
     developer,
     library,
-    tools,
+    tools: sessionView(tools,
+      'brush', 'tool', 'slot', 'preset', 'selection', 'changes', 'rememberedChanges', 'asDrawn', 'modified',
+      'editedResources', 'sharedSize', 'eraserMode', 'erasesWithBrush', 'canClear'
+    ),
     /**
      * The session's one editor of the current brush's document, which the brush studio and the
      * `brush.setting[<id>]` properties share; see `createBrushSettingsEditor`.
@@ -54,13 +59,50 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
     brushSettings,
     brush: tools.brush,
     tool: tools.tool,
-    engine,
+    engine: sessionView(engine,
+      'session', 'mode', 'switching', 'state', 'saveState', 'metrics', 'paging', 'subscribeTelemetry',
+      'maskView', 'debugTiles', 'storageLock', 'missingTiles', 'commandBusy'
+    ),
+    /** Mounts one canvas for the engine instance selected by the stage. */
+    connectCanvas: engine.connect,
+    /** Requests access after another tab's storage lock blocked opening this drawing. */
+    takeOverDrawing: engine.takeOver,
+    /** Restarts the engine to retry opening the drawing after a storage lock. */
+    retryDrawing: () => engine.restart(),
     ready: engine.ready,
-    selection,
+    /** Settles when local brush preferences and the library are loaded. */
+    brushesLoaded: tools.loaded,
+    selection: sessionView(selection, 'summary', 'selected', 'busy', 'isBusy', 'drawing', 'hasClipboard', 'tool', 'mode', 'wand'),
     size,
     monitor,
-    camera,
-    ...toolset,
+    camera: {
+      ...sessionView(camera, 'camera', 'current', 'navigation'),
+      /** Applies navigation from a host gesture or control. */
+      navigate: (next: Parameters<typeof camera.navigate>[0]) =>
+        operators.dispatch('camera.navigate', next, { source: 'session' })
+    },
+    uploads: sessionView(uploads, 'busy'),
+    mixer: sessionView(mixer, 'picking', 'available'),
+    presets: sessionView(presets, 'useBrush'),
+    brushAdjust: sessionView(brushAdjust, 'anchor'),
+    colorPicker: {
+      ...sessionView(colorPicker, 'armed', 'preview', 'canvasAction'),
+      settings: sessionView(colorPicker.settings, 'source', 'size')
+    },
+    fill: sessionView(fill, 'settings'),
+    gradient: sessionView(gradient, 'settings', 'preview'),
+    hiddenLayer,
+    quickShape: sessionView(quickShape, 'settings', 'hint'),
+    recentPresets,
+    /** Captures a reversible tool preview for the command palette. */
+    rememberTools: toolset.rememberTools,
+    canChangeBrush,
+    selectionTool,
+    paintsWithBrush,
+    supportsSymmetry,
+    masksWithBrush,
+    blockCursor,
+    cursorSize,
     chooseTool: (tool: Parameters<typeof toolset.chooseTool>[0]) =>
       operators.dispatch('tool.choose', { tool }, { source: 'session' }),
     chooseLocalUndo: () => operators.dispatch('localUndo.choose', undefined, { source: 'session' }),
@@ -73,12 +115,30 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
       operators.dispatch('tool.toggle', { tool }, { source: 'session' }),
     setColor: (color: string) => operators.dispatch('color.set', { color }, { source: 'session' }),
     loadColor: (color: string) => operators.dispatch('color.load', { color }, { source: 'session' }),
-    ...drawing,
+    symmetry: sessionView(symmetry, 'symmetry'),
+    viewOptions: sessionView(viewOptions, 'settings'),
+    drawingFolder: sessionView(drawingFolder, 'status', 'supported'),
+    frames: sessionView(frames, 'frames', 'activeFrame', 'linkTo'),
+    layerFilter,
+    live,
+    canUpdateSymmetry,
     images,
-    transform,
+    transform: sessionView(transform, 'active', 'bounds', 'box', 'settings'),
     /** The local undo tool's settings and session; see `createLocalUndo`. */
-    localUndo,
-    fullscreen: guards.fullscreen,
+    localUndo: sessionView(localUndo, 'settings', 'gesture', 'shown', 'open', 'depth'),
+    fullscreen: {
+      shown: guards.fullscreen.shown,
+      isActive: guards.fullscreen.isActive,
+      props: {
+        get 'aria-label'() { return guards.fullscreen.props['aria-label']; },
+        get 'aria-pressed'() { return guards.fullscreen.props['aria-pressed']; },
+        get title() { return guards.fullscreen.props.title; },
+        get disabled() { return guards.fullscreen.props.disabled; },
+        async onClick() {
+          await operators.dispatch('view.toggleFullscreen', undefined, { source: 'session' });
+        }
+      }
+    },
     colorWheel,
     /** Recent colors shared by every picker and mixing palette in this session. */
     recentColors,
@@ -153,3 +213,10 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
 
 /** A drawing session; see `createPaintSession`. */
 export type PaintSession = ReturnType<typeof createPaintSession>;
+
+/** Copies an explicit host API so omitted controller methods are absent at runtime too. */
+function sessionView<Owner, Key extends Extract<keyof Owner, string>>(
+  owner: Owner, ...keys: readonly Key[]
+): Readonly<Pick<Owner, Key>> {
+  return Object.fromEntries(keys.map((key) => [key, owner[key]])) as Pick<Owner, Key>;
+}

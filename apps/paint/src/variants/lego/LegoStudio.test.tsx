@@ -457,9 +457,12 @@ it('closes a polygon outline on Deselect while the Select All reply is pending',
   mount();
   await readyEngine();
   const session = wiring.session!;
-  session.selection.setTool('polygon');
+  session.operators.dispatch('selection.setTool', { tool: 'polygon' });
+  session.chooseTool('lasso');
   flush();
-  session.selection.begin({ x: 8, y: 8 });
+  const canvas = session.canvas()!;
+  canvas.setPointerCapture = vi.fn();
+  pointer(canvas, 'pointerdown', 8, 8);
   flush();
   expect(session.selection.drawing()).toBe(true);
   expect(pressShortcut('a', { ctrlKey: true }).defaultPrevented).toBe(true);
@@ -482,7 +485,7 @@ it('applies the current transform before a pending selection can block a tool sw
   mount();
   await readyEngine();
   const session = wiring.session!;
-  const starting = session.transform.start();
+  const starting = session.operators.dispatch('transform.toggle');
   const request = wiring.posted.findLast((command) => command.type === 'edit' && command.edit === 'transform');
   if (request?.type !== 'edit' || request.requestId === undefined) {
     throw new Error('Expected a transform request');
@@ -496,9 +499,10 @@ it('applies the current transform before a pending selection can block a tool sw
   flush();
   expect(session.transform.active()).toBe(true);
   pressShortcut('a', { ctrlKey: true });
-  const apply = vi.spyOn(session.transform, 'end');
   pressShortcut('e');
-  expect(apply).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(wiring.posted).toContainEqual(expect.objectContaining({
+    type: 'edit', edit: 'transform', command: { phase: 'end' }
+  })));
   expect(session.tool()).toBe('brush');
 });
 
@@ -545,7 +549,6 @@ it.each([
   localStorage.setItem(boardStorageName, JSON.stringify(saved));
   mount();
   const session = wiring.session!;
-  const writer = vi.spyOn(session.tools, 'updateBrush');
   const events: OperatorDispatchEvent[] = [];
   session.operators.observe((event) => events.push(event));
   const id = spec.key === 'size' ? 'brush.setSize' : 'brush.setOpacity';
@@ -555,18 +558,14 @@ it.each([
 
   typeValue(part, spec.input);
   expect(session.brush()[spec.key]).toBe(spec.value);
-  expect(writer).toHaveBeenCalledExactlyOnceWith(args(spec.value));
 
   edit(spec.initial);
   flush();
-  writer.mockClear();
   expect(edit(spec.value)).toMatchObject({ status: 'committed' });
   flush();
   expect(session.brush()[spec.key]).toBe(spec.value);
-  expect(writer).toHaveBeenCalledExactlyOnceWith(args(spec.value));
 
   expect(edit(spec.invalid)).toMatchObject({ status: 'refused', code: 'invalid-params' });
-  expect(writer).toHaveBeenCalledTimes(1);
   const outside = edit(spec.outsideUI);
   expect(outside).toMatchObject(spec.outcome === 'disabled'
     ? { status: 'refused', code: 'disabled' }
@@ -586,7 +585,7 @@ it('scales the eraser slot through the bracket shortcut without moving brush opa
   mount();
   const session = wiring.session!;
   session.chooseTool('eraser');
-  session.tools.setEraserMode('clear');
+  session.operators.dispatch('tool.setEraserMode', { mode: 'clear' });
   flush();
   const events: OperatorDispatchEvent[] = [];
   session.operators.observe((event) => events.push(event));
@@ -596,9 +595,9 @@ it('scales the eraser slot through the bracket shortcut without moving brush opa
   expect(session.tools.erasesWithBrush()).toBe(true);
   expect(session.brush()).toMatchObject({ size: 500, opacity: 0.41 });
   pressShortcut(']', { code: 'BracketRight' });
-  expect(session.tools.eraser().size).toBe(512);
+  expect(session.brush().size).toBe(512);
   expect(events.at(-1)).toMatchObject({ id: 'brush.scaleSize', params: { factor: 1.25 }, source: 'shortcut' });
-  session.tools.setEraserMode('preset');
+  session.operators.dispatch('tool.setEraserMode', { mode: 'preset' });
   flush();
   expect(session.brush().opacity).not.toBe(0.41);
   session.chooseTool('brush');
@@ -618,18 +617,15 @@ it('uses the same camera commands for readout presses, zoom shortcuts and debug 
     session.camera.navigate(initial);
     flush();
     const id = `camera.reset${key}`;
-    const owner = vi.spyOn(session.camera, key === 'Zoom' ? 'resetZoom' : 'resetRotation');
     document.querySelector<HTMLButtonElement>(`button[title="Reset ${key.toLowerCase()}"]`)!.click();
     flush();
     const viaPart = session.camera.camera();
-    expect(owner).toHaveBeenCalledTimes(1);
     session.camera.navigate(initial);
     flush();
     session.operators.dispatch(id, undefined, { source: 'debug' });
     flush();
-    expect(owner).toHaveBeenCalledTimes(2);
     expect(session.camera.camera()).toEqual(viaPart);
-    expect(events.splice(0).map(({ id, source, outcome }) => [id, source, outcome.status])).toEqual([
+    expect(events.splice(0).filter((event) => event.id === id).map(({ id, source, outcome }) => [id, source, outcome.status])).toEqual([
       [id, 'part', 'committed'],
       [id, 'debug', 'committed']
     ]);
@@ -773,12 +769,12 @@ it('a size change neither reruns color-only parts nor repaints preset samples', 
   await vi.waitFor(() => expect(wiring.sampleUpdates).toHaveBeenCalled());
   const reads = wiring.colorReads;
   const paints = wiring.sampleUpdates.mock.calls.length;
-  wiring.session!.tools.updateBrush({ size: 137 });
+  wiring.session!.operators.dispatch('brush.update', { size: 137 });
   flush();
   await Promise.resolve();
   expect(wiring.colorReads).toBe(reads);
   expect(wiring.sampleUpdates).toHaveBeenCalledTimes(paints);
-  wiring.session!.tools.updateBrush({ color: '#abcdef' });
+  wiring.session!.operators.dispatch('brush.update', { color: '#abcdef' });
   flush();
   await vi.waitFor(() => expect(wiring.sampleUpdates.mock.calls.length).toBeGreaterThan(paints));
   expect(wiring.colorReads).toBeGreaterThan(reads);
@@ -817,7 +813,7 @@ it('uses the session wheel settings and preserves OKLCH intent through black wit
   const black = color.oklch.wheel();
   expect(color.oklch.wheel()).toBe(black);
   expect(black).toEqual({ ...red, l: 0 });
-  wiring.session!.tools.updateBrush({ size: 137 });
+  wiring.session!.operators.dispatch('brush.update', { size: 137 });
   flush();
   expect(color.oklch.wheel()).toBe(black);
   color.oklch.edit({ ...black, l: red.l });
@@ -976,8 +972,6 @@ it('applies a centered Mandala through the LEGO selector and debug with one feat
   await readyEngine();
   session.camera.navigate({ ...defaultCamera(), x: 25, y: -40 });
   const start = { ...defaultPaintSymmetry(), x: 10, y: 20, segments: 12 };
-  session.symmetry.update(start);
-  flush();
   const sent = () => wiring.posted.filter((command) => command.type === 'feature' ||
     (command.type === 'operation' && command.operation.id === 'document.configureFeature')).length;
   const replyFeature = () => {
@@ -990,6 +984,13 @@ it('applies a centered Mandala through the LEGO selector and debug with one feat
       type: 'operated', requestId: command.requestId, result: { ok: true, value: { status: 'committed' } }
     });
   };
+  const setupSymmetry = async () => {
+    const outcome = session.operators.dispatch('symmetry.configure', start);
+    replyFeature();
+    await outcome;
+    flush();
+  };
+  await setupSymmetry();
   const before = sent();
   chooser.value = 'mandala';
   chooser.dispatchEvent(new Event('change', { bubbles: true }));
@@ -1000,15 +1001,14 @@ it('applies a centered Mandala through the LEGO selector and debug with one feat
   replyFeature();
   expect(document.querySelector('[aria-label="Paint symmetry guide"]')).not.toBeNull();
 
-  session.symmetry.update(start);
-  flush();
+  await setupSymmetry();
   const outcome = edit();
   replyFeature();
   expect(await outcome).toMatchObject({ status: 'committed' });
   flush();
   expect(session.symmetry.symmetry()).toEqual(viaPart);
   expect(sent()).toBe(before + 3);
-  expect(events.map(({ id, source, outcome }) => [id, source, outcome.status])).toEqual([
+  expect(events.filter(({ id }) => id === 'symmetry.setMode').map(({ id, source, outcome }) => [id, source, outcome.status])).toEqual([
     ['symmetry.setMode', 'debug', 'refused'],
     ['symmetry.setMode', 'part', 'committed'],
     ['symmetry.setMode', 'debug', 'committed']
@@ -1321,11 +1321,11 @@ it("keeps the pen's curve on Done, and Cancel returns to the curve the studio op
 it('saves the edited brush as a new one from the studio header, goes on with it, and Cancel returns to it as saved', async () => {
   storeParts(['action:brush-editor']);
   mount();
-  const { tools, library } = wiring.session!;
-  await tools.loaded;
-  tools.selectPreset('builtin:soft-round', 'brush');
+  const { tools, library, choosePreset, operators } = wiring.session!;
+  await readyEngine();
+  await choosePreset('builtin:soft-round', 'brush');
   // Changed on the board before the studio opened; the studio then makes the brush 48 px.
-  tools.updateBrush({ size: 40 });
+  operators.dispatch('brush.update', { size: 40 });
   flush();
   const before = tools.rememberedChanges('builtin:soft-round');
   const dialog = openStudio();
@@ -1384,9 +1384,9 @@ it('saves the edited brush as a new one from the studio header, goes on with it,
 it('keeps the original brush and the naming when the new brush cannot be saved, and tells why', async () => {
   storeParts(['action:brush-editor']);
   mount();
-  const { tools, library } = wiring.session!;
-  await tools.loaded;
-  tools.selectPreset('builtin:soft-round', 'brush');
+  const { tools, library, choosePreset, operators } = wiring.session!;
+  await readyEngine();
+  await choosePreset('builtin:soft-round', 'brush');
   flush();
   const opened = tools.brush().size;
   const dialog = openStudio();
@@ -2656,8 +2656,10 @@ it('switches to the eraser for the Eraser brush chosen on the brush tool, rather
   session!.usePreset('builtin:eraser');
   flush();
   expect(session!.tool()).toBe('eraser');
-  expect(session!.tools.snapshot().slots.brush.preset).toBe('builtin:soft-round');
   expect(session!.tools.brush().tool).toBe('eraser');
+  session!.chooseTool('brush');
+  flush();
+  expect(session!.tools.preset()).toBe('builtin:soft-round');
 });
 
 it('offers the eraser mode in the Brushes popup while the eraser is the tool', () => {

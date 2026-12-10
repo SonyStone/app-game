@@ -162,7 +162,7 @@ it('runs one change or pixel command at a time, and pastes without a selection',
   const { selection, commands, settle } = setup();
   const send = vi.fn(async () => ({ status: 'committed' as const }));
   selection.selectAll();
-  selection.invert();
+  expect(selection.invert()).toMatchObject({ status: 'refused', code: 'modal' });
   await settle();
   expect(commands()).toEqual([{ op: 'all' }]);
   const cut = selection.action('cut', send);

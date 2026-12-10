@@ -99,7 +99,7 @@ export function createSelection(options: {
     /** Selects everything, as far as the canvas reaches. */
     selectAll: (requestId?: string) => change({ op: 'all' }, requestId),
     /** Removes the selection, ending a gesture first. */
-    clear(requestId?: string) {
+    clear(requestId: string = crypto.randomUUID()) {
       cancel();
       return change({ op: 'clear' }, requestId);
     },
@@ -213,7 +213,12 @@ export function createSelection(options: {
       apply(shape?.kind === 'shape' ? shape.points : [], finished.mode);
     },
     /** Closes the open polygon and applies it. */
-    finish(requestId?: string) {
+    finish(requestId: string = crypto.randomUUID()) {
+      const refusal = changeRefusal();
+      if (refusal) {
+        return refusal;
+      }
+
       if (gesture?.kind !== 'polygon') {
         return;
       }
@@ -294,15 +299,26 @@ export function createSelection(options: {
     }
   }
 
-  /** Sends a selection change; ignored while another is applying. */
-  function change(command: SelectionCommand, requestId?: string) {
-    if (isBusy() || !options.ready() || options.canChange?.() === false) {
-      return;
+  function changeRefusal() {
+    if (!options.ready()) {
+      return { status: 'refused', code: 'disabled', reason: 'The drawing engine is not ready.' } as const;
+    }
+
+    if (isBusy() || options.canChange?.() === false) {
+      return { status: 'refused', code: 'modal', reason: 'Finish the current drawing edit first.' } as const;
+    }
+  }
+
+  /** Sends a selection change after checking the current engine and modal state. */
+  function change(command: SelectionCommand, requestId: string = crypto.randomUUID()) {
+    const refusal = changeRefusal();
+    if (refusal) {
+      return refusal;
     }
 
     setBusy(true);
     const edit = selectionEdit.command(command);
-    return options.run(requestId === undefined ? edit : { ...edit, requestId }).then((result) => {
+    return options.run({ ...edit, requestId }).then((result) => {
       // A change that leaves the selection as it was still gets a selection event; a failure gets none.
       if (result.isErr()) {
         setBusy(false);

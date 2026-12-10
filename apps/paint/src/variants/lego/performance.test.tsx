@@ -130,7 +130,7 @@ it.each([undefined, true] as const)(
         ...session,
         engine: { ...session.engine, state: layerState },
         properties: createPaintProperties(
-          { ...session, tools: fixture.tools, brushSettings: fixture.brushSettings },
+          { ...session, symmetry: { ...session.symmetry, setMode: () => false }, tools: fixture.tools, brushSettings: fixture.brushSettings },
           { state: layerState }
         ),
         tools: fixture.tools,

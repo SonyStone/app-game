@@ -26,7 +26,10 @@ export type OperatorDefinition<
   readonly description?: string;
   /** Session actions are local by default. View actions may synchronize display state to the engine. */
   readonly scope?: Exclude<OperationScope, 'document'>;
+  /** How the action interacts with an active stroke or modal preview. Defaults to view. */
   readonly modal?: ModalOperation['modal'];
+  /** Whether running the operator requires a host value unavailable over JSON. */
+  readonly hostOnly?: boolean;
   /** Optional seeded samples and preconditions for editor fuzzing. */
   readonly gremlin?: GremlinOperatorSpec;
   /** Optional Zod schema that validates and types parameters before execution. */
@@ -45,21 +48,32 @@ export function defineDocumentOperator<Context>() {
     definition: Omit<OperatorDefinition<Context, Schema>, 'run' | 'scope' | 'modal'> & ModalOperation & {
       scope: OperationScope;
       run: (ctx: Context, params: OperatorParams<Schema>, requestId: string) =>
-        OperationSettlement | Promise<OperationSettlement>;
+        EditorSettlement | Promise<EditorSettlement>;
     }
   ) => ({ ...definition, params: definition.params ?? noOperationParams });
 }
 
 /** Erased operator definition stored in a registry. */
 export type AnyOperator<Context = unknown> = ModalOperation & {
+  /** Dotted identifier used for dispatch and introspection. */
   readonly id: string;
+  /** Human-readable action name. */
   readonly label: string;
+  /** Menu or diagnostics group, defaulting to the first segment of the id. */
   readonly category?: string;
+  /** What the operation does and any prerequisites the caller should know. */
   readonly description?: string;
+  /** Validator applied to raw arguments before evaluating availability. */
   readonly params: z.ZodType;
+  /** Owner of the effect reported by the settlement. */
   readonly scope: OperationScope;
+  /** Requires host values such as File that JSON callers cannot supply. */
+  readonly hostOnly?: boolean;
+  /** Samples and preconditions used by the seeded editor fuzzer. */
   readonly gremlin?: GremlinOperatorSpec;
+  /** Availability check with validated arguments, or undefined for a general listing. */
   readonly when?: (ctx: Context, params: never) => boolean;
+  /** Executes with parsed arguments and returns the effect for this request ID. */
   readonly run: (ctx: Context, params: never, requestId: string) => EditorSettlement | Promise<EditorSettlement>;
 };
 

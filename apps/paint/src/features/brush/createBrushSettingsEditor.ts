@@ -57,7 +57,7 @@ import type { BrushSelection, createBrushTools } from './createBrushTools';
  * and the brush as they were. `saveAs` saves the edited brush as a new preset and leaves the preset it came from as it
  * was at a checkpoint.
  */
-export function createBrushSettingsEditor(session: Pick<BrushStudioSession, 'tools' | 'brush' | 'library' | 'engine'>) {
+export function createBrushSettingsEditor(session: BrushSettingsOwners) {
   const { tools, brush, library, engine } = session;
   const preset = createMemo(() => tools.preset());
   // Colors are the user's, not the brush's: changing them leaves the document alone.
@@ -458,8 +458,8 @@ function sameSelection(a: BrushSelection, b: BrushSelection) {
 type Checkpoint = {
   selection: BrushSelection;
   preset: string;
-  edit: ReturnType<BrushStudioSession['tools']['documentEdit']>;
-  changes: ReturnType<BrushStudioSession['tools']['rememberedChanges']>;
+  edit: ReturnType<BrushSettingsOwners['tools']['documentEdit']>;
+  changes: ReturnType<BrushSettingsOwners['tools']['rememberedChanges']>;
   text: string | undefined;
   brush: ReturnType<typeof editableSettings>;
 };
@@ -516,10 +516,15 @@ function isEmpty(value: unknown) {
  * current brush, the preset library, the engine's resource uploads, and the pen's pressure calibration and probe.
  */
 export type BrushStudioSession = {
-  tools: ReturnType<typeof createBrushTools>;
+  tools: Pick<ReturnType<typeof createBrushTools>, 'preset' | 'slot' | 'erasesWithBrush' | 'selection'>;
   brush: ReturnType<typeof createBrushTools>['brush'];
   library: BrushLibrary;
-  engine: Pick<PaintEngine, 'putResources'>;
   pressureCalibration: ReturnType<typeof createPressureCalibration>;
   penPressure: ReturnType<typeof createPenPressureProbe>;
+};
+
+/** Internal brush editor dependencies, including the resource upload used to publish a draft. */
+type BrushSettingsOwners = Pick<BrushStudioSession, 'brush' | 'library'> & {
+  tools: ReturnType<typeof createBrushTools>;
+  engine: Pick<PaintEngine, 'putResources'>;
 };

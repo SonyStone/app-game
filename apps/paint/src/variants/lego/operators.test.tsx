@@ -158,7 +158,7 @@ it('tracks list() reactively and removes host-registered operators when the host
         run: () => {}
       })
     ]);
-    const dispatcher = createOperatorDispatcher(undefined, registry);
+    const dispatcher = createOperatorDispatcher({ internal: true }, registry);
     const descriptors = createMemo(() => dispatcher.list());
     return { dispatcher, descriptors };
   });
@@ -172,7 +172,8 @@ it('tracks list() reactively and removes host-registered operators when the host
       enabled: false,
       scope: 'session',
       modal: 'view',
-      params: { not: {} }
+      paramsOptional: true,
+      params: { type: 'object', properties: {}, additionalProperties: false }
     }
   ]);
 
@@ -189,7 +190,10 @@ it('tracks list() reactively and removes host-registered operators when the host
         label: 'Options',
         category: 'studio',
         params: z.object({ section: z.string().optional() }).optional(),
-        run: () => 'opened'
+        run: (context) => {
+          expect(context).toBeUndefined();
+          return 'opened';
+        }
       })
     ]);
   });

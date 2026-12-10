@@ -56,14 +56,14 @@ export function SessionNotices(props: { session: PaintSession }) {
         />
       </Show>
       <Show when={engine.storageLock()}>
-        {(state) => <StorageLockNotice state={state()} onTakeOver={engine.takeOver} />}
+        {(state) => <StorageLockNotice state={state()} onTakeOver={props.session.takeOverDrawing} />}
       </Show>
       <Show when={props.session.error()}>
         {(current) => (
           <ErrorNotice
             error={current()}
             onRestore={props.session.restoreRenderer}
-            onRestart={() => engine.restart()}
+            onRestart={props.session.retryDrawing}
             onDismiss={() => setError(undefined)}
           />
         )}

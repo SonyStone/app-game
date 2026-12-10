@@ -27,7 +27,7 @@ it('imports a built-in as a copy and preserves raw metadata through rename, shar
     'example.data.v1': { value: 'private/data', impact: 'metadata' }
   });
   const bytes = writeArchive(manifest, new Map([[file, text]]), new Map([['private/data', Uint8Array.of(42)]]));
-  expect(await importPaintbrush(bytes, library)).toEqual([]);
+  expect((await importPaintbrush(bytes, library)).rejected).toEqual([]);
   const copy = library.presets().at(-1)!;
   expect(copy.id).not.toBe('builtin:soft-round');
   expect(copy.derivedFrom).toBe('builtin:soft-round');

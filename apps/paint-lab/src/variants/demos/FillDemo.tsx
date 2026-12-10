@@ -28,7 +28,7 @@ export function FillDemo(props: PaintVariantProps) {
       experimentsHref={props.experimentsHref}
     >
       <Swatches color={tools.brush().color} onPick={(color) => session.operators.dispatch('brush.update', { color })} />
-      <FillPanel settings={fill.settings()} onChange={fill.update} />
+      <FillPanel settings={fill.settings()} onChange={(patch) => session.operators.dispatch('fill.configure', patch)} />
     </FeatureDemo>
   );
 }

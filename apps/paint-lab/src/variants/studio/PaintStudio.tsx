@@ -236,7 +236,7 @@ export function PaintStudio(props: {
           mixing={brush().mixing}
           onMixingChange={(mixing) => session.operators.dispatch('brush.update', { mixing })}
           onUseBrush={(asset) => {
-            mixer.cancelPick();
+            session.operators.dispatch('mixer.cancelPick');
             session.operators.dispatch('color.cancelPicker');
             return presets.useBrush(asset);
           }}
@@ -436,13 +436,13 @@ export function PaintStudio(props: {
                     disabled={!ready() || uploads.busy()}
                     onChange={(patch) => session.operators.dispatch('brush.update', patch)}
                     onSelect={(id) => void choosePreset(id)}
-                    onReset={tools.resetPreset}
-                    onSave={tools.savePreset}
-                    onSaveAs={(name, groups) => void tools.savePresetAs(name, groups)}
+                    onReset={(id) => session.operators.dispatch('brush.managePreset', { action: 'reset', id })}
+                    onSave={() => session.operators.dispatch('brush.managePreset', { action: 'save' })}
+                    onSaveAs={(name, groups) => session.operators.dispatch('brush.managePreset', { action: 'save-as', name, groups })}
                     onRename={(id, name) => library.update(id, { name })}
-                    onDelete={tools.deletePreset}
+                    onDelete={(id) => session.operators.dispatch('brush.managePreset', { action: 'delete', id })}
                     sharedSize={tools.sharedSize()}
-                    onSharedSizeChange={tools.setSharedSize}
+                    onSharedSizeChange={(shared) => session.operators.dispatch('brush.managePreset', { action: 'shared-size', shared })}
                     onOpenAbr={openAbrViewer}
                     eraser={
                       tool() === 'eraser'
@@ -457,7 +457,7 @@ export function PaintStudio(props: {
                   <QuickShapeSettings settings={session.quickShape.settings()} onChange={(patch) => session.operators.dispatch('quickShape.configure', patch)} />
                 </Match>
                 <Match when={id === 'fill'}>
-                  <FillPanel settings={fill.settings()} onChange={fill.update} />
+                  <FillPanel settings={fill.settings()} onChange={(patch) => session.operators.dispatch('fill.configure', patch)} />
                 </Match>
                 <Match when={id === 'local-undo'}>
                   <LocalUndoPanel
@@ -514,7 +514,7 @@ export function PaintStudio(props: {
                   <ColorPickerSettings
                     source={colorPicker.settings.source()}
                     size={colorPicker.settings.size()}
-                    onChange={colorPicker.settings.update}
+                    onChange={(patch) => session.operators.dispatch('color.configurePicker', patch)}
                   />
                   <div class={styles.fileActions}>
                     <button

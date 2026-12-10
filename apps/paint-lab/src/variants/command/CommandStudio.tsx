@@ -58,7 +58,7 @@ export function CommandStudio(props: PaintVariantProps) {
   /** The open palette; `focus` puts the caret in its command line, for a keyboard. */
   const [palette, setPalette] = createSignal<{ focus: boolean }>();
   const session = createPaintSession({ panel: () => (palette() ? 'commands' : undefined) });
-  const { library, tools, brush, tool, engine, selection, camera, symmetry, mixer, colorPicker, presets } = session;
+  const { library, tools, brush, tool, engine, selection, camera, symmetry, colorPicker, presets } = session;
   const [query, setQuery] = createSignal('');
   const [hand, setHand] = createStoredChoice(handKey, ['left', 'right'] as const);
   const [used, setUsed] = createStoredChoice(usedKey, ['no', 'yes'] as const);
@@ -238,7 +238,7 @@ export function CommandStudio(props: PaintVariantProps) {
           mixing={brush().mixing}
           onMixingChange={(mixing) => session.operators.dispatch('brush.update', { mixing })}
           onUseBrush={(asset) => {
-            mixer.cancelPick();
+            session.operators.dispatch('mixer.cancelPick');
             session.operators.dispatch('color.cancelPicker');
             return presets.useBrush(asset);
           }}

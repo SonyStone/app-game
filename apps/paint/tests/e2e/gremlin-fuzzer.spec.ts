@@ -801,7 +801,6 @@ async function createBrowserGremlinTarget(
   const expectFaults = options.expectFaults ?? true;
   const initialBaseline = await captureEditorBaseline(paint, presets);
   let storageFaultArmed = false;
-  let hasClipboard = false;
   let lastMutationDirty = false;
   let expectedTraceRows: ExpectedTraceRow[] = [];
   const archivedCommands: unknown[] = [];
@@ -924,7 +923,7 @@ async function createBrowserGremlinTarget(
         snapshot.current.layers.find(({ id }) => id === snapshot.current.activeId)?.kind !== 'group',
       tool: snapshot.current.tool,
       transformActive: snapshot.transformActive,
-      hasClipboard,
+      hasClipboard: snapshot.current.hasClipboard,
       canUndo: snapshot.current.canUndo,
       canRedo: snapshot.current.canRedo
     };
@@ -938,7 +937,7 @@ async function createBrowserGremlinTarget(
     meta?: { readonly layerIndex?: number }
   ): Promise<GremlinDispatchOutcome> => {
     const preflight = await page.evaluate(
-      async ({ operatorId, rawParams, layerIndex, clipboardReady }) => {
+      async ({ operatorId, rawParams, layerIndex }) => {
         const debug = window.__paintDebug!;
         const state = debug.getState();
         const active = state.layers.find((layer) => layer.id === state.activeId);
@@ -973,7 +972,7 @@ async function createBrowserGremlinTarget(
           return { skip: true as const };
         }
 
-        if (operatorId === 'selection.paste' && (!state.activePaintable || !clipboardReady)) {
+        if (operatorId === 'selection.paste' && (!state.activePaintable || !state.hasClipboard)) {
           return { skip: true as const };
         }
 
@@ -1011,7 +1010,7 @@ async function createBrowserGremlinTarget(
 
         return { skip: false as const, params: rawParams };
       },
-      { operatorId: id, rawParams: params, layerIndex: meta?.layerIndex, clipboardReady: hasClipboard }
+      { operatorId: id, rawParams: params, layerIndex: meta?.layerIndex }
     );
 
     if (preflight.skip) {
@@ -1023,14 +1022,8 @@ async function createBrowserGremlinTarget(
       { operatorId: id, resolvedParams: preflight.params }
     );
 
-    if (outcome.status === 'committed') {
-      if (id === 'selection.copy' || id === 'selection.cut') {
-        hasClipboard = true;
-      }
-
-      if (mutatesDocument(id)) {
-        lastMutationDirty = true;
-      }
+    if (outcome.status === 'committed' && mutatesDocument(id)) {
+      lastMutationDirty = true;
     }
 
     await settle(storageFaultArmed && lastMutationDirty);
@@ -1300,7 +1293,6 @@ async function createBrowserGremlinTarget(
     await resetEditorState(paint, base64, presets, initialBaseline);
     storageFaultArmed = false;
     lastMutationDirty = false;
-    hasClipboard = false;
     expectedTraceRows = [];
     archivedCommands.length = 0;
     archivedEvents.length = 0;

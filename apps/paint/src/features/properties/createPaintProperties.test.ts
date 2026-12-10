@@ -46,7 +46,7 @@ it('shares keyed handles across callers and releases them when a layer is delete
     flush();
     expect(first.describe().available).toBe(false);
     expect(first.rejection(0.5)).toBe(`Layer ${id} does not exist.`);
-    expect(properties.prepareWrite(key, -1)).toMatchObject({ status: 'invalid-params', id: 'layer.action' });
+    expect(properties.prepareWrite(key, -1)).toMatchObject({ status: 'refused', code: 'invalid-params' });
     expect(properties.prepareWrite(key, 0.5)).toEqual({
       status: 'dispatch', id: 'layer.action', params: { type: 'update', id, patch: { opacity: 0.5 } }
     });
@@ -362,22 +362,22 @@ it('tells a write that changes nothing from one the target refuses, with the rea
   createRoot((dispose) => {
     try {
       const properties = createPaintProperties(owners(), { state });
-      expect(properties.prepareWrite(`layer[${id}].opacity`, -1)).toMatchObject({ status: 'invalid-params' });
+      expect(properties.prepareWrite(`layer[${id}].opacity`, -1)).toMatchObject({ status: 'refused', code: 'invalid-params' });
       expect(properties.prepareWrite(`layer[${id}].blend`, 'multiply')).toMatchObject({ status: 'dispatch', id: 'layer.action' });
-      expect(properties.prepareWrite(`layer[${id}].blend`, 'normal')).toEqual({ status: 'ok', changed: false });
+      expect(properties.prepareWrite(`layer[${id}].blend`, 'normal')).toEqual({ status: 'noop', reason: 'The property is unchanged.' });
       expect(properties.prepareWrite(`layer[${id}].blend`, 'pass-through')).toEqual({
-        status: 'disabled',
-        id: 'layer.action',
-        message: 'Pass Through is a folder blend mode.'
+        status: 'refused',
+        code: 'disabled',
+        reason: 'Pass Through is a folder blend mode.'
       });
-      expect(properties.prepareWrite(`layer[${id}].blend`, 'dissolve')).toMatchObject({ status: 'invalid-params' });
-      expect(properties.prepareWrite('brush.size', 0.01)).toMatchObject({ status: 'invalid-params', id: 'brush.setSize' });
+      expect(properties.prepareWrite(`layer[${id}].blend`, 'dissolve')).toMatchObject({ status: 'refused', code: 'invalid-params' });
+      expect(properties.prepareWrite('brush.size', 0.01)).toMatchObject({ status: 'refused', code: 'invalid-params' });
       expect(properties.prepareWrite('brush.size', 1e7)).toMatchObject({
-        status: 'disabled',
-        id: 'brush.setSize',
-        message: expect.stringMatching(/maximum of 512 px/)
+        status: 'refused',
+        code: 'disabled',
+        reason: expect.stringMatching(/maximum of 512 px/)
       });
-      expect(properties.prepareWrite('view.zoom', 2)).toMatchObject({ status: 'disabled', message: 'Property is read-only.' });
+      expect(properties.prepareWrite('view.zoom', 2)).toMatchObject({ status: 'refused', code: 'disabled', reason: 'Property is read-only.' });
     } finally {
       dispose();
     }

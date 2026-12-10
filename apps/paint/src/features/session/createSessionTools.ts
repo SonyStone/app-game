@@ -53,7 +53,7 @@ export function createSessionTools(options: {
   /** Shared preview admission, including in-flight Apply and Cancel. */
   canStartEdit: () => boolean;
   edit: EditGate['edit'];
-  runEdit?: EditGate['runEdit'];
+  runEdit: EditGate['runEdit'];
   onError: (error: PaintError) => void;
 }) {
   const { tools, library, engine, camera, selection, transform, localUndo, windows } = options;

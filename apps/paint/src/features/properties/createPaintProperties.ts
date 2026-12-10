@@ -1,6 +1,6 @@
 import type { Brush } from '@app-game/paint-core/brush';
 import type { Camera } from '@app-game/paint-core/camera';
-import { documentOperations } from '@app-game/paint-core/operations/document';
+import { documentOperations, type OperationSettlement } from '@app-game/paint-core/operations/document';
 import { paintSymmetrySchema, type PaintSymmetry } from '@app-game/paint-core/symmetry';
 import { createEffect, createMemo, createRoot, getOwner, onCleanup, runWithOwner } from 'solid-js';
 import { z } from 'zod';
@@ -107,14 +107,14 @@ export function createPaintProperties(owners: PaintPropertyOwners, layers: Layer
         const id = documentOperations.layer.id;
         const parsed = layerPropertyDefinitions[layer.field].schema.safeParse(value);
         if (!parsed.success) {
-          return { status: 'invalid-params', id, message: parsed.error.issues[0]?.message ?? 'Invalid value.' };
+          return { status: 'refused', code: 'invalid-params', reason: parsed.error.issues[0]?.message ?? 'Invalid value.' };
         }
 
         // The gate and worker settle writes to deleted targets in the same order as other layer edits.
         return { status: 'dispatch', id, params: { type: 'update', id: layer.id, patch: { [layer.field]: parsed.data } } };
       }
 
-      return { status: 'invalid-params', id: key, message: `Unknown property "${key}".` };
+      return { status: 'refused', code: 'invalid-params', reason: `Unknown property "${key}".` };
     }
   };
 
@@ -186,9 +186,8 @@ export function describePaintProperties(): PropertyFacts[] {
  */
 type PropertyWrite =
   | { status: 'dispatch'; id: string; params: unknown }
-  | { status: 'ok'; changed: false }
-  | { status: 'invalid-params'; id: string; message: string }
-  | { status: 'disabled'; id: string; message: string };
+  | Extract<OperationSettlement, { status: 'refused' }>
+  | { status: 'noop'; reason: string };
 
 function createLiveLayerLookup(layers: LayerPropertyOwners) {
   const owner = getOwner();
@@ -294,32 +293,32 @@ function bindRegistryProperty<
     prepareWrite(value: unknown): PropertyWrite {
       const setter = definition.write;
       if (!setter) {
-        return { status: 'disabled', id: definition.key, message: 'Property is read-only.' };
+        return { status: 'refused', code: 'disabled', reason: 'Property is read-only.' };
       }
 
       const parsed = definition.schema.safeParse(value);
       if (!parsed.success) {
         return {
-          status: 'invalid-params',
-          id: setter.operator,
-          message: parsed.error.issues[0]?.message ?? 'Invalid value.'
+          status: 'refused',
+          code: 'invalid-params',
+          reason: parsed.error.issues[0]?.message ?? 'Invalid value.'
         };
       }
 
       if (!(setter.available ? setter.available(owners, scope) : handle.available())) {
         return {
-          status: 'disabled', id: setter.operator,
-          message: handle.rejection(parsed.data) ?? 'Property is unavailable for this target.'
+          status: 'refused', code: 'disabled',
+          reason: handle.rejection(parsed.data) ?? 'Property is unavailable for this target.'
         };
       }
 
       const rejection = handle.rejection(parsed.data);
       if (rejection !== undefined) {
-        return { status: 'disabled', id: setter.operator, message: rejection };
+        return { status: 'refused', code: 'disabled', reason: rejection };
       }
 
       const command = handle.command(parsed.data);
-      return command ? { status: 'dispatch', ...command } : { status: 'ok', changed: false };
+      return command ? { status: 'dispatch', ...command } : { status: 'noop', reason: 'The property is unchanged.' };
     }
   };
 }

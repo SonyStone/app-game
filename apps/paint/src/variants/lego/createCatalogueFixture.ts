@@ -1,3 +1,4 @@
+import type { PaintCommand } from '@app-game/paint-core/protocol';
 import type { PressureCurve } from '@app-game/paint-core/pressureCurve';
 import { errorMessage } from '@app-game/solid-gpu/errors';
 import { ok } from 'neverthrow';
@@ -76,7 +77,7 @@ export function createCatalogueFixture() {
       setRecent((colors) => [hex, ...colors.filter((entry) => entry !== hex)].slice(0, 12));
     }
   };
-  const edit: PaintOperatorSession['edit'] = (command) => {
+  const edit = (command: PaintCommand) => {
     if (command.type === 'layer') {
       drawing.changeLayer(command.action);
       setState(drawing.state());
@@ -105,17 +106,16 @@ export function createCatalogueFixture() {
     selection: {
       isBusy: () => false,
       drawing: off,
-      selectAll: () => {},
-      clear: () => {},
-      invert: () => {},
+      selectAll: async () => ok(undefined),
+      clear: async () => ok(undefined),
+      invert: async () => ok(undefined),
       finish: () => {},
-      feather: () => {},
+      feather: async () => ok(undefined),
       cancel: () => {},
       setTool: () => {},
       setMode: () => 'replace',
       updateWand: () => {}
     },
-    edit,
     camera: {
       camera: cameraState,
       zoomBy: () => {},
@@ -128,16 +128,20 @@ export function createCatalogueFixture() {
       navigation: { close: () => {} }
     },
     symmetry: createSymmetry({ restored: () => undefined, canUpdate: ready, send: () => {} }),
-    frames: {
+    frames: { canUpdate: ready,
       add: () => undefined, activate: () => false, rename: () => false, resize: () => false, remove: () => false, goTo: () => {}
     },
     drawingFolder: { supported: false, save: async () => {}, open: async () => {}, unlink: () => {}, allow: async () => {} },
     canUpdateSymmetry: () => true,
     mixer: { cancelPick: () => {}, command: async () => undefined, pick: () => {}, available: off },
-    colorPicker: { cancel: () => {}, arm: () => true },
-    gradient: { fillSelection: () => undefined, update: () => {} },
+    colorPicker: { cancel: () => {}, arm: () => true, settings: { update: () => {} } },
+    fill: { update: () => {} },
+    gradient: { fillSelection: () => ({ status: 'noop', reason: 'There is no selection to fill.' }), update: () => {} },
     placeImage: async () => ({ status: 'noop', reason: 'The catalog preview has no drawing.' }),
-    transform: { active: off, end: async () => undefined, cancelAndWait: async () => undefined, reset: () => {} },
+    transform: {
+      setBox: () => {}, setSettings: () => {}, flip: () => {}, rotate: () => {},
+      distort: () => {}, warp: () => {}, warpGrid: () => {},
+      active: off, end: async () => undefined, cancelAndWait: async () => undefined, reset: () => {} },
     localUndo: {
       open: () => false, apply: async () => undefined, cancelAndWait: async () => undefined,
       update: () => undefined, setDepth: () => {}

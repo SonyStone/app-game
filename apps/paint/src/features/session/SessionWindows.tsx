@@ -30,6 +30,7 @@ export function SessionWindows(props: { session: PaintSession }) {
     tools,
     library,
     localUndo,
+    operators,
     tool
   } = untrack(() => props.session);
 
@@ -84,6 +85,10 @@ export function SessionWindows(props: { session: PaintSession }) {
       <Show when={windows.isOpen('local-undo') && tool() === 'local-undo'}>
         <LocalUndoWindow
           localUndo={localUndo}
+          onChange={(patch) => operators.dispatch('localUndo.configure', patch, { source: 'session' })}
+          onDepth={(depth) => operators.dispatch('localUndo.setDepth', { depth }, { source: 'session' })}
+          onApply={() => operators.dispatch('localUndo.apply', undefined, { source: 'session' })}
+          onCancel={() => operators.dispatch('localUndo.cancel', undefined, { source: 'session' })}
           position={windows.position('local-undo')}
           onMove={(position, done) => windows.move('local-undo', position, done)}
           onClose={() => windows.close('local-undo')}
