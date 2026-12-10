@@ -9,13 +9,14 @@ import { createPlan, executeStep, gitChanges, verify } from './verify-paint.mjs'
 test('tiers include the optional lab, deduplicate suites, and expose the bundle gate in build and all', () => {
   const ids = plan => plan.map(step => step.id);
   assert.deepEqual(ids(createPlan(['fast'], undefined, true)), [
+    'solid-gpu-typecheck', 'solid-gpu-unit',
     'paint-gpu-typecheck', 'paint-gpu-unit', 'paint-core-typecheck', 'paint-core-unit', 'brush-preview-typecheck', 'brush-preview-unit',
     'paint-typecheck', 'paint-unit', 'paint-lab-typecheck', 'paint-lab-unit', 'devtools-node', 'scripts-node'
   ]);
   assert.deepEqual(ids(createPlan(['fast'], undefined, false)), ids(createPlan(['fast'], undefined, true)).filter(id => !id.startsWith('paint-lab')));
   assert.deepEqual(ids(createPlan(['gpu', 'lego', 'gpu'])), ['gpu', 'session', 'lego']);
   assert.deepEqual(ids(createPlan(['build'])), ['build']);
-  assert.deepEqual(ids(createPlan(['all'])).slice(-5), ['gpu', 'session', 'e2e', 'lego', 'build']);
+  assert.deepEqual(ids(createPlan(['all'])).slice(-6), ['gpu', 'session', 'e2e', 'paint-lab-smoke', 'lego', 'build']);
 });
 
 test('affected paths select downstream consumers and narrow only devtools-only e2e runs', () => {
@@ -23,15 +24,16 @@ test('affected paths select downstream consumers and narrow only devtools-only e
   assert.deepEqual(affected('apps/paint/README.md', 'docs/example.png'), []);
   assert.deepEqual(affected(), []);
   const fullPlan = createPlan(['all'], undefined, true);
-  assert.deepEqual(affected('packages/paint-gpu/src/paintRound.ts'), fullPlan);
-  assert.deepEqual(affected('packages/paint-core/src/tiles.ts'), fullPlan.filter(step => !step.id.startsWith('paint-gpu-')));
+  const without = (...skip) => fullPlan.filter(step => skip.every(prefix => step.id !== prefix && !step.id.startsWith(prefix)));
+  assert.deepEqual(affected('packages/paint-gpu/src/paintRound.ts'), without('solid-gpu', 'paint-lab-smoke'));
+  assert.deepEqual(affected('packages/paint-core/src/tiles.ts'), without('solid-gpu', 'paint-gpu-', 'paint-lab-smoke'));
   assert.deepEqual(affected('pnpm-lock.yaml'), createPlan(['all'], undefined, true));
-  assert.deepEqual(affected('apps/paint-lab/src/variants.ts').map(step => step.id), ['paint-lab-typecheck', 'paint-lab-unit']);
+  assert.deepEqual(affected('apps/paint-lab/src/variants.ts').map(step => step.id), ['paint-lab-typecheck', 'paint-lab-unit', 'paint-lab-smoke']);
   for (const path of ['apps/paint/scripts/paint-introspect.mjs', 'apps/paint/scripts/paint-introspect.test.mjs']) {
     assert.deepEqual(affected(path).map(step => step.id), ['scripts-node']);
   }
   for (const path of ['apps/paint-lab/docs/component-choices.json', 'apps/paint-lab/src/docs/icon.svg']) {
-    assert.deepEqual(affected(path).map(step => step.id), ['paint-lab-typecheck', 'paint-lab-unit']);
+    assert.deepEqual(affected(path).map(step => step.id), ['paint-lab-typecheck', 'paint-lab-unit', 'paint-lab-smoke']);
   }
 
   const protocol = 'apps/paint/scripts/paint-devtools/protocol.mjs';
@@ -40,6 +42,45 @@ test('affected paths select downstream consumers and narrow only devtools-only e
   assert.equal(plan[1].argv.at(-1), 'devtools-mcp.spec.ts');
   assert.ok(affected(protocol, 'apps/paint/src/editor.ts').find(step => step.id === 'e2e').argv.every(arg => !arg.endsWith('.spec.ts')));
   assert.ok(affected('apps/paint/scripts/paint-devtools/limits.mjs').some(step => step.id === 'paint-unit'));
+});
+
+test('affected plans keep a browser step for lab and paint and stay narrow for mcp, docs and solid-gpu', () => {
+  const ids = (...files) => createPlan(['all'], files, true).map(step => step.id);
+  const lab = ids('apps/paint-lab/src/variants/index.ts');
+  assert.deepEqual(lab, ['paint-lab-typecheck', 'paint-lab-unit', 'paint-lab-smoke']);
+  assert.equal(createPlan(['fast'], ['apps/paint-lab/src/variants/index.ts'], true).some(step => step.id === 'paint-lab-smoke'), false);
+
+  const paint = ids('apps/paint/src/editor.ts');
+  assert.ok(paint.includes('e2e') && paint.includes('paint-typecheck') && paint.includes('paint-lab-typecheck'));
+  assert.equal(paint.includes('paint-lab-smoke'), false);
+  assert.ok(createPlan(['all'], ['apps/paint/src/editor.ts'], true).find(step => step.id === 'e2e').argv.every(arg => !arg.endsWith('.spec.ts')));
+
+  const mcp = ids('apps/paint/scripts/paint-devtools/protocol.mjs');
+  assert.deepEqual(mcp, ['devtools-node', 'e2e']);
+  assert.equal(createPlan(['all'], ['apps/paint/scripts/paint-devtools/protocol.mjs'], true)[1].argv.at(-1), 'devtools-mcp.spec.ts');
+
+  assert.deepEqual(ids('README.md', 'docs/architecture.md', 'docs/example.png'), []);
+  assert.deepEqual(ids('apps/paint/README.md'), []);
+
+  const solid = ids('packages/solid-gpu/src/errors.ts');
+  assert.deepEqual(createPlan(['fast'], ['packages/solid-gpu/src/errors.ts'], true).map(step => step.id), [
+    'solid-gpu-typecheck', 'solid-gpu-unit', 'paint-core-typecheck', 'paint-core-unit',
+    'brush-preview-typecheck', 'brush-preview-unit', 'paint-typecheck', 'paint-unit',
+    'paint-lab-typecheck', 'paint-lab-unit', 'devtools-node', 'scripts-node'
+  ]);
+  assert.ok(solid.includes('solid-gpu-typecheck') && solid.includes('e2e') && solid.includes('paint-lab-unit'));
+  assert.equal(solid.includes('paint-gpu-typecheck'), false);
+  assert.equal(solid.includes('paint-lab-smoke'), false);
+
+  const mixedFiles = [
+    'apps/paint-lab/src/variants.ts',
+    'apps/paint/src/editor.ts',
+    'apps/paint/scripts/paint-devtools/protocol.mjs',
+    'packages/solid-gpu/src/worker/openWorker.ts'
+  ];
+  const mixed = ids(...mixedFiles);
+  assert.ok(mixed.includes('paint-lab-smoke') && mixed.includes('solid-gpu-unit') && mixed.includes('devtools-node') && mixed.includes('e2e'));
+  assert.ok(createPlan(['all'], mixedFiles, true).find(step => step.id === 'e2e').argv.every(arg => !arg.endsWith('.spec.ts')));
 });
 
 test('git inputs preserve base commits, both rename paths, staged, unstaged and untracked files', t => {
@@ -104,6 +145,7 @@ test('an empty affected plan records the skip in the default file, stdout and hu
   const summary = JSON.parse(readFileSync(join(resultsDir, 'verify-summary.json')));
   assert.deepEqual(json.map(line => JSON.parse(line)), [summary]);
   assert.deepEqual(summary.steps, []);
+  assert.deepEqual(summary.failures, []);
   assert.equal(summary.skipped, 'no affected steps');
   assert.ok(lines.some(line => line.includes(summary.skipped)));
 });
@@ -134,6 +176,15 @@ test('a failed step preserves its code and log, subsequent success cannot mask i
   assert.deepEqual(summary.affected, { base: 'origin/main', files });
   assert.deepEqual(summary.tiers, ['all']);
   assert.equal(summary.ok, false);
+  assert.equal(summary.failures.length, 1);
+  assert.equal(summary.failures[0].step, 'devtools-node');
+  assert.equal(summary.failures[0].case, 'protocol assertion failed');
+  assert.equal(summary.failures[0].mode, null);
+  assert.equal(summary.failures[0].seed, null);
+  assert.equal(summary.failures[0].tape, null);
+  assert.equal(summary.failures[0].rerun, summary.steps[0].command);
+  assert.ok(summary.failures[0].artifacts.includes(summary.steps[0].logPath));
+  assert.ok(lines.some(line => line.startsWith('Repro:')));
   assert.deepEqual(summary.steps.map(step => [step.id, step.ok, step.exitCode, step.counts]), [
     ['devtools-node', false, 7, { passed: 3, failed: 1, skipped: 2 }],
     ['e2e', true, 0, { passed: 4, failed: 0, skipped: 1 }]
@@ -146,13 +197,90 @@ test('a failed step preserves its code and log, subsequent success cannot mask i
   }
 });
 
+test('a failing browser step records the case, rerun, mode, seed, tape and artifact paths', async t => {
+  const resultsDir = tempDirectory(t);
+  const lines = [];
+  const blackbox = join(resultsDir, 'playwright', 'recording-replay', 'paint-blackbox.json');
+  const code = await verify(['--tier', 'e2e', '--affected', 'HEAD'], {
+    resultsDir, print: line => lines.push(line),
+    changedFiles: () => ['apps/paint/tests/e2e/recording-replay.spec.ts'],
+    runStep(_step, log) {
+      writeFileSync(log, 'seed=11 tape=maskUndoIntentTape in worker\n');
+      writeFileSync(join(resultsDir, 'results.json'), JSON.stringify({
+        suites: [{
+          title: 'recording-replay.spec.ts',
+          specs: [{
+            title: 'mask undo tape in worker',
+            ok: false,
+            file: 'tests/e2e/recording-replay.spec.ts',
+            tests: [{
+              status: 'unexpected',
+              results: [{
+                status: 'failed',
+                error: { message: 'pixel mismatch seed=11 tape=maskUndoIntentTape in worker' },
+                attachments: [
+                  { name: 'paint-blackbox', path: blackbox },
+                  { name: 'trace', path: join(resultsDir, 'trace.zip') }
+                ]
+              }]
+            }]
+          }]
+        }]
+      }));
+      return 1;
+    }
+  });
+  assert.equal(code, 1);
+  const summary = JSON.parse(readFileSync(join(resultsDir, 'verify-summary.json')));
+  assert.equal(summary.failures.length, 1);
+  const failure = summary.failures[0];
+  assert.equal(failure.step, 'e2e');
+  assert.equal(failure.case, 'mask undo tape in worker');
+  assert.equal(failure.mode, 'worker');
+  assert.equal(failure.seed, '11');
+  assert.equal(failure.tape, 'maskUndoIntentTape');
+  assert.match(failure.rerun, /pnpm test:e2e --output=test-results\/playwright recording-replay\.spec\.ts -g "mask undo tape in worker"/);
+  assert.ok(failure.artifacts.includes(blackbox));
+  assert.ok(failure.artifacts.includes(join(resultsDir, 'trace.zip')));
+  assert.ok(failure.artifacts.includes(join(resultsDir, 'results.json')));
+  assert.ok(lines.some(line => line.startsWith('Repro:')));
+  assert.ok(lines.some(line => line.includes('mode=worker seed=11 tape=maskUndoIntentTape')));
+});
+
+test('a failing gpu step names the verification, its rerun and the report', async t => {
+  const resultsDir = tempDirectory(t);
+  const reportDir = join(resultsDir, 'gpu');
+  mkdirSync(reportDir);
+  const code = await verify(['--tier', 'gpu'], {
+    resultsDir, print() {},
+    runStep({ id }, log) {
+      if (id !== 'gpu') {
+        return 0;
+      }
+      writeFileSync(join(reportDir, 'report.json'), JSON.stringify([
+        { name: 'strokes', ok: true },
+        { name: 'masks', ok: false, error: 'seed=4' }
+      ]));
+      writeFileSync(log, 'FAIL masks seed=4\nLogs: ' + reportDir + '\n');
+      return 1;
+    }
+  });
+  assert.equal(code, 1);
+  const summary = JSON.parse(readFileSync(join(resultsDir, 'verify-summary.json')));
+  const failure = summary.failures.find(item => item.step === 'gpu' && item.case === 'masks');
+  assert.ok(failure);
+  assert.match(failure.rerun, /pnpm test:browser masks$/);
+  assert.equal(failure.seed, '4');
+  assert.ok(failure.artifacts.includes(join(reportDir, 'report.json')));
+});
+
 test('bail stops at the first failure even with parallel requested', async t => {
   const ids = [];
   const code = await verify(['--tier', 'all', '--parallel', '--bail'], {
     resultsDir: tempDirectory(t), print() {}, runStep({ id }) { ids.push(id); return 9; }
   });
   assert.equal(code, 1);
-  assert.deepEqual(ids, ['paint-gpu-typecheck']);
+  assert.deepEqual(ids, ['solid-gpu-typecheck']);
 });
 
 test('parallel fast steps finish before each exclusive suite, counts require current evidence', async t => {
@@ -179,9 +307,10 @@ test('parallel fast steps finish before each exclusive suite, counts require cur
   });
   assert.equal(code, 0);
   assert.ok(peak > 1);
-  assert.deepEqual(exclusive, [['gpu', 0], ['session', 0], ['e2e', 0], ['lego', 0], ['build', 0]]);
+  assert.deepEqual(exclusive, [['gpu', 0], ['session', 0], ['e2e', 0], ['paint-lab-smoke', 0], ['lego', 0], ['build', 0]]);
   const summary = JSON.parse(readFileSync(join(resultsDir, 'verify-summary.json')));
   assert.equal(summary.ok, true);
+  assert.deepEqual(summary.failures, []);
   assert.deepEqual(summary.affected, { base: null, files: [] });
   assert.deepEqual(summary.steps.find(step => step.id === 'paint-unit').counts, { passed: 11, failed: 0, skipped: 1 });
   assert.deepEqual(summary.steps.filter(step => step.counts).map(step => step.id), ['paint-unit']);

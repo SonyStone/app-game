@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { killTree } from './processTree.mjs';
 
 /** Playwright global setup. Workers inherit the bound URL when they load the config. */
@@ -18,17 +19,19 @@ export default async function setup() {
 }
 
 /**
- * Starts a private Vite child and warms the editor and harness in Chrome.
+ * Starts a private Vite child and, for Paint, warms the editor and harness in Chrome.
  * Set `crossOriginIsolated` to override the child's COOP and COEP setting.
+ * `cwd` selects another app. Set `warm` false when that app does not serve Paint's pages.
  */
-export async function startBrowserServer({ preview = false, channel = 'chrome', crossOriginIsolated } = {}) {
+export async function startBrowserServer({ preview = false, channel = 'chrome', crossOriginIsolated, cwd, warm = true } = {}) {
   const cache = await mkdtemp(join(process.env.PAINT_BROWSER_CACHE_PARENT || tmpdir(), 'paint-browser-vite-'));
   const env = { ...process.env, NODE_ENV: preview ? 'production' : 'development' };
   if (crossOriginIsolated !== undefined) {
     env.PAINT_CROSS_ORIGIN_ISOLATED = crossOriginIsolated ? '1' : '0';
   }
-  const host = fork(new URL('./viteHost.mjs', import.meta.url), [cache, preview ? 'preview' : 'dev', channel], {
-    cwd: new URL('../../', import.meta.url),
+  const directory = cwd ?? fileURLToPath(new URL('../../', import.meta.url));
+  const host = fork(new URL('./viteHost.mjs', import.meta.url), [cache, preview ? 'preview' : 'dev', channel, warm ? 'paint' : 'skip'], {
+    cwd: directory,
     env,
     detached: true, stdio: ['ignore', 2, 2, 'ipc']
   });

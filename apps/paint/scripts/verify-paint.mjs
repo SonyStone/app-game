@@ -64,11 +64,15 @@ export async function verify(args, {
     i += width;
   }
 
+  const failures = steps.flatMap(step => step.ok ? [] : describeFailures(step, resultsDir));
   const ok = !signal?.aborted && steps.every(step => step.ok);
-  const summary = { ok, ...selection, steps };
+  const summary = { ok, ...selection, steps, failures };
   const output = options['json-file'] ?? join(resultsDir, 'verify-summary.json');
   outputSummary(summary, options, stdout, output);
   print(`${steps.filter(step => step.ok).length}/${steps.length} steps passed. Summary: ${output}`);
+  if (failures.length) {
+    printRepro(failures, print);
+  }
   return signal?.aborted ? 130 : Number(!ok);
 }
 
@@ -135,6 +139,7 @@ export function createPlan(tiers, files, hasLab = existsSync(join(root, 'apps/pa
   }
 
   for (const [name, directory] of [
+    ['solid-gpu', 'packages/solid-gpu'],
     ['paint-gpu', 'packages/paint-gpu'], ['paint-core', 'packages/paint-core'], ['brush-preview', 'packages/brush-preview'],
     ['paint', 'apps/paint'], ...(hasLab ? [['paint-lab', 'apps/paint-lab']] : [])
   ]) {
@@ -154,6 +159,12 @@ export function createPlan(tiers, files, hasLab = existsSync(join(root, 'apps/pa
     targets.add('e2e');
   }
   add('e2e', 'e2e', 'paint', paint, ['pnpm', 'test:e2e', '--output=test-results/playwright', ...(fullE2e ? [] : e2eSpecs)]);
+  // Lab's own browser step. Its group is not `paint-lab`, so Paint-only and MCP-only plans stay on their narrower runs.
+  if (hasLab) {
+    add('paint-lab-smoke', 'e2e', 'paint-lab-smoke', paint, ['node', 'scripts/lab-smoke.mjs'], {
+      PAINT_BROWSER_CHANNEL: process.env.PAINT_BROWSER_CHANNEL ?? 'chrome'
+    });
+  }
   add('lego', 'lego', 'paint', paint, ['pnpm', 'test:lego']);
   add('build', 'build', 'paint', paint, ['pnpm', 'run', 'build:smoke'], { NODE_ENV: 'production' });
   return steps;
@@ -278,23 +289,159 @@ function parseCounts({ id }, log) {
   }
 }
 
+/**
+ * Cases for one failed step: the rerun command, worker or main mode, seed or tape, and artifact paths.
+ * `mode`, `seed` and `tape` are null when the log does not name them.
+ */
+function describeFailures(step, resultsDir) {
+  let log = '';
+  try {
+    log = stripVTControlCharacters(readFileSync(step.logPath, 'utf8'));
+  } catch {
+    log = '';
+  }
+
+  const artifacts = [step.logPath];
+  for (const match of log.matchAll(/[^\s'"]+(?:paint-blackbox\.json|failure-bundle\.json|trace\.zip|report\.json)/g)) {
+    artifacts.push(match[0]);
+  }
+
+  const found = [];
+  if (step.id === 'e2e') {
+    const reportPath = join(resultsDir, 'results.json');
+    if (existsSync(reportPath)) {
+      artifacts.push(reportPath);
+      try {
+        for (const item of playwrightCases(JSON.parse(readFileSync(reportPath, 'utf8')))) {
+          const spec = item.file.split(/[/\\]/).at(-1) ?? '';
+          const command = spec && !step.command.includes(spec) ? `${step.command} ${spec}` : step.command;
+          found.push(failureRecord(step, item.title, `${command} -g ${JSON.stringify(item.title)}`, `${item.title}\n${item.error}`, [
+            ...item.attachments, ...artifacts
+          ]));
+        }
+      } catch {
+        // A truncated Playwright report still leaves the step log below.
+      }
+    }
+  }
+
+  if (step.id === 'gpu') {
+    const logsDir = log.match(/^Logs: (.+)$/m)?.[1]?.trim();
+    const report = logsDir ? join(logsDir, 'report.json') : '';
+    if (report) {
+      artifacts.push(report);
+    }
+    let names = [...log.matchAll(/^FAIL (\S+)/gm)].map(match => match[1]);
+    if (report && existsSync(report)) {
+      try {
+        const body = JSON.parse(readFileSync(report, 'utf8'));
+        if (Array.isArray(body)) {
+          names = body.filter(item => item && item.ok === false).map(item => String(item.name));
+        }
+      } catch {
+        // The FAIL lines in the log remain the case list.
+      }
+    }
+    for (const name of names) {
+      found.push(failureRecord(step, name, `${step.command} ${name}`, `${name}\n${log}`, artifacts));
+    }
+  }
+
+  if (!found.length && step.id.endsWith('-unit')) {
+    for (const match of log.matchAll(/^ ?FAIL\s+(.+)$/gm)) {
+      found.push(failureRecord(step, match[1].trim(), step.command, match[1], artifacts));
+    }
+  }
+  if (!found.length && (step.id.endsWith('-node') || step.id === 'session')) {
+    for (const match of log.matchAll(/^not ok \d+ - (.+)$/gm)) {
+      found.push(failureRecord(step, match[1].trim(), step.command, match[1], artifacts));
+    }
+  }
+  if (!found.length) {
+    const headline = log.trim().split('\n').find(line => /fail|error|expected/i.test(line))?.trim();
+    found.push(failureRecord(step, headline || step.id, step.command, log, artifacts));
+  }
+  return found.map(entry => ({ ...entry, artifacts: [...new Set(entry.artifacts)] }));
+}
+
+/** Playwright's JSON reporter nests suites. A spec is a case when it did not pass. */
+function playwrightCases(report) {
+  const cases = [];
+  const visit = (suite) => {
+    for (const child of suite.suites ?? []) {
+      visit(child);
+    }
+    for (const spec of suite.specs ?? []) {
+      const tests = spec.tests ?? [];
+      const failed = spec.ok === false || tests.some(test => test.status && test.status !== 'expected' && test.status !== 'skipped');
+      if (!failed) {
+        continue;
+      }
+      const result = tests.flatMap(test => test.results ?? []).find(item => item.status === 'failed' || item.status === 'timedOut');
+      cases.push({
+        title: spec.title || 'e2e',
+        file: typeof spec.file === 'string' ? spec.file : '',
+        error: result?.error?.message ?? '',
+        attachments: (result?.attachments ?? []).map(item => item.path).filter(path => typeof path === 'string')
+      });
+    }
+  };
+  for (const suite of report.suites ?? []) {
+    visit(suite);
+  }
+  return cases;
+}
+
+/** Pulls worker/main, a numeric seed and a known tape name out of a title or error. */
+function failureRecord(step, title, rerun, text, artifacts) {
+  return {
+    step: step.id,
+    case: title,
+    rerun,
+    mode: text.match(/\b(?:in|mode=|paintThread=)\s*(worker|main)\b/)?.[1] ?? null,
+    seed: text.match(/\bseed[=: ]+(\d+)\b/i)?.[1] ?? null,
+    tape: text.match(/\b(pixelIntentTape|maskUndoIntentTape|pen-mask)\b/)?.[1] ?? null,
+    artifacts
+  };
+}
+
+/** Prints one copy-paste block per failed case after the summary path. */
+function printRepro(failures, print) {
+  print('Repro:');
+  for (const failure of failures) {
+    print(`  ${failure.step}  ${failure.case}`);
+    print(`    ${failure.rerun}`);
+    const detail = [
+      failure.mode ? `mode=${failure.mode}` : '',
+      failure.seed ? `seed=${failure.seed}` : '',
+      failure.tape ? `tape=${failure.tape}` : ''
+    ].filter(Boolean);
+    if (detail.length) {
+      print(`    ${detail.join(' ')}`);
+    }
+    print(`    artifacts: ${failure.artifacts.join(' ')}`);
+  }
+}
+
 /** First match wins. Unknown paths select the whole tier. A full e2e target overrides individual specs. */
 const affectedPaths = [
   { pattern: /\.(?:md|rst)$/i, targets: [] },
   { pattern: /^(?!(?:.*\/)?src\/).*\.(?:avif|bmp|gif|ico|jpe?g|png|svg|tiff?|webp)$/i, targets: [] },
   { pattern: /^apps\/paint\/scripts\/verify-paint\.mjs$/, targets: ['*'] },
   { pattern: /^apps\/paint\/scripts\/verify-paint\.test\.mjs$/, targets: ['scripts-node'] },
+  { pattern: /^apps\/paint\/scripts\/lab-smoke\.mjs$/, targets: ['paint-lab-smoke'] },
   { pattern: /^apps\/paint\/scripts\/paint-introspect(?:\.test)?\.mjs$/, targets: ['scripts-node'] },
   { pattern: /^apps\/paint\/(?:tests\/e2e\/|playwright\.config\.ts$)/, targets: ['paint-typecheck', 'e2e'] },
   { pattern: /^apps\/paint\/scripts\/paint-devtools\/(?:limits|credential)\.(?:mjs|d\.mts)$/, targets: ['paint', 'paint-lab'] },
   { pattern: /^apps\/paint\/scripts\/paint-devtools\/bridgeClient\.mjs$/, targets: ['devtools-node', 'paint-unit'], e2eSpec: 'devtools-mcp.spec.ts' },
   { pattern: /^apps\/paint\/scripts\/paint-devtools(?:\/|-mcp\.mjs$)/, targets: ['devtools-node'], e2eSpec: 'devtools-mcp.spec.ts' },
   { pattern: /^apps\/paint\/scripts\/compare-brush-performance/, targets: ['scripts-node'] },
-  { pattern: /^apps\/paint-lab\//, targets: ['paint-lab'] },
+  { pattern: /^apps\/paint-lab\//, targets: ['paint-lab', 'paint-lab-smoke'] },
   { pattern: /^apps\/paint\//, targets: ['paint', 'paint-lab'] },
   { pattern: /^packages\/brush-preview\//, targets: ['brush-preview', 'paint', 'paint-lab'] },
   { pattern: /^packages\/paint-core\//, targets: ['paint-core', 'brush-preview', 'paint', 'paint-lab'] },
-  { pattern: /^packages\/paint-gpu\//, targets: ['paint-gpu', 'paint-core', 'brush-preview', 'paint', 'paint-lab'] }
+  { pattern: /^packages\/paint-gpu\//, targets: ['paint-gpu', 'paint-core', 'brush-preview', 'paint', 'paint-lab'] },
+  { pattern: /^packages\/solid-gpu\//, targets: ['solid-gpu', 'paint-core', 'brush-preview', 'paint', 'paint-lab'] }
 ];
 
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(new URL(import.meta.url))) {
