@@ -3,7 +3,7 @@ import { defaultCamera } from '@app-game/paint-core/camera';
 import { emptySummary } from '@app-game/paint-core/selectionMask';
 import { createDocument } from '@app-game/paint-core/document';
 import type { StateEvent, TelemetryEvent } from '@app-game/paint-core/protocol';
-import { createRoot, flush } from 'solid-js';
+import { createMemo, createRoot, flush, untrack } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createEngineEvents } from './createEngineEvents';
 
@@ -39,6 +39,35 @@ it('tracks transactions without telemetry or a document revision change', () => 
   receive(state);
   flush();
   expect(events.transaction()).toBeUndefined();
+});
+
+it('reads same-turn reports by reference and coalesces equal document revisions', () => {
+  const { events, receive } = setup();
+  const document = createDocument().state();
+  const features = { example: { value: true } };
+  const state: StateEvent = {
+    type: 'state', document, features, camera: defaultCamera(), saved: true, saveState: 'saved'
+  };
+  receive(state);
+  receive({ ...state, document: { ...document }, features: {}, saved: false, saveState: 'saving' });
+  expect(events.state()).toBe(document);
+  expect(events.features()).toBe(features);
+  expect(events.saveState()).toBe('saving');
+  createRoot((stop) => {
+    try {
+      const readOnce = createMemo(() => untrack(events.features));
+      expect(readOnce()).toBe(features);
+    } finally {
+      stop();
+    }
+  });
+
+  const restored = { example: { value: false } };
+  receive({ type: 'restored', camera: state.camera, features: restored });
+  expect(events.features()).toBe(restored);
+  flush();
+  expect(events.state()).toBe(document);
+  expect(events.features()).toBe(restored);
 });
 
 it('restores the first state of a replacement even when its document has the same revision', () => {
