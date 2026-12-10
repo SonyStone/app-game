@@ -49,6 +49,26 @@ it('selects a preset only after every resource upload succeeds, and restores the
   ]);
 });
 
+it('keeps a preset chosen while another one’s images upload, and lets the upload select nothing', async () => {
+  const uploads = deferredUploads();
+  const select = vi.fn();
+  const presets = await setup({ upload: uploads.upload, select, inUse: () => [] });
+  const choosing = presets.choose(preset('ink', ['tip']), 'brush');
+  await vi.waitFor(() => expect(uploads.upload).toHaveBeenCalledOnce());
+  expect(await presets.choose(preset('round', []), 'brush')).toEqual(ok());
+  // Another slot's choice leaves this upload the latest choice of its own.
+  const erasing = presets.choose(preset('pencil', []), 'eraser');
+  uploads.resolve(ok());
+  expect((await choosing)._unsafeUnwrapErr()).toMatchObject({ kind: 'aborted' });
+  expect(await erasing).toEqual(ok());
+  expect(select.mock.calls).toEqual([
+    ['round', 'brush'],
+    ['pencil', 'eraser']
+  ]);
+  flush();
+  expect(presets.busy()).toBe(false);
+});
+
 it('rejects an unavailable preset even when its list of resources is empty', async () => {
   const select = vi.fn();
   const upload = vi.fn();
