@@ -197,11 +197,14 @@ describe('board debug gestures', () => {
     driver.dispose();
   });
 
-  it('places a new tile at the keyboard placement spot and returns the panel ID for an empty floating plate', () => {
+  it('places a keyboard tile 16 px clear, spawns a debug tile clear of join targets, and returns the panel ID for an empty floating plate', () => {
     const keyboard = setup(twoPartBoard());
     const span = { columns: 2, rows: 1 };
     keyboard.interaction.placeExternalPart('action:fill', span);
     const placed = keyboard.committed.at(-1)!.panels.at(-1)!;
+    // Keyboard placement keeps master's 16 px margin from the existing panel and the safe area.
+    expect(placed.at.x).toBeCloseTo(0.197265625, 9);
+    expect(placed.at.y).toBeCloseTo(0.028645833, 9);
     keyboard.dispose();
 
     const driver = setup(twoPartBoard());
@@ -209,11 +212,11 @@ describe('board debug gestures', () => {
     const spawn = gestures.spawn('action:fill', { span });
     expect(spawn).toMatchObject({ ok: true, createdPartId: expect.any(String), createdPanelId: expect.any(String) });
     if (spawn.ok) {
-      expect(findPart(driver.committed.at(-1)!, spawn.createdPartId!)?.panel).toMatchObject({
-        id: spawn.createdPanelId,
-        at: placed.at,
-        parts: [{ kind: 'action:fill', span }]
-      });
+      const spawned = findPart(driver.committed.at(-1)!, spawn.createdPartId!)?.panel;
+      expect(spawned).toMatchObject({ id: spawn.createdPanelId, parts: [{ kind: 'action:fill', span }] });
+      // The debug spawn leaves the wider join clearance, so it lands further in than keyboard placement.
+      expect(spawned!.at.x).toBeGreaterThan(placed.at.x);
+      expect(spawned!.at.y).toBeGreaterThan(placed.at.y);
     }
 
     const floating = gestures.spawn('floating');
