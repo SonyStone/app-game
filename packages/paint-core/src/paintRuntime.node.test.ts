@@ -188,6 +188,14 @@ it('versions and hashes persisted features before receipts, including unknown im
     expect(document.features).toEqual(imported);
     expect(hash()).not.toBe(priorHash);
 
+    runtime.send({ type: 'live-apply', state: {
+      layers: [{ id: 'live-layer', name: 'Live', visible: true, opacity: 1, blend: 'normal' }],
+      activeId: 'live-layer', linearBlending: true, tiles: []
+    } });
+    await waitFor(() => expect(events.find((event) => event.type === 'receipt' && event.receipt.kind === 'live'))
+      .toMatchObject({ receipt: { status: 'committed', revision: 5, documentHash: hash() } }));
+    expect(document.features).toEqual(imported);
+
     runtime.send({ type: 'save' });
     await waitFor(() => expect(events.at(-1)).toMatchObject({ type: 'state', saved: true }));
     expect((await (await memory('feature-root')).load())?.features).toEqual(imported);
