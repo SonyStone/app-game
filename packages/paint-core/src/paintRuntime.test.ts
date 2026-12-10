@@ -713,7 +713,7 @@ it('correlates a tile preview with a queued Copy rollback before publishing its 
   const revision = document.revision;
 
   runtime.send(preview.command('tile', 'preview'));
-  runtime.send({ type: 'selection', action: 'copy', layerId: document.activeId, revision });
+  runtime.send({ type: 'selection', action: 'copy', layerId: document.activeId, layerRevision: document.layerRevision });
   await waitFor(() => events.some((event) => event.type === 'selection' && event.hasClipboard));
 
   const opened = events.filter((event) => event.type === 'edited').find((event) => event.requestId === 'preview');
@@ -1595,7 +1595,7 @@ it('ignores strokes and refuses pixel edits while a folder is active, saying so 
   const before = errors().length;
   runtime.send({ type: 'begin', brush: defaultBrush(), samples: [sample] });
   runtime.send({ type: 'end' });
-  runtime.send({ type: 'selection', action: 'delete', layerId: document.activeId, revision: document.revision });
+  runtime.send({ type: 'selection', action: 'delete', layerId: document.activeId, layerRevision: document.layerRevision });
   await waitFor(() => errors().length === before + 1);
   expect(errors().at(-1)).toContain('Select a layer');
   runtime.send({ ...probe.command('x'), requestId: 'probe' });

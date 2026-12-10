@@ -187,12 +187,12 @@ it('runs one change or pixel command at a time, and pastes without a selection',
   const cut = selection.action('cut', send);
   await expect(selection.action('cut', send)).resolves.toMatchObject({ status: 'refused', code: 'modal' });
   await cut;
-  expect(send).toHaveBeenCalledExactlyOnceWith({ action: 'cut', layerId: 'layer-1', revision: 4 });
+  expect(send).toHaveBeenCalledExactlyOnceWith({ action: 'cut', layerId: 'layer-1', layerRevision: 4 });
   selection.receive({ type: 'selection', selection: summarizeSelection(emptySelection), hasClipboard: true });
   await expect(selection.action('copy', send)).resolves.toMatchObject({ status: 'noop' });
   expect(send).toHaveBeenCalledOnce();
   await selection.action('paste', send);
-  expect(send).toHaveBeenLastCalledWith({ action: 'paste', layerId: 'layer-1', revision: 4 });
+  expect(send).toHaveBeenLastCalledWith({ action: 'paste', layerId: 'layer-1', layerRevision: 4 });
 });
 
 it('spans rectangles on whole pixels and ellipses inside the same box, whichever way they are dragged', () => {
@@ -246,7 +246,7 @@ function setup() {
       pending = result;
       return result;
     },
-    document: () => ({ activeId: 'layer-1', revision: 4 }),
+    document: () => ({ activeId: 'layer-1', layerRevision: 4 }),
     ready: () => true,
     area: () => ({ left: 0, top: 0, width: 64, height: 64 }),
     closeDistance: () => 4,

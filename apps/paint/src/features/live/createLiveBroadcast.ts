@@ -12,7 +12,7 @@ import { jsonSetting, settingsKeys, settingsStore } from '../../shared/settings/
 
 /**
  * Broadcasts the drawing to viewers of a live room while `start`ed: the author's view, pointer and, for the area around
- * the view, the drawing itself. Each viewer is sent only tile versions it lacks: after every change of the document,
+ * the view, the drawing itself. Each viewer is sent only tile versions it lacks: after a change to the layers,
  * the view or the viewers, the engine lists the versions there (`list`), and those a viewer has not got are read
  * (`read`) and sent to it in parts of about {@link partBytes}, waiting while the connection is backed up. Viewers announce
  * themselves with `hello` when they connect, and when the author asks after its own connection came back; an announced
@@ -26,8 +26,8 @@ export function createLiveBroadcast(options: {
   url: string;
   list: (region: DocumentRect, limit: number) => Promise<Result<LiveListing, PaintError>>;
   read: (versions: string[]) => Promise<Result<LiveTileBytes[], PaintError>>;
-  /** Changes whenever the document does; see the engine state's `revision`. */
-  revision: Accessor<number>;
+  /** Changes when layer state changes, including pixel edits and layer metadata. */
+  layerRevision: Accessor<number>;
   camera: Accessor<Camera>;
   size: Accessor<ViewSize>;
   /** The pen or mouse over the canvas in document pixels, and whether it touches; `undefined` off the canvas. */
@@ -78,9 +78,9 @@ export function createLiveBroadcast(options: {
     };
   });
 
-  // The drawing follows the document and the view; the view and the pointer follow at their own pace.
+  // The drawing follows layer edits and the view; the view and pointer follow at their own pace.
   createEffect(
-    () => (session() && options.ready() ? [options.revision(), options.camera(), options.size()] : undefined),
+    () => (session() && options.ready() ? [options.layerRevision(), options.camera(), options.size()] : undefined),
     (changed) => {
       if (changed) {
         const timer = setTimeout(requestSync, syncDelayMs);

@@ -56,7 +56,7 @@ it('retains copied tile versions when clearing the mask and reports the clipboar
     document.commit([{ layerId: document.activeId, key: '0,0', before: undefined, after: tile }]);
 
     selection.changeSelection(areaSelection({ left: 0, top: 0, width: 1, height: 1 }, Uint8Array.of(255)));
-    await selection.edit({ type: 'selection', action: 'copy', layerId: document.activeId, revision: document.revision });
+    await selection.edit({ type: 'selection', action: 'copy', layerId: document.activeId, layerRevision: document.layerRevision });
     expect(changed).not.toHaveBeenCalled();
     expect([...selection.clipboardTiles()]).toHaveLength(1);
 
@@ -70,19 +70,41 @@ it('retains copied tile versions when clearing the mask and reports the clipboar
   }
 });
 
+it('accepts the selection after a feature edit and rejects it after a layer edit', async () => {
+  const { selection, document, receipt, dispose } = await start();
+  try {
+    const tile = new Uint8Array(TILE_BYTES).fill(255);
+    document.commit([{ layerId: document.activeId, key: '0,0', before: undefined, after: tile }]);
+    selection.changeSelection(areaSelection({ left: 0, top: 0, width: 1, height: 1 }, Uint8Array.of(255)));
+    const { activeId: layerId, layerRevision } = document.state();
+    const copy = { type: 'selection', action: 'copy', layerId, layerRevision } as const;
+
+    document.setFeature('symmetry', { mode: 'vertical' });
+    expect(document.state()).toMatchObject({ layerRevision, revision: layerRevision + 1 });
+    await selection.edit(copy);
+    expect([...selection.clipboardTiles()]).toHaveLength(1);
+
+    document.commit([{ layerId, key: '0,0', before: tile, after: undefined }]);
+    await expect(selection.edit(copy)).rejects.toThrow('The layer changed. Select the pixels again.');
+    expect(receipt).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'selection', status: 'rejected' }));
+  } finally {
+    await dispose();
+  }
+});
+
 it('moves the selection mask without a receipt or checkpoint when there are no pixels to move', async () => {
   const { selection, document, post, receipt, changed, dispose } = await start();
   const edit = vi.spyOn(selectionPixels, 'editSelection').mockResolvedValueOnce([]);
   try {
     document.commit([{ layerId: document.activeId, key: '0,0', before: undefined, after: new Uint8Array(TILE_BYTES).fill(255) }]);
-    const revision = document.revision;
+    const layerRevision = document.layerRevision;
     selection.changeSelection(areaSelection({ left: 0, top: 0, width: 1, height: 1 }, Uint8Array.of(255)));
-    await selection.edit({ type: 'selection', action: 'move', layerId: document.activeId, revision, offset: { x: 2, y: 3 } });
+    await selection.edit({ type: 'selection', action: 'move', layerId: document.activeId, layerRevision, offset: { x: 2, y: 3 } });
     expect(post.mock.lastCall?.[0]).toMatchObject({
       type: 'selection', hasClipboard: false,
       selection: { selected: true, inverted: false, bounds: { left: 2, top: 3, right: 3, bottom: 4 } }
     });
-    expect(document.revision).toBe(revision);
+    expect(document.layerRevision).toBe(layerRevision);
     expect(receipt).not.toHaveBeenCalled();
     expect(changed).not.toHaveBeenCalled();
   } finally {

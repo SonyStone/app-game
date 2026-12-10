@@ -30,8 +30,8 @@ import { selectionEdit, type SelectionCommand } from './selectionEdit';
 export function createSelection(options: {
   /** Runs a selection change and resolves when the engine has applied it; see `PaintEngine.runEdit`. */
   run: (command: Extract<PaintCommand, { type: 'edit' }>) => Promise<Result<unknown, PaintError>>;
-  /** Active layer and revision that a pixel command applies to. */
-  document: () => { activeId: string; revision: number };
+  /** Active layer and layer revision that a pixel command applies to. */
+  document: () => { activeId: string; layerRevision: number };
   ready: () => boolean;
   /** Whether the selection can change while another tool owns a preview. */
   canChange?: () => boolean;
@@ -341,7 +341,7 @@ export function createSelection(options: {
    */
   async function action(
     kind: SelectionAction,
-    send: (params: Omit<Extract<PaintCommand, { type: 'selection' }>, 'type'>) => Promise<OperationSettlement>
+    send: (params: Omit<Extract<PaintCommand, { type: 'selection'; layerRevision: number }>, 'type'>) => Promise<OperationSettlement>
   ): Promise<OperationSettlement> {
     if (isBusy() || gesture) {
       return { status: 'refused', code: 'modal', reason: 'Finish the current selection edit first.' };
@@ -357,8 +357,8 @@ export function createSelection(options: {
 
     view.transact((s) => { s.pending = 'pixels'; });
     try {
-      const { activeId, revision } = options.document();
-      return await send({ action: kind, layerId: activeId, revision });
+      const { activeId, layerRevision } = options.document();
+      return await send({ action: kind, layerId: activeId, layerRevision });
     } finally {
       view.transact((s) => { s.pending = undefined; });
     }

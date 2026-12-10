@@ -1,4 +1,4 @@
-import { operationCommandSchema, operationReplySchema, operationSettlementSchema } from '../operations/documentOperations';
+import { operationCommandSchema, operationReplySchema, operationSettlementSchema, selectionPixelParams } from '../operations/documentOperations';
 import { layerActionSchema } from '../operations/layerAction';
 import { rendererToolState } from '@app-game/abr-paint/gpu/toolState';
 import type { Sample } from '../brush';
@@ -77,9 +77,10 @@ export function validRecordedMutation(value: unknown): value is RecordedMutation
     case 'feature': return id(value.feature);
     case 'history-source': return counter(value.id);
     case 'layer': return layerActionSchema.safeParse(value.action).success;
-    case 'selection':
-      return oneOf(value.action, ['copy', 'cut', 'paste', 'delete', 'move', 'new-layer']) &&
-        id(value.layerId) && counter(value.revision) && optional(value.offset, point);
+    case 'selection': {
+      const { type: _type, ...params } = value;
+      return selectionPixelParams.safeParse(params).success;
+    }
     case 'import':
       return optional(value.requestId, id) &&
         (value.file === undefined ? string(value.text) : value.file instanceof Blob && value.text === undefined);

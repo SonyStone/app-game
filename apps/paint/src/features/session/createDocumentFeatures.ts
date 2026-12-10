@@ -2,7 +2,7 @@ import { screenToWorld, type Point, type ViewSize } from '@app-game/paint-core/c
 import { placeImageEdit } from '@app-game/paint-core/composition/placeImageEdit';
 import { documentOperations } from '@app-game/paint-core/operations/document';
 import type { PaintCommand } from '@app-game/paint-core/protocol';
-import type { Accessor } from 'solid-js';
+import { createMemo, type Accessor } from 'solid-js';
 import type { PaintError } from '../../shared/errors';
 import type { createBrushTools } from '../brush';
 import type { createPaintCamera } from '../camera';
@@ -76,11 +76,12 @@ export function createDocumentFeatures(options: {
     camera: camera.camera
   });
 
+  const layerRevision = createMemo(() => engine.state().layerRevision);
   const live = createLiveBroadcast({
     url: liveRelayUrl(location, import.meta.env.DEV),
     list: engine.liveList,
     read: engine.liveRead,
-    revision: () => engine.state().revision,
+    layerRevision,
     camera: camera.camera,
     size,
     pointer: () => {

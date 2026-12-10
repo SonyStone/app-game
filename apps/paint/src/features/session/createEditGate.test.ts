@@ -320,7 +320,7 @@ describe('createEditGate', () => {
       await expect(cut).resolves.toEqual({ status: 'committed' });
       expect(operate).toHaveBeenCalledExactlyOnceWith({
         type: 'operation', requestId: 'after-apply', operation: {
-          id: 'selection.pixels', params: { action: 'cut', layerId: document.activeId, revision: document.revision }
+          id: 'selection.pixels', params: { action: 'cut', layerId: document.activeId, layerRevision: document.layerRevision }
         }
       });
     } finally {
