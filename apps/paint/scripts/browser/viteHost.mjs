@@ -1,9 +1,12 @@
 import { chromium } from '@playwright/test';
 import { once } from 'node:events';
+import { existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { createServer, preview } from 'vite';
 
-const [cacheDir, mode, channel] = process.argv.slice(2);
+const [cacheDir, mode, channel, warm = 'paint'] = process.argv.slice(2);
+const entries = ['index.html', 'tests/browser/harness.html', 'variants.html'].filter(entry => existsSync(join(process.cwd(), entry)));
 const stopped = once(process, 'disconnect');
 const loopback = { host: '127.0.0.1', port: 0, strictPort: false };
 let server;
@@ -13,7 +16,7 @@ try {
   } else {
     server = await createServer({
       cacheDir, logLevel: 'warn',
-      optimizeDeps: { entries: ['index.html', 'tests/browser/harness.html'] },
+      ...(entries.length ? { optimizeDeps: { entries } } : {}),
       server: { ...loopback, hmr: false, watch: null }
     });
     await server.listen();
@@ -21,7 +24,7 @@ try {
   }
 
   const url = server.resolvedUrls.local[0].replace(/\/$/, '');
-  if (mode !== 'preview') {
+  if (mode !== 'preview' && warm === 'paint') {
     await warmPages(url);
   }
   if (process.connected) {
