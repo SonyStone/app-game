@@ -6,7 +6,7 @@ import type { BrushStrokeRenderer } from '../../src/composition/contracts';
 import { symmetryFeature } from '../../src/composition/symmetryFeature';
 import { roundBrush } from '../../src/composition/roundBrushEngine';
 import { restoreFeatureData } from '../../src/composition/documentFeature';
-import { createDocument } from '../../src/document';
+import { createDocument, type PsdDocumentIdentity } from '../../src/document';
 import { createIntentCapture } from '../../src/intentLog/capture';
 import { createIntentClock } from '../../src/intentLog/clock';
 import type { PaintIntentTape } from '../../src/intentLog/tape';
@@ -19,6 +19,9 @@ import { createRawProcessor } from '../../src/strokeProcessors';
 import { withPrediction } from '../../src/strokePrediction';
 import { documentHash, tileHash } from '../../src/tileHash';
 import { packTile, TILE_BYTES } from '../../src/tilePixels';
+import { maskUndoDocumentHash, maskUndoHistory, maskUndoPixelTileHash } from './maskUndoBaseline';
+
+export { maskUndoDocumentHash, maskUndoHistory, maskUndoPixelTileHash };
 
 /** Opaque red tile the mask-undo tape keeps after the mask stroke is undone. */
 export function maskUndoPixelBytes() {
@@ -40,25 +43,6 @@ export function maskUndoCoverageTile() {
   return packMaskTile(coverage);
 }
 
-/** Undo stack left by adding a mask, painting it, and undoing only the paint. */
-export const maskUndoHistory = {
-  canUndo: true,
-  canRedo: true,
-  undoIds: [1],
-  redoIds: [2],
-  states: [
-    { id: 0, label: 'Opened document' },
-    { id: 1, label: 'State 1' },
-    { id: 2, label: 'State 2' }
-  ]
-};
-
-/** Document hash after the mask stroke is undone. Replay in Node and Chrome must reproduce it. */
-export const maskUndoDocumentHash = '3a4579ede159d261';
-
-/** Hash of the red baseline tile, as `layer-tile-hashes` reports it. */
-export const maskUndoPixelTileHash = '1ae0842349a42325';
-
 const viewSize = { width: TILE_SIZE, height: TILE_SIZE };
 
 /**
@@ -78,7 +62,7 @@ export async function maskUndoIntentTape(): Promise<{
   });
   const camera = defaultCamera();
   document.commit([{ layerId: document.activeId, key: '0,0', before: undefined, after: packTile(maskUndoPixelBytes()) }]);
-  document.replace(document.nodes, document.activeId, document.linearBlending(), document.psdIdentity(), false, document.features);
+  document.replace(document.nodes, document.activeId, document.linearBlending(), maskUndoIdentity, false, document.features);
 
   const timeline = createIntentClock();
   const capture = createIntentCapture(timeline.clock, { generation: 1, seq: 1 }, 11);
@@ -178,6 +162,18 @@ export async function maskUndoIntentTape(): Promise<{
     }
   };
 }
+
+/** Paint file identity with no clock and no random id, so the baseline digest stays fixed. */
+const maskUndoIdentity: PsdDocumentIdentity = {
+  creation: {
+    originalDocumentId: 'xmp.did:00000000-0000-4000-8000-000000000001',
+    instanceId: 'xmp.iid:00000000-0000-4000-8000-000000000001',
+    when: '2026-01-01T00:00:00+00:00',
+    creatorTool: 'Paint'
+  },
+  nextLayerId: 2,
+  layers: {}
+};
 
 /** The same hard one-pixel brush the shared pixel tape uses, so the round solver stays `round`. */
 function maskUndoBrush() {

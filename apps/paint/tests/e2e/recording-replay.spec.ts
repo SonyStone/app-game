@@ -1,7 +1,8 @@
 import { expect, test, type PaintPage } from './support/fixtures';
 import { prepareRecordingReplay, readRecording } from './support/recordingReplay';
 import { pixelIntentTape, pixelTapeRect, pixelTapeRgba } from '@app-game/paint-core/testing/pixelIntentTape';
-import { maskUndoDocumentHash, maskUndoIntentTape, maskUndoPixelTileHash } from '@app-game/paint-core/testing/maskUndoIntentTape';
+import { readFileSync } from 'node:fs';
+import { maskUndoDocumentHash, maskUndoPixelTileHash } from '@app-game/paint-core/testing/maskUndoBaseline';
 
 const take = await readRecording(new URL('../fixtures/recordings/pen-mask/', import.meta.url));
 test.use({
@@ -63,11 +64,11 @@ for (const mode of ['worker', 'main'] as const) {
   });
 }
 
-const maskUndo = maskUndoIntentTape();
+const maskUndoTape = JSON.parse(readFileSync(new URL('../../../../packages/paint-core/tests/fixtures/maskUndoIntentTape.json', import.meta.url), 'utf8'));
 
 for (const mode of ['worker', 'main'] as const) {
   test(`maskUndoIntentTape keeps the frozen hashes in ${mode}`, async ({ paint }) => {
-    const { tape } = await maskUndo;
+    const tape = maskUndoTape;
     const target = await paint.newIsolatedPage();
     expect((await target.goto(mode)).executionMode).toBe(mode);
     const replay = await target.page.evaluate((json) =>

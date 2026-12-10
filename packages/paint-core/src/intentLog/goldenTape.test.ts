@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { createBrushResources } from '@app-game/abr-paint/resources';
+import { readFileSync } from 'node:fs';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createRendererDouble } from '../../tests/fixtures/rendererDouble';
 import {
@@ -37,6 +38,8 @@ it('replays the mask undo tape with frozen tile hashes and history', async () =>
   expect(Object.values(replay.tiles)).toEqual([{ '0,0': recorded.pixelTileHash }, {}]);
   expect(recorded.pixelTileHash).toBe(maskUndoPixelTileHash);
   expect(recorded.documentHash).toBe(maskUndoDocumentHash);
+  const saved = JSON.parse(readFileSync(new URL('../../tests/fixtures/maskUndoIntentTape.json', import.meta.url), 'utf8'));
+  expect(recorded.tape).toEqual(saved);
 });
 
 /** The pixel fixture's renderer double: one hard yellow dab on the visible tile. */
