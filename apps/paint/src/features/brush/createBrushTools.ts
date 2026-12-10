@@ -560,7 +560,8 @@ export function createBrushTools(options: {
    * published in tracking scopes.
    */
   function documentEdit(id: string) {
-    return validEdit(store.read((s) => s.edits), id);
+    const edits = store.read((s) => s.edits);
+    return validEdit(edits, id);
   }
 
   /** The edit of `id` among `edits`, unless the saved document it was made over has changed since. */
