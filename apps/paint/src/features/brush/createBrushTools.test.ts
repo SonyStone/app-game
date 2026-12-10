@@ -184,13 +184,13 @@ it('remembers changes per preset until they are reset or saved', async () => {
 
   tools.chooseTool('brush');
   tools.updateBrush({ size: 98 });
-  expect(tools.writes.last(saved.id, 'size')).toBeGreaterThan(0);
+  expect(tools.writes.last(saved.id, 'size')).toMatchObject({ writer: 'board' });
   tools.deletePreset(saved.id);
   flush();
   expect(library.find(saved.id)).toBeUndefined();
   expect(tools.preset()).toBe('builtin:soft-round');
   // A deleted preset's writes go with it.
-  expect(tools.writes.latest(saved.id)).toBe(0);
+  expect(tools.writes.latest(saved.id)).toBeUndefined();
 });
 
 it('reads the current selection and brush without subscribing, and notifies every write through the ledger', async () => {
@@ -349,6 +349,30 @@ it('restores the stored tool state after a reload, unless the user changed it fi
   flush();
   expect(early.tool()).toBe('brush');
   expect(early.brush().size).toBe(3);
+});
+
+it('merges the stored state field by field with the writes made before it lands', async () => {
+  const name = crypto.randomUUID();
+  const first = await setup(name);
+  first.tools.updateBrush({ size: 40, opacity: 0.5, color: '#ff00ff' });
+  first.tools.setEraserMode('preset');
+  flush();
+  await first.storage.idle();
+
+  const early = createRoot((dispose) => {
+    disposers.push(dispose);
+    const storage = createBrushStorage({ name, onError: vi.fn() });
+    return createBrushTools({ library: createBrushLibrary({ storage }), storage });
+  });
+  // Written during boot: the size, and the background color. The stored opacity, color and eraser mode still land.
+  early.updateBrush({ size: 3, backgroundColor: '#00ff00' });
+  await early.loaded;
+  flush();
+  expect(early.brush()).toMatchObject({ size: 3, opacity: 0.5, color: '#ff00ff', backgroundColor: '#00ff00' });
+  expect(early.eraserMode()).toBe('preset');
+  expect(early.changes('builtin:soft-round')).toMatchObject({ size: 3, opacity: 0.5 });
+  expect(early.writes.last('builtin:soft-round', 'opacity')).toMatchObject({ writer: 'restore' });
+  expect(early.writes.last('builtin:soft-round', 'size')).toMatchObject({ writer: 'board' });
 });
 
 it('restores brush and eraser slots and saved overrides without their retired pressure fields', async () => {
