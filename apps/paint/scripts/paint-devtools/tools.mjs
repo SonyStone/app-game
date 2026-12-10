@@ -307,7 +307,7 @@ export const devtoolsTools = [
     ({ x, y }, invoke) => invoke('hitTest', [{ x, y }])
   ),
   tool(
-    'paint_ui_act', 'Runs a LEGO studio action. Use invoke with a nodeId and op from paint_ui_state.nodes to run a mounted component action.',
+    'paint_ui_act', 'Runs a LEGO studio action. Use invoke with a nodeId and op from paint_ui_state.nodes to run a mounted component action. selectPart with partId taps the part. With partIds it replaces the selection without tapping.',
     z.strictObject({
       action: z.looseObject({ type: z.string().min(1) })
         .describe('UI action, for example {"type":"invoke","nodeId":"board","op":"openCatalog","args":["parts"]}. args is an optional positional array.')
