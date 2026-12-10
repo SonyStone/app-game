@@ -9,7 +9,9 @@ export function openHarnessEngine(mode: ExecutionMode, init: EngineInit, receive
   const opened = openPaintTransport(mode, canvas, init, {
     message: receive,
     error({ kind, cause }) {
-      const message = cause instanceof Error || cause instanceof ErrorEvent ? cause.message : String(cause);
+      const message = cause instanceof Error || cause instanceof ErrorEvent ? cause.message
+        : cause instanceof Event ? cause.type
+          : String(cause);
       receive({ type: 'error', message: `Paint transport ${kind}: ${message}`, recoverable: false });
     }
   });

@@ -19,8 +19,9 @@ import { transformEdit } from '../transform/transformEdit';
 import { studioBrushRecipe } from './studioBrushes';
 
 /**
- * Assembles Studio's paged drawing, browser storage, WebGPU renderer and editing tools. The transport supplies
- * the canvas with `init` and receives `close` after a graceful `dispose`. `onPresent` runs at GPU submission.
+ * Assembles Studio's paged drawing, browser storage, WebGPU renderer and editing tools. `postEnvelope` receives every
+ * v1 output envelope for the transport; the transport supplies the canvas with `init` and receives `close` after a
+ * graceful `dispose`. `onPresent` runs at GPU submission.
  */
 export function createStudioRuntime(
   postEnvelope: (event: PaintOutputEnvelope) => void,
