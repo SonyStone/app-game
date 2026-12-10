@@ -41,7 +41,18 @@ test('affected paths select downstream consumers and narrow only devtools-only e
   assert.deepEqual(plan.map(step => step.id), ['devtools-node', 'e2e']);
   assert.equal(plan[1].argv.at(-1), 'devtools-mcp.spec.ts');
   assert.ok(affected(protocol, 'apps/paint/src/editor.ts').find(step => step.id === 'e2e').argv.every(arg => !arg.endsWith('.spec.ts')));
-  assert.ok(affected('apps/paint/scripts/paint-devtools/limits.mjs').some(step => step.id === 'paint-unit'));
+  for (const file of [
+    'browser/viteHost.mjs', 'browser/server.mjs', 'paint-devtools/limits.mjs', 'paint-devtools/credential.mjs'
+  ]) {
+    const steps = affected('apps/paint/scripts/' + file);
+    assert.ok(steps.some(step => step.id === 'paint-unit'), file);
+    assert.ok(steps.some(step => step.id === 'paint-lab-smoke'), file);
+  }
+  for (const file of ['apps/paint/public/icons/app.png', 'apps/paint/src/help.md', 'packages/paint-core/tests/paintbrush/round.png']) {
+    const unit = file.startsWith('packages/') ? 'paint-core-unit' : 'paint-unit';
+    assert.ok(affected(file).some(step => step.id === unit), file);
+  }
+  assert.deepEqual(affected('apps/paint/docs/icons/app.svg'), []);
 });
 
 test('affected plans keep a browser step for lab and paint and stay narrow for mcp, docs and solid-gpu', () => {
@@ -117,7 +128,7 @@ test('list prints filtered executable commands, defaults to fast/master, and wri
     runStep: () => assert.fail('list invoked a process')
   };
   assert.equal(await verify(['--affected', '--list'], options), 0);
-  assert.deepEqual(lines, ['devtools-node  node --test --test-reporter=tap scripts/paint-devtools/*.test.mjs', '1 steps planned.']);
+  assert.deepEqual(lines, ["devtools-node  node --test --test-reporter=tap 'scripts/paint-devtools/*.test.mjs'", '1 steps planned.']);
   lines.length = 0;
   await verify(['--tier', 'e2e,gpu', '--tier', 'fast', '--list', '--affected'], options);
   assert.deepEqual(lines.slice(1), ['e2e  pnpm test:e2e --output=test-results/playwright devtools-mcp.spec.ts', '2 steps planned.']);
@@ -182,7 +193,7 @@ test('a failed step preserves its code and log, subsequent success cannot mask i
   assert.equal(summary.failures[0].mode, null);
   assert.equal(summary.failures[0].seed, null);
   assert.equal(summary.failures[0].tape, null);
-  assert.equal(summary.failures[0].rerun, summary.steps[0].command);
+  assert.equal(summary.failures[0].rerun, 'cd apps/paint && ' + summary.steps[0].command);
   assert.ok(summary.failures[0].artifacts.includes(summary.steps[0].logPath));
   assert.ok(lines.some(line => line.startsWith('Repro:')));
   assert.deepEqual(summary.steps.map(step => [step.id, step.ok, step.exitCode, step.counts]), [
@@ -200,6 +211,7 @@ test('a failed step preserves its code and log, subsequent success cannot mask i
 test('a failing browser step records the case, rerun, mode, seed, tape and artifact paths', async t => {
   const resultsDir = tempDirectory(t);
   const lines = [];
+  const title = "mask undo's [tape].* in worker $(printf x) `printf y`";
   const blackbox = join(resultsDir, 'playwright', 'recording-replay', 'paint-blackbox.json');
   const code = await verify(['--tier', 'e2e', '--affected', 'HEAD'], {
     resultsDir, print: line => lines.push(line),
@@ -210,7 +222,10 @@ test('a failing browser step records the case, rerun, mode, seed, tape and artif
         suites: [{
           title: 'recording-replay.spec.ts',
           specs: [{
-            title: 'mask undo tape in worker',
+            title: 'flaky case',
+            tests: [{ status: 'flaky', results: [{ status: 'failed' }, { status: 'passed' }] }]
+          }, {
+            title,
             ok: false,
             file: 'tests/e2e/recording-replay.spec.ts',
             tests: [{
@@ -235,11 +250,17 @@ test('a failing browser step records the case, rerun, mode, seed, tape and artif
   assert.equal(summary.failures.length, 1);
   const failure = summary.failures[0];
   assert.equal(failure.step, 'e2e');
-  assert.equal(failure.case, 'mask undo tape in worker');
+  assert.equal(failure.case, title);
   assert.equal(failure.mode, 'worker');
   assert.equal(failure.seed, '11');
   assert.equal(failure.tape, 'maskUndoIntentTape');
-  assert.match(failure.rerun, /pnpm test:e2e --output=test-results\/playwright recording-replay\.spec\.ts -g "mask undo tape in worker"/);
+  const argv = execFileSync('sh', ['-c', `pnpm() { printf '%s\\n' "$@"; }\n${failure.rerun}`], {
+    cwd: join(import.meta.dirname, '../../..'), encoding: 'utf8'
+  }).trimEnd().split('\n');
+  assert.deepEqual(argv.slice(0, -1), ['test:e2e', '--output=test-results/playwright', 'tests/e2e/recording-replay\\.spec\\.ts', '-g']);
+  const grep = new RegExp(argv.at(-1));
+  assert.ok(grep.test(title));
+  assert.equal(grep.test(title.replace('[tape].*', 'tt')), false);
   assert.ok(failure.artifacts.includes(blackbox));
   assert.ok(failure.artifacts.includes(join(resultsDir, 'trace.zip')));
   assert.ok(failure.artifacts.includes(join(resultsDir, 'results.json')));
@@ -259,9 +280,11 @@ test('a failing gpu step names the verification, its rerun and the report', asyn
       }
       writeFileSync(join(reportDir, 'report.json'), JSON.stringify([
         { name: 'strokes', ok: true },
-        { name: 'masks', ok: false, error: 'seed=4' }
+        { name: 'masks', ok: false, error: 'seed=4' },
+        { name: 'worker-isolated', ok: false, error: 'inworker', pageErrors: ['mode=worker'] },
+        { name: 'worker-unisolated', ok: false, error: 'inmain' }
       ]));
-      writeFileSync(log, 'FAIL masks seed=4\nLogs: ' + reportDir + '\n');
+      writeFileSync(log, 'FAIL masks (0.1s)\n  seed=22 tape=pen-mask in main\n1/4 verifications passed. Logs: ' + reportDir + '\n');
       return 1;
     }
   });
@@ -271,7 +294,70 @@ test('a failing gpu step names the verification, its rerun and the report', asyn
   assert.ok(failure);
   assert.match(failure.rerun, /pnpm test:browser masks$/);
   assert.equal(failure.seed, '4');
+  assert.equal(failure.mode, null);
+  assert.equal(failure.tape, null);
+  for (const [name, mode] of [['worker-isolated', 'worker'], ['worker-unisolated', null]]) {
+    const variant = summary.failures.find(item => item.case === name);
+    assert.match(variant.rerun, /^cd apps\/paint && .*pnpm test:browser worker$/);
+    assert.equal(variant.seed, null);
+    assert.equal(variant.tape, null);
+    assert.equal(variant.mode, mode);
+  }
   assert.ok(failure.artifacts.includes(join(reportDir, 'report.json')));
+});
+
+test('a deadline before Playwright writes its report uses only the current log', async t => {
+  const resultsDir = tempDirectory(t);
+  writeFileSync(join(resultsDir, 'results.json'), JSON.stringify({
+    suites: [{ specs: [{ title: 'stale', tests: [{ status: 'unexpected' }] }] }],
+    stats: { expected: 0, unexpected: 1, flaky: 0, skipped: 0 }
+  }));
+  const headline = 'Playwright exceeded the suite deadline';
+  const code = await verify(['--tier', 'e2e', '--bail'], {
+    resultsDir, print() {},
+    runStep(_, log) {
+      writeFileSync(log, 'warning: expected deps to be optimized\n' + headline);
+      return 1;
+    }
+  });
+  assert.equal(code, 1);
+  const { steps, failures } = JSON.parse(readFileSync(join(resultsDir, 'verify-summary.json')));
+  assert.equal(steps[0].counts, undefined);
+  assert.deepEqual(failures.map(item => item.case), [headline]);
+  assert.deepEqual(failures[0].artifacts, [steps[0].logPath]);
+});
+
+test('a missing GPU report keeps each FAIL line and its own error details', async t => {
+  const resultsDir = tempDirectory(t);
+  const code = await verify(['--tier', 'gpu', '--bail'], {
+    resultsDir, print() {},
+    runStep(_, log) {
+      writeFileSync(log, `FAIL masks (1s)\n  seed=12 in main\nFAIL worker-isolated (2s)\n  inworker\n0/2 verifications passed. Logs: ${resultsDir}\n`);
+      return 1;
+    }
+  });
+  assert.equal(code, 1);
+  const { failures, steps } = JSON.parse(readFileSync(join(resultsDir, 'verify-summary.json')));
+  assert.deepEqual(failures.map(({ case: name, seed, mode }) => [name, seed, mode]), [
+    ['masks', '12', 'main'], ['worker-isolated', null, null]
+  ]);
+  assert.match(failures[1].rerun, /pnpm test:browser worker$/);
+  assert.deepEqual(failures[1].artifacts, [steps[0].logPath]);
+});
+
+test('build and smoke summaries prefer the error over an earlier warning', async t => {
+  const resultsDir = tempDirectory(t);
+  await verify(['--tier', 'build,e2e', '--affected'], {
+    resultsDir, print() {}, changedFiles: () => ['pnpm-lock.yaml'],
+    runStep({ id }, log) {
+      writeFileSync(log, 'WARNING: failed to resolve optional plugin\nError: missing component');
+      return id === 'e2e' ? 0 : 1;
+    }
+  });
+  const { failures } = JSON.parse(readFileSync(join(resultsDir, 'verify-summary.json')));
+  assert.deepEqual(failures.map(item => [item.step, item.case]), [
+    ['paint-lab-smoke', 'Error: missing component'], ['build', 'Error: missing component']
+  ]);
 });
 
 test('bail stops at the first failure even with parallel requested', async t => {
