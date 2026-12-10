@@ -87,6 +87,24 @@ test('operator debug bridge lists operators, validates params, switches tools, a
   await paint.assertNoUnexpectedErrors();
 });
 
+test('developer toggles commit when switching off', async ({ paint }) => {
+  await paint.goto();
+
+  for (const id of [
+    'developer.toggleDebug',
+    'developer.toggleLiveTail',
+    'developer.toggleAdaptiveQuality',
+    'developer.togglePenCursor',
+    'developer.togglePerformanceMonitor'
+  ]) {
+    const results = await paint.page.evaluate(async (id) => {
+      const debug = window.__paintDebug!;
+      return [await debug.dispatch(id), await debug.dispatch(id)];
+    }, id);
+    expect(results.map(({ status }) => status), id).toEqual(['committed', 'committed']);
+  }
+});
+
 test('Ctrl+Z cancels the first stroke while undo history is empty', async ({ paint }) => {
   const { page } = paint;
   await paint.goto();
