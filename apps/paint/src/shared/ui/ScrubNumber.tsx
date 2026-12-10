@@ -31,11 +31,18 @@ export function ScrubNumber(props: {
   /** Values past `max` continue from `min` and the reverse, as angles do; otherwise they stop at the bounds. */
   wrap?: boolean | undefined;
   disabled?: boolean;
-  /** Captures caller state once when a pointer gesture begins, before any live input. */
+  /**
+   * Captures caller state once when a pointer gesture begins, before any live input. The gesture then ends in exactly
+   * one `onChange` (a drag that changed the value) or one `onCancel` (anything else: a tap, a drag back to its start
+   * or held at a bound, a cancelled or unmounted press), so the caller can close what it opened.
+   */
   onStart?: () => void;
   /** The value while it is dragged. */
   onInput?: (value: number) => void;
-  /** Restores the gesture start value on cancellation; defaults to `onInput`. */
+  /**
+   * Receives the gesture start value when a press ends without committing a change. A cancelled drag falls back to
+   * `onInput` without it, to restore its live inputs.
+   */
   onCancel?: (value: number) => void;
   /** The committed value. */
   onChange: (value: number) => void;
@@ -75,6 +82,8 @@ export function ScrubNumber(props: {
     setDraft(undefined);
     if (cancelled.scrubbing) {
       (props.onCancel ?? props.onInput)?.(cancelled.start);
+    } else {
+      props.onCancel?.(cancelled.start);
     }
   };
   onSettled(() => cancel);
@@ -157,11 +166,15 @@ export function ScrubNumber(props: {
             setDraft(undefined);
             if (value !== undefined && value !== ended.start) {
               props.onChange(value);
+            } else {
+              props.onCancel?.(ended.start);
             }
 
             return;
           }
 
+          // A tap commits nothing itself: typed entry and the arrow keys commit through `onChange` on their own.
+          props.onCancel?.(ended.start);
           setEditing(true);
           input.focus();
           input.select();

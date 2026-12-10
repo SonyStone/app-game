@@ -381,7 +381,8 @@ function bindNumericProperty(services: LegoServices, spec: NumericPartProjection
     moved: boolean;
   };
   // Solid stages signal writes until the flush, so a press that starts and slides in one event reads `edit`; the
-  // readout follows `shown`.
+  // readout follows `shown`, which holds the edit only once it previewed: a press that never moves keeps following the
+  // selection, as does a target whose edit a gesture left open.
   let edit: Edit | undefined;
   const [shown, setShown] = createSignal<Edit>();
   const value = createMemo(() => {
@@ -406,14 +407,17 @@ function bindNumericProperty(services: LegoServices, spec: NumericPartProjection
       services.operators.dispatch(command.id, command.params, { source: 'part' })
     );
     edit = session && { session, display: current!.display, moved: false };
-    setShown(edit);
     return edit;
   }
 
   function preview(display: number) {
     const open = edit ?? begin();
     if (open && active()) {
-      open.moved = true;
+      if (!open.moved) {
+        open.moved = true;
+        setShown(open);
+      }
+
       open.session.preview(open.display.fromDisplay(display));
     }
   }
@@ -479,9 +483,11 @@ function numericSource(services: LegoServices, spec: NumericPartProjection): () 
     ui: () => facts,
     display: propertyDisplay(definition)
   };
+  // Any document change re-reads the active id; only a new id binds a new handle.
+  const id = createMemo(() => activeRasterId(services));
   return createMemo(() => {
-    const id = activeRasterId(services);
-    return id ? services.properties.bind(path.layer(id)[target.field]) : fallback;
+    const current = id();
+    return current ? services.properties.bind(path.layer(current)[target.field]) : fallback;
   });
 }
 
@@ -501,9 +507,14 @@ function bindColorChannel(services: LegoServices, spec: ColorChannelProjection):
     }
   };
   const value = () => projected.read() * scale;
-  let start: { base: Hsv | WheelColor; color: string } | undefined;
+  /** The gesture in progress: the color it began on, and whether it has written since. */
+  let start: { base: Hsv | WheelColor; color: string; written: boolean } | undefined;
 
   function write(display: number, base?: Hsv | WheelColor) {
+    if (start) {
+      start.written = true;
+    }
+
     const { color, intent } = projected.compose(display / scale, base as never);
     setIntent(intent);
     dispatchPropertyWrite(services.operators, colorProp, color, 'part');
@@ -538,7 +549,7 @@ function bindColorChannel(services: LegoServices, spec: ColorChannelProjection):
       return gradient(stops.map((stop) => projected.compose(stop).color));
     },
     onStart() {
-      start = { base: projected.coordinates(), color: colorProp.read() };
+      start = { base: projected.coordinates(), color: colorProp.read(), written: false };
     },
     onInput(fraction) {
       write(spec.wrap ? Math.min(359.9, fraction * 360) : fraction * spec.max, start?.base);
@@ -550,7 +561,8 @@ function bindColorChannel(services: LegoServices, spec: ColorChannelProjection):
     },
     onCommit: remember,
     onCancel() {
-      if (start) {
+      // A tap ends its gesture with a cancel too; it wrote nothing, so there is nothing to restore.
+      if (start?.written) {
         setIntent(start.base);
         services.operators.dispatch('color.restore', { color: start.color }, { source: 'part' });
       }
@@ -648,14 +660,27 @@ function ValueControl(
   }
 ) {
   let start = 0;
+  /** Whether a knob or slider press is in progress, which an unmount cancels. */
+  let pressing = false;
   /** Whether the press in progress began on the value chip, which slides only once it moves as no tap does. */
   let fromChip = false;
   /** The element number entry is anchored to while it is open. */
   const [entry, setEntry] = createSignal<Element>();
   const begin = () => {
     start = props.fraction;
+    pressing = true;
     props.onStart();
   };
+  /** Ends the press in progress with `settle` (`onCommit` or `onCancel`), which closes the edit `begin` opened. */
+  const finish = (settle: () => void) => {
+    pressing = false;
+    settle();
+  };
+  onSettled(() => () => {
+    if (pressing) {
+      finish(props.onCancel);
+    }
+  });
   const set = (value: number) => props.onInput(Math.max(0, Math.min(1, value)));
   const scrub = pressHandlers({
     start: () => {
@@ -666,10 +691,11 @@ function ValueControl(
       begin();
     },
     move: (press) => set(start + (press.point.x - press.start.x - (press.point.y - press.start.y)) / 300),
-    end: props.onCommit,
-    cancel: props.onCancel,
+    end: () => finish(props.onCommit),
+    cancel: () => finish(props.onCancel),
     tap: (press, event) => {
-      // A press held without moving only shows the name tag.
+      // A tap edits nothing: it opens the popup slider, and a press held without moving only shows the name tag.
+      finish(props.onCancel);
       if (event.timeStamp - press.time < peekHold) {
         props.onOpen(press.target);
       }
@@ -694,10 +720,10 @@ function ValueControl(
         set(start + chipDelta(press));
       }
     },
-    end: props.onCommit,
-    cancel: props.onCancel,
+    end: () => finish(props.onCommit),
+    cancel: () => finish(props.onCancel),
     tap: (press) => {
-      props.onCommit();
+      finish(props.onCommit);
       if (fromChip) {
         setEntry(press.target);
       }
