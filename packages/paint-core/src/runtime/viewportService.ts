@@ -1,4 +1,3 @@
-import { paintDebugEnabled } from '../paintDebugEnabled';
 import { attempt, type Result } from '../asyncResult';
 import { defaultCamera, screenToWorld, type Camera } from '../camera';
 import { averageOpaque, defaultColorSample, sampleLayer, type PickedColor } from '../colorSample';
@@ -11,6 +10,18 @@ import type { GpuError } from '@app-game/solid-gpu/errors';
 import type { Command, RuntimeContext } from './context';
 import { createViewportWarmup } from './viewportWarmup';
 
+/** Hooks at renderer creation, loss, and pass-timing configuration. */
+export type ViewportHooks = {
+  /** Enables the renderer's capture buffers for the next device. */
+  captureFrames?: () => boolean;
+  /** Observes loss after the viewport has posted its recovery error. */
+  onGpuFault?: () => void;
+  /** Applies telemetry controls. Returns true when graph collection changed. */
+  onTelemetryControl?: (command: Command<'telemetry'>) => boolean;
+  /** Resets graph collection and optionally returns the observer for the next timing configuration. */
+  configureGraph?: () => ((snapshot: RenderGraphSnapshot) => void) | undefined;
+};
+
 type ViewportDependencies = {
   getStore: () => PaintStorage | undefined;
   /** The opened store; throws before storage opens. */
@@ -19,7 +30,6 @@ type ViewportDependencies = {
   viewChanged: () => void;
   isSaved: () => boolean;
   saveState: () => StateEvent['saveState'];
-  pendingSaves: () => number;
   reportedFeatures: () => StateEvent['features'];
   isDrawing: () => boolean;
   stopIdle: () => void;
@@ -36,8 +46,7 @@ type ViewportDependencies = {
   attachEdit: (renderer: PaintRenderer) => void;
   dropStalePreview: () => void | Promise<void>;
   shownLayers: () => Layer[];
-  debugEnabled: () => boolean;
-  reportGpuFault: () => void;
+  hooks?: ViewportHooks;
 };
 
 /** Owns the renderer and its targets, frame queue and state events. */
@@ -47,6 +56,7 @@ export function createViewportService(
 ) {
   const { document, modules, post, enqueue, failure, lifetime, onCleanup, transactions, clock } = context;
   const { lifecycle } = transactions;
+  const { hooks } = deps;
   let renderer: PaintRenderer | undefined;
   let rendererEpoch = 0;
   let primarySubmission: { canvas: CanvasTargetValue['canvas']; notify: () => void } | undefined;
@@ -72,10 +82,6 @@ export function createViewportService(
   let diagnostics = false;
   let telemetry = false;
   let telemetryPending = false;
-  let telemetrySequence = 0;
-  /** A debug client asked for the render graph; frames build snapshots only while this and `telemetry` are on. */
-  let renderGraphArmed = false;
-  let renderGraph: RenderGraphSnapshot | undefined;
   let documentState = document.state();
   let inView = { signature: '', ids: [] as string[] };
   let watched: { regions: Record<string, DocumentRect>; revision: number; layers: Record<string, string[]> } = {
@@ -102,8 +108,10 @@ export function createViewportService(
     get maskPaint() { return maskPaint; },
     get warming() { return warmup.warming; },
     initialize, setTarget, view, immediateView, draw, scheduleDraw, status, syncBlending,
-    intentControls: () => ({ pixelView, maskOverlay, maskPaint }),
-    restoreIntentControls(next: { pixelView: typeof pixelView; maskOverlay: boolean; maskPaint: typeof maskPaint }) {
+    /** Reads the display controls used by a new renderer. */
+    snapshotControls: () => ({ pixelView, maskOverlay, maskPaint }),
+    /** Restores display controls before attaching the renderer. */
+    restoreControls(next: { pixelView: typeof pixelView; maskOverlay: boolean; maskPaint: typeof maskPaint }) {
       ({ pixelView, maskOverlay, maskPaint } = next);
     },
     setMaskOverlay, setMaskPaint, watchRegions, setDiagnostics, setTelemetry, setDebug, setPixelView, warmGpu: warmup.warmGpu,
@@ -114,16 +122,15 @@ export function createViewportService(
     showMaskOverlay() { maskOverlay = true; },
     /** Releases GPU resources after the stroke session has returned its pins. */
     destroy() { renderer?.destroy(); },
-    ...(paintDebugEnabled ? {
-      debugFrame: {
-        get redraw() { return redraw; },
-        get previous() { return previousFrame; },
-        draw: () => {
-          redraw = false;
-          return draw();
-        }
+    /** Lets a queue-owned fence flush a pending frame whose timer is waiting behind it. */
+    frameFence: {
+      get redraw() { return redraw; },
+      get previous() { return previousFrame; },
+      flush() {
+        redraw = false;
+        return draw();
       }
-    } : {})
+    }
   };
 
   function initialize(command: Command<'init'>) {
@@ -185,13 +192,12 @@ export function createViewportService(
    * when omitted, has armed it in a debug build.
    */
   function setTelemetry(command: Command<'telemetry'>) {
-    const armed = paintDebugEnabled && deps.debugEnabled() && (command.renderGraph ?? renderGraphArmed);
-    if (telemetry === command.enabled && renderGraphArmed === armed) {
+    const graphChanged = hooks?.onTelemetryControl?.(command);
+    if (telemetry === command.enabled && !graphChanged) {
       return;
     }
 
     telemetry = command.enabled;
-    renderGraphArmed = armed;
     configurePassTiming();
     if (telemetry && (renderer || deps.getStore())) {
       scheduleTelemetry();
@@ -202,14 +208,14 @@ export function createViewportService(
   }
 
   function configurePassTiming() {
-    renderGraph = undefined;
+    const onGraph = hooks?.configureGraph?.();
     renderer?.setPassTiming(
       telemetry ? {
         target: () => (primaryAttached ? canvas : undefined),
         onSample: scheduleTelemetry,
-        ...(renderGraphArmed && {
-          onGraph(snapshot: NonNullable<typeof renderGraph>) {
-            renderGraph = snapshot;
+        ...(onGraph && {
+          onGraph(snapshot: RenderGraphSnapshot) {
+            onGraph(snapshot);
             scheduleTelemetry();
           }
         })
@@ -428,7 +434,7 @@ export function createViewportService(
         readTile: deps.requireStore().read,
         overviewStorage: deps.requireStore().overviews,
         virtualTexture: true,
-        ...(paintDebugEnabled && deps.debugEnabled() ? { debugBridge: true } : {}),
+        ...(hooks?.captureFrames?.() ? { debugBridge: true } : {}),
         onRefine: scheduleDraw,
         onPaintProgress: deps.getPaintProgress(),
         shouldNotifyPresent: (target) => primarySubmission?.canvas === target && !lost && epoch === rendererEpoch,
@@ -489,9 +495,7 @@ export function createViewportService(
         true,
         code
       );
-      if (paintDebugEnabled) {
-        deps.reportGpuFault();
-      }
+      hooks?.onGpuFault?.();
     }
   }
 
@@ -606,14 +610,6 @@ export function createViewportService(
       readback: stats?.readback,
       passTimings: stats?.passTimings,
       rasterDraws: { preview: stats?.previewTileDraws ?? 0, committed: stats?.sourceTileDraws ?? 0 },
-      ...(paintDebugEnabled && deps.debugEnabled()
-        ? {
-            debugPendingSaves: deps.pendingSaves(),
-            debugRevision: document.revision,
-            debugSequence: ++telemetrySequence,
-            ...(renderGraph && { renderGraph })
-          }
-        : {}),
       renderMs,
       gpuBytes: stats?.gpuBytes ?? 0,
       storage: tileStore?.stats(),

@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -40,6 +40,19 @@ it('keeps source and test imports inside the package and uses Paint-owned GPU ut
       checkColorImports(name, source, imports.filter(({ fileName }) => fileName === abrEffects).length);
     }
   }
+});
+
+it('keeps diagnostic switches and implementations outside the Paint kernel and services', () => {
+  const runtime = new URL('./runtime/', import.meta.url);
+  const files = readdirSync(runtime).filter((name) => name.endsWith('Service.ts'));
+  const core = [...files, 'paintKernel.ts', 'transactions.ts', 'receiptDocument.ts'];
+  for (const name of core) {
+    const source = readFileSync(new URL(name, runtime), 'utf8');
+    expect(source, name).not.toMatch(/paintDebugEnabled|intentCapture|intentReplay|['"][^'"]*middleware\//);
+  }
+
+  const entry = readFileSync(new URL('./paintRuntime.ts', import.meta.url), 'utf8');
+  expect(entry).not.toMatch(/paintDebugEnabled|intentCapture|intentReplay/);
 });
 
 /** Require named imports of ABR effects so aliases cannot hide a moved color utility. */

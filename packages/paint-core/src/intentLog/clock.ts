@@ -51,3 +51,23 @@ export function createIntentClock() {
     throw new Error('The Paint intent clock exceeded its due-timer limit.');
   }
 }
+
+/** Shares replay's cancellation and deadline with async work, including runtime debug reads. */
+export async function waitForIntentWork<Value>(work: Value | PromiseLike<Value>, signal: AbortSignal): Promise<Value> {
+  let cancel: (() => void) | undefined;
+  try {
+    const aborted = new Promise<never>((_resolve, reject) => {
+      cancel = () => reject(signal.reason);
+      if (signal.aborted) {
+        cancel();
+      } else {
+        signal.addEventListener('abort', cancel, { once: true });
+      }
+    });
+    return await Promise.race([aborted, work]);
+  } finally {
+    if (cancel) {
+      signal.removeEventListener('abort', cancel);
+    }
+  }
+}

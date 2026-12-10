@@ -3,7 +3,8 @@ import { createMemoryStorage } from '../composition/memoryStorage';
 import { createDocument } from '../document';
 import { documentHash } from '../tileHash';
 import { TILE_BYTES } from '../tilePixels';
-import { createReceiptHashes, dirtyDocumentLayers } from './receiptDocument';
+import { dirtyDocumentLayers } from './receiptDocument';
+import { createReceiptHashes } from './middleware/receiptHashes';
 
 afterEach(() => vi.useRealTimers());
 
