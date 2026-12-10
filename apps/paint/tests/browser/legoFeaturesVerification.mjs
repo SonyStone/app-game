@@ -86,7 +86,10 @@ async function verifyControls(page, context, url, output) {
   await page.locator(`[data-part="${added.symmetry.id}"] button`).click();
   await page.getByLabel('Paint symmetry guide').waitFor();
   await page.waitForFunction(() =>
-    window.__paintDebug.getTrace().commands.some((c) => c.type === 'feature' && c.details.command.mode === 'vertical')
+    window.__paintDebug.getTrace().commands.some((c) =>
+      c.type === 'operation' && c.details.operation.id === 'document.configureFeature' &&
+      c.details.operation.params.feature === 'symmetry' && c.details.operation.params.command.mode === 'vertical'
+    )
   );
   const cdp = await context.newCDPSession(page);
   const stroke = async (hold = false) => {
@@ -163,8 +166,8 @@ async function verifyControls(page, context, url, output) {
       (mode) =>
         window.__paintDebug
           .getTrace()
-          .commands.filter((c) => c.type === 'feature')
-          .at(-1)?.details.command.mode === mode,
+          .commands.filter((c) => c.type === 'operation' && c.details.operation.id === 'document.configureFeature')
+          .at(-1)?.details.operation.params.command.mode === mode,
       mode
     );
   }
@@ -396,13 +399,20 @@ async function verifyLayers(page, context, url, output) {
   await page.mouse.down();
   await page.mouse.move(rect.x + rect.width / 2 - 60, rect.y + rect.height / 2, { steps: 15 });
   assert.equal(
-    await page.evaluate(() => window.__paintDebug.getTrace().commands.filter((c) => c.type === 'layer').length),
+    await page.evaluate(() => window.__paintDebug.getTrace().commands.filter((c) =>
+      c.type === 'operation' && c.details.operation.id.startsWith('layer.')
+    ).length),
     0
   );
   await page.mouse.up();
-  await page.waitForFunction(() => window.__paintDebug.getTrace().commands.some((c) => c.type === 'layer'));
+  await page.waitForFunction(() => window.__paintDebug.getTrace().commands.some((c) =>
+    c.type === 'operation' && c.details.operation.id === 'layer.action' &&
+    c.details.operation.params.type === 'update' && 'opacity' in c.details.operation.params.patch
+  ));
   assert.equal(
-    await page.evaluate(() => window.__paintDebug.getTrace().commands.filter((c) => c.type === 'layer').length),
+    await page.evaluate(() => window.__paintDebug.getTrace().commands.filter((c) =>
+      c.type === 'operation' && c.details.operation.id.startsWith('layer.')
+    ).length),
     1
   );
   await page.waitForFunction(() => document.querySelector('[aria-label="Layer opacity"]').value !== '100');
@@ -788,7 +798,8 @@ async function verifySymmetrySizes(page, url, output) {
       .getTrace()
       .commands.some(
         (command) =>
-          command.type === 'feature' && command.details.feature === 'symmetry' && command.details.command.mode === 'off'
+          command.type === 'operation' && command.details.operation.id === 'document.configureFeature' &&
+          command.details.operation.params.feature === 'symmetry' && command.details.operation.params.command.mode === 'off'
       )
   );
   for (const [i, span] of spans.entries()) {
