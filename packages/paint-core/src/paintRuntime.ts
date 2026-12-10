@@ -507,7 +507,9 @@ export function createPaintRuntime(
       reply(execution.committed
         ? { status: 'committed' }
         : { status: 'rolled-back', reason: errorMessage(cause) });
-      throw cause;
+      if (execution.committed) {
+        throw cause;
+      }
     } finally {
       activeOperation = undefined;
     }

@@ -40,7 +40,11 @@ it('settles document operations against real previews, history, targets and rece
       return { changes: [], selection: polygonSelection([{ x: 0, y: 0 }, { x: 5, y: 0 }, { x: 0, y: 5 }]) };
     }
   });
-  const session = await start({ edits: [{ ...receiptPreview(), id: 'transform', modal: 'transform' }, outline] });
+  const session = await start({ edits: [
+    { ...receiptPreview(), id: 'transform', modal: 'transform' },
+    { ...receiptPreview(), modal: 'localUndo' },
+    outline
+  ] });
   const { document, events, renderer, send, waitFor } = session;
   const id = document.activeId;
   const undo = { id: 'history.undo' } as const;
@@ -65,6 +69,15 @@ it('settles document operations against real previews, history, targets and rece
   }));
   expect(document.state().canUndo).toBe(false);
 
+  send({ type: 'edit', edit: 'receipt-preview', command: 'tile', requestId: 'preview' });
+  await waitFor(() => events.some((event) => event.type === 'edited' && event.requestId === 'preview'));
+  expect(await operate('same-flags', {
+    id: 'layer.action', params: { type: 'update', id, patch: { alphaLock: false, clipping: false } }
+  })).toMatchObject({ status: 'noop' });
+  expect(document.state().canUndo).toBe(false);
+  expect(receiptsFrom(events)).toHaveLength(1);
+  expect(await operate('close-unchanged-preview', undo)).toMatchObject({ status: 'rolled-back', canceledModal: true });
+
   expect(await operate('same', opacity(1))).toMatchObject({ status: 'noop' });
   expect(await operate('invalid-params', opacity(-1))).toMatchObject({ status: 'refused', code: 'invalid-params' });
   for (const params of [
@@ -79,13 +92,16 @@ it('settles document operations against real previews, history, targets and rece
   expect(await operate('rejected-patch', {
     id: 'layer.action', params: { type: 'update', id, patch: { opacity: 0.5, blend: 'pass-through' } }
   })).toMatchObject({ status: 'rolled-back' });
+  expect(document.revision).toBe(before);
+  await waitFor(() => receiptsFrom(events).some(({ requestId }) => requestId === 'rejected-patch'));
   expect(receiptsFrom(events)).toContainEqual(expect.objectContaining({
     requestId: 'rejected-patch', status: 'rejected', revision: before
   }));
-  expect(document.revision).toBe(before);
+  expect(events.filter(({ type }) => type === 'error')).toEqual([]);
 
   renderer.prepareOverview.mockRejectedValueOnce(new Error('Overview failed after commit.'));
   expect(await operate('post-commit-error', opacity(0.5))).toMatchObject({ status: 'committed' });
+  await waitFor(() => events.some((event) => event.type === 'error' && event.message === 'Overview failed after commit.'));
   expect(receiptsFrom(events)).toContainEqual(expect.objectContaining({
     requestId: 'post-commit-error', status: 'committed', revision: document.revision
   }));

@@ -206,7 +206,11 @@ export function createEditService(
     if (action.type === 'update' || action.type === 'update-mask') {
       const node = document.nodes.find(({ id }) => id === action.id);
       const target = action.type === 'update' ? node : node?.mask;
-      if (target && Object.entries(action.patch).every(([key, value]) => Reflect.get(target, key) === value)) {
+      if (target && Object.entries(action.patch).every(([key, value]) => {
+        const current = Reflect.get(target, key);
+        // Older rasters omit these flags when disabled, which is equivalent to an explicit false.
+        return key === 'alphaLock' || key === 'clipping' ? (current ?? false) === (value ?? false) : current === value;
+      })) {
         skipUnchanged(op);
         return { status: 'noop', reason: 'The layer already has those values.' };
       }
