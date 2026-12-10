@@ -46,7 +46,10 @@ it('shares keyed handles across callers and releases them when a layer is delete
     flush();
     expect(first.describe().available).toBe(false);
     expect(first.rejection(0.5)).toBe(`Layer ${id} does not exist.`);
-    expect(properties.prepareWrite(key, 0.5)).toMatchObject({ status: 'refused', code: 'missing-target' });
+    expect(properties.prepareWrite(key, -1)).toMatchObject({ status: 'invalid-params', id: 'layer.action' });
+    expect(properties.prepareWrite(key, 0.5)).toEqual({
+      status: 'dispatch', id: 'layer.action', params: { type: 'update', id, patch: { opacity: 0.5 } }
+    });
 
     // Undo without querying the deleted ID first. Deletion itself releases its bindings.
     document.undo();

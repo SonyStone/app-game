@@ -139,12 +139,14 @@ test('settles queued opacity writes against the captured layer and reports a rej
     await debug.waitSettled({ persisted: false });
     await debug.dispatch('transform.toggle');
     const outcome = await debug.dispatch('layer.action', { type: 'select', id });
+    const missingWrite = await debug.setProperty('layer[missing-layer].opacity', 0.2);
     const activeId = debug.getState().activeId;
     const undo = await debug.dispatch('history.undo');
-    return { outcome, activeId, undo };
+    return { outcome, missingWrite, activeId, undo };
   }, first);
   expect(blockedSelection).toMatchObject({
     outcome: { status: 'refused', reason: expect.stringContaining('transform') },
+    missingWrite: { status: 'refused', code: 'modal', requestId: expect.any(String) },
     activeId: second, undo: { status: 'rolled-back' }
   });
 
@@ -157,7 +159,12 @@ test('settles queued opacity writes against the captured layer and reports a rej
     const deleted = debug.dispatch('layer.action', { type: 'delete', id: first });
     const stale = debug.setProperty(key, 0.2);
     const [deletion, missing] = await Promise.all([deleted, stale]);
-    return { changed, unchanged, beforeDelete, deletion, missing, afterDelete: debug.getState() };
+    const invalid = await debug.setProperty(key, -1);
+    const deletedWrite = await debug.setProperty(key, 0.2);
+    const trace = 'requestId' in deletedWrite
+      ? debug.getTrace().operators.find((entry) => entry.requestId === deletedWrite.requestId)
+      : undefined;
+    return { changed, unchanged, beforeDelete, deletion, missing, invalid, deletedWrite, trace, afterDelete: debug.getState() };
   }, first);
   expect(updates.changed).toMatchObject({ status: 'committed', requestId: expect.any(String) });
   expect(updates.unchanged).toMatchObject({ status: 'noop', requestId: expect.any(String) });
@@ -166,6 +173,9 @@ test('settles queued opacity writes against the captured layer and reports a rej
   });
   expect(updates.deletion).toMatchObject({ status: 'committed' });
   expect(updates.missing).toMatchObject({ status: 'refused', reason: `Layer ${first} does not exist.` });
+  expect(updates.invalid).toMatchObject({ status: 'invalid-params', id: 'layer.action' });
+  expect(updates.deletedWrite).toMatchObject({ status: 'refused', code: 'missing-target', requestId: expect.any(String) });
+  expect(updates.trace).toMatchObject({ id: 'layer.action', source: 'debug', status: 'refused' });
   expect(updates.afterDelete.layers).toMatchObject([{ id: second, opacity: 1 }]);
 
   const rejected = await page.evaluate(async (id) => {
