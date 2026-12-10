@@ -768,6 +768,7 @@ it('drops stale v1 generations and coalesces validated sample batches while a st
   const sample = (time: number) => ({ x: time, y: 0, pressure: 1, time });
   send({ type: 'samples', samples: [sample(2)] });
   runtime.receive(encodePaintInput({ type: 'cancel' }, 18, 100));
+  runtime.receive(encodePaintInput({ type: 'not-a-command' } as unknown as PaintRuntimeCommand, 18, 101));
   runtime.receive(encodePaintInput({ type: 'cancel' }, 19, 3));
   runtime.receive(encodePaintInput({
     type: 'init', canvas: new OffscreenCanvas(1, 1), size: { width: 1, height: 1 }, dpr: 1
@@ -781,6 +782,7 @@ it('drops stale v1 generations and coalesces validated sample batches while a st
   expect(events.filter(({ type }) => type === 'ingress-warning')).toMatchObject([
     { generation: 19, seq: 2, reason: 'invalid-samples', discarded: 1 },
     { generation: 18, seq: 100, reason: 'wrong-generation' },
+    { generation: 18, seq: 0, reason: 'wrong-generation' },
     { generation: 19, seq: 3, reason: 'out-of-order' },
     { generation: 19, seq: 100, reason: 'second-init' },
     { generation: 19, seq: 4, reason: 'invalid-samples', discarded: 2 }
@@ -788,6 +790,17 @@ it('drops stale v1 generations and coalesces validated sample batches while a st
   expect(milestones.slice(0, 2)).toMatchObject([
     { generation: 19, ingressSeq: 2, opId: 1, milestone: 'accepted', preview: true },
     { generation: 19, ingressSeq: 2, opId: 1, milestone: 'rolled-back', reason: 'cancel' }
+  ]);
+});
+
+it('fails the connection on a malformed message from its own generation after init', async () => {
+  const { runtime, waitFor, events } = await start({ generation: 21 });
+  runtime.receive({ not: 'an envelope' });
+  runtime.receive(encodePaintInput({ type: 'not-a-command' } as unknown as PaintRuntimeCommand, 21, 50));
+  await waitFor(() => events.filter(({ type }) => type === 'error').length === 2);
+  expect(events.filter(({ type }) => type === 'error')).toMatchObject([
+    { message: expect.stringContaining('Expected a v1 Paint protocol envelope.'), recoverable: false },
+    { message: expect.stringContaining('Invalid Paint protocol message.'), recoverable: false }
   ]);
 });
 

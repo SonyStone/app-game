@@ -81,6 +81,8 @@ export function createPaintRuntime(
   const reportCommandFailure = createFailureReporter(write);
   let generation = ++nextRuntimeGeneration;
   let inputSeq = 0;
+  /** Set by `terminate`; in-process sends after it are ignored so nothing reaches a runtime being torn down. */
+  let terminating = false;
   let outputSeq = 0;
   let dispatchSeq = 1;
   let traceIngress = false;
@@ -291,6 +293,14 @@ export function createPaintRuntime(
     const decoded = decodePaintInput(value, hasObserver);
     if (!decoded) {
       const sender = inputGeneration(value);
+      // A stale client's malformed message is dropped like its valid ones, not fatal to the current connection.
+      if (inputSeq > 0 && sender !== undefined && sender !== generation) {
+        if (traceIngress) {
+          post({ type: 'ingress-warning', reason: 'wrong-generation', generation: sender, seq: 0 });
+        }
+        return;
+      }
+
       const message = sender === undefined ? 'Expected a v1 Paint protocol envelope.' : 'Invalid Paint protocol message.';
       rejectInput(message, sender);
       return;
@@ -328,6 +338,7 @@ export function createPaintRuntime(
       failure(new Error(message), false, undefined, true);
       return;
     }
+
     if (sender === undefined) {
       // Before init there is no generation to address. A worker error reaches the client waiting for ready.
       throw new Error(message);
@@ -340,6 +351,11 @@ export function createPaintRuntime(
     if (typeof output !== 'function') {
       throw new Error('Use receive() for a versioned Paint connection.');
     }
+
+    if (terminating) {
+      return;
+    }
+
     inputSeq++;
     dispatchInput(filterPaintSamples(command, reportDiscardedSamples), inputSeq);
   }
@@ -721,8 +737,12 @@ export function createPaintRuntime(
     close();
   }
 
-  /** Releases local resources after in-flight commands finish, including failed initialization. */
+  /**
+   * Releases local resources after in-flight commands finish, including failed initialization. Later in-process sends
+   * are ignored.
+   */
   function terminate() {
+    terminating = true;
     if (paintDebugEnabled) {
       cancelReplays();
     }
