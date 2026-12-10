@@ -203,7 +203,7 @@ export function createStorageService(
     if (command.action === 'open') {
       await transactions.run('import', (op) => openFolder(command.directory, op), requestId);
       scheduleDraw();
-      return;
+      return false; // The replacement transaction reports whether it committed.
     }
 
     const folder = requireStore().folder;
@@ -211,16 +211,19 @@ export function createStorageService(
       throw new Error('This storage cannot keep drawings in folders.');
     }
 
+    let updated: boolean;
     if (command.action === 'save') {
       await folder.save(command.directory);
       changed();
+      updated = true;
     } else if (command.action === 'unlink') {
-      await folder.unlink(liveTiles);
+      updated = await folder.unlink(liveTiles);
     } else {
-      await folder.access();
+      updated = await folder.access();
     }
 
     scheduleDraw();
+    return updated;
   }
 
   async function openFolder(directory: FileSystemDirectoryHandle, op: EditTransaction) {

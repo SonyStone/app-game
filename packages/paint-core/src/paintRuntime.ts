@@ -224,7 +224,7 @@ export function createPaintRuntime(
     receipts: (command) => receiptHashes?.enable(command.hash),
     'brush-resources': stroke.brushResources,
     'brush-command': stroke.brushCommand,
-    feature: changeFeature,
+    feature: async (command) => { await changeFeature(command); },
     'history-source': edit.setHistorySource,
     debug: viewport.setDebug,
     'adaptive-quality': stroke.setAdaptiveQuality,
@@ -253,7 +253,7 @@ export function createPaintRuntime(
     psd: io.psd,
     edit: edit.edit,
     import: io.open,
-    folder: storage.folder,
+    folder: async (command) => { await storage.folder(command); },
     recover: viewport.recover,
     dispose: disposeRuntime
   } satisfies QueuedHandlers;
@@ -542,6 +542,12 @@ export function createPaintRuntime(
           const { id, opacity } = operation.params;
           return edit.changeLayer({ type: 'layer', action: { type: 'update', id, patch: { opacity } } }, requestId);
         }
+        case documentOperations.maskOverlay.id:
+          viewport.setMaskOverlay({ type: 'mask-overlay', ...operation.params });
+          return { status: 'committed' };
+        case documentOperations.maskPaint.id:
+          viewport.setMaskPaint({ type: 'mask-paint', ...operation.params });
+          return { status: 'committed' };
         case documentOperations.blending.id:
           await edit.setBlending({ type: 'blending', ...operation.params }, requestId);
           return execution.committed
@@ -549,7 +555,12 @@ export function createPaintRuntime(
             : { status: 'noop', reason: 'The blending mode is unchanged.' };
         case documentOperations.selectionPixels.id:
           await selection.edit({ type: 'selection', ...operation.params }, requestId);
-          return { status: 'committed' };
+          return execution.committed
+            ? { status: 'committed' }
+            : {
+              status: 'noop',
+              reason: operation.params.action === 'copy' ? 'Copied selection to the clipboard.' : 'No document pixels changed.'
+            };
         case documentOperations.import.id:
           await transactions.run('import', (op) => io.importDrawing({ type: 'import', ...operation.params }, op), requestId);
           return { status: 'committed' };
@@ -567,17 +578,24 @@ export function createPaintRuntime(
           return execution.committed
             ? { status: 'committed' }
             : { status: 'noop', reason: 'The history source is unchanged.' };
-        case documentOperations.feature.id:
-          await changeFeature({ type: 'feature', ...operation.params });
-          return { status: 'committed' };
-        case documentOperations.folder.id:
-          await storage.folder({ type: 'folder', ...operation.params }, requestId);
-          return { status: 'committed' };
+        case documentOperations.feature.id: {
+          execution.committed = await changeFeature({ type: 'feature', ...operation.params });
+          return execution.committed
+            ? { status: 'committed' }
+            : { status: 'noop', reason: 'The feature settings are unchanged.' };
+        }
+        case documentOperations.folder.id: {
+          const changed = await storage.folder({ type: 'folder', ...operation.params }, requestId);
+          execution.committed ||= changed;
+          return execution.committed
+            ? { status: 'committed' }
+            : { status: 'noop', reason: 'The drawing folder is unchanged.' };
+        }
         case documentOperations.cancelStroke.id: {
           const active = !!transactions.current('stroke');
           await transactions.interrupt('cancel', undefined, requestId);
           return active
-            ? { status: 'rolled-back', reason: 'Stroke canceled.' }
+            ? { status: 'rolled-back', reason: 'Stroke canceled.', canceledModal: true }
             : { status: 'noop', reason: 'There is no stroke to cancel.' };
         }
       }
@@ -718,10 +736,16 @@ export function createPaintRuntime(
       throw new Error(`Document feature "${command.feature}" does not accept commands.`);
     }
 
+    const previous = featureData[feature.id];
+    const next = feature.apply(previous, command.command);
+    if (JSON.stringify(previous) === JSON.stringify(next)) {
+      return false;
+    }
+
     await transactions.interrupt('feature');
-    const next = feature.apply(featureData[feature.id], command.command);
     featureData = { ...featureData, [feature.id]: next };
     storage.changed();
+    return true;
   }
 
   async function disposeRuntime(command: Command<'dispose'>) {
