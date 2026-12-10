@@ -81,10 +81,8 @@ export function createBrushSettingsEditor(session: BrushSettingsOwners) {
   }>({ pending: undefined, error: '', edited: undefined }, { shallow: true });
   /** The pending edits as staged, this event's included; not reactive. */
   const staged = () => store.peek((s) => s.pending);
-  // Solid 2.0.0-rc.13 gives a lazy memo that first reads a store key no one tracks yet the key's staged value, not the
-  // published one; an eager memo tracking the key keeps every reader on the published value.
   /** The pending edits as published; reactive. */
-  const pending = createMemo(() => store.state.pending);
+  const pending = () => store.state.pending;
   const text = createMemo(
     () => {
       // The echo decides by the ledger, which a write keeping the brush's values changes without changing `live`.

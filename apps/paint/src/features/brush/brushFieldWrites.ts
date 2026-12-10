@@ -101,7 +101,7 @@ export function compareVersions(a: BrushVersion | undefined, b: BrushVersion | u
 export function createBrushFieldWrites() {
   let clock = 0;
   const presets = new Map<string, { latest: BrushVersion; fields: Map<BrushField, BrushVersion> }>();
-  const notices = createTransactionalStore({ revision: 0 });
+  const notices = createTransactionalStore({ revision: 0 }, { shallow: true });
 
   return {
     /** Changes with every write recorded and every preset forgotten; reactive. */
