@@ -25,7 +25,7 @@ export function createIoService(
   { document, post, transactions, allocateId }: RuntimeContext,
   { viewport, storage, edit, snapshot, replaceDrawing }: IoDependencies
 ) {
-  return { download, png, psd, open };
+  return { download, png, psd, open, importDrawing };
 
   async function download(command: Command<'download'>) {
     await transactions.interrupt('download');

@@ -1,9 +1,14 @@
+import { errorMessage } from '@app-game/solid-gpu/errors';
 import { attempt, createTaskQueue, unwrapResult } from './asyncResult';
 import { validatePaintModules, type DocumentObserver, type PaintModules } from './composition/contracts';
 import { restoreFeatureData } from './composition/documentFeature';
 import { paintDebugEnabled } from './paintDebugEnabled';
 import { createIntentCapture, isIntentProbe } from './intentLog/capture';
 import { replayPaintIntents, type IntentReplayHooks } from './intentLog/replay';
+import {
+  documentOperationDefinition, documentOperationSchema, documentOperations, type OperationSettlement
+} from './operations/documentOperations';
+import { modalEditPolicy } from './operations/modalPolicy';
 import {
   decodePaintInput, encodePaintOutput,
   type EditMilestone, type IngressWarning, type ObserverCommand, type PaintConnectionEvent, type PaintEvent, type PaintOutputEnvelope,
@@ -59,6 +64,8 @@ export function createPaintRuntime(
   const replays = new Set<AbortController>();
   let disposing = false;
   let nextStrokeIdle = 0;
+  /** The queue runs one correlated command at a time, possibly interrupting an unrelated stroke or preview. */
+  let activeOperation: { requestId: string; committed: boolean } | undefined;
   const allocateId = intentReplay?.allocateId ?? (() => {
     const id = crypto.randomUUID();
     intentCapture?.allocateId(id);
@@ -96,6 +103,11 @@ export function createPaintRuntime(
     revision: () => document.revision,
     captureHash: receiptHashes?.capture,
     lifecycle,
+    onComplete(receipt) {
+      if (activeOperation && receipt.status === 'committed' && receipt.requestId === activeOperation.requestId) {
+        activeOperation.committed = true;
+      }
+    },
     post: (receipt) => post({ type: 'receipt', receipt })
   });
   const context: RuntimeContext = {
@@ -226,7 +238,7 @@ export function createPaintRuntime(
     undo: edit.undoRedo,
     redo: edit.undoRedo,
     layer: edit.layer,
-    operation: edit.operate,
+    operation: operate,
     selection: selection.edit,
     checkpoint: storage.checkpoint,
     save: storage.saveCommand,
@@ -463,6 +475,95 @@ export function createPaintRuntime(
     }
 
     observer.receive(command as ObserverCommand);
+  }
+
+  /** Awaits the same runtime services used by pre-operation tapes and replies after state publication. */
+  async function operate({ operation: input, requestId }: Command<'operation'>) {
+    const execution = { requestId, committed: false };
+    activeOperation = execution;
+    function reply(value: OperationSettlement) {
+      post({ type: 'operated', requestId, result: { ok: true, value } });
+    }
+
+    try {
+      reply(await run());
+    } catch (cause) {
+      reply(execution.committed
+        ? { status: 'committed' }
+        : { status: 'rolled-back', reason: errorMessage(cause) });
+      throw cause;
+    } finally {
+      activeOperation = undefined;
+    }
+
+    async function run(): Promise<OperationSettlement> {
+      const parsed = documentOperationSchema.safeParse(input);
+      if (!parsed.success) {
+        return { status: 'refused', code: 'invalid-params', reason: parsed.error.issues[0]?.message ?? 'Invalid parameters.' };
+      }
+
+      const operation = parsed.data;
+      const modal = modalEditPolicy(documentOperationDefinition(operation), new Set([transactions.modal]));
+      if (modal.action === 'cancel') {
+        await transactions.interrupt('undo', undefined, requestId);
+        return { status: 'rolled-back', reason: modal.reason, canceledModal: true };
+      }
+
+      if (modal.action === 'refuse') {
+        return { status: 'refused', code: 'modal', reason: modal.reason };
+      }
+
+      switch (operation.id) {
+        case documentOperations.undo.id:
+          return edit.changeHistory('undo', requestId);
+        case documentOperations.redo.id:
+          return edit.changeHistory('redo', requestId);
+        case documentOperations.layer.id:
+          return edit.changeLayer({ type: 'layer', action: operation.params }, requestId);
+        case documentOperations.opacity.id: {
+          const { id, opacity } = operation.params;
+          return edit.changeLayer({ type: 'layer', action: { type: 'update', id, patch: { opacity } } }, requestId);
+        }
+        case documentOperations.blending.id:
+          await edit.setBlending({ type: 'blending', ...operation.params }, requestId);
+          return execution.committed
+            ? { status: 'committed' }
+            : { status: 'noop', reason: 'The blending mode is unchanged.' };
+        case documentOperations.selectionPixels.id:
+          await selection.edit({ type: 'selection', ...operation.params }, requestId);
+          return { status: 'committed' };
+        case documentOperations.import.id:
+          await transactions.run('import', (op) => io.importDrawing({ type: 'import', ...operation.params }, op), requestId);
+          return { status: 'committed' };
+        case documentOperations.download.id:
+          await io.download({ type: 'download' });
+          return { status: 'committed' };
+        case documentOperations.png.id:
+          await io.png({ type: 'png', ...operation.params });
+          return { status: 'committed' };
+        case documentOperations.psd.id:
+          await io.psd({ type: 'psd', ...operation.params });
+          return { status: 'committed' };
+        case documentOperations.historySource.id:
+          await edit.setHistorySource({ type: 'history-source', id: operation.params.id }, requestId);
+          return execution.committed
+            ? { status: 'committed' }
+            : { status: 'noop', reason: 'The history source is unchanged.' };
+        case documentOperations.feature.id:
+          await changeFeature({ type: 'feature', ...operation.params });
+          return { status: 'committed' };
+        case documentOperations.folder.id:
+          await storage.folder({ type: 'folder', ...operation.params }, requestId);
+          return { status: 'committed' };
+        case documentOperations.cancelStroke.id: {
+          const active = !!transactions.current('stroke');
+          await transactions.interrupt('cancel', undefined, requestId);
+          return active
+            ? { status: 'rolled-back', reason: 'Stroke canceled.' }
+            : { status: 'noop', reason: 'There is no stroke to cancel.' };
+        }
+      }
+    }
   }
 
   async function init(command: Command<'init'>) {

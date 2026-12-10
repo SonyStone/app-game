@@ -90,6 +90,15 @@ it('settles document operations against real previews, history, targets and rece
     requestId: 'post-commit-error', status: 'committed', revision: document.revision
   }));
   expect(document.activeNode.opacity).toBe(0.5);
+  const redo = { id: 'history.redo' } as const;
+  expect(await operate('undo-opacity', undo)).toEqual({ status: 'committed' });
+  expect(document.activeNode.opacity).toBe(1);
+  expect(await operate('redo-opacity', redo)).toEqual({ status: 'committed' });
+  expect(document.activeNode.opacity).toBe(0.5);
+  expect(await operate('empty-redo', redo)).toEqual({ status: 'noop', reason: 'Nothing to redo.' });
+  expect(receiptsFrom(events)).toContainEqual(expect.objectContaining({
+    requestId: 'redo-opacity', status: 'committed', revision: document.revision
+  }));
   expect(receiptsFrom(events).filter(({ requestId }) =>
     ['blocked', 'same', 'invalid-params', 'delete', 'duplicate', 'select'].includes(requestId ?? '')
   )).toEqual([]);
@@ -490,11 +499,10 @@ it('amends an interactive edit into one undo step, replies to requests and refus
   runtime.send(shade.command(20, 'b'));
   runtime.send(shade.command(30, 'c'));
   await waitFor(() => replies().length === 3);
-  expect(replies()).toEqual([
-    { type: 'edited', requestId: 'a', result: { ok: true, value: { alpha: 10 } } },
-    { type: 'edited', requestId: 'b', result: { ok: true, value: { alpha: 20 } } },
-    { type: 'edited', requestId: 'c', result: { ok: true, value: { alpha: 30 } } }
-  ]);
+  expect(replies()).toEqual(['a', 'b', 'c'].map((requestId, index) => ({
+    type: 'edited', requestId, result: { ok: true, value: { alpha: (index + 1) * 10 } },
+    settlement: { status: 'committed' }
+  })));
   expect(await alphaAt()).toBe(30);
   expect(document.state().historyStates).toHaveLength(2);
   await waitFor(() => receipts().length === 3);
@@ -714,7 +722,10 @@ it('correlates a tile preview with a queued Copy rollback before publishing its 
   runtime.send({ ...preview.command('tile', 'stale-preview'), previewOpId });
   await waitFor(() => events.some((event) => event.type === 'edited' && event.requestId === 'stale-preview'));
   const stale = events.find((event) => event.type === 'edited' && event.requestId === 'stale-preview');
-  expect(stale).toEqual({ type: 'edited', requestId: 'stale-preview', result: { ok: true, value: undefined } });
+  expect(stale).toEqual({
+    type: 'edited', requestId: 'stale-preview', result: { ok: true, value: undefined },
+    settlement: { status: 'noop', reason: 'The edit changed nothing.' }
+  });
   await stop(paint);
 });
 

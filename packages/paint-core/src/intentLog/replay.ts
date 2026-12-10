@@ -3,6 +3,7 @@ import type { PaintModules, PaintStorage } from '../composition/contracts';
 import type { DebugProbe, DebugProbeReply, LayerTileHashes, PixelReadout, PixelRect } from '../debugProtocol';
 import type { DocumentHistory } from '../document';
 import { readPaintFile } from '../paintFile';
+import { canRecordOperation } from '../operations/documentOperations';
 import { createPaintRuntime } from '../paintRuntime';
 import { encodePaintInput, type PaintConnectionEvent, type PaintRuntimeCommand } from '../protocol';
 import { validInput } from '../protocol/validate';
@@ -74,6 +75,7 @@ export async function replayPaintIntents(
     const command = await decoder.decode(entry.message);
     if (!validInput(command, (type) => modules.observers?.some(({ id }) => id === type) ?? false) ||
         command.type === 'init' || command.type === 'dispose' || command.type === 'folder' ||
+        (command.type === 'operation' && !canRecordOperation(command.operation)) ||
         (command.type === 'debug-probe' && isIntentProbe(command.probe.kind))) {
       throw new Error(`Invalid Paint intent input ${entry.seq}.`);
     }
