@@ -1,0 +1,9 @@
+{
+  "name": "@app-game/vite-plugin-paint-recordings",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

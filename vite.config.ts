@@ -10,7 +10,7 @@ import topLevelAwait from 'vite-plugin-top-level-await';
 import wasm from 'vite-plugin-wasm';
 import { choicesBridge } from './apps/paint-lab/choicesBridge';
 import { layoutsBridge } from './apps/paint-lab/layoutsBridge';
-import { recordingBridge } from './apps/paint/recordingBridge';
+import { recordingBridge } from './packages/vite-plugin-paint-recordings/src';
 import { workspaceUpdates } from './apps/web/workspaceUpdates';
 import vitePluginArraybuffer from './packages/vite-plugin-arraybuffer/src/main';
 import { vitePluginMarkdown } from './packages/vite-plugin-markdown/src';

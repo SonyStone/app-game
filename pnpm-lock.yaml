@@ -2749,6 +2749,8 @@ importers:
         specifier: ^0.3.1
         version: 0.3.1
 
+  packages/vite-plugin-paint-recordings: {}
+
   packages/wasm-rust-pages:
     dependencies:
       '@app-game/app-router':
