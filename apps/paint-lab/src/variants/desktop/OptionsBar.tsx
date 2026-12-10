@@ -76,7 +76,7 @@ const toolNames = {
  */
 function BrushOptions(props: { session: PaintSession; onPresets: (anchor: HTMLElement) => void }) {
   const { session } = props;
-  const { current: brush, tools, library, mixer, quickShape } = session.brush;
+  const { current: brush, brushTools: tools, library, mixer, quickShape } = session.tools;
   const { engine } = session.document;
   const update = (patch: Partial<ReturnType<typeof tools.brush>>) => session.commands.operators.dispatch('brush.update', patch);
   const round = () => brush().engine === undefined;
@@ -101,7 +101,7 @@ function BrushOptions(props: { session: PaintSession; onPresets: (anchor: HTMLEl
       >
         <span
           class={styles.presetDot}
-          style={{ background: session.brush.tool() === 'eraser' ? 'var(--ink)' : brush().color }}
+          style={{ background: session.tools.tool() === 'eraser' ? 'var(--ink)' : brush().color }}
         />
         <span class={styles.presetName}>{presetName()}</span>
         <SketchIcon name="down" size={12} />
@@ -230,7 +230,7 @@ function BrushOptions(props: { session: PaintSession; onPresets: (anchor: HTMLEl
         disabled={!quickShape.settings().enabled}
         onChange={(delay) => props.session.commands.operators.dispatch('quickShape.configure', { delay })}
       />
-      <Show when={session.brush.tool() === 'eraser'}>
+      <Show when={session.tools.tool() === 'eraser'}>
         <Divider />
         <Toggle
           label="Erase with brush"
@@ -240,7 +240,7 @@ function BrushOptions(props: { session: PaintSession; onPresets: (anchor: HTMLEl
           onToggle={() => props.session.commands.operators.dispatch('tool.setEraserMode', { mode: tools.eraserMode() === 'clear' ? 'preset' : 'clear' })}
         />
       </Show>
-      <Show when={session.brush.tool() === 'brush' && mixer.available()}>
+      <Show when={session.tools.tool() === 'brush' && mixer.available()}>
         <Divider />
         <Group label="Mixer Brush" caption="Mixer">
           <TextButton
@@ -353,7 +353,7 @@ function SelectionOptions(props: { session: PaintSession; onFeather: () => void 
 
 /** The fill: tolerance, growth, gap closing, opacity, what it samples and anti-aliasing. */
 function FillOptions(props: { session: PaintSession }) {
-  const { fill } = props.session.brush;
+  const { fill } = props.session.tools;
   const settings = () => fill.settings();
 
   return (
@@ -419,7 +419,7 @@ function FillOptions(props: { session: PaintSession }) {
 
 /** The gradient: its colors, shape, repeat and opacity. */
 function GradientOptions(props: { session: PaintSession }) {
-  const { gradient } = props.session.brush;
+  const { gradient } = props.session.tools;
   const settings = () => gradient.settings();
   const colors = () => presetOf(settings());
 
@@ -574,7 +574,7 @@ function LocalUndoOptions(props: { session: PaintSession }) {
 
 /** The eyedropper: what it samples and how many pixels it averages. */
 function PickerOptions(props: { session: PaintSession }) {
-  const { colorPicker } = props.session.brush;
+  const { colorPicker } = props.session.tools;
   const settings = colorPicker.settings;
 
   return (

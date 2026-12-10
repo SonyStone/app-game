@@ -39,7 +39,7 @@ export function createCommandRunner(options: {
   };
 }) {
   const { session, ui } = options;
-  const { tools, mixer } = session.brush;
+  const { brushTools: tools, mixer } = session.tools;
   const { engine, symmetry, viewOptions } = session.document;
   const { selection, camera } = session.canvas;
   const { operators } = session.commands;
@@ -188,7 +188,7 @@ export function createCommandRunner(options: {
           return runOperation('quickShape.configure', { enabled: true, delay: intent.delay }, done, refuse);
         }
 
-        const enabled = intent.enabled ?? !latest(session.brush.quickShape.settings).enabled;
+        const enabled = intent.enabled ?? !latest(session.tools.quickShape.settings).enabled;
         return runOperation('quickShape.configure', { enabled },
           () => done(enabled ? 'QuickShape on · hold the pen at the end of a stroke' : 'QuickShape off'), refuse);
       }
@@ -378,7 +378,7 @@ export function createCommandRunner(options: {
     }
 
     return runOperation('symmetry.configure', { ...current, ...center, mode, ...(segments === undefined ? {} : { segments }) },
-      () => mode !== 'off' && !latest(session.brush.supportsSymmetry)
+      () => mode !== 'off' && !latest(session.tools.supportsSymmetry)
         ? done(`${describeIntent({ type: 'symmetry', mode, segments }, options.context())} · not for this brush`)
         : done(), refuse);
   }
@@ -427,7 +427,7 @@ export function createCommandRunner(options: {
  */
 export function createPaletteContext(session: PaintSession, playground: boolean) {
   const { engine } = session.document;
-  const { library, mixer } = session.brush;
+  const { library, mixer } = session.tools;
   return createMemo((): PaletteContext => {
     const { layers, activeId } = engine.state();
     return {

@@ -56,7 +56,7 @@ export function PaintStage(props: {
   const session = untrack(() => props.session);
   const input = session.canvas.input(untrack(() => props.input));
   const { engine, images } = session.document;
-  const { mixer, colorPicker, tool } = session.brush;
+  const { mixer, colorPicker, tool } = session.tools;
 
   return (
     <main
@@ -75,7 +75,7 @@ export function PaintStage(props: {
               tool() === 'lasso' ||
               tool() === 'fill' ||
               tool() === 'gradient' ||
-              (tool() === 'local-undo' && !session.brush.masksWithBrush())
+              (tool() === 'local-undo' && !session.tools.masksWithBrush())
             }
             ref={session.host.setCanvas}
           />
@@ -102,7 +102,7 @@ export function StageGuides(props: { session: PaintSession }) {
         symmetry={props.session.document.symmetry.symmetry()}
         camera={props.session.canvas.camera.camera()}
         size={props.session.host.size()}
-        active={props.session.brush.supportsSymmetry()}
+        active={props.session.tools.supportsSymmetry()}
       />
     </>
   );
@@ -121,14 +121,14 @@ export function StageOverlays(props: {
   const session = untrack(() => props.session);
   const { camera, transform, selection, localUndo } = session.canvas;
   const { size } = session.host;
-  const { current: brush, colorPicker, gradient, mixer, quickShape } = session.brush;
+  const { current: brush, colorPicker, gradient, mixer, quickShape } = session.tools;
   const toScreen = (point: { x: number; y: number }) => worldToScreen(point, camera.camera(), size());
   const toDocument = (point: { x: number; y: number }) => screenToWorld(point, camera.current(), size());
   const dispatch = (id: string, params?: unknown) => session.commands.operators.dispatch(id, params, { source: 'session' });
 
   return (
     <>
-      <Show when={session.brush.brushAdjust.anchor()}>
+      <Show when={session.tools.brushAdjust.anchor()}>
         {(anchor) => (
           <BrushAdjustHud
             anchor={anchor()}
@@ -165,7 +165,7 @@ export function StageOverlays(props: {
         when={
           (props.cursor ?? true) &&
           session.document.ready() &&
-          session.brush.paintsWithBrush() &&
+          session.tools.paintsWithBrush() &&
           !transform.active() &&
           !colorPicker.preview() &&
           session.canvas.cursor()
@@ -173,7 +173,7 @@ export function StageOverlays(props: {
       >
         {(point) => <BrushCursor point={point()} size={session.canvas.cursorSize()} square={session.canvas.blockCursor()} />}
       </Show>
-      <Show when={(props.cursor ?? true) && session.document.ready() && session.brush.masksWithBrush() && session.canvas.cursor()}>
+      <Show when={(props.cursor ?? true) && session.document.ready() && session.tools.masksWithBrush() && session.canvas.cursor()}>
         {(point) => (
           <BrushCursor
             point={point()}
@@ -182,7 +182,7 @@ export function StageOverlays(props: {
           />
         )}
       </Show>
-      <Show when={session.brush.tool() === 'local-undo'}>
+      <Show when={session.tools.tool() === 'local-undo'}>
         <LocalUndoOverlay
           outline={localUndo.shown()?.outline}
           gesture={localUndo.gesture()}

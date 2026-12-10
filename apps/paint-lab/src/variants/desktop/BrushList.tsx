@@ -11,7 +11,7 @@ import styles from './panels.module.css';
  * the Brushes panel and by the options bar's preset picker, which closes once a preset is chosen (`onChosen`).
  */
 export function BrushList(props: { session: PaintSession; onImport: () => void; onChosen?: () => void }) {
-  const { library, tools, recentPresets, uploads } = props.session.brush;
+  const { library, brushTools: tools, recentPresets, uploads } = props.session.tools;
   const sets = () => brushSets(library.presets(), [tools.preset(), ...recentPresets.recent(11)]);
   // Opens on the set holding the preset in use, then stays where the user browses.
   const [chosen, setChosen] = createSignal<BrushSet['id']>(untrack(() => setOf(sets(), tools.preset())));
@@ -38,7 +38,7 @@ export function BrushList(props: { session: PaintSession; onImport: () => void; 
               disabled={!props.session.document.ready() || uploads.busy()}
               title={preset().name}
               onClick={() => {
-                props.session.brush.usePreset(preset().id);
+                props.session.tools.usePreset(preset().id);
                 props.onChosen?.();
               }}
             >

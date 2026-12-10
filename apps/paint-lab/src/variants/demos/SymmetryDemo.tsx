@@ -11,7 +11,7 @@ export function SymmetryDemo(props: PaintVariantProps) {
   const session = createPaintSession({ storageName: 'paint-demo-symmetry' });
   const { symmetry } = session.document;
   const { camera } = session.canvas;
-  const { tools, current: brush } = session.brush;
+  const { brushTools: tools, current: brush } = session.tools;
   const { reset } = createDemoStart(session, {
     features: { symmetry: { ...defaultPaintSymmetry(), mode: 'radial', segments: 6 } }
   });
@@ -33,7 +33,7 @@ export function SymmetryDemo(props: PaintVariantProps) {
       <SymmetryPanel
         symmetry={symmetry.symmetry()}
         disabled={!session.document.canUpdateSymmetry()}
-        inactive={!session.brush.supportsSymmetry()}
+        inactive={!session.tools.supportsSymmetry()}
         viewCenter={camera.camera()}
         onChange={(settings) => session.commands.operators.dispatch('symmetry.configure', settings)}
       />

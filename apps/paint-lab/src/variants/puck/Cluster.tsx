@@ -36,7 +36,7 @@ export function Cluster(props: {
   onOpenAbr: () => void;
 }) {
   const { session } = props;
-  const { tools, current: brush } = session.brush;
+  const { brushTools: tools, current: brush } = session.tools;
   const { camera } = session.canvas;
   const { engine } = session.document;
   /** A capsule or a size or opacity pill is being dragged, and which. */
@@ -60,7 +60,7 @@ export function Cluster(props: {
   });
 
   const center = () => props.layout.center;
-  const brushTool = () => session.brush.paintsWithBrush() && !session.canvas.transform.active();
+  const brushTool = () => session.tools.paintsWithBrush() && !session.canvas.transform.active();
   const finishSizing = () => {
     setSizing(undefined);
     props.summon.done();
@@ -160,7 +160,7 @@ export function Cluster(props: {
           done={props.summon.done}
         />
         <ColorCard
-          recentColors={session.brush.recentColors}
+          recentColors={session.tools.recentColors}
           box={props.layout.boxes.color}
           color={brush().color}
           background={brush().backgroundColor ?? '#ffffff'}
@@ -255,7 +255,7 @@ const opacitySetting = percentSetting('Opacity', 1);
 function ToolsPill(props: { session: PaintSession; box: Box; showKeys: boolean; summon: Summon }) {
   const { session } = props;
   const active = (id: ToolId) =>
-    id === 'transform' ? session.canvas.transform.active() : !session.canvas.transform.active() && session.brush.tool() === id;
+    id === 'transform' ? session.canvas.transform.active() : !session.canvas.transform.active() && session.tools.tool() === id;
   const unavailable = (id: ToolId) => (id === 'fill' || id === 'gradient') && !session.canvas.selection.selected();
   const choose = (id: ToolId) => {
     if (id === 'transform') {
@@ -263,7 +263,7 @@ function ToolsPill(props: { session: PaintSession; box: Box; showKeys: boolean; 
     } else if (id === 'local-undo') {
       session.canvas.chooseLocalUndo();
     } else {
-      session.brush.chooseTool(id);
+      session.tools.chooseTool(id);
     }
 
     props.summon.done();
@@ -385,10 +385,10 @@ function ViewPill(props: { session: PaintSession; box: Box; center: Point; view:
  * color at the brush's opacity and hardness (an outline for the eraser), with the value beneath.
  */
 function BrushPreview(props: { session: PaintSession; kind: 'size' | 'opacity' }) {
-  const { current: brush } = props.session.brush;
+  const { current: brush } = props.session.tools;
   const { camera } = props.session.canvas;
   const diameter = () => Math.min(2400, Math.max(3, brush().size * camera.camera().zoom));
-  const erasing = () => props.session.brush.tool() === 'eraser';
+  const erasing = () => props.session.tools.tool() === 'eraser';
   const hardness = () => (brush().engine === undefined ? brush().hardness * 100 : 100);
   const label = () =>
     props.kind === 'size' ? `${formatValue(brush().size)} px` : `${Math.round(brush().opacity * 100)}% opacity`;

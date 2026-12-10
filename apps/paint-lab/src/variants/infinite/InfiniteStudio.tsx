@@ -60,7 +60,7 @@ import { formatSize } from '@app-game/paint/shared/numbers';
 export function InfiniteStudio(props: PaintVariantProps) {
   const [popup, setPopup] = createSignal<OpenPopup>();
   const session = createPaintSession({ panel: () => popup()?.id });
-  const { tools, current: brush, tool, colorPicker, presets, mixer } = session.brush;
+  const { brushTools: tools, current: brush, tool, colorPicker, presets, mixer } = session.tools;
   const { engine, ready } = session.document;
   const { camera, selection, transform } = session.canvas;
 
@@ -200,7 +200,7 @@ export function InfiniteStudio(props: PaintVariantProps) {
 
   const mode = (): ToolbarMode | undefined =>
     transform.active() ? undefined : tool() === 'brush' ? 'brush' : tool() === 'eraser' ? 'eraser' : undefined;
-  const adjustable = () => session.brush.paintsWithBrush() && !transform.active() && session.brush.canChangeBrush();
+  const adjustable = () => session.tools.paintsWithBrush() && !transform.active() && session.tools.canChangeBrush();
   const maxSize = () => maxBrushSize(brush());
 
   const [opacityTarget, setOpacityTarget] = createStoredSignal<OpacityTarget>(
@@ -414,11 +414,11 @@ export function InfiniteStudio(props: PaintVariantProps) {
                 onMode={(slot) => {
                   setPopup(undefined);
                   if (slot !== 'blend') {
-                    session.brush.chooseTool(slot);
+                    session.tools.chooseTool(slot);
                   }
                 }}
                 onBrushes={(slot, anchor) => {
-                  void session.brush.library.loadAll();
+                  void session.tools.library.loadAll();
                   togglePopup(slot === 'eraser' ? 'eraser' : 'brushes', anchor);
                 }}
                 sizeFraction={geometricFraction(brush().size, minBrushSize, maxSize())}
@@ -563,14 +563,14 @@ export function InfiniteStudio(props: PaintVariantProps) {
                   </Match>
                   <Match when={open.id === 'brushes' || open.id === 'eraser'}>
                     <BrushSelector
-                      presets={session.brush.library.presets()}
-                      resources={session.brush.library.resources}
-                      recent={session.brush.recentPresets.recent(12)}
+                      presets={session.tools.library.presets()}
+                      resources={session.tools.library.resources}
+                      recent={session.tools.recentPresets.recent(12)}
                       preset={open.id === 'eraser' && tools.eraserMode() === 'clear' ? '' : tools.preset()}
-                      disabled={!ready() || session.brush.uploads.busy()}
+                      disabled={!ready() || session.tools.uploads.busy()}
                       favorites={favorites.favorites()}
                       onFavorite={favorites.toggle}
-                      onChoose={(id) => void session.brush.choosePreset(id, open.id === 'eraser' ? 'eraser' : 'brush')}
+                      onChoose={(id) => void session.tools.choosePreset(id, open.id === 'eraser' ? 'eraser' : 'brush')}
                       onImport={openAbrViewer}
                     />
                   </Match>
@@ -593,11 +593,11 @@ export function InfiniteStudio(props: PaintVariantProps) {
                     <BrushSizePopup
                       brush={brush()}
                       resources={async () => {
-                        const preset = session.brush.library.find(tools.preset());
+                        const preset = session.tools.library.find(tools.preset());
                         if (!preset) {
                           return [];
                         }
-                        const result = await session.brush.library.resources(preset);
+                        const result = await session.tools.library.resources(preset);
                         if (result.isErr()) {
                           throw result.error;
                         }
@@ -611,11 +611,11 @@ export function InfiniteStudio(props: PaintVariantProps) {
                     <BrushOpacityPopup
                       brush={brush()}
                       resources={async () => {
-                        const preset = session.brush.library.find(tools.preset());
+                        const preset = session.tools.library.find(tools.preset());
                         if (!preset) {
                           return [];
                         }
-                        const result = await session.brush.library.resources(preset);
+                        const result = await session.tools.library.resources(preset);
                         if (result.isErr()) {
                           throw result.error;
                         }

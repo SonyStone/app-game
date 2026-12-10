@@ -56,7 +56,7 @@ export function ProcreateStudio(props: PaintVariantProps) {
   const session = createPaintSession({ panel: () => popover()?.id });
   const {
     library,
-    tools,
+    brushTools: tools,
     current: brush,
     tool,
     mixer,
@@ -67,12 +67,12 @@ export function ProcreateStudio(props: PaintVariantProps) {
     recentPresets,
     chooseTool,
     choosePreset
-  } = session.brush;
+  } = session.tools;
   const { engine, ready, symmetry } = session.document;
   const { selection, camera, transform } = session.canvas;
   const { fullscreen } = session.host;
   const { operators } = session.commands;
-  const { recentColors } = session.brush;
+  const { recentColors } = session.tools;
   const [colorMode, setColorMode] = createSignal<ColorMode>('disc');
   const [sidebar, setSidebar] = createInterfaceSide();
   /** The interface is hidden by a four-finger tap, leaving the canvas alone, as Procreate's full-screen mode does. */
@@ -140,7 +140,7 @@ export function ProcreateStudio(props: PaintVariantProps) {
    */
   function toggleSelection() {
     setPopover(undefined);
-    chooseTool(session.brush.selectionTool() ? tools.slot() : 'lasso');
+    chooseTool(session.tools.selectionTool() ? tools.slot() : 'lasso');
   }
 
   /**
@@ -182,7 +182,7 @@ export function ProcreateStudio(props: PaintVariantProps) {
   }
 
   /** Brush size and opacity can change: a painting tool is active and no stroke or upload is running. */
-  const adjustable = () => session.brush.paintsWithBrush() && !transform.active() && session.brush.canChangeBrush();
+  const adjustable = () => session.tools.paintsWithBrush() && !transform.active() && session.tools.canChangeBrush();
   const maxSize = () => maxBrushSize(brush());
 
   return (
@@ -244,7 +244,7 @@ export function ProcreateStudio(props: PaintVariantProps) {
               <BarButton
                 label="Selection"
                 icon="selection"
-                active={session.brush.selectionTool() !== undefined && !transform.active()}
+                active={session.tools.selectionTool() !== undefined && !transform.active()}
                 onClick={toggleSelection}
               />
               <BarButton label="Transform" icon="transform" active={transform.active()}
@@ -361,7 +361,7 @@ export function ProcreateStudio(props: PaintVariantProps) {
               </div>
             </div>
           </Errored>
-          <Show when={session.brush.selectionTool() && !transform.active()}>
+          <Show when={session.tools.selectionTool() && !transform.active()}>
             <SelectionToolbar
               tool={selection.tool()}
               onTool={(tool) => session.commands.operators.dispatch('selection.setTool', { tool })}
@@ -447,7 +447,7 @@ export function ProcreateStudio(props: PaintVariantProps) {
                         setPopover(undefined);
                         session.commands.operators.dispatch('window.open', { id: 'pen' });
                       }}
-                      quickShape={session.brush.quickShape.settings()}
+                      quickShape={session.tools.quickShape.settings()}
                       onQuickShape={(patch) => session.commands.operators.dispatch('quickShape.configure', patch)}
                     />
                   </Match>

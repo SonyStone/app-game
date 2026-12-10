@@ -28,7 +28,7 @@ it('updates pen hover before recording and records rejected palms before touch-c
   const { session, dispose } = createRoot((dispose) => ({ session: createPaintSession(), dispose }));
   try {
     session.host.setEditor(document.body);
-    await session.brush.loaded;
+    await session.tools.loaded;
     flush();
     session.host.recorder.start();
     flush();

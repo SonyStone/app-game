@@ -41,7 +41,7 @@ export function BrushEditorDemo(props: PaintVariantProps) {
   const session = createPaintSession({ storageName: 'paint-demo-brush-editor' });
   const { camera } = session.canvas;
   const { engine, ready } = session.document;
-  const { tools, current: brush, library, uploads, presets, colorPicker } = session.brush;
+  const { brushTools: tools, current: brush, library, uploads, presets, colorPicker } = session.tools;
   createDemoStart(session, {});
   void addGrainSample(library).catch((cause) => {
     session.host.setError(brushError('invalid-preset', 'Could not load the grain sample: ' + String(cause), cause));
@@ -65,7 +65,7 @@ export function BrushEditorDemo(props: PaintVariantProps) {
   });
   // The preset's id alone: the tool state it is read from changes with every edit, which must keep the baseline.
   const preset = createMemo(() => tools.preset());
-  const editor = session.brush.settings;
+  const editor = session.tools.settings;
   const studioSession = { tools, brush, library, pressureCalibration: session.host.pressureCalibration, penPressure: session.host.penPressure };
   const { view, editError, update: updateEditor } = editor;
   // What Cancel changes returns to: the brush when the panel opens and whenever another preset is chosen.
@@ -150,7 +150,7 @@ export function BrushEditorDemo(props: PaintVariantProps) {
               brush={brush()}
               disabled={!ready() || uploads.busy()}
               onChange={(patch) => session.commands.operators.dispatch('brush.update', patch)}
-              onSelect={(id) => void session.brush.choosePreset(id)}
+              onSelect={(id) => void session.tools.choosePreset(id)}
               onReset={(id) => session.commands.operators.dispatch('brush.managePreset', { action: 'reset', id })}
               onSave={() => session.commands.operators.dispatch('brush.managePreset', { action: 'save' })}
               onSaveAs={(name, groups) => session.commands.operators.dispatch('brush.managePreset', { action: 'save-as', name, groups })}

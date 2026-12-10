@@ -22,7 +22,7 @@ import { percentSetting, sizeSetting, type NumberSetting } from './values';
  * the ABR viewer to import brushes.
  */
 export function BrushLibrary(props: { session: PaintSession; box: Box; done: () => void; onOpenAbr: () => void }) {
-  const { library, tools, recentPresets } = props.session.brush;
+  const { library, brushTools: tools, recentPresets } = props.session.tools;
   const [chosen, setChosen] = createSignal<SetId>('recent');
   const sets = () => {
     const presets = library.presets();
@@ -37,7 +37,7 @@ export function BrushLibrary(props: { session: PaintSession; box: Box; done: () 
       .filter((set) => set.presets.length > 0);
   };
   const shown = () => sets().find((set) => set.id === chosen()) ?? sets()[0];
-  const disabled = () => !props.session.brush.canChangeBrush() || props.session.brush.uploads.busy();
+  const disabled = () => !props.session.tools.canChangeBrush() || props.session.tools.uploads.busy();
   // The list scrolls by dragging and picks a preset on a tap.
   const brushPress = scrollingList({
     selector: '[data-preset]',
@@ -143,11 +143,11 @@ export function ToolCard(props: {
   onPreview: (kind: 'size' | 'opacity' | undefined) => void;
 }) {
   const { session } = props;
-  const { tools, fill, gradient } = session.brush;
+  const { brushTools: tools, fill, gradient } = session.tools;
   const { selection, transform, localUndo } = session.canvas;
-  const kind = () => (transform.active() ? 'transform' : session.brush.tool());
+  const kind = () => (transform.active() ? 'transform' : session.tools.tool());
   const heading = () => headings[kind()];
-  const presetName = () => session.brush.library.find(tools.preset())?.name;
+  const presetName = () => session.tools.library.find(tools.preset())?.name;
 
   return (
     <section class={[css.card, styles.studio]} style={placed(props.box)}>
@@ -156,7 +156,7 @@ export function ToolCard(props: {
           <SketchIcon name={heading().icon} size={18} />
         </span>
         <h3>{heading().title}</h3>
-        <Show when={session.brush.paintsWithBrush() && !transform.active()}>
+        <Show when={session.tools.paintsWithBrush() && !transform.active()}>
           <small>{presetName()}</small>
         </Show>
       </header>
@@ -296,7 +296,7 @@ export function ToolCard(props: {
  * QuickShape with its hold time, which apply to every brush.
  */
 function BrushSettings(props: { session: PaintSession; onPreview: (kind: 'size' | 'opacity' | undefined) => void }) {
-  const { tools, current: brush, quickShape } = props.session.brush;
+  const { brushTools: tools, current: brush, quickShape } = props.session.tools;
   const round = () => brush().engine === undefined;
   const update = (patch: Partial<Brush>) => props.session.commands.operators.dispatch('brush.update', patch);
   const updateStroke = (patch: Partial<StrokeSettings>) =>
@@ -304,7 +304,7 @@ function BrushSettings(props: { session: PaintSession; onPreview: (kind: 'size' 
 
   return (
     <>
-      <Show when={props.session.brush.tool() === 'eraser'}>
+      <Show when={props.session.tools.tool() === 'eraser'}>
         <Segmented
           label="Erase with"
           options={[
@@ -409,7 +409,7 @@ function SelectionSettings(props: { session: PaintSession; done: () => void }) {
 /** The selection's commands as a grid; each one finishes. */
 function SelectionCommands(props: { session: PaintSession; done: () => void }) {
   const { selection } = props.session.canvas;
-  const { gradient } = props.session.brush;
+  const { gradient } = props.session.tools;
   const unavailable = () => !props.session.document.ready() || selection.busy() || selection.drawing();
   const commands = (): {
     label: string;

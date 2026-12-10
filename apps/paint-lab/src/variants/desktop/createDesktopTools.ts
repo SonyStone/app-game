@@ -11,7 +11,7 @@ import type { ViewMode } from './viewDrag';
  * once the selection exists. Must be created within a Solid owner.
  */
 export function createDesktopTools(session: PaintSession) {
-  const { tool, colorPicker } = session.brush;
+  const { tool, colorPicker } = session.tools;
   const { transform, selection } = session.canvas;
   const [viewMode, setViewMode] = createSignal<ViewMode>();
   /** A fill or gradient waiting for Select All to finish. */
@@ -22,7 +22,7 @@ export function createDesktopTools(session: PaintSession) {
     (waiting) => {
       if (waiting) {
         setPending(undefined);
-        session.brush.chooseTool(waiting);
+        session.tools.chooseTool(waiting);
       }
     }
   );
@@ -86,7 +86,7 @@ export function createDesktopTools(session: PaintSession) {
         return;
       }
 
-      session.brush.chooseTool(paintTool);
+      session.tools.chooseTool(paintTool);
     },
     /** Leaves the view tool, as the session's own tool shortcuts do. */
     leaveView() {
