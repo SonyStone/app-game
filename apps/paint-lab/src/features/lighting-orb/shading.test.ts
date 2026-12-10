@@ -1,5 +1,6 @@
+import { hexToRgb } from '@app-game/paint/kit';
+import { labDistance, tone } from '@app-game/paint/kit/testing';
 import { expect, it } from 'vitest';
-import { hexToRgb, labDistance, tone } from '@app-game/paint/kit';
 import { orbColor, type OrbLights } from './shading';
 
 const lights: OrbLights = { base: '#808080', light: '#f0c030', shadow: '#3050f0', contrast: 1 };

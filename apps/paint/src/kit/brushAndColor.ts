@@ -1,7 +1,6 @@
 /** Brush, brush library and color picker parts that Paint Lab shells and the component canvas compose. */
 export { AbrViewerDialog } from '../features/abr';
 export {
-  BrushAdjustHud,
   BrushAdvancedControls,
   BrushDailyControls,
   BrushLibraryPanel,
@@ -40,13 +39,11 @@ export {
   hexToLab,
   hexToRgb,
   hsvToHex,
-  labDistance,
   labToHex,
   luminance,
   mergeSimilar,
   parseHex,
   rgbToHex,
-  tone,
   toneGray,
   withHue,
   type Hsv,
@@ -60,10 +57,5 @@ export {
   type GamutMask,
   type Harmony
 } from '../features/color-wheel';
-export {
-  CoolorusWheel,
-  defaultCoolorusSettings,
-  type CoolorusSettings,
-  type createCoolorusSettings
-} from '../features/coolorus-wheel';
+export { CoolorusWheel, defaultCoolorusSettings, type CoolorusSettings } from '../features/coolorus-wheel';
 export { HueTriangle } from '../features/hue-triangle';
