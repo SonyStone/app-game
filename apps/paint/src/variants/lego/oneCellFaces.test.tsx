@@ -168,9 +168,9 @@ it.each([
   ['layers:smooth-color', 'linearBlending']
 ] as const)('shows %s on and off differently', (kind, setting) => {
   const { services } = createServices();
-  const initial = services.layers.state();
+  const initial = services.document.state();
   const [state, setState] = createSignal<DocumentState>(initial);
-  services.layers.state = state;
+  services.document.state = state;
   const { host } = mountPart(kind, { services });
   const set = (on: boolean) => {
     setState(

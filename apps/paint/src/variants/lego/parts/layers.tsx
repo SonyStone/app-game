@@ -8,6 +8,7 @@ import {
   LayerName
 } from '../../../features/layers';
 import { dispatchPropertyWrite } from '../../../features/operators';
+import { path } from '../../../features/properties';
 import { SketchIcon } from '../../../shared/ui/SketchIcon';
 import styles from '../LayerParts.module.css';
 import { createDocumentLayers } from '../layers/documentLayers';
@@ -139,7 +140,7 @@ export const layerParts = [
     needs: (s, f) =>
       merge(layerNeeds(s, f), {
         get pictured() {
-          const node = s.layers.state().nodes.find((candidate) => candidate.id === s.layers.state().activeId);
+          const node = s.document.state().nodes.find((candidate) => candidate.id === s.document.state().activeId);
           return !fits(node?.name ?? '', nameStyle, f.width - nameChrome);
         },
         // LayerName names the layer it shows at the change; the rename goes through that layer's name property.
@@ -150,7 +151,7 @@ export const layerParts = [
               typeof action.patch.name === 'string' &&
               Object.keys(action.patch).length === 1
             ) {
-              dispatchPropertyWrite(s.operators, s.properties.layer(action.id).name, action.patch.name, 'part');
+              dispatchPropertyWrite(s.operators, s.properties.bind(path.layer(action.id).name), action.patch.name, 'part');
             } else {
               s.operators.dispatch('layer.action', action, { source: 'part' });
             }
@@ -182,9 +183,9 @@ export const layerParts = [
     defaultSpan: { columns: 3, rows: 1 },
     needs: (s, f) => {
       // A folder shows its layers as they are: it shows Normal here and takes no blend mode.
-      const active = createMemo(() => s.layers.state().layers.find((layer) => layer.id === s.layers.state().activeId));
+      const active = createMemo(() => s.document.state().layers.find((layer) => layer.id === s.document.state().activeId));
       const mode = createMemo(() => active()?.blend ?? 'normal');
-      const linear = createMemo(() => s.layers.state().linearBlending);
+      const linear = createMemo(() => s.document.state().linearBlending);
       return {
         get mode() {
           return mode();
@@ -199,7 +200,7 @@ export const layerParts = [
         onChange: f.command((blend: Parameters<typeof BlendModePicker>[0]['mode']) => {
           const layer = active();
           if (layer) {
-            dispatchPropertyWrite(s.operators, s.properties.layer(layer.id).blend, blend, 'part');
+            dispatchPropertyWrite(s.operators, s.properties.bind(path.layer(layer.id).blend), blend, 'part');
           }
         })
       };
@@ -224,7 +225,7 @@ export const layerParts = [
     defaultSpan: { columns: 3, rows: 1 },
     needs: (s, f) => ({
       get active() {
-        return s.layers.state().linearBlending;
+        return s.document.state().linearBlending;
       },
       get wide() {
         return labelFits('Smooth color', f);
@@ -271,8 +272,8 @@ function listNeeds(services: LegoServices, frame: PartBinding) {
     get acquire() {
       return frame.mode !== 'preview';
     },
-    want: services.layers.wantThumbnails,
-    thumbnail: services.layers.thumbnail
+    want: services.document.wantThumbnails,
+    thumbnail: services.document.thumbnail
   });
 }
 
@@ -349,13 +350,13 @@ function commandPart(command: LayerCommand) {
     label: labels[command],
     needs: (s, f) => ({
       get control() {
-        return layerCommand(command, s.layers.state(), s.layers.ready());
+        return layerCommand(command, s.document.state(), s.document.ready());
       },
       get disabled() {
         return !s.operators.canRun(operatorId);
       },
       get wide() {
-        return labelFits(layerCommand(command, s.layers.state(), s.layers.ready()).label, f);
+        return labelFits(layerCommand(command, s.document.state(), s.document.ready()).label, f);
       },
       onPress: f.command(() => s.operators.dispatch(operatorId, undefined, { source: 'part' }))
     }),
@@ -379,10 +380,10 @@ function commandPart(command: LayerCommand) {
 function layerNeeds(services: LegoServices, frame: PartBinding) {
   return {
     get state() {
-      return services.layers.state();
+      return services.document.state();
     },
     get ready() {
-      return services.layers.ready();
+      return services.document.ready();
     },
     onAction: frame.command(
       (action: Parameters<typeof LayerList>[0]['onAction'] extends (a: infer A) => void ? A : never) =>
@@ -392,7 +393,7 @@ function layerNeeds(services: LegoServices, frame: PartBinding) {
 }
 
 /** Demand lives under the mounted list owner, releasing on preview transition or disposal. */
-function WantThumbnails(props: { want: LegoServices['layers']['wantThumbnails'] }) {
+function WantThumbnails(props: { want: LegoServices['document']['wantThumbnails'] }) {
   onSettled(() => props.want(26));
   return undefined;
 }
@@ -403,7 +404,7 @@ function WantThumbnails(props: { want: LegoServices['layers']['wantThumbnails'] 
  */
 function documentLayersModel(services: LegoServices, frame: PartBinding) {
   return createDocumentLayers({
-    layers: services.layers,
+    layers: services.document,
     layerProperties: services.properties,
     send: frame.command((action) => services.operators.dispatch('layer.action', action, { source: 'part' })),
     view: frame.command((command) =>

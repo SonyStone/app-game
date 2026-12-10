@@ -15,7 +15,7 @@ import { getBrushSetting } from '../../features/brush-editor';
 import { hexToWheel, hsvToHex } from '../../features/color';
 import type { EngineCommand, EngineHandlers } from '../../features/engine';
 import type { OperatorDispatchEvent } from '../../features/operators';
-import type { LegacyLegoSession } from '../../features/session';
+import type { PaintSession } from '../../features/session';
 import { settingsKeys, settingsStorageName, workspaceBoardKey } from '../../shared/settings/settingsStore';
 import type { LegoServices } from './LegoServices';
 import { LegoStudio } from './LegoStudio';
@@ -32,7 +32,7 @@ const procreateStorageName = settingsStorageName(workspaceBoardKey('procreate'))
 const pinHintStorageName = settingsStorageName(settingsKeys.workspace.pinHintSeen);
 
 const wiring = vi.hoisted(() => ({
-  session: undefined as LegacyLegoSession | undefined,
+  session: undefined as PaintSession | undefined,
   services: undefined as LegoServices | undefined,
   handlers: undefined as EngineHandlers | undefined,
   posted: [] as EngineCommand[],
@@ -42,6 +42,7 @@ const wiring = vi.hoisted(() => ({
   colorReads: 0,
   recentInstances: 0,
   sampleUpdates: vi.fn(),
+  failPutPreset: false,
   /** The region whose component throws as it mounts, for the boundary tests. */
   failing: undefined as 'board' | 'studio' | 'catalog' | 'abr' | undefined
 }));
@@ -112,10 +113,24 @@ vi.mock('../../features/session', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../features/session')>();
   return {
     ...actual,
-    createLegacyLegoSession: (...args: Parameters<typeof actual.createLegacyLegoSession>) => {
+    createPaintSession: (...args: Parameters<typeof actual.createPaintSession>) => {
       wiring.panel = args[0]?.panel;
-      wiring.session = actual.createLegacyLegoSession(...args);
+      wiring.session = actual.createPaintSession(...args);
       return wiring.session;
+    }
+  };
+});
+vi.mock('../../features/brush-library', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../features/brush-library')>();
+  return {
+    ...actual,
+    createBrushStorage: (...args: Parameters<typeof actual.createBrushStorage>) => {
+      const storage = actual.createBrushStorage(...args);
+      return {
+        ...storage,
+        putPreset: (...putArgs: Parameters<typeof storage.putPreset>) =>
+          wiring.failPutPreset ? Promise.resolve(false) : storage.putPreset(...putArgs)
+      };
     }
   };
 });
@@ -229,6 +244,7 @@ afterEach(() => {
   flush();
   wiring.session = undefined;
   wiring.services = undefined;
+  wiring.failPutPreset = false;
   wiring.handlers = undefined;
   document.body.replaceChildren();
   vi.restoreAllMocks();
@@ -247,7 +263,7 @@ it.each([
   mount();
   expect(document.querySelector('[role="alert"]')?.textContent).toContain(`${label} changes can't be saved`);
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('newer Paint version');
-  expect(wiring.session!.error()).toMatchObject({ kind: 'lego', code: 'storage' });
+  expect(wiring.session!.host.error()).toMatchObject({ kind: 'lego', code: 'storage' });
   expect(button('Edit')).toBeUndefined();
   enterEdit();
   expect(button('Done')).toBeDefined();
@@ -306,7 +322,7 @@ it.each([
   }
 
   flush();
-  const failure = wiring.session!.error();
+  const failure = wiring.session!.host.error();
   const action = kind === 'canvas' ? 'Restore renderer' : 'Restart engine';
   const title = kind === 'canvas' ? 'Canvas paused' : 'Drawing engine stopped';
   expect(document.querySelector('[role="alert"]')?.textContent).toContain(title);
@@ -316,12 +332,12 @@ it.each([
   document.querySelector<HTMLButtonElement>('[data-item="workspaces"]')!.click();
   flush();
   click('Reset workspace');
-  expect(wiring.session!.error()).toBe(failure);
+  expect(wiring.session!.host.error()).toBe(failure);
   expect(document.querySelector('[role="alert"]')?.textContent).toContain(title);
   expect(button(action)).toBeDefined();
   click('Dismiss');
   click('Reset workspace');
-  expect(wiring.session!.error()).toMatchObject({ kind: 'lego', code: 'storage' });
+  expect(wiring.session!.host.error()).toMatchObject({ kind: 'lego', code: 'storage' });
 });
 
 it('mounts no catalog content while closed, including after opening and closing it', () => {
@@ -403,7 +419,7 @@ it('switches workspaces from the Workspace part’s list, which names the active
 it('dispatches workspace switching and Edit layout from Parts & Options', () => {
   storeParts(['action:options']);
   mount();
-  const dispatch = vi.spyOn(wiring.session!.operators, 'dispatch');
+  const dispatch = vi.spyOn(wiring.session!.commands.operators, 'dispatch');
   const sheet = openOptions();
   sheet.querySelector<HTMLButtonElement>('[data-item="workspaces"]')!.click();
   flush();
@@ -424,7 +440,7 @@ it('posts shortcut undo and redo in order while the LEGO history buttons are dis
   mount();
   await readyEngine();
   const session = wiring.session!;
-  expect(session.engine.state()).toMatchObject({ canUndo: false, canRedo: false });
+  expect(session.document.engine.state()).toMatchObject({ canUndo: false, canRedo: false });
   for (const name of ['Undo', 'Redo']) {
     expect(document.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)?.disabled).toBe(true);
   }
@@ -443,7 +459,7 @@ it('posts the save shortcut during brush restoration while the File menu is disa
   mount();
   wiring.handlers!.message({ type: 'ready' });
   flush();
-  expect(wiring.session!.ready()).toBe(false);
+  expect(wiring.session!.document.ready()).toBe(false);
   expect(pressShortcut('s', { ctrlKey: true }).defaultPrevented).toBe(true);
   expect(wiring.posted).toContainEqual({
     type: 'operation', operation: { id: 'file.download' }, requestId: expect.any(String)
@@ -457,18 +473,18 @@ it('closes a polygon outline on Deselect while the Select All reply is pending',
   mount();
   await readyEngine();
   const session = wiring.session!;
-  session.operators.dispatch('selection.setTool', { tool: 'polygon' });
-  session.chooseTool('lasso');
+  session.commands.operators.dispatch('selection.setTool', { tool: 'polygon' });
+  session.tools.chooseTool('lasso');
   flush();
-  const canvas = session.canvas()!;
+  const canvas = session.host.canvas()!;
   canvas.setPointerCapture = vi.fn();
   pointer(canvas, 'pointerdown', 8, 8);
   flush();
-  expect(session.selection.drawing()).toBe(true);
+  expect(session.canvas.selection.drawing()).toBe(true);
   expect(pressShortcut('a', { ctrlKey: true }).defaultPrevented).toBe(true);
-  expect(session.selection.isBusy()).toBe(true);
+  expect(session.canvas.selection.isBusy()).toBe(true);
   expect(pressShortcut('d', { ctrlKey: true }).defaultPrevented).toBe(true);
-  expect(session.selection.drawing()).toBe(false);
+  expect(session.canvas.selection.drawing()).toBe(false);
   expect(wiring.posted.filter((command) => command.type === 'edit' && command.edit === 'select')).toHaveLength(1);
 });
 
@@ -477,15 +493,15 @@ it('sets the wand subtool immediately and keeps the current paint tool during a 
   await readyEngine();
   pressShortcut('a', { ctrlKey: true });
   pressShortcut('w');
-  expect(wiring.session!.selection.tool()).toBe('wand');
-  expect(wiring.session!.tool()).toBe('brush');
+  expect(wiring.session!.canvas.selection.tool()).toBe('wand');
+  expect(wiring.session!.tools.tool()).toBe('brush');
 });
 
 it('applies the current transform before a pending selection can block a tool switch', async () => {
   mount();
   await readyEngine();
   const session = wiring.session!;
-  const starting = session.operators.dispatch('transform.toggle');
+  const starting = session.commands.operators.dispatch('transform.toggle');
   const request = wiring.posted.findLast((command) => command.type === 'edit' && command.edit === 'transform');
   if (request?.type !== 'edit' || request.requestId === undefined) {
     throw new Error('Expected a transform request');
@@ -497,13 +513,13 @@ it('applies the current transform before a pending selection can block a tool sw
   });
   await starting;
   flush();
-  expect(session.transform.active()).toBe(true);
+  expect(session.canvas.transform.active()).toBe(true);
   pressShortcut('a', { ctrlKey: true });
   pressShortcut('e');
   await vi.waitFor(() => expect(wiring.posted).toContainEqual(expect.objectContaining({
     type: 'edit', edit: 'transform', command: { phase: 'end' }
   })));
-  expect(session.tool()).toBe('brush');
+  expect(session.tools.tool()).toBe('brush');
 });
 
 it('shows the Fill note and opens Local Undo settings during the first pending selection', async () => {
@@ -516,25 +532,25 @@ it('shows the Fill note and opens Local Undo settings during the first pending s
   expect(document.body.textContent).toContain('Fill paints inside a selection');
   document.querySelector<HTMLButtonElement>('button[aria-label="Local undo"]')!.click();
   flush();
-  expect(wiring.session!.windows.isOpen('local-undo')).toBe(true);
+  expect(wiring.session!.host.windows.isOpen('local-undo')).toBe(true);
 });
 
 it('resets zoom and rotation precisely while the LEGO readouts are disabled within tolerance', () => {
   storeParts(['action:zoom', 'action:rotation']);
   mount();
   const session = wiring.session!;
-  session.camera.navigate({ ...defaultCamera(), zoom: 1.002, angle: 0.002 });
+  session.canvas.camera.navigate({ ...defaultCamera(), zoom: 1.002, angle: 0.002 });
   flush();
   for (const label of ['Reset zoom', 'Reset rotation']) {
     expect(document.querySelector<HTMLButtonElement>(`button[title="${label}"]`)?.disabled).toBe(true);
   }
 
   expect(pressShortcut('0', { ctrlKey: true }).defaultPrevented).toBe(true);
-  expect(session.operators.dispatch('camera.resetRotation', undefined, { source: 'debug' })).toMatchObject({
+  expect(session.commands.operators.dispatch('camera.resetRotation', undefined, { source: 'debug' })).toMatchObject({
     status: 'committed'
   });
   flush();
-  expect(session.camera.camera()).toMatchObject({ zoom: 1, angle: 0 });
+  expect(session.canvas.camera.camera()).toMatchObject({ zoom: 1, angle: 0 });
 });
 
 it.each([
@@ -550,20 +566,20 @@ it.each([
   mount();
   const session = wiring.session!;
   const events: OperatorDispatchEvent[] = [];
-  session.operators.observe((event) => events.push(event));
+  session.commands.operators.observe((event) => events.push(event));
   const id = spec.key === 'size' ? 'brush.setSize' : 'brush.setOpacity';
   const args = (value: number) => ({ [spec.key]: value });
-  const edit = (value: number) => session.operators.dispatch(id, args(value), { source: 'debug' });
+  const edit = (value: number) => session.commands.operators.dispatch(id, args(value), { source: 'debug' });
   const part = document.querySelector<HTMLElement>(`[data-part-kind="${kind}"]`)!;
 
   typeValue(part, spec.input);
-  expect(session.brush()[spec.key]).toBe(spec.value);
+  expect(session.tools.current()[spec.key]).toBe(spec.value);
 
   edit(spec.initial);
   flush();
   expect(edit(spec.value)).toMatchObject({ status: 'committed' });
   flush();
-  expect(session.brush()[spec.key]).toBe(spec.value);
+  expect(session.tools.current()[spec.key]).toBe(spec.value);
 
   expect(edit(spec.invalid)).toMatchObject({ status: 'refused', code: 'invalid-params' });
   const outside = edit(spec.outsideUI);
@@ -571,7 +587,7 @@ it.each([
     ? { status: 'refused', code: 'disabled' }
     : { status: 'committed' });
   flush();
-  expect(session.brush()[spec.key]).toBe(spec.kept);
+  expect(session.tools.current()[spec.key]).toBe(spec.kept);
   expect(events.map(({ id, source, params, outcome }) => [id, source, params, outcome.status === 'refused' ? outcome.code : outcome.status])).toEqual([
     [id, 'part', args(spec.value), 'committed'],
     [id, 'debug', args(spec.initial), 'committed'],
@@ -584,26 +600,26 @@ it.each([
 it('scales the eraser slot through the bracket shortcut without moving brush opacity into that slot', () => {
   mount();
   const session = wiring.session!;
-  session.chooseTool('eraser');
-  session.operators.dispatch('tool.setEraserMode', { mode: 'clear' });
+  session.tools.chooseTool('eraser');
+  session.commands.operators.dispatch('tool.setEraserMode', { mode: 'clear' });
   flush();
   const events: OperatorDispatchEvent[] = [];
-  session.operators.observe((event) => events.push(event));
-  session.operators.dispatch('brush.setSize', { size: 500 }, { source: 'debug' });
-  session.operators.dispatch('brush.setOpacity', { opacity: 0.41 }, { source: 'debug' });
+  session.commands.operators.observe((event) => events.push(event));
+  session.commands.operators.dispatch('brush.setSize', { size: 500 }, { source: 'debug' });
+  session.commands.operators.dispatch('brush.setOpacity', { opacity: 0.41 }, { source: 'debug' });
   flush();
-  expect(session.tools.erasesWithBrush()).toBe(true);
-  expect(session.brush()).toMatchObject({ size: 500, opacity: 0.41 });
+  expect(session.tools.brushTools.erasesWithBrush()).toBe(true);
+  expect(session.tools.current()).toMatchObject({ size: 500, opacity: 0.41 });
   pressShortcut(']', { code: 'BracketRight' });
-  expect(session.brush().size).toBe(512);
+  expect(session.tools.current().size).toBe(512);
   expect(events.at(-1)).toMatchObject({ id: 'brush.scaleSize', params: { factor: 1.25 }, source: 'shortcut' });
-  session.operators.dispatch('tool.setEraserMode', { mode: 'preset' });
+  session.commands.operators.dispatch('tool.setEraserMode', { mode: 'preset' });
   flush();
-  expect(session.brush().opacity).not.toBe(0.41);
-  session.chooseTool('brush');
+  expect(session.tools.current().opacity).not.toBe(0.41);
+  session.tools.chooseTool('brush');
   flush();
-  expect(session.brush().size).not.toBe(512);
-  expect(session.brush().opacity).toBe(0.41);
+  expect(session.tools.current().size).not.toBe(512);
+  expect(session.tools.current().opacity).toBe(0.41);
 });
 
 it('uses the same camera commands for readout presses, zoom shortcuts and debug dispatches', () => {
@@ -612,19 +628,19 @@ it('uses the same camera commands for readout presses, zoom shortcuts and debug 
   const session = wiring.session!;
   const initial = { x: 40, y: -15, zoom: 2, angle: Math.PI / 6, mirrored: true };
   const events: OperatorDispatchEvent[] = [];
-  session.operators.observe((event) => events.push(event));
+  session.commands.operators.observe((event) => events.push(event));
   const reset = (key: 'Zoom' | 'Rotation') => {
-    session.camera.navigate(initial);
+    session.canvas.camera.navigate(initial);
     flush();
     const id = `camera.reset${key}`;
     document.querySelector<HTMLButtonElement>(`button[title="Reset ${key.toLowerCase()}"]`)!.click();
     flush();
-    const viaPart = session.camera.camera();
-    session.camera.navigate(initial);
+    const viaPart = session.canvas.camera.camera();
+    session.canvas.camera.navigate(initial);
     flush();
-    session.operators.dispatch(id, undefined, { source: 'debug' });
+    session.commands.operators.dispatch(id, undefined, { source: 'debug' });
     flush();
-    expect(session.camera.camera()).toEqual(viaPart);
+    expect(session.canvas.camera.camera()).toEqual(viaPart);
     expect(events.splice(0).filter((event) => event.id === id).map(({ id, source, outcome }) => [id, source, outcome.status])).toEqual([
       [id, 'part', 'committed'],
       [id, 'debug', 'committed']
@@ -635,11 +651,11 @@ it('uses the same camera commands for readout presses, zoom shortcuts and debug 
   expect(reset('Zoom')).toEqual({ ...initial, zoom: 1 });
   expect(reset('Rotation')).toEqual({ ...initial, angle: 0 });
   expect(pressShortcut('=', { ctrlKey: true }).defaultPrevented).toBe(true);
-  expect(session.camera.camera()).toEqual({ ...initial, angle: 0, zoom: 2.5 });
+  expect(session.canvas.camera.camera()).toEqual({ ...initial, angle: 0, zoom: 2.5 });
   expect(events.at(-1)).toMatchObject({ id: 'camera.zoomBy', source: 'shortcut', params: { factor: 1.25 } });
-  session.operators.dispatch('camera.toggleMirror', undefined, { source: 'debug' });
+  session.commands.operators.dispatch('camera.toggleMirror', undefined, { source: 'debug' });
   flush();
-  expect(session.camera.camera()).toEqual({ ...initial, angle: 0, zoom: 2.5, mirrored: false });
+  expect(session.canvas.camera.camera()).toEqual({ ...initial, angle: 0, zoom: 2.5, mirrored: false });
   expect(events.at(-1)).toMatchObject({ id: 'camera.toggleMirror', source: 'debug', outcome: { status: 'committed' } });
 });
 
@@ -654,27 +670,27 @@ it('returns a modal refusal when a pending selection blocks layer edits and impo
     ['file.placeImage', { file: new File(['image'], 'image.png') }],
     ['file.download', undefined]
   ] as const) {
-    expect(await session.operators.dispatch(id, params, { source: 'debug' })).toMatchObject({
+    expect(await session.commands.operators.dispatch(id, params, { source: 'debug' })).toMatchObject({
       status: 'refused', code: 'modal', reason: expect.stringMatching(/selection/i)
     });
   }
 
   expect(wiring.posted.filter(({ type }) => type === 'operation')).toEqual([]);
   expect(wiring.posted.filter(({ type }) => type === 'edit')).toHaveLength(1);
-  expect(session.error()).toBeUndefined();
+  expect(session.host.error()).toBeUndefined();
 });
 
 it('waits for the import reply and reports the engine failure', async () => {
   mount();
   await readyEngine();
   const session = wiring.session!;
-  const outcome = session.operators.dispatch('file.import', { file: new Blob(['corrupt']) });
+  const outcome = session.commands.operators.dispatch('file.import', { file: new Blob(['corrupt']) });
   const command = wiring.posted.findLast((entry) => entry.type === 'operation' && entry.operation.id === 'file.import');
   if (command?.type !== 'operation') {
     throw new Error('Expected an import request');
   }
 
-  expect(session.error()).toBeUndefined();
+  expect(session.host.error()).toBeUndefined();
   wiring.handlers!.message({
     type: 'operated', requestId: command.requestId,
     result: { ok: true, value: { status: 'rolled-back', reason: 'Corrupt drawing' } }
@@ -682,7 +698,7 @@ it('waits for the import reply and reports the engine failure', async () => {
   wiring.handlers!.message({ type: 'error', recoverable: false, message: 'Corrupt drawing' });
   expect(await outcome).toEqual({ status: 'rolled-back', reason: 'Corrupt drawing', requestId: command.requestId });
   flush();
-  expect(session.error()?.message).toBe('Corrupt drawing');
+  expect(session.host.error()?.message).toBe('Corrupt drawing');
 });
 
 it('posts LEGO opacity and blend changes while the connected engine prepares brushes', () => {
@@ -695,8 +711,8 @@ it('posts LEGO opacity and blend changes while the connected engine prepares bru
   const session = wiring.session!;
   wiring.handlers!.message({ type: 'ready' });
   flush();
-  expect(session.ready()).toBe(false);
-  const id = session.engine.state().activeId;
+  expect(session.document.ready()).toBe(false);
+  const id = session.document.engine.state().activeId;
   const opacity = document.querySelector<HTMLInputElement>('[data-part-kind="value:layer-opacity"] input')!;
   opacity.value = '50';
   opacity.dispatchEvent(new Event('change', { bubbles: true }));
@@ -724,11 +740,11 @@ it('switching workspaces closes the popup and drops the selection, staying in ed
   document.querySelector<HTMLButtonElement>('[data-part="test-0"] button')!.click();
   flush();
   expect(document.querySelector('[role="listbox"][aria-label="Workspaces"]')).not.toBeNull();
-  wiring.services!.options.workspaces!.switchTo('photoshop');
+  wiring.services!.workspace.workspaces!.switchTo('photoshop');
   flush();
   expect(document.querySelector('[role="listbox"][aria-label="Workspaces"]')).toBeNull();
 
-  wiring.services!.options.workspaces!.switchTo('custom');
+  wiring.services!.workspace.workspaces!.switchTo('custom');
   flush();
   enterEdit();
   const part = document.querySelector<HTMLElement>('[data-part="test-1"]')!;
@@ -738,7 +754,7 @@ it('switching workspaces closes the popup and drops the selection, staying in ed
   expect(document.querySelector('[aria-label="Selected parts"]')).not.toBeNull();
   // Mid-drag too: a press that has not ended is dropped with the board it began on.
   pointer(part, 'pointerdown', 25, 25);
-  wiring.services!.options.workspaces!.switchTo('procreate');
+  wiring.services!.workspace.workspaces!.switchTo('procreate');
   flush();
   pointer(window, 'pointermove', 300, 300);
   pointer(window, 'pointerup', 300, 300);
@@ -769,12 +785,12 @@ it('a size change neither reruns color-only parts nor repaints preset samples', 
   await vi.waitFor(() => expect(wiring.sampleUpdates).toHaveBeenCalled());
   const reads = wiring.colorReads;
   const paints = wiring.sampleUpdates.mock.calls.length;
-  wiring.session!.operators.dispatch('brush.update', { size: 137 });
+  wiring.session!.commands.operators.dispatch('brush.update', { size: 137 });
   flush();
   await Promise.resolve();
   expect(wiring.colorReads).toBe(reads);
   expect(wiring.sampleUpdates).toHaveBeenCalledTimes(paints);
-  wiring.session!.operators.dispatch('brush.update', { color: '#abcdef' });
+  wiring.session!.commands.operators.dispatch('brush.update', { color: '#abcdef' });
   flush();
   await vi.waitFor(() => expect(wiring.sampleUpdates.mock.calls.length).toBeGreaterThan(paints));
   expect(wiring.colorReads).toBeGreaterThan(reads);
@@ -783,20 +799,20 @@ it('a size change neither reruns color-only parts nor repaints preset samples', 
 it('LEGO and the mixing window share one session-owned recent-color list', () => {
   storeParts(['color:hex', 'color:history']);
   mount();
-  wiring.session!.windows.open('palette');
+  wiring.session!.host.windows.open('palette');
   flush();
   expect(wiring.recentInstances).toBe(1);
   const hex = document.querySelector<HTMLInputElement>('[aria-label="Hex color"]')!;
   hex.value = '#123456';
   hex.dispatchEvent(new Event('change', { bubbles: true }));
   flush();
-  expect(wiring.session!.recentColors.colors()).toEqual(['#123456']);
+  expect(wiring.session!.tools.recentColors.colors()).toEqual(['#123456']);
   expect(document.querySelector('[aria-label="Load #123456"]')).not.toBeNull();
-  wiring.session!.recentColors.remember('#abcdef');
+  wiring.session!.tools.recentColors.remember('#abcdef');
   flush();
   document.querySelector<HTMLButtonElement>('[aria-label="Load #123456"]')!.click();
   flush();
-  expect(wiring.session!.recentColors.colors()).toEqual(['#123456', '#abcdef']);
+  expect(wiring.session!.tools.recentColors.colors()).toEqual(['#123456', '#abcdef']);
   expect(document.querySelector('[aria-label="Color history"] [title="#abcdef"]')).not.toBeNull();
   expect(wiring.recentInstances).toBe(1);
 });
@@ -804,16 +820,16 @@ it('LEGO and the mixing window share one session-owned recent-color list', () =>
 it('uses the session wheel settings and preserves OKLCH intent through black without read-time mutation', () => {
   mount();
   const { color } = wiring.services!;
-  expect(color.oklch.settings).toBe(wiring.session!.colorWheel.settings);
-  expect(color.recent).toBe(wiring.session!.recentColors);
-  expect(color.coolorus).toBe(wiring.session!.coolorus);
+  expect(color.oklch.settings).toBe(wiring.session!.tools.colorWheel.settings);
+  expect(color.recent).toBe(wiring.session!.tools.recentColors);
+  expect(color.coolorus).toBe(wiring.session!.tools.coolorus);
   const red = hexToWheel('#e0703a');
   color.oklch.edit({ ...red, l: 0 });
   flush();
   const black = color.oklch.wheel();
   expect(color.oklch.wheel()).toBe(black);
   expect(black).toEqual({ ...red, l: 0 });
-  wiring.session!.operators.dispatch('brush.update', { size: 137 });
+  wiring.session!.commands.operators.dispatch('brush.update', { size: 137 });
   flush();
   expect(color.oklch.wheel()).toBe(black);
   color.oklch.edit({ ...black, l: red.l });
@@ -845,51 +861,51 @@ it('keeps the hue and saturation through black, remembers a settled color, and C
   const part = (kind: string) => valueParts.find((definition) => definition.kind === kind)!.needs(services, frame(kind));
   const hue = part('value:hue');
   const brightness = part('value:brightness');
-  session.setColor('#ff0000');
+  session.tools.setColor('#ff0000');
   flush();
 
   hue.onStart();
   hue.onNumberCommit(200);
   flush();
-  expect(session.brush().color).toBe(hsvToHex({ h: 200, s: 1, v: 1 }));
+  expect(session.tools.current().color).toBe(hsvToHex({ h: 200, s: 1, v: 1 }));
   brightness.onStart();
   brightness.onNumberCommit(0);
   flush();
-  expect(session.brush().color).toBe('#000000');
+  expect(session.tools.current().color).toBe('#000000');
   expect(hue.number).toBe(200);
   brightness.onStart();
   brightness.onNumberCommit(100);
   flush();
-  expect(session.brush().color).toBe(hsvToHex({ h: 200, s: 1, v: 1 }));
-  expect(session.recentColors.colors().slice(0, 3)).toEqual([hsvToHex({ h: 200, s: 1, v: 1 }), '#000000']);
+  expect(session.tools.current().color).toBe(hsvToHex({ h: 200, s: 1, v: 1 }));
+  expect(session.tools.recentColors.colors().slice(0, 3)).toEqual([hsvToHex({ h: 200, s: 1, v: 1 }), '#000000']);
 
   // A live drag cancelled mid-way puts back the color it started from.
   hue.onStart();
   hue.onInput(0.5);
   flush();
-  expect(session.brush().color).not.toBe(hsvToHex({ h: 200, s: 1, v: 1 }));
+  expect(session.tools.current().color).not.toBe(hsvToHex({ h: 200, s: 1, v: 1 }));
   hue.onCancel();
   flush();
-  expect(session.brush().color).toBe(hsvToHex({ h: 200, s: 1, v: 1 }));
+  expect(session.tools.current().color).toBe(hsvToHex({ h: 200, s: 1, v: 1 }));
   expect(hue.number).toBe(200);
 });
 
 it('session color commands keep picker and mixing-palette policies distinct', () => {
   mount();
   const session = wiring.session!;
-  session.chooseTool('lasso');
+  session.tools.chooseTool('lasso');
   flush();
-  session.setColor('#abcdef');
+  session.tools.setColor('#abcdef');
   flush();
-  expect(session.tool()).toBe('lasso');
-  session.loadColor('#123456');
+  expect(session.tools.tool()).toBe('lasso');
+  session.tools.loadColor('#123456');
   flush();
-  expect(session.tool()).toBe('brush');
-  session.chooseTool('eraser');
+  expect(session.tools.tool()).toBe('brush');
+  session.tools.chooseTool('eraser');
   flush();
-  session.setColor('#654321');
+  session.tools.setColor('#654321');
   flush();
-  expect(session.tool()).toBe('brush');
+  expect(session.tools.tool()).toBe('brush');
 });
 
 it('disables symmetry until the restored document accepts commands, including after a renderer failure', async () => {
@@ -913,8 +929,8 @@ it('disables symmetry until the restored document accepts commands, including af
     saveState: 'saved'
   });
   flush();
-  expect(session.engine.state().layers).toHaveLength(1);
-  expect(session.canUpdateSymmetry()).toBe(false);
+  expect(session.document.engine.state().layers).toHaveLength(1);
+  expect(session.document.canUpdateSymmetry()).toBe(false);
   expect(chooser.value).toBe('mandala');
   expect(chooser.disabled).toBe(true);
 
@@ -924,7 +940,7 @@ it('disables symmetry until the restored document accepts commands, including af
   }
 
   flush();
-  expect(session.symmetry.symmetry().mode).toBe('mandala');
+  expect(session.document.symmetry.symmetry().mode).toBe('mandala');
   wiring.handlers!.message({ type: 'ready' });
   flush();
   expect(chooser.disabled).toBe(true);
@@ -935,7 +951,7 @@ it('disables symmetry until the restored document accepts commands, including af
   chooser.value = 'off';
   chooser.dispatchEvent(new Event('change', { bubbles: true }));
   flush();
-  expect(session.symmetry.symmetry().mode).toBe('off');
+  expect(session.document.symmetry.symmetry().mode).toBe('off');
 
   for (const button of buttons) {
     expect(button.disabled).toBe(false);
@@ -963,14 +979,14 @@ it('applies a centered Mandala through the LEGO selector and debug with one feat
   const session = wiring.session!;
   const chooser = document.querySelector<HTMLSelectElement>('[aria-label="Paint symmetry mode"]')!;
   const events: OperatorDispatchEvent[] = [];
-  session.operators.observe((event) => events.push(event));
-  const edit = () => session.operators.dispatch('symmetry.setMode', { mode: 'mandala' }, { source: 'debug' });
+  session.commands.operators.observe((event) => events.push(event));
+  const edit = () => session.commands.operators.dispatch('symmetry.setMode', { mode: 'mandala' }, { source: 'debug' });
   expect(chooser.disabled).toBe(true);
   expect(edit()).toMatchObject({ status: 'refused', code: 'disabled' });
   expect(wiring.posted.filter(isFeatureCommand)).toHaveLength(0);
 
   await readyEngine();
-  session.camera.navigate({ ...defaultCamera(), x: 25, y: -40 });
+  session.canvas.camera.navigate({ ...defaultCamera(), x: 25, y: -40 });
   const start = { ...defaultPaintSymmetry(), x: 10, y: 20, segments: 12 };
   const sent = () => wiring.posted.filter(isFeatureCommand).length;
   function isFeatureCommand(command: EngineCommand) {
@@ -985,9 +1001,9 @@ it('applies a centered Mandala through the LEGO selector and debug with one feat
     }
 
     const { feature, command: value } = command.operation.params;
-    const document = session.engine.state();
+    const document = session.document.engine.state();
     wiring.handlers!.message({
-      type: 'state', document: { ...document, revision: document.revision + 1 }, camera: session.camera.camera(),
+      type: 'state', document: { ...document, revision: document.revision + 1 }, camera: session.canvas.camera.camera(),
       features: published = { ...published, [feature]: value }, saved: true, saveState: 'saved'
     });
     wiring.handlers!.message({
@@ -995,7 +1011,7 @@ it('applies a centered Mandala through the LEGO selector and debug with one feat
     });
   };
   const setupSymmetry = async () => {
-    const outcome = session.operators.dispatch('symmetry.configure', start);
+    const outcome = session.commands.operators.dispatch('symmetry.configure', start);
     replyFeature();
     await outcome;
     flush();
@@ -1005,7 +1021,7 @@ it('applies a centered Mandala through the LEGO selector and debug with one feat
   chooser.value = 'mandala';
   chooser.dispatchEvent(new Event('change', { bubbles: true }));
   flush();
-  const viaPart = session.symmetry.symmetry();
+  const viaPart = session.document.symmetry.symmetry();
   expect(viaPart).toMatchObject({ mode: 'mandala', segments: 10, x: 25, y: -40 });
   expect(sent()).toBe(before + 1);
   replyFeature();
@@ -1016,7 +1032,7 @@ it('applies a centered Mandala through the LEGO selector and debug with one feat
   replyFeature();
   expect(await outcome).toMatchObject({ status: 'committed' });
   flush();
-  expect(session.symmetry.symmetry()).toEqual(viaPart);
+  expect(session.document.symmetry.symmetry()).toEqual(viaPart);
   expect(sent()).toBe(before + 3);
   expect(events.filter(({ id }) => id === 'symmetry.setMode').map(({ id, source, outcome }) => [id, source, outcome.status])).toEqual([
     ['symmetry.setMode', 'debug', 'refused'],
@@ -1075,7 +1091,7 @@ it('a studio row and the board part of one setting are the same control and show
 
   pointer(slider(dialog), 'pointerdown', 0.2, 0);
   pointer(slider(dialog), 'pointerup', 0.2, 0);
-  expect(wiring.session!.brush().flow).toBeCloseTo(0.21, 2);
+  expect(wiring.session!.tools.current().flow).toBeCloseTo(0.21, 2);
   expect(shown()).toEqual(['20', '20']);
   expect(slider(board).textContent).toContain('21%');
   expect(slider(dialog).textContent).toBe(slider(board).textContent);
@@ -1173,7 +1189,7 @@ it('the slider of a studio row moves the value but never lifts a part', () => {
   pointer(slider, 'pointermove', 0.9, 300);
   expect(dialog.hasAttribute('data-away')).toBe(false);
   pointer(slider, 'pointerup', 0.9, 300);
-  expect(wiring.session!.brush().flow).toBeCloseTo(0.9, 1);
+  expect(wiring.session!.tools.current().flow).toBeCloseTo(0.9, 1);
   expect(document.querySelector('[data-panel] [data-part-kind="value:brush:flow"]')).toBeNull();
 });
 
@@ -1217,7 +1233,7 @@ it("edits the pen's curve in the studio's Pen page and on the board as one, and 
     })
   );
   mount(28);
-  const calibration = wiring.session!.pressureCalibration;
+  const calibration = wiring.session!.host.pressureCalibration;
   expect(calibration.calibration()).toBeUndefined();
   const dialog = openStudio();
   const entry = penEntry(dialog);
@@ -1289,7 +1305,7 @@ it("edits the pen's curve in the studio's Pen page and on the board as one, and 
 it("keeps the pen's curve on Done, and Cancel returns to the curve the studio opened with", () => {
   storeParts(['action:brush-editor']);
   mount();
-  const calibration = wiring.session!.pressureCalibration;
+  const calibration = wiring.session!.host.pressureCalibration;
   const opened = {
     points: [
       { x: 0.05, y: 0 },
@@ -1331,7 +1347,8 @@ it("keeps the pen's curve on Done, and Cancel returns to the curve the studio op
 it('saves the edited brush as a new one from the studio header, goes on with it, and Cancel returns to it as saved', async () => {
   storeParts(['action:brush-editor']);
   mount();
-  const { tools, library, choosePreset, operators } = wiring.session!;
+  const { brushTools: tools, library, choosePreset } = wiring.session!.tools;
+  const { operators } = wiring.session!.commands;
   await readyEngine();
   await choosePreset('builtin:soft-round', 'brush');
   // Changed on the board before the studio opened; the studio then makes the brush 48 px.
@@ -1394,7 +1411,7 @@ it('saves the edited brush as a new one from the studio header, goes on with it,
 it('keeps the original brush and the naming when the new brush cannot be saved, and tells why', async () => {
   storeParts(['action:brush-editor']);
   mount();
-  const { tools, library, choosePreset, operators } = wiring.session!;
+  const { brushTools: tools, library, choosePreset } = wiring.session!.tools;
   await readyEngine();
   await choosePreset('builtin:soft-round', 'brush');
   flush();
@@ -1402,15 +1419,14 @@ it('keeps the original brush and the naming when the new brush cannot be saved, 
   const dialog = openStudio();
   await studioSize(48);
   const count = library.presets().length;
-  const refused = 'Brush changes could not be saved on this device.';
-  vi.spyOn(library, 'addStored').mockResolvedValue(err({ kind: 'brush', code: 'storage', message: refused }));
+  wiring.failPutPreset = true;
 
   saveAsNew(dialog);
   const offered = nameField(dialog)!.value;
   nameField(dialog)!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
   await vi.waitFor(() => {
     flush();
-    expect(dialog.querySelector('[role="alert"]')?.textContent).toBe(refused);
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toBe(`“${offered}” could not be saved on this device.`);
   });
   expect(nameField(dialog)?.value).toBe(offered);
   expect(dialog.querySelector('h1')!.textContent).toBe('Soft round');
@@ -1501,7 +1517,7 @@ it('runs the calibration steps on the Pen page from its Measure button, and offe
   // The graph stays above the steps, which draw on the pad and have no canvas of their own.
   expect(pane.querySelector('svg[aria-label="Pressure curve"]')).not.toBeNull();
   expect(pane.querySelector('[data-pen-measure] canvas')).toBeNull();
-  expect(wiring.session!.windows.isOpen('pressure')).toBe(false);
+  expect(wiring.session!.host.windows.isOpen('pressure')).toBe(false);
   pane.querySelector<HTMLButtonElement>('[data-pen-measure] button[aria-label="Cancel"]')!.click();
   flush();
   expect(pane.querySelector('[aria-current="step"]')).toBeNull();
@@ -1523,7 +1539,7 @@ it('opens the studio on the Pen page from the Pressure calibration part, never t
   expect(dialog.querySelector('[data-pen-pane] svg[aria-label="Pressure curve"]')).not.toBeNull();
   expect(penEntry(dialog).getAttribute('aria-current') ?? penEntry(dialog).getAttribute('aria-selected')).toBeTruthy();
   expect(dialog.querySelector('[aria-current="step"]')).toBeNull();
-  expect(wiring.session!.windows.isOpen('pressure')).toBe(false);
+  expect(wiring.session!.host.windows.isOpen('pressure')).toBe(false);
   click('Done');
 
   // The Brush settings part still opens the studio on its first category.
@@ -1540,7 +1556,7 @@ it("measures from the board's curve in the studio, on its pad, and Cancel brings
   stored.board.panels[0].parts[1].cell = { column: 0, row: 1 };
   localStorage.setItem(boardStorageName, JSON.stringify(stored));
   mount();
-  const calibration = wiring.session!.pressureCalibration;
+  const calibration = wiring.session!.host.pressureCalibration;
   const opened = {
     points: [
       { x: 0.05, y: 0 },
@@ -1559,7 +1575,7 @@ it("measures from the board's curve in the studio, on its pad, and Cancel brings
   const meter = () => Number(pane.querySelector('[role="progressbar"]')!.getAttribute('aria-valuenow'));
   const bars = () => histogramBars(pane);
   expect(steps()).toEqual(['step', null, null]);
-  expect(wiring.session!.windows.isOpen('pressure')).toBe(false);
+  expect(wiring.session!.host.windows.isOpen('pressure')).toBe(false);
   // No sentence tells what to do: the steps' block has no text at all.
   expect(pane.querySelector('[data-pen-measure]')!.textContent!.trim()).toBe('');
 
@@ -1929,7 +1945,7 @@ function category(dialog: HTMLElement, name: string) {
 
 /** Makes the brush `size` px through the open studio's document, as its Size row does, and waits for the edit. */
 async function studioSize(size: number) {
-  const editor = wiring.session!.brushSettings;
+  const editor = wiring.session!.commands.brushStudio;
   expect(await editor.update(getBrushSetting('size')!.write(editor.view()!, size as never))).toBe(true);
   flush();
 }
@@ -2026,7 +2042,7 @@ async function readyEngine() {
   wiring.handlers!.message({ type: 'ready' });
   await vi.waitFor(() => {
     flush();
-    expect(wiring.session!.ready()).toBe(true);
+    expect(wiring.session!.document.ready()).toBe(true);
   });
 }
 
@@ -2402,7 +2418,7 @@ it('does not trigger board Edit Mode when holding still on a layer tile inside l
     wiring.handlers!.message({ type: 'ready' });
     await vi.waitFor(() => {
       flush();
-      expect(wiring.services!.layers.ready()).toBe(true);
+      expect(wiring.services!.document.ready()).toBe(true);
     });
 
     const layerTile = document.querySelector<HTMLElement>('[data-layer-tile]')!;
@@ -2646,7 +2662,7 @@ it('redraws a brush tile with the brush as edited in the studio, marked modified
   const painted = wiring.sampleUpdates.mock.calls.length;
 
   const dialog = openStudio();
-  const editor = wiring.session!.brushSettings;
+  const editor = wiring.session!.commands.brushStudio;
   expect(await editor.update(getBrushSetting('flow')!.write(editor.view()!, 20 as never))).toBe(true);
   flush();
   click('Done');
@@ -2661,11 +2677,11 @@ it('redraws a brush tile with the brush as edited in the studio, marked modified
 it('titles the studio by the eraser and the brush it uses while the eraser erases with the brush', () => {
   storeParts(['action:brush-editor']);
   mount();
-  wiring.session!.chooseTool('eraser');
+  wiring.session!.tools.chooseTool('eraser');
   flush();
   expect(openStudio().querySelector('h1')!.textContent).toBe('Eraser · uses Soft round');
   click('Done');
-  wiring.session!.chooseTool('brush');
+  wiring.session!.tools.chooseTool('brush');
   flush();
   expect(openStudio().querySelector('h1')!.textContent).toBe('Soft round');
 });
@@ -2673,14 +2689,14 @@ it('titles the studio by the eraser and the brush it uses while the eraser erase
 it('switches to the eraser for the Eraser brush chosen on the brush tool, rather than make the brush erase', () => {
   mount();
   const { session } = wiring;
-  expect(session!.tool()).toBe('brush');
-  session!.usePreset('builtin:eraser');
+  expect(session!.tools.tool()).toBe('brush');
+  session!.tools.usePreset('builtin:eraser');
   flush();
-  expect(session!.tool()).toBe('eraser');
-  expect(session!.tools.brush().tool).toBe('eraser');
-  session!.chooseTool('brush');
+  expect(session!.tools.tool()).toBe('eraser');
+  expect(session!.tools.current().tool).toBe('eraser');
+  session!.tools.chooseTool('brush');
   flush();
-  expect(session!.tools.preset()).toBe('builtin:soft-round');
+  expect(session!.tools.brushTools.preset()).toBe('builtin:soft-round');
 });
 
 it('offers the eraser mode in the Brushes popup while the eraser is the tool', () => {
@@ -2694,18 +2710,18 @@ it('offers the eraser mode in the Brushes popup while the eraser is the tool', (
   open();
   expect(document.querySelector('[aria-label="Brush sets"]')).not.toBeNull();
   expect(toggle()).toBeNull();
-  wiring.session!.chooseTool('eraser');
+  wiring.session!.tools.chooseTool('eraser');
   flush();
   open();
   expect(toggle()!.textContent).toBe('Erase with the current brush');
   expect(toggle()!.getAttribute('aria-checked')).toBe('true');
   toggle()!.click();
   flush();
-  expect(wiring.session!.tools.eraserMode()).toBe('preset');
+  expect(wiring.session!.tools.brushTools.eraserMode()).toBe('preset');
   expect(toggle()!.getAttribute('aria-checked')).toBe('false');
   toggle()!.click();
   flush();
-  expect(wiring.session!.tools.eraserMode()).toBe('clear');
+  expect(wiring.session!.tools.brushTools.eraserMode()).toBe('clear');
 });
 
 it('tells how to keep a setting on the board until one has been put there from the studio', () => {
@@ -2868,7 +2884,7 @@ it('opens Interface on a Back with nothing open, and lets an Escape with nothing
   storeParts(['action:undo']);
   mount();
   const dispatched: string[] = [];
-  wiring.session!.operators.observe((event) => dispatched.push(event.id));
+  wiring.session!.commands.operators.observe((event) => dispatched.push(event.id));
   pressShortcut('Escape');
   replyToEscape();
   await vi.waitFor(() => expect(dispatched).toEqual(['session.cancel']));
@@ -2992,7 +3008,7 @@ it('keeps the closed ABR viewer mounted, and unmounts it when its failure card i
   expect(viewer()).toBeNull();
   // Escape has nothing left to close, and the viewer opens afresh.
   const dispatched: string[] = [];
-  wiring.session!.operators.observe((event) => dispatched.push(event.id));
+  wiring.session!.commands.operators.observe((event) => dispatched.push(event.id));
   pressShortcut('Escape');
   replyToEscape();
   await vi.waitFor(() => expect(dispatched).toEqual(['session.cancel']));
@@ -3060,7 +3076,7 @@ it('measures the GPU faces after each UI transition, never for a no-op, and neve
     ['Escape the viewer', () => pressShortcut('Escape')]
   ];
 
-  expect(wiring.session!.developer.faceMode()).toBe('dom');
+  expect(wiring.session!.host.developer.faceMode()).toBe('dom');
   for (const [step, run] of steps) {
     run();
     flush();
@@ -3068,7 +3084,7 @@ it('measures the GPU faces after each UI transition, never for a no-op, and neve
     settle();
   }
 
-  wiring.session!.developer.setFaceMode('gpu-canvas');
+  wiring.session!.host.developer.setFaceMode('gpu-canvas');
   flush();
   settle();
   for (const [step, run] of steps) {

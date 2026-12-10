@@ -38,7 +38,7 @@ import {
  * view.
  */
 export function createDocumentLayers(options: {
-  layers: Pick<LegoServices['layers'], 'state' | 'ready' | 'wantThumbnails' | 'thumbnail' | 'maskView'>;
+  layers: Pick<LegoServices['document'], 'state' | 'ready' | 'wantThumbnails' | 'thumbnail' | 'maskView'>;
   send: (action: LayerAction) => void;
   /** Sends how masks are painted, the red overlay or Reveal and Hide: the part's guarded mask operator dispatch. */
   view: (command: Extract<PaintCommand, { type: 'mask-overlay' | 'mask-paint' }>) => void;
@@ -355,7 +355,7 @@ export function createDocumentLayers(options: {
   };
 }
 
-type DocumentNode = ReturnType<LegoServices['layers']['state']>['nodes'][number];
+type DocumentNode = ReturnType<LegoServices['document']['state']>['nodes'][number];
 type DocumentLayer = Extract<DocumentNode, { kind: 'raster' }>;
 type DocumentFolder = Extract<DocumentNode, { kind: 'group' }>;
 

@@ -1,7 +1,7 @@
 import { flush, onCleanup, untrack } from 'solid-js';
 import type { FaceMode } from '../../../features/developer';
 import type { ExecutionMode } from '../../../features/engine';
-import type { LegacyLegoSession } from '../../../features/session';
+import type { PaintSession } from '../../../features/session';
 import { openLegoModal, type LegoModalName, type LegoUi as LegoStudioUi, type LegoUiEvent } from '../legoUiState';
 import {
   cellGap,
@@ -163,7 +163,12 @@ export type LegoDebugApi = {
 
 /** Live studio state accessors and callbacks supplied by `LegoStudio` to `installLegoDebugSurface`. */
 export type LegoDebugHost = {
-  session: Pick<LegacyLegoSession, 'size' | 'library' | 'developer' | 'engine' | 'operators'>;
+  session: {
+    host: Pick<PaintSession['host'], 'size' | 'developer'>;
+    document: Pick<PaintSession['document'], 'engine'>;
+    tools: Pick<PaintSession['tools'], 'library'>;
+    commands: Pick<PaintSession['commands'], 'operators'>;
+  };
   workspaces: Pick<Workspaces, 'list' | 'active' | 'board' | 'edited'>;
   grid: ReturnType<typeof createGrid>;
   kits: Pick<ReturnType<typeof createKits>, 'findSame'>;
@@ -491,8 +496,8 @@ function buildUiState(host: LegoDebugHost): LegoUiState {
   const { debug, board, editing, openPanelOwner, cellSize, pitch, view, visible, area, drag } = layout;
   const pinned = pinnedOrigins(drag);
   const selectedSet = debug ? debug.selection() : emptyIdSet;
-  const faceMode = host.session.developer.faceMode();
-  const presets = host.session.library.presets();
+  const faceMode = host.session.host.developer.faceMode();
+  const presets = host.session.tools.library.presets();
   const panels: LegoUiPanel[] = [];
   const parts: LegoUiPart[] = [];
   const seenPanels = new Set<string>();
@@ -597,7 +602,7 @@ function buildUiState(host: LegoDebugHost): LegoUiState {
       activeElement: describeActiveElement()
     },
     theme: readTheme(debug?.layer(), cellSize, faceMode),
-    executionMode: readExecutionMode(host.session.engine)
+    executionMode: readExecutionMode(host.session.document.engine)
   };
 }
 
@@ -608,7 +613,7 @@ function readBoardLayout(host: LegoDebugHost): BoardLayoutSnapshot {
   const openPanelOwner = host.ui().openPanel;
   const cellSize = host.grid.cell();
   const pitch = host.grid.pitch();
-  const view: BoardViewMetrics = debug ? debug.view() : { left: 0, top: 0, ...host.session.size() };
+  const view: BoardViewMetrics = debug ? debug.view() : { left: 0, top: 0, ...host.session.host.size() };
   const overlayOrigin: Point = debug ? debug.overlay() : { x: view.left, y: view.top };
   const visible = debug
     ? debug.visible()
@@ -626,7 +631,7 @@ function collectPanelAndParts(
   pitch: number,
   grid: ReturnType<typeof createGrid>,
   kits: Pick<ReturnType<typeof createKits>, 'findSame'>,
-  presets: ReturnType<LegacyLegoSession['library']['presets']>,
+  presets: ReturnType<PaintSession['tools']['library']['presets']>,
   faceMode: FaceMode,
   editing: boolean,
   selectedSet: ReadonlySet<string>,
@@ -1227,7 +1232,7 @@ async function executeAction(host: LegoDebugHost, action: LegoUiAction): Promise
       }
 
       if (action.editing) {
-        const outcome = await host.session.operators.dispatch('studio.editLayout', undefined, { source: 'debug' });
+        const outcome = await host.session.commands.operators.dispatch('studio.editLayout', undefined, { source: 'debug' });
         if (outcome.status !== 'committed') {
           return fail('precondition_failed', `Could not enter edit mode (${outcome.status}).`);
         }
@@ -1300,7 +1305,7 @@ async function openOverlayAction(
       }
 
       if (target === 'interface') {
-        const outcome = await host.session.operators.dispatch('studio.openOptions', undefined, { source: 'debug' });
+        const outcome = await host.session.commands.operators.dispatch('studio.openOptions', undefined, { source: 'debug' });
         if (outcome.status !== 'committed') {
           return fail('precondition_failed', `Could not open Options catalog (${outcome.status}).`);
         }
@@ -1314,12 +1319,12 @@ async function openOverlayAction(
     case 'brushStudio': {
       const outcome =
         action.startOnPen || action.measure
-          ? await host.session.operators.dispatch(
+          ? await host.session.commands.operators.dispatch(
               'studio.openPen',
               { measure: Boolean(action.measure) },
               { source: 'debug' }
             )
-          : await host.session.operators.dispatch('studio.openBrushEditor', undefined, { source: 'debug' });
+          : await host.session.commands.operators.dispatch('studio.openBrushEditor', undefined, { source: 'debug' });
       if (outcome.status !== 'committed') {
         return fail('precondition_failed', `Could not open Brush studio (${outcome.status}).`);
       }
@@ -1328,7 +1333,7 @@ async function openOverlayAction(
     }
 
     case 'abrViewer': {
-      const outcome = await host.session.operators.dispatch('studio.openAbrViewer', undefined, { source: 'debug' });
+      const outcome = await host.session.commands.operators.dispatch('studio.openAbrViewer', undefined, { source: 'debug' });
       if (outcome.status !== 'committed') {
         return fail('precondition_failed', `Could not open ABR viewer (${outcome.status}).`);
       }
@@ -1337,7 +1342,7 @@ async function openOverlayAction(
     }
 
     case 'editLayout': {
-      const outcome = await host.session.operators.dispatch('studio.editLayout', undefined, { source: 'debug' });
+      const outcome = await host.session.commands.operators.dispatch('studio.editLayout', undefined, { source: 'debug' });
       if (outcome.status !== 'committed') {
         return fail('precondition_failed', `Could not enter edit mode (${outcome.status}).`);
       }
@@ -2181,7 +2186,7 @@ async function switchWorkspaceAction(
     return fail('unknown_workspace', `Unknown workspace "${action.workspaceId}".`);
   }
 
-  const outcome = await host.session.operators.dispatch(
+  const outcome = await host.session.commands.operators.dispatch(
     'workspace.switch',
     { id: action.workspaceId },
     { source: 'debug' }
@@ -2490,7 +2495,7 @@ function readTheme(
   };
 }
 
-function readExecutionMode(engine: LegacyLegoSession['engine']): ExecutionMode | null {
+function readExecutionMode(engine: PaintSession['document']['engine']): ExecutionMode | null {
   try {
     return engine.mode();
   } catch {

@@ -30,7 +30,7 @@ it('commits typed and arrow-key opacity immediately, including after a pointer t
   flush();
   expect(spies.layerAction).toHaveBeenLastCalledWith({
     type: 'update',
-    id: services.layers.state().activeId,
+    id: services.document.state().activeId,
     patch: { opacity: 0.4 }
   });
   expect(input.value).toBe('40');
@@ -40,7 +40,7 @@ it('commits typed and arrow-key opacity immediately, including after a pointer t
   expect(spies.layerAction).toHaveBeenCalledTimes(2);
   expect(spies.layerAction).toHaveBeenLastCalledWith({
     type: 'update',
-    id: services.layers.state().activeId,
+    id: services.document.state().activeId,
     patch: { opacity: 0.39 }
   });
 });

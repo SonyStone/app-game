@@ -135,7 +135,7 @@ function setup(initial: Board) {
     };
     const [active, setActive] = createSignal('custom');
     const workspaces = { active } as unknown as WorkspaceControls;
-    const session = { size: () => ({ width: 1024, height: 768 }) } as unknown as BoardInteractionOptions['session'];
+    const session = { host: { size: () => ({ width: 1024, height: 768 }) } } as unknown as BoardInteractionOptions['session'];
     const interaction = createBoardInteraction({
       board: store,
       workspaces: () => workspaces,

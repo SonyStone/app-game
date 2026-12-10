@@ -1219,7 +1219,7 @@ describe('layer handles across a delete and its undo', () => {
     const send = vi.fn();
     const model = owned(() =>
       createDocumentLayers({
-        layers: created.services.layers,
+        layers: created.services.document,
         layerProperties: created.services.properties,
         send,
         view: vi.fn(),
@@ -1294,7 +1294,7 @@ describe('layers parts', () => {
     (kind) => {
       const { services, spies } = owned(createTestServices);
       const release = vi.fn();
-      services.layers.wantThumbnails = vi.fn(() => release);
+      services.document.wantThumbnails = vi.fn(() => release);
       const [mode, setMode] = createSignal<PartMode>('preview');
       mountView(() => (
         <LegoServicesContext value={services}>
@@ -1302,11 +1302,11 @@ describe('layers parts', () => {
         </LegoServicesContext>
       ));
 
-      expect(services.layers.wantThumbnails).not.toHaveBeenCalled();
-      expect(services.layers.thumbnail).not.toHaveBeenCalled();
+      expect(services.document.wantThumbnails).not.toHaveBeenCalled();
+      expect(services.document.thumbnail).not.toHaveBeenCalled();
       setMode('live');
       flush();
-      expect(services.layers.wantThumbnails).toHaveBeenCalledOnce();
+      expect(services.document.wantThumbnails).toHaveBeenCalledOnce();
       setMode('edit');
       flush();
       expect(release).not.toHaveBeenCalled();
