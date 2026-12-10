@@ -1,8 +1,8 @@
 import { editable } from '@app-game/paint-core/input';
+import type { PaintSession } from '@app-game/paint/features/session';
+import { createTransactionalStore } from '@app-game/paint/shared/createTransactionalStore';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
-import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSignal';
-import type { PaintSession } from '@app-game/paint/features/session';
 import { parsedEntry, searchPalette, type PaletteContext, type PaletteEntry } from './catalog';
 import { intentKey, parseCommand, repeatable, type Intent } from './commands';
 import { summarize, type Outcome } from './createCommandRunner';
@@ -46,7 +46,18 @@ export function createTypeAhead(options: {
 }) {
   const { session } = options;
   const keys = { ...sessionKeys, ...options.keys };
-  const [strip, setStrip, current] = createImmediateSignal<TypeAheadStrip | undefined>(undefined);
+  const store = createTransactionalStore<{ strip: TypeAheadStrip | undefined }>(
+    { strip: undefined },
+    { shallow: true }
+  );
+  /** The open strip as published; reactive. */
+  const strip = () => store.state.strip;
+  /** The open strip, a change made earlier in this event included; the published one in tracking scopes. */
+  const current = () => store.read((s) => s.strip);
+  const setStrip = (next: TypeAheadStrip | undefined) =>
+    store.transact((draft) => {
+      draft.strip = next;
+    });
   const offer = createMemo(() => {
     const open = strip();
     const id = open && open.mode !== 'done' ? open.context : undefined;

@@ -1,4 +1,4 @@
-import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSignal';
+import { createTransactionalStore } from '@app-game/paint/shared/createTransactionalStore';
 import type { PanelId } from './StudioPanel';
 
 /**
@@ -7,7 +7,9 @@ import type { PanelId } from './StudioPanel';
  * session.
  */
 export function createPanelPins() {
-  const [, setPinned, pinned] = createImmediateSignal<readonly PanelId[]>(read());
+  const store = createTransactionalStore<{ pinned: readonly PanelId[] }>({ pinned: read() }, { shallow: true });
+  /** The pinned panels: as last set in commands, as published in tracking scopes. */
+  const pinned = () => store.read((s) => s.pinned);
 
   return {
     /** Whether `id` stays open while the canvas is used. */
@@ -15,7 +17,9 @@ export function createPanelPins() {
     /** Pins or unpins `id` and remembers it. */
     setPinned(id: PanelId, on: boolean) {
       const next = on ? [...new Set([...pinned(), id])] : pinned().filter((other) => other !== id);
-      setPinned(next);
+      store.transact((draft) => {
+        draft.pinned = next;
+      });
       try {
         localStorage.setItem(storageKey, JSON.stringify(next));
       } catch {

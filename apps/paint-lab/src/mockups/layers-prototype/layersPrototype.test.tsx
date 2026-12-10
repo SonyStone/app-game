@@ -162,6 +162,27 @@ describe('mockLayers', () => {
     expect(service.canUndo()).toBe(false);
   });
 
+  it('builds each command on the ones run earlier in the same event, undo included', () => {
+    const service = createTestLayers();
+    flush();
+    const before = service.layers();
+
+    const first = service.addLayer();
+    const second = service.addLayer();
+    service.undo();
+    flush();
+
+    expect(findNode(service.layers(), first)).toBeDefined();
+    expect(findNode(service.layers(), second)).toBeUndefined();
+    expect(service.canRedo()).toBe(true);
+
+    service.undo();
+    service.redo();
+    service.undo();
+    flush();
+    expect(service.layers()).toEqual(before);
+  });
+
   it('treats an update that changes nothing, or names a deleted layer, as no edit', () => {
     const service = createTestLayers();
     service.update('layer-glow', { name: 'Glow 2' });
