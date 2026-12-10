@@ -48,6 +48,9 @@ const viewSize = { width: TILE_SIZE, height: TILE_SIZE };
 /**
  * A v2 intent tape: a red layer, a new mask, one hide stroke, then undo of that stroke.
  * Layer ids are fixed. The stroke plan is compiled the same way the runtime compiles it.
+ * Regenerate maskUndoIntentTape.json from the repository root with
+ * `pnpm --dir packages/paint-core exec vitest run src/intentLog/goldenTape.test.ts -u`.
+ * Review the tape diff and update intentional digest changes in maskUndoBaseline.ts.
  */
 export async function maskUndoIntentTape(): Promise<{
   tape: PaintIntentTape;
@@ -148,18 +151,24 @@ export async function maskUndoIntentTape(): Promise<{
     throw new Error('The mask undo fixture keeps its tiles in memory.');
   });
 
-  const stored = document.history();
   return {
     tape: await capture.exportTape(),
     documentHash: hash,
     pixelTileHash: tileHash(maskUndoPixelBytes()),
-    history: {
-      canUndo: document.state().canUndo,
-      canRedo: document.state().canRedo,
-      undoIds: stored.undo.map(entry => entry.id),
-      redoIds: stored.redo.map(entry => entry.id),
-      states: document.state().historyStates.map(entry => ({ id: entry.id, label: entry.label }))
-    }
+    history: readMaskUndoHistory(document)
+  };
+}
+
+/** Captures both stacks and their visible states from a recorded or replayed document. */
+export function readMaskUndoHistory(document: ReturnType<typeof createDocument>) {
+  const stored = document.history();
+  const state = document.state();
+  return {
+    canUndo: state.canUndo,
+    canRedo: state.canRedo,
+    undoIds: stored.undo.map(entry => entry.id),
+    redoIds: stored.redo.map(entry => entry.id),
+    states: state.historyStates.map(entry => ({ id: entry.id, label: entry.label }))
   };
 }
 

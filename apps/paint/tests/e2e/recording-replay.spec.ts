@@ -2,7 +2,7 @@ import { expect, test, type PaintPage } from './support/fixtures';
 import { prepareRecordingReplay, readRecording } from './support/recordingReplay';
 import { pixelIntentTape, pixelTapeRect, pixelTapeRgba } from '@app-game/paint-core/testing/pixelIntentTape';
 import { readFileSync } from 'node:fs';
-import { maskUndoAppDocumentHash, maskUndoPixelTileHash } from '@app-game/paint-core/testing/maskUndoBaseline';
+import { maskUndoAppDocumentHash, maskUndoDocumentHash, maskUndoPixelTileHash, maskUndoRefreeze } from '@app-game/paint-core/testing/maskUndoBaseline';
 
 const take = await readRecording(new URL('../fixtures/recordings/pen-mask/', import.meta.url));
 test.use({
@@ -74,8 +74,9 @@ for (const mode of ['worker', 'main'] as const) {
     const replay = await target.page.evaluate((json) =>
       window.__paintDebug!.replayIntents(JSON.parse(json)),
     JSON.stringify(tape));
-    expect(Object.values(replay.tiles)).toEqual([{ '0,0': maskUndoPixelTileHash }, {}]);
-    expect(replay.documentHash).toBe(maskUndoAppDocumentHash);
+    const hint = `The app adds frames to Node baseline ${maskUndoDocumentHash}. If intentional, re-freeze with ${maskUndoRefreeze} and review maskUndoBaseline.ts.`;
+    expect(Object.values(replay.tiles), hint).toEqual([{ '0,0': maskUndoPixelTileHash }, {}]);
+    expect(replay.documentHash, hint).toBe(maskUndoAppDocumentHash);
   });
 }
 
