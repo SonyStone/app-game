@@ -12,7 +12,8 @@ import { createDocument } from '../document';
 import { writePaintFile } from '../paintFile';
 import { createPaintRuntime } from '../paintRuntime';
 import { encodeRecordedPaintInput, type PaintConnectionEvent, type PaintRuntimeCommand } from '../protocol';
-import { snapshotDocument } from '../storage';
+import { wholeSelection } from '../selectionMask';
+import { encodeDocument, snapshotDocument } from '../storage';
 import { createRawProcessor } from '../strokeProcessors';
 import { defaultPaintSymmetry } from '../symmetry';
 import { compressTile } from '../tileCodec';
@@ -421,16 +422,116 @@ it.each([
   }));
 });
 
-it.each([
-  { id: 'layer.action', params: { type: 'add' } },
-  { id: 'history.undo' }
-] as const)('fails replay when an upgraded legacy $id is refused or only cancels a preview', async (operation) => {
-  await expect(replayLegacyPreview(createDocument(), new Uint8Array(TILE_BYTES).fill(112), {
-    type: 'operation', requestId: 'legacy:9:3', operation
-  })).rejects.toThrow('Paint replay could not reproduce legacy:9:3');
+it.each(['transform', 'localUndo', 'selection-outline'] as const)('replays raw Redo over an open %s preview', async (modal) => {
+  const drawing = createDocument();
+  drawing.changeLayer({ type: 'update', id: drawing.activeId, patch: { name: 'Redone' } });
+  drawing.undo();
+  const result = await replayLegacyPreview(drawing, previewPixels(), { type: 'redo' }, { modal });
+  drawing.redo();
+  expect(result.documentHash).toBe(legacyDocumentHash(drawing));
 });
 
-async function replayLegacyPreview(drawing: ReturnType<typeof createDocument>, pixels: Uint8Array, command: PaintRuntimeCommand) {
+it('replays a raw blending change, closing the active edit from inside another edit transaction', async () => {
+  const drawing = createDocument();
+  const result = await replayLegacyPreview(drawing, previewPixels(), { type: 'blending', linear: false });
+  drawing.setLinearBlending(false);
+  expect(result.documentHash).toBe(legacyDocumentHash(drawing));
+});
+
+it('replays raw history-source against the captured history and discards the preview', async () => {
+  const drawing = createDocument();
+  drawing.changeLayer({ type: 'update', id: drawing.activeId, patch: { name: 'Source' } });
+  const id = drawing.latestHistoryId!;
+  drawing.changeLayer({ type: 'update', id: drawing.activeId, patch: { name: 'Current' } });
+  let replayed: typeof drawing | undefined;
+  const result = await replayLegacyPreview(drawing, previewPixels(), { type: 'history-source', id }, {
+    observeDocument: (document) => { replayed = document; }
+  });
+  drawing.selectHistorySource(id);
+  expect(replayed?.historySourceSnapshot()).toEqual(drawing.historySourceSnapshot());
+  expect(result.documentHash).toBe(legacyDocumentHash(drawing));
+});
+
+it('replays raw selection pixels at the recorded revision', async () => {
+  const drawing = createDocument();
+  const layerId = drawing.activeId;
+  const pixels = new Uint8Array(TILE_BYTES).fill(255);
+  drawing.commit([{ layerId, key: '0,0', before: undefined, after: pixels }]);
+  const result = await replayLegacyPreview(drawing, previewPixels(), {
+    type: 'selection', action: 'delete', layerId, revision: drawing.revision
+  }, { select: true });
+  drawing.commit([{ layerId, key: '0,0', before: pixels, after: undefined }]);
+  expect(result.documentHash).toBe(legacyDocumentHash(drawing));
+});
+
+it('replays a raw feature change without closing the preview or advancing the legacy document revision', async () => {
+  const drawing = createDocument();
+  const pixels = previewPixels();
+  const settings = { ...defaultPaintSymmetry(), mode: 'vertical' } as const;
+  let replayed: typeof drawing | undefined;
+  const result = await replayLegacyPreview(drawing, pixels, symmetryFeature.command(settings), {
+    features: [symmetryFeature], observeDocument: (document) => { replayed = document; }
+  });
+  drawing.setFeature('symmetry', settings, true);
+  drawing.commit([{ layerId: drawing.activeId, key: '0,0', before: undefined, after: pixels }]);
+  expect(replayed?.revision).toBe(drawing.revision);
+  expect(result.documentHash).toBe(legacyDocumentHash(drawing));
+});
+
+it('replays a raw portable import and clears the previous preview', async () => {
+  const drawing = createDocument();
+  const imported = createDocument();
+  imported.changeLayer({ type: 'update', id: imported.activeId, patch: { name: 'Imported' } });
+  imported.setLinearBlending(false);
+  const text = encodeDocument(snapshotDocument(imported.nodes, imported.activeId, defaultCamera(), {}, false));
+  const result = await replayLegacyPreview(drawing, previewPixels(), { type: 'import', text, requestId: 'import-1' });
+  expect(result.documentHash).toBe(legacyDocumentHash(imported));
+});
+
+it.each([
+  { type: 'history-source', id: 100 },
+  { type: 'import', text: 'invalid JSON', requestId: 'import-1' }
+] as const)('fails at the raw $type input when its handler cannot reproduce it', async (command) => {
+  await expect(replayLegacyPreview(createDocument(), previewPixels(), command))
+    .rejects.toThrow(`Paint replay could not reproduce raw ${command.type} at input 3`);
+});
+
+it('keeps raw replay admission isolated from a live runtime and refuses live layer edits during Transform', async () => {
+  vi.stubGlobal('OffscreenCanvas', class {});
+  const drawing = createDocument();
+  const events: PaintConnectionEvent[] = [];
+  const preview = legacyPreviewEdit(previewPixels(), 'transform', false);
+  const runtime = createPaintRuntime((event) => events.push(event), () => {}, {
+    ...legacyPreviewModules(preview), document: () => drawing
+  });
+  const command = { type: 'layer', action: { type: 'update', id: drawing.activeId, patch: { visible: false } } } as const;
+  try {
+    expect(() => runtime.receiveRecordedMutation(command, 9, 3)).toThrow('Recorded Paint mutations require a replay runtime.');
+    runtime.send({ type: 'init', canvas: new OffscreenCanvas(1, 1), size: { width: 64, height: 64 }, dpr: 1 });
+    runtime.send({ ...preview.command('begin'), requestId: 'preview' });
+    await vi.waitFor(() => expect(events).toContainEqual(expect.objectContaining({ type: 'edited', requestId: 'preview', previewOpId: expect.any(Number) })));
+    runtime.send(command);
+    await vi.waitFor(() => expect(events).toContainEqual(expect.objectContaining({ type: 'error', message: expect.stringMatching(/transform/i) })));
+    expect(drawing.activeLayer?.visible).toBe(true);
+  } finally {
+    await runtime.terminate();
+  }
+});
+
+function previewPixels() {
+  return new Uint8Array(TILE_BYTES).fill(112);
+}
+
+function legacyDocumentHash(drawing: ReturnType<typeof createDocument>) {
+  return documentHash({ nodes: drawing.nodes, activeId: drawing.activeId, maskTarget: false,
+    linearBlending: drawing.linearBlending(), features: drawing.features, version: 1 });
+}
+
+async function replayLegacyPreview(
+  drawing: ReturnType<typeof createDocument>, pixels: Uint8Array, command: PaintRuntimeCommand,
+  options: { modal?: 'transform' | 'localUndo' | 'selection-outline'; select?: boolean; features?: PaintModules['features'];
+    observeDocument?: (document: ReturnType<typeof createDocument>) => void } = {}
+) {
   vi.stubGlobal('OffscreenCanvas', class {});
   const storage = createMemoryStorage();
   const renderer = createRendererDouble();
@@ -449,27 +550,8 @@ async function replayLegacyPreview(drawing: ReturnType<typeof createDocument>, p
     await store.close();
   }
 
-  const transform = defineDocumentEdit({
-    id: 'transform',
-    modal: 'transform',
-    parse: (input) => input,
-    async run({ active, preview, state }, phase) {
-      const layerId = active!.id;
-      if (phase === 'begin') {
-        state.set(true);
-        preview.show([{ layerId, key: '0,0', pixels }]);
-        return { changes: [] };
-      }
-
-      if (!state.get()) {
-        return { changes: [] };
-      }
-
-      preview.clear();
-      return { changes: [{ layerId, key: '0,0', before: active!.tiles.get('0,0'), after: pixels }] };
-    }
-  });
-  const inputs = [transform.command('begin'), command, transform.command('apply')];
+  const preview = legacyPreviewEdit(pixels, options.modal ?? 'transform', options.select ?? false);
+  const inputs = [preview.command('begin'), command, preview.command('apply')];
   for (const [index, input] of inputs.entries()) {
     const seq = index + 2;
     capture.admit(seq, input);
@@ -480,13 +562,46 @@ async function replayLegacyPreview(drawing: ReturnType<typeof createDocument>, p
   capture.stop();
   const tape = await capture.exportTape();
   tape.header.engine = 1;
-  delete tape.header.revisions;
   return replayPaintIntents(tape, {
-    document: createDocument, storage, resources: createBrushResources,
-    renderer: async () => renderer,
-    edits: [transform], features: [], processors: {}, engines: {},
-    selectProcessor: () => 'none', selectEngine: () => 'none'
+    ...legacyPreviewModules(preview), storage, features: options.features ?? [],
+    document(init) {
+      const document = createDocument(init);
+      options.observeDocument?.(document);
+      return document;
+    }
   }, new OffscreenCanvas(1, 1));
+}
+
+function legacyPreviewEdit(pixels: Uint8Array, modal: 'transform' | 'localUndo' | 'selection-outline', select: boolean) {
+  return defineDocumentEdit({
+    id: modal,
+    modal,
+    parse: (input) => input,
+    async run({ active, preview, state }, phase) {
+      const layerId = active!.id;
+      if (phase === 'begin') {
+        state.set(true);
+        preview.show([{ layerId, key: '0,0', pixels }]);
+        return { changes: [], ...(select ? { selection: wholeSelection } : {}) };
+      }
+
+      if (!state.get()) {
+        return { changes: [] };
+      }
+
+      preview.clear();
+      return { changes: [{ layerId, key: '0,0', before: active!.tiles.get('0,0'), after: pixels }] };
+    }
+  });
+}
+
+function legacyPreviewModules(preview: ReturnType<typeof legacyPreviewEdit>): PaintModules {
+  return {
+    document: createDocument, storage: createMemoryStorage(), resources: createBrushResources,
+    renderer: async () => createRendererDouble(),
+    edits: [preview], features: [], processors: {}, engines: {},
+    selectProcessor: () => 'none', selectEngine: () => 'none'
+  };
 }
 
 it('saves and disposes the live drawing while replay is opening its own renderer', async () => {

@@ -29,10 +29,8 @@ type Interaction = {
 };
 
 /** Owns the one active interaction and publishes completed receipts in operation order. */
-export function createEditTransactions({ revision, replayingRecordedMutation, captureHash, lifecycle, onComplete, post }: {
+export function createEditTransactions({ revision, captureHash, lifecycle, onComplete, post }: {
   revision: () => number;
-  /** Raw mutations in legacy tapes treat Transform and Local Undo as ordinary edit previews. */
-  replayingRecordedMutation?: () => boolean;
   /** Captures the current versions synchronously and optionally returns deferred hash work. */
   captureHash?: () => (() => Promise<string>) | undefined;
   lifecycle?: ReturnType<typeof createEditLifecycle>;
@@ -184,14 +182,15 @@ export function createEditTransactions({ revision, replayingRecordedMutation, ca
     openMilestones.get(transaction)?.accept(revision(), true, requestId);
   }
 
-  function interrupt(reason: EditInterrupt, owner?: string, requestId?: string): void | Promise<void> {
+  /** Raw mutations in older tapes interrupt module previews using the original edit-preview rules. */
+  function interrupt(reason: EditInterrupt, owner?: string, requestId?: string, recordedMutation = false): void | Promise<void> {
     const session = active;
     if (!session || (owner !== undefined && owner === session.owner)) {
       return;
     }
 
     const { transaction } = session;
-    const modal = replayingRecordedMutation?.() && transaction.kind === 'edit' ? 'editPreview' : activeModal(session);
+    const modal = recordedMutation && transaction.kind === 'edit' ? 'editPreview' : activeModal(session);
     const policy = interruptionPolicy(modal, reason, transaction.onInterrupt);
     if (policy === undefined) {
       return;

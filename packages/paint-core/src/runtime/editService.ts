@@ -109,11 +109,11 @@ export function createEditService(
     await changeHistory(command.type);
   }
 
-  function changeHistory(type: 'undo' | 'redo', requestId?: string) {
-    return transactions.run('history', (op) => restoreHistory(type, op), requestId);
+  function changeHistory(type: 'undo' | 'redo', requestId?: string, recordedMutation = false) {
+    return transactions.run('history', (op) => restoreHistory(type, op, recordedMutation), requestId);
   }
 
-  async function restoreHistory(type: 'undo' | 'redo', op: EditTransaction): Promise<OperationSettlement> {
+  async function restoreHistory(type: 'undo' | 'redo', op: EditTransaction, recordedMutation: boolean): Promise<OperationSettlement> {
     const unchanged = { status: 'noop', reason: type === 'undo' ? 'Nothing to undo.' : 'Nothing to redo.' } as const;
     // With an empty stack, the history handler cancels a stroke and leaves an edit preview open.
     const { canUndo, canRedo } = document.state();
@@ -126,7 +126,7 @@ export function createEditService(
       return unchanged;
     }
 
-    await transactions.interrupt(type);
+    await transactions.interrupt(type, undefined, undefined, recordedMutation);
     const before = document.nodes;
     const restored = type === 'undo' ? document.undo() : document.redo();
     if (!restored) {
@@ -141,7 +141,7 @@ export function createEditService(
     return { status: 'committed' };
   }
 
-  function setHistorySource(command: Command<'history-source'>, requestId?: string) {
+  function setHistorySource(command: Command<'history-source'>, requestId?: string, recordedMutation = false) {
     return transactions.run('history', async (op) => {
       // An unchanged source leaves an open preview alone.
       if (command.id === document.historySourceSnapshot().id) {
@@ -149,7 +149,7 @@ export function createEditService(
         return;
       }
 
-      await transactions.interrupt('history-source');
+      await transactions.interrupt('history-source', undefined, undefined, recordedMutation);
       const before = document.revision;
       document.selectHistorySource(command.id);
       if (document.revision === before) {
@@ -162,14 +162,14 @@ export function createEditService(
     }, requestId);
   }
 
-  function setBlending(command: Command<'blending'>, requestId?: string) {
+  function setBlending(command: Command<'blending'>, requestId?: string, recordedMutation = false) {
     return transactions.run('edit', async (op) => {
       if (command.linear === document.linearBlending()) {
         skipUnchanged(op);
         return;
       }
 
-      await transactions.interrupt('blending');
+      await transactions.interrupt('blending', undefined, undefined, recordedMutation);
       const before = document.revision;
       document.setLinearBlending(command.linear);
       if (document.revision === before) {
@@ -199,7 +199,7 @@ export function createEditService(
       }
     }
 
-    await transactions.interrupt('layer');
+    await transactions.interrupt('layer', undefined, undefined, recordedMutation);
     const revision = document.revision;
     const previousNodes = document.nodes;
     const before = document.layers.map((layer) => layer.id);
