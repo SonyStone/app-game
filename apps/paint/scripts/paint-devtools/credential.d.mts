@@ -1,10 +1,12 @@
+export function canonicalWorktreeRoot(directory?: string): string;
+
 export function devtoolsCredentialDirectory(): string;
 
 export function devtoolsCredentialPath(port: number, directory?: string): string;
 
 export function writeDevtoolsCredential(
   port: number,
-  credential: { url: string; token: string; pid: number; instance: string },
+  credential: { url: string; token: string; pid: number; instance: string; worktreeRoot: string },
   directory?: string
 ): string;
 

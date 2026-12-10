@@ -3,7 +3,7 @@ import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import type { Plugin } from 'vite';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
-import { removeDevtoolsCredential, writeDevtoolsCredential } from './scripts/paint-devtools/credential.mjs';
+import { canonicalWorktreeRoot, removeDevtoolsCredential, writeDevtoolsCredential } from './scripts/paint-devtools/credential.mjs';
 import { maxPayloadBytes } from './scripts/paint-devtools/limits.mjs';
 import { authorizeDevtoolsUpgrade, devtoolsTokensEqual, parseWebSocketProtocols, tokenFromProtocols } from './src/features/debug/devtoolsAuth';
 import { paintDevtoolsSocketPath } from './src/features/debug/devtoolsPath';
@@ -15,7 +15,7 @@ const protocolToken = /^[!#$%&'*+\-.0-9A-Z^_`|a-z~]+$/;
  * Dev-only WebSocket bridge at {@link paintDevtoolsSocketPath}. Browser tabs and the
  * stdio MCP server meet here. `apply: 'serve'` keeps it out of `vite build`.
  *
- * On listen, writes `{ url, token, pid, instance }` to
+ * On listen, writes `{ url, token, pid, instance, worktreeRoot }` to
  * `os.tmpdir()/paint-devtools-<uid>/<port>.json` with mode 0600. On close, that
  * file is removed only when it still holds this server's `instance`, so a new
  * server on the same port keeps its own credential. The directory is 0700 and
@@ -78,7 +78,8 @@ export function devtoolsBridge(options: { clientPingMs?: number } = {}): Plugin 
         const url = `${https ? 'https' : 'http'}://${loopbackHost(typeof address === 'object' ? address?.address : undefined)}:${port}`;
 
         try {
-          writeDevtoolsCredential(port, { url, token, pid: process.pid, instance });
+          const worktreeRoot = canonicalWorktreeRoot(server.config.root);
+          writeDevtoolsCredential(port, { url, token, pid: process.pid, instance, worktreeRoot });
         } catch (error) {
           server.config.logger.error(
             `Paint DevTools could not write its credential file: ${error instanceof Error ? error.message : String(error)}`

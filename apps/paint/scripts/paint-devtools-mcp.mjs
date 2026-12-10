@@ -17,7 +17,7 @@
  * integer stops the stream and is reported on stderr.
  *
  * The dev server URL comes from `--url` or `PAINT_DEVTOOLS_URL`, otherwise
- * `http://127.0.0.1:3030`. `localhost`, `127.0.0.1`, and `[::1]` with the same
+ * discovery selects the single live server registered for the current Git worktree. `localhost`, `127.0.0.1`, and `[::1]` with the same
  * port are the same server. The bridge token and instance are read on each
  * connection from `os.tmpdir()/paint-devtools-<uid>/<port>.json` when that
  * file's loopback url and live pid match. `PAINT_DEVTOOLS_TOKEN` replaces the

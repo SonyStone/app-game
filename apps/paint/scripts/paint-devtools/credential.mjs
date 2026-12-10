@@ -2,18 +2,21 @@ import { randomBytes } from 'node:crypto';
 import {
   closeSync,
   constants,
+  existsSync,
   fchmodSync,
   fstatSync,
   lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
+  readdirSync,
+  realpathSync,
   renameSync,
   unlinkSync,
   writeSync
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 const protocolToken = /^[!#$%&'*+\-.0-9A-Z^_`|a-z~]+$/;
 
@@ -36,7 +39,7 @@ export function devtoolsCredentialPath(port, directory = devtoolsCredentialDirec
 }
 
 /**
- * Writes `{ url, token, pid, instance }` as mode 0600. The directory is created
+ * Writes `{ url, token, pid, instance, worktreeRoot }` as mode 0600. The directory is created
  * as 0700 and must be a real directory owned by this user with no group or other
  * permissions. `lstat` checks the directory itself: a symlink is not followed.
  * The file is exclusive-created under a temp name, then renamed into place.
@@ -47,7 +50,7 @@ export function devtoolsCredentialPath(port, directory = devtoolsCredentialDirec
  * the one stored there.
  *
  * @param {number} port
- * @param {{ url: string, token: string, pid: number, instance: string }} credential
+ * @param {{ url: string, token: string, pid: number, instance: string, worktreeRoot?: string }} credential
  * @param {string} [directory]
  */
 export function writeDevtoolsCredential(port, credential, directory = devtoolsCredentialDirectory()) {
@@ -59,7 +62,8 @@ export function writeDevtoolsCredential(port, credential, directory = devtoolsCr
     url: credential.url,
     token: credential.token,
     pid: credential.pid,
-    instance: credential.instance
+    instance: credential.instance,
+    worktreeRoot: credential.worktreeRoot
   })}\n`;
   const fd = openSync(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
 
@@ -82,6 +86,56 @@ export function writeDevtoolsCredential(port, credential, directory = devtoolsCr
   }
 
   return path;
+}
+
+/** Resolves symlinks and finds the nearest Git checkout, including a linked worktree's .git file. */
+export function canonicalWorktreeRoot(directory = process.cwd()) {
+  const start = realpathSync(directory);
+  let current = start;
+  while (!existsSync(join(current, '.git'))) {
+    const parent = dirname(current);
+    if (parent === current) {
+      return start;
+    }
+
+    current = parent;
+  }
+
+  return current;
+}
+
+/** Returns this checkout's private credentials with matching loopback ports and live PIDs. */
+export function worktreeCredentials(worktreeRoot, directory = devtoolsCredentialDirectory()) {
+  try {
+    assertCredentialDirectory(directory);
+  } catch (error) {
+    if (isCode(error, 'ENOENT')) {
+      return [];
+    }
+
+    throw error;
+  }
+
+  const credentials = [];
+  for (const file of readdirSync(directory)) {
+    if (!/^[1-9]\d{0,4}\.json$/.test(file)) {
+      continue;
+    }
+
+    try {
+      const path = join(directory, file);
+      const credential = parseCredential(readPrivateFile(path), path);
+      const url = new URL(credential.url);
+      if (credential.worktreeRoot === worktreeRoot && ['http:', 'https:'].includes(url.protocol)
+        && explicitLoopback(url) && file === `${urlPort(url)}.json` && pidAlive(credential.pid)) {
+        credentials.push(credential);
+      }
+    } catch {
+      // A stale or invalid entry must not hide another live server.
+    }
+  }
+
+  return credentials;
 }
 
 /**
@@ -260,7 +314,7 @@ function assertCredentialDirectory(directory) {
     stat = lstatSync(directory);
   } catch (error) {
     if (isCode(error, 'ENOENT')) {
-      throw new Error(`Paint DevTools credential directory ${directory} is missing. Refusing to use it.`);
+      throw Object.assign(new Error(`Paint DevTools credential directory ${directory} is missing. Refusing to use it.`), { code: 'ENOENT' });
     }
 
     throw error;
@@ -374,7 +428,8 @@ function parseCredential(text, path) {
     throw new Error(`Paint DevTools credential at ${path} has no instance.`);
   }
 
-  return { token, url, pid, instance };
+  const worktreeRoot = 'worktreeRoot' in credential ? credential.worktreeRoot : undefined;
+  return { token, url, pid, instance, worktreeRoot };
 }
 
 /**

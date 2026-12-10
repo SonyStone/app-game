@@ -1,4 +1,5 @@
 import { createPaintBridge } from './bridgeClient.mjs';
+import { createBridgeDiscovery } from './discovery.mjs';
 import { createFrameDecoder, encodeFrame } from './frames.mjs';
 import { createMcpSession, parseErrorResponse } from './protocol.mjs';
 
@@ -14,23 +15,27 @@ import { createMcpSession, parseErrorResponse } from './protocol.mjs';
  * }} io
  */
 export function startPaintDevtoolsMcp(io) {
-  const url = readDevtoolsUrl(io.argv ?? [], io.env ?? {});
-  // The token is read on each connection inside the bridge. A missing dev server
-  // must not exit this process: the next tool call tries again.
-  const bridge = (io.createBridge ?? ((target) => createPaintBridge({
-    url: target,
-    env: io.env
-  })))(url);
+  const env = io.env ?? {};
+  const url = readDevtoolsUrl(io.argv ?? [], env);
+  const explicit = url && (io.createBridge ?? ((target) => createPaintBridge({ url: target, env })))(url);
+  const discovery = !url && createBridgeDiscovery({ env });
   const session = createMcpSession({
-    invoke: (method, args, timeoutMs, sessionId, selected) => method === 'sessions' && bridge.sessions
-      ? bridge.sessions(sessionId)
-      : bridge.call(method, args, timeoutMs, sessionId, selected)
+    async invoke(method, args, timeoutMs, sessionId, selected) {
+      const bridge = explicit || (await discovery.find())?.bridge;
+      if (!bridge) {
+        throw new Error('No live Paint dev server found for this worktree. Start Paint or supply --url.');
+      }
+
+      return method === 'sessions' && bridge.sessions
+        ? bridge.sessions(sessionId)
+        : bridge.call(method, args, timeoutMs, sessionId, selected);
+    }
   });
   const decoder = createFrameDecoder();
   let queue = Promise.resolve();
   let initialization = queue;
   // stdout is reserved for protocol frames. Logs stay on stderr.
-  io.error?.write(`Paint DevTools MCP at ${url}\n`);
+  io.error?.write(`Paint DevTools MCP at ${url ?? 'the current worktree'}\n`);
 
   io.input.on('data', (chunk) => {
     /** @type {ReturnType<typeof decoder.push>} */
@@ -48,7 +53,8 @@ export function startPaintDevtoolsMcp(io) {
     }
   });
   io.input.on('end', () => {
-    bridge.close?.();
+    explicit?.close?.();
+    discovery?.close?.();
     io.exit?.(0);
   });
 
@@ -107,13 +113,13 @@ function isDiagnosticRead(message) {
 }
 
 /**
- * `--url` wins over `PAINT_DEVTOOLS_URL`. The default is the Paint dev server.
+ * `--url` wins over `PAINT_DEVTOOLS_URL`. An omitted URL enables worktree discovery.
  *
  * @param {string[]} argv
  * @param {Record<string, string | undefined>} env
  */
 export function readDevtoolsUrl(argv, env) {
-  let url = env.PAINT_DEVTOOLS_URL || 'http://127.0.0.1:3030';
+  let url = env.PAINT_DEVTOOLS_URL;
 
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
@@ -133,6 +139,10 @@ export function readDevtoolsUrl(argv, env) {
     if (arg?.startsWith('--url=')) {
       url = arg.slice('--url='.length);
     }
+  }
+
+  if (url === undefined) {
+    return undefined;
   }
 
   url = url.replace(/\/$/, '');
