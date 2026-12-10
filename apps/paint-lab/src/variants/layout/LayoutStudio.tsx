@@ -1,3 +1,4 @@
+import { documentOperations } from '@app-game/paint-core/operations/document';
 import { NavigationPuck } from '@app-game/navigation-puck';
 import type { Component } from 'solid-js';
 import { For, Show } from 'solid-js';
@@ -64,14 +65,14 @@ function sessionContext(session: PaintSession): PartContext {
 
   return {
     brush: session.brush,
-    updateBrush: session.tools.updateBrush,
-    swapColors: session.tools.swapColors,
+    updateBrush: (patch) => session.operators.dispatch('brush.update', patch),
+    swapColors: () => session.operators.dispatch('color.swap'),
     recentColors: recentColors.colors,
     rememberColor: recentColors.remember,
     document: session.engine.state,
     ready: session.ready,
-    layer: (action) => session.edit({ type: 'layer', action }),
-    blending: (linear) => session.edit({ type: 'blending', linear }),
+    layer: (action) => session.operators.dispatch(documentOperations.layer.id, action),
+    blending: (linear) => session.operators.dispatch(documentOperations.blending.id, { linear }),
     presets: session.library.presets,
     preset: session.tools.preset,
     recentPresets: () => [session.tools.preset(), ...session.recentPresets.recent(7)],
@@ -79,8 +80,8 @@ function sessionContext(session: PaintSession): PartContext {
     tool: session.tool,
     chooseTool: session.chooseTool,
     mirrored: () => session.camera.camera().mirrored,
-    toggleMirror: session.camera.toggleMirror,
-    palette: { open: () => session.windows.isOpen('palette'), toggle: () => session.windows.toggle('palette') },
+    toggleMirror: () => session.operators.dispatch('camera.toggleMirror'),
+    palette: { open: () => session.windows.isOpen('palette'), toggle: () => session.operators.dispatch('window.toggle', { id: 'palette' }) },
     coolorus: session.coolorus,
     wheel: session.colorWheel
   };

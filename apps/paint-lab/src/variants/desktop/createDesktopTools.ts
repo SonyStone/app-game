@@ -57,7 +57,7 @@ export function createDesktopTools(session: PaintSession) {
       setPending(undefined);
       if (next === 'transform') {
         if (!transform.active()) {
-          session.toggleTransform();
+          session.operators.dispatch('transform.toggle');
         }
 
         return;
@@ -65,14 +65,14 @@ export function createDesktopTools(session: PaintSession) {
 
       if (next === 'eyedropper') {
         if (transform.active()) {
-          void transform.end();
+          void session.operators.dispatch('transform.confirm');
         }
 
-        colorPicker.arm();
+        session.operators.dispatch('color.armPicker');
         return;
       }
 
-      colorPicker.cancel();
+      session.operators.dispatch('color.cancelPicker');
       if (next === 'local-undo') {
         session.chooseLocalUndo();
         return;
@@ -81,7 +81,7 @@ export function createDesktopTools(session: PaintSession) {
       const paintTool = next === 'select' ? 'lasso' : next;
       if ((paintTool === 'fill' || paintTool === 'gradient') && !selection.selected()) {
         setPending(paintTool);
-        selection.selectAll();
+        session.operators.dispatch('selection.selectAll');
         return;
       }
 
@@ -96,10 +96,10 @@ export function createDesktopTools(session: PaintSession) {
   /** Chooses the view tool `mode`: the canvas then pans, zooms or rotates instead of painting. */
   function chooseView(mode: ViewMode) {
     if (transform.active()) {
-      void transform.end();
+      void session.operators.dispatch('transform.confirm');
     }
 
-    colorPicker.cancel();
+    session.operators.dispatch('color.cancelPicker');
     setViewMode(mode);
   }
 }

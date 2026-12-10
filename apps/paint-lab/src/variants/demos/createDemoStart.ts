@@ -1,3 +1,4 @@
+import { documentOperations } from '@app-game/paint-core/operations/document';
 import { encodeDocument, snapshotDocument } from '@app-game/paint-core/storage';
 import { defaultCamera } from '@app-game/paint-core/camera';
 import { createEffect } from 'solid-js';
@@ -37,9 +38,9 @@ export function createDemoStart(
 
   /** Replaces the drawing with the demo's start; undo cannot bring the previous drawing back. */
   function reset() {
-    session.edit({ type: 'import', text: blankDrawing(options.features ?? {}) });
+    session.operators.dispatch(documentOperations.import.id, { text: blankDrawing(options.features ?? {}) });
     // The engine runs commands in order, so the image lands on the blank drawing.
-    void options.seed?.().then((file) => session.images.place(file));
+    void options.seed?.().then((file) => session.operators.dispatch('file.placeImage', { file }));
   }
 }
 

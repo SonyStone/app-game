@@ -1,3 +1,4 @@
+import { documentOperations } from '@app-game/paint-core/operations/document';
 import { NavigationPuck } from '@app-game/navigation-puck';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createSignal, Errored, Show } from 'solid-js';
@@ -51,7 +52,7 @@ import { ViewToolLayer } from './ViewToolLayer';
 export function DesktopStudio(props: PaintVariantProps) {
   const [popup, setPopup] = createSignal<OpenPopup>();
   const session = createPaintSession({ panel: () => popupName(popup()) });
-  const { engine, brush, tools: brushTools, camera, mixer, colorPicker, presets, images } = session;
+  const { engine, brush, tools: brushTools, camera, mixer, colorPicker, presets, operators } = session;
   const workspace = createWorkspace();
   const tools = createDesktopTools(session);
   const [colorTarget, setColorTarget] = createSignal<'color' | 'backgroundColor'>('color');
@@ -93,7 +94,7 @@ export function DesktopStudio(props: PaintVariantProps) {
         }
 
         if (picking) {
-          colorPicker.arm();
+          session.operators.dispatch('color.armPicker');
         }
       };
     },
@@ -270,7 +271,7 @@ export function DesktopStudio(props: PaintVariantProps) {
                         background={brush().backgroundColor ?? '#ffffff'}
                         target={colorTarget()}
                         onTarget={setColorTarget}
-                        onChange={brushTools.updateBrush}
+                        onChange={(patch) => session.operators.dispatch('brush.update', patch)}
                       />
                     )
                   },
@@ -286,7 +287,7 @@ export function DesktopStudio(props: PaintVariantProps) {
                         nodes={engine.state().nodes}
                         activeId={engine.state().activeId}
                         ready={session.ready()}
-                        onAction={(action) => session.edit({ type: 'layer', action })}
+                        onAction={(action) => session.operators.dispatch(documentOperations.layer.id, action)}
                       />
                     )
                   }
@@ -331,18 +332,24 @@ export function DesktopStudio(props: PaintVariantProps) {
         type="file"
         accept=".paint,.psd,application/json,image/vnd.adobe.photoshop"
         hidden
-        onChange={(event) => picked(event, (file) => session.edit({ type: 'import', file }))}
+        onChange={(event) => picked(event, (file) => session.operators.dispatch(documentOperations.import.id, { file }))}
       />
-      <input ref={imageInput} type="file" accept="image/*" hidden onChange={(event) => picked(event, images.place)} />
+      <input
+        ref={imageInput}
+        type="file"
+        accept="image/*"
+        hidden
+        onChange={(event) => picked(event, (file) => operators.dispatch('file.placeImage', { file }))}
+      />
       <Show when={abrMounted()}>
         <AbrViewerDialog
           open={abrOpen()}
           close={() => setAbrOpen(false)}
           mixing={brush().mixing}
-          onMixingChange={(mixing) => brushTools.updateBrush({ mixing })}
+          onMixingChange={(mixing) => session.operators.dispatch('brush.update', { mixing })}
           onUseBrush={(asset) => {
             mixer.cancelPick();
-            colorPicker.cancel();
+            session.operators.dispatch('color.cancelPicker');
             return presets.useBrush(asset);
           }}
         />

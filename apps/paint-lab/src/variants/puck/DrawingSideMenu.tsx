@@ -1,3 +1,4 @@
+import { documentOperations } from '@app-game/paint-core/operations/document';
 import type { JSX } from '@solidjs/web';
 import { Show } from 'solid-js';
 import type { PaintSession } from '@app-game/paint/features/session';
@@ -18,7 +19,7 @@ export function DrawingSideMenu(props: {
   experimentsHref?: string;
   children: JSX.Element;
 }) {
-  const { edit, images, windows, camera, fullscreen } = props.session;
+  const { operators, windows, camera, fullscreen } = props.session;
   const ready = () => props.session.ready();
   // Outside the panel, which turns inert as the menu closes.
   let drawingFile!: HTMLInputElement;
@@ -34,7 +35,7 @@ export function DrawingSideMenu(props: {
         onChange={(event) => {
           const file = takeFile(event.currentTarget);
           if (file) {
-            edit({ type: 'import', file });
+            operators.dispatch(documentOperations.import.id, { file });
           }
         }}
       />
@@ -46,7 +47,7 @@ export function DrawingSideMenu(props: {
         onChange={(event) => {
           const file = takeFile(event.currentTarget);
           if (file) {
-            images.place(file);
+            operators.dispatch('file.placeImage', { file });
           }
         }}
       />
@@ -60,26 +61,26 @@ export function DrawingSideMenu(props: {
               <SideMenuItem disabled={!ready()} note=".paint .psd" onSelect={() => drawingFile.click()}>
                 Open
               </SideMenuItem>
-              <SideMenuItem disabled={!ready()} note=".paint" onSelect={() => edit({ type: 'download' })}>
+              <SideMenuItem disabled={!ready()} note=".paint" onSelect={() => operators.dispatch(documentOperations.download.id)}>
                 Save
               </SideMenuItem>
               <SideMenuItem disabled={!ready()} note="new layer" onSelect={() => imageFile.click()}>
                 Place image
               </SideMenuItem>
-              <SideMenuItem disabled={!ready()} note="PNG" onSelect={() => edit({ type: 'png' })}>
+              <SideMenuItem disabled={!ready()} note="PNG" onSelect={() => operators.dispatch(documentOperations.png.id)}>
                 Export picture
               </SideMenuItem>
-              <SideMenuItem disabled={!ready()} note="PSD" onSelect={() => edit({ type: 'psd' })}>
+              <SideMenuItem disabled={!ready()} note="PSD" onSelect={() => operators.dispatch(documentOperations.psd.id)}>
                 Export layers
               </SideMenuItem>
             </SideMenuGroup>
             <SideMenuGroup caption="Windows" small>
-              <SideMenuItem onSelect={() => windows.open('palette')}>Mixing palette</SideMenuItem>
-              <SideMenuItem onSelect={() => windows.open('pen')}>Pen and palm</SideMenuItem>
-              <SideMenuItem onSelect={() => windows.open('pressure')}>Pen pressure</SideMenuItem>
+              <SideMenuItem onSelect={() => props.session.operators.dispatch('window.open', { id: 'palette' })}>Mixing palette</SideMenuItem>
+              <SideMenuItem onSelect={() => props.session.operators.dispatch('window.open', { id: 'pen' })}>Pen and palm</SideMenuItem>
+              <SideMenuItem onSelect={() => props.session.operators.dispatch('window.open', { id: 'pressure' })}>Pen pressure</SideMenuItem>
             </SideMenuGroup>
             <SideMenuGroup caption="View" small>
-              <SideMenuItem onSelect={() => camera.reset()}>Reset view</SideMenuItem>
+              <SideMenuItem onSelect={() => props.session.operators.dispatch('camera.reset')}>Reset view</SideMenuItem>
               <Show when={fullscreen.shown}>
                 <SideMenuItem disabled={fullscreen.props.disabled} onSelect={() => void fullscreen.props.onClick()}>
                   {fullscreen.isActive() ? 'Leave full screen' : 'Full screen'}

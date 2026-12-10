@@ -39,20 +39,16 @@ export function createCommandRunner(options: {
   };
 }) {
   const { session, ui } = options;
-  const { tools, engine, selection, camera, symmetry, mixer, colorPicker, gradient, viewOptions, edit } = session;
+  const { tools, engine, selection, camera, symmetry, mixer, viewOptions, operators } = session;
+  const dispatch = (id: string, params?: unknown) => operators.dispatch(id, params, { source: 'lab' });
 
   return {
     /** Runs `intents` in order and returns what each did. */
     async run(intents: readonly Intent[]): Promise<Outcome[]> {
       const outcomes: Outcome[] = [];
       for (const intent of intents) {
-        const revision = latest(engine.state).revision;
         const outcome = runOne(intent);
-        const settled = outcome instanceof Promise ? await outcome : outcome;
-        outcomes.push(settled);
-        if (intents.length > 1 && settled.ok && intent.type === 'history' && intent.action === 'redo') {
-          await documentChange(revision);
-        }
+        outcomes.push(outcome instanceof Promise ? await outcome : outcome);
       }
 
       return outcomes;
@@ -70,55 +66,50 @@ export function createCommandRunner(options: {
         }
 
         if (intent.tool === 'local-undo') {
-          session.chooseLocalUndo();
+          dispatch('localUndo.choose');
         } else {
-          session.chooseTool(intent.tool);
+          dispatch('tool.choose', { tool: intent.tool });
         }
 
         return done();
       }
       case 'selection-tool':
-        selection.setTool(intent.tool);
-        session.chooseTool('lasso');
+        dispatch('selection.setTool', { tool: intent.tool });
+        dispatch('tool.choose', { tool: 'lasso' });
         return done();
       case 'transform': {
         const active = latest(session.transform.active);
-        session.toggleTransform();
-        return done(active ? 'Transform applied' : 'Transform · Enter applies, Escape cancels');
+        return runOperation('transform.toggle', undefined,
+          () => done(active ? 'Transform applied' : 'Transform · Enter applies, Escape cancels'), refuse);
       }
       case 'preset':
-        session.usePreset(intent.id);
-        return done(`Brush ${intent.name}`);
+        return runOperation('brush.usePreset', { id: intent.id }, () => done(`Brush ${intent.name}`), refuse);
       case 'size': {
         const brush = latest(tools.brush);
         const size = clamp(intent.px, 1, maxBrushSize(brush));
-        tools.updateBrush({ size });
+        dispatch('brush.update', { size });
         return done(`Brush ${formatSize(size)} px`);
       }
       case 'scale-size': {
         const brush = latest(tools.brush);
         const size = clamp(brush.size * intent.factor, 1, maxBrushSize(brush));
-        tools.updateBrush({ size });
+        dispatch('brush.update', { size });
         return done(`Brush ${formatSize(size)} px`);
       }
       case 'brush-value':
-        tools.updateBrush({ [intent.key]: intent.value });
+        dispatch('brush.update', { [intent.key]: intent.value });
         return done();
       case 'color':
-        if (latest(tools.tool) === 'eraser') {
-          session.chooseTool('brush');
-        }
-
-        tools.updateBrush({ color: intent.hex });
+        dispatch('color.set', { color: intent.hex });
         ui.rememberColor(intent.hex);
         return done();
       case 'colors':
         if (intent.action === 'swap') {
-          tools.swapColors();
+          dispatch('color.swap');
         } else if (intent.action === 'reset') {
-          tools.resetColors();
+          dispatch('color.reset');
         } else {
-          colorPicker.arm();
+          dispatch('color.armPicker');
           return done('Touch the canvas to pick a color');
         }
 
@@ -164,56 +155,43 @@ export function createCommandRunner(options: {
           return refuse('Nothing is selected.');
         }
 
-        selection.feather(intent.px);
-        return done();
+        return runOperation('selection.feather', { radius: intent.px }, done, refuse);
       case 'zoom':
-        camera.zoomBy(intent.percent / 100 / camera.current().zoom);
+        dispatch('camera.zoomBy', { factor: intent.percent / 100 / camera.current().zoom });
         return done();
       case 'zoom-by':
-        camera.zoomBy(intent.factor);
+        dispatch('camera.zoomBy', { factor: intent.factor });
         return done(`Zoom ${Math.round(clamp(camera.current().zoom * intent.factor, 0.05, 32) * 100)}%`);
       case 'rotate': {
         const view = camera.current();
         const angle = intent.relative ? view.angle + toRadians(intent.degrees) : toRadians(intent.degrees);
-        camera.navigate({ ...view, angle });
+        dispatch('camera.navigate', { ...view, angle });
         return done(intent.relative ? `Rotated to ${Math.round(toDegrees(angle))}°` : undefined);
       }
       case 'view':
         return runView(intent.action, done, refuse);
       case 'window':
         if (intent.window !== 'palette') {
-          session.windows.open(intent.window);
+          dispatch('window.open', { id: intent.window });
           return done();
         }
 
-        session.windows.toggle('palette');
+        dispatch('window.toggle', { id: 'palette' });
         return done(session.windows.isOpen('palette') ? 'Mixing palette' : 'Mixing palette closed');
       case 'symmetry':
         return runSymmetry(intent.mode, intent.segments, done, refuse);
       case 'quickshape': {
         if (intent.delay !== undefined) {
-          session.quickShape.update({ enabled: true, delay: intent.delay });
+          dispatch('quickShape.configure', { enabled: true, delay: intent.delay });
           return done();
         }
 
         const enabled = intent.enabled ?? !latest(session.quickShape.settings).enabled;
-        session.quickShape.update({ enabled });
+        dispatch('quickShape.configure', { enabled });
         return done(enabled ? 'QuickShape on · hold the pen at the end of a stroke' : 'QuickShape off');
       }
       case 'history': {
-        if (intent.action === 'undo') {
-          return runUndo(intent.count, done, refuse);
-        }
-
-        if (!latest(engine.state).canRedo) {
-          return refuse('Nothing to redo.');
-        }
-
-        for (let step = 0; step < intent.count; step++) {
-          edit({ type: intent.action });
-        }
-
-        return done();
+        return runHistory(intent.action, intent.count, done, refuse);
       }
       case 'file':
         if (intent.action === 'open' || intent.action === 'insert') {
@@ -221,7 +199,7 @@ export function createCommandRunner(options: {
         } else if (intent.action === 'abr') {
           ui.openAbr();
         } else {
-          edit({ type: intent.action });
+          return runOperation(documentOperations[intent.action].id, undefined, done, refuse);
         }
 
         return done();
@@ -231,12 +209,11 @@ export function createCommandRunner(options: {
         }
 
         if (intent.action === 'pick') {
-          mixer.pick();
+          dispatch('mixer.pick');
           return done('Touch the canvas to load paint');
         }
 
-        void mixer.command(intent.action);
-        return done();
+        return runOperation('mixer.command', { action: intent.action }, done, refuse);
       case 'app':
         if (intent.action === 'help') {
           ui.showHelp();
@@ -303,19 +280,22 @@ export function createCommandRunner(options: {
   }
 
   /** Waits for the layer operation so a stale target or an engine rejection reaches the palette. */
-  async function runLayerAction(
+  function runLayerAction(
     action: LayerAction, done: (message?: string) => Outcome, refuse: (message: string) => Outcome
-  ): Promise<Outcome> {
-    const outcome = await session.operators.dispatch(documentOperations.layer.id, action, { source: 'lab' });
-    if (!('requestId' in outcome)) {
-      return refuse(('message' in outcome && outcome.message) || outcome.status);
-    }
+  ) {
+    return runOperation(documentOperations.layer.id, action, done, refuse);
+  }
 
+  async function runOperation(
+    id: string, params: unknown, done: (message?: string) => Outcome, refuse: (message: string) => Outcome
+  ): Promise<Outcome> {
+    const outcome = await dispatch(id, params);
     switch (outcome.status) {
       case 'committed': return { ...done(), operations: [outcome] };
       case 'noop': return { ...done(outcome.reason), operations: [outcome] };
       case 'accepted': return { ...done(`Unconfirmed: ${outcome.reason}`), operations: [outcome] };
-      default: return { ...refuse(outcome.reason), operations: [outcome] };
+      case 'refused': return { ...refuse(outcome.reason), operations: [outcome] };
+      case 'rolled-back': return { ...(outcome.canceledModal ? done(outcome.reason) : refuse(outcome.reason)), operations: [outcome] };
     }
   }
 
@@ -323,36 +303,28 @@ export function createCommandRunner(options: {
     action: Extract<Intent, { type: 'selection' }>['action'],
     done: (message?: string) => Outcome,
     refuse: (message: string) => Outcome
-  ): Outcome {
+  ): Outcome | Promise<Outcome> {
     switch (action) {
       case 'all':
-        selection.selectAll();
-        return done();
+        return runOperation('selection.selectAll', undefined, done, refuse);
       case 'none':
-        selection.clear();
-        return done();
+        return runOperation('selection.deselect', undefined, done, refuse);
       case 'invert':
-        selection.invert();
-        return done();
+        return runOperation('selection.invert', undefined, done, refuse);
       case 'paste':
         if (!latest(selection.hasClipboard)) {
           return refuse('Nothing has been copied.');
         }
 
-        selection.action('paste');
-        return done();
+        return runOperation(documentOperations.selectionPixels.id, { action }, done, refuse);
       default:
         if (!latest(selection.selected)) {
           return refuse('Nothing is selected.');
         }
 
-        if (action === 'fill') {
-          gradient.fillSelection();
-        } else {
-          selection.action(action);
-        }
-
-        return done();
+        return action === 'fill'
+          ? runOperation('selection.fill', undefined, done, refuse)
+          : runOperation(documentOperations.selectionPixels.id, { action }, done, refuse);
     }
   }
 
@@ -363,11 +335,11 @@ export function createCommandRunner(options: {
   ): Outcome {
     switch (action) {
       case 'reset':
-        camera.reset();
+        dispatch('camera.reset');
         return done();
       case 'mirror': {
         const mirrored = !camera.current().mirrored;
-        camera.toggleMirror();
+        dispatch('camera.toggleMirror');
         return done(mirrored ? 'View mirrored' : 'View not mirrored');
       }
       case 'fullscreen':
@@ -379,11 +351,11 @@ export function createCommandRunner(options: {
           return refuse('Full screen is unavailable in this browser.');
         }
 
-        void session.fullscreen.props.onClick();
+        dispatch('view.toggleFullscreen');
         return done(latest(session.fullscreen.isActive) ? 'Full screen off' : 'Full screen');
       case 'pixel-grid': {
         const pixelGrid = !viewOptions.settings().pixelGrid;
-        viewOptions.update({ pixelGrid });
+        dispatch('view.configure', { pixelGrid });
         return done(pixelGrid ? 'Pixel grid on' : 'Pixel grid off');
       }
     }
@@ -394,31 +366,27 @@ export function createCommandRunner(options: {
     segments: number | undefined,
     done: (message?: string) => Outcome,
     refuse: (message: string) => Outcome
-  ): Outcome {
+  ): Promise<Outcome> {
     const current = latest(symmetry.symmetry);
     // A guide turned on starts at the center of the view.
     const center = current.mode === 'off' ? { x: camera.current().x, y: camera.current().y } : {};
-    const updated = symmetry.update({ ...current, ...center, mode, ...(segments === undefined ? {} : { segments }) });
-    if (!updated) {
-      return refuse('Symmetry can change once the drawing is ready.');
+    if (!session.canUpdateSymmetry()) {
+      return Promise.resolve(refuse('Symmetry can change once the drawing is ready.'));
     }
 
-    if (mode !== 'off' && !latest(session.supportsSymmetry)) {
-      return done(`${describeIntent({ type: 'symmetry', mode, segments }, options.context())} · not for this brush`);
-    }
-
-    return done();
+    return runOperation('symmetry.configure', { ...current, ...center, mode, ...(segments === undefined ? {} : { segments }) },
+      () => mode !== 'off' && !latest(session.supportsSymmetry)
+        ? done(`${describeIntent({ type: 'symmetry', mode, segments }, options.context())} · not for this brush`)
+        : done(), refuse);
   }
 
-  /** Stops at the first Undo that did not commit a history step. */
-  async function runUndo(count: number, done: (message?: string) => Outcome, refuse: (message: string) => Outcome) {
+  /** Stops at the first operation that did not commit a history step. */
+  async function runHistory(
+    action: 'undo' | 'redo', count: number, done: (message?: string) => Outcome, refuse: (message: string) => Outcome
+  ) {
     const operations: OperationOutcome[] = [];
     for (let step = 0; step < count; step++) {
-      const outcome = await session.operators.dispatch(documentOperations.undo.id, undefined, { source: 'lab' });
-      if (!('requestId' in outcome)) {
-        return { ...refuse(('message' in outcome && outcome.message) || outcome.status), operations };
-      }
-
+      const outcome = await dispatch(documentOperations[action].id);
       operations.push(outcome);
       if (outcome.status === 'committed') {
         continue;
@@ -429,11 +397,11 @@ export function createCommandRunner(options: {
       }
 
       if (outcome.status === 'accepted') {
-        return { ...done(`Undo unconfirmed: ${outcome.reason}`), operations };
+        return { ...done(`${documentOperations[action].label} unconfirmed: ${outcome.reason}`), operations };
       }
 
       if (outcome.status === 'noop' && step > 0) {
-        return { ...done(`Undid ${step} ${step === 1 ? 'step' : 'steps'}. ${outcome.reason}`), operations };
+        return { ...done(`${action === 'undo' ? 'Undid' : 'Redid'} ${step} ${step === 1 ? 'step' : 'steps'}. ${outcome.reason}`), operations };
       }
 
       return { ...refuse(outcome.reason), operations };
@@ -448,21 +416,6 @@ export function createCommandRunner(options: {
     return index === undefined ? state.layers.find((layer) => layer.id === state.activeId) : state.layers[index - 1];
   }
 
-  /** Resolves once the engine reports a document revision after `revision`, or after a second. */
-  function documentChange(revision: number) {
-    return new Promise<void>((resolve) => {
-      const started = performance.now();
-      const check = () => {
-        if (latest(engine.state).revision !== revision || performance.now() - started > 1000) {
-          resolve();
-          return;
-        }
-
-        requestAnimationFrame(check);
-      };
-      requestAnimationFrame(check);
-    });
-  }
 }
 
 /**

@@ -27,13 +27,13 @@ export function SymmetryDemo(props: PaintVariantProps) {
       onReset={reset}
       experimentsHref={props.experimentsHref}
     >
-      <Swatches color={brush().color} onPick={(color) => tools.updateBrush({ color })} />
+      <Swatches color={brush().color} onPick={(color) => session.operators.dispatch('brush.update', { color })} />
       <SymmetryPanel
         symmetry={symmetry.symmetry()}
         disabled={!session.canUpdateSymmetry()}
         inactive={!session.supportsSymmetry()}
         viewCenter={camera.camera()}
-        onChange={symmetry.update}
+        onChange={(settings) => session.operators.dispatch('symmetry.configure', settings)}
       />
     </FeatureDemo>
   );

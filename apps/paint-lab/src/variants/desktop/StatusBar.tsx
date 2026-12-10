@@ -50,7 +50,7 @@ export function StatusBar(props: { session: PaintSession; tool: DesktopTool }) {
         class={styles.item}
         title={angle() === 0 ? 'View rotation' : 'View rotation: press to reset'}
         disabled={angle() === 0}
-        onClick={camera.resetRotation}
+        onClick={() => props.session.operators.dispatch('camera.resetRotation')}
       >
         ⟳ {angle()}°{camera.camera().mirrored ? ' · mirrored' : ''}
       </button>

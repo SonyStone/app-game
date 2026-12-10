@@ -27,8 +27,8 @@ export function GradientDemo(props: PaintVariantProps) {
       onReset={reset}
       experimentsHref={props.experimentsHref}
     >
-      <Swatches color={brush().color} onPick={(color) => tools.updateBrush({ color })} />
-      <GradientPanel settings={gradient.settings()} colors={colors()} onChange={gradient.update} />
+      <Swatches color={brush().color} onPick={(color) => session.operators.dispatch('brush.update', { color })} />
+      <GradientPanel settings={gradient.settings()} colors={colors()} onChange={(patch) => session.operators.dispatch('gradient.configure', patch)} />
     </FeatureDemo>
   );
 }

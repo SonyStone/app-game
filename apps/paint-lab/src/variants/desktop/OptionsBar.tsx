@@ -77,7 +77,7 @@ const toolNames = {
 function BrushOptions(props: { session: PaintSession; onPresets: (anchor: HTMLElement) => void }) {
   const { session } = props;
   const { brush, tools, library, mixer, engine, quickShape } = session;
-  const update = tools.updateBrush;
+  const update = (patch: Parameters<typeof tools.updateBrush>[0]) => session.operators.dispatch('brush.update', patch);
   const round = () => brush().engine === undefined;
   const pressureShown = () => brush().engine?.id !== 'abr';
   const disabled = () => !session.ready();
@@ -215,7 +215,7 @@ function BrushOptions(props: { session: PaintSession; onPresets: (anchor: HTMLEl
         label="QuickShape"
         title="Hold the pen still at the end of a stroke to make it a line, arc, ellipse or polygon; for every brush"
         on={quickShape.settings().enabled}
-        onToggle={() => quickShape.update({ enabled: !quickShape.settings().enabled })}
+        onToggle={() => props.session.operators.dispatch('quickShape.configure', { enabled: !quickShape.settings().enabled })}
       />
       <ScrubField
         caption="Hold"
@@ -227,7 +227,7 @@ function BrushOptions(props: { session: PaintSession; onPresets: (anchor: HTMLEl
         unit="ms"
         width={64}
         disabled={!quickShape.settings().enabled}
-        onChange={(delay) => quickShape.update({ delay })}
+        onChange={(delay) => props.session.operators.dispatch('quickShape.configure', { delay })}
       />
       <Show when={session.tool() === 'eraser'}>
         <Divider />
@@ -236,7 +236,7 @@ function BrushOptions(props: { session: PaintSession; onPresets: (anchor: HTMLEl
           title="The eraser erases with the brush's tip instead of its own preset"
           on={tools.eraserMode() === 'clear' && tools.canClear()}
           disabled={!tools.canClear()}
-          onToggle={() => tools.setEraserMode(tools.eraserMode() === 'clear' ? 'preset' : 'clear')}
+          onToggle={() => props.session.operators.dispatch('tool.setEraserMode', { mode: tools.eraserMode() === 'clear' ? 'preset' : 'clear' })}
         />
       </Show>
       <Show when={session.tool() === 'brush' && mixer.available()}>
@@ -246,13 +246,13 @@ function BrushOptions(props: { session: PaintSession; onPresets: (anchor: HTMLEl
             label="Load"
             title="Load the brush with the foreground color"
             disabled={disabled() || engine.commandBusy()}
-            onClick={() => void mixer.command('load')}
+            onClick={() => void props.session.operators.dispatch('mixer.command', { action: 'load' })}
           />
           <TextButton
             label="Clean"
             title="Clean the brush"
             disabled={disabled() || engine.commandBusy()}
-            onClick={() => void mixer.command('clean')}
+            onClick={() => void props.session.operators.dispatch('mixer.command', { action: 'clean' })}
           />
         </Group>
       </Show>
@@ -287,7 +287,7 @@ function SelectionOptions(props: { session: PaintSession; onFeather: () => void 
           { value: 'wand', label: 'Magic wand (W)', icon: 'magicWand' }
         ]}
         disabled={selection.drawing()}
-        onChange={selection.setTool}
+        onChange={(tool) => props.session.operators.dispatch('selection.setTool', { tool })}
       />
       <Segmented
         label="Combine"
@@ -298,7 +298,7 @@ function SelectionOptions(props: { session: PaintSession; onFeather: () => void 
           { value: 'subtract', label: 'Subtract from the selection (Alt)', icon: 'selectSubtract' },
           { value: 'intersect', label: 'Intersect with the selection (Shift+Alt)', icon: 'selectIntersect' }
         ]}
-        onChange={selection.setMode}
+        onChange={(mode) => props.session.operators.dispatch('selection.setMode', { mode })}
       />
       <Show when={selection.tool() === 'wand'}>
         <Divider />
@@ -309,19 +309,19 @@ function SelectionOptions(props: { session: PaintSession; onFeather: () => void 
           min={0}
           max={255}
           width={54}
-          onChange={(tolerance) => selection.updateWand({ tolerance })}
+          onChange={(tolerance) => props.session.operators.dispatch('selection.configureWand', { tolerance })}
         />
         <Toggle
           label="Contiguous"
           title="Select only connected pixels"
           on={selection.wand().contiguous}
-          onToggle={() => selection.updateWand({ contiguous: !selection.wand().contiguous })}
+          onToggle={() => props.session.operators.dispatch('selection.configureWand', { contiguous: !selection.wand().contiguous })}
         />
         <Toggle
           label="Anti-alias"
           title="Smooth the selection's edges"
           on={selection.wand().antialias}
-          onToggle={() => selection.updateWand({ antialias: !selection.wand().antialias })}
+          onToggle={() => props.session.operators.dispatch('selection.configureWand', { antialias: !selection.wand().antialias })}
         />
         <Choice
           label="Sample"
@@ -330,11 +330,11 @@ function SelectionOptions(props: { session: PaintSession; onFeather: () => void 
             { value: 'layer', label: 'Current layer' },
             { value: 'all', label: 'All layers' }
           ]}
-          onChange={(source) => selection.updateWand({ source })}
+          onChange={(source) => props.session.operators.dispatch('selection.configureWand', { source })}
         />
       </Show>
       <Divider />
-      <TextButton label="Select all" disabled={!idle()} onClick={selection.selectAll} />
+      <TextButton label="Select all" disabled={!idle()} onClick={() => void props.session.operators.dispatch('selection.selectAll')} />
       <TextButton label="Inverse" disabled={!selected()} onClick={selection.invert} />
       <span data-feather-anchor>
         <TextButton label="Feather…" disabled={!selected()} onClick={props.onFeather} />
@@ -344,7 +344,7 @@ function SelectionOptions(props: { session: PaintSession; onFeather: () => void 
         label="Fill"
         title="Fill the selection with the foreground color"
         disabled={!selected()}
-        onClick={props.session.gradient.fillSelection}
+        onClick={() => void props.session.operators.dispatch('selection.fill')}
       />
     </>
   );
@@ -434,7 +434,7 @@ function GradientOptions(props: { session: PaintSession }) {
         ]}
         onChange={(preset) => {
           if (preset !== 'custom') {
-            gradient.update({ stops: [...gradientPresets[preset]] });
+            props.session.operators.dispatch('gradient.configure', { stops: [...gradientPresets[preset]] });
           }
         }}
       />
@@ -442,13 +442,13 @@ function GradientOptions(props: { session: PaintSession }) {
         label="Shape"
         value={settings().kind}
         options={gradientKinds.map((kind) => ({ value: kind, label: kindLabels[kind] }))}
-        onChange={(kind) => gradient.update({ kind })}
+        onChange={(kind) => props.session.operators.dispatch('gradient.configure', { kind })}
       />
       <Choice
         label="Past the end"
         value={settings().repeat}
         options={gradientRepeats.map((repeat) => ({ value: repeat, label: repeatLabels[repeat] }))}
-        onChange={(repeat) => gradient.update({ repeat })}
+        onChange={(repeat) => props.session.operators.dispatch('gradient.configure', { repeat })}
       />
       <ScrubField
         caption="Opacity"
@@ -458,7 +458,7 @@ function GradientOptions(props: { session: PaintSession }) {
         max={100}
         unit="%"
         width={58}
-        onChange={(opacity) => gradient.update({ opacity: opacity / 100 })}
+        onChange={(opacity) => props.session.operators.dispatch('gradient.configure', { opacity: opacity / 100 })}
       />
       <span class={styles.note}>Drag inside the selection</span>
     </>
@@ -534,10 +534,10 @@ function TransformOptions(props: { session: PaintSession }) {
         on={box().warp !== undefined}
         onToggle={() => transform.warp(box().warp === undefined)}
       />
-      <TextButton label="Reset" title="Back to the original placement" onClick={() => transform.reset()} />
+      <TextButton label="Reset" title="Back to the original placement" onClick={() => props.session.operators.dispatch('transform.reset')} />
       <Divider />
-      <TextButton label="Cancel" title="Cancel the transform (Esc)" onClick={() => void transform.cancel()} />
-      <TextButton label="Apply" title="Apply the transform (Enter)" onClick={() => void transform.end()} />
+      <TextButton label="Cancel" title="Cancel the transform (Esc)" onClick={() => void props.session.operators.dispatch('transform.cancel')} />
+      <TextButton label="Apply" title="Apply the transform (Enter)" onClick={() => void props.session.operators.dispatch('transform.confirm')} />
     </>
   );
 }
@@ -551,20 +551,20 @@ function LocalUndoOptions(props: { session: PaintSession }) {
       <TextButton
         label="Settings…"
         title="How to mark the area, how far back and the mask brush"
-        onClick={() => windows.open('local-undo')}
+        onClick={() => props.session.operators.dispatch('window.open', { id: 'local-undo' })}
       />
       <Divider />
       <TextButton
         label="Cancel"
         title="Cancel the local undo (Esc)"
         disabled={!localUndo.open()}
-        onClick={() => void localUndo.cancel()}
+        onClick={() => void props.session.operators.dispatch('localUndo.cancel')}
       />
       <TextButton
         label="Apply"
         title="Apply the local undo (Enter)"
         disabled={!localUndo.open()}
-        onClick={() => void localUndo.apply()}
+        onClick={() => void props.session.operators.dispatch('localUndo.apply')}
       />
     </>
   );
@@ -642,10 +642,10 @@ function ViewOptions(props: { session: PaintSession; tools: DesktopTools }) {
         onInput={(degrees) => camera.navigate(turned(camera.current(), degrees))}
         onChange={(degrees) => camera.navigate(turned(camera.current(), degrees))}
       />
-      <TextButton label="100%" title="Actual pixels" onClick={camera.resetZoom} />
-      <TextButton label="Reset rotation" onClick={camera.resetRotation} />
-      <TextButton label="Reset view" onClick={camera.reset} />
-      <Toggle label="Mirror" title="Mirror the view (M)" on={camera.camera().mirrored} onToggle={camera.toggleMirror} />
+      <TextButton label="100%" title="Actual pixels" onClick={() => props.session.operators.dispatch('camera.resetZoom')} />
+      <TextButton label="Reset rotation" onClick={() => props.session.operators.dispatch('camera.resetRotation')} />
+      <TextButton label="Reset view" onClick={() => props.session.operators.dispatch('camera.reset')} />
+      <Toggle label="Mirror" title="Mirror the view (M)" on={camera.camera().mirrored} onToggle={() => props.session.operators.dispatch('camera.toggleMirror')} />
     </>
   );
 
