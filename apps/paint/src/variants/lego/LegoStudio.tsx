@@ -415,7 +415,6 @@ export function LegoStudio(
                         class={styles.popup}
                         role={popupRole(popup()?.popup)}
                         aria-label={popupLabel(popup()?.popup, session.tools.library.presets())}
-                        data-lego-overlay={paintDebugEnabled ? popupOverlay(popup()?.popup) : undefined}
                         data-keeps-panel
                         style={{
                           left: `${place().x}px`,
@@ -668,7 +667,7 @@ export function LegoStudio(
   );
 }
 
-/** The `data-lego-overlay` name the debug surface finds an open popup by. */
+/** Names the popup in the semantic tree. The File menu has its own overlay ID. */
 function popupOverlay(open: Popup | undefined): 'fileMenu' | 'popup' {
   return open?.kind === 'part' && open.partKind === 'action:file' ? 'fileMenu' : 'popup';
 }
