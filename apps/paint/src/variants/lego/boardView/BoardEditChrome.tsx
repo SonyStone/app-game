@@ -100,7 +100,7 @@ export function BoardSelectionOverlay(props: {
             <div class={styles.selection} data-joins={props.sizableJoins} style={rectStyle(rect())} />
             <Show when={props.showBar}>
               <SelectionBar
-                ref={props.selectionBarRef}
+                debugRef={paintDebugEnabled ? props.selectionBarRef : undefined}
                 rect={rect()}
                 area={props.safeArea}
                 avoid={props.avoid}
