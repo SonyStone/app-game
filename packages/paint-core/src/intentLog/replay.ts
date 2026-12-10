@@ -15,6 +15,7 @@ import { toBase64, type EngineHandoff } from '../storage';
 import { recordedStrokePlan } from '../runtime/strokeExecutionPlan';
 import { encodeStrokePlan, isIntentProbe } from './capture';
 import { createIntentClock, waitForIntentWork } from './clock';
+import { parseIntentControls } from './controls';
 import { createIntentDecoder, createIntentEncoder, parseIntentTape, type IntentEntry, type PaintIntentTape } from './tape';
 import type { Result } from '../asyncResult';
 
@@ -51,8 +52,7 @@ export async function replayPaintIntents(
     decoder.decode(header.history) as Promise<DocumentHistory | undefined>,
     decoder.decode(header.tools) as Promise<Init['tools']>,
     decoder.decode(header.historySource) as Promise<Init['historySource']>,
-    header.controls === undefined ? undefined
-      : decoder.decode(header.controls) as Promise<IntentReplayHooks['baseline']['controls']>
+    header.controls === undefined ? undefined : decoder.decode(header.controls).then(parseIntentControls)
   ]), signal);
   const baseline = new Blob([bytes], { type: 'application/x-paint' });
   const timeline = createIntentClock();
