@@ -8,7 +8,7 @@ import { openLiveConnection } from '@app-game/paint-live/client';
 import { ok } from 'neverthrow';
 import { createRoot, createSignal, flush } from 'solid-js';
 import { expect, it, vi } from 'vitest';
-import { decodeLiveMessage, encodeLiveMessage } from '../live/liveMessages';
+import { decodeLiveMessage, encodeLiveMessage } from '../live';
 import { createDocumentFeatures } from './createDocumentFeatures';
 
 vi.mock('@app-game/paint-live/client', () => ({ openLiveConnection: vi.fn() }));
