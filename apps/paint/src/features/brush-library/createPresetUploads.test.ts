@@ -189,3 +189,36 @@ function preset(id: string, resourceIds: string[]): BrushPreset {
 function images(ids: readonly string[]): BrushResource[] {
   return ids.map((id) => ({ id, width: 1, height: 1, format: 'r8unorm', pixels: new Uint8Array([255]) }));
 }
+
+it('ends an upload overtaken by a later choice as aborted even when it fails, and passes its choice’s mark to select', async () => {
+  const uploads = deferredUploads();
+  const select = vi.fn();
+  let marks = 0;
+  const presets = createRoot((stop) => {
+    dispose = stop;
+    return createPresetUploads({
+      resources: async (chosen) => ok(images(chosen.resourceIds)),
+      upload: uploads.upload,
+      canChange: () => true,
+      dispatch: () => ++marks,
+      select,
+      inUse: () => [],
+      onUnavailable: vi.fn(),
+      loaded: Promise.resolve()
+    });
+  });
+  const failing = presets.choose(preset('ink', ['tip']), 'brush');
+  await vi.waitFor(() => expect(uploads.upload).toHaveBeenCalledOnce());
+  await presets.choose(preset('round', []), 'brush');
+  uploads.resolve(err(brushError('upload', 'No space')));
+  expect((await failing)._unsafeUnwrapErr()).toMatchObject({ kind: 'aborted' });
+
+  const choosing = presets.choose(preset('pencil', ['tip']), 'eraser');
+  await vi.waitFor(() => expect(uploads.upload).toHaveBeenCalledTimes(2));
+  uploads.resolve(ok());
+  expect(await choosing).toEqual(ok());
+  expect(select.mock.calls).toEqual([
+    ['round', 'brush'],
+    ['pencil', 'eraser', 2]
+  ]);
+});

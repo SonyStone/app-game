@@ -14,20 +14,30 @@ import type { BrushPreset } from './brushPresets';
  * so that missing brush images never keep the engine paused.
  *
  * The upload of a chosen preset is an asynchronous result: it selects its preset only while it is still the latest choice
- * for its slot, so a preset chosen at once (one without images) while another one's images upload stays chosen.
+ * for its slot, so a preset chosen at once (one without images) while another one's images upload stays chosen; an
+ * upload overtaken so ends aborted whether it succeeded or failed. What else its selection changes, the active tool for
+ * one, is `select`'s to merge with what was written while the images uploaded: see `dispatch`.
  *
  * Must be created within a Solid owner; uploads finishing after disposal or after a later choice for their slot resolve
  * as aborted.
  */
-export function createPresetUploads<Slot extends string>(options: {
+export function createPresetUploads<Slot extends string, Dispatched = never>(options: {
   /** Reads a preset's images; see `BrushLibrary.resources`. */
   resources: (preset: BrushPreset) => Promise<Result<BrushResource[], PaintError>>;
   /** Makes all of a preset's images resident in the engine at once; see `PaintEngine.putResources`. */
   upload: (resources: readonly BrushResource[]) => Promise<Result<void, PaintError>>;
   /** Whether the brush may change now: the engine is ready and no stroke, selection edit or brush command runs. */
   canChange: () => boolean;
-  /** Activates a preset whose resources are resident. */
-  select: (id: string, slot: Slot) => void;
+  /**
+   * Marks a choice whose images upload as dispatched now, for `select` to merge its result against what was written
+   * since, as the brush tools' `writes.dispatch` does. Default: no mark.
+   */
+  dispatch?: () => Dispatched;
+  /**
+   * Activates a preset whose resources are resident: at once, or, with `dispatched`, the mark `dispatch` gave its
+   * choice, once its images uploaded.
+   */
+  select: (id: string, slot: Slot, dispatched?: Dispatched) => void;
   /** Presets in use by any tool, after `loaded` resolves. */
   inUse: () => readonly BrushPreset[];
   /** A preset in use could not be restored because its images are missing; its tools should stop using it. */
@@ -76,7 +86,7 @@ export function createPresetUploads<Slot extends string>(options: {
 
   /**
    * Uploads a preset's resources, if any, and then makes `slot` use it, unless another preset was chosen for `slot`
-   * meanwhile (`aborted`). Returns a retryable `busy` error, changing nothing, while another upload, stroke, selection
+   * meanwhile (`aborted`, even when the upload failed). Returns a retryable `busy` error, changing nothing, while another upload, stroke, selection
    * edit or brush command is running.
    */
   async function choose(preset: BrushPreset, slot: Slot): Promise<Result<void, PaintError>> {
@@ -95,6 +105,7 @@ export function createPresetUploads<Slot extends string>(options: {
 
     const choice = ++choices;
     latestChoice.set(slot, choice);
+    const dispatched = options.dispatch?.();
     setWorking(true);
     const resources = await options.resources(preset);
     const uploaded = resources.isOk() ? await options.upload(resources.value) : err(resources.error);
@@ -103,15 +114,21 @@ export function createPresetUploads<Slot extends string>(options: {
     }
 
     setWorking(false);
-    if (uploaded.isErr()) {
-      return uploaded;
-    }
-
+    // Overtaken first: a later choice for the slot makes this one's outcome, a failure included, nobody's business.
     if (latestChoice.get(slot) !== choice) {
       return err(abortedError());
     }
 
-    options.select(preset.id, slot);
+    if (uploaded.isErr()) {
+      return uploaded;
+    }
+
+    if (options.dispatch) {
+      options.select(preset.id, slot, dispatched);
+    } else {
+      options.select(preset.id, slot);
+    }
+
     return ok();
   }
 

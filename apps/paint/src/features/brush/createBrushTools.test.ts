@@ -375,6 +375,25 @@ it('merges the stored state field by field with the writes made before it lands'
   expect(early.writes.last('builtin:soft-round', 'size')).toMatchObject({ writer: 'board' });
 });
 
+it('selects a preset whose images uploaded for its slot, keeping a tool chosen while they uploaded', async () => {
+  const { tools, library } = await setup();
+  const ink = library.add(abrPreset());
+  const pencil = library.add(roundPreset('Pencil', 4));
+  // The upload of ink is dispatched; the user switches to the eraser before it lands.
+  const inkChosen = tools.writes.dispatch('engine');
+  tools.chooseTool('eraser');
+  tools.selectPreset(ink.id, 'brush', inkChosen);
+  flush();
+  expect([tools.tool(), tools.slot(), tools.snapshot().slots.brush.preset]).toEqual(['eraser', 'eraser', ink.id]);
+
+  // Another preset chosen for the slot since: the late result selects nothing.
+  const late = tools.writes.dispatch('engine');
+  tools.selectPreset(pencil.id, 'brush');
+  tools.selectPreset(ink.id, 'brush', late);
+  flush();
+  expect([tools.tool(), tools.preset()]).toEqual(['brush', pencil.id]);
+});
+
 it('restores brush and eraser slots and saved overrides without their retired pressure fields', async () => {
   const name = crypto.randomUUID();
   const first = await setup(name);

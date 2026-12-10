@@ -66,6 +66,7 @@ export function createSessionTools(options: {
     },
     upload: engine.putResources,
     canChange: canChangeBrush,
+    dispatch: () => tools.writes.dispatch('engine'),
     select: tools.selectPreset,
     inUse: tools.presets,
     onUnavailable(preset, error) {
