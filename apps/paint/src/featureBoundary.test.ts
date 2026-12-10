@@ -187,6 +187,59 @@ describe('feature boundaries', () => {
 });
 
 /**
+ * Paint Lab (`apps/paint-lab`) reaches Paint only through `@app-game/paint/kit`, so Paint can reorganize everything
+ * else freely. Lab tests and the Lab Vitest config may also load the `@app-game/paint/kit/testing` adapter. The scan
+ * covers Lab sources, legacy mockups, tests and config files, including dynamic imports, mocks and
+ * `import.meta.resolve` or `new URL` paths.
+ */
+describe('Paint Lab boundary', () => {
+  it('reaches Paint only through the kit', () => {
+    expect(labBoundaryViolations(labReferences())).toEqual([]);
+  });
+
+  it('keeps every kit export in use by Lab', () => {
+    const imported = new Set(
+      labReferences()
+        .filter((reference) => reference.specifier === '@app-game/paint/kit')
+        .flatMap((reference) => reference.names)
+    );
+
+    expect(kitExports().filter((name) => !imported.has(name))).toEqual([]);
+  });
+
+  it('rejects other Paint subpaths and relative paths into Paint', () => {
+    const text = `
+      import { SketchIcon } from '@app-game/paint/kit';
+      import { openedTransports } from '@app-game/paint/kit/testing';
+      import type { Hsv } from '@app-game/paint/features/color';
+      vi.mock('@app-game/paint/testing/features/engine/openPaintTransport');
+      void import('../../paint/src/features/session');
+      import.meta.resolve('../../paint/recordingBridge');
+      new URL('../../paint/src/kit/index.ts', import.meta.url);
+      import { local } from './local';
+    `;
+    // Only the paths matter, so the probe files need not exist.
+    const references = ['probe.test.ts', 'probe.ts'].flatMap((name) =>
+      labFileReferences(ts.createSourceFile(`/repo/apps/paint-lab/src/${name}`, text, ts.ScriptTarget.Latest, true))
+    );
+
+    expect(labBoundaryViolations(references, '/repo/apps/paint-lab', '/repo/apps/paint')).toEqual([
+      'src/probe.test.ts:4 (import) -> @app-game/paint/features/color',
+      'src/probe.test.ts:5 (vi.mock) -> @app-game/paint/testing/features/engine/openPaintTransport',
+      'src/probe.test.ts:6 (import()) -> ../../paint/src/features/session',
+      'src/probe.test.ts:7 (import.meta.resolve) -> ../../paint/recordingBridge',
+      'src/probe.test.ts:8 (new URL) -> ../../paint/src/kit/index.ts',
+      'src/probe.ts:3 (import) -> @app-game/paint/kit/testing',
+      'src/probe.ts:4 (import) -> @app-game/paint/features/color',
+      'src/probe.ts:5 (vi.mock) -> @app-game/paint/testing/features/engine/openPaintTransport',
+      'src/probe.ts:6 (import()) -> ../../paint/src/features/session',
+      'src/probe.ts:7 (import.meta.resolve) -> ../../paint/recordingBridge',
+      'src/probe.ts:8 (new URL) -> ../../paint/src/kit/index.ts'
+    ]);
+  });
+});
+
+/**
  * Deep imports that stay on purpose, keyed `from (kind) -> to` with paths relative to `src/`. Each entry needs a comment
  * saying why the owning feature's index.ts cannot serve it.
  */
@@ -264,10 +317,13 @@ function scanSources(root: string) {
  * declarations, including aliases and namespace access, to their owner.
  */
 function rawHostCapabilities() {
-  const lab = resolve(sourceRoot, '../../paint-lab/src');
-  const files = [resolve(sourceRoot, 'variants'), lab].flatMap((root) => readdirSync(root, { recursive: true, encoding: 'utf8' })
-    .filter((file) => /\.[cm]?tsx?$/.test(file) && (root === lab || !/\.test\.[cm]?tsx?$/.test(file)))
-    .map((file) => join(root, file)));
+  const lab = resolve(sourceRoot, '../../paint-lab');
+  const labRoots = ['src', 'legacy'].map((folder) => join(lab, folder));
+  const files = [resolve(sourceRoot, 'variants'), ...labRoots].flatMap((root) =>
+    readdirSync(root, { recursive: true, encoding: 'utf8' })
+      .filter((file) => /\.[cm]?tsx?$/.test(file) && (labRoots.includes(root) || !/\.test\.[cm]?tsx?$/.test(file)))
+      .map((file) => join(root, file))
+  );
   const config = ts.readConfigFile(resolve(sourceRoot, '../tsconfig.json'), ts.sys.readFile);
   const { options } = ts.parseJsonConfigFileContent(config.config, ts.sys, dirname(sourceRoot));
   const program = ts.createProgram(files, options);
@@ -287,7 +343,8 @@ function rawHostCapabilities() {
     }
 
     const inLab = file.startsWith(lab + sep);
-    const isTest = /\.test\.[cm]?tsx?$/.test(file) || moduleReferences(source).some(({ specifier }) => testRunners.has(specifier));
+    const isTest =
+      /\.test\.[cm]?tsx?$/.test(file) || moduleReferences(source).some(({ specifier }) => testRunners.has(specifier));
     if (isTest && !inLab) {
       continue;
     }
@@ -295,7 +352,7 @@ function rawHostCapabilities() {
     visit(source);
 
     function visit(node: ts.Node) {
-      if (ts.isIdentifier(node) || ts.isStringLiteralLike(node) && ts.isElementAccessExpression(node.parent)) {
+      if (ts.isIdentifier(node) || (ts.isStringLiteralLike(node) && ts.isElementAccessExpression(node.parent))) {
         let symbol = checker.getSymbolAtLocation(node);
         if (symbol && symbol.flags & ts.SymbolFlags.Alias) {
           symbol = checker.getAliasedSymbol(symbol);
@@ -304,8 +361,13 @@ function rawHostCapabilities() {
         if (symbol) {
           const name = symbol.getName();
           const owner = privateFactories.get(name);
-          if (owner && !isTest && symbol.declarations?.some((declaration) =>
-            declaration.getSourceFile().fileName === resolve(sourceRoot, owner))) {
+          if (
+            owner &&
+            !isTest &&
+            symbol.declarations?.some(
+              (declaration) => declaration.getSourceFile().fileName === resolve(sourceRoot, owner)
+            )
+          ) {
             const line = source!.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
             violations.push(`${relative(sourceRoot, file)}:${line} ${node.getText(source)}`);
           }
@@ -505,6 +567,127 @@ const testRunners = new Set(['vitest', '@playwright/test', 'node:test']);
 /** True for an export entry or specifier with a `testing` path segment, such as `./testing/x` or `./kit/testing`. */
 function isTestingEntry(entry: string) {
   return /\/testing(?:\/|$)/.test(entry);
+}
+
+const labRoot = resolve(sourceRoot, '../../paint-lab');
+
+/** Lab source, legacy mockup, test and config files, with every module path they name. */
+function labReferences() {
+  const sources = ['src', 'legacy', 'tests']
+    .flatMap((folder) =>
+      readdirSync(join(labRoot, folder), { recursive: true, encoding: 'utf8' }).map((file) =>
+        join(labRoot, folder, file)
+      )
+    )
+    .concat(readdirSync(labRoot).map((file) => join(labRoot, file)))
+    .filter((file) => /\.[cm]?[jt]sx?$/.test(file) && statSync(file).isFile());
+
+  return sources.flatMap((file) =>
+    labFileReferences(ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true))
+  );
+}
+
+/**
+ * Module references of one Lab file, plus the paths config files resolve by hand (`import.meta.resolve(...)` and
+ * `new URL(..., import.meta.url)`), each with the names it imports.
+ */
+function labFileReferences(source: ts.SourceFile) {
+  const references = moduleReferences(source).map((reference) => ({ ...reference, names: [] as string[] }));
+  const imports = source.statements.filter(ts.isImportDeclaration);
+
+  for (const reference of references) {
+    const declaration = imports.find((node) => node.getStart(source) === reference.position);
+    const bindings = declaration?.importClause?.namedBindings;
+
+    if (bindings && ts.isNamedImports(bindings)) {
+      reference.names = bindings.elements.map((element) => (element.propertyName ?? element.name).text);
+    }
+  }
+
+  const visit = (node: ts.Node) => {
+    const [first, second] = ts.isCallExpression(node) || ts.isNewExpression(node) ? (node.arguments ?? []) : [];
+    const callee = ts.isCallExpression(node) || ts.isNewExpression(node) ? node.expression.getText(source) : '';
+    const kind =
+      ts.isCallExpression(node) && callee === 'import.meta.resolve'
+        ? 'import.meta.resolve'
+        : ts.isNewExpression(node) && callee === 'URL' && second?.getText(source) === 'import.meta.url'
+          ? 'new URL'
+          : undefined;
+
+    if (kind && first && ts.isStringLiteralLike(first)) {
+      references.push({ position: node.getStart(source), specifier: first.text, kind, typeOnly: false, names: [] });
+    }
+
+    ts.forEachChild(node, visit);
+  };
+
+  visit(source);
+
+  return references.map((reference) => ({
+    ...reference,
+    file: source.fileName,
+    line: source.getLineAndCharacterOfPosition(reference.position).line + 1
+  }));
+}
+
+/**
+ * Lists Lab references that bypass the kit: any `@app-game/paint` specifier other than `@app-game/paint/kit`, the
+ * testing adapter outside tests and the Vitest config, and any relative or absolute path that lands in Paint.
+ */
+function labBoundaryViolations(
+  references: ReturnType<typeof labFileReferences>,
+  lab = labRoot,
+  paint = dirname(sourceRoot)
+) {
+  return references
+    .filter(({ file, specifier }) => {
+      const path = specifier.split('?')[0]!;
+
+      if (path === '@app-game/paint/kit') {
+        return false;
+      }
+
+      if (path === '@app-game/paint/kit/testing') {
+        return !/\.test\.[cm]?[jt]sx?$/.test(file) && relative(lab, file) !== 'vitest.config.ts';
+      }
+
+      if (path === '@app-game/paint' || path.startsWith('@app-game/paint/')) {
+        return true;
+      }
+
+      if (!path.startsWith('.') && !path.startsWith('/')) {
+        return false;
+      }
+
+      const target = path.startsWith('.') ? resolve(dirname(file), path) : path;
+
+      return target === paint || target.startsWith(paint + sep);
+    })
+    .map(({ file, line, kind, specifier }) => `${relative(lab, file)}:${line} (${kind}) -> ${specifier}`);
+}
+
+/** Names the kit exports to Lab, read from the kit modules' export lists. */
+function kitExports() {
+  const kit = join(sourceRoot, 'kit');
+
+  return readdirSync(kit)
+    .filter((file) => file !== 'index.ts' && file !== 'testing.ts' && file.endsWith('.ts'))
+    .flatMap((file) => {
+      const source = ts.createSourceFile(file, readFileSync(join(kit, file), 'utf8'), ts.ScriptTarget.Latest, true);
+
+      return source.statements.flatMap((statement) => {
+        if (ts.isExportDeclaration(statement) && statement.exportClause && ts.isNamedExports(statement.exportClause)) {
+          return statement.exportClause.elements.map((element) => element.name.text);
+        }
+
+        if (ts.isFunctionDeclaration(statement) && statement.name) {
+          return [statement.name.text];
+        }
+
+        return [];
+      });
+    })
+    .sort();
 }
 
 function exceptionKey(edge: Edge) {
