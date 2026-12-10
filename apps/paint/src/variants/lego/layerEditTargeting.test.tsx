@@ -57,6 +57,24 @@ it('captures at the press even when the selection moves before the drag starts',
   expect(spies.layerAction).toHaveBeenCalledExactlyOnceWith({ type: 'update', id: first, patch: { opacity: 0.75 } });
 });
 
+it('keeps showing the slid opacity of the layer it began on while the selection moves mid-slide', () => {
+  const { host, doc, spies, select } = mountPart('value:layer-opacity', { columns: 4, rows: 1 }, 'slider');
+  const first = doc.state().activeId;
+  const second = addLayer(doc, select);
+  select(first);
+  spies.layerAction.mockClear();
+  const slider = host.querySelector<HTMLElement>('[role="slider"]')!;
+  slider.setPointerCapture = vi.fn();
+  slider.hasPointerCapture = vi.fn(() => true);
+
+  pointer(slider, 'pointerdown', 0);
+  select(second);
+  expect(slider.getAttribute('aria-valuetext')).toBe('0%');
+  pointer(slider, 'pointerup', 0);
+  expect(spies.layerAction).toHaveBeenCalledExactlyOnceWith({ type: 'update', id: first, patch: { opacity: 0 } });
+  expect(slider.getAttribute('aria-valuetext')).toBe('100%');
+});
+
 it('ignores a scrub on a folder and writes nothing', () => {
   const { input, doc, spies, sync } = mountOpacity();
   doc.changeLayer({ type: 'add-group' });

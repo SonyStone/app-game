@@ -13,6 +13,7 @@ import { createEffect, createSignal, flush, untrack } from 'solid-js';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { getBrushSetting } from '../../features/brush-editor';
 import { hexToWheel, hsvToHex } from '../../features/color';
+import { path as propertyPath } from '../../features/properties';
 import type { EngineCommand, EngineHandlers } from '../../features/engine';
 import type { OperatorDispatchEvent } from '../../features/operators';
 import type { PaintSession } from '../../features/session';
@@ -834,7 +835,7 @@ it('uses the session wheel settings and preserves OKLCH intent through black wit
   expect(color.oklch.wheel()).toBe(black);
   color.oklch.edit({ ...black, l: red.l });
   flush();
-  expect(wiring.services!.properties.get('color.value').read()).toBe('#e0703a');
+  expect(wiring.services!.properties.bind(propertyPath.color.value).read()).toBe('#e0703a');
 });
 
 it('keeps the hue and saturation through black, remembers a settled color, and Cancel restores the color', () => {

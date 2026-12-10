@@ -340,7 +340,7 @@ it('edits a setting from a part and from outside the UI through the same brush.s
     }
     flush();
     expect(brush().flow).toBeCloseTo(0.6);
-    expect(services.properties.brushSetting('flow')!.read()).toBe(60);
+    expect(services.properties.bindBrushSetting(getBrushSetting('flow')!).property.read()).toBe(60);
     expect(events).toEqual([
       { id: 'brush.setSetting', params: { id: 'flow', value: 45 }, source: 'part', status: 'committed' },
       { id: 'brush.setSetting', params: { id: 'flow', value: 60 }, source: 'debug', status: 'committed' }
@@ -381,7 +381,7 @@ it.each([
       : { status: 'committed', value: 'published' });
     flush();
     for (const [id, value] of writes) {
-      expect(services.properties.brushSetting(id)!.read(), id).toBe(value);
+      expect(services.properties.bindBrushSetting(getBrushSetting(id)!).property.read(), id).toBe(value);
     }
   } finally {
     dispose();
@@ -434,7 +434,7 @@ it('drags a setting with one dispatch and one document patch per changed move, a
       { status: 'committed', value: 'published' }
     ]);
     expect(publications).toBe(1);
-    expect(brush().flow).toBeCloseTo((services.properties.brushSetting('flow')!.read() as number) / 100);
+    expect(brush().flow).toBeCloseTo((services.properties.bindBrushSetting(getBrushSetting('flow')!).property.read() as number) / 100);
   } finally {
     write.mockRestore();
     unmount();

@@ -24,7 +24,7 @@ import type { PaintTool } from '../brush';
 import type { ExecutionMode, PaintEngine } from '../engine';
 import type { DispatchResult, OperatorDescriptor, OperatorDispatcher } from '../operators';
 import {
-  concretePropertyAddressSchema, type ConcretePropertyAddress, type createPaintProperties, type PaintPropertyFilter,
+  concretePropertyAddressSchema, path, type ConcretePropertyAddress, type createPaintProperties, type PaintPropertyFilter,
   type PropertyIdentity
 } from '../properties';
 import type { InputRecording } from '../recording';
@@ -195,7 +195,7 @@ export function installPaintDebug(
     hasClipboard?: () => boolean;
     operators: Pick<OperatorDispatcher<never>, 'list' | 'dispatch'>;
     /** Session registry used for property descriptors and brush opacity in snapshots. */
-    properties?: Pick<ReturnType<typeof createPaintProperties>, 'describe' | 'get' | 'prepareWireWrite'>;
+    properties?: Pick<ReturnType<typeof createPaintProperties>, 'describe' | 'bind' | 'prepareWireWrite'>;
   }
 ) {
   const { engine, properties } = session;
@@ -403,7 +403,7 @@ export function installPaintDebug(
       const error = session.error();
       const surface = session.canvas();
       const brush = session.brush();
-      const opacity = properties?.get('brush.opacity').read();
+      const opacity = properties?.bind(path.brush.opacity).read();
       return {
         revision: document.revision,
         layers: document.nodes.map(({ id, name, kind, visible, opacity, blend, mask }) => ({

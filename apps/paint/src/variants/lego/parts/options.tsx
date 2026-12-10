@@ -1,6 +1,6 @@
 import { cellRange } from '../options';
 import { unitSuffix } from './ValueEntry';
-import { buildValueBinding, defineValueView, roundedValue } from './values';
+import { defineValueView, roundedValue } from './values';
 
 /** The kind of the grid size's part, which shows only on the Options sheet. */
 export const gridSizeKind = 'value:grid-size';
@@ -12,31 +12,32 @@ export const gridSizeKind = 'value:grid-size';
  */
 export const gridSizePart = defineValueView(
   { id: 'grid-size', group: 'interface', label: 'Grid size', studioOnly: true },
-  (services, frame) => {
+  (services) => {
     const { min, max, step } = cellRange;
     const value = () => services.workspace.cell();
     let start: number = min;
     const write = (cell: number) => services.operators.dispatch('studio.setGridCell', { cell }, { source: 'part' });
 
-    return buildValueBinding(frame, {
+    return {
       id: 'grid-size',
-      label: () => 'Grid size',
-      short: () => 'Grid',
-      unit: () => 'px',
-      min: () => min,
-      max: () => max,
-      step: () => step,
-      value,
-      fraction: () => (value() - min) / (max - min),
+      label: 'Grid size',
+      short: 'Grid',
+      unit: 'px',
+      active: true,
+      min,
+      max,
+      step,
+      get value() { return value(); },
+      get fraction() { return (value() - min) / (max - min); },
       format: (of) => `${roundedValue(of, step)}${unitSuffix('px')}`,
-      onStart: () => {
+      onStart() {
         start = value();
       },
       onInput: (fraction) => write(min + fraction * (max - min)),
       onNumberInput: write,
       onNumberCommit: write,
-      onCommit: () => {},
+      onCommit() {},
       onCancel: () => write(start)
-    });
+    };
   }
 );

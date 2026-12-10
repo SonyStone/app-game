@@ -692,7 +692,7 @@ it('describes a setting the same through its bound handle and without one in the
   s.tools.selectPreset('builtin:soft-round', 'brush');
   flush();
   const key = 'brush.setting[abr-scattering-scatter]';
-  const handle = s.services.properties.brushSetting('abr-scattering-scatter')!;
+  const handle = s.services.properties.bindBrushSetting(getBrushSetting('abr-scattering-scatter')!).property;
   const unbound = () => s.services.properties.describe({ keys: [key] })[0];
   expect(handle.describe()).toEqual(unbound());
 

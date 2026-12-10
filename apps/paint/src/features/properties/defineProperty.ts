@@ -135,25 +135,33 @@ export type BoundProperty<
   readonly schema: z.ZodType<Value>;
   readonly target: Scope;
   /** Convert numbers between the schema's units and the units of the UI hints without rounding. */
-  readonly display: {
-    readonly toDisplay: (value: number) => number;
-    readonly fromDisplay: (value: number) => number;
-    readonly format: (value: number) => string;
-  };
+  readonly display: ReturnType<typeof propertyDisplay>;
   readonly write: PropertyWriteBinding<Value, Scope, Operation> | undefined;
-  /** Starts an independent draft for a writable on-release property. Dispatch the command returned by its commit. */
-  readonly begin?: () => PropertyEdit<Value, z.input<Operation['params']>>;
+  /**
+   * Starts one control's edit of a writable property, settled by its `commit` policy; see `PropertyEdit`. `dispatch`
+   * runs each command the edit produces through the operator registry.
+   */
+  readonly begin?: (dispatch: PropertyDispatch<z.input<Operation['params']>>) => PropertyEdit<Value>;
 };
 
-/** A control-local, one-shot edit. The underlying property continues to report its committed value. */
-export type PropertyEdit<Value extends PropertyValue, Params> = {
-  /** Shows the draft while editing and the live value after commit or cancellation. */
+/** Runs a property command, typically through the operator registry. */
+export type PropertyDispatch<Params> = (command: { readonly id: string; readonly params: Params }) => unknown;
+
+/**
+ * A control's one-shot edit of the target captured at `begin`, which a selection change cannot move. A `live`
+ * property dispatches each preview; `cancel` writes the value at `begin` back if a preview changed it, and `commit`
+ * only closes the edit. An `on-release` property keeps previews as a local draft, while the property itself goes on
+ * reporting its committed value; `commit` dispatches the draft as one command (one undo step) unless it equals the
+ * value at `begin`, and `cancel` drops it. Calls after the edit closes do nothing.
+ */
+export type PropertyEdit<Value extends PropertyValue> = {
+  /**
+   * The draft of an on-release edit, otherwise the live value. It reads the owners directly, so it outlasts the
+   * handle that began it, as when a selection change disposes that handle mid-drag.
+   */
   readonly read: Accessor<Value>;
-  /** Changes the control's draft without dispatching an operation. */
   readonly preview: (value: Value) => void;
-  /** Closes the edit and returns a single command if the draft changed. */
-  readonly commit: () => ReturnType<PropertyHandle<Value, Params>['command']>;
-  /** Discards the draft and closes the edit. */
+  readonly commit: () => void;
   readonly cancel: () => void;
 };
 
@@ -186,8 +194,6 @@ export function bindProperty<
     return previous && hints && dynamicHints.every((name) => previous[name] === hints[name]) ? previous : hints;
   }, { lazy: true });
   const binding = definition.write;
-  const displayScale = propertyDisplayScale(definition.ui?.format);
-  const toDisplay = (value: number) => value * displayScale;
 
   function encode(value: Value) {
     return binding && { id: binding.operation.id, params: binding.params(scope, value) };
@@ -218,18 +224,13 @@ export function bindProperty<
     read,
     available,
     ui,
-    display: {
-      toDisplay,
-      fromDisplay: (value) => value / displayScale,
-      format: (value) => {
-        const format = definition.ui?.format;
-        return definition.formatDisplay?.(toDisplay(value)) ??
-          (format ? formatPropertyNumber(value, format) : String(Number(toDisplay(value).toFixed(3))));
-      }
-    },
+    display: propertyDisplay(definition),
     write: binding && { operation: binding.operation, params: binding.params },
     command,
-    ...(binding && definition.commit === 'on-release' && { begin: () => beginPropertyEdit(read, command) }),
+    ...(binding && {
+      begin: (dispatch: PropertyDispatch<z.input<Operation['params']>>) =>
+        beginPropertyEdit(definition.commit, () => definition.read(owners, scope), command, dispatch)
+    }),
     rejection,
     describe: () => liveDescriptor(definition, scope, read(), available(), ui()),
     prepareWrite(value) {
@@ -254,19 +255,31 @@ export function bindProperty<
 }
 
 function beginPropertyEdit<Value extends PropertyValue, Params>(
+  commit: PropertyPolicy['commit'],
   read: Accessor<Value>,
-  command: PropertyHandle<Value, Params>['command']
-): PropertyEdit<Value, Params> {
+  command: PropertyHandle<Value, Params>['command'],
+  dispatch: PropertyDispatch<Params>
+): PropertyEdit<Value> {
   const initial = read();
   const [draft, setDraft] = createSignal<Value>();
   // Solid batches signal writes, so a number entry can preview and commit before the signal flushes.
   let pending: Value | undefined;
   let open = true;
 
-  function cancel() {
+  function send(value: Value) {
+    const next = command(value);
+    if (next) {
+      dispatch(next);
+    }
+  }
+
+  /** Closes the edit and returns its last preview, if it changed the value at `begin`. */
+  function close() {
+    const last = pending;
     open = false;
     pending = undefined;
     setDraft(undefined);
+    return last !== undefined && !Object.is(last, initial) ? last : undefined;
   }
 
   return {
@@ -275,17 +288,28 @@ function beginPropertyEdit<Value extends PropertyValue, Params>(
       return preview === undefined ? read() : preview;
     },
     preview(value) {
-      if (open) {
-        pending = value;
+      if (!open) {
+        return;
+      }
+
+      pending = value;
+      if (commit === 'live') {
+        send(value);
+      } else {
         setDraft(() => value);
       }
     },
     commit() {
-      const next = pending;
-      cancel();
-      return next !== undefined && !Object.is(next, initial) ? command(next) : undefined;
+      const changed = close();
+      if (commit === 'on-release' && changed !== undefined) {
+        send(changed);
+      }
     },
-    cancel
+    cancel() {
+      if (close() !== undefined && commit === 'live') {
+        send(initial);
+      }
+    }
   };
 }
 
@@ -323,6 +347,26 @@ export function describePropertyFacts(
     scope: { kind: definition.address.kind === 'layer' ? 'layerId' : 'session' },
     available: definition.available ? 'dynamic' : true,
     ...(ui && { ui })
+  };
+}
+
+/**
+ * Converts a numeric property between its schema's units and the display units of its UI hints, without rounding,
+ * and formats a canonical value: by `formatDisplay` when the definition has one, else by its `format` hint.
+ */
+export function propertyDisplay(definition: {
+  readonly ui?: { readonly format?: PropertyUiHints['format'] };
+  readonly formatDisplay?: (value: number) => string;
+}) {
+  const format = definition.ui?.format;
+  const scale = propertyDisplayScale(format);
+  const toDisplay = (value: number) => value * scale;
+  return {
+    toDisplay,
+    fromDisplay: (value: number) => value / scale,
+    format: (value: number) =>
+      definition.formatDisplay?.(toDisplay(value)) ??
+      (format ? formatPropertyNumber(value, format) : String(Number(toDisplay(value).toFixed(3))))
   };
 }
 

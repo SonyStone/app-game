@@ -1,14 +1,15 @@
 import { curvePosition, curveValue } from '@app-game/abr-brush/sliderCurves';
 import { createResizeObserver } from '@solid-primitives/resize-observer';
-import { createMemo, createSignal, For, onSettled, Show } from 'solid-js';
+import { createMemo, createRoot, createSignal, For, merge, onSettled, Show, untrack } from 'solid-js';
 import { luminance, type Hsv, type WheelColor } from '../../../features/color';
 import { dispatchPropertyWrite } from '../../../features/operators';
 import {
   colorChannel,
-  formatPropertyNumber,
+  describePropertyFacts,
   layerPropertyDefinitions,
   paintPropertyDefinitions,
   path,
+  propertyDisplay,
   type BoundPropertyPath,
   type PropertyPath,
   type PropertyUiHints,
@@ -23,7 +24,7 @@ import styles from '../LegoStudio.module.css';
 import { anyRoom, type LookSpec } from '../looks';
 import { fitText, textWidth, widestText, type TextStyle } from '../textFit';
 import { brushValueProjections } from './brushChannels';
-import { definePart, type PartBinding, type PartGroup } from './definition';
+import { definePart, type PartBinding, type PartGroup, type PartProperty } from './definition';
 import { LevelPicker, moveLevelFocus, NumberKeypad, unitSuffix, ValueEntryCard, type ValueLevel } from './ValueEntry';
 import { createNameTag, NameTag, oneCellFace, peekHold } from './valueFaces';
 
@@ -33,12 +34,16 @@ export type NumericPropertyPath = PropertyPath<
   (typeof propertyOperations)[keyof typeof propertyOperations]
 >;
 
+/**
+ * What a numeric value part edits: a typed property path, or a symbolic target the binder resolves again whenever
+ * the selection moves, such as the active raster layer's opacity.
+ */
+export type NumericPartTarget = NumericPropertyPath | { readonly layer: 'active'; readonly field: 'opacity' };
+
 /** Pure data entry for a numeric value part over a typed RNA property path. */
 export type NumericPartProjection = {
   readonly id: string;
-  readonly path: NumericPropertyPath | ((services: LegoServices) => NumericPropertyPath | undefined);
-  readonly widget: 'value';
-  readonly look: 'knob' | 'slider' | 'number';
+  readonly path: NumericPartTarget;
   readonly group: Extract<PartGroup, 'brush-values' | 'layer-props' | 'interface'>;
   readonly section?: 'Layers';
   readonly studioOnly?: boolean;
@@ -47,23 +52,57 @@ export type NumericPartProjection = {
   readonly short?: string;
   /** True when the fill fraction measures from 0 while the slider floor is positive (e.g. brush opacity 1..100%). */
   readonly zeroOrigin?: boolean;
-  /** Fallback canonical value and UI hints while a dynamic target is absent (e.g. a folder on Layer opacity). */
-  readonly fallback?: { readonly value: number; readonly ui: PropertyUiHints };
+  /**
+   * The canonical value a symbolic target shows, with its field's static hints, while it resolves to nothing (a folder
+   * on Layer opacity); without one the part is inactive then.
+   */
+  readonly fallback?: number;
 };
 
 /** Pure data entry for a color-channel value part projected over `path.color.value` via `colorChannel`. */
 export type ColorChannelProjection = {
   readonly id: 'hue' | 'saturation' | 'brightness' | 'lightness';
-  readonly path: typeof path.color.value;
   readonly space: 'hsv' | 'oklch';
   readonly channel: 'h' | 's' | 'v' | 'l';
-  readonly widget: 'value';
-  readonly look: 'knob' | 'slider' | 'number';
   readonly label: string;
   readonly short: string;
   readonly unit: string;
   readonly max: number;
   readonly wrap?: boolean;
+};
+
+/**
+ * A value part's state and gestures as its binder computes them, apart from the cell that shows it (see
+ * `frameValue`). Numbers are in display units. Gestures: `onStart` begins an edit; `onInput` (a track fraction) and
+ * `onNumberInput` preview it; `onCommit` settles it and `onCancel` restores the value at its start; `onNumberCommit`
+ * settles a typed or scrubbed number as one edit.
+ */
+export type ValueModel = {
+  readonly id: string;
+  readonly label: string;
+  readonly short: string;
+  readonly unit: string;
+  readonly active: boolean;
+  readonly min: number;
+  readonly max: number;
+  readonly step?: number;
+  readonly levels?: readonly (ValueLevel & { fraction: number })[];
+  readonly scale?: 'log';
+  readonly wrap?: boolean;
+  readonly value: number;
+  /** Where the value sits along the track, from 0 to 1. */
+  readonly fraction: number;
+  readonly format: (value: number) => string;
+  /** A swatch for the knob's face. */
+  readonly color?: string;
+  /** A CSS background for the slider's track. */
+  readonly track?: string;
+  readonly onStart: () => void;
+  readonly onInput: (fraction: number) => void;
+  readonly onNumberInput: (value: number) => void;
+  readonly onNumberCommit: (value: number) => void;
+  readonly onCommit: () => void;
+  readonly onCancel: () => void;
 };
 
 /**
@@ -81,26 +120,22 @@ const looks: readonly LookSpec[] = [
   { id: 'number', label: 'Number', min: anyRoom }
 ];
 
+/** The binders of the value part kinds defined so far (declared before the catalogue below defines them), for measuring a part off the board (`namedSliderSpan`). */
+const valueBinders = new Map<string, (services: LegoServices) => ValueModel>();
+
 const plainNumericProjections: readonly NumericPartProjection[] = [
   {
     id: 'layer-opacity',
-    path: (services) => {
-      const id = activeRasterId(services);
-      return id ? path.layer(id).opacity : undefined;
-    },
-    widget: 'value',
-    look: 'slider',
+    path: { layer: 'active', field: 'opacity' },
     group: 'layer-props',
     section: 'Layers',
     label: 'Layer opacity',
     short: 'Layer',
-    fallback: { value: 1, ui: layerPropertyDefinitions.opacity.ui }
+    fallback: 1
   },
   {
     id: 'size',
     path: path.brush.size,
-    widget: 'value',
-    look: 'slider',
     group: 'brush-values',
     label: paintPropertyDefinitions.brushSize.ui.label,
     short: paintPropertyDefinitions.brushSize.ui.short
@@ -108,8 +143,6 @@ const plainNumericProjections: readonly NumericPartProjection[] = [
   {
     id: 'opacity',
     path: path.brush.opacity,
-    widget: 'value',
-    look: 'slider',
     group: 'brush-values',
     label: paintPropertyDefinitions.brushOpacity.ui.label,
     short: paintPropertyDefinitions.brushOpacity.ui.short,
@@ -118,10 +151,10 @@ const plainNumericProjections: readonly NumericPartProjection[] = [
 ];
 
 const colorProjections: readonly ColorChannelProjection[] = [
-  { id: 'hue', path: path.color.value, space: 'hsv', channel: 'h', widget: 'value', look: 'slider', label: 'Hue', short: 'H', unit: '°', max: 360, wrap: true },
-  { id: 'saturation', path: path.color.value, space: 'hsv', channel: 's', widget: 'value', look: 'slider', label: 'Saturation', short: 'S', unit: '%', max: 100 },
-  { id: 'brightness', path: path.color.value, space: 'hsv', channel: 'v', widget: 'value', look: 'slider', label: 'Brightness', short: 'B', unit: '%', max: 100 },
-  { id: 'lightness', path: path.color.value, space: 'oklch', channel: 'l', widget: 'value', look: 'slider', label: 'Lightness', short: 'L', unit: '%', max: 100 }
+  { id: 'hue', space: 'hsv', channel: 'h', label: 'Hue', short: 'H', unit: '°', max: 360, wrap: true },
+  { id: 'saturation', space: 'hsv', channel: 's', label: 'Saturation', short: 'S', unit: '%', max: 100 },
+  { id: 'brightness', space: 'hsv', channel: 'v', label: 'Brightness', short: 'B', unit: '%', max: 100 },
+  { id: 'lightness', space: 'oklch', channel: 'l', label: 'Lightness', short: 'L', unit: '%', max: 100 }
 ];
 
 /** Static value part definitions and their full-slider popups, projected from typed property paths. */
@@ -141,13 +174,17 @@ export function defineNumericPart(spec: NumericPartProjection) {
       group: spec.group,
       section: spec.section,
       studioOnly: spec.studioOnly,
-      label: spec.label ?? spec.id
+      label: spec.label ?? spec.id,
+      property: spec.path
     },
-    (services, frame) => bindNumericProperty(services, frame, spec)
+    (services) => bindNumericProperty(services, spec)
   );
 }
 
-/** Defines a value part sharing `ValuePart`'s knob/slider/number looks and full-slider popup. */
+/**
+ * Defines a value part sharing `ValuePart`'s knob/slider/number looks and full-slider popup. `bind` computes the
+ * part's `ValueModel` and must not depend on the cell, so `namedSliderSpan` can measure the part off the board.
+ */
 export function defineValueView(
   meta: {
     readonly id: string;
@@ -155,22 +192,27 @@ export function defineValueView(
     readonly section?: 'Layers';
     readonly studioOnly?: boolean;
     readonly label: string;
+    readonly property?: PartProperty;
   },
-  bind: (services: LegoServices, frame: PartBinding) => ValueBinding
+  bind: (services: LegoServices) => ValueModel
 ) {
+  const kind = `value:${meta.id}`;
+  valueBinders.set(kind, bind);
+  const needs = (services: LegoServices, frame: PartBinding) => frameValue(frame, bind(services));
   return definePart({
-    kind: `value:${meta.id}`,
+    kind,
     family: 'value',
     group: meta.group,
     section: meta.section ?? 'Values',
     studioOnly: meta.studioOnly,
     label: meta.label,
+    property: meta.property,
     defaultSpan: { columns: 4, rows: 1 },
     looks: { looks, auto: (room) => (lookFitsSlider(room) ? 'slider' : 'knob') },
-    needs: bind,
+    needs,
     View: ValuePart,
     popup: {
-      needs: bind,
+      needs,
       View: (props) => (
         <div class={styles.popupSlider}>
           <ValuePart {...props} look="slider" span={popupSliderSpan} />
@@ -180,114 +222,35 @@ export function defineValueView(
   });
 }
 
-/** Builds the controlled `ValuePart` props from a binder's reactive observations and guarded gesture callbacks. */
-export function buildValueBinding(
-  frame: PartBinding,
-  spec: {
-    readonly id: string;
-    readonly label: () => string;
-    readonly short: () => string;
-    readonly unit: () => string;
-    readonly active?: () => boolean;
-    readonly min: () => number;
-    readonly max: () => number;
-    readonly step?: () => number | undefined;
-    readonly levels?: () => readonly (ValueLevel & { fraction: number })[] | undefined;
-    readonly scale?: () => 'log' | undefined;
-    readonly wrap?: boolean;
-    readonly value: () => number;
-    readonly fraction: () => number;
-    readonly format: (value: number) => string;
-    readonly color?: () => string;
-    readonly track?: () => string;
-    readonly onStart: () => void;
-    readonly onInput: (fraction: number) => void;
-    readonly onNumberInput: (value: number) => void;
-    readonly onNumberCommit: (value: number) => void;
-    readonly onCommit: () => void;
-    readonly onCancel: () => void;
-  }
-) {
-  const active = spec.active ?? (() => true);
-  const step = spec.step ?? (() => undefined);
-  return {
-    id: spec.id,
-    get label() { return frame.label ?? spec.label(); },
-    get short() { return frame.label ?? spec.short(); },
-    get unit() { return spec.unit(); },
-    get span() { return frame.span; },
-    get look() { return frame.look; },
-    get number() { return roundedValue(spec.value(), step()); },
-    get fraction() { return spec.fraction(); },
-    get max() { return spec.max(); },
-    get min() { return spec.min(); },
-    get active() { return active(); },
-    get step() { return step(); },
-    get levels() { return spec.levels?.(); },
-    get scale() { return spec.scale?.(); },
-    wrap: spec.wrap,
-    get text() { return active() ? spec.format(spec.value()) : '—'; },
-    get knobNumber() { return active() ? `${roundedValue(spec.value(), step())}` : '—'; },
-    get texts() {
-      return formatValueTexts(active() ? [spec.value(), spec.min(), spec.max()] : undefined, step(), spec.format);
-    },
-    get color() { return spec.color?.(); },
-    get track() { return spec.track?.(); },
-    onStart: frame.command(spec.onStart),
-    onInput: frame.command(spec.onInput),
-    onNumberInput: frame.command(spec.onNumberInput),
-    onNumberCommit: frame.command(spec.onNumberCommit),
-    onCommit: frame.command(spec.onCommit),
-    onCancel: frame.command(spec.onCancel),
-    onOpen: (anchor: Element) => frame.onPopup(anchor, { kind: 'part', partKind: frame.kind })
-  };
-}
-
 /** Controlled view contract shared by all value parts. */
-export type ValueBinding = ReturnType<typeof buildValueBinding>;
+export type ValueBinding = ReturnType<typeof frameValue>;
 
 /**
  * The span of a one-row slider of the value part `kind` just long enough to show its full name beside its value
- * chip, as a part lifted from the brush studio takes; `undefined` for a kind that is no value part.
+ * chip, as a part lifted from the brush studio takes; `undefined` for a kind that is no value part. Binds the part's
+ * model for the measurement only.
  */
 export function namedSliderSpan(
   kind: string,
   services: LegoServices,
   minimumSpan: ReturnType<typeof createGrid>['minimumSpan']
 ) {
-  let label: string;
-  let chip: string[];
-  const numeric = [...plainNumericProjections, ...brushValueProjections].find((entry) => `value:${entry.id}` === kind);
-  if (numeric) {
-    const target = typeof numeric.path === 'function' ? numeric.path(services) : numeric.path;
-    const bound = target ? services.properties.bind(target) : undefined;
-    const hints = bound?.ui() ?? numeric.fallback?.ui;
-    const active = bound?.available() ?? numeric.fallback !== undefined;
-    const current = bound ? bound.display.toDisplay(bound.read()) : fallbackDisplay(numeric.fallback);
-    chip = formatValueTexts(
-      active ? [current, hints?.min ?? 0, hints?.max ?? 1] : undefined,
-      hints?.step,
-      (value) => formatNumericDisplay(value, bound, hints)
-    ).chip;
-    label = numeric.label ?? hints?.label ?? numeric.id;
-  } else {
-    const color = colorProjections.find((entry) => `value:${entry.id}` === kind);
-    if (!color) {
-      return undefined;
-    }
-
-    const projected = projectColor(services, color);
-    const scale = color.channel === 'h' ? 1 : 100;
-    chip = formatValueTexts(
-      [projected.read() * scale, 0, color.max],
-      undefined,
-      (value) => `${roundedValue(value)}${unitSuffix(color.unit)}`
-    ).chip;
-    label = color.label;
+  const bind = valueBinders.get(kind);
+  if (!bind) {
+    return undefined;
   }
 
-  const length =
-    2 * labelPadding + captionInset + labelGap + chipLength(chip) + textWidth(label, sliderCaptionStyle) + 1;
+  const length = createRoot((dispose) => {
+    try {
+      return untrack(() => {
+        const value = bind(services);
+        const chip = chipLength(valueTexts(value).chip);
+        return 2 * labelPadding + captionInset + labelGap + chip + textWidth(value.label, sliderCaptionStyle) + 1;
+      });
+    } finally {
+      dispose();
+    }
+  });
   return { columns: minimumSpan({ width: length, height: 0 }).columns, rows: 1 };
 }
 
@@ -345,10 +308,10 @@ export function valueCaptions(part: {
 }
 
 /**
- * The widths in CSS pixels of the widest of `texts` a value can show (see `formatValueTexts`): as its chip and its
+ * The widths in CSS pixels of the widest of `texts` a value can show (see `valueTexts`): as its chip and its
  * knob set them, and its bare numbers in the number look's full and compact type.
  */
-export function valueTextWidths(texts: ReturnType<typeof formatValueTexts>) {
+export function valueTextWidths(texts: ReturnType<typeof valueTexts>) {
   return {
     chip: widestText(texts.chip, chipStyle),
     knob: widestText(texts.chip, knobStyle),
@@ -363,195 +326,162 @@ export function roundedValue(value: number, step = 1) {
   return Number((Math.round(value / step) * step).toFixed(decimals));
 }
 
+/** Frames a binder's model for its cell: the cell's name, span and look, mode-guarded gestures, and the texts. */
+function frameValue(frame: PartBinding, value: ValueModel) {
+  const command = frame.command;
+  return merge(value, {
+    get label() { return frame.label ?? value.label; },
+    get short() { return frame.label ?? value.short; },
+    get span() { return frame.span; },
+    get look() { return frame.look; },
+    get number() { return roundedValue(value.value, value.step); },
+    get text() { return value.active ? value.format(value.value) : '—'; },
+    get knobNumber() { return value.active ? `${roundedValue(value.value, value.step)}` : '—'; },
+    get texts() { return valueTexts(value); },
+    onStart: command(value.onStart),
+    onInput: command(value.onInput),
+    onNumberInput: command(value.onNumberInput),
+    onNumberCommit: command(value.onNumberCommit),
+    onCommit: command(value.onCommit),
+    onCancel: command(value.onCancel),
+    onOpen: (anchor: Element) => frame.onPopup(anchor, { kind: 'part', partKind: frame.kind })
+  });
+}
+
 type BoundNumeric = BoundPropertyPath<NumericPropertyPath>;
+
+/** What a numeric part reads: a bound property, or a symbolic target's static facts while it resolves to nothing. */
+type NumericSource = Pick<BoundNumeric, 'read' | 'available' | 'ui' | 'display' | 'begin'>;
 
 function defineColorChannelPart(spec: ColorChannelProjection) {
   return defineValueView(
-    { id: spec.id, group: 'color-channels', label: spec.label },
-    (services, frame) => bindColorChannel(services, frame, spec)
+    { id: spec.id, group: 'color-channels', label: spec.label, property: path.color.value },
+    (services) => bindColorChannel(services, spec)
   );
 }
 
 /**
- * One numeric binder for all scalar, layer, and brush-setting number parts. Reads UI hints, display conversions,
- * commit policy, and write commands directly from `properties.bind(path)`, using `binding.begin()` for on-release
- * edits so each drag settles in one undo step and keeps its captured target across selection changes.
+ * One numeric binder for all scalar, layer, and brush-setting number parts. Reads UI hints, display conversions and
+ * write commands from `properties.bind(path)`; each gesture runs one `begin()` edit, whose commit policy is the
+ * property's (see `PropertyEdit`): one undo step per on-release drag, cancel restoring the value at its start. A
+ * gesture keeps the target it began on across selection changes, while a typed number that no gesture moved first
+ * edits the target current when it is entered.
  */
-function bindNumericProperty(
-  services: LegoServices,
-  frame: PartBinding,
-  spec: NumericPartProjection
-): ValueBinding {
-  const bound: () => BoundNumeric | undefined =
-    typeof spec.path === 'function'
-      ? createMemo(() => {
-          const target = (spec.path as (s: LegoServices) => NumericPropertyPath | undefined)(services);
-          return target ? assertWritable(services.properties.bind(target), spec.id) : undefined;
-        })
-      : (() => {
-          const fixed = assertWritable(services.properties.bind(spec.path), spec.id);
-          return () => fixed;
-        })();
-
-  type ActiveEdit = {
-    readonly binding: BoundNumeric;
-    readonly session: NonNullable<ReturnType<NonNullable<BoundNumeric['begin']>>>;
-    readonly initial: number;
-    changed: boolean;
-  };
-  const [edit, setEdit] = createSignal<ActiveEdit>();
-  let activeEdit: ActiveEdit | undefined;
-  let startCanonical = 0;
-
-  const hints = () => bound()?.ui() ?? spec.fallback?.ui;
-  const active = createMemo(() => bound()?.available() ?? spec.fallback !== undefined);
-  const min = createMemo(() => hints()?.min ?? 0);
-  const max = createMemo(() => hints()?.max ?? 1);
-  const step = createMemo(() => hints()?.step);
-  const unit = createMemo(() => hints()?.unit ?? '');
-  const scale = createMemo(() => (hints()?.curve === 'log' ? ('log' as const) : undefined));
+function bindNumericProperty(services: LegoServices, spec: NumericPartProjection): ValueModel {
+  const source = numericSource(services, spec);
+  // Another layer's handle hands out its own hints object; equal hints keep a typed number and its bounds in place.
+  const hints = createMemo(() => source()?.ui(), { equals: sameHints });
+  const active = createMemo(() => source()?.available() ?? false);
   const label = createMemo(() => spec.label ?? hints()?.label ?? spec.id);
-  const short = createMemo(() => spec.short ?? hints()?.short ?? label());
-
-  const displayValue = createMemo(() => {
-    if (!active()) {
+  const min = () => hints()?.min ?? 0;
+  const max = () => hints()?.max ?? 1;
+  type Edit = {
+    readonly session: NonNullable<ReturnType<NonNullable<NumericSource['begin']>>>;
+    readonly display: NumericSource['display'];
+    moved: boolean;
+  };
+  // Solid stages signal writes until the flush, so a press that starts and slides in one event reads `edit`; the
+  // readout follows `shown`.
+  let edit: Edit | undefined;
+  const [shown, setShown] = createSignal<Edit>();
+  const value = createMemo(() => {
+    const current = source();
+    const open = shown();
+    if (!active() || !current) {
       return 0;
     }
 
-    const currentEdit = edit();
-    if (currentEdit) {
-      return currentEdit.binding.display.toDisplay(currentEdit.session.read());
-    }
-
-    const current = bound();
-    return current ? current.display.toDisplay(current.read()) : fallbackDisplay(spec.fallback);
+    return open ? open.display.toDisplay(open.session.read()) : current.display.toDisplay(current.read());
   });
-
   const toFraction = (of: number) => numericToFraction(of, min(), max(), hints(), spec.zeroOrigin);
-  const fromFraction = (fraction: number) => numericFromFraction(fraction, min(), max(), hints());
-  const snap = (next: number) =>
-    hints()?.levels?.reduce((best, level) => (Math.abs(level.value - next) < Math.abs(best.value - next) ? level : best))
-      .value ?? next;
   const levels = createMemo(() =>
     active() ? hints()?.levels?.map((level) => ({ ...level, fraction: toFraction(level.value) })) : undefined
   );
 
-  function dispatchCommit(session: ActiveEdit['session']) {
-    const command = session.commit();
-    if (command) {
-      void services.operators.dispatch(command.id, command.params, { source: 'part' });
+  /** Closes any open edit and begins one on the current target. */
+  function begin() {
+    edit?.session.cancel();
+    const current = source();
+    const session = current?.begin?.((command) =>
+      services.operators.dispatch(command.id, command.params, { source: 'part' })
+    );
+    edit = session && { session, display: current!.display, moved: false };
+    setShown(edit);
+    return edit;
+  }
+
+  function preview(display: number) {
+    const open = edit ?? begin();
+    if (open && active()) {
+      open.moved = true;
+      open.session.preview(open.display.fromDisplay(display));
     }
   }
 
-  function clearEdit(cancel = false) {
-    const running = activeEdit;
-    activeEdit = undefined;
-    setEdit(undefined);
-    if (cancel) {
-      running?.session.cancel();
-    }
-
-    return running;
+  function close(how: 'commit' | 'cancel') {
+    const closing = edit;
+    edit = undefined;
+    setShown(undefined);
+    closing?.session[how]();
   }
 
-  function writeLive(nextDisplay: number) {
-    if (!active()) {
-      return;
-    }
-
-    const target = activeEdit?.binding ?? bound();
-    if (!target) {
-      return;
-    }
-
-    const canonical = target.display.fromDisplay(nextDisplay);
-    if (activeEdit) {
-      activeEdit.changed = !Object.is(canonical, activeEdit.initial);
-      activeEdit.session.preview(canonical);
-      return;
-    }
-
-    if (target.begin) {
-      const initial = target.read();
-      activeEdit = { binding: target, session: target.begin(), initial, changed: !Object.is(canonical, initial) };
-      setEdit(activeEdit);
-      activeEdit.session.preview(canonical);
-      return;
-    }
-
-    dispatchPropertyWrite(services.operators, target, canonical, 'part');
-  }
-
-  function finishEdit(explicitDisplay?: number) {
-    const running = clearEdit();
-    if (running && (explicitDisplay === undefined || running.changed)) {
-      if (explicitDisplay !== undefined) {
-        running.session.preview(running.binding.display.fromDisplay(explicitDisplay));
-      }
-
-      dispatchCommit(running.session);
-      return;
-    }
-
-    running?.session.cancel();
-    const current = explicitDisplay !== undefined && active() ? bound() : undefined;
-    if (!current) {
-      return;
-    }
-
-    const canonical = current.display.fromDisplay(explicitDisplay!);
-    if (current.begin) {
-      const session = current.begin();
-      session.preview(canonical);
-      dispatchCommit(session);
-      return;
-    }
-
-    dispatchPropertyWrite(services.operators, current, canonical, 'part');
-  }
-
-  return buildValueBinding(frame, {
+  return {
     id: spec.id,
-    label,
-    short,
-    unit,
-    active,
-    min,
-    max,
-    step,
-    levels,
-    scale,
-    value: displayValue,
-    fraction: () => toFraction(displayValue()),
-    format: (display) => formatNumericDisplay(display, bound(), hints()),
-    onStart() {
-      clearEdit(true);
-      const current = bound();
-      if (!current) {
-        return;
-      }
-
-      if (current.begin) {
-        activeEdit = { binding: current, session: current.begin(), initial: current.read(), changed: false };
-        setEdit(activeEdit);
-      } else {
-        startCanonical = current.read();
-      }
+    get label() { return label(); },
+    get short() { return spec.short ?? hints()?.short ?? label(); },
+    get unit() { return hints()?.unit ?? ''; },
+    get active() { return active(); },
+    get min() { return min(); },
+    get max() { return max(); },
+    get step() { return hints()?.step; },
+    get levels() { return levels(); },
+    get scale() { return hints()?.curve === 'log' ? ('log' as const) : undefined; },
+    get value() { return value(); },
+    get fraction() { return toFraction(value()); },
+    format(display) {
+      const current = source();
+      const rounded = roundedValue(display, hints()?.step);
+      const text = current ? current.display.format(current.display.fromDisplay(rounded)) : `${rounded}`;
+      return hints()?.format ? text : `${text}${unitSuffix(hints()?.unit ?? '')}`;
     },
-    onInput: (next) => writeLive(snap(fromFraction(next))),
-    onNumberInput: writeLive,
-    onNumberCommit: finishEdit,
-    onCommit: () => finishEdit(),
-    onCancel() {
-      if (clearEdit(true)) {
-        return;
+    onStart: begin,
+    onInput: (fraction) => preview(snap(numericFromFraction(fraction, min(), max(), hints()), hints())),
+    onNumberInput: preview,
+    onNumberCommit(display) {
+      if (!edit?.moved) {
+        begin();
       }
 
-      const current = bound();
-      if (current && !current.begin && active()) {
-        dispatchPropertyWrite(services.operators, current, startCanonical, 'part');
-      }
-    }
+      preview(display);
+      close('commit');
+    },
+    onCommit: () => close('commit'),
+    onCancel: () => close('cancel')
+  };
+}
+
+/**
+ * The source a numeric part reads. A symbolic layer target binds the active raster layer's field anew whenever the
+ * selection moves; an open edit holds its own session, which reads the owners directly (see `PropertyEdit.read`).
+ */
+function numericSource(services: LegoServices, spec: NumericPartProjection): () => NumericSource | undefined {
+  const target = spec.path;
+  if ('kind' in target) {
+    const bound = assertWritable(services.properties.bind(target), spec.id);
+    return () => bound;
+  }
+
+  const definition = layerPropertyDefinitions[target.field];
+  const facts = describePropertyFacts(definition).ui;
+  const fallback: NumericSource | undefined = spec.fallback === undefined ? undefined : {
+    read: () => spec.fallback!,
+    available: () => true,
+    ui: () => facts,
+    display: propertyDisplay(definition)
+  };
+  return createMemo(() => {
+    const id = activeRasterId(services);
+    return id ? services.properties.bind(path.layer(id)[target.field]) : fallback;
   });
 }
 
@@ -559,12 +489,8 @@ function bindNumericProperty(
  * One color-channel binder for Hue, Saturation, Brightness and Lightness over `path.color.value` via `colorChannel`.
  * Preserves HSV and OKLCH picker intent through black/white and restores both intent and color on drag cancel.
  */
-function bindColorChannel(
-  services: LegoServices,
-  frame: PartBinding,
-  spec: ColorChannelProjection
-): ValueBinding {
-  const colorProp = services.properties.bind(spec.path);
+function bindColorChannel(services: LegoServices, spec: ColorChannelProjection): ValueModel {
+  const colorProp = services.properties.bind(path.color.value);
   const scale = spec.channel === 'h' ? 1 : 100;
   const projected = projectColor(services, spec);
   const setIntent = (intent: Hsv | WheelColor) => {
@@ -575,7 +501,6 @@ function bindColorChannel(
     }
   };
   const value = () => projected.read() * scale;
-  const format = (display: number) => `${roundedValue(display)}${unitSuffix(spec.unit)}`;
   let start: { base: Hsv | WheelColor; color: string } | undefined;
 
   function write(display: number, base?: Hsv | WheelColor) {
@@ -591,19 +516,20 @@ function bindColorChannel(
     });
   }
 
-  return buildValueBinding(frame, {
+  return {
     id: spec.id,
-    label: () => spec.label,
-    short: () => spec.short,
-    unit: () => spec.unit,
-    min: () => 0,
-    max: () => spec.max,
+    label: spec.label,
+    short: spec.short,
+    unit: spec.unit,
+    active: true,
+    min: 0,
+    max: spec.max,
     wrap: spec.wrap,
-    value,
-    fraction: () => value() / spec.max,
-    format,
-    color: colorProp.read,
-    track() {
+    get value() { return value(); },
+    get fraction() { return value() / spec.max; },
+    format: (display) => `${roundedValue(display)}${unitSuffix(spec.unit)}`,
+    get color() { return colorProp.read(); },
+    get track() {
       if (spec.space === 'oklch') {
         return gradient(Array.from({ length: 11 }, (_, index) => projected.compose(index / 10).color));
       }
@@ -629,7 +555,7 @@ function bindColorChannel(
         services.operators.dispatch('color.restore', { color: start.color }, { source: 'part' });
       }
     }
-  });
+  };
 }
 
 /** The LEGO look translates cells into the controlled input's orientation and captions. */
@@ -795,7 +721,6 @@ function ValueControl(
 
   const enter = (value: number) => {
     setEntry(undefined);
-    props.onStart();
     props.onNumberCommit(value);
   };
   /** The keypad's key handler, which it hands over as it is made; see `NumberKeypad`'s `keys`. */
@@ -956,7 +881,7 @@ function LevelTicks(props: { levels: readonly (ValueLevel & { fraction: number }
 
 /** Projects one HSV or OKLCH channel over `path.color.value` using the session's picker intent. */
 function projectColor(services: LegoServices, spec: ColorChannelProjection) {
-  const colorProp = services.properties.bind(spec.path);
+  const colorProp = services.properties.bind(path.color.value);
   return spec.space === 'hsv'
     ? colorChannel.hsv(colorProp, spec.channel as keyof Hsv, services.color.hsv.read)
     : colorChannel.oklch(colorProp, 'l', services.color.oklch.wheel);
@@ -971,34 +896,12 @@ function assertWritable(binding: BoundNumeric, id: string): BoundNumeric {
   return binding;
 }
 
-/** Formats a numeric display value using the property's display formatter, appending unit suffixes when unformatted. */
-function formatNumericDisplay(
-  display: number,
-  bound: BoundNumeric | undefined,
-  hints: PropertyUiHints | undefined
-) {
-  const rounded = roundedValue(display, hints?.step);
-  if (bound) {
-    const text = bound.display.format(bound.display.fromDisplay(rounded));
-    return hints?.format ? text : `${text}${unitSuffix(hints?.unit ?? '')}`;
-  }
-
-  if (hints?.format) {
-    const scale = hints.format === 'percent' ? 100 : hints.format === 'degrees' ? 180 / Math.PI : 1;
-    return formatPropertyNumber(rounded / scale, hints.format);
-  }
-
-  return `${rounded}${unitSuffix(hints?.unit ?? '')}`;
-}
-
-function formatValueTexts(
-  values: readonly number[] | undefined,
-  step: number | undefined,
-  format: (value: number) => string
-) {
+/** The texts a value can show, its value, minimum and maximum, as its chip sets them and as bare numbers. */
+function valueTexts(value: Pick<ValueModel, 'active' | 'value' | 'min' | 'max' | 'step' | 'format'>) {
+  const values = value.active ? [value.value, value.min, value.max] : undefined;
   return {
-    chip: values ? values.map(format) : ['—'],
-    numbers: values ? values.map((value) => `${roundedValue(value, step)}`) : ['—']
+    chip: values ? values.map((of) => value.format(of)) : ['—'],
+    numbers: values ? values.map((of) => `${roundedValue(of, value.step)}`) : ['—']
   };
 }
 
@@ -1036,13 +939,20 @@ function numericFromFraction(fraction: number, min: number, max: number, hints: 
   return min + fraction * (max - min);
 }
 
-function fallbackDisplay(fallback: NumericPartProjection['fallback']) {
-  if (!fallback) {
-    return 0;
+/** Whether two hint sets match key by key, as the hints of one field match on any layer. */
+function sameHints(a: PropertyUiHints | undefined, b: PropertyUiHints | undefined) {
+  if (a === b) {
+    return true;
   }
 
-  const scale = fallback.ui.displayScale ?? (fallback.ui.format === 'percent' ? 100 : 1);
-  return fallback.value * scale;
+  const keys = Object.keys(a ?? {}) as (keyof PropertyUiHints)[];
+  return !!a && !!b && keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
+}
+
+/** The named level nearest to `value`, for a value with levels. */
+function snap(value: number, hints: PropertyUiHints | undefined) {
+  return hints?.levels?.reduce((best, level) => (Math.abs(level.value - value) < Math.abs(best.value - value) ? level : best))
+    .value ?? value;
 }
 
 /** The active raster layer's ID; undefined while a folder is active. */
