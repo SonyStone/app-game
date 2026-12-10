@@ -14,27 +14,31 @@ export function createCustomToolbar() {
   /** The docked ids: as last written in commands, as published in tracking scopes. */
   const ids = () => store.read((s) => s.ids);
 
-  const save = (next: string[]) => {
+  /** Replaces the ids with `change` of the last written ones and stores them. */
+  const update = (change: (current: string[]) => string[]) => {
     store.transact((draft) => {
+      const next = change(draft.ids);
       draft.ids = next;
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(next));
+      } catch {
+        // Keep the toolbar for this session.
+      }
     });
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(next));
-    } catch {
-      // Keep the toolbar for this session.
-    }
   };
 
   return {
     /** Docked entry ids, left to right. */
     ids,
     dock(id: string, index: number) {
-      const others = ids().filter((docked) => docked !== id);
-      const at = Math.max(0, Math.min(others.length, index));
-      save([...others.slice(0, at), id, ...others.slice(at)]);
+      update((current) => {
+        const others = current.filter((docked) => docked !== id);
+        const at = Math.max(0, Math.min(others.length, index));
+        return [...others.slice(0, at), id, ...others.slice(at)];
+      });
     },
     undock(id: string) {
-      save(ids().filter((docked) => docked !== id));
+      update((current) => current.filter((docked) => docked !== id));
     }
   };
 }

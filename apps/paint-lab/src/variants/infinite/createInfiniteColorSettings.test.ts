@@ -1,17 +1,26 @@
 // @vitest-environment jsdom
-import { createRoot } from 'solid-js';
+import { flush } from 'solid-js';
 import { afterEach, expect, it } from 'vitest';
+import { disposeRoots, inRoot, published } from '../../testing/ownedRoots';
 import { createInfiniteColorSettings, defaultInfiniteColorSettings } from './createInfiniteColorSettings';
 
-afterEach(() => localStorage.clear());
+afterEach(() => {
+  disposeRoots();
+  localStorage.clear();
+});
 
 it('starts from the defaults and keeps changes across instances', () => {
   const first = setup();
-  expect(first.settings()).toEqual(defaultInfiniteColorSettings);
+  const shown = published(() => first.settings());
+  expect(shown()).toEqual(defaultInfiniteColorSettings);
 
   first.update({ tab: 'orb', toneLock: true });
   first.update({ orb: { ...first.settings().orb, contrast: 0.8 } });
   expect(first.settings().tab).toBe('orb');
+  expect(shown().tab).toBe('wheel');
+  flush();
+
+  expect(shown().tab).toBe('orb');
   const second = setup().settings();
   expect(second.tab).toBe('orb');
   expect(second.toneLock).toBe(true);
@@ -41,5 +50,5 @@ it('falls back to the default for each broken stored value', () => {
 });
 
 function setup() {
-  return createRoot(() => createInfiniteColorSettings());
+  return inRoot(createInfiniteColorSettings);
 }

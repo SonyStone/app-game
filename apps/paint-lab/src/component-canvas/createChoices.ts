@@ -26,24 +26,38 @@ export function createChoices() {
 
   void load();
 
-  const change = (id: string, label: string, patch: Partial<Pick<Choice, 'star' | 'comment'>>) => {
-    const next: Choice = { ...choices()[id], ...patch, label, updated: new Date().toISOString() };
-    if (!next.star) {
-      delete next.star;
-    }
+  /** Applies `patch` of the specimen's current choice, so a toggle and its write read the choices once. */
+  const change = (
+    id: string,
+    label: string,
+    patch: (current: Choice | undefined) => Partial<Pick<Choice, 'star' | 'comment'>>
+  ) => {
+    const all = store.transact((draft) => {
+      const next: Choice = {
+        ...draft.choices[id],
+        ...patch(draft.choices[id]),
+        label,
+        updated: new Date().toISOString()
+      };
+      if (!next.star) {
+        delete next.star;
+      }
 
-    if (!next.comment) {
-      delete next.comment;
-    }
+      if (!next.comment) {
+        delete next.comment;
+      }
 
-    const all = { ...choices() };
-    if (next.star || next.comment) {
-      all[id] = next;
-    } else {
-      delete all[id];
-    }
+      const changed = { ...draft.choices };
+      if (next.star || next.comment) {
+        changed[id] = next;
+      } else {
+        delete changed[id];
+      }
 
-    setChoices(all);
+      draft.choices = changed;
+      return changed;
+    });
+
     if (status() !== 'offline') {
       writing = writing.then(() => save(all));
     }
@@ -56,11 +70,11 @@ export function createChoices() {
     status,
     /** Stars or unstars a specimen; `label` names it in the file for whoever reads the spec. */
     toggleStar(id: string, label: string) {
-      change(id, label, { star: !choices()[id]?.star });
+      change(id, label, (current) => ({ star: !current?.star }));
     },
     /** Replaces a specimen's comment; an empty one removes it. */
     setComment(id: string, label: string, comment: string) {
-      change(id, label, { comment: comment.trim() });
+      change(id, label, () => ({ comment: comment.trim() }));
     }
   };
 

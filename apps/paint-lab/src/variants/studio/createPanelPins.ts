@@ -16,15 +16,15 @@ export function createPanelPins() {
     pinned: (id: PanelId) => pinned().includes(id),
     /** Pins or unpins `id` and remembers it. */
     setPinned(id: PanelId, on: boolean) {
-      const next = on ? [...new Set([...pinned(), id])] : pinned().filter((other) => other !== id);
       store.transact((draft) => {
+        const next = on ? [...new Set([...draft.pinned, id])] : draft.pinned.filter((other) => other !== id);
         draft.pinned = next;
+        try {
+          localStorage.setItem(storageKey, JSON.stringify(next));
+        } catch {
+          // Keep the choice for this session.
+        }
       });
-      try {
-        localStorage.setItem(storageKey, JSON.stringify(next));
-      } catch {
-        // Keep the choice for this session.
-      }
     }
   };
 }

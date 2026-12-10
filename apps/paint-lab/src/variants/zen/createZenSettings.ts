@@ -12,15 +12,21 @@ export function createZenSettings() {
   const store = createTransactionalStore<{ state: ZenState }>({ state: read() }, { shallow: true });
   /** The choices: as last written in commands, as published in tracking scopes. */
   const state = () => store.read((s) => s.state);
-  const write = (next: ZenState) => {
+  /** Replaces the choices with `change` of the last written ones and stores them; returning the same ones changes nothing. */
+  const update = (change: (current: ZenState) => ZenState) => {
     store.transact((draft) => {
+      const next = change(draft.state);
+      if (next === draft.state) {
+        return;
+      }
+
       draft.state = next;
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(next));
+      } catch {
+        // The choice still applies until the page closes.
+      }
     });
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(next));
-    } catch {
-      // The choice still applies until the page closes.
-    }
   };
 
   return {
@@ -28,40 +34,42 @@ export function createZenSettings() {
     hand: () => state().hand,
     /** Changes the drawing hand, moving the pebble to the mirrored place. */
     setHand(hand: Hand) {
-      const current = state();
-      if (hand !== current.hand) {
-        write({ ...current, hand, placement: mirrorPlacement(current.placement) });
-      }
+      update((current) =>
+        hand === current.hand ? current : { ...current, hand, placement: mirrorPlacement(current.placement) }
+      );
     },
     /** Where the pebble rests: anywhere on screen, flush with the free hand's side at first. */
     placement: () => state().placement,
     setPlacement(placement: Placement) {
-      write({ ...state(), placement });
+      update((current) => ({ ...current, placement }));
     },
     /** The fan's brushes, in fan order. */
     slots: () => state().slots,
     /** The slot painting now, while the brush tool uses its preset; see `setActive`. */
     active: () => state().active,
     setActive(active: number | undefined) {
-      write({ ...state(), active });
+      update((current) => ({ ...current, active }));
     },
     /** Merges `settings` into slot `index`, such as a size changed on the pebble. */
     updateSlot(index: number, patch: Partial<ToolSlot>) {
-      const current = state();
-      const slots = current.slots.map((slot, at) =>
-        at === index ? { ...slot, ...patch, settings: { ...slot.settings, ...patch.settings } } : slot
-      );
-      write({ ...current, slots });
+      update((current) => ({
+        ...current,
+        slots: current.slots.map((slot, at) =>
+          at === index ? { ...slot, ...patch, settings: { ...slot.settings, ...patch.settings } } : slot
+        )
+      }));
     },
     /** Puts `preset` in slot `index` with only `settings` over it, or the slot's default brush back. */
     replaceSlot(index: number, slot: ToolSlot | 'default') {
-      const current = state();
       const next = slot === 'default' ? defaultSlots[index] : slot;
       if (!next) {
         return;
       }
 
-      write({ ...current, slots: current.slots.map((existing, at) => (at === index ? next : existing)) });
+      update((current) => ({
+        ...current,
+        slots: current.slots.map((existing, at) => (at === index ? next : existing))
+      }));
     }
   };
 }

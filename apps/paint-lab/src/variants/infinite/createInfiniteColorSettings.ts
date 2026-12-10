@@ -17,15 +17,15 @@ export function createInfiniteColorSettings() {
     settings,
     /** Applies `patch` at once (a second update in the same event builds on it) and stores the result. */
     update(patch: Partial<InfiniteColorSettings>) {
-      const next = { ...settings(), ...patch };
       store.transact((draft) => {
+        const next = { ...draft.settings, ...patch };
         draft.settings = next;
+        try {
+          localStorage.setItem(key, JSON.stringify(next));
+        } catch {
+          // Keep the settings for this session.
+        }
       });
-      try {
-        localStorage.setItem(key, JSON.stringify(next));
-      } catch {
-        // Keep the settings for this session.
-      }
     }
   };
 }

@@ -1,20 +1,23 @@
 // @vitest-environment jsdom
-import { createRoot, flush } from 'solid-js';
+import { flush } from 'solid-js';
 import { afterEach, expect, it } from 'vitest';
+import { disposeRoots, inRoot, published } from '../../testing/ownedRoots';
 import { createWorkspace } from './createWorkspace';
 import { defaultLayout } from './layout';
 
-afterEach(() => localStorage.clear());
+afterEach(() => {
+  disposeRoots();
+  localStorage.clear();
+});
 
 it('composes layout changes made in one event and remembers them', () => {
-  const workspace = createRoot(() => createWorkspace());
+  const workspace = inRoot(createWorkspace);
+  const shown = published(() => workspace.layout());
   flush();
 
   workspace.setDock('left');
   workspace.toggleCollapsed('layers');
   workspace.setSizes({ color: 300 });
-  flush();
-
   const expected = {
     ...defaultLayout(),
     dock: 'left',
@@ -22,5 +25,9 @@ it('composes layout changes made in one event and remembers them', () => {
     collapsed: { ...defaultLayout().collapsed, layers: true }
   };
   expect(workspace.layout()).toEqual(expected);
-  expect(createRoot(() => createWorkspace()).layout()).toEqual(expected);
+  expect(shown()).toEqual(defaultLayout());
+  flush();
+
+  expect(shown()).toEqual(expected);
+  expect(inRoot(createWorkspace).layout()).toEqual(expected);
 });
