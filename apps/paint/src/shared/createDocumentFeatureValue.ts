@@ -1,5 +1,5 @@
 import type { PaintCommand } from '@app-game/paint-core/protocol';
-import { getObserver, runWithOwner, type Accessor } from 'solid-js';
+import type { Accessor } from 'solid-js';
 import { createTransactionalStore } from './createTransactionalStore';
 
 type FeatureData = Readonly<Record<string, unknown>>;
@@ -20,7 +20,7 @@ export function createDocumentFeatureValue<T>(
   const draft = createTransactionalStore<{ edit: Draft | undefined }>({ edit: undefined }, { shallow: true });
 
   function value() {
-    const edit = getObserver() ? draft.state.edit : runWithOwner(null, () => draft.transact((s) => s.edit));
+    const edit = draft.read((s) => s.edit);
     if (edit && !edit.until) {
       return edit.value;
     }
