@@ -6,9 +6,10 @@ import { createSymmetry } from './createSymmetry';
 
 it('restores vertical after selecting Off on a saved Mandala and recenters when already Off', () => {
   const saved: PaintSymmetry = { ...defaultPaintSymmetry(), mode: 'mandala', x: 40, y: -20 };
+  const features = { symmetry: saved };
   const send = vi.fn();
   const { symmetry, dispose } = createRoot((dispose) => ({
-    symmetry: createSymmetry({ restored: () => ({ symmetry: saved }), canUpdate: () => true, send }),
+    symmetry: createSymmetry({ features: () => features, canUpdate: () => true, send }),
     dispose
   }));
   const viewCenter = { x: 120, y: 30 };
@@ -16,7 +17,6 @@ it('restores vertical after selecting Off on a saved Mandala and recenters when 
   try {
     expect(symmetry.symmetry()).toEqual(saved);
     expect(symmetry.setMode('off', viewCenter)).toBe(true);
-    flush();
     expect(symmetry.symmetry()).toMatchObject({ mode: 'off', x: saved.x, y: saved.y });
 
     expect(symmetry.toggle(viewCenter)).toBe(true);

@@ -120,6 +120,8 @@ export function createPaintEngine(options: {
     canEdit,
     /** Document layers, history and selection state; replaced only when the revision changes. */
     state: events.state,
+    /** Persisted feature settings in the current document revision. */
+    features: events.features,
     /** Autosave progress: completed changes are `saving` until written, a stroke in progress is `unsaved`. */
     saveState: events.saveState,
     /** Drawing-folder status reported on `state`, if the drawing is kept in a folder on disk. */

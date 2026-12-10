@@ -3,8 +3,8 @@ import type { CanvasContact } from '@app-game/paint-core/input';
 import type { EditReceipt, PaintCommand } from '@app-game/paint-core/protocol';
 import type { StrokePoint } from '@app-game/paint-core/selectionMask';
 import type { Result } from 'neverthrow';
-import { createEffect, createSignal, getOwner, isDisposed, onCleanup, untrack } from 'solid-js';
-import { createImmediateSignal } from '../../shared/createImmediateSignal';
+import { createEffect, getOwner, isDisposed, onCleanup } from 'solid-js';
+import { createTransactionalStore } from '../../shared/createTransactionalStore';
 import { createStoredSettings } from '../../shared/createStoredSettings';
 import type { PaintError } from '../../shared/errors';
 import { localUndoEdit, type LocalUndoCommand, type LocalUndoReply } from './localUndoEdit';
@@ -43,11 +43,12 @@ export function createLocalUndo(options: {
   const owner = getOwner()!;
   const stored = createStoredSettings<LocalUndoSettings>(entry);
   const { settings, current: currentSettings } = stored;
-  const [depth, setDepth, currentDepth] = createImmediateSignal(1);
-  /** What the open session shows, once the engine replied; see `open`. */
-  const [shown, setShown] = createSignal<LocalUndoReply>();
-  const [gesture, setGesture] = createSignal<LocalUndoGesture>();
-  const [session, setSession, currentSession] = createImmediateSignal<UndoSession | undefined>(undefined);
+  const view = createTransactionalStore<{
+    depth: number;
+    shown: LocalUndoReply | undefined;
+    gesture: LocalUndoGesture | undefined;
+    session: UndoSession | undefined;
+  }>({ depth: 1, shown: undefined, gesture: undefined, session: undefined }, { shallow: true });
   /** Commands in sending order; each starts after the previous one's reply. */
   let chain: Promise<unknown> = Promise.resolve();
   /** The session that owns or is opening a preview, even if Apply or Cancel has already hidden its UI. */
@@ -62,7 +63,7 @@ export function createLocalUndo(options: {
   // Choosing another tool applies the session.
   createEffect(options.active, (active) => {
     if (!active) {
-      void untrack(apply);
+      void apply();
     }
   });
   createEffect(options.engineSession, (engine) => {
@@ -70,7 +71,7 @@ export function createLocalUndo(options: {
       interrupt(runningSession);
     }
 
-    const current = untrack(currentSession);
+    const current = view.peek((s) => s.session);
     if (current && current.engine !== engine) {
       interrupt(current);
     }
@@ -94,11 +95,13 @@ export function createLocalUndo(options: {
       return applied;
     },
     /** How many touching steps back a marked region returns; 1 for each new session. */
-    depth,
+    depth: () => view.read((s) => s.depth),
     /** Shows the region as it was before the `next`-th newest step that touched it. */
     setDepth(next: number) {
-      setDepth(next);
-      const current = currentSession();
+      const current = view.transact((s) => {
+        s.depth = next;
+        return s.session;
+      });
       if (!current || kindOf(currentSettings().mode) !== 'region') {
         return;
       }
@@ -114,13 +117,13 @@ export function createLocalUndo(options: {
       }
     },
     /** A session is open. */
-    open: () => session() !== undefined,
+    open: () => view.read((s) => s.session !== undefined),
     /** Like `open`, including a session started or closed earlier in the current turn. */
-    isOpen: () => currentSession() !== undefined,
+    isOpen: () => view.peek((s) => s.session !== undefined),
     /** What the open session shows: its depth or removed steps and its outline, once the engine replied. */
-    shown,
+    shown: () => view.read((s) => s.shown),
     /** The brush stroke or lasso outline being drawn, in document pixels. */
-    gesture,
+    gesture: () => view.read((s) => s.gesture),
     apply,
     cancel,
     /** Cancels Local Undo and returns the engine reply to the operation dispatcher. */
@@ -159,7 +162,7 @@ export function createLocalUndo(options: {
           setGesture({ kind: 'lasso', ...lassoing, points: [...lassoing.points] });
         } else if (brushing) {
           brushing.pending.push(dab(point, contact));
-          const current = gesture();
+          const current = view.peek((s) => s.gesture);
           setGesture({
             kind: 'brush',
             points: [...(current?.kind === 'brush' ? current.points : []), brushing.pending.at(-1)!],
@@ -173,7 +176,7 @@ export function createLocalUndo(options: {
         lassoing = undefined;
         setGesture(undefined);
         if (lasso && !cancelled && lasso.points.length >= 3 && options.canStart()) {
-          mark({ type: 'lasso', points: lasso.points, mode: lasso.mode, depth: currentDepth() });
+          mark({ type: 'lasso', points: lasso.points, mode: lasso.mode, depth: view.peek((s) => s.depth) });
         }
 
         if (brushing) {
@@ -188,6 +191,10 @@ export function createLocalUndo(options: {
     }
   };
 
+  function setGesture(gesture: LocalUndoGesture | undefined) {
+    view.transact((s) => { s.gesture = gesture; });
+  }
+
   /** Keeps the shown result as one undo step and ends the session. */
   function apply(requestId?: string) {
     return finish('apply', requestId);
@@ -199,7 +206,7 @@ export function createLocalUndo(options: {
   }
 
   async function finish(type: 'apply' | 'cancel', requestId?: string) {
-    const current = currentSession();
+    const current = view.peek((s) => s.session);
     if (!current) {
       return;
     }
@@ -211,16 +218,18 @@ export function createLocalUndo(options: {
 
   /** Clears the visible session without disturbing a newer one. */
   function close(current: UndoSession) {
-    if (untrack(currentSession) !== current) {
+    if (view.peek((s) => s.session) !== current) {
       return;
     }
 
     brushing = undefined;
     lassoing = undefined;
-    setGesture(undefined);
-    setSession(undefined);
-    setShown(undefined);
-    setDepth(1);
+    view.transact((s) => {
+      s.gesture = undefined;
+      s.session = undefined;
+      s.shown = undefined;
+      s.depth = 1;
+    });
   }
 
   /** Invalidates queued commands along with the preview they were for. */
@@ -287,7 +296,7 @@ export function createLocalUndo(options: {
     stroke.pending = [];
     sending = true;
     const { hardness } = currentSettings();
-    void mark({ type: 'brush', points, hardness, erase: stroke.erase, depth: currentDepth() }).finally(() => {
+    void mark({ type: 'brush', points, hardness, erase: stroke.erase, depth: view.peek((s) => s.depth) }).finally(() => {
       sending = false;
       if (brushing === stroke) {
         sendBrush(false);
@@ -297,8 +306,7 @@ export function createLocalUndo(options: {
 
   /** Joins the visible session or opens one, capturing its identity when the mark is queued. */
   function mark(command: Extract<LocalUndoCommand, { type: 'tap' | 'lasso' | 'brush' }>) {
-    const current = currentSession() ?? { engine: options.engineSession() };
-    setSession(current);
+    const current = view.transact((s) => s.session ??= { engine: options.engineSession() });
     return enqueue(current, () => command);
   }
 
@@ -355,8 +363,12 @@ export function createLocalUndo(options: {
     }
 
     current.opId = opId;
-    if (currentSession() === current && result.value) {
-      setShown(result.value as LocalUndoReply);
+    if (result.value) {
+      view.transact((s) => {
+        if (s.session === current) {
+          s.shown = result.value as LocalUndoReply;
+        }
+      });
     }
   }
 }

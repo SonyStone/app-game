@@ -2,8 +2,8 @@ import type { CheckpointedEvent, PaintConnectionEvent, PaintEvent } from '@app-g
 import type { WorkerFailure } from '@app-game/solid-gpu/worker/workerProtocol';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { err, type Result } from 'neverthrow';
-import { createSignal, latest, onCleanup, untrack } from 'solid-js';
-import { createImmediateSignal } from '../../shared/createImmediateSignal';
+import { onCleanup } from 'solid-js';
+import { createTransactionalStore } from '../../shared/createTransactionalStore';
 import { engineError, type PaintError } from '../../shared/errors';
 import type { EngineDebugObserver, createPaintEngine } from './createPaintEngine';
 import type { createEngineEvents } from './createEngineEvents';
@@ -36,18 +36,17 @@ export function createEngineConnection(
     clearResources: () => void;
   }
 ) {
-  /** One mounted engine; a new object, even with the same mode, remounts the canvas and starts a new engine. */
-  const [session, setSession] = createSignal<{ mode: ExecutionMode }>({ mode: initialMode() });
-  const mode = () => session().mode;
-  const [switchTarget, setSwitchTarget, requestedSwitch] = createImmediateSignal<ExecutionMode | undefined>(undefined);
-  const [ready, setReady] = createSignal(false);
-  /** Whether the drawing's storage belongs to another engine; see the `storage-lock` event and `moveOut`. */
-  const [storageLock, setStorageLock] = createSignal<'busy' | 'lost' | 'moved'>();
+  const status = createTransactionalStore<{
+    session: { mode: ExecutionMode };
+    switchTarget: ExecutionMode | undefined;
+    ready: boolean;
+    storageLock: 'busy' | 'lost' | 'moved' | undefined;
+  }>({ session: { mode: initialMode() }, switchTarget: undefined, ready: false, storageLock: undefined }, { shallow: true });
+  const mode = () => status.read((s) => s.session.mode);
   /** The next engine takes the drawing's storage from the one holding it; see `takeOver`. */
   let takeOverNext = false;
   let preparation: Parameters<typeof onPrepare>[0] | undefined;
-  const switching = () => switchTarget() !== undefined;
-  const canEdit = () => ready() && !switching();
+  const switching = () => status.read((s) => s.switchTarget !== undefined);
 
   /** The connection of the mounted canvas, while it accepts commands. */
   let connection: PaintTransport | undefined;
@@ -74,12 +73,14 @@ export function createEngineConnection(
   onCleanup(endSwitchWait);
 
   return {
-    session,
+    /** One mounted engine; a new object, even with the same mode, remounts the canvas and starts a new engine. */
+    session: () => status.read((s) => s.session),
     mode,
     switching,
-    ready,
-    canEdit,
-    storageLock,
+    ready: () => status.read((s) => s.ready),
+    canEdit: () => status.read((s) => s.ready && s.switchTarget === undefined),
+    /** Whether the drawing's storage belongs to another engine; see the `storage-lock` event and `moveOut`. */
+    storageLock: () => status.read((s) => s.storageLock),
     isDrawing,
     isSwitchRequested,
     onPrepare,
@@ -115,7 +116,7 @@ export function createEngineConnection(
     clearResources();
     drawing = false;
     options.onError(undefined);
-    setStorageLock(undefined);
+    status.transact((s) => { s.storageLock = undefined; });
     const takeOver = takeOverNext;
     takeOverNext = false;
     let phase: 'active' | 'closing' | 'closed' = 'active';
@@ -143,7 +144,7 @@ export function createEngineConnection(
     if (opened.isErr()) {
       // A replacement engine that cannot start ends the switch, so the editor is not left waiting for it.
       endSwitchWait();
-      setSwitchTarget(undefined);
+      status.transact((s) => { s.switchTarget = undefined; });
       options.onError(opened.error);
       debug?.error(opened.error);
       return () => {};
@@ -162,13 +163,12 @@ export function createEngineConnection(
       }
 
       readiness++;
-      setReady(false);
+      status.transact((s) => { s.ready = false; });
       const done = new Promise<boolean>((resolve) => (closed = resolve));
       disconnect(true);
       return done;
     };
-    // `connect` runs in the canvas's effect callback, where a read must be explicitly untracked.
-    if (untrack(requestedSwitch) !== undefined) {
+    if (isSwitchRequested()) {
       // The replacement engine of a switch gets the same budget to become ready.
       switchTimer = setTimeout(stall, switchTimeoutMs);
     }
@@ -196,11 +196,15 @@ export function createEngineConnection(
     }
 
     function updateStorageLock(state: Extract<PaintEvent, { type: 'storage-lock' }>['state']) {
-      setStorageLock(state);
+      status.transact((s) => {
+        s.storageLock = state;
+        if (state === 'lost') {
+          s.ready = false;
+        }
+      });
       if (state === 'lost') {
         // Another tab draws now; edits here would not be saved.
         readiness++;
-        setReady(false);
       }
     }
 
@@ -214,16 +218,20 @@ export function createEngineConnection(
       }
 
       endSwitchWait();
-      setSwitchTarget(undefined);
+      status.transact((s) => {
+        s.switchTarget = undefined;
+        if (recoverable) {
+          s.ready = false;
+        }
+      });
       if (recoverable) {
         readiness++;
-        setReady(false);
       }
     }
 
     /** A checkpoint requested by `switchMode` succeeded: keep its tools and dispose this engine. */
     function retire(event: CheckpointedEvent) {
-      if (requestedSwitch() === undefined || retiring) {
+      if (!isSwitchRequested() || retiring) {
         return;
       }
 
@@ -234,7 +242,7 @@ export function createEngineConnection(
 
     /** No reply within the switch budget: keep a live engine, or replace one that was already told to dispose. */
     function stall() {
-      if (connection !== transport || requestedSwitch() === undefined) {
+      if (connection !== transport || !isSwitchRequested()) {
         return;
       }
 
@@ -243,13 +251,13 @@ export function createEngineConnection(
         return;
       }
 
-      setSwitchTarget(undefined);
+      status.transact((s) => { s.switchTarget = undefined; });
       options.onError(engineError('timeout', 'The drawing engine did not prepare the switch. Try again.'));
     }
 
     /** The retired engine saved and disposed itself; changing `mode` remounts the canvas for the new engine. */
     function replace() {
-      const target = requestedSwitch();
+      const target = status.peek((s) => s.switchTarget);
       if (target === undefined) {
         return;
       }
@@ -257,32 +265,36 @@ export function createEngineConnection(
       endSwitchWait();
       close();
       connection = undefined;
-      setReady(false);
+      status.transact((s) => {
+        s.ready = false;
+        s.session = { mode: target };
+      });
       events.resetForReplacement();
-      setSession({ mode: target });
     }
 
     async function finishReady() {
       const current = ++readiness;
       const preparing = preparation?.();
       if (preparing) {
-        setReady(false);
+        status.transact((s) => { s.ready = false; });
         const prepared = await preparing;
         if (connection !== transport || readiness !== current) {
           return;
         }
 
         if (prepared.isErr()) {
-          setSwitchTarget(undefined);
+          status.transact((s) => { s.switchTarget = undefined; });
           options.onError(prepared.error);
           return;
         }
       }
 
       handoff = {};
-      setReady(true);
       endSwitchWait();
-      setSwitchTarget(undefined);
+      status.transact((s) => {
+        s.ready = true;
+        s.switchTarget = undefined;
+      });
       rememberMode(executionMode);
     }
 
@@ -302,8 +314,10 @@ export function createEngineConnection(
       drawing = false;
       events.clearTransaction();
       endSwitchWait();
-      setSwitchTarget(undefined);
-      setReady(false);
+      status.transact((s) => {
+        s.switchTarget = undefined;
+        s.ready = false;
+      });
       const error = engineError('stopped', transportFailureMessage(failure), failure);
       options.onError(error);
       debug?.error(error);
@@ -338,7 +352,6 @@ export function createEngineConnection(
    * switching or when no engine is connected; `begin`, `end` and `cancel` also track whether a stroke is in progress.
    */
   function send(command: EngineCommand) {
-    // View and selection effects also send from effect callbacks, where a read must be explicitly untracked.
     if (isSwitchRequested()) {
       return;
     }
@@ -361,11 +374,11 @@ export function createEngineConnection(
    * Returns false, without side effects, when `next` is current, the engine is not ready or a stroke is in progress.
    */
   function switchMode(next: ExecutionMode): boolean {
-    if (next === latest(mode) || !latest(ready) || requestedSwitch() !== undefined || isDrawing()) {
+    if (status.peek((s) => next === s.session.mode || !s.ready || s.switchTarget !== undefined) || isDrawing()) {
       return false;
     }
 
-    setSwitchTarget(next);
+    status.transact((s) => { s.switchTarget = next; });
     endSwitchWait();
     switchTimer = setTimeout(() => expireSwitch?.(), switchTimeoutMs);
     post({ type: 'checkpoint', includeTools: true }).mapErr(options.onError);
@@ -383,13 +396,13 @@ export function createEngineConnection(
    * document. Renderer tools are not carried over, unlike `switchMode`. Returns false while the engine is ready or a
    * switch is in progress.
    */
-  function restart(next: ExecutionMode = latest(mode)): boolean {
-    if (latest(ready) || requestedSwitch() !== undefined) {
+  function restart(next: ExecutionMode = mode()): boolean {
+    if (status.peek((s) => s.ready || s.switchTarget !== undefined)) {
       return false;
     }
 
     events.resetSelection();
-    setSession({ mode: next });
+    status.transact((s) => { s.session = { mode: next }; });
     return true;
   }
 
@@ -400,9 +413,11 @@ export function createEngineConnection(
   function takeOver() {
     takeOverNext = true;
     endSwitchWait();
-    setSwitchTarget(undefined);
     events.resetSelection();
-    setSession({ mode: latest(mode) });
+    status.transact((s) => {
+      s.switchTarget = undefined;
+      s.session = { mode: s.session.mode };
+    });
   }
 
   /**
@@ -419,9 +434,11 @@ export function createEngineConnection(
     }
 
     endSwitchWait();
-    setSwitchTarget(undefined);
+    status.transact((s) => {
+      s.switchTarget = undefined;
+      s.storageLock = 'moved';
+    });
     events.resetSelection();
-    setStorageLock('moved');
     return move();
   }
 
@@ -430,14 +447,14 @@ export function createEngineConnection(
    * that is paused or reported a failure, since it may still hold unsaved strokes.
    */
   function saveNow() {
-    if (latest(events.saveState) !== 'saved') {
+    if (events.saveState() !== 'saved') {
       post({ type: 'save' });
     }
   }
 
   /** Reads switch intent synchronously, including a request made earlier in the current event. */
   function isSwitchRequested() {
-    return untrack(requestedSwitch) !== undefined;
+    return status.peek((s) => s.switchTarget !== undefined);
   }
 
   /** Posts to the connected engine regardless of the switch; request replies and the switch handshake use this. */

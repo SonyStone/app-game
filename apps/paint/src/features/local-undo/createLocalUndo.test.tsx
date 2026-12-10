@@ -32,6 +32,7 @@ it('marks a lasso region, shows the reply, and applies the session when another 
   flush();
   expect(localUndo.gesture()).toMatchObject({ kind: 'lasso', mode: 'add' });
   localUndo.canvasAction.end!(false);
+  expect(localUndo.isOpen()).toBe(true);
   await settle();
   expect(sent()).toEqual([{ type: 'lasso', points: expect.any(Array), mode: 'add', depth: 1 }]);
   expect(localUndo.open()).toBe(true);
@@ -40,6 +41,7 @@ it('marks a lasso region, shows the reply, and applies the session when another 
   // A depth change sends only its latest value; the next session starts at depth 1 again.
   localUndo.setDepth(2);
   localUndo.setDepth(3);
+  expect(localUndo.depth()).toBe(3);
   await settle();
   expect(sent().at(-1)).toEqual({ type: 'depth', depth: 3 });
   setActive(false);

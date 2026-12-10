@@ -11,7 +11,8 @@ import type {
 import { emptySummary } from '@app-game/paint-core/selectionMask';
 import { gpuError } from '@app-game/solid-gpu/errors';
 import { createEmitter, createEventBus } from '@solid-primitives/event-bus';
-import { createMemo, createSignal, latest, onSettled } from 'solid-js';
+import { createMemo, createSignal, onSettled } from 'solid-js';
+import { createTransactionalStore } from '../../shared/createTransactionalStore';
 import { downloadBlob } from '../../shared/downloadBlob';
 import { engineError, type PaintError } from '../../shared/errors';
 import { ring } from '../../shared/ring';
@@ -33,8 +34,11 @@ export function createEngineEvents(
   }>();
   const receipts = debug ? ring<EditReceipt>(100) : undefined;
   const receiptEvents = createEventBus<EditReceipt>();
-  const [state, setState] = createSignal(createDocument().state());
-  const [saveState, setSaveState] = createSignal<StateEvent['saveState']>('saved');
+  const observed = createTransactionalStore<{
+    document: StateEvent['document'];
+    features: Readonly<Record<string, unknown>>;
+    saveState: StateEvent['saveState'];
+  }>({ document: createDocument().state(), features: {}, saveState: 'saved' }, { shallow: true });
   const [folder, setFolder] = createSignal<StateEvent['folder']>(undefined, {
     equals: (a, b) =>
       a === b ||
@@ -78,8 +82,9 @@ export function createEngineEvents(
     receipts,
     on: lifecycleEvents.on,
     onReceipt: receiptEvents.listen,
-    state,
-    saveState,
+    state: () => observed.read((s) => s.document),
+    features: () => observed.read((s) => s.features),
+    saveState: () => observed.read((s) => s.saveState),
     folder,
     missingTiles,
     transaction,
@@ -146,6 +151,7 @@ export function createEngineEvents(
           break;
         case 'restored':
           setRestored({ camera: event.camera, features: event.features ?? {} });
+          observed.transact((s) => { s.features = event.features ?? {}; });
           break;
         case 'state':
           update(event);
@@ -180,9 +186,13 @@ export function createEngineEvents(
         setRestored({ camera: event.camera, features: event.features ?? {} });
       }
 
-      if (firstState || event.document.revision !== latest(state).revision) {
-        setState(event.document);
-      }
+      observed.transact((s) => {
+        if (firstState || event.document.revision !== s.document.revision) {
+          s.document = event.document;
+          s.features = event.features ?? {};
+        }
+        s.saveState = event.saveState;
+      });
 
       if (event.layersInView) {
         setLayersInView(event.layersInView);
@@ -193,7 +203,6 @@ export function createEngineEvents(
       }
 
       setMaskView({ overlay: event.maskOverlay ?? false, paint: event.maskPaint ?? 'reveal' });
-      setSaveState(event.saveState);
       if (event.saveState !== 'saved') {
         requestPersistentStorage();
       }

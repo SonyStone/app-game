@@ -55,6 +55,19 @@ it('settles requests on switch and ignores stale replies for a new request ID', 
   expect(await next).toEqual(ok(blob));
 });
 
+it('reads staged readiness and refuses a duplicate switch in the same event', () => {
+  const { connection } = mount();
+  const first = transports[0]!;
+  first.handlers.message({ type: 'ready' });
+  expect(connection.canEdit()).toBe(true);
+  expect(connection.switchMode('main')).toBe(true);
+  expect(connection.switchMode('main')).toBe(false);
+  expect(connection.canEdit()).toBe(false);
+  connection.send({ type: 'save' });
+  expect(first.post.mock.calls.filter(([command]) => command.type === 'checkpoint')).toHaveLength(1);
+  expect(first.post).toHaveBeenLastCalledWith({ type: 'checkpoint', includeTools: true });
+});
+
 it.each(['worker', 'main'] as const)('binds a preview before a same-turn %s receipt and ignores its retired connection', async (mode) => {
   history.replaceState(null, '', `/?paintThread=${mode}`);
   const { connection, events, rpc } = mount();
