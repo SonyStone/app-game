@@ -2,9 +2,11 @@
 import { createBrushResources } from '@app-game/abr-paint/resources';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createRendererDouble } from '../../tests/fixtures/rendererDouble';
-import { defaultBrush, type Sample } from '../brush';
-import { defaultCamera } from '../camera';
-import type { BrushEngine, PaintModules } from '../composition/contracts';
+import { pixelIntentTape, pixelTapeRect, pixelTapeRgba } from '../../tests/fixtures/pixelIntentTape';
+import { defaultBrush, TILE_SIZE, type Sample } from '../brush';
+import { defaultCamera, screenToWorld } from '../camera';
+import type { BrushEngine, PaintModules, PaintRenderer } from '../composition/contracts';
+import { roundBrush } from '../composition/roundBrushEngine';
 import { defineDocumentEdit } from '../composition/documentEdit';
 import { createMemoryStorage } from '../composition/memoryStorage';
 import { symmetryFeature } from '../composition/symmetryFeature';
@@ -18,13 +20,49 @@ import { createRawProcessor } from '../strokeProcessors';
 import { defaultPaintSymmetry } from '../symmetry';
 import { compressTile } from '../tileCodec';
 import { documentHash } from '../tileHash';
-import { packTile, TILE_BYTES } from '../tilePixels';
+import { packTile, TILE_BYTES, unpackTile } from '../tilePixels';
 import { createIntentClock } from './clock';
 import { createIntentCapture } from './capture';
 import { replayPaintIntents } from './replay';
 import { maxIntentTapeBytes, parseIntentTape } from './tape';
 
 afterEach(() => vi.unstubAllGlobals());
+
+it.each([1, 2] as const)('presents the shared pixel fixture byte for byte with tape engine %i', async (version) => {
+  vi.stubGlobal('OffscreenCanvas', class {});
+  const replay = await replayPaintIntents(await pixelIntentTape(version), {
+    document: createDocument, storage: createMemoryStorage(), resources: createBrushResources,
+    renderer: async (_canvas, _lost, options) => {
+      // This fixture uses opaque, unmasked layers. Read the top visible raster at the requested screen pixels.
+      const readDebugPresented: NonNullable<PaintRenderer['readDebugPresented']> = async (layers, camera, size, dpr, rect) => {
+        const { x, y, width, height } = rect ?? pixelTapeRect;
+        const layer = layers.filter(({ visible }) => visible).at(-1);
+        const tile = layer?.tiles.get('0,0');
+        if (!tile) {
+          throw new Error('No visible tile reached the renderer double.');
+        }
+
+        const rgba = unpackTile(tile instanceof Uint8Array ? tile : await options!.readTile!(tile));
+        const data = new Uint8ClampedArray(width * height * 4);
+        for (let row = 0; row < height; row++) {
+          for (let col = 0; col < width; col++) {
+            const point = screenToWorld({ x: (x + col + 0.5) / dpr, y: (y + row + 0.5) / dpr }, camera, size);
+            const offset = (Math.floor(point.y) * TILE_SIZE + Math.floor(point.x)) * 4;
+            data.set(rgba.subarray(offset, offset + 4), (row * width + col) * 4);
+          }
+        }
+
+        return { width, height, data };
+      };
+      return createRendererDouble({ readDebugPresented });
+    },
+    edits: [], features: [], processors: { raw: createRawProcessor }, engines: { round: roundBrush.engine },
+    selectProcessor: () => 'raw', selectEngine: () => 'round'
+  }, new OffscreenCanvas(32, 32), { presented: pixelTapeRect });
+
+  expect(replay.presented).toMatchObject(pixelTapeRect);
+  expect([...Buffer.from(replay.presented!.data, 'base64')]).toEqual(pixelTapeRgba);
+});
 
 it('marks a tape incomplete before cloning a payload that exceeds the recording budget', async () => {
   const { clock } = createIntentClock();
