@@ -156,14 +156,14 @@ export function BoardView(props: {
         closeCatalog: () => props.onCloseCatalog(),
         openPanel: (owner?: unknown) => {
           if (owner !== undefined) {
-            if (typeof owner !== 'string') {
+            if (typeof owner !== 'string' || interaction.isCarried(owner)) {
               return false;
             }
 
-            const found = findPart(props.board.latest(), owner);
+            const visibleBoard = { panels: interaction.visible().map(({ panel }) => panel) };
+            const found = findPart(visibleBoard, owner);
             if (
               !found || found.part[partData]?.invalid || !partDefinition(found.part.kind)?.owned ||
-              !interaction.visible().some(({ panel }) => panel.id === found.panel.id) ||
               (!props.editing && !ownedPanel(props.board.latest(), owner))
             ) {
               return false;
