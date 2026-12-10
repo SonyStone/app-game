@@ -35,14 +35,15 @@
  * exits 1.
  */
 import { chromium } from '@playwright/test';
-import { execFile, fork } from 'node:child_process';
+import { fork } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { killTree } from './browser/processTree.mjs';
 
 const paintRoot = fileURLToPath(new URL('../', import.meta.url));
 if (process.send && process.argv[2] === '--session-host') {
@@ -110,7 +111,6 @@ async function hostUntilDisconnect(options) {
 
     const origin = options.url ?? server.resolvedUrls.local[0];
     const url = options.path ? new URL(options.path, origin).href : origin;
-    const cdpPort = await freePort();
     context = await chromium.launchPersistentContext(profile, {
       channel: 'chrome',
       headless: !options.headed,
@@ -119,7 +119,7 @@ async function hostUntilDisconnect(options) {
       handleSIGHUP: false,
       timeout: 45_000,
       args: [
-        `--remote-debugging-port=${cdpPort}`,
+        '--remote-debugging-port=0',
         '--enable-unsafe-webgpu',
         ...(process.platform === 'darwin' ? ['--use-angle=metal'] : [])
       ]
@@ -128,12 +128,12 @@ async function hostUntilDisconnect(options) {
       return;
     }
 
-    const cdp = await waitForCdp(cdpPort, stop.signal);
+    const cdp = await Promise.race([chromeReport(context, profile), stopped]);
     if (!cdp) {
       return;
     }
 
-    pid = await chromePid(cdpPort);
+    pid = cdp.pid;
     const page = context.pages()[0] ?? await context.newPage();
     const adapter = await Promise.race([openEditor(page, url), stopped]);
     if (stop.signal.aborted) {
@@ -229,33 +229,21 @@ function parseOptions(args) {
   return values;
 }
 
-async function waitForCdp(port, signal) {
-  const cdpEndpoint = `http://127.0.0.1:${port}`;
-  const deadline = Date.now() + 10_000;
-  let lastError = `Chrome did not open ${cdpEndpoint}.`;
-  while (Date.now() < deadline) {
-    if (signal.aborted) {
-      return undefined;
+/** Reads the OS-assigned port from this profile and the PID from this browser's own CDP connection. */
+async function chromeReport(context, profile) {
+  const cdp = await context.browser().newBrowserCDPSession();
+  try {
+    const { processInfo } = await cdp.send('SystemInfo.getProcessInfo');
+    const pid = processInfo.find(info => info.type === 'browser')?.id;
+    const active = await readFile(join(profile, 'DevToolsActivePort'), 'utf8');
+    const [port, path] = active.trim().split(/\r?\n/);
+    if (!pid || !/^\d+$/.test(port) || !path?.startsWith('/devtools/browser/')) {
+      throw new Error('Chrome did not publish its DevTools endpoint and process ID.');
     }
-
-    try {
-      const response = await fetch(`${cdpEndpoint}/json/version`, { signal: AbortSignal.timeout(1_000) });
-      if (response.ok) {
-        const body = await response.json();
-        if (typeof body.webSocketDebuggerUrl === 'string') {
-          return { cdpEndpoint, wsEndpoint: body.webSocketDebuggerUrl };
-        }
-
-        lastError = 'Chrome DevTools version payload has no webSocketDebuggerUrl.';
-      }
-    } catch (error) {
-      lastError = error instanceof Error ? error.message : String(error);
-    }
-
-    await delay(200);
+    return { pid, cdpEndpoint: `http://127.0.0.1:${port}`, wsEndpoint: `ws://127.0.0.1:${port}${path}` };
+  } finally {
+    await cdp.detach();
   }
-
-  throw exitError(lastError, 1);
 }
 
 function waitForStop(signal) {
@@ -269,83 +257,13 @@ function waitForStop(signal) {
 }
 
 async function closeChrome(context, pid) {
-  const tree = pid ? await processTree(pid).catch(() => [pid]) : [];
-  await Promise.race([context.close().catch(() => undefined), delay(1_500)]);
-  signalTree(tree, 'SIGKILL');
-}
-
-async function processTree(root) {
-  const { stdout } = await exec('ps', ['-ax', '-o', 'pid=,ppid=']);
-  const childrenByParent = new Map();
-  for (const line of stdout.split('\n')) {
-    const [pid, parent] = line.trim().split(/\s+/).map(Number);
-    if (!pid || !parent) {
-      continue;
-    }
-
-    const list = childrenByParent.get(parent) ?? [];
-    list.push(pid);
-    childrenByParent.set(parent, list);
+  const closed = await Promise.race([
+    context.close().then(() => true, () => false),
+    delay(1_500).then(() => false)
+  ]);
+  if (!closed && pid) {
+    killTree(pid);
   }
-
-  const tree = [root];
-  for (const parent of tree) {
-    tree.push(...(childrenByParent.get(parent) ?? []));
-  }
-
-  return tree;
-}
-
-function signalTree(pids, signal) {
-  for (const pid of pids) {
-    try {
-      process.kill(pid, signal);
-    } catch (error) {
-      if (error?.code !== 'ESRCH') {
-        throw error;
-      }
-    }
-  }
-}
-
-async function chromePid(port) {
-  try {
-    const { stdout } = await exec('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-t']);
-    const pid = Number(stdout.trim().split('\n').find(Boolean));
-    if (pid) {
-      return pid;
-    }
-  } catch {
-    // lsof is missing or the port is not in the listen table yet.
-  }
-
-  const { stdout } = await exec('ps', ['-axww', '-o', 'pid=,command=']);
-  const needle = `--remote-debugging-port=${port}`;
-  for (const line of stdout.split('\n')) {
-    if (!line.includes(needle) || line.includes('--type=')) {
-      continue;
-    }
-
-    const pid = Number(line.trim().split(/\s+/)[0]);
-    if (pid) {
-      return pid;
-    }
-  }
-
-  throw exitError(`Could not find the Chrome process listening on port ${port}.`, 1);
-}
-
-function exec(file, args) {
-  return new Promise((resolve, reject) => {
-    execFile(file, args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
-      if (error) {
-        reject(error);
-        return;
-      }
-
-      resolve({ stdout, stderr });
-    });
-  });
 }
 
 function exitError(message, exitCode) {
