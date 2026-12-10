@@ -1,10 +1,26 @@
 import { expect, test, type PaintPage } from './support/fixtures';
 import { prepareRecordingReplay, readRecording } from './support/recordingReplay';
+import { pixelIntentTape, pixelTapeRect, pixelTapeRgba } from '../../../../packages/paint-core/tests/fixtures/pixelIntentTape';
 
 const take = await readRecording(new URL('../fixtures/recordings/pen-mask/', import.meta.url));
 test.use({
   viewport: take.recording.environment.viewport,
   deviceScaleFactor: take.recording.environment.devicePixelRatio
+});
+
+test('both browser modes present the shared Node replay fixture byte for byte', async ({ paint }) => {
+  for (const version of [1, 2] as const) {
+    const tape = await pixelIntentTape(version);
+    for (const mode of ['worker', 'main'] as const) {
+      const target = await paint.newIsolatedPage();
+      expect((await target.goto(mode)).executionMode).toBe(mode);
+      const replay = await target.page.evaluate(({ json, rect }) =>
+        window.__paintDebug!.replayIntents(JSON.parse(json), { presented: rect }),
+      { json: JSON.stringify(tape), rect: pixelTapeRect });
+      expect(replay.presented).toMatchObject(pixelTapeRect);
+      expect([...Buffer.from(replay.presented!.data, 'base64')]).toEqual(pixelTapeRgba);
+    }
+  }
 });
 
 for (const mode of ['worker', 'main'] as const) {
