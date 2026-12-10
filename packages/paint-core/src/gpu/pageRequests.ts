@@ -7,6 +7,7 @@
  */
 export function createPageRequests<Page>() {
   const demands = new Set<DemandState<Page>>();
+  let mergedRequests: DemandState<Page>['requests'] | undefined;
 
   return {
     /** Registers one target's demand. Call `release()` when the target is detached. */
@@ -17,6 +18,7 @@ export function createPageRequests<Page>() {
       return {
         begin(pinned) {
           state.requests.clear();
+          mergedRequests = undefined;
           state.wanted = new Set(pinned);
           state.used.clear();
         },
@@ -26,6 +28,7 @@ export function createPageRequests<Page>() {
         request(key, page, priority) {
           state.wanted.add(key);
           state.requests.set(key, { page, priority });
+          mergedRequests = undefined;
         },
         use(key) {
           state.used.add(key);
@@ -35,6 +38,7 @@ export function createPageRequests<Page>() {
         },
         release() {
           demands.delete(state);
+          mergedRequests = undefined;
         }
       };
     },
@@ -72,24 +76,36 @@ export function createPageRequests<Page>() {
     },
 
     /**
-     * Removes and returns the most urgent request across all targets (lowest priority value, first requested on ties).
-     * With `reserve`, a pinned request is preferred so coarse coverage cannot starve behind visible detail.
+     * Removes the request with the lowest priority value. Ties keep target registration order, then request order.
+     * With `reserve`, take the first matching request in that order so coarse coverage cannot starve behind detail.
      */
     take(reserve?: (key: string) => boolean): { key: string; page: Page } | undefined {
-      const candidates = [...merged()];
-      const chosen =
-        (reserve && candidates.find(([key]) => reserve(key))) ??
-        candidates.sort((a, b) => a[1].priority - b[1].priority)[0];
-      if (!chosen) {
+      const candidates = merged();
+      let key: string | undefined;
+      let chosen: { page: Page; priority: number } | undefined;
+      for (const [candidateKey, request] of candidates) {
+        if (reserve?.(candidateKey)) {
+          key = candidateKey;
+          chosen = request;
+          break;
+        }
+
+        if (!chosen || request.priority < chosen.priority) {
+          key = candidateKey;
+          chosen = request;
+        }
+      }
+
+      if (key === undefined || !chosen) {
         return undefined;
       }
 
-      const [key, { page }] = chosen;
       for (const state of demands) {
         state.requests.delete(key);
       }
+      mergedRequests?.delete(key);
 
-      return { key, page };
+      return { key, page: chosen.page };
     },
 
     /** Drops every target's requests, for example when the atlas is destroyed. */
@@ -97,11 +113,17 @@ export function createPageRequests<Page>() {
       for (const state of demands) {
         state.requests.clear();
       }
+      mergedRequests = undefined;
     }
   };
 
-  /** Merges target requests in registration order, keeping each page's most urgent priority. */
+  /** Reuses the merged queue across takes until a target changes its demand. */
   function merged() {
+    if (mergedRequests) {
+      return mergedRequests;
+    }
+
+    // Replacing a shared request keeps its first insertion position, even if a later target supplies its priority.
     const result = new Map<string, { page: Page; priority: number }>();
     for (const state of demands) {
       for (const [key, request] of state.requests) {
@@ -112,7 +134,8 @@ export function createPageRequests<Page>() {
       }
     }
 
-    return result;
+    mergedRequests = result;
+    return mergedRequests;
   }
 }
 
