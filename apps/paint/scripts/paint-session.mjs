@@ -140,18 +140,26 @@ async function hostUntilDisconnect(options) {
       return;
     }
 
+    const sessionId = await Promise.race([page.evaluate(() => window.paintDevtoolsConnector?.sessionId), stopped]);
+    if (stop.signal.aborted) {
+      return;
+    }
     const report = {
       url,
       cdpEndpoint: cdp.cdpEndpoint,
       wsEndpoint: cdp.wsEndpoint,
       pid,
       ...(!options.url ? { vitePid: process.pid } : {}),
-      sessionId: await page.evaluate(() => window.paintDevtoolsConnector?.sessionId),
+      sessionId,
       adapter,
       ready: true
     };
     if (process.connected) {
-      process.send(report);
+      process.send(report, error => {
+        if (error) {
+          stop.abort();
+        }
+      });
       await stopped;
     }
   } catch (error) {
@@ -160,10 +168,11 @@ async function hostUntilDisconnect(options) {
       console.error(error instanceof Error ? error.message : error);
     }
   } finally {
-    if (context) {
-      await closeChrome(context, pid);
-    }
-    await Promise.race([server?.close(), delay(3_000)]);
+    // Both release paths must fit inside the port-release deadline, including a wedged Chrome.
+    await Promise.all([
+      context && closeChrome(context, pid),
+      Promise.race([server?.close(), delay(1_500)])
+    ]);
     if (profile) {
       await rm(profile, { recursive: true, force: true, maxRetries: 3 });
     }
@@ -261,7 +270,7 @@ function waitForStop(signal) {
 
 async function closeChrome(context, pid) {
   const tree = pid ? await processTree(pid).catch(() => [pid]) : [];
-  await Promise.race([context.close().catch(() => undefined), delay(5_000)]);
+  await Promise.race([context.close().catch(() => undefined), delay(1_500)]);
   signalTree(tree, 'SIGKILL');
 }
 

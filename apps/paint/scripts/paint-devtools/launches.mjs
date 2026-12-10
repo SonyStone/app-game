@@ -17,7 +17,8 @@ export function createOwnedLaunches() {
     }
 
     const launchId = randomUUID();
-    const script = join(canonicalWorktreeRoot(), 'apps/paint/scripts/paint-session.mjs');
+    const script = url ? new URL('../paint-session.mjs', import.meta.url)
+      : join(canonicalWorktreeRoot(), 'apps/paint/scripts/paint-session.mjs');
     const args = [...(url ? ['--url', url] : []), ...(headed ? ['--headed'] : []), ...(path ? ['--path', path] : [])];
     const child = fork(script, args, { stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
     const exited = once(child, 'exit').finally(() => owned.delete(launchId));
