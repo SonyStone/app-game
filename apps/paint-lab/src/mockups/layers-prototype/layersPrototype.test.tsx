@@ -39,6 +39,21 @@ it('shows the simulated overlay only while the selected mask has its overlay ena
 });
 
 describe('mockLayers', () => {
+  it('resolves the active layer when a command runs, so two commands in one event build on each other', () => {
+    const service = createTestLayers();
+    flush();
+
+    service.addLayer();
+    service.addMask();
+    service.duplicate();
+    flush();
+
+    // The mask went to the layer the first command made active, and the copy carries it.
+    expect(findNode(service.layers(), 'mock-layer-1')?.mask).toBeDefined();
+    expect(findNode(service.layers(), 'mock-copy-2')?.mask).toBeDefined();
+    expect(service.target()).toBe('layer');
+  });
+
   it('seeds a realistic PSD layer tree with SVG thumbnails', () => {
     const service = createTestLayers();
     expect(service.totalCount()).toBe(10);

@@ -15,16 +15,16 @@ export function createBrushFavorites() {
     favorites,
     /** Marks `id` as a favorite, or unmarks it if it is one. */
     toggle(id: string) {
-      const list = favorites();
-      const next = list.includes(id) ? list.filter((entry) => entry !== id) : [id, ...list];
       store.transact((draft) => {
+        const list = draft.favorites;
+        const next = list.includes(id) ? list.filter((entry) => entry !== id) : [id, ...list];
         draft.favorites = next;
+        try {
+          localStorage.setItem(storageKey, JSON.stringify(next));
+        } catch {
+          // Favorites are a convenience; keep the in-memory list.
+        }
       });
-      try {
-        localStorage.setItem(storageKey, JSON.stringify(next));
-      } catch {
-        // Favorites are a convenience; keep the in-memory list.
-      }
     }
   };
 }

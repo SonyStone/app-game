@@ -25,15 +25,15 @@ export function createRecentCommands() {
       }
 
       const key = keyOf(intents);
-      const next = [[...intents], ...commands().filter((command) => keyOf(command) !== key)].slice(0, limit);
       store.transact((draft) => {
+        const next = [[...intents], ...draft.commands.filter((command) => keyOf(command) !== key)].slice(0, limit);
         draft.commands = next;
+        try {
+          localStorage.setItem(storageKey, JSON.stringify(next));
+        } catch {
+          // Recents are a convenience; keep the in-memory list.
+        }
       });
-      try {
-        localStorage.setItem(storageKey, JSON.stringify(next));
-      } catch {
-        // Recents are a convenience; keep the in-memory list.
-      }
     }
   };
 }

@@ -13,43 +13,49 @@ export function createWorkspace() {
   /** The layout: as last written in commands, as published in tracking scopes. */
   const layout = () => store.read((s) => s.layout);
   const [panelsShown, setPanelsShown] = createSignal(true);
-  const save = (next: WorkspaceLayout) => {
+  /** Replaces the layout with `change` of the last written one and saves it; returning the same layout changes nothing. */
+  const update = (change: (current: WorkspaceLayout) => WorkspaceLayout) => {
     store.transact((draft) => {
+      const next = change(draft.layout);
+      if (next === draft.layout) {
+        return;
+      }
+
       draft.layout = next;
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(next));
+      } catch {
+        // Keep the layout for this page.
+      }
     });
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(next));
-    } catch {
-      // Keep the layout for this page.
-    }
   };
 
   return {
     layout,
     /** Sets the dock's width, limited by `clampDockWidth`. */
     setWidth(width: number) {
-      save({ ...layout(), width: clampDockWidth(width) });
+      update((current) => ({ ...current, width: clampDockWidth(width) }));
     },
     setDock(dock: WorkspaceLayout['dock']) {
-      save({ ...layout(), dock });
+      update((current) => ({ ...current, dock }));
     },
     /** Sets the heights of some panels, in CSS pixels. */
     setSizes(sizes: Partial<Record<PanelId, number>>) {
-      save({ ...layout(), sizes: { ...layout().sizes, ...sizes } });
+      update((current) => ({ ...current, sizes: { ...current.sizes, ...sizes } }));
     },
     toggleCollapsed(id: PanelId) {
-      save({ ...layout(), collapsed: { ...layout().collapsed, [id]: !layout().collapsed[id] } });
+      update((current) => ({ ...current, collapsed: { ...current.collapsed, [id]: !current.collapsed[id] } }));
     },
     /** Expands panel `id` and shows the panels, for commands that need it in view. */
     reveal(id: PanelId) {
       setPanelsShown(true);
-      if (layout().collapsed[id]) {
-        save({ ...layout(), collapsed: { ...layout().collapsed, [id]: false } });
-      }
+      update((current) =>
+        current.collapsed[id] ? { ...current, collapsed: { ...current.collapsed, [id]: false } } : current
+      );
     },
     /** Returns to the first start's layout, keeping the dock's side. */
     reset() {
-      save({ ...defaultLayout(), dock: layout().dock });
+      update((current) => ({ ...defaultLayout(), dock: current.dock }));
       setPanelsShown(true);
     },
     /** The tool column, options bar and dock are shown. */

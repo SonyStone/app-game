@@ -204,10 +204,11 @@ export function createMockLayers() {
       return id;
     },
 
-    /** Duplicates layer `id` (defaults to the active layer) right above itself. */
-    duplicate(id = state().activeId) {
+    /** Duplicates layer `id` (defaults to the active layer when the command runs) right above itself. */
+    duplicate(id?: string) {
       commit((current) => {
-        const node = findNode(current.layers, id) as MockLayerNode | undefined;
+        const target = id ?? current.activeId;
+        const node = findNode(current.layers, target) as MockLayerNode | undefined;
         if (!node) {
           return current;
         }
@@ -216,7 +217,7 @@ export function createMockLayers() {
         copy.name = `${node.name} copy`;
         return {
           ...current,
-          layers: insertBeside(current.layers, id, copy, 'before'),
+          layers: insertBeside(current.layers, target, copy, 'before'),
           activeId: copy.id,
           target: 'layer'
         };
@@ -243,16 +244,17 @@ export function createMockLayers() {
       });
     },
 
-    /** Merges `id` into the sibling directly below it (if any). */
-    mergeDown(id = state().activeId) {
+    /** Merges `id` (defaults to the active layer when the command runs) into the sibling directly below it (if any). */
+    mergeDown(id?: string) {
       commit((current) => {
-        const located = findNodeWithParent(current.layers, id);
+        const target = id ?? current.activeId;
+        const located = findNodeWithParent(current.layers, target);
         if (!located || located.index >= located.siblings.length - 1) {
           return current;
         }
 
         const below = located.siblings[located.index + 1]!;
-        const nextLayers = removeNodes(current.layers, new Set([id]));
+        const nextLayers = removeNodes(current.layers, new Set([target]));
         return {
           ...current,
           layers: mapNode(nextLayers, below.id, (node) => ({
@@ -266,11 +268,11 @@ export function createMockLayers() {
       });
     },
 
-    /** Clears the pixel thumbnail of raster layer `id`. */
-    clear(id = state().activeId) {
+    /** Clears the pixel thumbnail of raster layer `id` (defaults to the active layer when the command runs). */
+    clear(id?: string) {
       commit((current) => ({
         ...current,
-        layers: mapNode(current.layers, id, (node) =>
+        layers: mapNode(current.layers, id ?? current.activeId, (node) =>
           node.type === 'raster' && !node.adjustment ? { ...node, thumb: thumbEmpty() } : node
         )
       }));
@@ -296,40 +298,44 @@ export function createMockLayers() {
       });
     },
 
-    /** Adds a reveal-all mask to `id` and immediately targets it with Rubylith enabled. */
-    addMask(id = state().activeId) {
+    /**
+     * Adds a reveal-all mask to `id` (defaults to the active layer when the command runs) and immediately targets it
+     * with Rubylith enabled.
+     */
+    addMask(id?: string) {
       commit((current) => {
-        const node = findNode(current.layers, id) as MockLayerNode | undefined;
+        const target = id ?? current.activeId;
+        const node = findNode(current.layers, target) as MockLayerNode | undefined;
         if (!node || node.mask) {
           return current;
         }
 
         return {
           ...current,
-          layers: mapNode(current.layers, id, (item) => ({
+          layers: mapNode(current.layers, target, (item) => ({
             ...item,
             mask: { thumb: thumbMaskSoft(false), enabled: true, linked: true, inverted: false }
           })),
-          activeId: id,
+          activeId: target,
           target: 'mask',
           maskOverlay: true
         };
       });
     },
 
-    toggleMaskEnabled(id = state().activeId) {
+    toggleMaskEnabled(id?: string) {
       commit((current) => ({
         ...current,
-        layers: mapNode(current.layers, id, (node) =>
+        layers: mapNode(current.layers, id ?? current.activeId, (node) =>
           node.mask ? { ...node, mask: { ...node.mask, enabled: !node.mask.enabled } } : node
         )
       }));
     },
 
-    invertMask(id = state().activeId) {
+    invertMask(id?: string) {
       commit((current) => ({
         ...current,
-        layers: mapNode(current.layers, id, (node) => {
+        layers: mapNode(current.layers, id ?? current.activeId, (node) => {
           if (!node.mask) {
             return node;
           }
@@ -343,12 +349,16 @@ export function createMockLayers() {
       }));
     },
 
-    deleteMask(id = state().activeId) {
-      commit((current) => ({
-        ...current,
-        layers: mapNode(current.layers, id, (node) => ({ ...node, mask: undefined })),
-        target: current.activeId === id ? 'layer' : current.target
-      }));
+    deleteMask(id?: string) {
+      commit((current) => {
+        const target = id ?? current.activeId;
+
+        return {
+          ...current,
+          layers: mapNode(current.layers, target, (node) => ({ ...node, mask: undefined })),
+          target: current.activeId === target ? 'layer' : current.target
+        };
+      });
     },
 
     toggleRubylith() {

@@ -88,13 +88,14 @@ export function createPebble(options: {
       return;
     }
 
-    const current = center();
+    const placement = options.placement();
+    const current = placementPoint(dodged() ?? placement, options.view());
     if (Math.hypot(pen.x - current.x, pen.y - current.y) <= pebbleRadius + 6) {
       stopDwell();
       return;
     }
 
-    const home = placementPoint(options.placement(), options.view());
+    const home = placementPoint(placement, options.view());
     const distance = Math.hypot(pen.x - home.x, pen.y - home.y);
     if (distance > far) {
       stopDwell();
