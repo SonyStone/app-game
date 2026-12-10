@@ -1,0 +1,79 @@
+import type { z } from 'zod';
+import type { BrushSetting } from '../brush-editor';
+import type { propertyOperations } from '../operators/propertyOperations';
+import { propertyBrushSetting } from './brushSettingRules';
+import type { PropertyOperation, PropertyValue } from './defineProperty';
+import { layerPropertyDefinitions } from './layerProperties';
+import type { ConcretePropertyAddress, LayerPropertyField } from './propertyAddress.mjs';
+import { paintPropertyDefinitions } from './scalarProperties';
+
+declare const propertyType: unique symbol;
+
+/** A concrete address whose value comes from a property schema. Only the builder below creates typed paths. */
+export type PropertyPath<
+  Value extends PropertyValue,
+  Operation extends PropertyOperation = PropertyOperation,
+  Address extends ConcretePropertyAddress = ConcretePropertyAddress
+> = Address & { readonly [propertyType]: { readonly value: Value; readonly operation: Operation } };
+
+/**
+ * Identifies properties for controls and data projections such as `{ path: path.layer(id).opacity, widget, look }`.
+ * Pass a path to the session's `properties.bind` to read it reactively or build a command for the operator registry.
+ */
+export const path = {
+  brush: {
+    size: scalar(paintPropertyDefinitions.brushSize),
+    opacity: scalar(paintPropertyDefinitions.brushOpacity),
+    /** Size and Opacity have scalar paths. Use a registered studio row for every other setting. */
+    setting<Setting extends BrushSetting>(setting: Setting) {
+      if (propertyBrushSetting(setting.id)?.setting.kind !== setting.kind) {
+        throw new Error(`Unknown brush setting "${setting.id}".`);
+      }
+
+      return typedPath<ReturnType<Setting['read']>, typeof propertyOperations.brushSetting>()({
+        kind: 'brush-setting', settingId: setting.id
+      });
+    }
+  },
+  color: {
+    value: scalar(paintPropertyDefinitions.colorValue),
+    background: scalar(paintPropertyDefinitions.colorBackground)
+  },
+  view: {
+    zoom: scalar(paintPropertyDefinitions.viewZoom),
+    angle: scalar(paintPropertyDefinitions.viewAngle),
+    mirrored: scalar(paintPropertyDefinitions.viewMirrored),
+    fullscreen: scalar(paintPropertyDefinitions.viewFullscreen)
+  },
+  symmetry: { mode: scalar(paintPropertyDefinitions.symmetryMode) },
+  /** Captures the layer ID so a change in selection cannot retarget an open control. */
+  layer(layerId: string) {
+    const { name, visible, opacity, blend, alphaLock, clipping } = layerPropertyDefinitions;
+    return {
+      name: layer(name, layerId), visible: layer(visible, layerId), opacity: layer(opacity, layerId),
+      blend: layer(blend, layerId), alphaLock: layer(alphaLock, layerId), clipping: layer(clipping, layerId)
+    };
+  }
+};
+
+function scalar<const Address extends { kind: 'scalar'; key: string }, Value extends PropertyValue, Operation extends PropertyOperation = never>(
+  definition: { address: Address; schema: z.ZodType<Value>; write?: { operation: Operation } }
+) {
+  return typedPath<Value, Operation>()({ ...definition.address });
+}
+
+function layer<Field extends LayerPropertyField, Value extends PropertyValue, Operation extends PropertyOperation>(
+  definition: {
+    address: { kind: 'layer'; layerId: null; field: Field };
+    schema: z.ZodType<Value>;
+    write: { operation: Operation };
+  },
+  layerId: string
+) {
+  return typedPath<Value, Operation>()({ ...definition.address, layerId });
+}
+
+function typedPath<Value extends PropertyValue, Operation extends PropertyOperation>() {
+  return <const Address extends ConcretePropertyAddress>(address: Address): PropertyPath<Value, Operation, Address> =>
+    address as PropertyPath<Value, Operation, Address>;
+}

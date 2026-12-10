@@ -1,8 +1,9 @@
-import { documentOperations } from '@app-game/paint-core/operations/document';
+import { propertyOperations } from '../operators/propertyOperations';
 import { layerBlendSchema, layerOpacitySchema } from '@app-game/paint-core/operations/layers';
-import type { LayerAction, LayerInfo } from '@app-game/paint-core/document';
+import type { LayerInfo } from '@app-game/paint-core/document';
 import { getOwner, runWithOwner } from 'solid-js';
 import { z } from 'zod';
+import type { LayerPropertyField } from './propertyAddress.mjs';
 import { bindProperty, type PropertyDefinition, type PropertyScope, type PropertyValue } from './defineProperty';
 
 /**
@@ -63,16 +64,16 @@ export { layerBlendSchema } from '@app-game/paint-core/operations/layers';
 
 type LayerTarget = Extract<PropertyScope, { kind: 'layerId' }>;
 
-type LayerPropertyDefinition<Key extends string, Schema extends z.ZodType<PropertyValue>> = PropertyDefinition<
-  Key,
+type LayerPropertyDefinition<Field extends LayerPropertyField, Schema extends z.ZodType<PropertyValue>> = PropertyDefinition<
+  { kind: 'layer'; layerId: null; field: Field },
   LayerTarget,
   Schema,
   LayerPropertyOwners,
-  LayerUpdate
+  typeof propertyOperations.layer
 >;
 
 /** The `layer.action` input of one property edit. */
-type LayerUpdate = Extract<LayerAction, { type: 'update' }>;
+type LayerUpdate = Extract<z.input<typeof propertyOperations.layer.params>, { type: 'update' }>;
 
 const nameSchema = z.string().trim().min(1);
 const visibleSchema = z.boolean();
@@ -82,14 +83,13 @@ const clippingSchema = z.boolean();
 /** Canonical schemas and owner bindings of the keyed layer properties; the registry describes them as templates. */
 export const layerPropertyDefinitions = {
   name: {
-    key: 'layer[id].name',
-    scope: 'layerId',
+    address: { kind: 'layer', layerId: null, field: 'name' },
     schema: nameSchema,
     read: (s, target) => nodeOf(s, target)?.name ?? '',
     available: (s, target) => !!nodeOf(s, target),
     write: {
-      operator: 'layer.action',
-      params: (name, { layerId }) => update(layerId, { name: name.trim() }),
+      operation: propertyOperations.layer,
+      params: ({ layerId }, name) => update(layerId, { name: name.trim() }),
       rejects: (name, s, target) =>
         missing(name, s, target) ?? (name.trim() === '' ? 'A layer name cannot be blank.' : undefined),
       isNoop: (name, current) => name.trim() === current
@@ -98,16 +98,15 @@ export const layerPropertyDefinitions = {
     undo: 'document-step',
     commit: 'on-release',
     ui: { label: 'Name' }
-  } satisfies LayerPropertyDefinition<'layer[id].name', typeof nameSchema>,
+  } satisfies LayerPropertyDefinition<'name', typeof nameSchema>,
   visible: {
-    key: 'layer[id].visible',
-    scope: 'layerId',
+    address: { kind: 'layer', layerId: null, field: 'visible' },
     schema: visibleSchema,
     read: (s, target) => nodeOf(s, target)?.visible ?? false,
     available: (s, target) => !!nodeOf(s, target),
     write: {
-      operator: 'layer.action',
-      params: (visible, { layerId }) => update(layerId, { visible }),
+      operation: propertyOperations.layer,
+      params: ({ layerId }, visible) => update(layerId, { visible }),
       rejects: missing,
       isNoop: (visible, current) => visible === current
     },
@@ -115,33 +114,31 @@ export const layerPropertyDefinitions = {
     undo: 'document-step',
     commit: 'live',
     ui: { label: 'Visible' }
-  } satisfies LayerPropertyDefinition<'layer[id].visible', typeof visibleSchema>,
+  } satisfies LayerPropertyDefinition<'visible', typeof visibleSchema>,
   opacity: {
-    key: 'layer[id].opacity',
-    scope: 'layerId',
+    address: { kind: 'layer', layerId: null, field: 'opacity' },
     schema: layerOpacitySchema,
     read: (s, target) => nodeOf(s, target)?.opacity ?? 1,
     available: (s, target) => !!nodeOf(s, target),
     unavailableReason: ({ layerId }) => `Layer ${layerId} does not exist.`,
     write: {
-      operator: documentOperations.layer.id,
+      operation: propertyOperations.layer,
       // The dispatcher and worker own validation and settlement, including deleted targets and unchanged values.
-      params: (opacity, { layerId }) => update(layerId, { opacity })
+      params: ({ layerId }, opacity) => update(layerId, { opacity })
     },
     persistence: 'document',
     undo: 'document-step',
     commit: 'on-release',
-    ui: { label: 'Opacity', unit: '%', min: 0, max: 100, format: 'percent' }
-  } satisfies LayerPropertyDefinition<'layer[id].opacity', typeof layerOpacitySchema>,
+    ui: { label: 'Opacity', unit: '%', min: 0, max: 100, format: 'percent', displayScale: 100 }
+  } satisfies LayerPropertyDefinition<'opacity', typeof layerOpacitySchema>,
   blend: {
-    key: 'layer[id].blend',
-    scope: 'layerId',
+    address: { kind: 'layer', layerId: null, field: 'blend' },
     schema: layerBlendSchema,
     read: (s, target) => nodeOf(s, target)?.blend ?? 'normal',
     available: (s, target) => !!nodeOf(s, target),
     write: {
-      operator: 'layer.action',
-      params: (blend, { layerId }) => update(layerId, { blend }),
+      operation: propertyOperations.layer,
+      params: ({ layerId }, blend) => update(layerId, { blend }),
       // Pass Through is a folder's only; the engine rejects it on a raster layer.
       rejects: (blend, s, target) =>
         missing(blend, s, target) ??
@@ -152,10 +149,9 @@ export const layerPropertyDefinitions = {
     undo: 'document-step',
     commit: 'live',
     ui: { label: 'Blend mode' }
-  } satisfies LayerPropertyDefinition<'layer[id].blend', typeof layerBlendSchema>,
+  } satisfies LayerPropertyDefinition<'blend', typeof layerBlendSchema>,
   alphaLock: {
-    key: 'layer[id].alphaLock',
-    scope: 'layerId',
+    address: { kind: 'layer', layerId: null, field: 'alphaLock' },
     schema: alphaLockSchema,
     read: (s, target) => {
       const node = nodeOf(s, target);
@@ -163,8 +159,8 @@ export const layerPropertyDefinitions = {
     },
     available: (s, target) => nodeOf(s, target)?.kind === 'raster',
     write: {
-      operator: 'layer.action',
-      params: (alphaLock, { layerId }) => update(layerId, { alphaLock }),
+      operation: propertyOperations.layer,
+      params: ({ layerId }, alphaLock) => update(layerId, { alphaLock }),
       rejects: notRaster('locked'),
       isNoop: (alphaLock, current) => alphaLock === current
     },
@@ -172,16 +168,15 @@ export const layerPropertyDefinitions = {
     undo: 'document-step',
     commit: 'live',
     ui: { label: 'Lock transparent pixels' }
-  } satisfies LayerPropertyDefinition<'layer[id].alphaLock', typeof alphaLockSchema>,
+  } satisfies LayerPropertyDefinition<'alphaLock', typeof alphaLockSchema>,
   clipping: {
-    key: 'layer[id].clipping',
-    scope: 'layerId',
+    address: { kind: 'layer', layerId: null, field: 'clipping' },
     schema: clippingSchema,
     read: (s, target) => !!nodeOf(s, target)?.clipping,
     available: (s, target) => nodeOf(s, target)?.kind === 'raster',
     write: {
-      operator: 'layer.action',
-      params: (clipping, { layerId }) => update(layerId, { clipping }),
+      operation: propertyOperations.layer,
+      params: ({ layerId }, clipping) => update(layerId, { clipping }),
       rejects: notRaster('clipped'),
       isNoop: (clipping, current) => clipping === current
     },
@@ -189,7 +184,7 @@ export const layerPropertyDefinitions = {
     undo: 'document-step',
     commit: 'live',
     ui: { label: 'Clip to layer below' }
-  } satisfies LayerPropertyDefinition<'layer[id].clipping', typeof clippingSchema>
+  } satisfies LayerPropertyDefinition<'clipping', typeof clippingSchema>
 };
 
 /** Runs `bind` on the first call and keeps its result. */

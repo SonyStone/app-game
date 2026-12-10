@@ -2,7 +2,7 @@ import { standardGremlinOperators } from '@app-game/paint-core/fuzz/standardOper
 import {
   documentOperations, type DocumentOperation, type OperationSettlement
 } from '@app-game/paint-core/operations/document';
-import { layerPlaceSchema, type LayerAction } from '@app-game/paint-core/operations/layers';
+import { layerBlendSchema, layerPlaceSchema, type LayerAction } from '@app-game/paint-core/operations/layers';
 import type { PressureCurve } from '@app-game/paint-core/pressureCurve';
 import type { PaintCommand, SelectionAction } from '@app-game/paint-core/protocol';
 import { paintSymmetrySchema } from '@app-game/paint-core/symmetry';
@@ -24,19 +24,16 @@ import type { createGradient } from '../gradient';
 import { layerCommand } from '../layers';
 import type { createLocalUndo } from '../local-undo';
 import type { createPressureCalibration } from '../pressure-calibration';
-import {
-  brushSettingDefinition,
-  brushSettingParams,
-  layerBlendSchema,
-  paintPropertyDefinitions,
-  paintPropertyScope,
-  type PaintPropertyOwners
-} from '../properties';
+import { brushFieldForProperty } from '../properties/brushPropertyFields';
+import { brushSettingAvailable, patchBrushSetting, propertyBrushSetting } from '../properties/brushSettingRules';
+import { path } from '../properties/propertyPath';
+import type { PaintPropertyOwners } from '../properties/scalarProperties';
 import type { createQuickShape } from '../quickshape';
 import type { createSelection } from '../selection';
 import type { createSymmetry } from '../symmetry';
 import { maxWarpCells, warpCells, type createTransform } from '../transform';
 import type { createViewOptions } from '../view-options';
+import { brushSizeRejection, propertyOperations } from './propertyOperations';
 import { OperatorUnavailable, settleEdit } from './operatorSettlement';
 import { defineDocumentOperator, defineOperator, type AnyOperator, type OperatorDefinition } from './defineOperator';
 
@@ -121,7 +118,6 @@ export const pressureCurveSchema = z.object({
 
 /** Builds the session-scoped operator set over `PaintOperatorSession`. */
 export function createPaintOperators(): readonly AnyOperator<PaintOperatorSession>[] {
-  const { brushSize, brushOpacity, colorValue, symmetryMode } = paintPropertyDefinitions;
   const documentOperator = defineDocumentOperator<PaintOperatorSession>();
   const localOperator = <Schema extends z.ZodType | undefined = undefined>(
     definition: OperatorDefinition<PaintOperatorSession, Schema>
@@ -596,7 +592,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
         s.operate({ id: documentOperations.blending.id, params: { linear: !s.engine.state().linearBlending } }, requestId)
     }),
     documentOperator({
-      ...documentOperations.layer,
+      ...propertyOperations.layer,
       run: (s, params, requestId) => s.operate({ id: documentOperations.layer.id, params }, requestId)
     }),
 
@@ -618,40 +614,37 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       run: (s, patch) => s.tools.updateBrush(patch)
     }),
     localOperator({
-      id: brushSize.write.operator,
+      ...propertyOperations.brushSize,
       gremlin: standardGremlinOperators['brush.setSize'],
-      label: 'Set brush size',
-      category: 'brush',
-      description: 'Sets the active brush diameter in pixels, from 1 to the brush’s maximum.',
-      params: z.object({ size: brushSize.schema }),
       run: (s, { size }) => {
-        const rejection = brushSize.write.rejects(size, s);
-        return rejection === undefined ? brushSize.write.apply(s, size) : new OperatorUnavailable(rejection);
+        const rejection = brushSizeRejection(size, s.tools.brush());
+        if (rejection !== undefined) {
+          return new OperatorUnavailable(rejection);
+        }
+
+        s.tools.updateBrush({ [brushFieldForProperty(path.brush.size)]: size });
       }
     }),
     documentOperator({
-      id: 'brush.setSetting',
-      label: 'Set brush setting',
-      category: 'brush',
-      scope: 'session',
-      modal: 'view',
-      description:
-        'Sets brush studio setting `id` (`brush.setting[<id>]` in paint_properties) to `value`, rounded to its step ' +
-        'and clamped to its bounds. Resolves `published` once the edited brush is the brush, `superseded` when a ' +
-        'later edit overtook it; fails with the reason when the edit could not be resolved or its images uploaded.',
-      params: brushSettingParams,
-      when: (s, params) => !params || brushSettingDefinition(params.id)?.write.available(s) !== false,
+      ...propertyOperations.brushSetting,
+      when: (s, params) => !params || brushSettingAvailable(propertyBrushSetting(params.id)!, s.brushSettings.latest()),
       run: async (s, { id, value }) => {
-        const edit = await brushSettingDefinition(id)!.write.apply(s, value);
-        if (edit?.status === 'failed') {
+        const current = s.brushSettings.latest();
+        const next = current && patchBrushSetting(propertyBrushSetting(id)!.setting, current, value);
+        if (next === undefined || next === current?.text) {
+          return { status: 'noop', reason: 'The setting is unchanged.' };
+        }
+
+        const edit = await s.brushSettings.edit(next);
+        if (edit.status === 'failed') {
           throw new Error(edit.message);
         }
 
-        if (edit?.status === 'superseded') {
+        if (edit.status === 'superseded') {
           return { status: 'noop', reason: 'A later brush edit superseded this setting.', value: edit.status };
         }
 
-        return edit ? { status: 'committed', value: edit.status } : { status: 'noop', reason: 'The setting is unchanged.' };
+        return { status: 'committed', value: edit.status };
       }
     }),
     localOperator({
@@ -664,13 +657,9 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       run: (s, { factor }) => s.tools.scaleSize(factor)
     }),
     localOperator({
-      id: brushOpacity.write.operator,
+      ...propertyOperations.brushOpacity,
       gremlin: standardGremlinOperators['brush.setOpacity'],
-      label: 'Set brush opacity',
-      category: 'brush',
-      description: 'Sets the active brush opacity from 0 to 1.',
-      params: z.object({ opacity: brushOpacity.schema }),
-      run: (s, { opacity }) => brushOpacity.write.apply(s, opacity)
+      run: (s, { opacity }) => s.tools.updateBrush({ [brushFieldForProperty(path.brush.opacity)]: opacity })
     }),
     documentOperator({
       id: 'brush.usePreset',
@@ -804,12 +793,8 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       run: (s, { action }, requestId) => settleEdit(s.mixer.command(action, requestId))
     }),
     localOperator({
-      id: colorValue.write.operator,
+      ...propertyOperations.color,
       gremlin: standardGremlinOperators['color.set'],
-      label: 'Set color',
-      category: 'color',
-      description: 'Sets the painting foreground color, leaving only the eraser for the brush.',
-      params: z.object({ color: colorValue.schema }),
       run: (s, { color }) => s.setColor(color)
     }),
     localOperator({
@@ -928,19 +913,13 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       label: 'Toggle symmetry',
       category: 'symmetry',
       description: 'Toggles paint symmetry on using the last enabled mode (or vertical) or off.',
-      when: (s) => symmetryMode.available(s, paintPropertyScope),
+      when: (s) => s.canUpdateSymmetry(),
       run: (s, _params, requestId) => runFeature(s, requestId, (send) => s.symmetry.toggle(s.camera.camera(), send))
     }),
     documentOperator({
-      id: symmetryMode.write.operator,
-      scope: 'document',
-      modal: 'safe',
+      ...propertyOperations.symmetryMode,
       gremlin: standardGremlinOperators['symmetry.setMode'],
-      label: 'Set symmetry mode',
-      category: 'symmetry',
-      description: 'Switches paint symmetry to a specific axis mode or turns it off.',
-      params: z.object({ mode: symmetryMode.schema }),
-      when: (s) => symmetryMode.available(s, paintPropertyScope),
+      when: (s) => s.canUpdateSymmetry(),
       run: (s, { mode }, requestId) => runFeature(s, requestId, (send) => s.symmetry.setMode(mode, s.camera.camera(), send))
     }),
     documentOperator({

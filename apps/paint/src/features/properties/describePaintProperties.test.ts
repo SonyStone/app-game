@@ -4,6 +4,7 @@ import { defaultPaintSymmetry } from '@app-game/paint-core/symmetry';
 import { createRoot } from 'solid-js';
 import { expect, it, vi } from 'vitest';
 import { brushSettingDefinitions } from './brushSettingProperties';
+import { formatPropertyKey } from './propertyKey';
 import { createPaintProperties, describePaintProperties } from './createPaintProperties';
 
 it('describes the session properties and the keyed templates without owners, DOM, GPU or a Solid owner', () => {
@@ -19,7 +20,7 @@ it('describes the session properties and the keyed templates without owners, DOM
     'view.mirrored',
     'view.fullscreen',
     'symmetry.mode',
-    ...brushSettingDefinitions.map((definition) => definition.key),
+    ...brushSettingDefinitions.map(({ address }) => formatPropertyKey(address)),
     'layer[id].name',
     'layer[id].visible',
     'layer[id].opacity',
@@ -70,9 +71,9 @@ it('agrees with the live registry on keys, schemas, scopes and policies', () => 
 
       expect(live.map((entry) => entry.key)).toEqual(facts.map((entry) => entry.key));
       for (const [index, entry] of live.entries()) {
-        const { schema, scope, persistence, undo, commit, writeOperator } = facts[index]!;
+        const { path, capabilities, schema, scope, persistence, undo, commit, writeOperator } = facts[index]!;
         expect(entry, entry.key).toMatchObject(
-          JSON.parse(JSON.stringify({ schema, scope, persistence, undo, commit, writeOperator }))
+          JSON.parse(JSON.stringify({ path, capabilities, schema, scope, persistence, undo, commit, writeOperator }))
         );
         expect('writeOperator' in entry, entry.key).toBe(writeOperator !== undefined);
       }
