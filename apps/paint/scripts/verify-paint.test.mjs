@@ -229,7 +229,10 @@ test('a successful build command must produce JavaScript and pass each marker ch
   assert.match(readFileSync(missing.logPath, 'utf8'), /No built JavaScript/);
   writeFileSync(join(assets, 'editor.js'), 'self.editor = true;');
   assert.equal((await build()).ok, true);
-  for (const marker of ['__paintDebug', 'mockLayers', '__paintLegoDebug', '__paintBreadcrumbSink']) {
+  for (const marker of [
+    '__paintDebug', 'mockLayers', '__paintLegoDebug', '__paintBreadcrumbSink',
+    'Paint intent recording is already active.', 'Paint replay stroke plan drift', 'Receipt hashing stopped with the runtime.'
+  ]) {
     writeFileSync(join(assets, 'worker.js'), 'self.' + marker);
     const result = await build();
     assert.equal(result.ok, false);
