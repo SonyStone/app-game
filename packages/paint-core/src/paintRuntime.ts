@@ -764,14 +764,22 @@ export function createPaintRuntime(
 
   /** Commits a persisted setting without adding a pixel undo step. */
   async function changeFeature(command: Command<'feature'>, requestId?: string, recordedMutation = false) {
-    if (!intentReplay || legacyIntents || intentReplay.featureInterruptsStroke) {
+    if (recordedMutation && legacyIntents) {
+      const next = apply();
+      const { feature } = command;
+      const current = document.features;
+      if (Object.hasOwn(current, feature) && JSON.stringify(current[feature]) === JSON.stringify(next)) {
+        return false;
+      }
+
       await transactions.interrupt('feature', undefined, undefined, recordedMutation);
+      document.setFeature(feature, next, true);
+      storage.changed();
+      return true;
     }
 
-    if (recordedMutation && legacyIntents) {
-      const changed = document.setFeature(command.feature, apply(), true);
-      storage.changed();
-      return changed;
+    if (!intentReplay || legacyIntents || intentReplay.featureInterruptsStroke) {
+      await transactions.interrupt('feature', undefined, undefined, recordedMutation);
     }
 
     return transactions.run('feature', (op) => {
