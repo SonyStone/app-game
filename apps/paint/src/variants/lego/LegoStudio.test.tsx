@@ -976,6 +976,8 @@ it('applies a centered Mandala through the LEGO selector and debug with one feat
   function isFeatureCommand(command: EngineCommand) {
     return command.type === 'operation' && command.operation.id === 'document.configureFeature';
   }
+  // Every published feature so far, so each reply carries its siblings like the engine's state event does.
+  let published: Record<string, unknown> = {};
   const replyFeature = () => {
     const command = wiring.posted.findLast((entry) => entry.type === 'operation');
     if (command?.type !== 'operation' || command.operation.id !== 'document.configureFeature') {
@@ -986,7 +988,7 @@ it('applies a centered Mandala through the LEGO selector and debug with one feat
     const document = session.engine.state();
     wiring.handlers!.message({
       type: 'state', document: { ...document, revision: document.revision + 1 }, camera: session.camera.camera(),
-      features: { [feature]: value }, saved: true, saveState: 'saved'
+      features: published = { ...published, [feature]: value }, saved: true, saveState: 'saved'
     });
     wiring.handlers!.message({
       type: 'operated', requestId: command.requestId, result: { ok: true, value: { status: 'committed' } }
