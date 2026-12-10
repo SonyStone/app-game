@@ -74,6 +74,7 @@
     "./testing/gpu/virtualTexture": "./src/gpu/virtualTexture.ts",
     "./testing/maskStroke": "./src/maskStroke.ts",
     "./testing/paintFile": "./src/paintFile.ts",
+    "./testing/maskUndoBaseline": "./tests/fixtures/maskUndoBaseline.ts",
     "./testing/maskUndoIntentTape": "./tests/fixtures/maskUndoIntentTape.ts",
     "./testing/pixelIntentTape": "./tests/fixtures/pixelIntentTape.ts",
     "./testing/pixelProvenance": "./src/pixelProvenance.ts",
