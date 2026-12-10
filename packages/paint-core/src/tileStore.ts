@@ -487,7 +487,7 @@ export async function createTileStore(name: string, budget = 64 * 1048576) {
       async unlink(live: () => Iterable<TileData>) {
         const link = folder;
         if (!link) {
-          return;
+          return false;
         }
 
         if (link.access !== 'granted') {
@@ -521,16 +521,21 @@ export async function createTileStore(name: string, budget = 64 * 1048576) {
             folder = undefined;
           }
         });
-        return task.then(unwrapResult);
+        unwrapResult(await task);
+        return true;
       },
-      /** Checks again whether the browser allows the folder, after the user was asked; reads waiting on it resume. */
+      /** Rechecks folder access and resumes waiting reads. Returns true when access became granted. */
       async access() {
         const link = folder;
         if (link && (await folderAccess(link.files.directory)) === 'granted') {
+          const granted = link.access !== 'granted';
           link.access = 'granted';
           link.grant();
           mirror();
+          return granted;
         }
+
+        return false;
       },
       /** Settles when the folder holds the latest checkpoint, or mirroring stopped on a failure (`status`). */
       idle: () => mirroring ?? Promise.resolve(),

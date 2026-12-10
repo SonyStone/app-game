@@ -1739,8 +1739,8 @@ it('reports top-level folder status and missingTiles on state without telemetry'
       folder: {
         save: async () => {},
         open: async () => { throw new Error('unused'); },
-        unlink: async () => {},
-        access: async () => {},
+        unlink: async () => false,
+        access: async () => false,
         detach: () => {},
         idle: async () => {},
         status: () => folder

@@ -47,6 +47,14 @@ export const documentOperations = {
     scope: 'document',
     params: layerActionSchema
   },
+  maskOverlay: {
+    id: 'layer.setMaskOverlay', label: 'Set mask overlay', description: 'Shows or hides the active layer mask overlay.',
+    modal: 'edit', scope: 'view', params: z.object({ enabled: z.boolean() })
+  },
+  maskPaint: {
+    id: 'layer.setMaskPaint', label: 'Set mask painting mode', description: 'Chooses whether mask strokes reveal or hide pixels.',
+    modal: 'edit', scope: 'view', params: z.object({ paint: z.enum(['reveal', 'hide']) })
+  },
   undo: {
     id: 'history.undo',
     label: 'Undo',
@@ -145,6 +153,8 @@ export function documentOperationDefinition(operation: DocumentOperation) {
 export const documentOperationSchema = z.discriminatedUnion('id', [
   z.object({ id: z.literal(documentOperations.opacity.id), params: resolvedOpacityParams }),
   z.object({ id: z.literal(documentOperations.layer.id), params: documentOperations.layer.params }),
+  wireOperation(documentOperations.maskOverlay),
+  wireOperation(documentOperations.maskPaint),
   z.object({ id: z.literal(documentOperations.undo.id) }),
   z.object({ id: z.literal(documentOperations.redo.id) }),
   wireOperation(documentOperations.blending),
