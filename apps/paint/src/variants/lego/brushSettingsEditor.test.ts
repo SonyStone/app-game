@@ -22,12 +22,13 @@ import {
   createOperatorDispatcher,
   createOperatorRegistry,
   createPaintOperators,
+  dispatchPropertyWrite,
   type PaintOperatorSession
 } from '../../features/operators';
 import { createPaintProperties } from '../../features/properties';
 import { engineError } from '../../shared/errors';
 import type { LegoServices } from './LegoServices';
-import { brushChannels } from './parts/brushChannels';
+import { brushValueProjections } from './parts/brushChannels';
 
 const { convertAbr } = await loadAbrConversion();
 const { exportPaintbrush, importPaintbrush } = await loadPaintbrushFile();
@@ -95,9 +96,15 @@ function row(s: ReturnType<typeof open>, id: string) {
   return getBrushSetting(id)!.read(s.editor.view()!);
 }
 
-/** The board's part for the studio row `id`. */
+/** The board's part projection for the studio row `id`. */
 function part(id: string) {
-  return brushChannels.find((channel) => channel.id === `brush:${id}`)!;
+  const entry = brushValueProjections.find((candidate) => candidate.id === `brush:${id}`)!;
+  const staticPath = entry.path as Exclude<typeof entry.path, (...args: never[]) => unknown>;
+  return {
+    read: (services: LegoServices) => services.properties.bind(staticPath).read(),
+    write: (services: LegoServices, value: number) =>
+      dispatchPropertyWrite(services.operators, services.properties.bind(staticPath), value, 'part')
+  };
 }
 
 /** What the renderer receives for the brush document the studio shows now. */
@@ -173,7 +180,7 @@ it('keeps the shared settings of a round brush and a Photoshop preset as one val
     ] as const) {
       await studio(s, key, value);
       expect(part(key).read(s.services), key).toBeCloseTo(value);
-      await part(key).write(s.services, value + 5, { h: 0, s: 0, v: 0 });
+      await part(key).write(s.services, value + 5);
       flush();
       expect(row(s, key), key).toBeCloseTo(value + 5);
       const { brush, values } = await rendered(s);

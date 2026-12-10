@@ -4,9 +4,9 @@ import { createElementSize } from '@solid-primitives/resize-observer';
 import type { JSX } from '@solidjs/web';
 import { createEffect, createMemo, createSignal, Match, Show, Switch, useContext } from 'solid-js';
 import { AbrViewerDialog } from '../../features/abr';
-import { brushSettingName } from '../../features/brush-editor';
 import { BrushStudioDialog } from '../../features/brush';
 import { PaintDebugHost } from '../../features/debug';
+import { path } from '../../features/properties';
 import {
   createPaintSession,
   PaintEditor,
@@ -31,7 +31,7 @@ import { chooseLook } from './looks';
 import { createLegoOptions, deviceCell } from './options';
 import { PartFrame } from './PartFrame';
 import { currentKind, partDefinition, partStretch } from './parts';
-import { brushSettingKind } from './parts/brushChannels';
+import { brushSettingKind, brushSettingPath } from './parts/brushChannels';
 import type { Popup } from './parts/definition';
 import { penPressureKind, pressureCurveSpan } from './parts/pressureCurve';
 import { namedSliderSpan } from './parts/values';
@@ -433,7 +433,7 @@ export function LegoStudio(
                     }}
                     editor={session.commands.brushStudio}
                     away={boardControls()?.carrying() ?? false}
-                    hostRow={(setting, category) => {
+                    hostRow={(setting) => {
                       const kind = brushSettingKind(setting.id);
                       if (!partDefinition(kind)) {
                         return undefined;
@@ -441,10 +441,10 @@ export function LegoStudio(
 
                       return (
                         <StudioSettingRow
+                          path={brushSettingPath(setting)}
                           kind={kind}
                           span={studioPartSpan}
                           look="slider"
-                          label={brushSettingName(category, setting)}
                           name={setting.label}
                           onBoard={onBoard(kind)}
                           onLift={(event) => {
@@ -467,11 +467,11 @@ export function LegoStudio(
                     }
                     penPane={
                       <StudioSettingRow
+                        path={path.pen.pressureCurve}
                         kind={penPressureKind}
                         span={studioCurveSpan}
                         look="curve"
                         tall
-                        label="Pen pressure"
                         onBoard={onBoard(penPressureKind)}
                         onLift={(event) => boardControls()?.lift(event, penPressureKind, pressureCurveSpan)}
                         onPlace={() => boardControls()?.place(penPressureKind, pressureCurveSpan)}

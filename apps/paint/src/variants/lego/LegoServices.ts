@@ -57,20 +57,8 @@ export function createLegoServices(
   const color = colorValue.read;
   const tool = createMemo(session.tools.tool);
   const preset = createMemo(brushTools.preset);
-  const [hsvIntent, setHsvIntent] = createSignal<Hsv>();
-  const hsv = createMemo<Hsv>((previous) => {
-    const requested = hsvIntent();
-    const hex = color();
-    const kept = requested && hsvToHex(requested) === hex ? requested : previous;
-    return kept && hsvToHex(kept) === hex ? kept : hexToHsv(hex, kept);
-  });
-  const [oklchIntent, setOklchIntent] = createSignal<WheelColor>();
-  const wheel = createMemo<WheelColor>((previous) => {
-    const requested = oklchIntent();
-    const hex = color();
-    const kept = requested && wheelToHex(requested) === hex ? requested : previous;
-    return kept && wheelToHex(kept) === hex ? kept : hexToWheel(hex, kept);
-  });
+  const hsv = createColorIntent(color, hexToHsv, hsvToHex);
+  const oklch = createColorIntent(color, hexToWheel, wheelToHex);
 
   const own = createOwnBrushes({
     library: {
@@ -104,15 +92,15 @@ export function createLegoServices(
      * white where hex has no hue or chroma, recent colors, and wheel preferences.
      */
     color: {
-      hsv: { read: hsv, setIntent: setHsvIntent },
+      hsv,
       recent: session.tools.recentColors,
       coolorus: session.tools.coolorus,
       oklch: {
-        wheel,
-        setIntent: setOklchIntent,
+        wheel: oklch.read,
+        setIntent: oklch.setIntent,
         /** Preserves OKLCH hue/chroma intent across black/white while writing the `color.value` property. */
         edit(next: WheelColor) {
-          setOklchIntent(next);
+          oklch.setIntent(next);
           void dispatchPropertyWrite(operators, colorValue, wheelToHex(next), 'part');
         },
         ...session.tools.colorWheel
@@ -209,3 +197,19 @@ export type LegoServices = ReturnType<typeof createLegoServices>;
 
 /** One studio scope. Only PartFrame, StudioSettingRow and definition bindings read this context. */
 export const LegoServicesContext = createContext<LegoServices>();
+
+/** Keeps picker coordinates across black/white where hex loses hue or chroma, updating when hex diverges. */
+function createColorIntent<Coordinates>(
+  color: () => string,
+  fromHex: (hex: string, previous?: Coordinates) => Coordinates,
+  toHex: (coordinates: Coordinates) => string
+) {
+  const [intent, setIntent] = createSignal<Coordinates>();
+  const read = createMemo<Coordinates>((previous) => {
+    const requested = intent();
+    const hex = color();
+    const kept = requested && toHex(requested) === hex ? requested : previous;
+    return kept && toHex(kept) === hex ? kept : fromHex(hex, kept);
+  });
+  return { read, setIntent };
+}

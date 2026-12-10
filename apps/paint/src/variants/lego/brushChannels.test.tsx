@@ -10,14 +10,16 @@ import {
   numberSettings,
   replacedSettings
 } from '../../features/brush-editor';
+import { dispatchPropertyWrite } from '../../features/operators';
 import { removePart, type Board } from './board';
 import { createBoard } from './createBoard';
-import { LegoServicesContext } from './LegoServices';
+import { LegoServicesContext, type LegoServices } from './LegoServices';
 import { PartFrame } from './PartFrame';
 import { boxSections, partDefinition } from './parts';
-import { brushChannels, brushSettingKind } from './parts/brushChannels';
+import { brushSettingKind, brushValueProjections } from './parts/brushChannels';
+import type { PartBinding } from './parts/definition';
 import { unitSuffix } from './parts/ValueEntry';
-import { roundedValue } from './parts/values';
+import { brushValueParts, roundedValue } from './parts/values';
 import { createTestServices } from './testServices';
 
 it('generates unique names across the registry, keeping the names parts had', () => {
@@ -43,37 +45,45 @@ it('uses the registry’s ranges, units, curves and writes, for a round brush an
     return createTestServices();
   });
   try {
-    const hsv = { h: 0, s: 1, v: 1 };
-    const flow = brushChannels.find((s) => s.id === 'brush:flow')!;
-    expect(flow.unit).toBe('%');
-    expect(flow.max(services)).toBe(100);
-    await flow.write(services, 35, hsv);
+    const bindSetting = (id: string) => {
+      const entry = brushValueProjections.find((candidate) => candidate.id === `brush:${id}`)!;
+      const property = services.properties.bind(entry.path as Exclude<typeof entry.path, (...args: never[]) => unknown>);
+      return {
+        property,
+        write: (value: number) =>
+          property.available() ? dispatchPropertyWrite(services.operators, property, value, 'part') : undefined
+      };
+    };
+    const flow = bindSetting('flow');
+    expect(flow.property.ui()?.unit).toBe('%');
+    expect(flow.property.ui()?.max).toBe(100);
+    await flow.write(35);
     flush();
-    expect(flow.read(services)).toBe(35);
+    expect(flow.property.read()).toBe(35);
     expect(brush().flow).toBeCloseTo(0.35);
 
     // A round tip at full roundness looks the same at any angle: Angle takes edits once Roundness is lowered.
-    const angle = brushChannels.find((s) => s.id === 'brush:abr-tip-angle')!;
-    expect(angle.active!(services)).toBe(false);
-    await angle.write(services, 45, hsv);
+    const angle = bindSetting('abr-tip-angle');
+    expect(angle.property.available()).toBe(false);
+    await angle.write(45);
     flush();
     expect(brushSettings.view()!.values.angle).toBe(0);
     expect(brush().engine).toBeUndefined();
-    const roundness = brushChannels.find((s) => s.id === 'brush:abr-tip-roundness')!;
-    await roundness.write(services, 50, hsv);
+    const roundness = bindSetting('abr-tip-roundness');
+    await roundness.write(50);
     flush();
-    expect(angle.active!(services)).toBe(true);
-    expect(angle.minimum!(services)).toBe(-180);
-    expect(angle.max(services)).toBe(180);
-    expect(angle.unit).toBe('°');
-    await angle.write(services, 45, hsv);
+    expect(angle.property.available()).toBe(true);
+    expect(angle.property.ui()?.min).toBe(-180);
+    expect(angle.property.ui()?.max).toBe(180);
+    expect(angle.property.ui()?.unit).toBe('°');
+    await angle.write(45);
     flush();
-    expect(angle.read(services)).toBe(45);
+    expect(angle.property.read()).toBe(45);
 
     // A part of a switched-off group ignores writes until the group is on.
-    const scatter = brushChannels.find((s) => s.id === 'brush:abr-scattering-scatter')!;
-    expect(scatter.active!(services)).toBe(false);
-    await scatter.write(services, 120, hsv);
+    const scatter = bindSetting('abr-scattering-scatter');
+    expect(scatter.property.available()).toBe(false);
+    await scatter.write(120);
     flush();
     expect(brushSettings.view()!.values.scattering.scatter).toBe(0);
   } finally {
@@ -178,8 +188,11 @@ it('loads a board with every row ID a part was ever stored by, each a live part 
     }
     for (const [old, current] of Object.entries(replacedSettings)) {
       expect(partDefinition(`value:brush:${old}`), old).toBe(partDefinition(brushSettingKind(current)));
-      const channel = brushChannels.find((c) => `value:${c.id}` === brushSettingKind(current));
-      expect(channel?.unit ?? units[current], old).toBe(units[current]);
+      const entry = brushValueProjections.find((c) => `value:${c.id}` === brushSettingKind(current));
+      const unit = entry
+        ? services.properties.bind(entry.path as Exclude<typeof entry.path, (...args: never[]) => unknown>).ui()?.unit
+        : units[current];
+      expect(unit, old).toBe(units[current]);
     }
   } finally {
     unmount();
@@ -281,15 +294,27 @@ it('reuses the Size and Opacity parts for those settings and removes floating po
   expect(roundedValue(1.234, 0.05)).toBe(1.25);
 });
 
-it('puts a space between a value and a unit that is a word, and none before a symbol', () => {
+it('puts a space between a value and a unit that is a word, and none before a symbol', async () => {
   expect(unitSuffix('marks')).toBe('\u00a0marks');
   for (const unit of ['%', '°', 'px', '']) {
     expect(unitSuffix(unit)).toBe(unit);
   }
 
-  const fade = brushChannels.find((channel) => channel.id === 'brush:abr-shapeDynamics-sizeFade')!;
-  expect(fade.format!(80)).toBe('80\u00a0marks');
-  expect(brushChannels.find((channel) => channel.id === 'brush:flow')!.format!(35)).toBe('35%');
+  let dispose!: () => void;
+  const { services } = createRoot((stop) => {
+    dispose = stop;
+    return createTestServices();
+  });
+  try {
+    await services.operators.dispatch('brush.setSetting', { id: 'abr-shapeDynamics-useShapeDynamics', value: true });
+    await services.operators.dispatch('brush.setSetting', { id: 'abr-shapeDynamics-sizeControl', value: '1' });
+    await services.operators.dispatch('brush.setSetting', { id: 'abr-shapeDynamics-sizeFade', value: 80 });
+    flush();
+    expect(bindBrushPart(services, 'value:brush:abr-shapeDynamics-sizeFade').text).toBe('80\u00a0marks');
+    expect(bindBrushPart(services, 'value:brush:flow').text).toBe('35%');
+  } finally {
+    dispose();
+  }
 });
 
 it('edits a setting from a part and from outside the UI through the same brush.setSetting operator', async () => {
@@ -301,10 +326,11 @@ it('edits a setting from a part and from outside the UI through the same brush.s
   try {
     const events: { id: string; params: unknown; source?: string; status: string }[] = [];
     services.operators.observe(({ id, params, source, outcome }) => events.push({ id, params, source, status: outcome.status }));
-    const flow = brushChannels.find((channel) => channel.id === 'brush:flow')!;
+    const entry = brushValueProjections.find((candidate) => candidate.id === 'brush:flow')!;
+    const flow = services.properties.bind(entry.path as Exclude<typeof entry.path, (...args: never[]) => unknown>);
     // The default brush's flow is 35%, so writing it again is no edit.
-    expect(flow.write(services, 35, { h: 0, s: 1, v: 1 })).toBeUndefined();
-    await flow.write(services, 45, { h: 0, s: 1, v: 1 });
+    expect(dispatchPropertyWrite(services.operators, flow, 35, 'part')).toBeUndefined();
+    await dispatchPropertyWrite(services.operators, flow, 45, 'part');
     flush();
 
     const write = services.properties.prepareWrite('brush.setting[flow]', 60);
@@ -416,6 +442,28 @@ it('drags a setting with one dispatch and one document patch per changed move, a
     dispose();
   }
 });
+
+/** Binds one brush-value part definition for inspecting its formatted text without mounting DOM. */
+function bindBrushPart(services: LegoServices, kind: string) {
+  const frame: PartBinding = {
+    width: 140,
+    height: 44,
+    open: false,
+    kind,
+    span: { columns: 6, rows: 1 },
+    look: 'slider',
+    mode: 'live',
+    command:
+      (command) =>
+      (...args) => {
+        command(...args);
+      },
+    onPopup: vi.fn(),
+    onOpen: vi.fn(),
+    onDone: vi.fn()
+  };
+  return brushValueParts.find((part) => part.kind === kind)!.needs(services, frame);
+}
 
 /** Flushes between real pointer events, preserving Solid 2's event-local write timing. */
 function pointer(input: HTMLInputElement, type: string, x: number) {

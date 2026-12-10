@@ -3,6 +3,7 @@ import { render } from '@solidjs/web';
 import { createMemo, createRoot, createSignal, flush, Show } from 'solid-js';
 import { afterEach, beforeEach, expect, it, vi, type MockInstance } from 'vitest';
 import { builtInPresets, StrokePreview } from '../../features/brush-library';
+import { path } from '../../features/properties';
 import { createGrid } from './grid';
 import { createKits } from './kits';
 import { LegoServicesContext } from './LegoServices';
@@ -10,7 +11,7 @@ import { LookChooser } from './LookChooser';
 import { PartFrame } from './PartFrame';
 import { partDefinitions } from './parts';
 import type { PartBinding, PartMode } from './parts/definition';
-import { defineValuePart, type ValueChannel } from './parts/values';
+import { defineNumericPart, type NumericPartProjection } from './parts/values';
 import { BlockView, PartsTray } from './PartsTray';
 import { createTestFileCommands, createTestServices } from './testServices';
 
@@ -346,30 +347,24 @@ it('keeps brush tile DOM identity when the library list gains a preset', () => {
   expect(document.querySelector(`[title="${initial.name}"]`)).toBe(tile);
 });
 
-it('adds a channel using one spec, including fraction edits, number edits and exact cancellation', () => {
+it('projects a numeric property using one spec, including fraction edits, number edits and exact cancellation', () => {
   const { services, spies } = owned(createTestServices);
-  const [flow, setFlow] = createSignal(25);
-  const channel = {
-    id: 'flow',
-    label: 'Flow',
-    short: 'Fl',
-    unit: '%',
-    min: 10,
-    max: () => 110,
-    read: () => flow(),
-    write: (_services, next) => {
-      setFlow(next);
-    },
-    colored: false,
+  const spec = {
+    id: 'test-opacity',
+    path: path.brush.opacity,
+    widget: 'value',
+    look: 'slider',
     group: 'brush-values',
-    track: () => 'linear-gradient(black, white)'
-  } satisfies ValueChannel;
-  const definition = defineValuePart(channel);
+    label: 'Opacity',
+    short: 'Op',
+    zeroOrigin: true
+  } satisfies NumericPartProjection;
+  const definition = defineNumericPart(spec);
   const frame: PartBinding = {
     width: 140,
     height: 44,
     open: false,
-    kind: 'value:flow',
+    kind: 'value:test-opacity',
     span: { columns: 3, rows: 1 },
     look: 'slider',
     mode: 'live',
@@ -383,36 +378,45 @@ it('adds a channel using one spec, including fraction edits, number edits and ex
     onDone: vi.fn()
   };
   const binding = definition.needs(services, frame);
-  expect(definition.kind).toBe('value:flow');
-  expect(binding.fraction).toBe(0.15);
-  expect(binding.track).toBe('linear-gradient(black, white)');
+  expect(definition.kind).toBe('value:test-opacity');
+  expect(binding.fraction).toBe(1);
   binding.onStart();
-  binding.onInput(0.7);
+  binding.onInput(0.5);
   flush();
-  expect(binding.number).toBe(80);
+  expect(binding.number).toBe(51);
   binding.onCancel();
   flush();
-  expect(binding.number).toBe(25);
+  expect(binding.number).toBe(100);
   binding.onNumberCommit(42);
   flush();
   expect(binding.text).toBe('42%');
   expect(spies.setColor).not.toHaveBeenCalled();
 });
 
-it('rejects an unknown channel with no writer instead of silently dropping writes', () => {
-  const channel = {
+it('rejects a read-only property path instead of silently dropping writes', () => {
+  const { services } = owned(createTestServices);
+  const definition = defineNumericPart({
     id: 'future',
-    label: 'Future',
-    short: 'F',
-    unit: '',
-    min: 0,
-    max: () => 1,
-    read: () => 0,
-    colored: false
+    path: path.view.zoom as unknown as NumericPartProjection['path'],
+    widget: 'value',
+    look: 'slider',
+    group: 'brush-values',
+    label: 'Future'
+  });
+  const frame: PartBinding = {
+    width: 140,
+    height: 44,
+    open: false,
+    kind: 'value:future',
+    span: { columns: 3, rows: 1 },
+    look: 'slider',
+    mode: 'live',
+    command: (command) => (...args) => command(...args),
+    onPopup: vi.fn(),
+    onOpen: vi.fn(),
+    onDone: vi.fn()
   };
-  // Untyped registry extensions must fail loudly as well as being rejected by TypeScript.
-  // @ts-expect-error A value spec cannot omit its write command.
-  expect(() => defineValuePart(channel)).toThrow('Value channel future requires a write command');
+  expect(() => definition.needs(services, frame)).toThrow('Value projection future requires a writable property path');
 });
 
 it('imports a brush file and offers export only for the selected native preset', () => {

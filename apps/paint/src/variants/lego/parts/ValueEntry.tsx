@@ -368,7 +368,7 @@ export function LevelPicker(props: {
   );
 }
 
-/** A named level of a value, such as Smoothing's "18"; see `ValueChannel`'s `levels`. */
+/** A named level of a value, such as Smoothing's "18"; see `PropertyUiHints['levels']`. */
 export type ValueLevel = {
   value: number;
   label: string;
