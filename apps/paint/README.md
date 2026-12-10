@@ -23,6 +23,16 @@ pnpm --filter @app-game/paint-lab test:safari # smoke test in the real Safari (W
 
 `src/main.tsx` mounts `PaintApp`, the standalone shell that adds PWA installation and build identity to LEGO’s File menu. Importing the editor elsewhere never registers a service worker. Test harnesses are not exported. `tests/browser/harness.html` runs them for `test:browser`; the manual GPU QA page `apps/web/paint-studio-qa.html` (served by `pnpm dev` at the repository root, http://localhost:3120/paint-studio-qa.html) imports the same functions and adds the benchmarks.
 
+## Paint DevTools MCP
+
+Start the stdio MCP from the target worktree with `node apps/paint/scripts/paint-devtools-mcp.mjs`. It discovers live servers through the worktree's private credential files. If several servers match, call `paint_launch` with an origin, for example `{"url":"http://localhost:3030"}`. Later calls use the server of the most recent successful launch that is still open. To pin the connection at startup, pass `--url http://localhost:3030` or set `PAINT_DEVTOOLS_URL`. Only `--url` enables the `PAINT_DEVTOOLS_TOKEN` override.
+
+`paint_launch` opens headless Chrome. Use `headed: true` to show its window and `path` for an editor route or query. If discovery finds no server, the launch starts Vite on a free loopback port with HMR and file watching disabled. Restart that Vite server to pick up edits. Use the regular dev server for live updates and `/__performance` reports.
+
+Use the returned `sessionId` for editor tools and `paint_close {"launchId":"…"}` to close Chrome. Closing the MCP also releases its launches. A Vite server started by a launch stays up until the owner's Chrome and all attached MCP launches have closed. Each MCP accepts its own launch IDs, including repeats. Set `cdp: true` only when a client needs Chrome's debugging endpoints. The standalone `paint:session` CLI enables CDP by default.
+
+Allow three minutes for startup, plus 15 seconds for the host's exit report. Other MCP calls can run during startup. An MCP client can cancel a pending launch with `notifications/cancelled` and its request ID.
+
 ## Feature structure
 
 ```text

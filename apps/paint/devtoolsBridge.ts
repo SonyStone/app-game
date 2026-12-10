@@ -4,7 +4,7 @@ import type { Duplex } from 'node:stream';
 import type { Plugin } from 'vite';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import { canonicalWorktreeRoot, removeDevtoolsCredential, writeDevtoolsCredential } from './scripts/paint-devtools/credential.mjs';
-import { maxPayloadBytes } from './scripts/paint-devtools/limits.mjs';
+import { launchLeaseProtocol, maxPayloadBytes } from './scripts/paint-devtools/limits.mjs';
 import { authorizeDevtoolsUpgrade, devtoolsTokensEqual, parseWebSocketProtocols, tokenFromProtocols } from './src/features/debug/devtoolsAuth';
 import { paintDevtoolsSocketPath } from './src/features/debug/devtoolsPath';
 import { createDevtoolsRouter, type DevtoolsPeer } from './src/features/debug/devtoolsRouter';
@@ -21,7 +21,7 @@ const protocolToken = /^[!#$%&'*+\-.0-9A-Z^_`|a-z~]+$/;
  * server on the same port keeps its own credential. The directory is 0700 and
  * lives outside Vite's served tree. MCP clients connect from loopback and offer
  * `paint-devtools.<token>` plus `paint-devtools-instance.<instance>`
- * (`PAINT_DEVTOOLS_TOKEN` overrides the token, not the instance). The token is
+ * (an MCP started with `--url` can override the token via `PAINT_DEVTOOLS_TOKEN`). The token is
  * not accepted from the query string, and the `Host` header is not used to
  * authorize an `Origin`.
  *
@@ -102,13 +102,14 @@ export function devtoolsBridge(options: { clientPingMs?: number } = {}): Plugin 
           return;
         }
 
+        const protocols = parseWebSocketProtocols(request.headers['sec-websocket-protocol']);
         const decision = authorizeDevtoolsUpgrade({
           originHeader: headerValue(request.headers.origin),
           encrypted: socketIsEncrypted(request),
           port,
           configuredOrigin: typeof server.config.server.origin === 'string' ? server.config.server.origin : undefined,
           remoteAddress: request.socket.remoteAddress,
-          protocols: parseWebSocketProtocols(request.headers['sec-websocket-protocol']),
+          protocols,
           token,
           instance
         });
@@ -127,6 +128,10 @@ export function devtoolsBridge(options: { clientPingMs?: number } = {}): Plugin 
           ws.on('close', () => router.disconnect(peer));
 
           if (decision.role === 'client') {
+            if (protocols.includes(launchLeaseProtocol)) {
+              httpServer.emit(launchLeaseProtocol, ws);
+            }
+
             watchClientLiveness(ws, pingMs);
           }
         });

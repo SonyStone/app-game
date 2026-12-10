@@ -17,11 +17,13 @@
  * integer stops the stream and is reported on stderr.
  *
  * The dev server URL comes from `--url` or `PAINT_DEVTOOLS_URL`, otherwise
- * discovery selects the single live server registered for the current Git worktree. `localhost`, `127.0.0.1`, and `[::1]` with the same
+ * discovery prefers the latest live launch on this connection, then the sole live
+ * server registered for this Git worktree. Use paint_launch with a URL to resolve
+ * ambiguity. `localhost`, `127.0.0.1`, and `[::1]` with the same
  * port are the same server. The bridge token and instance are read on each
  * connection from `os.tmpdir()/paint-devtools-<uid>/<port>.json` when that
- * file's loopback url and live pid match. `PAINT_DEVTOOLS_TOKEN` replaces the
- * token, but the file is still required for the instance. The client connects
+ * file's loopback URL and live PID match. With an explicit `--url`,
+ * `PAINT_DEVTOOLS_TOKEN` replaces the token. The file supplies the instance. The client connects
  * from loopback and sends `paint-devtools.<token>` and
  * `paint-devtools-instance.<instance>`. A missing or stale credential file is
  * reported as a credential error, not as an unreachable dev server.

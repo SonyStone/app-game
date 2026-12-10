@@ -13,3 +13,8 @@ export const devtoolsInstanceProtocolPrefix: string;
 export function encodedPixelBytes(width: number, height: number, channels?: number): number;
 export function pixelRectFits(width: number, height: number, channels?: number): boolean;
 export function clientTimerDelay(timeoutMs: number): number;
+
+/** Marks an authenticated connection that keeps a launched Vite server alive. */
+export const launchLeaseProtocol: string;
+
+export const sessionStartupMs: number;

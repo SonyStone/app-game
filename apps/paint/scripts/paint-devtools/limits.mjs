@@ -96,3 +96,9 @@ export function clientTimerDelay(timeoutMs) {
 
   return Math.min(Math.max(1, delay), maxTimerDelayMs);
 }
+
+/** Marks an authenticated connection that keeps a launched Vite server alive. */
+export const launchLeaseProtocol = 'paint-launch-lease';
+
+/** Total startup budget for Vite, Chrome, navigation, and editor readiness. */
+export const sessionStartupMs = 180_000;

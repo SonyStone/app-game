@@ -1,4 +1,5 @@
 import { createPaintBridge } from './bridgeClient.mjs';
+import { sameDevtoolsOrigin } from './credential.mjs';
 import { createBridgeDiscovery } from './discovery.mjs';
 import { createOwnedLaunches } from './launches.mjs';
 import { createFrameDecoder, encodeFrame } from './frames.mjs';
@@ -18,20 +19,27 @@ import { createMcpSession, parseErrorResponse } from './protocol.mjs';
 export function startPaintDevtoolsMcp(io) {
   const env = io.env ?? {};
   const url = readDevtoolsUrl(io.argv ?? [], env);
-  const explicit = url && (io.createBridge ?? ((target) => createPaintBridge({ url: target, env })))(url);
-  const discovery = !url && createBridgeDiscovery({ env });
+  const authEnv = io.argv?.some(arg => arg === '--url' || arg.startsWith('--url=')) ? env : {};
+  const explicit = url && (io.createBridge ?? ((target) => createPaintBridge({ url: target, env: authEnv })))(url);
+  const discovery = url ? undefined : createBridgeDiscovery({ warn: message => io.error?.write(`${message}\n`) });
   const launches = createOwnedLaunches();
+  const pendingLaunches = new Map();
   const session = createMcpSession({
-    async invoke(method, args, timeoutMs, sessionId, selected) {
+    async invoke(method, args, timeoutMs, sessionId, selected, signal) {
       if (method === 'launch') {
-        const origin = url ?? (await discovery.find())?.url;
-        return launches.launch({ ...args[0], url: origin });
+        const requested = args[0].url;
+        if (url && requested && !sameDevtoolsOrigin(new URL(url), new URL(requested))) {
+          throw new Error(`This MCP is configured for ${url}. Restart it to use a different server.`);
+        }
+
+        const target = await discovery?.find({ url: requested, preferred: launches.preferred() });
+        return launches.launch({ ...args[0], url: url ?? target?.url }, { signal, env: authEnv, instance: target?.instance });
       }
       if (method === 'closeLaunch') {
         return launches.close(args[0]);
       }
 
-      const bridge = explicit || (await discovery.find())?.bridge;
+      const bridge = explicit || (await discovery.find({ preferred: launches.preferred() }))?.bridge;
       if (!bridge) {
         throw new Error('No live Paint dev server found for this worktree. Use paint_launch, start Paint, or supply --url.');
       }
@@ -80,6 +88,13 @@ export function startPaintDevtoolsMcp(io) {
       // Report the parse error in order with the regular RPC responses.
     }
 
+    if (message?.jsonrpc === '2.0' && message.method === 'notifications/cancelled' && !Object.hasOwn(message, 'id')) {
+      pendingLaunches.get(message.params?.requestId)?.abort();
+      return;
+    }
+
+    const launching = message?.method === 'tools/call' && message.params?.name === 'paint_launch';
+    const controller = launching ? new AbortController() : undefined;
     const run = async () => {
       if (message === undefined) {
         write(parseErrorResponse(), frame.framing);
@@ -90,12 +105,18 @@ export function startPaintDevtoolsMcp(io) {
         return;
       }
 
-      const response = await session.handle(message);
-      if (response) {
+      const response = await session.handle(message, controller?.signal);
+      if (response && !controller?.signal.aborted) {
         write(response, frame.framing);
       }
     };
     const report = (error) => io.error?.write(`${error instanceof Error ? error.message : String(error)}\n`);
+
+    if (launching) {
+      pendingLaunches.set(message.id, controller);
+      void initialization.then(run).catch(report).finally(() => pendingLaunches.delete(message.id));
+      return;
+    }
 
     // A stuck editor call must not delay a read of out-of-band diagnostics.
     if (isDiagnosticRead(message)) {

@@ -90,7 +90,7 @@ export function writeDevtoolsCredential(port, credential, directory = devtoolsCr
 
 /** Resolves symlinks and finds the nearest Git checkout, including a linked worktree's .git file. */
 export function canonicalWorktreeRoot(directory = process.cwd()) {
-  const start = realpathSync(directory);
+  const start = realpathSync.native(directory);
   let current = start;
   while (!existsSync(join(current, '.git'))) {
     const parent = dirname(current);
@@ -105,7 +105,7 @@ export function canonicalWorktreeRoot(directory = process.cwd()) {
 }
 
 /** Returns this checkout's private credentials with matching loopback ports and live PIDs. */
-export function worktreeCredentials(worktreeRoot, directory = devtoolsCredentialDirectory()) {
+export function worktreeCredentials(worktreeRoot, directory = devtoolsCredentialDirectory(), warn = console.warn) {
   try {
     assertCredentialDirectory(directory);
   } catch (error) {
@@ -130,8 +130,10 @@ export function worktreeCredentials(worktreeRoot, directory = devtoolsCredential
         && explicitLoopback(url) && file === `${urlPort(url)}.json` && pidAlive(credential.pid)) {
         credentials.push(credential);
       }
-    } catch {
-      // A stale or invalid entry must not hide another live server.
+    } catch (error) {
+      if (!isCode(error, 'ENOENT')) {
+        warn(`Skipping Paint DevTools credential ${join(directory, file)}: ${error.message}`);
+      }
     }
   }
 
@@ -450,7 +452,7 @@ function isLoopbackUrl(value) {
  * @param {URL} recorded
  * @param {URL} requested
  */
-function sameDevtoolsOrigin(recorded, requested) {
+export function sameDevtoolsOrigin(recorded, requested) {
   if (recorded.origin === requested.origin) {
     return true;
   }
