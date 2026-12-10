@@ -1,8 +1,12 @@
 import type { Sample } from '@app-game/paint-core/brush';
-import type { PaintInputEnvelope } from '@app-game/paint-core/protocol';
+import type { createPaintRuntime } from '@app-game/paint-core/paintRuntime';
+import type { PaintInputEnvelope, PaintOutputEnvelope } from '@app-game/paint-core/protocol';
 
 /** Worker-only additions to the v1 wire. The kernel sees ordinary envelopes. */
 export type PaintWorkerInput = (PaintInputEnvelope & { sampleBuffer?: SharedArrayBuffer }) | SampleRange;
+
+/** Only the worker adds this acknowledgement to the ready envelope once it has mapped the offered buffer. */
+export type PaintWorkerOutput = PaintOutputEnvelope & { sampleBufferAdopted?: true };
 
 type Samples = Extract<PaintInputEnvelope['payload'], { type: 'samples' }>;
 type EnvelopeHeader = Pick<PaintInputEnvelope, 'version' | 'generation' | 'seq'>;
@@ -61,55 +65,53 @@ export function createSharedPaintSamples(capacity = maxCapacity) {
         return false;
       }
 
-      slots[at] = sample.x;
-      slots[at + 1] = sample.y;
-      slots[at + 2] = sample.pressure;
-      slots[at + 3] = sample.time;
-      slots[at + 4] = pointer;
-      slots[at + 5] = tiltX ?? NaN;
-      slots[at + 6] = tiltY ?? NaN;
-      slots[at + 7] = rotation ?? NaN;
-      slots[at + 8] = tangentialPressure ?? NaN;
+      slots[at + sampleSlots.x] = sample.x;
+      slots[at + sampleSlots.y] = sample.y;
+      slots[at + sampleSlots.pressure] = sample.pressure;
+      slots[at + sampleSlots.time] = sample.time;
+      slots[at + sampleSlots.pointerType] = pointer;
+      slots[at + sampleSlots.tiltX] = tiltX ?? NaN;
+      slots[at + sampleSlots.tiltY] = tiltY ?? NaN;
+      slots[at + sampleSlots.rotation] = rotation ?? NaN;
+      slots[at + sampleSlots.tangentialPressure] = tangentialPressure ?? NaN;
     }
     return true;
   }
 }
 
-/** Decodes a ring descriptor in its message turn and releases the slots before calling normal runtime admission. */
-export function createPaintWorkerInput(receive: (value: unknown, ownedSamples?: boolean) => boolean) {
-  let generation: number | undefined;
-  let seq = 0;
+/** Maps the ring after init admission and decodes ranges in their message turn, after checking their wire headers. */
+export function createPaintWorkerInput(runtime: Pick<ReturnType<typeof createPaintRuntime>, 'receive' | 'receiveTransportSamples'>) {
   let ring: ReturnType<typeof readRing>;
 
-  return (value: unknown) => {
-    if (!record(value) || value.version !== 1 || !positiveInteger(value.generation) ||
-      !positiveInteger(value.seq) || !record(value.payload)) {
-      receive(value);
+  return {
+    get sampleBufferAdopted() {
+      return ring !== undefined;
+    },
+    receive
+  };
+
+  function receive(value: unknown) {
+    if (!record(value) || !record(value.payload)) {
+      runtime.receive(value);
       return;
     }
 
-    if (value.payload.type === 'sample-range') {
-      if (value.channel !== 'stream' || !ring || value.generation !== generation || value.seq <= seq) {
-        return;
+    const { generation, payload, seq } = value;
+    if (payload.type === 'sample-range') {
+      if (value.version !== 1 || !positiveInteger(generation) || !positiveInteger(seq)) {
+        throw new Error('Invalid Paint sample range envelope.');
       }
 
-      const payload = ring(value.payload);
-      if (payload && receive({ version: 1, generation, seq: value.seq, channel: 'stream', payload }, true)) {
-        seq = value.seq;
-      }
+      runtime.receiveTransportSamples({ generation, seq }, () => (
+        value.channel === 'stream' ? ring?.(payload) : undefined
+      ));
       return;
     }
 
-    if (!receive(value)) {
-      return;
-    }
-
-    if (value.payload.type === 'init') {
-      generation = value.generation;
+    if (runtime.receive(value) && payload.type === 'init') {
       ring = readRing(value.sampleBuffer);
     }
-    seq = value.seq;
-  };
+  }
 }
 
 function readRing(buffer: unknown) {
@@ -148,12 +150,15 @@ function readRing(buffer: unknown) {
     const samples = new Array<Sample>(count);
     for (let index = 0; index < count; index++) {
       const at = ((start + index) & (capacity - 1)) * slotWidth;
-      const sample: Sample = { x: slots[at]!, y: slots[at + 1]!, pressure: slots[at + 2]!, time: slots[at + 3]! };
-      const pointerType = pointerTypes[slots[at + 4]!];
-      const tiltX = slots[at + 5]!;
-      const tiltY = slots[at + 6]!;
-      const rotation = slots[at + 7]!;
-      const tangentialPressure = slots[at + 8]!;
+      const sample: Sample = {
+        x: slots[at + sampleSlots.x]!, y: slots[at + sampleSlots.y]!,
+        pressure: slots[at + sampleSlots.pressure]!, time: slots[at + sampleSlots.time]!
+      };
+      const pointerType = pointerTypes[slots[at + sampleSlots.pointerType]!];
+      const tiltX = slots[at + sampleSlots.tiltX]!;
+      const tiltY = slots[at + sampleSlots.tiltY]!;
+      const rotation = slots[at + sampleSlots.rotation]!;
+      const tangentialPressure = slots[at + sampleSlots.tangentialPressure]!;
       if (pointerType !== undefined) {
         sample.pointerType = pointerType;
       }
@@ -200,6 +205,9 @@ const publishedIndex = 0;
 const releasedIndex = 1;
 const headerBytes = 2 * Int32Array.BYTES_PER_ELEMENT;
 const maxCapacity = 1024;
-const slotWidth = 9;
+const sampleSlots = {
+  x: 0, y: 1, pressure: 2, time: 3, pointerType: 4, tiltX: 5, tiltY: 6, rotation: 7, tangentialPressure: 8
+} satisfies Record<keyof Sample, number>;
+const slotWidth = Object.keys(sampleSlots).length;
 const slotBytes = slotWidth * Float64Array.BYTES_PER_ELEMENT;
 const pointerTypes: readonly (string | undefined)[] = [undefined, '', 'pen', 'mouse', 'touch'];

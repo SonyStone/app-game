@@ -339,9 +339,10 @@ it('records owned sample packets across a blocked capture fence and adopts the d
     })
   }));
   let seq = 0;
-  const send = (command: PaintConnectionCommand, owned = false) => runtime.receive(encodePaintInput(command, 19, ++seq), owned);
+  const send = (command: PaintConnectionCommand) => runtime.receive(encodePaintInput(command, 19, ++seq));
   const point = (time: number) => ({ x: time, y: 8, pressure: 0.5, time });
   type Samples = Extract<PaintConnectionCommand, { type: 'samples' }>;
+  const sendOwned = (command: Samples) => runtime.receiveTransportSamples({ generation: 19, seq: ++seq }, () => command);
   const first: Samples = { type: 'samples', samples: [point(2)], predicted: [point(8)] };
   const clear: Samples = { type: 'samples', samples: [point(3)], predicted: [] };
   const last: Samples = { type: 'samples', samples: [point(4)] };
@@ -353,13 +354,13 @@ it('records owned sample packets across a blocked capture fence and adopts the d
     send({ type: 'debug-probe', probe: { kind: 'start-intents' }, requestId: 'start' });
     await untilMicrotasks(() => sealing, () => events.map(({ type }) => type).join(', '));
     send({ type: 'begin', brush: defaultBrush(), samples: [point(1)] });
-    send(first, true);
+    sendOwned(first);
     send(clear);
     send(last);
     send({ type: 'end' });
     send({ type: 'begin', brush: defaultBrush(), samples: [point(5)] });
     send(caller);
-    send(next, true);
+    sendOwned(next);
     send({ type: 'end' });
     send({ type: 'debug-probe', probe: { kind: 'export-intents' }, requestId: 'export' });
     expect(first.samples).toEqual([point(2)]);
@@ -384,6 +385,33 @@ it('records owned sample packets across a blocked capture fence and adopts the d
     expect(caller.samples).toEqual([point(6)]);
   } finally {
     baseline.resolve();
+    await runtime.terminate();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('checks shared sample headers before decoding and traces rejected ranges', async () => {
+  vi.stubGlobal('OffscreenCanvas', class {});
+  const events: PaintConnectionEvent[] = [];
+  const runtime = createPaintKernel(
+    { postEnvelope: ({ payload }) => events.push(payload) }, () => {}, modules({}), {}, { traceIngress: () => true }
+  );
+  const decode = vi.fn(() => ({ type: 'samples' as const, samples: [{ x: 1, y: 2, pressure: 1, time: 1 }] }));
+  try {
+    expect(() => runtime.receiveTransportSamples({ generation: 19, seq: 1 }, decode)).toThrow('before init');
+    expect(runtime.receive(encodePaintInput({ ...init, canvas: new OffscreenCanvas(32, 32) }, 19, 1))).toBe(true);
+    expect(() => runtime.receiveTransportSamples({ generation: 18, seq: 2 }, decode)).toThrow('different connection generation');
+    runtime.receiveTransportSamples({ generation: 19, seq: 1 }, decode);
+    expect(decode).not.toHaveBeenCalled();
+    expect(events.filter(({ type }) => type === 'ingress-warning')).toEqual([
+      { type: 'ingress-warning', generation: 18, seq: 2, reason: 'wrong-generation' },
+      { type: 'ingress-warning', generation: 19, seq: 1, reason: 'out-of-order' }
+    ]);
+
+    expect(() => runtime.receiveTransportSamples({ generation: 19, seq: 2 }, () => undefined)).toThrow('shared buffer');
+    runtime.receiveTransportSamples({ generation: 19, seq: 2 }, decode);
+    expect(decode).toHaveBeenCalledOnce();
+  } finally {
     await runtime.terminate();
     vi.unstubAllGlobals();
   }

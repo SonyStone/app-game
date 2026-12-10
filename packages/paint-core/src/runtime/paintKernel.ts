@@ -9,8 +9,8 @@ import {
 import { modalEditPolicy } from '../operations/modalPolicy';
 import {
   decodePaintInput, encodePaintOutput,
-  type EditMilestone, type IngressWarning, type ObserverCommand, type PaintConnectionEvent, type PaintEvent, type PaintOutputEnvelope,
-  type PaintRuntimeCommand
+  type EditMilestone, type IngressWarning, type ObserverCommand, type PaintConnectionEvent, type PaintEvent,
+  type PaintInputEnvelope, type PaintOutputEnvelope, type PaintRuntimeCommand
 } from '../protocol';
 import { inputGeneration } from '../protocol/envelope';
 import { filterPaintSamples } from '../protocol/validate';
@@ -187,7 +187,10 @@ export function assemblePaintKernel(
     throw error;
   }
 
-  return { kernel: { send, receive, receiveValidated, setTarget: viewport.setTarget.bind(undefined, runtime), terminate }, runtime };
+  return {
+    kernel: { send, receive, receiveTransportSamples, receiveValidated, setTarget: viewport.setTarget.bind(undefined, runtime), terminate },
+    runtime
+  };
 
   /** Returns true for an admitted v1 envelope. The transport can relinquish a sample packet for in-place batching. */
   function receive(value: unknown, ownedSamples = false) {
@@ -204,9 +207,7 @@ export function assemblePaintKernel(
       const sender = inputGeneration(value);
       // A stale client's malformed message is dropped like its valid ones, not fatal to the current connection.
       if (admission.inputSeq > 0 && sender !== undefined && sender !== admission.generation) {
-        if (middleware?.traceIngress?.()) {
-          post({ type: 'ingress-warning', reason: 'wrong-generation', generation: sender, seq: 0 });
-        }
+        warnIngress('wrong-generation', sender, 0);
         return false;
       }
 
@@ -218,40 +219,84 @@ export function assemblePaintKernel(
     return admit(decoded.payload, decoded.generation, decoded.seq, false, ownedSamples);
   }
 
+  /**
+   * Admits an owned sample packet from a worker transport. The decoder runs only after checking the header, so replayed
+   * ranges cannot release slots. Throws if the transport cannot supply a packet for the current connection.
+   */
+  function receiveTransportSamples(
+    { generation: sender, seq }: Pick<PaintInputEnvelope, 'generation' | 'seq'>,
+    decode: () => Command<'samples'> | undefined
+  ) {
+    if (!lifetime.active || admission.terminating) {
+      return;
+    }
+
+    if (admission.inputSeq === 0) {
+      throw new Error('Paint sample range arrived before init.');
+    }
+
+    if (!checkIngress('samples', sender, seq)) {
+      if (sender !== admission.generation) {
+        throw new Error('Paint sample range belongs to a different connection generation.');
+      }
+      return;
+    }
+
+    const command = decode();
+    if (!command) {
+      throw new Error('Paint sample range could not be read from the shared buffer.');
+    }
+
+    accept(command, seq, false, true);
+  }
+
   /** Admits a payload already validated by the host, preserving wire generation and sequence checks. */
   function receiveValidated(command: PaintRuntimeCommand, sender: number, seq: number) {
     admit(command, sender, seq, true);
   }
 
   function admit(command: PaintRuntimeCommand, sender: number, seq: number, validated = false, ownedSamples = false) {
-    if (!lifetime.active) {
+    if (!lifetime.active || !checkIngress(command.type, sender, seq)) {
       return false;
     }
 
+    accept(command, seq, validated, ownedSamples);
+    return true;
+  }
+
+  function checkIngress(type: PaintRuntimeCommand['type'], sender: number, seq: number) {
     if (admission.inputSeq === 0) {
-      if (command.type !== 'init') {
+      if (type !== 'init') {
         rejectInput('The Paint connection must start with a supported init message.', sender);
         return false;
       }
       admission.generation = sender;
-    } else {
-      const reason = command.type === 'init' ? 'second-init'
-        : sender !== admission.generation ? 'wrong-generation'
-        : seq <= admission.inputSeq ? 'out-of-order'
-        : undefined;
-      if (reason) {
-        if (middleware?.traceIngress?.()) {
-          post({ type: 'ingress-warning', reason, generation: sender, seq });
-        }
-        return false;
-      }
+      return true;
     }
 
+    const reason = type === 'init' ? 'second-init'
+      : sender !== admission.generation ? 'wrong-generation'
+      : seq <= admission.inputSeq ? 'out-of-order'
+      : undefined;
+    if (reason) {
+      warnIngress(reason, sender, seq);
+      return false;
+    }
+
+    return true;
+  }
+
+  function warnIngress(reason: Exclude<IngressWarning['reason'], 'invalid-samples'>, generation: number, seq: number) {
+    if (middleware?.traceIngress?.()) {
+      post({ type: 'ingress-warning', reason, generation, seq });
+    }
+  }
+
+  function accept(command: PaintRuntimeCommand, seq: number, validated: boolean, ownedSamples: boolean) {
     admission.inputSeq = seq;
     const normalized = filterPaintSamples(command, reportDiscardedSamples);
     onAdmission?.({ generation: admission.generation, seq, message: normalized });
     dispatchInput(normalized, seq, validated, ownedSamples && !onAdmission);
-    return true;
   }
 
   function rejectInput(message: string, sender: number | undefined) {
