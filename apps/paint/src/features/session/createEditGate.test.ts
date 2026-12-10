@@ -212,6 +212,22 @@ describe('createEditGate', () => {
     }
   });
 
+  it('does not post a history Undo after the engine reports that cancel changed nothing', async () => {
+    const settlement = { status: 'noop', reason: 'The preview already closed.' } as const;
+    const run = vi.fn<Parameters<typeof createTransform>[0]['run']>()
+      .mockResolvedValueOnce(openPreview(3))
+      .mockResolvedValueOnce(Object.assign(ok(undefined), { settlement }));
+    const { dispose, overlay, gate, operate } = setupOverlays(run);
+    try {
+      await overlay.transform.start();
+      await expect(gate.operate({ id: 'history.undo' }, 'undo')).resolves.toEqual(settlement);
+      expect(run.mock.calls[1]?.[0]).toMatchObject({ command: { phase: 'cancel' }, requestId: 'undo', previewOpId: 3 });
+      expect(operate).not.toHaveBeenCalled();
+    } finally {
+      dispose();
+    }
+  });
+
   it('does not send the fallback Undo to a replacement engine', async () => {
     const opening = Promise.withResolvers<ReturnType<typeof openPreview>>();
     const run = vi.fn<Parameters<typeof createTransform>[0]['run']>().mockReturnValueOnce(opening.promise);
