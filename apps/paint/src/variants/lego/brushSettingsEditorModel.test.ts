@@ -858,6 +858,7 @@ it(`matches a reference of last writer wins per field over ${runs} seeded runs o
     boardWrites: 0,
     sameSizes: 0,
     selections: 0,
+    pairedEdits: 0,
     switchReturns: 0,
     resets: 0,
     reverts: 0,
@@ -943,63 +944,75 @@ it(`matches a reference of last writer wins per field over ${runs} seeded runs o
         const open = uploads.filter((upload) => !upload.done);
         if (roll < 0.22 && open.length) {
           const upload = drain ? open[0]! : random.pick(open);
-          const succeeded = drain || random.next() < 0.6;
+          const succeeded = drain || random.next() < 0.55;
           upload.done = true;
           upload.settle(succeeded ? ok(undefined) : err(engineError('failed', 'refused')));
           settledThisTurn.push({ edit: upload.edit, ok: succeeded });
           trace.push(`settle ${upload.edit.label} ${succeeded ? 'ok' : 'fail'}`);
           stats.settles!++;
         } else if (roll < 0.55) {
-          const echo = reference.echo();
-          const abr = echo.scatter !== undefined;
-          const field = random.pick<EditedField>(
-            abr ? ['flow', 'size', 'smoothing', 'scatter'] : ['flow', 'size', 'smoothing']
-          );
-          const current =
-            field === 'flow'
-              ? Math.round(echo.brush.flow * 100)
-              : field === 'size'
-                ? echo.brush.size
-                : field === 'smoothing'
-                  ? levelOf(echo.brush.stroke)
-                  : echo.scatter;
-          if (current === undefined) {
-            continue;
-          }
-
-          const range = { flow: [5, 95], size: [5, 200], smoothing: [0, 22], scatter: [0, 300] }[field];
-          let value = random.int(range[0]!, range[1]!);
-          value = value === current ? (value === range[0] ? value + 1 : value - 1) : value;
-          const edit: ReferenceEdit = { label: `#${edits.length} ${field} ${value}` };
-          edits.push(edit);
-          trace.push(`edit ${edit.label} on ${reference.preset}`);
-          stats.editorWrites!++;
-          const result =
-            field === 'size'
-              ? s.editor
-                  .edit(getBrushSetting('size')!.write(s.editor.latest()!, value as never))
-                  .then((edited) => edited.status)
-              : Promise.resolve(change(s, field === 'scatter' ? 'abr-scattering-scatter' : field, value)).then(
-                  (dispatched) =>
-                    dispatched.value === 'published' || dispatched.value === 'superseded'
-                      ? dispatched.value
-                      : dispatched.status === 'refused'
-                        ? dispatched.code
-                        : dispatched.status
-                );
-          void result.then((status) => {
-            edit.actual = status as BrushEdit['status'];
-            if (status === 'failed' && field !== 'size') {
-              failures++;
+          // An edit of one field, or, on an ABR brush, of one of Paint's fields and then the scatter in one action, so
+          // the scatter's edit carries the other one's field and its failure leaves that field to a retry.
+          const paired = reference.echo().scatter !== undefined && random.next() < 0.35;
+          const fields: EditedField[] = paired
+            ? [random.pick<EditedField>(['flow', 'size', 'smoothing']), 'scatter']
+            : [
+                random.pick<EditedField>(
+                  reference.echo().scatter !== undefined
+                    ? ['flow', 'size', 'smoothing', 'scatter']
+                    : ['flow', 'size', 'smoothing']
+                )
+              ];
+          stats.pairedEdits! += paired ? 1 : 0;
+          for (const field of fields) {
+            const echo = reference.echo();
+            const abr = echo.scatter !== undefined;
+            const current =
+              field === 'flow'
+                ? Math.round(echo.brush.flow * 100)
+                : field === 'size'
+                  ? echo.brush.size
+                  : field === 'smoothing'
+                    ? levelOf(echo.brush.stroke)
+                    : echo.scatter;
+            if (current === undefined) {
+              continue;
             }
-          });
-          reference.edit(field, value, edit);
-          if (abr) {
-            madeThisTurn.push(edit);
-          } else {
-            // Round and ribbon documents publish at once.
-            reference.publish();
-            edit.expected = 'published';
+
+            const range = { flow: [5, 95], size: [5, 200], smoothing: [0, 22], scatter: [0, 300] }[field];
+            let value = random.int(range[0]!, range[1]!);
+            value = value === current ? (value === range[0] ? value + 1 : value - 1) : value;
+            const edit: ReferenceEdit = { label: `#${edits.length} ${field} ${value}` };
+            edits.push(edit);
+            trace.push(`edit ${edit.label} on ${reference.preset}`);
+            stats.editorWrites!++;
+            const result =
+              field === 'size'
+                ? s.editor
+                    .edit(getBrushSetting('size')!.write(s.editor.latest()!, value as never))
+                    .then((edited) => edited.status)
+                : Promise.resolve(change(s, field === 'scatter' ? 'abr-scattering-scatter' : field, value)).then(
+                    (dispatched) =>
+                      dispatched.value === 'published' || dispatched.value === 'superseded'
+                        ? dispatched.value
+                        : dispatched.status === 'refused'
+                          ? dispatched.code
+                          : dispatched.status
+                  );
+            void result.then((status) => {
+              edit.actual = status as BrushEdit['status'];
+              if (status === 'failed' && field !== 'size') {
+                failures++;
+              }
+            });
+            reference.edit(field, value, edit);
+            if (abr) {
+              madeThisTurn.push(edit);
+            } else {
+              // Round and ribbon documents publish at once.
+              reference.publish();
+              edit.expected = 'published';
+            }
           }
         } else if (roll < 0.72) {
           const brush = s.tools.currentBrush();
