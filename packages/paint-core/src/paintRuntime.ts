@@ -759,8 +759,11 @@ export function createPaintRuntime(
 
   /** Commits a persisted setting without adding a pixel undo step. */
   async function changeFeature(command: Command<'feature'>, requestId?: string, recordedMutation = false) {
-    if (recordedMutation && legacyIntents) {
+    if (!intentReplay || legacyIntents || intentReplay.featureInterruptsStroke) {
       await transactions.interrupt('feature', undefined, undefined, recordedMutation);
+    }
+
+    if (recordedMutation && legacyIntents) {
       const changed = document.setFeature(command.feature, apply(), true);
       storage.changed();
       return changed;

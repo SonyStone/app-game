@@ -108,6 +108,7 @@ export function createIntentCapture(clock: RuntimeClock, ingress: Header['ingres
         baseline: await encoder.binary(new Uint8Array(await file.arrayBuffer())),
         ingress, restored: true, view, deviceLimits, revisions,
         history: await encoder.encode(historyData),
+        featureInterruptsStroke: true,
         tools: await encoder.encode(tools),
         controls: await encoder.encode(await hydrate(controls, read)),
         historySource: await encoder.encode(undefined)

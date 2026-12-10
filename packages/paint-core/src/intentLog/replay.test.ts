@@ -158,7 +158,6 @@ it('replays frozen contact plans and fails when the engine resolves a different 
     await next(() => calls.length === 2);
     send({ type: 'adaptive-quality', enabled: false });
     send({ type: 'view', camera: { ...defaultCamera(), zoom: 4, angle: 1, mirrored: true }, size: { width: 256, height: 256 }, dpr: 1 });
-    send(symmetryFeature.command({ ...defaultPaintSymmetry(), mode: 'horizontal' }));
     const backlog = Array.from({ length: 17 }, (_, index) => sample(31 + index));
     send({ type: 'samples', samples: backlog, predicted: [sample(61)] });
     send({ type: 'samples', samples: [sample(32)], predicted: [] });
@@ -167,6 +166,7 @@ it('replays frozen contact plans and fails when the engine resolves a different 
     await probe('replaced', { kind: 'settle', persisted: false });
     await timeline.advanceTo(48_000);
     send({ type: 'end' });
+    send(symmetryFeature.command({ ...defaultPaintSymmetry(), mode: 'horizontal' }));
     const added = events.findLast((event) => event.type === 'state' && event.document.nodes.length === 2);
     if (added?.type !== 'state') {
       throw new Error('Paint did not report the new layer.');

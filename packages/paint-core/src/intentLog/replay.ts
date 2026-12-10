@@ -36,6 +36,8 @@ export type PaintIntentReplay = {
 export type IntentReplayHooks = {
   signal: AbortSignal;
   engineVersion: PaintIntentTape['header']['engine'];
+  /** Earlier engine-2 recordings allowed feature writes during contact. */
+  featureInterruptsStroke?: true;
   baseline: {
     lastOpId?: number;
     revisions?: PaintIntentTape['header']['revisions'];
@@ -138,6 +140,7 @@ export async function replayPaintIntents(
     intentReplay: {
       signal,
       engineVersion: header.engine,
+      featureInterruptsStroke: header.featureInterruptsStroke,
       baseline: { camera: header.view.camera, controls, lastOpId: ingress.lastOpId, revisions: header.revisions },
       strokeInputs(seq) {
         const expected = strokes.get(seq);
