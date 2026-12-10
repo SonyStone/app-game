@@ -309,6 +309,7 @@ describe('getUiState snapshot after real interactions', () => {
     const board = api.getUiState().nodes.find((node) => node.nodeKind === 'board')!;
     expect(board.actions).toContain('openCatalog');
     const opened = await api.act({ type: 'invoke', nodeId: board.id, op: 'openCatalog', args: ['interface'] });
+    expect(opened.ok && opened.settled).toBe('ready');
     expect(opened.ok && opened.state.overlays).toContainEqual(expect.objectContaining({ name: 'catalog', props: { target: 'interface', away: false } }));
     const closed = await api.act({ type: 'invoke', nodeId: 'overlay:catalog', op: 'close' });
     expect(closed.ok && closed.state.overlays).toEqual([]);
