@@ -291,7 +291,8 @@ test('newline and Content-Length frames round-trip, including parse errors', asy
 });
 
 test('reads the dev server URL and reports when it cannot be opened', async () => {
-  assert.equal(readDevtoolsUrl([], {}), 'http://127.0.0.1:3030');
+  assert.equal(readDevtoolsUrl([], {}), undefined);
+  assert.equal(readDevtoolsUrl([], { PAINT_DEVTOOLS_URL: 'http://localhost:8' }), 'http://localhost:8');
   assert.equal(readDevtoolsUrl(['--url', 'http://127.0.0.1:9/'], {}), 'http://127.0.0.1:9');
   assert.equal(readDevtoolsUrl(['--url', 'http://127.0.0.1:9'], { PAINT_DEVTOOLS_URL: 'http://localhost:8' }), 'http://127.0.0.1:9');
   assert.throws(() => readDevtoolsUrl(['--url'], {}), /--url/);
@@ -581,6 +582,7 @@ test('only the cached trace bypasses a pending mutation, and page trace timeouts
   const seen = [];
   startPaintDevtoolsMcp({
     input, output,
+    argv: ['--url=http://localhost:9'],
     createBridge: () => ({
       async call(method) {
         seen.push(method);

@@ -71,7 +71,7 @@ export function createPaintBridge(options) {
   /** @type {Map<string, { breadcrumbs: unknown[], disconnectedAt?: number }>} */
   const breadcrumbs = new Map();
 
-  return { call, sessions, close };
+  return { call, sessions, close, open };
 
   /** Lists registered tabs or filters by an exact tab id. */
   function sessions(sessionId) {
@@ -162,6 +162,7 @@ export function createPaintBridge(options) {
 
         settled = true;
         clearTimeout(openTimer);
+        ws.close();
         opening = undefined;
         const refused = refusedUpgrade(event);
         reject(new Error(
