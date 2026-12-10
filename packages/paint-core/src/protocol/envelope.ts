@@ -39,7 +39,7 @@ export function encodePaintInput(payload: PaintConnectionCommand, generation: nu
   return { version: 1, generation, seq, channel: inputChannel(payload), payload } as PaintInputEnvelope;
 }
 
-/** Reuses the original sequence while translating v1 tape and direct-runtime fixture mutations for the connection. */
+/** Encodes direct-runtime fixture commands for tests that exercise the current connection. */
 export function encodeRecordedPaintInput(input: PaintRuntimeCommand, generation: number, seq: number): PaintInputEnvelope {
   return encodePaintInput(connectionCommand(input, `legacy:${generation}:${seq}`), generation, seq);
 }

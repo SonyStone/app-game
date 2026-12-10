@@ -16,7 +16,7 @@ import {
   type PaintRuntimeCommand
 } from './protocol';
 import { inputGeneration } from './protocol/envelope';
-import { filterPaintSamples } from './protocol/validate';
+import { filterPaintSamples, type RecordedMutation } from './protocol/validate';
 import { emptySelection } from './selectionMask';
 import { snapshotDocument, type EngineHandoff, type restoreDocument } from './storage';
 import { createFailureReporter, systemClock, type Command, type RuntimeClock, type RuntimeContext } from './runtime/context';
@@ -65,6 +65,7 @@ export function createPaintRuntime(
   const replays = new Set<AbortController>();
   let disposing = false;
   let nextStrokeIdle = 0;
+  let replayingRecordedMutation = false;
   /** The queue runs one correlated command at a time, possibly interrupting an unrelated stroke or preview. */
   let activeOperation: { requestId: string; committed: boolean } | undefined;
   const allocateId = intentReplay?.allocateId ?? (() => {
@@ -104,6 +105,7 @@ export function createPaintRuntime(
   });
   const transactions = createEditTransactions({
     revision: () => document.revision,
+    replayingRecordedMutation: () => replayingRecordedMutation,
     captureHash: receiptHashes?.capture,
     lifecycle,
     onComplete(receipt) {
@@ -238,9 +240,9 @@ export function createPaintRuntime(
     'replace-stroke': stroke.replace,
     end: () => transactions.interrupt('end'),
     cancel: () => transactions.interrupt('cancel'),
-    undo: edit.undoRedo,
-    redo: edit.undoRedo,
-    layer: edit.layer,
+    undo: undoRedo,
+    redo: undoRedo,
+    layer: async (command) => { await edit.changeLayer(command, undefined, replayingRecordedMutation); },
     operation: operate,
     selection: selection.edit,
     checkpoint: storage.checkpoint,
@@ -279,7 +281,7 @@ export function createPaintRuntime(
     throw error;
   }
 
-  return { send, receive, setTarget: viewport.setTarget, terminate };
+  return { send, receive, receiveRecordedMutation, setTarget: viewport.setTarget, terminate };
 
   /** Reads the transport's first init before accepting more messages, including queued input during startup. */
   function receive(value: unknown) {
@@ -307,22 +309,34 @@ export function createPaintRuntime(
       return;
     }
 
-    const { payload: command, seq } = decoded;
+    admit(decoded.payload, decoded.generation, decoded.seq);
+  }
+
+  /** Feeds a validated raw mutation from a tape into its isolated replay queue. */
+  function receiveRecordedMutation(command: RecordedMutation, sender: number, seq: number) {
+    if (!intentReplay) {
+      throw new Error('Recorded Paint mutations require a replay runtime.');
+    }
+
+    admit(command, sender, seq, true);
+  }
+
+  function admit(command: PaintRuntimeCommand, sender: number, seq: number, recordedMutation = false) {
     if (inputSeq === 0) {
       if (command.type !== 'init') {
-        rejectInput('The Paint connection must start with a supported init message.', decoded.generation);
+        rejectInput('The Paint connection must start with a supported init message.', sender);
         return;
       }
-      generation = decoded.generation;
+      generation = sender;
       traceIngress = paintDebugEnabled && command.debugBridge === true;
     } else {
       const reason = command.type === 'init' ? 'second-init'
-        : decoded.generation !== generation ? 'wrong-generation'
+        : sender !== generation ? 'wrong-generation'
         : seq <= inputSeq ? 'out-of-order'
         : undefined;
       if (reason) {
         if (traceIngress) {
-          post({ type: 'ingress-warning', reason, generation: decoded.generation, seq });
+          post({ type: 'ingress-warning', reason, generation: sender, seq });
         }
         return;
       }
@@ -331,7 +345,7 @@ export function createPaintRuntime(
     inputSeq = seq;
     const normalized = filterPaintSamples(command, reportDiscardedSamples);
     onAdmission?.({ generation, seq, message: normalized });
-    dispatchInput(normalized, seq);
+    dispatchInput(normalized, seq, recordedMutation);
   }
 
   function rejectInput(message: string, sender: number | undefined) {
@@ -372,7 +386,7 @@ export function createPaintRuntime(
     return observers.has(type);
   }
 
-  function dispatchInput(command: PaintRuntimeCommand, seq: number) {
+  function dispatchInput(command: PaintRuntimeCommand, seq: number, recordedMutation = false) {
     if (!lifetime.active) {
       return;
     }
@@ -428,7 +442,7 @@ export function createPaintRuntime(
       enqueue(() => {
         dispatchSeq = seq;
         if (intentReplay) {
-          return dispatchReplay(batch, seq);
+          return dispatchReplay(batch, seq, recordedMutation);
         }
         if (intentProbe) {
           return dispatchIntentBoundary(intentProbe);
@@ -442,15 +456,17 @@ export function createPaintRuntime(
     }
   }
 
-  async function dispatchReplay(command: PaintRuntimeCommand, seq: number) {
+  async function dispatchReplay(command: PaintRuntimeCommand, seq: number, recordedMutation: boolean) {
     const permit = intentReplay?.beforeDispatch(seq);
     if (permit) {
       await permit;
     }
 
+    replayingRecordedMutation = recordedMutation;
     try {
       await dispatch(command);
     } finally {
+      replayingRecordedMutation = false;
       intentReplay?.afterDispatch(seq);
     }
   }
@@ -492,6 +508,14 @@ export function createPaintRuntime(
     }
 
     observer.receive(command as ObserverCommand);
+  }
+
+  async function undoRedo(command: Command<'undo' | 'redo'>) {
+    if (replayingRecordedMutation) {
+      await edit.changeHistory(command.type);
+    } else {
+      await edit.undoRedo(command);
+    }
   }
 
   /** Runs a validated document operation and replies after state publication. */

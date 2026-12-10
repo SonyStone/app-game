@@ -62,8 +62,11 @@ export function validInput(
   }
 }
 
-/** Validates the old mutation payloads found in portable v1 intent tapes before they are upgraded. */
-export function validRecordedMutation(value: unknown): value is Exclude<LegacyMutationCommand, { type: 'folder' }> {
+/** A raw mutation accepted from an older portable tape. Folder handles cannot be recorded. */
+export type RecordedMutation = Exclude<LegacyMutationCommand, { type: 'folder' }>;
+
+/** Validates raw mutation payloads from older portable v1 intent tapes. */
+export function validRecordedMutation(value: unknown): value is RecordedMutation {
   if (!record(value)) {
     return false;
   }
