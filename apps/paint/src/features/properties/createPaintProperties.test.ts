@@ -9,6 +9,7 @@ import { createEffect, createRoot, createSignal, flush } from 'solid-js';
 import { expect, expectTypeOf, it, vi } from 'vitest';
 import { z } from 'zod';
 import { getBrushSetting } from '../brush-editor';
+import { createLayerProperties } from './layerProperties';
 import type { BrushSettingOption } from './brushSettingRules';
 import { colorChannel } from './colorChannel';
 import { path } from './propertyPath';
@@ -38,7 +39,7 @@ it('keeps both held layer bindings live through delete, undo and a later edit', 
   try {
     const { bound, keyed, release } = createRoot((release) => {
       const bound = properties.bind(path.layer(id).opacity);
-      const keyed = properties.layer(id).opacity;
+      const keyed = properties.bind(path.layer(id).opacity);
       createEffect(bound.read, observeBound);
       createEffect(keyed.read, observeKeyed);
       return { bound, keyed, release };
@@ -136,8 +137,8 @@ it('binds typed paths to schema values, exact operation parameters and display c
         expect(() => path.brush.setting(getBrushSetting(key)!)).toThrow(`Use path.brush.${key}`);
       }
 
-      expect(size).toBe(properties.get('brush.size'));
-      expect(numeric).toBe(properties.brushSetting('flow'));
+      expect(size).toBe(properties.bind(path.brush.size));
+      expect(numeric).toBe(properties.bind(path.brush.setting(flow)));
       expect(numeric.ui()).toMatchObject({ step: 1, unit: '%' });
       expect(text.ui()?.options).toEqual(choice.options);
       expect(zoom.write).toBeUndefined();
@@ -207,19 +208,21 @@ it('previews an on-release edit locally before committing one operation to its o
   const document = createDocument();
   const id = document.activeId;
   const [state, setState] = createSignal(document.state());
-  const { opacity, brush, dispose } = createRoot((dispose) => {
+  const { opacity, dispose } = createRoot((dispose) => {
     const properties = createPaintProperties(owners(), { state });
-    return { opacity: properties.bind(path.layer(id).opacity), brush: properties.bind(path.brush.opacity), dispose };
+    return { opacity: properties.bind(path.layer(id).opacity), dispose };
   });
+  const sent: { id: string; params: unknown }[] = [];
+  const send = (command: (typeof sent)[number]) => sent.push(command);
 
   try {
-    const drag = opacity.begin!();
-    const otherControl = opacity.begin!();
+    const drag = opacity.begin!(send);
+    const otherControl = opacity.begin!(send);
     drag.preview(0.8);
     drag.preview(0.7);
     flush();
     expect([drag.read(), otherControl.read(), opacity.read()]).toEqual([0.7, 1, 1]);
-    expect(document.state().canUndo).toBe(false);
+    expect(sent).toEqual([]);
     document.changeLayer({ type: 'add' });
     setState(document.state());
     flush();
@@ -227,29 +230,55 @@ it('previews an on-release edit locally before committing one operation to its o
 
     // Release can follow the last preview in the same event, before its signal flushes.
     drag.preview(0.4);
-    const command = drag.commit()!;
-    expect(command).toEqual({ id: 'layer.action', params: { type: 'update', id, patch: { opacity: 0.4 } } });
-    expect(drag.commit()).toBeUndefined();
-    document.changeLayer(command.params);
+    drag.commit();
+    drag.commit();
+    expect(sent).toEqual([{ id: 'layer.action', params: { type: 'update', id, patch: { opacity: 0.4 } } }]);
+    document.changeLayer(sent[0]!.params as Parameters<typeof document.changeLayer>[0]);
     setState(document.state());
     flush();
     expect([drag.read(), opacity.read()]).toEqual([0.4, 0.4]);
 
     otherControl.preview(0.2);
     otherControl.cancel();
+    otherControl.commit();
     flush();
     expect(otherControl.read()).toBe(0.4);
-    expect(otherControl.commit()).toBeUndefined();
-    const unchanged = opacity.begin!();
+    const unchanged = opacity.begin!(send);
     unchanged.preview(0.4);
-    expect(unchanged.commit()).toBeUndefined();
-    expect(brush.begin).toBeUndefined();
+    unchanged.commit();
+    expect(sent).toHaveLength(1);
 
     document.undo();
     setState(document.state());
     flush();
     expect(opacity.read()).toBe(1);
     expect(document.state().nodes).toHaveLength(2);
+  } finally {
+    dispose();
+  }
+});
+
+it('dispatches each preview of a live edit and writes the start value back on cancel', () => {
+  const { size, dispose } = createRoot((dispose) => {
+    const properties = createPaintProperties(owners(), { state: () => ({ nodes: [] }) });
+    return { size: properties.bind(path.brush.size), dispose };
+  });
+  const sent: { id: string; params: unknown }[] = [];
+
+  try {
+    const start = size.read();
+    const drag = size.begin!((command) => sent.push(command));
+    drag.preview(start + 4);
+    drag.preview(start + 8);
+    drag.cancel();
+    drag.preview(start + 12);
+    expect(sent.map(({ params }) => params)).toEqual([{ size: start + 4 }, { size: start + 8 }, { size: start }]);
+
+    const kept = size.begin!((command) => sent.push(command));
+    kept.preview(start + 2);
+    kept.commit();
+    kept.cancel();
+    expect(sent.map(({ params }) => params).slice(3)).toEqual([{ size: start + 2 }]);
   } finally {
     dispose();
   }
@@ -624,7 +653,7 @@ it('describes the session properties, brush settings and keyed templates in stab
         ]
       `);
 
-      const size = properties.get('brush.size');
+      const size = properties.bind(path.brush.size);
       const roundHints = size.ui();
       setBrush((current) => ({ ...current, color: '#ff0000' }));
       flush();
@@ -639,9 +668,9 @@ it('describes the session properties, brush settings and keyed templates in stab
       expect(size.command(6000)).toBeUndefined();
       expect(size.rejection(6000)).toMatch(/maximum of 5000 px/);
       expect(size.command(5000)).toEqual({ id: 'brush.setSize', params: { size: 5000 } });
-      expect(properties.get('view.mirrored').describe()).toMatchObject({ value: true });
-      expect(properties.get('view.mirrored').command(false)).toBeUndefined();
-      expect(properties.get('symmetry.mode').describe()).toMatchObject({ available: true });
+      expect(properties.bind(path.view.mirrored).describe()).toMatchObject({ value: true });
+      expect(properties.bind(path.view.mirrored).command(false)).toBeUndefined();
+      expect(properties.bind(path.symmetry.mode).describe()).toMatchObject({ available: true });
       expect(updateBrush).not.toHaveBeenCalled();
       expect(setMode).not.toHaveBeenCalled();
     } finally {
@@ -722,9 +751,7 @@ it('binds a layer property the first time that property is read, not its sibling
   const read = vi.fn(() => state());
   createRoot((dispose) => {
     try {
-      const properties = createPaintProperties(owners(), { state: read });
-      read.mockClear();
-      const layer = properties.layer(id);
+      const layer = createLayerProperties({ state: read }).layer(id);
       expect(layer.opacity.read()).toBe(1);
       const reads = read.mock.calls.length;
       expect(layer.opacity).toBe(layer.opacity);
@@ -799,7 +826,7 @@ it('keeps retained brush rows idle until observed and stops observing on unmount
       expect(view).not.toHaveBeenCalled();
       update();
       expect(view).not.toHaveBeenCalled();
-      const flow = properties.brushSetting('flow')!;
+      const flow = properties.bindBrushSetting(getBrushSetting('flow')!).property;
       const unmount = createRoot((disposeRow) => {
         createEffect(() => [flow.read(), flow.ui()], () => {});
         return disposeRow;

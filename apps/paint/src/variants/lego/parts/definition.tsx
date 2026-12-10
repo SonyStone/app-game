@@ -1,10 +1,17 @@
 import type { JSX } from '@solidjs/web';
 import type { Component } from 'solid-js';
+import type { ConcretePropertyAddress, LayerPropertyField } from '../../../features/properties';
 import type { SketchIconName } from '../../../shared/ui/SketchIcon';
 import type { Panel, Span } from '../board';
 import type { Room } from '../grid';
 import type { LegoServices } from '../LegoServices';
 import type { LookSpec } from '../looks';
+
+/**
+ * The property a part edits, as data for tools such as `paint:introspect`: a concrete address, or a symbolic target
+ * its binder resolves, as `{ layer: 'active', field }` names the field of the active raster layer.
+ */
+export type PartProperty = ConcretePropertyAddress | { readonly layer: 'active'; readonly field: LayerPropertyField };
 
 /** Frame participation. Preview bindings are read-only; edit bindings keep their view mounted but inert. */
 export type PartMode = 'live' | 'edit' | 'preview';
@@ -101,6 +108,8 @@ export function definePart<N extends object, P extends object = N>(spec: {
   defaultSpan?: Span;
   /** When set to `'rows'`, the part stretches vertically to fill a docked edge panel and clamps cleanly on rotation. */
   stretch?: 'rows';
+  /** The property the part edits; absent for a part over no single property. */
+  property?: PartProperty;
   /** Composition supplied once when a new owner is taken from the box or spawn menu. */
   owned?: Pick<Panel, 'parts'>;
   /** The looks the part can take and the one it takes by itself in a part with `room`. */
@@ -144,6 +153,7 @@ export type PartDefinition = Pick<
   | 'stretch'
   | 'looks'
   | 'owned'
+  | 'property'
   | 'hasPopup'
   | 'render'
 >;

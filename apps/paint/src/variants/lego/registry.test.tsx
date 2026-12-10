@@ -352,8 +352,6 @@ it('projects a numeric property using one spec, including fraction edits, number
   const spec = {
     id: 'test-opacity',
     path: path.brush.opacity,
-    widget: 'value',
-    look: 'slider',
     group: 'brush-values',
     label: 'Opacity',
     short: 'Op',
@@ -398,8 +396,6 @@ it('rejects a read-only property path instead of silently dropping writes', () =
   const definition = defineNumericPart({
     id: 'future',
     path: path.view.zoom as unknown as NumericPartProjection['path'],
-    widget: 'value',
-    look: 'slider',
     group: 'brush-values',
     label: 'Future'
   });

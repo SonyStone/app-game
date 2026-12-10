@@ -45,8 +45,11 @@ export function createPaintProperties(owners: PaintPropertyOwners, layers: Layer
 
   return {
     /**
-     * Resolves a typed path to its schema, live read, UI hints, policies and write binding. Layer paths capture
-     * the original ID even if the layer disappears. Dispatch `command(value)` through the operator registry.
+     * Resolves a typed path to its schema, live read, UI hints, policies and write binding; the one lookup of a
+     * property (string keys enter only through `parsePropertyKey` at the wire edges). Scalars and brush settings share
+     * one handle each; a layer path binds a new handle under the caller's owner, which captures the layer ID even if
+     * the layer disappears, and recovers its reads when the layer is restored. Dispatch `command(value)` through the
+     * operator registry.
      */
     bind,
     /** Binds a studio row so a list can switch on its kind and retain the corresponding value type. */
@@ -54,14 +57,6 @@ export function createPaintProperties(owners: PaintPropertyOwners, layers: Layer
       const property = bind(path.brush.setting(setting));
       return { kind: setting.kind, property } as BoundBrushSetting<Setting>;
     },
-    /** Compatibility lookup for scalar controls still using legacy keys. */
-    get<Key extends keyof typeof handles>(key: Key) {
-      return handles[key];
-    },
-    /** Shares handles for a registered setting, binding each one on first use. */
-    brushSetting,
-    /** Captures a layer ID under the caller's owner. Reads recover when a missing layer is restored. */
-    layer,
     /**
      * With no filter, returns session values, brush settings, and layer templates in definition order.
      * A live layer with ID `id` takes the templates' place, matching the legacy key lookup.

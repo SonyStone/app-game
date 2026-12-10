@@ -119,10 +119,13 @@ const sections = {
   }
 };
 
-/** Serialize presentation data without calling bindings, room predicates or default look selection. */
-function describePart({ kind, family, group, label, icon, section, studioOnly, stretch, looks, owned, hasPopup }, defaultSpan) {
+/**
+ * Serialize presentation data without calling bindings, room predicates or default look selection. `property` is the
+ * part's property path, a concrete address or a symbolic target such as `{ layer: 'active', field: 'opacity' }`.
+ */
+function describePart({ kind, family, group, label, icon, section, studioOnly, stretch, looks, owned, property, hasPopup }, defaultSpan) {
   return {
-    kind, family, group, label, icon, section, defaultSpan, studioOnly, stretch, owned, hasPopup,
+    kind, family, group, label, icon, section, defaultSpan, studioOnly, stretch, owned, property, hasPopup,
     ...(looks && {
       looks: {
         auto: 'dynamic',

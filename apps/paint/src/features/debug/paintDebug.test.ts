@@ -13,7 +13,7 @@ afterEach(() => {
 
 it('rejects malformed property filters before forwarding them to the registry', () => {
   const describe = vi.fn(() => []);
-  const { api, dispose } = install({ describe, get: vi.fn(), prepareWireWrite: vi.fn() });
+  const { api, dispose } = install({ describe, bind: vi.fn() as never, prepareWireWrite: vi.fn() });
   try {
     for (const filter of [null, [], 'brush.size', { keys: 'brush.size' }, { keys: ['brush.size', 1] }, { layerId: 1 },
       { keys: [''] }, { layerId: '' }, { layerid: 'layer-1' }, { keys: ['brush.size'], extra: true }]) {

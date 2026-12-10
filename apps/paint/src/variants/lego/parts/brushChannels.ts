@@ -1,6 +1,6 @@
 import type { BrushSetting } from '../../../features/brush-editor';
 import { brushSettingDefinitions, path } from '../../../features/properties';
-import type { NumericPartProjection } from './values';
+import type { NumericPartProjection, NumericPropertyPath } from './values';
 
 /**
  * The kind of the value part for the brush setting `id`: Size and Opacity reuse the board's own parts, every other
@@ -27,15 +27,13 @@ export function brushSettingPath(setting: BrushSetting) {
  * Data projections for every number setting of the brush studio, generated once from the `brush.setting[<id>]`
  * properties (Size and Opacity reuse `path.brush.size` and `path.brush.opacity`).
  */
-export const brushValueProjections: readonly NumericPartProjection[] = brushSettingDefinitions.flatMap(
-  ({ setting, ui }): NumericPartProjection[] =>
+export const brushValueProjections = brushSettingDefinitions.flatMap(
+  ({ setting, ui }): (NumericPartProjection & { readonly path: NumericPropertyPath })[] =>
     setting.kind === 'number'
       ? [
           {
             id: `brush:${setting.id}`,
             path: path.brush.setting(setting),
-            widget: 'value',
-            look: 'slider',
             group: 'brush-values',
             label: ui!.label!,
             short: ui!.label!,

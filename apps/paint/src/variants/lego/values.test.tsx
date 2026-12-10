@@ -3,6 +3,7 @@ import { createDocument } from '@app-game/paint-core/document';
 import { render } from '@solidjs/web';
 import { createRoot, createSignal, flush } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
+import { path } from '../../features/properties';
 import { LegoServicesContext } from './LegoServices';
 import { PartFrame } from './PartFrame';
 import type { PartBinding } from './parts/definition';
@@ -122,7 +123,7 @@ it.each([
   binding.needs.onStart();
   binding.needs.onNumberCommit(typed);
   flush();
-  expect(binding.services.properties.get('color.value').read()).toBe(color);
+  expect(binding.services.properties.bind(path.color.value).read()).toBe(color);
   expect(binding.services.color.recent.colors()).toEqual([color]);
 });
 
