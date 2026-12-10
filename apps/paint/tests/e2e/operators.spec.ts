@@ -112,10 +112,6 @@ test('debug import reports a corrupt drawing as failed', async ({ paint }) => {
     window.__paintDebug!.dispatch('file.import', { file: new Blob(['corrupt drawing']) })
   );
   expect(outcome).toMatchObject({ status: 'rolled-back', reason: expect.any(String), requestId: expect.any(String) });
-  if (outcome.status === 'rolled-back') {
-    paint.expectErrors([{ message: outcome.reason }]);
-  }
-
   await paint.waitSettled();
   expect(await page.evaluate(() => window.__paintDebug!.getDocumentHash())).toBe(baseline);
 });
@@ -172,7 +168,6 @@ test('settles queued opacity writes against the captured layer and reports a rej
   expect(updates.missing).toMatchObject({ status: 'refused', reason: `Layer ${first} does not exist.` });
   expect(updates.afterDelete.layers).toMatchObject([{ id: second, opacity: 1 }]);
 
-  paint.expectErrors([{ message: 'Only a folder can be Pass Through.' }]);
   const rejected = await page.evaluate(async (id) => {
     const debug = window.__paintDebug!;
     const before = debug.getState().revision;
