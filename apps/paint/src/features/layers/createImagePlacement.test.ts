@@ -10,7 +10,7 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-it('places a pasted image named after its file, and leaves text pastes and text fields alone', () => {
+it('places a pasted image and leaves text pastes and text fields alone', () => {
   let canPlace = true;
   const { send } = setup(() => canPlace);
   const image = new File(['png'], 'Reference photo.png', { type: 'image/png' });
@@ -21,11 +21,7 @@ it('places a pasted image named after its file, and leaves text pastes and text 
   expect(send).not.toHaveBeenCalled();
 
   expect(paste(window, [image]).defaultPrevented).toBe(true);
-  expect(send).toHaveBeenCalledExactlyOnceWith({
-    type: 'edit',
-    edit: 'place-image',
-    command: { file: image, name: 'Reference photo', center: { x: 5, y: 6 }, fit: { width: 100, height: 80 } }
-  });
+  expect(send).toHaveBeenCalledExactlyOnceWith(image);
 
   canPlace = false;
   expect(paste(window, [image]).defaultPrevented).toBe(false);
@@ -38,8 +34,7 @@ function setup(canPlace: () => boolean) {
     dispose = stop;
     createImagePlacement({
       canPlace,
-      view: () => ({ center: { x: 5, y: 6 }, fit: { width: 100, height: 80 } }),
-      send
+      place: send
     });
   });
   return { send };

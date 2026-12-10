@@ -37,7 +37,7 @@ export function createDrawingFolder(options: {
      * Asks for a folder and keeps the drawing there from now on. A folder that already holds a drawing is replaced only
      * after the user agrees. Does nothing when the user cancels.
      */
-    async save() {
+    async save(send = options.send) {
       const directory = await pickFolder();
       if (!directory) {
         return;
@@ -50,28 +50,28 @@ export function createDrawingFolder(options: {
         return;
       }
 
-      options.send({ type: 'folder', action: 'save', directory });
+      send({ type: 'folder', action: 'save', directory });
     },
     /** Asks for a folder holding a drawing and opens it, kept there. Does nothing when the user cancels. */
-    async open() {
+    async open(send = options.send) {
       const directory = await pickFolder();
       if (directory) {
-        options.send({ type: 'folder', action: 'open', directory });
+        send({ type: 'folder', action: 'open', directory });
       }
     },
     /** Stops keeping the drawing in its folder; the drawing stays in the browser. */
-    unlink() {
-      options.send({ type: 'folder', action: 'unlink' });
+    unlink(send = options.send) {
+      send({ type: 'folder', action: 'unlink' });
     },
     /** Asks the user to let the browser use the drawing's folder again, after a restart; call it from a click. */
-    async allow() {
+    async allow(send = options.send) {
       try {
         const directory = await readLinkedFolder(options.storageName ?? defaultStorage);
         if (
           directory &&
           (await (directory as FolderPermission).requestPermission({ mode: 'readwrite' })) === 'granted'
         ) {
-          options.send({ type: 'folder', action: 'access' });
+          send({ type: 'folder', action: 'access' });
         }
       } catch (error) {
         options.onError(engineError('failed', error instanceof Error ? error.message : String(error), error));

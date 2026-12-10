@@ -1,4 +1,5 @@
-import { operationSettlementSchema, type OperationOutcome } from '@app-game/paint-core/operations/document';
+import { noOperationParams, type OperationOutcome, type OperationScope } from '@app-game/paint-core/operations/document';
+import type { ModalOperation } from '@app-game/paint-core/operations/modal';
 import { errorMessage } from '@app-game/solid-gpu/errors';
 import { createSignal, getOwner, onCleanup, untrack } from 'solid-js';
 import { z } from 'zod';
@@ -8,18 +9,7 @@ import type { AnyOperator } from './defineOperator';
 export type OperatorSource = 'shortcut' | 'part' | 'menu' | 'debug' | 'session' | (string & {});
 
 /** Outcome of one operator dispatch. */
-export type DispatchResult<Value = unknown> =
-  | OperationOutcome
-  | { readonly status: 'ok'; readonly value: Value }
-  | { readonly status: 'unknown-operator'; readonly id: string }
-  | { readonly status: 'invalid-params'; readonly id: string; readonly message: string }
-  | { readonly status: 'disabled'; readonly id: string; readonly message?: string }
-  | { readonly status: 'failed'; readonly id: string; readonly message: string };
-
-/** Return from `run` when the command's own guard prevents execution. */
-export class OperatorUnavailable {
-  constructor(readonly message: string) {}
-}
+export type DispatchResult = OperationOutcome & { readonly value?: unknown };
 
 /** Serializable descriptor of one registered operator and its current enabled state. */
 export type OperatorDescriptor = OperatorMetadata & {
@@ -27,12 +17,13 @@ export type OperatorDescriptor = OperatorMetadata & {
 };
 
 /** Definition fields shared by static introspection and the live operator list. */
-type OperatorMetadata = {
+type OperatorMetadata = ModalOperation & Pick<AnyOperator, 'gremlin'> & {
   readonly id: string;
   readonly label: string;
   readonly category: string;
   readonly description?: string;
-  readonly params?: Record<string, unknown>;
+  readonly params: Record<string, unknown>;
+  readonly scope: OperationScope;
 };
 
 /** Describes the operator schema and whether availability depends on a guard, without running it. */
@@ -198,7 +189,7 @@ export function createOperatorDispatcher<Context>(
     ): DispatchResult | Promise<DispatchResult> {
       const source = dispatchOptions?.source;
       let parsed: unknown;
-      let requestId: string | undefined;
+      const requestId = crypto.randomUUID();
       const finish = (outcome: DispatchResult) => {
         const event: OperatorDispatchEvent = { id, params: parsed, outcome, ...(source !== undefined ? { source } : {}) };
         for (const listener of [...listeners]) {
@@ -211,51 +202,34 @@ export function createOperatorDispatcher<Context>(
 
         return outcome;
       };
-      const refuse = (outcome: Extract<DispatchResult, { id: string }>) => {
-        if (requestId === undefined) {
-          return finish(outcome);
-        }
-
-        const reason = 'message' in outcome && outcome.message ? outcome.message : `Operator "${id}" is unavailable.`;
-        return finish({ status: 'refused', requestId, code: outcome.status, reason });
-      };
-      const succeed = (value: unknown) => {
-        if (requestId !== undefined) {
-          return finish({ ...operationSettlementSchema.parse(value), requestId });
-        }
-
-        return value instanceof OperatorUnavailable
-          ? refuse({ status: 'disabled', id, message: value.message })
-          : finish({ status: 'ok', value });
-      };
+      const refuse = (code: Extract<OperationOutcome, { status: 'refused' }>['code'], reason: string) =>
+        finish({ status: 'refused', requestId, code, reason });
+      const settle = (outcome: Awaited<ReturnType<AnyOperator<Context>['run']>>) => finish({ ...outcome, requestId });
       const fail = (cause: unknown) => {
         reportError(cause);
         const reason = errorMessage(cause);
-        return refuse({ status: 'failed', id, message: reason });
+        return refuse('failed', reason);
       };
 
       try {
         return untrack(() => {
           const operator = registry.get(id);
           if (!operator) {
-            return finish({ status: 'unknown-operator', id });
+            return refuse('unknown-operator', `Operator "${id}" is not registered.`);
           }
 
-          requestId = operator.correlated ? crypto.randomUUID() : undefined;
           const validated = validateParams(operator, params);
           if (!validated.ok) {
-            return refuse({ status: 'invalid-params', id, message: validated.message });
+            return refuse('invalid-params', validated.message);
           }
 
           parsed = validated.value;
           if (operator.when && !operator.when(ctx, parsed as never)) {
-            return refuse({ status: 'disabled', id });
+            return refuse('disabled', `Operator "${id}" is unavailable.`);
           }
 
-          const result = operator.correlated
-            ? operator.run(ctx, parsed as never, requestId!)
-            : operator.run(ctx, parsed as never);
-          return isThenable(result) ? Promise.resolve(result).then(succeed).catch(fail) : succeed(result);
+          const result = operator.run(ctx, parsed as never, requestId);
+          return result instanceof Promise ? result.then(settle, fail) : settle(result);
         });
       } catch (cause) {
         return fail(cause);
@@ -292,15 +266,8 @@ export type OperatorDispatcher<Context = unknown> = ReturnType<typeof createOper
 
 type CompiledOperator<Context> = AnyOperator<Context> & {
   readonly category: string;
-  readonly paramsSchema?: Record<string, unknown>;
+  readonly paramsSchema: Record<string, unknown>;
 };
-
-function isThenable(value: unknown): value is PromiseLike<unknown> {
-  return (
-    ((typeof value === 'object' && value !== null) || typeof value === 'function') &&
-    typeof Reflect.get(value, 'then') === 'function'
-  );
-}
 
 function compileInitial<Context>(initial: readonly AnyOperator<Context>[]) {
   const map = new Map<string, CompiledOperator<Context>>();
@@ -329,7 +296,10 @@ function describeCompiledOperator<Context>(operator: CompiledOperator<Context>):
     label: operator.label,
     category: operator.category,
     ...(operator.description !== undefined ? { description: operator.description } : {}),
-    ...(operator.paramsSchema !== undefined ? { params: operator.paramsSchema } : {})
+    scope: operator.scope,
+    modal: operator.modal,
+    params: operator.paramsSchema,
+    ...(operator.gremlin === undefined ? {} : { gremlin: operator.gremlin })
   };
 }
 
@@ -338,9 +308,9 @@ function defaultCategory(id: string): string {
   return dot > 0 ? id.slice(0, dot) : 'general';
 }
 
-function describeParams(schema: z.ZodType | undefined): Record<string, unknown> | undefined {
-  if (!schema) {
-    return undefined;
+function describeParams(schema: z.ZodType): Record<string, unknown> {
+  if (schema === noOperationParams) {
+    return { not: {}, description: 'This operation takes no parameters. Omit params.' };
   }
 
   const json = z.toJSONSchema(schema, { unrepresentable: 'any' }) as Record<string, unknown>;
@@ -352,7 +322,7 @@ function validateParams(
   operator: Pick<CompiledOperator<unknown>, 'id' | 'params'>,
   params: unknown
 ): { ok: true; value: unknown } | { ok: false; message: string } {
-  if (!operator.params) {
+  if (operator.params === noOperationParams) {
     if (params !== undefined) {
       return { ok: false, message: `Operator "${operator.id}" does not accept parameters.` };
     }

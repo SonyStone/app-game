@@ -455,7 +455,7 @@ it('gives FileMenu only the five file commands, Edit layout and Options, and clo
       .filter((op) => op.category === 'file')
       .map((op) => op.id)
       .sort()
-  ).toEqual(['file.download', 'file.exportPng', 'file.exportPsd', 'file.import', 'file.placeImage']);
+  ).toEqual(['file.download', 'file.exportPng', 'file.exportPsd', 'file.folder', 'file.import', 'file.placeImage']);
   for (const [label, command] of [
     ['Save drawing', spies.fileDownload],
     ['Export picture', spies.filePng],

@@ -22,7 +22,7 @@ it('routes property and explicit opacity writes through the gate with their own 
         status: 'noop', reason: 'The layer already has those values.'
       });
       const gate = createEditGate({
-        engine: { operate, send: vi.fn(), importFile: vi.fn() },
+        engine: { operate, send: vi.fn(), runEdit: vi.fn() },
         selection: { cancel: vi.fn() },
         transform: { cancel: vi.fn() },
         localUndo: { cancel: vi.fn() },
@@ -96,12 +96,13 @@ it('refuses a brush size outside 1 to the brush’s maximum instead of applying 
         createOperatorRegistry(createPaintOperators())
       );
 
-      expect(dispatcher.dispatch('brush.setSize', { size: 0.01 })).toMatchObject({ status: 'invalid-params' });
+      expect(dispatcher.dispatch('brush.setSize', { size: 0.01 })).toMatchObject({ status: 'refused', code: 'invalid-params' });
       expect(dispatcher.dispatch('brush.setSize', { size: 1e7 })).toMatchObject({
-        status: 'disabled',
-        message: expect.stringMatching(/maximum of 512 px/)
+        status: 'refused',
+        code: 'disabled',
+        reason: expect.stringMatching(/maximum of 512 px/)
       });
-      expect(dispatcher.dispatch('brush.setSize', { size: 512 })).toMatchObject({ status: 'ok' });
+      expect(dispatcher.dispatch('brush.setSize', { size: 512 })).toMatchObject({ status: 'committed' });
       expect(updateBrush.mock.calls).toEqual([[{ size: 512 }]]);
     } finally {
       dispose();

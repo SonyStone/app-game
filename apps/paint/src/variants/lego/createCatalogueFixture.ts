@@ -110,11 +110,13 @@ export function createCatalogueFixture() {
       clear: () => {},
       invert: () => {},
       finish: () => {},
+      feather: () => {},
       cancel: () => {},
-      setTool: () => {}
+      setTool: () => {},
+      setMode: () => 'replace',
+      updateWand: () => {}
     },
     edit,
-    importFile: async () => {},
     camera: {
       camera: cameraState,
       zoomBy: () => {},
@@ -122,15 +124,25 @@ export function createCatalogueFixture() {
       resetRotation: () => {},
       toggleMirror: () => {},
       reset: () => {},
+      navigate: () => {},
+      present: () => {},
       navigation: { close: () => {} }
     },
     symmetry: createSymmetry({ restored: () => undefined, canUpdate: ready, send: () => {} }),
+    frames: {
+      add: () => undefined, activate: () => false, rename: () => false, resize: () => false, remove: () => false, goTo: () => {}
+    },
+    drawingFolder: { supported: false, save: async () => {}, open: async () => {}, unlink: () => {}, allow: async () => {} },
     canUpdateSymmetry: () => true,
-    mixer: { cancelPick: () => {} },
-    colorPicker: { cancel: () => {} },
-    images: { place: () => {} },
-    transform: { active: off, end: async () => {}, cancel: async () => {} },
-    localUndo: { open: () => false, apply: async () => {}, cancel: async () => {} },
+    mixer: { cancelPick: () => {}, command: async () => undefined, pick: () => {}, available: off },
+    colorPicker: { cancel: () => {}, arm: () => true },
+    gradient: { fillSelection: () => undefined, update: () => {} },
+    placeImage: async () => ({ status: 'noop', reason: 'The catalog preview has no drawing.' }),
+    transform: { active: off, end: async () => undefined, cancelAndWait: async () => undefined, reset: () => {} },
+    localUndo: {
+      open: () => false, apply: async () => undefined, cancelAndWait: async () => undefined,
+      update: () => undefined, setDepth: () => {}
+    },
     fullscreen: { shown: true, isActive: () => false, props: { disabled: false, onClick: () => {} } },
     recentColors,
     windows: { toggle: () => {}, open: () => {}, close: () => {} },
@@ -141,19 +153,20 @@ export function createCatalogueFixture() {
     },
     quickShape: { settings: quickShape, update: () => {}, cancel: () => {} },
     developer: inMemoryDeveloperSettings(),
+    viewOptions: { update: () => {} },
     library: catalogueLibrary,
     chooseTool: tools.chooseTool,
     chooseLocalUndo: () => {},
-    toggleTransform: () => {},
+    toggleTransform: async () => undefined,
     choosePreset: async (id: string, slot: 'brush' | 'eraser' = 'brush') => {
       tools.selectPreset(id, slot);
+      return ok(undefined);
     },
-    usePreset: () => {},
+    usePreset: async (_id: string) => ok(undefined),
     loadColor: setColor,
     setColor,
     toggleTool: () => true,
     operate: async () => ({ status: 'refused', code: 'disabled', reason: 'The catalog preview has no editable drawing.' }),
-    redo: () => {},
     selectionTool: () => undefined
   } satisfies PaintOperatorSession;
 
@@ -178,7 +191,7 @@ export function createCatalogueFixture() {
     },
     tool: tools.tool,
     ready,
-    usePreset: context.usePreset,
+    usePreset: (id) => { void context.usePreset(id); },
     tools,
     library: catalogueLibrary,
     engine: { state: engineState, maskView: createMemo(() => ({ overlay: false, paint: 'reveal' as const })) },

@@ -1,4 +1,5 @@
 import { screenToWorld, type Camera, type Point, type ViewSize } from '@app-game/paint-core/camera';
+import { documentOperations } from '@app-game/paint-core/operations/document';
 import { modalEditPolicy, type ActiveModal } from '@app-game/paint-core/operations/modal';
 import { createEffect, latest, type Accessor } from 'solid-js';
 import type { PaintError } from '../../shared/errors';
@@ -17,7 +18,7 @@ import { createModalFinishes } from './createEditGate';
  * Must be created within a Solid owner.
  */
 export function createSessionOverlays(options: {
-  engine: Pick<PaintEngine, 'send' | 'runEdit' | 'state' | 'canEdit' | 'isDrawing' | 'onReceipt' | 'session'>;
+  engine: Pick<PaintEngine, 'send' | 'operate' | 'runEdit' | 'state' | 'canEdit' | 'isDrawing' | 'onReceipt' | 'session'>;
   camera: { camera: () => Camera; current: () => Camera };
   size: Accessor<ViewSize>;
   cursor: Accessor<Point | undefined>;
@@ -29,7 +30,15 @@ export function createSessionOverlays(options: {
   const finishes = createModalFinishes();
 
   const selection = createSelection({
-    send: engine.send,
+    send({ type, ...params }, requestId) {
+      if (requestId === undefined) {
+        return engine.send({ type, ...params });
+      }
+
+      return engine.operate({
+        type: 'operation', requestId, operation: { id: documentOperations.selectionPixels.id, params }
+      });
+    },
     run: engine.runEdit,
     document: engine.state,
     ready: engine.canEdit,

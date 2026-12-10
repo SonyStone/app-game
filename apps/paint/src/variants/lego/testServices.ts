@@ -145,14 +145,35 @@ export function createTestServices() {
   const gate = createEditGate({
     engine: {
       send: edit,
-      importFile: async (file) => {
-        spies.fileImport(file);
-        return ok(undefined);
-      },
+      runEdit: async () => ok(undefined),
       async operate({ operation }) {
         if (operation.id === documentOperations.undo.id) {
           spies.undo();
           return canUndo() ? { status: 'committed' } : { status: 'noop', reason: 'Nothing to undo.' };
+        }
+
+        if (operation.id === documentOperations.redo.id) {
+          spies.redo();
+          return { status: 'committed' };
+        }
+
+        if (operation.id === documentOperations.import.id) {
+          if ('file' in operation.params) {
+            spies.fileImport(operation.params.file);
+          }
+
+          return { status: 'committed' };
+        }
+
+        switch (operation.id) {
+          case documentOperations.blending.id: edit({ type: 'blending', ...operation.params }); break;
+          case documentOperations.download.id: edit({ type: 'download' }); break;
+          case documentOperations.png.id: edit({ type: 'png', ...operation.params }); break;
+          case documentOperations.psd.id: edit({ type: 'psd', ...operation.params }); break;
+        }
+
+        if (operation.id !== documentOperations.layer.id && operation.id !== documentOperations.opacity.id) {
+          return { status: 'committed' };
         }
 
         const action: LayerAction = operation.id === documentOperations.layer.id
@@ -203,11 +224,13 @@ export function createTestServices() {
       clear: vi.fn(),
       invert: vi.fn(),
       finish: vi.fn(),
+      feather: vi.fn(),
       cancel: vi.fn(),
-      setTool: vi.fn()
+      setTool: vi.fn(),
+      setMode: vi.fn(),
+      updateWand: vi.fn()
     },
     edit,
-    importFile: (file: Blob) => spies.fileImport(file),
     camera: {
       camera: () => ({ x: 0, y: 0, ...view() }),
       zoomBy: vi.fn(),
@@ -215,25 +238,39 @@ export function createTestServices() {
       resetRotation: () => spies.resetRotation(),
       toggleMirror: () => setView((current) => ({ ...current, mirrored: !current.mirrored })),
       reset: vi.fn(),
+      navigate: vi.fn(),
+      present: vi.fn(),
       navigation: { close: vi.fn() }
     },
     symmetry: {
       symmetry: () => ({ ...defaultPaintSymmetry(), mode: symmetryMode() }),
-      setMode: (mode: PaintSymmetry['mode']) => {
+      setMode: (mode: PaintSymmetry['mode'], _center, send) => {
         spies.symmetrySetMode(mode);
+        send?.({ type: 'feature', feature: 'symmetry', command: { ...defaultPaintSymmetry(), mode } });
         return true;
       },
-      toggle: () => {
+      toggle: (_center, send) => {
         spies.symmetryToggle();
+        send?.({ type: 'feature', feature: 'symmetry', command: defaultPaintSymmetry() });
         return true;
-      }
+      },
+      update: vi.fn()
     },
+    frames: { add: vi.fn(), activate: vi.fn(), rename: vi.fn(), resize: vi.fn(), remove: vi.fn(), goTo: vi.fn() },
+    drawingFolder: { supported: false, save: vi.fn(), open: vi.fn(), unlink: vi.fn(), allow: vi.fn() },
     canUpdateSymmetry: () => true,
-    mixer: { cancelPick: vi.fn() },
-    colorPicker: { cancel: vi.fn() },
-    images: { place: (file: File) => spies.filePlace(file) },
-    transform: { active: off, end: vi.fn(async () => {}), cancel: vi.fn(async () => {}) },
-    localUndo: { open: () => false, apply: vi.fn(async () => {}), cancel: vi.fn(async () => {}) },
+    mixer: { cancelPick: vi.fn(), command: vi.fn(), pick: vi.fn(), available: off },
+    colorPicker: { cancel: vi.fn(), arm: vi.fn() },
+    gradient: { fillSelection: vi.fn(), update: vi.fn() },
+    placeImage: async (file: File) => {
+      spies.filePlace(file);
+      return { status: 'committed' };
+    },
+    transform: { active: off, end: vi.fn(async () => undefined), cancelAndWait: vi.fn(async () => undefined), reset: vi.fn() },
+    localUndo: {
+      open: () => false, apply: vi.fn(async () => undefined), cancelAndWait: vi.fn(async () => undefined),
+      update: vi.fn(), setDepth: vi.fn()
+    },
     fullscreen: {
       shown: true,
       isActive: () => false,
@@ -252,17 +289,26 @@ export function createTestServices() {
       cancel: vi.fn()
     },
     developer: createDeveloperSettings(),
+    viewOptions: { update: vi.fn() },
     library,
     chooseTool: vi.fn(),
     chooseLocalUndo: vi.fn(),
-    toggleTransform: () => spies.toggleTransform(),
-    choosePreset: (id: string) => spies.choosePreset(id),
-    usePreset: (id: string) => spies.usePreset(id),
+    toggleTransform: async () => {
+      spies.toggleTransform();
+      return ok(undefined);
+    },
+    choosePreset: async (id: string) => {
+      await spies.choosePreset(id);
+      return ok(undefined);
+    },
+    usePreset: async (id: string) => {
+      spies.usePreset(id);
+      return ok(undefined);
+    },
     loadColor: (color: string) => spies.setColor(color),
     setColor: (color: string) => spies.setColor(color),
     toggleTool: () => spies.toggleTool(),
     operate: gate.operate,
-    redo: () => spies.redo(),
     selectionTool: () => undefined
   } satisfies PaintOperatorSession;
 

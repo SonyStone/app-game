@@ -62,7 +62,7 @@ test('a worker intent tape replays committed pixels in worker and main-thread mo
     await debug.waitSettled();
     const { activeId: id } = debug.getState();
     const mask = await debug.dispatch('layer.addMask', { id });
-    if (mask.status !== 'ok') {
+    if (mask.status !== 'committed') {
       throw new Error(`Could not add the tape's mask: ${mask.status}`);
     }
     await debug.dispatch('layer.setMaskPaint', { paint: 'hide' });

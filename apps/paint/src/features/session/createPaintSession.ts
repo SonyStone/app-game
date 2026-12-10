@@ -1,5 +1,5 @@
 import { documentOperations } from '@app-game/paint-core/operations/document';
-import type { EditCommand } from './createEditGate';
+import { createImagePlacement } from '../layers';
 import { boundsCorners } from './createDocumentFeatures';
 import { assemblePaintFeatures, type PaintSessionOptions } from './sessionRecipe';
 
@@ -19,11 +19,16 @@ import { assemblePaintFeatures, type PaintSessionOptions } from './sessionRecipe
 export function createPaintSession(options: PaintSessionOptions = {}) {
   const {
     setEditor, stage, setStage, canvas, setCanvas, error, setError, cursor, setCursor,
-    developer, library, tools, brushSettings, engine, selection, editGate, size, monitor, camera, toolset, documentFeatures,
-    transform, localUndo, guards, colorWheel, recentColors, coolorus, layerThumbnails, windows,
+    developer, library, tools, brushSettings, engine, selection, size, monitor, camera, toolset, documentFeatures,
+    transform, localUndo, canStartEdit, guards, colorWheel, recentColors, coolorus, layerThumbnails, windows,
     pressureCalibration, penPressure, properties, operators, canvasInput, touchHistory, canTouchHistory,
     restoreRenderer, visibleArea, createShortcuts
   } = assemblePaintFeatures(options);
+  const images = createImagePlacement({
+    canPlace: canStartEdit,
+    place: (file) => void operators.dispatch('file.placeImage', { file }, { source: 'session' })
+  });
+  const { placeImage: _placeImage, ...drawing } = documentFeatures;
 
   return {
     /** Binds the element that holds the whole variant: fullscreen and the pointer type attribute apply to it. */
@@ -52,12 +57,24 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
     engine,
     ready: engine.ready,
     selection,
-    edit,
     size,
     monitor,
     camera,
     ...toolset,
-    ...documentFeatures,
+    chooseTool: (tool: Parameters<typeof toolset.chooseTool>[0]) =>
+      operators.dispatch('tool.choose', { tool }, { source: 'session' }),
+    chooseLocalUndo: () => operators.dispatch('localUndo.choose', undefined, { source: 'session' }),
+    choosePreset: async (id: string, slot?: 'brush' | 'eraser') => {
+      await operators.dispatch('brush.selectPreset', { id, slot }, { source: 'session' });
+    },
+    usePreset: (id: string) => { void operators.dispatch('brush.usePreset', { id }, { source: 'session' }); },
+    toggleTransform: () => operators.dispatch('transform.toggle', undefined, { source: 'session' }),
+    toggleTool: (tool: Parameters<typeof toolset.toggleTool>[0]) =>
+      operators.dispatch('tool.toggle', { tool }, { source: 'session' }),
+    setColor: (color: string) => operators.dispatch('color.set', { color }, { source: 'session' }),
+    loadColor: (color: string) => operators.dispatch('color.load', { color }, { source: 'session' }),
+    ...drawing,
+    images,
     transform,
     /** The local undo tool's settings and session; see `createLocalUndo`. */
     localUndo,
@@ -105,19 +122,10 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
     setWorkerEnabled,
     restoreRenderer,
     undo,
-    redo: editGate.redo,
+    redo: () => operators.dispatch(documentOperations.redo.id, undefined, { source: 'session' }),
     visibleArea,
     boundsCorners
   };
-
-  /** Compatibility for hosts that still express Undo as a low-level document command. */
-  function edit(command: EditCommand) {
-    if (command.type === 'undo') {
-      return undo();
-    }
-
-    return editGate.edit(command);
-  }
 
   /** Dispatches Undo with the same modal policy as a shortcut or a part. */
   function undo() {

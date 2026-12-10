@@ -75,24 +75,24 @@ export function createFrames(options: {
      * Adds a frame around the lasso selection, or else covering the view, upright, and makes it active. Returns it, or
      * nothing while commands wait.
      */
-    add(): Frame | undefined {
+    add(send?: SendFrames): Frame | undefined {
       const frame: Frame = { id: crypto.randomUUID(), name: nextName(currentData().frames), ...newRect() };
-      return change({ frames: [...currentData().frames, frame], active: frame.id }) ? frame : undefined;
+      return change({ frames: [...currentData().frames, frame], active: frame.id }, send) ? frame : undefined;
     },
     /** Makes `id` the active frame, or none for the whole canvas. */
-    activate: (id: string | undefined) => change({ ...currentData(), active: id }),
-    rename(id: string, name: string) {
+    activate: (id: string | undefined, send?: SendFrames) => change({ ...currentData(), active: id }, send),
+    rename(id: string, name: string, send?: SendFrames) {
       const trimmed = name.trim().slice(0, 64);
       return (
         trimmed !== '' &&
         change({
           ...currentData(),
           frames: currentData().frames.map((frame) => (frame.id === id ? { ...frame, name: trimmed } : frame))
-        })
+        }, send)
       );
     },
     /** Gives frame `id` a new rectangle, in whole document pixels of at least one per side. */
-    resize(id: string, rect: DocumentRect) {
+    resize(id: string, rect: DocumentRect, send?: SendFrames) {
       const left = Math.round(rect.left),
         top = Math.round(rect.top);
       const width = Math.max(1, Math.round(rect.left + rect.width) - left),
@@ -100,11 +100,11 @@ export function createFrames(options: {
       return change({
         ...currentData(),
         frames: currentData().frames.map((frame) => (frame.id === id ? { ...frame, left, top, width, height } : frame))
-      });
+      }, send);
     },
-    remove(id: string) {
+    remove(id: string, send?: SendFrames) {
       const { frames, active } = currentData();
-      return change({ frames: frames.filter((frame) => frame.id !== id), active: active === id ? undefined : active });
+      return change({ frames: frames.filter((frame) => frame.id !== id), active: active === id ? undefined : active }, send);
     },
     goTo,
     /** A link to this page that opens frame `id`; frames live in this device's document, so only here. */
@@ -150,17 +150,19 @@ export function createFrames(options: {
   }
 
   /** Replaces the frames; returns false, changing nothing, while document commands are suspended. */
-  function change(next: FramesData): boolean {
+  function change(next: FramesData, send: SendFrames = options.send): boolean {
     if (!latest(options.canUpdate)) {
       return false;
     }
 
     const command = framesFeature.command(next);
     setData(command.command);
-    options.send(command);
+    send(command);
     return true;
   }
 }
+
+type SendFrames = (command: Extract<PaintCommand, { type: 'feature' }>) => void;
 
 /** The frames module's state and commands. */
 export type Frames = ReturnType<typeof createFrames>;

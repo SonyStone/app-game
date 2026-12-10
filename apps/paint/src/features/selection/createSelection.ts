@@ -1,4 +1,5 @@
 import type { Point } from '@app-game/paint-core/camera';
+import type { OperationSettlement } from '@app-game/paint-core/operations/document';
 import type { PaintCommand, SelectionAction, SelectionEvent } from '@app-game/paint-core/protocol';
 import {
   emptySummary,
@@ -29,7 +30,8 @@ import { selectionEdit, type SelectionCommand } from './selectionEdit';
  */
 export function createSelection(options: {
   /** Sends a pixel command on the selection; the engine answers with a selection event. */
-  send: (command: Extract<PaintCommand, { type: 'selection' }>) => void;
+  send: (command: Extract<PaintCommand, { type: 'selection' }>, requestId?: string) =>
+    void | Promise<OperationSettlement>;
   /** Runs a selection change and resolves when the engine has applied it; see `PaintEngine.runEdit`. */
   run: (command: Extract<PaintCommand, { type: 'edit' }>) => Promise<Result<unknown, PaintError>>;
   /** Active layer and revision that a pixel command applies to. */
@@ -99,16 +101,16 @@ export function createSelection(options: {
     /** Runs a command on the selected pixels; see `SelectionAction`. */
     action,
     /** Selects everything, as far as the canvas reaches. */
-    selectAll: () => change({ op: 'all' }),
+    selectAll: (requestId?: string) => change({ op: 'all' }, requestId),
     /** Removes the selection, ending a gesture first. */
-    clear() {
+    clear(requestId?: string) {
       cancel();
-      change({ op: 'clear' });
+      return change({ op: 'clear' }, requestId);
     },
     /** Selects what is not selected. */
-    invert: () => change({ op: 'invert' }),
+    invert: (requestId?: string) => change({ op: 'invert' }, requestId),
     /** Softens the selection's edges by `radius` document pixels. */
-    feather: (radius: number) => change({ op: 'feather', radius }),
+    feather: (radius: number, requestId?: string) => change({ op: 'feather', radius }, requestId),
     /** Ends a gesture or open polygon without applying it. */
     cancel,
     /**
@@ -215,7 +217,7 @@ export function createSelection(options: {
       apply(shape?.kind === 'shape' ? shape.points : [], finished.mode);
     },
     /** Closes the open polygon and applies it. */
-    finish() {
+    finish(requestId?: string) {
       if (gesture?.kind !== 'polygon') {
         return;
       }
@@ -224,7 +226,7 @@ export function createSelection(options: {
       gesture = undefined;
       setDrawing(false);
       setPreview(undefined);
-      apply(corners, chosen);
+      return apply(corners, chosen, requestId);
     },
     /**
      * Applies the engine's selection summary and clipboard state, after a change or a pixel command, or a reset when
@@ -284,27 +286,32 @@ export function createSelection(options: {
    * Applies a closed shape. One that encloses no pixel, such as a click, deselects when it would replace the
    * selection, as a click with Photoshop's marquee does, and changes nothing otherwise.
    */
-  function apply(points: readonly Point[], chosen: SelectionMode) {
+  function apply(points: readonly Point[], chosen: SelectionMode, requestId?: string) {
     if (enclosedArea(points) >= minimumArea) {
-      change({ op: 'shape', points: [...points], mode: chosen });
-    } else if (chosen === 'replace' && currentSummary().selected) {
-      change({ op: 'clear' });
+      return change({ op: 'shape', points: [...points], mode: chosen }, requestId);
+    }
+
+    if (chosen === 'replace' && currentSummary().selected) {
+      return change({ op: 'clear' }, requestId);
     }
   }
 
   /** Sends a selection change; ignored while another is applying. */
-  function change(command: SelectionCommand) {
+  function change(command: SelectionCommand, requestId?: string) {
     if (isBusy() || !options.ready() || options.canChange?.() === false) {
       return;
     }
 
     setBusy(true);
-    void options.run(selectionEdit.command(command)).then((result) => {
+    const edit = selectionEdit.command(command);
+    return options.run(requestId === undefined ? edit : { ...edit, requestId }).then((result) => {
       // A change that leaves the selection as it was still gets a selection event; a failure gets none.
       if (result.isErr()) {
         setBusy(false);
         options.onError(result.error);
       }
+
+      return result;
     });
   }
 
@@ -312,7 +319,7 @@ export function createSelection(options: {
    * Sends one pixel command on the selection in the active layer. Ignored while another command or change is applying,
    * during a gesture, before the engine is ready, or without a selection (except Paste).
    */
-  function action(kind: SelectionAction) {
+  function action(kind: SelectionAction, requestId?: string) {
     if (isBusy() || gesture || !options.ready() || options.canEditPixels?.() === false ||
         (kind !== 'paste' && !currentSummary().selected)) {
       return;
@@ -320,7 +327,16 @@ export function createSelection(options: {
 
     setBusy(true);
     const { activeId, revision } = options.document();
-    options.send({ type: 'selection', action: kind, layerId: activeId, revision });
+    const command = { type: 'selection', action: kind, layerId: activeId, revision } as const;
+    const pending = requestId === undefined ? options.send(command) : options.send(command, requestId);
+    return pending?.then((outcome) => {
+      // Successful pixel commands publish selection state before the settlement. An early refusal might not.
+      if (outcome.status === 'refused' || outcome.status === 'accepted') {
+        setBusy(false);
+      }
+
+      return outcome;
+    });
   }
 
   function cancel() {

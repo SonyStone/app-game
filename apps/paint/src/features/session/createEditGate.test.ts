@@ -1,8 +1,8 @@
-import { err, ok, type Result } from 'neverthrow';
+import { ok, type Result } from 'neverthrow';
 import type { ActiveModal } from '@app-game/paint-core/operations/modal';
 import { createRoot } from 'solid-js';
 import { describe, expect, it, vi } from 'vitest';
-import { engineError, type PaintError } from '../../shared/errors';
+import type { PaintError } from '../../shared/errors';
 import { OperatorUnavailable } from '../operators';
 import { createTransform } from '../transform';
 import { createEditGate, createModalFinishes, type EditCommand } from './createEditGate';
@@ -16,7 +16,6 @@ function setup(overrides: {
   active?: () => ReadonlySet<ActiveModal>;
 } = {}) {
   const send = vi.fn<(command: EditCommand) => void>();
-  const importFile = vi.fn<(file: Blob) => Promise<Result<void, PaintError>>>(async () => ok(undefined));
   const cancelSelection = vi.fn();
   const cancelTransform = vi.fn<Parameters<typeof createEditGate>[0]['transform']['cancel']>(async () => ok(undefined));
   const cancelLocalUndo = vi.fn<Parameters<typeof createEditGate>[0]['localUndo']['cancel']>(async () => ok(undefined));
@@ -24,7 +23,7 @@ function setup(overrides: {
   const operate = vi.fn(async () => ({ status: 'committed' as const }));
 
   const gate = createEditGate({
-    engine: { send, importFile, operate },
+    engine: { send, operate, runEdit: vi.fn() },
     selection: { cancel: cancelSelection },
     transform: overrides.transform ?? { cancel: cancelTransform },
     localUndo: { cancel: cancelLocalUndo },
@@ -45,7 +44,7 @@ function setup(overrides: {
     finishes: overrides.finishes ?? createModalFinishes()
   });
 
-  return { gate, send, operate, importFile, cancelSelection, cancelTransform, cancelLocalUndo, recordCommand };
+  return { gate, send, operate, cancelSelection, cancelTransform, cancelLocalUndo, recordCommand };
 }
 
 describe('createEditGate', () => {
@@ -77,9 +76,9 @@ describe('createEditGate', () => {
     expect(cancelTransform).toHaveBeenCalledTimes(1);
     expect(operate).not.toHaveBeenCalled();
 
-    const blocked = gate.redo();
-    expect(blocked).toBeInstanceOf(OperatorUnavailable);
-    expect((blocked as OperatorUnavailable).message).toContain('transform');
+    await expect(gate.operate({ id: 'history.redo' }, 'redo')).resolves.toMatchObject({
+      status: 'refused', code: 'modal', reason: expect.stringContaining('transform')
+    });
     expect(send).not.toHaveBeenCalled();
 
     const allowed = gate.edit({ type: 'png' });
@@ -140,20 +139,17 @@ describe('createEditGate', () => {
     expect(idle.send).toHaveBeenCalledWith({ type: 'recover' });
   });
 
-  it('routes importFile through the gate and throws on engine failure', async () => {
-    const { gate, importFile, cancelSelection } = setup();
+  it('allows a correlated import to cancel a selection gesture and refuses it during a transform', async () => {
+    const { gate, operate, cancelSelection } = setup();
     const blob = new Blob(['test']);
 
-    await gate.importFile(blob);
+    const operation = { id: 'file.import', params: { file: blob } } as const;
+    await expect(gate.operate(operation, 'open')).resolves.toMatchObject({ status: 'committed' });
     expect(cancelSelection).toHaveBeenCalledTimes(1);
-    expect(importFile).toHaveBeenCalledWith(blob);
-
-    importFile.mockResolvedValueOnce(err(engineError('failed', 'Invalid drawing file.')));
-    await expect(gate.importFile(blob)).rejects.toThrow('Invalid drawing file.');
+    expect(operate).toHaveBeenCalledWith({ type: 'operation', operation, requestId: 'open' });
 
     const blocked = setup({ transformActive: true });
-    const refusal = blocked.gate.importFile(blob);
-    expect(refusal).toBeInstanceOf(OperatorUnavailable);
-    expect(blocked.importFile).not.toHaveBeenCalled();
+    await expect(blocked.gate.operate(operation, 'blocked')).resolves.toMatchObject({ status: 'refused', code: 'modal' });
+    expect(blocked.operate).not.toHaveBeenCalled();
   });
 });

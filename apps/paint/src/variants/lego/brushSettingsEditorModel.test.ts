@@ -97,7 +97,7 @@ async function start(abr = true) {
   s.tools.selectPreset(softRound, 'brush');
   flush();
   if (abr) {
-    expect(await change(s, 'abr-scattering-useScattering', true)).toEqual({ status: 'ok', value: 'published' });
+    expect(await change(s, 'abr-scattering-useScattering', true)).toMatchObject({ status: 'committed', value: 'published' });
     flush();
   }
 
@@ -150,8 +150,8 @@ it('shows a flow still uploading and publishes it with a later edit of another s
 
   const scattered = change(s, 'abr-scattering-scatter', 150);
   upload.ok();
-  expect(await raised).toEqual({ status: 'ok', value: 'superseded' });
-  expect(await scattered).toEqual({ status: 'ok', value: 'published' });
+  expect(await raised).toMatchObject({ status: 'committed', value: 'superseded' });
+  expect(await scattered).toMatchObject({ status: 'committed', value: 'published' });
   flush();
   expect(row(s, 'flow')).toBeCloseTo(45);
   expect(s.tools.brush().flow).toBeCloseTo(0.45);
@@ -171,8 +171,8 @@ it('takes a flow set back to its published value while the raised one uploads', 
 
   const lowered = change(s, 'flow', 35);
   upload.ok();
-  expect(await raised).toEqual({ status: 'ok', value: 'superseded' });
-  expect(await lowered).toEqual({ status: 'ok', value: 'published' });
+  expect(await raised).toMatchObject({ status: 'committed', value: 'superseded' });
+  expect(await lowered).toMatchObject({ status: 'committed', value: 'published' });
   flush();
   expect(s.tools.brush().flow).toBeCloseTo(0.35);
   expect(row(s, 'flow')).toBeCloseTo(35);
@@ -203,7 +203,7 @@ it('keeps a catch-up the board switches while the studio’s smoothing uploads, 
   s.tools.updateBrush({ stroke: { ...s.tools.currentBrush().stroke, catchUp: !before.catchUp } });
   flush();
   upload.ok();
-  expect(await edit).toEqual({ status: 'ok', value: 'published' });
+  expect(await edit).toMatchObject({ status: 'committed', value: 'published' });
   flush();
   expect(s.tools.brush().stroke).toMatchObject({ catchUp: !before.catchUp, mode: 'stabilizer', stabilizer: 6 });
   expect(row(s, 'smoothing')).toBe(6);
@@ -219,7 +219,7 @@ it('reports an edit whose preset was left and chosen again in one turn as overta
     s.tools.selectPreset(softRound, 'brush');
     flush();
     upload[settle]();
-    expect(await edit, settle).toEqual({ status: 'ok', value: 'superseded' });
+    expect(await edit, settle).toMatchObject({ status: 'committed', value: 'superseded' });
     flush();
     expect(s.operatorErrors, settle).not.toHaveBeenCalled();
     expect(s.editor.editError(), settle).toBe('');
@@ -231,7 +231,7 @@ it('reports an edit whose preset was left and chosen again in one turn as overta
 it('writes to the preset chosen in the same turn, not the one reactive reads still show', async () => {
   const s = await start(false);
   s.tools.selectPreset(ribbon, 'brush');
-  expect(await change(s, 'flow', 41)).toEqual({ status: 'ok', value: 'published' });
+  expect(await change(s, 'flow', 41)).toMatchObject({ status: 'committed', value: 'published' });
   flush();
   expect(s.tools.preset()).toBe(ribbon);
   expect(s.tools.brush().engine?.id).toBe('ribbon');
@@ -275,7 +275,7 @@ it('fails a curve the ABR renderer cannot draw, keeping the brush and the docume
   expect(s.tools.currentBrush()).toBe(before.brush);
   expect(s.editor.view()!.text).toBe(before.text);
 
-  expect(await change(s, 'flow', 43)).toEqual({ status: 'ok', value: 'published' });
+  expect(await change(s, 'flow', 43)).toMatchObject({ status: 'committed', value: 'published' });
   flush();
   expect(s.editor.editError()).toBe('');
   expect(s.tools.brush().flow).toBeCloseTo(0.43);
@@ -327,9 +327,9 @@ it('keeps nested texture and dual-brush edits made while an upload is held', asy
   const diameter = change(s, 'abr-dualBrush-diameter', 21);
   upload.ok();
   expect(await Promise.all([depth, dual, diameter])).toEqual([
-    { status: 'ok', value: 'superseded' },
-    { status: 'ok', value: 'superseded' },
-    { status: 'ok', value: 'published' }
+    { status: 'committed', value: 'superseded' , requestId: expect.any(String) },
+    { status: 'committed', value: 'superseded' , requestId: expect.any(String) },
+    { status: 'committed', value: 'published' , requestId: expect.any(String) }
   ]);
   flush();
   expect(drawn(s).texture.depth).toBe(32);
@@ -348,7 +348,7 @@ it('resolves and uploads only the last of a turn’s ABR writes, each echoed, an
     expect(s.editor.latest()!.values.scattering.scatter).toBe(59 + round);
     const results = await Promise.all(edits);
     flush();
-    expect(results.filter((result) => result.status === 'ok' && result.value === 'published')).toHaveLength(1);
+    expect(results.filter((result) => result.status === 'committed' && result.value === 'published')).toHaveLength(1);
     expect(s.engine.putResources.mock.calls.length - uploads).toBe(1);
     expect(row(s, 'abr-scattering-scatter')).toBe(59 + round);
   }
@@ -370,7 +370,7 @@ it('keeps the drawn brush until an ABR edit publishes, and echoes the edit at on
   expect(s.tools.currentBrush().flow).toBe(before);
 
   upload.ok();
-  expect(await edit).toEqual({ status: 'ok', value: 'published' });
+  expect(await edit).toMatchObject({ status: 'committed', value: 'published' });
   flush();
   expect(s.tools.brush().flow).toBeCloseTo(0.43);
 });
@@ -383,7 +383,7 @@ it('publishes a size the board sets back to the published one while the studio�
   await upload.started;
   flush();
   expect(row(s, 'size')).toBe(size + 30);
-  expect(await s.operators.dispatch('brush.setSize', { size })).toMatchObject({ status: 'ok' });
+  expect(await s.operators.dispatch('brush.setSize', { size })).toMatchObject({ status: 'committed' });
   expect(s.editor.latest()!.brush.size).toBe(size);
   // The brush keeps its values, so only the ledger tells the view the board's write is the size's latest.
   flush();
@@ -401,10 +401,10 @@ it('keeps a newer published edit when an older upload is refused afterwards', as
   const upload = hold(s);
   const older = change(s, 'abr-scattering-scatter', 130);
   await upload.started;
-  expect(await change(s, 'abr-scattering-scatter', 160)).toEqual({ status: 'ok', value: 'published' });
+  expect(await change(s, 'abr-scattering-scatter', 160)).toMatchObject({ status: 'committed', value: 'published' });
 
   upload.fail();
-  expect(await older).toEqual({ status: 'ok', value: 'superseded' });
+  expect(await older).toMatchObject({ status: 'committed', value: 'superseded' });
   flush();
   expect(row(s, 'abr-scattering-scatter')).toBe(160);
   expect(drawn(s).scattering.scatter).toBe(160);
@@ -422,9 +422,9 @@ it('drops the fields a failed edit inherited, even when the edit it overtook upl
   await last.started;
 
   last.fail();
-  expect(await scattered).toMatchObject({ status: 'failed' });
+  expect(await scattered).toMatchObject({ status: 'refused', code: 'failed' });
   first.ok();
-  expect(await flowed).toEqual({ status: 'ok', value: 'superseded' });
+  expect(await flowed).toMatchObject({ status: 'committed', value: 'superseded' });
   flush();
   expect(s.operatorErrors).toHaveBeenCalledTimes(1);
   expect(s.tools.currentBrush().flow).toBe(before);
@@ -441,7 +441,7 @@ it('reports an edit of a preset reset while it uploads as overtaken, keeping the
   expect(s.tools.currentBrush().engine).toBeUndefined();
 
   upload.ok();
-  expect(await edit).toEqual({ status: 'ok', value: 'superseded' });
+  expect(await edit).toMatchObject({ status: 'committed', value: 'superseded' });
   flush();
   expect(s.tools.currentBrush().engine).toBeUndefined();
   expect(row(s, 'abr-scattering-useScattering')).toBe(false);
@@ -470,7 +470,7 @@ it('saves no copy and restores nothing when the preset is reset while Save As wa
   const reset = s.tools.currentBrush();
 
   upload.ok();
-  expect(await edit).toEqual({ status: 'ok', value: 'superseded' });
+  expect(await edit).toMatchObject({ status: 'committed', value: 'superseded' });
   expect(await saved).toBe(false);
   flush();
   expect(s.library.presets()).toHaveLength(count);
@@ -500,8 +500,8 @@ it('reopens an ABR edit of a round preset with the brush as last published', asy
   await s.storage.idle();
   const round = (await s.storage.readState()) as { slots: { brush: { nativeDocument: string } } };
   expect(round.slots.brush.nativeDocument).toEqual(expect.any(String));
-  expect(await change(s, 'abr-scattering-useScattering', true)).toEqual({ status: 'ok', value: 'published' });
-  expect(await change(s, 'flow', 43)).toEqual({ status: 'ok', value: 'published' });
+  expect(await change(s, 'abr-scattering-useScattering', true)).toMatchObject({ status: 'committed', value: 'published' });
+  expect(await change(s, 'flow', 43)).toMatchObject({ status: 'committed', value: 'published' });
   const upload = hold(s);
   const sized = s.editor.edit(getBrushSetting('size')!.write(s.editor.latest()!, 60 as never));
   await upload.started;
@@ -883,7 +883,8 @@ it(`matches a reference of last writer wins per field over ${runs} seeded runs o
                   .then((edited) => edited.status)
               : Promise.resolve(change(s, field === 'scatter' ? 'abr-scattering-scatter' : field, value)).then(
                   (dispatched) =>
-                    dispatched.status === 'ok' ? (dispatched.value as BrushEdit['status']) : dispatched.status
+                    dispatched.status === 'committed' ? (dispatched.value as BrushEdit['status']) :
+                      dispatched.status === 'refused' ? dispatched.code : dispatched.status
                 );
           void result.then((status) => {
             edit.actual = status as BrushEdit['status'];
@@ -921,7 +922,7 @@ it(`matches a reference of last writer wins per field over ${runs} seeded runs o
           stats.sameSizes!++;
           const dispatched = s.operators.dispatch('brush.setSize', { size });
           expect(s.tools.currentBrush().size).toBe(size);
-          void Promise.resolve(dispatched).then((outcome) => expect(outcome).toMatchObject({ status: 'ok' }));
+          void Promise.resolve(dispatched).then((outcome) => expect(outcome).toMatchObject({ status: 'committed' }));
           reference.board({ size });
         } else if (roll < 0.87) {
           const next = reference.preset === softRound ? ribbon : softRound;

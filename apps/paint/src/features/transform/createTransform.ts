@@ -169,8 +169,8 @@ export function createTransform(options: {
     reset() {
       change(initialBox);
     },
-    async end() { await finish('end'); },
-    async cancel() { await finish('cancel'); },
+    end: (requestId?: string) => finish('end', requestId),
+    cancel: () => finish('cancel'),
     /** Cancels the transform and returns the engine reply to the operation dispatcher. */
     cancelAndWait: (requestId?: string) => finish('cancel', requestId),
     /**
@@ -197,25 +197,26 @@ export function createTransform(options: {
   };
 
   /** Starts a session over the selection, or the whole active layer; reports why it cannot start. */
-  async function start() {
+  async function start(requestId?: string) {
     if (currentSession() || starting() || !options.canStart()) {
       return;
     }
 
     setStarting(true);
-    const begun = await send({ phase: 'begin' });
+    const begun = await send({ phase: 'begin' }, requestId);
     if (isDisposed(owner)) {
-      return;
+      return begun;
     }
 
     setStarting(false);
     if (begun.isErr()) {
       options.onError(begun.error);
-      return;
+      return begun;
     }
 
     setBox(initialBox);
     setSession({ bounds: (begun.value as { bounds: TransformBounds }).bounds });
+    return begun;
   }
 
   /** Replaces the box: offset, scale and angle about the center of the bounds; the pixels follow. */

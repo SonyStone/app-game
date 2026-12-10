@@ -432,9 +432,9 @@ it('posts shortcut undo and redo in order while the LEGO history buttons are dis
   const undo = pressShortcut('z', { ctrlKey: true });
   const redo = pressShortcut('y', { metaKey: true });
   expect(undo.defaultPrevented && redo.defaultPrevented).toBe(true);
-  expect(wiring.posted.filter(({ type }) => type === 'operation' || type === 'redo')).toEqual([
+  expect(wiring.posted.filter(({ type }) => type === 'operation')).toEqual([
     { type: 'operation', operation: { id: 'history.undo' }, requestId: expect.any(String) },
-    { type: 'redo' }
+    { type: 'operation', operation: { id: 'history.redo' }, requestId: expect.any(String) }
   ]);
 });
 
@@ -445,7 +445,9 @@ it('posts the save shortcut during brush restoration while the File menu is disa
   flush();
   expect(wiring.session!.ready()).toBe(false);
   expect(pressShortcut('s', { ctrlKey: true }).defaultPrevented).toBe(true);
-  expect(wiring.posted).toContainEqual({ type: 'download' });
+  expect(wiring.posted).toContainEqual({
+    type: 'operation', operation: { id: 'file.download' }, requestId: expect.any(String)
+  });
   document.querySelector<HTMLButtonElement>('[data-part-kind="action:file"] button')!.click();
   flush();
   expect(document.querySelector<HTMLButtonElement>('[role="menuitem"][disabled]')).not.toBeNull();
@@ -525,7 +527,7 @@ it('resets zoom and rotation precisely while the LEGO readouts are disabled with
 
   expect(pressShortcut('0', { ctrlKey: true }).defaultPrevented).toBe(true);
   expect(session.operators.dispatch('camera.resetRotation', undefined, { source: 'debug' })).toMatchObject({
-    status: 'ok'
+    status: 'committed'
   });
   flush();
   expect(session.camera.camera()).toMatchObject({ zoom: 1, angle: 0 });
@@ -534,7 +536,7 @@ it('resets zoom and rotation precisely while the LEGO readouts are disabled with
 it.each([
   // A size above the brush's maximum is refused outside the UI too; an opacity under the UI's 1% is not.
   { key: 'size', input: '9999', value: 512, initial: 18, invalid: 0, outsideUI: 6000, outcome: 'disabled', kept: 512 },
-  { key: 'opacity', input: '0', value: 0.01, initial: 0.5, invalid: 1.01, outsideUI: 0, outcome: 'ok', kept: 0 }
+  { key: 'opacity', input: '0', value: 0.01, initial: 0.5, invalid: 1.01, outsideUI: 0, outcome: 'committed', kept: 0 }
 ] as const)('sends LEGO and debug $key edits to the same brush writer', (spec) => {
   const kind = `value:${spec.key}`;
   storeParts([kind]);
@@ -558,20 +560,23 @@ it.each([
   edit(spec.initial);
   flush();
   writer.mockClear();
-  expect(edit(spec.value)).toMatchObject({ status: 'ok' });
+  expect(edit(spec.value)).toMatchObject({ status: 'committed' });
   flush();
   expect(session.brush()[spec.key]).toBe(spec.value);
   expect(writer).toHaveBeenCalledExactlyOnceWith(args(spec.value));
 
-  expect(edit(spec.invalid)).toMatchObject({ status: 'invalid-params' });
+  expect(edit(spec.invalid)).toMatchObject({ status: 'refused', code: 'invalid-params' });
   expect(writer).toHaveBeenCalledTimes(1);
-  expect(edit(spec.outsideUI)).toMatchObject({ status: spec.outcome });
+  const outside = edit(spec.outsideUI);
+  expect(outside).toMatchObject(spec.outcome === 'disabled'
+    ? { status: 'refused', code: 'disabled' }
+    : { status: 'committed' });
   flush();
   expect(session.brush()[spec.key]).toBe(spec.kept);
-  expect(events.map(({ id, source, params, outcome }) => [id, source, params, outcome.status])).toEqual([
-    [id, 'part', args(spec.value), 'ok'],
-    [id, 'debug', args(spec.initial), 'ok'],
-    [id, 'debug', args(spec.value), 'ok'],
+  expect(events.map(({ id, source, params, outcome }) => [id, source, params, outcome.status === 'refused' ? outcome.code : outcome.status])).toEqual([
+    [id, 'part', args(spec.value), 'committed'],
+    [id, 'debug', args(spec.initial), 'committed'],
+    [id, 'debug', args(spec.value), 'committed'],
     [id, 'debug', undefined, 'invalid-params'],
     [id, 'debug', args(spec.outsideUI), spec.outcome]
   ]);
@@ -625,8 +630,8 @@ it('uses the same camera commands for readout presses, zoom shortcuts and debug 
     expect(owner).toHaveBeenCalledTimes(2);
     expect(session.camera.camera()).toEqual(viaPart);
     expect(events.splice(0).map(({ id, source, outcome }) => [id, source, outcome.status])).toEqual([
-      [id, 'part', 'ok'],
-      [id, 'debug', 'ok']
+      [id, 'part', 'committed'],
+      [id, 'debug', 'committed']
     ]);
     return viaPart;
   };
@@ -639,10 +644,10 @@ it('uses the same camera commands for readout presses, zoom shortcuts and debug 
   session.operators.dispatch('camera.toggleMirror', undefined, { source: 'debug' });
   flush();
   expect(session.camera.camera()).toEqual({ ...initial, angle: 0, zoom: 2.5, mirrored: false });
-  expect(events.at(-1)).toMatchObject({ id: 'camera.toggleMirror', source: 'debug', outcome: { status: 'ok' } });
+  expect(events.at(-1)).toMatchObject({ id: 'camera.toggleMirror', source: 'debug', outcome: { status: 'committed' } });
 });
 
-it('returns a disabled outcome when a pending selection blocks layer edits and import', async () => {
+it('returns a modal refusal when a pending selection blocks layer edits and import', async () => {
   mount();
   await readyEngine();
   const session = wiring.session!;
@@ -654,11 +659,11 @@ it('returns a disabled outcome when a pending selection blocks layer edits and i
     ['file.download', undefined]
   ] as const) {
     expect(await session.operators.dispatch(id, params, { source: 'debug' })).toMatchObject({
-      status: 'disabled', message: expect.stringMatching(/selection/i)
+      status: 'refused', code: 'modal', reason: expect.stringMatching(/selection/i)
     });
   }
 
-  expect(wiring.posted.filter(({ type }) => ['layer', 'import', 'download'].includes(type))).toEqual([]);
+  expect(wiring.posted.filter(({ type }) => type === 'operation')).toEqual([]);
   expect(wiring.posted.filter(({ type }) => type === 'edit')).toHaveLength(1);
   expect(session.error()).toBeUndefined();
 });
@@ -668,14 +673,18 @@ it('waits for the import reply and reports the engine failure', async () => {
   await readyEngine();
   const session = wiring.session!;
   const outcome = session.operators.dispatch('file.import', { file: new Blob(['corrupt']) });
-  const command = wiring.posted.findLast(({ type }) => type === 'import');
-  if (command?.type !== 'import' || command.requestId === undefined) {
+  const command = wiring.posted.findLast((entry) => entry.type === 'operation' && entry.operation.id === 'file.import');
+  if (command?.type !== 'operation') {
     throw new Error('Expected an import request');
   }
 
   expect(session.error()).toBeUndefined();
-  wiring.handlers!.message({ type: 'imported', requestId: command.requestId, result: { ok: false, error: 'Corrupt drawing' } });
-  expect(await outcome).toMatchObject({ status: 'failed', message: 'Corrupt drawing' });
+  wiring.handlers!.message({
+    type: 'operated', requestId: command.requestId,
+    result: { ok: true, value: { status: 'rolled-back', reason: 'Corrupt drawing' } }
+  });
+  wiring.handlers!.message({ type: 'error', recoverable: false, message: 'Corrupt drawing' });
+  expect(await outcome).toEqual({ status: 'rolled-back', reason: 'Corrupt drawing', requestId: command.requestId });
   flush();
   expect(session.error()?.message).toBe('Corrupt drawing');
 });
@@ -961,7 +970,7 @@ it('applies a centered Mandala through the LEGO selector and debug with one feat
   session.operators.observe((event) => events.push(event));
   const edit = () => session.operators.dispatch('symmetry.setMode', { mode: 'mandala' }, { source: 'debug' });
   expect(chooser.disabled).toBe(true);
-  expect(edit()).toEqual({ id: 'symmetry.setMode', status: 'disabled' });
+  expect(edit()).toMatchObject({ status: 'refused', code: 'disabled' });
   expect(wiring.posted.filter(({ type }) => type === 'feature')).toHaveLength(0);
 
   await readyEngine();
@@ -969,7 +978,18 @@ it('applies a centered Mandala through the LEGO selector and debug with one feat
   const start = { ...defaultPaintSymmetry(), x: 10, y: 20, segments: 12 };
   session.symmetry.update(start);
   flush();
-  const sent = () => wiring.posted.filter(({ type }) => type === 'feature').length;
+  const sent = () => wiring.posted.filter((command) => command.type === 'feature' ||
+    (command.type === 'operation' && command.operation.id === 'document.configureFeature')).length;
+  const replyFeature = () => {
+    const command = wiring.posted.findLast((entry) => entry.type === 'operation');
+    if (command?.type !== 'operation') {
+      throw new Error('Expected a correlated feature command');
+    }
+
+    wiring.handlers!.message({
+      type: 'operated', requestId: command.requestId, result: { ok: true, value: { status: 'committed' } }
+    });
+  };
   const before = sent();
   chooser.value = 'mandala';
   chooser.dispatchEvent(new Event('change', { bubbles: true }));
@@ -977,18 +997,21 @@ it('applies a centered Mandala through the LEGO selector and debug with one feat
   const viaPart = session.symmetry.symmetry();
   expect(viaPart).toMatchObject({ mode: 'mandala', segments: 10, x: 25, y: -40 });
   expect(sent()).toBe(before + 1);
+  replyFeature();
   expect(document.querySelector('[aria-label="Paint symmetry guide"]')).not.toBeNull();
 
   session.symmetry.update(start);
   flush();
-  expect(edit()).toEqual({ status: 'ok', value: true });
+  const outcome = edit();
+  replyFeature();
+  expect(await outcome).toMatchObject({ status: 'committed' });
   flush();
   expect(session.symmetry.symmetry()).toEqual(viaPart);
   expect(sent()).toBe(before + 3);
   expect(events.map(({ id, source, outcome }) => [id, source, outcome.status])).toEqual([
-    ['symmetry.setMode', 'debug', 'disabled'],
-    ['symmetry.setMode', 'part', 'ok'],
-    ['symmetry.setMode', 'debug', 'ok']
+    ['symmetry.setMode', 'debug', 'refused'],
+    ['symmetry.setMode', 'part', 'committed'],
+    ['symmetry.setMode', 'debug', 'committed']
   ]);
 });
 
@@ -1994,6 +2017,19 @@ function pressShortcut(key: string, options?: KeyboardEventInit) {
   return event;
 }
 
+/** Settles Escape's stroke cancellation when the mocked engine has no active stroke. */
+function replyToEscape() {
+  const command = wiring.posted.findLast((entry) => entry.type === 'operation' && entry.operation.id === 'stroke.cancel');
+  if (command?.type !== 'operation') {
+    throw new Error('Expected a correlated stroke cancel request');
+  }
+
+  wiring.handlers!.message({
+    type: 'operated', requestId: command.requestId,
+    result: { ok: true, value: { status: 'noop', reason: 'There is no stroke to cancel.' } }
+  });
+}
+
 function button(text: string) {
   return [...document.querySelectorAll('button')].find((element) => element.textContent?.trim() === text);
 }
@@ -2805,13 +2841,14 @@ it("cancels a part lifted from the studio's row on the top capsule, without Edit
   expect(dialog.querySelector('[aria-label="Put Flow on the board"]')).not.toBeNull();
 });
 
-it('opens Interface on a Back with nothing open, and lets an Escape with nothing open through', () => {
+it('opens Interface on a Back with nothing open, and lets an Escape with nothing open through', async () => {
   storeParts(['action:undo']);
   mount();
   const dispatched: string[] = [];
   wiring.session!.operators.observe((event) => dispatched.push(event.id));
   pressShortcut('Escape');
-  expect(dispatched).toEqual(['session.cancel']);
+  replyToEscape();
+  await vi.waitFor(() => expect(dispatched).toEqual(['session.cancel']));
   expect(optionsSheet()).toBeNull();
 
   pressBack();
@@ -2902,7 +2939,7 @@ it('closes the popup as Options or the ABR viewer opens', () => {
   }
 });
 
-it('keeps the closed ABR viewer mounted, and unmounts it when its failure card is closed', () => {
+it('keeps the closed ABR viewer mounted, and unmounts it when its failure card is closed', async () => {
   storeParts(['action:undo']);
   mount();
   const viewer = () => document.querySelector<HTMLDialogElement>('dialog[aria-label="ABR brush editor"]');
@@ -2934,7 +2971,8 @@ it('keeps the closed ABR viewer mounted, and unmounts it when its failure card i
   const dispatched: string[] = [];
   wiring.session!.operators.observe((event) => dispatched.push(event.id));
   pressShortcut('Escape');
-  expect(dispatched).toEqual(['session.cancel']);
+  replyToEscape();
+  await vi.waitFor(() => expect(dispatched).toEqual(['session.cancel']));
   wiring.services!.operators.dispatch('studio.openAbrViewer');
   flush();
   expect(viewer()?.open).toBe(true);

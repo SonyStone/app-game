@@ -61,32 +61,32 @@ it('rejects unknown ids, invalid zod params, and disabled operators without invo
     return created;
   });
 
-  expect(dispatcher.dispatch('missing.op')).toEqual({ status: 'unknown-operator', id: 'missing.op' });
+  expect(dispatcher.dispatch('missing.op')).toMatchObject({
+    status: 'refused', code: 'unknown-operator' });
   expect(dispatcher.dispatch('brush.scale', { factor: -1 })).toMatchObject({
-    status: 'invalid-params',
-    id: 'brush.scale'
+    status: 'refused', code: 'invalid-params'
   });
   expect(dispatcher.dispatch('history.undo', { extra: true })).toMatchObject({
-    status: 'invalid-params',
-    id: 'history.undo'
+    status: 'refused', code: 'invalid-params'
   });
   expect(dispatcher.canRun('brush.scale', { factor: 2 })).toBe(false);
-  expect(dispatcher.dispatch('brush.scale', { factor: 2 })).toEqual({ status: 'disabled', id: 'brush.scale' });
+  expect(dispatcher.dispatch('brush.scale', { factor: 2 })).toMatchObject({
+    status: 'refused', code: 'disabled' });
 
   setAllowed(true);
   flush();
   expect(dispatcher.canRun('brush.scale', { factor: 2 })).toBe(true);
   expect(dispatcher.canRun('brush.scale', { factor: 0 })).toBe(false);
-  expect(dispatcher.dispatch('brush.scale', { factor: 2 }, { source: 'debug' })).toEqual({ status: 'ok', value: 4 });
+  expect(dispatcher.dispatch('brush.scale', { factor: 2 }, { source: 'debug' })).toMatchObject({ status: 'committed', value: 4 });
 
   expect(run).toHaveBeenCalledExactlyOnceWith(2);
   expect(onError).not.toHaveBeenCalled();
-  expect(events.map((event) => [event.id, event.outcome.status, event.source])).toEqual([
+  expect(events.map((event) => [event.id, event.outcome.status === 'refused' ? event.outcome.code : event.outcome.status, event.source])).toEqual([
     ['missing.op', 'unknown-operator', undefined],
     ['brush.scale', 'invalid-params', undefined],
     ['history.undo', 'invalid-params', undefined],
     ['brush.scale', 'disabled', undefined],
-    ['brush.scale', 'ok', 'debug']
+    ['brush.scale', 'committed', 'debug']
   ]);
 });
 
@@ -125,25 +125,24 @@ it('reports sync throws and async rejections through onError and returns failed 
     return created;
   });
 
-  expect(dispatcher.dispatch('sync.boom', undefined, { source: 'part' })).toEqual({
-    status: 'failed',
-    id: 'sync.boom',
-    message: 'sync exploded'
+  expect(dispatcher.dispatch('sync.boom', undefined, { source: 'part' })).toMatchObject({
+    status: 'refused', code: 'failed', reason: 'sync exploded'
   });
   expect(onError).toHaveBeenCalledTimes(1);
 
   const asyncFailed = await dispatcher.dispatch('async.boom', undefined, { source: 'part' });
-  expect(asyncFailed).toEqual({ status: 'failed', id: 'async.boom', message: 'async exploded' });
+  expect(asyncFailed).toMatchObject({
+    status: 'refused', code: 'failed', reason: 'async exploded' });
   expect(onError).toHaveBeenCalledTimes(2);
 
   const asyncOk = await dispatcher.dispatch('async.ok', undefined, { source: 'debug' });
-  expect(asyncOk).toEqual({ status: 'ok', value: 42 });
+  expect(asyncOk).toMatchObject({ status: 'committed', value: 42 });
   expect(onError).toHaveBeenCalledTimes(2);
 
-  expect(events.map((event) => [event.id, event.outcome.status, event.source])).toEqual([
+  expect(events.map((event) => [event.id, event.outcome.status === 'refused' ? event.outcome.code : event.outcome.status, event.source])).toEqual([
     ['sync.boom', 'failed', 'part'],
     ['async.boom', 'failed', 'part'],
-    ['async.ok', 'ok', 'debug']
+    ['async.ok', 'committed', 'debug']
   ]);
 });
 
@@ -164,13 +163,16 @@ it('tracks list() reactively and removes host-registered operators when the host
     return { dispatcher, descriptors };
   });
 
-  expect(descriptors()).toEqual([
+  expect(descriptors()).toMatchObject([
     {
       id: 'file.download',
       label: 'Save drawing',
       category: 'file',
       description: 'Downloads a .paint file.',
-      enabled: false
+      enabled: false,
+      scope: 'session',
+      modal: 'view',
+      params: { not: {} }
     }
   ]);
 
@@ -195,7 +197,7 @@ it('tracks list() reactively and removes host-registered operators when the host
 
   expect(descriptors().map((item) => item.id)).toEqual(['file.download', 'studio.openOptions']);
   expect(dispatcher.has('studio.openOptions')).toBe(true);
-  expect(dispatcher.dispatch('studio.openOptions')).toEqual({ status: 'ok', value: 'opened' });
+  expect(dispatcher.dispatch('studio.openOptions')).toMatchObject({ status: 'committed', value: 'opened' });
 
   // Duplicate registrations fail atomically without modifying the registry.
   expect(() =>
@@ -210,9 +212,8 @@ it('tracks list() reactively and removes host-registered operators when the host
   flush();
   expect(descriptors().map((item) => item.id)).toEqual(['file.download']);
   expect(dispatcher.has('studio.openOptions')).toBe(false);
-  expect(dispatcher.dispatch('studio.openOptions')).toEqual({
-    status: 'unknown-operator',
-    id: 'studio.openOptions'
+  expect(dispatcher.dispatch('studio.openOptions')).toMatchObject({
+    status: 'refused', code: 'unknown-operator'
   });
 });
 
@@ -242,7 +243,7 @@ it('isolates throwing observers and traces only validated params for sync and as
     }
   };
   for (const id of ['sync', 'async']) {
-    expect(await dispatcher.dispatch(id, params)).toEqual({ status: 'ok', value: 2 });
+    expect(await dispatcher.dispatch(id, params)).toMatchObject({ status: 'committed', value: 2 });
   }
 
   expect(broken).toHaveBeenCalledTimes(2);
@@ -286,20 +287,20 @@ it('returns failed outcomes for throwing validators, throwing preconditions and 
     return dispatcher;
   });
 
-  expect(dispatcher.dispatch('validation', 'valid')).toEqual({
-    status: 'failed', id: 'validation', message: 'refinement threw'
+  expect(dispatcher.dispatch('validation', 'valid')).toMatchObject({
+    status: 'refused', code: 'failed', reason: 'refinement threw'
   });
-  expect(dispatcher.dispatch('precondition')).toEqual({
-    status: 'failed', id: 'precondition', message: 'precondition threw'
+  expect(dispatcher.dispatch('precondition')).toMatchObject({
+    status: 'refused', code: 'failed', reason: 'precondition threw'
   });
-  expect(await dispatcher.dispatch('foreign')).toEqual({
-    status: 'failed', id: 'foreign', message: 'foreign rejection'
+  expect(await dispatcher.dispatch('foreign')).toMatchObject({
+    status: 'refused', code: 'failed', reason: 'foreign rejection'
   });
   expect(onError).toHaveBeenCalledTimes(3);
-  expect(observe.mock.calls.map(([event]) => event.outcome.status)).toEqual(['failed', 'failed', 'failed']);
+  expect(observe.mock.calls.map(([event]) => event.outcome)).toMatchObject(Array.from({ length: 3 }, () => ({ status: 'refused', code: 'failed' })));
 });
 
-it('checks and runs duplicate, delete and merge down against the requested layer', () => {
+it('checks and runs duplicate, delete and merge down against the requested layer', async () => {
   const { services: { operators }, setLayerState, spies } = owned(createTestServices);
   const doc = createDocument();
   const bottom = doc.state().activeId;
@@ -311,9 +312,9 @@ it('checks and runs duplicate, delete and merge down against the requested layer
 
   expect(operators.canRun('layer.mergeDown')).toBe(false);
   expect(operators.canRun('layer.mergeDown', { id: top })).toBe(true);
-  expect(operators.dispatch('layer.mergeDown', { id: top })).toMatchObject({ status: 'ok' });
+  expect(await operators.dispatch('layer.mergeDown', { id: top })).toMatchObject({ status: 'committed' });
   expect(spies.layerAction).toHaveBeenLastCalledWith({ type: 'merge-down', id: top });
-  expect(operators.dispatch('layer.duplicate', { id: 'missing' })).toMatchObject({ status: 'disabled' });
+  expect(operators.dispatch('layer.duplicate', { id: 'missing' })).toMatchObject({ status: 'refused', code: 'disabled' });
 
   doc.changeLayer({ type: 'group', ids: [bottom, top] });
   const folder = doc.state().activeId;
@@ -322,8 +323,8 @@ it('checks and runs duplicate, delete and merge down against the requested layer
   flush();
 
   expect(operators.canRun('layer.delete', { id: folder })).toBe(false);
-  expect(operators.dispatch('layer.delete', { id: folder })).toMatchObject({ status: 'disabled' });
-  expect(operators.dispatch('layer.delete', { id: bottom })).toMatchObject({ status: 'ok' });
+  expect(operators.dispatch('layer.delete', { id: folder })).toMatchObject({ status: 'refused', code: 'disabled' });
+  expect(await operators.dispatch('layer.delete', { id: bottom })).toMatchObject({ status: 'committed' });
   expect(spies.layerAction).toHaveBeenLastCalledWith({ type: 'delete', id: bottom });
 });
 
@@ -359,10 +360,10 @@ it('dispatches the registered operator with source "part" when a LEGO action par
   await vi.waitFor(() => expect(observed).toHaveLength(5));
   expect(observed.map((event) => [event.id, event.source, event.outcome.status])).toEqual(expect.arrayContaining([
     ['history.undo', 'part', 'committed'],
-    ['quickShape.toggle', 'part', 'ok'],
-    ['studio.openOptions', 'part', 'ok'],
-    ['window.toggle', 'part', 'ok'],
-    ['layer.add', 'part', 'ok']
+    ['quickShape.toggle', 'part', 'committed'],
+    ['studio.openOptions', 'part', 'committed'],
+    ['window.toggle', 'part', 'committed'],
+    ['layer.add', 'part', 'committed']
   ]));
 });
 
@@ -384,7 +385,11 @@ it('maps every LEGO action/layer part kind and every Paint shortcut to registere
 
   // Every keymap shortcut must target a registered session operator.
   for (const binding of paintKeymap) {
-    expect(registry.has(binding.operator), `Shortcut operator "${binding.operator}" must be registered`).toBe(true);
+    const operation = registry.get(binding.operator);
+    expect(operation, `Shortcut operator "${binding.operator}" must be registered`).toBeDefined();
+    expect(operation?.params.safeParse(binding.params).success, binding.operator).toBe(true);
+    expect(operation?.scope, binding.operator).toBeDefined();
+    expect(operation?.modal, binding.operator).toBeDefined();
   }
 
   /** Explicit operator mapping for every LEGO action:* and layer:* part kind. */

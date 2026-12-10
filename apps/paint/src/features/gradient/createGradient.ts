@@ -1,4 +1,5 @@
 import type { Point } from '@app-game/paint-core/camera';
+import type { OperationSettlement } from '@app-game/paint-core/operations/document';
 import type { PaintCommand } from '@app-game/paint-core/protocol';
 import { createSignal } from 'solid-js';
 import { createStoredSettings } from '../../shared/createStoredSettings';
@@ -23,6 +24,7 @@ export function createGradient(options: {
   /** Whether a gradient can be drawn now: the engine accepts edits and no stroke or selection edit runs. */
   canDraw: () => boolean;
   send: (command: Extract<PaintCommand, { type: 'edit' }>) => void;
+  runEdit?: (command: Extract<PaintCommand, { type: 'edit' }>, requestId: string) => Promise<OperationSettlement>;
 }) {
   const { settings, current: currentSettings, update } = createStoredSettings<GradientSettings>(entry);
   const [drag, setDrag] = createSignal<{ start: Point; end: Point }>();
@@ -43,14 +45,13 @@ export function createGradient(options: {
      * Fills the whole selection with the foreground color at full opacity, in the gradient's mixing, as one undo step.
      * Does nothing without a selection or while drawing is not possible.
      */
-    fillSelection() {
+    fillSelection(requestId?: string) {
       if (!options.selected() || !options.canDraw()) {
         return;
       }
 
       const color = options.colors().foreground;
-      options.send(
-        gradientEdit.command({
+      const edit = gradientEdit.command({
           start: { x: 0, y: 0 },
           end: { x: 1, y: 0 },
           kind: 'linear',
@@ -62,8 +63,12 @@ export function createGradient(options: {
           opacity: 1,
           mixing: currentSettings().mixing,
           area: options.area()
-        })
-      );
+      });
+      if (requestId !== undefined && options.runEdit) {
+        return options.runEdit(edit, requestId);
+      }
+
+      options.send(edit);
     },
     canvasAction: {
       enabled: (event: Pick<PointerEvent, 'altKey' | 'pointerType'>) =>

@@ -1228,7 +1228,7 @@ async function executeAction(host: LegoDebugHost, action: LegoUiAction): Promise
 
       if (action.editing) {
         const outcome = await host.session.operators.dispatch('studio.editLayout', undefined, { source: 'debug' });
-        if (outcome.status !== 'ok') {
+        if (outcome.status !== 'committed') {
           return fail('precondition_failed', `Could not enter edit mode (${outcome.status}).`);
         }
       } else {
@@ -1301,7 +1301,7 @@ async function openOverlayAction(
 
       if (target === 'interface') {
         const outcome = await host.session.operators.dispatch('studio.openOptions', undefined, { source: 'debug' });
-        if (outcome.status !== 'ok') {
+        if (outcome.status !== 'committed') {
           return fail('precondition_failed', `Could not open Options catalog (${outcome.status}).`);
         }
       } else {
@@ -1320,7 +1320,7 @@ async function openOverlayAction(
               { source: 'debug' }
             )
           : await host.session.operators.dispatch('studio.openBrushEditor', undefined, { source: 'debug' });
-      if (outcome.status !== 'ok') {
+      if (outcome.status !== 'committed') {
         return fail('precondition_failed', `Could not open Brush studio (${outcome.status}).`);
       }
 
@@ -1329,7 +1329,7 @@ async function openOverlayAction(
 
     case 'abrViewer': {
       const outcome = await host.session.operators.dispatch('studio.openAbrViewer', undefined, { source: 'debug' });
-      if (outcome.status !== 'ok') {
+      if (outcome.status !== 'committed') {
         return fail('precondition_failed', `Could not open ABR viewer (${outcome.status}).`);
       }
 
@@ -1338,7 +1338,7 @@ async function openOverlayAction(
 
     case 'editLayout': {
       const outcome = await host.session.operators.dispatch('studio.editLayout', undefined, { source: 'debug' });
-      if (outcome.status !== 'ok') {
+      if (outcome.status !== 'committed') {
         return fail('precondition_failed', `Could not enter edit mode (${outcome.status}).`);
       }
 
@@ -2186,7 +2186,7 @@ async function switchWorkspaceAction(
     { id: action.workspaceId },
     { source: 'debug' }
   );
-  if (outcome.status !== 'ok') {
+  if (outcome.status !== 'committed') {
     return fail('precondition_failed', `Could not switch workspace (${outcome.status}).`);
   }
 

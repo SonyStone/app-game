@@ -1,4 +1,5 @@
 import { screenToWorld, type Point, type ViewSize } from '@app-game/paint-core/camera';
+import { placeImageEdit } from '@app-game/paint-core/composition/placeImageEdit';
 import type { Accessor } from 'solid-js';
 import type { PaintError } from '../../shared/errors';
 import type { createBrushTools } from '../brush';
@@ -6,7 +7,7 @@ import type { createPaintCamera } from '../camera';
 import { createDrawingFolder } from '../drawing-folder';
 import type { PaintEngine } from '../engine';
 import { createFrames, frameRegion } from '../frames';
-import { createImagePlacement, createLayerFilter } from '../layers';
+import { createLayerFilter } from '../layers';
 import { createLiveBroadcast, liveRelayUrl } from '../live';
 import type { Selection } from '../selection';
 import { createSymmetry } from '../symmetry';
@@ -28,8 +29,8 @@ export function createDocumentFeatures(options: {
   cursor: Accessor<Point | undefined>;
   selection: Pick<Selection, 'busy' | 'summary'>;
   tools: Pick<ReturnType<typeof createBrushTools>, 'brush'>;
-  canStartEdit: () => boolean;
   edit: EditGate['edit'];
+  runEdit: EditGate['runEdit'];
   onError: (error: PaintError) => void;
 }) {
   const { engine, camera, size, cursor, selection, tools, edit } = options;
@@ -69,20 +70,6 @@ export function createDocumentFeatures(options: {
     camera: camera.camera
   });
 
-  const images = createImagePlacement({
-    canPlace: options.canStartEdit,
-    view: () => {
-      const view = size();
-      const current = camera.current();
-      // Leave a margin, so an image larger than the view does not touch its edges.
-      return {
-        center: screenToWorld({ x: view.width / 2, y: view.height / 2 }, current, view),
-        fit: { width: (view.width * 0.9) / current.zoom, height: (view.height * 0.9) / current.zoom }
-      };
-    },
-    send: edit
-  });
-
   const live = createLiveBroadcast({
     url: liveRelayUrl(location, import.meta.env.DEV),
     list: engine.liveList,
@@ -104,10 +91,22 @@ export function createDocumentFeatures(options: {
     drawingFolder,
     frames,
     layerFilter,
-    images,
+    placeImage,
     live,
     canUpdateSymmetry
   };
+
+  /** Places an image as a named layer centered in the view, with a margin around large images. */
+  function placeImage(file: File, requestId: string) {
+    const name = file.name.replace(/\.[^.]+$/, '') || 'Image';
+    const view = size();
+    const current = camera.current();
+    return options.runEdit(placeImageEdit.command({
+      file, name,
+      center: screenToWorld({ x: view.width / 2, y: view.height / 2 }, current, view),
+      fit: { width: (view.width * 0.9) / current.zoom, height: (view.height * 0.9) / current.zoom }
+    }), requestId);
+  }
 }
 
 /** The view's axis-aligned bounding box in document pixels, for tools that cover the viewport (fill, gradient, selection). */
