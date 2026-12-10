@@ -2,8 +2,7 @@ import type { RenderGraphSnapshot } from '../../gpu/renderGraph';
 import type { replayPaintIntents } from '../../intentLog/replay';
 import type { EditReceipt } from '../../protocol';
 import type { RuntimeClock } from '../context';
-import type { PaintRuntimeMiddleware } from '../middleware';
-import type { RuntimeState } from '../runtimeState';
+import type { MiddlewareHost, PaintRuntimeMiddleware } from '../middleware';
 import type { EditTransaction } from '../transactions';
 import { createCaptureMiddleware } from './captureIntents';
 import { createDebugService } from './probes';
@@ -19,7 +18,7 @@ export function createDiagnosticMiddleware(
     runReplay?: typeof replayPaintIntents;
   }
 ): PaintRuntimeMiddleware {
-  let host: RuntimeState;
+  let host: MiddlewareHost;
   let probes: ReturnType<typeof createDebugService>;
   let hashes: ReturnType<typeof createReceiptHashes> | undefined;
   let renderGraphArmed = false;
@@ -43,7 +42,6 @@ export function createDiagnosticMiddleware(
         replaySignal: replay?.signal, legacyHash: legacy, intents: recording?.probe
       });
       recording?.connect(host, probes);
-      playback?.connect(host);
     },
     admit(input, next) {
       if (input.command.type === 'init') {

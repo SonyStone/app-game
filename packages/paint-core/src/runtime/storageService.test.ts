@@ -7,6 +7,7 @@ import { createIntentClock } from '../intentLog/clock';
 import { systemClock } from './context';
 import * as storage from './storageService';
 import { publishCommit } from './drawingState';
+import { requireStore, saveStatus } from './runtimeState';
 import type { BrushSession } from '../composition/contracts';
 
 afterEach(() => {
@@ -31,15 +32,15 @@ it('debounces checkpoints and keeps edits made during a write unsaved until the 
 
     await vi.advanceTimersByTimeAsync(1);
     expect(save).toHaveBeenCalledTimes(1);
-    expect(storage.saveStatus(runtime)).toBe('saving');
+    expect(saveStatus(runtime)).toBe('saving');
 
     document.changeLayer({ type: 'add' });
     transactions.start('layer').complete('committed');
     publishCommit(runtime);
     finishFirstWrite();
     await vi.advanceTimersByTimeAsync(0);
-    expect(storage.saveStatus(runtime)).toBe('unsaved');
-    expect((await storage.requireStore(runtime).load())?.nodes).toHaveLength(3);
+    expect(saveStatus(runtime)).toBe('unsaved');
+    expect((await requireStore(runtime).load())?.nodes).toHaveLength(3);
     expect(milestones.filter(({ milestone }) => milestone === 'durable')).toMatchObject([
       { opId: 1, savedRevision: 2, saveVersion: 2 },
       { opId: 2, savedRevision: 2, saveVersion: 2 }
@@ -47,8 +48,8 @@ it('debounces checkpoints and keeps edits made during a write unsaved until the 
 
     await vi.advanceTimersByTimeAsync(300);
     expect(save).toHaveBeenCalledTimes(2);
-    expect(storage.saveStatus(runtime)).toBe('saved');
-    expect((await storage.requireStore(runtime).load())?.nodes).toHaveLength(4);
+    expect(saveStatus(runtime)).toBe('saved');
+    expect((await requireStore(runtime).load())?.nodes).toHaveLength(4);
     expect(milestones.at(-1)).toMatchObject({ milestone: 'durable', opId: 3, savedRevision: 3, saveVersion: 3 });
   } finally {
     finishFirstWrite();
@@ -66,7 +67,7 @@ it('reports a failed checkpoint and certifies durability only after a successful
     save.mockReset().mockRejectedValueOnce(new Error('disk full')).mockResolvedValueOnce(undefined);
 
     await expect(storage.save(runtime)).rejects.toThrow('disk full');
-    expect(storage.saveStatus(runtime)).toBe('unsaved');
+    expect(saveStatus(runtime)).toBe('unsaved');
     expect(milestones.at(-1)).toMatchObject({
       milestone: 'durability-skipped', reason: 'failed', requestId: 'edit', savedRevision: 1, saveVersion: 1
     });
@@ -88,13 +89,13 @@ it('reschedules the dirty checkpoint after an import has finished', async () => 
     storage.beginImport(runtime);
     await vi.advanceTimersByTimeAsync(300);
     expect(save).not.toHaveBeenCalled();
-    expect(storage.saveStatus(runtime)).toBe('unsaved');
+    expect(saveStatus(runtime)).toBe('unsaved');
 
     storage.endImport(runtime);
     finishFirstWrite();
     await vi.advanceTimersByTimeAsync(300);
     expect(save).toHaveBeenCalledTimes(1);
-    expect(storage.saveStatus(runtime)).toBe('saved');
+    expect(saveStatus(runtime)).toBe('saved');
   } finally {
     finishFirstWrite();
     await dispose();

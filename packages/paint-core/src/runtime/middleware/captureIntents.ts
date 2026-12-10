@@ -3,15 +3,14 @@ import { createIntentCapture, isIntentProbe } from '../../intentLog/capture';
 import type { replayPaintIntents } from '../../intentLog/replay';
 import type { Command, RuntimeClock } from '../context';
 import { snapshot } from '../drawingState';
-import type { PaintRuntimeMiddleware, RuntimeInput } from '../middleware';
-import type { RuntimeState } from '../runtimeState';
-import { requireStore } from '../storageService';
+import type { MiddlewareHost, PaintRuntimeMiddleware, RuntimeInput } from '../middleware';
+import { requireStore } from '../runtimeState';
 import type { StrokeHooks } from '../strokeService';
 import type { createDebugService } from './probes';
 
 /** Records one live connection and runs replay probes on a separate runtime. */
 export function createCaptureMiddleware(clock: RuntimeClock, runReplay: typeof replayPaintIntents, wire: boolean) {
-  let host: RuntimeState;
+  let host: MiddlewareHost;
   let debug: ReturnType<typeof createDebugService>;
   let capture: ReturnType<typeof createIntentCapture> | undefined;
   let stopped: typeof capture;
@@ -56,7 +55,7 @@ export function createCaptureMiddleware(clock: RuntimeClock, runReplay: typeof r
     admit,
     dispatch,
     stroke,
-    connect(runtime: RuntimeState, probes: ReturnType<typeof createDebugService>) {
+    connect(runtime: MiddlewareHost, probes: ReturnType<typeof createDebugService>) {
       host = runtime;
       debug = probes;
     },

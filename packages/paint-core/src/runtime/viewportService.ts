@@ -8,10 +8,10 @@ import type { GpuError } from '@app-game/solid-gpu/errors';
 import type { Command } from './context';
 import { attach as attachEdit, dropStalePreview, shownLayers } from './editService';
 import { attach as attachSelection, framePresented } from './selectionService';
-import { requireStore, saveStatus, viewChanged, writeInitialCheckpoint } from './storageService';
-import { frameTiming, paintProgress, stopIdle } from './strokeService';
 import { reportedFeatures } from './drawingState';
-import type { PrimarySubmission, RuntimeState } from './runtimeState';
+import { requireStore, saveStatus, type PrimarySubmission, type RuntimeState } from './runtimeState';
+import type { RuntimeInitialState } from './middleware';
+import type { PhaseEffects } from './phaseWork';
 
 /** Hooks at renderer creation, loss, and pass-timing configuration. */
 export type ViewportHooks = {
@@ -25,6 +25,7 @@ export type ViewportHooks = {
   configureGraph?: () => ((snapshot: RenderGraphSnapshot) => void) | undefined;
 };
 
+/** Sets startup canvas and diagnostics at ingress, before any immediate controls from the same turn. */
 export function initialize(runtime: RuntimeState, command: Command<'init'>) {
   const viewState = runtime.view;
   viewState.diagnostics = command.diagnostics ?? false;
@@ -32,6 +33,16 @@ export function initialize(runtime: RuntimeState, command: Command<'init'>) {
   viewState.canvas = command.canvas;
   viewState.size = command.size;
   viewState.dpr = command.dpr;
+}
+
+/** Restores the baseline camera and recorded view controls before renderer startup. */
+export function restoreView({ view }: RuntimeState, camera: RuntimeInitialState['camera'], controls?: NonNullable<RuntimeInitialState['controls']>['viewport']) {
+  view.camera = camera;
+  if (controls) {
+    view.pixelView = { smooth: controls.pixelView.smooth, grid: controls.pixelView.grid };
+    view.maskOverlay = controls.maskOverlay;
+    view.maskPaint = controls.maskPaint;
+  }
 }
 
 /** A running renderer takes view updates immediately, even while the command queue is busy. */
@@ -45,6 +56,7 @@ export function immediateView(runtime: RuntimeState, command: Command<'view'>) {
   return true;
 }
 
+/** Applies navigation and dirties the frame, also debouncing camera persistence when the camera changed. */
 export function view(runtime: RuntimeState, command: Command<'view'>) {
   const viewState = runtime.view;
   const { camera: next } = command;
@@ -54,32 +66,31 @@ export function view(runtime: RuntimeState, command: Command<'view'>) {
   viewState.camera = next;
   viewState.size = command.size;
   viewState.dpr = command.dpr;
-  if (moved) {
-    viewChanged(runtime);
-  }
-
-  scheduleDraw(runtime);
+  runtime.emit({ frameDirty: true, viewChanged: moved ? true : undefined });
 }
 
+/** Toggles the active mask overlay and reports the control immediately. */
 export function setMaskOverlay(runtime: RuntimeState, command: Command<'mask-overlay'>) {
   const viewState = runtime.view;
   viewState.maskOverlay = command.enabled;
-  status(runtime);
-  scheduleDraw(runtime);
+  runtime.emit({ statusChanged: true, frameDirty: true });
 }
 
+/** Changes the goal captured by the next mask stroke and reports it immediately. */
 export function setMaskPaint(runtime: RuntimeState, command: Command<'mask-paint'>) {
   const viewState = runtime.view;
   viewState.maskPaint = command.paint;
   status(runtime);
 }
 
+/** Replaces the watched document rectangles and publishes their layer membership. */
 export function watchRegions(runtime: RuntimeState, command: Command<'watch-regions'>) {
   const viewState = runtime.view;
   viewState.watched = { regions: command.regions, revision: -1, layers: {} };
   status(runtime);
 }
 
+/** Controls whether completed GPU fences post frame timing events. */
 export function setDiagnostics(runtime: RuntimeState, command: Command<'diagnostics'>) {
   const viewState = runtime.view;
   viewState.diagnostics = command.enabled;
@@ -128,6 +139,7 @@ function configurePassTiming(runtime: RuntimeState) {
   );
 }
 
+/** Changes tile diagnostics and resets the throttle for the next telemetry snapshot. */
 export function setDebug(runtime: RuntimeState, command: Command<'debug'>) {
   const viewState = runtime.view;
   viewState.debug = command.enabled;
@@ -135,24 +147,13 @@ export function setDebug(runtime: RuntimeState, command: Command<'debug'>) {
   status(runtime);
 }
 
+/** Applies pixel sampling and grid controls to the renderer and invalidates the frame. */
 export function setPixelView(runtime: RuntimeState, command: Command<'pixel-view'>) {
   const viewState = runtime.view;
   const frameState = runtime.frame;
   viewState.pixelView = { smooth: command.smooth, grid: command.grid };
   frameState.renderer?.setPixelView(viewState.pixelView);
   scheduleDraw(runtime);
-}
-
-export async function recover(runtime: RuntimeState) {
-  const { post, transactions } = runtime;
-  const frameState = runtime.frame;
-  await transactions.interrupt('recover');
-  if (await startRenderer(runtime)) {
-    await draw(runtime);
-    if (!frameState.lost) {
-      post({ type: 'ready' });
-    }
-  }
 }
 
 /** Serializes reactive attachment with input/GPU work. Removing a target releases only its view resources. */
@@ -172,20 +173,18 @@ export function applyTarget(runtime: RuntimeState, id: string, target: CanvasTar
   ) {
     throw new Error('A canvas cannot be attached to two targets.');
   }
+  let moved = false;
   if (id === 'main') {
     if (viewState.canvas && viewState.canvas !== target?.canvas) {
       frameState.renderer?.releaseTarget(viewState.canvas);
     }
     viewState.primaryAttached = !!target;
     if (target) {
-      const moved = JSON.stringify(viewState.camera) !== JSON.stringify(target.camera);
+      moved = JSON.stringify(viewState.camera) !== JSON.stringify(target.camera);
       viewState.canvas = target.canvas;
       viewState.camera = target.camera;
       viewState.size = target.size;
       viewState.dpr = target.dpr;
-      if (moved && runtime.save.tileStore) {
-        viewChanged(runtime);
-      }
     }
   } else {
     const previous = viewState.targets.get(id);
@@ -198,11 +197,30 @@ export function applyTarget(runtime: RuntimeState, id: string, target: CanvasTar
       viewState.targets.delete(id);
     }
   }
-  scheduleDraw(runtime);
+  runtime.emit({ frameDirty: true, viewChanged: moved && runtime.save.tileStore ? true : undefined });
 }
 
-/** Has the renderer composite as the document blends, and redraw when that changed. */
-export function syncBlending(runtime: RuntimeState) {
+/** Applies viewport changes and publishes state before persistence clocks or document observers run. */
+export function applyCompositionEffects(runtime: RuntimeState, effects: PhaseEffects) {
+  if (effects.blendingChanged) {
+    syncBlending(runtime);
+  }
+  if (effects.camera !== undefined) {
+    runtime.view.camera = effects.camera;
+  }
+  if (effects.maskOverlay !== undefined) {
+    runtime.view.maskOverlay = effects.maskOverlay;
+  }
+  if (effects.statusChanged) {
+    status(runtime);
+  }
+  if (effects.frameDirty) {
+    markFrameDirty(runtime);
+  }
+}
+
+/** Applies the blending mode before a commit's status event, preserving its early redraw registration. */
+function syncBlending(runtime: RuntimeState) {
   const { document } = runtime;
   const frameState = runtime.frame;
   const viewState = runtime.view;
@@ -213,6 +231,7 @@ export function syncBlending(runtime: RuntimeState) {
   }
 }
 
+/** Presents the primary frame before secondary targets and enforces the two-frame stroke limit. */
 export async function draw(runtime: RuntimeState, exact = false) {
   const { clock, document, failure, lifetime, post } = runtime;
   const frameState = runtime.frame;
@@ -273,7 +292,13 @@ export async function draw(runtime: RuntimeState, exact = false) {
   }
 
   const waitStart = clock.now();
-  const timing = frameTiming(runtime, frameState.renderMs);
+  const timing = {
+    processedInputTime: runtime.stroke.processedInputTime,
+    receivedInputTime: runtime.batch.receivedInputTime,
+    oldestInputTime: frameState.oldestInputTime,
+    renderMs: frameState.renderMs
+  };
+  frameState.oldestInputTime = undefined;
   const completion = attempt(async () => {
     await (primaryOnly && primary?.fence ? primary.fence : frameRenderer.submitted());
     if (viewState.diagnostics && lifetime.active && frameState.rendererEpoch === epoch && frameState.renderer === frameRenderer) {
@@ -290,25 +315,31 @@ export async function draw(runtime: RuntimeState, exact = false) {
       throw result.error;
     }
   }
-  runtime.stroke.presentedAt = clock.now();
+  frameState.presentedAt = clock.now();
   if (!exact) {
     framePresented(runtime, frameState.renderer, frameState.lost);
   }
 }
 
-export function scheduleDraw(runtime: RuntimeState) {
-  const { clock, enqueue, lifetime } = runtime;
-  const frameState = runtime.frame;
-  if (!lifetime.active) {
+function scheduleDraw(runtime: RuntimeState) {
+  markFrameDirty(runtime);
+  armRedraw(runtime);
+}
+
+/** Invalidates composition in the current tick. The queue will coalesce changes into one frame. */
+function markFrameDirty({ frame, lifetime }: RuntimeState) {
+  if (lifetime.active) {
+    frame.redraw = true;
+  }
+}
+
+/** Arms the render clock after persistence has kept its original timer registration point. */
+export function armRedraw({ clock, enqueue, frame, lifetime }: RuntimeState) {
+  if (!lifetime.active || !frame.redraw || frame.renderTimer !== undefined) {
     return;
   }
 
-  frameState.redraw = true;
-  if (frameState.renderTimer !== undefined) {
-    return;
-  }
-
-  frameState.renderTimer = clock.setTimeout(() => enqueue({ kind: 'redraw' }), 0);
+  frame.renderTimer = clock.setTimeout(() => enqueue({ kind: 'redraw' }), 0);
 }
 
 /** Drains the dirty frame and rearms its timer if a newer view arrived during submission. */
@@ -332,10 +363,13 @@ export function flushDraw(runtime: RuntimeState) {
   return draw(runtime);
 }
 
-/** Extends hover warmup immediately, even when a frame is waiting in the queue. */
+/**
+ * Extends hover warmup immediately, even when a frame is waiting in the queue. Mobile GPUs such as the
+ * MovinkPad's Adreno clock down after about 200 ms idle. Keeping frames in flight avoids a slow first dab.
+ */
 export function warmGpu(runtime: RuntimeState) {
   const { clock, frame } = runtime;
-  frame.warmUntil = clock.now() + 400;
+  frame.warmUntil = clock.now() + warmWindowMs;
   if (!frame.warming) {
     frame.warming = true;
     warmDue(runtime);
@@ -351,7 +385,7 @@ export async function warmFrame(runtime: RuntimeState) {
       await draw(runtime);
     }
   } finally {
-    frame.warmTimer = clock.setTimeout(() => warmDue(runtime), 16);
+    frame.warmTimer = clock.setTimeout(() => warmDue(runtime), warmIntervalMs);
   }
 }
 
@@ -373,8 +407,13 @@ export function stopFrames({ clock, frame, view }: RuntimeState) {
   view.telemetryPending = false;
 }
 
-export async function startRenderer(runtime: RuntimeState) {
-  const { document, enqueue, failure, lifetime, modules } = runtime;
+/** Creates a new renderer epoch, prepares its overview and fences the initial checkpoint before reporting readiness. */
+export async function startRenderer(runtime: RuntimeState, boundaries: {
+  paintProgress: () => Promise<void>;
+  beforeLossReport: () => void;
+  checkpointPrepared: () => Promise<void>;
+}) {
+  const { document, failure, lifetime, modules } = runtime;
   const frameState = runtime.frame;
   const lifecycle = runtime.transactions.lifecycle;
   const viewState = runtime.view;
@@ -392,7 +431,7 @@ export async function startRenderer(runtime: RuntimeState) {
       virtualTexture: true,
       ...(hooks?.captureFrames?.() ? { debugBridge: true } : {}),
       onRefine: () => scheduleDraw(runtime),
-      onPaintProgress: () => paintProgress(runtime),
+      onPaintProgress: boundaries.paintProgress,
       shouldNotifyPresent: (target) => frameState.primarySubmission?.canvas === target && !frameState.lost && epoch === frameState.rendererEpoch,
       onPresent(target) {
         const submission = frameState.primarySubmission;
@@ -421,7 +460,7 @@ export async function startRenderer(runtime: RuntimeState) {
     }
     await frameState.renderer.prepareOverview(document.layers);
     if (!epochFailed) {
-      await writeInitialCheckpoint(runtime);
+      await boundaries.checkpointPrepared();
     }
     return !epochFailed;
   } catch (error) {
@@ -443,9 +482,7 @@ export async function startRenderer(runtime: RuntimeState) {
     epochFailed = true;
     frameState.lost = true;
     lifecycle?.noPresentation('device-lost');
-    stopIdle(runtime);
-    // Cancel after the current paint command returns, so it can release the stroke safely.
-    enqueue({ kind: 'gpu-loss' });
+    boundaries.beforeLossReport();
     const code = error?.code ?? 'lost';
     failure(
       new Error(`${rendererFailureMessage(code, message)} Your completed strokes are preserved. Restore the renderer to continue.`),
@@ -475,6 +512,7 @@ function primaryPresented({ frame, transactions }: RuntimeState, submission: Pri
   }
 }
 
+/** Samples the current layer or primary presentation, waiting for an exact frame when requested. */
 export async function pickColor(runtime: RuntimeState, command: Command<'pick-color'>) {
   const { document, post, transactions } = runtime;
   const viewState = runtime.view;
@@ -513,6 +551,7 @@ export async function pickColor(runtime: RuntimeState, command: Command<'pick-co
   });
 }
 
+/** Publishes a state snapshot before a dependent reply or secondary target submission. */
 export function status(runtime: RuntimeState) {
   const { document, post, transactions } = runtime;
   const viewState = runtime.view;
@@ -602,6 +641,9 @@ function postTelemetry(runtime: RuntimeState) {
     residentTiles: stats?.residentTiles ?? 0
   });
 }
+
+const warmWindowMs = 400;
+const warmIntervalMs = 16;
 
 /** Names the failure class so a validation bug is not reported to the user as a disconnected device. */
 function rendererFailureMessage(code: GpuError['code'], message: string) {

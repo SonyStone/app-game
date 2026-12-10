@@ -5,15 +5,18 @@ import type { Layer } from '../document';
 import type { DocumentRect } from '../layersInView';
 import { readPaintFile, writePaintFile } from '../paintFile';
 import { isPsdFile, psdExportLayers, readPsdFile, writePsdFile } from '../psdFile';
-import { decodeDocument } from '../storage';
+import { emptySelection } from '../selectionMask';
+import { decodeDocument, type restoreDocument } from '../storage';
 import type { Command } from './context';
 import type { EditTransaction } from './transactions';
-import { replaceDrawing, snapshot } from './drawingState';
-import { withoutPreview } from './editService';
-import { beginImport, endImport, requireStore, stage } from './storageService';
-import { draw } from './viewportService';
-import type { RuntimeState } from './runtimeState';
+import { publishCommit, replaceDocument, reportedFeatures, snapshot } from './drawingState';
+import { reset, withoutPreview } from './editService';
+import { dirtyDocumentLayers } from './receiptDocument';
+import { changeSelection } from './selectionService';
+import { beginImport, endImport, liveTiles, stage } from './storageService';
+import { requireStore, type RuntimeState } from './runtimeState';
 
+/** Exports the committed drawing in Paint's portable format after settling the current interaction. */
 export async function download(runtime: RuntimeState, command: Command<'download'>) {
   const { post, transactions } = runtime;
   await transactions.interrupt('download');
@@ -25,6 +28,7 @@ export async function download(runtime: RuntimeState, command: Command<'download
   });
 }
 
+/** Exports a document rectangle or an exact primary frame with transient previews hidden. */
 export async function png(runtime: RuntimeState, command: Command<'png'>) {
   const { document, post, transactions } = runtime;
   if (!runtime.view.primaryAttached) {
@@ -43,7 +47,7 @@ export async function png(runtime: RuntimeState, command: Command<'png'>) {
       return;
     }
 
-    await draw(runtime, true);
+    await runtime.drawInline('exact-export');
     post({
       type: 'download',
       blob: await presentedPng(runtime.frame.renderer!, runtime.view.canvas!),
@@ -53,6 +57,7 @@ export async function png(runtime: RuntimeState, command: Command<'png'>) {
   });
 }
 
+/** Exports the committed document and its PSD identity after settling the current interaction. */
 export async function psd(runtime: RuntimeState, command: Command<'psd'>) {
   const { document, post, transactions } = runtime;
   await transactions.interrupt('psd');
@@ -120,6 +125,7 @@ export async function psd(runtime: RuntimeState, command: Command<'psd'>) {
   });
 }
 
+/** Stages an imported drawing and replies with its settlement when the command carries a request ID. */
 export async function open(runtime: RuntimeState, command: Command<'import'>, throwFailure = false) {
   const { post, transactions } = runtime;
   const result = await attempt(() => transactions.run('import', (op) => importDrawing(runtime, command, op), command.requestId));
@@ -153,6 +159,63 @@ export async function importDrawing(runtime: RuntimeState, command: Command<'imp
   } finally {
     endImport(runtime);
   }
+}
+
+/** Opens, links or unlinks a folder within the command's document and storage fences. */
+export async function folder(runtime: RuntimeState, command: Command<'folder'>, requestId?: string) {
+  const { transactions } = runtime;
+  if (command.action === 'open') {
+    await transactions.run('import', async (op) => {
+      const folder = requireFolder(runtime);
+      beginImport(runtime);
+      try {
+        await replaceDrawing(runtime, await folder.open(command.directory), op);
+      } finally {
+        endImport(runtime);
+      }
+    }, requestId);
+    runtime.emit({ frameDirty: true });
+    return false; // The replacement transaction reports whether it committed.
+  }
+
+  const folder = requireFolder(runtime);
+  let updated: boolean;
+  if (command.action === 'save') {
+    await folder.save(command.directory);
+    publishCommit(runtime);
+    updated = true;
+  } else if (command.action === 'unlink') {
+    updated = await folder.unlink(() => liveTiles(runtime));
+  } else {
+    updated = await folder.access();
+  }
+
+  runtime.emit({ frameDirty: true });
+  return updated;
+}
+
+function requireFolder(runtime: RuntimeState) {
+  const folder = requireStore(runtime).folder;
+  if (!folder) {
+    throw new Error('This storage cannot keep drawings in folders.');
+  }
+  return folder;
+}
+
+/** Installs a fully staged drawing and publishes its commit before preparing renderer-derived data. */
+async function replaceDrawing(runtime: RuntimeState, next: ReturnType<typeof restoreDocument>, op: EditTransaction) {
+  const { document, emit, frame, post, transactions, view } = runtime;
+  await transactions.interrupt('replace-drawing');
+  changeSelection(runtime, emptySelection);
+  const before = document.nodes;
+  replaceDocument(runtime, next);
+  op.complete('committed', dirtyDocumentLayers(before, document.nodes, [], true));
+  emit({ blendingChanged: true, camera: next.camera });
+  reset(runtime);
+  publishCommit(runtime);
+  frame.renderer?.reset();
+  await frame.renderer?.prepareOverview(document.layers);
+  post({ type: 'restored', camera: view.camera, features: reportedFeatures(runtime) });
 }
 
 /** Renders a document rectangle at 100% into its own target and encodes it as a PNG. */

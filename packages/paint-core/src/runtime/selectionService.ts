@@ -6,10 +6,18 @@ import { emptySelection, summarizeSelection, translateSelection, type SelectionM
 import type { Command } from './context';
 import { paintTarget } from './paintTarget';
 import type { EditTransaction } from './transactions';
-import { pauseCollect, requireStore, scheduleCollect, stage } from './storageService';
+import { pauseCollect, scheduleCollect, stage } from './storageService';
 import { publishCommit } from './drawingState';
-import { scheduleDraw } from './viewportService';
-import type { RuntimeState } from './runtimeState';
+import type { RuntimeInitialState } from './middleware';
+import { requireStore, type RuntimeState } from './runtimeState';
+
+/** Restores recorded selection controls before attaching the renderer. */
+export function restoreControls({ selection }: RuntimeState, controls: NonNullable<RuntimeInitialState['controls']>['selection']) {
+  selection.selection = controls.selection;
+  selection.clipboard = controls.clipboard;
+  selection.selectionPreview = controls.selectionPreview;
+  selection.selectionAnimate = controls.selectionAnimate;
+}
 
 /** Applies the current selection and gesture preview to a newly started renderer. */
 export function attach(runtime: RuntimeState, renderer: PaintRenderer | undefined) {
@@ -18,13 +26,14 @@ export function attach(runtime: RuntimeState, renderer: PaintRenderer | undefine
   renderer?.previewSelection(selectionState.selectionPreview);
 }
 
+/** Updates transient selection controls at ingress and invalidates the selection frame. */
 export function setView(runtime: RuntimeState, command: Command<'selection-view'>) {
   const selectionState = runtime.selection;
   selectionState.selectionAnimate = command.animate;
   selectionState.selectionPreview = command.preview;
   attach(runtime, runtime.frame.renderer);
   stopAnimation(runtime);
-  scheduleDraw(runtime);
+  runtime.emit({ frameDirty: true });
 }
 
 /** Schedules the next outline frame only after a successful non-exact draw. */
@@ -33,10 +42,11 @@ export function framePresented(runtime: RuntimeState, renderer: PaintRenderer | 
   const selectionState = runtime.selection;
   stopAnimation(runtime);
   if (renderer?.showsSelection() && selectionState.selectionAnimate && !lost) {
-    selectionState.selectionTimer = clock.setTimeout(() => runtime.enqueue({ kind: 'selection-frame' }), 33);
+    selectionState.selectionTimer = clock.setTimeout(() => runtime.runClock({ kind: 'selection-frame' }), 33);
   }
 }
 
+/** Cancels the scheduled outline frame before a new selection or renderer takes over. */
 export function stopAnimation(runtime: RuntimeState) {
   const { clock } = runtime;
   const selectionState = runtime.selection;
@@ -50,9 +60,10 @@ export function changeSelection(runtime: RuntimeState, next: SelectionMask) {
   selectionState.selection = next;
   runtime.frame.renderer?.setSelection(selectionState.selection, selectionState.selectionAnimate);
   post({ type: 'selection', selection: summarizeSelection(selectionState.selection), hasClipboard: !!selectionState.clipboard });
-  scheduleDraw(runtime);
+  runtime.emit({ frameDirty: true });
 }
 
+/** Runs a clipboard or pixel selection command against its recorded document revision. */
 export function edit(runtime: RuntimeState, command: Command<'selection'>, requestId?: string, policy?: MutationPolicy) {
   const { transactions } = runtime;
   return transactions.run('selection', (op) => editPixels(runtime, command, op, policy), requestId);

@@ -5,10 +5,7 @@ import { waitForIntentWork } from '../../intentLog/clock';
 import { checkPixelPoint, deviceHalfRounding, inspectPixel } from '../../pixelProvenance';
 import { documentHash } from '../../tileHash';
 import type { Command, RuntimeClock } from '../context';
-import { shownLayers } from '../editService';
-import type { RuntimeState } from '../runtimeState';
-import { clearScheduledSave, save, saveView, startWrite } from '../storageService';
-import { flushDraw, status } from '../viewportService';
+import type { MiddlewareHost } from '../middleware';
 
 type DebugDependencies = {
   /** Tracks writes after their initiating command returns, including a timed-out settle. */
@@ -20,10 +17,10 @@ type DebugDependencies = {
 
 /** Coordinates opt-in probes on the same ordered queue as the document commands. */
 export function createDebugService(
-  runtime: RuntimeState,
+  host: MiddlewareHost,
   { writes, intents, replaySignal, legacyHash }: DebugDependencies
 ) {
-  const { document, post, failure, transactions, clock, frame, save: saves, view, stroke, selection } = runtime;
+  const { document, post, failure, transactions, clock, frame, save: saves, view, stroke, selection } = host;
   let enabled = false;
   let injectSettledCheckpointFailure: (() => void) | undefined;
   let reportGpuFault: (() => void) | undefined;
@@ -77,24 +74,21 @@ export function createDebugService(
 
         await settleDebugFrame(progress, wait);
         progress('observers');
-        await wait(Promise.all([...runtime.observers.values()].map((observer) => observer.whenIdle?.())), 'document observers');
+        await wait(host.whenObserversIdle(), 'document observers');
         await settleDebugFrame(progress, wait);
         if (probe.persisted) {
           progress('checkpoint');
           await wait(writes.idle(), 'in-flight storage writes');
           if (saves.viewTimer !== undefined) {
-            await wait(startWrite(runtime, saveView(runtime)), 'the camera save');
+            await wait(host.saveView(), 'the camera save');
           }
 
           if (!saves.saved || injectSettledCheckpointFailure) {
-            clearScheduledSave(runtime);
-            if (injectSettledCheckpointFailure) {
-              injectSettledCheckpointFailure();
+            const injectFailure = injectSettledCheckpointFailure;
+            const checkpoint = host.saveCheckpoint(injectFailure && (() => {
+              injectFailure();
               injectSettledCheckpointFailure = undefined;
-              saves.saved = false;
-            }
-
-            const checkpoint = save(runtime).catch((error: unknown) => {
+            })).catch((error: unknown) => {
               failure(error, false, undefined, true);
               throw error;
             });
@@ -107,7 +101,7 @@ export function createDebugService(
         }
 
         await wait(transactions.whenReceiptsReady(), 'edit receipts');
-        status(runtime);
+        host.publishStatus();
         return { kind: probe.kind, drawing: false, pendingSaves: saves.pendingSaves };
       }
       case 'document-hash':
@@ -139,7 +133,7 @@ export function createDebugService(
         }
 
         const { width, height, data } = await wait(
-          renderer.readDebugPresented(shownLayers(runtime), view.camera, view.size, view.dpr, probe.rect),
+          renderer.readDebugPresented(host.shownLayers(), view.camera, view.size, view.dpr, probe.rect),
           'the presented pixels'
         );
         return { kind: probe.kind, pixels: pixelReadout({ x: probe.rect?.x ?? 0, y: probe.rect?.y ?? 0, width, height }, 4, data) };
@@ -156,7 +150,7 @@ export function createDebugService(
         }
 
         const { width, height, data, frame: debugFrame } = await wait(
-          renderer.readDebugComposed(shownLayers(runtime), view.camera, view.size, view.dpr, probe.rect),
+          renderer.readDebugComposed(host.shownLayers(), view.camera, view.size, view.dpr, probe.rect),
           'the composed pixels'
         );
         return {
@@ -250,7 +244,7 @@ export function createDebugService(
     do {
       progress('draw');
       if (frame.redraw) {
-        await wait(flushDraw(runtime), 'the frame draw');
+        await wait(host.flushFrame(), 'the frame draw');
       }
 
       progress('overview');

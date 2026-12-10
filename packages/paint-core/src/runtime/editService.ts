@@ -13,11 +13,10 @@ import { unpackTile, type TileData } from '../tilePixels';
 import type { Command } from './context';
 import { dirtyDocumentLayers } from './receiptDocument';
 import type { EditTransaction } from './transactions';
-import { loadTile, requireStore, stage } from './storageService';
+import { loadTile, stage } from './storageService';
 import { publishCommit } from './drawingState';
-import { draw, scheduleDraw, status, syncBlending } from './viewportService';
 import { changeSelection } from './selectionService';
-import type { RuntimeState } from './runtimeState';
+import { requireStore, type RuntimeState } from './runtimeState';
 
 /** Reattaches floating pixels after renderer recovery. */
 export function attach(runtime: RuntimeState, renderer: PaintRenderer) {
@@ -44,6 +43,7 @@ export function dropStalePreview(runtime: RuntimeState) {
   }
 }
 
+/** Runs a registered edit, posting its requested reply after preview acceptance or commit publication. */
 export async function edit(runtime: RuntimeState, command: Command<'edit'>) {
   const { post, transactions } = runtime;
   const result = await attempt(() =>
@@ -62,6 +62,7 @@ export async function edit(runtime: RuntimeState, command: Command<'edit'>) {
   }
 }
 
+/** Applies the interactive undo or redo policy before restoring history. */
 export async function undoRedo(runtime: RuntimeState, command: Command<'undo' | 'redo'>) {
   const { transactions } = runtime;
   const modal = modalEditPolicy(commandModalOperation(command.type), new Set([transactions.modal]));
@@ -77,6 +78,7 @@ export async function undoRedo(runtime: RuntimeState, command: Command<'undo' | 
   await changeHistory(runtime, command.type);
 }
 
+/** Restores a history step after the caller has decided how to handle the active preview. */
 export function changeHistory(runtime: RuntimeState, type: 'undo' | 'redo', requestId?: string, policy?: MutationPolicy) {
   const { transactions } = runtime;
   return transactions.run('history', (op) => restoreHistory(runtime, type, op, policy), requestId);
@@ -111,6 +113,7 @@ async function restoreHistory(runtime: RuntimeState, type: 'undo' | 'redo', op: 
   return { status: 'committed' };
 }
 
+/** Pins a new local-undo source without interrupting a preview when the source is unchanged. */
 export function setHistorySource(runtime: RuntimeState, command: Command<'history-source'>, requestId?: string, policy?: MutationPolicy) {
   const { document, transactions } = runtime;
   return transactions.run('history', async (op) => {
@@ -129,10 +132,11 @@ export function setHistorySource(runtime: RuntimeState, command: Command<'histor
     }
 
     op.complete('committed');
-    status(runtime);
+    runtime.emit({ statusChanged: true });
   }, requestId);
 }
 
+/** Updates the blending mode and applies it before publishing the new document state. */
 export function setBlending(runtime: RuntimeState, command: Command<'blending'>, requestId?: string, policy?: MutationPolicy) {
   const { document, transactions } = runtime;
   return transactions.run('edit', async (op) => {
@@ -150,11 +154,12 @@ export function setBlending(runtime: RuntimeState, command: Command<'blending'>,
     }
 
     op.complete('committed');
-    syncBlending(runtime);
+    runtime.emit({ blendingChanged: true });
     publishCommit(runtime);
   }, requestId);
 }
 
+/** Applies the layer action and settles any preview it invalidates before publishing the layer commit. */
 export function changeLayer(runtime: RuntimeState, command: Command<'layer'>, requestId?: string, policy?: MutationPolicy) {
   const { transactions } = runtime;
   return transactions.run('layer', (op) => applyLayerAction(runtime, command, op, policy), requestId);
@@ -207,7 +212,7 @@ async function applyLayerAction(
 
   // A new mask is painted at once, with its red overlay.
   if (action.type === 'add-mask') {
-    runtime.view.maskOverlay = true;
+    runtime.emit({ maskOverlay: true });
   }
   // Selection changes no pixels or composition, but may change the mask the overlay shows. Other actions
   // recomposite; only a deleted layer's resident tiles are released, and every other layer's GPU cache
@@ -259,7 +264,7 @@ function checkLayerAction(runtime: RuntimeState, action: Command<'layer'>['actio
  */
 function skipUnchanged(runtime: RuntimeState, op: EditTransaction) {
   op.skip();
-  status(runtime);
+  runtime.emit({ statusChanged: true });
 }
 
 /** Runs a module edit and returns its reply and surviving preview ID. */
@@ -302,7 +307,7 @@ async function runEdit(runtime: RuntimeState, command: Command<'edit'>, op: Edit
     if (hold) {
       runtime.frame.renderer?.holdPresented();
     }
-    scheduleDraw(runtime);
+    runtime.emit({ frameDirty: true });
   };
   let reverted: readonly TileChange[] = [];
   let editState = edits.editStates.get(edit.id);
@@ -325,7 +330,7 @@ async function runEdit(runtime: RuntimeState, command: Command<'edit'>, op: Edit
           show(pixels) {
             edits.floating = { ...pixels };
             runtime.frame.renderer?.setFloating(edits.floating);
-            scheduleDraw(runtime);
+            runtime.emit({ frameDirty: true });
           },
           move(matrix, interpolation, warp) {
             if (!edits.floating) {
@@ -333,12 +338,12 @@ async function runEdit(runtime: RuntimeState, command: Command<'edit'>, op: Edit
             }
             edits.floating = { ...edits.floating, matrix, interpolation, warp };
             runtime.frame.renderer?.moveFloating(matrix, interpolation, warp);
-            scheduleDraw(runtime);
+            runtime.emit({ frameDirty: true });
           },
           async clear() {
             // The frame kept on screen until the result has loaded shows the latest move.
             if (edits.floating && runtime.frame.redraw) {
-              await draw(runtime);
+              await runtime.drawInline('preview-acceptance');
             }
             clearFloating = true;
           }
@@ -358,7 +363,7 @@ async function runEdit(runtime: RuntimeState, command: Command<'edit'>, op: Edit
               ...[...previous].filter(([id]) => !next.has(id))
             ].map(([, tile]) => previewChange(tile));
             runtime.frame.renderer?.restore(changed, document.layers);
-            scheduleDraw(runtime);
+            runtime.emit({ frameDirty: true });
           },
           clear() {
             clearPreview = true;
@@ -443,7 +448,7 @@ async function runEdit(runtime: RuntimeState, command: Command<'edit'>, op: Edit
     if (committed) {
       await runtime.frame.renderer.prepareOverview(document.layers);
     } else if (previewed.length) {
-      scheduleDraw(runtime);
+      runtime.emit({ frameDirty: true });
     }
 
     // After `restore`, which drops held frames: the presented frame stays until the result has loaded.
@@ -513,7 +518,7 @@ function rollbackPreview(runtime: RuntimeState, owner: string, reason?: EditInte
   if (edits.floating) {
     edits.floating = undefined;
     runtime.frame.renderer?.setFloating(undefined);
-    scheduleDraw(runtime);
+    runtime.emit({ frameDirty: true });
   }
 
   dropPreview(runtime);
@@ -580,7 +585,7 @@ function dropPreview(runtime: RuntimeState) {
   const tiles = [...edits.tilePreview.tiles.values()].map(previewChange);
   edits.tilePreview = undefined;
   runtime.frame.renderer?.restore(tiles, document.layers);
-  scheduleDraw(runtime);
+  runtime.emit({ frameDirty: true });
 }
 
 /** Runs an export with the document's own tiles in place of the edit preview, which shows again afterwards. */
@@ -598,7 +603,7 @@ export async function withoutPreview(runtime: RuntimeState, action: () => Promis
   } finally {
     edits.previewHidden = false;
     runtime.frame.renderer?.restore(tiles, document.layers);
-    scheduleDraw(runtime);
+    runtime.emit({ frameDirty: true });
   }
 }
 

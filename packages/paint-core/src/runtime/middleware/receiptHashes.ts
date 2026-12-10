@@ -1,10 +1,10 @@
 import { planes, type DocumentNode } from '../../document';
 import { documentHash } from '../../tileHash';
-import type { RuntimeState } from '../runtimeState';
+import type { MiddlewareHost } from '../middleware';
 
 /** Captures hash input before the next command can mutate its tile maps. Version 1 matches legacy replay probes. */
 export function createReceiptHashes(
-  { document, save, lifetime, clock }: Pick<RuntimeState, 'document' | 'save' | 'lifetime' | 'clock'>,
+  { document, save, lifetime, clock }: Pick<MiddlewareHost, 'document' | 'save' | 'lifetime' | 'clock'>,
   version: 1 | 2 = 2
 ) {
   let enabled = false;
