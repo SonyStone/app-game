@@ -7,6 +7,7 @@ import { BoardSelectionOverlay, DiscardCapsule, EditBar } from './boardView/Boar
 import { BoardPanel } from './boardView/BoardPanel';
 import { createBoardInteraction } from './boardView/createBoardInteraction';
 import { DragGhost } from './boardView/DragGhost';
+import { registerSemanticNode, semanticBoardId, semanticOverlayId } from './debug/semanticTree';
 import { FaceBoardContext } from './GpuFace';
 import type { FileCommandSet } from './FileMenu';
 import type { createKits } from './kits';
@@ -102,6 +103,9 @@ export function BoardView(props: {
   });
   const viewState = () => (!measured() ? 'unmeasured' : settled() ? undefined : 'settling');
 
+  let boardLayerElement: HTMLDivElement | undefined;
+  let selectionBarElement: HTMLElement | undefined;
+
   const openLooksPopup = () => {
     const id = interaction.sizable()?.part.id;
     const scope = paintDebugEnabled ? interaction.debug?.layer() : undefined;
@@ -116,6 +120,35 @@ export function BoardView(props: {
 
     return false;
   };
+
+  if (paintDebugEnabled) {
+    registerSemanticNode({
+      id: semanticBoardId,
+      nodeKind: 'board',
+      role: 'region',
+      name: () => 'Tool board',
+      element: () => boardLayerElement,
+      fallbackRect: () => {
+        const view = interaction.view();
+        return { left: view.left, top: view.top, width: view.width, height: view.height };
+      },
+      meta: () => ({
+        editing: props.editing,
+        carrying: interaction.lifted()?.carried === true,
+        openPanel: props.openPanel ?? null
+      }),
+      actions: {
+        enterEdit: () => props.onEnterEdit(),
+        exitEdit: () => props.onExitEdit(),
+        openCatalog: (target?: CatalogTarget) => props.onOpenCatalog(target ?? 'parts'),
+        closeCatalog: () => props.onCloseCatalog(),
+        openPanel: (owner: string | undefined) => props.onOpenPanel(owner)
+      }
+    });
+  }
+
+  const showSelectionBar = () =>
+    props.editing && !interaction.band() && Boolean(interaction.boardSelectionRect()) && !interaction.drag();
 
   // Handed out once the board has settled, not while it renders: the host keeps the controls in a signal.
   onSettled(() => {
@@ -153,8 +186,13 @@ export function BoardView(props: {
   return (
     <>
       <div
-        ref={interaction.setLayer}
+        ref={(element) => {
+          boardLayerElement = element;
+          interaction.setLayer(element);
+        }}
         class={styles.board}
+        role="region"
+        aria-label="Tool board"
         data-view={viewState()}
         data-editing={props.editing ? '' : undefined}
         data-carrying={interaction.lifted()?.carried ? '' : undefined}
@@ -187,6 +225,7 @@ export function BoardView(props: {
               onResizePointerDown={interaction.startResize}
               onToggleOpen={interaction.togglePanel}
               onPopup={props.onPopup}
+              presets={props.session.tools.library.presets}
             />
           )}
         </For>
@@ -208,31 +247,128 @@ export function BoardView(props: {
             onKeep={interaction.keepSelected}
             onToggleDock={interaction.toggleDockSelected}
             onLooks={openLooksPopup}
+            selectionBarRef={(element) => {
+              selectionBarElement = element;
+            }}
           />
         </Show>
+
+        {paintDebugEnabled && (
+          <Show when={showSelectionBar()}>
+            {(_shown) => {
+              registerSemanticNode({
+                id: semanticOverlayId('selectionBar'),
+                nodeKind: 'overlay',
+                role: 'toolbar',
+                name: () => 'Selected parts',
+                element: () => selectionBarElement,
+                zTier: () => 6,
+                meta: () => ({
+                  overlay: 'selectionBar',
+                  kind: 'bar',
+                  selectedIds: [...interaction.selection()],
+                  looks: interaction.canChooseLooks(),
+                  dock: interaction.dockAction() ?? null,
+                  kept: interaction.flashKit() !== undefined
+                }),
+                ready: () => selectionBarElement !== undefined,
+                actions: {
+                  openLooks: openLooksPopup,
+                  putAway: interaction.putAwaySelected,
+                  duplicate: interaction.duplicateSelected,
+                  keep: interaction.keepSelected,
+                  toggleDock: interaction.toggleDockSelected
+                }
+              });
+              return null;
+            }}
+          </Show>
+        )}
       </div>
 
       <Show when={props.editing && props.catalog === undefined && !interaction.drag() && interaction.editBarPos()}>
-        {(pos) => (
-          <EditBar
-            ref={interaction.setEditBar}
-            pos={pos()}
-            onGripPointerDown={interaction.dragEditBar}
-            onOpenParts={() => props.onOpenCatalog('parts')}
-            onDone={() => props.onExitEdit()}
-          />
-        )}
+        {(pos) => {
+          let editBarElement: HTMLElement | undefined;
+          if (paintDebugEnabled) {
+            registerSemanticNode({
+              id: semanticOverlayId('editBar'),
+              nodeKind: 'overlay',
+              role: 'toolbar',
+              name: () => 'Edit layout',
+              element: () => editBarElement,
+              fallbackRect: () => {
+                const origin = interaction.overlay();
+                const currentPos = pos();
+                const size = interaction.debug?.editBarSize();
+                return size
+                  ? { left: origin.x + currentPos.x, top: origin.y + currentPos.y, width: size.width, height: size.height }
+                  : null;
+              },
+              zTier: () => 930,
+              meta: () => {
+                const currentPos = pos();
+                return {
+                  overlay: 'editBar',
+                  kind: 'bar',
+                  pos: { x: currentPos.x, y: currentPos.y }
+                };
+              },
+              ready: () => editBarElement !== undefined,
+              actions: {
+                openParts: () => props.onOpenCatalog('parts'),
+                onDone: () => props.onExitEdit(),
+                close: () => props.onExitEdit()
+              }
+            });
+          }
+
+          return (
+            <EditBar
+              ref={(element) => {
+                editBarElement = element;
+                interaction.setEditBar(element);
+              }}
+              pos={pos()}
+              onGripPointerDown={interaction.dragEditBar}
+              onOpenParts={() => props.onOpenCatalog('parts')}
+              onDone={() => props.onExitEdit()}
+            />
+          );
+        }}
       </Show>
 
       <Show when={discardDrag()}>
         {(current) => {
+          let discardElement: HTMLElement | undefined;
           const fromBox = () => {
             const active = current();
             return active.type === 'part' && active.fromBox;
           };
+          if (paintDebugEnabled) {
+            registerSemanticNode({
+              id: semanticOverlayId('discardCapsule'),
+              nodeKind: 'overlay',
+              role: 'status',
+              name: () => (fromBox() ? 'Drop to cancel' : 'Drop to put away'),
+              element: () => discardElement,
+              zTier: () => 955,
+              meta: () => ({
+                overlay: 'discardCapsule',
+                kind: 'bar',
+                fromBox: fromBox(),
+                over: interaction.isPointOverDiscard(current().point)
+              }),
+              ready: () => discardElement !== undefined,
+              actions: {}
+            });
+          }
+
           return (
             <DiscardCapsule
-              ref={interaction.setDiscardZone}
+              ref={(element) => {
+                discardElement = element;
+                interaction.setDiscardZone(element);
+              }}
               fromBox={fromBox()}
               over={interaction.isPointOverDiscard(current().point)}
             />
@@ -274,22 +410,59 @@ export function BoardView(props: {
       </RegionBoundary>
 
       <Show when={props.editing && interaction.spawn()}>
-        {(open) => (
-          <RegionBoundary name="The part menu" onClose={interaction.closeSpawnMenu}>
-            <SpawnMenu
-              at={{ x: open().at.x - interaction.overlay().x, y: open().at.y - interaction.overlay().y }}
-              pressedAt={open().at}
-              held={open().held}
-              view={props.session.host.size()}
-              hidden={interaction.lifted()?.carried === true}
-              presets={props.session.tools.library.presets}
-              kits={props.kits}
-              onLift={(event, kind) => interaction.startNewPart(event, kind, open().at)}
-              onLiftKit={(event, kit) => interaction.startKitDrag(event, kit, open().at)}
-              onClose={interaction.closeSpawnMenu}
-            />
-          </RegionBoundary>
-        )}
+        {(open) => {
+          let spawnElement: HTMLElement | undefined;
+          if (paintDebugEnabled) {
+            registerSemanticNode({
+              id: semanticOverlayId('spawnMenu'),
+              nodeKind: 'overlay',
+              role: 'dialog',
+              name: () => 'Add part',
+              element: () => spawnElement,
+              fallbackRect: () => {
+                const at = open().at;
+                return {
+                  left: at.x - spawnRingFallbackRadius,
+                  top: at.y - spawnRingFallbackRadius,
+                  width: spawnRingFallbackRadius * 2,
+                  height: spawnRingFallbackRadius * 2
+                };
+              },
+              zTier: () => 940,
+              meta: () => ({
+                overlay: 'spawnMenu',
+                kind: 'menu',
+                at: { x: open().at.x, y: open().at.y },
+                hidden: interaction.lifted()?.carried === true,
+                held: open().held !== undefined
+              }),
+              ready: () => spawnElement !== undefined,
+              actions: {
+                close: interaction.closeSpawnMenu
+              }
+            });
+          }
+
+          return (
+            <RegionBoundary name="The part menu" onClose={interaction.closeSpawnMenu}>
+              <SpawnMenu
+                ref={(element) => {
+                  spawnElement = element;
+                }}
+                at={{ x: open().at.x - interaction.overlay().x, y: open().at.y - interaction.overlay().y }}
+                pressedAt={open().at}
+                held={open().held}
+                view={props.session.host.size()}
+                hidden={interaction.lifted()?.carried === true}
+                presets={props.session.tools.library.presets}
+                kits={props.kits}
+                onLift={(event, kind) => interaction.startNewPart(event, kind, open().at)}
+                onLiftKit={(event, kit) => interaction.startKitDrag(event, kit, open().at)}
+                onClose={interaction.closeSpawnMenu}
+              />
+            </RegionBoundary>
+          );
+        }}
       </Show>
     </>
   );
@@ -320,3 +493,6 @@ export type BoardDebugBridge = NonNullable<ReturnType<typeof createBoardInteract
   /** Opens the Look chooser popup for the single selected look-capable part, matching `SelectionBar`'s Look button. */
   openLooksPopup: () => boolean;
 };
+
+/** Fallback hit-box radius around `SpawnMenu`'s anchor when unlaid-out in jsdom. */
+const spawnRingFallbackRadius = 84;

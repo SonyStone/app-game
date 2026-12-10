@@ -1,6 +1,6 @@
 import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import { createElementSize } from '@solid-primitives/resize-observer';
-import { createSignal, Show } from 'solid-js';
+import { createSignal, onCleanup, Show } from 'solid-js';
 import { SketchIcon } from '../../shared/ui/SketchIcon';
 import type { Rect } from './board';
 import styles from './LegoStudio.module.css';
@@ -30,8 +30,11 @@ export function SelectionBar(props: {
   onLooks: () => void;
   /** Docks or undocks the selected whole panel. */
   onToggleDock?: () => void;
+  /** Receives the toolbar element while mounted, and `undefined` on disposal. */
+  ref?: (element: HTMLElement | undefined) => void;
 }) {
   const [bar, setBar] = createSignal<HTMLElement>();
+  onCleanup(() => props.ref?.(undefined));
   const size = createElementSize(bar);
   const place = () => {
     const width = size.width ?? 0;
@@ -68,7 +71,10 @@ export function SelectionBar(props: {
 
   return (
     <div
-      ref={setBar}
+      ref={(element) => {
+        setBar(element);
+        props.ref?.(element);
+      }}
       class={styles.selectionBar}
       role="toolbar"
       aria-label="Selected parts"

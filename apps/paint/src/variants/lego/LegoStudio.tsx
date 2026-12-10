@@ -5,6 +5,7 @@ import type { JSX } from '@solidjs/web';
 import { createEffect, createMemo, createSignal, Match, Show, Switch, useContext } from 'solid-js';
 import { AbrViewerDialog } from '../../features/abr';
 import { BrushStudioDialog } from '../../features/brush';
+import type { BrushPreset } from '../../features/brush-library';
 import { PaintDebugHost } from '../../features/debug';
 import { path } from '../../features/properties';
 import {
@@ -16,21 +17,27 @@ import {
   StageOverlays
 } from '../../features/session';
 import { SketchIcon } from '../../shared/ui/SketchIcon';
-import { besideRect, findPart, safeArea, type Span } from './board';
+import { besideRect, findPart, safeArea, type Rect, type Span } from './board';
 import { BoardView, type BoardControls } from './BoardView';
 import { installLegoDebugSurface } from './debug/legoDebug';
+import {
+  createSemanticTree,
+  registerSemanticNode,
+  semanticOverlayId,
+  SemanticTreeContext
+} from './debug/semanticTree';
 import { FileApplicationControls, type FileCommandSet } from './FileMenu';
 import { createFaceBoard, FaceBoardContext } from './GpuFace';
 import { cellGap, createGrid, GridContext, plateRadius, referenceCell } from './grid';
 import { createKits } from './kits';
-import { initialLegoUi, openLegoModal, reduceLegoUi, type LegoUi, type LegoUiEvent } from './legoUiState';
+import { initialLegoUi, openLegoModal, reduceLegoUi, type LegoModalName, type LegoUi, type LegoUiEvent } from './legoUiState';
 import { createLegoServices, LegoServicesContext } from './LegoServices';
 import styles from './LegoStudio.module.css';
 import { LookChooser } from './LookChooser';
 import { chooseLook } from './looks';
 import { createLegoOptions, deviceCell } from './options';
 import { PartFrame } from './PartFrame';
-import { currentKind, partDefinition, partStretch } from './parts';
+import { currentKind, kindLabel, partDefinition, partStretch } from './parts';
 import { brushSettingKind, brushSettingPath } from './parts/brushChannels';
 import type { Popup } from './parts/definition';
 import { penPressureKind, pressureCurveSpan } from './parts/pressureCurve';
@@ -105,6 +112,10 @@ export function LegoStudio(
   const popupSize = createElementSize(popupElement);
 
   const debugHost = paintDebugEnabled && useContext(PaintDebugHost);
+  const inheritedSemanticTree = paintDebugEnabled && debugHost ? useContext(SemanticTreeContext) : null;
+  const semanticTree = paintDebugEnabled && debugHost ? (inheritedSemanticTree ?? createSemanticTree()) : null;
+  let uiElement: HTMLDivElement | undefined;
+  let abrDialogElement: HTMLDialogElement | undefined;
   const session = createPaintSession({
     debugBridge: debugHost,
     panel: () => {
@@ -185,7 +196,9 @@ export function LegoStudio(
       cell: grid.cell,
       setCell: options.setCell,
       open: () => send({ type: 'openOptions' }),
+      openCatalog: (target) => send({ type: 'openCatalog', target }),
       editLayout: () => send({ type: 'enterEdit' }),
+      exitEdit: () => send({ type: 'exitEdit' }),
       workspaces: workspaceControls
     }
   );
@@ -282,222 +295,446 @@ export function LegoStudio(
   }
 
   return (
-    <GridContext value={grid}>
-      <FaceBoardContext value={faceBoard}>
-        <LegoServicesContext value={services}>
-          <PaintEditor
-            session={session}
-            class={styles.editor}
-            style={{
-              '--lego-cell': `${grid.cell()}px`,
-              '--lego-gap': `${cellGap}px`,
-              '--lego-hit-size': `${referenceCell}px`,
-              '--lego-radius': `${plateRadius(grid.cell())}px`
-            }}
-          >
-            <PaintStage session={session} class={styles.workspace}>
-              <StageGuides session={session} />
-              <StageOverlays session={session} />
-            </PaintStage>
-            <div class={styles.ui}>
-              <RegionBoundary
-                name="The board"
-                actions={(retry) => (
-                  <button
-                    type="button"
-                    class={styles.editButton}
-                    onClick={() => {
-                      send({ type: 'exitEdit' });
-                      board.reset();
-                      retry();
-                    }}
-                  >
-                    Reset layout
-                  </button>
-                )}
-              >
-                <FileApplicationControls value={props.applicationControls ? () => props.applicationControls : null}>
-                  <BoardView
-                    board={board}
-                    workspaces={sheetWorkspaces}
-                    kits={kits}
-                    session={session}
-                    editing={editing()}
-                    catalog={catalog()}
-                    files={files}
-                    onOpenCatalog={(target) => send({ type: 'openCatalog', target })}
-                    onCloseCatalog={() => send({ type: 'closeCatalog' })}
-                    onEnterEdit={() => {
-                      void services.operators.dispatch('studio.editLayout', undefined, { source: 'menu' });
-                    }}
-                    onExitEdit={() => send({ type: 'exitEdit' })}
-                    openPanel={openPanel()}
-                    onOpenPanel={(owner) => send({ type: 'setOpenPanel', owner })}
-                    onPopup={(anchor, next) => {
-                      // Only a part's own control asks for the same popup again; a note's control may do something
-                      // else, and a looks popup's anchor is the whole part, which a press starts dragging.
-                      const opener = next.kind === 'part' ? anchor : undefined;
-                      send({ type: 'showPopup', popup: { popup: next, rect: anchor.getBoundingClientRect(), opener } });
-                    }}
-                    ref={setBoardControls}
-                  />
-                </FileApplicationControls>
-              </RegionBoundary>
-              <RegionBoundary name="The popup" onClose={() => send({ type: 'closePopup' })}>
-                <Show when={popup() && popupPlace()}>
-                  {(place) => (
-                    <div
-                      ref={setPopupElement}
-                      class={styles.popup}
-                      data-lego-overlay={paintDebugEnabled ? popupOverlay(popup()?.popup) : undefined}
-                      data-keeps-panel
-                      style={{
-                        left: `${place().x}px`,
-                        top: `${place().y}px`,
-                        visibility: popupSize.width ? undefined : 'hidden'
+    <SemanticTreeContext value={semanticTree}>
+      <GridContext value={grid}>
+        <FaceBoardContext value={faceBoard}>
+          <LegoServicesContext value={services}>
+            <PaintEditor
+              session={session}
+              class={styles.editor}
+              style={{
+                '--lego-cell': `${grid.cell()}px`,
+                '--lego-gap': `${cellGap}px`,
+                '--lego-hit-size': `${referenceCell}px`,
+                '--lego-radius': `${plateRadius(grid.cell())}px`
+              }}
+            >
+              <PaintStage session={session} class={styles.workspace}>
+                <StageGuides session={session} />
+                <StageOverlays session={session} />
+              </PaintStage>
+              <div ref={uiElement} class={styles.ui}>
+                <RegionBoundary
+                  name="The board"
+                  actions={(retry) => (
+                    <button
+                      type="button"
+                      class={styles.editButton}
+                      onClick={() => {
+                        send({ type: 'exitEdit' });
+                        board.reset();
+                        retry();
                       }}
                     >
-                      <Switch>
-                        <Match when={popup()?.popup.kind === 'looks' && popup()!.popup}>
-                          {(open) => {
-                            const id = () => (open() as Extract<Popup, { kind: 'looks' }>).id;
-                            return (
-                              <PartFrame kind="Looks">
-                                <Show when={findPart(board.board(), id())?.part}>
-                                  {(part) => (
-                                    <LookChooser
-                                      part={part()}
-                                      onLook={(look) => board.set(chooseLook(board.latest(), id(), part().span, look))}
-                                    />
-                                  )}
-                                </Show>
+                      Reset layout
+                    </button>
+                  )}
+                >
+                  <FileApplicationControls value={props.applicationControls ? () => props.applicationControls : null}>
+                    <BoardView
+                      board={board}
+                      workspaces={sheetWorkspaces}
+                      kits={kits}
+                      session={session}
+                      editing={editing()}
+                      catalog={catalog()}
+                      files={files}
+                      onOpenCatalog={(target) => {
+                        void services.operators.dispatch('studio.openCatalog', { target }, { source: 'menu' });
+                      }}
+                      onCloseCatalog={() => send({ type: 'closeCatalog' })}
+                      onEnterEdit={() => {
+                        void services.operators.dispatch('studio.editLayout', undefined, { source: 'menu' });
+                      }}
+                      onExitEdit={() => {
+                        void services.operators.dispatch('studio.exitEdit', undefined, { source: 'menu' });
+                      }}
+                      openPanel={openPanel()}
+                      onOpenPanel={(owner) => send({ type: 'setOpenPanel', owner })}
+                      onPopup={(anchor, next) => {
+                        // Only a part's own control asks for the same popup again; a note's control may do something
+                        // else, and a looks popup's anchor is the whole part, which a press starts dragging.
+                        const opener = next.kind === 'part' ? anchor : undefined;
+                        send({ type: 'showPopup', popup: { popup: next, rect: anchor.getBoundingClientRect(), opener } });
+                      }}
+                      ref={setBoardControls}
+                    />
+                  </FileApplicationControls>
+                </RegionBoundary>
+                {paintDebugEnabled && (
+                  <Show when={catalog()}>
+                    {(_target) => {
+                      registerSemanticNode({
+                        id: semanticOverlayId('catalog'),
+                        nodeKind: 'overlay',
+                        role: 'dialog',
+                        name: () => 'Parts and Options',
+                        element: () => queryStudioDialog(uiElement, 'Parts and Options'),
+                        fallbackRect: () => studioViewportFallback(session.host.size(), boardControls()?.debug?.view()),
+                        zTier: () => modalZTier(latestUi(), 'catalog'),
+                        meta: () => ({
+                          overlay: 'catalog',
+                          kind: 'modal',
+                          target: openLegoModal(latestUi(), 'catalog')?.target ?? 'parts',
+                          away: boardControls()?.carrying() === true
+                        }),
+                        ready: () => {
+                          const dialog = queryStudioDialog(uiElement, 'Parts and Options');
+                          return Boolean(dialog && dialog.open);
+                        },
+                        actions: {
+                          close: () => send({ type: 'closeCatalog' })
+                        }
+                      });
+                      return null;
+                    }}
+                  </Show>
+                )}
+                <RegionBoundary name="The popup" onClose={() => send({ type: 'closePopup' })}>
+                  <Show when={popup() && popupPlace()}>
+                    {(place) => (
+                      <div
+                        ref={setPopupElement}
+                        class={styles.popup}
+                        role="dialog"
+                        aria-label={popupLabel(popup()?.popup, session.tools.library.presets())}
+                        data-lego-overlay={paintDebugEnabled ? popupOverlay(popup()?.popup) : undefined}
+                        data-keeps-panel
+                        style={{
+                          left: `${place().x}px`,
+                          top: `${place().y}px`,
+                          visibility: popupSize.width ? undefined : 'hidden'
+                        }}
+                      >
+                        <Switch>
+                          <Match when={popup()?.popup.kind === 'looks' && popup()!.popup}>
+                            {(open) => {
+                              const id = () => (open() as Extract<Popup, { kind: 'looks' }>).id;
+                              return (
+                                <PartFrame kind="Looks">
+                                  <Show when={findPart(board.board(), id())?.part}>
+                                    {(part) => (
+                                      <LookChooser
+                                        part={part()}
+                                        onLook={(look) => board.set(chooseLook(board.latest(), id(), part().span, look))}
+                                      />
+                                    )}
+                                  </Show>
+                                </PartFrame>
+                              );
+                            }}
+                          </Match>
+                          <Match when={popup()?.popup.kind === 'part' && popup()!.popup}>
+                            {(open) => (
+                              <FileApplicationControls
+                                value={props.applicationControls ? () => props.applicationControls : null}
+                              >
+                                <PartFrame
+                                  kind={(open() as Extract<Popup, { kind: 'part' }>).partKind}
+                                  popup
+                                  onDone={() => send({ type: 'closePopup' })}
+                                />
+                              </FileApplicationControls>
+                            )}
+                          </Match>
+                          <Match when={popup()?.popup.kind === 'note' && popup()!.popup}>
+                            {(open) => (
+                              <PartFrame kind="Note">
+                                <p class={styles.note}>{(open() as Extract<Popup, { kind: 'note' }>).text}</p>
                               </PartFrame>
-                            );
-                          }}
-                        </Match>
-                        <Match when={popup()?.popup.kind === 'part' && popup()!.popup}>
-                          {(open) => (
-                            <FileApplicationControls
-                              value={props.applicationControls ? () => props.applicationControls : null}
-                            >
-                              <PartFrame
-                                kind={(open() as Extract<Popup, { kind: 'part' }>).partKind}
-                                popup
-                                onDone={() => send({ type: 'closePopup' })}
-                              />
-                            </FileApplicationControls>
-                          )}
-                        </Match>
-                        <Match when={popup()?.popup.kind === 'note' && popup()!.popup}>
-                          {(open) => (
-                            <PartFrame kind="Note">
-                              <p class={styles.note}>{(open() as Extract<Popup, { kind: 'note' }>).text}</p>
-                            </PartFrame>
-                          )}
-                        </Match>
-                      </Switch>
-                    </div>
+                            )}
+                          </Match>
+                        </Switch>
+                      </div>
+                    )}
+                  </Show>
+                </RegionBoundary>
+                {paintDebugEnabled && (
+                  <Show when={popup() && popupPlace() ? popupOverlay(popup()?.popup) : undefined} keyed>
+                    {(overlayName) => {
+                      registerSemanticNode({
+                        id: semanticOverlayId(overlayName),
+                        nodeKind: 'overlay',
+                        role: 'dialog',
+                        name: () => popupLabel(latestUi().popup?.popup, session.tools.library.presets()),
+                        element: () => popupElement(),
+                        fallbackRect: () => {
+                          const place = popupPlace();
+                          const width = popupSize.width ?? 0;
+                          const height = popupSize.height ?? 0;
+                          if (!place || width <= 0 || height <= 0) {
+                            return null;
+                          }
+
+                          const origin = boardControls()?.debug?.overlay() ?? { x: 0, y: 0 };
+                          return { left: origin.x + place.x, top: origin.y + place.y, width, height };
+                        },
+                        zTier: () => 950,
+                        meta: () => popupMeta(overlayName, latestUi().popup?.popup),
+                        ready: () => popupElement() !== undefined,
+                        actions: {
+                          close: () => send({ type: 'closePopup' })
+                        }
+                      });
+                      return null;
+                    }}
+                  </Show>
+                )}
+                <Show when={props.experimentsHref}>
+                  {(href) => (
+                    <a class={styles.editButton} style={{ right: `${12 + rightInset()}px` }} href={href()}>
+                      Exit
+                    </a>
                   )}
                 </Show>
-              </RegionBoundary>
-              <Show when={props.experimentsHref}>
-                {(href) => (
-                  <a class={styles.editButton} style={{ right: `${12 + rightInset()}px` }} href={href()}>
-                    Exit
-                  </a>
-                )}
-              </Show>
-              <Show when={abrMounted()}>
-                <RegionBoundary name="The brush file viewer" onClose={() => send({ type: 'abrViewerFailed' })}>
-                  <AbrViewerDialog
-                    open={abrOpen()}
-                    close={() => send({ type: 'closeAbrViewer' })}
-                    mixing={session.tools.current().mixing}
-                    onMixingChange={(mixing) =>
-                      session.commands.operators.dispatch('brush.update', { mixing }, { source: 'session' })
-                    }
-                    onUseBrush={session.tools.presets.useBrush}
-                  />
-                </RegionBoundary>
-              </Show>
-              <Show when={studio()}>
-                <RegionBoundary name="The brush studio" onClose={() => send({ type: 'closeBrushStudio' })}>
-                  <BrushStudioDialog
-                    class={styles.brushStudio}
-                    session={{
-                      tools: session.tools.brushTools,
-                      brush: session.tools.current,
-                      library: session.tools.library,
-                      pressureCalibration: session.host.pressureCalibration,
-                      penPressure: session.host.penPressure
-                    }}
-                    editor={session.commands.brushStudio}
-                    away={boardControls()?.carrying() ?? false}
-                    hostRow={(setting) => {
-                      const kind = brushSettingKind(setting.id);
-                      if (!partDefinition(kind)) {
-                        return undefined;
+                <Show when={abrMounted()}>
+                  <RegionBoundary name="The brush file viewer" onClose={() => send({ type: 'abrViewerFailed' })}>
+                    <AbrViewerDialog
+                      ref={(element) => {
+                        abrDialogElement = element;
+                      }}
+                      open={abrOpen()}
+                      close={() => send({ type: 'closeAbrViewer' })}
+                      mixing={session.tools.current().mixing}
+                      onMixingChange={(mixing) =>
+                        session.commands.operators.dispatch('brush.update', { mixing }, { source: 'session' })
                       }
+                      onUseBrush={session.tools.presets.useBrush}
+                    />
+                  </RegionBoundary>
+                </Show>
+                {paintDebugEnabled && (
+                  <Show when={abrOpen()}>
+                    {(_open) => {
+                      registerSemanticNode({
+                        id: semanticOverlayId('abrViewer'),
+                        nodeKind: 'overlay',
+                        role: 'dialog',
+                        name: () => 'ABR brush editor',
+                        element: () => abrDialogElement ?? queryStudioDialog(uiElement, 'ABR brush editor'),
+                        fallbackRect: () =>
+                          centeredModalFallbackRect(studioViewportFallback(session.host.size(), boardControls()?.debug?.view())),
+                        zTier: () => modalZTier(latestUi(), 'abrViewer'),
+                        meta: () => ({
+                          overlay: 'abrViewer',
+                          kind: 'modal'
+                        }),
+                        ready: () => {
+                          if (
+                            !openLegoModal(latestUi(), 'abrViewer') ||
+                            uiElement?.querySelector('[aria-label="The brush file viewer failed"]')
+                          ) {
+                            return true;
+                          }
 
-                      return (
-                        <StudioSettingRow
-                          path={brushSettingPath(setting)}
-                          kind={kind}
-                          span={studioPartSpan}
-                          look="slider"
-                          name={setting.label}
-                          onBoard={onBoard(kind)}
-                          onLift={(event) => {
-                            learnPin();
-                            boardControls()?.lift(event, kind, liftedSpan(kind));
-                          }}
-                          onPlace={() => {
-                            learnPin();
-                            boardControls()?.place(kind, liftedSpan(kind));
-                          }}
-                        />
-                      );
+                          const dialog = abrDialogElement ?? queryStudioDialog(uiElement, 'ABR brush editor');
+                          return Boolean(dialog && dialog.open && dialog.children.length > 1);
+                        },
+                        actions: {
+                          close: () => send({ type: 'closeAbrViewer' })
+                        }
+                      });
+                      return null;
                     }}
-                    paneHint={
-                      <Show when={!pinHinted()}>
-                        <p class={styles.studioPinHint} data-pin-hint>
-                          Drag <SketchIcon name="pin" size={16} /> to keep a setting on the board
-                        </p>
-                      </Show>
+                  </Show>
+                )}
+                <Show when={studio()}>
+                  {(open) => {
+                    let studioDialogElement: HTMLDialogElement | undefined;
+                    if (paintDebugEnabled) {
+                      registerSemanticNode({
+                        id: semanticOverlayId('brushStudio'),
+                        nodeKind: 'overlay',
+                        role: 'dialog',
+                        name: () => 'Brush studio',
+                        element: () => studioDialogElement ?? queryStudioDialog(uiElement, 'Brush studio'),
+                        fallbackRect: () => studioViewportFallback(session.host.size(), boardControls()?.debug?.view()),
+                        zTier: () => modalZTier(latestUi(), 'brushStudio'),
+                        meta: () => {
+                          const current = openLegoModal(latestUi(), 'brushStudio') ?? open();
+                          return {
+                            overlay: 'brushStudio',
+                            kind: 'modal',
+                            startOnPen: current.startOnPen,
+                            measuring: current.measuring,
+                            away: boardControls()?.carrying() === true
+                          };
+                        },
+                        ready: () => {
+                          const dialog = studioDialogElement ?? queryStudioDialog(uiElement, 'Brush studio');
+                          return Boolean(dialog && dialog.open);
+                        },
+                        actions: {
+                          close: () => send({ type: 'closeBrushStudio' })
+                        }
+                      });
                     }
-                    penPane={
-                      <StudioSettingRow
-                        path={path.pen.pressureCurve}
-                        kind={penPressureKind}
-                        span={studioCurveSpan}
-                        look="curve"
-                        tall
-                        onBoard={onBoard(penPressureKind)}
-                        onLift={(event) => boardControls()?.lift(event, penPressureKind, pressureCurveSpan)}
-                        onPlace={() => boardControls()?.place(penPressureKind, pressureCurveSpan)}
-                      />
-                    }
-                    startOnPen={studio()?.startOnPen ?? false}
-                    measuring={studio()?.measuring ?? false}
-                    onMeasuring={(measuring) => send({ type: 'setMeasuring', measuring })}
-                    onClose={() => send({ type: 'closeBrushStudio' })}
-                  />
+
+                    return (
+                      <RegionBoundary name="The brush studio" onClose={() => send({ type: 'closeBrushStudio' })}>
+                        <BrushStudioDialog
+                          ref={(element) => {
+                            studioDialogElement = element;
+                          }}
+                          class={styles.brushStudio}
+                          session={{
+                            tools: session.tools.brushTools,
+                            brush: session.tools.current,
+                            library: session.tools.library,
+                            pressureCalibration: session.host.pressureCalibration,
+                            penPressure: session.host.penPressure
+                          }}
+                          editor={session.commands.brushStudio}
+                          away={boardControls()?.carrying() ?? false}
+                          hostRow={(setting) => {
+                            const kind = brushSettingKind(setting.id);
+                            if (!partDefinition(kind)) {
+                              return undefined;
+                            }
+
+                            return (
+                              <StudioSettingRow
+                                path={brushSettingPath(setting)}
+                                kind={kind}
+                                span={studioPartSpan}
+                                look="slider"
+                                name={setting.label}
+                                onBoard={onBoard(kind)}
+                                onLift={(event) => {
+                                  learnPin();
+                                  boardControls()?.lift(event, kind, liftedSpan(kind));
+                                }}
+                                onPlace={() => {
+                                  learnPin();
+                                  boardControls()?.place(kind, liftedSpan(kind));
+                                }}
+                              />
+                            );
+                          }}
+                          paneHint={
+                            <Show when={!pinHinted()}>
+                              <p class={styles.studioPinHint} data-pin-hint>
+                                Drag <SketchIcon name="pin" size={16} /> to keep a setting on the board
+                              </p>
+                            </Show>
+                          }
+                          penPane={
+                            <StudioSettingRow
+                              path={path.pen.pressureCurve}
+                              kind={penPressureKind}
+                              span={studioCurveSpan}
+                              look="curve"
+                              tall
+                              onBoard={onBoard(penPressureKind)}
+                              onLift={(event) => boardControls()?.lift(event, penPressureKind, pressureCurveSpan)}
+                              onPlace={() => boardControls()?.place(penPressureKind, pressureCurveSpan)}
+                            />
+                          }
+                          startOnPen={open().startOnPen}
+                          measuring={open().measuring}
+                          onMeasuring={(measuring) => send({ type: 'setMeasuring', measuring })}
+                          onClose={() => send({ type: 'closeBrushStudio' })}
+                        />
+                      </RegionBoundary>
+                    );
+                  }}
+                </Show>
+                <RegionBoundary name="The notices">
+                  <SessionNotices session={session} />
                 </RegionBoundary>
-              </Show>
-              <RegionBoundary name="The notices">
-                <SessionNotices session={session} />
-              </RegionBoundary>
-            </div>
-          </PaintEditor>
-        </LegoServicesContext>
-      </FaceBoardContext>
-    </GridContext>
+              </div>
+            </PaintEditor>
+          </LegoServicesContext>
+        </FaceBoardContext>
+      </GridContext>
+    </SemanticTreeContext>
   );
 }
 
 /** The `data-lego-overlay` name the debug surface finds an open popup by. */
-function popupOverlay(open: Popup | undefined) {
+function popupOverlay(open: Popup | undefined): 'fileMenu' | 'popup' {
   return open?.kind === 'part' && open.partKind === 'action:file' ? 'fileMenu' : 'popup';
+}
+
+/** Accessible label for the transient `.popup` dialog container. */
+function popupLabel(open: Popup | undefined, presets: BrushPreset[]): string {
+  if (!open) {
+    return 'Popup';
+  }
+
+  if (open.kind === 'looks') {
+    return 'Look chooser';
+  }
+
+  if (open.kind === 'note') {
+    return 'Note';
+  }
+
+  if (open.partKind === 'action:file') {
+    return 'File menu';
+  }
+
+  return kindLabel(open.partKind, presets);
+}
+
+/** Semantic node metadata for an open popup or file menu overlay. */
+function popupMeta(overlayName: 'fileMenu' | 'popup', open: Popup | undefined): Record<string, unknown> {
+  if (!open) {
+    return { overlay: overlayName, kind: 'popup' };
+  }
+
+  if (open.kind === 'part') {
+    return { overlay: overlayName, kind: 'popup', popupKind: 'part', partKind: open.partKind };
+  }
+
+  if (open.kind === 'looks') {
+    return { overlay: overlayName, kind: 'popup', popupKind: 'looks', partId: open.id };
+  }
+
+  return { overlay: overlayName, kind: 'popup', popupKind: 'note', text: open.text };
+}
+
+/** Finds a modal `<dialog>` by `aria-label`, scoped to this studio's `.ui` container first. */
+function queryStudioDialog(container: HTMLElement | undefined, ariaLabel: string): HTMLDialogElement | null {
+  const selector = `dialog[aria-label="${ariaLabel}"]`;
+  return (
+    container?.querySelector<HTMLDialogElement>(selector) ??
+    (typeof document !== 'undefined' ? document.querySelector<HTMLDialogElement>(selector) : null)
+  );
+}
+
+/** Fallback full-viewport client rectangle for modal dialogs when unlaid-out in jsdom. */
+function studioViewportFallback(
+  hostSize: { width: number; height: number },
+  boardView?: { left: number; top: number; width: number; height: number }
+): Rect | null {
+  const left = boardView?.left ?? 0;
+  const top = boardView?.top ?? 0;
+  const width = boardView?.width ?? hostSize.width;
+  const height = boardView?.height ?? hostSize.height;
+  return width > 0 && height > 0 ? { left, top, width, height } : null;
+}
+
+/** Fallback centered rectangle for the ABR viewer dialog when unlaid-out in jsdom. */
+function centeredModalFallbackRect(viewport: Rect | null): Rect | null {
+  if (!viewport) {
+    return null;
+  }
+
+  const width = Math.min(1200, Math.max(0, viewport.width - 24));
+  const height = Math.max(0, viewport.height - 40);
+  return {
+    left: viewport.left + (viewport.width - width) / 2,
+    top: viewport.top + (viewport.height - height) / 2,
+    width,
+    height
+  };
+}
+
+/** Stacking tier of an open modal dialog, preserving browser top-layer open order (`ui.modals`). */
+function modalZTier(state: LegoUi, kind: LegoModalName): number {
+  const index = state.modals.findIndex((modal) => modal.kind === kind);
+  return 1000 + Math.max(0, index);
 }
 
 /** Whether the studio's pin hint was learned on this device: a setting was put on the board from the studio once. */
