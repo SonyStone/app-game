@@ -290,6 +290,7 @@ export function checkBundle(directory) {
 
 const forbiddenMarkers = [
   '__paintDebug', 'mockLayers', '__paintLegoDebug', '__paintBreadcrumbSink',
+  'while another board gesture is active.', 'The requested semantic node is not mounted.', 'openSpawnMenu',
   'Paint intent recording is already active.', 'Paint replay stroke plan drift', 'Receipt hashing stopped with the runtime.'
 ];
 

@@ -303,6 +303,19 @@ describe('getUiState snapshot after real interactions', () => {
     expect(sizePart?.rect?.height).toBe(32);
   });
 
+  it('discovers mounted node operations and invokes them with positional arguments', async () => {
+    mountStudio();
+    const api = debugApi();
+    const board = api.getUiState().nodes.find((node) => node.nodeKind === 'board')!;
+    expect(board.actions).toContain('openCatalog');
+    const opened = await api.act({ type: 'invoke', nodeId: board.id, op: 'openCatalog', args: ['interface'] });
+    expect(opened.ok && opened.state.overlays).toContainEqual(expect.objectContaining({ name: 'catalog', props: { target: 'interface', away: false } }));
+    const closed = await api.act({ type: 'invoke', nodeId: 'overlay:catalog', op: 'close' });
+    expect(closed.ok && closed.state.overlays).toEqual([]);
+    expect(await api.act({ type: 'invoke', nodeId: 'overlay:catalog', op: 'close' })).toMatchObject({ ok: false, error: { code: 'precondition_failed' } });
+    expect(await api.act({ type: 'invoke', nodeId: board.id, op: 'constructor' })).toMatchObject({ ok: false, error: { code: 'invalid_action' } });
+  });
+
   it('tracks real user interactions: swatch folder visibility, file menu, catalog, edit mode, selection, and focus', () => {
     storeCustomBoard({
       panels: [
@@ -813,6 +826,8 @@ describe('Regression tests for findings 1–6 (user-reachability invariants)', (
       { type: 'openOverlay', overlay: 'spawnMenu', at: null },
       { type: 'openOverlay', overlay: 'spawnMenu', at: { x: '10', y: 20 } },
       { type: 'closeOverlay', overlay: 123 },
+      { type: 'invoke', nodeId: 42, op: 'close' },
+      { type: 'invoke', nodeId: 'board', op: 'openCatalog', args: 'parts' },
       { type: 'selectPart', partId: null, partIds: 1 },
       { type: 'selectPart', partId: null, partIds: ['ps-undo', 42] },
       { type: 'selectPart', partId: 99 },

@@ -279,7 +279,7 @@ export function LegoStudio(
     );
   };
 
-  if (paintDebugEnabled && debugHost) {
+  if (paintDebugEnabled && semanticTree) {
     installLegoDebugSurface({
       session,
       workspaces,
@@ -287,10 +287,8 @@ export function LegoStudio(
       kits,
       boardControls,
       ui: latestUi,
-      send,
-      popupElement,
-      popupPlace,
-      popupSize
+      closeTopmost: closePanel,
+      tree: semanticTree
     });
   }
 
@@ -351,10 +349,10 @@ export function LegoStudio(
                       }}
                       openPanel={openPanel()}
                       onOpenPanel={(owner) => send({ type: 'setOpenPanel', owner })}
-                      onPopup={(anchor, next) => {
+                      onPopup={(anchor, next, control = anchor) => {
                         // Only a part's own control asks for the same popup again; a note's control may do something
                         // else, and a looks popup's anchor is the whole part, which a press starts dragging.
-                        const opener = next.kind === 'part' ? anchor : undefined;
+                        const opener = next.kind === 'part' ? control ?? undefined : undefined;
                         send({ type: 'showPopup', popup: { popup: next, rect: anchor.getBoundingClientRect(), opener } });
                       }}
                       ref={setBoardControls}

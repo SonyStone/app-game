@@ -2,8 +2,9 @@ import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import { createEffect, createSignal, For, onSettled, Show, useContext } from 'solid-js';
 import { isViewMeasured } from '../../features/camera';
 import type { PaintSession } from '../../features/session';
-import type { Span } from './board';
+import type { Point, Span } from './board';
 import { BoardSelectionOverlay, DiscardCapsule, EditBar } from './boardView/BoardEditChrome';
+import { insideRect } from './boardView/boardGeometry';
 import { BoardPanel } from './boardView/BoardPanel';
 import { createBoardInteraction } from './boardView/createBoardInteraction';
 import { DragGhost } from './boardView/DragGhost';
@@ -59,7 +60,8 @@ export function BoardView(props: {
   /** The swatch whose panel is open; the panels of the swatches it lies in show too. */
   openPanel: string | undefined;
   onOpenPanel: (owner: string | undefined) => void;
-  onPopup: (anchor: Element, popup: Popup) => void;
+  /** Positions a popup at anchor. Only its opening control is exempt from outside-press dismissal. */
+  onPopup: (anchor: Element, popup: Popup, control?: Element | null) => void;
   /** Receives the board's commands for other surfaces once it is made, and `undefined` when it is disposed. */
   ref?: (controls: BoardControls | undefined) => void;
 }) {
@@ -138,6 +140,13 @@ export function BoardView(props: {
         openPanel: props.openPanel ?? null
       }),
       actions: {
+        openSpawnMenu: (point: Point) =>
+          props.editing &&
+          !!interaction.debug &&
+          !interaction.debug.isBusy() &&
+          Number.isFinite(point?.x) && Number.isFinite(point?.y) &&
+          insideRect(point, interaction.view()) &&
+          interaction.debug.dispatch({ type: 'open-spawn-menu', point }).handled === true,
         enterEdit: () => props.onEnterEdit(),
         exitEdit: () => props.onExitEdit(),
         openCatalog: (target?: CatalogTarget) => props.onOpenCatalog(target ?? 'parts'),
