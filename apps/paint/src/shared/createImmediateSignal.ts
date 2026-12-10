@@ -2,8 +2,7 @@ import { createSignal } from 'solid-js';
 
 /**
  * A signal whose last write is also readable at once through `now`, for synchronous guards such as double-click and
- * busy checks. Solid shows a write to every reader, `latest()` included, only at the flush that carries it, so a
- * second call in the same event would otherwise see the value from before the first call's write.
+ * busy checks. A normal Solid read can see the previous value until the flush that publishes a write.
  *
  * Returns `[value, set, now]`: `value` is the reactive accessor and `set` replaces the value. `now` returns the last
  * value passed to `set`, or `initial`; read in a tracking scope it also subscribes, re-running at the flush that

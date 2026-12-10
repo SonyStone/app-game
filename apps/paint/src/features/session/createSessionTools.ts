@@ -50,14 +50,14 @@ export function createSessionTools(options: {
   windows: Pick<ReturnType<typeof createSessionWindows>, 'open'>;
   library: ReturnType<typeof createBrushLibrary>;
   tools: ReturnType<typeof createBrushTools>;
+  /** Shared preview admission, including in-flight Apply and Cancel. */
+  canStartEdit: () => boolean;
   edit: EditGate['edit'];
   runEdit?: EditGate['runEdit'];
   onError: (error: PaintError) => void;
 }) {
   const { tools, library, engine, camera, selection, transform, localUndo, windows } = options;
   const { brush, tool } = tools;
-
-  const canStartEdit = () => engine.canEdit() && !selection.isBusy() && !engine.isDrawing();
 
   const uploads = createPresetUploads({
     resources: async (preset) => {
@@ -110,7 +110,7 @@ export function createSessionTools(options: {
     active: () => tool() === 'fill',
     color: () => brush().color,
     area: options.visibleArea,
-    canFill: canStartEdit,
+    canFill: options.canStartEdit,
     send: options.edit
   });
 
@@ -119,7 +119,7 @@ export function createSessionTools(options: {
     colors: () => ({ foreground: brush().color, background: brush().backgroundColor ?? '#ffffff' }),
     area: options.visibleArea,
     selected: selection.selected,
-    canDraw: canStartEdit,
+    canDraw: options.canStartEdit,
     send: options.edit,
     runEdit: options.runEdit
   });

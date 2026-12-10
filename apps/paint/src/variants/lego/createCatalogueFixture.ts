@@ -105,7 +105,6 @@ export function createCatalogueFixture() {
     selection: {
       isBusy: () => false,
       drawing: off,
-      action: () => {},
       selectAll: () => {},
       clear: () => {},
       invert: () => {},
@@ -167,6 +166,7 @@ export function createCatalogueFixture() {
     setColor,
     toggleTool: () => true,
     operate: async () => ({ status: 'refused', code: 'disabled', reason: 'The catalog preview has no editable drawing.' }),
+    selectionAction: async () => ({ status: 'refused', code: 'disabled', reason: 'The catalog preview has no editable drawing.' }),
     selectionTool: () => undefined
   } satisfies PaintOperatorSession;
 

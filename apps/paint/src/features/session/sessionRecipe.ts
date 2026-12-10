@@ -271,7 +271,7 @@ function definePaintFeatures(options: PaintSessionOptions) {
       provides: ['toolset'],
       requires: [
         'engine', 'camera', 'size', 'cursor', 'visibleArea', 'selection', 'transform', 'localUndo', 'windows',
-        'library', 'tools', 'editGate', 'setError'
+        'library', 'tools', 'editGate', 'canStartEdit', 'setError'
       ],
       init({ engine, editGate, setError, ...owners }) {
         const toolset = createSessionTools({ ...owners, engine, edit: editGate.edit, runEdit: editGate.runEdit, onError: setError });
@@ -349,13 +349,17 @@ function definePaintFeatures(options: PaintSessionOptions) {
           return (fingers === 2 && editGate.canTapHistory(2, state.canUndo)) ||
             (fingers === 3 && editGate.canTapHistory(3, state.canRedo));
         };
-        const touchHistory = (fingers: number) => {
+        const touchHistory = (fingers: number, onCommitted?: () => void) => {
           if (!canTouchHistory(fingers)) {
             return false;
           }
 
           const operator = fingers === 2 ? documentOperations.undo.id : documentOperations.redo.id;
-          void operators.dispatch(operator, undefined, { source: 'touch' });
+          void Promise.resolve(operators.dispatch(operator, undefined, { source: 'touch' })).then((outcome) => {
+            if (outcome.status === 'committed') {
+              onCommitted?.();
+            }
+          });
           return true;
         };
         return { canvasInput: createCanvasInput({ ...owners, editGate, touchHistory }), touchHistory, canTouchHistory };
@@ -450,7 +454,7 @@ export type SessionOwners = ReturnType<typeof createHostRefs> & ReturnType<typeo
   toolset: ReturnType<typeof createSessionTools>;
   documentFeatures: ReturnType<typeof createDocumentFeatures>;
   canvasInput: ReturnType<typeof createCanvasInput>;
-  touchHistory: (fingers: number) => boolean;
+  touchHistory: (fingers: number, onCommitted?: () => void) => boolean;
   canTouchHistory: (fingers: number) => boolean;
   visibleArea: () => ReturnType<typeof visibleAreaOf>;
   restoreRenderer: () => void;

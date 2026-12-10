@@ -159,19 +159,21 @@ it('runs the wand where it is pressed, inverts, feathers and selects all', async
 });
 
 it('runs one change or pixel command at a time, and pastes without a selection', async () => {
-  const { selection, send, commands, settle } = setup();
+  const { selection, commands, settle } = setup();
+  const send = vi.fn(async () => ({ status: 'committed' as const }));
   selection.selectAll();
   selection.invert();
   await settle();
   expect(commands()).toEqual([{ op: 'all' }]);
-  selection.action('cut');
-  selection.action('cut');
-  expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'selection', action: 'cut', layerId: 'layer-1', revision: 4 });
+  const cut = selection.action('cut', send);
+  await expect(selection.action('cut', send)).resolves.toMatchObject({ status: 'refused', code: 'modal' });
+  await cut;
+  expect(send).toHaveBeenCalledExactlyOnceWith({ action: 'cut', layerId: 'layer-1', revision: 4 });
   selection.receive({ type: 'selection', selection: summarizeSelection(emptySelection), hasClipboard: true });
-  selection.action('copy');
+  await expect(selection.action('copy', send)).resolves.toMatchObject({ status: 'noop' });
   expect(send).toHaveBeenCalledOnce();
-  selection.action('paste');
-  expect(send).toHaveBeenLastCalledWith({ type: 'selection', action: 'paste', layerId: 'layer-1', revision: 4 });
+  await selection.action('paste', send);
+  expect(send).toHaveBeenLastCalledWith({ action: 'paste', layerId: 'layer-1', revision: 4 });
 });
 
 it('spans rectangles on whole pixels and ellipses inside the same box, whichever way they are dragged', () => {
@@ -196,9 +198,7 @@ function setup() {
   let mask: SelectionMask = emptySelection;
   const commands: SelectionCommand[] = [];
   let pending: Promise<unknown> = Promise.resolve();
-  const send = vi.fn();
   const selection = createSelection({
-    send,
     run(command) {
       const parsed = command.command as SelectionCommand;
       commands.push(parsed);
@@ -237,7 +237,6 @@ function setup() {
   });
   return {
     selection,
-    send,
     commands: () => commands,
     mask: () => mask,
     settle: async () => {

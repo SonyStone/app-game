@@ -3,7 +3,7 @@ import {
 } from '@app-game/paint-core/operations/document';
 import { layerPlaceSchema, type LayerAction } from '@app-game/paint-core/operations/layers';
 import type { PressureCurve } from '@app-game/paint-core/pressureCurve';
-import type { PaintCommand } from '@app-game/paint-core/protocol';
+import type { PaintCommand, SelectionAction } from '@app-game/paint-core/protocol';
 import { paintSymmetrySchema } from '@app-game/paint-core/symmetry';
 import type { Result } from 'neverthrow';
 import { latest } from 'solid-js';
@@ -51,8 +51,9 @@ export type PaintOperatorSession = PaintPropertyOwners & {
   engine: Pick<PaintEngine, 'state' | 'canEdit'>;
   selection: Pick<
     ReturnType<typeof createSelection>,
-    'isBusy' | 'drawing' | 'action' | 'selectAll' | 'clear' | 'invert' | 'finish' | 'cancel' | 'setTool' | 'setMode' | 'feather' | 'updateWand'
+    'isBusy' | 'drawing' | 'selectAll' | 'clear' | 'invert' | 'finish' | 'cancel' | 'setTool' | 'setMode' | 'feather' | 'updateWand'
   >;
+  selectionAction: (action: SelectionAction, requestId: string) => Promise<OperationSettlement>;
   edit: (...args: Parameters<PaintEngine['send']>) => LegacyEditResult;
   camera: Pick<ReturnType<typeof createPaintCamera>,
     'zoomBy' | 'resetZoom' | 'resetRotation' | 'toggleMirror' | 'reset' | 'present'> & {
@@ -199,8 +200,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       category: 'selection',
       description: 'Copies selected pixels from the active layer into the editor clipboard.',
       when: (s) => s.selectionTool() !== undefined,
-      run: (s, _params, requestId) =>
-        s.selection.action('copy', requestId) ?? { status: 'noop', reason: 'There is no selection action to apply.' }
+      run: (s, _params, requestId) => s.selectionAction('copy', requestId)
     }),
     documentOperator({
       id: 'selection.cut',
@@ -211,8 +211,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       category: 'selection',
       description: 'Cuts selected pixels from the active layer into the editor clipboard.',
       when: (s) => s.selectionTool() !== undefined,
-      run: (s, _params, requestId) =>
-        s.selection.action('cut', requestId) ?? { status: 'noop', reason: 'There is no selection action to apply.' }
+      run: (s, _params, requestId) => s.selectionAction('cut', requestId)
     }),
     documentOperator({
       id: 'selection.paste',
@@ -223,8 +222,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       category: 'selection',
       description: 'Pastes copied pixels into the active layer.',
       when: (s) => s.selectionTool() !== undefined,
-      run: (s, _params, requestId) =>
-        s.selection.action('paste', requestId) ?? { status: 'noop', reason: 'There is no selection action to apply.' }
+      run: (s, _params, requestId) => s.selectionAction('paste', requestId)
     }),
     documentOperator({
       id: 'selection.delete',
@@ -235,13 +233,11 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       category: 'selection',
       description: 'Clears selected pixels from the active layer.',
       when: (s) => s.selectionTool() !== undefined,
-      run: (s, _params, requestId) =>
-        s.selection.action('delete', requestId) ?? { status: 'noop', reason: 'There is no selection action to apply.' }
+      run: (s, _params, requestId) => s.selectionAction('delete', requestId)
     }),
     documentOperator({
       ...documentOperations.selectionPixels,
-      run: (s, { action }, requestId) =>
-        s.selection.action(action, requestId) ?? { status: 'noop', reason: 'There is no selection action to apply.' }
+      run: (s, { action }, requestId) => s.selectionAction(action, requestId)
     }),
     documentOperator({
       id: 'selection.fill',

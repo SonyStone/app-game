@@ -115,6 +115,8 @@ export function createLocalUndo(options: {
     },
     /** A session is open. */
     open: () => session() !== undefined,
+    /** Like `open`, including a session started or closed earlier in the current turn. */
+    isOpen: () => currentSession() !== undefined,
     /** What the open session shows: its depth or removed steps and its outline, once the engine replied. */
     shown,
     /** The brush stroke or lasso outline being drawn, in document pixels. */
@@ -290,7 +292,7 @@ export function createLocalUndo(options: {
       if (brushing === stroke) {
         sendBrush(false);
       }
-    });
+    }).catch(() => {});
   }
 
   /** Joins the visible session or opens one, capturing its identity when the mark is queued. */
@@ -309,7 +311,7 @@ export function createLocalUndo(options: {
 
       return request(current, command(), requestId);
     });
-    chain = sent;
+    chain = sent.catch(() => {});
     return sent;
   }
 
