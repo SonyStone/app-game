@@ -89,7 +89,8 @@ test('initialize, tools/list, and ping', async () => {
   assert.equal(dispatch.inputSchema.additionalProperties, false);
   assert.deepEqual(dispatch.inputSchema.required, ['id']);
   const setProperty = listed.result.tools.find((tool) => tool.name === 'paint_set_property');
-  assert.deepEqual(setProperty.inputSchema.required, ['key', 'value']);
+  assert.deepEqual(setProperty.inputSchema.required, ['value']);
+  assert.deepEqual(setProperty.inputSchema.oneOf, [{ required: ['key'] }, { required: ['path'] }]);
   const pixels = listed.result.tools.find((tool) => tool.name === 'paint_read_pixels');
   assert.match(JSON.stringify(pixels.inputSchema), /presented/);
   assert.match(JSON.stringify(pixels.inputSchema), /layerId/);
@@ -112,6 +113,8 @@ test('routes supported queries and faults to the selected tab and validates capt
     ['properties', 'listProperties', { layerId: 'layer-1', keys: ['layer[layer-1].opacity'] },
       [{ layerId: 'layer-1', keys: ['layer[layer-1].opacity'] }]],
     ['set_property', 'setProperty', { key: 'layer[layer-1].opacity', value: 0.5 }, ['layer[layer-1].opacity', 0.5]],
+    ['set_property', 'setProperty', { path: { kind: 'layer', layerId: 'layer-1', field: 'opacity' }, value: 0.5 },
+      [{ kind: 'layer', layerId: 'layer-1', field: 'opacity' }, 0.5]],
     ['telemetry', 'getTelemetry', {}, []],
     ['layer_tile_hashes', 'getLayerTileHashes', {}, []],
     ['read_composed', 'readComposedPixels', { rect }, [rect]],
@@ -124,6 +127,13 @@ test('routes supported queries and faults to the selected tab and validates capt
     assert.deepEqual(JSON.parse(result.result.content[0].text), { method, args: forwarded, timeoutMs: 30_000, sessionId: 'tab-a' });
   }
 
+  assert.equal((await call('paint_set_property', { value: 0.5 })).error.code, -32602);
+  assert.equal((await call('paint_set_property', {
+    key: 'brush.opacity', path: { kind: 'scalar', key: 'brush.opacity' }, value: 0.5
+  })).error.code, -32602);
+  assert.equal((await call('paint_set_property', {
+    path: { kind: 'layer', layerId: null, field: 'opacity' }, value: 0.5
+  })).error.code, -32602);
   assert.equal((await call('paint_execution_mode', { mode: 'main' })).error.code, -32602);
   assert.equal((await call('paint_inject_fault', { fault: 'unknown' })).error.code, -32602);
   assert.equal((await call('paint_screenshot', { target: 'layer' })).error.code, -32602);
