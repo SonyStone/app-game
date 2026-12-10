@@ -7,7 +7,7 @@ import { defineConfig, type Plugin } from 'vite';
 import solid from 'vite-plugin-solid';
 import { VitePWA } from 'vite-plugin-pwa';
 import { devtoolsBridge } from './devtoolsBridge';
-import { recordingBridge } from './recordingBridge';
+import { recordingBridge } from '../../packages/vite-plugin-paint-recordings/src';
 import type { PaintBuild } from './src/features/pwa/buildInfo';
 
 /** A standalone production build keeps the editor independent of unrelated playground experiments. */
