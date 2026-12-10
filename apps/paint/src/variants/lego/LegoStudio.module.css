@@ -193,6 +193,11 @@
   cursor: grab;
   touch-action: none;
   box-shadow: 0 2px 0 rgb(0 0 0 / 0.25);
+
+  &:focus-visible {
+    outline: 2px solid var(--lego-accent);
+    outline-offset: -2px;
+  }
 }
 
 /*

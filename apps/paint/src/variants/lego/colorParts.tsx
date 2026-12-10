@@ -495,12 +495,9 @@ function Square(props: PickerProps) {
   return (
     <div
       class={styles.square}
-      role="slider"
+      role="group"
       aria-label="Saturation and brightness"
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={Math.round(hsv().v * 100)}
-      aria-valuetext={`Saturation ${Math.round(hsv().s * 100)}%, brightness ${Math.round(hsv().v * 100)}%`}
+      aria-description={`Saturation ${Math.round(hsv().s * 100)}%, brightness ${Math.round(hsv().v * 100)}%`}
       style={{ '--hue': hsvToHex({ h: hsv().h, s: 1, v: 1 }) }}
       {...press}
     >

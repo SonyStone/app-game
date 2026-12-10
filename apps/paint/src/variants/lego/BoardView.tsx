@@ -231,6 +231,7 @@ export function BoardView(props: {
               onPanelContextMenu={interaction.openSpawnFromMenuKey}
               onFloatingGripDrag={interaction.startFloatingPanelDrag}
               onPartPointerDown={interaction.pressPart}
+              onSelectPart={interaction.selectPart}
               onResizePointerDown={interaction.startResize}
               onToggleOpen={interaction.togglePanel}
               onPopup={props.onPopup}
