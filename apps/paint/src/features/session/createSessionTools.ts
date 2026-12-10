@@ -5,7 +5,6 @@ import { supportsPaintSymmetry } from '@app-game/paint-core/symmetry';
 import { ok } from 'neverthrow';
 import { createEffect, flush, untrack, type Accessor } from 'solid-js';
 import type { PaintError } from '../../shared/errors';
-import { createAbrPresets } from '../abr';
 import { createBrushAdjust, createMixerBrush, type createBrushTools, type PaintTool } from '../brush';
 import {
   createPresetUploads,
@@ -29,7 +28,7 @@ import type { createSessionWindows } from './createSessionWindows';
  * Drawing-tool controllers, brush/preset/color wiring, tool-switching commands, and cursor/tool predicates for one
  * session.
  *
- * Groups the controllers that coordinate around the active tool and brush (`uploads`, `mixer`, `presets`,
+ * Groups the controllers that coordinate around the active tool and brush (`uploads`, `mixer`,
  * `brushAdjust`, `colorPicker`, `recentPresets`, `fill`, `gradient`, `hiddenLayer`, `quickShape`) together with the
  * cross-controller tool commands (`chooseTool`, `toggleTool`, `usePreset`, `loadColor`, `setColor`, `rememberTools`,
  * `chooseLocalUndo`, `toggleTransform`). Also returns from `fill` or `gradient` to `lasso` whenever the selection
@@ -82,12 +81,6 @@ export function createSessionTools(options: {
     run: engine.runBrushCommand,
     canRun: () => canChangeBrush() && !uploads.isBusy(),
     onError: options.onError
-  });
-
-  const presets = createAbrPresets({
-    library,
-    choose: (preset) => uploads.choose(preset, tools.slot()),
-    canChange: () => canChangeBrush() && !uploads.isBusy()
   });
 
   const brushAdjust = createBrushAdjust({
@@ -149,7 +142,6 @@ export function createSessionTools(options: {
   return {
     uploads,
     mixer,
-    presets,
     brushAdjust,
     colorPicker,
     fill,

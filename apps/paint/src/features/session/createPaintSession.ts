@@ -28,7 +28,7 @@ import { createEditGate } from './createEditGate';
 import { createSessionCommands } from './createSessionCommands';
 import { createSessionOverlays } from './createSessionOverlays';
 import { createSessionTools } from './createSessionTools';
-import { toolControls, canvasControls, documentControls } from './sessionControls';
+import { brushStudioControls, canvasControls, createBrushCheckpoints, documentControls, toolControls } from './sessionControls';
 import { createSessionWindows } from './createSessionWindows';
 
 /** Host configuration shared by all variants of the Paint session. */
@@ -73,6 +73,7 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
     )
   });
   const brushSettings = createBrushSettingsEditor({ tools, brush: tools.brush, library, engine });
+  const brushCheckpoints = createBrushCheckpoints(brushSettings, tools.currentSelection);
   const monitor = createPerformanceMonitor({ enabled: developer.performanceMonitor, label: engine.mode, size });
   engine.events.on('frame', monitor.record);
 
@@ -118,7 +119,14 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
   const commands = createSessionCommands({
     context: {
       ...editGate, ...toolset, ...documentFeatures, engine, ready: engine.ready, tool: tools.tool, tools, camera,
-      brushSettings, fullscreen: guards.fullscreen, selection, transform, localUndo, recentColors, windows,
+      brushSettings, brushCheckpoints, fullscreen: guards.fullscreen, selection, transform, localUndo, recentColors, windows,
+      drawingConnection: {
+        canSwitchWorker: () => !toolset.uploads.isBusy() && !engine.isCommandBusy(),
+        setWorkerEnabled,
+        retry: () => engine.restart(),
+        canTakeOver: () => engine.storageLock() !== undefined,
+        takeOver: engine.takeOver
+      },
       pressureCalibration, developer, library
     },
     guards,
@@ -163,7 +171,7 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
       canvas,
       /** The latest failure to show, until dismissed or restored; see `SessionNotices`. */
       error,
-      /** Sets or clears the host notice directly. */
+      /** Sets or clears the UI notice. Automatic recovery reacts to GPU loss through the edit gate. */
       setError,
       developer,
       size,
@@ -208,9 +216,7 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
     },
     /** The saved drawing, its engine connection, and the tools that inspect document state. */
     document: {
-      ...documentControls(engine, documentFeatures),
-      /** Switches or restarts the engine directly when selection edits, uploads and brush commands are idle. */
-      setWorkerEnabled,
+      ...documentControls(engine, documentFeatures, operators),
       /** Supplies layer pixel previews while a layer panel subscribes. */
       layerThumbnails,
       images,
@@ -243,7 +249,7 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
       boundsCorners
     },
     /** Dispatcher, property registry and shortcuts shared by all command sources. */
-    commands
+    commands: { ...commands, brushStudio: brushStudioControls(brushSettings, brushCheckpoints, operators) }
   };
 
   /**
@@ -251,17 +257,16 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
    * checkpoint is restarted in the other mode from the saved drawing.
    */
   function setWorkerEnabled(enabled: boolean) {
-    if (selection.isBusy() || toolset.uploads.isBusy() || engine.isCommandBusy()) {
-      return;
+    const next = enabled ? 'worker' : 'main';
+    if (!(engine.switchMode(next) || engine.restart(next))) {
+      return false;
     }
 
-    const next = enabled ? 'worker' : 'main';
-    if (engine.switchMode(next) || engine.restart(next)) {
-      toolset.mixer.cancelPick();
-      toolset.colorPicker.cancel();
-      setCursor(undefined);
-      camera.navigation.close();
-    }
+    toolset.mixer.cancelPick();
+    toolset.colorPicker.cancel();
+    setCursor(undefined);
+    camera.navigation.close();
+    return true;
   }
 }
 

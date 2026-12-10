@@ -175,13 +175,12 @@ export function createBrushSettingsEditor(session: BrushSettingsOwners) {
       );
     },
     /**
-     * Puts back the document edit and the brush settings of `checkpoint`, dropping any edit still resolving. Does
-     * nothing once the tools select another preset or selection generation, this turn's choice included: the
-     * checkpoint is not that selection's.
+     * Puts back the document edit and brush settings of `checkpoint` and drops any pending edit. Returns false if the
+     * selection changed, including a choice made earlier this turn.
      */
     revert(checkpoint: Checkpoint) {
       if (!sameSelection(checkpoint.selection, tools.currentSelection())) {
-        return;
+        return false;
       }
 
       setPending(undefined);
@@ -189,6 +188,7 @@ export function createBrushSettingsEditor(session: BrushSettingsOwners) {
       tools.restoreDocumentEdit(checkpoint.preset, checkpoint.edit);
       // Cancel assigns every field it puts back, the stroke's members that keep their values included.
       tools.updateBrush(structuredClone(checkpoint.brush), { writer: 'studio', assigns: brushFieldPaths });
+      return true;
     },
     saveAs
   };
@@ -782,18 +782,19 @@ function isEmpty(value: unknown) {
 
 /**
  * The parts of the drawing session (`PaintSession`) the brush studio reads and edits: the brush tools and their
- * current brush, the preset library, the engine's resource uploads, and the pen's pressure calibration and probe.
+ * current brush, the preset library, and the pen's pressure calibration and probe.
  */
 export type BrushStudioSession = {
   tools: Pick<ReturnType<typeof createBrushTools>, 'preset' | 'slot' | 'erasesWithBrush' | 'selection'>;
   brush: ReturnType<typeof createBrushTools>['brush'];
-  library: BrushLibrary;
+  library: Pick<BrushLibrary, 'find' | 'loadAll' | 'presets' | 'resources'>;
   pressureCalibration: ReturnType<typeof createPressureCalibration>;
   penPressure: ReturnType<typeof createPenPressureProbe>;
 };
 
 /** Internal brush editor dependencies, including the resource upload used to publish a draft. */
-type BrushSettingsOwners = Pick<BrushStudioSession, 'brush' | 'library'> & {
+type BrushSettingsOwners = Pick<BrushStudioSession, 'brush'> & {
+  library: Pick<BrushLibrary, 'find' | 'assets'>;
   tools: ReturnType<typeof createBrushTools>;
   engine: Pick<PaintEngine, 'putResources'>;
 };
