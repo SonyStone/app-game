@@ -98,8 +98,7 @@ export const devtoolsTools = [
       key: z.string().min(1).optional().describe('Exact legacy key of an editable property.'),
       path: concretePropertyAddressSchema.optional().describe('Concrete structured address from paint_properties.'),
       value: z.json().describe('Value in the property schema and units, such as 0.5 for 50% opacity.')
-    }).refine(({ key, path }) => (key === undefined) !== (path === undefined), 'Provide exactly one of path or key.')
-      .meta({ oneOf: [{ required: ['key'] }, { required: ['path'] }] }),
+    }).refine(({ key, path }) => (key === undefined) !== (path === undefined), 'Provide exactly one of path or key.'),
     async ({ key, path, value }, invoke) => requireOperatorSuccess(await invoke('setProperty', [path ?? key, value]))
   ),
   tool(

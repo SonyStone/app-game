@@ -82,6 +82,9 @@ test('initialize, tools/list, and ping', async () => {
     assert.equal(tool.inputSchema.$schema, undefined);
     assert.equal(tool.inputSchema.type, 'object', tool.name);
     assert.equal(tool.inputSchema.properties.sessionId.type, 'string', tool.name);
+    for (const keyword of ['oneOf', 'anyOf', 'allOf']) {
+      assert.ok(!Object.hasOwn(tool.inputSchema, keyword), `${tool.name}: top-level ${keyword}`);
+    }
   }
 
   const dispatch = listed.result.tools.find((tool) => tool.name === 'paint_dispatch');
@@ -90,7 +93,6 @@ test('initialize, tools/list, and ping', async () => {
   assert.deepEqual(dispatch.inputSchema.required, ['id']);
   const setProperty = listed.result.tools.find((tool) => tool.name === 'paint_set_property');
   assert.deepEqual(setProperty.inputSchema.required, ['value']);
-  assert.deepEqual(setProperty.inputSchema.oneOf, [{ required: ['key'] }, { required: ['path'] }]);
   const pixels = listed.result.tools.find((tool) => tool.name === 'paint_read_pixels');
   assert.match(JSON.stringify(pixels.inputSchema), /presented/);
   assert.match(JSON.stringify(pixels.inputSchema), /layerId/);
