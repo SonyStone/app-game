@@ -3,6 +3,7 @@ import { createRoot } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ZodError } from 'zod';
 import type { PaintEngine } from '../engine';
+import { describePaintProperties, type PaintPropertyFilter } from '../properties';
 import { installPaintDebug, renderGraphArmMs, type PaintDebugApi } from './paintDebug';
 import { createPaintTrace } from './paintTrace';
 
@@ -26,6 +27,20 @@ it('rejects malformed property filters before forwarding them to the registry', 
     const filter = { keys: ['layer[layer-1].opacity'], layerId: 'layer-1' };
     expect(api.listProperties(filter)).toEqual([]);
     expect(describe).toHaveBeenLastCalledWith(filter);
+  } finally {
+    dispose();
+  }
+});
+
+it('includes device properties when they are requested by key', () => {
+  const facts = describePaintProperties().filter(({ key }) => key === 'brush.size' || key === 'pen.pressureCurve');
+  const describe = ({ keys }: PaintPropertyFilter = {}) => keys ? facts.filter(({ key }) => keys.includes(key)) : facts;
+  const { api, dispose } = install({ describe, get: vi.fn(), prepareWireWrite: vi.fn() });
+  try {
+    expect(api.listProperties().map(({ key }) => key)).toEqual(['brush.size']);
+    expect(api.listProperties({ keys: ['pen.pressureCurve'] })).toMatchObject([
+      { key: 'pen.pressureCurve', writeOperator: 'pen.saveCurve', persistence: 'device' }
+    ]);
   } finally {
     dispose();
   }

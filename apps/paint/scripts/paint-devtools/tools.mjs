@@ -84,7 +84,7 @@ export const devtoolsTools = [
   ),
   tool(
     'paint_properties',
-    'Lists current property values, schemas, availability, and write policies. Use a layer ID or concrete keys for live layer values.',
+    'Lists current property values, schemas, availability, and write policies. Use a layer ID or concrete keys for live layer values. Request pen.pressureCurve by key for the device calibration.',
     z.strictObject({
       keys: z.array(z.string().min(1)).optional().describe('Exact keys such as "brush.size" or "layer[layer-1].opacity".'),
       layerId: z.string().min(1).optional().describe('Selects the live properties of this layer or folder.')
