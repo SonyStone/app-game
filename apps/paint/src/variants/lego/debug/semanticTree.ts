@@ -27,6 +27,8 @@ export type SemanticNode = {
   readonly name: () => string;
   /** Backing DOM element when mounted, or nullish while unattached. */
   readonly element: () => Element | null | undefined;
+  /** Measured client bounds for controls whose backing element also covers the surrounding space. */
+  readonly rect?: () => Rect | null;
   /** Geometric fallback rectangle in client CSS pixels for unlaid-out environments such as jsdom. */
   readonly fallbackRect?: () => Rect | null | undefined;
   /** Stacking tier matching CSS z-index and top-layer modal order (higher paints on top). */
@@ -234,6 +236,7 @@ function wrapUntracked(node: SemanticNode): SemanticNode {
     },
     name: () => untrack(node.name, false),
     element: () => untrack(node.element, false),
+    ...(node.rect ? { rect: () => untrack(node.rect!, false) } : {}),
     ...(node.fallbackRect ? { fallbackRect: () => untrack(node.fallbackRect!, false) } : {}),
     ...(node.zTier ? { zTier: () => untrack(node.zTier!, false) } : {}),
     meta: () => untrack(node.meta, false),

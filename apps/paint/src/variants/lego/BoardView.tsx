@@ -17,7 +17,7 @@ import { partDefinition } from './parts';
 import type { Popup } from './parts/definition';
 import { PartsTray, type CatalogTarget } from './PartsTray';
 import { RegionBoundary } from './RegionBoundary';
-import { SpawnMenu } from './SpawnMenu';
+import { SpawnMenu, spawnMenuRect } from './SpawnMenu';
 import type { BoardStore, WorkspaceControls } from './workspaces';
 
 type BoardOperatorResult = ReturnType<PaintSession['commands']['operators']['dispatch']> | void;
@@ -467,6 +467,7 @@ export function BoardView(props: {
               role: 'dialog',
               name: () => 'Add part',
               element: () => spawnElement,
+              rect: () => spawnMenuRect(spawnElement),
               fallbackRect: () => {
                 const at = open().at;
                 return {
