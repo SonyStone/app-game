@@ -1,5 +1,6 @@
 import { createEventListener } from '@solid-primitives/event-listener';
-import { createImmediateSignal } from '../../shared/createImmediateSignal';
+import { getObserver } from 'solid-js';
+import { createTransactionalStore } from '../../shared/createTransactionalStore';
 import { settingsKeys, settingsStore, textSetting } from '../../shared/settings/settingsStore';
 
 /**
@@ -28,8 +29,10 @@ export function createPenHover(
   } = {}
 ) {
   const trustRemembered = options.trustRemembered ?? true;
-  const [, setHovers, hovers] = createImmediateSignal<boolean | undefined>(undefined);
-  const [, setLostContacts, lostContacts] = createImmediateSignal(0);
+  const store = createTransactionalStore<{ hovers: boolean | undefined; lostContacts: number }>({
+    hovers: undefined,
+    lostContacts: 0
+  });
   /** The pen hovered since it last lifted, or since this started. */
   let hovered = false;
   /** Hover is remembered on this device. */
@@ -50,13 +53,15 @@ export function createPenHover(
           settingsStore.write(penHoverSeen, true);
         }
 
-        if (hovers() !== true) {
-          setHovers(true);
-        }
+        store.transact((draft) => {
+          if (draft.hovers !== true) {
+            draft.hovers = true;
+          }
 
-        if (lostContacts() !== 0) {
-          setLostContacts(0);
-        }
+          if (draft.lostContacts !== 0) {
+            draft.lostContacts = 0;
+          }
+        });
       }
     },
     listenerOptions
@@ -69,13 +74,15 @@ export function createPenHover(
         return;
       }
 
-      if (hovers() !== hovered) {
-        setHovers(hovered);
-      }
+      store.transact((draft) => {
+        if (draft.hovers !== hovered) {
+          draft.hovers = hovered;
+        }
 
-      if (everHovered && !hovered) {
-        setLostContacts(lostContacts() + 1);
-      }
+        if (everHovered && !hovered) {
+          draft.lostContacts += 1;
+        }
+      });
 
       if (!everHovered && remembered) {
         remembered = false;
@@ -97,9 +104,9 @@ export function createPenHover(
 
   return {
     /** Whether the pen hovers: `undefined` while unknown; see {@link createPenHover}. */
-    hovers,
+    hovers: () => (getObserver() ? store.state.hovers : store.peek((s) => s.hovers)),
     /** Touches in a row without hover after the pen hovered in this page; see {@link createPenHover}. */
-    lostContacts
+    lostContacts: () => (getObserver() ? store.state.lostContacts : store.peek((s) => s.lostContacts))
   };
 }
 

@@ -25,8 +25,15 @@ it('picks with Alt only for painting tools, or once after arming', () => {
   picker.arm();
   expect(picker.canvasAction.enabled({ altKey: false })).toBe(true);
   picker.canvasAction.run({ x: 10, y: 20 });
+  // Disarmed immediately in the same turn before flush, so a second contact does not re-trigger.
+  expect(picker.canvasAction.enabled({ altKey: false })).toBe(false);
   flush();
   expect(picker.armed()).toBe(false);
+
+  picker.arm();
+  expect(picker.canvasAction.enabled({ altKey: false })).toBe(true);
+  picker.cancel();
+  expect(picker.canvasAction.enabled({ altKey: false })).toBe(false);
 });
 
 it('previews colors from the presented frame while held and applies an exact pick on release', async () => {

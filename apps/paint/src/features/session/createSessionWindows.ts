@@ -1,4 +1,5 @@
-import { createImmediateSignal } from '../../shared/createImmediateSignal';
+import { getObserver } from 'solid-js';
+import { createTransactionalStore } from '../../shared/createTransactionalStore';
 import { jsonSetting, settingsKeys, settingsStore } from '../../shared/settings/settingsStore';
 
 /**
@@ -7,15 +8,26 @@ import { jsonSetting, settingsKeys, settingsStore } from '../../shared/settings/
  * UI; a variant only opens them, from wherever its menus are. Storage failures keep the windows for this page.
  */
 export function createSessionWindows() {
-  const [, setStored, stored] = createImmediateSignal(settingsStore.read(entry));
+  const store = createTransactionalStore(settingsStore.read(entry));
 
   return {
-    isOpen: (id: SessionWindowId) => stored()[id]?.open ?? false,
+    isOpen: (id: SessionWindowId) => (getObserver() ? store.state[id]?.open : store.peek((s) => s[id]?.open)) ?? false,
     /** The window's top-left corner, or its default place until it was moved. */
-    position: (id: SessionWindowId) => stored()[id]?.position ?? defaultPosition(id),
+    position: (id: SessionWindowId) =>
+      (getObserver() ? store.state[id]?.position : store.peek((s) => s[id]?.position)) ?? defaultPosition(id),
     open: (id: SessionWindowId) => update(id, { open: true }),
     close: (id: SessionWindowId) => update(id, { open: false }),
-    toggle: (id: SessionWindowId) => update(id, { open: !(stored()[id]?.open ?? false) }),
+    toggle(id: SessionWindowId) {
+      store.transact((draft) => {
+        const current = draft[id];
+        if (current) {
+          current.open = !current.open;
+        } else {
+          draft[id] = { open: true };
+        }
+      });
+      settingsStore.write(entry, store.peek((s) => s));
+    },
     /** Moves the window; `done` once a drag ends, which remembers the place. */
     move(id: SessionWindowId, position: { x: number; y: number }, done: boolean) {
       update(id, { position }, done);
@@ -23,13 +35,19 @@ export function createSessionWindows() {
   };
 
   function update(id: SessionWindowId, patch: Partial<WindowState>, save = true) {
-    const next = { ...stored(), [id]: { open: false, ...stored()[id], ...patch } };
-    setStored(next);
+    store.transact((draft) => {
+      const current = draft[id];
+      if (current) {
+        Object.assign(current, patch);
+      } else {
+        draft[id] = { open: false, ...patch };
+      }
+    });
     if (!save) {
       return;
     }
 
-    settingsStore.write(entry, next);
+    settingsStore.write(entry, store.peek((s) => s));
   }
 }
 

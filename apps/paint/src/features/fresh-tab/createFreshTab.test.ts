@@ -72,9 +72,24 @@ it('asks for a tap when Chrome does not open the tab, and keeps the drawing here
 it('stops offering the move once dismissed', () => {
   const { freshTab, setLost } = start();
   setLost(2);
+  flush();
   freshTab.dismiss();
+  // Same-turn read sees the dismissal before flush.
+  expect(freshTab.offered()).toBe(false);
   flush();
   expect(freshTab.offered()).toBe(false);
+});
+
+it('sees setAuto(true) in a pen lift fired in the same turn before flush', () => {
+  const { freshTab, setLost, moveOut } = start();
+  vi.spyOn(window, 'open').mockReturnValue({} as Window);
+  setLost(2);
+  flush();
+
+  freshTab.setAuto(true);
+  // No flush between enabling auto and the pen lift.
+  lift();
+  expect(moveOut).toHaveBeenCalledOnce();
 });
 
 it('waits longer for the drawing in a tab opened by a move, once, and still knows the tab moved', () => {

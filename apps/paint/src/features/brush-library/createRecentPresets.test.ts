@@ -37,6 +37,18 @@ it('starts empty when storage holds something else', () => {
   dispose();
 });
 
+it('retains prior presets across sequential switches and deduplicates when revisiting', () => {
+  const { recents, use, dispose } = setup(new Set());
+  use('p1');
+  use('p2');
+  use('p3');
+  use('p1');
+
+  expect(recents.recent(4)).toEqual(['p3', 'p2']);
+  expect(JSON.parse(localStorage.getItem(recentPresetsStorageName)!)).toEqual(['p1', 'p3', 'p2']);
+  dispose();
+});
+
 function setup(deleted: ReadonlySet<string>) {
   return createRoot((dispose) => {
     const [current, setCurrent] = createSignal<string>();
