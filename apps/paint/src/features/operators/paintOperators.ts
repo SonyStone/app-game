@@ -10,7 +10,7 @@ import { latest } from 'solid-js';
 import { z } from 'zod';
 import { downloadBlob } from '../../shared/downloadBlob';
 import type { PaintError } from '../../shared/errors';
-import type { createBrushTools, createMixerBrush, PaintTool } from '../brush';
+import type { BrushEdit, createBrushTools, createMixerBrush, PaintTool } from '../brush';
 import { loadPaintbrushFile, presetErases, presetGroups, type createBrushLibrary } from '../brush-library';
 import type { createPaintCamera } from '../camera';
 import type { createCanvasColorPicker, createRecentColors } from '../color';
@@ -33,7 +33,7 @@ import type { createSymmetry } from '../symmetry';
 import { maxWarpCells, warpCells, type createTransform } from '../transform';
 import type { createViewOptions } from '../view-options';
 import { OperatorUnavailable, settleEdit } from './operatorSettlement';
-import { defineDocumentOperator, defineOperator, type AnyOperator, type OperatorDefinition } from './defineOperator';
+import { defineDocumentOperator, defineOperator, type AnyOperator, type EditorSettlement, type OperatorDefinition } from './defineOperator';
 
 /** The slice of a drawing session read and invoked by session-level operators. */
 export type PaintOperatorSession = PaintPropertyOwners & {
@@ -78,7 +78,23 @@ export type PaintOperatorSession = PaintPropertyOwners & {
   quickShape: Pick<ReturnType<typeof createQuickShape>, 'settings' | 'update' | 'cancel'>;
   developer: ReturnType<typeof createDeveloperSettings>;
   viewOptions: Pick<ReturnType<typeof createViewOptions>, 'update'>;
-  library: ReturnType<typeof createBrushLibrary>;
+  library: Pick<ReturnType<typeof createBrushLibrary>,
+    'find' | 'update' | 'importPreset' | 'addImported' | 'assets' | 'resources'>;
+  /** Studio baselines are owned by the live editor. The catalogue preview has no editor session to restore. */
+  brushCheckpoints?: {
+    capture: () => string;
+    has: (id: string) => boolean;
+    revert: (id: string) => boolean;
+    saveAs: (id: string, name: string) => Promise<boolean>;
+  };
+  /** Connection controls exist only when the operator registry belongs to an open drawing. */
+  drawingConnection?: {
+    canSwitchWorker: () => boolean;
+    setWorkerEnabled: (enabled: boolean) => boolean;
+    retry: () => boolean;
+    canTakeOver: () => boolean;
+    takeOver: () => void;
+  };
   chooseTool: (next: PaintTool) => void;
   chooseLocalUndo: () => void;
   toggleTransform: ReturnType<typeof createTransform>['start'];
@@ -596,16 +612,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       id: 'brush.update',
       label: 'Adjust brush',
       description: 'Updates the supplied settings of the active brush.',
-      params: z.object({
-        color: z.string(), backgroundColor: z.string(), size: z.number(), hardness: z.number(),
-        flow: z.number(), opacity: z.number(), spacing: z.number(), pressureSize: z.boolean(),
-        pressureFlow: z.boolean(), mixing: z.enum(['linear', 'classic']), tool: z.enum(['brush', 'eraser']),
-        engine: z.object({ id: z.string().min(1), settings: z.unknown() }),
-        stroke: z.object({
-          mode: z.enum(['none', 'studio', 'normal', 'smooth', 'stabilizer']),
-          normal: z.number(), smooth: z.number(), stabilizer: z.number(), catchUp: z.boolean()
-        })
-      }).partial(),
+      params: brushSettingsPatch,
       run: (s, patch) => s.tools.updateBrush(patch)
     }),
     localOperator({
@@ -635,12 +642,40 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
           throw new Error(edit.message);
         }
 
-        if (edit.status === 'superseded') {
-          return { status: 'noop', reason: 'A later brush edit superseded this setting.', value: edit.status };
-        }
-
-        return { status: 'committed', value: edit.status };
+        return settleBrushEdit(edit);
       }
+    }),
+    documentOperator({
+      id: 'brush.editSettingsDocument',
+      label: 'Edit brush settings document',
+      scope: 'session',
+      modal: 'view',
+      description: 'Applies the next brush settings document, with the same field ordering and publication as brush.setSetting.',
+      params: z.object({ text: z.string() }),
+      run: async (s, { text }) => settleBrushEdit(await s.brushSettings.edit(text))
+    }),
+    localOperator({
+      id: 'brush.captureSettingsCheckpoint',
+      label: 'Capture brush settings checkpoint',
+      description: 'Returns a checkpoint ID for reverting or saving a copy within the current brush selection.',
+      when: (s) => s.brushCheckpoints !== undefined,
+      run: (s) => s.brushCheckpoints!.capture()
+    }),
+    localOperator({
+      id: 'brush.revertSettings',
+      label: 'Revert brush settings',
+      description: 'Restores the brush settings at the checkpoint and discards pending edits to this selection.',
+      params: z.object({ checkpoint: z.string().min(1) }),
+      when: (s, params) => canUseBrushCheckpoint(s, params?.checkpoint),
+      run: (s, { checkpoint }) => s.brushCheckpoints!.revert(checkpoint)
+    }),
+    localOperator({
+      id: 'brush.saveSettingsAs',
+      label: 'Save brush settings as a new preset',
+      description: 'Waits for the edited brush, saves it as a new preset, and restores the source from the checkpoint.',
+      params: z.object({ name: z.string().min(1), checkpoint: z.string().min(1) }),
+      when: (s, params) => canUseBrushCheckpoint(s, params?.checkpoint),
+      run: (s, { name, checkpoint }) => s.brushCheckpoints!.saveAs(checkpoint, name)
     }),
     localOperator({
       id: 'brush.scaleSize',
@@ -696,18 +731,26 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     localOperator({
       id: 'brush.managePreset',
       label: 'Manage brush presets',
-      description: 'Resets, saves, or deletes a preset, stops using a preset pending deletion, or sets shared brush sizing.',
+      description: 'Resets, renames, saves, or deletes a preset, stops using a preset pending deletion, or sets shared brush sizing.',
       params: brushPresetParams,
       run: (s, params) => {
         switch (params.action) {
           case 'reset': return s.tools.resetPreset(params.id);
           case 'save': return s.tools.savePreset();
           case 'save-as': return s.tools.savePresetAs(params.name, params.groups);
+          case 'rename': return renamePreset(s.library, params.id, params.name);
           case 'delete': return s.tools.deletePreset(params.id);
           case 'abandon': return s.tools.abandonPreset(params.id);
           case 'shared-size': return s.tools.setSharedSize(params.shared);
         }
       }
+    }),
+    localOperator({
+      id: 'brush.importPreset',
+      label: 'Import prepared brush preset',
+      description: 'Stores a prepared preset and its decoded coverage. Importing the same source replaces it in place. Returns its ID.',
+      params: preparedBrushParams,
+      run: async (s, { preset, resources }) => (await s.library.importPreset(preset, resources)).id
     }),
     localOperator({
       id: 'brush.importFile',
@@ -1133,6 +1176,33 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       run: (s, { file }, requestId) => s.placeImage(file, requestId)
     }),
 
+    // Drawing connection
+    localOperator({
+      id: 'document.setWorkerEnabled',
+      label: 'Set drawing worker mode',
+      modal: 'edit',
+      description: 'Switches a ready drawing after a checkpoint, or restarts an unavailable engine in the selected mode.',
+      params: z.object({ enabled: z.boolean() }),
+      when: (s) => s.drawingConnection?.canSwitchWorker() ?? false,
+      run: (s, { enabled }) => s.drawingConnection!.setWorkerEnabled(enabled)
+    }),
+    localOperator({
+      id: 'document.retryDrawing',
+      label: 'Retry opening the drawing',
+      modal: 'edit',
+      description: 'Restarts an unavailable drawing engine in its current mode.',
+      when: (s) => s.drawingConnection !== undefined,
+      run: (s) => s.drawingConnection!.retry()
+    }),
+    localOperator({
+      id: 'document.takeOverDrawing',
+      label: 'Take over drawing storage',
+      modal: 'replace',
+      description: 'Reopens a drawing whose storage lock was held by another tab.',
+      when: (s) => s.drawingConnection?.canTakeOver() ?? false,
+      run: (s) => s.drawingConnection!.takeOver()
+    }),
+
     // Session (Enter / Escape semantics)
     documentOperator({
       id: 'session.confirm',
@@ -1380,16 +1450,89 @@ async function settlePreset(reply: PresetReply): Promise<OperationSettlement> {
 }
 
 
-const brushPresetParams = z.discriminatedUnion('action', [
+function settleBrushEdit(edit: BrushEdit): EditorSettlement {
+  switch (edit.status) {
+    case 'published': return { status: 'committed', value: edit.status };
+    case 'superseded': return { status: 'noop', reason: 'A later brush edit superseded this setting.', value: edit.status };
+    case 'failed': return { status: 'refused', code: 'failed', reason: edit.message, value: edit.status };
+  }
+}
+
+function canUseBrushCheckpoint(session: PaintOperatorSession, id: string | undefined) {
+  if (!session.brushCheckpoints) {
+    return false;
+  }
+
+  return id === undefined || session.brushCheckpoints.has(id) ||
+    new OperatorUnavailable('This checkpoint no longer belongs to the current brush selection.', 'missing-target');
+}
+
+function renamePreset(library: Pick<PaintOperatorSession['library'], 'find' | 'update'>, id: string, name: string) {
+  const preset = library.find(id);
+  if (!preset) {
+    return new OperatorUnavailable('The brush preset no longer exists.', 'missing-target');
+  }
+
+  if (preset.builtIn) {
+    return new OperatorUnavailable('Built-in brush presets cannot be renamed.');
+  }
+
+  if (preset.name === name) {
+    return false;
+  }
+
+  library.update(id, { name });
+}
+
+const presetGroup = z.enum(Object.keys(presetGroups) as (keyof typeof presetGroups)[]);
+const brushPresetActions = z.discriminatedUnion('action', [
   z.object({ action: z.enum(['reset', 'delete', 'abandon']), id: z.string().min(1) }),
   z.object({ action: z.literal('save') }),
   z.object({
     action: z.literal('save-as'),
     name: z.string().min(1),
-    groups: z.array(z.enum(Object.keys(presetGroups) as (keyof typeof presetGroups)[])).optional()
+    groups: z.array(presetGroup).optional()
   }),
+  z.object({ action: z.literal('rename'), id: z.string().min(1), name: z.string().trim().min(1) }),
   z.object({ action: z.literal('shared-size'), shared: z.boolean() })
 ]);
+
+// Keep an object at the root for MCP discovery and validate each action's required fields at dispatch.
+const brushPresetParams = z.object({
+  action: z.enum(['reset', 'delete', 'abandon', 'save', 'save-as', 'rename', 'shared-size']),
+  id: z.string().optional(), name: z.string().optional(), groups: z.array(presetGroup).optional(),
+  shared: z.boolean().optional()
+}).pipe(brushPresetActions);
+
+const brushSettingsPatch = z.object({
+  color: z.string(), backgroundColor: z.string(), size: z.number(), hardness: z.number(),
+  flow: z.number(), opacity: z.number(), spacing: z.number(), pressureSize: z.boolean(),
+  pressureFlow: z.boolean(), mixing: z.enum(['linear', 'classic']), tool: z.enum(['brush', 'eraser']),
+  engine: z.object({ id: z.string().min(1), settings: z.unknown() }),
+  stroke: z.object({
+    mode: z.enum(['none', 'studio', 'normal', 'smooth', 'stabilizer']),
+    normal: z.number(), smooth: z.number(), stabilizer: z.number(), catchUp: z.boolean()
+  })
+}).partial();
+
+const brushDimension = z.number().int().min(1).max(16384);
+const brushCoverage = z.object({
+  id: z.string().min(1).max(512).refine((id) => id.trim().length > 0),
+  width: brushDimension, height: brushDimension, format: z.literal('r8unorm'),
+  pixels: z.union([z.array(z.number().int().min(0).max(255)), z.instanceof(Uint8Array)])
+}).refine(({ pixels, width, height }) => pixels.length === width * height, {
+  path: ['pixels'], message: 'Provide exactly width × height coverage bytes.'
+}).transform(({ pixels, ...resource }) => ({ ...resource, pixels: new Uint8Array(pixels) }));
+
+const preparedBrushParams = z.object({
+  preset: z.object({
+    name: z.string().min(1), source: z.string().min(1), settings: brushSettingsPatch,
+    abrDocument: z.string().optional(), nativeDocument: z.string().optional(),
+    resourceIds: z.array(z.string()).optional(), assetIds: z.array(z.string()).optional(),
+    derivedFrom: z.string().optional()
+  }),
+  resources: z.array(brushCoverage)
+});
 
 const point = z.object({ x: z.number(), y: z.number() });
 const transformPreviewParams = z.discriminatedUnion('action', [

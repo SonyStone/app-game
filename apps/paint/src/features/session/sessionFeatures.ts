@@ -38,7 +38,7 @@ export function describePaintFeatures() {
     {
       id: 'commands',
       provides: [
-        'properties', 'operators', 'createShortcuts', 'undo', 'redo'
+        'properties', 'operators', 'createShortcuts', 'undo', 'redo', 'brushStudio'
       ]
     },
   ] satisfies { [Id in keyof PaintSession]: {

@@ -47,7 +47,7 @@ export async function exportPaintbrush(preset: BrushPreset, images: readonly Bru
 }
 
 /** Publishes supported brushes as one batch and reports the count and every rejected brush by name. */
-export async function importPaintbrush(bytes: Uint8Array, library: BrushLibrary) {
+export async function importPaintbrush(bytes: Uint8Array, library: Pick<BrushLibrary, 'addImported'>) {
   const archive = await readArchive(bytes, { reportMissingAssets: true });
   if (archive.status !== 'editable') {
     throw new Error(archive.reason);

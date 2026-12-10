@@ -420,7 +420,7 @@ export function PaintStudio(props: {
                     onReset={(id) => session.commands.operators.dispatch('brush.managePreset', { action: 'reset', id })}
                     onSave={() => session.commands.operators.dispatch('brush.managePreset', { action: 'save' })}
                     onSaveAs={(name, groups) => session.commands.operators.dispatch('brush.managePreset', { action: 'save-as', name, groups })}
-                    onRename={(id, name) => library.update(id, { name })}
+                    onRename={(id, name) => session.commands.operators.dispatch('brush.managePreset', { action: 'rename', id, name })}
                     onDelete={(id) => session.commands.operators.dispatch('brush.managePreset', { action: 'delete', id })}
                     sharedSize={tools.sharedSize()}
                     onSharedSizeChange={(shared) => session.commands.operators.dispatch('brush.managePreset', { action: 'shared-size', shared })}
@@ -638,7 +638,7 @@ export function PaintStudio(props: {
               workerEnabled={engine.mode() === 'worker'}
               switching={engine.switching()}
               metrics={engine.metrics()}
-              onWorkerEnabledChange={session.document.setWorkerEnabled}
+              onWorkerEnabledChange={(enabled) => session.commands.operators.dispatch('document.setWorkerEnabled', { enabled })}
               onRecordInput={
                 import.meta.env.DEV
                   ? () => {

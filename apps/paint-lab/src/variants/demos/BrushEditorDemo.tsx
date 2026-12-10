@@ -5,14 +5,15 @@ import type { PaintVariantProps } from '..';
 import { AbrViewerDialog } from '@app-game/paint/features/abr';
 import { BrushLibraryPanel, BrushStudioDialog, SessionStrokePreview } from '@app-game/paint/features/brush';
 import { BrushEditor } from '@app-game/paint/features/brush-editor';
-import { loadAbrConversion, type BrushLibrary } from '@app-game/paint/features/brush-library';
+import { loadAbrConversion } from '@app-game/paint/features/brush-library';
 import {
   createPaintSession,
   PaintEditor,
   PaintStage,
   SessionNotices,
   StageGuides,
-  StageOverlays
+  StageOverlays,
+  type PaintSession
 } from '@app-game/paint/features/session';
 import { brushError } from '@app-game/paint/shared/errors';
 import { pressHandlers } from '@app-game/paint/shared/ui/pressHandlers';
@@ -43,7 +44,7 @@ export function BrushEditorDemo(props: PaintVariantProps) {
   const { engine, ready } = session.document;
   const { brushTools: tools, current: brush, library, uploads, presets, colorPicker } = session.tools;
   createDemoStart(session, {});
-  void addGrainSample(library).catch((cause) => {
+  void addGrainSample(session).catch((cause) => {
     session.host.setError(brushError('invalid-preset', 'Could not load the grain sample: ' + String(cause), cause));
   });
   const [studioOpen, setStudioOpen] = createSignal(false);
@@ -65,13 +66,13 @@ export function BrushEditorDemo(props: PaintVariantProps) {
   });
   // The preset's id alone: the tool state it is read from changes with every edit, which must keep the baseline.
   const preset = createMemo(() => tools.preset());
-  const editor = session.tools.settings;
+  const editor = session.commands.brushStudio;
   const studioSession = { tools, brush, library, pressureCalibration: session.host.pressureCalibration, penPressure: session.host.penPressure };
   const { view, editError, update: updateEditor } = editor;
   // What Cancel changes returns to: the brush when the panel opens and whenever another preset is chosen.
   const baseline = createMemo(() => {
     open();
-    preset();
+    tools.selection();
     return untrack(editor.checkpoint);
   });
   const [brushesOpen, setBrushesOpen] = createSignal(false);
@@ -154,7 +155,7 @@ export function BrushEditorDemo(props: PaintVariantProps) {
               onReset={(id) => session.commands.operators.dispatch('brush.managePreset', { action: 'reset', id })}
               onSave={() => session.commands.operators.dispatch('brush.managePreset', { action: 'save' })}
               onSaveAs={(name, groups) => session.commands.operators.dispatch('brush.managePreset', { action: 'save-as', name, groups })}
-              onRename={(id, name) => library.update(id, { name })}
+              onRename={(id, name) => session.commands.operators.dispatch('brush.managePreset', { action: 'rename', id, name })}
               onDelete={(id) => session.commands.operators.dispatch('brush.managePreset', { action: 'delete', id })}
               sharedSize={tools.sharedSize()}
               onSharedSizeChange={(shared) => session.commands.operators.dispatch('brush.managePreset', { action: 'shared-size', shared })}
@@ -246,7 +247,7 @@ function clampWidth(width: number) {
  * Adds the sampled grain preset to the demo's library unless an earlier visit added it: a grainy disc stamped
  * closely, which shows the tip settings in the editor.
  */
-async function addGrainSample(library: BrushLibrary) {
+async function addGrainSample({ tools: { library }, commands: { operators } }: PaintSession) {
   const source = 'demo:textured-grain';
   await library.loadAll();
   if (library.presets().some((preset) => preset.source === source)) {
@@ -265,7 +266,12 @@ async function addGrainSample(library: BrushLibrary) {
     },
     tip
   );
-  await library.importPreset({ ...sample.preset, name, source }, sample.resources);
+  const result = await operators.dispatch('brush.importPreset', {
+    preset: { ...sample.preset, name, source }, resources: sample.resources
+  });
+  if (result.status !== 'committed') {
+    throw new Error(result.reason);
+  }
 }
 
 /** A `size`-pixel grayscale disc that fades towards its edge and is broken up by fixed noise. */

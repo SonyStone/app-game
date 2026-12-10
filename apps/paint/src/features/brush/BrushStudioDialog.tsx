@@ -10,8 +10,13 @@ import { PenPressurePane, penPressureStatus } from '../pressure-calibration';
 import styles from './BrushStudioDialog.module.css';
 import type { BrushStudioSession, createBrushSettingsEditor } from './createBrushSettingsEditor';
 
-/** The brush settings editor a studio edits through; see `createBrushSettingsEditor`. */
-type BrushSettingsEditor = ReturnType<typeof createBrushSettingsEditor>;
+/** Studio observations and commands, with a session-owned checkpoint for each baseline. */
+type BrushStudioEditor = Pick<ReturnType<typeof createBrushSettingsEditor>, 'view' | 'editError' | 'resources'> & {
+  checkpoint: () => string;
+  update: (text: string) => Promise<boolean>;
+  revert: (checkpoint: string) => void;
+  saveAs: (name: string, checkpoint: string) => Promise<boolean>;
+};
 
 /**
  * The brush studio (`BrushStudio`) for the session's current brush, as a modal dialog over the whole page: mounting
@@ -42,7 +47,7 @@ type BrushSettingsEditor = ReturnType<typeof createBrushSettingsEditor>;
  */
 export function BrushStudioDialog(props: {
   session: BrushStudioSession;
-  editor: BrushSettingsEditor;
+  editor: BrushStudioEditor;
   /** The host's rows for number settings; see `BrushStudio`. */
   hostRow?: Parameters<typeof BrushStudio>[0]['hostRow'];
   /** A line of the host's under each category's title; see `BrushStudio`. */
@@ -247,7 +252,7 @@ export function BrushStudioDialog(props: {
  */
 export function SessionStrokePreview(props: {
   session: Pick<BrushStudioSession, 'brush' | 'pressureCalibration' | 'library' | 'tools'>;
-  editor: BrushSettingsEditor;
+  editor: Pick<BrushStudioEditor, 'resources'>;
   height: number;
 }) {
   const { session, editor } = props;

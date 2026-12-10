@@ -1,3 +1,7 @@
+import { err, ok } from 'neverthrow';
+import { getOwner, onCleanup } from 'solid-js';
+import { brushError } from '../../shared/errors';
+import { createAbrPresets } from '../abr';
 import type { createBrushSettingsEditor, createBrushTools } from '../brush';
 import type { BrushLibrary } from '../brush-library';
 import type { createPaintCamera } from '../camera';
@@ -8,32 +12,46 @@ import type { SessionOverlays } from './createSessionOverlays';
 import type { SessionTools } from './createSessionTools';
 
 type Dispatcher = OperatorDispatcher<PaintOperatorSession>;
+type BrushSettingsEditor = ReturnType<typeof createBrushSettingsEditor>;
 
-/**
- * Tool selection and color commands dispatch session operators. Hosts can also mutate the preset library
- * directly or edit the brush settings document, which updates tool state and uploads brush resources.
- * Those direct writes bypass operator admission and receipts.
- */
+/** Exposes brush and tool observations, with commands routed through the session dispatcher. */
 export function toolControls(
-  library: BrushLibrary, tools: ReturnType<typeof createBrushTools>, brushSettings: ReturnType<typeof createBrushSettingsEditor>,
+  library: BrushLibrary, tools: ReturnType<typeof createBrushTools>, brushSettings: BrushSettingsEditor,
   toolset: SessionTools, operators: Dispatcher
 ) {
   const {
-    uploads, mixer, presets, brushAdjust, colorPicker, fill, gradient, quickShape, recentPresets,
+    uploads, mixer, brushAdjust, colorPicker, fill, gradient, quickShape, recentPresets,
     canChangeBrush, selectionTool, paintsWithBrush, supportsSymmetry, masksWithBrush
   } = toolset;
+  const presets = createAbrPresets({
+    canChange: () => canChangeBrush() && !uploads.isBusy(),
+    library: {
+      async importPreset(preset, resources) {
+        const result = await operators.dispatch('brush.importPreset', { preset, resources }, { source: 'session' });
+        if (result.status === 'committed' && typeof result.value === 'string') {
+          const imported = library.find(result.value);
+          if (imported) {
+            return imported;
+          }
+        }
+
+        throw new Error('reason' in result ? result.reason : 'The imported preset no longer exists.');
+      }
+    },
+    async choose(preset) {
+      const result = await operators.dispatch('brush.selectPreset', { id: preset.id, slot: tools.slot() }, { source: 'session' });
+      return result.status === 'committed' ? ok() : err(brushError('restore', result.reason));
+    }
+  });
 
   return {
-    library,
+    library: sessionView(library, 'presets', 'find', 'load', 'loadAll', 'resources', 'assets'),
     brushTools: sessionView(tools,
       'brush', 'tool', 'slot', 'preset', 'selection', 'changes', 'rememberedChanges', 'asDrawn', 'modified',
       'editedResources', 'sharedSize', 'eraserMode', 'erasesWithBrush', 'canClear'
     ),
-    /**
-     * The session's one editor of the current brush's document, which the brush studio and the
-     * `brush.setting[<id>]` properties share; see `createBrushSettingsEditor`.
-     */
-    settings: brushSettings,
+    /** Observations of the current brush document, including pending studio edits. */
+    settings: sessionView(brushSettings, 'view', 'latest', 'editError', 'resources'),
     current: tools.brush,
     tool: tools.tool,
     /** Settles when local brush preferences and the library are loaded. */
@@ -70,8 +88,8 @@ export function toolControls(
   };
 }
 
-/** Limits document and engine access to host observations and storage recovery. */
-export function documentControls(engine: PaintEngine, features: ReturnType<typeof createDocumentFeatures>) {
+/** Exposes the document and engine observations and dispatches connection changes. */
+export function documentControls(engine: PaintEngine, features: ReturnType<typeof createDocumentFeatures>, operators: Dispatcher) {
   const { symmetry, canUpdateSymmetry, viewOptions, drawingFolder, frames, layerFilter, live } = features;
   return {
     engine: sessionView(engine,
@@ -81,9 +99,11 @@ export function documentControls(engine: PaintEngine, features: ReturnType<typeo
     /** Mounts one canvas for the engine instance selected by the stage. */
     connectCanvas: engine.connect,
     /** Requests access after another tab's storage lock blocked opening this drawing. */
-    takeOverDrawing: engine.takeOver,
-    /** Restarts the engine directly to retry opening the drawing after a storage lock. */
-    retryDrawing: () => engine.restart(),
+    takeOverDrawing: () => operators.dispatch('document.takeOverDrawing', undefined, { source: 'session' }),
+    /** Retries opening the drawing with a fresh engine. */
+    retryDrawing: () => operators.dispatch('document.retryDrawing', undefined, { source: 'session' }),
+    /** Switches execution mode through the drawing's connection operator. */
+    setWorkerEnabled: (enabled: boolean) => operators.dispatch('document.setWorkerEnabled', { enabled }, { source: 'session' }),
     ready: engine.ready,
     symmetry: sessionView(symmetry, 'symmetry'),
     canUpdateSymmetry,
@@ -92,6 +112,70 @@ export function documentControls(engine: PaintEngine, features: ReturnType<typeo
     frames: sessionView(frames, 'frames', 'activeFrame', 'linkTo'),
     layerFilter,
     live
+  };
+}
+
+/** Keeps checkpoint contents in the session. Operators and studio controls share their opaque IDs. */
+export function createBrushCheckpoints(editor: BrushSettingsEditor, selection: ReturnType<typeof createBrushTools>['currentSelection']) {
+  type Checkpoint = ReturnType<BrushSettingsEditor['checkpoint']>;
+  const checkpoints = new Map<string, Checkpoint>();
+  let generation: number | undefined;
+
+  return {
+    capture() {
+      const checkpoint = editor.checkpoint();
+      if (checkpoint.selection.generation !== generation) {
+        checkpoints.clear();
+        generation = checkpoint.selection.generation;
+      }
+
+      const id = crypto.randomUUID();
+      checkpoints.set(id, checkpoint);
+      if (getOwner()) {
+        onCleanup(() => checkpoints.delete(id));
+      }
+
+      return id;
+    },
+    has: (id: string) => get(id) !== undefined,
+    changedSince(id: string) {
+      const checkpoint = checkpoints.get(id);
+      return checkpoint !== undefined && editor.changedSince(checkpoint);
+    },
+    revert(id: string) {
+      const checkpoint = get(id);
+      return checkpoint !== undefined && editor.revert(checkpoint);
+    },
+    saveAs(id: string, name: string) {
+      const checkpoint = get(id);
+      return checkpoint === undefined ? Promise.resolve(false) : editor.saveAs(name, checkpoint);
+    }
+  };
+
+  function get(id: string) {
+    const checkpoint = checkpoints.get(id);
+    const current = selection();
+    return checkpoint?.selection.generation === current.generation && checkpoint.preset === current.preset
+      ? checkpoint
+      : undefined;
+  }
+}
+
+/** Adapts dispatcher outcomes to the studio's edit, Cancel and Save As controls. */
+export function brushStudioControls(editor: BrushSettingsEditor, checkpoints: ReturnType<typeof createBrushCheckpoints>, operators: Dispatcher) {
+  return {
+    ...sessionView(editor, 'view', 'latest', 'editError', 'resources'),
+    checkpoint: checkpoints.capture,
+    changedSince: checkpoints.changedSince,
+    async update(text: string) {
+      const result = await operators.dispatch('brush.editSettingsDocument', { text }, { source: 'session' });
+      return result.status === 'committed' || result.value === 'superseded';
+    },
+    revert: (checkpoint: string) => operators.dispatch('brush.revertSettings', { checkpoint }, { source: 'session' }),
+    async saveAs(name: string, checkpoint: string) {
+      const result = await operators.dispatch('brush.saveSettingsAs', { name, checkpoint }, { source: 'session' });
+      return result.status === 'committed';
+    }
   };
 }
 
