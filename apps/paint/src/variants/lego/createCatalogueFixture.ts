@@ -168,33 +168,43 @@ export function createCatalogueFixture() {
     onError: (cause) => setError(engineError('failed', errorMessage(cause), cause))
   });
   const services = createLegoServices({
-    operators,
-    properties: createPaintProperties(context, { state }),
-    recentColors,
-    coolorus: {
-      settings: coolorus,
-      update: (patch) => {
-        setCoolorus((current) => ({ ...current, ...patch }));
-      }
+    host: {
+      windows: { isOpen: () => false },
+      pressureCalibration: { calibration },
+      penPressure: { marker: () => undefined, measured: () => [] }
     },
-    colorWheel: {
-      settings,
-      update: (patch) => {
-        setSettings((current) => ({ ...current, ...patch }));
-      }
+    document: {
+      ready,
+      engine: { state: engineState, maskView: createMemo(() => ({ overlay: false, paint: 'reveal' as const })) }
     },
-    tool: tools.tool,
-    ready,
-    usePreset: (id) => { void context.usePreset(id); },
-    tools,
-    library: catalogueLibrary,
-    engine: { state: engineState, maskView: createMemo(() => ({ overlay: false, paint: 'reveal' as const })) },
-    windows: { isOpen: () => false },
-    pressureCalibration: { curve: penCurve, calibration },
-    penPressure: { marker: () => undefined, measured: () => [] },
-    quickShape: context.quickShape,
-    recentPresets: { recent: () => presets.slice(0, 6).map((preset) => preset.id) },
-    transform: context.transform
+    tools: {
+      tool: tools.tool,
+      usePreset: (id) => { void context.usePreset(id); },
+      recentColors,
+      coolorus: {
+        settings: coolorus,
+        update: (patch) => {
+          setCoolorus((current) => ({ ...current, ...patch }));
+        }
+      },
+      colorWheel: {
+        settings,
+        update: (patch) => {
+          setSettings((current) => ({ ...current, ...patch }));
+        }
+      },
+      brushTools: tools,
+      library: catalogueLibrary,
+      quickShape: context.quickShape,
+      recentPresets: { recent: () => presets.slice(0, 6).map((preset) => preset.id) }
+    },
+    canvas: {
+      transform: context.transform
+    },
+    commands: {
+      operators,
+      properties: createPaintProperties(context, { state })
+    }
   });
 
   return { services, tools, brushSettings, presets, error, library: catalogueLibrary };

@@ -1,6 +1,8 @@
 import { pressureMapping, type PressureCurve } from '@app-game/paint-core/pressureCurve';
 import { PressureCurveEditor, type PointEntry } from '@app-game/pressure-calibration';
 import { createSignal, Show } from 'solid-js';
+import { dispatchPropertyWrite } from '../../../features/operators';
+import { path } from '../../../features/properties';
 import { pressHandlers } from '../../../shared/ui/pressHandlers';
 import { SketchIcon } from '../../../shared/ui/SketchIcon';
 import type { Span } from '../board';
@@ -172,10 +174,13 @@ function PressureCurvePart(props: ReturnType<typeof curveNeeds>) {
 
 /** The pen's curve and its commands, guarded by the frame, and the popup the small picture opens. */
 function curveNeeds(services: LegoServices, frame: PartBinding) {
-  const { pen } = services;
+  const { pen } = services.tools;
+  const curve = services.properties.bind(path.pen.pressureCurve);
 
   return {
-    label: curveLabel,
+    get label() {
+      return curve.ui()?.label ?? curveLabel;
+    },
     get span() {
       return frame.span;
     },
@@ -183,7 +188,7 @@ function curveNeeds(services: LegoServices, frame: PartBinding) {
       return frame.look;
     },
     get curve() {
-      return pen.curve();
+      return curve.read();
     },
     get calibrated() {
       return pen.calibrated();
@@ -199,11 +204,9 @@ function curveNeeds(services: LegoServices, frame: PartBinding) {
     },
     /** The small picture's path. */
     get picture() {
-      return curvePicture(pen.curve());
+      return curvePicture(curve.read());
     },
-    onChange: frame.command((curve: PressureCurve) =>
-      services.operators.dispatch('pen.saveCurve', { curve }, { source: 'part' })
-    ),
+    onChange: frame.command((next: PressureCurve) => dispatchPropertyWrite(services.operators, curve, next, 'part')),
     onMeasure: frame.command(() =>
       services.operators.dispatch('studio.openPen', { measure: true }, { source: 'part' })
     ),

@@ -93,7 +93,7 @@ it.each(['edit', 'preview'] satisfies PartMode[])(
     const mutations = collectMocks(services).filter(
       (command) =>
         mode === 'preview' ||
-        (!Object.is(command, services.layers.wantThumbnails) && !Object.is(command, services.layers.thumbnail))
+        (!Object.is(command, services.document.wantThumbnails) && !Object.is(command, services.document.thumbnail))
     );
     const storage = vi.spyOn(Storage.prototype, 'setItem');
     const timers = vi.spyOn(globalThis, 'setTimeout');
@@ -160,7 +160,7 @@ it.each(['live', 'edit', 'preview'] satisfies PartMode[])('renders each definiti
 it('owns list thumbnails through Edit and resize, releases in previews, and guards list commands', () => {
   const { services, spies } = owned(createTestServices);
   const release = vi.fn();
-  services.layers.wantThumbnails = vi.fn(() => release);
+  services.document.wantThumbnails = vi.fn(() => release);
   const [span, setSpan] = createSignal({ columns: 5, rows: 5 });
   const [mode, setMode] = createSignal<PartMode>('preview');
   const dispose = mount(() => (
@@ -168,17 +168,17 @@ it('owns list thumbnails through Edit and resize, releases in previews, and guar
       <PartFrame kind="layers:list" span={span()} mode={mode()} immediate />
     </LegoServicesContext>
   ));
-  expect(services.layers.wantThumbnails).not.toHaveBeenCalled();
+  expect(services.document.wantThumbnails).not.toHaveBeenCalled();
   document.querySelector<HTMLButtonElement>('[aria-label^="Select "]')!.click();
   expect(spies.layerAction).not.toHaveBeenCalled();
   setMode('live');
   flush();
-  expect(services.layers.wantThumbnails).toHaveBeenCalledExactlyOnceWith(26);
+  expect(services.document.wantThumbnails).toHaveBeenCalledExactlyOnceWith(26);
   // Two columns keep the rows; one column would turn the list into its picture (see `layers:list`).
   setSpan({ columns: 2, rows: 3 });
   setMode('edit');
   flush();
-  expect(services.layers.wantThumbnails).toHaveBeenCalledOnce();
+  expect(services.document.wantThumbnails).toHaveBeenCalledOnce();
   expect(release).not.toHaveBeenCalled();
   setMode('preview');
   flush();
@@ -212,7 +212,7 @@ it.each(['number', 'knob', 'slider'])(
     expect(spies.layerAction).toHaveBeenCalledOnce();
     expect(spies.layerAction).toHaveBeenCalledWith({
       type: 'update',
-      id: services.layers.state().activeId,
+      id: services.document.state().activeId,
       patch: { opacity: expect.any(Number) }
     });
     spies.layerAction.mockClear();

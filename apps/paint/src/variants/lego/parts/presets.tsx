@@ -1,5 +1,6 @@
 import { createSignal, onSettled, Show } from 'solid-js';
 import { PresetStroke } from '../../../features/brush-library';
+import { path } from '../../../features/properties';
 import { SketchIcon } from '../../../shared/ui/SketchIcon';
 import { useGrid } from '../grid';
 import type { LegoServices } from '../LegoServices';
@@ -109,6 +110,7 @@ const presetNameGap = 4;
 
 function presetNeeds(services: LegoServices, frame: PartBinding) {
   const id = () => frame.kind.slice('preset:'.length);
+  const foreground = services.properties.bind(path.color.value);
   return {
     /** The preset as it draws now, with its unsaved changes, so its sample follows every edit. */
     get preset() {
@@ -119,7 +121,7 @@ function presetNeeds(services: LegoServices, frame: PartBinding) {
       return services.presets.modified(id());
     },
     get color() {
-      return services.properties.get('color.value').read();
+      return foreground.read();
     },
     get span() {
       return frame.span;

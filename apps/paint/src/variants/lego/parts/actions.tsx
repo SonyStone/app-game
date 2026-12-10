@@ -2,7 +2,7 @@ import type { PaintSymmetry } from '@app-game/paint-core/symmetry';
 import { For, merge, omit, Show } from 'solid-js';
 import { BrushLibraryView } from '../../../features/brush-library';
 import { dispatchPropertyWrite } from '../../../features/operators';
-import { formatPropertyNumber, paintPropertyDefinitions, symmetryModeSchema } from '../../../features/properties';
+import { path, symmetryModeSchema } from '../../../features/properties';
 import { SketchIcon, type SketchIconName } from '../../../shared/ui/SketchIcon';
 import type { Span } from '../board';
 import { FileMenu } from '../FileMenu';
@@ -43,7 +43,7 @@ export const actionParts = [
     {
       needs: (s, f) => ({
         get ready() {
-          return s.files.ready();
+          return s.document.ready();
         },
         import: f.command((file: File) => s.operators.dispatch('file.import', { file }, { source: 'part' })),
         download: f.command(() => s.operators.dispatch('file.download', undefined, { source: 'part' })),
@@ -108,7 +108,7 @@ export const actionParts = [
             return s.tools.current() === 'eraser' && s.tools.erasesWithBrush() ? '' : s.tools.preset();
           },
           get disabled() {
-            return !s.layers.ready();
+            return !s.document.ready();
           },
           get onImport() {
             return s.operators.canRun('studio.openAbrViewer') ? openAbr : undefined;
@@ -138,27 +138,28 @@ export const actionParts = [
     family: 'action',
     group: 'aids',
     section: 'Tools',
-    label: paintPropertyDefinitions.symmetryMode.ui.label,
+    label: 'Symmetry',
     icon: 'symmetry',
     looks: { looks: symmetryLooks, auto: (room) => (lookFits(symmetryLooks[1]!, room) ? 'modes' : 'button') },
-    needs: (s, f) => ({
-      get span() {
-        return f.span;
-      },
-      get mode() {
-        return s.properties.get('symmetry.mode').read();
-      },
-      get disabled() {
-        return !s.properties.get('symmetry.mode').available();
-      },
-      get showModes() {
-        return f.look === 'modes';
-      },
-      onToggle: f.command(() => s.operators.dispatch('symmetry.toggle', undefined, { source: 'part' })),
-      onMode: f.command((mode: PaintSymmetry['mode']) =>
-        dispatchPropertyWrite(s.operators, s.properties.get('symmetry.mode'), mode, 'part')
-      )
-    }),
+    needs: (s, f) => {
+      const symmetry = s.properties.bind(path.symmetry.mode);
+      return {
+        get span() {
+          return f.span;
+        },
+        get mode() {
+          return symmetry.read();
+        },
+        get disabled() {
+          return !symmetry.available();
+        },
+        get showModes() {
+          return f.look === 'modes';
+        },
+        onToggle: f.command(() => s.operators.dispatch('symmetry.toggle', undefined, { source: 'part' })),
+        onMode: f.command((mode: PaintSymmetry['mode']) => dispatchPropertyWrite(s.operators, symmetry, mode, 'part'))
+      };
+    },
     View: SymmetryPart
   }),
   // Opens the Options sheet, the editor's own settings, such as the grid size.
@@ -185,40 +186,49 @@ export const actionParts = [
     }),
     View: FolderButtonPart
   }),
-  action('fullscreen', 'view', 'Full screen', 'fullscreen', (s, f) => ({
-    get icon(): SketchIconName {
-      return s.properties.get('view.fullscreen').read() ? 'fullscreenExit' : 'fullscreen';
-    },
-    get active() {
-      return s.properties.get('view.fullscreen').read();
-    },
-    get disabled() {
-      return !s.operators.canRun('view.toggleFullscreen');
-    },
-    // The browser takes full screen only from the press itself, so the request starts inside the click.
-    onPress: f.command(() => s.operators.dispatch('view.toggleFullscreen', undefined, { source: 'part' }))
-  })),
-  readout('zoom', paintPropertyDefinitions.viewZoom.ui.label, 'zoom', (s, f) => ({
-    get text() {
-      return formatPropertyNumber(s.properties.get('view.zoom').read(), paintPropertyDefinitions.viewZoom.ui.format);
-    },
-    get disabled() {
-      return Math.abs(s.properties.get('view.zoom').read() - 1) < 0.005;
-    },
-    onPress: f.command(() => s.operators.dispatch('camera.resetZoom', undefined, { source: 'part' }))
-  })),
-  readout('rotation', paintPropertyDefinitions.viewAngle.ui.label, 'rotate', (s, f) => ({
-    get text() {
-      return formatPropertyNumber(s.properties.get('view.angle').read(), paintPropertyDefinitions.viewAngle.ui.format);
-    },
-    get disabled() {
-      return Math.abs(s.properties.get('view.angle').read()) <= 0.005;
-    },
-    onPress: f.command(() => s.operators.dispatch('camera.resetRotation', undefined, { source: 'part' }))
-  })),
+  action('fullscreen', 'view', 'Full screen', 'fullscreen', (s, f) => {
+    const fullscreen = s.properties.bind(path.view.fullscreen);
+    return {
+      get icon(): SketchIconName {
+        return fullscreen.read() ? 'fullscreenExit' : 'fullscreen';
+      },
+      get active() {
+        return fullscreen.read();
+      },
+      get disabled() {
+        return !s.operators.canRun('view.toggleFullscreen');
+      },
+      // The browser takes full screen only from the press itself, so the request starts inside the click.
+      onPress: f.command(() => s.operators.dispatch('view.toggleFullscreen', undefined, { source: 'part' }))
+    };
+  }),
+  readout('zoom', 'Zoom', 'zoom', (s, f) => {
+    const zoom = s.properties.bind(path.view.zoom);
+    return {
+      get text() {
+        return zoom.display.format(zoom.read());
+      },
+      get disabled() {
+        return Math.abs(zoom.read() - 1) < 0.005;
+      },
+      onPress: f.command(() => s.operators.dispatch('camera.resetZoom', undefined, { source: 'part' }))
+    };
+  }),
+  readout('rotation', 'Rotation', 'rotate', (s, f) => {
+    const angle = s.properties.bind(path.view.angle);
+    return {
+      get text() {
+        return angle.display.format(angle.read());
+      },
+      get disabled() {
+        return Math.abs(angle.read()) <= 0.005;
+      },
+      onPress: f.command(() => s.operators.dispatch('camera.resetRotation', undefined, { source: 'part' }))
+    };
+  }),
   action('quickshape', 'aids', 'QuickShape', 'quickshape', (s, f) => ({
     get active() {
-      return s.quickShape.enabled();
+      return s.tools.quickShape();
     },
     onPress: f.command(() => s.operators.dispatch('quickShape.toggle', undefined, { source: 'part' }))
   })),
@@ -231,19 +241,19 @@ export const actionParts = [
   tool('fill', 'Fill', 'fill'),
   action('transform', 'tools', 'Transform', 'move', (s, f) => ({
     get active() {
-      return s.transform.active();
+      return s.tools.transforming();
     },
     onPress: f.command(() => s.operators.dispatch('transform.toggle', undefined, { source: 'part' }))
   })),
   action('undo', 'history', 'Undo', 'undo', (s, f) => ({
     get disabled() {
-      return !s.history.canUndo();
+      return !s.document.canUndo();
     },
     onPress: f.command(() => s.operators.dispatch('history.undo', undefined, { source: 'part' }))
   })),
   action('redo', 'history', 'Redo', 'redo', (s, f) => ({
     get disabled() {
-      return !s.history.canRedo();
+      return !s.document.canRedo();
     },
     onPress: f.command(() => s.operators.dispatch('history.redo', undefined, { source: 'part' }))
   })),
@@ -251,7 +261,7 @@ export const actionParts = [
   tool('local-undo', 'Local undo', 'localUndo', { columns: 3, rows: 1 }, 'history'),
   action('mixing', 'colors', 'Mixing', 'mixing', (s, f) => ({
     get active() {
-      return s.windows.isOpen('palette');
+      return s.workspace.isWindowOpen('palette');
     },
     onPress: f.command(() => s.operators.dispatch('window.toggle', { id: 'palette' }, { source: 'part' }))
   }))

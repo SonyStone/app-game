@@ -8,7 +8,7 @@ import { brushSettingName } from '../../features/brush-editor';
 import { BrushStudioDialog } from '../../features/brush';
 import { PaintDebugHost } from '../../features/debug';
 import {
-  createLegacyLegoSession,
+  createPaintSession,
   PaintEditor,
   PaintStage,
   SessionNotices,
@@ -105,7 +105,7 @@ export function LegoStudio(
   const popupSize = createElementSize(popupElement);
 
   const debugHost = paintDebugEnabled && useContext(PaintDebugHost);
-  const session = createLegacyLegoSession({
+  const session = createPaintSession({
     debugBridge: debugHost,
     panel: () => {
       const open = popup()?.popup;
@@ -117,7 +117,7 @@ export function LegoStudio(
   /** The board's commands, which the studio's rows lift new parts with; set by the board as it is made. */
   const [boardControls, setBoardControls] = createSignal<BoardControls | undefined>(undefined);
   const reportSavingError = (message: string) =>
-    session.setError((current) => current ?? { kind: 'lego', code: 'storage', message });
+    session.host.setError((current) => current ?? { kind: 'lego', code: 'storage', message });
   /** The workspaces on this device; the board shown and edited is the active one's. */
   const workspaces = createWorkspaces(reportSavingError);
   const board = workspaces.board;
@@ -168,7 +168,7 @@ export function LegoStudio(
     boardOf: workspaces.boardOf,
     edited: workspaces.edited,
     reset: workspaces.reset,
-    view: session.size,
+    view: session.host.size,
     stretch: partStretch,
     switchTo(id) {
       send({ type: 'switchWorkspace' });
@@ -205,7 +205,7 @@ export function LegoStudio(
   /** The file commands of Parts & Options' File section, dispatched through the session operator registry. */
   const files: FileCommandSet = {
     get ready() {
-      return services.files.ready();
+      return services.document.ready();
     },
     import: (file) => services.operators.dispatch('file.import', { file }, { source: 'menu' }),
     download: () => services.operators.dispatch('file.download', undefined, { source: 'menu' }),
@@ -217,7 +217,7 @@ export function LegoStudio(
   /** Escape and the Android back gesture close the topmost dialog first, keeping its changes, as Done does. */
   const closePanel = () => send({ type: 'closeTopmost' });
 
-  session.createShortcuts({
+  session.commands.createShortcuts({
     // A Back with nothing to close opens Parts & Options, which leads to Edit layout: the way in on an empty board.
     openMenu: () => send({ type: 'openCatalog', target: 'interface' }),
     closePanel
@@ -241,11 +241,11 @@ export function LegoStudio(
   );
 
   // The library lists the user's presets for the board and the catalog.
-  void session.library.loadAll();
+  void session.tools.library.loadAll();
 
   /** The width the panels docked to the right edge take, which the Exit link stands clear of. */
   const rightInset = () => {
-    const size = session.size();
+    const size = session.host.size();
     const area = safeArea(grid.pitch(), board.board(), size, editing(), partStretch);
     return Math.max(0, size.width - area.left - area.width);
   };
@@ -257,7 +257,7 @@ export function LegoStudio(
     }
 
     // Placed by its measured size inside `safeArea`; it stays hidden until measured.
-    const size = session.size();
+    const size = session.host.size();
     return besideRect(
       open.rect,
       { width: popupSize.width ?? 0, height: popupSize.height ?? 0 },
@@ -286,7 +286,7 @@ export function LegoStudio(
       <FaceBoardContext value={faceBoard}>
         <LegoServicesContext value={services}>
           <PaintEditor
-            session={session.session}
+            session={session}
             class={styles.editor}
             style={{
               '--lego-cell': `${grid.cell()}px`,
@@ -295,9 +295,9 @@ export function LegoStudio(
               '--lego-radius': `${plateRadius(grid.cell())}px`
             }}
           >
-            <PaintStage session={session.session} class={styles.workspace}>
-              <StageGuides session={session.session} />
-              <StageOverlays session={session.session} />
+            <PaintStage session={session} class={styles.workspace}>
+              <StageGuides session={session} />
+              <StageOverlays session={session} />
             </PaintStage>
             <div class={styles.ui}>
               <RegionBoundary
@@ -412,9 +412,11 @@ export function LegoStudio(
                   <AbrViewerDialog
                     open={abrOpen()}
                     close={() => send({ type: 'closeAbrViewer' })}
-                    mixing={session.brush().mixing}
-                    onMixingChange={(mixing) => session.operators.dispatch('brush.update', { mixing }, { source: 'session' })}
-                    onUseBrush={session.presets.useBrush}
+                    mixing={session.tools.current().mixing}
+                    onMixingChange={(mixing) =>
+                      session.commands.operators.dispatch('brush.update', { mixing }, { source: 'session' })
+                    }
+                    onUseBrush={session.tools.presets.useBrush}
                   />
                 </RegionBoundary>
               </Show>
@@ -422,8 +424,14 @@ export function LegoStudio(
                 <RegionBoundary name="The brush studio" onClose={() => send({ type: 'closeBrushStudio' })}>
                   <BrushStudioDialog
                     class={styles.brushStudio}
-                    session={session}
-                    editor={session.brushSettings}
+                    session={{
+                      tools: session.tools.brushTools,
+                      brush: session.tools.current,
+                      library: session.tools.library,
+                      pressureCalibration: session.host.pressureCalibration,
+                      penPressure: session.host.penPressure
+                    }}
+                    editor={session.commands.brushStudio}
                     away={boardControls()?.carrying() ?? false}
                     hostRow={(setting, category) => {
                       const kind = brushSettingKind(setting.id);
@@ -477,7 +485,7 @@ export function LegoStudio(
                 </RegionBoundary>
               </Show>
               <RegionBoundary name="The notices">
-                <SessionNotices session={session.session} />
+                <SessionNotices session={session} />
               </RegionBoundary>
             </div>
           </PaintEditor>

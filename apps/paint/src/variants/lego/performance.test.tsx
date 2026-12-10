@@ -8,7 +8,7 @@ import { attribution } from 'solid-js/attribution';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { PreviewAttachment } from '../../features/brush-library';
 import { createPaintProperties } from '../../features/properties';
-import { createLegacyLegoSession } from '../../features/session';
+import { createPaintSession } from '../../features/session';
 import { BoardView } from './BoardView';
 import { createBoard } from './createBoard';
 import { attachCataloguePreview, createCatalogueFixture } from './createCatalogueFixture';
@@ -123,18 +123,35 @@ it.each([undefined, true] as const)(
   async (floating) => {
     const fixture = owned(createCatalogueFixture);
     await fixture.tools.loaded;
-    const session = owned(createLegacyLegoSession);
-    const [layerState, setLayerState] = owned(() => createSignal(session.engine.state()));
+    const session = owned(createPaintSession);
+    const [layerState, setLayerState] = owned(() => createSignal(session.document.engine.state()));
     const services = owned(() =>
       createLegoServices({
         ...session,
-        engine: { ...session.engine, state: layerState },
-        properties: createPaintProperties(
-          { ...session, symmetry: { ...session.symmetry, setMode: () => false }, tools: fixture.tools, brushSettings: fixture.brushSettings },
-          { state: layerState }
-        ),
-        tools: fixture.tools,
-        library: fixture.library
+        document: {
+          ...session.document,
+          engine: { ...session.document.engine, state: layerState }
+        },
+        tools: {
+          ...session.tools,
+          brushTools: fixture.tools,
+          library: fixture.library
+        },
+        commands: {
+          ...session.commands,
+          properties: createPaintProperties(
+            {
+              camera: session.canvas.camera,
+              symmetry: { ...session.document.symmetry, setMode: () => false },
+              canUpdateSymmetry: session.document.canUpdateSymmetry,
+              fullscreen: session.host.fullscreen,
+              pressureCalibration: session.host.pressureCalibration,
+              tools: fixture.tools,
+              brushSettings: fixture.brushSettings
+            },
+            { state: layerState }
+          )
+        }
       })
     );
     const board = owned(createBoard);
@@ -176,9 +193,8 @@ it.each([undefined, true] as const)(
                 board={board}
                 kits={kits}
                 session={{
-                  size: () => ({ width: 1200, height: 900 }),
-                  library: fixture.library,
-                  brush: fixture.tools.brush
+                  host: { size: () => ({ width: 1200, height: 900 }) },
+                  tools: { library: fixture.library, current: fixture.tools.brush }
                 }}
                 editing={editing()}
                 catalog={catalog()}
@@ -212,7 +228,7 @@ it.each([undefined, true] as const)(
     expect(pickerPaints.mock.calls.length).toBeGreaterThanOrEqual(4);
 
     const canvas = document.body.appendChild(document.createElement('canvas'));
-    const input = session.canvasInput();
+    const input = session.canvas.input();
     const send = vi.fn(input.send);
     const drawn = vi.fn(input.drawn);
     disposers.push(
@@ -253,7 +269,7 @@ it.each([undefined, true] as const)(
       }
     });
     expect(send.mock.calls.filter(([command]) => command.type === 'samples')).toHaveLength(100);
-    expect(session.cursor()).toEqual({ x: 700, y: 450 });
+    expect(session.canvas.cursor()).toEqual({ x: 700, y: 450 });
     expect(drawn).toHaveBeenCalledTimes(101);
     expectPenBudget(pen);
 
@@ -273,7 +289,7 @@ it.each([undefined, true] as const)(
     function BadCursorPart() {
       partOwners.add(getOwner()!);
       colorOwners.add(getOwner()!);
-      return <span>{session.cursor()?.x}</span>;
+      return <span>{session.canvas.cursor()?.x}</span>;
     }
     const stopBadPart = render(
       () => (

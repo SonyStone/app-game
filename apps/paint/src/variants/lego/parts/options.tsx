@@ -19,7 +19,7 @@ export const gridSizePart = defineValuePart({
   step: cellRange.step,
   studioOnly: true,
   max: () => cellRange.max,
-  read: (services) => services.options.cell(),
+  read: (services) => services.workspace.cell(),
   write: (services, value) => services.operators.dispatch('studio.setGridCell', { cell: value }, { source: 'part' }),
   colored: false
 });

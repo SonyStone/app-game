@@ -1,7 +1,7 @@
 import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import { createEffect, createSignal, For, onSettled, Show, useContext } from 'solid-js';
 import { isViewMeasured } from '../../features/camera';
-import type { LegacyLegoSession } from '../../features/session';
+import type { PaintSession } from '../../features/session';
 import type { Span } from './board';
 import { BoardSelectionOverlay, DiscardCapsule, EditBar } from './boardView/BoardEditChrome';
 import { BoardPanel } from './boardView/BoardPanel';
@@ -40,7 +40,10 @@ export function BoardView(props: {
   /** The workspaces whose active board `board` is; a switch drops what is being dragged, the selection and menus. */
   workspaces?: WorkspaceControls;
   kits: ReturnType<typeof createKits>;
-  session: Pick<LegacyLegoSession, 'size' | 'library' | 'brush'>;
+  session: {
+    host: Pick<PaintSession['host'], 'size'>;
+    tools: Pick<PaintSession['tools'], 'library' | 'current'>;
+  };
   editing: boolean;
   /** Which section the unified Options & Parts dialog is open on, or `undefined` while closed. */
   catalog: CatalogTarget | undefined;
@@ -83,7 +86,7 @@ export function BoardView(props: {
   // Laid out from the unmeasured stage, docked parts take placeholder sizes: the board stays hidden then, and its
   // parts slide and resize with transitions only from the frame after its first measured one, which so shows them
   // where they belong instead of growing into place (see `data-view` in LegoStudio.module.css).
-  const measured = () => isViewMeasured(props.session.size());
+  const measured = () => isViewMeasured(props.session.host.size());
   const [settled, setSettled] = createSignal(false);
   createEffect(measured, (ready) => {
     if (!ready) {
@@ -256,7 +259,7 @@ export function BoardView(props: {
           open={props.catalog !== undefined}
           initial={props.catalog}
           away={interaction.lifted()?.carried === true}
-          presets={props.session.library.presets}
+          presets={props.session.tools.library.presets}
           kits={props.kits}
           files={props.files}
           onBoard={interaction.onBoardKinds()}
@@ -277,9 +280,9 @@ export function BoardView(props: {
               at={{ x: open().at.x - interaction.overlay().x, y: open().at.y - interaction.overlay().y }}
               pressedAt={open().at}
               held={open().held}
-              view={props.session.size()}
+              view={props.session.host.size()}
               hidden={interaction.lifted()?.carried === true}
-              presets={props.session.library.presets}
+              presets={props.session.tools.library.presets}
               kits={props.kits}
               onLift={(event, kind) => interaction.startNewPart(event, kind, open().at)}
               onLiftKit={(event, kit) => interaction.startKitDrag(event, kit, open().at)}

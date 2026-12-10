@@ -2,7 +2,7 @@ import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createElementSize } from '@solid-primitives/resize-observer';
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js';
-import type { LegacyLegoSession } from '../../../features/session';
+import type { PaintSession } from '../../../features/session';
 import { jsonSetting, settingsKeys, settingsStore, textSetting } from '../../../shared/settings/settingsStore';
 import {
   findPart,
@@ -66,7 +66,10 @@ export type BoardInteractionOptions = {
   /** A switch of the active workspace drops the drag, the selection, the spawn menu and every running wait. */
   workspaces: () => WorkspaceControls | undefined;
   kits: ReturnType<typeof createKits>;
-  session: Pick<LegacyLegoSession, 'size' | 'library' | 'brush'>;
+  session: {
+    host: Pick<PaintSession['host'], 'size'>;
+    tools: Pick<PaintSession['tools'], 'library' | 'current'>;
+  };
   /** Leaving edit mode clears the selection, the spawn menu and the Edit bar. */
   editing: () => boolean;
   catalog: () => CatalogTarget | undefined;
@@ -126,7 +129,7 @@ export function createBoardInteraction(options: BoardInteractionOptions) {
 
   /** The view's size, always 1:1 with the drawing, and where the board lies on the page. */
   const view = (): BoardViewMetrics => {
-    const { width, height } = options.session.size();
+    const { width, height } = options.session.host.size();
     const rect = layer()?.getBoundingClientRect();
     return { left: rect?.left ?? 0, top: rect?.top ?? 0, width, height };
   };
@@ -462,8 +465,8 @@ export function createBoardInteraction(options: BoardInteractionOptions) {
     );
     const panelToKeep: Panel = { ...host, id: 'kept', at: { x: 0, y: 0 }, parts: block.parts };
     const saveNew = () => {
-      const label = (kind: string) => kindLabel(kind, options.session.library.presets());
-      const name = nameKit(panelToKeep.parts, { label, color: options.session.brush().color });
+      const label = (kind: string) => kindLabel(kind, options.session.tools.library.presets());
+      const name = nameKit(panelToKeep.parts, { label, color: options.session.tools.current().color });
       return options.kits.save(board, panelToKeep, options.kits.uniqueName(name));
     };
     const kit = options.kits.findSame(panelToKeep.parts, panelToKeep.floating) ?? saveNew();

@@ -151,12 +151,12 @@ const channels = [
     unit: '°',
     min: 0,
     max: () => 360,
-    read: (s) => s.color.hsv().h,
+    read: (s) => s.color.hsv.read().h,
     write: (s, value, hsv) => writeColor(s, hsvToHex({ ...hsv, h: value % 360 })),
     colored: true,
     wrap: true,
     fromFraction: (fraction) => Math.min(359.9, fraction * 360),
-    track: (s) => gradient([0, 60, 120, 180, 240, 300, 360].map((h) => hsvToHex({ ...s.color.hsv(), h })))
+    track: (s) => gradient([0, 60, 120, 180, 240, 300, 360].map((h) => hsvToHex({ ...s.color.hsv.read(), h })))
   },
   {
     id: 'saturation',
@@ -166,10 +166,10 @@ const channels = [
     unit: '%',
     min: 0,
     max: () => 100,
-    read: (s) => s.color.hsv().s * 100,
+    read: (s) => s.color.hsv.read().s * 100,
     write: (s, value, hsv) => writeColor(s, hsvToHex({ ...hsv, s: value / 100 })),
     colored: true,
-    track: (s) => gradient([0, 1].map((v) => hsvToHex({ ...s.color.hsv(), s: v })))
+    track: (s) => gradient([0, 1].map((v) => hsvToHex({ ...s.color.hsv.read(), s: v })))
   },
   {
     id: 'brightness',
@@ -179,10 +179,10 @@ const channels = [
     unit: '%',
     min: 0,
     max: () => 100,
-    read: (s) => s.color.hsv().v * 100,
+    read: (s) => s.color.hsv.read().v * 100,
     write: (s, value, hsv) => writeColor(s, hsvToHex({ ...hsv, v: value / 100 })),
     colored: true,
-    track: (s) => gradient([0, 1].map((v) => hsvToHex({ ...s.color.hsv(), v })))
+    track: (s) => gradient([0, 1].map((v) => hsvToHex({ ...s.color.hsv.read(), v })))
   },
   {
     id: 'lightness',
@@ -718,7 +718,7 @@ function valueNeeds(services: LegoServices, frame: PartBinding, channel: ValueCh
   const commit = (next = draft()) => {
     setDraft(undefined);
     if (commitsOnRelease && next !== undefined && next !== (captured ? start.value : channel.read(services))) {
-      (captured ?? ((value: number, hsv: Hsv) => channel.write(services, value, hsv)))(next, color.hsv());
+      (captured ?? ((value: number, hsv: Hsv) => channel.write(services, value, hsv)))(next, color.hsv.read());
     }
 
     captured = undefined;
@@ -790,14 +790,14 @@ function valueNeeds(services: LegoServices, frame: PartBinding, channel: ValueCh
     onStart: frame.command(() => {
       setDraft(undefined);
       captured = channel.capture?.(services);
-      start = { value: value(), hsv: color.hsv(), color: colorValue() };
+      start = { value: value(), hsv: color.hsv.read(), color: colorValue() };
     }),
     onInput: frame.command((next: number) =>
       write(snap(channel.fromFraction?.(next, max(), services) ?? min() + next * (max() - min())), start.hsv)
     ),
     onNumberInput: frame.command((next: number) => write(next, start.hsv)),
     onNumberCommit: frame.command((next: number) => {
-      write(next, color.hsv());
+      write(next, color.hsv.read());
       commit(next);
     }),
     onCommit: frame.command(() => commit()),
@@ -874,5 +874,5 @@ function writeLayerOpacity(s: LegoServices, id: string, percent: number) {
 
 /** The active raster layer; undefined while a folder is active. */
 function activeRaster(s: LegoServices) {
-  return s.layers.state().layers.find((layer) => layer.id === s.layers.state().activeId);
+  return s.document.state().layers.find((layer) => layer.id === s.document.state().activeId);
 }

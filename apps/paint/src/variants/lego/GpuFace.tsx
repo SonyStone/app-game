@@ -9,7 +9,7 @@ import {
   observeMainCanvas,
   observeWorkerCanvas
 } from '../../features/gpu-faces';
-import type { LegacyLegoSession } from '../../features/session';
+import type { PaintSession } from '../../features/session';
 import styles from './LegoStudio.module.css';
 
 /** Registers decorative faces with the surrounding LEGO board. */
@@ -58,26 +58,32 @@ function MountedFace(props: {
 type Anchor = { id: string; revision: number; anchor: HTMLElement; recipe: string; data: unknown };
 
 /** Coalesces layout changes into one measure per frame and supplies the resulting rectangles to the face host. */
-export function createFaceBoard(session: Pick<LegacyLegoSession, 'canvas' | 'size' | 'setWorkerEnabled'> & {
-  operators: Pick<LegacyLegoSession['operators'], 'dispatch'>;
-  developer: Pick<LegacyLegoSession['developer'], 'faceMode' | 'setFaceMode'>;
-  engine: Pick<LegacyLegoSession['engine'], 'mode' | 'switching'>;
+export function createFaceBoard(session: {
+  host: Pick<PaintSession['host'], 'canvas' | 'size'> & {
+    developer: Pick<PaintSession['host']['developer'], 'faceMode' | 'setFaceMode'>;
+  };
+  document: Pick<PaintSession['document'], 'setWorkerEnabled'> & {
+    engine: Pick<PaintSession['document']['engine'], 'mode' | 'switching'>;
+  };
+  commands: {
+    operators: Pick<PaintSession['commands']['operators'], 'dispatch'>;
+  };
 }) {
-  const mode = session.developer.faceMode;
+  const mode = session.host.developer.faceMode;
   const host = createFaceHost({
     mode,
-    source: session.canvas,
+    source: session.host.canvas,
     observeSource(canvas, receive, size) {
-      return untrack(session.engine.mode) === 'main'
+      return untrack(session.document.engine.mode) === 'main'
         ? observeMainCanvas(canvas, receive, size, () => untrack(() => {
           // The connection drops commands while it switches; report that so the overview asks again later. Right
           // after a switch request `switching()` may still read false until Solid flushes; such a dropped request
           // waits for the next natural present instead.
-          if (session.engine.switching()) {
+          if (session.document.engine.switching()) {
             return false;
           }
 
-          void session.operators.dispatch('camera.present', undefined, { source: 'session' });
+          void session.commands.operators.dispatch('camera.present', undefined, { source: 'session' });
           return true;
         }))
         : { stop: observeWorkerCanvas(canvas, receive) };
@@ -148,10 +154,10 @@ export function createFaceBoard(session: Pick<LegacyLegoSession, 'canvas' | 'siz
 
   return {
     enabled: () => mode() !== 'dom',
-    settings: session.developer,
-    workerEnabled: () => session.engine.mode() === 'worker',
-    switching: session.engine.switching,
-    setWorkerEnabled: session.setWorkerEnabled,
+    settings: session.host.developer,
+    workerEnabled: () => session.document.engine.mode() === 'worker',
+    switching: session.document.engine.switching,
+    setWorkerEnabled: session.document.setWorkerEnabled,
     /** Schedules a geometry and occlusion check after the current DOM updates. */
     invalidate: () => schedule(),
     /** Registers an anchor until its owning face unmounts. */

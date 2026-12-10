@@ -1,4 +1,5 @@
 import { dispatchPropertyWrite } from '../../../features/operators';
+import { path } from '../../../features/properties';
 import { GpuFace } from '../GpuFace';
 import { createMemo, merge } from 'solid-js';
 import {
@@ -27,15 +28,18 @@ export const colorParts = [
     label: 'Swatch',
     defaultSpan: { columns: 2, rows: 2 },
     owned: { parts: swatchPanelParts },
-    needs: (s, f) => ({
-      get color() {
-        return s.properties.get('color.value').read();
-      },
-      get span() {
-        return f.span;
-      },
-      onOpen: f.onOpen
-    }),
+    needs: (s, f) => {
+      const color = s.properties.bind(path.color.value);
+      return {
+        get color() {
+          return color.read();
+        },
+        get span() {
+          return f.span;
+        },
+        onOpen: f.onOpen
+      };
+    },
     View: SwatchPart
   }),
   definePart({
@@ -71,7 +75,7 @@ export const colorParts = [
           settings: s.color.oklch.settings,
           edit: f.command(s.color.oklch.edit),
           settle: f.command(() =>
-            s.operators.dispatch('color.remember', { color: s.properties.get('color.value').read() }, { source: 'part' })
+            s.operators.dispatch('color.remember', { color: s.properties.bind(path.color.value).read() }, { source: 'part' })
           ),
           update: f.command(s.color.oklch.update)
         },
@@ -87,9 +91,11 @@ export const colorParts = [
     label: 'Fore/back',
     defaultSpan: { columns: 2, rows: 1 },
     needs: (s, f) => {
+      const foreground = s.properties.bind(path.color.value);
+      const background = s.properties.bind(path.color.background);
       const colors = createMemo(() => ({
-        foreground: s.properties.get('color.value').read(),
-        background: s.properties.get('color.background').read()
+        foreground: foreground.read(),
+        background: background.read()
       }));
       return {
         get colors() {
@@ -174,11 +180,12 @@ export const colorParts = [
 ];
 
 function colorInput(s: LegoServices, f: PartBinding) {
+  const foreground = s.properties.bind(path.color.value);
   return {
     get color() {
-      return s.properties.get('color.value').read();
+      return foreground.read();
     },
-    onInput: f.command((color: string) => dispatchPropertyWrite(s.operators, s.properties.get('color.value'), color, 'part')),
+    onInput: f.command((color: string) => dispatchPropertyWrite(s.operators, foreground, color, 'part')),
     onCommit: f.command((color: string) => s.operators.dispatch('color.remember', { color }, { source: 'part' }))
   };
 }

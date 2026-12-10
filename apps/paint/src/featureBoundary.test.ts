@@ -47,7 +47,7 @@ describe('feature boundaries', () => {
     expect(ownerCycles(edges)).toEqual([]);
   });
 
-  it('keeps raw session factories out of hosts and the legacy LEGO session out of Paint Lab', () => {
+  it('keeps raw session factories out of hosts', () => {
     expect(rawHostCapabilities()).toEqual([]);
   }, 20_000);
 
@@ -273,8 +273,7 @@ function rawHostCapabilities() {
     ['createPaintEngine', 'features/engine/createPaintEngine.ts'],
     ['createEngineConnection', 'features/engine/createEngineConnection.ts'],
     ['openPaintTransport', 'features/engine/openPaintTransport.ts'],
-    ['createEditGate', 'features/session/createEditGate.ts'],
-    ['createLegacyLegoSession', 'features/session/legacyLegoSession.ts']
+    ['createEditGate', 'features/session/createEditGate.ts']
   ]);
   const violations: string[] = [];
 
@@ -302,8 +301,7 @@ function rawHostCapabilities() {
         if (symbol) {
           const name = symbol.getName();
           const owner = privateFactories.get(name);
-          const forbidden = name === 'createLegacyLegoSession' ? inLab : !isTest;
-          if (owner && forbidden && symbol.declarations?.some((declaration) =>
+          if (owner && !isTest && symbol.declarations?.some((declaration) =>
             declaration.getSourceFile().fileName === resolve(sourceRoot, owner))) {
             const line = source!.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
             violations.push(`${relative(sourceRoot, file)}:${line} ${node.getText(source)}`);

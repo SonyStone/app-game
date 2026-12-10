@@ -17,7 +17,7 @@ export const workspacePart = definePart({
   defaultSpan: { columns: 4, rows: 1 },
   needs: (s, f) => {
     const current = () => {
-      const workspaces = s.options.workspaces;
+      const workspaces = s.workspace.workspaces;
       return workspaces?.list.find((workspace) => workspace.id === workspaces.active());
     };
 
@@ -43,9 +43,9 @@ export const workspacePart = definePart({
   popup: {
     needs: (s, f) => ({
       get workspaces() {
-        return s.options.workspaces;
+        return s.workspace.workspaces;
       },
-      onSwitch: f.command((id: Parameters<NonNullable<typeof s.options.workspaces>['switchTo']>[0]) =>
+      onSwitch: f.command((id: Parameters<NonNullable<typeof s.workspace.workspaces>['switchTo']>[0]) =>
         s.operators.dispatch('workspace.switch', { id }, { source: 'part' })
       ),
       onDone: f.onDone

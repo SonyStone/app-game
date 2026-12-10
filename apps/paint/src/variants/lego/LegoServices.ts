@@ -3,17 +3,18 @@ import { createOwnBrushes } from '../../features/brush';
 import { type BrushPreset, drawnResources } from '../../features/brush-library';
 import { hexToHsv, hexToWheel, type Hsv, hsvToHex, wheelToHex, type WheelColor } from '../../features/color';
 import { dispatchPropertyWrite } from '../../features/operators';
-import type { LegacyLegoSession } from '../../features/session';
+import { path } from '../../features/properties';
+import type { PaintSession } from '../../features/session';
 import { createLegoOperators } from './legoOperators';
 import { deviceCell } from './options';
 import type { WorkspaceControls } from './workspaces';
 
 /**
  * Creates the LEGO capability facade once under the studio owner and registers LEGO host operators on
- * `session.operators` (automatically unregistered when this owner disposes). Parts read and edit the session's
- * properties through its one registry (`properties`), whose handles are memos, so an unrelated brush change stops at
- * them; the other groups hold what no property covers: the pickers' intent, presets, history and the like. Parts run
- * user actions via `services.operators`.
+ * `session.commands.operators` (automatically unregistered when this owner disposes). Parts read and edit the
+ * session's properties through its one registry (`properties`), whose handles are memos, so an unrelated brush change
+ * stops at them; the other groups hold what no property covers: picker intent, presets, document state, tool modes
+ * and workspace controls. Parts run user actions via `services.operators`.
  *
  * `openBrushStudio` is what the "Brush settings" part runs. `openPen` opens the brush studio on its Pen page, where
  * the pen's pressure lives, with the calibration steps started when `measure`. `options` are the editor's own options,
@@ -38,7 +39,9 @@ export function createLegoServices(
     editLayout: () => {}
   }
 ) {
-  session.operators.register(
+  const { operators, properties } = session.commands;
+  const { brushTools, library } = session.tools;
+  operators.register(
     createLegoOperators({
       openBrushStudio,
       openPen,
@@ -50,55 +53,99 @@ export function createLegoServices(
     })
   );
 
-  const colorValue = session.properties.get('color.value');
+  const colorValue = properties.bind(path.color.value);
   const color = colorValue.read;
-  const tool = createMemo(session.tool);
-  const preset = createMemo(session.tools.preset);
-  const hsv = createMemo<Hsv>((previous) =>
-    previous && hsvToHex(previous) === color() ? previous : hexToHsv(color(), previous)
-  );
-  const [intent, setIntent] = createSignal<WheelColor>();
+  const tool = createMemo(session.tools.tool);
+  const preset = createMemo(brushTools.preset);
+  const [hsvIntent, setHsvIntent] = createSignal<Hsv>();
+  const hsv = createMemo<Hsv>((previous) => {
+    const requested = hsvIntent();
+    const hex = color();
+    const kept = requested && hsvToHex(requested) === hex ? requested : previous;
+    return kept && hsvToHex(kept) === hex ? kept : hexToHsv(hex, kept);
+  });
+  const [oklchIntent, setOklchIntent] = createSignal<WheelColor>();
   const wheel = createMemo<WheelColor>((previous) => {
-    const requested = intent();
+    const requested = oklchIntent();
     const hex = color();
     const kept = requested && wheelToHex(requested) === hex ? requested : previous;
     return kept && wheelToHex(kept) === hex ? kept : hexToWheel(hex, kept);
   });
 
   const own = createOwnBrushes({
-    library: session.library,
-    tools: {
-      preset: session.tools.preset,
-      abandonPreset: (id) => { void session.operators.dispatch('brush.managePreset', { action: 'abandon', id }, { source: 'part' }); },
-      deletePreset: (id) => { void session.operators.dispatch('brush.managePreset', { action: 'delete', id }, { source: 'part' }); }
+    library: {
+      find: library.find,
+      update: (id, patch) => {
+        if (patch.name !== undefined) {
+          void operators.dispatch('brush.managePreset', { action: 'rename', id, name: patch.name }, { source: 'part' });
+        }
+      }
     },
-    choose: session.usePreset
+    tools: {
+      preset: brushTools.preset,
+      abandonPreset: (id) => {
+        void operators.dispatch('brush.managePreset', { action: 'abandon', id }, { source: 'part' });
+      },
+      deletePreset: (id) => {
+        void operators.dispatch('brush.managePreset', { action: 'delete', id }, { source: 'part' });
+      }
+    },
+    choose: session.tools.usePreset
   });
-  const thumbnails = session.layerThumbnails;
+  const thumbnails = session.document.layerThumbnails;
 
   return {
     /** Session and LEGO-host operator dispatcher for part actions. */
-    operators: session.operators,
-    /** The session's one property registry: the brush, color, view, symmetry, brush setting and layer properties. */
-    properties: session.properties,
+    operators,
+    /** The session's one property registry: the brush, color, view, symmetry, pen, brush setting and layer properties. */
+    properties,
     /**
-     * The pickers' own state beside the `color.value` property: the HSV and OKLCH colors they show, which keep their
-     * hue and chroma through black and white where the hex color has none, the recent colors and the wheel settings.
+     * The pickers' own state beside the `color.value` property: the HSV and OKLCH intent they keep across black and
+     * white where hex has no hue or chroma, recent colors, and wheel preferences.
      */
     color: {
-      hsv,
-      recent: session.recentColors,
-      coolorus: session.coolorus,
+      hsv: { read: hsv, setIntent: setHsvIntent },
+      recent: session.tools.recentColors,
+      coolorus: session.tools.coolorus,
       oklch: {
         wheel,
+        setIntent: setOklchIntent,
         /** Preserves OKLCH hue/chroma intent across black/white while writing the `color.value` property. */
         edit(next: WheelColor) {
-          setIntent(next);
-          void dispatchPropertyWrite(session.operators, colorValue, wheelToHex(next), 'part');
+          setOklchIntent(next);
+          void dispatchPropertyWrite(operators, colorValue, wheelToHex(next), 'part');
         },
-        ...session.colorWheel
+        ...session.tools.colorWheel
       }
     },
+    /** Brush presets, drawn stroke previews, recent history, and user-brush management. */
+    presets: {
+      /** The brushes that can be chosen: the library's, less those being deleted. */
+      all: () => library.presets().filter((entry) => !own.deleting().has(entry.id)),
+      /** The library's brushes, those being deleted included, as the brush library lists them. */
+      listed: library.presets,
+      /** A preset's images for its sample as it draws now, the images of its edit in the studio included. */
+      resources: (entry: BrushPreset) => drawnResources(library, brushTools.editedResources, entry),
+      /** `preset` as it draws now, with its changes and its edit in the studio; see `asDrawn`. Reactive. */
+      drawn: brushTools.asDrawn,
+      /** Whether preset `id` differs from its saved state; reactive. */
+      modified: brushTools.modified,
+      recent: () => [preset(), ...session.tools.recentPresets.recent(7)],
+      /** Renaming and undoable deleting of the user's own brushes; see `createOwnBrushes`. */
+      own
+    },
+    /** Document readiness, undo/redo availability, layer tree state, mask view, and layer thumbnails. */
+    document: {
+      ready: session.document.ready,
+      canUndo: () => session.document.ready() && session.document.engine.state().canUndo,
+      canRedo: () => session.document.ready() && session.document.engine.state().canRedo,
+      state: session.document.engine.state,
+      maskView: session.document.engine.maskView,
+      /** Asks for layer images of `cssSize` while the returned release is not called; see `createLayerThumbnails`. */
+      wantThumbnails: (cssSize?: number) => thumbnails?.want(cssSize) ?? (() => {}),
+      thumbnail: (id: string) => thumbnails?.thumbnail(id)?.src
+    },
+    /** Active tool, eraser mode, QuickShape, transform modal state, and live pen pressure probes. */
     tools: {
       current: tool,
       preset,
@@ -106,56 +153,21 @@ export function createLegoServices(
        * The eraser's mode: erasing with the current brush (`clear`) or with its own preset (`preset`); see
        * `createBrushTools`. `canClear` tells whether the brush can erase at all, and `erasesWithBrush` whether it does.
        */
-      eraserMode: session.tools.eraserMode,
-      canClear: session.tools.canClear,
-      erasesWithBrush: session.tools.erasesWithBrush
+      eraserMode: brushTools.eraserMode,
+      canClear: brushTools.canClear,
+      erasesWithBrush: brushTools.erasesWithBrush,
+      quickShape: createMemo(() => session.tools.quickShape.settings().enabled),
+      transforming: session.canvas.transform.active,
+      /** Live pen pressure telemetry beside the `pen.pressureCurve` property. */
+      pen: {
+        calibrated: () => !!session.host.pressureCalibration.calibration(),
+        marker: session.host.penPressure.marker,
+        measured: session.host.penPressure.measured
+      }
     },
-    /** History buttons reflect the latest engine report. Shortcuts can post before the next report arrives. */
-    history: {
-      canUndo: () => session.ready() && session.engine.state().canUndo,
-      canRedo: () => session.ready() && session.engine.state().canRedo
-    },
-    /** The File menu and sheet enable their document commands after engine preparation. */
-    files: { ready: session.ready },
-    windows: { isOpen: session.windows.isOpen },
-    /**
-     * The pen's pressure curve state: the device's calibration curve (straight while uncalibrated), the raw pressure of
-     * the pen on the brush studio's pad, and the pressures drawn there (`session.penPressure`).
-     */
-    pen: {
-      curve: session.pressureCalibration.curve,
-      calibrated: () => !!session.pressureCalibration.calibration(),
-      marker: session.penPressure.marker,
-      measured: session.penPressure.measured
-    },
-    quickShape: { enabled: createMemo(() => session.quickShape.settings().enabled) },
-    presets: {
-      /** The brushes that can be chosen: the library's, less those being deleted. */
-      all: () => session.library.presets().filter((preset) => !own.deleting().has(preset.id)),
-      /** The library's brushes, those being deleted included, as the brush library lists them. */
-      listed: session.library.presets,
-      /** A preset's images for its sample as it draws now, the images of its edit in the studio included. */
-      resources: (preset: BrushPreset) => drawnResources(session.library, session.tools.editedResources, preset),
-      /** `preset` as it draws now, with its changes and its edit in the studio; see `asDrawn`. Reactive. */
-      drawn: session.tools.asDrawn,
-      /** Whether preset `id` differs from its saved state; reactive. */
-      modified: session.tools.modified,
-      recent: () => [preset(), ...session.recentPresets.recent(7)],
-      /** Renaming and undoable deleting of the user's own brushes; see `createOwnBrushes`. */
-      own
-    },
-    transform: { active: session.transform.active },
-    /** The layer tree and its images; a layer's own properties are `properties.layer(id)`. */
-    layers: {
-      /** Asks for layer images of `cssSize` while the returned release is not called; see `createLayerThumbnails`. */
-      wantThumbnails: (cssSize?: number) => thumbnails?.want(cssSize) ?? (() => {}),
-      thumbnail: (id: string) => thumbnails?.thumbnail(id)?.src,
-      state: session.engine.state,
-      ready: session.ready,
-      /** Whether the red overlay shows and whether painting a mask reveals or hides; see `maskView`. */
-      maskView: session.engine.maskView
-    },
-    options: {
+    /** Floating window state, grid cell size, and board workspace controls. */
+    workspace: {
+      isWindowOpen: session.host.windows.isOpen,
       cell: options.cell,
       workspaces: options.workspaces
     }
@@ -163,37 +175,37 @@ export function createLegoServices(
 }
 
 /**
- * The parts of a drawing session (`LegacyLegoSession`) the LEGO facade reads: its operators and property registry, the
- * brush tools and presets, the colors, the pen, and the engine's layer state.
+ * The subsystems of a drawing session (`PaintSession`) the LEGO facade reads: host windows and pen telemetry, document
+ * engine and thumbnails, tools/presets/color preferences, transform state, and the command/property registry.
  */
-export type LegoSession = Pick<
-  LegacyLegoSession,
-  'operators' | 'properties' | 'recentColors' | 'coolorus' | 'colorWheel' | 'tool' | 'ready' | 'usePreset'
-> & {
-  tools: Pick<
-    LegacyLegoSession['tools'],
-    | 'preset'
-    | 'eraserMode'
-    | 'canClear'
-    | 'erasesWithBrush'
-    | 'editedResources'
-    | 'asDrawn'
-    | 'modified'
-  >;
-  library: Pick<LegacyLegoSession['library'], 'presets' | 'resources' | 'find' | 'update'>;
-  engine: Pick<LegacyLegoSession['engine'], 'state' | 'maskView'>;
-  /** Layer images for the layer parts; without it they show none. */
-  layerThumbnails?: Pick<LegacyLegoSession['layerThumbnails'], 'want' | 'thumbnail'>;
-  windows: Pick<LegacyLegoSession['windows'], 'isOpen'>;
-  pressureCalibration: Pick<LegacyLegoSession['pressureCalibration'], 'curve' | 'calibration'>;
-  penPressure: Pick<LegacyLegoSession['penPressure'], 'marker' | 'measured'>;
-  quickShape: Pick<LegacyLegoSession['quickShape'], 'settings'>;
-  recentPresets: Pick<LegacyLegoSession['recentPresets'], 'recent'>;
-  transform: Pick<LegacyLegoSession['transform'], 'active'>;
+export type LegoSession = {
+  host: {
+    windows: Pick<PaintSession['host']['windows'], 'isOpen'>;
+    pressureCalibration: Pick<PaintSession['host']['pressureCalibration'], 'calibration'>;
+    penPressure: Pick<PaintSession['host']['penPressure'], 'marker' | 'measured'>;
+  };
+  document: Pick<PaintSession['document'], 'ready'> & {
+    engine: Pick<PaintSession['document']['engine'], 'state' | 'maskView'>;
+    /** Layer images for the layer parts; without it they show none. */
+    layerThumbnails?: Pick<PaintSession['document']['layerThumbnails'], 'want' | 'thumbnail'>;
+  };
+  tools: Pick<PaintSession['tools'], 'tool' | 'usePreset' | 'recentColors' | 'coolorus' | 'colorWheel'> & {
+    brushTools: Pick<
+      PaintSession['tools']['brushTools'],
+      'preset' | 'eraserMode' | 'canClear' | 'erasesWithBrush' | 'editedResources' | 'asDrawn' | 'modified'
+    >;
+    library: Pick<PaintSession['tools']['library'], 'presets' | 'resources' | 'find'>;
+    quickShape: Pick<PaintSession['tools']['quickShape'], 'settings'>;
+    recentPresets: Pick<PaintSession['tools']['recentPresets'], 'recent'>;
+  };
+  canvas: {
+    transform: Pick<PaintSession['canvas']['transform'], 'active'>;
+  };
+  commands: Pick<PaintSession['commands'], 'operators' | 'properties'>;
 };
 
 /** The inferred capabilities keep their contracts tied to the session and feature factories. */
 export type LegoServices = ReturnType<typeof createLegoServices>;
 
-/** One studio scope. Only PartFrame and definition bindings read this context. */
+/** One studio scope. Only PartFrame, StudioSettingRow and definition bindings read this context. */
 export const LegoServicesContext = createContext<LegoServices>();

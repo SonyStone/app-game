@@ -136,12 +136,18 @@ it('does no face work in DOM mode: no anchor, observer, frame or host update, ho
     const [faceMode] = createSignal<FaceMode>('dom');
     const [canvas] = createSignal<HTMLCanvasElement>();
     board = createFaceBoard({
-      developer: { faceMode, setFaceMode: vi.fn() },
-      canvas,
-      size: () => ({ width: 200, height: 100 }),
-      engine: { mode: () => 'worker' as const, switching: () => false },
-      operators: { dispatch: vi.fn() },
-      setWorkerEnabled: vi.fn()
+      host: {
+        developer: { faceMode, setFaceMode: vi.fn() },
+        canvas,
+        size: () => ({ width: 200, height: 100 })
+      },
+      document: {
+        engine: { mode: () => 'worker' as const, switching: () => false },
+        setWorkerEnabled: vi.fn()
+      },
+      commands: {
+        operators: { dispatch: vi.fn() }
+      }
     });
     return (
       <FaceBoardContext value={board}>
@@ -222,12 +228,18 @@ function mountFace(host: HTMLElement, mode: FaceMode, shown = () => true) {
     const [faceMode] = createSignal<FaceMode>(mode);
     const [canvas] = createSignal<HTMLCanvasElement>();
     board = createFaceBoard({
-      developer: { faceMode, setFaceMode: vi.fn() },
-      canvas,
-      size: () => ({ width: 200, height: 100 }),
-      engine,
-      operators: { dispatch: send },
-      setWorkerEnabled: vi.fn()
+      host: {
+        developer: { faceMode, setFaceMode: vi.fn() },
+        canvas,
+        size: () => ({ width: 200, height: 100 })
+      },
+      document: {
+        engine,
+        setWorkerEnabled: vi.fn()
+      },
+      commands: {
+        operators: { dispatch: send }
+      }
     });
     return (
       <FaceBoardContext value={board}>

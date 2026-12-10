@@ -236,7 +236,7 @@ describe('LEGO debug surface installation, overlapping mounts, and disposal', ()
         board: { board: () => board, latest: () => board, set: () => {}, reset: () => {} },
         workspaces: () => undefined,
         kits: {} as BoardInteractionOptions['kits'],
-        session: { size: () => ({ width: 800, height: 600 }) } as unknown as BoardInteractionOptions['session'],
+        session: { host: { size: () => ({ width: 800, height: 600 }) } } as unknown as BoardInteractionOptions['session'],
         editing: () => false,
         catalog: () => undefined,
         openPanel: () => undefined,

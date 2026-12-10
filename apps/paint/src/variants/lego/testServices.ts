@@ -309,31 +309,41 @@ export function createTestServices() {
 
   const services = createLegoServices(
     {
-      operators,
-      properties: createPaintProperties(context, { state: layerState }),
-      recentColors,
-      coolorus: createCoolorusSettings(),
-      colorWheel: createColorWheelSettings(),
-      tool: context.tool,
-      ready,
-      usePreset: context.usePreset,
-      tools: {
-        preset: () => '',
-        eraserMode: () => 'clear',
-        canClear: () => true,
-        erasesWithBrush: () => false,
-        editedResources: () => undefined,
-        asDrawn: (preset) => preset,
-        modified: () => false
+      host: {
+        windows: { isOpen: () => false },
+        pressureCalibration: { calibration },
+        penPressure: { marker: () => undefined, measured: () => [] }
       },
-      library: { ...library, presets: () => [], resources: async () => ok([]) },
-      engine: { state: engineState, maskView: createMemo(() => ({ overlay: false, paint: 'reveal' as const })) },
-      windows: { isOpen: () => false },
-      pressureCalibration: { curve: () => penCurve() ?? identityPressureCurve, calibration },
-      penPressure: { marker: () => undefined, measured: () => [] },
-      quickShape: context.quickShape,
-      recentPresets: { recent: () => [] },
-      transform: context.transform
+      document: {
+        ready,
+        engine: { state: engineState, maskView: createMemo(() => ({ overlay: false, paint: 'reveal' as const })) }
+      },
+      tools: {
+        tool: context.tool,
+        usePreset: context.usePreset,
+        recentColors,
+        coolorus: createCoolorusSettings(),
+        colorWheel: createColorWheelSettings(),
+        brushTools: {
+          preset: () => '',
+          eraserMode: () => 'clear',
+          canClear: () => true,
+          erasesWithBrush: () => false,
+          editedResources: () => undefined,
+          asDrawn: (preset) => preset,
+          modified: () => false
+        },
+        library: { ...library, presets: () => [], resources: async () => ok([]) },
+        quickShape: context.quickShape,
+        recentPresets: { recent: () => [] }
+      },
+      canvas: {
+        transform: context.transform
+      },
+      commands: {
+        operators,
+        properties: createPaintProperties(context, { state: layerState })
+      }
     },
     () => spies.openBrushStudio(),
     (measure) => spies.openPen(measure),
@@ -347,8 +357,8 @@ export function createTestServices() {
   );
   services.presets.recent = () => [];
   services.presets.own = { deleting: () => new Map(), rename: vi.fn(() => true), remove: vi.fn(() => true), undo: vi.fn() };
-  services.layers.wantThumbnails = vi.fn(services.layers.wantThumbnails);
-  services.layers.thumbnail = vi.fn(services.layers.thumbnail);
+  services.document.wantThumbnails = vi.fn(services.document.wantThumbnails);
+  services.document.thumbnail = vi.fn(services.document.thumbnail);
 
   return {
     services,
