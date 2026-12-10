@@ -47,6 +47,11 @@ describe('feature boundaries', () => {
     expect(ownerCycles(edges)).toEqual([]);
   });
 
+  it('routes host edits through the operator dispatcher', () => {
+    const roots = [resolve(sourceRoot, 'variants'), resolve(sourceRoot, '../../paint-lab/src')];
+    expect(roots.flatMap(rawHostCommands)).toEqual([]);
+  });
+
   it('treats an empty re-export as a value reference and a type-only one as a type reference', () => {
     const kinds = (text: string) =>
       moduleReferences(ts.createSourceFile('probe.ts', text, ts.ScriptTarget.Latest, true)).map((reference) => [
@@ -250,6 +255,35 @@ function scanSources(root: string) {
   }
 
   return edges;
+}
+
+/** Detects direct method access as well as calls, so passing an engine method as a callback still fails. */
+function rawHostCommands(root: string) {
+  const files = readdirSync(root, { recursive: true, encoding: 'utf8' })
+    .filter((file) => /\.[cm]?tsx?$/.test(file) && !/\.test\.[cm]?tsx?$/.test(file));
+  const violations: string[] = [];
+  for (const file of files) {
+    const path = join(root, file);
+    const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true);
+    visit(source);
+
+    function visit(node: ts.Node) {
+      if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+        const method = ts.isPropertyAccessExpression(node) ? node.name.text :
+          ts.isStringLiteral(node.argumentExpression) ? node.argumentExpression.text : undefined;
+        const receiver = node.expression.getText(source);
+        if ((method === 'edit' && /(?:^|\.)(?:session|s)(?:\(\))?$/.test(receiver)) ||
+            (method === 'send' && /(?:^|\.)engine(?:\(\))?$/.test(receiver))) {
+          const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+          violations.push(`${relative(sourceRoot, path)}:${line} ${node.getText(source)}`);
+        }
+      }
+
+      ts.forEachChild(node, visit);
+    }
+  }
+
+  return violations;
 }
 
 /** Finds static, type, dynamic and mocked module paths in one source file. */
