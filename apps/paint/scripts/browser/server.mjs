@@ -17,12 +17,19 @@ export default async function setup() {
   }
 }
 
-/** Starts an isolated Vite child. Readiness includes cold editor and harness initialization in Chrome. */
-export async function startBrowserServer({ preview = false, channel = 'chrome' } = {}) {
+/**
+ * Starts a private Vite child and warms the editor and harness in Chrome.
+ * Set `crossOriginIsolated` to override the child's COOP and COEP setting.
+ */
+export async function startBrowserServer({ preview = false, channel = 'chrome', crossOriginIsolated } = {}) {
   const cache = await mkdtemp(join(process.env.PAINT_BROWSER_CACHE_PARENT || tmpdir(), 'paint-browser-vite-'));
+  const env = { ...process.env, NODE_ENV: preview ? 'production' : 'development' };
+  if (crossOriginIsolated !== undefined) {
+    env.PAINT_CROSS_ORIGIN_ISOLATED = crossOriginIsolated ? '1' : '0';
+  }
   const host = fork(new URL('./viteHost.mjs', import.meta.url), [cache, preview ? 'preview' : 'dev', channel], {
     cwd: new URL('../../', import.meta.url),
-    env: { ...process.env, NODE_ENV: preview ? 'production' : 'development' },
+    env,
     detached: true, stdio: ['ignore', 2, 2, 'ipc']
   });
   const exited = once(host, 'exit');
