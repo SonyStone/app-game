@@ -1,6 +1,7 @@
 import type { ViewSize, Point } from '@app-game/paint-core/camera';
+import { documentOperations } from '@app-game/paint-core/operations/document';
 import { modalEditPolicy, type ActiveModal, type ModalOperation } from '@app-game/paint-core/operations/modal';
-import type { Accessor } from 'solid-js';
+import { latest, type Accessor } from 'solid-js';
 import type { createBrushTools } from '../brush';
 import type { createPaintCamera } from '../camera';
 import {
@@ -12,6 +13,7 @@ import {
 import type { createDeveloperSettings } from '../developer';
 import type { PaintEngine } from '../engine';
 import type { LocalUndo } from '../local-undo';
+import type { OperatorDispatcher, PaintOperatorSession } from '../operators';
 import type { createPressureCalibration } from '../pressure-calibration';
 import type { Selection } from '../selection';
 import type { Transform } from '../transform';
@@ -201,4 +203,31 @@ export function createCanvasInput(options: {
       }
     };
   };
+}
+
+/** Runs a two- or three-finger history command after the modal gate admits it. */
+export function createTouchHistory(
+  engine: Pick<PaintEngine, 'state'>,
+  editGate: Pick<EditGate, 'canTapHistory'>,
+  operators: OperatorDispatcher<PaintOperatorSession>
+) {
+  const canTouchHistory = (fingers: number) => {
+    const state = latest(engine.state);
+    return (fingers === 2 && editGate.canTapHistory(2, state.canUndo)) ||
+      (fingers === 3 && editGate.canTapHistory(3, state.canRedo));
+  };
+  const touchHistory = (fingers: number, onCommitted?: () => void) => {
+    if (!canTouchHistory(fingers)) {
+      return false;
+    }
+
+    const operator = fingers === 2 ? documentOperations.undo.id : documentOperations.redo.id;
+    void Promise.resolve(operators.dispatch(operator, undefined, { source: 'touch' })).then((outcome) => {
+      if (outcome.status === 'committed') {
+        onCommitted?.();
+      }
+    });
+    return true;
+  };
+  return { touchHistory, canTouchHistory };
 }
