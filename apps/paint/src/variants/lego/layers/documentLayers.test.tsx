@@ -1364,9 +1364,13 @@ function seeded(layers = fourLayers, thumbnails: () => boolean = () => false, re
       )
     )
   };
+  const layerProps = createLayerProperties({ state });
   const model = createDocumentLayers({
     layers: fake,
-    layerProperties: createLayerProperties({ state }),
+    layerProperties: {
+      bind: ((address: { kind: 'layer'; layerId: string; field: keyof ReturnType<typeof layerProps.layer> }) =>
+        layerProps.layer(address.layerId)[address.field]) as Parameters<typeof createDocumentLayers>[0]['layerProperties']['bind']
+    },
     send: fake.action,
     view: fake.maskCommand,
     thumbnails
