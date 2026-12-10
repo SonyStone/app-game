@@ -102,6 +102,7 @@
     "./features/transform": "./src/features/transform/index.ts",
     "./features/view-options": "./src/features/view-options/index.ts",
     "./shared/createImmediateSignal": "./src/shared/createImmediateSignal.ts",
+    "./shared/createTransactionalStore": "./src/shared/createTransactionalStore.ts",
     "./shared/errors": "./src/shared/errors.ts",
     "./shared/numbers": "./src/shared/numbers.ts",
     "./shared/seededLayers": "./src/shared/seededLayers.tsx",

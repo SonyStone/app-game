@@ -1,5 +1,5 @@
+import { createTransactionalStore } from '@app-game/paint/shared/createTransactionalStore';
 import type { OrbChip, OrbLights, OrbPoint } from '../../features/lighting-orb';
-import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSignal';
 import { infinitePalettes } from './palettes';
 
 /**
@@ -9,14 +9,18 @@ import { infinitePalettes } from './palettes';
  * defaults one by one; storage failures keep the settings for this session.
  */
 export function createInfiniteColorSettings() {
-  const [, setStored, stored] = createImmediateSignal(read());
+  const store = createTransactionalStore<{ settings: InfiniteColorSettings }>({ settings: read() }, { shallow: true });
+  /** The settings: as last updated in commands, as published in tracking scopes. */
+  const settings = () => store.read((s) => s.settings);
 
   return {
-    settings: stored,
+    settings,
     /** Applies `patch` at once (a second update in the same event builds on it) and stores the result. */
     update(patch: Partial<InfiniteColorSettings>) {
-      const next = { ...stored(), ...patch };
-      setStored(next);
+      const next = { ...settings(), ...patch };
+      store.transact((draft) => {
+        draft.settings = next;
+      });
       try {
         localStorage.setItem(key, JSON.stringify(next));
       } catch {

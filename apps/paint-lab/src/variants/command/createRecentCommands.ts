@@ -1,5 +1,5 @@
+import { createTransactionalStore } from '@app-game/paint/shared/createTransactionalStore';
 import { intentKey, type Intent } from '../../features/commands';
-import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSignal';
 
 /**
  * Commands run from the palette, newest first and without repeats, kept in `localStorage` so that the palette offers
@@ -7,7 +7,9 @@ import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSig
  * until the page closes.
  */
 export function createRecentCommands() {
-  const [commands, setCommands, latestCommands] = createImmediateSignal(read());
+  const store = createTransactionalStore<{ commands: Intent[][] }>({ commands: read() }, { shallow: true });
+  /** The list: as remembered so far in commands, as published in tracking scopes. */
+  const commands = () => store.read((s) => s.commands);
 
   return {
     /** Up to `limit` commands, each the intents one palette row ran. */
@@ -23,8 +25,10 @@ export function createRecentCommands() {
       }
 
       const key = keyOf(intents);
-      const next = [[...intents], ...latestCommands().filter((command) => keyOf(command) !== key)].slice(0, limit);
-      setCommands(next);
+      const next = [[...intents], ...commands().filter((command) => keyOf(command) !== key)].slice(0, limit);
+      store.transact((draft) => {
+        draft.commands = next;
+      });
       try {
         localStorage.setItem(storageKey, JSON.stringify(next));
       } catch {

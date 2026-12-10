@@ -5,7 +5,7 @@ import {
   type LayersModel,
   type ReorderZone
 } from '@app-game/paint/lego/layers-strip';
-import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSignal';
+import { createTransactionalStore } from '@app-game/paint/shared/createTransactionalStore';
 import { clamp } from '@app-game/paint/shared/numbers';
 import { createMemo } from 'solid-js';
 import {
@@ -46,28 +46,34 @@ type PrototypeSnapshot = {
  * with favorites, 4 PSD locks, Blend If ranges, Solo, multi-selection, Paper layer, and 30-step local undo/redo.
  */
 export function createMockLayers() {
-  const [state, setState, latestState] = createImmediateSignal<PrototypeSnapshot>(initialSnapshot());
-  const [past, setPast, latestPast] = createImmediateSignal<PrototypeSnapshot[]>([]);
-  const [future, setFuture, latestFuture] = createImmediateSignal<PrototypeSnapshot[]>([]);
+  // Commands build on the last write, so several in one event compose.
+  const store = createTransactionalStore<{
+    current: PrototypeSnapshot;
+    past: PrototypeSnapshot[];
+    future: PrototypeSnapshot[];
+  }>({ current: initialSnapshot(), past: [], future: [] }, { shallow: true });
+  const state = () => store.state.current;
+  const past = () => store.state.past;
+  const future = () => store.state.future;
   let nextLayerNumber = 1;
   let nextGroupNumber = 1;
 
   /** Commits a state update, optionally pushing the previous snapshot onto the local undo stack. */
   const commit = (update: (current: PrototypeSnapshot) => PrototypeSnapshot, recordUndo = true) => {
-    const current = latestState();
-    const edited = update(current);
-    if (edited === current) {
-      return;
-    }
+    store.transact((draft) => {
+      const current = draft.current;
+      const edited = update(current);
+      if (edited === current) {
+        return;
+      }
 
-    const next = normalizeSnapshot(edited);
+      if (recordUndo) {
+        draft.past = [...draft.past.slice(-(maxUndoSteps - 1)), current];
+        draft.future = [];
+      }
 
-    if (recordUndo) {
-      setPast([...latestPast().slice(-(maxUndoSteps - 1)), current]);
-      setFuture([]);
-    }
-
-    setState(next);
+      draft.current = normalizeSnapshot(edited);
+    });
   };
 
   const layers = createMemo(() => state().layers);
@@ -572,35 +578,39 @@ export function createMockLayers() {
     },
 
     undo() {
-      const stack = latestPast();
-      if (stack.length === 0) {
-        return;
-      }
+      store.transact((draft) => {
+        const previous = draft.past.at(-1);
+        if (!previous) {
+          return;
+        }
 
-      const previous = stack.at(-1)!;
-      setPast(stack.slice(0, -1));
-      setFuture([...latestFuture(), latestState()]);
-      setState(previous);
+        draft.past = draft.past.slice(0, -1);
+        draft.future = [...draft.future, draft.current];
+        draft.current = previous;
+      });
     },
 
     redo() {
-      const stack = latestFuture();
-      if (stack.length === 0) {
-        return;
-      }
+      store.transact((draft) => {
+        const next = draft.future.at(-1);
+        if (!next) {
+          return;
+        }
 
-      const next = stack.at(-1)!;
-      setFuture(stack.slice(0, -1));
-      setPast([...latestPast(), latestState()]);
-      setState(next);
+        draft.future = draft.future.slice(0, -1);
+        draft.past = [...draft.past, draft.current];
+        draft.current = next;
+      });
     },
 
     resetDemo() {
-      setPast([]);
-      setFuture([]);
       nextLayerNumber = 1;
       nextGroupNumber = 1;
-      setState(initialSnapshot());
+      store.transact((draft) => {
+        draft.past = [];
+        draft.future = [];
+        draft.current = initialSnapshot();
+      });
     }
   };
 }
@@ -876,8 +886,7 @@ function findNodeWithParent(
   id: string,
   parentId?: string
 ):
-  | { node: MockLayerNode; parentId: string | undefined; siblings: readonly MockLayerNode[]; index: number }
-  | undefined {
+  { node: MockLayerNode; parentId: string | undefined; siblings: readonly MockLayerNode[]; index: number } | undefined {
   for (let index = 0; index < nodes.length; index++) {
     const node = nodes[index]!;
     if (node.id === id) {

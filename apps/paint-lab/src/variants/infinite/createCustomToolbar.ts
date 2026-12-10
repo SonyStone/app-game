@@ -1,6 +1,6 @@
+import { createTransactionalStore } from '@app-game/paint/shared/createTransactionalStore';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createSignal } from 'solid-js';
-import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSignal';
 import { findTool } from './toolCatalog';
 
 /**
@@ -10,10 +10,14 @@ import { findTool } from './toolCatalog';
  */
 export function createCustomToolbar() {
   // `dock` and `undock` build on the list they last wrote, so several in one event keep every change.
-  const [ids, setIds, latestIds] = createImmediateSignal(read());
+  const store = createTransactionalStore<{ ids: string[] }>({ ids: read() }, { shallow: true });
+  /** The docked ids: as last written in commands, as published in tracking scopes. */
+  const ids = () => store.read((s) => s.ids);
 
   const save = (next: string[]) => {
-    setIds(next);
+    store.transact((draft) => {
+      draft.ids = next;
+    });
     try {
       localStorage.setItem(storageKey, JSON.stringify(next));
     } catch {
@@ -25,12 +29,12 @@ export function createCustomToolbar() {
     /** Docked entry ids, left to right. */
     ids,
     dock(id: string, index: number) {
-      const others = latestIds().filter((docked) => docked !== id);
+      const others = ids().filter((docked) => docked !== id);
       const at = Math.max(0, Math.min(others.length, index));
       save([...others.slice(0, at), id, ...others.slice(at)]);
     },
     undock(id: string) {
-      save(latestIds().filter((docked) => docked !== id));
+      save(ids().filter((docked) => docked !== id));
     }
   };
 }

@@ -1,5 +1,5 @@
+import { createTransactionalStore } from '@app-game/paint/shared/createTransactionalStore';
 import { createSignal, onCleanup } from 'solid-js';
-import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSignal';
 
 /**
  * The user's stars and comments on the canvas's specimens, kept in the repository's
@@ -9,7 +9,13 @@ import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSig
  * created within a Solid owner.
  */
 export function createChoices() {
-  const [choices, setChoices, latest] = createImmediateSignal<Choices>({});
+  const store = createTransactionalStore<{ choices: Choices }>({ choices: {} }, { shallow: true });
+  /** Every choice: as changed so far in commands, as published in tracking scopes. */
+  const choices = () => store.read((s) => s.choices);
+  const setChoices = (next: Choices) =>
+    store.transact((draft) => {
+      draft.choices = next;
+    });
   const [status, setStatus] = createSignal<ChoicesStatus>('loading');
   let disposed = false;
   /** The write in progress, so that writes reach the file in the order they were made. */
@@ -21,7 +27,7 @@ export function createChoices() {
   void load();
 
   const change = (id: string, label: string, patch: Partial<Pick<Choice, 'star' | 'comment'>>) => {
-    const next: Choice = { ...latest()[id], ...patch, label, updated: new Date().toISOString() };
+    const next: Choice = { ...choices()[id], ...patch, label, updated: new Date().toISOString() };
     if (!next.star) {
       delete next.star;
     }
@@ -30,7 +36,7 @@ export function createChoices() {
       delete next.comment;
     }
 
-    const all = { ...latest() };
+    const all = { ...choices() };
     if (next.star || next.comment) {
       all[id] = next;
     } else {
@@ -50,7 +56,7 @@ export function createChoices() {
     status,
     /** Stars or unstars a specimen; `label` names it in the file for whoever reads the spec. */
     toggleStar(id: string, label: string) {
-      change(id, label, { star: !latest()[id]?.star });
+      change(id, label, { star: !choices()[id]?.star });
     },
     /** Replaces a specimen's comment; an empty one removes it. */
     setComment(id: string, label: string, comment: string) {

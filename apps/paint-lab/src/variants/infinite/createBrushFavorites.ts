@@ -1,4 +1,4 @@
-import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSignal';
+import { createTransactionalStore } from '@app-game/paint/shared/createTransactionalStore';
 
 /**
  * The brushes marked with the brush selector's heart, newest first, kept in `localStorage` under
@@ -6,16 +6,20 @@ import { createImmediateSignal } from '@app-game/paint/shared/createImmediateSig
  * list; the selector skips them. Storage failures keep the list until the page closes.
  */
 export function createBrushFavorites() {
-  const [favorites, setFavorites, latest] = createImmediateSignal(read());
+  const store = createTransactionalStore<{ favorites: string[] }>({ favorites: read() }, { shallow: true });
+  /** The list: as toggled so far in commands, as published in tracking scopes. */
+  const favorites = () => store.read((s) => s.favorites);
 
   return {
     /** Preset ids of the favorite brushes, newest first. */
     favorites,
     /** Marks `id` as a favorite, or unmarks it if it is one. */
     toggle(id: string) {
-      const list = latest();
+      const list = favorites();
       const next = list.includes(id) ? list.filter((entry) => entry !== id) : [id, ...list];
-      setFavorites(next);
+      store.transact((draft) => {
+        draft.favorites = next;
+      });
       try {
         localStorage.setItem(storageKey, JSON.stringify(next));
       } catch {
