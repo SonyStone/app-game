@@ -1,4 +1,3 @@
-import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import { FaceBoardContext } from './GpuFace';
 import { FaceModeSelect } from '../../features/developer';
 import { editable } from '@app-game/paint-core/input';
@@ -227,7 +226,6 @@ export function PartsTray(props: {
       <dialog
         ref={setDialog}
         class={dialogStyles.dialog}
-        data-lego-overlay={paintDebugEnabled ? 'catalog' : undefined}
         data-away={props.away ? '' : undefined}
         aria-label="Parts and Options"
         onCancel={(event) => {

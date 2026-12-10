@@ -121,7 +121,6 @@ export function SpawnMenu(props: {
       class={styles.spawn}
       role="dialog"
       aria-label="Add part"
-      data-lego-overlay={paintDebugEnabled ? 'spawnMenu' : undefined}
       data-hidden={props.hidden ? '' : undefined}
       data-keeps-panel
     >

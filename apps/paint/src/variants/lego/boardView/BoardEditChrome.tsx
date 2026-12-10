@@ -20,7 +20,6 @@ export function EditBar(props: {
       class={styles.editBar}
       role="toolbar"
       aria-label="Edit layout"
-      data-lego-overlay={paintDebugEnabled ? 'editBar' : undefined}
       data-keeps-panel
       style={{ left: `${props.pos.x}px`, top: `${props.pos.y}px` }}
       onPointerDown={(event) => event.stopPropagation()}
@@ -55,7 +54,6 @@ export function DiscardCapsule(props: {
       ref={props.ref}
       class={styles.discardZone}
       role="status"
-      data-lego-overlay={paintDebugEnabled ? 'discardCapsule' : undefined}
       data-over={props.over ? '' : undefined}
     >
       <SketchIcon name={props.fromBox ? 'close' : 'trash'} size={16} />
