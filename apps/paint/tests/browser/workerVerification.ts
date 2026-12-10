@@ -13,8 +13,13 @@ import { createPaintEvents } from './paintEvents';
 import type { PaintWorkerInput } from '../../src/features/engine/sharedPaintSamples';
 
 /** Exercises the production worker protocol and IndexedDB using a unique disposable database. */
-export async function verifyWorker(report: (message: string) => void) {
-  await verifySampleTransport(report);
+export async function verifyWorker(report: (message: string) => void, expectedIsolation?: boolean) {
+  const isolated = crossOriginIsolated;
+  if (expectedIsolation !== undefined && isolated !== expectedIsolation) {
+    throw new Error(`Expected worker verification isolation ${expectedIsolation}, got isolated:${isolated}.`);
+  }
+
+  await verifySampleTransport(report, isolated);
   const storageName = `paint-studio-qa-${crypto.randomUUID()}`;
   let worker!: ReturnType<typeof openHarnessEngine>;
   let latest: Extract<PaintConnectionEvent, { type: 'state' }> | undefined;
@@ -236,14 +241,14 @@ export async function verifyWorker(report: (message: string) => void) {
 }
 
 /** Confirms which packets really reach the Worker, then compares its committed tile and PNG bytes. */
-async function verifySampleTransport(report: (message: string) => void) {
+async function verifySampleTransport(report: (message: string) => void, isolated: boolean) {
   const nativePost = Worker.prototype.postMessage;
   const fallback = await paint(false);
   const automatic = await paint(true);
   if (fallback.ranges !== 0 || fallback.packets !== 3 ||
-    automatic.ranges !== (crossOriginIsolated ? 2 : 0) || automatic.packets !== (crossOriginIsolated ? 1 : 3)) {
+    automatic.ranges !== (isolated ? 2 : 0) || automatic.packets !== (isolated ? 1 : 3)) {
     throw new Error(`Unexpected sample transport counts: ${JSON.stringify({
-      isolated: crossOriginIsolated,
+      isolated,
       fallback: [fallback.ranges, fallback.packets], automatic: [automatic.ranges, automatic.packets]
     })}`);
   }
@@ -260,7 +265,7 @@ async function verifySampleTransport(report: (message: string) => void) {
     })) {
     throw new Error('Worker sample transport changed committed tile or PNG bytes.');
   }
-  report(crossOriginIsolated
+  report(isolated
     ? 'PASS: shared samples interleaved with overflow match postMessage tile and PNG bytes'
     : 'PASS: default worker uses postMessage for every sample packet');
 

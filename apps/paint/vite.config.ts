@@ -83,7 +83,11 @@ export default defineConfig(({ command }) => ({
   }
 }));
 
-/** Opts standalone dev and preview into the shared-memory worker transport. */
+/**
+ * Opts standalone dev and preview into the shared-memory worker transport. COEP `require-corp` requires cross-origin
+ * subresources fetched in no-CORS mode to opt in with CORP. `credentialless` is an alternative that strips credentials
+ * from those requests.
+ */
 function isolationHeaders() {
   if (process.env.PAINT_CROSS_ORIGIN_ISOLATED === '1') {
     return {
