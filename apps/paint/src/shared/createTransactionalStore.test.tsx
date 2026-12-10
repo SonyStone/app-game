@@ -1,8 +1,24 @@
 // @vitest-environment jsdom
 import { render } from '@solidjs/web';
-import { createEffect, createMemo, createRoot, createSignal, createStore, flush, latest, snapshot } from 'solid-js';
+import {
+  createEffect,
+  createMemo,
+  createRenderEffect,
+  createRoot,
+  createSignal,
+  createStore,
+  flush,
+  latest,
+  onSettled,
+  snapshot
+} from 'solid-js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createTransactionalStore } from './createTransactionalStore';
+
+vi.mock('solid-js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('solid-js')>();
+  return { ...actual, snapshot: vi.fn(actual.snapshot) };
+});
 
 const disposers: (() => void)[] = [];
 
@@ -291,33 +307,6 @@ describe('createTransactionalStore', () => {
     expect(seen).toEqual([0, 5]);
   });
 
-  it('read in a new memo sees a staged key no one tracks, and a published one once an eager memo anchors it', () => {
-    const store = createRoot((dispose) => {
-      disposers.push(dispose);
-      return createTransactionalStore({ loose: 0, anchored: 0 });
-    });
-    createRoot((dispose) => {
-      disposers.push(dispose);
-      createMemo(() => store.state.anchored);
-    });
-    flush();
-
-    store.transact((draft) => {
-      draft.loose = 1;
-      draft.anchored = 1;
-    });
-    const [loose, anchored] = createRoot((dispose) => {
-      disposers.push(dispose);
-      return [createMemo(() => store.read((s) => s.loose)), createMemo(() => store.read((s) => s.anchored))];
-    });
-
-    expect(loose()).toBe(1);
-    expect(anchored()).toBe(0);
-
-    flush();
-    expect(anchored()).toBe(1);
-  });
-
   it('batches multiple same-turn transacts into a single effect run on the microtask flush without forcing flush', async () => {
     const observed: number[] = [];
     const store = createRoot((dispose) => {
@@ -427,5 +416,293 @@ describe('createTransactionalStore', () => {
       return createTransactionalStore(shared);
     });
     expect(second.peek((s) => s)).toEqual({ flag: false, nested: { count: 0 }, items: ['a'] });
+  });
+});
+
+describe('createTransactionalStore anchors', () => {
+  function create<T extends object>(initial: T, options?: Parameters<typeof createTransactionalStore>[1]) {
+    return createRoot((dispose) => {
+      disposers.push(dispose);
+      return createTransactionalStore<T>(initial as never, options);
+    });
+  }
+
+  it('gives every new tracking reader the published value of all keys, even when only one key had a subscriber', () => {
+    const store = create({ left: 1, right: 1 });
+    createRoot((dispose) => {
+      disposers.push(dispose);
+      createEffect(
+        () => store.state.left,
+        () => {}
+      );
+    });
+    flush();
+
+    store.transact((draft) => {
+      draft.left = 2;
+      draft.right = 2;
+    });
+    const pair = createRoot((dispose) => {
+      disposers.push(dispose);
+      return createMemo(() => [store.state.left, store.state.right]);
+    });
+
+    // Without anchors `right` had no node, so its first reader got the staged 2 next to the published 1.
+    expect(pair()).toEqual([1, 1]);
+
+    flush();
+    expect(pair()).toEqual([2, 2]);
+  });
+
+  it('runs a render effect created mid-turn once per published state, never on a torn pair', () => {
+    const store = create({ left: 1, right: 1 });
+    createRoot((dispose) => {
+      disposers.push(dispose);
+      createEffect(
+        () => store.state.left,
+        () => {}
+      );
+    });
+    flush();
+    store.transact((draft) => {
+      draft.left = 2;
+      draft.right = 2;
+    });
+
+    const seen: string[] = [];
+    createRoot((dispose) => {
+      disposers.push(dispose);
+      createRenderEffect(
+        () => `${store.state.left}:${store.state.right}`,
+        (pair) => {
+          seen.push(pair);
+        }
+      );
+    });
+    flush();
+
+    // The published pair first, then the flushed one; without anchors `right` was born staged, giving '1:2' first.
+    expect(seen).toEqual(['1:1', '2:2']);
+  });
+
+  it('does not leak a value written and reverted within one turn to a reader created in between', () => {
+    const store = create({ value: 1 });
+    flush();
+
+    store.transact((draft) => {
+      draft.value = 2;
+    });
+    const seen: number[] = [];
+    createRoot((dispose) => {
+      disposers.push(dispose);
+      createRenderEffect(
+        () => store.state.value,
+        (value) => {
+          seen.push(value);
+        }
+      );
+    });
+    store.transact((draft) => {
+      draft.value = 1;
+    });
+    flush();
+
+    // Solid re-runs a subscriber of a reverted write with the unchanged value; the point is that 2 never appears.
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((value) => value === 1)).toBe(true);
+    expect(store.state.value).toBe(1);
+  });
+
+  it('leaves no reader seeing the staged value after the last subscriber is disposed and a write is staged', () => {
+    const store = create({ open: false, label: 'a' });
+    const dispose = createRoot((disposeRoot) => {
+      createMemo(() => store.state.open);
+      createMemo(() => store.state.label);
+      return disposeRoot;
+    });
+    flush();
+    dispose();
+
+    store.transact((draft) => {
+      draft.open = true;
+      draft.label = 'b';
+    });
+    const view = createRoot((disposeRoot) => {
+      disposers.push(disposeRoot);
+      return createMemo(() => `${store.state.open}:${store.state.label}`);
+    });
+
+    // Without anchors disposing the last subscriber deleted the key nodes, re-arming the staged-value first read.
+    expect(view()).toBe('false:a');
+
+    flush();
+    expect(view()).toBe('true:b');
+  });
+
+  it('anchors keys that appear later once they have been published', () => {
+    const store = create<Record<string, number>>({});
+    store.transact((draft) => {
+      draft.added = 1;
+    });
+    flush();
+
+    store.transact((draft) => {
+      draft.added = 2;
+    });
+    const added = createRoot((dispose) => {
+      disposers.push(dispose);
+      return createMemo(() => store.state.added);
+    });
+
+    expect(added()).toBe(1);
+
+    flush();
+    expect(added()).toBe(2);
+  });
+
+  it('anchors a store created without an owner on a detached root', () => {
+    const store = createTransactionalStore({ left: 1, right: 1 });
+    flush();
+    store.transact((draft) => {
+      draft.left = 2;
+      draft.right = 2;
+    });
+
+    const pair = createRoot((dispose) => {
+      disposers.push(dispose);
+      return createMemo(() => [store.state.left, store.state.right]);
+    });
+    expect(pair()).toEqual([1, 1]);
+
+    flush();
+    expect(pair()).toEqual([2, 2]);
+  });
+});
+
+describe('createTransactionalStore peek', () => {
+  const snapshotSpy = vi.mocked(snapshot);
+
+  function create<T extends object>(initial: T, options?: Parameters<typeof createTransactionalStore>[1]) {
+    return createRoot((dispose) => {
+      disposers.push(dispose);
+      return createTransactionalStore<T>(initial as never, options);
+    });
+  }
+
+  it('reads shallow stores without snapshotting and returns the stored values by reference', () => {
+    const big = { entries: Array.from({ length: 1000 }, (_, index) => ({ index })) };
+    const store = create({ big, count: 0 }, { shallow: true });
+    snapshotSpy.mockClear();
+
+    store.transact((draft) => {
+      draft.count = 1;
+    });
+
+    expect(store.peek((current) => current.count)).toBe(1);
+    expect(store.peek((current) => current.big)).toBe(big);
+    expect(snapshotSpy).not.toHaveBeenCalled();
+  });
+
+  it('reads flat non-shallow stores without snapshotting, and falls back to snapshot when values are objects', () => {
+    const flat = create({ armed: false });
+    const nested = create({ nested: { flag: false } });
+    snapshotSpy.mockClear();
+
+    flat.transact((draft) => {
+      draft.armed = true;
+    });
+    expect(flat.peek((current) => current.armed)).toBe(true);
+    expect(snapshotSpy).not.toHaveBeenCalled();
+
+    nested.transact((draft) => {
+      draft.nested.flag = true;
+    });
+    expect(nested.peek((current) => current.nested.flag)).toBe(true);
+    expect(snapshotSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('never hands out the writable draft: the root is a detached copy and nested values are raw or snapshots', () => {
+    const shallow = create({ count: 0, items: [1] }, { shallow: true });
+    const nested = create({ nested: { count: 0 } });
+
+    const root = shallow.peek((current) => current) as { count: number };
+    root.count = 99;
+    flush();
+    expect(shallow.state.count).toBe(0);
+    expect(shallow.peek((current) => current.count)).toBe(0);
+
+    const first = nested.peek((current) => current.nested);
+    nested.transact((draft) => {
+      draft.nested.count = 5;
+    });
+    expect(first.count).toBe(0);
+    expect(nested.peek((current) => current.nested.count)).toBe(5);
+  });
+
+  it('falls back to snapshot inside owned scopes instead of throwing', () => {
+    const store = create({ count: 0 }, { shallow: true });
+    store.transact((draft) => {
+      draft.count = 3;
+    });
+    snapshotSpy.mockClear();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const seen: number[] = [];
+
+    createRoot((dispose) => {
+      disposers.push(dispose);
+      seen.push(store.peek((current) => current.count));
+      createEffect(
+        () => store.state.count,
+        () => {
+          seen.push(store.peek((current) => current.count));
+        }
+      );
+      onSettled(() => {
+        seen.push(store.read((current) => current.count));
+      });
+    });
+    flush();
+
+    expect(seen).toEqual([3, 3, 3]);
+    expect(snapshotSpy).toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('runs no spurious effect over many peeks and no-write drafts', () => {
+    const store = create({ count: 0 }, { shallow: true });
+    const runs = vi.fn();
+    createRoot((dispose) => {
+      disposers.push(dispose);
+      createEffect(
+        () => store.state.count,
+        (count) => {
+          runs(count);
+        }
+      );
+    });
+    flush();
+    runs.mockClear();
+
+    for (let index = 0; index < 2000; index += 1) {
+      store.peek((current) => current.count);
+    }
+    flush();
+
+    expect(runs).not.toHaveBeenCalled();
+  });
+
+  it('peeks from inside a transact and a nested peek without disturbing the staged writes', () => {
+    const store = create({ count: 0 }, { shallow: true });
+
+    const total = store.transact((draft) => {
+      draft.count = 2;
+
+      return store.peek((outer) => outer.count + store.peek((inner) => inner.count));
+    });
+
+    expect(total).toBe(4);
+
+    flush();
+    expect(store.state.count).toBe(2);
   });
 });
