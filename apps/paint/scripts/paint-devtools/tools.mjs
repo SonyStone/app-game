@@ -299,7 +299,7 @@ export const devtoolsTools = [
     'paint_render_graph', 'Reads the last viewport frame’s pass order, resources, and available GPU timings. Graphs are built only while asked for: the first call arms them for 10 seconds (each call renews it) and may return {pending: true} before a frame has presented, so call again for the data.',
     z.strictObject({}), (_args, invoke) => invoke('getRenderGraph')
   ),
-  tool('paint_ui_state', "Reads the LEGO studio's workspace, panels, parts, client rectangles, and open overlays.",
+  tool('paint_ui_state', "Reads the LEGO studio's workspace, panels, parts, client rectangles, open overlays, and mounted semantic nodes with IDs, roles, names, property bindings and available actions.",
     z.strictObject({}), (_args, invoke) => invoke('getUiState')),
   tool(
     'paint_ui_hit_test', 'Finds the topmost LEGO overlay, part, panel, or board at a client coordinate in CSS pixels.',
@@ -307,10 +307,10 @@ export const devtoolsTools = [
     ({ x, y }, invoke) => invoke('hitTest', [{ x, y }])
   ),
   tool(
-    'paint_ui_act', 'Runs a LEGO studio action such as opening the catalog, selecting or moving a part, or switching workspaces.',
+    'paint_ui_act', 'Runs a LEGO studio action. Use invoke with a nodeId and op from paint_ui_state.nodes to run a mounted component action.',
     z.strictObject({
       action: z.looseObject({ type: z.string().min(1) })
-        .describe('UI action and its arguments, for example {"type":"openOverlay","overlay":"catalog"}.')
+        .describe('UI action, for example {"type":"invoke","nodeId":"board","op":"openCatalog","args":["parts"]}. args is an optional positional array.')
     }),
     runLegoAction
   )

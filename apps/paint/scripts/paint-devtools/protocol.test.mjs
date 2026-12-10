@@ -87,6 +87,9 @@ test('initialize, tools/list, and ping', async () => {
     }
   }
 
+  const act = listed.result.tools.find((tool) => tool.name === 'paint_ui_act');
+  assert.match(act.description, /invoke/);
+  assert.match(act.inputSchema.properties.action.description, /"args":\["parts"\]/);
   const dispatch = listed.result.tools.find((tool) => tool.name === 'paint_dispatch');
   assert.equal(dispatch.inputSchema.type, 'object');
   assert.equal(dispatch.inputSchema.additionalProperties, false);

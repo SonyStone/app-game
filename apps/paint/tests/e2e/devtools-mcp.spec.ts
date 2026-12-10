@@ -270,7 +270,9 @@ test('reads LEGO parts, hit-tests a part, and opens the catalog through MCP', as
     const hit = await mcp.call<LegoUiHitTestResult>('paint_ui_hit_test', {
       ...options, x: left + width / 2, y: top + height / 2
     });
-    expect(hit).toMatchObject({ hit: true, target: 'part', partId: part!.id });
+    const tile = state.nodes.find((node) => node.nodeKind === 'part' && node.meta.partId === part!.id);
+    expect(tile).toMatchObject({ parentId: `panel:${part!.panelId}`, name: part!.label });
+    expect(hit).toMatchObject({ hit: true, target: 'part', partId: part!.id, nodeId: tile!.id });
 
     const opened = await mcp.call<LegoUiActionResult>('paint_ui_act', {
       ...options, action: { type: 'openOverlay', overlay: 'catalog' }
@@ -278,6 +280,13 @@ test('reads LEGO parts, hit-tests a part, and opens the catalog through MCP', as
     expect(opened.ok).toBe(true);
     const after = await mcp.call<LegoUiState>('paint_ui_state', options);
     expect(after.overlays).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'catalog' })]));
+    const catalog = after.nodes.find((node) => node.meta.overlay === 'catalog')!;
+    expect(catalog.actions).toContain('close');
+    const closed = await mcp.call<LegoUiActionResult>('paint_ui_act', {
+      ...options, action: { type: 'invoke', nodeId: catalog.id, op: 'close' }
+    });
+    expect(closed.ok && closed.state.nodes.some((node) => node.id === catalog.id)).toBe(false);
+    expect(closed.ok).toBe(true);
     const refusal = await mcp.toolResult('paint_ui_act', { ...options, action: { type: 'not-an-action' } });
     expect(refusal).toMatchObject({ isError: true, value: { ok: false, error: { code: expect.any(String), message: expect.any(String) } } });
   } finally {
