@@ -1,10 +1,11 @@
 import type { Brush } from '@app-game/paint-core/brush';
-import type { Camera, Point } from '@app-game/paint-core/camera';
+import type { Camera } from '@app-game/paint-core/camera';
 import type { OperationOutcome } from '@app-game/paint-core/operations/document';
 import { paintSymmetrySchema, type PaintSymmetry } from '@app-game/paint-core/symmetry';
 import { createEffect, createMemo, createRoot, getOwner, onCleanup, runWithOwner } from 'solid-js';
 import { z } from 'zod';
 import { maxBrushSize } from '../brush-library';
+import type { createSymmetry } from '../symmetry';
 import {
   bindProperty,
   describeProperty,
@@ -353,7 +354,7 @@ function createBrushSettingLookup(owners: PaintPropertyOwners) {
 export type PaintPropertyOwners = {
   tools: { brush: () => Brush; updateBrush: (patch: Partial<Brush>) => void };
   camera: { camera: () => Camera };
-  symmetry: { symmetry: () => PaintSymmetry; setMode: (mode: PaintSymmetry['mode'], viewCenter: Point) => boolean };
+  symmetry: { symmetry: () => PaintSymmetry; setMode: ReturnType<typeof createSymmetry>['setMode'] };
   canUpdateSymmetry: () => boolean;
   /** Whether the editor is in full screen; see `createFullscreenToggle`. */
   fullscreen: { isActive: () => boolean };

@@ -274,7 +274,7 @@ function definePaintFeatures(options: PaintSessionOptions) {
         'library', 'tools', 'editGate', 'setError'
       ],
       init({ engine, editGate, setError, ...owners }) {
-        const toolset = createSessionTools({ ...owners, engine, edit: editGate.edit, onError: setError });
+        const toolset = createSessionTools({ ...owners, engine, edit: editGate.edit, runEdit: editGate.runEdit, onError: setError });
         engine.onPrepare(toolset.uploads.restore);
         return { toolset };
       }
@@ -283,10 +283,10 @@ function definePaintFeatures(options: PaintSessionOptions) {
       id: 'document',
       provides: ['documentFeatures'],
       requires: [
-        'engine', 'camera', 'size', 'cursor', 'selection', 'tools', 'canStartEdit', 'editGate', 'setError'
+        'engine', 'camera', 'size', 'cursor', 'selection', 'tools', 'editGate', 'setError'
       ],
       init: ({ editGate, setError, ...owners }) => ({
-        documentFeatures: createDocumentFeatures({ ...owners, edit: editGate.edit, onError: setError })
+        documentFeatures: createDocumentFeatures({ ...owners, edit: editGate.edit, runEdit: editGate.runEdit, onError: setError })
       })
     }),
     defineFeature({
@@ -354,7 +354,7 @@ function definePaintFeatures(options: PaintSessionOptions) {
             return false;
           }
 
-          const operator = fingers === 2 ? documentOperations.undo.id : 'history.redo';
+          const operator = fingers === 2 ? documentOperations.undo.id : documentOperations.redo.id;
           void operators.dispatch(operator, undefined, { source: 'touch' });
           return true;
         };

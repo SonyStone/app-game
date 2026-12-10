@@ -15,7 +15,7 @@ export function createMixerBrush(options: {
   brush: Accessor<Brush>;
   tool: Accessor<PaintTool>;
   /** Sends a brush command to the engine; see `PaintEngine.runBrushCommand`. */
-  run: (brush: Brush, command: AbrBrushCommand) => Promise<Result<void, PaintError>>;
+  run: (brush: Brush, command: AbrBrushCommand, requestId?: string) => Promise<Result<void, PaintError>>;
   /** Whether a command may start now: the engine is idle and no stroke, selection or preset upload is running. */
   canRun: () => boolean;
   onError: (error: PaintError) => void;
@@ -55,15 +55,18 @@ export function createMixerBrush(options: {
    * Runs a reservoir command with the current brush. A command requested while Paint is busy is reported as a
    * retryable `busy` error rather than silently dropped.
    */
-  async function command(next: AbrBrushCommand) {
+  async function command(next: AbrBrushCommand, requestId?: string) {
     if (!options.canRun()) {
       options.onError(engineError('busy', 'Wait for the current drawing operation to finish, then try again.'));
       return;
     }
 
-    const result = await options.run(latest(options.brush), next);
+    const brush = latest(options.brush);
+    const result = await (requestId === undefined ? options.run(brush, next) : options.run(brush, next, requestId));
     if (result.isErr()) {
       options.onError(result.error);
     }
+
+    return result;
   }
 }

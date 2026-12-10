@@ -51,6 +51,7 @@ export function createSessionTools(options: {
   library: ReturnType<typeof createBrushLibrary>;
   tools: ReturnType<typeof createBrushTools>;
   edit: EditGate['edit'];
+  runEdit?: EditGate['runEdit'];
   onError: (error: PaintError) => void;
 }) {
   const { tools, library, engine, camera, selection, transform, localUndo, windows } = options;
@@ -119,7 +120,8 @@ export function createSessionTools(options: {
     area: options.visibleArea,
     selected: selection.selected,
     canDraw: canStartEdit,
-    send: options.edit
+    send: options.edit,
+    runEdit: options.runEdit
   });
 
   const hiddenLayer = createHiddenLayerGuard({
@@ -217,15 +219,14 @@ export function createSessionTools(options: {
   }
 
   /** Starts transforming the selection or the active layer, or applies the transform in progress. */
-  function toggleTransform() {
+  function toggleTransform(requestId?: string) {
     if (transform.active()) {
-      void transform.end();
-      return;
+      return transform.end(requestId);
     }
 
     mixer.cancelPick();
     colorPicker.cancel();
-    void transform.start();
+    return transform.start(requestId);
   }
 
   /** Uploads a preset's images if needed and makes the brush tool `slot`, the active one by default, use it. */
@@ -241,6 +242,8 @@ export function createSessionTools(options: {
     if (chosen.isErr() && chosen.error.kind !== 'aborted') {
       options.onError(chosen.error);
     }
+
+    return chosen;
   }
 
   /** Changes the painting color, leaving only the eraser for the brush. Does not load the Mixer Brush reservoir. */
@@ -304,7 +307,7 @@ export function createSessionTools(options: {
       chooseTool(slot);
     }
 
-    void choosePreset(id, slot);
+    return choosePreset(id, slot);
   }
 
   /**

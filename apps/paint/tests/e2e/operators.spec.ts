@@ -31,21 +31,21 @@ test('operator debug bridge lists operators, validates params, switches tools, a
 
   // Valid dispatch updates editor tool state.
   const chooseEraser = await page.evaluate(() => window.__paintDebug!.dispatch('tool.choose', { tool: 'eraser' }));
-  expect(chooseEraser).toEqual({ status: 'ok' });
+  expect(chooseEraser).toMatchObject({ status: 'committed' });
   const afterEraser = await paint.waitSettled();
   expect(afterEraser.tool).toBe('eraser');
 
   const chooseBrush = await page.evaluate(() => window.__paintDebug!.dispatch('tool.choose', { tool: 'brush' }));
-  expect(chooseBrush).toEqual({ status: 'ok' });
+  expect(chooseBrush).toMatchObject({ status: 'committed' });
   const afterBrush = await paint.waitSettled();
   expect(afterBrush.tool).toBe('brush');
 
   // Invalid params and unknown ids return typed outcomes without producing editor errors.
   const invalid = await page.evaluate(() => window.__paintDebug!.dispatch('tool.choose', { tool: 'not-a-tool' }));
-  expect(invalid).toMatchObject({ status: 'invalid-params', id: 'tool.choose' });
+  expect(invalid).toMatchObject({ status: 'refused', code: 'invalid-params' });
 
   const unknown = await page.evaluate(() => window.__paintDebug!.dispatch('no.such.operator'));
-  expect(unknown).toEqual({ status: 'unknown-operator', id: 'no.such.operator' });
+  expect(unknown).toMatchObject({ status: 'refused', code: 'unknown-operator' });
 
   // Draw a stroke, then undo it through the operator dispatcher and confirm the document hash restores.
   const baselineHash = await page.evaluate(() => window.__paintDebug!.getDocumentHash());
@@ -77,9 +77,9 @@ test('operator debug bridge lists operators, validates params, switches tools, a
   const traceOperators = await page.evaluate(() => window.__paintDebug!.getTrace().operators);
   expect(traceOperators.map((entry) => [entry.id, entry.source, entry.status])).toEqual(
     expect.arrayContaining([
-      ['tool.choose', 'debug', 'ok'],
-      ['tool.choose', 'debug', 'invalid-params'],
-      ['no.such.operator', 'debug', 'unknown-operator'],
+      ['tool.choose', 'debug', 'committed'],
+      ['tool.choose', 'debug', 'refused'],
+      ['no.such.operator', 'debug', 'refused'],
       ['history.undo', 'debug', 'committed']
     ])
   );
@@ -111,9 +111,9 @@ test('debug import reports a corrupt drawing as failed', async ({ paint }) => {
   const outcome = await page.evaluate(() =>
     window.__paintDebug!.dispatch('file.import', { file: new Blob(['corrupt drawing']) })
   );
-  expect(outcome).toMatchObject({ id: 'file.import', status: 'failed', message: expect.any(String) });
-  if (outcome.status === 'failed') {
-    paint.expectErrors([{ message: outcome.message }]);
+  expect(outcome).toMatchObject({ status: 'rolled-back', reason: expect.any(String), requestId: expect.any(String) });
+  if (outcome.status === 'rolled-back') {
+    paint.expectErrors([{ message: outcome.reason }]);
   }
 
   await paint.waitSettled();

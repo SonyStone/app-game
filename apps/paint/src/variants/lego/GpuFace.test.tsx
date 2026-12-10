@@ -138,9 +138,9 @@ it('does no face work in DOM mode: no anchor, observer, frame or host update, ho
     board = createFaceBoard({
       developer: { faceMode, setFaceMode: vi.fn() },
       canvas,
-      camera: { current: defaultCamera },
       size: () => ({ width: 200, height: 100 }),
-      engine: { mode: () => 'worker' as const, switching: () => false, send: vi.fn() },
+      engine: { mode: () => 'worker' as const, switching: () => false },
+      operators: { dispatch: vi.fn() },
       setWorkerEnabled: vi.fn()
     });
     return (
@@ -216,7 +216,7 @@ function stubLayoutObservers() {
 
 function mountFace(host: HTMLElement, mode: FaceMode, shown = () => true) {
   const send = vi.fn();
-  const engine = { mode: () => 'worker' as const, switching: () => false, send };
+  const engine = { mode: () => 'worker' as const, switching: () => false };
   let board!: ReturnType<typeof createFaceBoard>;
   const dispose = render(() => {
     const [faceMode] = createSignal<FaceMode>(mode);
@@ -224,9 +224,9 @@ function mountFace(host: HTMLElement, mode: FaceMode, shown = () => true) {
     board = createFaceBoard({
       developer: { faceMode, setFaceMode: vi.fn() },
       canvas,
-      camera: { current: defaultCamera },
       size: () => ({ width: 200, height: 100 }),
       engine,
+      operators: { dispatch: send },
       setWorkerEnabled: vi.fn()
     });
     return (

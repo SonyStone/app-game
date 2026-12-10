@@ -1,5 +1,9 @@
-import type { OperationSettlement } from '@app-game/paint-core/operations/document';
+import {
+  noOperationParams, type GremlinOperatorSpec, type OperationScope, type OperationSettlement
+} from '@app-game/paint-core/operations/document';
+import type { ModalOperation } from '@app-game/paint-core/operations/modal';
 import type { z } from 'zod';
+import { OperatorUnavailable } from './operatorSettlement';
 
 /**
  * Self-describing definition of one user action over `Context`.
@@ -20,6 +24,11 @@ export type OperatorDefinition<
   readonly category?: string;
   /** Optional longer explanation of what the operator does or requires. */
   readonly description?: string;
+  /** Session actions are local by default. View actions may synchronize display state to the engine. */
+  readonly scope?: Exclude<OperationScope, 'document'>;
+  readonly modal?: ModalOperation['modal'];
+  /** Optional seeded samples and preconditions for editor fuzzing. */
+  readonly gremlin?: GremlinOperatorSpec;
   /** Optional Zod schema that validates and types parameters before execution. */
   readonly params?: ParamsSchema;
   /** Reactive precondition; omitting it means the operator is always enabled. */
@@ -30,36 +39,62 @@ export type OperatorDefinition<
 
 type OperatorParams<Schema> = Schema extends z.ZodType ? z.output<Schema> : void;
 
-/** A document operator returns its settlement without the dispatcher-owned request ID. */
+/** An operator backed by a correlated engine or controller reply supplies its own settlement. */
 export function defineDocumentOperator<Context>() {
   return <Schema extends z.ZodType | undefined = undefined>(
-    definition: Omit<OperatorDefinition<Context, Schema>, 'run'> & {
+    definition: Omit<OperatorDefinition<Context, Schema>, 'run' | 'scope' | 'modal'> & ModalOperation & {
+      scope: OperationScope;
       run: (ctx: Context, params: OperatorParams<Schema>, requestId: string) =>
         OperationSettlement | Promise<OperationSettlement>;
     }
-  ) => ({ ...definition, correlated: true as const });
+  ) => ({ ...definition, params: definition.params ?? noOperationParams });
 }
 
 /** Erased operator definition stored in a registry. */
-export type AnyOperator<Context = unknown> = {
+export type AnyOperator<Context = unknown> = ModalOperation & {
   readonly id: string;
   readonly label: string;
   readonly category?: string;
   readonly description?: string;
-  readonly params?: z.ZodType;
+  readonly params: z.ZodType;
+  readonly scope: OperationScope;
+  readonly gremlin?: GremlinOperatorSpec;
   readonly when?: (ctx: Context, params: never) => boolean;
-} & (
-  | { readonly correlated?: never; readonly run: (ctx: Context, params: never) => unknown }
-  | { readonly correlated: true; readonly run: (ctx: Context, params: never, requestId: string) => unknown }
-);
+  readonly run: (ctx: Context, params: never, requestId: string) => EditorSettlement | Promise<EditorSettlement>;
+};
 
-/** Defines a typed operator whose `run` parameter type is inferred from its Zod `params` schema. */
+/** A local action can return a small UI result alongside its settlement. */
+export type EditorSettlement = OperationSettlement & { value?: unknown };
+
+/** Defines a view or session operation. Sync commands settle in the caller's event turn. */
 export function defineOperator<
   Context,
   ParamsSchema extends z.ZodType | undefined = undefined,
   ResultValue = unknown
 >(
   definition: OperatorDefinition<Context, ParamsSchema, ResultValue>
-): OperatorDefinition<Context, ParamsSchema, ResultValue> {
-  return definition;
+): AnyOperator<Context> {
+  return {
+    ...definition,
+    scope: definition.scope ?? 'session',
+    modal: definition.modal ?? 'view',
+    params: definition.params ?? noOperationParams,
+    run(ctx, params) {
+      const result = definition.run(ctx, params);
+      return isThenable(result) ? Promise.resolve(result).then(localSettlement) : localSettlement(result);
+    }
+  };
+}
+
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return ((typeof value === 'object' && value !== null) || typeof value === 'function') &&
+    typeof Reflect.get(value, 'then') === 'function';
+}
+
+function localSettlement(value: unknown): EditorSettlement {
+  if (value instanceof OperatorUnavailable) {
+    return { status: 'refused', code: value.code, reason: value.message };
+  }
+
+  return value === undefined ? { status: 'committed' } : { status: 'committed', value };
 }

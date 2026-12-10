@@ -316,8 +316,8 @@ it('edits a setting from a part and from outside the UI through the same brush.s
     expect(brush().flow).toBeCloseTo(0.6);
     expect(services.properties.brushSetting('flow')!.read()).toBe(60);
     expect(events).toEqual([
-      { id: 'brush.setSetting', params: { id: 'flow', value: 45 }, source: 'part', status: 'ok' },
-      { id: 'brush.setSetting', params: { id: 'flow', value: 60 }, source: 'debug', status: 'ok' }
+      { id: 'brush.setSetting', params: { id: 'flow', value: 45 }, source: 'part', status: 'committed' },
+      { id: 'brush.setSetting', params: { id: 'flow', value: 60 }, source: 'debug', status: 'committed' }
     ]);
 
     // The value it already has, a switched-off group, an unknown row and a value of the wrong kind send nothing.
@@ -326,7 +326,7 @@ it('edits a setting from a part and from outside the UI through the same brush.s
     expect(services.properties.prepareWrite('brush.setting[nope]', 1)).toMatchObject({ status: 'invalid-params' });
     expect(services.properties.prepareWrite('brush.setting[flow]', true)).toMatchObject({ status: 'invalid-params' });
     expect(await services.operators.dispatch('brush.setSetting', { id: 'flow', value: 'x' })).toMatchObject({
-      status: 'invalid-params'
+      status: 'refused', code: 'invalid-params'
     });
     expect(events).toHaveLength(3);
   } finally {
@@ -348,7 +348,7 @@ it.each([
   try {
     // No flush between the writes: the second edits the document the first left, not the one reactive reads show.
     const outcomes = writes.map(([id, value]) => services.operators.dispatch('brush.setSetting', { id, value }));
-    expect(await Promise.all(outcomes)).toEqual(writes.map(() => expect.objectContaining({ status: 'ok' })));
+    expect(await Promise.all(outcomes)).toEqual(writes.map(() => expect.objectContaining({ status: 'committed' })));
     flush();
     for (const [id, value] of writes) {
       expect(services.properties.brushSetting(id)!.read(), id).toBe(value);
@@ -385,7 +385,7 @@ it('drags a setting with one dispatch and one document patch per changed move, a
     publications = 0;
     write.mockClear();
     const outcomes: unknown[] = [];
-    services.operators.observe(({ outcome }) => outcomes.push(outcome.status === 'ok' ? outcome.value : outcome));
+    services.operators.observe(({ outcome }) => outcomes.push(outcome.status === 'committed' ? outcome.value : outcome));
     const input = host.querySelector('input')!;
     input.setPointerCapture = vi.fn();
     input.hasPointerCapture = vi.fn(() => true);

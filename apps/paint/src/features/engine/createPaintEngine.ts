@@ -1,4 +1,4 @@
-import type { OperationCommand, OperationSettlement } from '@app-game/paint-core/operations/document';
+import { documentOperations, type OperationCommand, type OperationSettlement } from '@app-game/paint-core/operations/document';
 import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import type { BrushResource } from '@app-game/abr-paint/resources';
 import type { Brush } from '@app-game/paint-core/brush';
@@ -176,7 +176,6 @@ export function createPaintEngine(options: {
     liveList,
     liveRead,
     exportFile,
-    importFile,
     debug: receipts && {
       receipts: receipts.items,
       clearReceipts: receipts.clear,
@@ -242,8 +241,8 @@ export function createPaintEngine(options: {
   }
 
   /** Runs an engine-specific brush command, such as loading a Mixer Brush, with the given brush. Never rejects. */
-  function runBrushCommand(brush: Brush, command: unknown): Promise<Result<void, PaintError>> {
-    return rpc.request('command', (requestId) => post({ type: 'brush-command', requestId, brush, command }));
+  function runBrushCommand(brush: Brush, command: unknown, requestId?: string): Promise<Result<void, PaintError>> {
+    return rpc.request('command', (id) => post({ type: 'brush-command', requestId: id, brush, command }), { requestId });
   }
 
   /** Posts a document operation and waits for its correlated result from the current connection. */
@@ -257,7 +256,10 @@ export function createPaintEngine(options: {
       const sent = post(command);
       posted = sent.isOk();
       return sent;
-    }, { requestId: command.requestId });
+    }, {
+      requestId: command.requestId,
+      ...(command.operation.id === documentOperations.import.id ? { timeoutMs: importTimeoutMs } : {})
+    });
 
     if (result.isOk()) {
       return result.value;
@@ -275,7 +277,7 @@ export function createPaintEngine(options: {
   async function runEdit(
     command: Extract<EngineCommand, { type: 'edit' }>,
     onPreviewAccepted?: (opId: number) => void
-  ): Promise<Result<unknown, PaintError> & { previewOpId?: number }> {
+  ): Promise<Result<unknown, PaintError> & { previewOpId?: number; settlement?: OperationSettlement }> {
     const result = await rpc.request('edit', (requestId) => post({ ...command, requestId }), {
       requestId: command.requestId, onPreviewAccepted
     });
@@ -283,8 +285,8 @@ export function createPaintEngine(options: {
       return err(result.error);
     }
 
-    const { reply, previewOpId } = result.value;
-    return previewOpId === undefined ? ok(reply) : Object.assign(ok(reply), { previewOpId });
+    const { reply, previewOpId, settlement } = result.value;
+    return Object.assign(ok(reply), { previewOpId, settlement });
   }
 
   /**
@@ -317,17 +319,6 @@ export function createPaintEngine(options: {
    */
   function exportFile(kind: 'document' | 'view'): Promise<Result<Blob, PaintError>> {
     return rpc.request('export', (requestId) => post({ type: kind === 'document' ? 'download' : 'png', requestId }));
-  }
-
-  /** Imports a drawing and resolves once the engine accepts or rejects it. Never rejects. */
-  function importFile(file: Blob): Promise<Result<void, PaintError>> {
-    if (isSwitchRequested()) {
-      return Promise.resolve(err(engineError('disconnected', 'Wait for the drawing engine to finish switching.')));
-    }
-
-    return rpc.request('import', (requestId) => post({ type: 'import', requestId, file }), {
-      timeoutMs: importTimeoutMs
-    });
   }
 
   /** Sends `value` whenever the engine becomes editable and whenever the value changes. */

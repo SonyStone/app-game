@@ -459,7 +459,7 @@ function tool(
       },
       onPress: frame.command((anchor: Element) => {
         const result = services.operators.dispatch('tool.toggle', { tool: id }, { source: 'part' });
-        if ('status' in result && result.status === 'ok' && result.value === false) {
+        if ('status' in result && result.status === 'committed' && result.value === false) {
           frame.onPopup(anchor, { kind: 'note', text: fillNote });
         }
       })

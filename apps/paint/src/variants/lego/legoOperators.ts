@@ -73,6 +73,7 @@ function defineLegoOperators<Context>(actions: () => LegoHostActions): readonly 
     }),
     defineOperator<Context, z.ZodObject<{ cell: z.ZodNumber }>>({
       id: 'studio.setGridCell',
+      scope: 'view',
       label: 'Set grid size',
       category: 'studio',
       description: 'Sets the LEGO grid cell size in CSS pixels.',
@@ -81,6 +82,7 @@ function defineLegoOperators<Context>(actions: () => LegoHostActions): readonly 
     }),
     defineOperator<Context, z.ZodObject<{ id: typeof workspaceIdSchema }>>({
       id: 'workspace.switch',
+      scope: 'view',
       label: 'Switch workspace',
       category: 'workspace',
       description: 'Switches the active LEGO board workspace.',

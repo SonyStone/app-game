@@ -457,7 +457,7 @@ it('keeps a size set while an edit’s images upload, and publishes only the set
   s.tools.updateBrush({ size: 99 });
   flush();
   release();
-  expect(await edit).toEqual({ status: 'ok', value: 'published' });
+  expect(await edit).toMatchObject({ status: 'committed', value: 'published' });
   flush();
   expect(s.tools.brush().engine?.id).toBe('abr');
   expect(s.tools.brush().size).toBe(99);
@@ -472,12 +472,12 @@ it('fails a dispatch with the reason a refused upload gives, and tells an overta
   const events: unknown[] = [];
   s.services.operators.observe(({ outcome }) => events.push(outcome));
   s.engine.putResources.mockResolvedValueOnce(err(engineError('failed', 'The GPU refused the masks')) as never);
-  const refused = { status: 'failed', id: 'brush.setSetting', message: 'The GPU refused the masks' };
+  const refused = { status: 'refused', code: 'failed', reason: 'The GPU refused the masks' };
   expect(
     await s.services.operators.dispatch('brush.setSetting', { id: 'abr-scattering-useScattering', value: true })
-  ).toEqual(refused);
+  ).toMatchObject(refused);
   flush();
-  expect(events).toEqual([refused]);
+  expect(events).toMatchObject([refused]);
   expect(s.operatorErrors).toHaveBeenCalledWith(new Error('The GPU refused the masks'));
   expect(s.editor.editError()).toBe('The GPU refused the masks');
   expect(row(s, 'abr-scattering-useScattering')).toBe(false);
@@ -486,8 +486,8 @@ it('fails a dispatch with the reason a refused upload gives, and tells an overta
   // Two edits in one turn: the first is overtaken by the second, which is the brush.
   const first = s.services.operators.dispatch('brush.setSetting', { id: 'abr-scattering-useScattering', value: true });
   const second = s.services.operators.dispatch('brush.setSetting', { id: 'abr-scattering-scatter', value: 150 });
-  expect(await first).toEqual({ status: 'ok', value: 'superseded' });
-  expect(await second).toEqual({ status: 'ok', value: 'published' });
+  expect(await first).toMatchObject({ status: 'committed', value: 'superseded' });
+  expect(await second).toMatchObject({ status: 'committed', value: 'published' });
   flush();
   expect(s.tools.brush().engine?.id).toBe('abr');
   expect(row(s, 'abr-scattering-scatter')).toBe(150);
@@ -523,8 +523,8 @@ it('lands the last of a round brush’s writes in one turn, even one back to the
 
   const raised = s.services.operators.dispatch('brush.setSetting', { id: 'flow', value: 45 });
   const lowered = s.services.operators.dispatch('brush.setSetting', { id: 'flow', value: 35 });
-  expect(await raised).toEqual({ status: 'ok', value: 'published' });
-  expect(await lowered).toEqual({ status: 'ok', value: 'published' });
+  expect(await raised).toMatchObject({ status: 'committed', value: 'published' });
+  expect(await lowered).toMatchObject({ status: 'committed', value: 'published' });
   flush();
   expect(s.tools.brush().flow).toBeCloseTo(0.35);
   expect(row(s, 'flow')).toBeCloseTo(35);
@@ -548,8 +548,8 @@ it('keeps a size set during an edit’s upload when a later edit overtakes it', 
 
   const scatter = s.services.operators.dispatch('brush.setSetting', { id: 'abr-scattering-scatter', value: 150 });
   release();
-  expect(await enable).toEqual({ status: 'ok', value: 'superseded' });
-  expect(await scatter).toEqual({ status: 'ok', value: 'published' });
+  expect(await enable).toMatchObject({ status: 'committed', value: 'superseded' });
+  expect(await scatter).toMatchObject({ status: 'committed', value: 'published' });
   flush();
   expect(s.tools.brush().engine?.id).toBe('abr');
   expect(s.tools.brush().size).toBe(99);
@@ -571,7 +571,7 @@ it('drops an edit still uploading when its preset is left, so coming back shows 
   s.tools.selectPreset('builtin:ribbon', 'brush');
   flush();
   release();
-  expect(await edit).toEqual({ status: 'ok', value: 'superseded' });
+  expect(await edit).toMatchObject({ status: 'committed', value: 'superseded' });
 
   s.tools.selectPreset('builtin:soft-round', 'brush');
   flush();
@@ -596,7 +596,7 @@ it('reports an edit whose preset was left and chosen again before its upload fai
   s.tools.selectPreset('builtin:soft-round', 'brush');
   flush();
   refuse();
-  expect(await edit).toEqual({ status: 'ok', value: 'superseded' });
+  expect(await edit).toMatchObject({ status: 'committed', value: 'superseded' });
   flush();
   expect(s.operatorErrors).not.toHaveBeenCalled();
   expect(s.editor.editError()).toBe('');
@@ -629,7 +629,7 @@ it('describes a setting the same through its bound handle and without one in the
   // A write may still follow the one that switched the group on in the same turn.
   const scatter = s.services.operators.dispatch('brush.setSetting', { id: 'abr-scattering-scatter', value: 150 });
   await enable;
-  expect(await scatter).toEqual({ status: 'ok', value: 'published' });
+  expect(await scatter).toMatchObject({ status: 'committed', value: 'published' });
   flush();
   expect(handle.describe()).toEqual(unbound());
   expect(unbound()).toMatchObject({ available: true, value: 150 });

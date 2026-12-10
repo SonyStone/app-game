@@ -8,7 +8,7 @@ import {
 import type { Result } from 'neverthrow';
 import type { PaintError } from '../../shared/errors';
 import type { PaintEngine } from '../engine';
-import { OperatorUnavailable } from '../operators';
+import { OperatorUnavailable, settleEdit } from '../operators';
 import type { createInputRecorder } from '../recording';
 import type { Selection } from '../selection';
 
@@ -19,7 +19,7 @@ import type { Selection } from '../selection';
  * history stack. Other document edits wait for the user to close Transform or for a selection edit to finish.
  */
 export function createEditGate(options: {
-  engine: Pick<PaintEngine, 'send' | 'importFile' | 'operate'>;
+  engine: Pick<PaintEngine, 'send' | 'operate' | 'runEdit'>;
   selection: Pick<Selection, 'cancel'>;
   transform: { cancel: CancelModal };
   localUndo: { cancel: CancelModal };
@@ -31,15 +31,13 @@ export function createEditGate(options: {
   return {
     edit,
     operate,
-    importFile,
+    runEdit,
     active,
     /** Applies the same history admission rules to taps in every layout. */
     canTapHistory(fingers: 2 | 3, hasStep: boolean) {
-      const operation = fingers === 2 ? documentOperations.undo : commandModalOperation('redo');
+      const operation = fingers === 2 ? documentOperations.undo : documentOperations.redo;
       return canTapHistory(operation, active(), hasStep || (fingers === 2 && !!options.finishes.pending()));
-    },
-    /** Redoes the latest undone document step. */
-    redo: () => edit({ type: 'redo' })
+    }
   };
 
   /**
@@ -54,7 +52,7 @@ export function createEditGate(options: {
    * Shares recording, modal cancellation, and selection busy guards between posted edits and async engine operations
    * that await a reply.
    */
-  function applyEdit(command: EditCommand, send: (command: EditCommand) => void | Promise<void>) {
+  function applyEdit<Command extends EditCommand, Outcome>(command: Command, send: (command: Command) => Outcome) {
     options.recorder.command(command);
     const operation = commandModalOperation(command.type);
     return waitsForFinish(operation) && options.finishes.pending() ? dispatchAfterFinish() : dispatch();
@@ -71,7 +69,7 @@ export function createEditGate(options: {
     function dispatch() {
       const decision = modalEditPolicy(operation, active());
       if (decision.action === 'refuse') {
-        return new OperatorUnavailable(decision.reason);
+        return new OperatorUnavailable(decision.reason, 'modal');
       }
 
       if (decision.action === 'cancel') {
@@ -85,6 +83,14 @@ export function createEditGate(options: {
 
       return send(command);
     }
+  }
+
+  /** Runs a user-triggered module edit through the same gate as other document operations. */
+  async function runEdit(command: Extract<EditCommand, { type: 'edit' }>, requestId: string = crypto.randomUUID()) {
+    const result = await applyEdit({ ...command, requestId }, options.engine.runEdit);
+    return result instanceof OperatorUnavailable
+      ? { status: 'refused', code: result.code, reason: result.message } as const
+      : settleEdit(result);
   }
 
   /**
@@ -107,7 +113,15 @@ export function createEditGate(options: {
       return { status: 'refused', code: 'modal', reason: decision.reason };
     }
 
-    return decision.action === 'cancel' ? closeModal(decision, requestId) : options.engine.operate(command);
+    if (decision.action === 'cancel') {
+      return closeModal(decision, requestId);
+    }
+
+    if (decision.cancelSelectionGesture) {
+      options.selection.cancel();
+    }
+
+    return options.engine.operate(command);
   }
 
   async function closeModal(
@@ -129,17 +143,6 @@ export function createEditGate(options: {
     return { status: 'rolled-back', reason, canceledModal: true };
   }
 
-  /**
-   * Imports a drawing file through the edit gate, throwing on engine rejection so operator callers observe the error.
-   */
-  function importFile(file: Blob) {
-    return applyEdit({ type: 'import', file }, async () => {
-      const imported = await options.engine.importFile(file);
-      if (imported.isErr()) {
-        throw new Error(imported.error.message, { cause: imported.error });
-      }
-    });
-  }
 }
 
 function waitsForFinish({ modal }: ModalOperation) {

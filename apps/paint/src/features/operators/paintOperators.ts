@@ -1,18 +1,25 @@
 import {
   documentOperations, type DocumentOperation, type OperationSettlement
 } from '@app-game/paint-core/operations/document';
-import { layerPlaceSchema } from '@app-game/paint-core/operations/layers';
+import { layerPlaceSchema, type LayerAction } from '@app-game/paint-core/operations/layers';
 import type { PressureCurve } from '@app-game/paint-core/pressureCurve';
+import type { PaintCommand } from '@app-game/paint-core/protocol';
+import { paintSymmetrySchema } from '@app-game/paint-core/symmetry';
+import type { Result } from 'neverthrow';
 import { latest } from 'solid-js';
 import { z } from 'zod';
 import { downloadBlob } from '../../shared/downloadBlob';
+import type { PaintError } from '../../shared/errors';
 import type { createBrushTools, createMixerBrush, PaintTool } from '../brush';
 import { loadPaintbrushFile, presetErases, type createBrushLibrary } from '../brush-library';
 import type { createPaintCamera } from '../camera';
 import type { createCanvasColorPicker, createRecentColors } from '../color';
 import type { createDeveloperSettings } from '../developer';
+import type { DrawingFolderControl } from '../drawing-folder';
 import type { PaintEngine } from '../engine';
-import { type createImagePlacement, layerCommand } from '../layers';
+import type { createFrames } from '../frames';
+import type { createGradient } from '../gradient';
+import { layerCommand } from '../layers';
 import type { createLocalUndo } from '../local-undo';
 import type { createPressureCalibration } from '../pressure-calibration';
 import {
@@ -27,8 +34,9 @@ import type { createQuickShape } from '../quickshape';
 import type { createSelection } from '../selection';
 import type { createSymmetry } from '../symmetry';
 import type { createTransform } from '../transform';
-import { OperatorUnavailable } from './createOperatorRegistry';
-import { defineDocumentOperator, defineOperator, type AnyOperator } from './defineOperator';
+import type { createViewOptions } from '../view-options';
+import { OperatorUnavailable, settleEdit } from './operatorSettlement';
+import { defineDocumentOperator, defineOperator, type AnyOperator, type OperatorDefinition } from './defineOperator';
 
 type LegacyEditResult = void | OperatorUnavailable | Promise<void | OperatorUnavailable>;
 
@@ -43,19 +51,23 @@ export type PaintOperatorSession = PaintPropertyOwners & {
   engine: Pick<PaintEngine, 'state' | 'canEdit'>;
   selection: Pick<
     ReturnType<typeof createSelection>,
-    'isBusy' | 'drawing' | 'action' | 'selectAll' | 'clear' | 'invert' | 'finish' | 'cancel' | 'setTool'
+    'isBusy' | 'drawing' | 'action' | 'selectAll' | 'clear' | 'invert' | 'finish' | 'cancel' | 'setTool' | 'setMode' | 'feather' | 'updateWand'
   >;
   edit: (...args: Parameters<PaintEngine['send']>) => LegacyEditResult;
-  importFile: (file: Blob) => LegacyEditResult;
-  camera: Pick<ReturnType<typeof createPaintCamera>, 'zoomBy' | 'resetZoom' | 'resetRotation' | 'toggleMirror' | 'reset'> & {
+  camera: Pick<ReturnType<typeof createPaintCamera>,
+    'zoomBy' | 'resetZoom' | 'resetRotation' | 'toggleMirror' | 'reset' | 'present'> & {
+    navigate: (...args: Parameters<ReturnType<typeof createPaintCamera>['navigate']>) => void;
     navigation: Pick<ReturnType<typeof createPaintCamera>['navigation'], 'close'>;
   };
-  symmetry: Pick<ReturnType<typeof createSymmetry>, 'toggle'>;
-  mixer: Pick<ReturnType<typeof createMixerBrush>, 'cancelPick'>;
-  colorPicker: Pick<ReturnType<typeof createCanvasColorPicker>, 'cancel'>;
-  images: Pick<ReturnType<typeof createImagePlacement<LegacyEditResult>>, 'place'>;
-  transform: Pick<ReturnType<typeof createTransform>, 'active' | 'end' | 'cancel'>;
-  localUndo: Pick<ReturnType<typeof createLocalUndo>, 'open' | 'apply' | 'cancel'>;
+  symmetry: Pick<ReturnType<typeof createSymmetry>, 'toggle' | 'update'>;
+  frames: Pick<ReturnType<typeof createFrames>, 'add' | 'activate' | 'rename' | 'resize' | 'remove' | 'goTo'>;
+  drawingFolder: Pick<DrawingFolderControl, 'supported' | 'save' | 'open' | 'unlink' | 'allow'>;
+  mixer: Pick<ReturnType<typeof createMixerBrush>, 'cancelPick' | 'command' | 'pick' | 'available'>;
+  colorPicker: Pick<ReturnType<typeof createCanvasColorPicker>, 'cancel' | 'arm'>;
+  gradient: Pick<ReturnType<typeof createGradient>, 'fillSelection' | 'update'>;
+  placeImage: (file: File, requestId: string) => Promise<OperationSettlement>;
+  transform: Pick<ReturnType<typeof createTransform>, 'active' | 'end' | 'cancelAndWait' | 'reset'>;
+  localUndo: Pick<ReturnType<typeof createLocalUndo>, 'open' | 'apply' | 'cancelAndWait' | 'update' | 'setDepth'>;
   /** The full screen toggle's button (`createFullscreenToggle` in the session) and whether it belongs in the UI. */
   fullscreen: { shown: boolean; props: { readonly disabled: boolean; onClick: () => void } };
   recentColors: Pick<ReturnType<typeof createRecentColors>, 'remember'>;
@@ -64,17 +76,17 @@ export type PaintOperatorSession = PaintPropertyOwners & {
   pressureCalibration: Pick<ReturnType<typeof createPressureCalibration>, 'calibration' | 'save' | 'reset'>;
   quickShape: Pick<ReturnType<typeof createQuickShape>, 'settings' | 'update' | 'cancel'>;
   developer: ReturnType<typeof createDeveloperSettings>;
+  viewOptions: Pick<ReturnType<typeof createViewOptions>, 'update'>;
   library: ReturnType<typeof createBrushLibrary>;
   chooseTool: (next: PaintTool) => void;
   chooseLocalUndo: () => void;
-  toggleTransform: () => void;
-  choosePreset: (id: string, slot?: 'brush' | 'eraser') => Promise<void>;
-  usePreset: (id: string) => void;
+  toggleTransform: ReturnType<typeof createTransform>['start'];
+  choosePreset: (id: string, slot?: 'brush' | 'eraser') => PresetReply;
+  usePreset: (id: string) => PresetReply;
   loadColor: (color: string) => void;
   setColor: (color: string) => void;
   toggleTool: (next: 'eraser' | 'lasso' | 'fill' | 'local-undo') => boolean;
   operate: (operation: DocumentOperation, requestId: string) => Promise<OperationSettlement>;
-  redo: () => LegacyEditResult;
   selectionTool: () => 'lasso' | 'fill' | 'gradient' | undefined;
 };
 
@@ -105,26 +117,33 @@ export const pressureCurveSchema = z.object({
 export function createPaintOperators(): readonly AnyOperator<PaintOperatorSession>[] {
   const { brushSize, brushOpacity, colorValue, symmetryMode } = paintPropertyDefinitions;
   const documentOperator = defineDocumentOperator<PaintOperatorSession>();
+  const localOperator = <Schema extends z.ZodType | undefined = undefined>(
+    definition: OperatorDefinition<PaintOperatorSession, Schema>
+  ) => defineOperator(definition);
+  const runLayer = (s: PaintOperatorSession, action: LayerAction, requestId: string) =>
+    s.operate({ id: documentOperations.layer.id, params: action }, requestId);
 
   return [
     // Tools
-    defineOperator<PaintOperatorSession, z.ZodObject<{ tool: typeof paintToolSchema }>>({
+    localOperator({
       id: 'tool.choose',
+      gremlin: { weight: 3, samples: ['brush', 'eraser', 'lasso'].map((tool) => ({ tool })) },
       label: 'Choose tool',
       category: 'tool',
       description: 'Switches to the specified paint tool.',
       params: z.object({ tool: paintToolSchema }),
       run: (s, { tool }) => s.chooseTool(tool)
     }),
-    defineOperator<PaintOperatorSession, z.ZodObject<{ tool: typeof toggleToolSchema }>, boolean>({
+    localOperator({
       id: 'tool.toggle',
+      gremlin: { weight: 2, samples: ['eraser', 'lasso'].map((tool) => ({ tool })) },
       label: 'Toggle tool',
       category: 'tool',
       description: 'Toggles a tool back to the previous brush slot; returns false when Fill needs a selection.',
       params: z.object({ tool: toggleToolSchema }),
       run: (s, { tool }) => s.toggleTool(tool)
     }),
-    defineOperator<PaintOperatorSession>({
+    localOperator({
       id: 'tool.chooseWand',
       label: 'Magic wand',
       category: 'tool',
@@ -134,7 +153,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
         s.chooseTool('lasso');
       }
     }),
-    defineOperator<PaintOperatorSession, z.ZodObject<{ mode: typeof eraserModeSchema }>>({
+    localOperator({
       id: 'tool.setEraserMode',
       label: 'Set eraser mode',
       category: 'tool',
@@ -145,79 +164,158 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
 
     // Selection
-    defineOperator<PaintOperatorSession>({
+    localOperator({
+      id: 'selection.setMode',
+      label: 'Set selection mode',
+      params: z.object({ mode: z.enum(['replace', 'add', 'subtract', 'intersect']) }),
+      run: (s, { mode }) => {
+        s.selection.setMode(mode);
+      }
+    }),
+    localOperator({
+      id: 'selection.configureWand',
+      label: 'Configure Magic Wand',
+      params: z.object({
+        tolerance: z.number(), contiguous: z.boolean(), source: z.enum(['layer', 'all']), antialias: z.boolean()
+      }).partial(),
+      run: (s, patch) => s.selection.updateWand(patch)
+    }),
+    localOperator({
+      id: 'gradient.configure',
+      label: 'Configure gradient',
+      params: z.object({
+        kind: z.enum(['linear', 'radial', 'angle', 'diamond']), repeat: z.enum(['none', 'repeat', 'reflect']),
+        stops: z.array(z.object({ position: z.number(), color: z.string(), alpha: z.number() })),
+        opacity: z.number(), mixing: z.enum(['linear', 'classic'])
+      }).partial(),
+      run: (s, patch) => s.gradient.update(patch)
+    }),
+    documentOperator({
       id: 'selection.copy',
+      gremlin: { weight: 2, selection: 'paintable' },
+      scope: 'session',
+      modal: 'selection',
       label: 'Copy selection',
       category: 'selection',
       description: 'Copies selected pixels from the active layer into the editor clipboard.',
       when: (s) => s.selectionTool() !== undefined,
-      run: (s) => s.selection.action('copy')
+      run: (s, _params, requestId) =>
+        s.selection.action('copy', requestId) ?? { status: 'noop', reason: 'There is no selection action to apply.' }
     }),
-    defineOperator<PaintOperatorSession>({
+    documentOperator({
       id: 'selection.cut',
+      gremlin: { weight: 2, selection: 'paintable' },
+      scope: 'document',
+      modal: 'selection',
       label: 'Cut selection',
       category: 'selection',
       description: 'Cuts selected pixels from the active layer into the editor clipboard.',
       when: (s) => s.selectionTool() !== undefined,
-      run: (s) => s.selection.action('cut')
+      run: (s, _params, requestId) =>
+        s.selection.action('cut', requestId) ?? { status: 'noop', reason: 'There is no selection action to apply.' }
     }),
-    defineOperator<PaintOperatorSession>({
+    documentOperator({
       id: 'selection.paste',
+      gremlin: { weight: 2, selection: 'clipboard' },
+      scope: 'document',
+      modal: 'selection',
       label: 'Paste selection',
       category: 'selection',
       description: 'Pastes copied pixels into the active layer.',
       when: (s) => s.selectionTool() !== undefined,
-      run: (s) => s.selection.action('paste')
+      run: (s, _params, requestId) =>
+        s.selection.action('paste', requestId) ?? { status: 'noop', reason: 'There is no selection action to apply.' }
     }),
-    defineOperator<PaintOperatorSession>({
+    documentOperator({
       id: 'selection.delete',
+      gremlin: { weight: 2, selection: 'paintable' },
+      scope: 'document',
+      modal: 'selection',
       label: 'Delete selection',
       category: 'selection',
       description: 'Clears selected pixels from the active layer.',
       when: (s) => s.selectionTool() !== undefined,
-      run: (s) => s.selection.action('delete')
+      run: (s, _params, requestId) =>
+        s.selection.action('delete', requestId) ?? { status: 'noop', reason: 'There is no selection action to apply.' }
     }),
-    defineOperator<PaintOperatorSession>({
+    documentOperator({
+      ...documentOperations.selectionPixels,
+      run: (s, { action }, requestId) =>
+        s.selection.action(action, requestId) ?? { status: 'noop', reason: 'There is no selection action to apply.' }
+    }),
+    documentOperator({
+      id: 'selection.fill',
+      label: 'Fill with foreground',
+      scope: 'document',
+      modal: 'edit',
+      run: (s, _params, requestId) => s.gradient.fillSelection(requestId) ??
+        { status: 'noop', reason: 'There is no selection to fill.' }
+    }),
+    documentOperator({
+      id: 'selection.feather',
+      label: 'Feather selection',
+      scope: 'view',
+      modal: 'selection-outline',
+      params: z.object({ radius: z.number().nonnegative() }),
+      run: (s, { radius }, requestId) => settleEdit(s.selection.feather(radius, requestId))
+    }),
+    documentOperator({
       id: 'selection.selectAll',
+      gremlin: { weight: 2 },
+      scope: 'view',
+      modal: 'selection-outline',
       label: 'Select all',
       category: 'selection',
       description: 'Selects the entire canvas.',
       when: (s) => s.engine.canEdit() && !s.selection.isBusy(),
-      run: (s) => s.selection.selectAll()
+      run: (s, _params, requestId) => settleEdit(s.selection.selectAll(requestId))
     }),
-    defineOperator<PaintOperatorSession>({
+    documentOperator({
       id: 'selection.deselect',
+      gremlin: { weight: 2 },
+      scope: 'view',
+      modal: 'selection-outline',
       label: 'Deselect',
       category: 'selection',
       description: 'Clears the active selection and ends any selection gesture.',
-      run: (s) => s.selection.clear()
+      run: (s, _params, requestId) => settleEdit(s.selection.clear(requestId))
     }),
-    defineOperator<PaintOperatorSession>({
+    documentOperator({
       id: 'selection.invert',
+      gremlin: { weight: 2 },
+      scope: 'view',
+      modal: 'selection-outline',
       label: 'Invert selection',
       category: 'selection',
       description: 'Inverts the current selection.',
       when: (s) => s.engine.canEdit() && !s.selection.isBusy(),
-      run: (s) => s.selection.invert()
+      run: (s, _params, requestId) => settleEdit(s.selection.invert(requestId))
     }),
-    defineOperator<PaintOperatorSession>({
+    documentOperator({
       id: 'selection.finish',
+      scope: 'view',
+      modal: 'selection-outline',
       label: 'Finish selection',
       category: 'selection',
       description: 'Closes an open polygon selection and applies it.',
       when: (s) => s.selection.drawing(),
-      run: (s) => s.selection.finish()
+      run: (s, _params, requestId) => settleEdit(s.selection.finish(requestId))
     }),
-    defineOperator<PaintOperatorSession>({
+    localOperator({
       id: 'selection.cancel',
+      scope: 'view',
+      modal: 'view',
       label: 'Cancel selection gesture',
       category: 'selection',
       description: 'Cancels an active selection outline without applying it.',
       when: (s) => s.selection.drawing(),
       run: (s) => s.selection.cancel()
     }),
-    defineOperator<PaintOperatorSession, z.ZodObject<{ tool: typeof selectionToolSchema }>>({
+    localOperator({
       id: 'selection.setTool',
+      gremlin: { weight: 1, samples: selectionToolSchema.options.map((tool) => ({ tool })) },
+      scope: 'view',
+      modal: 'view',
       label: 'Set selection tool',
       category: 'selection',
       description: 'Chooses the selection outline shape or magic wand.',
@@ -228,222 +326,272 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     // History
     documentOperator({
       ...documentOperations.undo,
+      gremlin: { weight: 4, history: 'undo' },
       run: (s, _params, requestId) => s.operate({ id: documentOperations.undo.id }, requestId)
     }),
-    defineOperator<PaintOperatorSession>({
-      id: 'history.redo',
-      label: 'Redo',
-      category: 'history',
-      description: 'Redoes the last undone edit.',
-      run: (s) => s.redo()
+    documentOperator({
+      ...documentOperations.redo,
+      gremlin: { weight: 3, history: 'redo' },
+      run: (s, _params, requestId) => s.operate({ id: documentOperations.redo.id }, requestId)
+    }),
+    documentOperator({
+      ...documentOperations.historySource,
+      run: (s, params, requestId) => s.operate({ id: documentOperations.historySource.id, params }, requestId)
     }),
 
     // Layers
-    defineOperator<PaintOperatorSession, z.ZodOptional<z.ZodObject<{ place: z.ZodOptional<typeof layerPlaceSchema> }>>>({
+    documentOperator({
       id: 'layer.add',
+      gremlin: { weight: 4, adds: 'layer' },
+      scope: 'document',
+      modal: 'edit',
       label: 'Add layer',
       category: 'layer',
       description: 'Adds a new empty raster layer.',
       params: z.object({ place: layerPlaceSchema.optional() }).optional(),
       when: (s) => !layerCommand('add', s.engine.state(), s.ready()).disabled,
-      run: (s, params) => s.edit({ type: 'layer', action: { type: 'add', ...(params?.place ? { place: params.place } : {}) } })
+      run: (s, params, requestId) => runLayer(s, { type: 'add', ...(params?.place ? { place: params.place } : {}) }, requestId)
     }),
-    defineOperator<PaintOperatorSession, z.ZodOptional<z.ZodObject<{ place: z.ZodOptional<typeof layerPlaceSchema> }>>>({
+    documentOperator({
       id: 'layer.addGroup',
+      gremlin: { weight: 2, adds: 'group' },
+      scope: 'document',
+      modal: 'edit',
       label: 'Add folder',
       category: 'layer',
       description: 'Adds a new layer folder.',
       params: z.object({ place: layerPlaceSchema.optional() }).optional(),
       when: (s) => s.ready(),
-      run: (s, params) =>
-        s.edit({ type: 'layer', action: { type: 'add-group', ...(params?.place ? { place: params.place } : {}) } })
+      run: (s, params, requestId) =>
+        runLayer(s, { type: 'add-group', ...(params?.place ? { place: params.place } : {}) }, requestId)
     }),
-    defineOperator<PaintOperatorSession, z.ZodOptional<z.ZodObject<{ id: z.ZodOptional<z.ZodString> }>>>({
+    documentOperator({
       id: 'layer.duplicate',
+      gremlin: { weight: 2, adds: 'layer' },
+      scope: 'document',
+      modal: 'edit',
       label: 'Duplicate layer',
       category: 'layer',
       description: 'Duplicates the active or specified layer.',
       params: z.object({ id: z.string().optional() }).optional(),
       when: (s, params) => !layerCommand('duplicate', s.engine.state(), s.ready(), params?.id).disabled,
-      run: (s, params) =>
-        s.edit({ type: 'layer', action: layerCommand('duplicate', s.engine.state(), s.ready(), params?.id).action })
+      run: (s, params, requestId) =>
+        runLayer(s, layerCommand('duplicate', s.engine.state(), s.ready(), params?.id).action, requestId)
     }),
-    defineOperator<PaintOperatorSession, z.ZodOptional<z.ZodObject<{ id: z.ZodOptional<z.ZodString> }>>>({
+    documentOperator({
       id: 'layer.delete',
+      gremlin: { weight: 3 },
+      scope: 'document',
+      modal: 'edit',
       label: 'Delete layer',
       category: 'layer',
       description: 'Deletes the active or specified layer while keeping at least one raster layer.',
       params: z.object({ id: z.string().optional() }).optional(),
       when: (s, params) => !layerCommand('delete', s.engine.state(), s.ready(), params?.id).disabled,
-      run: (s, params) =>
-        s.edit({ type: 'layer', action: layerCommand('delete', s.engine.state(), s.ready(), params?.id).action })
+      run: (s, params, requestId) =>
+        runLayer(s, layerCommand('delete', s.engine.state(), s.ready(), params?.id).action, requestId)
     }),
-    defineOperator<PaintOperatorSession, z.ZodOptional<z.ZodObject<{ id: z.ZodOptional<z.ZodString> }>>>({
+    documentOperator({
       id: 'layer.mergeDown',
+      gremlin: { weight: 3 },
+      scope: 'document',
+      modal: 'edit',
       label: 'Merge down',
       category: 'layer',
       description: 'Merges the active or specified visible raster layer into the visible layer below it.',
       params: z.object({ id: z.string().optional() }).optional(),
       when: (s, params) => !layerCommand('merge-down', s.engine.state(), s.ready(), params?.id).disabled,
-      run: (s, params) =>
-        s.edit({ type: 'layer', action: layerCommand('merge-down', s.engine.state(), s.ready(), params?.id).action })
+      run: (s, params, requestId) =>
+        runLayer(s, layerCommand('merge-down', s.engine.state(), s.ready(), params?.id).action, requestId)
     }),
-    defineOperator<PaintOperatorSession>({
+    documentOperator({
       id: 'layer.moveUp',
+      gremlin: { weight: 2 },
+      scope: 'document',
+      modal: 'edit',
       label: 'Move layer up',
       category: 'layer',
       description: 'Moves the active layer up one position among its siblings.',
       when: (s) => !layerCommand('up', s.engine.state(), s.ready()).disabled,
-      run: (s) => s.edit({ type: 'layer', action: { type: 'move', id: s.engine.state().activeId, direction: 1 } })
+      run: (s, _params, requestId) => runLayer(s, { type: 'move', id: s.engine.state().activeId, direction: 1 }, requestId)
     }),
-    defineOperator<PaintOperatorSession>({
+    documentOperator({
       id: 'layer.moveDown',
+      gremlin: { weight: 2 },
+      scope: 'document',
+      modal: 'edit',
       label: 'Move layer down',
       category: 'layer',
       description: 'Moves the active layer down one position among its siblings.',
       when: (s) => !layerCommand('down', s.engine.state(), s.ready()).disabled,
-      run: (s) => s.edit({ type: 'layer', action: { type: 'move', id: s.engine.state().activeId, direction: -1 } })
+      run: (s, _params, requestId) => runLayer(s, { type: 'move', id: s.engine.state().activeId, direction: -1 }, requestId)
     }),
-    defineOperator<PaintOperatorSession>({
+    documentOperator({
       id: 'layer.toggleAlphaLock',
+      gremlin: { weight: 2 },
+      scope: 'document',
+      modal: 'edit',
       label: 'Lock transparent pixels',
       category: 'layer',
       description: 'Toggles transparent pixel locking on the active raster layer.',
       when: (s) => !layerCommand('lock', s.engine.state(), s.ready()).disabled,
-      run: (s) => s.edit({ type: 'layer', action: layerCommand('lock', s.engine.state(), s.ready()).action })
+      run: (s, _params, requestId) => runLayer(s, layerCommand('lock', s.engine.state(), s.ready()).action, requestId)
     }),
-    defineOperator<PaintOperatorSession>({
+    documentOperator({
       id: 'layer.toggleClip',
+      gremlin: { weight: 2 },
+      scope: 'document',
+      modal: 'edit',
       label: 'Clip to layer below',
       category: 'layer',
       description: 'Toggles clipping on the active raster layer.',
       when: (s) => !layerCommand('clip', s.engine.state(), s.ready()).disabled,
-      run: (s) => s.edit({ type: 'layer', action: layerCommand('clip', s.engine.state(), s.ready()).action })
+      run: (s, _params, requestId) => runLayer(s, layerCommand('clip', s.engine.state(), s.ready()).action, requestId)
     }),
-    defineOperator<
-      PaintOperatorSession,
-      z.ZodObject<{ id: z.ZodString; target: z.ZodOptional<z.ZodEnum<{ pixels: 'pixels'; mask: 'mask' }>> }>
-    >({
+    documentOperator({
       id: 'layer.select',
+      gremlin: { weight: 3, targetLayer: true },
+      scope: 'document',
+      modal: 'edit',
       label: 'Select layer',
       category: 'layer',
       description: 'Makes the specified layer active and optionally selects its pixels or mask as the paint target.',
       params: z.object({ id: z.string(), target: z.enum(['pixels', 'mask']).optional() }),
       when: (s) => s.ready(),
-      run: (s, { id, target }) =>
-        s.edit({ type: 'layer', action: { type: 'select', id, ...(target ? { target } : {}) } })
+      run: (s, { id, target }, requestId) =>
+        runLayer(s, { type: 'select', id, ...(target ? { target } : {}) }, requestId)
     }),
-    defineOperator<PaintOperatorSession, z.ZodObject<{ id: z.ZodOptional<z.ZodString>; visible: z.ZodBoolean }>>({
+    documentOperator({
       id: 'layer.setVisibility',
+      gremlin: { weight: 3, samples: [{ visible: true }, { visible: true }, { visible: true }, { visible: false }] },
+      scope: 'document',
+      modal: 'edit',
       label: 'Set layer visibility',
       category: 'layer',
       description: 'Shows or hides the active or specified layer.',
       params: z.object({ id: z.string().optional(), visible: z.boolean() }),
       when: (s) => s.ready(),
-      run: (s, { id, visible }) =>
-        s.edit({ type: 'layer', action: { type: 'update', id: id ?? s.engine.state().activeId, patch: { visible } } })
+      run: (s, { id, visible }, requestId) =>
+        runLayer(s, { type: 'update', id: id ?? s.engine.state().activeId, patch: { visible } }, requestId)
     }),
     documentOperator({
       ...documentOperations.opacity,
+      gremlin: { weight: 3, samples: opacitySamples },
       run: (s, { id, opacity }, requestId) =>
         s.operate({
           id: documentOperations.opacity.id, params: { id: id ?? latest(s.engine.state).activeId, opacity }
         }, requestId)
     }),
-    defineOperator<
-      PaintOperatorSession,
-      z.ZodObject<{ id: z.ZodOptional<z.ZodString>; blend: typeof layerBlendSchema }>
-    >({
+    documentOperator({
       id: 'layer.setBlend',
+      gremlin: { weight: 3, samples: blendSamples, groupSamples: [{ blend: 'pass-through' }, ...blendSamples] },
+      scope: 'document',
+      modal: 'edit',
       label: 'Set layer blend mode',
       category: 'layer',
       description: 'Sets the blend mode on the active or specified layer.',
       params: z.object({ id: z.string().optional(), blend: layerBlendSchema }),
-      run: (s, { id, blend }) =>
-        s.edit({ type: 'layer', action: { type: 'update', id: id ?? s.engine.state().activeId, patch: { blend } } })
+      run: (s, { id, blend }, requestId) =>
+        runLayer(s, { type: 'update', id: id ?? s.engine.state().activeId, patch: { blend } }, requestId)
     }),
-    defineOperator<PaintOperatorSession, z.ZodObject<{ id: z.ZodOptional<z.ZodString>; name: z.ZodString }>>({
+    documentOperator({
       id: 'layer.setName',
+      scope: 'document',
+      modal: 'edit',
       label: 'Rename layer',
       category: 'layer',
       description: 'Sets the name of the active or specified layer.',
       params: z.object({ id: z.string().optional(), name: z.string() }),
       when: (s) => s.ready(),
-      run: (s, { id, name }) =>
-        s.edit({ type: 'layer', action: { type: 'update', id: id ?? s.engine.state().activeId, patch: { name } } })
+      run: (s, { id, name }, requestId) =>
+        runLayer(s, { type: 'update', id: id ?? s.engine.state().activeId, patch: { name } }, requestId)
     }),
-    defineOperator<
-      PaintOperatorSession,
-      z.ZodObject<{ id: z.ZodString; direction: z.ZodUnion<[z.ZodLiteral<-1>, z.ZodLiteral<1>]> }>
-    >({
+    documentOperator({
       id: 'layer.move',
+      scope: 'document',
+      modal: 'edit',
       label: 'Move layer',
       category: 'layer',
       description: 'Swaps a layer with the sibling above (1) or below (-1) it.',
       params: z.object({ id: z.string(), direction: z.union([z.literal(-1), z.literal(1)]) }),
       when: (s) => s.ready(),
-      run: (s, { id, direction }) => s.edit({ type: 'layer', action: { type: 'move', id, direction } })
+      run: (s, { id, direction }, requestId) => runLayer(s, { type: 'move', id, direction }, requestId)
     }),
-    defineOperator<PaintOperatorSession, z.ZodOptional<z.ZodObject<{ id: z.ZodOptional<z.ZodString> }>>>({
+    documentOperator({
       id: 'layer.addMask',
+      gremlin: { weight: 3, mask: 'missing' },
+      scope: 'document',
+      modal: 'edit',
       label: 'Add layer mask',
       category: 'layer',
       description: 'Adds a raster mask to the active or specified layer and targets it for painting.',
       params: z.object({ id: z.string().optional() }).optional(),
       when: (s) => s.ready(),
-      run: (s, params) =>
-        s.edit({ type: 'layer', action: { type: 'add-mask', id: params?.id ?? s.engine.state().activeId } })
+      run: (s, params, requestId) =>
+        runLayer(s, { type: 'add-mask', id: params?.id ?? s.engine.state().activeId }, requestId)
     }),
-    defineOperator<PaintOperatorSession, z.ZodOptional<z.ZodObject<{ id: z.ZodOptional<z.ZodString> }>>>({
+    documentOperator({
       id: 'layer.deleteMask',
+      gremlin: { weight: 2, mask: 'present' },
+      scope: 'document',
+      modal: 'edit',
       label: 'Delete layer mask',
       category: 'layer',
       description: 'Removes the mask from the active or specified layer.',
       params: z.object({ id: z.string().optional() }).optional(),
       when: (s) => s.ready(),
-      run: (s, params) =>
-        s.edit({ type: 'layer', action: { type: 'delete-mask', id: params?.id ?? s.engine.state().activeId } })
+      run: (s, params, requestId) =>
+        runLayer(s, { type: 'delete-mask', id: params?.id ?? s.engine.state().activeId }, requestId)
     }),
-    defineOperator<PaintOperatorSession, z.ZodOptional<z.ZodObject<{ id: z.ZodOptional<z.ZodString> }>>>({
+    documentOperator({
       id: 'layer.applyMask',
+      gremlin: { weight: 2, mask: 'raster' },
+      scope: 'document',
+      modal: 'edit',
       label: 'Apply layer mask',
       category: 'layer',
       description: 'Multiplies the mask into the active or specified raster layer’s pixels and removes the mask.',
       params: z.object({ id: z.string().optional() }).optional(),
       when: (s) => s.ready(),
-      run: (s, params) =>
-        s.edit({ type: 'layer', action: { type: 'apply-mask', id: params?.id ?? s.engine.state().activeId } })
+      run: (s, params, requestId) =>
+        runLayer(s, { type: 'apply-mask', id: params?.id ?? s.engine.state().activeId }, requestId)
     }),
-    defineOperator<PaintOperatorSession, z.ZodObject<{ enabled: z.ZodBoolean }>>({
+    localOperator({
       id: 'layer.setMaskOverlay',
+      gremlin: { weight: 1, mask: 'present', samples: [{ enabled: true }, { enabled: false }] },
+      scope: 'view',
+      modal: 'edit',
       label: 'Set mask overlay',
       category: 'layer',
       description: 'Shows or hides the red mask coverage overlay while painting a mask.',
       params: z.object({ enabled: z.boolean() }),
       run: (s, { enabled }) => s.edit({ type: 'mask-overlay', enabled })
     }),
-    defineOperator<PaintOperatorSession, z.ZodObject<{ paint: z.ZodEnum<{ reveal: 'reveal'; hide: 'hide' }> }>>({
+    localOperator({
       id: 'layer.setMaskPaint',
+      gremlin: { weight: 2, mask: 'present', samples: [{ paint: 'reveal' }, { paint: 'hide' }] },
+      scope: 'view',
+      modal: 'edit',
       label: 'Set mask paint mode',
       category: 'layer',
       description: 'Sets whether brush strokes on a mask reveal or hide pixels.',
       params: z.object({ paint: z.enum(['reveal', 'hide']) }),
       run: (s, { paint }) => s.edit({ type: 'mask-paint', paint })
     }),
-    defineOperator<PaintOperatorSession, z.ZodObject<{ linear: z.ZodBoolean }>>({
-      id: 'layer.setLinearBlending',
-      label: 'Set smooth color blending',
-      category: 'layer',
-      description: 'Sets whether document layers composite in linear light or classic sRGB.',
-      params: z.object({ linear: z.boolean() }),
-      run: (s, { linear }) => s.edit({ type: 'blending', linear })
+    documentOperator({
+      ...documentOperations.blending,
+      run: (s, params, requestId) => s.operate({ id: documentOperations.blending.id, params }, requestId)
     }),
-    defineOperator<PaintOperatorSession>({
+    documentOperator({
       id: 'layer.toggleLinearBlending',
+      gremlin: { weight: 1 },
+      scope: 'document',
+      modal: 'edit',
       label: 'Smooth color',
       category: 'layer',
       description: 'Toggles linear-light layer compositing (Smooth color).',
-      run: (s) => s.edit({ type: 'blending', linear: !s.engine.state().linearBlending })
+      run: (s, _params, requestId) =>
+        s.operate({ id: documentOperations.blending.id, params: { linear: !s.engine.state().linearBlending } }, requestId)
     }),
     documentOperator({
       ...documentOperations.layer,
@@ -451,8 +599,24 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
 
     // Brush & Presets
-    defineOperator<PaintOperatorSession, z.ZodObject<{ size: z.ZodNumber }>>({
+    localOperator({
+      id: 'brush.update',
+      label: 'Adjust brush',
+      params: z.object({
+        color: z.string(), backgroundColor: z.string(), size: z.number(), hardness: z.number(),
+        flow: z.number(), opacity: z.number(), spacing: z.number(), pressureSize: z.boolean(),
+        pressureFlow: z.boolean(), mixing: z.enum(['linear', 'classic']), tool: z.enum(['brush', 'eraser']),
+        engine: z.object({ id: z.string().min(1), settings: z.unknown() }),
+        stroke: z.object({
+          mode: z.enum(['none', 'studio', 'normal', 'smooth', 'stabilizer']),
+          normal: z.number(), smooth: z.number(), stabilizer: z.number(), catchUp: z.boolean()
+        })
+      }).partial(),
+      run: (s, patch) => s.tools.updateBrush(patch)
+    }),
+    localOperator({
       id: brushSize.write.operator,
+      gremlin: { weight: 2, samples: [1, 4, 14, 28, 56, 96].map((size) => ({ size })) },
       label: 'Set brush size',
       category: 'brush',
       description: 'Sets the active brush diameter in pixels, from 1 to the brush’s maximum.',
@@ -462,7 +626,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
         return rejection === undefined ? brushSize.write.apply(s, size) : new OperatorUnavailable(rejection);
       }
     }),
-    defineOperator<PaintOperatorSession, typeof brushSettingParams, Promise<'published' | 'superseded'> | undefined>({
+    localOperator({
       id: 'brush.setSetting',
       label: 'Set brush setting',
       category: 'brush',
@@ -483,47 +647,62 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
             return edit.status;
           })
     }),
-    defineOperator<PaintOperatorSession, z.ZodObject<{ factor: z.ZodNumber }>>({
+    localOperator({
       id: 'brush.scaleSize',
+      gremlin: { weight: 1, samples: [0.6, 0.8, 1.25, 1.5].map((factor) => ({ factor })) },
       label: 'Scale brush size',
       category: 'brush',
       description: 'Multiplies the active brush size by `factor`.',
       params: z.object({ factor: z.number().positive() }),
       run: (s, { factor }) => s.tools.scaleSize(factor)
     }),
-    defineOperator<PaintOperatorSession, z.ZodObject<{ opacity: z.ZodNumber }>>({
+    localOperator({
       id: brushOpacity.write.operator,
+      gremlin: { weight: 2, samples: opacitySamples },
       label: 'Set brush opacity',
       category: 'brush',
       description: 'Sets the active brush opacity from 0 to 1.',
       params: z.object({ opacity: brushOpacity.schema }),
       run: (s, { opacity }) => brushOpacity.write.apply(s, opacity)
     }),
-    defineOperator<PaintOperatorSession, z.ZodObject<{ id: z.ZodString }>>({
+    documentOperator({
       id: 'brush.usePreset',
       label: 'Use brush preset',
       category: 'brush',
+      scope: 'session',
+      modal: 'view',
       description: 'Paints with preset `id`; keeps the eraser active unless the preset itself erases.',
       params: z.object({ id: z.string().min(1) }),
-      run: (s, { id }) => s.usePreset(id)
+      run: (s, { id }) => settlePreset(s.usePreset(id))
     }),
-    defineOperator<PaintOperatorSession, z.ZodObject<{ id: z.ZodString }>, Promise<void>>({
+    documentOperator({
+      id: 'brush.selectPreset',
+      label: 'Set brush slot preset',
+      scope: 'session',
+      modal: 'view',
+      description: 'Selects a preset for a brush slot without switching tools.',
+      params: z.object({ id: z.string().min(1), slot: z.enum(['brush', 'eraser']).optional() }),
+      run: (s, { id, slot }) => settlePreset(s.choosePreset(id, slot))
+    }),
+    documentOperator({
       id: 'brush.choosePreset',
       label: 'Choose brush preset',
       category: 'brush',
+      scope: 'session',
+      modal: 'view',
       description: 'Selects preset `id` on the brush tool, or on the eraser tool when the preset erases.',
       params: z.object({ id: z.string().min(1) }),
-      run: async (s, { id }) => {
+      run: (s, { id }) => {
         const chosen = s.library.find(id);
         const slot = chosen && presetErases(chosen) ? 'eraser' : 'brush';
         if (s.tool() !== slot) {
           s.chooseTool(slot);
         }
 
-        await s.choosePreset(id, slot);
+        return settlePreset(s.choosePreset(id, slot));
       }
     }),
-    defineOperator<PaintOperatorSession, z.ZodObject<{ file: z.ZodCustom<File> }>, Promise<void>>({
+    localOperator({
       id: 'brush.importFile',
       label: 'Import brush file',
       category: 'brush',
@@ -537,7 +716,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
         }
       }
     }),
-    defineOperator<PaintOperatorSession, z.ZodObject<{ id: z.ZodString }>, Promise<void>>({
+    localOperator({
       id: 'brush.exportFile',
       label: 'Export brush file',
       category: 'brush',
@@ -561,15 +740,41 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
 
     // Color
-    defineOperator<PaintOperatorSession, z.ZodObject<{ color: z.ZodString }>>({
+    localOperator({
+      id: 'color.armPicker',
+      label: 'Pick color from canvas',
+      run: (s) => { s.colorPicker.arm(); }
+    }),
+    localOperator({
+      id: 'color.cancelPicker',
+      label: 'Cancel color pick',
+      run: (s) => s.colorPicker.cancel()
+    }),
+    localOperator({
+      id: 'mixer.pick',
+      label: 'Pick paint for Mixer Brush',
+      when: (s) => s.mixer.available(),
+      run: (s) => s.mixer.pick()
+    }),
+    documentOperator({
+      id: 'mixer.command',
+      label: 'Change Mixer Brush reservoir',
+      scope: 'session',
+      modal: 'view',
+      params: z.object({ action: z.enum(['load', 'clean']) }),
+      when: (s) => s.mixer.available(),
+      run: (s, { action }, requestId) => settleEdit(s.mixer.command(action, requestId))
+    }),
+    localOperator({
       id: colorValue.write.operator,
+      gremlin: { weight: 2, samples: ['#1f2937', '#d9480f', '#2b8a3e', '#1971c2', '#e8590c', '#ffffff'].map((color) => ({ color })) },
       label: 'Set color',
       category: 'color',
       description: 'Sets the painting foreground color, leaving only the eraser for the brush.',
       params: z.object({ color: colorValue.schema }),
       run: (s, { color }) => s.setColor(color)
     }),
-    defineOperator<PaintOperatorSession, z.ZodObject<{ color: z.ZodString }>>({
+    localOperator({
       id: 'color.restore',
       label: 'Restore color',
       category: 'color',
@@ -577,7 +782,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       params: z.object({ color: z.string().min(1) }),
       run: (s, { color }) => s.tools.updateBrush({ color })
     }),
-    defineOperator<PaintOperatorSession, z.ZodObject<{ color: z.ZodString }>>({
+    localOperator({
       id: 'color.load',
       label: 'Load brush color',
       category: 'color',
@@ -585,21 +790,23 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       params: z.object({ color: z.string().min(1) }),
       run: (s, { color }) => s.loadColor(color)
     }),
-    defineOperator<PaintOperatorSession>({
+    localOperator({
       id: 'color.swap',
+      gremlin: { weight: 1 },
       label: 'Swap colors',
       category: 'color',
       description: 'Swaps foreground and background colors.',
       run: (s) => s.tools.swapColors()
     }),
-    defineOperator<PaintOperatorSession>({
+    localOperator({
       id: 'color.reset',
+      gremlin: { weight: 1 },
       label: 'Reset colors',
       category: 'color',
       description: 'Resets foreground and background colors to default.',
       run: (s) => s.tools.resetColors()
     }),
-    defineOperator<PaintOperatorSession, z.ZodObject<{ color: z.ZodString }>>({
+    localOperator({
       id: 'color.remember',
       label: 'Remember recent color',
       category: 'color',
@@ -609,37 +816,64 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
 
     // Camera
-    defineOperator<PaintOperatorSession, z.ZodObject<{ factor: z.ZodNumber }>>({
+    localOperator({
+      id: 'camera.navigate',
+      label: 'Navigate canvas',
+      scope: 'view',
+      params: z.object({ x: z.number(), y: z.number(), angle: z.number(), zoom: z.number().positive(), mirrored: z.boolean() }),
+      run: (s, params) => s.camera.navigate(params)
+    }),
+    localOperator({
+      id: 'camera.present',
+      label: 'Refresh canvas',
+      scope: 'view',
+      run: (s) => s.camera.present()
+    }),
+    localOperator({
       id: 'camera.zoomBy',
+      gremlin: { weight: 1, samples: [0.8, 0.9, 1.15, 1.3].map((factor) => ({ factor })) },
+      scope: 'view',
+      modal: 'view',
       label: 'Zoom canvas',
       category: 'camera',
       description: 'Zooms around the viewport center by `factor`.',
       params: z.object({ factor: z.number().positive() }),
       run: (s, { factor }) => s.camera.zoomBy(factor)
     }),
-    defineOperator<PaintOperatorSession>({
+    localOperator({
       id: 'camera.resetZoom',
+      gremlin: { weight: 1 },
+      scope: 'view',
+      modal: 'view',
       label: 'Reset zoom',
       category: 'camera',
       description: 'Resets the canvas zoom to 100% around the viewport center.',
       run: (s) => s.camera.resetZoom()
     }),
-    defineOperator<PaintOperatorSession>({
+    localOperator({
       id: 'camera.resetRotation',
+      scope: 'view',
+      modal: 'view',
       label: 'Reset rotation',
       category: 'camera',
       description: 'Resets the canvas rotation to 0 degrees.',
       run: (s) => s.camera.resetRotation()
     }),
-    defineOperator<PaintOperatorSession>({
+    localOperator({
       id: 'camera.toggleMirror',
+      gremlin: { weight: 1 },
+      scope: 'view',
+      modal: 'view',
       label: 'Mirror canvas view',
       category: 'camera',
       description: 'Toggles horizontal mirroring of the canvas view.',
       run: (s) => s.camera.toggleMirror()
     }),
-    defineOperator<PaintOperatorSession>({
+    localOperator({
       id: 'camera.reset',
+      gremlin: { weight: 1 },
+      scope: 'view',
+      modal: 'view',
       label: 'Reset view',
       category: 'camera',
       description: 'Returns the canvas to the origin at 100% zoom, unrotated and unmirrored.',
@@ -647,76 +881,176 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
 
     // Symmetry
-    defineOperator<PaintOperatorSession>({
+    documentOperator({
       id: 'symmetry.toggle',
+      scope: 'document',
+      modal: 'safe',
+      gremlin: { weight: 1 },
       label: 'Toggle symmetry',
       category: 'symmetry',
       description: 'Toggles paint symmetry on using the last enabled mode (or vertical) or off.',
       when: (s) => symmetryMode.available(s, paintPropertyScope),
-      run: (s) => s.symmetry.toggle(s.camera.camera())
+      run: (s, _params, requestId) => runFeature(s, requestId, (send) => s.symmetry.toggle(s.camera.camera(), send))
     }),
-    defineOperator<PaintOperatorSession, z.ZodObject<{ mode: typeof symmetryMode.schema }>>({
+    documentOperator({
       id: symmetryMode.write.operator,
+      scope: 'document',
+      modal: 'safe',
+      gremlin: { weight: 1, samples: ['off', 'vertical', 'horizontal', 'dual', 'radial'].map((mode) => ({ mode })) },
       label: 'Set symmetry mode',
       category: 'symmetry',
       description: 'Switches paint symmetry to a specific axis mode or turns it off.',
       params: z.object({ mode: symmetryMode.schema }),
       when: (s) => symmetryMode.available(s, paintPropertyScope),
-      run: (s, { mode }) => symmetryMode.write.apply(s, mode)
+      run: (s, { mode }, requestId) => runFeature(s, requestId, (send) => s.symmetry.setMode(mode, s.camera.camera(), send))
+    }),
+    documentOperator({
+      id: 'symmetry.configure',
+      label: 'Configure symmetry',
+      scope: 'document',
+      modal: 'safe',
+      params: paintSymmetrySchema,
+      when: (s) => s.canUpdateSymmetry(),
+      run: (s, settings, requestId) => runFeature(s, requestId, (send) => s.symmetry.update(settings, send))
+    }),
+
+    // Frames
+    documentOperator({
+      id: 'frame.edit',
+      label: 'Edit frames',
+      scope: 'document',
+      modal: 'safe',
+      params: z.discriminatedUnion('action', [
+        z.object({ action: z.literal('add') }),
+        z.object({ action: z.literal('activate'), id: z.string().optional() }),
+        z.object({ action: z.literal('rename'), id: z.string(), name: z.string() }),
+        z.object({
+          action: z.literal('resize'),
+          id: z.string(),
+          rect: z.object({ left: z.number(), top: z.number(), width: z.number(), height: z.number() })
+        }),
+        z.object({ action: z.literal('remove'), id: z.string() })
+      ]),
+      when: (s) => s.canUpdateSymmetry(),
+      run: (s, params, requestId) => runFeature(s, requestId, (send) => {
+        switch (params.action) {
+          case 'add': return s.frames.add(send);
+          case 'activate': return s.frames.activate(params.id, send);
+          case 'rename': return s.frames.rename(params.id, params.name, send);
+          case 'resize': return s.frames.resize(params.id, params.rect, send);
+          case 'remove': return s.frames.remove(params.id, send);
+        }
+      })
+    }),
+    localOperator({
+      id: 'frame.goTo',
+      label: 'Fit frame in view',
+      scope: 'view',
+      params: z.object({ id: z.string() }),
+      run: (s, { id }) => s.frames.goTo(id)
     }),
 
     // Transform
-    defineOperator<PaintOperatorSession>({
+    localOperator({
+      id: 'transform.reset',
+      label: 'Reset transform preview',
+      scope: 'view',
+      when: (s) => s.transform.active(),
+      run: (s) => s.transform.reset()
+    }),
+    documentOperator({
       id: 'transform.toggle',
+      gremlin: { weight: 2, transform: 'open' },
+      scope: 'document',
+      modal: 'safe',
       label: 'Transform',
       category: 'transform',
       description: 'Starts transforming the selection or active layer, or applies the transform in progress.',
-      run: (s) => s.toggleTransform()
+      run: (s, _params, requestId) => settleEdit(s.toggleTransform(requestId))
     }),
-    defineOperator<PaintOperatorSession>({
+    documentOperator({
       id: 'transform.confirm',
+      gremlin: { weight: 4, transform: 'close' },
+      scope: 'document',
+      modal: 'transform-contact',
       label: 'Apply transform',
       category: 'transform',
       description: 'Applies the active transform.',
       when: (s) => s.transform.active(),
-      run: (s) => s.transform.end()
+      run: (s, _params, requestId) => settleEdit(s.transform.end(requestId))
     }),
-    defineOperator<PaintOperatorSession>({
+    documentOperator({
       id: 'transform.cancel',
+      gremlin: { weight: 4, transform: 'close' },
+      scope: 'document',
+      modal: 'transform-contact',
       label: 'Cancel transform',
       category: 'transform',
       description: 'Cancels the active transform without modifying pixels.',
       when: (s) => s.transform.active(),
-      run: (s) => s.transform.cancel()
+      run: (s, _params, requestId) =>
+        settleEdit(s.transform.cancelAndWait(requestId), { status: 'rolled-back', reason: 'Transform canceled.', canceledModal: true })
     }),
 
     // Local undo
-    defineOperator<PaintOperatorSession>({
+    localOperator({
+      id: 'localUndo.setDepth',
+      label: 'Set Local Undo depth',
+      scope: 'view',
+      params: z.object({ depth: z.number().int().positive() }),
+      run: (s, { depth }) => s.localUndo.setDepth(depth)
+    }),
+    documentOperator({
+      id: 'localUndo.configure',
+      label: 'Configure Local Undo',
+      scope: 'document',
+      modal: 'safe',
+      params: z.object({
+        mode: z.enum(['brush', 'lasso', 'tap']), area: z.enum(['new', 'add', 'remove']),
+        size: z.number(), hardness: z.number()
+      }).partial(),
+      run: (s, patch, requestId) => {
+        const applied = s.localUndo.update(patch, requestId);
+        return applied ? settleEdit(applied, { status: 'committed' }) : { status: 'committed' };
+      }
+    }),
+    localOperator({
       id: 'localUndo.choose',
       label: 'Local undo',
       category: 'local-undo',
       description: 'Chooses the local undo tool and opens its settings window.',
       run: (s) => s.chooseLocalUndo()
     }),
-    defineOperator<PaintOperatorSession>({
+    documentOperator({
       id: 'localUndo.apply',
+      scope: 'document',
+      modal: 'safe',
       label: 'Apply local undo',
       category: 'local-undo',
       description: 'Commits the open local undo preview as one undo step.',
       when: (s) => s.localUndo.open(),
-      run: (s) => s.localUndo.apply()
+      run: (s, _params, requestId) => settleEdit(s.localUndo.apply(requestId))
     }),
-    defineOperator<PaintOperatorSession>({
+    documentOperator({
       id: 'localUndo.cancel',
+      scope: 'document',
+      modal: 'safe',
       label: 'Cancel local undo',
       category: 'local-undo',
       description: 'Discards the open local undo preview without modifying pixels.',
       when: (s) => s.localUndo.open(),
-      run: (s) => s.localUndo.cancel()
+      run: (s, _params, requestId) =>
+        settleEdit(s.localUndo.cancelAndWait(requestId), { status: 'rolled-back', reason: 'Local Undo canceled.', canceledModal: true })
     }),
 
     // QuickShape
-    defineOperator<PaintOperatorSession>({
+    localOperator({
+      id: 'quickShape.configure',
+      label: 'Configure QuickShape',
+      params: z.object({ enabled: z.boolean(), delay: z.number() }).partial(),
+      run: (s, patch) => s.quickShape.update(patch)
+    }),
+    localOperator({
       id: 'quickShape.toggle',
       label: 'QuickShape',
       category: 'quickshape',
@@ -725,99 +1059,109 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
 
     // File
-    defineOperator<PaintOperatorSession, z.ZodObject<{ file: z.ZodCustom<Blob> }>>({
-      id: 'file.import',
-      label: 'Open drawing',
-      category: 'file',
-      description: 'Imports a `.paint` or `.psd` drawing file.',
-      params: z.object({ file: z.instanceof(Blob) }),
-      run: (s, { file }) => s.importFile(file)
+    documentOperator({
+      ...documentOperations.import,
+      run: (s, params, requestId) => s.operate({ id: documentOperations.import.id, params }, requestId)
     }),
-    defineOperator<PaintOperatorSession>({
-      id: 'file.download',
-      label: 'Save drawing',
-      category: 'file',
-      description: 'Downloads the drawing as a `.paint` file.',
-      run: (s) => s.edit({ type: 'download' })
+    documentOperator({
+      ...documentOperations.download,
+      run: (s, _params, requestId) => s.operate({ id: documentOperations.download.id }, requestId)
     }),
-    defineOperator<PaintOperatorSession>({
-      id: 'file.exportPng',
-      label: 'Export picture',
-      category: 'file',
-      description: 'Exports the visible canvas as a PNG image.',
-      run: (s) => s.edit({ type: 'png' })
+    documentOperator({
+      ...documentOperations.png,
+      run: (s, params, requestId) => s.operate({ id: documentOperations.png.id, params }, requestId)
     }),
-    defineOperator<PaintOperatorSession>({
-      id: 'file.exportPsd',
-      label: 'Export layers',
-      category: 'file',
-      description: 'Exports the drawing layers as a PSD file.',
-      run: (s) => s.edit({ type: 'psd' })
+    documentOperator({
+      ...documentOperations.psd,
+      run: (s, params, requestId) => s.operate({ id: documentOperations.psd.id, params }, requestId)
     }),
-    defineOperator<PaintOperatorSession, z.ZodObject<{ file: z.ZodCustom<File> }>>({
+    documentOperator({
+      id: documentOperations.folder.id,
+      label: documentOperations.folder.label,
+      modal: documentOperations.folder.modal,
+      scope: 'document',
+      params: z.object({ action: z.enum(['save', 'open', 'unlink', 'allow']) }),
+      when: (s, params) => !params || (params.action !== 'save' && params.action !== 'open') || s.drawingFolder.supported,
+      run: async (s, { action }, requestId) => {
+        let outcome: Promise<OperationSettlement> | undefined;
+        await s.drawingFolder[action](({ type: _type, ...params }) => {
+          outcome = s.operate({ id: documentOperations.folder.id, params }, requestId);
+        });
+        return outcome ?? { status: 'noop', reason: 'The drawing folder did not change.' };
+      }
+    }),
+    documentOperator({
       id: 'file.placeImage',
+      scope: 'document',
+      modal: 'edit',
       label: 'Place image',
       category: 'file',
       description: 'Places an image file as a new layer centered in the current view.',
       params: z.object({ file: z.instanceof(File) }),
-      run: (s, { file }) => s.images.place(file)
+      run: (s, { file }, requestId) => s.placeImage(file, requestId)
     }),
 
     // Session (Enter / Escape semantics)
-    defineOperator<PaintOperatorSession, undefined, boolean>({
+    documentOperator({
       id: 'session.confirm',
       label: 'Confirm active edit',
       category: 'session',
+      scope: 'document',
+      modal: 'safe',
       description: 'Applies an open local undo, active transform, or open polygon selection.',
-      run: (s) => {
+      run: (s, _params, requestId) => {
         if (s.localUndo.open()) {
-          void s.localUndo.apply();
-          return true;
+          return settleEdit(s.localUndo.apply(requestId));
         }
 
         if (s.transform.active()) {
-          void s.transform.end();
-          return true;
+          return settleEdit(s.transform.end(requestId));
         }
 
-        if (s.selection.drawing()) {
-          s.selection.finish();
-          return true;
-        }
-
-        return false;
+        return settleEdit(s.selection.finish(requestId));
       }
     }),
-    defineOperator<PaintOperatorSession>({
+    documentOperator({
       id: 'session.cancel',
       label: 'Cancel active work',
       category: 'session',
+      scope: 'document',
+      modal: 'safe',
       description: 'Cancels QuickShape, local undo, transform, color/paint picks, navigation puck, or selection.',
-      run: (s) => {
+      run: async (s, _params, requestId) => {
         s.quickShape.cancel();
         // Escape ends a local undo session without deselecting.
         if (s.localUndo.open()) {
-          void s.localUndo.cancel();
-          return;
+          return settleEdit(s.localUndo.cancelAndWait(requestId), {
+            status: 'rolled-back', reason: 'Local Undo canceled.', canceledModal: true
+          });
         }
 
-        void s.transform.cancel();
+        const transform = s.transform.cancelAndWait();
         s.mixer.cancelPick();
         s.colorPicker.cancel();
         s.camera.navigation.close();
         // Escape ends a selection gesture, and otherwise deselects.
-        if (s.selection.drawing()) {
+        const drawing = s.selection.drawing();
+        if (drawing) {
           s.selection.cancel();
-        } else {
-          s.selection.clear();
         }
 
-        s.edit({ type: 'cancel' });
+        // Keep Escape's original ordering: close the overlays and post the stroke cancellation in the same turn.
+        const outline = drawing ? undefined : s.selection.clear();
+        const stroke = s.operate({ id: documentOperations.cancelStroke.id }, requestId);
+        const [preview, selected, canceled] = await Promise.all([transform, outline, stroke]);
+        if (preview) {
+          return settleEdit(preview, { status: 'rolled-back', reason: 'Transform canceled.', canceledModal: true });
+        }
+
+        const strokeChanged = canceled.status === 'rolled-back' || canceled.status === 'committed';
+        return !strokeChanged && selected ? settleEdit(selected) : canceled;
       }
     }),
 
     // Windows
-    defineOperator<PaintOperatorSession, z.ZodObject<{ id: typeof sessionWindowSchema }>>({
+    localOperator({
       id: 'window.toggle',
       label: 'Toggle window',
       category: 'window',
@@ -825,7 +1169,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       params: z.object({ id: sessionWindowSchema }),
       run: (s, { id }) => s.windows.toggle(id)
     }),
-    defineOperator<PaintOperatorSession, z.ZodObject<{ id: typeof sessionWindowSchema }>>({
+    localOperator({
       id: 'window.open',
       label: 'Open window',
       category: 'window',
@@ -833,7 +1177,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       params: z.object({ id: sessionWindowSchema }),
       run: (s, { id }) => s.windows.open(id)
     }),
-    defineOperator<PaintOperatorSession, z.ZodObject<{ id: typeof sessionWindowSchema }>>({
+    localOperator({
       id: 'window.close',
       label: 'Close window',
       category: 'window',
@@ -843,8 +1187,17 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
 
     // View
-    defineOperator<PaintOperatorSession>({
+    localOperator({
+      id: 'view.configure',
+      label: 'Configure pixel display',
+      scope: 'view',
+      params: z.object({ smoothPixels: z.boolean(), pixelGrid: z.boolean() }).partial(),
+      run: (s, patch) => s.viewOptions.update(patch)
+    }),
+    localOperator({
       id: 'view.toggleFullscreen',
+      scope: 'view',
+      modal: 'view',
       label: 'Full screen',
       category: 'view',
       description: 'Enters or exits browser full-screen mode.',
@@ -853,7 +1206,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
 
     // Pen
-    defineOperator<PaintOperatorSession, z.ZodObject<{ curve: typeof pressureCurveSchema }>>({
+    localOperator({
       id: 'pen.saveCurve',
       label: 'Save pen pressure curve',
       category: 'pen',
@@ -861,7 +1214,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       params: z.object({ curve: pressureCurveSchema }),
       run: (s, { curve }) => s.pressureCalibration.save(curve as PressureCurve)
     }),
-    defineOperator<PaintOperatorSession>({
+    localOperator({
       id: 'pen.resetCurve',
       label: 'Reset pen pressure curve',
       category: 'pen',
@@ -871,63 +1224,79 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
 
     // Developer
-    defineOperator<PaintOperatorSession>({
+    localOperator({
       id: 'developer.toggleDebug',
+      scope: 'view',
+      modal: 'view',
       label: 'Toggle wireframe debug',
       category: 'developer',
       description: 'Toggles the canvas tile/page wireframe and palm rejection debug overlay.',
       run: (s) => s.developer.setDebug(!s.developer.debug())
     }),
-    defineOperator<PaintOperatorSession>({
+    localOperator({
       id: 'developer.toggleLiveTail',
+      scope: 'view',
+      modal: 'view',
       label: 'Toggle live tail',
       category: 'developer',
       description: 'Toggles the disposable stroke tail preview between the last sample and the pen.',
       run: (s) => s.developer.setLiveTail(!s.developer.liveTail())
     }),
-    defineOperator<PaintOperatorSession>({
+    localOperator({
       id: 'developer.toggleAdaptiveQuality',
+      scope: 'view',
+      modal: 'view',
       label: 'Toggle adaptive quality',
       category: 'developer',
       description: 'Toggles adaptive brush level-of-detail rendering.',
       run: (s) => s.developer.setAdaptiveQuality(!s.developer.adaptiveQuality())
     }),
-    defineOperator<PaintOperatorSession>({
+    localOperator({
       id: 'developer.togglePenCursor',
+      scope: 'view',
+      modal: 'view',
       label: 'Toggle pen cursor',
       category: 'developer',
       description: 'Toggles keeping the pen cursor visible while drawing.',
       run: (s) => s.developer.setShowPenCursor(!s.developer.showPenCursor())
     }),
-    defineOperator<PaintOperatorSession>({
+    localOperator({
       id: 'developer.togglePredictStrokes',
+      scope: 'view',
+      modal: 'view',
       label: 'Toggle stroke prediction',
       category: 'developer',
       description: 'Toggles drawing predicted pen samples ahead of the stroke.',
       run: (s) => s.developer.setPredictStrokes(!s.developer.predictStrokes())
     }),
-    defineOperator<PaintOperatorSession>({
+    localOperator({
       id: 'developer.toggleInkTrail',
+      scope: 'view',
+      modal: 'view',
       label: 'Toggle ink trail',
       category: 'developer',
       description: 'Toggles the browser compositor ink trail between engine frames.',
       run: (s) => s.developer.setInkTrail(!s.developer.inkTrail())
     }),
-    defineOperator<PaintOperatorSession>({
+    localOperator({
       id: 'developer.toggleWarmGpu',
+      scope: 'view',
+      modal: 'view',
       label: 'Toggle GPU hover warm-up',
       category: 'developer',
       description: 'Toggles keeping the GPU clock warm while the pen hovers.',
       run: (s) => s.developer.setWarmGpu(!s.developer.warmGpu())
     }),
-    defineOperator<PaintOperatorSession>({
+    localOperator({
       id: 'developer.togglePerformanceMonitor',
+      scope: 'view',
+      modal: 'view',
       label: 'Toggle performance monitor',
       category: 'developer',
       description: 'Toggles the frame-cost monitor overlay.',
       run: (s) => s.developer.setPerformanceMonitor(!s.developer.performanceMonitor())
     }),
-    defineOperator<PaintOperatorSession, z.ZodObject<{ mode: typeof faceModeSchema }>>({
+    localOperator({
       id: 'developer.setFaceMode',
       label: 'Set LEGO face mode',
       category: 'developer',
@@ -937,3 +1306,32 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     })
   ];
 }
+
+function runFeature(
+  session: PaintOperatorSession, requestId: string,
+  update: (send: (command: Extract<PaintCommand, { type: 'feature' }>) => void) => void
+) {
+  let outcome: Promise<OperationSettlement> | undefined;
+  update(({ type: _type, ...params }) => {
+    outcome = session.operate({ id: documentOperations.feature.id, params }, requestId);
+  });
+  return outcome ?? { status: 'noop', reason: 'The feature settings did not change.' } as const;
+}
+
+type PresetReply = Promise<Result<void, PaintError> | undefined>;
+
+async function settlePreset(reply: PresetReply): Promise<OperationSettlement> {
+  const result = await reply;
+  if (!result) {
+    return { status: 'refused', code: 'missing-target', reason: 'The brush preset no longer exists.' };
+  }
+
+  if (result.isErr() && result.error.kind === 'aborted') {
+    return { status: 'noop', reason: 'Another brush choice superseded this one.' };
+  }
+
+  return settleEdit(result);
+}
+
+const opacitySamples = [0, 0.1, 0.25, 0.33, 0.5, 0.66, 0.75, 0.9, 1].map((opacity) => ({ opacity }));
+const blendSamples = ['normal', 'multiply', 'screen', 'overlay'].map((blend) => ({ blend }));

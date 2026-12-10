@@ -2,6 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import {
   buildFailureBundle,
+  generateGremlinSequence,
   gremlinStartDocumentFile,
   parseFailureBundle,
   replayGremlinBundle,
@@ -88,6 +89,9 @@ for (const seed of gremlinSeeds) {
       steps: 30,
       engines: setup.engines,
       canvas,
+      initialActions: setup.engines.flatMap((engine) =>
+        generateGremlinSequence({ seed, length: 1, canvas, operators: [], engines: [engine] })
+      ),
       strokeProbability: 0.45,
       includeFaults: true,
       faultProbability: 0.06,
@@ -481,7 +485,7 @@ async function setupBrowserEngines(paint: PaintPage): Promise<{
       const chooseAndCheck = async (id: string) => {
         const outcome = await debug.dispatch('brush.choosePreset', { id });
         await debug.waitSettled({ persisted: false });
-        return outcome.status === 'ok' && debug.getState().brush.id === id;
+        return outcome.status === 'committed' && debug.getState().brush.id === id;
       };
       const ensureImported = async (id: string, bytes: number[]) => {
         if (await chooseAndCheck(id)) {
@@ -490,7 +494,7 @@ async function setupBrowserEngines(paint: PaintPage): Promise<{
 
         const file = new File([new Uint8Array(bytes)], `${id}.paintbrush`, { type: 'application/zip' });
         const imported = await debug.dispatch('brush.importFile', { file });
-        if (imported.status !== 'ok') {
+        if (imported.status !== 'committed') {
           throw new Error(`Failed to import preset "${id}": ${imported.status}`);
         }
 
@@ -915,7 +919,9 @@ async function createBrowserGremlinTarget(
       })),
       activeId: snapshot.current.activeId,
       activeTarget: snapshot.current.activeTarget,
-      activePaintable: snapshot.current.activePaintable,
+      // The editor's input guard rejects folder targets, including folder masks.
+      activePaintable: snapshot.current.activePaintable &&
+        snapshot.current.layers.find(({ id }) => id === snapshot.current.activeId)?.kind !== 'group',
       tool: snapshot.current.tool,
       transformActive: snapshot.transformActive,
       hasClipboard,
@@ -1009,7 +1015,7 @@ async function createBrowserGremlinTarget(
     );
 
     if (preflight.skip) {
-      return { status: 'disabled' };
+      return { status: 'refused', code: 'disabled', reason: 'The replay target is unavailable.', requestId: crypto.randomUUID() };
     }
 
     const outcome = await page.evaluate(
@@ -1017,7 +1023,7 @@ async function createBrowserGremlinTarget(
       { operatorId: id, resolvedParams: preflight.params }
     );
 
-    if (outcome.status === 'ok' || outcome.status === 'committed') {
+    if (outcome.status === 'committed') {
       if (id === 'selection.copy' || id === 'selection.cut') {
         hasClipboard = true;
       }
@@ -1054,7 +1060,7 @@ async function createBrowserGremlinTarget(
         const debug = window.__paintDebug!;
         const state = debug.getState();
         const transformActive = debug.listOperators().some((op) => op.id === 'transform.confirm' && op.enabled);
-        if (!state.activePaintable || transformActive) {
+        if (!state.activePaintable || transformActive || state.layers.find(({ id }) => id === state.activeId)?.kind === 'group') {
           return { applied: false as const, skippedReason: 'Active target is not paintable.' };
         }
 
@@ -1063,13 +1069,13 @@ async function createBrowserGremlinTarget(
         }
 
         const chosen = await debug.dispatch('brush.choosePreset', { id: preset });
-        if (chosen.status !== 'ok') {
+        if (chosen.status !== 'committed') {
           return { applied: false as const, skippedReason: `brush.choosePreset(${preset}) returned ${chosen.status}.` };
         }
 
         if (tool === 'eraser') {
           const modeOutcome = await debug.dispatch('tool.setEraserMode', { mode: 'clear' });
-          if (modeOutcome.status !== 'ok') {
+          if (modeOutcome.status !== 'committed') {
             return {
               applied: false as const,
               skippedReason: `Engine "${engineId}" does not support clear-mode erasing (${modeOutcome.status}).`

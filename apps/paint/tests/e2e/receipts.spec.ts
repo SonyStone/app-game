@@ -42,9 +42,9 @@ for (const mode of ['worker', 'main'] as const) {
       kind: 'history', status: 'committed', revision: undone.revision, dirtyLayers: [drawn.activeId]
     });
 
-    expect(await dispatch('history.redo')).toMatchObject({ status: 'ok' });
+    expect(await dispatch('history.redo')).toMatchObject({ status: 'committed' });
     const redone = await paint.waitSettled();
-    expect(await dispatch('transform.toggle')).toMatchObject({ status: 'ok' });
+    expect(await dispatch('transform.toggle')).toMatchObject({ status: 'committed' });
     await paint.waitSettled();
     const blocked = await page.evaluate((id) => {
       const debug = window.__paintDebug!;

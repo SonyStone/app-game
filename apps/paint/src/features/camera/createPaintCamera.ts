@@ -53,6 +53,10 @@ export function createPaintCamera(options: {
     navigation,
     /** Replaces the camera; used by pointer and touch gestures. */
     navigate: (next: Camera) => setCamera(next),
+    /** Requests another frame at the current view, for UI surfaces that mirror the canvas. */
+    present() {
+      options.send({ type: 'view', camera: current(), size: options.size(), dpr: dpr() });
+    },
     /** Zooms around the viewport center by `factor`. */
     zoomBy(factor: number) {
       zoomTo(current().zoom * factor);

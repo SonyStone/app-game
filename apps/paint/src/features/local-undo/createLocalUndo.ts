@@ -86,13 +86,12 @@ export function createLocalUndo(options: {
   return {
     settings,
     /** Changes the settings and remembers them; a mode that works differently applies the session first. */
-    update(patch: Partial<LocalUndoSettings>) {
+    update(patch: Partial<LocalUndoSettings>, requestId?: string) {
       const previous = currentSettings();
-      if (kindOf({ ...previous, ...patch }.mode) !== kindOf(previous.mode)) {
-        void apply();
-      }
-
+      const changedKind = kindOf(patch.mode ?? previous.mode) !== kindOf(previous.mode);
+      const applied = changedKind ? apply(requestId) : undefined;
       stored.update(patch);
+      return applied;
     },
     /** How many touching steps back a marked region returns; 1 for each new session. */
     depth,
@@ -188,8 +187,8 @@ export function createLocalUndo(options: {
   };
 
   /** Keeps the shown result as one undo step and ends the session. */
-  async function apply() {
-    await finish('apply');
+  function apply(requestId?: string) {
+    return finish('apply', requestId);
   }
 
   /** Ends the session without changes. */

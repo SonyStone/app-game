@@ -264,7 +264,7 @@ export function createEngineEvents(
   function receiveReply(event: PaintConnectionEvent): event is RpcReplyEvent {
     if (event.type === 'edited') {
       receiveRpc(event.requestId, event.result.ok
-        ? { ok: true, value: { reply: event.result.value, previewOpId: event.previewOpId } }
+        ? { ok: true, value: { reply: event.result.value, previewOpId: event.previewOpId, settlement: event.settlement } }
         : event.result);
       return true;
     }
@@ -321,6 +321,7 @@ type EditedEvent = Extract<ReplyEvent, { type: 'edited' }>;
 export type EditReply = {
   reply: Extract<EditedEvent['result'], { ok: true }>['value'];
   previewOpId: EditedEvent['previewOpId'];
+  settlement: EditedEvent['settlement'];
 };
 
 type RpcResult = Exclude<ReplyEvent, EditedEvent>['result'] | { ok: true; value: Blob | EditReply };

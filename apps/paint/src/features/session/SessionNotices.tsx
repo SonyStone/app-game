@@ -1,3 +1,4 @@
+import { documentOperations } from '@app-game/paint-core/operations/document';
 import { createSignal, Show, untrack } from 'solid-js';
 import { FolderAccessNotice } from '../drawing-folder';
 import { FreshTabNotice } from '../fresh-tab';
@@ -13,7 +14,7 @@ import { ErrorNotice } from './ErrorNotice';
  * Place it over the canvas, inside the variant's UI layer.
  */
 export function SessionNotices(props: { session: PaintSession }) {
-  const { engine, drawingFolder, hiddenLayer, freshTab, size, edit, setError } = untrack(() => props.session);
+  const { engine, drawingFolder, hiddenLayer, freshTab, size, operators, setError } = untrack(() => props.session);
   /** The count of lost tiles the user last closed the notice at. */
   const [missingSeen, setMissingSeen] = createSignal(0);
 
@@ -21,7 +22,9 @@ export function SessionNotices(props: { session: PaintSession }) {
     <>
       <Show when={drawingFolder.status()?.access === 'prompt' ? drawingFolder.status() : undefined}>
         {(status) => (
-          <FolderAccessNotice name={status().name} size={size()} onAllow={() => void drawingFolder.allow()} />
+          <FolderAccessNotice name={status().name} size={size()}
+            onAllow={() => void operators.dispatch(documentOperations.folder.id, { action: 'allow' })}
+          />
         )}
       </Show>
       <Show when={hiddenLayer.notice()}>
@@ -33,7 +36,7 @@ export function SessionNotices(props: { session: PaintSession }) {
             size={size()}
             onShow={() => {
               const id = notice().hiddenFolder?.id ?? notice().id;
-              edit({ type: 'layer', action: { type: 'update', id, patch: { visible: true } } });
+              void operators.dispatch(documentOperations.layer.id, { type: 'update', id, patch: { visible: true } });
               hiddenLayer.dismiss();
             }}
             onDismiss={hiddenLayer.dismiss}

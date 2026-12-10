@@ -59,9 +59,9 @@ type Anchor = { id: string; revision: number; anchor: HTMLElement; recipe: strin
 
 /** Coalesces layout changes into one measure per frame and supplies the resulting rectangles to the face host. */
 export function createFaceBoard(session: Pick<PaintSession, 'canvas' | 'size' | 'setWorkerEnabled'> & {
-  camera: Pick<PaintSession['camera'], 'current'>;
+  operators: Pick<PaintSession['operators'], 'dispatch'>;
   developer: Pick<PaintSession['developer'], 'faceMode' | 'setFaceMode'>;
-  engine: Pick<PaintSession['engine'], 'mode' | 'switching' | 'send'>;
+  engine: Pick<PaintSession['engine'], 'mode' | 'switching'>;
 }) {
   const mode = session.developer.faceMode;
   const host = createFaceHost({
@@ -77,7 +77,7 @@ export function createFaceBoard(session: Pick<PaintSession, 'canvas' | 'size' | 
             return false;
           }
 
-          session.engine.send({ type: 'view', camera: session.camera.current(), size: session.size(), dpr: devicePixelRatio });
+          void session.operators.dispatch('camera.present', undefined, { source: 'session' });
           return true;
         }))
         : { stop: observeWorkerCanvas(canvas, receive) };

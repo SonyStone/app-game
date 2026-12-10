@@ -23,9 +23,11 @@ function setup() {
   const cancelSelection = vi.fn();
   const startTransform = vi.fn(async () => {
     setTransformActive(true);
+    return undefined;
   });
   const endTransform = vi.fn(async () => {
     setTransformActive(false);
+    return undefined;
   });
   const openWindow = vi.fn();
   const edit = vi.fn();
