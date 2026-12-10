@@ -4,7 +4,7 @@ import {
   appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync,
   readFileSync, realpathSync, statSync, writeFileSync
 } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, stripVTControlCharacters } from 'node:util';
 
@@ -51,20 +51,23 @@ export async function verify(args, {
   const logDir = join(resultsDir, 'verify');
   mkdirSync(logDir, { recursive: true });
   const steps = [];
+  const failures = [];
   // Bail runs one step at a time so no work is already in flight after a failure.
   for (let i = 0; i < plan.length && !signal?.aborted;) {
     const width = options.parallel && !options.bail && plan[i].tier === 'fast' && plan[i + 1]?.tier === 'fast' ? 2 : 1;
     const results = await Promise.all(plan.slice(i, i + width).map(step =>
       executeStep(step, { runStep, logDir, resultsDir, print, signal })
     ));
-    steps.push(...results);
+    for (const { failures: cases, ...step } of results) {
+      steps.push(step);
+      failures.push(...cases);
+    }
     if (options.bail && results.some(step => !step.ok)) {
       break;
     }
     i += width;
   }
 
-  const failures = steps.flatMap(step => step.ok ? [] : describeFailures(step, resultsDir));
   const ok = !signal?.aborted && steps.every(step => step.ok);
   const summary = { ok, ...selection, steps, failures };
   const output = options['json-file'] ?? join(resultsDir, 'verify-summary.json');
@@ -179,6 +182,7 @@ export async function executeStep(step, { runStep = runCommand, logDir, resultsD
   writeFileSync(logPath, '');
   let exitCode = 1;
   let counts;
+  let freshReport;
   try {
     const report = join(resultsDir, 'results.json');
     const previous = step.id === 'e2e' && statSync(report, { throwIfNoEntry: false });
@@ -186,7 +190,8 @@ export async function executeStep(step, { runStep = runCommand, logDir, resultsD
     if (step.id === 'e2e') {
       const current = statSync(report, { throwIfNoEntry: false });
       if (current && current.ctimeMs !== previous?.ctimeMs) {
-        const { expected, unexpected, skipped, flaky } = JSON.parse(readFileSync(report)).stats;
+        freshReport = JSON.parse(readFileSync(report));
+        const { expected, unexpected, skipped, flaky } = freshReport.stats ?? {};
         if ([expected, unexpected, skipped, flaky].every(Number.isInteger)) {
           counts = { passed: expected + flaky, failed: unexpected, skipped };
         }
@@ -206,13 +211,24 @@ export async function executeStep(step, { runStep = runCommand, logDir, resultsD
     print(log.trimEnd().split('\n').slice(-25).join('\n'));
     print(`Full log: ${logPath}`);
   }
-  return { id: step.id, command, cwd: step.cwd, ok, exitCode, durationMs, logPath, ...(counts && { counts }) };
+  const result = { id: step.id, command, cwd: step.cwd, ok, exitCode, durationMs, logPath, ...(counts && { counts }) };
+  return { ...result, failures: ok ? [] : describeFailures(result, log, resultsDir, freshReport) };
 }
 
 /** Formats a command and its environment overrides for the plan, log and summary. */
 function describe(step) {
-  const env = Object.entries(step.env ?? {}).map(([key, value]) => `${key}=${value}`);
-  return [...env, ...step.argv].join(' ');
+  const env = Object.entries(step.env ?? {}).map(([key, value]) => `${key}=${shellWord(value)}`);
+  return [...env, ...step.argv.map(shellWord)].join(' ');
+}
+
+/** Quotes one POSIX shell argument, including embedded quotes and command substitutions. */
+function shellWord(value) {
+  return /^[\w./=:@%-]+$/.test(value) ? value : "'" + value.replaceAll("'", "'\\''") + "'";
+}
+
+/** Playwright matches test titles and file paths as regular expressions. */
+function literalPattern(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 /** Redirects both streams to the same file. Each command owns a process group for cancellation. */
@@ -293,54 +309,40 @@ function parseCounts({ id }, log) {
  * Cases for one failed step: the rerun command, worker or main mode, seed or tape, and artifact paths.
  * `mode`, `seed` and `tape` are null when the log does not name them.
  */
-function describeFailures(step, resultsDir) {
-  let log = '';
-  try {
-    log = stripVTControlCharacters(readFileSync(step.logPath, 'utf8'));
-  } catch {
-    log = '';
-  }
-
+function describeFailures(step, log, resultsDir, freshReport) {
   const artifacts = [step.logPath];
-
   const found = [];
-  if (step.id === 'e2e') {
-    const reportPath = join(resultsDir, 'results.json');
-    if (existsSync(reportPath)) {
-      artifacts.push(reportPath);
-      try {
-        for (const item of playwrightCases(JSON.parse(readFileSync(reportPath, 'utf8')))) {
-          const spec = item.file.split(/[/\\]/).at(-1) ?? '';
-          const command = spec && !step.command.includes(spec) ? `${step.command} ${spec}` : step.command;
-          found.push(failureRecord(step, item.title, `${command} -g ${JSON.stringify(item.title)}`, `${item.title}\n${item.error}`, [
-            ...item.attachments, ...artifacts
-          ]));
-        }
-      } catch {
-        // A truncated Playwright report still leaves the step log below.
-      }
+  if (freshReport) {
+    artifacts.push(join(resultsDir, 'results.json'));
+    for (const item of playwrightCases(freshReport)) {
+      const spec = item.file.split(/[/\\]/).at(-1);
+      const command = spec && !step.command.endsWith(' ' + spec)
+        ? `${step.command} ${shellWord(literalPattern(item.file))}` : step.command;
+      found.push(failureRecord(step, item.title, `${command} -g ${shellWord(literalPattern(item.title))}`, `${item.title}\n${item.error}`, [
+        ...item.attachments, ...artifacts
+      ]));
     }
   }
 
   if (step.id === 'gpu') {
-    const logsDir = log.match(/^Logs: (.+)$/m)?.[1]?.trim();
-    const report = logsDir ? join(logsDir, 'report.json') : '';
-    if (report) {
-      artifacts.push(report);
-    }
-    let names = [...log.matchAll(/^FAIL (\S+)/gm)].map(match => match[1]);
+    const logsDir = log.match(/(?:^|verifications passed\. )Logs: (.+)$/m)?.[1]?.trim();
+    const report = logsDir && join(logsDir, 'report.json');
+    let cases = [...log.matchAll(/^FAIL (\S+)([^\n]*(?:\n[ \t]+[^\n]*)*)/gm)]
+      .map(([, name, error]) => ({ name, error }));
     if (report && existsSync(report)) {
+      artifacts.push(report);
       try {
         const body = JSON.parse(readFileSync(report, 'utf8'));
         if (Array.isArray(body)) {
-          names = body.filter(item => item && item.ok === false).map(item => String(item.name));
+          cases = body.filter(item => item?.ok === false && typeof item.name === 'string');
         }
       } catch {
-        // The FAIL lines in the log remain the case list.
+        // The runner also prints one FAIL line per case.
       }
     }
-    for (const name of names) {
-      found.push(failureRecord(step, name, `${step.command} ${name}`, `${name}\n${log}`, artifacts));
+    for (const { name, error, pageErrors = [] } of cases) {
+      const runnable = /^worker-(?:un)?isolated$/.test(name) ? 'worker' : name;
+      found.push(failureRecord(step, name, `${step.command} ${shellWord(runnable)}`, [error, ...pageErrors].join('\n'), artifacts));
     }
   }
 
@@ -355,13 +357,15 @@ function describeFailures(step, resultsDir) {
     }
   }
   if (!found.length) {
-    const headline = log.trim().split('\n').find(line => /fail|error|expected/i.test(line))?.trim();
+    const lines = log.split('\n').map(line => line.trim()).filter(line => !/\bwarn(?:ing)?\b/i.test(line));
+    const headline = lines.find(line => /\b(?:\w*Error:|error TS\d+|exceeded the .* deadline)/i.test(line))
+      ?? lines.find(line => /fail|error|expected/i.test(line));
     found.push(failureRecord(step, headline || step.id, step.command, log, artifacts));
   }
   return found.map(entry => ({ ...entry, artifacts: [...new Set(entry.artifacts)] }));
 }
 
-/** Playwright's JSON reporter nests suites. A spec is a case when it did not pass. */
+/** Playwright's JSON reporter nests suites. Include projects whose final outcome was unexpected after retries. */
 function playwrightCases(report) {
   const cases = [];
   const visit = (suite) => {
@@ -370,11 +374,11 @@ function playwrightCases(report) {
     }
     for (const spec of suite.specs ?? []) {
       const tests = spec.tests ?? [];
-      const failed = spec.ok === false || tests.some(test => test.status && test.status !== 'expected' && test.status !== 'skipped');
-      if (!failed) {
+      const failed = tests.filter(test => test.status === 'unexpected');
+      if (!failed.length) {
         continue;
       }
-      const result = tests.flatMap(test => test.results ?? []).find(item => item.status === 'failed' || item.status === 'timedOut');
+      const result = failed.flatMap(test => test.results ?? []).find(item => item.status === 'failed' || item.status === 'timedOut');
       cases.push({
         title: spec.title || 'e2e',
         file: typeof spec.file === 'string' ? spec.file : '',
@@ -394,8 +398,8 @@ function failureRecord(step, title, rerun, text, artifacts) {
   return {
     step: step.id,
     case: title,
-    rerun,
-    mode: text.match(/\b(?:in|mode=|paintThread=)\s*(worker|main)\b/)?.[1] ?? null,
+    rerun: `cd ${shellWord(relative(root, step.cwd) || '.')} && ${rerun}`,
+    mode: text.match(/\b(?:in\s+|(?:mode|paintThread)=\s*)(worker|main)\b/)?.[1] ?? null,
     seed: text.match(/\bseed[=: ]+(\d+)\b/i)?.[1] ?? null,
     tape: text.match(/\b(pixelIntentTape|maskUndoIntentTape|pen-mask)\b/)?.[1] ?? null,
     artifacts
@@ -422,14 +426,15 @@ function printRepro(failures, print) {
 
 /** First match wins. Unknown paths select the whole tier. A full e2e target overrides individual specs. */
 const affectedPaths = [
-  { pattern: /\.(?:md|rst)$/i, targets: [] },
-  { pattern: /^(?!(?:.*\/)?src\/).*\.(?:avif|bmp|gif|ico|jpe?g|png|svg|tiff?|webp)$/i, targets: [] },
+  { pattern: /^(?!(?:.*\/)?src\/).*\.(?:md|rst)$/i, targets: [] },
+  { pattern: /^(?!(?:.*\/)?src\/)(?:.*\/)?docs\/.*\.(?:avif|bmp|gif|ico|jpe?g|png|svg|tiff?|webp)$/i, targets: [] },
   { pattern: /^apps\/paint\/scripts\/verify-paint\.mjs$/, targets: ['*'] },
   { pattern: /^apps\/paint\/scripts\/verify-paint\.test\.mjs$/, targets: ['scripts-node'] },
   { pattern: /^apps\/paint\/scripts\/lab-smoke\.mjs$/, targets: ['paint-lab-smoke'] },
   { pattern: /^apps\/paint\/scripts\/paint-introspect(?:\.test)?\.mjs$/, targets: ['scripts-node'] },
   { pattern: /^apps\/paint\/(?:tests\/e2e\/|playwright\.config\.ts$)/, targets: ['paint-typecheck', 'e2e'] },
-  { pattern: /^apps\/paint\/scripts\/paint-devtools\/(?:limits|credential)\.(?:mjs|d\.mts)$/, targets: ['paint', 'paint-lab'] },
+  { pattern: /^apps\/paint\/scripts\/browser\//, targets: ['paint', 'paint-lab', 'paint-lab-smoke'] },
+  { pattern: /^apps\/paint\/scripts\/paint-devtools\/(?:limits|credential)\.(?:mjs|d\.mts)$/, targets: ['paint', 'paint-lab', 'paint-lab-smoke'] },
   { pattern: /^apps\/paint\/scripts\/paint-devtools\/bridgeClient\.mjs$/, targets: ['devtools-node', 'paint-unit'], e2eSpec: 'devtools-mcp.spec.ts' },
   { pattern: /^apps\/paint\/scripts\/paint-devtools(?:\/|-mcp\.mjs$)/, targets: ['devtools-node'], e2eSpec: 'devtools-mcp.spec.ts' },
   { pattern: /^apps\/paint\/scripts\/compare-brush-performance/, targets: ['scripts-node'] },
