@@ -19,13 +19,14 @@ type DebugDependencies = {
   isEditingSelection: () => boolean;
   observersIdle: () => Promise<unknown>;
   replaySignal?: AbortSignal;
+  legacyHash?: boolean;
   intents?: (probe: Extract<DebugProbe, { kind: `${string}-intents` }>) => Promise<DebugProbeReply>;
 };
 
 /** Coordinates opt-in probes on the same ordered queue as the document commands. */
 export function createDebugService(
   { document, post, failure, transactions, clock }: RuntimeContext,
-  { viewport, storage, shownLayers, isDrawing, isEditingSelection, observersIdle, intents, replaySignal }: DebugDependencies
+  { viewport, storage, shownLayers, isDrawing, isEditingSelection, observersIdle, intents, replaySignal, legacyHash }: DebugDependencies
 ) {
   let enabled = false;
   let injectSettledCheckpointFailure: (() => void) | undefined;
@@ -120,7 +121,9 @@ export function createDebugService(
             nodes: document.nodes,
             activeId: document.activeId,
             maskTarget: document.activeTarget.type === 'mask',
-            linearBlending: document.linearBlending()
+            linearBlending: document.linearBlending(),
+            features: document.features,
+            version: legacyHash ? 1 : 2
           }, tileStore.read), 'the document hash')
         };
       case 'layer-tile-hashes':
@@ -193,7 +196,9 @@ export function createDebugService(
           nodes,
           activeId: document.activeId,
           maskTarget: document.activeTarget.type === 'mask',
-          linearBlending
+          linearBlending,
+          features: document.features,
+          version: legacyHash ? 1 : 2
         }, tileStore.read), 'the document hash');
         return {
           kind: probe.kind,

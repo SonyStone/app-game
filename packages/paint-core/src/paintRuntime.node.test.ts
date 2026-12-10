@@ -6,10 +6,14 @@ import { createRendererDouble } from '../tests/fixtures/rendererDouble';
 import { defaultBrush } from './brush';
 import type { PaintModules } from './composition/contracts';
 import { defineDocumentEdit } from './composition/documentEdit';
+import { defineDocumentFeature } from './composition/documentFeature';
 import { createMemoryStorage } from './composition/memoryStorage';
 import { createDocument } from './document';
+import { writePaintFile } from './paintFile';
 import type { EditMilestone, PaintEvent } from './protocol';
-import { tileHash } from './tileHash';
+import { documentHash, tileHash } from './tileHash';
+import { snapshotDocument } from './storage';
+import { defaultCamera } from './camera';
 import { TILE_BYTES } from './tilePixels';
 
 vi.mock('solid-js', () => {
@@ -134,6 +138,72 @@ it('boots the public kernel in Node and round-trips pixels, history edits and or
     });
     await waitFor(() => expect(events).toContainEqual({ type: 'ready' }));
     return { runtime, document, renderer, events, milestones, close, closeStore };
+  }
+});
+
+it('versions and hashes persisted features before receipts, including unknown imported features', async () => {
+  const { createPaintRuntime } = await import('./paintRuntime');
+  const { clock, waitFor } = createVirtualClock();
+  const memory = createMemoryStorage();
+  const feature = defineDocumentFeature({
+    id: 'frames', parse: (value) => value, initial: () => ({ frames: [] }),
+    commands: { parse: (value) => value, apply: (_previous, next) => next }
+  });
+  const events: PaintEvent[] = [];
+  const receipt = (id: string) => events.find((event) => event.type === 'receipt' && event.receipt.requestId === id);
+  let document!: ReturnType<typeof createDocument>;
+  const runtime = createPaintRuntime((event) => events.push(event), () => {}, nodeModules({
+    document: (options) => document = createDocument(options), features: [feature], storage: memory
+  }), { clock });
+  runtime.send({ type: 'init', storageName: 'feature-root', canvas: {} as OffscreenCanvas,
+    size: { width: 64, height: 64 }, dpr: 1, debugBridge: true });
+  await waitFor(() => expect(events).toContainEqual({ type: 'ready' }));
+  try {
+    const initial = document.features;
+    const priorHash = hash();
+    runtime.send({ type: 'layer', action: { type: 'add' } });
+    const changed = { frames: [{ name: 'Cover', left: -3 }] };
+    configure('frame', changed);
+    configure('same', { frames: [{ left: -3, name: 'Cover' }] });
+    await waitFor(() => expect(receipt('frame')).toMatchObject({
+      receipt: { kind: 'feature', status: 'committed', revision: 2, dirtyLayers: [], documentHash: hash() }
+    }));
+    expect(receipt('same')).toBeUndefined();
+    expect(initial).toEqual({ frames: { frames: [] } });
+    expect(Object.isFrozen(document.features.frames)).toBe(true);
+    expect(document.undoSteps()).toHaveLength(1);
+    runtime.send({ type: 'undo' });
+    await waitFor(() => expect(document.nodes).toHaveLength(1));
+    expect(document.features.frames).toEqual(changed);
+    expect(hash()).not.toBe(priorHash);
+
+    const unknown = { metadata: { z: 1, a: [false, { value: 'future' }] } };
+    const imported = { frames: { frames: [] }, 'future-feature': unknown };
+    const file = await writePaintFile(snapshotDocument(document.nodes, document.activeId, defaultCamera(), imported),
+      (await memory('feature-root')).read);
+    runtime.send({ type: 'import', file, requestId: 'replace' });
+    await waitFor(() => expect(receipt('replace')).toMatchObject({
+      receipt: { kind: 'import', status: 'committed', revision: 4, documentHash: hash() }
+    }));
+    expect(document.features).toEqual(imported);
+    expect(hash()).not.toBe(priorHash);
+
+    runtime.send({ type: 'save' });
+    await waitFor(() => expect(events.at(-1)).toMatchObject({ type: 'state', saved: true }));
+    expect((await (await memory('feature-root')).load())?.features).toEqual(imported);
+  } finally {
+    await runtime.terminate();
+  }
+
+  function configure(requestId: string, command: unknown) {
+    runtime.send({ type: 'operation', requestId, operation: {
+      id: 'document.configureFeature', params: { feature: 'frames', command }
+    } });
+  }
+
+  function hash() {
+    return documentHash({ nodes: document.nodes, activeId: document.activeId, maskTarget: false,
+      linearBlending: true, features: document.features });
   }
 });
 

@@ -73,8 +73,8 @@ export function createPaintRuntime(
     intentCapture?.allocateId(id);
     return id;
   });
-  const document = modules.document({ allocateId });
-  let featureData = restoreFeatureData(modules.features);
+  const document = modules.document({ allocateId, features: restoreFeatureData(modules.features) });
+  const legacyIntents = intentReplay?.engineVersion === 1;
   const resources = modules.resources();
   const observers = new Map<string, ReturnType<DocumentObserver['open']>>();
   const queue = createTaskQueue();
@@ -198,7 +198,7 @@ export function createPaintRuntime(
     changeSelection: selection.changeSelection
   });
   const stroke = createStrokeService(context, {
-    viewport, storage, selection: () => selection.mask, featureData: () => featureData, resources, debugEnabled,
+    viewport, storage, selection: () => selection.mask, resources, debugEnabled,
     ...(paintDebugEnabled && {
       intentReplay: !!intentReplay,
       recordStroke: (seed: number, lod: number) => intentCapture?.stroke(dispatchSeq, seed, lod),
@@ -216,6 +216,7 @@ export function createPaintRuntime(
         isEditingSelection: () => selection.editing,
         observersIdle: () => Promise.all([...observers.values()].map((observer) => observer.whenIdle?.())),
         replaySignal: intentReplay?.signal,
+        legacyHash: legacyIntents,
         ...(intentReplay ? {} : { intents: runIntentProbe })
       })
     : undefined;
@@ -595,10 +596,10 @@ export function createPaintRuntime(
         case documentOperations.historySource.id:
           await edit.setHistorySource({ type: 'history-source', id: operation.params.id }, requestId);
           return settleOperationChange(execution.committed, 'The history source is unchanged.');
-        case documentOperations.feature.id: {
-          execution.committed = await changeFeature({ type: 'feature', ...operation.params });
-          return settleOperationChange(execution.committed, 'The feature settings are unchanged.');
-        }
+        case documentOperations.feature.id:
+          return settleOperationChange(
+            await changeFeature({ type: 'feature', ...operation.params }, requestId), 'The feature settings are unchanged.'
+          );
         case documentOperations.folder.id: {
           const changed = await storage.folder({ type: 'folder', ...operation.params }, requestId);
           execution.committed ||= changed;
@@ -626,7 +627,7 @@ export function createPaintRuntime(
       await transactions.run('import', (op) => {
         const before = document.nodes;
         replaceDocument(previous);
-        restoreViewAndFeatures(previous);
+        viewport.restoreCamera(previous.camera);
         document.persist(storage.requireStore().capture);
         continueHistory(previous.handoff);
         op.complete('committed', dirtyDocumentLayers(before, document.nodes, [], true));
@@ -742,23 +743,36 @@ export function createPaintRuntime(
     replays.clear();
   }
 
-  /** Feature data has no revision, hash or receipt; changing it commits an active stroke first. */
-  async function changeFeature(command: Command<'feature'>) {
-    const feature = modules.features.find((candidate) => candidate.id === command.feature);
-    if (!feature?.apply) {
-      throw new Error(`Document feature "${command.feature}" does not accept commands.`);
+  /** Commits a persisted setting without adding a pixel undo step. */
+  async function changeFeature(command: Command<'feature'>, requestId?: string) {
+    if (legacyIntents) {
+      const next = apply();
+      if (JSON.stringify(document.features[command.feature]) === JSON.stringify(next)) {
+        return false;
+      }
+      await transactions.interrupt('feature');
+      document.setFeature(command.feature, next, true);
+      storage.changed();
+      return true;
     }
 
-    const previous = featureData[feature.id];
-    const next = feature.apply(previous, command.command);
-    if (JSON.stringify(previous) === JSON.stringify(next)) {
-      return false;
-    }
+    return transactions.run('feature', (op) => {
+      if (!document.setFeature(command.feature, apply())) {
+        op.skip();
+        return false;
+      }
+      op.complete('committed');
+      storage.changed();
+      return true;
+    }, requestId);
 
-    await transactions.interrupt('feature');
-    featureData = { ...featureData, [feature.id]: next };
-    storage.changed();
-    return true;
+    function apply() {
+      const feature = modules.features.find((candidate) => candidate.id === command.feature);
+      if (!feature?.apply) {
+        throw new Error(`Document feature "${command.feature}" does not accept commands.`);
+      }
+      return feature.apply(document.features[feature.id], command.command);
+    }
   }
 
   async function disposeRuntime(command: Command<'dispose'>) {
@@ -853,7 +867,7 @@ export function createPaintRuntime(
     replaceDocument(next);
     op.complete('committed', dirtyDocumentLayers(before, document.nodes, [], true));
     viewport.syncBlending();
-    restoreViewAndFeatures(next);
+    viewport.restoreCamera(next.camera);
     edit.reset();
     storage.changed();
     viewport.renderer?.reset();
@@ -862,12 +876,8 @@ export function createPaintRuntime(
   }
 
   function replaceDocument(next: ReturnType<typeof restoreDocument>) {
-    document.replace(next.nodes, next.activeId, next.linearBlending, next.psdIdentity, next.maskTarget);
-  }
-
-  function restoreViewAndFeatures(next: ReturnType<typeof restoreDocument>) {
-    viewport.restoreCamera(next.camera);
-    featureData = restoreFeatureData(modules.features, next.features);
+    document.replace(next.nodes, next.activeId, next.linearBlending, next.psdIdentity, next.maskTarget,
+      restoreFeatureData(modules.features, next.features));
   }
 
   /** Continues the previous runtime's history when the handoff belongs to the loaded drawing. */
@@ -886,13 +896,13 @@ export function createPaintRuntime(
 
   function snapshot() {
     return snapshotDocument(
-      document.nodes, document.activeId, viewport.camera, featureData, document.linearBlending(),
+      document.nodes, document.activeId, viewport.camera, document.features, document.linearBlending(),
       document.psdIdentity(), document.activeTarget.type === 'mask'
     );
   }
 
   function reportedFeatures() {
-    return Object.fromEntries(modules.features.map((feature) => [feature.id, featureData[feature.id]]));
+    return document.features;
   }
 
   function debugEnabled() {

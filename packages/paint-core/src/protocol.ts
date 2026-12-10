@@ -228,7 +228,7 @@ export type StrokeResolution = {
 /** A completed document operation, ordered by its per-runtime operation ID. */
 export type EditReceipt = {
   opId: number;
-  kind: 'stroke' | 'edit' | 'selection' | 'layer' | 'import' | 'live' | 'history';
+  kind: 'stroke' | 'edit' | 'selection' | 'layer' | 'import' | 'live' | 'history' | 'feature';
   status: 'committed' | 'rolled-back' | 'rejected';
   revision: number;
   /** A content hash of the committed document at completion, when requested. */

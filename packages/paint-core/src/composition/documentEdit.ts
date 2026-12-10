@@ -137,9 +137,8 @@ export type DocumentEditContext = {
    */
   history: readonly HistoryStep[];
   /**
-   * Counts the document's changes: it differs between two commands when anything changed the document in between,
-   * including changes outside the undo history, such as choosing a layer, even the active one again, or Smooth color.
-   * Commands that commit nothing leave it alone.
+   * Identifies the current layer state, including changes outside undo history such as choosing a layer or changing
+   * Smooth color. Changes to persisted features such as symmetry and frames leave this revision alone.
    */
   revision: number;
   /**
@@ -149,10 +148,9 @@ export type DocumentEditContext = {
    * only: they never enter the document, its history, autosaves or exports, and tools that read the document see its
    * own pixels.
    *
-   * The preview describes the document it was made for: the runtime drops it when anything other than this edit's
-   * commands changes the document (a stroke, Undo, a layer command, another edit or an opened drawing), that is, when
-   * `revision` changes, and before a stroke begins. An edit whose session lives in its preview should end the session
-   * then too. A replacement renderer shows it again.
+   * The preview describes the layer state it was made for. The runtime drops it when `revision` changes outside
+   * this edit or before a stroke begins. An edit whose session lives in its preview should end the session then too.
+   * A replacement renderer shows it again.
    */
   preview: {
     /** Shows `tiles` instead of the same tiles of their layers, replacing any shown before, and redraws. */

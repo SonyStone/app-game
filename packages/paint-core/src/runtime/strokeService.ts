@@ -24,7 +24,6 @@ type StrokeDependencies = {
   storage: Pick<ReturnType<typeof createStorageService>, 'requireStore' | 'markUnsaved' | 'changed' | 'saved' | 'scheduleSave'>;
   selection: () => SelectionMask;
   resources: ReturnType<PaintModules['resources']>;
-  featureData: () => Readonly<Record<string, unknown>>;
   debugEnabled?: () => boolean;
   intentReplay?: boolean;
   recordStroke?: (seed: number, lod: number) => void;
@@ -34,7 +33,7 @@ type StrokeDependencies = {
 /** Owns input batching and the pinned engine, processor and resources for each active stroke. */
 export function createStrokeService(
   { document, modules, post, enqueue, lifetime, failure, onCleanup, transactions, clock, strokeIdle }: RuntimeContext,
-  { viewport, storage, selection, featureData, resources, debugEnabled, intentReplay, recordStroke, drawProgress }: StrokeDependencies
+  { viewport, storage, selection, resources, debugEnabled, intentReplay, recordStroke, drawProgress }: StrokeDependencies
 ) {
   const { draw, scheduleDraw } = viewport;
   const { changed } = storage;
@@ -166,7 +165,7 @@ export function createStrokeService(
     viewport.renderer.clipStroke(isSelected(mask) ? mask : undefined);
     const strokeRenderer = modules.features.reduce(
       (decorated, feature) =>
-        feature.decorateStroke?.({ data: featureData()[feature.id], brush, renderer: decorated }) ??
+        feature.decorateStroke?.({ data: document.features[feature.id], brush, renderer: decorated }) ??
         decorated,
       brushStrokeRenderer(viewport.renderer)
     );

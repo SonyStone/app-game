@@ -32,6 +32,7 @@ export type PaintIntentReplay = {
 /** The ordered runtime queue waits for these fences while a tape is driving it. */
 export type IntentReplayHooks = {
   signal: AbortSignal;
+  engineVersion: PaintIntentTape['header']['engine'];
   baseline: {
     lastOpId?: number;
     camera: PaintIntentTape['header']['view']['camera'];
@@ -117,6 +118,7 @@ export async function replayPaintIntents(
     clock: timeline.clock,
     intentReplay: {
       signal,
+      engineVersion: header.engine,
       baseline: { camera: header.view.camera, controls, lastOpId: ingress.lastOpId },
       progress(draw) {
         if (!header.progress) {
