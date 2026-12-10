@@ -13,7 +13,12 @@ import { createRoot, flush } from 'solid-js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { brushFieldPaths, createBrushSettingsEditor, createBrushTools, type BrushEdit } from '../../features/brush';
 import { brushView, getBrushSetting } from '../../features/brush-editor';
-import { createBrushLibrary, createBrushStorage, loadAbrConversion } from '../../features/brush-library';
+import {
+  createBrushLibrary,
+  createBrushStorage,
+  loadAbrConversion,
+  roundDocumentText
+} from '../../features/brush-library';
 import {
   createOperatorDispatcher,
   createOperatorRegistry,
@@ -1087,6 +1092,17 @@ function generator(seed: number) {
   };
 }
 
+/**
+ * What `start` should leave, worked out from the library and the document schema, not the tools: the scatter of soft
+ * round's document with its scattering switched on, and the eraser's size in a fresh editor.
+ */
+function startFixture(s: Scope) {
+  const brush = savedBrush(s, softRound);
+  const round = brushView(roundDocumentText(s.library.find(softRound), brush), brush);
+  const scattered = brushView(getBrushSetting('abr-scattering-useScattering')!.write(round, true as never), brush);
+  return { scatter: scattered.values.scattering.scatter, eraserSize: defaultBrush().size };
+}
+
 /** A preset's saved settings as a whole brush, read from the library, not the tools. */
 function savedBrush(s: Scope, id: string): Brush {
   return { ...defaultBrush(), ...structuredClone(s.library.find(id)!.settings) };
@@ -1207,16 +1223,18 @@ it(`matches a reference of last writer wins per field over ${runs} seeded runs o
       );
     queue(s);
     const saved = (id: string) => savedBrush(s, id);
-    // The run starts from the brush `start` leaves: soft round with its ABR edit, the eraser at its first size.
+    // The run starts from the fixture `start` makes, worked out apart from the tools: soft round as saved with its
+    // scattering switched on, the eraser at a fresh editor's size.
+    const fixture = startFixture(s);
     const reference = createReference(saved, {
       tool: 'brush',
       active: softRound,
-      values: new Map([[softRound, structuredClone(s.tools.currentBrush())]]),
-      eraserSize: s.tools.eraser().size,
-      accepted: new Map([[softRound, scatterOf(s.tools.currentBrush())]]),
+      values: new Map(),
+      eraserSize: fixture.eraserSize,
+      accepted: new Map([[softRound, fixture.scatter]]),
       stamps: new Map()
     });
-    const bootEraserSize = s.tools.eraser().size;
+    const bootEraserSize = fixture.eraserSize;
     let checkpoint = s.editor.checkpoint();
     reference.keep();
     const edits: ReferenceEdit[] = [];
@@ -1399,7 +1417,8 @@ it(`matches a reference of last writer wins per field over ${runs} seeded runs o
             }
           }
         } else if (roll < 0.62) {
-          const brush = s.tools.currentBrush();
+          // Built from the reference's brush, so a stroke the tools got wrong is not copied into both sides.
+          const brush = reference.brush();
           const kind = random.pick(['size', 'opacity', 'catchUp', 'smoothing'] as const);
           const patch: Partial<Brush> =
             kind === 'size'
