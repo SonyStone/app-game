@@ -23,7 +23,7 @@ import {
   type BrushFieldPath,
   type BrushVersion
 } from './brushFieldWrites';
-import type { BrushSelection, BrushSlot, createBrushTools } from './createBrushTools';
+import type { BrushSelection, BrushSlot, createBrushTools, FieldOwner } from './createBrushTools';
 
 /**
  * The brush studio's editing of the session's current brush, the same for every brush: the studio reads the brush's
@@ -37,10 +37,11 @@ import type { BrushSelection, BrushSlot, createBrushTools } from './createBrushT
  *   (`tools.writes`), per preset and field: the board's and any other owner's as it changes the brush through the
  *   tools, an edit's as it is made. An edit writes the fields its document holds otherwise than the document it was
  *   made over (`latest`).
- * - Owners. A write of a field is recorded under its owner, the preset whose brush holds it (`tools.owner`): the
- *   selected preset for every field but the size of the eraser erasing with the brush, which is the eraser's. A
- *   pending field is its owner's: the echo shows it while its owner still owns the field shown, and it publishes into
- *   its owner's slot.
+ * - Owners. A write of a field is recorded under its owner, the slot whose brush holds it and the slot's preset
+ *   (`tools.owner`): the selected preset for every field but the size of the eraser erasing with the brush, which is
+ *   the eraser's, and a size while sizes are shared, which is the slot's own. A pending field is its owner's: the echo
+ *   shows it while its owner still owns the field shown, and it publishes into its owner's slot, the engine into the
+ *   slot of the document's owner, even after another slot with the same preset became the active one.
  * - Pending. The edits not yet published are one record per selection: the latest edit's document, which every edit
  *   builds on, and for each field they wrote and its owner, the value and the version of the write.
  * - Echo. The studio shows the selected preset's document with the pending fields written in: the latest edit's
@@ -186,7 +187,8 @@ export function createBrushSettingsEditor(session: BrushSettingsOwners) {
       setPending(undefined);
       setError('');
       tools.restoreDocumentEdit(checkpoint.preset, checkpoint.edit);
-      tools.updateBrush(structuredClone(checkpoint.brush), { writer: 'studio' });
+      // Cancel assigns every field it puts back, the stroke's members that keep their values included.
+      tools.updateBrush(structuredClone(checkpoint.brush), { writer: 'studio', assigns: brushFieldPaths });
     },
     saveAs
   };
@@ -198,6 +200,10 @@ export function createBrushSettingsEditor(session: BrushSettingsOwners) {
    * the copy was saved: a failed edit or a refused write saves nothing, changes nothing, and shows why in `editError`;
    * so does another preset or selection generation chosen meanwhile, this turn's choice and a reset included, without
    * an error: the checkpoint is not that selection's.
+   *
+   * Once the edit is waited for, the save is asynchronous work dispatched before storage writes the copy: as it ends,
+   * the copy is selected and the source's fields put back only where nothing was written since (see the tools'
+   * `savePresetAsStored`, `restoreChanges` and `restoreDocumentEdit`).
    */
   async function saveAs(name: string, checkpoint: Checkpoint) {
     let waited: Promise<BrushEdit>;
@@ -212,14 +218,15 @@ export function createBrushSettingsEditor(session: BrushSettingsOwners) {
     }
 
     const source = checkpoint.preset;
-    const saved = await tools.savePresetAsStored(name);
+    const dispatched = tools.writes.dispatch('studio');
+    const saved = await tools.savePresetAsStored(name, undefined, dispatched);
     if (saved.isErr()) {
       setError(saved.error.message);
       return false;
     }
 
-    tools.restoreDocumentEdit(source, checkpoint.edit);
-    tools.restoreChanges(source, checkpoint.changes);
+    tools.restoreDocumentEdit(source, checkpoint.edit, dispatched);
+    tools.restoreChanges(source, checkpoint.changes, dispatched);
     return true;
   }
 
@@ -456,8 +463,10 @@ export function createBrushSettingsEditor(session: BrushSettingsOwners) {
       const key = owner.preset + '\n' + owner.slot;
       byOwner.set(key, { owner, fields: [...(byOwner.get(key)?.fields ?? []), field] });
     };
+    // The document describes the brush of the slot owning every field but the eraser's size: its fields are its owner's.
+    const owner = tools.owner('flow');
     for (const field of documentWritten.keys()) {
-      join(tools.owner('flow'), field);
+      join(owner, field);
     }
 
     for (const path of written) {
@@ -482,6 +491,7 @@ export function createBrushSettingsEditor(session: BrushSettingsOwners) {
       view,
       fields,
       own,
+      owner,
       known: { writes: marks(id), accepted: accepted(id) },
       documentFields: documentFieldsOf({ fields }).size,
       sizeOwner: tools.owner('size')
@@ -543,34 +553,46 @@ export function createBrushSettingsEditor(session: BrushSettingsOwners) {
 
   /**
    * Publishes `edit`, the current one, resolved from `document` to `resolved`: the document as the preset's edit, its
-   * images, its engine, and each of its fields still that field's latest write, which then is no longer pending, into
-   * its owner's slot: a size pending for the brush while the eraser now owns the size shown resizes the brush.
+   * images, and, each into the slot of its owner while that owner still owns it, the engine, which the document's
+   * owner's slot draws with, and each of its fields still that field's latest write, which then is no longer pending: a
+   * flow pending for the brush while the eraser on the same preset is now active edits the brush, not the eraser.
    */
   function publish(edit: Pending, document: string, resolved: Partial<Brush>, resources: readonly BrushResource[]) {
     const id = edit.selection.preset;
     const chosen = library.find(id);
-    const host = tools.currentBrush();
-    const settings: Partial<Brush> = { engine: resolved.engine };
-    const held: BrushFieldPath[] = [];
-    /** Fields pending for an owner that no longer owns them in the brush shown, published into its slot apart. */
-    const elsewhere: PendingValue[] = [];
-    for (const field of paintFieldsOf(edit)) {
+    /** Each pending field to publish with the value it publishes, while its owner still owns it. */
+    const values = paintFieldsOf(edit).flatMap((field) => {
       // The document holds the pending value of a field its owner owned when the document was made.
-      const shown = field.field !== 'size' || sameOwner(field.owner, edit.sizeOwner);
-      const value = shown ? brushField(resolved, field.field) : field.value;
-      if (value === undefined || tools.snapshot().slots[field.owner.slot].preset !== field.owner.preset) {
-        continue;
-      }
+      const fromDocument = field.field !== 'size' || sameOwner(field.owner, edit.sizeOwner);
+      const value = fromDocument ? brushField(resolved, field.field) : field.value;
+      return value === undefined || !tools.ownerStands(field.owner) ? [] : [{ ...field, value }];
+    });
+    const engine: Partial<Brush> = tools.ownerStands(edit.owner) ? { engine: resolved.engine } : {};
+    /** What each slot takes: a patch of its brush and the pending fields the patch publishes. */
+    const parts = new Map<BrushSlot, { patch: Partial<Brush>; held: BrushFieldPath[] }>();
+    if ('engine' in engine) {
+      parts.set(edit.owner.slot, { patch: { ...engine }, held: [] });
+    }
 
-      if (sameOwner(field.owner, tools.owner(field.field))) {
-        putBrushField(settings, host, field.field, value);
-        held.push(field.field);
-      } else {
-        elsewhere.push({ ...field, value });
+    for (const { field, owner, value } of values) {
+      const part = parts.get(owner.slot) ?? { patch: {}, held: [] };
+      parts.set(owner.slot, part);
+      putBrushField(part.patch, tools.slotBrush(owner.slot), field, value);
+      part.held.push(field);
+    }
+
+    // The brush the document describes once published: the brush shown, with the fields of the owners it shows, while
+    // the document's owner is shown; else the brush of that owner's slot with what the slot takes.
+    const shown = sameOwner(tools.owner('flow'), edit.owner);
+    const published: Brush = shown
+      ? { ...tools.currentBrush(), ...engine }
+      : { ...tools.slotBrush(edit.owner.slot), ...parts.get(edit.owner.slot)?.patch };
+    for (const { field, owner, value } of shown ? values : []) {
+      if (sameOwner(owner, tools.owner(field))) {
+        putBrushField(published, published, field, value);
       }
     }
 
-    const published = { ...host, ...settings };
     // Written since the edit was made: its document takes the brush's fields as published.
     const text = unchangedSince(edit) ? document : syncHost(document, published);
     // A round brush whose document says no more than its settings needs no document edit.
@@ -581,21 +603,16 @@ export function createBrushSettingsEditor(session: BrushSettingsOwners) {
     ) {
       tools.restoreDocumentEdit(id, undefined);
     } else {
-      tools.setDocumentEdit(id, text, settings.engine, resources);
+      tools.setDocumentEdit(id, text, resolved.engine, resources);
     }
 
     store.transact((draft) => {
       draft.edited = { preset: id, resources };
       draft.pending = undefined;
     });
-    for (const { field, owner, value } of elsewhere) {
-      const path = field as BrushFieldPath;
-      const patch: Partial<Brush> = {};
-      putBrushField(patch, host, path, value);
-      tools.updateBrush(patch, { writer: 'studio', published: [path], into: { [path]: owner.slot } });
+    for (const [slot, { patch, held }] of parts) {
+      tools.updateBrush(patch, { writer: 'studio', published: held, into: slot });
     }
-
-    tools.updateBrush(settings, { writer: 'studio', published: held });
   }
 
   /** Paint's fields among the fields `edit` wrote that are still their field's latest write. */
@@ -647,9 +664,6 @@ type BrushView = ReturnType<typeof brushView>;
 /** A field an edit writes: one of Paint's, or one of the document's. */
 type PendingField = BrushFieldPath | BrushDocumentField;
 
-/** Who owns a field: the slot whose brush holds it and the slot's preset; see the tools' `owner`. */
-type FieldOwner = { readonly slot: BrushSlot; readonly preset: string };
-
 /**
  * A pending field, its owner and value, `removed` for a document field the edit took out, and the version of its write
  * under its owner.
@@ -691,6 +705,8 @@ type Pending = {
   readonly fields: ReadonlyMap<string, PendingValue>;
   /** The keys of the fields the latest edit wrote itself, which its failure drops; all of them for a retry. */
   readonly own: ReadonlySet<string>;
+  /** Who owned the document's fields, every field but the eraser's size, when the latest edit was made. */
+  readonly owner: FieldOwner;
   /**
    * The latest writes of what the studio shows (`marks`) and the preset's accepted document when the latest edit was
    * made: while they stand, `text` is the echo itself, and its resolution publishes as it is.

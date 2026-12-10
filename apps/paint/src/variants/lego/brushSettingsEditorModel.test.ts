@@ -628,6 +628,138 @@ it('lets a document accepted whole overtake the fields it changes in a held edit
   expect(s.tools.brush().flow).toBeCloseTo(0.43);
 });
 
+it('publishes a held edit into the slot it was made for when the eraser on the same preset becomes active', async () => {
+  const s = await start();
+  s.tools.selectPreset(softRound, 'eraser');
+  s.tools.chooseTool('brush');
+  flush();
+  expect(await change(s, 'flow', 30)).toMatchObject({ value: 'published' });
+  flush();
+  const eraserFlow = s.tools.eraser().flow;
+  const upload = hold(s);
+  const held = change(s, 'flow', 74);
+  await upload.started;
+  s.tools.chooseTool('eraser');
+  flush();
+  upload.ok();
+  expect(await held).toMatchObject({ value: 'published' });
+  flush();
+  expect(s.tools.eraser().flow).toBeCloseTo(eraserFlow);
+  s.tools.chooseTool('brush');
+  flush();
+  expect(s.tools.brush().flow).toBeCloseTo(0.74);
+});
+
+it('selects no copy and rolls back no source field written while storage writes the copy', async () => {
+  const s = await start();
+  expect(await change(s, 'flow', 50)).toMatchObject({ value: 'published' });
+  flush();
+  const checkpoint = s.editor.checkpoint();
+  const addStored = s.library.addStored;
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let started!: () => void;
+  const writing = new Promise<void>((resolve) => (started = resolve));
+  vi.spyOn(s.library, 'addStored').mockImplementation(async (...args) => {
+    started();
+    await released;
+    return addStored(...args);
+  });
+  const saved = s.editor.saveAs('Soft round 2', checkpoint);
+  await writing;
+  expect(await change(s, 'flow', 76)).toMatchObject({ value: 'published' });
+  s.tools.selectPreset(ribbon, 'brush');
+  flush();
+  release();
+  expect(await saved).toBe(true);
+  flush();
+  expect(s.library.presets().some((preset) => preset.name === 'Soft round 2')).toBe(true);
+  expect(s.tools.preset()).toBe(ribbon);
+  s.tools.selectPreset(softRound, 'brush');
+  flush();
+  expect(s.tools.brush().flow).toBeCloseTo(0.76);
+});
+
+it('never brings back a stored document edit of a preset reset while the page loads, whenever the reset lands', async () => {
+  let s = await start();
+  // The reset is queued as the restore checks the stored edit's fields against the ledger, in each of its two rounds of
+  // checks (before and after resolving the edit) and a few microtasks after it, so it lands between every two steps of
+  // the restore's merge.
+  for (let check = 0; check < 2; check++) {
+    for (let depth = 0; depth < 4; depth++) {
+      let reset = false;
+      s = await reload(s, (booting) => {
+        const overtakes = booting.tools.writes.overtakes;
+        let first: unknown;
+        let rounds = -1;
+        vi.spyOn(booting.tools.writes, 'overtakes').mockImplementation((...args) => {
+          first ??= args[1];
+          if (args[1] === first && ++rounds === check) {
+            let queued = Promise.resolve();
+            for (let step = 0; step < depth; step++) {
+              queued = queued.then(() => undefined);
+            }
+
+            void queued.then(() => {
+              reset = true;
+              booting.tools.resetPreset(softRound);
+            });
+          }
+
+          return overtakes(...args);
+        });
+      });
+      await settled(() => false);
+      flush();
+      const context = `reset ${depth} microtasks after round ${check} of checks`;
+      expect(reset, context).toBe(true);
+      expect(s.tools.documentEdit(softRound), context).toBeUndefined();
+      expect(s.tools.brush().engine?.id, context).not.toBe('abr');
+      // The next round restores the ABR edit again.
+      expect(await change(s, 'abr-scattering-useScattering', true)).toMatchObject({ value: 'published' });
+      flush();
+    }
+  }
+}, 60_000);
+
+it('keeps the size set while the page loads with sizes shared, on the preset the stored state chose', async () => {
+  const s = await start(false);
+  s.tools.selectPreset(ribbon, 'brush');
+  s.tools.updateBrush({ size: 81 });
+  const reopened = await reload(s, (booting) => {
+    booting.tools.setSharedSize(true);
+    booting.tools.updateBrush({ size: 53 });
+  });
+  expect(reopened.tools.preset()).toBe(ribbon);
+  expect(reopened.tools.sharedSize()).toBe(true);
+  expect(reopened.tools.brush().size).toBe(53);
+});
+
+it('publishes a held edit after a preview puts back a snapshot that changes nothing', async () => {
+  const s = await start();
+  expect(await change(s, 'flow', 30)).toMatchObject({ value: 'published' });
+  flush();
+  const upload = hold(s);
+  const held = change(s, 'flow', 74);
+  await upload.started;
+  s.tools.restoreSnapshot(s.tools.snapshot());
+  flush();
+  upload.ok();
+  expect(await held).toMatchObject({ value: 'published' });
+  flush();
+  expect(s.tools.brush().flow).toBeCloseTo(0.74);
+});
+
+it('keeps what Cancel puts back while the page loads, the stroke members it keeps included', async () => {
+  const s = await start(false);
+  s.tools.updateBrush({
+    stroke: { ...s.tools.currentBrush().stroke, catchUp: !s.tools.currentBrush().stroke.catchUp }
+  });
+  const stored = s.tools.currentBrush().stroke.catchUp;
+  const reopened = await reload(s, (booting) => booting.editor.revert(booting.editor.checkpoint()));
+  expect(reopened.tools.brush().stroke.catchUp).toBe(!stored);
+});
+
 it('lists the same brush fields the model writes out', () => {
   expect([...brushFieldPaths].sort()).toEqual([...modelFields].sort());
 });
@@ -931,7 +1063,10 @@ function createReference(saved: (id: string) => Brush, page: ReferencePage) {
 
       return false;
     },
-    /** Cancel: the checkpoint's brush and document, while its selection is still the current one. */
+    /**
+     * Cancel: the checkpoint's brush and document, while its selection is still the current one. Cancel assigns every
+     * field it puts back, kept values included.
+     */
     revert(): void {
       const checkpoint = reference.checkpoint;
       if (checkpoint?.generation !== reference.generation) {
@@ -939,9 +1074,57 @@ function createReference(saved: (id: string) => Brush, page: ReferencePage) {
       }
 
       reference.pending = undefined;
-      reference.board(structuredClone(checkpoint.brush));
+      write(
+        reference.page,
+        modelFields.map((field) => [field, read(checkpoint.brush, field)] as const)
+      );
       if (reference.accepted() !== checkpoint.accepted) {
         write(reference.page, [['scatter', checkpoint.accepted]]);
+      }
+    },
+    /** The tools as a preview remembers them: the tool, the active preset, every preset's brush, the eraser's size. */
+    snapshot(): ReferenceSnapshot {
+      const page = reference.page;
+      return structuredClone({
+        tool: page.tool,
+        active: page.active,
+        values: page.values,
+        eraserSize: page.eraserSize
+      });
+    },
+    /**
+     * A preview put back: every field that differs from `snapshot` is written back, as one write, and nothing else, so
+     * a pending write of a field the snapshot keeps still publishes. Another active preset is a new selection.
+     */
+    restore(snapshot: ReferenceSnapshot): void {
+      const page = reference.page;
+      const fields: [string, ReferenceField, unknown][] = [];
+      if (page.tool !== snapshot.tool) {
+        fields.push([toolsOwner, 'tool', snapshot.tool]);
+      }
+
+      if (page.active !== snapshot.active) {
+        fields.push([toolsOwner, 'active', snapshot.active]);
+        reference.generation++;
+      }
+
+      if (page.eraserSize !== snapshot.eraserSize) {
+        fields.push([eraserPreset, 'size', snapshot.eraserSize]);
+      }
+
+      for (const preset of [softRound, ribbon]) {
+        const after = snapshot.values.get(preset) ?? saved(preset);
+        for (const field of differing(presetBrush(page, preset), after)) {
+          fields.push([preset, field, read(after, field)]);
+        }
+      }
+
+      if (fields.length) {
+        stamp++;
+        for (const [owner, field, value] of fields) {
+          stampsOf(page, owner).set(field, stamp);
+          setValue(page, owner, field, value);
+        }
       }
     }
   };
@@ -1037,7 +1220,12 @@ type Reference = {
   reload(boot: ReferencePage): void;
   keep(): boolean;
   revert(): void;
+  snapshot(): ReferenceSnapshot;
+  restore(snapshot: ReferenceSnapshot): void;
 };
+
+/** The tools as the reference's preview remembers them; see the reference's `snapshot`. */
+type ReferenceSnapshot = Pick<ReferencePage, 'tool' | 'active' | 'values' | 'eraserSize'>;
 
 /** The pending edits of a selection in the reference; see `createReference`. */
 type ReferencePending = {
@@ -1189,6 +1377,7 @@ it(`matches a reference of last writer wins per field over ${runs} seeded runs o
     toolSwitches: 0,
     resets: 0,
     reverts: 0,
+    previews: 0,
     accepts: 0,
     reacceptedUploads: 0,
     reloads: 0,
@@ -1469,11 +1658,40 @@ it(`matches a reference of last writer wins per field over ${runs} seeded runs o
           stats.toolSwitches!++;
           s.tools.chooseTool(tool);
           reference.chooseTool(tool);
-        } else {
+        } else if (roll < 0.93) {
           trace.push('cancel');
           stats.reverts!++;
           s.editor.revert(checkpoint);
           reference.revert();
+        } else {
+          // A preview, as the Lab's: the tools remembered, up to two changes, and the tools put back in one action.
+          const snapshot = s.tools.snapshot();
+          const remembered = reference.snapshot();
+          const changes: string[] = [];
+          for (let count = random.int(0, 2); count > 0; count--) {
+            const kind = random.pick(['size', 'opacity', 'tool', 'select'] as const);
+            if (kind === 'size' || kind === 'opacity') {
+              const patch = kind === 'size' ? { size: random.int(5, 200) } : { opacity: random.int(1, 20) / 20 };
+              s.tools.updateBrush(patch);
+              reference.board(patch);
+              changes.push(JSON.stringify(patch));
+            } else if (kind === 'tool') {
+              const tool = reference.page.tool === 'brush' ? 'eraser' : 'brush';
+              s.tools.chooseTool(tool);
+              reference.chooseTool(tool);
+              changes.push(`the ${tool}`);
+            } else {
+              const next = reference.page.active === softRound ? ribbon : softRound;
+              s.tools.selectPreset(next, 'brush');
+              reference.select(next);
+              changes.push(`select ${next}`);
+            }
+          }
+
+          s.tools.restoreSnapshot(snapshot);
+          reference.restore(remembered);
+          trace.push(`preview ${changes.join(', ') || 'nothing'} and put the tools back`);
+          stats.previews!++;
         }
 
         // What the studio shows after every action: `latest` at once, and on odd seeds the view after a flush, which
