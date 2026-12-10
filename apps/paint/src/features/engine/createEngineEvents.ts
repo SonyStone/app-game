@@ -11,8 +11,7 @@ import type {
 import { emptySummary } from '@app-game/paint-core/selectionMask';
 import { gpuError } from '@app-game/solid-gpu/errors';
 import { createEmitter, createEventBus } from '@solid-primitives/event-bus';
-import { createMemo, createSignal, onSettled } from 'solid-js';
-import { createTransactionalStore } from '../../shared/createTransactionalStore';
+import { createMemo, createSignal, getObserver, onSettled, runWithOwner, type Accessor, type Setter } from 'solid-js';
 import { downloadBlob } from '../../shared/downloadBlob';
 import { engineError, type PaintError } from '../../shared/errors';
 import { ring } from '../../shared/ring';
@@ -34,11 +33,9 @@ export function createEngineEvents(
   }>();
   const receipts = debug ? ring<EditReceipt>(100) : undefined;
   const receiptEvents = createEventBus<EditReceipt>();
-  const observed = createTransactionalStore<{
-    document: StateEvent['document'];
-    features: Readonly<Record<string, unknown>>;
-    saveState: StateEvent['saveState'];
-  }>({ document: createDocument().state(), features: {}, saveState: 'saved' }, { shallow: true });
+  const [document, setDocument] = createSignal(createDocument().state());
+  const [features, setFeatures] = createSignal<Readonly<Record<string, unknown>>>({});
+  const [saveState, setSaveState] = createSignal<StateEvent['saveState']>('saved');
   const [folder, setFolder] = createSignal<StateEvent['folder']>(undefined, {
     equals: (a, b) =>
       a === b ||
@@ -82,9 +79,9 @@ export function createEngineEvents(
     receipts,
     on: lifecycleEvents.on,
     onReceipt: receiptEvents.listen,
-    state: () => observed.read((s) => s.document),
-    features: () => observed.read((s) => s.features),
-    saveState: () => observed.read((s) => s.saveState),
+    state: () => readObserved(document, setDocument),
+    features: () => readObserved(features, setFeatures),
+    saveState: () => readObserved(saveState, setSaveState),
     folder,
     missingTiles,
     transaction,
@@ -151,7 +148,7 @@ export function createEngineEvents(
           break;
         case 'restored':
           setRestored({ camera: event.camera, features: event.features ?? {} });
-          observed.transact((s) => { s.features = event.features ?? {}; });
+          setFeatures(event.features ?? {});
           break;
         case 'state':
           update(event);
@@ -186,13 +183,15 @@ export function createEngineEvents(
         setRestored({ camera: event.camera, features: event.features ?? {} });
       }
 
-      observed.transact((s) => {
-        if (firstState || event.document.revision !== s.document.revision) {
-          s.document = event.document;
-          s.features = event.features ?? {};
+      setDocument((current) => {
+        if (firstState || event.document.revision !== current.revision) {
+          setFeatures(event.features ?? {});
+          return event.document;
         }
-        s.saveState = event.saveState;
+
+        return current;
       });
+      setSaveState(event.saveState);
 
       if (event.layersInView) {
         setLayersInView(event.layersInView);
@@ -315,6 +314,11 @@ export function createEngineEvents(
     persistenceRequested = true;
     navigator.storage?.persist?.().catch(() => {});
   }
+}
+
+/** Tracks published state in views. Command handlers use the updater to read the staged value by reference. */
+function readObserved<T>(get: Accessor<T>, set: Setter<T>): T {
+  return getObserver() ? get() : runWithOwner(null, () => set((current) => current));
 }
 
 /** Protocol events that resolve an outstanding RPC request (downloads only when carrying a `requestId`). */
