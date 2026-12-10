@@ -207,6 +207,7 @@ export async function verifyLegoDebug(browser, url) {
 
     assert.equal(overlapAndGuards.domHitPart, 'c-float', 'Chrome hits floating part over regular part');
     assert.equal(overlapAndGuards.apiHit.target, 'part', 'hitTest hits part at floating overlap');
+    assert.equal(overlapAndGuards.apiHit.nodeId, 'part:c-float', 'hit identifies the registered floating part');
     assert.equal(overlapAndGuards.apiHit.partId, 'c-float', 'hitTest reports floating part over covered regular part');
     assert.equal(overlapAndGuards.liveMove.error?.code, 'precondition_failed', 'movePart refuses live mode');
     assert.equal(overlapAndGuards.liveResize.error?.code, 'precondition_failed', 'resizePart refuses live mode');

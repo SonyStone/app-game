@@ -36,7 +36,7 @@ export function BoardPanel(props: {
   onPartPointerDown: (event: PointerEvent, panel: Panel, part: Part, origin: Point) => void;
   onResizePointerDown: (event: PointerEvent, panelId: string, partId: string, span: Span) => void;
   onToggleOpen: (partId: string) => void;
-  onPopup: (anchor: Element, popup: Popup) => void;
+  onPopup: (anchor: Element, popup: Popup, control?: Element | null) => void;
   /** Brush presets for naming preset tiles in edit-mode ARIA labels and semantic nodes. */
   presets?: () => BrushPreset[];
 }) {
@@ -207,7 +207,7 @@ export function BoardPanel(props: {
                       return false;
                     }
 
-                    props.onPopup(partElement, popup ?? { kind: 'part', partKind: part().kind });
+                    props.onPopup(partElement, popup ?? { kind: 'part', partKind: part().kind }, null);
                     return true;
                   },
                   onOpen: () => props.onToggleOpen(partId),
