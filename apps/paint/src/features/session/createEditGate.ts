@@ -145,14 +145,13 @@ export function createEditGate(options: {
     undo: () => Promise<OperationSettlement>
   ) {
     const engine = untrack(options.engine.session);
-    const canceled = await closeModal(decision, requestId);
-    return canceled.status === 'noop' && engine === untrack(options.engine.session) ? undo() : canceled;
-  }
+    const { modal, reason } = decision;
+    const reply = await options[modal].cancel(requestId);
+    if (reply === undefined && engine === untrack(options.engine.session)) {
+      return undo();
+    }
 
-  async function closeModal(
-    { modal, reason }: Extract<ModalEditDecision, { action: 'cancel' }>, requestId: string
-  ): Promise<OperationSettlement> {
-    return settleEdit(options[modal].cancel(requestId), { status: 'rolled-back', reason, canceledModal: true }, 'not-started');
+    return settleEdit(reply, { status: 'rolled-back', reason, canceledModal: true }, 'not-started');
   }
 
 }
