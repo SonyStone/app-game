@@ -619,9 +619,7 @@ export function createBoardInteraction(options: BoardInteractionOptions) {
     },
     /** Selects a part while editing (and toggles its swatch folder, if any), matching a pointer tap. */
     selectPart: (partId: string) => {
-      if (options.editing()) {
-        dispatch({ type: 'select-part', partId });
-      }
+      return dispatch({ type: 'select-part', partId }).handled;
     },
     /** Press on the sizable part's corner handle. */
     startResize: (event: PointerEvent, panel: string, id: string, span: Span) => {

@@ -211,18 +211,33 @@ export function BoardPanel(props: {
                   };
                 },
                 property: () => partDefinition(part().kind)?.property,
-                actions: {
-                  onPopup: (anchor: Element, popup: Popup) => props.onPopup(anchor, popup),
-                  openPopup: (popup?: Popup) => {
-                    if (!partElement) {
-                      return false;
+                get actions() {
+                  const current = part();
+                  const definition = partDefinition(current.kind);
+                  if (current[partData]?.invalid) {
+                    return {};
+                  }
+
+                  const togglePanel = () => {
+                    if (props.editing) {
+                      return props.onSelectPart(partId);
                     }
 
-                    props.onPopup(partElement, popup ?? { kind: 'part', partKind: part().kind }, null);
-                    return true;
-                  },
-                  onOpen: () => props.onToggleOpen(partId),
-                  togglePanel: () => props.onToggleOpen(partId)
+                    props.onToggleOpen(partId);
+                  };
+                  return {
+                    ...(definition?.owned && { onOpen: togglePanel, togglePanel }),
+                    ...(definition?.hasPopup && !props.editing && {
+                      openPopup: (...args: unknown[]) => {
+                        if (args.length || !partElement) {
+                          return false;
+                        }
+
+                        props.onPopup(partElement, { kind: 'part', partKind: current.kind }, null);
+                        return true;
+                      }
+                    })
+                  };
                 }
               });
             }

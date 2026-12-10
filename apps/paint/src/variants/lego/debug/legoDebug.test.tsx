@@ -316,6 +316,49 @@ describe('getUiState snapshot after real interactions', () => {
     expect(await api.act({ type: 'invoke', nodeId: board.id, op: 'constructor' })).toMatchObject({ ok: false, error: { code: 'invalid_action' } });
   });
 
+  it('refuses unreachable part actions and panel owners before changing the board', async () => {
+    const tile = (id: string, kind: string, column: number) => ({
+      id, kind, cell: { column, row: 0 }, span: { columns: 1, rows: 1 }
+    });
+    storeCustomBoard({
+      panels: [
+        { id: 'main', at: { x: 0, y: 0 }, parts: [
+          tile('undo', 'action:undo', 0), tile('file', 'action:file', 1), tile('outer', 'color:swatch', 2),
+          { ...tile('invalid', 'action:file', 3), span: { columns: 1.5, rows: 1 } }
+        ] },
+        { id: 'outer-panel', owner: 'outer', at: { x: 0, y: 0 }, parts: [tile('inner', 'color:swatch', 0)] }
+      ]
+    });
+    mountStudio();
+    const api = debugApi();
+    const invoke = (nodeId: string, op: string, ...args: unknown[]) => api.act({ type: 'invoke', nodeId, op, args });
+    const absent = { ok: false, error: { code: 'invalid_action' } };
+    const refused = { ok: false, error: { code: 'precondition_failed' } };
+    expect(await invoke('part:file', 'onPopup', {}, { kind: 'note' })).toMatchObject(absent);
+    expect(await invoke('part:file', 'openPopup', { kind: 'looks', id: 'undo' })).toMatchObject(refused);
+    expect(await invoke('part:invalid', 'openPopup')).toMatchObject(absent);
+    expect(await invoke('part:undo', 'openPopup')).toMatchObject(absent);
+    expect(api.getUiState().overlays).toEqual([]);
+
+    await api.act({ type: 'setEditing', editing: true });
+    expect(await invoke('part:file', 'openPopup')).toMatchObject(absent);
+    expect(await invoke('part:undo', 'onOpen')).toMatchObject(absent);
+    expect(await invoke('part:undo', 'togglePanel')).toMatchObject(absent);
+    for (const owner of [42, 'undo', 'inner', 'missing']) {
+      expect(await invoke('board', 'openPanel', owner)).toMatchObject(refused);
+    }
+    expect(api.getUiState().selection.openPanelOwner).toBeNull();
+    expect(api.getUiState().panels.some(({ owner }) => owner === 'undo')).toBe(false);
+
+    const open = (partId: string) => api.act({ type: 'openOverlay', overlay: 'swatchPanel', partId });
+    for (const partId of ['outer', 'inner', 'outer']) {
+      expect(await open(partId)).toMatchObject({
+        ok: true, settled: 'ready', state: { selection: { openPanelOwner: partId, partIds: [partId] } }
+      });
+    }
+    expect(await invoke('board', 'openPanel')).toMatchObject({ ok: true, state: { selection: { openPanelOwner: null } } });
+  });
+
   it('tracks real user interactions: swatch folder visibility, file menu, catalog, edit mode, selection, and focus', () => {
     storeCustomBoard({
       panels: [

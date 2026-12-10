@@ -37,7 +37,7 @@ export type SemanticNode = {
   readonly property?: () => PartProperty | undefined;
   /** Readiness predicate for async/modal overlays indicating DOM content is ready. */
   readonly ready?: () => boolean;
-  /** Real component handlers (close, openLooks, onDone, onPopup, togglePanel, etc.). */
+  /** Component operations available for the current part kind and interaction mode. */
   readonly actions: Readonly<Record<string, SemanticAction>>;
 };
 
@@ -225,11 +225,6 @@ export function semanticOverlayId(name: string): string {
 
 /** Wraps a node's read callbacks and actions in `untrack(..., false)` so queries never track or warn. */
 function wrapUntracked(node: SemanticNode): SemanticNode {
-  const actions: Record<string, SemanticAction> = {};
-  for (const [key, handler] of Object.entries(node.actions)) {
-    actions[key] = ((...args: never[]) => untrack(() => handler(...args), false)) as SemanticAction;
-  }
-
   return {
     id: node.id,
     nodeKind: node.nodeKind,
@@ -244,6 +239,14 @@ function wrapUntracked(node: SemanticNode): SemanticNode {
     meta: () => untrack(node.meta, false),
     ...(node.property ? { property: () => untrack(node.property!, false) } : {}),
     ...(node.ready ? { ready: () => untrack(node.ready!, false) } : {}),
-    actions
+    get actions() {
+      return untrack(() => {
+        const actions: Record<string, SemanticAction> = {};
+        for (const [key, handler] of Object.entries(node.actions)) {
+          actions[key] = (...args) => untrack(() => handler(...args), false);
+        }
+        return actions;
+      }, false);
+    }
   };
 }

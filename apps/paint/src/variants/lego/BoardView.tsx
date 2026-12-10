@@ -2,7 +2,7 @@ import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import { createEffect, createSignal, For, onSettled, Show, useContext } from 'solid-js';
 import { isViewMeasured } from '../../features/camera';
 import type { PaintSession } from '../../features/session';
-import type { Point, Span } from './board';
+import { findPart, ownedPanel, partData, type Point, type Span } from './board';
 import { BoardSelectionOverlay, DiscardCapsule, EditBar } from './boardView/BoardEditChrome';
 import { insideRect } from './boardView/boardGeometry';
 import { BoardPanel } from './boardView/BoardPanel';
@@ -13,6 +13,7 @@ import { FaceBoardContext } from './GpuFace';
 import type { FileCommandSet } from './FileMenu';
 import type { createKits } from './kits';
 import styles from './LegoStudio.module.css';
+import { partDefinition } from './parts';
 import type { Popup } from './parts/definition';
 import { PartsTray, type CatalogTarget } from './PartsTray';
 import { RegionBoundary } from './RegionBoundary';
@@ -151,7 +152,25 @@ export function BoardView(props: {
         exitEdit: () => props.onExitEdit(),
         openCatalog: (target?: CatalogTarget) => props.onOpenCatalog(target ?? 'parts'),
         closeCatalog: () => props.onCloseCatalog(),
-        openPanel: (owner: string | undefined) => props.onOpenPanel(owner)
+        openPanel: (owner?: unknown) => {
+          if (owner !== undefined) {
+            if (typeof owner !== 'string') {
+              return false;
+            }
+
+            const found = findPart(props.board.latest(), owner);
+            if (
+              !found || found.part[partData]?.invalid || !partDefinition(found.part.kind)?.owned ||
+              !interaction.visible().some(({ panel }) => panel.id === found.panel.id) ||
+              (!props.editing && !ownedPanel(props.board.latest(), owner))
+            ) {
+              return false;
+            }
+          }
+
+          props.onOpenPanel(owner);
+          return true;
+        }
       }
     });
   }
