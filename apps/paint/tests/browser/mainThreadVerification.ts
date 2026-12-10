@@ -1,3 +1,4 @@
+import { createOperationCommand, documentOperations } from '@app-game/paint-core/operations/document';
 import { equalDocuments } from './equalDocuments';
 import { prepareAbrBrush } from '@app-game/abr-paint/preset';
 import { degrees, initAbr, percent, pixels } from '@app-game/abr-parser';
@@ -173,11 +174,11 @@ export async function verifyMainThread(report: (message: string) => void) {
         })
       );
       if (!changed) throw new Error(`${type} did not filter existing ink through the runtime endpoint.`);
-      endpoint.send({ type: 'undo' });
+      endpoint.send(createOperationCommand({ id: documentOperations.undo.id }));
       await equal(before, (await command({ type: 'download' }, 'download')).blob);
-      endpoint.send({ type: 'redo' });
+      endpoint.send(createOperationCommand({ id: documentOperations.redo.id }));
       await equal(after, (await command({ type: 'download' }, 'download')).blob);
-      endpoint.send({ type: 'undo' });
+      endpoint.send(createOperationCommand({ id: documentOperations.undo.id }));
       await equal(before, (await command({ type: 'download' }, 'download')).blob);
     }
     report('PASS: Blur/Sharpen filter existing pixels through this endpoint with exact undo/redo');
@@ -262,9 +263,9 @@ export async function verifyMainThread(report: (message: string) => void) {
     const pixel = unpackTile(tile).subarray((160 * 256 + 24) * 4, (160 * 256 + 24) * 4 + 4);
     if (pixel.some((value, i) => Math.abs(value - [0, 0, 191, 191][i]!) > 1))
       throw new Error('Pencil eraser did not apply 25% opacity independently of Flow.');
-    endpoint.send({ type: 'undo' });
+    endpoint.send(createOperationCommand({ id: documentOperations.undo.id }));
     await equal(ink, (await command({ type: 'download' }, 'download')).blob);
-    endpoint.send({ type: 'redo' });
+    endpoint.send(createOperationCommand({ id: documentOperations.redo.id }));
     await equal(erased, (await command({ type: 'download' }, 'download')).blob);
     endpoint.send({
       type: 'begin',
@@ -290,9 +291,9 @@ export async function verifyMainThread(report: (message: string) => void) {
     const blockPixels = unpackTile(blockTile);
     if (blockPixels[(160 * 256 + 24) * 4 + 3] !== 0 || Math.abs(blockPixels[(160 * 256 + 30) * 4 + 3]! - 191) > 1)
       throw new Error('Block runtime ignored the contact zoom or opacity override.');
-    endpoint.send({ type: 'undo' });
+    endpoint.send(createOperationCommand({ id: documentOperations.undo.id }));
     await equal(erased, (await command({ type: 'download' }, 'download')).blob);
-    for (let i = 0; i < 3; i++) endpoint.send({ type: 'undo' });
+    for (let i = 0; i < 3; i++) endpoint.send(createOperationCommand({ id: documentOperations.undo.id }));
     await equal(before, (await command({ type: 'download' }, 'download')).blob);
     // A host color edit must reach Color Dynamics, without rewriting the selected ABR preset.
     const colorValues = structuredClone(preset.engine.settings.values);
@@ -319,7 +320,7 @@ export async function verifyMainThread(report: (message: string) => void) {
       const pixel = pixels.subarray((160 * 256 + 24) * 4, (160 * 256 + 24) * 4 + 4);
       if (pixel[3] !== 255 || pixel[channel]! <= pixel[0]! || pixel[0] === 0 || pixel[3 - channel] !== 0)
         throw new Error('Color Dynamics ignored the edited host background or pressure blend.');
-      endpoint.send({ type: 'undo' });
+      endpoint.send(createOperationCommand({ id: documentOperations.undo.id }));
       await equal(before, (await command({ type: 'download' }, 'download')).blob);
     }
     report(
@@ -398,8 +399,8 @@ export async function verifyMainThread(report: (message: string) => void) {
       if (pixel.some((value, index) => value !== expected[index]))
         throw new Error('Saved foreground/background was lost in rendering or Auto Erase.');
     }
-    endpoint.send({ type: 'undo' });
-    endpoint.send({ type: 'undo' });
+    endpoint.send(createOperationCommand({ id: documentOperations.undo.id }));
+    endpoint.send(createOperationCommand({ id: documentOperations.undo.id }));
     await equal(before, (await command({ type: 'download' }, 'download')).blob);
     report(`PASS: saved ${model} foreground/background render exact RGB pixels, drive Auto Erase and preserve Undo`);
   };
@@ -448,7 +449,7 @@ export async function verifyMainThread(report: (message: string) => void) {
         const alpha = unpackTile(tile)[((2000 - 7 * 256) * 256 + 160) * 4 + 3]!;
         if (Math.abs(alpha - Math.round(255 * 0.6 * pressure)) > 1)
           throw new Error(`Pressure opacity retained saved minimum/jitter: ${alpha} at ${pressure}.`);
-        endpoint.send({ type: 'undo' });
+        endpoint.send(createOperationCommand({ id: documentOperations.undo.id }));
         await equal(before, (await command({ type: 'download' }, 'download')).blob);
       }
     }
@@ -504,7 +505,7 @@ export async function verifyMainThread(report: (message: string) => void) {
       const tile = (await readPaintFile(file)).layers[0]!.tiles.get('0,7');
       if (!tile) throw new Error(`Airbrush ${mode} did not paint.`);
       coverage[mode] = unpackTile(tile)[((1900 - 7 * 256) * 256 + 160) * 4 + 3]!;
-      endpoint.send({ type: 'undo' });
+      endpoint.send(createOperationCommand({ id: documentOperations.undo.id }));
       await equal(before, (await command({ type: 'download' }, 'download')).blob);
     }
     if (
@@ -578,7 +579,7 @@ export async function verifyMainThread(report: (message: string) => void) {
       const at = (x: number) => pixels[((1800 - 7 * 256) * 256 + x) * 4 + 3]!;
       if (!at(50) || Boolean(at(112)) !== (mode === 'catch-up' || mode === 'none'))
         throw new Error(`Smoothing ${mode} did not honor held-stroke catch-up or the raw bypass.`);
-      endpoint.send({ type: 'undo' });
+      endpoint.send(createOperationCommand({ id: documentOperations.undo.id }));
       await equal(before, (await command({ type: 'download' }, 'download')).blob);
     }
     report(
@@ -588,7 +589,7 @@ export async function verifyMainThread(report: (message: string) => void) {
   const checkHistory = async () => {
     const before = (await command({ type: 'download' }, 'download')).blob;
     const state = await command({ type: 'debug', enabled: false }, 'state');
-    await command({ type: 'history-source', id: state.document.historyCurrentId }, 'state');
+    await command(createOperationCommand({ id: documentOperations.historySource.id, params: { id: state.document.historyCurrentId } }), 'state');
     await equal(before, (await command({ type: 'download' }, 'download')).blob);
     const preset = prepareAbrBrush({
       id: 'restore-runtime',
@@ -638,12 +639,12 @@ export async function verifyMainThread(report: (message: string) => void) {
     const erased = await draw(false);
     const restored = await draw(true);
     await equal(before, restored);
-    endpoint.send({ type: 'undo' });
+    endpoint.send(createOperationCommand({ id: documentOperations.undo.id }));
     await equal(erased, (await command({ type: 'download' }, 'download')).blob);
-    endpoint.send({ type: 'redo' });
+    endpoint.send(createOperationCommand({ id: documentOperations.redo.id }));
     await equal(restored, (await command({ type: 'download' }, 'download')).blob);
-    endpoint.send({ type: 'undo' });
-    endpoint.send({ type: 'undo' });
+    endpoint.send(createOperationCommand({ id: documentOperations.undo.id }));
+    endpoint.send(createOperationCommand({ id: documentOperations.undo.id }));
     await equal(before, (await command({ type: 'download' }, 'download')).blob);
     // The same saved preset must erase normally again after the temporary Alt stroke.
     for (const mode of [1, 2, 3]) {
@@ -653,18 +654,18 @@ export async function verifyMainThread(report: (message: string) => void) {
       if (originalBytes.length === erasedBytes.length && originalBytes.every((byte, i) => byte === erasedBytes[i]))
         throw new Error('History eraser verification did not remove any ink.');
       const explicitRestore = await draw(true, false, mode);
-      endpoint.send({ type: 'undo' });
+      endpoint.send(createOperationCommand({ id: documentOperations.undo.id }));
       await equal(erased, (await command({ type: 'download' }, 'download')).blob);
       await equal(explicitRestore, await draw(false, true, mode));
-      endpoint.send({ type: 'undo' });
+      endpoint.send(createOperationCommand({ id: documentOperations.undo.id }));
       await equal(erased, (await command({ type: 'download' }, 'download')).blob);
-      endpoint.send({ type: 'redo' });
+      endpoint.send(createOperationCommand({ id: documentOperations.redo.id }));
       await equal(explicitRestore, (await command({ type: 'download' }, 'download')).blob);
-      endpoint.send({ type: 'undo' });
-      endpoint.send({ type: 'undo' });
+      endpoint.send(createOperationCommand({ id: documentOperations.undo.id }));
+      endpoint.send(createOperationCommand({ id: documentOperations.undo.id }));
       await equal(before, (await command({ type: 'download' }, 'download')).blob);
       await equal(erased, await draw(false, false, mode));
-      endpoint.send({ type: 'undo' });
+      endpoint.send(createOperationCommand({ id: documentOperations.undo.id }));
       await equal(before, (await command({ type: 'download' }, 'download')).blob);
     }
     report(
@@ -736,9 +737,9 @@ export async function verifyMainThread(report: (message: string) => void) {
     await checkPressureOverrides();
     await checkAirbrush();
     const mixed = await paintMixer(80);
-    endpoint.send({ type: 'undo' });
+    endpoint.send(createOperationCommand({ id: documentOperations.undo.id }));
     await equal(original, (await command({ type: 'download' }, 'download')).blob);
-    endpoint.send({ type: 'redo' });
+    endpoint.send(createOperationCommand({ id: documentOperations.redo.id }));
     await equal(mixed, (await command({ type: 'download' }, 'download')).blob);
     report(
       'PASS: native MixB draws in both modes; Load/Clean/canvas sampling preserve document bytes, reject invalid and active-stroke commands; worker undo/redo is exact'

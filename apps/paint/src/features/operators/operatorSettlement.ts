@@ -1,4 +1,4 @@
-import type { OperationSettlement } from '@app-game/paint-core/operations/document';
+import { settleOperationFailure, type OperationSettlement } from '@app-game/paint-core/operations/document';
 import type { Result } from 'neverthrow';
 import type { PaintError } from '../../shared/errors';
 
@@ -13,7 +13,8 @@ export class OperatorUnavailable {
 /** Adapts a controller's correlated engine reply for the dispatcher. */
 export async function settleEdit(
   reply: EditReply | Promise<EditReply>,
-  success?: OperationSettlement
+  success?: OperationSettlement,
+  failure: 'not-started' | 'rolled-back' = 'rolled-back'
 ): Promise<OperationSettlement> {
   const result = await reply;
   if (!result) {
@@ -34,11 +35,8 @@ export async function settleEdit(
   }
 
   const { error } = result;
-  if (error.kind === 'engine' && (error.code === 'timeout' || error.code === 'disconnected')) {
-    return { status: 'accepted', reason: error.message };
-  }
-
-  return { status: 'rolled-back', reason: error.message };
+  const unconfirmed = error.kind === 'engine' && (error.code === 'timeout' || error.code === 'disconnected');
+  return settleOperationFailure(error.message, unconfirmed ? 'unconfirmed' : failure);
 }
 
 type ModuleReply = Result<unknown, PaintError> & { settlement?: OperationSettlement };

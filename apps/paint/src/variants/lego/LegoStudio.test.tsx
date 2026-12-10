@@ -967,13 +967,15 @@ it('applies a centered Mandala through the LEGO selector and debug with one feat
   const edit = () => session.operators.dispatch('symmetry.setMode', { mode: 'mandala' }, { source: 'debug' });
   expect(chooser.disabled).toBe(true);
   expect(edit()).toMatchObject({ status: 'refused', code: 'disabled' });
-  expect(wiring.posted.filter(({ type }) => type === 'feature')).toHaveLength(0);
+  expect(wiring.posted.filter(isFeatureCommand)).toHaveLength(0);
 
   await readyEngine();
   session.camera.navigate({ ...defaultCamera(), x: 25, y: -40 });
   const start = { ...defaultPaintSymmetry(), x: 10, y: 20, segments: 12 };
-  const sent = () => wiring.posted.filter((command) => command.type === 'feature' ||
-    (command.type === 'operation' && command.operation.id === 'document.configureFeature')).length;
+  const sent = () => wiring.posted.filter(isFeatureCommand).length;
+  function isFeatureCommand(command: EngineCommand) {
+    return command.type === 'operation' && command.operation.id === 'document.configureFeature';
+  }
   const replyFeature = () => {
     const command = wiring.posted.findLast((entry) => entry.type === 'operation');
     if (command?.type !== 'operation') {

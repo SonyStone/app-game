@@ -116,7 +116,7 @@ export function createCanvasInput(options: {
   stage: Accessor<HTMLElement | undefined>;
   tools: Pick<ReturnType<typeof createBrushTools>, 'brush' | 'eraser' | 'tool'>;
   engine: Pick<PaintEngine, 'canEdit'>;
-  selection: Selection;
+  selection: Pick<Selection, 'begin' | 'move' | 'end' | 'cancel'>;
   transform: Pick<Transform, 'canvasAction'>;
   localUndo: Pick<LocalUndo, 'canvasAction'>;
   toolset: Pick<
@@ -161,9 +161,11 @@ export function createCanvasInput(options: {
       ready: () => engine.canEdit() && !editGate.active().has('selectionEdit') && !toolset.uploads.isBusy(),
       navigate: camera.navigate,
       send(command) {
-        // Input never starts an engine; `init` belongs to the transport.
-        if (command.type !== 'init') {
-          editGate.edit(command);
+        switch (command.type) {
+          case 'begin':
+          case 'samples':
+          case 'end':
+            editGate.edit(command);
         }
       },
       cursor: setCursor,
@@ -190,7 +192,13 @@ export function createCanvasInput(options: {
       puckPicker: extra.puckPicker,
       // Overlays such as the transform box sit over the canvas; the puck opens over them too.
       puckSurface: stage,
-      selection: { ...selection, enabled: () => tools.tool() === 'lasso' }
+      selection: {
+        enabled: () => tools.tool() === 'lasso',
+        begin: selection.begin,
+        move: selection.move,
+        end: selection.end,
+        cancel: selection.cancel
+      }
     };
   };
 }

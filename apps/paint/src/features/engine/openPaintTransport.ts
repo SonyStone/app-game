@@ -1,6 +1,6 @@
 import {
   decodePaintOutput, encodePaintInput,
-  type InitCommand, type PaintCommand, type PaintConnectionEvent, type PaintInputEnvelope, type PaintRuntimeCommand
+  type PaintConnectionCommand, type PaintConnectionEvent, type PaintInputEnvelope
 } from '@app-game/paint-core/protocol';
 import { openWorker, type WorkerFactory } from '@app-game/solid-gpu/worker/openWorker';
 import type { WorkerFailure } from '@app-game/solid-gpu/worker/workerProtocol';
@@ -46,10 +46,10 @@ export function openPaintTransport(
 export type ExecutionMode = 'worker' | 'main';
 
 /** Commands accepted after `init`, which the transport posts itself with the mode-specific canvas. */
-export type EngineCommand = Exclude<PaintCommand, { type: 'init' }>;
+export type EngineCommand = Exclude<PaintConnectionCommand, { type: 'init' }>;
 
 /** Serializable `init` options shared by both modes. */
-export type EngineInit = Omit<InitCommand, 'type' | 'canvas'>;
+export type EngineInit = Omit<Extract<PaintConnectionCommand, { type: 'init' }>, 'type' | 'canvas'>;
 
 /** Receives engine events and native transport failures. Callbacks must not throw. */
 export type EngineHandlers = {
@@ -133,7 +133,7 @@ export function createPaintWireClient(message: EngineHandlers['message']) {
   let received = 0;
   return {
     generation,
-    encode: (command: PaintRuntimeCommand) => encodePaintInput(command, generation, ++sent),
+    encode: (command: PaintConnectionCommand) => encodePaintInput(command, generation, ++sent),
     receive(data: unknown) {
       const event = decodePaintOutput(data);
       if (event?.generation === generation && event.seq > received) {

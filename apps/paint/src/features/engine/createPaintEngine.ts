@@ -1,4 +1,6 @@
-import { documentOperations, type OperationCommand, type OperationSettlement } from '@app-game/paint-core/operations/document';
+import {
+  documentOperations, settleOperationFailure, type OperationCommand, type OperationSettlement
+} from '@app-game/paint-core/operations/document';
 import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import type { BrushResource } from '@app-game/abr-paint/resources';
 import type { Brush } from '@app-game/paint-core/brush';
@@ -265,9 +267,7 @@ export function createPaintEngine(options: {
       return result.value;
     }
 
-    return posted
-      ? { status: 'accepted', reason: result.error.message }
-      : { status: 'refused', code: 'failed', reason: result.error.message };
+    return settleOperationFailure(result.error.message, posted ? 'unconfirmed' : 'not-started');
   }
 
   /**
@@ -379,7 +379,6 @@ type EngineReplies = {
   liveTiles: WireReply<'live-tiles'>;
   export: Blob;
   command: WireReply<'brush-command'>;
-  import: WireReply<'imported'>;
   probe: WireReply<'debug-probed'>;
   settle: WireReply<'debug-probed'>;
 };

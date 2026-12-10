@@ -318,7 +318,7 @@ it('checks and runs duplicate, delete and merge down against the requested layer
   expect(operators.canRun('layer.mergeDown', { id: top })).toBe(true);
   expect(await operators.dispatch('layer.mergeDown', { id: top })).toMatchObject({ status: 'committed' });
   expect(spies.layerAction).toHaveBeenLastCalledWith({ type: 'merge-down', id: top });
-  expect(operators.dispatch('layer.duplicate', { id: 'missing' })).toMatchObject({ status: 'refused', code: 'disabled' });
+  expect(operators.dispatch('layer.duplicate', { id: 'missing' })).toMatchObject({ status: 'refused', code: 'missing-target' });
 
   doc.changeLayer({ type: 'group', ids: [bottom, top] });
   const folder = doc.state().activeId;

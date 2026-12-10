@@ -1,9 +1,10 @@
 import { noOperationParams, type OperationOutcome, type OperationScope } from '@app-game/paint-core/operations/document';
-import type { ModalOperation } from '@app-game/paint-core/operations/modal';
+import { modalEditPolicy, type ActiveModal, type ModalOperation } from '@app-game/paint-core/operations/modal';
 import { errorMessage } from '@app-game/solid-gpu/errors';
 import { createSignal, getOwner, onCleanup, untrack } from 'solid-js';
 import { z } from 'zod';
 import type { AnyOperator } from './defineOperator';
+import { OperatorUnavailable } from './operatorSettlement';
 
 /** Where a dispatch originated, for trace logs and observers. */
 export type OperatorSource = 'shortcut' | 'part' | 'menu' | 'debug' | 'session' | (string & {});
@@ -125,6 +126,10 @@ export function createOperatorDispatcher<Context>(
   ctx: Context,
   registry: OperatorRegistry<Context>,
   options: {
+    /** Current interaction state for local actions. Correlated actions use the session edit gate. */
+    activeModals?: () => ReadonlySet<ActiveModal>;
+    /** Clears an in-progress selection gesture before a local action replaces the drawing. */
+    cancelSelectionGesture?: () => void;
     /** Receives unexpected validation, execution, observer and guarded callback errors. Defaults to console.error. */
     onError?: (cause: unknown) => void;
   } = {}
@@ -232,8 +237,24 @@ export function createOperatorDispatcher<Context>(
           }
 
           parsed = validated.value;
-          if (operator.when && !operator.when(ctx, parsed as never)) {
+          const availability = operator.when?.(ctx, parsed as never);
+          if (availability instanceof OperatorUnavailable) {
+            return refuse(availability.code, availability.message);
+          }
+
+          if (availability === false) {
             return refuse('disabled', `Operator "${id}" is unavailable.`);
+          }
+
+          if (operator.execution === 'local') {
+            const decision = modalEditPolicy(operator, options.activeModals?.() ?? noActiveModals);
+            if (decision.action !== 'allow') {
+              return refuse('modal', decision.reason);
+            }
+
+            if (decision.cancelSelectionGesture) {
+              options.cancelSelectionGesture?.();
+            }
           }
 
           const result = operator.run(ctx, parsed as never, requestId);
@@ -252,7 +273,7 @@ export function createOperatorDispatcher<Context>(
         return false;
       }
 
-      return !operator.when || operator.when(ctx, (validated.ok ? validated.value : undefined) as never);
+      return !operator.when || operator.when(ctx, (validated.ok ? validated.value : undefined) as never) === true;
     } catch {
       // Availability probes stay side-effect-free. Dispatch reports an unexpected failure to the caller.
       return false;
@@ -268,6 +289,8 @@ export function createOperatorDispatcher<Context>(
     }
   }
 }
+
+const noActiveModals: ReadonlySet<ActiveModal> = new Set();
 
 /** Operator dispatcher bound to one context; see `createOperatorDispatcher`. */
 export type OperatorDispatcher<Context = unknown> = ReturnType<typeof createOperatorDispatcher<Context>>;

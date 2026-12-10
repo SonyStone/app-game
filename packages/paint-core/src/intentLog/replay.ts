@@ -5,8 +5,8 @@ import type { DocumentHistory } from '../document';
 import { readPaintFile } from '../paintFile';
 import { canRecordOperation } from '../operations/documentOperations';
 import { createPaintRuntime } from '../paintRuntime';
-import { encodePaintInput, type PaintConnectionEvent, type PaintRuntimeCommand } from '../protocol';
-import { validInput } from '../protocol/validate';
+import { encodeRecordedPaintInput, type PaintConnectionEvent, type PaintRuntimeCommand } from '../protocol';
+import { validInput, validRecordedMutation } from '../protocol/validate';
 import { toBase64, type EngineHandoff } from '../storage';
 import type { RuntimeContext } from '../runtime/context';
 import type { createSelectionService } from '../runtime/selectionService';
@@ -74,8 +74,9 @@ export async function replayPaintIntents(
   const timeline = createIntentClock();
   const readInput = async (entry: Extract<IntentEntry, { kind: 'input' }>) => {
     const command = await decoder.decode(entry.message);
-    if (!validInput(command, (type) => modules.observers?.some(({ id }) => id === type) ?? false) ||
-        command.type === 'init' || command.type === 'dispose' || command.type === 'folder' ||
+    if ((!validInput(command, (type) => modules.observers?.some(({ id }) => id === type) ?? false) &&
+        !validRecordedMutation(command)) ||
+        command.type === 'init' || command.type === 'dispose' ||
         (command.type === 'operation' && !canRecordOperation(command.operation)) ||
         (command.type === 'debug-probe' && isIntentProbe(command.probe.kind))) {
       throw new Error(`Invalid Paint intent input ${entry.seq}.`);
@@ -242,7 +243,7 @@ export async function replayPaintIntents(
   }
 
   function send(command: PaintRuntimeCommand, sequence: number) {
-    runtime.receive(encodePaintInput(command, ingress.generation, sequence));
+    runtime.receive(encodeRecordedPaintInput(command, ingress.generation, sequence));
   }
 
   function receiveEvent(event: PaintConnectionEvent) {

@@ -3,6 +3,7 @@ import type { RendererToolState } from '@app-game/abr-paint/gpu/toolState';
 import { defaultBrush } from '@app-game/paint-core/brush';
 import { defaultCamera } from '@app-game/paint-core/camera';
 import { createDocument } from '@app-game/paint-core/document';
+import { createOperationCommand, documentOperations } from '@app-game/paint-core/operations/document';
 import type { EditReceipt, PaintEvent, SelectionEvent } from '@app-game/paint-core/protocol';
 import { emptySummary } from '@app-game/paint-core/selectionMask';
 import { defaultPaintSymmetry } from '@app-game/paint-core/symmetry';
@@ -127,7 +128,10 @@ it.each([false, true])(
     expect(symmetry.symmetry()).toEqual(defaultPaintSymmetry());
     reply(first, { type: 'ready' });
     expect(symmetry.update(settings)).toBe(true);
-    expect(first.post).toHaveBeenLastCalledWith({ type: 'feature', feature: 'symmetry', command: settings });
+    expect(first.post).toHaveBeenLastCalledWith({
+      type: 'operation', operation: { id: documentOperations.feature.id, params: { feature: 'symmetry', command: settings } },
+      requestId: expect.any(String)
+    });
 
     if (withTip) {
       const applying = presets.usePreset(sampledPreset(), 'abr:ink');
@@ -783,7 +787,9 @@ function assemble(debug?: Parameters<typeof createPaintEngine>[0]['debug']) {
   const symmetry = createSymmetry({
     restored: () => engine.restored()?.features,
     canUpdate: engine.canEdit,
-    send: engine.send
+    send: ({ feature, command }) => {
+      engine.send(createOperationCommand({ id: documentOperations.feature.id, params: { feature, command } }));
+    }
   });
   const uploads = createPresetUploads({
     resources: library.resources,

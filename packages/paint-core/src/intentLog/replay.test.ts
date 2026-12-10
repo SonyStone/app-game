@@ -10,7 +10,7 @@ import { createMemoryStorage } from '../composition/memoryStorage';
 import { createDocument } from '../document';
 import { writePaintFile } from '../paintFile';
 import { createPaintRuntime } from '../paintRuntime';
-import { encodePaintInput, type PaintConnectionEvent, type PaintRuntimeCommand } from '../protocol';
+import { encodeRecordedPaintInput, type PaintConnectionEvent, type PaintRuntimeCommand } from '../protocol';
 import { snapshotDocument } from '../storage';
 import { createRawProcessor } from '../strokeProcessors';
 import { compressTile } from '../tileCodec';
@@ -110,7 +110,7 @@ it('captures normalized v1 ingress and replays identical tile bytes, idle work a
     onAdmission: ({ seq }) => admitted.push(seq)
   });
   let seq = 0;
-  const send = (command: PaintRuntimeCommand) => source.receive(encodePaintInput(command, 41, ++seq));
+  const send = (command: PaintRuntimeCommand) => source.receive(encodeRecordedPaintInput(command, 41, ++seq));
   const sample = (time: number): Sample => ({ x: time, y: 0, pressure: 1, time });
   const begin = (time: number) => send({ type: 'begin', brush: defaultBrush(), samples: [sample(time)] });
   const probe = async (requestId: string, probe: Extract<PaintRuntimeCommand, { type: 'debug-probe' }>['probe']) => {
@@ -126,8 +126,8 @@ it('captures normalized v1 ingress and replays identical tile bytes, idle work a
   try {
     send({ type: 'init', canvas: makeCanvas(), size: { width: 256, height: 256 }, dpr: 1, debugBridge: true });
     await next(({ type }) => type === 'ready');
-    source.receive(encodePaintInput({ type: 'undo' }, 42, 200));
-    source.receive(encodePaintInput({ type: 'undo' }, 41, 1));
+    source.receive(encodeRecordedPaintInput({ type: 'undo' }, 42, 200));
+    source.receive(encodeRecordedPaintInput({ type: 'undo' }, 41, 1));
     send({ type: 'undo' });
     await probe('start', { kind: 'start-intents' });
     send({ type: 'brush-resources', action: 'put', requestId: 'tip', resource: {
@@ -140,7 +140,8 @@ it('captures normalized v1 ingress and replays identical tile bytes, idle work a
     expect(calls[0]?.idle).toEqual([19]);
     send({ type: 'end' });
 
-    send({ type: 'layer', action: { type: 'add' } });
+    const layerRequestId = 'add-layer';
+    send({ type: 'operation', requestId: layerRequestId, operation: { id: 'layer.action', params: { type: 'add' } } });
     begin(30);
     const backlog = Array.from({ length: 17 }, (_, index) => sample(31 + index));
     send({ type: 'samples', samples: backlog, predicted: [sample(61)] });
@@ -195,8 +196,16 @@ it('captures normalized v1 ingress and replays identical tile bytes, idle work a
     expect(captured[2]?.idle).toEqual([]);
 
     sourceRenderer = false;
-    for (let run = 0; run < 2; run++) {
-      const replay = await replayPaintIntents(tape, modules, makeCanvas());
+    const legacyTape = structuredClone(tape);
+    const layer = legacyTape.body.find((entry) => entry.kind === 'input' && typeof entry.message === 'object' &&
+      entry.message !== null && 'requestId' in entry.message && entry.message.requestId === layerRequestId);
+    if (layer?.kind !== 'input') {
+      throw new Error('Paint did not record the layer operation.');
+    }
+
+    layer.message = { type: 'layer', action: { type: 'add' } };
+    for (const [run, input] of [tape, legacyTape].entries()) {
+      const replay = await replayPaintIntents(input, modules, makeCanvas());
       expect(replay.documentHash).toBe(actual.hash);
       expect(replay.tiles).toEqual(tiles.hashes);
       expect(calls.slice((run + 1) * captured.length)).toEqual(captured);
@@ -246,7 +255,7 @@ it('restores a nonempty checkpoint with undo history and carries imported and li
   const events: PaintConnectionEvent[] = [];
   const runtime = createPaintRuntime({ postEnvelope: ({ payload }) => events.push(payload) }, () => {}, modules);
   let seq = 0;
-  const send = (command: PaintRuntimeCommand) => runtime.receive(encodePaintInput(command, 77, ++seq));
+  const send = (command: PaintRuntimeCommand) => runtime.receive(encodeRecordedPaintInput(command, 77, ++seq));
   const probe = async (probe: Extract<PaintRuntimeCommand, { type: 'debug-probe' }>['probe']) => {
     const requestId = `history-${seq}`;
     send({ type: 'debug-probe', requestId, probe });
@@ -315,7 +324,7 @@ it('saves and disposes the live drawing while replay is opening its own renderer
   const traffic: PaintConnectionEvent[] = [];
   const runtime = createPaintRuntime({ postEnvelope: ({ payload }) => traffic.push(payload) }, () => {}, modules);
   let seq = 0;
-  const send = (command: PaintRuntimeCommand) => runtime.receive(encodePaintInput(command, 15, ++seq));
+  const send = (command: PaintRuntimeCommand) => runtime.receive(encodeRecordedPaintInput(command, 15, ++seq));
   const probe = (requestId: string, probe: Extract<PaintRuntimeCommand, { type: 'debug-probe' }>['probe']) =>
     send({ type: 'debug-probe', requestId, probe });
   try {

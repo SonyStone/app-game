@@ -286,7 +286,9 @@ function definePaintFeatures(options: PaintSessionOptions) {
         'engine', 'camera', 'size', 'cursor', 'selection', 'tools', 'editGate', 'setError'
       ],
       init: ({ editGate, setError, ...owners }) => ({
-        documentFeatures: createDocumentFeatures({ ...owners, edit: editGate.edit, runEdit: editGate.runEdit, onError: setError })
+        documentFeatures: createDocumentFeatures({
+          ...owners, operate: editGate.operate, runEdit: editGate.runEdit, onError: setError
+        })
       })
     }),
     defineFeature({
@@ -326,6 +328,8 @@ function definePaintFeatures(options: PaintSessionOptions) {
           fullscreen: guards.fullscreen
         };
         const operators = createOperatorDispatcher(context, createOperatorRegistry(createPaintOperators()), {
+          activeModals: editGate.active,
+          cancelSelectionGesture: owners.selection.cancel,
           onError: (cause) => setError(engineError('failed', errorMessage(cause), cause))
         });
         operators.observe(({ id, source, outcome }) => {

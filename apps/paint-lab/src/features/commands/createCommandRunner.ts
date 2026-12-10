@@ -1,4 +1,4 @@
-import { documentOperations, type OperationOutcome } from '@app-game/paint-core/operations/document';
+import { documentOperations, operationFailed, type OperationOutcome } from '@app-game/paint-core/operations/document';
 import type { LayerAction } from '@app-game/paint-core/operations/layers';
 import type { PaintSymmetry } from '@app-game/paint-core/symmetry';
 import { createMemo, latest } from 'solid-js';
@@ -292,13 +292,13 @@ export function createCommandRunner(options: {
     return result instanceof Promise ? result.then(describe) : describe(result);
 
     function describe(outcome: OperationOutcome): Outcome {
-      switch (outcome.status) {
-        case 'committed': return { ...done(), operations: [outcome] };
-        case 'noop': return { ...done(outcome.reason), operations: [outcome] };
-        case 'accepted': return { ...done(`Unconfirmed: ${outcome.reason}`), operations: [outcome] };
-        case 'refused': return { ...refuse(outcome.reason), operations: [outcome] };
-        case 'rolled-back': return { ...(outcome.canceledModal ? done(outcome.reason) : refuse(outcome.reason)), operations: [outcome] };
+      if (operationFailed(outcome)) {
+        return { ...refuse(outcome.reason), operations: [outcome] };
       }
+
+      const reason = outcome.status === 'committed' ? undefined
+        : outcome.status === 'accepted' ? `Unconfirmed: ${outcome.reason}` : outcome.reason;
+      return { ...done(reason), operations: [outcome] };
     }
   }
 

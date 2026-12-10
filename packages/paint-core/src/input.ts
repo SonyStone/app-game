@@ -4,6 +4,10 @@ import { makeTimer } from '@solid-primitives/timer';
 import type { Brush, Sample } from './brush';
 import { panCamera, screenToWorld, transformAt, type Camera, type Point, type ViewSize } from './camera';
 import type { PaintCommand } from './protocol';
+import type { Tagged } from './protocol/command';
+
+/** Pointer input can only open, append to, and finish a stroke. */
+export type CanvasStrokeCommand = Tagged<PaintCommand, 'begin' | 'samples' | 'end'>;
 
 /**
  * Connects real pointer input to ordered worker commands; touch navigates and pen/mouse draw. Touches landing during a
@@ -20,7 +24,7 @@ export function attachInput(
     eraser?: () => Brush;
     ready: () => boolean;
     navigate: (camera: Camera) => void;
-    send: (command: PaintCommand) => void;
+    send: (command: CanvasStrokeCommand) => void;
     cursor: (point: Point | undefined) => void;
     /** Defaults to hiding the pen ring during contact, while preserving hover and mouse cursors. */
     showPenCursor?: () => boolean;

@@ -6,9 +6,9 @@ import { createPaintTrace } from './paintTrace';
 it('keeps bounded ordered traffic, abbreviates payloads and retains GPU errors separately', () => {
   const trace = createPaintTrace(3);
   trace.observer.event({ type: 'error', code: 'validation', message: 'Invalid buffer', recoverable: true });
-  trace.observer.command({ type: 'undo' });
+  trace.observer.command({ type: 'operation', operation: { id: 'history.undo' }, requestId: 'undo' });
   trace.observer.event({ type: 'ready' });
-  trace.observer.command({ type: 'redo' });
+  trace.observer.command({ type: 'operation', operation: { id: 'history.redo' }, requestId: 'redo' });
   trace.observer.command({ type: 'end' });
   trace.observer.command({
     type: 'samples',
@@ -27,7 +27,8 @@ it('keeps bounded ordered traffic, abbreviates payloads and retains GPU errors s
 
   const result = trace.read();
   expect(trace.pendingSaves()).toBe(2);
-  expect(result.commands.map(({ type }) => type)).toEqual(['redo', 'end', 'samples']);
+  expect(result.commands.map(({ type }) => type)).toEqual(['operation', 'end', 'samples']);
+  expect(result.commands[0]?.details).toMatchObject({ operation: { id: 'history.redo' }, requestId: 'redo' });
   expect(result.commands[2]?.details.samples).toMatchObject({ count: 1000, first: { x: 0 }, last: { x: 999 } });
   expect(result.events.map(({ type }) => type)).toEqual(['ready', 'download', 'disposed']);
   expect(result.events[1]?.details.blob).toEqual({ bytes: 4, type: '' });

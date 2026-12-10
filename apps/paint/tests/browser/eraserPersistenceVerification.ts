@@ -1,3 +1,4 @@
+import { createOperationCommand, documentOperations } from '@app-game/paint-core/operations/document';
 import { prepareAbrBrush } from '@app-game/abr-paint/preset';
 import { initAbr, percent, pixels } from '@app-game/abr-parser';
 import { unwrapResult } from '@app-game/paint-core/asyncResult';
@@ -21,10 +22,10 @@ export async function verifyEraserPersistence(report: (message: string) => void)
     try {
       for (const mode of [1, 2, 3]) {
         const imported = connection.wait('state', saved);
-        await connection.command({ type: 'import', file: fixture }, 'restored');
+        await connection.command(createOperationCommand({ id: documentOperations.import.id, params: { file: fixture } }), 'restored');
         await imported;
         const state = await connection.command({ type: 'debug', enabled: false }, 'state');
-        await connection.command({ type: 'history-source', id: state.document.historyCurrentId }, 'state');
+        await connection.command(createOperationCommand({ id: documentOperations.historySource.id, params: { id: state.document.historyCurrentId } }), 'state');
         const preset = prepareAbrBrush({
           id: `eraser-persistence-${mode}`,
           name: 'Eraser persistence',

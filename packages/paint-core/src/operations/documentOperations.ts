@@ -190,6 +190,11 @@ export const operationCommandSchema = z.object({
 
 export type OperationCommand = z.infer<typeof operationCommandSchema>;
 
+/** Builds a request, reusing the dispatcher's ID when one already exists. */
+export function createOperationCommand(operation: DocumentOperation, requestId: string = crypto.randomUUID()): OperationCommand {
+  return { type: 'operation', operation, requestId };
+}
+
 /** Intent tapes can replay portable commands, but cannot recreate a local directory handle. */
 export function canRecordOperation(operation: DocumentOperation): boolean {
   const definition = documentOperationDefinition(operation);
@@ -211,6 +216,30 @@ export const operationSettlementSchema = z.discriminatedUnion('status', [
 ]);
 
 export type OperationSettlement = z.infer<typeof operationSettlementSchema>;
+
+/** Settles a completed edit using the effect observed by its owner. */
+export function settleOperationChange(changed: boolean, unchanged: string): OperationSettlement {
+  return changed ? { status: 'committed' } : { status: 'noop', reason: unchanged };
+}
+
+/** Settles a failure by the last known point in the request's lifecycle. */
+export function settleOperationFailure(
+  reason: string, effect: 'not-started' | 'unconfirmed' | 'rolled-back' | 'committed'
+): OperationSettlement {
+  switch (effect) {
+    case 'not-started': return { status: 'refused', code: 'failed', reason };
+    case 'unconfirmed': return { status: 'accepted', reason };
+    case 'rolled-back': return { status: 'rolled-back', reason };
+    case 'committed': return { status: 'committed' };
+  }
+}
+
+/** Whether the operation failed, excluding requested preview cancellations. */
+export function operationFailed(settlement: OperationSettlement): settlement is
+  | Extract<OperationSettlement, { status: 'refused' }>
+  | (Extract<OperationSettlement, { status: 'rolled-back' }> & { canceledModal?: false }) {
+  return settlement.status === 'refused' || (settlement.status === 'rolled-back' && !settlement.canceledModal);
+}
 
 /** Adds correlation to the result returned to the caller and to dispatch observers. */
 export type OperationOutcome = OperationSettlement & { requestId: string };

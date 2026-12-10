@@ -35,8 +35,8 @@ export type OperatorDefinition<
   /** Optional Zod schema that validates and types parameters before execution. */
   readonly params?: ParamsSchema;
   /** Reactive precondition; omitting it means the operator is always enabled. */
-  readonly when?: (ctx: Context, params: OperatorParams<ParamsSchema> | undefined) => boolean;
-  /** Executes the action with validated parameters. Sync throws and async rejections are reported by the dispatcher. */
+  readonly when?: (ctx: Context, params: OperatorParams<ParamsSchema> | undefined) => boolean | OperatorUnavailable;
+  /** Executes with validated parameters. Return false for no change or an OperatorUnavailable to refuse. */
   readonly run: (ctx: Context, params: OperatorParams<ParamsSchema>) => ResultValue;
 };
 
@@ -50,7 +50,7 @@ export function defineDocumentOperator<Context>() {
       run: (ctx: Context, params: OperatorParams<Schema>, requestId: string) =>
         EditorSettlement | Promise<EditorSettlement>;
     }
-  ) => ({ ...definition, params: definition.params ?? noOperationParams });
+  ) => ({ ...definition, params: definition.params ?? noOperationParams, execution: 'correlated' as const });
 }
 
 /** Erased operator definition stored in a registry. */
@@ -67,12 +67,14 @@ export type AnyOperator<Context = unknown> = ModalOperation & {
   readonly params: z.ZodType;
   /** Owner of the effect reported by the settlement. */
   readonly scope: OperationScope;
+  /** Correlated actions arbitrate at the edit gate when their target and request are ready. */
+  readonly execution: 'local' | 'correlated';
   /** Requires host values such as File that JSON callers cannot supply. */
   readonly hostOnly?: boolean;
   /** Samples and preconditions used by the seeded editor fuzzer. */
   readonly gremlin?: GremlinOperatorSpec;
   /** Availability check with validated arguments, or undefined for a general listing. */
-  readonly when?: (ctx: Context, params: never) => boolean;
+  readonly when?: (ctx: Context, params: never) => boolean | OperatorUnavailable;
   /** Executes with parsed arguments and returns the effect for this request ID. */
   readonly run: (ctx: Context, params: never, requestId: string) => EditorSettlement | Promise<EditorSettlement>;
 };
@@ -90,6 +92,7 @@ export function defineOperator<
 ): AnyOperator<Context> {
   return {
     ...definition,
+    execution: 'local',
     scope: definition.scope ?? 'session',
     modal: definition.modal ?? 'view',
     params: definition.params ?? noOperationParams,
@@ -108,6 +111,10 @@ function isThenable(value: unknown): value is PromiseLike<unknown> {
 function localSettlement(value: unknown): EditorSettlement {
   if (value instanceof OperatorUnavailable) {
     return { status: 'refused', code: value.code, reason: value.message };
+  }
+
+  if (value === false) {
+    return { status: 'noop', reason: 'The action changed nothing.' };
   }
 
   return value === undefined ? { status: 'committed' } : { status: 'committed', value };

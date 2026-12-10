@@ -1,3 +1,4 @@
+import { createOperationCommand, documentOperations } from '@app-game/paint-core/operations/document';
 import type { BrushAsset } from '@app-game/abr-brush/library';
 import { loadBrushLibrary } from '@app-game/abr-brush/library';
 import { prepareAbrBrush } from '@app-game/abr-paint/preset';
@@ -373,7 +374,7 @@ async function startEngine(view: SweepOptions['view'], mainThread = false) {
     /** Undoes every stroke and waits for the autosave, so the next run starts from an empty, idle document. */
     async clear() {
       while (latest?.document.canUndo) {
-        send({ type: 'undo' });
+        send(createOperationCommand({ id: documentOperations.undo.id }));
         await settled(60_000);
       }
 

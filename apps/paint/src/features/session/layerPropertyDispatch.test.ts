@@ -22,7 +22,7 @@ it('routes property and explicit opacity writes through the gate with their own 
         status: 'noop', reason: 'The layer already has those values.'
       });
       const gate = createEditGate({
-        engine: { operate, send: vi.fn(), runEdit: vi.fn() },
+        engine: { operate, send: vi.fn(), runEdit: vi.fn(), session: () => undefined },
         selection: { cancel: vi.fn(), action: vi.fn() },
         transform: { cancel: vi.fn() },
         localUndo: { cancel: vi.fn() },
@@ -108,4 +108,17 @@ it('refuses a brush size outside 1 to the brush’s maximum instead of applying 
       dispose();
     }
   });
+});
+
+it.each(['layer.delete', 'layer.duplicate'])('refuses a stale target for %s with missing-target', (id) => {
+  const operate = vi.fn();
+  const document = seededDocument(fourLayers);
+  const dispatcher = createOperatorDispatcher(
+    { engine: { state: document.state }, ready: () => true, operate } as unknown as PaintOperatorSession,
+    createOperatorRegistry(createPaintOperators())
+  );
+
+  expect(dispatcher.canRun(id, { id: 'removed' })).toBe(false);
+  expect(dispatcher.dispatch(id, { id: 'removed' })).toMatchObject({ status: 'refused', code: 'missing-target' });
+  expect(operate).not.toHaveBeenCalled();
 });

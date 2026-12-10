@@ -38,7 +38,7 @@ it('queues commands, including init, until the engine module loads, and clones m
   const handlers = { message: vi.fn(), error: vi.fn() };
   const canvas = {} as HTMLCanvasElement;
   const transport = open(canvas, { size: { width: 10, height: 10 }, dpr: 1 }, handlers);
-  const command = { type: 'undo' } as const;
+  const command = { type: 'operation', operation: { id: 'history.undo' }, requestId: 'undo' } as const;
   transport.post(command);
   expect(runtime.sent).toEqual([]);
 

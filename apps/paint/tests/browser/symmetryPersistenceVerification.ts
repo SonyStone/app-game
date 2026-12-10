@@ -1,3 +1,4 @@
+import { createOperationCommand, documentOperations } from '@app-game/paint-core/operations/document';
 import { equalDocuments } from './equalDocuments';
 import { unwrapResult } from '@app-game/paint-core/asyncResult';
 import { defaultBrush } from '@app-game/paint-core/brush';
@@ -23,7 +24,7 @@ export async function verifySymmetryPersistence(report: (message: string) => voi
         y: -40,
         visible: false
       };
-      await connection.command(symmetryFeature.command(symmetry), 'state');
+      await connection.command(createOperationCommand({ id: documentOperations.feature.id, params: { feature: symmetryFeature.id, command: symmetry } }), 'state');
       const empty = (await connection.command({ type: 'download' }, 'download')).blob;
       let dirty = false;
       const saved = connection.wait('state', (event) => {
@@ -62,12 +63,12 @@ export async function verifySymmetryPersistence(report: (message: string) => voi
         if (!tile || unpackTile(tile)[((256 - 40) * 256 + x - tx * 256) * 4 + 3] !== 255)
           throw new Error(`Symmetry did not paint both contacts: ${x},-40.`);
       }
-      connection.post({ type: 'undo' });
+      connection.post(createOperationCommand({ id: documentOperations.undo.id }));
       await equal(empty, (await connection.command({ type: 'download' }, 'download')).blob);
-      connection.post({ type: 'redo' });
+      connection.post(createOperationCommand({ id: documentOperations.redo.id }));
       await equal(painted, (await connection.command({ type: 'download' }, 'download')).blob);
-      await connection.command(symmetryFeature.command(defaultPaintSymmetry()), 'state');
-      const imported = await connection.command({ type: 'import', file: painted }, 'restored');
+      await connection.command(createOperationCommand({ id: documentOperations.feature.id, params: { feature: symmetryFeature.id, command: defaultPaintSymmetry() } }), 'state');
+      const imported = await connection.command(createOperationCommand({ id: documentOperations.import.id, params: { file: painted } }), 'restored');
       if (JSON.stringify(symmetryFeature.read(imported.features)) !== JSON.stringify(symmetry))
         throw new Error('Import lost symmetry.');
       await equal(painted, (await connection.command({ type: 'download' }, 'download')).blob);
@@ -75,7 +76,7 @@ export async function verifySymmetryPersistence(report: (message: string) => voi
       await connection.close();
       connection = await openVerificationEndpoint(!main, name);
       await equal(painted, (await connection.command({ type: 'download' }, 'download')).blob);
-      await connection.command({ type: 'import', file: initial }, 'restored');
+      await connection.command(createOperationCommand({ id: documentOperations.import.id, params: { file: initial } }), 'restored');
       report(
         `PASS: ${main ? 'main → worker' : 'worker → main'} symmetry: exact pixels, Undo/Redo, idle autosave and file/renderer restoration`
       );
