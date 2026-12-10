@@ -42,6 +42,8 @@ const tapeSchema = z.object({
     ids: z.array(z.string().uuid()),
     idleElapsedMs: z.array(z.number().nonnegative()),
     progress: z.array(z.boolean()).optional(),
+    /** New engine-2 captures finish the active stroke at a feature edit. */
+    featureInterruptsStroke: z.literal(true).optional(),
     deviceLimits: z.object({ maxTextureDimension2D: count, maxTextureArrayLayers: count }).optional(),
     controls: z.json().optional(),
     tools: z.json(),

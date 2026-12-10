@@ -955,6 +955,33 @@ it('keeps a preview open while a feature change commits and saves', async () => 
   }));
 });
 
+it('commits the active stroke before publishing a feature change', async () => {
+  const paint = await start({ engine: pixelStroke(), features: [symmetryFeature], debugBridge: true });
+  const { runtime, events, document, waitFor } = paint;
+  const symmetry = { ...defaultPaintSymmetry(), mode: 'vertical' };
+  runtime.send(beginPixelStroke());
+  runtime.send({ type: 'operation', requestId: 'symmetry-during-stroke', operation: {
+    id: 'document.configureFeature', params: { feature: 'symmetry', command: symmetry }
+  } });
+  await waitFor(() => events.some((event) => event.type === 'operated' && event.requestId === 'symmetry-during-stroke'));
+
+  expect(document.state()).toMatchObject({ layerRevision: 1, revision: 2, canUndo: true });
+  expect(document.features.symmetry).toEqual(symmetry);
+  const state = events.findLast((event) => event.type === 'state');
+  expect(state).toMatchObject({ features: { symmetry }, document: { layerRevision: 1, revision: 2 } });
+  expect(state).not.toHaveProperty('transaction');
+
+  // The remaining pointer packets for the finished gesture do not write any more pixels.
+  runtime.send({ type: 'samples', samples: [{ x: 20, y: 20, pressure: 1, time: 9 }] });
+  runtime.send({ type: 'replace-stroke', samples: [{ x: 20, y: 20, pressure: 1, time: 9 }] });
+  runtime.send({ type: 'end' });
+  await stop(paint);
+  expect(receiptsFrom(events)).toMatchObject([
+    { kind: 'stroke', status: 'committed', reason: 'feature', revision: 1 },
+    { kind: 'feature', status: 'committed', revision: 2 }
+  ]);
+});
+
 it('rolls back the newly opened preview when overview preparation fails after commit', async () => {
   const preview = receiptPreview();
   const paint = await start({ edits: [preview] });
