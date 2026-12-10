@@ -1,3 +1,4 @@
+import type { MutationPolicy } from './mutationPolicy';
 import type { PaintRenderer } from '../composition/contracts';
 import type { Layer } from '../document';
 import { captureSelection, editSelection, type SelectionPixels } from '../selection';
@@ -33,8 +34,10 @@ export function createSelectionService(
     get editing() { return editingSelection; },
     /** Clipboard versions remain live for storage collection even when the selection changes. */
     clipboardTiles() { return clipboard?.tiles.values() ?? []; },
-    intentControls: () => ({ selection, clipboard, selectionPreview, selectionAnimate }),
-    restoreIntentControls(next: { selection: SelectionMask; clipboard?: SelectionPixels;
+    /** Reads the current selection, overlay and clipboard. */
+    snapshotControls: () => ({ selection, clipboard, selectionPreview, selectionAnimate }),
+    /** Restores the interaction controls before drawing starts. */
+    restoreControls(next: { selection: SelectionMask; clipboard?: SelectionPixels;
       selectionPreview?: SelectionPreview; selectionAnimate: boolean }) {
       ({ selection, clipboard, selectionPreview, selectionAnimate } = next);
     },
@@ -75,16 +78,16 @@ export function createSelectionService(
     viewport.scheduleDraw();
   }
 
-  function edit(command: Command<'selection'>, requestId?: string, recordedMutation = false) {
-    return transactions.run('selection', (op) => editPixels(command, op, recordedMutation), requestId);
+  function edit(command: Command<'selection'>, requestId?: string, policy?: MutationPolicy) {
+    return transactions.run('selection', (op) => editPixels(command, op, policy), requestId);
   }
 
-  async function editPixels(command: Command<'selection'>, op: EditTransaction, recordedMutation: boolean) {
+  async function editPixels(command: Command<'selection'>, op: EditTransaction, policy?: MutationPolicy) {
     let next = selection;
     editingSelection = true;
     storage.pauseCollect();
     try {
-      await transactions.interrupt('selection', undefined, undefined, recordedMutation);
+      await transactions.interrupt('selection', undefined, undefined, policy?.editModal);
       const { renderer, lost } = viewport;
       if (lost || !renderer) {
         throw new Error('Restore the renderer before editing a selection.');

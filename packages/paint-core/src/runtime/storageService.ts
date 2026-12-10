@@ -1,4 +1,3 @@
-import { paintDebugEnabled } from '../paintDebugEnabled';
 import type { Camera } from '../camera';
 import type { PaintRenderer, PaintStorage } from '../composition/contracts';
 import type { StateEvent } from '../protocol';
@@ -20,7 +19,8 @@ type StorageDependencies = {
   status: () => void;
   scheduleDraw: () => void;
   notifyChanged: () => void;
-  debugEnabled: () => boolean;
+  /** Observes background writes that may outlive their initiating queue task. */
+  onWriteStarted?: (pending: Promise<void>) => void;
 };
 
 /** Owns the storage lease, checkpoint versions and the autosave, view and collection clocks. */
@@ -46,7 +46,6 @@ export function createStorageService(
   let collectTimer: ReturnType<typeof clock.setTimeout> | undefined;
   type FolderPoll = { timer?: ReturnType<typeof clock.setTimeout> };
   let folderPoll: FolderPoll | undefined;
-  const pendingWrites = paintDebugEnabled ? new Set<Promise<void>>() : undefined;
 
   onCleanup(stop);
 
@@ -63,15 +62,12 @@ export function createStorageService(
     beginImport, endImport, scheduleSave, pauseCollect, scheduleCollect, stage, loadTile, folder,
     /** The initial checkpoint bypasses autosave state and follows renderer preparation. */
     writeInitialCheckpoint: () => writeCheckpoint(requireStore(), deps.snapshot(), document.revision, saveVersion),
-    ...(paintDebugEnabled ? {
-      debugWrites: {
-        idle: () => Promise.all(pendingWrites ?? []),
-        hasPendingView: () => viewTimer !== undefined,
-        saveView: () => trackWrite(saveView()),
-        track: trackWrite,
-        markUnsaved: () => { saved = false; }
-      }
-    } : {})
+    /** Whether the latest navigation still needs a persisted view record. */
+    get hasPendingView() { return viewTimer !== undefined; },
+    /** Flushes the latest view without waiting for its queued debounce. */
+    flushView() { return startWrite(saveView()); },
+    /** Invalidates the saved flag without allocating a new document version. */
+    invalidateCheckpoint() { saved = false; }
   }
 
   /** The opened store, for work that only runs after initialization; throws before opening succeeds. */
@@ -345,7 +341,7 @@ export function createStorageService(
     clock.clearTimeout(collectTimer);
     collectTimer = clock.setTimeout(() => {
       if (!deps.isDrawing() && !importing && !deps.isEditingSelection()) {
-        trackWrite(background(() => store.collect(liveTiles)));
+        startWrite(background(() => store.collect(liveTiles)));
       }
     }, collectDelay);
   }
@@ -360,7 +356,7 @@ export function createStorageService(
     saveTimer = clock.setTimeout(() => {
       enqueue(async () => {
         if (!saved) {
-          trackWrite(background(save));
+          startWrite(background(save));
         }
       });
     }, saveDelay);
@@ -376,7 +372,7 @@ export function createStorageService(
     const timer = clock.setTimeout(() => {
       enqueue(async () => {
         if (viewTimer === timer && tileStore) {
-          trackWrite(background(saveView));
+          startWrite(background(saveView));
         }
       });
     }, 300);
@@ -392,14 +388,8 @@ export function createStorageService(
     }
   }
 
-  /** Tracks storage work that can outlive a command or a probe deadline. */
-  function trackWrite(pending: Promise<void>) {
-    if (paintDebugEnabled && deps.debugEnabled() && pendingWrites) {
-      pendingWrites.add(pending);
-      const done = () => pendingWrites.delete(pending);
-      void pending.then(done, done);
-    }
-
+  function startWrite(pending: Promise<void>) {
+    deps.onWriteStarted?.(pending);
     return pending;
   }
 }

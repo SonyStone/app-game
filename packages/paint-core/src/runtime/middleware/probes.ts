@@ -1,23 +1,25 @@
-import { attempt, unwrapResult } from '../asyncResult';
-import { checkPixelRect, debugLayerPixels, debugLayerTileHashes, pixelReadout } from '../debugDocument';
-import type { DebugProbe, DebugProbePhase, DebugProbeReply } from '../debugProtocol';
-import type { Layer } from '../document';
-import { waitForIntentWork } from '../intentLog/replay';
-import { checkPixelPoint, deviceHalfRounding, inspectPixel } from '../pixelProvenance';
-import { documentHash } from '../tileHash';
-import type { Command, RuntimeClock, RuntimeContext } from './context';
-import type { createStorageService } from './storageService';
-import type { createViewportService } from './viewportService';
+import { attempt, unwrapResult } from '../../asyncResult';
+import { checkPixelRect, debugLayerPixels, debugLayerTileHashes, pixelReadout } from '../../debugDocument';
+import type { DebugProbe, DebugProbePhase, DebugProbeReply } from '../../debugProtocol';
+import type { Layer } from '../../document';
+import { waitForIntentWork } from '../../intentLog/clock';
+import { checkPixelPoint, deviceHalfRounding, inspectPixel } from '../../pixelProvenance';
+import { documentHash } from '../../tileHash';
+import type { Command, RuntimeClock, RuntimeContext } from '../context';
+import type { createStorageService } from '../storageService';
+import type { createViewportService } from '../viewportService';
 
 type DebugDependencies = {
   storage: Pick<ReturnType<typeof createStorageService>,
-    'store' | 'pendingSaves' | 'saved' | 'debugWrites' | 'clearScheduledSave' | 'save'>;
+    'store' | 'pendingSaves' | 'saved' | 'hasPendingView' | 'flushView' | 'invalidateCheckpoint' | 'clearScheduledSave' | 'save'>;
   viewport: Pick<ReturnType<typeof createViewportService>,
-    'renderer' | 'lost' | 'camera' | 'size' | 'dpr' | 'canvas' | 'primaryAttached' | 'debugFrame' | 'status'>;
+    'renderer' | 'lost' | 'camera' | 'size' | 'dpr' | 'canvas' | 'primaryAttached' | 'frameFence' | 'status'>;
   shownLayers: () => Layer[];
   isDrawing: () => boolean;
   isEditingSelection: () => boolean;
   observersIdle: () => Promise<unknown>;
+  /** Tracks writes after their initiating command returns, including a timed-out settle. */
+  writes: { idle: () => Promise<unknown>; track: (pending: Promise<void>) => void };
   replaySignal?: AbortSignal;
   legacyHash?: boolean;
   intents?: (probe: Extract<DebugProbe, { kind: `${string}-intents` }>) => Promise<DebugProbeReply>;
@@ -26,7 +28,7 @@ type DebugDependencies = {
 /** Coordinates opt-in probes on the same ordered queue as the document commands. */
 export function createDebugService(
   { document, post, failure, transactions, clock }: RuntimeContext,
-  { viewport, storage, shownLayers, isDrawing, isEditingSelection, observersIdle, intents, replaySignal, legacyHash }: DebugDependencies
+  { viewport, storage, shownLayers, isDrawing, isEditingSelection, observersIdle, writes, intents, replaySignal, legacyHash }: DebugDependencies
 ) {
   let enabled = false;
   let injectSettledCheckpointFailure: (() => void) | undefined;
@@ -85,10 +87,9 @@ export function createDebugService(
         await settleDebugFrame(progress, wait);
         if (probe.persisted) {
           progress('checkpoint');
-          const writes = storage.debugWrites!;
           await wait(writes.idle(), 'in-flight storage writes');
-          if (writes.hasPendingView()) {
-            await wait(writes.saveView(), 'the camera save');
+          if (storage.hasPendingView) {
+            await wait(storage.flushView(), 'the camera save');
           }
 
           if (!storage.saved || injectSettledCheckpointFailure) {
@@ -96,21 +97,22 @@ export function createDebugService(
             if (injectSettledCheckpointFailure) {
               injectSettledCheckpointFailure();
               injectSettledCheckpointFailure = undefined;
-              writes.markUnsaved();
+              storage.invalidateCheckpoint();
             }
 
             const checkpoint = storage.save().catch((error: unknown) => {
               failure(error, false, undefined, true);
               throw error;
             });
-            await wait(writes.track(checkpoint), 'the document checkpoint');
+            writes.track(checkpoint);
+            await wait(checkpoint, 'the document checkpoint');
           }
 
           // Collection can start during the camera or checkpoint write.
           await wait(writes.idle(), 'in-flight storage writes');
         }
 
-        await wait(transactions.whenHashed(), 'edit receipts');
+        await wait(transactions.whenReceiptsReady(), 'edit receipts');
         viewport.status();
         return { kind: probe.kind, drawing: false, pendingSaves: storage.pendingSaves };
       }
@@ -247,7 +249,7 @@ export function createDebugService(
     wait: ReturnType<typeof debugProbeDeadline>
   ) {
     const current = viewport.renderer;
-    const frame = viewport.debugFrame!;
+    const frame = viewport.frameFence;
     if (!current || viewport.lost) {
       throw new Error('The renderer is waiting for recovery.');
     }
@@ -255,7 +257,7 @@ export function createDebugService(
     do {
       progress('draw');
       if (frame.redraw) {
-        await wait(frame.draw(), 'the frame draw');
+        await wait(frame.flush(), 'the frame draw');
       }
 
       progress('overview');

@@ -5,7 +5,6 @@ import type { BrushSession, PaintModules } from '../composition/contracts';
 import { nodeShows, type Layer } from '../document';
 import { maskPlane } from '../gpu/maskPlane';
 import { maskStrokeBrush, maskStrokeRefusal } from '../maskStroke';
-import { paintDebugEnabled } from '../paintDebugEnabled';
 import type { PaintRuntimeCommand } from '../protocol';
 import { isSelected, type SelectionMask } from '../selectionMask';
 import { withPrediction } from '../strokePrediction';
@@ -18,22 +17,31 @@ import type { EditInterrupt } from '../operations/modalPolicy';
 import type { EditTransaction } from './transactions';
 import { compileStrokeContact, snapshotStrokeBrush, type StrokeExecutionPlan } from './strokeExecutionPlan';
 
+/** Optional inputs and observers at the contact and in-command presentation boundaries. */
+export type StrokeHooks = {
+  /** Replaces the default seed or renderer-selected LOD before compiling a contact. */
+  contactInputs?: (command: Command<'begin'>) => { seed?: number; lod?: number };
+  /** Observes a compiled contact or replacement before its first samples. May delay sampling. */
+  onPlan?: (plan: StrokeExecutionPlan, transaction: EditTransaction) => void | Promise<void>;
+  /** Overrides whether the current sample packet should present an intermediate frame. */
+  drawProgress?: (due: boolean) => boolean;
+  /** Controls stroke idle timers and the elapsed time supplied to the engine. */
+  idle?: Pick<RuntimeContext['clock'], 'setTimeout' | 'clearTimeout'> & { elapsed: (elapsed: number) => number };
+};
+
 type StrokeDependencies = {
   viewport: Pick<ReturnType<typeof createViewportService>,
     'renderer' | 'lost' | 'camera' | 'size' | 'dpr' | 'maskPaint' | 'draw' | 'scheduleDraw'>;
   storage: Pick<ReturnType<typeof createStorageService>, 'requireStore' | 'markUnsaved' | 'changed' | 'saved' | 'scheduleSave'>;
   selection: () => SelectionMask;
   resources: ReturnType<PaintModules['resources']>;
-  debugEnabled?: () => boolean;
-  replayContact?: (command: Command<'begin'>) => { seed?: number; lod?: number };
-  observePlan?: (plan: StrokeExecutionPlan) => void | Promise<void>;
-  drawProgress?: (draw: boolean) => boolean;
+  hooks?: StrokeHooks;
 };
 
 /** Owns input batching and the pinned engine, processor and resources for each active stroke. */
 export function createStrokeService(
-  { document, modules, post, enqueue, lifetime, failure, onCleanup, transactions, clock, strokeIdle }: RuntimeContext,
-  { viewport, storage, selection, resources, debugEnabled, replayContact, observePlan, drawProgress }: StrokeDependencies
+  { document, modules, post, enqueue, lifetime, failure, onCleanup, transactions, clock }: RuntimeContext,
+  { viewport, storage, selection, resources, hooks }: StrokeDependencies
 ) {
   const { draw, scheduleDraw } = viewport;
   const { changed } = storage;
@@ -46,15 +54,13 @@ export function createStrokeService(
   let pendingReplace: Command<'replace-stroke'> | undefined;
   let pendingSamples: Command<'samples'> | undefined;
   let prediction: readonly Sample[] = [];
-  const idleClock = strokeIdle ?? clock;
+  const idleClock = hooks?.idle ?? clock;
   let idleTimer: ReturnType<typeof clock.setTimeout> | undefined;
   let idleGeneration = 0;
   let presentedAt = clock.now();
   let oldestInputTime: number | undefined;
   let processedInputTime: number | undefined;
   let receivedInputTime: number | undefined;
-  const resourceOrder = paintDebugEnabled ? new Set<string>() : undefined;
-  const trackedResources = paintDebugEnabled ? { ...resources, open: openTrackedResources } : resources;
 
   onCleanup(stopIdle);
 
@@ -67,8 +73,12 @@ export function createStrokeService(
     disposeResources() { resources.dispose(); },
     setAdaptiveQuality(command: Command<'adaptive-quality'>) { adaptiveQuality = command.enabled; },
     didPresent() { presentedAt = clock.now(); },
-    intentControls,
-    restoreIntentControls
+    /** Reads the stroke controls used by the next contact. */
+    snapshotControls: () => ({ liveTail, adaptiveQuality }),
+    /** Restores stroke controls before the first contact. */
+    restoreControls(next: { liveTail: boolean; adaptiveQuality: boolean }) {
+      ({ liveTail, adaptiveQuality } = next);
+    }
   }
 
   /** Coalesces consecutive waiting input packets without dropping real samples or crossing a queued command. */
@@ -158,9 +168,9 @@ export function createStrokeService(
     const mask = selection();
     const { camera, size, dpr, renderer } = viewport;
     const view = Object.freeze({ ...camera, zoom: command.zoom ?? camera.zoom });
-    const replay = replayContact?.(command);
-    const brushLod = replay?.lod ?? renderer.brushLod?.(document.layers, layer, camera, size, dpr) ?? 0;
-    const seed = replay?.seed ?? command.seed ?? crypto.getRandomValues(new Uint32Array(1))[0]!;
+    const inputs = hooks?.contactInputs?.(command);
+    const brushLod = inputs?.lod ?? renderer.brushLod?.(document.layers, layer, camera, size, dpr) ?? 0;
+    const seed = inputs?.seed ?? command.seed ?? crypto.getRandomValues(new Uint32Array(1))[0]!;
     const features: [string, unknown][] = [];
     let decorated = brushStrokeRenderer(renderer);
     for (const feature of modules.features) {
@@ -179,14 +189,14 @@ export function createStrokeService(
       features: Object.freeze(Object.fromEntries(features))
     }, { layer, layers: document.layers, historySource: document.historySourceLayer(layer.id) },
     engine, initialProcessor, decorated, (clip) => renderer.clipStroke(clip),
-    (debugEnabled?.() ? trackedResources : resources).open());
+    resources.open());
     strokeContact = contact;
     strokeSession = session;
     strokeReplaced = false;
     activateStroke(op);
     storage.markUnsaved();
     try {
-      const verification = usePlan(contact.plan, op);
+      const verification = hooks?.onPlan?.(contact.plan, op);
       if (verification) {
         await verification;
       }
@@ -312,14 +322,6 @@ export function createStrokeService(
     contact?.release();
   }
 
-  function usePlan(plan: StrokeExecutionPlan, op: EditTransaction) {
-    const { engineId, solverId, resourceId } = plan;
-    if (paintDebugEnabled && debugEnabled?.() && solverId !== null) {
-      op.annotate?.({ stroke: { engineId, solverId, ...(resourceId === undefined ? {} : { resourceId }) } });
-    }
-    return observePlan?.(plan);
-  }
-
   async function setLiveTail(command: Command<'live-tail'>) {
     liveTail = command.enabled;
     try {
@@ -336,12 +338,6 @@ export function createStrokeService(
       const evicted = command.action === 'put' ? resources.put(command.resource) : [];
       if (command.action === 'delete') {
         resources.delete(command.id);
-        resourceOrder?.delete(command.id);
-      } else if (command.action === 'put' && debugEnabled?.()) {
-        for (const id of evicted) {
-          resourceOrder?.delete(id);
-        }
-        resourceOrder?.add(command.resource.id);
       }
       return { evicted, stats: resources.stats() };
     });
@@ -365,7 +361,7 @@ export function createStrokeService(
         throw new Error(`Brush engine "${id}" does not support commands.`);
       }
       const layer = paintTarget(document);
-      const scope = debugEnabled?.() ? openTrackedResources() : resources.open();
+      const scope = resources.open();
       try {
         await engine.command({
           resources: scope,
@@ -444,38 +440,7 @@ export function createStrokeService(
 
   function wantsProgress() {
     const due = clock.now() - presentedAt >= progressFrameInterval;
-    return drawProgress?.(due) ?? due;
-  }
-
-  /** Keeps the cache's LRU order available to an explicit baseline without copying coverage. */
-  function openTrackedResources() {
-    const scope = resources.open();
-    return {
-      release: scope.release,
-      get(id: string) {
-        const resource = scope.get(id);
-        resourceOrder?.delete(id);
-        resourceOrder?.add(id);
-        return resource;
-      }
-    };
-  }
-
-  function intentControls() {
-    const scope = resources.open();
-    try {
-      return { liveTail, adaptiveQuality, resources: Array.from(resourceOrder ?? [], scope.get) };
-    } finally {
-      scope.release();
-    }
-  }
-
-  function restoreIntentControls(state: ReturnType<typeof intentControls>) {
-    liveTail = state.liveTail;
-    adaptiveQuality = state.adaptiveQuality;
-    for (const resource of state.resources) {
-      resources.put(resource);
-    }
+    return hooks?.drawProgress?.(due) ?? due;
   }
 
   /** At most one idle operation is queued. Input/end invalidates even a timer already waiting in the GPU queue. */
@@ -494,7 +459,7 @@ export function createStrokeService(
         const now = clock.now();
         try {
           const elapsed = now - previousTime;
-          if (!(await session.idle!(strokeIdle?.elapsed(elapsed) ?? elapsed))) {
+          if (!(await session.idle!(hooks?.idle?.elapsed(elapsed) ?? elapsed))) {
             return;
           }
           if (generation !== idleGeneration || strokeSession !== session || viewport.lost) {
@@ -523,7 +488,7 @@ export function createStrokeService(
     try {
       strokeSession = contact.replace(createReplacementProcessor());
       activateStroke(op);
-      const verification = usePlan(contact.plan, op);
+      const verification = hooks?.onPlan?.(contact.plan, op);
       if (verification) {
         await verification;
       }

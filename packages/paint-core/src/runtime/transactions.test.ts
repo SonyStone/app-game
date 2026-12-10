@@ -66,7 +66,10 @@ it('publishes captured revisions in operation order even when a later hash resol
       identity: () => ({ generation: 3, ingressSeq: revision + 1 }),
       post: (event) => milestones.push(event)
     }),
-    captureHash: () => revision === 1 ? () => firstHash : secondHash,
+    prepareReceipt(receipt) {
+      const hash = revision === 1 ? () => firstHash : secondHash;
+      return Promise.resolve().then(hash).then((documentHash) => ({ ...receipt, documentHash }));
+    },
     post: (receipt) => receipts.push(receipt)
   });
 
@@ -83,7 +86,7 @@ it('publishes captured revisions in operation order even when a later hash resol
   expect(milestones.at(-1)).toMatchObject({ generation: 3, ingressSeq: 3, opId: 3, milestone: 'hashed' });
 
   finishFirst('before');
-  await transactions.whenHashed();
+  await transactions.whenReceiptsReady();
   expect(milestones.at(-1)).toMatchObject({ generation: 3, ingressSeq: 2, opId: 1, milestone: 'hashed' });
   expect(receipts).toEqual([
     { opId: 1, kind: 'stroke', status: 'committed', revision: 1, documentHash: 'before', dirtyLayers: [] },
@@ -97,10 +100,10 @@ it('allows an open preview but identifies a forgotten transaction at the receipt
   transactions.activate(preview, { rollback: vi.fn() });
   const forgotten = transactions.start('layer');
   transactions.start('history').complete('rejected');
-  await expect(transactions.whenHashed()).rejects.toThrow('Edit transaction 2 did not complete or skip.');
+  await expect(transactions.whenReceiptsReady()).rejects.toThrow('Edit transaction 2 did not complete or skip.');
 
   forgotten.skip();
-  await transactions.whenHashed();
+  await transactions.whenReceiptsReady();
   await transactions.interrupt('dispose');
-  await transactions.whenHashed();
+  await transactions.whenReceiptsReady();
 });

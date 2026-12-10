@@ -448,11 +448,14 @@ it.each(['transform', 'localUndo', 'selection-outline'] as const)('replays raw R
   expect(result.documentHash).toBe(legacyDocumentHash(drawing));
 });
 
-it('replays a raw blending change, closing the active edit from inside another edit transaction', async () => {
+it.each([1, 2] as const)('replays a raw blending change over a Transform preview in engine %i', async (version) => {
   const drawing = createDocument();
-  const result = await replayLegacyPreview(drawing, previewPixels(), { type: 'blending', linear: false });
+  const result = await replayLegacyPreview(drawing, previewPixels(), { type: 'blending', linear: false }, { version });
   drawing.setLinearBlending(false);
-  expect(result.documentHash).toBe(legacyDocumentHash(drawing));
+  expect(result.documentHash).toBe(documentHash({
+    nodes: drawing.nodes, activeId: drawing.activeId, maskTarget: false,
+    linearBlending: false, features: drawing.features, version
+  }));
 });
 
 it('replays raw history-source against the captured history and discards the preview', async () => {
@@ -547,7 +550,7 @@ function legacyDocumentHash(drawing: ReturnType<typeof createDocument>) {
 async function replayLegacyPreview(
   drawing: ReturnType<typeof createDocument>, pixels: Uint8Array, command: PaintRuntimeCommand,
   options: { modal?: 'transform' | 'localUndo' | 'selection-outline'; select?: boolean; features?: PaintModules['features'];
-    observeDocument?: (document: ReturnType<typeof createDocument>) => void } = {}
+    version?: 1 | 2; observeDocument?: (document: ReturnType<typeof createDocument>) => void } = {}
 ) {
   vi.stubGlobal('OffscreenCanvas', class {});
   const storage = createMemoryStorage();
@@ -578,7 +581,7 @@ async function replayLegacyPreview(
 
   capture.stop();
   const tape = await capture.exportTape();
-  tape.header.engine = 1;
+  tape.header.engine = options.version ?? 1;
   return replayPaintIntents(tape, {
     ...legacyPreviewModules(preview), storage, features: options.features ?? [],
     document(init) {

@@ -5,7 +5,7 @@ import type { PaintEvent } from '../protocol';
 import type { HalfRounding } from '../layerStack';
 import { createIntentClock } from '../intentLog/clock';
 import { systemClock } from './context';
-import { createDebugService } from './debugService';
+import { createDebugService } from './middleware/probes';
 
 type Dependencies = Parameters<typeof createDebugService>[1];
 
@@ -43,7 +43,7 @@ it('expires the settlement deadline at 15 seconds on the injected clock', async 
   const service = createDebugService(
     { document: createDocument(), post, clock: time.clock } as unknown as Parameters<typeof createDebugService>[0],
     {
-      viewport: { renderer: { submitted: async () => {} }, debugFrame: { redraw: false } },
+      viewport: { renderer: { submitted: async () => {} }, frameFence: { redraw: false } },
       storage: { store: {} },
       isDrawing: () => false,
       observersIdle
@@ -75,6 +75,7 @@ async function inspect(viewport: { lost: boolean; renderer: { debugHalfRounding:
       shownLayers: () => [],
       isDrawing: () => false,
       isEditingSelection: () => false,
+      writes: { idle: async () => {}, track: () => {} },
       observersIdle: async () => undefined
     } as unknown as Dependencies
   );

@@ -2,9 +2,9 @@ import { errorMessage } from '@app-game/solid-gpu/errors';
 import {
   boundaryRefusal, interruptionPolicy, type EditInterrupt, type InterruptPolicy, type PreviewModal
 } from '../operations/modalPolicy';
-import { paintDebugEnabled } from '../paintDebugEnabled';
 import type { EditReceipt } from '../protocol';
 import type { createEditLifecycle } from './lifecycle';
+import type { MutationPolicy } from './mutationPolicy';
 
 /** An operation may own a preview until it completes or another command interrupts it. */
 export type EditTransaction = {
@@ -14,8 +14,6 @@ export type EditTransaction = {
   readonly requestId?: string;
   /** Captures the receipt at this boundary. Calling it again has no effect. */
   complete(status: EditReceipt['status'], dirtyLayers?: readonly string[], reason?: string, requestId?: string): void;
-  /** Attaches dev-only metadata merged into the published receipt when `paintDebugEnabled` is active. */
-  annotate?(fields: Partial<Pick<EditReceipt, 'stroke'>>): void;
   /** Releases the ID for a command that neither changed the document nor completed a transaction. */
   skip(): void;
 };
@@ -29,10 +27,10 @@ type Interaction = {
 };
 
 /** Owns the one active interaction and publishes completed receipts in operation order. */
-export function createEditTransactions({ revision, captureHash, lifecycle, onComplete, post }: {
+export function createEditTransactions({ revision, prepareReceipt, lifecycle, onComplete, post }: {
   revision: () => number;
-  /** Captures the current versions synchronously and optionally returns deferred hash work. */
-  captureHash?: () => (() => Promise<string>) | undefined;
+  /** Runs at settlement before another command can change the document. Returned work delays only receipt publication. */
+  prepareReceipt?: (receipt: EditReceipt, transaction: EditTransaction) => EditReceipt | Promise<EditReceipt> | undefined;
   lifecycle?: ReturnType<typeof createEditLifecycle>;
   /** Observes the completed transaction before ordered or hashed receipt publication. */
   onComplete?: (receipt: EditReceipt) => void;
@@ -42,7 +40,7 @@ export function createEditTransactions({ revision, captureHash, lifecycle, onCom
   let lastId = 0;
   let nextReceipt = 1;
   const ready = new Map<number, EditReceipt | null>();
-  const hashes = new Set<Promise<void>>();
+  const pendingReceipts = prepareReceipt && new Set<Promise<void>>();
   const openMilestones = new WeakMap<EditTransaction, NonNullable<ReturnType<NonNullable<typeof lifecycle>['start']>>>();
 
   return {
@@ -52,7 +50,7 @@ export function createEditTransactions({ revision, captureHash, lifecycle, onCom
     get lastOpId() {
       return lastId;
     },
-    /** Resumes captured IDs after the isolated replay has loaded its baseline drawing. */
+    /** Continues IDs and ordered publication after a restored operation watermark. */
     restoreWatermark(opId: number) {
       lastId = opId;
       nextReceipt = opId + 1;
@@ -70,13 +68,13 @@ export function createEditTransactions({ revision, captureHash, lifecycle, onCom
       return active?.transaction.kind === kind && (owner === undefined || active.owner === owner)
         ? active.transaction : undefined;
     },
-    /** Diagnostic fence for hashes already captured, even if an open interaction delays publication. */
-    whenHashed
+    /** Waits for receipt preparation even if an open interaction delays publication. */
+    whenReceiptsReady
   };
 
-  async function whenHashed() {
-    await Promise.all(hashes);
-    if (paintDebugEnabled && lastId - nextReceipt + 1 > ready.size + Number(active !== undefined)) {
+  async function whenReceiptsReady() {
+    await Promise.all(pendingReceipts ?? []);
+    if (lastId - nextReceipt + 1 > ready.size + Number(active !== undefined)) {
       let missing = nextReceipt;
       while (ready.has(missing) || missing === active?.transaction.opId) {
         missing++;
@@ -90,16 +88,8 @@ export function createEditTransactions({ revision, captureHash, lifecycle, onCom
     const opId = ++lastId;
     const milestones = lifecycle?.start(opId, kind, requestId);
     let settled = false;
-    let extra: Partial<Pick<EditReceipt, 'stroke'>> | undefined;
     const transaction: EditTransaction = {
       opId, kind, onInterrupt, requestId,
-      ...(paintDebugEnabled
-        ? {
-            annotate(fields: Partial<Pick<EditReceipt, 'stroke'>>) {
-              extra = { ...extra, ...fields };
-            }
-          }
-        : {}),
       complete(status, dirtyLayers = [], reason, completingRequestId = requestId) {
         if (settled) {
           return;
@@ -109,31 +99,32 @@ export function createEditTransactions({ revision, captureHash, lifecycle, onCom
         const receipt: EditReceipt = {
           opId, kind, status, revision: revision(), dirtyLayers,
           ...(reason === undefined ? {} : { reason }),
-          ...(completingRequestId === undefined ? {} : { requestId: completingRequestId }),
-          ...(paintDebugEnabled && extra ? extra : {})
+          ...(completingRequestId === undefined ? {} : { requestId: completingRequestId })
         };
         onComplete?.(receipt);
         milestones?.accept(receipt.revision, false);
         milestones?.settle(receipt);
-        let hash: (() => Promise<string>) | undefined;
+        let prepared: ReturnType<NonNullable<typeof prepareReceipt>>;
         try {
-          hash = captureHash?.();
+          prepared = prepareReceipt?.(receipt, transaction);
         } catch {
-          // Diagnostics can fail independently of the operation's already known outcome.
+          // Receipt preparation is independent of the operation's outcome.
         }
-        if (!hash) {
-          publish(opId, receipt);
+        if (!(prepared instanceof Promise)) {
+          publish(opId, prepared ?? receipt);
           return;
         }
 
-        const pending = Promise.resolve().then(hash).then(
-          (documentHash) => {
-            milestones?.hashed(documentHash);
-            publish(opId, { ...receipt, documentHash });
+        const pending = prepared.then(
+          (enriched) => {
+            if (enriched.documentHash !== undefined) {
+              milestones?.hashed(enriched.documentHash);
+            }
+            publish(opId, enriched);
           },
           () => publish(opId, receipt)
-        ).finally(() => hashes.delete(pending));
-        hashes.add(pending);
+        ).finally(() => pendingReceipts!.delete(pending));
+        pendingReceipts!.add(pending);
       },
       skip() {
         if (!settled) {
@@ -182,15 +173,15 @@ export function createEditTransactions({ revision, captureHash, lifecycle, onCom
     openMilestones.get(transaction)?.accept(revision(), true, requestId);
   }
 
-  /** Raw mutations in older tapes interrupt module previews using the original edit-preview rules. */
-  function interrupt(reason: EditInterrupt, owner?: string, requestId?: string, recordedMutation = false): void | Promise<void> {
+  /** Interrupts the active interaction, optionally using a caller-supplied modal for module edits. */
+  function interrupt(reason: EditInterrupt, owner?: string, requestId?: string, editModal?: MutationPolicy['editModal']): void | Promise<void> {
     const session = active;
     if (!session || (owner !== undefined && owner === session.owner)) {
       return;
     }
 
     const { transaction } = session;
-    const modal = recordedMutation && transaction.kind === 'edit' ? 'editPreview' : activeModal(session);
+    const modal = (transaction.kind === 'edit' ? editModal : undefined) ?? activeModal(session);
     const policy = interruptionPolicy(modal, reason, transaction.onInterrupt);
     if (policy === undefined) {
       return;

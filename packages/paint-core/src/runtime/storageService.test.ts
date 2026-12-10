@@ -279,7 +279,6 @@ async function start(options: { isDrawing?: () => boolean; clock?: typeof system
       status,
       scheduleDraw: vi.fn(),
       notifyChanged: vi.fn(),
-      debugEnabled: () => false
     })
   }));
   const opened = await storage.open({});

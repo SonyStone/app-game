@@ -6,17 +6,15 @@ import type { DocumentHistory } from '../document';
 import { canonicalJson } from '../documentFeatures';
 import { readPaintFile } from '../paintFile';
 import { canRecordOperation } from '../operations/documentOperations';
-import { createPaintRuntime } from '../paintRuntime';
+import { createPaintKernel } from '../runtime/paintKernel';
+import { createDiagnosticMiddleware } from '../runtime/middleware/diagnostics';
+import type { IntentReplayHooks } from '../runtime/middleware/replayIntents';
 import { encodePaintInput, type PaintConnectionCommand, type PaintConnectionEvent, type PaintRuntimeCommand } from '../protocol';
 import { validInput, validRecordedMutation } from '../protocol/validate';
 import { toBase64, type EngineHandoff } from '../storage';
-import type { RuntimeContext } from '../runtime/context';
-import type { createSelectionService } from '../runtime/selectionService';
-import type { createStrokeService } from '../runtime/strokeService';
-import type { createViewportService } from '../runtime/viewportService';
-import { recordedStrokePlan, type StrokeExecutionPlan } from '../runtime/strokeExecutionPlan';
+import { recordedStrokePlan } from '../runtime/strokeExecutionPlan';
 import { encodeStrokePlan, isIntentProbe } from './capture';
-import { createIntentClock } from './clock';
+import { createIntentClock, waitForIntentWork } from './clock';
 import { createIntentDecoder, createIntentEncoder, parseIntentTape, type IntentEntry, type PaintIntentTape } from './tape';
 import type { Result } from '../asyncResult';
 
@@ -32,33 +30,8 @@ export type PaintIntentReplay = {
   inputs: number;
 };
 
-/** The ordered runtime queue waits for these fences while a tape is driving it. */
-export type IntentReplayHooks = {
-  signal: AbortSignal;
-  engineVersion: PaintIntentTape['header']['engine'];
-  /** Earlier engine-2 recordings allowed feature writes during contact. */
-  featureInterruptsStroke?: true;
-  baseline: {
-    lastOpId?: number;
-    revisions?: PaintIntentTape['header']['revisions'];
-    camera: PaintIntentTape['header']['view']['camera'];
-    controls?: {
-      viewport: ReturnType<ReturnType<typeof createViewportService>['intentControls']>;
-      selection: ReturnType<ReturnType<typeof createSelectionService>['intentControls']>;
-      stroke: ReturnType<ReturnType<typeof createStrokeService>['intentControls']>;
-    };
-  };
-  strokeInputs: (seq: number) => { seed?: number; lod?: number };
-  verifyStroke: (seq: number, plan: StrokeExecutionPlan) => Promise<void>;
-  allocateId: () => string;
-  progress: (draw: boolean) => boolean;
-  queuedView: (seq: number) => boolean;
-  beforeDispatch: (seq: number) => Promise<void> | undefined;
-  /** Reports a raw command failure even when no replay probe is listening for runtime events. */
-  recordedMutationFailed: (seq: number, type: PaintRuntimeCommand['type'], cause: unknown) => void;
-  afterDispatch: (seq: number) => void;
-  idle: NonNullable<RuntimeContext['strokeIdle']>;
-};
+export { waitForIntentWork } from './clock';
+export type { IntentReplayHooks } from '../runtime/middleware/replayIntents';
 
 /** Replays in an isolated runtime using the host's renderer recipe and an in-memory drawing store. */
 export async function replayPaintIntents(
@@ -131,101 +104,99 @@ export async function replayPaintIntents(
   let mismatch: Error | undefined;
   let eventListener: ((event: PaintConnectionEvent) => void) | undefined;
   const memory = createMemoryStorage();
-  const runtime = createPaintRuntime({ postEnvelope: ({ payload }) => receiveEvent(payload) }, () => {}, {
+  const replay: IntentReplayHooks = {
+    signal,
+    engineVersion: header.engine,
+    featureInterruptsStroke: header.featureInterruptsStroke,
+    baseline: { camera: header.view.camera, controls, lastOpId: ingress.lastOpId, revisions: header.revisions },
+    strokeInputs(seq) {
+      const expected = strokes.get(seq);
+      return { seed: expected?.seed, lod: expected?.brushLod };
+    },
+    async verifyStroke(seq, plan) {
+      const expected = strokes.get(seq);
+      try {
+        const actual = await encodeStrokePlan(recordedStrokePlan(plan), planEncoder);
+        if (!expected || canonicalJson(actual) !== canonicalJson(expected)) {
+          throw new Error('the resolved execution differs from the recorded plan');
+        }
+        strokes.delete(seq);
+      } catch (error) {
+        mismatch ??= new Error(`Paint replay stroke plan drift at input ${seq}: ${String(error)}.`, { cause: error });
+        throw mismatch;
+      }
+    },
+    progress(draw) {
+      if (!header.progress) {
+        return draw;
+      }
+      const decision = header.progress[nextProgress++];
+      if (decision === undefined) {
+        mismatch ??= new Error('Paint replay made an unexpected stroke progress decision.');
+        throw mismatch;
+      }
+      return decision;
+    },
+    idle: {
+      setTimeout(run) {
+        const id = ++nextIdle;
+        const timer = idleTimers.get(id) ?? makeIdleTimer();
+        idleTimers.set(id, timer);
+        timer.resolve(run);
+        return id;
+      },
+      clearTimeout(id) {
+        if (typeof id === 'number') {
+          idleTimers.delete(id);
+        }
+      },
+      elapsed() {
+        const value = header.idleElapsedMs[nextIdleElapsed++];
+        if (value === undefined) {
+          mismatch ??= new Error('Paint replay ran an unexpected stroke idle tick.');
+          throw mismatch;
+        }
+        return value;
+      }
+    },
+    allocateId() {
+      const id = header.ids[nextId++];
+      if (id === undefined) {
+        mismatch ??= new Error('Paint replay allocated an unexpected layer or mask ID.');
+        throw mismatch;
+      }
+      return id;
+    },
+    queuedView: (seq) => fences.has(seq),
+    beforeDispatch(seq) {
+      const fence = fences.get(seq);
+      if (fence) {
+        fence.arrived.resolve();
+        return fence.permit.promise;
+      }
+      if (seq > ingress.seq && seq <= finalSeq) {
+        mismatch ??= new Error(`Paint replay dispatched input ${seq} outside its recorded batch.`);
+        throw mismatch;
+      }
+    },
+    afterDispatch(seq) {
+      if (strokes.has(seq)) {
+        mismatch ??= new Error(`Paint replay stroke plan drift at input ${seq}: the renderer did not compile the plan.`);
+      }
+      fences.get(seq)?.complete.resolve();
+    },
+    recordedMutationFailed(seq, type, cause) {
+      mismatch ??= new Error(`Paint replay could not reproduce raw ${type} at input ${seq}: ${errorMessage(cause)}`, { cause });
+    }
+  };
+  const runtime = createPaintKernel({ postEnvelope: ({ payload }) => receiveEvent(payload) }, () => {}, {
     ...modules,
     // Observer output is external to the drawing. Preserve command admission, without waiting for UI thumbnails.
     observers: modules.observers?.map(({ id }) => ({ id, open: () => ({ receive() {}, changed() {}, dispose() {} }) })),
     async storage(name) {
       return replayStorage(await memory(name), baseline, header.restored, history);
     }
-  }, {
-    clock: timeline.clock,
-    intentReplay: {
-      signal,
-      engineVersion: header.engine,
-      featureInterruptsStroke: header.featureInterruptsStroke,
-      baseline: { camera: header.view.camera, controls, lastOpId: ingress.lastOpId, revisions: header.revisions },
-      strokeInputs(seq) {
-        const expected = strokes.get(seq);
-        return { seed: expected?.seed, lod: expected?.brushLod };
-      },
-      async verifyStroke(seq, plan) {
-        const expected = strokes.get(seq);
-        try {
-          const actual = await encodeStrokePlan(recordedStrokePlan(plan), planEncoder);
-          if (!expected || canonicalJson(actual) !== canonicalJson(expected)) {
-            throw new Error('the resolved execution differs from the recorded plan');
-          }
-          strokes.delete(seq);
-        } catch (error) {
-          mismatch ??= new Error(`Paint replay stroke plan drift at input ${seq}: ${String(error)}.`, { cause: error });
-          throw mismatch;
-        }
-      },
-      progress(draw) {
-        if (!header.progress) {
-          return draw;
-        }
-        const decision = header.progress[nextProgress++];
-        if (decision === undefined) {
-          mismatch ??= new Error('Paint replay made an unexpected stroke progress decision.');
-          throw mismatch;
-        }
-        return decision;
-      },
-      idle: {
-        setTimeout(run) {
-          const id = ++nextIdle;
-          const timer = idleTimers.get(id) ?? makeIdleTimer();
-          idleTimers.set(id, timer);
-          timer.resolve(run);
-          return id;
-        },
-        clearTimeout(id) {
-          if (typeof id === 'number') {
-            idleTimers.delete(id);
-          }
-        },
-        elapsed() {
-          const value = header.idleElapsedMs[nextIdleElapsed++];
-          if (value === undefined) {
-            mismatch ??= new Error('Paint replay ran an unexpected stroke idle tick.');
-            throw mismatch;
-          }
-          return value;
-        }
-      },
-      allocateId() {
-        const id = header.ids[nextId++];
-        if (id === undefined) {
-          mismatch ??= new Error('Paint replay allocated an unexpected layer or mask ID.');
-          throw mismatch;
-        }
-        return id;
-      },
-      queuedView: (seq) => fences.has(seq),
-      beforeDispatch(seq) {
-        const fence = fences.get(seq);
-        if (fence) {
-          fence.arrived.resolve();
-          return fence.permit.promise;
-        }
-        if (seq > ingress.seq && seq <= finalSeq) {
-          mismatch ??= new Error(`Paint replay dispatched input ${seq} outside its recorded batch.`);
-          throw mismatch;
-        }
-      },
-      afterDispatch(seq) {
-        if (strokes.has(seq)) {
-          mismatch ??= new Error(`Paint replay stroke plan drift at input ${seq}: the renderer did not compile the plan.`);
-        }
-        fences.get(seq)?.complete.resolve();
-      },
-      recordedMutationFailed(seq, type, cause) {
-        mismatch ??= new Error(`Paint replay could not reproduce raw ${type} at input ${seq}: ${errorMessage(cause)}`, { cause });
-      }
-    }
-  });
+  }, { clock: timeline.clock }, createDiagnosticMiddleware({ clock: timeline.clock, wire: true, replay }));
 
   try {
     await exchange({
@@ -240,7 +211,7 @@ export async function replayPaintIntents(
       switch (entry.kind) {
         case 'input':
           if (entry.legacy) {
-            runtime.receiveRecordedMutation(entry.message, ingress.generation, entry.seq);
+            runtime.receiveValidated(entry.message, ingress.generation, entry.seq);
           } else {
             send(entry.message, entry.seq);
           }
@@ -372,26 +343,6 @@ export async function replayPaintIntents(
       throw result.error;
     }
     return result.value;
-  }
-}
-
-/** Shares replay's cancellation and deadline with async work, including runtime debug reads. */
-export async function waitForIntentWork<Value>(work: Value | PromiseLike<Value>, signal: AbortSignal): Promise<Value> {
-  let cancel: (() => void) | undefined;
-  try {
-    const aborted = new Promise<never>((_resolve, reject) => {
-      cancel = () => reject(signal.reason);
-      if (signal.aborted) {
-        cancel();
-      } else {
-        signal.addEventListener('abort', cancel, { once: true });
-      }
-    });
-    return await Promise.race([aborted, work]);
-  } finally {
-    if (cancel) {
-      signal.removeEventListener('abort', cancel);
-    }
   }
 }
 
