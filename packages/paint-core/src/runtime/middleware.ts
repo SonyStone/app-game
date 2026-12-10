@@ -1,15 +1,12 @@
 import type { PaintModules } from '../composition/contracts';
+import type { Camera } from '../camera';
 import type { PaintConnectionEvent, PaintRuntimeCommand } from '../protocol';
-import type { snapshotDocument } from '../storage';
 import type { TileData } from '../tilePixels';
-import type { RuntimeContext } from './context';
-import type { createEditService } from './editService';
 import type { MutationPolicy } from './mutationPolicy';
-import type { createSelectionService } from './selectionService';
-import type { createStorageService } from './storageService';
-import type { createStrokeService, StrokeHooks } from './strokeService';
+import type { RuntimeState, SelectionState, StrokeState, ViewState } from './runtimeState';
+import type { StrokeHooks } from './strokeService';
 import type { createEditTransactions } from './transactions';
-import type { createViewportService, ViewportHooks } from './viewportService';
+import type { ViewportHooks } from './viewportService';
 
 /** Normalized input at ingress or dispatch. Dispatch may carry a batch formed from several inputs. */
 export type RuntimeInput = {
@@ -22,33 +19,21 @@ export type RuntimeInput = {
 
 /** State to restore while opening a runtime, before it accepts its first edit. */
 export type RuntimeInitialState = {
-  camera: ReturnType<RuntimeMiddlewareHost['snapshot']>['camera'];
+  camera: Camera;
   controls?: {
-    viewport: ReturnType<RuntimeMiddlewareHost['viewport']['snapshotControls']>;
-    selection: ReturnType<RuntimeMiddlewareHost['selection']['snapshotControls']>;
-    stroke: ReturnType<RuntimeMiddlewareHost['stroke']['snapshotControls']> & {
+    viewport: Pick<ViewState, 'pixelView' | 'maskOverlay' | 'maskPaint'>;
+    selection: Pick<SelectionState, 'selection' | 'clipboard' | 'selectionPreview' | 'selectionAnimate'>;
+    stroke: Pick<StrokeState, 'liveTail' | 'adaptiveQuality'> & {
       resources: Parameters<ReturnType<PaintModules['resources']>['put']>[0][];
     };
   };
-  revisions?: Parameters<RuntimeContext['document']['restoreRevisions']>[0];
+  revisions?: Parameters<RuntimeState['document']['restoreRevisions']>[0];
   lastOpId?: number;
-};
-
-/** Runtime capabilities available after the services are composed and before any input is admitted. */
-export type RuntimeMiddlewareHost = {
-  context: RuntimeContext;
-  viewport: ReturnType<typeof createViewportService>;
-  storage: ReturnType<typeof createStorageService>;
-  stroke: ReturnType<typeof createStrokeService>;
-  selection: ReturnType<typeof createSelectionService>;
-  shownLayers: ReturnType<typeof createEditService>['shownLayers'];
-  observersIdle: () => Promise<unknown>;
-  snapshot: () => ReturnType<typeof snapshotDocument>;
 };
 
 /** Wraps the kernel at admission, ordered dispatch and event publication. All hooks are optional. */
 export type PaintRuntimeMiddleware = {
-  connect?: (host: RuntimeMiddlewareHost) => void;
+  connect?: (runtime: RuntimeState) => void;
   /** Runs before controls apply or strokes batch. A fence can retain the continuation to resume admission later. */
   admit?: (input: RuntimeInput, next: () => void) => void;
   /** Runs in the command queue. Awaiting the continuation fences completion of that dispatch. */
@@ -77,7 +62,8 @@ export type PaintRuntimeMiddleware = {
   interruptOnFeature?: false;
   stroke?: StrokeHooks;
   viewport?: ViewportHooks;
-  onWriteStarted?: Parameters<typeof createStorageService>[1]['onWriteStarted'];
+  /** Observes background writes that may outlive their initiating queue task. */
+  onWriteStarted?: (pending: Promise<void>) => void;
   prepareReceipt?: Parameters<typeof createEditTransactions>[0]['prepareReceipt'];
   /** Tile versions pinned by in-flight middleware work. */
   pinnedTiles?: () => Iterable<TileData>;

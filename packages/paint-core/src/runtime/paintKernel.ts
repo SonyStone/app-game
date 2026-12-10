@@ -1,6 +1,6 @@
 import { errorMessage } from '@app-game/solid-gpu/errors';
 import { attempt, createTaskQueue, unwrapResult } from '../asyncResult';
-import { validatePaintModules, type DocumentObserver, type PaintModules } from '../composition/contracts';
+import { validatePaintModules, type PaintModules } from '../composition/contracts';
 import { restoreFeatureData } from '../composition/documentFeature';
 import {
   documentOperationDefinition, documentOperationSchema, documentOperations, settleOperationChange, settleOperationFailure,
@@ -14,22 +14,25 @@ import {
 } from '../protocol';
 import { inputGeneration } from '../protocol/envelope';
 import { filterPaintSamples } from '../protocol/validate';
-import { emptySelection } from '../selectionMask';
-import { snapshotDocument, type EngineHandoff, type restoreDocument } from '../storage';
-import { createFailureReporter, systemClock, type Command, type RuntimeClock, type RuntimeContext } from './context';
-import { createEditService } from './editService';
-import { createIoService } from './ioService';
-import { createLiveService } from './liveService';
+import type { EngineHandoff } from '../storage';
+import { createFailureReporter, systemClock, type Command, type RuntimeClock } from './context';
+import * as edit from './editService';
+import * as io from './ioService';
+import * as live from './liveService';
 import { createEditLifecycle } from './lifecycle';
 import { dirtyDocumentLayers } from './receiptDocument';
-import { createSelectionService } from './selectionService';
-import { createStorageService } from './storageService';
-import { createStrokeService } from './strokeService';
-import { createEditTransactions, type EditTransaction } from './transactions';
-import { createViewportService } from './viewportService';
+import * as selection from './selectionService';
+import * as storage from './storageService';
+import * as stroke from './strokeService';
+import { createEditTransactions } from './transactions';
+import * as viewport from './viewportService';
 import type { PaintRuntimeMiddleware, RuntimeInput } from './middleware';
 import type { MutationPolicy } from './mutationPolicy';
 import { applyFeatureCommand } from './featureCommand';
+import { batchCommand, claimCommand } from './commandBatch';
+import { publishCommit, replaceDocument } from './drawingState';
+import type { PhaseWork, SerialWork } from './phaseWork';
+import { createRuntimeTables, type RuntimeState } from './runtimeState';
 
 /** Optional host dependencies for an ordered drawing runtime. */
 export type PaintRuntimeOptions = {
@@ -55,28 +58,20 @@ export function createPaintKernel(
   middleware?: PaintRuntimeMiddleware
 ) {
   validatePaintModules(modules);
-  /** The queue runs one correlated command at a time, possibly interrupting an unrelated stroke or preview. */
-  let activeOperation: { requestId: string; committed: boolean } | undefined;
   const allocateId = middleware?.allocateId ?? (() => crypto.randomUUID());
   const document = modules.document({ allocateId, features: restoreFeatureData(modules.features) });
   const cache = modules.resources();
   const resources = middleware?.wrapResources?.(cache) ?? cache;
   const initialState = middleware?.initialState;
-  const observers = new Map<string, ReturnType<DocumentObserver['open']>>();
+  const tables = createRuntimeTables(++nextRuntimeGeneration, document, clock);
+  const { admission, frame, observers, view } = tables;
   const queue = createTaskQueue();
   const lifetime = { active: true };
   const failure = createFailureReporter(post);
   const reportCommandFailure = createFailureReporter(write);
-  let generation = ++nextRuntimeGeneration;
-  let inputSeq = 0;
-  /** Set by `terminate`; in-process sends after it are ignored so nothing reaches a runtime being torn down. */
-  let terminating = false;
-  let outputSeq = 0;
-  let dispatchSeq = 1;
-  const stopTimers: (() => void)[] = [];
   const lifecycle = createEditLifecycle({
-    identity: () => ({ generation, ingressSeq: dispatchSeq }),
-    enabled: () => typeof output !== 'function' || onMilestone !== undefined,
+    admission,
+    enabled: typeof output !== 'function' || onMilestone !== undefined,
     detailed: () => onMilestone !== undefined || middleware?.detailedMilestones?.() === true,
     post(lifecycle) {
       onMilestone?.(lifecycle);
@@ -90,127 +85,80 @@ export function createPaintKernel(
     prepareReceipt: middleware?.prepareReceipt,
     lifecycle,
     onComplete(receipt) {
+      const { activeOperation } = runtime.edit;
       if (activeOperation && receipt.status === 'committed' && receipt.requestId === activeOperation.requestId) {
         activeOperation.committed = true;
       }
     },
     post: (receipt) => post({ type: 'receipt', receipt })
   });
-  const context: RuntimeContext = {
-    document, modules, transactions, post, enqueue, background, failure, lifetime, clock, allocateId,
-    onCleanup: (cleanup) => { stopTimers.push(cleanup); }
+  const runtime: RuntimeState = {
+    ...tables, document, modules, transactions, post, enqueue, background, failure, lifetime, clock, allocateId,
+    resources, middleware
   };
 
-  // The services share a lifetime. Deferred callbacks read their peers after composition completes.
-  const viewport = createViewportService(context, {
-    getStore: () => storage.store,
-    requireStore: () => storage.requireStore(),
-    writeInitialCheckpoint: () => storage.writeInitialCheckpoint(),
-    viewChanged: () => storage.viewChanged(),
-    isSaved: () => storage.saved,
-    saveState: () => storage.saveState(),
-    reportedFeatures,
-    isDrawing: () => stroke.drawing,
-    stopIdle: () => stroke.stopIdle(),
-    getPaintProgress: () => stroke.paintProgress,
-    frameTiming: (renderMs) => stroke.frameTiming(renderMs),
-    didPresent: () => stroke.didPresent(),
-    animateSelection: (renderer, lost) => selection.framePresented(renderer, lost),
-    attachSelection: (renderer) => selection.attach(renderer),
-    attachEdit: (renderer) => edit.attach(renderer),
-    dropStalePreview: () => edit.dropStalePreview(),
-    shownLayers: () => edit.shownLayers(),
-    hooks: middleware?.viewport
-  });
-  const storage = createStorageService(context, {
-    openStorage: (name) => modules.storage(name),
-    camera: () => viewport.camera,
-    snapshot,
-    renderer: () => viewport.renderer,
-    isDrawing: () => stroke.drawing,
-    isEditingSelection: () => selection.editing,
-    *extraLiveTiles() {
-      yield* edit.stagedTiles();
-      yield* selection.clipboardTiles();
-      if (middleware?.pinnedTiles) {
-        yield* middleware.pinnedTiles();
-      }
-    },
-    replaceDrawing,
-    status: viewport.status,
-    scheduleDraw: viewport.scheduleDraw,
-    notifyChanged() {
-      for (const observer of observers.values()) {
-        observer.changed();
-      }
-    },
-    onWriteStarted: middleware?.onWriteStarted
-  });
-  const selection = createSelectionService(context, { viewport, storage });
-  const edit = createEditService(context, {
-    viewport,
-    storage,
-    selection: () => selection.mask,
-    changeSelection: selection.changeSelection
-  });
-  const stroke = createStrokeService(context, {
-    viewport, storage, selection: () => selection.mask, resources, hooks: middleware?.stroke
-  });
-  const io = createIoService(context, { viewport, storage, edit, snapshot, replaceDrawing });
-  const live = createLiveService(context, { viewport, storage });
-
-  const queued = {
-    init,
-    'mask-paint': viewport.setMaskPaint,
-    'debug-probe': undefined,
-    receipts: undefined,
+  const inputCommands = {
     'brush-resources': stroke.brushResources,
     'brush-command': stroke.brushCommand,
-    feature: async (command, policy) => { await changeFeature(command, undefined, policy); },
-    'history-source': (command, policy) => edit.setHistorySource(command, undefined, policy),
-    debug: viewport.setDebug,
-    'adaptive-quality': stroke.setAdaptiveQuality,
-    blending: (command, policy) => edit.setBlending(command, undefined, policy),
-    'pixel-view': viewport.setPixelView,
+    'adaptive-quality': (runtime, command) => {
+      runtime.stroke.adaptiveQuality = command.enabled;
+    },
     'live-tail': stroke.setLiveTail,
-    view: viewport.view,
     begin: stroke.begin,
     samples: stroke.samples,
-    'replace-stroke': stroke.replace,
+    'replace-stroke': stroke.replace
+  } satisfies PhaseHandlers<'brush-resources' | 'brush-command' | 'adaptive-quality' | 'live-tail' | 'begin' | 'samples' | 'replace-stroke'>;
+
+  const editCommands = {
     end: () => transactions.interrupt('end'),
     cancel: () => transactions.interrupt('cancel'),
+    feature: async (_runtime, command, policy) => { await changeFeature(command, undefined, policy); },
+    'history-source': (runtime, command, policy) => edit.setHistorySource(runtime, command, undefined, policy),
+    blending: (runtime, command, policy) => edit.setBlending(runtime, command, undefined, policy),
     undo: undoRedo,
     redo: undoRedo,
-    layer: async (command, policy) => { await edit.changeLayer(command, undefined, policy); },
-    operation: operate,
-    selection: (command, policy) => selection.edit(command, undefined, policy),
+    layer: async (runtime, command, policy) => { await edit.changeLayer(runtime, command, undefined, policy); },
+    operation: (_runtime, command) => operate(command),
+    selection: (runtime, command, policy) => selection.edit(runtime, command, undefined, policy),
+    'live-apply': live.apply,
+    edit: edit.edit,
+    import: (runtime, command, policy) => io.open(runtime, command, policy?.throwImportFailure)
+  } satisfies PhaseHandlers<'end' | 'cancel' | 'feature' | 'history-source' | 'blending' | 'undo' | 'redo' | 'layer' |
+    'operation' | 'selection' | 'live-apply' | 'edit' | 'import'>;
+
+  const renderCommands = {
+    init: (_runtime, command) => init(command),
+    'mask-paint': viewport.setMaskPaint,
+    debug: viewport.setDebug,
+    'pixel-view': viewport.setPixelView,
+    view: viewport.view,
+    'pick-color': viewport.pickColor,
+    png: io.png,
+    recover: viewport.recover
+  } satisfies PhaseHandlers<'init' | 'mask-paint' | 'debug' | 'pixel-view' | 'view' | 'pick-color' | 'png' | 'recover'>;
+
+  const persistCommands = {
     checkpoint: storage.checkpoint,
     save: storage.saveCommand,
     download: io.download,
     'live-list': live.list,
     'live-read': live.read,
-    'live-apply': live.apply,
-    'pick-color': viewport.pickColor,
-    png: io.png,
     psd: io.psd,
-    edit: edit.edit,
-    import: (command, policy) => io.open(command, policy?.throwImportFailure),
-    folder: async (command) => { await storage.folder(command); },
-    recover: viewport.recover,
-    dispose: disposeRuntime
-  } satisfies QueuedHandlers;
+    folder: async (runtime, command) => { await storage.folder(runtime, command); },
+    dispose: (_runtime, command) => disposeRuntime(command)
+  } satisfies PhaseHandlers<'checkpoint' | 'save' | 'download' | 'live-list' | 'live-read' | 'psd' | 'folder' | 'dispose'>;
+
+  const queued = { ...inputCommands, ...editCommands, ...renderCommands, ...persistCommands } satisfies QueuedHandlers;
 
   try {
-    middleware?.connect?.({
-      context, viewport, storage, stroke, selection, snapshot, shownLayers: edit.shownLayers,
-      observersIdle: () => Promise.all([...observers.values()].map((observer) => observer.whenIdle?.()))
-    });
+    middleware?.connect?.(runtime);
     for (const observer of modules.observers ?? []) {
       observers.set(observer.id, observer.open({
         clock,
         document,
-        storage: () => storage.requireStore(),
-        idle: () => lifetime.active && !!storage.store && !stroke.drawing && !storage.importing && !selection.editing && !viewport.warming,
+        storage: () => storage.requireStore(runtime),
+        idle: () => lifetime.active && !!runtime.save.tileStore && !runtime.stroke.strokeSession && !runtime.save.importing &&
+          !runtime.selection.editingSelection && clock.now() >= frame.warmUntil,
         post,
         onError: (error) => failure(error, false, undefined, true)
       }));
@@ -224,7 +172,7 @@ export function createPaintKernel(
     throw error;
   }
 
-  return { send, receive, receiveValidated, setTarget: viewport.setTarget, terminate };
+  return { send, receive, receiveValidated, setTarget: viewport.setTarget.bind(undefined, runtime), terminate };
 
   /** Reads the transport's first init before accepting more messages, including queued input during startup. */
   function receive(value: unknown) {
@@ -240,7 +188,7 @@ export function createPaintKernel(
     if (!decoded) {
       const sender = inputGeneration(value);
       // A stale client's malformed message is dropped like its valid ones, not fatal to the current connection.
-      if (inputSeq > 0 && sender !== undefined && sender !== generation) {
+      if (admission.inputSeq > 0 && sender !== undefined && sender !== admission.generation) {
         if (middleware?.traceIngress?.()) {
           post({ type: 'ingress-warning', reason: 'wrong-generation', generation: sender, seq: 0 });
         }
@@ -265,16 +213,16 @@ export function createPaintKernel(
       return;
     }
 
-    if (inputSeq === 0) {
+    if (admission.inputSeq === 0) {
       if (command.type !== 'init') {
         rejectInput('The Paint connection must start with a supported init message.', sender);
         return;
       }
-      generation = sender;
+      admission.generation = sender;
     } else {
       const reason = command.type === 'init' ? 'second-init'
-        : sender !== generation ? 'wrong-generation'
-        : seq <= inputSeq ? 'out-of-order'
+        : sender !== admission.generation ? 'wrong-generation'
+        : seq <= admission.inputSeq ? 'out-of-order'
         : undefined;
       if (reason) {
         if (middleware?.traceIngress?.()) {
@@ -284,14 +232,14 @@ export function createPaintKernel(
       }
     }
 
-    inputSeq = seq;
+    admission.inputSeq = seq;
     const normalized = filterPaintSamples(command, reportDiscardedSamples);
-    onAdmission?.({ generation, seq, message: normalized });
+    onAdmission?.({ generation: admission.generation, seq, message: normalized });
     dispatchInput(normalized, seq, validated);
   }
 
   function rejectInput(message: string, sender: number | undefined) {
-    if (inputSeq > 0) {
+    if (admission.inputSeq > 0) {
       failure(new Error(message), false, undefined, true);
       return;
     }
@@ -309,17 +257,17 @@ export function createPaintKernel(
       throw new Error('Use receive() for a versioned Paint connection.');
     }
 
-    if (terminating) {
+    if (admission.terminating) {
       return;
     }
 
-    inputSeq++;
-    dispatchInput(filterPaintSamples(command, reportDiscardedSamples), inputSeq);
+    admission.inputSeq++;
+    dispatchInput(filterPaintSamples(command, reportDiscardedSamples), admission.inputSeq);
   }
 
   function reportDiscardedSamples(discarded: number) {
     if (middleware?.traceIngress?.()) {
-      const warning: IngressWarning = { type: 'ingress-warning', reason: 'invalid-samples', generation, seq: inputSeq, discarded };
+      const warning: IngressWarning = { type: 'ingress-warning', reason: 'invalid-samples', generation: admission.generation, seq: admission.inputSeq, discarded };
       post(warning);
     }
   }
@@ -334,7 +282,7 @@ export function createPaintKernel(
     }
 
     if (middleware?.admit) {
-      return middleware.admit({ command, generation, seq, validated }, applyInput);
+      return middleware.admit({ command, generation: admission.generation, seq, validated }, applyInput);
     }
     applyInput();
 
@@ -346,46 +294,44 @@ export function createPaintKernel(
       switch (command.type) {
         case 'init':
           // Main-thread startup may deliver init and the first immediate controls in the same turn.
-          viewport.initialize(command);
+          viewport.initialize(runtime, command);
           break;
-        case 'selection-view': return selection.setView(command);
-        case 'warm': return viewport.warmGpu();
-        case 'mask-overlay': return viewport.setMaskOverlay(command);
-        case 'watch-regions': return viewport.watchRegions(command);
-        case 'diagnostics': return viewport.setDiagnostics(command);
-        case 'telemetry': return viewport.setTelemetry(command);
+        case 'selection-view': return selection.setView(runtime, command);
+        case 'warm': return viewport.warmGpu(runtime);
+        case 'mask-overlay': return viewport.setMaskOverlay(runtime, command);
+        case 'watch-regions': return viewport.watchRegions(runtime, command);
+        case 'diagnostics': return viewport.setDiagnostics(runtime, command);
+        case 'telemetry': return viewport.setTelemetry(runtime, command);
         case 'view': {
           const queueView = middleware?.queueView?.(seq);
           if (queueView === false) {
-            return viewport.view(command);
+            return viewport.view(runtime, command);
           }
-          if (queueView === undefined && viewport.immediateView(command)) {
+          if (queueView === undefined && viewport.immediateView(runtime, command)) {
             return;
           }
           break;
         }
       }
 
-      const batch = stroke.batch(command);
+      const batch = batchCommand(runtime, command);
       if (batch) {
-        enqueue(() => {
-          dispatchSeq = seq;
-          if (middleware?.dispatch) {
-            const input: RuntimeInput = { command: batch, generation, seq, validated };
-            return middleware.dispatch(input, (policy) => dispatch(batch, policy));
-          }
-          return dispatch(batch);
-        });
+        enqueue({ kind: 'command', batch: { command: batch, generation: admission.generation, seq, validated } });
       }
     }
   }
 
   function dispatch(command: PaintRuntimeCommand, policy?: MutationPolicy) {
+    if (command.type === 'debug-probe' || command.type === 'receipts') {
+      return;
+    }
+
     if (Object.hasOwn(queued, command.type)) {
       // QueuedHandlers checks the discriminant-to-payload pairing at the table declaration.
       const handle = queued[command.type as keyof QueuedHandlers] as
-        ((command: PaintRuntimeCommand, policy?: MutationPolicy) => void | Promise<void>) | undefined;
-      return handle?.(command, policy);
+        (runtime: RuntimeState, command: PaintRuntimeCommand, policy?: MutationPolicy) => void | Promise<void>;
+      claimCommand(runtime, command);
+      return handle(runtime, command, policy);
     }
 
     const observer = observers.get(command.type);
@@ -396,18 +342,18 @@ export function createPaintKernel(
     observer.receive(command as ObserverCommand);
   }
 
-  async function undoRedo(command: Command<'undo' | 'redo'>, policy?: MutationPolicy) {
+  async function undoRedo(_runtime: RuntimeState, command: Command<'undo' | 'redo'>, policy?: MutationPolicy) {
     if (policy?.directHistory) {
-      await edit.changeHistory(command.type, undefined, policy);
+      await edit.changeHistory(runtime, command.type, undefined, policy);
     } else {
-      await edit.undoRedo(command);
+      await edit.undoRedo(runtime, command);
     }
   }
 
   /** Runs a validated document operation and replies after state publication. */
   async function operate({ operation: input, requestId }: Command<'operation'>) {
     const execution = { requestId, committed: false };
-    activeOperation = execution;
+    runtime.edit.activeOperation = execution;
     function reply(value: OperationSettlement) {
       post({ type: 'operated', requestId, result: { ok: true, value } });
     }
@@ -420,7 +366,7 @@ export function createPaintKernel(
         throw cause;
       }
     } finally {
-      activeOperation = undefined;
+      runtime.edit.activeOperation = undefined;
     }
 
     async function run(): Promise<OperationSettlement> {
@@ -442,51 +388,51 @@ export function createPaintKernel(
 
       switch (operation.id) {
         case documentOperations.undo.id:
-          return edit.changeHistory('undo', requestId);
+          return edit.changeHistory(runtime, 'undo', requestId);
         case documentOperations.redo.id:
-          return edit.changeHistory('redo', requestId);
+          return edit.changeHistory(runtime, 'redo', requestId);
         case documentOperations.layer.id:
-          return edit.changeLayer({ type: 'layer', action: operation.params }, requestId);
+          return edit.changeLayer(runtime, { type: 'layer', action: operation.params }, requestId);
         case documentOperations.opacity.id: {
           const { id, opacity } = operation.params;
-          return edit.changeLayer({ type: 'layer', action: { type: 'update', id, patch: { opacity } } }, requestId);
+          return edit.changeLayer(runtime, { type: 'layer', action: { type: 'update', id, patch: { opacity } } }, requestId);
         }
         case documentOperations.maskOverlay.id:
-          viewport.setMaskOverlay({ type: 'mask-overlay', ...operation.params });
+          viewport.setMaskOverlay(runtime, { type: 'mask-overlay', ...operation.params });
           return { status: 'committed' };
         case documentOperations.maskPaint.id:
-          viewport.setMaskPaint({ type: 'mask-paint', ...operation.params });
+          viewport.setMaskPaint(runtime, { type: 'mask-paint', ...operation.params });
           return { status: 'committed' };
         case documentOperations.blending.id:
-          await edit.setBlending({ type: 'blending', ...operation.params }, requestId);
+          await edit.setBlending(runtime, { type: 'blending', ...operation.params }, requestId);
           return settleOperationChange(execution.committed, 'The blending mode is unchanged.');
         case documentOperations.selectionPixels.id:
-          await selection.edit({ type: 'selection', ...operation.params }, requestId);
+          await selection.edit(runtime, { type: 'selection', ...operation.params }, requestId);
           return settleOperationChange(
             execution.committed,
             operation.params.action === 'copy' ? 'Copied selection to the clipboard.' : 'No document pixels changed.'
           );
         case documentOperations.import.id:
-          await transactions.run('import', (op) => io.importDrawing({ type: 'import', ...operation.params }, op), requestId);
+          await transactions.run('import', (op) => io.importDrawing(runtime, { type: 'import', ...operation.params }, op), requestId);
           return { status: 'committed' };
         case documentOperations.download.id:
-          await io.download({ type: 'download' });
+          await io.download(runtime, { type: 'download' });
           return { status: 'committed' };
         case documentOperations.png.id:
-          await io.png({ type: 'png', ...operation.params });
+          await io.png(runtime, { type: 'png', ...operation.params });
           return { status: 'committed' };
         case documentOperations.psd.id:
-          await io.psd({ type: 'psd', ...operation.params });
+          await io.psd(runtime, { type: 'psd', ...operation.params });
           return { status: 'committed' };
         case documentOperations.historySource.id:
-          await edit.setHistorySource({ type: 'history-source', id: operation.params.id }, requestId);
+          await edit.setHistorySource(runtime, { type: 'history-source', id: operation.params.id }, requestId);
           return settleOperationChange(execution.committed, 'The history source is unchanged.');
         case documentOperations.feature.id:
           return settleOperationChange(
             await changeFeature({ type: 'feature', ...operation.params }, requestId), 'The feature settings are unchanged.'
           );
         case documentOperations.folder.id: {
-          const changed = await storage.folder({ type: 'folder', ...operation.params }, requestId);
+          const changed = await storage.folder(runtime, { type: 'folder', ...operation.params }, requestId);
           execution.committed ||= changed;
           return settleOperationChange(execution.committed, 'The drawing folder is unchanged.');
         }
@@ -502,7 +448,7 @@ export function createPaintKernel(
   }
 
   async function init(command: Command<'init'>) {
-    const opened = await storage.open(command);
+    const opened = await storage.open(runtime, command);
     if (!opened) {
       return;
     }
@@ -511,9 +457,9 @@ export function createPaintKernel(
     if (previous) {
       await transactions.run('import', (op) => {
         const before = document.nodes;
-        replaceDocument(previous);
-        viewport.restoreCamera(previous.camera);
-        document.persist(storage.requireStore().capture);
+        replaceDocument(runtime, previous);
+        view.camera = previous.camera;
+        document.persist(storage.requireStore(runtime).capture);
         continueHistory(previous.handoff);
         op.complete('committed', dirtyDocumentLayers(before, document.nodes, [], true));
       });
@@ -522,18 +468,19 @@ export function createPaintKernel(
     const tools = command.tools ?? previous?.handoff?.tools;
     if (initialState) {
       const { camera, controls } = initialState;
-      viewport.restoreCamera(camera);
+      view.camera = camera;
       if (controls) {
-        viewport.restoreControls(controls.viewport);
-        selection.restoreControls(controls.selection);
-        stroke.restoreControls(controls.stroke);
-        for (const resource of controls.stroke.resources) {
+        Object.assign(view, controls.viewport);
+        Object.assign(runtime.selection, controls.selection);
+        const { resources: savedResources, ...strokeControls } = controls.stroke;
+        Object.assign(runtime.stroke, strokeControls);
+        for (const resource of savedResources) {
           cache.put(resource);
         }
       }
     }
 
-    if (!(await viewport.startRenderer())) {
+    if (!(await viewport.startRenderer(runtime))) {
       return;
     }
     const { historySource } = command;
@@ -542,15 +489,15 @@ export function createPaintKernel(
     }
 
     if (tools !== undefined) {
-      viewport.renderer!.restoreTools(tools);
+      frame.renderer!.restoreTools(tools);
     }
     const revisions = initialState?.revisions;
     if (revisions) {
       document.restoreRevisions(revisions);
     }
 
-    await viewport.draw();
-    if (!viewport.lost) {
+    await viewport.draw(runtime);
+    if (!frame.lost) {
       const lastOpId = initialState?.lastOpId;
       if (lastOpId !== undefined) {
         transactions.restoreWatermark(lastOpId);
@@ -567,12 +514,12 @@ export function createPaintKernel(
     }
 
     return transactions.run('feature', (op) => {
-      if (!document.setFeature(command.feature, applyFeatureCommand(context, command))) {
+      if (!document.setFeature(command.feature, applyFeatureCommand(runtime, command))) {
         op.skip();
         return false;
       }
       op.complete('committed');
-      storage.changed();
+      publishCommit(runtime);
       return true;
     }, requestId);
   }
@@ -580,12 +527,12 @@ export function createPaintKernel(
   async function disposeRuntime(command: Command<'dispose'>) {
     await transactions.interrupt('dispose');
     // An engine that never opened storage has nothing to save.
-    if (storage.store) {
-      storage.clearScheduledSave();
-      await storage.save(command.handoff ? async () => ({
+    if (runtime.save.tileStore) {
+      storage.clearScheduledSave(runtime);
+      await storage.save(runtime, command.handoff ? async () => ({
         version: 1,
         history: document.history(),
-        ...(viewport.renderer ? { tools: await viewport.renderer.snapshotTools() } : {})
+        ...(frame.renderer ? { tools: await frame.renderer.snapshotTools() } : {})
       }) : undefined);
     }
 
@@ -602,9 +549,9 @@ export function createPaintKernel(
    * are ignored.
    */
   function terminate() {
-    terminating = true;
+    admission.terminating = true;
     middleware?.stop?.();
-    enqueue(shutdown);
+    enqueue({ kind: 'shutdown' });
     return queue.drain();
   }
 
@@ -612,8 +559,8 @@ export function createPaintKernel(
     try {
       releaseResources();
     } finally {
-      if (storage.store) {
-        unwrapResult(await storage.requireStore().close());
+      if (runtime.save.tileStore) {
+        unwrapResult(await storage.requireStore(runtime).close());
       }
     }
   }
@@ -627,10 +574,11 @@ export function createPaintKernel(
     lifetime.active = false;
     const errors: unknown[] = [];
     release(() => middleware?.dispose?.());
-    release(storage.releaseLock);
-    for (const stop of stopTimers.reverse()) {
-      release(stop);
-    }
+    release(() => storage.releaseLock(runtime));
+    release(() => stroke.stopIdle(runtime));
+    release(() => selection.stopAnimation(runtime));
+    release(() => storage.stop(runtime));
+    release(() => viewport.stopFrames(runtime));
 
     for (const observer of observers.values()) {
       release(() => observer.dispose());
@@ -639,8 +587,8 @@ export function createPaintKernel(
     // Termination always rolls back synchronously.
     release(() => transactions.interrupt('terminate'));
     release(() => lifecycle.close());
-    release(viewport.destroy);
-    release(stroke.disposeResources);
+    release(() => frame.renderer?.destroy());
+    release(() => resources.dispose());
     if (errors.length === 1) {
       throw errors[0];
     }
@@ -657,27 +605,6 @@ export function createPaintKernel(
     }
   }
 
-  /** Replaces the drawing after an import or folder open, with its tiles already in storage. */
-  async function replaceDrawing(next: ReturnType<typeof restoreDocument>, op: EditTransaction) {
-    await transactions.interrupt('replace-drawing');
-    selection.changeSelection(emptySelection);
-    const before = document.nodes;
-    replaceDocument(next);
-    op.complete('committed', dirtyDocumentLayers(before, document.nodes, [], true));
-    viewport.syncBlending();
-    viewport.restoreCamera(next.camera);
-    edit.reset();
-    storage.changed();
-    viewport.renderer?.reset();
-    await viewport.renderer?.prepareOverview(document.layers);
-    post({ type: 'restored', camera: viewport.camera, features: reportedFeatures() });
-  }
-
-  function replaceDocument(next: ReturnType<typeof restoreDocument>) {
-    document.replace(next.nodes, next.activeId, next.linearBlending, next.psdIdentity, next.maskTarget,
-      restoreFeatureData(modules.features, next.features));
-  }
-
   /** Continues the previous runtime's history when the handoff belongs to the loaded drawing. */
   function continueHistory(handoff: EngineHandoff | undefined) {
     if (!handoff) {
@@ -692,38 +619,66 @@ export function createPaintKernel(
     }
   }
 
-  function snapshot() {
-    return snapshotDocument(
-      document.nodes, document.activeId, viewport.camera, document.features, document.linearBlending(),
-      document.psdIdentity(), document.activeTarget.type === 'mask'
-    );
-  }
-
-  function reportedFeatures() {
-    return Object.fromEntries(modules.features.map(({ id }) => [id, document.features[id]]));
-  }
-
   function post(event: PaintEvent) {
     if (lifetime.active) {
       write(event);
     }
   }
 
-  function write(event: PaintConnectionEvent, recipient = generation) {
+  function write(event: PaintConnectionEvent, recipient = admission.generation) {
     event = middleware?.publish?.(event) ?? event;
     if (typeof output !== 'function') {
-      output.postEnvelope(encodePaintOutput(event, recipient, ++outputSeq));
+      output.postEnvelope(encodePaintOutput(event, recipient, ++admission.outputSeq));
     } else if (event.type !== 'receipt' || 'receipt' in event) {
       output(event);
     }
   }
 
-  function enqueue(action: () => void | Promise<void>) {
-    void queue.run(() => (lifetime.active ? action() : undefined)).then((result) => {
+  function enqueue(work: PhaseWork) {
+    if (!lifetime.active) {
+      return;
+    }
+
+    // These clocks publish status or mark a frame dirty while a command awaits GPU or storage work.
+    switch (work.kind) {
+      case 'selection-frame': return viewport.scheduleDraw(runtime);
+      case 'collect': return storage.collect(runtime);
+      case 'folder-progress': return storage.folderProgress(runtime, work.poll, work.done);
+    }
+
+    void queue.run(() => (lifetime.active ? runTick(work) : undefined)).then((result) => {
       if (!result.ok) {
         reportCommandFailure(result.error);
       }
     });
+  }
+
+  /** Runs the due phase. Commands can visit later phases inline before returning ownership to the queue. */
+  function runTick(work: SerialWork) {
+    switch (work.kind) {
+      // Input/stroke
+      case 'command': return runCommand(work.batch);
+      case 'stroke-idle': return stroke.idleStroke(runtime, work.generation, work.previousTime);
+      // Edit/commit
+      case 'gpu-loss': return transactions.interrupt('gpu-loss');
+      // Compose/render
+      case 'target': return viewport.applyTarget(runtime, work.id, work.target);
+      case 'redraw': return viewport.redraw(runtime);
+      case 'warm-frame': return viewport.warmFrame(runtime);
+      // Persist
+      case 'autosave': return storage.autosave(runtime);
+      case 'save-view': return storage.persistView(runtime, work.timer);
+      case 'shutdown': return shutdown();
+    }
+  }
+
+  function runCommand(input: RuntimeInput) {
+    admission.dispatchSeq = input.seq;
+    if (middleware?.dispatch) {
+      return middleware.dispatch(input, (policy) => dispatch(input.command, policy));
+    }
+
+    return dispatch(input.command);
   }
 
   function background(action: () => Promise<unknown>) {
@@ -739,8 +694,7 @@ let nextRuntimeGeneration = 0;
 
 type ImmediateType = 'selection-view' | 'warm' | 'mask-overlay' | 'watch-regions' | 'diagnostics' | 'telemetry';
 type QueuedType = Exclude<PaintRuntimeCommand, ObserverCommand>['type'];
-type QueuedHandlers = {
-  [Type in Exclude<QueuedType, ImmediateType>]:
-  ((command: Command<Type>, policy?: MutationPolicy) => void | Promise<void>) |
-  (Type extends 'debug-probe' | 'receipts' ? undefined : never);
+type PhaseHandlers<Types extends QueuedType> = {
+  [Type in Types]: (runtime: RuntimeState, command: Command<Type>, policy?: MutationPolicy) => void | Promise<void>;
 };
+type QueuedHandlers = PhaseHandlers<Exclude<QueuedType, ImmediateType | 'debug-probe' | 'receipts'>>;

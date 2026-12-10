@@ -2,8 +2,10 @@ import type { PaintIntentTape } from '../../intentLog/tape';
 import type { PaintRuntimeCommand } from '../../protocol';
 import type { Command } from '../context';
 import { applyFeatureCommand } from '../featureCommand';
-import type { PaintRuntimeMiddleware, RuntimeInitialState, RuntimeInput, RuntimeMiddlewareHost } from '../middleware';
+import type { PaintRuntimeMiddleware, RuntimeInitialState, RuntimeInput } from '../middleware';
 import type { MutationPolicy } from '../mutationPolicy';
+import type { RuntimeState } from '../runtimeState';
+import { publishCommit } from '../drawingState';
 import type { StrokeExecutionPlan } from '../strokeExecutionPlan';
 import type { StrokeHooks } from '../strokeService';
 
@@ -28,7 +30,7 @@ export type IntentReplayHooks = {
 
 /** Applies tape decisions at the same boundaries where they were captured. */
 export function createReplayMiddleware(replay: IntentReplayHooks) {
-  let host: RuntimeMiddlewareHost;
+  let host: RuntimeState;
   let dispatchSeq = 0;
   const legacy = replay.engineVersion === 1;
   const stroke: StrokeHooks = {
@@ -38,7 +40,7 @@ export function createReplayMiddleware(replay: IntentReplayHooks) {
     drawProgress: replay.progress
   };
   return {
-    connect(runtime: RuntimeMiddlewareHost) { host = runtime; },
+    connect(runtime: RuntimeState) { host = runtime; },
     dispatch,
     stroke,
     allocateId: replay.allocateId,
@@ -83,9 +85,9 @@ const rawMutationPolicy = {
 } satisfies MutationPolicy;
 
 /** Version 1 feature writes checked equality before interrupting and did not allocate a receipt. */
-async function mutateFeatureV1({ context, storage }: RuntimeMiddlewareHost, command: Command<'feature'>) {
-  const { document, transactions } = context;
-  const next = applyFeatureCommand(context, command);
+async function mutateFeatureV1(runtime: RuntimeState, command: Command<'feature'>) {
+  const { document, transactions } = runtime;
+  const next = applyFeatureCommand(runtime, command);
   const { feature } = command;
   const current = document.features;
   if (Object.hasOwn(current, feature) && JSON.stringify(current[feature]) === JSON.stringify(next)) {
@@ -94,5 +96,5 @@ async function mutateFeatureV1({ context, storage }: RuntimeMiddlewareHost, comm
 
   await transactions.interrupt('feature', undefined, undefined, rawMutationPolicy.editModal);
   document.setFeature(feature, next, true);
-  storage.changed();
+  publishCommit(runtime);
 }

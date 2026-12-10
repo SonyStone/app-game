@@ -1,23 +1,16 @@
 import { attempt, unwrapResult } from '../../asyncResult';
 import { checkPixelRect, debugLayerPixels, debugLayerTileHashes, pixelReadout } from '../../debugDocument';
 import type { DebugProbe, DebugProbePhase, DebugProbeReply } from '../../debugProtocol';
-import type { Layer } from '../../document';
 import { waitForIntentWork } from '../../intentLog/clock';
 import { checkPixelPoint, deviceHalfRounding, inspectPixel } from '../../pixelProvenance';
 import { documentHash } from '../../tileHash';
-import type { Command, RuntimeClock, RuntimeContext } from '../context';
-import type { createStorageService } from '../storageService';
-import type { createViewportService } from '../viewportService';
+import type { Command, RuntimeClock } from '../context';
+import { shownLayers } from '../editService';
+import type { RuntimeState } from '../runtimeState';
+import { clearScheduledSave, save, saveView, startWrite } from '../storageService';
+import { flushDraw, status } from '../viewportService';
 
 type DebugDependencies = {
-  storage: Pick<ReturnType<typeof createStorageService>,
-    'store' | 'pendingSaves' | 'saved' | 'hasPendingView' | 'flushView' | 'invalidateCheckpoint' | 'clearScheduledSave' | 'save'>;
-  viewport: Pick<ReturnType<typeof createViewportService>,
-    'renderer' | 'lost' | 'camera' | 'size' | 'dpr' | 'canvas' | 'primaryAttached' | 'frameFence' | 'status'>;
-  shownLayers: () => Layer[];
-  isDrawing: () => boolean;
-  isEditingSelection: () => boolean;
-  observersIdle: () => Promise<unknown>;
   /** Tracks writes after their initiating command returns, including a timed-out settle. */
   writes: { idle: () => Promise<unknown>; track: (pending: Promise<void>) => void };
   replaySignal?: AbortSignal;
@@ -27,9 +20,10 @@ type DebugDependencies = {
 
 /** Coordinates opt-in probes on the same ordered queue as the document commands. */
 export function createDebugService(
-  { document, post, failure, transactions, clock }: RuntimeContext,
-  { viewport, storage, shownLayers, isDrawing, isEditingSelection, observersIdle, writes, intents, replaySignal, legacyHash }: DebugDependencies
+  runtime: RuntimeState,
+  { writes, intents, replaySignal, legacyHash }: DebugDependencies
 ) {
+  const { document, post, failure, transactions, clock, frame, save: saves, view, stroke, selection } = runtime;
   let enabled = false;
   let injectSettledCheckpointFailure: (() => void) | undefined;
   let reportGpuFault: (() => void) | undefined;
@@ -67,7 +61,7 @@ export function createDebugService(
         return intents(probe);
     }
 
-    const tileStore = storage.store;
+    const tileStore = saves.tileStore;
     if (!tileStore) {
       throw new Error('The drawing store is still opening.');
     }
@@ -77,30 +71,30 @@ export function createDebugService(
       : debugProbeDeadline(probe.kind, clock);
     switch (probe.kind) {
       case 'settle': {
-        if (isDrawing()) {
-          return { kind: probe.kind, drawing: true, pendingSaves: storage.pendingSaves };
+        if ((stroke.strokeSession !== undefined)) {
+          return { kind: probe.kind, drawing: true, pendingSaves: saves.pendingSaves };
         }
 
         await settleDebugFrame(progress, wait);
         progress('observers');
-        await wait(observersIdle(), 'document observers');
+        await wait(Promise.all([...runtime.observers.values()].map((observer) => observer.whenIdle?.())), 'document observers');
         await settleDebugFrame(progress, wait);
         if (probe.persisted) {
           progress('checkpoint');
           await wait(writes.idle(), 'in-flight storage writes');
-          if (storage.hasPendingView) {
-            await wait(storage.flushView(), 'the camera save');
+          if (saves.viewTimer !== undefined) {
+            await wait(startWrite(runtime, saveView(runtime)), 'the camera save');
           }
 
-          if (!storage.saved || injectSettledCheckpointFailure) {
-            storage.clearScheduledSave();
+          if (!saves.saved || injectSettledCheckpointFailure) {
+            clearScheduledSave(runtime);
             if (injectSettledCheckpointFailure) {
               injectSettledCheckpointFailure();
               injectSettledCheckpointFailure = undefined;
-              storage.invalidateCheckpoint();
+              saves.saved = false;
             }
 
-            const checkpoint = storage.save().catch((error: unknown) => {
+            const checkpoint = save(runtime).catch((error: unknown) => {
               failure(error, false, undefined, true);
               throw error;
             });
@@ -113,8 +107,8 @@ export function createDebugService(
         }
 
         await wait(transactions.whenReceiptsReady(), 'edit receipts');
-        viewport.status();
-        return { kind: probe.kind, drawing: false, pendingSaves: storage.pendingSaves };
+        status(runtime);
+        return { kind: probe.kind, drawing: false, pendingSaves: saves.pendingSaves };
       }
       case 'document-hash':
         return {
@@ -139,13 +133,13 @@ export function createDebugService(
         }
 
         await settleDebugFrame(progress, wait);
-        const { renderer } = viewport;
-        if (!viewport.primaryAttached || !renderer?.readDebugPresented) {
+        const { renderer } = frame;
+        if (!view.primaryAttached || !renderer?.readDebugPresented) {
           throw new Error('Attach the primary canvas before reading its pixels.');
         }
 
         const { width, height, data } = await wait(
-          renderer.readDebugPresented(shownLayers(), viewport.camera, viewport.size, viewport.dpr, probe.rect),
+          renderer.readDebugPresented(shownLayers(runtime), view.camera, view.size, view.dpr, probe.rect),
           'the presented pixels'
         );
         return { kind: probe.kind, pixels: pixelReadout({ x: probe.rect?.x ?? 0, y: probe.rect?.y ?? 0, width, height }, 4, data) };
@@ -156,18 +150,18 @@ export function createDebugService(
         }
 
         await settleDebugFrame(progress, wait);
-        const { renderer } = viewport;
-        if (!viewport.primaryAttached || !renderer?.readDebugComposed) {
+        const { renderer } = frame;
+        if (!view.primaryAttached || !renderer?.readDebugComposed) {
           throw new Error('Attach the primary canvas before reading its pixels.');
         }
 
-        const { width, height, data, frame } = await wait(
-          renderer.readDebugComposed(shownLayers(), viewport.camera, viewport.size, viewport.dpr, probe.rect),
+        const { width, height, data, frame: debugFrame } = await wait(
+          renderer.readDebugComposed(shownLayers(runtime), view.camera, view.size, view.dpr, probe.rect),
           'the composed pixels'
         );
         return {
           kind: probe.kind,
-          pixels: { ...pixelReadout({ x: probe.rect?.x ?? 0, y: probe.rect?.y ?? 0, width, height }, 4, data), frame }
+          pixels: { ...pixelReadout({ x: probe.rect?.x ?? 0, y: probe.rect?.y ?? 0, width, height }, 4, data), frame: debugFrame }
         };
       }
       case 'layer-pixels': {
@@ -186,11 +180,11 @@ export function createDebugService(
         const { nodes } = document;
         const linearBlending = document.linearBlending();
         const transaction = transactions.active;
-        const editingSelection = isEditingSelection();
-        const { renderer } = viewport;
+        const editingSelection = selection.editingSelection;
+        const { renderer } = frame;
         // A lost device cannot be measured, but the committed document is still explained, with the rounding assumed.
         const rounding = await deviceHalfRounding(
-          renderer?.debugHalfRounding && !viewport.lost
+          renderer?.debugHalfRounding && !frame.lost
             ? () => wait(renderer.debugHalfRounding!(), 'the GPU rounding mode')
             : undefined
         );
@@ -210,8 +204,8 @@ export function createDebugService(
             ...rounding,
             revision: document.revision,
             documentHash: hash,
-            transient: transaction || isDrawing() || editingSelection
-              ? { ...(transaction && { transaction }), drawing: isDrawing(), editingSelection }
+            transient: transaction || (stroke.strokeSession !== undefined) || editingSelection
+              ? { ...(transaction && { transaction }), drawing: (stroke.strokeSession !== undefined), editingSelection }
               : null
           }, probe, tileStore.read), 'the pixel provenance')
         };
@@ -224,7 +218,7 @@ export function createDebugService(
 
           injectSettledCheckpointFailure = tileStore.injectCheckpointFailure;
         } else {
-          const { renderer, lost } = viewport;
+          const { renderer, lost } = frame;
           if (lost || !renderer?.injectGpuFault) {
             throw new Error('A ready WebGPU renderer is required to inject this fault.');
           }
@@ -248,29 +242,28 @@ export function createDebugService(
     progress: (phase: DebugProbePhase) => void,
     wait: ReturnType<typeof debugProbeDeadline>
   ) {
-    const current = viewport.renderer;
-    const frame = viewport.frameFence;
-    if (!current || viewport.lost) {
+    const current = frame.renderer;
+    if (!current || frame.lost) {
       throw new Error('The renderer is waiting for recovery.');
     }
 
     do {
       progress('draw');
       if (frame.redraw) {
-        await wait(frame.flush(), 'the frame draw');
+        await wait(flushDraw(runtime), 'the frame draw');
       }
 
       progress('overview');
       await wait(current.whenOverviewIdle?.(), 'overview refinement');
-    } while (frame.redraw && !viewport.lost);
+    } while (frame.redraw && !frame.lost);
 
     progress('gpu');
-    if (frame.previous) {
-      unwrapResult(await wait(frame.previous, 'the previous GPU frame'));
+    if (frame.previousFrame) {
+      unwrapResult(await wait(frame.previousFrame, 'the previous GPU frame'));
     }
 
     await wait(current.submitted(), 'submitted GPU work');
-    if (viewport.lost) {
+    if (frame.lost) {
       throw new Error('The renderer was lost while waiting for GPU work.');
     }
   }

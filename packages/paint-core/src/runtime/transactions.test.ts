@@ -62,8 +62,8 @@ it('publishes captured revisions in operation order even when a later hash resol
   const transactions = createEditTransactions({
     revision: () => revision,
     lifecycle: createEditLifecycle({
-      enabled: () => true,
-      identity: () => ({ generation: 3, ingressSeq: revision + 1 }),
+      enabled: true,
+      admission: { generation: 3, get dispatchSeq() { return revision + 1; } },
       post: (event) => milestones.push(event)
     }),
     prepareReceipt(receipt) {

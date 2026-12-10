@@ -1,14 +1,10 @@
-import type { PaintDocument, PaintStorage } from '../../composition/contracts';
 import { planes, type DocumentNode } from '../../document';
 import { documentHash } from '../../tileHash';
-import { systemClock, type RuntimeClock } from '../context';
+import type { RuntimeState } from '../runtimeState';
 
 /** Captures hash input before the next command can mutate its tile maps. Version 1 matches legacy replay probes. */
 export function createReceiptHashes(
-  document: PaintDocument,
-  store: () => PaintStorage | undefined,
-  lifetime: { readonly active: boolean },
-  clock: RuntimeClock = systemClock,
+  { document, save, lifetime, clock }: Pick<RuntimeState, 'document' | 'save' | 'lifetime' | 'clock'>,
   version: 1 | 2 = 2
 ) {
   let enabled = false;
@@ -28,7 +24,7 @@ export function createReceiptHashes(
       timers.clear();
     },
     capture() {
-      const storage = store();
+      const storage = save.tileStore;
       if (!enabled || cancelled || !lifetime.active || !storage) {
         return;
       }

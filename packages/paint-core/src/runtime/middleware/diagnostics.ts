@@ -2,7 +2,8 @@ import type { RenderGraphSnapshot } from '../../gpu/renderGraph';
 import type { replayPaintIntents } from '../../intentLog/replay';
 import type { EditReceipt } from '../../protocol';
 import type { RuntimeClock } from '../context';
-import type { PaintRuntimeMiddleware, RuntimeMiddlewareHost } from '../middleware';
+import type { PaintRuntimeMiddleware } from '../middleware';
+import type { RuntimeState } from '../runtimeState';
 import type { EditTransaction } from '../transactions';
 import { createCaptureMiddleware } from './captureIntents';
 import { createDebugService } from './probes';
@@ -18,7 +19,7 @@ export function createDiagnosticMiddleware(
     runReplay?: typeof replayPaintIntents;
   }
 ): PaintRuntimeMiddleware {
-  let host: RuntimeMiddlewareHost;
+  let host: RuntimeState;
   let probes: ReturnType<typeof createDebugService>;
   let hashes: ReturnType<typeof createReceiptHashes> | undefined;
   let renderGraphArmed = false;
@@ -34,13 +35,11 @@ export function createDiagnosticMiddleware(
   return {
     connect(runtime) {
       host = runtime;
-      const { context, viewport, storage, shownLayers, observersIdle, stroke, selection } = host;
       if (!replay || legacy) {
-        hashes = createReceiptHashes(context.document, () => storage.store, context.lifetime, clock, legacy ? 1 : 2);
+        hashes = createReceiptHashes(runtime, legacy ? 1 : 2);
       }
-      probes = createDebugService(context, {
-        viewport, storage, shownLayers, isDrawing: () => stroke.drawing, isEditingSelection: () => selection.editing,
-        observersIdle, writes: { idle: () => Promise.all(pendingWrites), track: trackWrite },
+      probes = createDebugService(runtime, {
+        writes: { idle: () => Promise.all(pendingWrites), track: trackWrite },
         replaySignal: replay?.signal, legacyHash: legacy, intents: recording?.probe
       });
       recording?.connect(host, probes);
@@ -76,8 +75,8 @@ export function createDiagnosticMiddleware(
       if (event.type === 'telemetry' && probes.enabled) {
         return {
           ...event,
-          debugPendingSaves: host.storage.pendingSaves,
-          debugRevision: host.context.document.revision,
+          debugPendingSaves: host.save.pendingSaves,
+          debugRevision: host.document.revision,
           debugSequence: ++telemetrySequence,
           ...(renderGraph && { renderGraph })
         };
@@ -87,7 +86,7 @@ export function createDiagnosticMiddleware(
     traceIngress: () => wire && probes.enabled,
     detailedMilestones: () => probes.enabled && !replay,
     stop: recording?.stop,
-    beforeClose: !replay || legacy ? () => host.context.transactions.whenReceiptsReady() : undefined,
+    beforeClose: !replay || legacy ? () => host.transactions.whenReceiptsReady() : undefined,
     dispose() {
       recording?.dispose();
       hashes?.cancel();
