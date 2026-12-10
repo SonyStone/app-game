@@ -10,6 +10,6 @@ export default defineConfig({
   test: {
     environment: 'node',
     setupFiles: [fileURLToPath(import.meta.resolve('@testing-library/jest-dom/vitest'))],
-    include: ['src/**/*.test.{ts,tsx}']
+    include: ['{src,legacy}/**/*.test.{ts,tsx}']
   }
 });

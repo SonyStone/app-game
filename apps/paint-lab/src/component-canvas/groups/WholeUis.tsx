@@ -1,7 +1,7 @@
 import type { JSX } from '@solidjs/web';
 import { For, lazy, Loading, Show } from 'solid-js';
-import type { VariantInfo } from '../../mockups/puck-gallery/kit/variant';
-import { variants as galleryVariants } from '../../mockups/puck-gallery/variants';
+import type { VariantInfo } from '../../../legacy/puck-gallery/kit/variant';
+import { variants as galleryVariants } from '../../../legacy/puck-gallery/variants';
 import { featureDemos, paintVariants, type PaintVariant } from '../../variants';
 import styles from '../ComponentCanvas.module.css';
 import { GalleryLive, galleryBox, GalleryStage } from '../GalleryStage';
@@ -143,15 +143,15 @@ function UiCard(props: { name: string; text: string; from?: string; children?: J
 }
 
 const PuckGalleryPage = lazy(() =>
-  import('../../mockups/puck-gallery/PuckGallery').then(({ PuckGallery }) => ({ default: PuckGallery }))
+  import('../../../legacy/puck-gallery/PuckGallery').then(({ PuckGallery }) => ({ default: PuckGallery }))
 );
 
 const LayersPrototypePage = lazy(() =>
-  import('../../mockups/layers-prototype/LayersPrototype').then(({ LayersPrototype }) => ({ default: LayersPrototype }))
+  import('../../../legacy/layers-prototype/LayersPrototype').then(({ LayersPrototype }) => ({ default: LayersPrototype }))
 );
 
 const TileClusterPage = lazy(() =>
-  import('../../mockups/tile-cluster/TileClusterMockup').then(({ TileClusterMockup }) => ({
+  import('../../../legacy/tile-cluster/TileClusterMockup').then(({ TileClusterMockup }) => ({
     default: TileClusterMockup
   }))
 );

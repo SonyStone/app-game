@@ -1,7 +1,7 @@
 import { createSignal, flush, For, onSettled, untrack } from 'solid-js';
 import { LayersPanel } from '../../layers/LayersPanel';
-import { createStudio } from '../../mockups/puck-gallery/kit/createStudio';
-import { createSolo, Mixer } from '../../mockups/puck-gallery/variants/pads/Mixer';
+import { createStudio } from '../../../legacy/puck-gallery/kit/createStudio';
+import { createSolo, Mixer } from '../../../legacy/puck-gallery/variants/pads/Mixer';
 import { LayersPanel as DesktopLayersPanel } from '../../variants/desktop/LayersPanel';
 import { LayerOptions } from '../../variants/infinite/LayerOptions';
 import { LayerPanel as InfiniteLayerPanel } from '../../variants/infinite/LayerPanel';
