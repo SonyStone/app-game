@@ -15,6 +15,7 @@ import type { PaintIntentTape } from '@app-game/paint-core/intentLog';
 import type { PaintIntentReplay } from '@app-game/paint-core/intentLog/replay';
 import { toBase64 } from '@app-game/paint-core/storage';
 import type { Result } from 'neverthrow';
+import { documentOperations } from '@app-game/paint-core/operations/document';
 import { createContext, createEffect, getOwner, onCleanup, runWithOwner, untrack } from 'solid-js';
 import { z } from 'zod';
 import { maxArtifactBytes } from '../../../scripts/paint-devtools/limits.mjs';
@@ -32,8 +33,8 @@ import type { createPaintTrace, PaintTrace, PaintTraceError } from './paintTrace
  * an unmigrated property already holds, which runs no operator. Correlated operations return a request ID.
  */
 export type PaintDebugDispatchResult =
-  | { status: 'ok'; value?: unknown; changed?: false }
-  | Exclude<DispatchResult, { status: 'ok' }>;
+  | DispatchResult
+  | Exclude<ReturnType<ReturnType<typeof createPaintProperties>['prepareWrite']>, { status: 'dispatch' }>;
 
 /** Developer and test access to the editor's primary drawing session. */
 export type PaintDebugApi = {
@@ -108,7 +109,7 @@ export type PaintDebugApi = {
    */
   setProperty(key: string, value: unknown): Promise<PaintDebugDispatchResult>;
   /** Dispatches an operator by id with optional params and resolves to its cloneable outcome. */
-  dispatch(id: string, params?: unknown): Promise<PaintDebugDispatchResult>;
+  dispatch(id: string, params?: unknown): Promise<DispatchResult>;
 };
 
 /** Cloneable editor state, including the most recent runtime queue observations. */
@@ -313,7 +314,11 @@ export function installPaintDebug(
     },
     async loadPaintFile(base64) {
       const bytes = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
-      unwrap(await engine.importFile(new Blob([bytes])));
+      const outcome = await api.dispatch(documentOperations.import.id, { file: new Blob([bytes]) });
+      if (outcome.status !== 'committed') {
+        throw new Error(outcome.reason);
+      }
+
       await waitSettled();
     },
     executionMode: () => untrack(engine.mode),
@@ -328,12 +333,9 @@ export function installPaintDebug(
     },
     async dispatch(id, params) {
       const outcome = await untrack(() => session.operators.dispatch(id, params, { source: 'debug' }));
-      if (outcome.status === 'ok') {
-        const value = cloneIfPossible(outcome.value);
-        return value === undefined ? { status: 'ok' } : { status: 'ok', value };
-      }
-
-      return { ...outcome };
+      const { value, ...settlement } = outcome;
+      const clone = cloneIfPossible(value);
+      return clone === undefined ? settlement : { ...settlement, value: clone };
     }
   };
   window.__paintDebug = api;
