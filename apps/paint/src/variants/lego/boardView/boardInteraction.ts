@@ -94,6 +94,9 @@ export function reduceBoardInteraction(
     case 'press-part':
       return pressPart(state, event, ctx);
 
+    case 'select-part':
+      return ctx.editing && !state.drag ? tapPart(state, ctx.board, event.partId, ctx) : ignore(state);
+
     case 'press-panel-rim': {
       if (!ctx.editing) {
         return ignore(state);
@@ -330,6 +333,8 @@ export type BoardInteractionEvent =
   /** A press on a floating panel's grip; `origin` is where the panel's cell (0, 0) lies in view pixels. */
   | ({ type: 'start-panel-drag' } & PanelPress)
   | { type: 'press-part'; pointer: number; point: Point; panel: Panel; part: Part; origin: Point; elementRect: Rect }
+  /** Keyboard or assistive-technology activation of a part in edit mode, matching a pointer tap. */
+  | { type: 'select-part'; partId: string }
   | ({ type: 'press-panel-rim'; button: number } & PanelPress)
   | { type: 'press-board'; pointer: number; button: number; point: Point }
   | { type: 'open-spawn-menu'; point: Point }

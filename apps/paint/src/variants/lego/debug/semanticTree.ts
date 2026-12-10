@@ -233,7 +233,9 @@ function wrapUntracked(node: SemanticNode): SemanticNode {
     id: node.id,
     nodeKind: node.nodeKind,
     ...(node.parentId !== undefined ? { parentId: node.parentId } : {}),
-    role: node.role,
+    get role() {
+      return untrack(() => node.role, false);
+    },
     name: () => untrack(node.name, false),
     element: () => untrack(node.element, false),
     ...(node.fallbackRect ? { fallbackRect: () => untrack(node.fallbackRect!, false) } : {}),

@@ -34,6 +34,8 @@ export function BoardPanel(props: {
   onPanelContextMenu: (event: MouseEvent) => void;
   onFloatingGripDrag: (event: PointerEvent, panel: Panel, origin: Point) => void;
   onPartPointerDown: (event: PointerEvent, panel: Panel, part: Part, origin: Point) => void;
+  /** Selects a part in edit mode via keyboard or assistive-technology activation, matching a pointer tap. */
+  onSelectPart: (partId: string) => void;
   onResizePointerDown: (event: PointerEvent, panelId: string, partId: string, span: Span) => void;
   onToggleOpen: (partId: string) => void;
   onPopup: (anchor: Element, popup: Popup, control?: Element | null) => void;
@@ -156,7 +158,9 @@ export function BoardPanel(props: {
                 id: semanticPartId(partId),
                 nodeKind: 'part',
                 parentId: semanticPanelId(panelId),
-                role: 'group',
+                get role() {
+                  return props.editing ? 'button' : 'group';
+                },
                 name: partName,
                 element: () => partElement,
                 fallbackRect: () => {
@@ -221,6 +225,7 @@ export function BoardPanel(props: {
                 ref={partElement}
                 class={styles.part}
                 role={props.editing ? 'button' : undefined}
+                tabindex={props.editing ? 0 : undefined}
                 aria-label={props.editing ? partName() : undefined}
                 aria-pressed={props.editing ? (isSelected() ? 'true' : 'false') : undefined}
                 data-part={part().id}
@@ -236,6 +241,17 @@ export function BoardPanel(props: {
                   height: `${partHeight(part())}px`
                 }}
                 onPointerDown={(event) => props.onPartPointerDown(event, panel(), part(), frame().origin)}
+                onKeyDown={(event) => {
+                  if (props.editing && (event.key === 'Enter' || event.key === ' ')) {
+                    event.preventDefault();
+                    props.onSelectPart(part().id);
+                  }
+                }}
+                onClick={(event) => {
+                  if (props.editing && event.detail === 0) {
+                    props.onSelectPart(part().id);
+                  }
+                }}
               >
                 <PartFrame
                   class={styles.content}
@@ -266,7 +282,6 @@ export function BoardPanel(props: {
           {(part) => (
             <span
               class={styles.corner}
-              role="button"
               aria-label="Resize"
               style={{
                 left: `${(part().cell.column + part().span.columns) * grid.pitch() - cellGap}px`,

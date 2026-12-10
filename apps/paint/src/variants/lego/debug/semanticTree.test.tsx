@@ -458,17 +458,26 @@ describe('LEGO studio semantic nodes, ARIA semantics, and studio operators', () 
     expect(tree.byId(semanticPanelId('swatch-folder'))).toBeUndefined();
     expect(tree.byId(semanticPartId('p-hidden-hex'))).toBeUndefined();
 
-    // 2. Part nodes + PartDefinition.property + live ARIA attributes.
+    // 2. Part nodes + PartDefinition.property + live ARIA attributes (including exact displayed slider values).
+    expect(
+      session.commands.operators.dispatch('brush.update', { size: 37, opacity: 0.42, color: '#336699' })
+    ).toMatchObject({ status: 'committed' });
+    flush();
+
     const sizePartNode = tree.byId(semanticPartId('p-size'))!;
     expect(sizePartNode.parentId).toBe(semanticPanelId('main-panel'));
+    expect(sizePartNode.role).toBe('group');
     expect(sizePartNode.property?.()).toEqual(propertyPath.brush.size);
     const sizeWrapper = sizePartNode.element() as HTMLElement;
     expect(sizeWrapper.getAttribute('role')).toBeNull();
+    expect(sizeWrapper.getAttribute('tabindex')).toBeNull();
     expect(sizeWrapper.getAttribute('aria-pressed')).toBeNull();
     const sizeSlider = sizeWrapper.querySelector<HTMLElement>('[role="slider"]')!;
     expect(sizeSlider.getAttribute('aria-valuemin')).toBe('1');
     expect(sizeSlider.getAttribute('aria-valuemax')).toBe('512');
-    expect(Number(sizeSlider.getAttribute('aria-valuenow'))).toBeGreaterThanOrEqual(1);
+    expect(sizeSlider.getAttribute('aria-valuenow')).toBe('37');
+    expect(sizeSlider.getAttribute('aria-valuetext')).toBe('37');
+    expect(sizeSlider.querySelector('[data-value-chip]')?.textContent).toBe('37');
     expect(sizeSlider.getAttribute('aria-disabled')).toBe('false');
     expect(tree.closest(sizeSlider)).toBe(sizePartNode);
 
@@ -477,7 +486,8 @@ describe('LEGO studio semantic nodes, ARIA semantics, and studio operators', () 
     )!;
     expect(opacityKnob.getAttribute('aria-valuemin')).toBe('1');
     expect(opacityKnob.getAttribute('aria-valuemax')).toBe('100');
-    expect(opacityKnob.getAttribute('aria-valuenow')).toBeTruthy();
+    expect(opacityKnob.getAttribute('aria-valuenow')).toBe('42');
+    expect(opacityKnob.getAttribute('aria-valuetext')).toBe('42%');
     expect(opacityKnob.getAttribute('aria-disabled')).toBe('false');
 
     const swatchButton = (tree.byId(semanticPartId('p-swatch'))!.element() as HTMLElement).querySelector<HTMLButtonElement>(
@@ -490,14 +500,12 @@ describe('LEGO studio semantic nodes, ARIA semantics, and studio operators', () 
     )!;
     expect(['true', 'false']).toContain(presetButton.getAttribute('aria-pressed'));
 
-    const squareSlider = (tree.byId(semanticPartId('p-square'))!.element() as HTMLElement).querySelector<HTMLElement>(
+    const squarePicker = (tree.byId(semanticPartId('p-square'))!.element() as HTMLElement).querySelector<HTMLElement>(
       '[aria-label="Saturation and brightness"]'
     )!;
-    expect(squareSlider.getAttribute('role')).toBe('slider');
-    expect(squareSlider.getAttribute('aria-valuemin')).toBe('0');
-    expect(squareSlider.getAttribute('aria-valuemax')).toBe('100');
-    expect(squareSlider.getAttribute('aria-valuenow')).toBeTruthy();
-    expect(squareSlider.getAttribute('aria-valuetext')).toMatch(/^Saturation \d+%, brightness \d+%$/);
+    expect(squarePicker.getAttribute('role')).toBe('group');
+    expect(squarePicker.getAttribute('aria-valuenow')).toBeNull();
+    expect(squarePicker.getAttribute('aria-description')).toBe('Saturation 67%, brightness 60%');
 
     const paletteChips = [
       ...(tree.byId(semanticPartId('p-palette'))!.element() as HTMLElement).querySelectorAll<HTMLButtonElement>('button')
@@ -518,18 +526,18 @@ describe('LEGO studio semantic nodes, ARIA semantics, and studio operators', () 
     expect(swatchButton.getAttribute('aria-expanded')).toBe('false');
     expect(tree.byId(semanticPanelId('swatch-folder'))).toBeUndefined();
 
-    // 4. FileMenu popup overlay via real part action + `.popup` dialog ARIA + real close handler.
+    // 4. FileMenu popup overlay via real part action + `.popup` group ARIA (no nested dialogs) + real close handler.
     const filePartNode = tree.byId(semanticPartId('p-file'))!;
     expect((filePartNode.actions.openPopup as () => boolean)()).toBe(true);
     flush();
     const fileMenuNode = tree.byId(semanticOverlayId('fileMenu'))!;
     expect(fileMenuNode).toBeDefined();
-    expect(fileMenuNode.role).toBe('dialog');
+    expect(fileMenuNode.role).toBe('group');
     expect(fileMenuNode.name()).toBe('File menu');
     expect(fileMenuNode.zTier?.()).toBe(950);
     expect(fileMenuNode.ready?.()).toBe(true);
     const fileMenuEl = fileMenuNode.element() as HTMLElement;
-    expect(fileMenuEl.getAttribute('role')).toBe('dialog');
+    expect(fileMenuEl.getAttribute('role')).toBe('group');
     expect(fileMenuEl.getAttribute('aria-label')).toBe('File menu');
     fileMenuNode.actions.close!();
     flush();
@@ -575,12 +583,28 @@ describe('LEGO studio semantic nodes, ARIA semantics, and studio operators', () 
     expect(editBarNode.zTier?.()).toBe(930);
     expect(editBarNode.ready?.()).toBe(true);
 
+    expect(sizePartNode.role).toBe('button');
     expect(sizeWrapper.getAttribute('role')).toBe('button');
+    expect(sizeWrapper.getAttribute('tabindex')).toBe('0');
     expect(sizeWrapper.getAttribute('aria-label')).toBe('Size');
     expect(sizeWrapper.getAttribute('aria-pressed')).toBe('false');
-    expect(sizeWrapper.querySelector('[data-part-kind]')?.hasAttribute('inert')).toBe(true);
+    const sizePartFrame = sizeWrapper.querySelector('[data-part-kind]')!;
+    expect(sizePartFrame.hasAttribute('inert')).toBe(true);
+    expect(sizePartFrame.getAttribute('aria-hidden')).toBeNull();
 
-    // Tap size part to select it -> selectionBar + Resize button appear.
+    // Keyboard activation (Enter / Space) and synthetic AT click select edit-mode parts honestly.
+    const opacityWrapper = tree.byId(semanticPartId('p-opacity'))!.element() as HTMLElement;
+    opacityWrapper.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    flush();
+    expect(opacityWrapper.getAttribute('aria-pressed')).toBe('true');
+    expect(sizeWrapper.getAttribute('aria-pressed')).toBe('false');
+
+    sizeWrapper.click();
+    flush();
+    expect(sizeWrapper.getAttribute('aria-pressed')).toBe('true');
+    expect(opacityWrapper.getAttribute('aria-pressed')).toBe('false');
+
+    // Pointer tap also keeps selecting size part -> selectionBar + non-button Resize handle appear.
     sizeWrapper.getBoundingClientRect = () => new DOMRect(40, 12, 180, 44);
     pointer(sizeWrapper, 'pointerdown', 60, 24);
     pointer(window, 'pointerup', 60, 24);
@@ -588,7 +612,7 @@ describe('LEGO studio semantic nodes, ARIA semantics, and studio operators', () 
 
     expect(sizeWrapper.getAttribute('aria-pressed')).toBe('true');
     const resizeHandle = document.querySelector<HTMLElement>('[aria-label="Resize"]')!;
-    expect(resizeHandle.getAttribute('role')).toBe('button');
+    expect(resizeHandle.getAttribute('role')).toBeNull();
 
     const selectionBarNode = tree.byId(semanticOverlayId('selectionBar'))!;
     expect(selectionBarNode.role).toBe('toolbar');
@@ -663,8 +687,10 @@ describe('LEGO studio semantic nodes, ARIA semantics, and studio operators', () 
     expect(tree.byId(semanticOverlayId('editBar'))).toBeUndefined();
     expect(observed.some((event) => event.id === 'studio.exitEdit' && event.outcome.status === 'committed')).toBe(true);
     const liveSizeWrapper = tree.byId(semanticPartId('p-size'))!.element() as HTMLElement;
+    expect(sizePartNode.role).toBe('group');
     expect(liveSizeWrapper.isConnected).toBe(true);
     expect(liveSizeWrapper.getAttribute('role')).toBeNull();
+    expect(liveSizeWrapper.getAttribute('tabindex')).toBeNull();
     expect(liveSizeWrapper.getAttribute('aria-pressed')).toBeNull();
 
     // Verify zero STRICT_READ_UNTRACKED warnings across all queries and transitions.

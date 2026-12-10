@@ -394,7 +394,7 @@ export function LegoStudio(
                       <div
                         ref={setPopupElement}
                         class={styles.popup}
-                        role="dialog"
+                        role={popupRole(popup()?.popup)}
                         aria-label={popupLabel(popup()?.popup, session.tools.library.presets())}
                         data-lego-overlay={paintDebugEnabled ? popupOverlay(popup()?.popup) : undefined}
                         data-keeps-panel
@@ -453,7 +453,9 @@ export function LegoStudio(
                       registerSemanticNode({
                         id: semanticOverlayId(overlayName),
                         nodeKind: 'overlay',
-                        role: 'dialog',
+                        get role() {
+                          return popupRole(latestUi().popup?.popup);
+                        },
                         name: () => popupLabel(latestUi().popup?.popup, session.tools.library.presets()),
                         element: () => popupElement(),
                         fallbackRect: () => {
@@ -652,6 +654,14 @@ export function LegoStudio(
 /** The `data-lego-overlay` name the debug surface finds an open popup by. */
 function popupOverlay(open: Popup | undefined): 'fileMenu' | 'popup' {
   return open?.kind === 'part' && open.partKind === 'action:file' ? 'fileMenu' : 'popup';
+}
+
+/**
+ * ARIA role for the transient `.popup` container: `group` for `kind: 'part'` popups so part contents that render their
+ * own `role="dialog"` (e.g. value keypad or size grid) do not nest dialogs, and `dialog` for looks and note popups.
+ */
+function popupRole(open: Popup | undefined): 'group' | 'dialog' {
+  return open?.kind === 'part' ? 'group' : 'dialog';
 }
 
 /** Accessible label for the transient `.popup` dialog container. */
