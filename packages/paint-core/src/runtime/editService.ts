@@ -51,7 +51,7 @@ export function createEditService(
   let shown: { layers: Layer[]; revision: number; preview: typeof tilePreview; result: Layer[] } | undefined;
 
   return {
-    edit, undoRedo, changeHistory, layer, changeLayer, setHistorySource, setBlending, reset, attach, shownLayers, dropStalePreview,
+    edit, undoRedo, changeHistory, changeLayer, setHistorySource, setBlending, reset, attach, shownLayers, dropStalePreview,
     withoutPreview,
     /** Versions staged by a layer edit are live until its command finishes. */
     stagedTiles: () => stagedLayerTiles.values()
@@ -115,7 +115,7 @@ export function createEditService(
 
   async function restoreHistory(type: 'undo' | 'redo', op: EditTransaction): Promise<OperationSettlement> {
     const unchanged = { status: 'noop', reason: type === 'undo' ? 'Nothing to undo.' : 'Nothing to redo.' } as const;
-    // With an empty stack, undo and redo still cancel an active stroke but leave a non-modal edit preview alone.
+    // With an empty stack, the history handler cancels a stroke and leaves an edit preview open.
     const { canUndo, canRedo } = document.state();
     if (!(type === 'undo' ? canUndo : canRedo)) {
       if (transactions.current('stroke')) {
@@ -183,36 +183,19 @@ export function createEditService(
     }, requestId);
   }
 
-  async function layer(command: Command<'layer'>) {
-    await changeLayer(command);
+  function changeLayer(command: Command<'layer'>, requestId?: string, recordedMutation = false) {
+    return transactions.run('layer', (op) => applyLayerAction(command, op, recordedMutation), requestId);
   }
 
-  function changeLayer(command: Command<'layer'>, requestId?: string) {
-    return transactions.run('layer', (op) => applyLayerAction(command, op), requestId);
-  }
-
-  async function applyLayerAction(command: Command<'layer'>, op: EditTransaction): Promise<OperationSettlement> {
+  async function applyLayerAction(
+    command: Command<'layer'>, op: EditTransaction, recordedMutation: boolean
+  ): Promise<OperationSettlement> {
     const { action } = command;
-    const targets = 'id' in action ? [action.id] : 'ids' in action ? action.ids : [];
-    const place = action.type === 'relocate' ? action : 'place' in action ? action.place : undefined;
-    const missing = [...targets, place?.parentId, place?.anchorId].find((id) =>
-      id != null && !document.nodes.some((node) => node.id === id)
-    );
-    if (missing !== undefined) {
-      skipUnchanged(op);
-      return { status: 'refused', code: 'missing-target', reason: `Layer ${missing} does not exist.` };
-    }
-
-    if (action.type === 'update' || action.type === 'update-mask') {
-      const node = document.nodes.find(({ id }) => id === action.id);
-      const target = action.type === 'update' ? node : node?.mask;
-      if (target && Object.entries(action.patch).every(([key, value]) => {
-        const current = Reflect.get(target, key);
-        // Older rasters omit these flags when disabled, which is equivalent to an explicit false.
-        return key === 'alphaLock' || key === 'clipping' ? (current ?? false) === (value ?? false) : current === value;
-      })) {
+    if (!recordedMutation) {
+      const unchanged = checkLayerAction(action);
+      if (unchanged) {
         skipUnchanged(op);
-        return { status: 'noop', reason: 'The layer already has those values.' };
+        return unchanged;
       }
     }
 
@@ -222,16 +205,16 @@ export function createEditService(
     const before = document.layers.map((layer) => layer.id);
     let merged: TileChange[] | undefined;
     try {
-      if (command.action.type === 'merge-down') {
-        merged = await mergeDown(command.action.id);
-      } else if (command.action.type === 'apply-mask') {
-        merged = await applyMask(command.action.id);
+      if (action.type === 'merge-down') {
+        merged = await mergeDown(action.id);
+      } else if (action.type === 'apply-mask') {
+        merged = await applyMask(action.id);
       }
     } finally {
       stagedLayerTiles.clear();
     }
-    if (command.action.type !== 'merge-down' && command.action.type !== 'apply-mask') {
-      document.changeLayer(command.action);
+    if (action.type !== 'merge-down' && action.type !== 'apply-mask') {
+      document.changeLayer(action);
     }
     if (document.revision === revision) {
       skipUnchanged(op);
@@ -247,13 +230,13 @@ export function createEditService(
     }
 
     // A new mask is painted at once, with its red overlay.
-    if (command.action.type === 'add-mask') {
+    if (action.type === 'add-mask') {
       viewport.showMaskOverlay();
     }
     // Selection changes no pixels or composition, but may change the mask the overlay shows. Other actions
     // recomposite; only a deleted layer's resident tiles are released, and every other layer's GPU cache
     // survives.
-    if (command.action.type !== 'select' && viewport.renderer) {
+    if (action.type !== 'select' && viewport.renderer) {
       const kept = new Set(document.layers.map((layer) => layer.id));
       for (const id of before) {
         if (!kept.has(id)) {
@@ -268,6 +251,29 @@ export function createEditService(
     }
 
     return { status: 'committed' };
+  }
+
+  function checkLayerAction(action: Command<'layer'>['action']): OperationSettlement | undefined {
+    const targets = 'id' in action ? [action.id] : 'ids' in action ? action.ids : [];
+    const place = action.type === 'relocate' ? action : 'place' in action ? action.place : undefined;
+    const missing = [...targets, place?.parentId, place?.anchorId].find((id) =>
+      id != null && !document.nodes.some((node) => node.id === id)
+    );
+    if (missing !== undefined) {
+      return { status: 'refused', code: 'missing-target', reason: `Layer ${missing} does not exist.` };
+    }
+
+    if (action.type === 'update' || action.type === 'update-mask') {
+      const node = document.nodes.find(({ id }) => id === action.id);
+      const target = action.type === 'update' ? node : node?.mask;
+      if (target && Object.entries(action.patch).every(([key, value]) => {
+        const current = Reflect.get(target, key);
+        // Older rasters omit these flags when disabled, which is equivalent to an explicit false.
+        return key === 'alphaLock' || key === 'clipping' ? (current ?? false) === (value ?? false) : current === value;
+      })) {
+        return { status: 'noop', reason: 'The layer already has those values.' };
+      }
+    }
   }
 
   /**

@@ -14,6 +14,7 @@ import { encodeRecordedPaintInput, type PaintConnectionEvent, type PaintRuntimeC
 import { snapshotDocument } from '../storage';
 import { createRawProcessor } from '../strokeProcessors';
 import { compressTile } from '../tileCodec';
+import { documentHash } from '../tileHash';
 import { packTile, TILE_BYTES } from '../tilePixels';
 import { createIntentClock } from './clock';
 import { createIntentCapture } from './capture';
@@ -304,6 +305,102 @@ it('restores a nonempty checkpoint with undo history and carries imported and li
     await runtime.terminate();
   }
 });
+
+it.each([
+  { title: 'rolls back the preview and hides its layer', mutation: 'hide', history: false },
+  { title: 'rolls back the preview and undoes the last step', mutation: 'undo', history: true },
+  { title: 'keeps the preview open when Undo has no history', mutation: 'undo', history: false }
+] as const)('replays a legacy mutation that $title', async ({ mutation, history }) => {
+  const drawing = createDocument();
+  const { activeId } = drawing;
+  const earlier = new Uint8Array(TILE_BYTES).fill(255);
+  const preview = new Uint8Array(TILE_BYTES).fill(112);
+  if (history) {
+    drawing.commit([{ layerId: activeId, key: '0,0', before: undefined, after: earlier }]);
+  }
+
+  const hide = { type: 'update', id: activeId, patch: { visible: false } } as const;
+  const result = await replayLegacyPreview(drawing, preview, mutation === 'hide'
+    ? { type: 'layer', action: hide }
+    : { type: 'undo' });
+
+  // Model the outcome of the old handlers directly on the document, including whether Apply still has a preview.
+  if (mutation === 'hide') {
+    drawing.changeLayer(hide);
+  } else if (history) {
+    drawing.undo();
+  } else {
+    drawing.commit([{ layerId: activeId, key: '0,0', before: undefined, after: preview }]);
+  }
+
+  expect(result.documentHash).toBe(documentHash({
+    nodes: drawing.nodes, activeId, maskTarget: false, linearBlending: drawing.linearBlending()
+  }));
+});
+
+it.each([
+  { id: 'layer.action', params: { type: 'add' } },
+  { id: 'history.undo' }
+] as const)('fails replay when an upgraded legacy $id is refused or only cancels a preview', async (operation) => {
+  await expect(replayLegacyPreview(createDocument(), new Uint8Array(TILE_BYTES).fill(112), {
+    type: 'operation', requestId: 'legacy:9:3', operation
+  })).rejects.toThrow('Paint replay could not reproduce legacy:9:3');
+});
+
+async function replayLegacyPreview(drawing: ReturnType<typeof createDocument>, pixels: Uint8Array, command: PaintRuntimeCommand) {
+  vi.stubGlobal('OffscreenCanvas', class {});
+  const storage = createMemoryStorage();
+  const renderer = createRendererDouble();
+  const { clock } = createIntentClock();
+  const capture = createIntentCapture(clock, { generation: 9, seq: 1 });
+  const camera = defaultCamera();
+  const store = await storage('legacy-baseline');
+  try {
+    await capture.seal({
+      snapshot: snapshotDocument(drawing.nodes, drawing.activeId, camera), read: store.read, history: drawing.history(),
+      view: { camera, size: { width: 64, height: 64 }, dpr: 1 },
+      tools: undefined, controls: undefined, deviceLimits: renderer.deviceLimits
+    });
+  } finally {
+    await store.close();
+  }
+
+  const transform = defineDocumentEdit({
+    id: 'transform',
+    modal: 'transform',
+    parse: (input) => input,
+    async run({ active, preview, state }, phase) {
+      const layerId = active!.id;
+      if (phase === 'begin') {
+        state.set(true);
+        preview.show([{ layerId, key: '0,0', pixels }]);
+        return { changes: [] };
+      }
+
+      if (!state.get()) {
+        return { changes: [] };
+      }
+
+      preview.clear();
+      return { changes: [{ layerId, key: '0,0', before: active!.tiles.get('0,0'), after: pixels }] };
+    }
+  });
+  const inputs = [transform.command('begin'), command, transform.command('apply')];
+  for (const [index, input] of inputs.entries()) {
+    const seq = index + 2;
+    capture.admit(seq, input);
+    capture.dispatch(seq);
+    capture.complete(seq);
+  }
+
+  capture.stop();
+  return replayPaintIntents(await capture.exportTape(), {
+    document: createDocument, storage, resources: createBrushResources,
+    renderer: async () => renderer,
+    edits: [transform], features: [], processors: {}, engines: {},
+    selectProcessor: () => 'none', selectEngine: () => 'none'
+  }, new OffscreenCanvas(1, 1));
+}
 
 it('saves and disposes the live drawing while replay is opening its own renderer', async () => {
   vi.stubGlobal('OffscreenCanvas', class {});

@@ -29,8 +29,10 @@ type Interaction = {
 };
 
 /** Owns the one active interaction and publishes completed receipts in operation order. */
-export function createEditTransactions({ revision, captureHash, lifecycle, onComplete, post }: {
+export function createEditTransactions({ revision, replayingRecordedMutation, captureHash, lifecycle, onComplete, post }: {
   revision: () => number;
+  /** Raw mutations in legacy tapes treat Transform and Local Undo as ordinary edit previews. */
+  replayingRecordedMutation?: () => boolean;
   /** Captures the current versions synchronously and optionally returns deferred hash work. */
   captureHash?: () => (() => Promise<string>) | undefined;
   lifecycle?: ReturnType<typeof createEditLifecycle>;
@@ -189,7 +191,7 @@ export function createEditTransactions({ revision, captureHash, lifecycle, onCom
     }
 
     const { transaction } = session;
-    const modal = activeModal(session);
+    const modal = replayingRecordedMutation?.() && transaction.kind === 'edit' ? 'editPreview' : activeModal(session);
     const policy = interruptionPolicy(modal, reason, transaction.onInterrupt);
     if (policy === undefined) {
       return;

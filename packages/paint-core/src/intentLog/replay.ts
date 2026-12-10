@@ -5,7 +5,7 @@ import type { DocumentHistory } from '../document';
 import { readPaintFile } from '../paintFile';
 import { canRecordOperation } from '../operations/documentOperations';
 import { createPaintRuntime } from '../paintRuntime';
-import { encodeRecordedPaintInput, type PaintConnectionEvent, type PaintRuntimeCommand } from '../protocol';
+import { encodePaintInput, type PaintConnectionCommand, type PaintConnectionEvent, type PaintRuntimeCommand } from '../protocol';
 import { validInput, validRecordedMutation } from '../protocol/validate';
 import { toBase64, type EngineHandoff } from '../storage';
 import type { RuntimeContext } from '../runtime/context';
@@ -74,8 +74,11 @@ export async function replayPaintIntents(
   const timeline = createIntentClock();
   const readInput = async (entry: Extract<IntentEntry, { kind: 'input' }>) => {
     const command = await decoder.decode(entry.message);
-    if ((!validInput(command, (type) => modules.observers?.some(({ id }) => id === type) ?? false) &&
-        !validRecordedMutation(command)) ||
+    if (validRecordedMutation(command)) {
+      return { ...entry, message: command, legacy: true as const };
+    }
+
+    if (!validInput(command, (type) => modules.observers?.some(({ id }) => id === type) ?? false) ||
         command.type === 'init' || command.type === 'dispose' ||
         (command.type === 'operation' && !canRecordOperation(command.operation)) ||
         (command.type === 'debug-probe' && isIntentProbe(command.probe.kind))) {
@@ -83,11 +86,11 @@ export async function replayPaintIntents(
     }
 
     // Keep the original queue fence for read-only probes without running another diagnostic readback.
-    const message: PaintRuntimeCommand = command.type === 'debug-probe' &&
+    const message: PaintConnectionCommand = command.type === 'debug-probe' &&
       command.probe.kind !== 'settle' && command.probe.kind !== 'inject-fault'
       ? { type: 'receipts', hash: false }
       : command;
-    return { ...entry, message };
+    return { ...entry, message, legacy: false as const };
   };
   // A malformed resource or command fails before the renderer or queue is created.
   const schedule = await waitForIntentWork(Promise.all(body.map((entry) => entry.kind === 'input' ? readInput(entry) : entry)), signal);
@@ -184,7 +187,11 @@ export async function replayPaintIntents(
       await timeline.advanceTo(entry.atUs);
       switch (entry.kind) {
         case 'input':
-          send(entry.message, entry.seq);
+          if (entry.legacy) {
+            runtime.receiveRecordedMutation(entry.message, ingress.generation, entry.seq);
+          } else {
+            send(entry.message, entry.seq);
+          }
           inputs++;
           break;
         case 'dispatch': {
@@ -242,11 +249,18 @@ export async function replayPaintIntents(
     }
   }
 
-  function send(command: PaintRuntimeCommand, sequence: number) {
-    runtime.receive(encodeRecordedPaintInput(command, ingress.generation, sequence));
+  function send(command: PaintConnectionCommand, sequence: number) {
+    runtime.receive(encodePaintInput(command, ingress.generation, sequence));
   }
 
   function receiveEvent(event: PaintConnectionEvent) {
+    if (event.type === 'operated' && event.requestId.startsWith('legacy:') && event.result.ok) {
+      const { value } = event.result;
+      if (value.status === 'refused' || (value.status === 'rolled-back' && value.canceledModal)) {
+        mismatch ??= new Error(`Paint replay could not reproduce ${event.requestId}: ${value.reason}`);
+      }
+    }
+
     eventListener?.(event);
   }
 
@@ -265,7 +279,7 @@ export async function replayPaintIntents(
   }
 
   async function exchange<Value>(
-    command: PaintRuntimeCommand, sequence: number, select: (event: PaintConnectionEvent) => Value | undefined
+    command: PaintConnectionCommand, sequence: number, select: (event: PaintConnectionEvent) => Value | undefined
   ) {
     const result = new Promise<Value>((resolve, reject) => {
       eventListener = (event) => {
@@ -305,6 +319,9 @@ export async function replayPaintIntents(
       if (!result) {
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
       }
+    }
+    if (mismatch) {
+      throw mismatch;
     }
     if (!result.ok) {
       throw result.error;
