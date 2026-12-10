@@ -3,7 +3,8 @@ import { jsonSetting, settingsKeys } from '../../shared/settings/settingsStore';
 
 /**
  * Palm rejection settings, remembered on this device; see `createPalmRejection`. Stored values that are missing or
- * invalid take their defaults, and storage failures keep the choices for this session.
+ * invalid take their defaults, and storage failures keep the choices for this session. Device state outside the
+ * operator and intent system: its controls write it directly, never into undo history, an intent tape or a replay.
  */
 export function createPalmRejectionSettings() {
   const { current: settings, update } = createStoredSettings(entry);

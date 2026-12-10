@@ -2,7 +2,11 @@ import { createStoredSettings } from '../../shared/createStoredSettings';
 import { defaultCoolorusSettings, type CoolorusSettings } from './CoolorusWheel';
 import { jsonSetting, settingsKeys } from '../../shared/settings/settingsStore';
 
-/** Session-owned picker preferences, persisted across reloads. Storage failures keep the current choices in memory. */
+/**
+ * Session-owned picker preferences, persisted across reloads. Storage failures keep the current choices in memory.
+ * Device state outside the operator and intent system: the picker writes it directly, never into undo history, an
+ * intent tape or a replay.
+ */
 export function createCoolorusSettings() {
   const { current: settings, update } = createStoredSettings(entry);
 

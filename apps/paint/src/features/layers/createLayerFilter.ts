@@ -6,6 +6,9 @@ import { createEffect, createMemo, createSignal, onCleanup, untrack, type Access
  * selected layer and empty layers, such as one just added. The layers in view are taken over only once the camera
  * has rested for `settleMs`, so the list does not change while the view moves. `showAll` lists every layer. Must be
  * created within a Solid owner.
+ *
+ * UI state outside the operator and intent system: the Layers panel sets `showAll` directly, never into undo history,
+ * an intent tape or a replay.
  */
 export function createLayerFilter(options: {
   /** The document's layers, with their number of tiles holding paint. */

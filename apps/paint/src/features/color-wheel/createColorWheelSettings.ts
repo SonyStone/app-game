@@ -5,7 +5,8 @@ import { jsonSetting, settingsKeys } from '../../shared/settings/settingsStore';
 /**
  * How colors are chosen in the Color panel, remembered on this device: the `square` (HSV plane and hue strip), the
  * perceptual `wheel` or the classic hue `triangle`, with the wheel's harmony, gamut mask and the mask's clockwise rotation in degrees. Storage
- * failures keep the choices for this session.
+ * failures keep the choices for this session. Device state outside the operator and intent system (LEGO's OKLCH wheel
+ * reads these settings too): the Color panel writes them directly, never into undo history, an intent tape or a replay.
  */
 export function createColorWheelSettings() {
   const { current: settings, update } = createStoredSettings(entry);
