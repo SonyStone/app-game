@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+/** Fields shared by live layer addresses and unbound layer templates. */
 export const layerPropertyFieldSchema = z.enum(['name', 'visible', 'opacity', 'blend', 'alphaLock', 'clipping']);
 const id = z.string().min(1);
 
