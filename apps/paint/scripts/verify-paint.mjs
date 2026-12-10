@@ -1,3 +1,4 @@
+import { killTree } from './browser/processTree.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import {
   appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync,
@@ -154,7 +155,7 @@ export function createPlan(tiers, files, hasLab = existsSync(join(root, 'apps/pa
   }
   add('e2e', 'e2e', 'paint', paint, ['pnpm', 'test:e2e', '--output=test-results/playwright', ...(fullE2e ? [] : e2eSpecs)]);
   add('lego', 'lego', 'paint', paint, ['pnpm', 'test:lego']);
-  add('build', 'build', 'paint', root, ['pnpm', '--filter', '@app-game/paint', 'build']);
+  add('build', 'build', 'paint', paint, ['pnpm', 'run', 'build:smoke'], { NODE_ENV: 'production' });
   return steps;
 }
 
@@ -230,44 +231,6 @@ async function runCommand({ id, argv, cwd, env, distDir = join(paint, 'dist') },
     return exitCode;
   } finally {
     signal?.removeEventListener('abort', stop);
-  }
-}
-
-/** Playwright starts detached browser and server groups. Snapshot descendants before killing their parents. */
-function killTree(pid) {
-  if (!pid) {
-    return;
-  }
-  if (process.platform === 'win32') {
-    execFileSync('taskkill', ['/pid', String(pid), '/t', '/f']);
-    return;
-  }
-  const children = new Map();
-  let processes = '';
-  try {
-    processes = execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' });
-  } catch {
-    // The command's process group can still be killed when ps is unavailable.
-  }
-  for (const row of processes.trim().split('\n').filter(Boolean)) {
-    const [child, parent] = row.trim().split(/\s+/).map(Number);
-    if (!children.has(parent)) {
-      children.set(parent, []);
-    }
-    children.get(parent).push(child);
-  }
-  const tree = [pid];
-  for (const parent of tree) {
-    tree.push(...(children.get(parent) ?? []));
-  }
-  for (const target of [-pid, ...tree.reverse()]) {
-    try {
-      process.kill(target, 'SIGKILL');
-    } catch (error) {
-      if (error.code !== 'ESRCH') {
-        throw error;
-      }
-    }
   }
 }
 
