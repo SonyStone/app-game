@@ -930,20 +930,29 @@ it('certifies the primary presentation while a secondary target is still renderi
   }
 });
 
-it('keeps a preview open and emits no receipt for a feature change', async () => {
+it('keeps a preview open while a feature change commits and saves', async () => {
   const preview = receiptPreview();
   const paint = await start({ edits: [preview], features: [symmetryFeature], debugBridge: true });
-  const { runtime, renderer, events, storage, waitFor } = paint;
+  const { runtime, renderer, events, document, storage, waitFor } = paint;
   runtime.send(preview.command('floating', 'preview'));
-  runtime.send(symmetryFeature.command({ ...defaultPaintSymmetry(), mode: 'radial' }));
+  runtime.send(preview.command('tile'));
+  runtime.send({ type: 'operation', requestId: 'symmetry', operation: {
+    id: 'document.configureFeature', params: {
+      feature: 'symmetry', command: { ...defaultPaintSymmetry(), mode: 'radial' }
+    }
+  } });
   runtime.send({ type: 'checkpoint' });
   await waitFor(() => events.some(({ type }) => type === 'checkpointed'));
   await vi.advanceTimersByTimeAsync(10);
 
   expect(receiptsFrom(events)).toEqual([]);
   expect(renderer.setFloating.mock.lastCall?.[0]).toBeDefined();
+  expect(document.layerRevision).toBe(0);
   expect(storage.save.mock.lastCall?.[0].features?.symmetry).toMatchObject({ mode: 'radial' });
   await stop(paint);
+  expect(receiptsFrom(events)).toContainEqual(expect.objectContaining({
+    kind: 'feature', status: 'committed', requestId: 'symmetry', revision: 1, documentHash: expect.any(String)
+  }));
 });
 
 it('rolls back the newly opened preview when overview preparation fails after commit', async () => {
@@ -1472,7 +1481,7 @@ async function start(
   const events: PaintEvent[] = [];
   const milestones: EditMilestone[] = [];
   const traffic: PaintConnectionEvent[] = [];
-  const document = createDocument();
+  let document!: ReturnType<typeof createDocument>;
   const renderer = createRendererDouble();
   let deviceLost: Parameters<PaintModules['renderer']>[1];
   let epoch = 0;
@@ -1484,7 +1493,7 @@ async function start(
     close: ReturnType<typeof vi.fn<PaintStorage['close']>>;
   };
   const modules: PaintModules = {
-    document: () => document,
+    document: (options) => document = createDocument(options),
     resources: () => createBrushResources(),
     storage: async (name) => {
       const inner = await openStorage(name);

@@ -6,7 +6,8 @@ const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const time = { atUs: count };
 const identity = { seq: count.positive() };
 const entry = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('input'), ...identity, ...time, message: z.json() }),
+  z.object({ kind: z.literal('input'), ...identity, ...time, message: z.json(),
+    stroke: z.object({ seed: count.max(0xffff_ffff), brushLod: count, execution: z.json() }).optional() }),
   z.object({ kind: z.literal('dispatch'), ...identity, ...time }),
   z.object({ kind: z.literal('complete'), ...identity, ...time }),
   z.object({ kind: z.literal('stroke-idle'), timer: count.positive(), ...time })
@@ -26,6 +27,7 @@ const tapeSchema = z.object({
     baseline: digest,
     restored: z.boolean(),
     ingress: z.object({ generation: count.positive(), seq: count.positive(), lastOpId: count.optional() }),
+    revisions: z.object({ document: count, layer: count }).optional(),
     view: z.object({
       camera: z.object({
         x: z.number(), y: z.number(), zoom: z.number().positive(), angle: z.number(), mirrored: z.boolean()
@@ -33,7 +35,7 @@ const tapeSchema = z.object({
       size: z.object({ width: z.number().nonnegative(), height: z.number().nonnegative() }),
       dpr: z.number().positive()
     }),
-    /** Optional scenario label, or zero. Each recorded begin carries its own actual stroke seed. */
+    /** Optional scenario label, or zero. Each contact plan carries the actual stroke seed. */
     seed: count.max(0xffff_ffff),
     endUs: count,
     /** Allocations are ordered across document, import and feature edit code. */
@@ -64,6 +66,10 @@ type EncodedValue = z.infer<ReturnType<typeof z.json>>;
 /** Validates versions, ordering, and the handshake boundary before a tape can reach the engine. */
 export function parseIntentTape(value: unknown): PaintIntentTape {
   const tape = tapeSchema.parse(value);
+  const { engine, revisions } = tape.header;
+  if (engine === intentEngineVersion && (!revisions || revisions.layer > revisions.document)) {
+    throw new Error('Paint intent tape has invalid baseline revisions.');
+  }
   const inputs = new Set<number>();
   let seq = tape.header.ingress.seq;
   let atUs = 0;

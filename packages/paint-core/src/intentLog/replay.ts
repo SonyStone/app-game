@@ -2,6 +2,7 @@ import { createMemoryStorage } from '../composition/memoryStorage';
 import type { PaintModules, PaintStorage } from '../composition/contracts';
 import type { DebugProbe, DebugProbeReply, LayerTileHashes, PixelReadout, PixelRect } from '../debugProtocol';
 import type { DocumentHistory } from '../document';
+import { canonicalJson } from '../documentFeatures';
 import { readPaintFile } from '../paintFile';
 import { canRecordOperation } from '../operations/documentOperations';
 import { createPaintRuntime } from '../paintRuntime';
@@ -12,9 +13,10 @@ import type { RuntimeContext } from '../runtime/context';
 import type { createSelectionService } from '../runtime/selectionService';
 import type { createStrokeService } from '../runtime/strokeService';
 import type { createViewportService } from '../runtime/viewportService';
-import { isIntentProbe } from './capture';
+import { recordedStrokePlan, type StrokeExecutionPlan } from '../runtime/strokeExecutionPlan';
+import { encodeStrokePlan, isIntentProbe } from './capture';
 import { createIntentClock } from './clock';
-import { createIntentDecoder, parseIntentTape, type IntentEntry, type PaintIntentTape } from './tape';
+import { createIntentDecoder, createIntentEncoder, parseIntentTape, type IntentEntry, type PaintIntentTape } from './tape';
 import type { Result } from '../asyncResult';
 
 type Init = Extract<PaintRuntimeCommand, { type: 'init' }>;
@@ -35,6 +37,7 @@ export type IntentReplayHooks = {
   engineVersion: PaintIntentTape['header']['engine'];
   baseline: {
     lastOpId?: number;
+    revisions?: PaintIntentTape['header']['revisions'];
     camera: PaintIntentTape['header']['view']['camera'];
     controls?: {
       viewport: ReturnType<ReturnType<typeof createViewportService>['intentControls']>;
@@ -42,6 +45,8 @@ export type IntentReplayHooks = {
       stroke: ReturnType<ReturnType<typeof createStrokeService>['intentControls']>;
     };
   };
+  strokeInputs: (seq: number) => { seed?: number; lod?: number };
+  verifyStroke: (seq: number, plan: StrokeExecutionPlan) => Promise<void>;
   allocateId: () => string;
   progress: (draw: boolean) => boolean;
   queuedView: (seq: number) => boolean;
@@ -96,6 +101,17 @@ export async function replayPaintIntents(
   // A malformed resource or command fails before the renderer or queue is created.
   const schedule = await waitForIntentWork(Promise.all(body.map((entry) => entry.kind === 'input' ? readInput(entry) : entry)), signal);
   const fences = new Map(body.flatMap((entry) => entry.kind === 'dispatch' ? [[entry.seq, makeFence()] as const] : []));
+  const strokes = new Map<number, NonNullable<Extract<IntentEntry, { kind: 'input' }>['stroke']>>();
+  for (const entry of schedule) {
+    if (entry.kind === 'input' && entry.stroke) {
+      if (header.engine === 1 || !fences.has(entry.seq) ||
+          (entry.message.type !== 'begin' && entry.message.type !== 'replace-stroke')) {
+        throw new Error(`Invalid Paint intent stroke plan at input ${entry.seq}.`);
+      }
+      strokes.set(entry.seq, entry.stroke);
+    }
+  }
+  const planEncoder = createIntentEncoder();
   const ingress = header.ingress;
   const finalSeq = schedule.reduce((max, entry) => 'seq' in entry ? Math.max(max, entry.seq) : max, ingress.seq);
   let seq = finalSeq;
@@ -119,7 +135,24 @@ export async function replayPaintIntents(
     intentReplay: {
       signal,
       engineVersion: header.engine,
-      baseline: { camera: header.view.camera, controls, lastOpId: ingress.lastOpId },
+      baseline: { camera: header.view.camera, controls, lastOpId: ingress.lastOpId, revisions: header.revisions },
+      strokeInputs(seq) {
+        const expected = strokes.get(seq);
+        return { seed: expected?.seed, lod: expected?.brushLod };
+      },
+      async verifyStroke(seq, plan) {
+        const expected = strokes.get(seq);
+        try {
+          const actual = await encodeStrokePlan(recordedStrokePlan(plan), planEncoder);
+          if (!expected || canonicalJson(actual) !== canonicalJson(expected)) {
+            throw new Error('the resolved execution differs from the recorded plan');
+          }
+          strokes.delete(seq);
+        } catch (error) {
+          mismatch ??= new Error(`Paint replay stroke plan drift at input ${seq}: ${String(error)}.`, { cause: error });
+          throw mismatch;
+        }
+      },
       progress(draw) {
         if (!header.progress) {
           return draw;
@@ -173,7 +206,12 @@ export async function replayPaintIntents(
           throw mismatch;
         }
       },
-      afterDispatch(seq) { fences.get(seq)?.complete.resolve(); }
+      afterDispatch(seq) {
+        if (strokes.has(seq)) {
+          mismatch ??= new Error(`Paint replay stroke plan drift at input ${seq}: the renderer did not compile the plan.`);
+        }
+        fences.get(seq)?.complete.resolve();
+      }
     }
   });
 

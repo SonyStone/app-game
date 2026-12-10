@@ -1,13 +1,12 @@
 import { attempt } from '../asyncResult';
 import type { Brush, Sample } from '../brush';
 import { brushStrokeRenderer } from '../composition/brushStrokeRenderer';
-import type { BrushEngine, BrushSession, PaintModules } from '../composition/contracts';
-import { createResourceSession } from '../composition/resourceSession';
+import type { BrushSession, PaintModules } from '../composition/contracts';
 import { nodeShows, type Layer } from '../document';
 import { maskPlane } from '../gpu/maskPlane';
 import { maskStrokeBrush, maskStrokeRefusal } from '../maskStroke';
 import { paintDebugEnabled } from '../paintDebugEnabled';
-import type { PaintRuntimeCommand, StrokeResolution } from '../protocol';
+import type { PaintRuntimeCommand } from '../protocol';
 import { isSelected, type SelectionMask } from '../selectionMask';
 import { withPrediction } from '../strokePrediction';
 import { createReplacementProcessor } from '../strokeProcessors';
@@ -17,6 +16,7 @@ import type { createStorageService } from './storageService';
 import type { createViewportService } from './viewportService';
 import type { EditInterrupt } from '../operations/modalPolicy';
 import type { EditTransaction } from './transactions';
+import { compileStrokeContact, snapshotStrokeBrush, type StrokeExecutionPlan } from './strokeExecutionPlan';
 
 type StrokeDependencies = {
   viewport: Pick<ReturnType<typeof createViewportService>,
@@ -25,27 +25,22 @@ type StrokeDependencies = {
   selection: () => SelectionMask;
   resources: ReturnType<PaintModules['resources']>;
   debugEnabled?: () => boolean;
-  intentReplay?: boolean;
-  recordStroke?: (seed: number, lod: number) => void;
+  replayContact?: (command: Command<'begin'>) => { seed?: number; lod?: number };
+  observePlan?: (plan: StrokeExecutionPlan) => void | Promise<void>;
   drawProgress?: (draw: boolean) => boolean;
 };
 
 /** Owns input batching and the pinned engine, processor and resources for each active stroke. */
 export function createStrokeService(
   { document, modules, post, enqueue, lifetime, failure, onCleanup, transactions, clock, strokeIdle }: RuntimeContext,
-  { viewport, storage, selection, resources, debugEnabled, intentReplay, recordStroke, drawProgress }: StrokeDependencies
+  { viewport, storage, selection, resources, debugEnabled, replayContact, observePlan, drawProgress }: StrokeDependencies
 ) {
   const { draw, scheduleDraw } = viewport;
   const { changed } = storage;
   let liveTail = true;
   let adaptiveQuality = true;
   let strokeSession: BrushSession | undefined;
-  /** Contact-time context, retained for deterministic stroke replacement. */
-  let strokeStart: {
-    engine: BrushEngine;
-    context: Omit<Parameters<BrushEngine>[0], 'resources' | 'processor'>;
-    resolution?: StrokeResolution;
-  } | undefined;
+  let strokeContact: ReturnType<typeof compileStrokeContact>['contact'] | undefined;
   let strokeReplaced = false;
   let replacing = false;
   let pendingReplace: Command<'replace-stroke'> | undefined;
@@ -146,7 +141,7 @@ export function createStrokeService(
       op.complete('rejected', [], 'There is no visible paint target on a ready renderer.');
       return;
     }
-    const { layer: target, brush } = resolved;
+    const { layer, brush, target } = resolved;
     await transactions.interrupt('begin');
     const engineId = brush.engine?.id ?? modules.selectEngine(brush);
     const processorId = modules.selectProcessor(brush);
@@ -160,78 +155,41 @@ export function createStrokeService(
     if (!processor) {
       throw new Error(`Stroke processor "${processorId}" is not registered.`);
     }
-    // A stroke paints only inside the selection, when there is one.
     const mask = selection();
-    viewport.renderer.clipStroke(isSelected(mask) ? mask : undefined);
-    const strokeRenderer = modules.features.reduce(
-      (decorated, feature) =>
-        feature.decorateStroke?.({ data: document.features[feature.id], brush, renderer: decorated }) ??
-        decorated,
-      brushStrokeRenderer(viewport.renderer)
-    );
-    let resolvedStroke: StrokeResolution | undefined;
-    const observedRenderer =
-      paintDebugEnabled && debugEnabled?.()
-        ? {
-            ...brushStrokeRenderer(strokeRenderer),
-            begin(
-              layer: Parameters<typeof strokeRenderer.begin>[0],
-              beginBrush: Parameters<typeof strokeRenderer.begin>[1],
-              solverId?: Parameters<typeof strokeRenderer.begin>[2],
-              settings?: Parameters<typeof strokeRenderer.begin>[3],
-              firstUse?: Parameters<typeof strokeRenderer.begin>[4]
-            ) {
-              // Annotated only once the renderer accepted the solver: a begin that throws never entered the registry.
-              const started = strokeRenderer.begin(layer, beginBrush, solverId, settings, firstUse);
-              const resourceId = extractStrokeResourceId(settings);
-              resolvedStroke = {
-                engineId,
-                solverId: solverId ?? 'round',
-                ...(resourceId !== undefined ? { resourceId } : {})
-              };
-              op.annotate?.({ stroke: resolvedStroke });
-              return started;
-            }
-          }
-        : strokeRenderer;
-    const { camera, size, dpr } = viewport;
-    const zoom = command.zoom ?? camera.zoom;
-    const lod = (intentReplay ? command.lod : undefined) ??
-      viewport.renderer.brushLod?.(document.layers, target, camera, size, dpr) ?? 0;
-    const seed = command.seed ?? crypto.getRandomValues(new Uint32Array(1))[0]!;
-    recordStroke?.(seed, lod);
-    strokeStart = {
-      engine,
-      context: {
-        settings: brush.engine?.settings,
-        brush,
-        layer: target,
-        layers: document.layers,
-        historySource: document.historySourceLayer(target.id),
-        modifiers: command.modifiers,
-        view: { zoom, angle: camera.angle, mirrored: camera.mirrored },
-        adaptiveQuality,
-        lod,
-        seed,
-        renderer: strokeRenderer
+    const { camera, size, dpr, renderer } = viewport;
+    const view = Object.freeze({ ...camera, zoom: command.zoom ?? camera.zoom });
+    const replay = replayContact?.(command);
+    const brushLod = replay?.lod ?? renderer.brushLod?.(document.layers, layer, camera, size, dpr) ?? 0;
+    const seed = replay?.seed ?? command.seed ?? crypto.getRandomValues(new Uint32Array(1))[0]!;
+    const features: [string, unknown][] = [];
+    let decorated = brushStrokeRenderer(renderer);
+    for (const feature of modules.features) {
+      if (feature.decorateStroke) {
+        const data = document.features[feature.id];
+        features.push([feature.id, data]);
+        decorated = feature.decorateStroke({ data, brush, renderer: decorated });
       }
-    };
-    strokeReplaced = false;
-    const start = strokeStart;
-    strokeSession = createResourceSession(debugEnabled?.() ? trackedResources : resources, (resources) =>
-      start.engine({
-        ...start.context,
-        renderer: observedRenderer,
-        resources,
-        processor: withPrediction(processor(brush, zoom), () => prediction)
-      })
-    );
-    if (paintDebugEnabled && resolvedStroke) {
-      start.resolution = resolvedStroke;
     }
+    const initialProcessor = withPrediction(processor(brush, view.zoom), () => prediction);
+    const { contact, session } = compileStrokeContact({
+      target: Object.freeze(target), documentRevision: document.revision,
+      brush: snapshotStrokeBrush(brush), engineId, processorId, seed, brushLod, adaptiveQuality, view,
+      clip: isSelected(mask) ? mask : undefined,
+      modifiers: command.modifiers && Object.freeze({ ...command.modifiers }),
+      features: Object.freeze(Object.fromEntries(features))
+    }, { layer, layers: document.layers, historySource: document.historySourceLayer(layer.id) },
+    engine, initialProcessor, decorated, (clip) => renderer.clipStroke(clip),
+    (debugEnabled?.() ? trackedResources : resources).open());
+    strokeContact = contact;
+    strokeSession = session;
+    strokeReplaced = false;
     activateStroke(op);
     storage.markUnsaved();
     try {
+      const verification = usePlan(contact.plan, op);
+      if (verification) {
+        await verification;
+      }
       await addSamples(command.samples);
       // Present contact before a queued release can start readback/overview preparation.
       await draw();
@@ -261,15 +219,19 @@ export function createStrokeService(
       pendingReplace = undefined;
     }
 
-    if (strokeSession && strokeStart && viewport.renderer && !viewport.lost) {
-      const start = strokeStart;
+    if (strokeSession && strokeContact && viewport.renderer && !viewport.lost) {
+      const contact = strokeContact;
       await transactions.run('stroke', async (op) => {
-        await transactions.interrupt('replace-stroke');
-        await replaceStroke(start, command.samples, op);
         try {
+          await transactions.interrupt('replace-stroke');
+          await replaceStroke(contact, command.samples, op);
           await draw();
         } catch (error) {
-          await transactions.interrupt('cancel');
+          try {
+            await transactions.interrupt('cancel');
+          } finally {
+            releaseContact();
+          }
           throw error;
         }
       });
@@ -311,6 +273,7 @@ export function createStrokeService(
       throw error;
     } finally {
       strokeSession = undefined;
+      releaseContact();
     }
     changed();
   }
@@ -320,7 +283,13 @@ export function createStrokeService(
     stopIdle();
     const abandoned = strokeSession;
     strokeSession = undefined;
-    abandoned?.cancel();
+    try {
+      abandoned?.cancel();
+    } finally {
+      if (reason !== 'replace-stroke') {
+        releaseContact();
+      }
+    }
     if (reason === 'stroke-failed') {
       viewport.renderer?.reset();
       changed();
@@ -335,6 +304,20 @@ export function createStrokeService(
       storage.scheduleSave();
     }
     scheduleDraw();
+  }
+
+  function releaseContact() {
+    const contact = strokeContact;
+    strokeContact = undefined;
+    contact?.release();
+  }
+
+  function usePlan(plan: StrokeExecutionPlan, op: EditTransaction) {
+    const { engineId, solverId, resourceId } = plan;
+    if (paintDebugEnabled && debugEnabled?.() && solverId !== null) {
+      op.annotate?.({ stroke: { engineId, solverId, ...(resourceId === undefined ? {} : { resourceId }) } });
+    }
+    return observePlan?.(plan);
   }
 
   async function setLiveTail(command: Command<'live-tail'>) {
@@ -421,7 +404,7 @@ export function createStrokeService(
     const target = document.activeTarget;
     if (target.type === 'pixels') {
       const layer = document.activeLayer;
-      return layer?.visible ? { layer: layer as Layer, brush } : undefined;
+      return layer?.visible ? { layer: layer as Layer, brush, target: { type: 'pixels' as const, id: layer.id } } : undefined;
     }
 
     const mask = document.activeMask;
@@ -432,7 +415,7 @@ export function createStrokeService(
     if (refusal) {
       throw new Error(refusal);
     }
-    return { layer: maskPlane(mask) as Layer, brush: maskStrokeBrush(brush, mask, viewport.maskPaint === 'reveal' ? 255 : 0) };
+    return { layer: maskPlane(mask) as Layer, brush: maskStrokeBrush(brush, mask, viewport.maskPaint === 'reveal' ? 255 : 0), target };
   }
 
   async function addSamples(samples: Parameters<BrushSession['add']>[0]) {
@@ -533,38 +516,22 @@ export function createStrokeService(
    * bypassing smoothing; see the `replace-stroke` command. The prediction shown ahead of the old stroke goes with it.
    * Nothing is presented in between, so the old stroke does not flash away.
    */
-  async function replaceStroke(start: NonNullable<typeof strokeStart>, samples: Parameters<BrushSession['add']>[0], op: EditTransaction) {
+  async function replaceStroke(contact: NonNullable<typeof strokeContact>, samples: Parameters<BrushSession['add']>[0], op: EditTransaction) {
     prediction = [];
     strokeReplaced = true;
     replacing = true;
     try {
-      strokeSession = createResourceSession(debugEnabled?.() ? trackedResources : resources, (resources) =>
-        start.engine({ ...start.context, resources, processor: createReplacementProcessor() })
-      );
-      if (paintDebugEnabled && start.resolution) {
-        op.annotate?.({ stroke: start.resolution });
-      }
+      strokeSession = contact.replace(createReplacementProcessor());
       activateStroke(op);
+      const verification = usePlan(contact.plan, op);
+      if (verification) {
+        await verification;
+      }
       await addSamples(samples);
     } finally {
       replacing = false;
     }
   }
-}
-
-/** Extracts the resolved tip resource ID from ABR raster settings when available (dev bridge only). */
-function extractStrokeResourceId(settings: unknown): string | undefined {
-  if (typeof settings !== 'object' || settings === null) {
-    return undefined;
-  }
-
-  const tip = (settings as { tip?: unknown }).tip;
-  if (typeof tip !== 'object' || tip === null) {
-    return undefined;
-  }
-
-  const id = (tip as { id?: unknown }).id;
-  return typeof id === 'string' && id.length > 0 ? id : undefined;
 }
 
 /** At most 60 intermediate redraws per second; first contact and packet completion still present immediately. */

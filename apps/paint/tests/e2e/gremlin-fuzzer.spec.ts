@@ -68,7 +68,8 @@ test('a multi-chunk sampled ABR stroke replays from a warmed brush cache', async
   }
   expect(Math.max(...batchSizes)).toBeGreaterThan(16);
   expect(result.tape.body).toEqual(expect.arrayContaining([expect.objectContaining({
-    kind: 'input', message: expect.objectContaining({ type: 'begin', lod: expect.any(Number) })
+    kind: 'input', message: expect.objectContaining({ type: 'begin' }),
+    stroke: expect.objectContaining({ brushLod: expect.any(Number) })
   })]));
   expect(result.replay).toBe(result.hash);
 });
