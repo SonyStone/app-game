@@ -302,9 +302,6 @@ function describeFailures(step, resultsDir) {
   }
 
   const artifacts = [step.logPath];
-  for (const match of log.matchAll(/[^\s'"]+(?:paint-blackbox\.json|failure-bundle\.json|trace\.zip|report\.json)/g)) {
-    artifacts.push(match[0]);
-  }
 
   const found = [];
   if (step.id === 'e2e') {
