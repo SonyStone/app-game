@@ -65,7 +65,6 @@ export function createPaintRuntime(
   const replays = new Set<AbortController>();
   let disposing = false;
   let nextStrokeIdle = 0;
-  let replayingRecordedMutation = false;
   /** The queue runs one correlated command at a time, possibly interrupting an unrelated stroke or preview. */
   let activeOperation: { requestId: string; committed: boolean } | undefined;
   const allocateId = intentReplay?.allocateId ?? (() => {
@@ -105,7 +104,6 @@ export function createPaintRuntime(
   });
   const transactions = createEditTransactions({
     revision: () => document.revision,
-    replayingRecordedMutation: () => replayingRecordedMutation,
     captureHash: receiptHashes?.capture,
     lifecycle,
     onComplete(receipt) {
@@ -235,11 +233,11 @@ export function createPaintRuntime(
     receipts: (command) => receiptHashes?.enable(command.hash),
     'brush-resources': stroke.brushResources,
     'brush-command': stroke.brushCommand,
-    feature: async (command) => { await changeFeature(command); },
-    'history-source': edit.setHistorySource,
+    feature: async (command, recordedMutation) => { await changeFeature(command, undefined, recordedMutation); },
+    'history-source': (command, recordedMutation) => edit.setHistorySource(command, undefined, recordedMutation),
     debug: viewport.setDebug,
     'adaptive-quality': stroke.setAdaptiveQuality,
-    blending: edit.setBlending,
+    blending: (command, recordedMutation) => edit.setBlending(command, undefined, recordedMutation),
     'pixel-view': viewport.setPixelView,
     'live-tail': stroke.setLiveTail,
     view: viewport.view,
@@ -250,9 +248,9 @@ export function createPaintRuntime(
     cancel: () => transactions.interrupt('cancel'),
     undo: undoRedo,
     redo: undoRedo,
-    layer: async (command) => { await edit.changeLayer(command, undefined, replayingRecordedMutation); },
+    layer: async (command, recordedMutation) => { await edit.changeLayer(command, undefined, recordedMutation); },
     operation: operate,
-    selection: selection.edit,
+    selection: (command, recordedMutation) => selection.edit(command, undefined, recordedMutation),
     checkpoint: storage.checkpoint,
     save: storage.saveCommand,
     download: io.download,
@@ -470,11 +468,14 @@ export function createPaintRuntime(
       await permit;
     }
 
-    replayingRecordedMutation = recordedMutation;
     try {
-      await dispatch(command);
+      await dispatch(command, recordedMutation);
+    } catch (cause) {
+      if (recordedMutation) {
+        intentReplay?.recordedMutationFailed(seq, command.type, cause);
+      }
+      throw cause;
     } finally {
-      replayingRecordedMutation = false;
       intentReplay?.afterDispatch(seq);
     }
   }
@@ -503,11 +504,12 @@ export function createPaintRuntime(
     }
   }
 
-  function dispatch(command: PaintRuntimeCommand) {
+  function dispatch(command: PaintRuntimeCommand, recordedMutation = false) {
     if (Object.hasOwn(queued, command.type)) {
       // QueuedHandlers checks the discriminant-to-payload pairing at the table declaration.
-      const handle = queued[command.type as keyof QueuedHandlers] as ((command: PaintRuntimeCommand) => void | Promise<void>) | undefined;
-      return handle?.(command);
+      const handle = queued[command.type as keyof QueuedHandlers] as
+        ((command: PaintRuntimeCommand, recordedMutation: boolean) => void | Promise<void>) | undefined;
+      return handle?.(command, recordedMutation);
     }
 
     const observer = observers.get(command.type);
@@ -518,9 +520,9 @@ export function createPaintRuntime(
     observer.receive(command as ObserverCommand);
   }
 
-  async function undoRedo(command: Command<'undo' | 'redo'>) {
-    if (replayingRecordedMutation) {
-      await edit.changeHistory(command.type);
+  async function undoRedo(command: Command<'undo' | 'redo'>, recordedMutation: boolean) {
+    if (recordedMutation) {
+      await edit.changeHistory(command.type, undefined, recordedMutation);
     } else {
       await edit.undoRedo(command);
     }
@@ -756,16 +758,12 @@ export function createPaintRuntime(
   }
 
   /** Commits a persisted setting without adding a pixel undo step. */
-  async function changeFeature(command: Command<'feature'>, requestId?: string) {
-    if (legacyIntents) {
-      const next = apply();
-      if (JSON.stringify(document.features[command.feature]) === JSON.stringify(next)) {
-        return false;
-      }
-      await transactions.interrupt('feature');
-      document.setFeature(command.feature, next, true);
+  async function changeFeature(command: Command<'feature'>, requestId?: string, recordedMutation = false) {
+    if (recordedMutation && legacyIntents) {
+      await transactions.interrupt('feature', undefined, undefined, recordedMutation);
+      const changed = document.setFeature(command.feature, apply(), true);
       storage.changed();
-      return true;
+      return changed;
     }
 
     return transactions.run('feature', (op) => {
@@ -958,5 +956,5 @@ type ImmediateType = 'selection-view' | 'warm' | 'mask-overlay' | 'watch-regions
 type QueuedType = Exclude<PaintRuntimeCommand, ObserverCommand>['type'];
 type QueuedHandlers = {
   [Type in Exclude<QueuedType, ImmediateType>]:
-  ((command: Command<Type>) => void | Promise<void>) | (Type extends 'debug-probe' ? undefined : never);
+  ((command: Command<Type>, recordedMutation: boolean) => void | Promise<void>) | (Type extends 'debug-probe' ? undefined : never);
 };

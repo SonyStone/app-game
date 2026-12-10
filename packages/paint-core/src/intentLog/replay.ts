@@ -1,3 +1,4 @@
+import { errorMessage } from '@app-game/solid-gpu/errors';
 import { createMemoryStorage } from '../composition/memoryStorage';
 import type { PaintModules, PaintStorage } from '../composition/contracts';
 import type { DebugProbe, DebugProbeReply, LayerTileHashes, PixelReadout, PixelRect } from '../debugProtocol';
@@ -51,6 +52,8 @@ export type IntentReplayHooks = {
   progress: (draw: boolean) => boolean;
   queuedView: (seq: number) => boolean;
   beforeDispatch: (seq: number) => Promise<void> | undefined;
+  /** Reports a raw command failure even when no replay probe is listening for runtime events. */
+  recordedMutationFailed: (seq: number, type: PaintRuntimeCommand['type'], cause: unknown) => void;
   afterDispatch: (seq: number) => void;
   idle: NonNullable<RuntimeContext['strokeIdle']>;
 };
@@ -211,6 +214,9 @@ export async function replayPaintIntents(
           mismatch ??= new Error(`Paint replay stroke plan drift at input ${seq}: the renderer did not compile the plan.`);
         }
         fences.get(seq)?.complete.resolve();
+      },
+      recordedMutationFailed(seq, type, cause) {
+        mismatch ??= new Error(`Paint replay could not reproduce raw ${type} at input ${seq}: ${errorMessage(cause)}`, { cause });
       }
     }
   });
@@ -294,13 +300,6 @@ export async function replayPaintIntents(
   }
 
   function receiveEvent(event: PaintConnectionEvent) {
-    if (event.type === 'operated' && event.requestId.startsWith('legacy:') && event.result.ok) {
-      const { value } = event.result;
-      if (value.status === 'refused' || (value.status === 'rolled-back' && value.canceledModal)) {
-        mismatch ??= new Error(`Paint replay could not reproduce ${event.requestId}: ${value.reason}`);
-      }
-    }
-
     eventListener?.(event);
   }
 

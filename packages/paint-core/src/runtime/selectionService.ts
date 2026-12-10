@@ -75,16 +75,16 @@ export function createSelectionService(
     viewport.scheduleDraw();
   }
 
-  function edit(command: Command<'selection'>, requestId?: string) {
-    return transactions.run('selection', (op) => editPixels(command, op), requestId);
+  function edit(command: Command<'selection'>, requestId?: string, recordedMutation = false) {
+    return transactions.run('selection', (op) => editPixels(command, op, recordedMutation), requestId);
   }
 
-  async function editPixels(command: Command<'selection'>, op: EditTransaction) {
+  async function editPixels(command: Command<'selection'>, op: EditTransaction, recordedMutation: boolean) {
     let next = selection;
     editingSelection = true;
     storage.pauseCollect();
     try {
-      await transactions.interrupt('selection');
+      await transactions.interrupt('selection', undefined, undefined, recordedMutation);
       const { renderer, lost } = viewport;
       if (lost || !renderer) {
         throw new Error('Restore the renderer before editing a selection.');

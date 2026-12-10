@@ -130,7 +130,7 @@ export function createIoService(
     });
   }
 
-  async function open(command: Command<'import'>) {
+  async function open(command: Command<'import'>, recordedMutation: boolean) {
     const result = await attempt(() => transactions.run('import', (op) => importDrawing(command, op), command.requestId));
     if (command.requestId !== undefined) {
       post({
@@ -138,7 +138,8 @@ export function createIoService(
         requestId: command.requestId,
         result: result.ok ? result : { ok: false, error: result.error.message }
       });
-    } else {
+    }
+    if (command.requestId === undefined || recordedMutation) {
       unwrapResult(result);
     }
   }
