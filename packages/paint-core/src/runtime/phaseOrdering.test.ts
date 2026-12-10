@@ -111,7 +111,11 @@ it('accepts the preview before its reply and fences the floating frame before co
   }, () => {}, modules({
     edits: [edit],
     renderer: async () => createRendererDouble({
-      async render() { if (ready) { order.push('preview-frame'); } },
+      async render() {
+        if (ready) {
+          order.push('preview-frame');
+        }
+      },
       submitted: () => ready ? frame.promise : Promise.resolve(),
       restore() { order.push('restore'); },
       holdPresented() { order.push('hold'); }
@@ -175,7 +179,11 @@ it('presents whole-dab and sample-chunk progress before consuming the rest of a 
             order.push('remaining-sample');
           }
         },
-        async render() { if (ready) { order.push('frame'); } }
+        async render() {
+          if (ready) {
+            order.push('frame');
+          }
+        }
       });
     }
   }), { clock: { ...time.clock, now: () => now } });
