@@ -6,6 +6,11 @@ import { z } from 'zod';
 import { maxBrushSize } from '../brush-library';
 import { brushSettingParams } from './brushSettingRules';
 
+/** Pressure curve accepted by `pen.saveCurve`. */
+export const pressureCurveSchema = z.object({
+  points: z.array(z.object({ x: z.number().finite(), y: z.number().finite() })).min(2)
+});
+
 /** Canonical operator IDs, parameter schemas, and registration metadata used by property writes. */
 export const propertyOperations = {
   layer: documentOperations.layer,
@@ -36,6 +41,11 @@ export const propertyOperations = {
     id: 'symmetry.setMode', label: 'Set symmetry mode', category: 'symmetry', scope: 'document', modal: 'safe',
     description: 'Switches paint symmetry to a specific axis mode or turns it off.',
     params: z.object({ mode: paintSymmetrySchema.shape.mode })
+  },
+  pressureCurve: {
+    id: 'pen.saveCurve', label: 'Save pen pressure curve', category: 'pen',
+    description: 'Saves the device’s pen pressure calibration curve.',
+    params: z.object({ curve: pressureCurveSchema })
   }
 } as const satisfies Record<string, {
   id: string;

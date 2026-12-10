@@ -4,7 +4,7 @@ import type { LayerInfo } from '@app-game/paint-core/document';
 import { getOwner, runWithOwner } from 'solid-js';
 import { z } from 'zod';
 import type { LayerPropertyField } from './propertyAddress.mjs';
-import { bindProperty, type PropertyDefinition, type PropertyScope, type PropertyValue } from './defineProperty';
+import { bindProperty, propertyNumberBounds, type PropertyDefinition, type PropertyScope, type PropertyValue } from './defineProperty';
 
 /**
  * The layer properties keyed by layer: `layer[id].name`, `.visible`, `.opacity`, `.blend`, `.alphaLock` and
@@ -79,6 +79,7 @@ const nameSchema = z.string().trim().min(1);
 const visibleSchema = z.boolean();
 const alphaLockSchema = z.boolean();
 const clippingSchema = z.boolean();
+const opacityFormat = 'percent';
 
 /** Canonical schemas and owner bindings of the keyed layer properties; the registry describes them as templates. */
 export const layerPropertyDefinitions = {
@@ -129,7 +130,7 @@ export const layerPropertyDefinitions = {
     persistence: 'document',
     undo: 'document-step',
     commit: 'on-release',
-    ui: { label: 'Opacity', unit: '%', min: 0, max: 100, format: 'percent', displayScale: 100 }
+    ui: { label: 'Opacity', unit: '%', format: opacityFormat, ...propertyNumberBounds(layerOpacitySchema, opacityFormat) }
   } satisfies LayerPropertyDefinition<'opacity', typeof layerOpacitySchema>,
   blend: {
     address: { kind: 'layer', layerId: null, field: 'blend' },

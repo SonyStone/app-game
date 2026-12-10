@@ -3,22 +3,27 @@ import { documentOperations } from '@app-game/paint-core/operations/document';
 import { defaultBrush } from '@app-game/paint-core/brush';
 import { defaultCamera } from '@app-game/paint-core/camera';
 import { createDocument } from '@app-game/paint-core/document';
+import { identityPressureCurve, type PressureCurve } from '@app-game/paint-core/pressureCurve';
 import { defaultPaintSymmetry } from '@app-game/paint-core/symmetry';
-import { createRoot, createSignal, flush } from 'solid-js';
+import { createEffect, createRoot, createSignal, flush } from 'solid-js';
 import { expect, expectTypeOf, it, vi } from 'vitest';
 import { z } from 'zod';
 import { getBrushSetting } from '../brush-editor';
+import type { BrushSettingOption } from './brushSettingRules';
+import { colorChannel } from './colorChannel';
 import { path } from './propertyPath';
 import { formatPropertyKey, parsePropertyKey } from './propertyKey';
 import { brushSettingDefinitions } from './brushSettingProperties';
 import { createPaintProperties } from './createPaintProperties';
 import { bindProperty, type PropertyDefinition } from './defineProperty';
 
-it('shares keyed handles across callers and releases them when a layer is deleted', () => {
+it('keeps both held layer bindings live through delete, undo and a later edit', () => {
   const document = createDocument();
   const id = document.activeId;
   const key = `layer[${id}].opacity`;
   const [state, setState] = createSignal(document.state());
+  const observeBound = vi.fn();
+  const observeKeyed = vi.fn();
   const { properties, dispose } = createRoot((dispose) => ({
     properties: createPaintProperties({
       tools: { brush: defaultBrush, updateBrush: vi.fn() },
@@ -31,36 +36,48 @@ it('shares keyed handles across callers and releases them when a layer is delete
     dispose
   }));
   try {
-    const first = createRoot((release) => {
-      const handle = properties.layer(id).opacity;
-      expect(handle.read()).toBe(1);
+    const { bound, keyed, release } = createRoot((release) => {
+      const bound = properties.bind(path.layer(id).opacity);
+      const keyed = properties.layer(id).opacity;
+      createEffect(bound.read, observeBound);
+      createEffect(keyed.read, observeKeyed);
+      return { bound, keyed, release };
+    });
+
+    try {
+      expect([bound.read(), keyed.read()]).toEqual([1, 1]);
+      document.changeLayer({ type: 'update', id, patch: { opacity: 0.5 } });
+      setState(document.state());
+      flush();
+      expect([bound.read(), keyed.read()]).toEqual([0.5, 0.5]);
+
+      document.changeLayer({ type: 'add' });
+      document.changeLayer({ type: 'delete', id });
+      setState(document.state());
+      flush();
+      expect([bound.read(), keyed.read()]).toEqual([1, 1]);
+      expect(keyed.describe().available).toBe(false);
+      expect(keyed.rejection(0.5)).toBe(`Layer ${id} does not exist.`);
+      expect(properties.prepareWrite(key, -1)).toMatchObject({ status: 'refused', code: 'invalid-params' });
+      expect(properties.prepareWrite(key, 0.5)).toEqual({
+        status: 'dispatch', id: 'layer.action', params: { type: 'update', id, patch: { opacity: 0.5 } }
+      });
+
+      document.undo();
+      setState(document.state());
+      flush();
+      expect([bound.read(), keyed.read()]).toEqual([0.5, 0.5]);
+      expect(properties.describe({ layerId: id, keys: [key] })).toMatchObject([{ key, value: 0.5 }]);
+
+      document.changeLayer({ type: 'update', id, patch: { opacity: 0.25 } });
+      setState(document.state());
+      flush();
+      expect([bound.read(), keyed.read()]).toEqual([0.25, 0.25]);
+      expect(observeBound.mock.lastCall?.[0]).toBe(0.25);
+      expect(observeKeyed.mock.lastCall?.[0]).toBe(0.25);
+    } finally {
       release();
-      return handle;
-    });
-    expect(properties.layer(id).opacity).toBe(first);
-    document.changeLayer({ type: 'update', id, patch: { opacity: 0.65 } });
-    setState(document.state());
-    flush();
-    expect(first.read()).toBe(0.65);
-    expect(properties.describe({ keys: [key] })).toMatchObject([{ key, value: 0.65 }]);
-
-    document.changeLayer({ type: 'add' });
-    document.changeLayer({ type: 'delete', id });
-    setState(document.state());
-    flush();
-    expect(first.describe().available).toBe(false);
-    expect(first.rejection(0.5)).toBe(`Layer ${id} does not exist.`);
-    expect(properties.prepareWrite(key, -1)).toMatchObject({ status: 'refused', code: 'invalid-params' });
-    expect(properties.prepareWrite(key, 0.5)).toEqual({
-      status: 'dispatch', id: 'layer.action', params: { type: 'update', id, patch: { opacity: 0.5 } }
-    });
-
-    // Undo without querying the deleted ID first. Deletion itself releases its bindings.
-    document.undo();
-    setState(document.state());
-    flush();
-    expect(properties.layer(id).opacity).not.toBe(first);
-    expect(properties.describe({ layerId: id, keys: [key] })).toMatchObject([{ key, value: 0.65 }]);
+    }
   } finally {
     dispose();
   }
@@ -78,20 +95,46 @@ it('binds typed paths to schema values, exact operation parameters and display c
       const projected = properties.bind(size.available() ? path.brush.size : path.layer(document.activeId).name);
       const flow = getBrushSetting('flow');
       const toggle = getBrushSetting('catch-up');
-      const choice = brushSettingDefinitions.find(({ setting }) => setting.kind === 'choice')?.setting;
+      const choice = getBrushSetting('color-mixing');
       if (flow?.kind !== 'number' || toggle?.kind !== 'toggle' || choice?.kind !== 'choice') {
         throw new Error('Expected studio setting rows of all three kinds.');
       }
 
       const numeric = properties.bind(path.brush.setting(flow));
       const boolean = properties.bind(path.brush.setting(toggle));
-      const text = properties.bind(path.brush.setting(choice));
+      const options = [{ value: 'linear', label: 'Smooth color' }, { value: 'classic', label: 'Classic' }] as const;
+      expect(choice.options).toEqual(options);
+      const text = properties.bind(path.brush.setting({ ...choice, options }));
       expectTypeOf<ReturnType<typeof projected.read>>().toEqualTypeOf<string | number>();
       expectTypeOf(size.read).returns.toEqualTypeOf<number>();
       expectTypeOf(size.write!.params).returns.toEqualTypeOf<{ size: number }>();
       expectTypeOf(numeric.command).parameter(0).toEqualTypeOf<number>();
       expectTypeOf(boolean.command).parameter(0).toEqualTypeOf<boolean>();
-      expectTypeOf(text.command).parameter(0).toEqualTypeOf<string>();
+      expectTypeOf(text.command).parameter(0).toEqualTypeOf<'linear' | 'classic'>();
+      expect(text.schema.safeParse('bogus').success).toBe(false);
+
+      const rows = brushSettingDefinitions.map(({ setting }) => properties.bindBrushSetting(setting));
+      for (const row of rows) {
+        switch (row.kind) {
+          case 'number':
+            expectTypeOf(row.property.command).parameter(0).toEqualTypeOf<number>();
+            break;
+          case 'toggle':
+            expectTypeOf(row.property.command).parameter(0).toEqualTypeOf<boolean>();
+            break;
+          case 'choice': {
+            expectTypeOf(row.property.command).parameter(0).toEqualTypeOf<BrushSettingOption>();
+            const option = row.property.read();
+            expect(row.property.schema.parse(option)).toBe(option);
+            expect(row.property.schema.safeParse('bogus').success).toBe(false);
+            break;
+          }
+        }
+      }
+
+      for (const key of ['size', 'opacity'] as const) {
+        expect(() => path.brush.setting(getBrushSetting(key)!)).toThrow(`Use path.brush.${key}`);
+      }
 
       expect(size).toBe(properties.get('brush.size'));
       expect(numeric).toBe(properties.brushSetting('flow'));
@@ -140,6 +183,9 @@ it('preserves literal IDs, the request order and precedence of a live layer call
       expect(properties.describe({ layerId: literalId, keys: [formatPropertyKey(path.layer(literalId).visible), key, key] })
         .map(({ path }) => path)).toEqual([literal, path.layer(literalId).visible]);
       expect(properties.prepareWrite('layer[id].opacity', 0.4).status).toBe('dispatch');
+      const idDescriptors = properties.describe().filter((descriptor) => descriptor.key.startsWith('layer[id].'));
+      expect(idDescriptors).toEqual(properties.describe({ layerId: 'id' }));
+      expect(idDescriptors).toHaveLength(6);
       setState({ nodes: [] });
       flush();
 
@@ -157,7 +203,119 @@ it('preserves literal IDs, the request order and precedence of a live layer call
   });
 });
 
-it('describes the nine session properties, the brush settings and the keyed templates in stable JSON order and follows live bounds and availability', () => {
+it('previews an on-release edit locally before committing one operation to its original layer', () => {
+  const document = createDocument();
+  const id = document.activeId;
+  const [state, setState] = createSignal(document.state());
+  const { opacity, brush, dispose } = createRoot((dispose) => {
+    const properties = createPaintProperties(owners(), { state });
+    return { opacity: properties.bind(path.layer(id).opacity), brush: properties.bind(path.brush.opacity), dispose };
+  });
+
+  try {
+    const drag = opacity.begin!();
+    const otherControl = opacity.begin!();
+    drag.preview(0.8);
+    drag.preview(0.7);
+    flush();
+    expect([drag.read(), otherControl.read(), opacity.read()]).toEqual([0.7, 1, 1]);
+    expect(document.state().canUndo).toBe(false);
+    document.changeLayer({ type: 'add' });
+    setState(document.state());
+    flush();
+    expect(document.activeId).not.toBe(id);
+
+    // Release can follow the last preview in the same event, before its signal flushes.
+    drag.preview(0.4);
+    const command = drag.commit()!;
+    expect(command).toEqual({ id: 'layer.action', params: { type: 'update', id, patch: { opacity: 0.4 } } });
+    expect(drag.commit()).toBeUndefined();
+    document.changeLayer(command.params);
+    setState(document.state());
+    flush();
+    expect([drag.read(), opacity.read()]).toEqual([0.4, 0.4]);
+
+    otherControl.preview(0.2);
+    otherControl.cancel();
+    flush();
+    expect(otherControl.read()).toBe(0.4);
+    expect(otherControl.commit()).toBeUndefined();
+    const unchanged = opacity.begin!();
+    unchanged.preview(0.4);
+    expect(unchanged.commit()).toBeUndefined();
+    expect(brush.begin).toBeUndefined();
+
+    document.undo();
+    setState(document.state());
+    flush();
+    expect(opacity.read()).toBe(1);
+    expect(document.state().nodes).toHaveLength(2);
+  } finally {
+    dispose();
+  }
+});
+
+it('binds the device pressure curve to the existing pen.saveCurve schema and operator', () => {
+  createRoot((dispose) => {
+    try {
+      const [calibration, setCalibration] = createSignal<{ curve: PressureCurve } | undefined>(undefined, { ownedWrite: true });
+      const properties = createPaintProperties({ ...owners(), pressureCalibration: { calibration } }, { state: () => ({ nodes: [] }) });
+      const curve = properties.bind(path.pen.pressureCurve);
+      const next = { points: [{ x: 0, y: 0 }, { x: 0.4, y: 0.6 }, { x: 1, y: 1 }] } as const;
+      expectTypeOf(curve.read).returns.toEqualTypeOf<PressureCurve>();
+      expect(curve.read()).toEqual(identityPressureCurve);
+      expect(curve.available()).toBe(true);
+      expect(curve.persistence).toBe('device');
+      expect(curve.command(next)).toEqual({ id: 'pen.saveCurve', params: { curve: next } });
+      expect(curve.schema.safeParse({ points: [{ x: 0, y: 0 }] }).success).toBe(false);
+      expect(properties.prepareWrite(path.pen.pressureCurve, next)).toMatchObject({
+        status: 'dispatch', id: 'pen.saveCurve', params: { curve: next }
+      });
+      setCalibration({ curve: next });
+      flush();
+      expect(curve.read()).toEqual(next);
+    } finally {
+      dispose();
+    }
+  });
+});
+
+it('projects foreground channels while keeping picker intent through black and white', () => {
+  createRoot((dispose) => {
+    try {
+      const [brush, setBrush] = createSignal({ ...defaultBrush(), color: '#ff0000' }, { ownedWrite: true });
+      const properties = createPaintProperties({ ...owners(), tools: { brush, updateBrush: vi.fn() } }, { state: () => ({ nodes: [] }) });
+      const color = properties.bind(path.color.value);
+      const hue = colorChannel.hsv(color, 'h');
+      expect(hue.read()).toBe(0);
+      expect(hue.compose(120)).toEqual({ color: '#00ff00', intent: { h: 120, s: 1, v: 1 } });
+      expect(color.command(hue.compose(240).color)).toEqual({ id: 'color.set', params: { color: '#0000ff' } });
+
+      setBrush({ ...brush(), color: '#000000' });
+      flush();
+      const black = colorChannel.hsv(color, 'h', () => ({ h: 120, s: 1, v: 0 })).compose(240);
+      expect(black.color).toBe('#000000');
+      expect(colorChannel.hsv(color, 'v', () => black.intent).compose(1).color).toBe('#0000ff');
+
+      const chroma = colorChannel.oklch(color, 'c', () => ({ l: 0, s: 0.25, h: 240 }));
+      expect(chroma.read()).toBe(0.25);
+      const dark = chroma.compose(0.7);
+      expect(dark.color).toBe('#000000');
+      const lightness = colorChannel.oklch(color, 'l', () => dark.intent);
+      const white = lightness.compose(1);
+      expect(white).toEqual({ color: '#ffffff', intent: { l: 1, s: 0.7, h: 240 } });
+      setBrush({ ...brush(), color: white.color });
+      flush();
+      const wheelHue = colorChannel.oklch(color, 'h', () => white.intent);
+      expect(wheelHue.read()).toBe(240);
+      expect(wheelHue.compose(-30)).toEqual({ color: '#ffffff', intent: { l: 1, s: 0.7, h: 330 } });
+    } finally {
+      dispose();
+    }
+  });
+});
+
+it('describes the session properties, brush settings and keyed templates in stable JSON order', () => {
   createRoot((dispose) => {
     try {
       const [brush, setBrush] = createSignal({ ...defaultBrush(), size: 27, opacity: 0.4 }, { ownedWrite: true });
@@ -178,11 +336,14 @@ it('describes the nine session properties, the brush settings and the keyed temp
       const serialized = JSON.stringify(description);
       expect(JSON.parse(serialized)).toEqual(description);
       expect(JSON.stringify(properties.describe())).toBe(serialized);
+      const pressure = description.findIndex(({ key }) => key === path.pen.pressureCurve.key);
+      expect(description[pressure]).toMatchObject({ value: identityPressureCurve, available: false });
+      const settingsEnd = pressure + 1 + brushSettingDefinitions.length;
       // The brush settings follow the session values: without a brush document they read neutral and are unavailable.
-      const settings = description.slice(9, 9 + brushSettingDefinitions.length);
+      const settings = description.slice(pressure + 1, settingsEnd);
       expect(settings.map((entry) => entry.key)).toEqual(brushSettingDefinitions.map(({ address }) => formatPropertyKey(address)));
       expect(settings.every((entry) => 'value' in entry && entry.available === false)).toBe(true);
-      expect(description.slice(9 + brushSettingDefinitions.length).map((entry) => entry.key)).toEqual([
+      expect(description.slice(settingsEnd).map((entry) => entry.key)).toEqual([
         'layer[id].name',
         'layer[id].visible',
         'layer[id].opacity',
@@ -191,9 +352,9 @@ it('describes the nine session properties, the brush settings and the keyed temp
         'layer[id].clipping'
       ]);
       expect(
-        description.slice(9 + brushSettingDefinitions.length).every((entry) => !('value' in entry) && entry.scope.kind === 'layerId')
+        description.slice(settingsEnd).every((entry) => !('value' in entry) && entry.scope.kind === 'layerId')
       ).toBe(true);
-      expect(description.slice(0, 9)).toMatchInlineSnapshot(`
+      expect(description.slice(0, pressure)).toMatchInlineSnapshot(`
         [
           {
             "available": true,
@@ -560,11 +721,12 @@ it('binds a layer property the first time that property is read, not its sibling
     try {
       const properties = createPaintProperties(owners(), { state: read });
       read.mockClear();
-      expect(properties.layer(id).opacity.read()).toBe(1);
+      const layer = properties.layer(id);
+      expect(layer.opacity.read()).toBe(1);
       const reads = read.mock.calls.length;
-      expect(properties.layer(id).opacity).toBe(properties.layer(id).opacity);
+      expect(layer.opacity).toBe(layer.opacity);
       expect(read.mock.calls.length).toBe(reads);
-      expect(properties.layer(id).visible.read()).toBe(true);
+      expect(layer.visible.read()).toBe(true);
       expect(read.mock.calls.length).toBeGreaterThan(reads);
     } finally {
       dispose();
@@ -608,6 +770,43 @@ it('describes the brush settings and a layer’s values from their definitions, 
         { key: `layer[${id}].blend`, value: 'normal' }
       ]);
       expect(costOfChanges()).toEqual(before);
+    } finally {
+      dispose();
+    }
+  });
+});
+
+it('keeps retained brush rows idle until observed and stops observing on unmount', () => {
+  createRoot((dispose) => {
+    try {
+      const [brushRevision, setBrushRevision] = createSignal(0, { ownedWrite: true });
+      const view = vi.fn(() => void brushRevision());
+      const fixture = owners();
+      const properties = createPaintProperties({
+        ...fixture, brushSettings: { ...fixture.brushSettings, view }
+      }, { state: () => ({ nodes: [] }) });
+      const rows = brushSettingDefinitions.map(({ setting }) => properties.bindBrushSetting(setting));
+      const update = () => {
+        view.mockClear();
+        setBrushRevision((revision) => revision + 1);
+        flush();
+      };
+
+      expect(rows).toHaveLength(134);
+      expect(view).not.toHaveBeenCalled();
+      update();
+      expect(view).not.toHaveBeenCalled();
+      const flow = properties.brushSetting('flow')!;
+      const unmount = createRoot((disposeRow) => {
+        createEffect(() => [flow.read(), flow.ui()], () => {});
+        return disposeRow;
+      });
+      flush();
+      update();
+      expect(view).toHaveBeenCalledTimes(3);
+      unmount();
+      update();
+      expect(view).not.toHaveBeenCalled();
     } finally {
       dispose();
     }
