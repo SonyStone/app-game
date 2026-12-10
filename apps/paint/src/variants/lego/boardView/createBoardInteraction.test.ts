@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { createRoot, createSignal, flush } from 'solid-js';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import type { Board, Panel, Part } from '../board';
+import { findPart, type Board, type Panel, type Part, type Point } from '../board';
 import type { BoardStore, WorkspaceControls } from '../workspaces';
-import { longPressDelay } from './boardInteraction';
+import { createBoardDebugGestures } from './boardDebugGestures';
+import { joinDelay, longPressDelay, reorderDelay } from './boardInteraction';
 import { createBoardInteraction, type BoardInteractionOptions } from './createBoardInteraction';
 
 beforeAll(() => {
@@ -117,8 +118,224 @@ describe('createBoardInteraction', () => {
   });
 });
 
+describe('board debug gestures', () => {
+  it('matches a pointer drag and dwell, tap, handle resize, and catalog tile drop on the same layout', () => {
+    vi.useFakeTimers();
+    const fixture = twoPartBoard();
+    fixture.panels.push({
+      id: 'p2',
+      at: { x: 0.5, y: 0.2 },
+      parts: [{ id: 'c', kind: 'action:redo', cell: { column: 0, row: 0 }, span: { columns: 1, rows: 1 } }]
+    });
+
+    const user = setup(fixture);
+    const origin = user.interaction.visible()[1]!.frame.origin;
+    const pitch = user.interaction.debug!.grid.pitch();
+    const drop = { x: origin.x + 16, y: origin.y + 16 };
+    pressBoardPart(user, 'a');
+    dropAfterDwell(drop);
+    const moved = user.committed.at(-1)!;
+    expect(findPart(moved, 'a')?.panel.id).toBe('p2');
+
+    const tap = pressBoardPart(user, 'b');
+    flush(() => window.dispatchEvent(pointer('pointerup', tap.x, tap.y)));
+    const selected = user.interaction.selection();
+    const sizable = user.interaction.sizable()!;
+    user.interaction.startResize(press(200, 200), sizable.panel.id, sizable.part.id, sizable.part.span);
+    flush();
+    flush(() => window.dispatchEvent(pointer('pointermove', 200 + 3 * pitch, 200)));
+    flush(() => window.dispatchEvent(pointer('pointerup', 200 + 3 * pitch, 200)));
+    const resized = user.committed.at(-1)!;
+    expect(findPart(resized, 'b')?.part.span.columns).toBe(4);
+
+    user.interaction.startNewPart(press(26, 26, { x: 10, y: 10 }), 'action:lasso');
+    flush();
+    dropAfterDwell({ x: drop.x + 2 * pitch, y: drop.y });
+    const spawned = user.committed.at(-1)!;
+    const pointerPart = spawned.panels
+      .find(({ id }) => id === 'p2')!
+      .parts.find(({ kind }) => kind === 'action:lasso')!;
+    expect(pointerPart.cell).toEqual({ column: 2, row: 0 });
+    user.dispose();
+
+    const driver = setup(fixture);
+    const gestures = createBoardDebugGestures(driver.interaction.debug!);
+    expect(gestures.move('a', { panelId: 'p2', cell: { column: 0, row: 0 } })).toEqual({ ok: true });
+    expect(driver.committed.at(-1)).toStrictEqual(moved);
+    expect(gestures.select('b')).toEqual({ ok: true });
+    expect(driver.interaction.selection()).toEqual(selected);
+    expect(gestures.resize('b', { columns: 4, rows: 1 })).toEqual({ ok: true });
+    expect(driver.committed.at(-1)).toStrictEqual(resized);
+
+    const result = gestures.spawn('action:lasso', { panelId: 'p2', cell: { column: 2, row: 0 } });
+    expect(result).toMatchObject({ ok: true, createdPanelId: 'p2', createdPartId: expect.any(String) });
+    // Each lift allocates its own ID. Compare everything else in the committed board.
+    if (result.ok) {
+      expect(driver.committed.at(-1)).toStrictEqual({
+        panels: spawned.panels.map((panel) => ({
+          ...panel,
+          parts: panel.parts.map((part) => (part === pointerPart ? { ...part, id: result.createdPartId } : part))
+        }))
+      });
+    }
+    driver.dispose();
+  });
+
+  it('waits for a same-panel reorder before selecting the moved part for an optional resize', () => {
+    const driver = setup(twoPartBoard());
+    const gestures = createBoardDebugGestures(driver.interaction.debug!);
+    const cell = { column: 1, row: 0 };
+    const span = { columns: 3, rows: 1 };
+    expect(gestures.move('a', { cell, span })).toEqual({ ok: true });
+    expect(driver.committed).toHaveLength(2);
+    expect(findPart(driver.committed[0]!, 'a')?.part).toMatchObject({ cell, span: { columns: 1, rows: 1 } });
+    expect(findPart(driver.committed[1]!, 'a')?.part).toMatchObject({ cell, span });
+    expect(driver.interaction.selection()).toEqual(new Set(['a']));
+
+    expect(gestures.move('a', { cell, span })).toEqual({ ok: true });
+    expect(driver.committed).toHaveLength(2);
+    driver.dispose();
+  });
+
+  it('places a new tile at the keyboard placement spot and returns the panel ID for an empty floating plate', () => {
+    const keyboard = setup(twoPartBoard());
+    const span = { columns: 2, rows: 1 };
+    keyboard.interaction.placeExternalPart('action:fill', span);
+    const placed = keyboard.committed.at(-1)!.panels.at(-1)!;
+    keyboard.dispose();
+
+    const driver = setup(twoPartBoard());
+    const gestures = createBoardDebugGestures(driver.interaction.debug!);
+    const spawn = gestures.spawn('action:fill', { span });
+    expect(spawn).toMatchObject({ ok: true, createdPartId: expect.any(String), createdPanelId: expect.any(String) });
+    if (spawn.ok) {
+      expect(findPart(driver.committed.at(-1)!, spawn.createdPartId!)?.panel).toMatchObject({
+        id: spawn.createdPanelId,
+        at: placed.at,
+        parts: [{ kind: 'action:fill', span }]
+      });
+    }
+
+    const floating = gestures.spawn('floating');
+    expect(floating).toEqual({ ok: true, createdPanelId: expect.any(String) });
+    if (floating.ok) {
+      expect(driver.committed.at(-1)!.panels.at(-1)).toMatchObject({
+        id: floating.createdPanelId,
+        floating: true,
+        parts: []
+      });
+    }
+    driver.dispose();
+  });
+
+  it('rejects malformed, hidden, unknown and unreachable targets without committing or taking over another pointer', () => {
+    const fixture = twoPartBoard();
+    fixture.panels.push({
+      ...fixture.panels[0]!,
+      id: 'closed',
+      owner: 'b',
+      parts: [{ ...fixture.panels[0]!.parts[0]!, id: 'hidden' }]
+    });
+    const driver = setup(fixture);
+    const gestures = createBoardDebugGestures(driver.interaction.debug!);
+    const error = (code: string) => ({ ok: false, error: { code } });
+    const cell = { column: 0, row: 0 };
+    expect(gestures.select('')).toMatchObject(error('invalid_action'));
+    expect(gestures.move('a', { cell: { ...cell, column: 0.5 } })).toMatchObject(error('invalid_action'));
+    expect(gestures.resize('a', { columns: 0, rows: 1 })).toMatchObject(error('invalid_action'));
+    expect(gestures.spawn('action:undo', { panelId: '' })).toMatchObject(error('invalid_action'));
+    expect(gestures.spawn('missing')).toMatchObject(error('unknown_kind'));
+    expect(gestures.move('a', { panelId: 'missing', cell })).toMatchObject(error('unknown_panel'));
+    expect(gestures.remove(['a', 'missing'])).toMatchObject(error('unknown_part'));
+    expect(gestures.select(['a', 'hidden'])).toMatchObject(error('precondition_failed'));
+    expect(gestures.spawn('action:undo', { panelId: 'closed' })).toMatchObject(error('precondition_failed'));
+    expect(gestures.move('a', { cell: { column: 40, row: 40 } })).toMatchObject(error('precondition_failed'));
+    expect(gestures.resize('a', { columns: 2, rows: 1 })).toMatchObject(error('precondition_failed'));
+    expect(driver.interaction.selection().size).toBe(0);
+
+    expect(gestures.select(['a', 'b'])).toEqual({ ok: true });
+    expect(gestures.move('a', { cell })).toMatchObject(error('precondition_failed'));
+    expect(gestures.select(null)).toEqual({ ok: true });
+    pressBoardPart(driver, 'a');
+    for (const result of [
+      gestures.select('b'),
+      gestures.move('b', { cell }),
+      gestures.resize('b', { columns: 1, rows: 1 }),
+      gestures.spawn('action:redo'),
+      gestures.remove('b')
+    ]) {
+      expect(result).toMatchObject(error('busy'));
+    }
+    expect(driver.interaction.drag()?.pointer).toBe(1);
+    expect(driver.committed).toEqual([]);
+    driver.dispose();
+
+    const live = setup(fixture, { editing: false });
+    const liveGestures = createBoardDebugGestures(live.interaction.debug!);
+    for (const result of [
+      liveGestures.select('a'),
+      liveGestures.move('a', { cell }),
+      liveGestures.resize('a', { columns: 2, rows: 1 }),
+      liveGestures.remove('a')
+    ]) {
+      expect(result).toMatchObject(error('precondition_failed'));
+    }
+    expect(live.committed).toEqual([]);
+    live.dispose();
+  });
+
+  it('uses SelectionBar put-away for open folders and preserves unrelated selections on targeted removal', () => {
+    const fixture = twoPartBoard();
+    const owner = fixture.panels[0]!.parts[0]!;
+    owner.kind = 'color:swatch';
+    fixture.panels.push({
+      id: 'folder',
+      owner: owner.id,
+      at: { x: 0, y: 0 },
+      parts: [{ ...owner, kind: 'action:undo', id: 'child' }]
+    });
+    const ui = setup(fixture, { open: owner.id });
+    flush(() => ui.interaction.debug!.setSelected(new Set([owner.id, 'child'])));
+    flush(() => ui.interaction.putAwaySelected());
+    const expected = ui.committed.at(-1)!;
+    expect(ui.interaction.selection().size).toBe(0);
+    expect(ui.open()).toBeUndefined();
+    expect(expected.panels.map(({ id }) => id)).toEqual(['p1']);
+    ui.dispose();
+
+    const driver = setup(fixture, { open: owner.id });
+    const gestures = createBoardDebugGestures(driver.interaction.debug!);
+    expect(gestures.select([owner.id, 'child', 'b'])).toEqual({ ok: true });
+    expect(gestures.remove(owner.id)).toEqual({ ok: true });
+    expect(driver.committed).toEqual([expected]);
+    expect(driver.interaction.selection()).toEqual(new Set(['b']));
+    expect(driver.open()).toBeUndefined();
+    driver.dispose();
+  });
+});
+
+/** Sends a UI press inside the part's first cell and returns the pointer position for a tap. */
+function pressBoardPart(board: ReturnType<typeof setup>, id: string) {
+  const entry = board.interaction.visible().find(({ panel }) => panel.parts.some((part) => part.id === id))!;
+  const part = entry.panel.parts.find((item) => item.id === id)!;
+  const pitch = board.interaction.debug!.grid.pitch();
+  const corner = {
+    x: entry.frame.origin.x + part.cell.column * pitch,
+    y: entry.frame.origin.y + part.cell.row * pitch
+  };
+  const point = { x: corner.x + 16, y: corner.y + 16 };
+  flush(() => board.interaction.pressPart(press(point.x, point.y, corner), entry.panel, part, entry.frame.origin));
+  return point;
+}
+
+function dropAfterDwell(point: Point) {
+  flush(() => window.dispatchEvent(pointer('pointermove', point.x, point.y)));
+  flush(() => vi.advanceTimersByTime(joinDelay + reorderDelay + 50));
+  flush(() => window.dispatchEvent(pointer('pointerup', point.x, point.y)));
+}
+
 /** Makes the interaction over `initial` in edit mode, recording committed boards. */
-function setup(initial: Board) {
+function setup(initial: Board, options: { editing?: boolean; open?: string } = {}) {
   return createRoot((dispose) => {
     const [board, setBoard] = createSignal(initial);
     let latest = initial;
@@ -135,19 +352,22 @@ function setup(initial: Board) {
     };
     const [active, setActive] = createSignal('custom');
     const workspaces = { active } as unknown as WorkspaceControls;
-    const session = { host: { size: () => ({ width: 1024, height: 768 }) } } as unknown as BoardInteractionOptions['session'];
+    const session = {
+      host: { size: () => ({ width: 1024, height: 768 }) }
+    } as unknown as BoardInteractionOptions['session'];
+    const [open, setOpen] = createSignal(options.open);
     const interaction = createBoardInteraction({
       board: store,
       workspaces: () => workspaces,
       kits: {} as BoardInteractionOptions['kits'],
       session,
-      editing: () => true,
+      editing: () => options.editing ?? true,
       catalog: () => undefined,
-      openPanel: () => undefined,
-      onOpenPanel: () => {},
+      openPanel: open,
+      onOpenPanel: setOpen,
       onCloseCatalog: () => {}
     });
-    return { interaction, committed, switchWorkspace: () => setActive('photoshop'), dispose };
+    return { interaction, committed, open, switchWorkspace: () => setActive('photoshop'), dispose };
   });
 }
 
