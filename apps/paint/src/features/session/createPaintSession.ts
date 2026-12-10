@@ -21,11 +21,11 @@ import { createPerformanceMonitor } from '../performance';
 import { createPenPressureProbe, createPressureCalibration } from '../pressure-calibration';
 import { radialLayout } from '../radial-menu';
 import { createAutoRestore } from './createAutoRestore';
-import { createCanvasInput } from './createCanvasInput';
+import { createCanvasInput, createTouchHistory } from './createCanvasInput';
 import { createDeviceGuards } from './createDeviceGuards';
 import { boundsCorners, createDocumentFeatures, visibleAreaOf } from './createDocumentFeatures';
 import { createEditGate } from './createEditGate';
-import { createSessionCommands, createTouchHistory } from './createSessionCommands';
+import { createSessionCommands } from './createSessionCommands';
 import { createSessionOverlays } from './createSessionOverlays';
 import { createSessionTools } from './createSessionTools';
 import { brushControls, canvasControls, documentControls } from './sessionControls';
@@ -108,10 +108,14 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
     engine, camera, size, cursor, selection, tools, operate: editGate.operate, runEdit: editGate.runEdit, onError: setError
   });
   const commands = createSessionCommands({
-    ...editGate, ...toolset, ...documentFeatures, engine, ready: engine.ready, tool: tools.tool, tools, camera,
-    brushSettings, fullscreen: guards.fullscreen, selection, transform, localUndo, recentColors, windows,
-    pressureCalibration, developer, library
-  }, guards, activeModals, setError);
+    context: {
+      ...editGate, ...toolset, ...documentFeatures, engine, ready: engine.ready, tool: tools.tool, tools, camera,
+      brushSettings, fullscreen: guards.fullscreen, selection, transform, localUndo, recentColors, windows,
+      pressureCalibration, developer, library
+    },
+    guards,
+    setError
+  });
   const { operators, properties } = commands;
   const { touchHistory, canTouchHistory } = createTouchHistory(engine, editGate, operators);
   const canvasInput = createCanvasInput({

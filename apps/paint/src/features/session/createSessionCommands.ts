@@ -1,26 +1,23 @@
 import { documentOperations } from '@app-game/paint-core/operations/document';
 import { errorMessage } from '@app-game/solid-gpu/errors';
-import { latest } from 'solid-js';
 import { brushError, engineError, type PaintError } from '../../shared/errors';
-import type { PaintEngine } from '../engine';
 import {
   createOperatorDispatcher, createOperatorRegistry, createPaintOperators, createPaintShortcuts,
-  type OperatorDispatcher, type PaintOperatorSession
+  type PaintOperatorSession
 } from '../operators';
 import { createPaintProperties } from '../properties';
 import type { DeviceGuards } from './createDeviceGuards';
 import type { EditGate } from './createEditGate';
 
 /** Binds the property registry, guarded operator dispatcher and variant shortcuts to one open drawing. */
-export function createSessionCommands(
-  context: PaintOperatorSession,
-  guards: Pick<DeviceGuards, 'nativeShell' | 'setPageBack'>,
-  activeModals: EditGate['active'],
-  setError: (error: PaintError) => void
-) {
+export function createSessionCommands({ context, guards, setError }: {
+  context: PaintOperatorSession & Pick<EditGate, 'active'>;
+  guards: Pick<DeviceGuards, 'nativeShell' | 'setPageBack'>;
+  setError: (error: PaintError) => void;
+}) {
   const properties = createPaintProperties(context, context.engine);
   const operators = createOperatorDispatcher(context, createOperatorRegistry(createPaintOperators()), {
-    activeModals,
+    activeModals: context.active,
     cancelSelectionGesture: context.selection.cancel,
     onError: (cause) => setError(engineError('failed', errorMessage(cause), cause))
   });
@@ -61,33 +58,6 @@ export function createSessionCommands(
     guards.setPageBack(back);
     createPaintShortcuts({ closePanel: variant.closePanel, operators });
   }
-}
-
-/** Runs a two- or three-finger history command after the modal gate admits it. */
-export function createTouchHistory(
-  engine: Pick<PaintEngine, 'state'>,
-  editGate: Pick<EditGate, 'canTapHistory'>,
-  operators: OperatorDispatcher<PaintOperatorSession>
-) {
-  const canTouchHistory = (fingers: number) => {
-    const state = latest(engine.state);
-    return (fingers === 2 && editGate.canTapHistory(2, state.canUndo)) ||
-      (fingers === 3 && editGate.canTapHistory(3, state.canRedo));
-  };
-  const touchHistory = (fingers: number, onCommitted?: () => void) => {
-    if (!canTouchHistory(fingers)) {
-      return false;
-    }
-
-    const operator = fingers === 2 ? documentOperations.undo.id : documentOperations.redo.id;
-    void Promise.resolve(operators.dispatch(operator, undefined, { source: 'touch' })).then((outcome) => {
-      if (outcome.status === 'committed') {
-        onCommitted?.();
-      }
-    });
-    return true;
-  };
-  return { touchHistory, canTouchHistory };
 }
 
 function isBrushImportReport(value: unknown): value is { rejected: string[] } {
