@@ -2,14 +2,14 @@ import { operationCommandSchema, operationReplySchema, operationSettlementSchema
 import { layerActionSchema } from '../operations/layerAction';
 import { rendererToolState } from '@app-game/abr-paint/gpu/toolState';
 import type { Sample } from '../brush';
-import type { ObserverCommand, PaintRuntimeCommand } from '../protocol';
+import type { LegacyMutationCommand, ObserverCommand, PaintConnectionCommand, PaintRuntimeCommand } from '../protocol';
 import type { PaintConnectionEvent } from './event';
 
 /** Checks the transport controls before any command can reach the scheduler. */
 export function validInput(
   value: unknown,
   hasObserver: (type: ObserverCommand['type']) => boolean
-): value is PaintRuntimeCommand {
+): value is PaintConnectionCommand {
   if (!record(value)) {
     return false;
   }
@@ -27,13 +27,12 @@ export function validInput(
         optional(value.tools, (tools) => rendererToolState.safeParse(tools).success) && optional(value.historySource, historySource);
     case 'dispose': return optional(value.handoff, bool);
     case 'checkpoint': return optional(value.includeTools, bool);
-    case 'end': case 'cancel': case 'undo': case 'redo': case 'save': case 'recover': case 'warm':
+    case 'end': case 'cancel': case 'save': case 'recover': case 'warm':
       return true;
     case 'debug': case 'diagnostics': case 'live-tail': case 'adaptive-quality': case 'mask-overlay':
       return bool(value.enabled);
     case 'telemetry': return bool(value.enabled) && optional(value.renderGraph, bool);
     case 'receipts': return bool(value.hash);
-    case 'blending': return bool(value.linear);
     case 'pixel-view': return bool(value.smooth) && bool(value.grid);
     case 'mask-paint': return value.paint === 'reveal' || value.paint === 'hide';
     case 'view': return validCamera(value.camera) && validSize(value.size) && positive(value.dpr);
@@ -48,29 +47,39 @@ export function validInput(
       return id(value.requestId) && (value.action === 'stats' || (value.action === 'delete' && id(value.id)) ||
         (value.action === 'put' && brushResource(value.resource)));
     case 'brush-command': return id(value.requestId) && validBrush(value.brush);
-    case 'feature': return id(value.feature);
     case 'edit': return id(value.edit) && optional(value.requestId, id) && optional(value.previewOpId, positiveInteger);
-    case 'history-source': return counter(value.id);
     case 'pick-color': return id(value.requestId) && point(value.point) && optional(value.sample, colorSample);
     case 'debug-probe': return id(value.requestId) && debugProbe(value.probe);
-    case 'layer': return layerActionSchema.safeParse(value.action).success;
     case 'operation': return operationCommandSchema.safeParse(value).success;
-    case 'selection':
-      return oneOf(value.action, ['copy', 'cut', 'paste', 'delete', 'move', 'new-layer']) &&
-        id(value.layerId) && counter(value.revision) && optional(value.offset, point);
     case 'download': return optional(value.requestId, id);
     case 'png': case 'psd':
       return optional(value.requestId, id) && optional(value.region, rect) && optional(value.name, string);
-    case 'import':
-      return optional(value.requestId, id) && (value.file === undefined ? string(value.text) : value.file instanceof Blob && value.text === undefined);
-    case 'folder':
-      return value.action === 'access' || value.action === 'unlink' ||
-        ((value.action === 'open' || value.action === 'save') && record(value.directory) &&
-          value.directory.kind === 'directory' && typeof value.directory.getDirectoryHandle === 'function');
     case 'live-list': return id(value.requestId) && rect(value.region) && counter(value.limit);
     case 'live-read': return id(value.requestId) && list(value.versions, id);
     case 'live-apply': return liveState(value.state);
     case 'layer-thumbnails': return hasObserver(type) && optional(value.size, positive);
+    default: return false;
+  }
+}
+
+/** Validates the old mutation payloads found in portable v1 intent tapes before they are upgraded. */
+export function validRecordedMutation(value: unknown): value is Exclude<LegacyMutationCommand, { type: 'folder' }> {
+  if (!record(value)) {
+    return false;
+  }
+
+  switch (value.type) {
+    case 'undo': case 'redo': return true;
+    case 'blending': return bool(value.linear);
+    case 'feature': return id(value.feature);
+    case 'history-source': return counter(value.id);
+    case 'layer': return layerActionSchema.safeParse(value.action).success;
+    case 'selection':
+      return oneOf(value.action, ['copy', 'cut', 'paste', 'delete', 'move', 'new-layer']) &&
+        id(value.layerId) && counter(value.revision) && optional(value.offset, point);
+    case 'import':
+      return optional(value.requestId, id) &&
+        (value.file === undefined ? string(value.text) : value.file instanceof Blob && value.text === undefined);
     default: return false;
   }
 }

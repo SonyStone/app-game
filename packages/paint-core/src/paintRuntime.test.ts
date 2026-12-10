@@ -15,7 +15,7 @@ import { symmetryFeature } from './composition/symmetryFeature';
 import { createDocument, type Layer, type TileChange } from './document';
 import type { DocumentOperation } from './operations/documentOperations';
 import { createPaintRuntime } from './paintRuntime';
-import { encodePaintInput, type EditMilestone, type PaintConnectionEvent, type PaintEvent, type PaintRuntimeCommand } from './protocol';
+import { encodePaintInput, encodeRecordedPaintInput, type EditMilestone, type PaintConnectionEvent, type PaintEvent, type PaintRuntimeCommand } from './protocol';
 import { polygonSelection, selectionBounds, type SelectionMask } from './selectionMask';
 import { encodeDocument, snapshotDocument } from './storage';
 import { defaultPaintSymmetry } from './symmetry';
@@ -784,7 +784,7 @@ it('drops stale v1 generations and coalesces validated sample batches while a st
   const sample = (time: number) => ({ x: time, y: 0, pressure: 1, time });
   send({ type: 'samples', samples: [sample(2)] });
   runtime.receive(encodePaintInput({ type: 'cancel' }, 18, 100));
-  runtime.receive(encodePaintInput({ type: 'not-a-command' } as unknown as PaintRuntimeCommand, 18, 101));
+  runtime.receive({ ...encodePaintInput({ type: 'cancel' }, 18, 101), payload: { type: 'not-a-command' } });
   runtime.receive(encodePaintInput({ type: 'cancel' }, 19, 3));
   runtime.receive(encodePaintInput({
     type: 'init', canvas: new OffscreenCanvas(1, 1), size: { width: 1, height: 1 }, dpr: 1
@@ -812,7 +812,7 @@ it('drops stale v1 generations and coalesces validated sample batches while a st
 it('fails the connection on a malformed message from its own generation after init', async () => {
   const { runtime, waitFor, events } = await start({ generation: 21 });
   runtime.receive({ not: 'an envelope' });
-  runtime.receive(encodePaintInput({ type: 'not-a-command' } as unknown as PaintRuntimeCommand, 21, 50));
+  runtime.receive({ ...encodePaintInput({ type: 'cancel' }, 21, 50), payload: { type: 'not-a-command' } });
   await waitFor(() => events.filter(({ type }) => type === 'error').length === 2);
   expect(events.filter(({ type }) => type === 'error')).toMatchObject([
     { message: expect.stringContaining('Expected a v1 Paint protocol envelope.'), recoverable: false },
@@ -1538,7 +1538,7 @@ async function start(
     if (generation === undefined) {
       runtime.send(command);
     } else {
-      runtime.receive(encodePaintInput(command, generation, ++seq));
+      runtime.receive(encodeRecordedPaintInput(command, generation, ++seq));
     }
   };
   if (generation !== undefined) {

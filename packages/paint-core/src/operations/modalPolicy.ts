@@ -1,4 +1,5 @@
 import type { PaintRuntimeCommand } from '../protocol';
+import { documentOperations } from './documentOperations';
 
 /** Interaction state is owned by the UI controller until a preview opens, and by its transaction in the runtime. */
 export type ActiveModal = 'none' | 'transform' | 'localUndo' | 'selectionEdit' | 'stroke' | 'editPreview';
@@ -57,28 +58,59 @@ export function canTapHistory(operation: ModalOperation, active: ReadonlySet<Act
   return decision.action === 'cancel' || (decision.action === 'allow' && hasStep);
 }
 
-/** Temporary adapter for commands still outside the operation registry. */
-export function commandModalOperation(type: PaintRuntimeCommand['type']): ModalOperation {
-  return { modal: commandModalIntents[type] ?? 'edit' };
+/** Admission for streams, control packets and commands used by direct runtime fixtures. */
+export function commandModalOperation(type: RawCommandTag): ModalOperation {
+  return { modal: commandModalIntents[type] };
 }
 
-const commandModalIntents: Partial<Record<PaintRuntimeCommand['type'], ModalOperation['modal']>> = {
-  undo: 'undo',
-  redo: 'history',
+type RawCommandTag = Exclude<PaintRuntimeCommand['type'], 'operation'>;
+
+const commandModalIntents = {
+  init: 'edit',
+  dispose: 'edit',
+  begin: 'edit',
+  samples: 'edit',
+  end: 'edit',
+  'replace-stroke': 'edit',
+  edit: 'edit',
+  save: 'edit',
+  checkpoint: 'edit',
+  warm: 'edit',
+  receipts: 'edit',
+  'debug-probe': 'edit',
+  'brush-command': 'edit',
+  'brush-resources': 'edit',
+  'pick-color': 'edit',
+  'live-list': 'edit',
+  'live-read': 'edit',
+  'live-apply': 'edit',
+  'pixel-view': 'edit',
+  'watch-regions': 'edit',
+  'layer-thumbnails': 'edit',
+  'mask-overlay': documentOperations.maskOverlay.modal,
+  'mask-paint': documentOperations.maskPaint.modal,
+  undo: documentOperations.undo.modal,
+  redo: documentOperations.redo.modal,
   view: 'view',
   'selection-view': 'view',
   debug: 'view',
   'live-tail': 'view',
-  selection: 'selection',
+  selection: documentOperations.selectionPixels.modal,
   'adaptive-quality': 'safe',
   diagnostics: 'safe',
   telemetry: 'safe',
-  download: 'safe',
-  png: 'safe',
-  cancel: 'safe',
-  import: 'replace',
+  download: documentOperations.download.modal,
+  png: documentOperations.png.modal,
+  psd: documentOperations.psd.modal,
+  cancel: documentOperations.cancelStroke.modal,
+  import: documentOperations.import.modal,
+  layer: documentOperations.layer.modal,
+  'history-source': documentOperations.historySource.modal,
+  blending: documentOperations.blending.modal,
+  folder: documentOperations.folder.modal,
+  feature: documentOperations.feature.modal,
   recover: 'replace'
-};
+} satisfies Record<RawCommandTag, ModalOperation['modal']>;
 
 /** Worker events that reach a preview boundary, including commands with no document mutation of their own. */
 export type EditInterrupt =
@@ -90,7 +122,11 @@ export type EditInterrupt =
 /** Whether a worker boundary commits the current interaction, rolls it back, or refuses the incoming command. */
 export type InterruptPolicy = 'commit' | 'rollback' | 'block';
 
-/** Resolves worker preview boundaries. An admitted layer action can invalidate a preview only if the tree changes. */
+/**
+ * Resolves transaction effects separately from admission. Boundaries include runtime events such as GPU loss, and
+ * one admitted operation can hit multiple boundaries. A layer action can finish a stroke before editing the tree
+ * and roll back a preview only after the tree changes.
+ */
 export function interruptionPolicy(
   active: ActiveModal, reason: EditInterrupt, fallback: InterruptPolicy
 ): InterruptPolicy | undefined {
@@ -124,13 +160,13 @@ export function boundaryRefusal(active: ActiveModal, reason: EditInterrupt): str
 
 const boundaryOperations: Partial<Record<EditInterrupt, ModalOperation>> = {
   begin: { modal: 'edit' },
-  redo: { modal: 'history' },
-  layer: { modal: 'edit' },
+  redo: documentOperations.redo,
+  layer: documentOperations.layer,
   edit: { modal: 'edit' },
-  selection: { modal: 'selection' },
+  selection: documentOperations.selectionPixels,
   'selection-outline': { modal: 'selection-outline' },
-  'history-source': { modal: 'edit' },
-  blending: { modal: 'edit' }
+  'history-source': documentOperations.historySource,
+  blending: documentOperations.blending
 };
 
 type InterruptionRule = Readonly<Record<'stroke' | 'preview', InterruptPolicy | 'default' | undefined>>;

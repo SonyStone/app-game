@@ -91,7 +91,7 @@ it.each(['worker', 'main'] as const)('returns an error to the %s adapter when th
     await vi.waitFor(() => expect(message).toHaveBeenCalledExactlyOnceWith({
       type: 'error', message: 'Invalid Paint protocol message.', recoverable: false
     }));
-    runtime.receive(encodePaintInput({ type: 'undo' }, transport.generation, 2));
+    runtime.receive(encodePaintInput({ type: 'operation', operation: { id: 'history.undo' }, requestId: 'undo' }, transport.generation, 2));
     if (mode === 'worker') {
       expect(message).toHaveBeenLastCalledWith({
         type: 'error', message: 'The Paint connection must start with a supported init message.', recoverable: false

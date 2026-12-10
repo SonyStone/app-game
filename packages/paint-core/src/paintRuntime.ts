@@ -6,7 +6,8 @@ import { paintDebugEnabled } from './paintDebugEnabled';
 import { createIntentCapture, isIntentProbe } from './intentLog/capture';
 import { replayPaintIntents, type IntentReplayHooks } from './intentLog/replay';
 import {
-  documentOperationDefinition, documentOperationSchema, documentOperations, type OperationSettlement
+  documentOperationDefinition, documentOperationSchema, documentOperations, settleOperationChange, settleOperationFailure,
+  type OperationSettlement
 } from './operations/documentOperations';
 import { modalEditPolicy } from './operations/modalPolicy';
 import {
@@ -493,7 +494,7 @@ export function createPaintRuntime(
     observer.receive(command as ObserverCommand);
   }
 
-  /** Awaits the same runtime services used by pre-operation tapes and replies after state publication. */
+  /** Runs a validated document operation and replies after state publication. */
   async function operate({ operation: input, requestId }: Command<'operation'>) {
     const execution = { requestId, committed: false };
     activeOperation = execution;
@@ -504,9 +505,7 @@ export function createPaintRuntime(
     try {
       reply(await run());
     } catch (cause) {
-      reply(execution.committed
-        ? { status: 'committed' }
-        : { status: 'rolled-back', reason: errorMessage(cause) });
+      reply(settleOperationFailure(errorMessage(cause), execution.committed ? 'committed' : 'rolled-back'));
       if (execution.committed) {
         throw cause;
       }
@@ -550,17 +549,13 @@ export function createPaintRuntime(
           return { status: 'committed' };
         case documentOperations.blending.id:
           await edit.setBlending({ type: 'blending', ...operation.params }, requestId);
-          return execution.committed
-            ? { status: 'committed' }
-            : { status: 'noop', reason: 'The blending mode is unchanged.' };
+          return settleOperationChange(execution.committed, 'The blending mode is unchanged.');
         case documentOperations.selectionPixels.id:
           await selection.edit({ type: 'selection', ...operation.params }, requestId);
-          return execution.committed
-            ? { status: 'committed' }
-            : {
-              status: 'noop',
-              reason: operation.params.action === 'copy' ? 'Copied selection to the clipboard.' : 'No document pixels changed.'
-            };
+          return settleOperationChange(
+            execution.committed,
+            operation.params.action === 'copy' ? 'Copied selection to the clipboard.' : 'No document pixels changed.'
+          );
         case documentOperations.import.id:
           await transactions.run('import', (op) => io.importDrawing({ type: 'import', ...operation.params }, op), requestId);
           return { status: 'committed' };
@@ -575,21 +570,15 @@ export function createPaintRuntime(
           return { status: 'committed' };
         case documentOperations.historySource.id:
           await edit.setHistorySource({ type: 'history-source', id: operation.params.id }, requestId);
-          return execution.committed
-            ? { status: 'committed' }
-            : { status: 'noop', reason: 'The history source is unchanged.' };
+          return settleOperationChange(execution.committed, 'The history source is unchanged.');
         case documentOperations.feature.id: {
           execution.committed = await changeFeature({ type: 'feature', ...operation.params });
-          return execution.committed
-            ? { status: 'committed' }
-            : { status: 'noop', reason: 'The feature settings are unchanged.' };
+          return settleOperationChange(execution.committed, 'The feature settings are unchanged.');
         }
         case documentOperations.folder.id: {
           const changed = await storage.folder({ type: 'folder', ...operation.params }, requestId);
           execution.committed ||= changed;
-          return execution.committed
-            ? { status: 'committed' }
-            : { status: 'noop', reason: 'The drawing folder is unchanged.' };
+          return settleOperationChange(execution.committed, 'The drawing folder is unchanged.');
         }
         case documentOperations.cancelStroke.id: {
           const active = !!transactions.current('stroke');

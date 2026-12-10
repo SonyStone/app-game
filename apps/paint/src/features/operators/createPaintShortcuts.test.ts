@@ -255,6 +255,24 @@ it('preserves preventDefault parity for selection shortcuts and disabled undo/re
   }
 });
 
+it('checks local modal admission and settles a controller that reports no change', () => {
+  const run = vi.fn(() => false);
+  let transforming = true;
+  const registry = createOperatorRegistry([
+    defineOperator({ id: 'test.localEdit', label: 'Local edit', modal: 'edit', run })
+  ]);
+  const dispatcher = createOperatorDispatcher(undefined, registry, {
+    activeModals: () => new Set(transforming ? ['transform'] : [])
+  });
+
+  expect(dispatcher.dispatch('test.localEdit')).toMatchObject({ status: 'refused', code: 'modal' });
+  expect(run).not.toHaveBeenCalled();
+
+  transforming = false;
+  expect(dispatcher.dispatch('test.localEdit')).toMatchObject({ status: 'noop' });
+  expect(run).toHaveBeenCalledOnce();
+});
+
 it('ignores shortcuts inside editable fields, open dialogs, and IME composition', () => {
   const { actions } = mount(() => false);
   const input = document.body.appendChild(document.createElement('input'));

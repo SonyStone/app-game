@@ -1,3 +1,4 @@
+import { createOperationCommand, documentOperations } from '@app-game/paint-core/operations/document';
 import { equalDocuments } from './equalDocuments';
 import { defaultBrush } from '@app-game/paint-core/brush';
 import { defaultCamera } from '@app-game/paint-core/camera';
@@ -79,10 +80,10 @@ export async function verifyWorker(report: (message: string) => void) {
     assert(decoded.layers[0]!.tiles.size > 0, 'Worker did not commit stroke pixels');
     report('PASS: production worker commits sampled batched pressure input and exports a valid .paint document');
     const undone = wait((e) => e.type === 'state' && e.document.tileCount === 0);
-    send({ type: 'undo' });
+    send(createOperationCommand({ id: documentOperations.undo.id }));
     await undone;
     const redone = wait((e) => e.type === 'state' && e.document.tileCount > 0);
-    send({ type: 'redo' });
+    send(createOperationCommand({ id: documentOperations.redo.id }));
     await redone;
     assert(await equalDocuments(await download(), original), 'Worker undo/redo changed exported pixels');
     report('PASS: worker undo/redo restores every exported tile');
@@ -97,13 +98,10 @@ export async function verifyWorker(report: (message: string) => void) {
       offset?: { x: number; y: number }
     ) => {
       const done = wait((e) => e.type === 'selection');
-      send({
-        type: 'selection',
-        action,
-        offset,
-        layerId: latest!.document.activeId,
-        revision: latest!.document.revision
-      });
+      send(createOperationCommand({
+        id: documentOperations.selectionPixels.id,
+        params: { action, offset, layerId: latest!.document.activeId, revision: latest!.document.revision }
+      }));
       await done;
     };
     /** Selects the square through the selection tools' edit; pixel commands act on the engine's selection. */
@@ -125,7 +123,7 @@ export async function verifyWorker(report: (message: string) => void) {
         'Selection move changed pixels'
       );
     }
-    send({ type: 'undo' });
+    send(createOperationCommand({ id: documentOperations.undo.id }));
     // Downloads run after prior edits in the worker queue.
     assert(await equalDocuments(await download(), original), 'Selection move undo did not restore the source');
     // The selection moved with the pixels; undo restores pixels, not the selection.
@@ -140,9 +138,9 @@ export async function verifyWorker(report: (message: string) => void) {
       separated.layers.length === 2 && separated.layers[0]!.tiles.size === 0 && separated.layers[1]!.tiles.size > 0,
       'Move to new layer did not transfer the selected pixels'
     );
-    send({ type: 'undo' });
+    send(createOperationCommand({ id: documentOperations.undo.id }));
     assert(await equalDocuments(await download(), original), 'New layer transfer was not one undoable edit');
-    send({ type: 'redo' });
+    send(createOperationCommand({ id: documentOperations.redo.id }));
     await download();
     assert(latest!.document.layers.length === 2, 'New layer transfer redo did not restore the layer');
     report(
@@ -173,7 +171,7 @@ export async function verifyWorker(report: (message: string) => void) {
     assert(await equalFiles(await download(), checkpoint), 'Renderer recovery changed the document');
     report('PASS: worker recovery preserves committed document state');
     const restored = wait((e) => e.type === 'restored');
-    send({ type: 'import', file: original });
+    send(createOperationCommand({ id: documentOperations.import.id, params: { file: original } }));
     await restored;
     assert(await equalDocuments(await download(), original), 'Imported document changed its pixels or camera');
     const pngResult = wait((e) => e.type === 'download');

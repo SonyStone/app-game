@@ -27,12 +27,25 @@ it('rejects malformed input before coalescing or invoking an unregistered observ
   expect(decodePaintInput(stream, () => false)?.payload).toEqual(input);
   expect(decodePaintInput({ ...stream, payload: { ...input, predicted: 20 } }, () => false)).toBeUndefined();
   const command = { ...stream, channel: 'command' };
-  expect(decodePaintInput({ ...command, payload: { type: 'selection', action: 'cut', layerId: 'x', revision: '2' } }, () => false)).toBeUndefined();
-  expect(decodePaintInput({ ...command, payload: { type: 'layer', action: { type: 'update', id: 'x', patch: { visible: null } } } }, () => false)).toBeUndefined();
+  const malformed = { ...command, payload: {
+    type: 'operation', requestId: 'bad-layer',
+    operation: { id: 'layer.action', params: { type: 'update', id: 'x', patch: { visible: null } } }
+  } };
+  expect(decodePaintInput(malformed, () => false)).toBeUndefined();
   const observer = encodePaintInput({ type: 'layer-thumbnails', size: 48 }, 1, 2);
   expect(decodePaintInput(observer, () => false)).toBeUndefined();
   expect(decodePaintInput({ ...observer, payload: { type: 'layer-thumbnails', size: NaN } }, () => true)).toBeUndefined();
   expect(decodePaintInput(observer, () => true)).toBeDefined();
+});
+
+it.each([
+  { type: 'undo' },
+  { type: 'layer', action: { type: 'add' } },
+  { type: 'selection', action: 'cut', layerId: 'x', revision: 2 },
+  { type: 'feature', feature: 'symmetry', command: {} },
+  { type: 'import', text: '{}' }
+])('rejects the legacy $type mutation on the connection', (payload) => {
+  expect(decodePaintInput({ version: 1, generation: 1, seq: 2, channel: 'command', payload }, () => false)).toBeUndefined();
 });
 
 it('retains an admitted sample packet while dropping a malformed prediction', () => {

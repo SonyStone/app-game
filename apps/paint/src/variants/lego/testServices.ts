@@ -1,5 +1,4 @@
-import type { PaintCommand } from '@app-game/paint-core/protocol';
-import { documentOperations } from '@app-game/paint-core/operations/document';
+import { documentOperations, type DocumentOperation, type OperationSettlement } from '@app-game/paint-core/operations/document';
 import type { BrushResource } from '@app-game/abr-paint/resources';
 import type { Brush } from '@app-game/paint-core/brush';
 import { defaultBrush } from '@app-game/paint-core/brush';
@@ -25,7 +24,6 @@ import {
   type PaintOperatorSession
 } from '../../features/operators';
 import { createPaintProperties } from '../../features/properties';
-import { createEditGate, createModalFinishes } from '../../features/session';
 import { engineError } from '../../shared/errors';
 import type { FileCommandSet } from './FileMenu';
 import { defaultCell } from './grid';
@@ -115,70 +113,28 @@ export function createTestServices() {
     fullscreenToggle: vi.fn(async () => {})
   };
 
-  const edit = (command: PaintCommand) => {
-    switch (command.type) {
-      case 'layer':
-        spies.layerAction(command.action);
-        break;
-      case 'blending':
-        spies.blending(command.linear);
-        break;
-      case 'mask-overlay':
-        spies.maskOverlay(command.enabled);
-        break;
-      case 'mask-paint':
-        spies.maskPaint(command.paint);
-        break;
-      case 'download':
-        spies.fileDownload();
-        break;
-      case 'png':
-        spies.filePng();
-        break;
-      case 'psd':
-        spies.filePsd();
-        break;
-    }
-  };
-
   const library = createBrushLibrary({});
   const brushSettings = createBrushEditor(brush, setBrush);
-  const gate = createEditGate({
-    engine: {
-      send: edit,
-      runEdit: async () => ok(undefined),
-      async operate({ operation }) {
-        if (operation.id === documentOperations.undo.id) {
-          spies.undo();
-          return canUndo() ? { status: 'committed' } : { status: 'noop', reason: 'Nothing to undo.' };
+
+  async function operate(operation: DocumentOperation): Promise<OperationSettlement> {
+    switch (operation.id) {
+      case documentOperations.undo.id:
+        spies.undo();
+        return canUndo() ? { status: 'committed' } : { status: 'noop', reason: 'Nothing to undo.' };
+      case documentOperations.redo.id: spies.redo(); break;
+      case documentOperations.import.id:
+        if ('file' in operation.params) {
+          spies.fileImport(operation.params.file);
         }
-
-        if (operation.id === documentOperations.redo.id) {
-          spies.redo();
-          return { status: 'committed' };
-        }
-
-        if (operation.id === documentOperations.import.id) {
-          if ('file' in operation.params) {
-            spies.fileImport(operation.params.file);
-          }
-
-          return { status: 'committed' };
-        }
-
-        switch (operation.id) {
-          case documentOperations.maskOverlay.id: edit({ type: 'mask-overlay', ...operation.params }); break;
-          case documentOperations.maskPaint.id: edit({ type: 'mask-paint', ...operation.params }); break;
-          case documentOperations.blending.id: edit({ type: 'blending', ...operation.params }); break;
-          case documentOperations.download.id: edit({ type: 'download' }); break;
-          case documentOperations.png.id: edit({ type: 'png', ...operation.params }); break;
-          case documentOperations.psd.id: edit({ type: 'psd', ...operation.params }); break;
-        }
-
-        if (operation.id !== documentOperations.layer.id && operation.id !== documentOperations.opacity.id) {
-          return { status: 'committed' };
-        }
-
+        break;
+      case documentOperations.maskOverlay.id: spies.maskOverlay(operation.params.enabled); break;
+      case documentOperations.maskPaint.id: spies.maskPaint(operation.params.paint); break;
+      case documentOperations.blending.id: spies.blending(operation.params.linear); break;
+      case documentOperations.download.id: spies.fileDownload(); break;
+      case documentOperations.png.id: spies.filePng(); break;
+      case documentOperations.psd.id: spies.filePsd(); break;
+      case documentOperations.layer.id:
+      case documentOperations.opacity.id: {
         const action: LayerAction = operation.id === documentOperations.layer.id
           ? operation.params
           : { type: 'update', id: operation.params.id, patch: { opacity: operation.params.opacity } };
@@ -187,16 +143,12 @@ export function createTestServices() {
         }
 
         spies.layerAction(action);
-        return { status: 'committed' };
+        break;
       }
-    },
-    selection: { cancel: vi.fn(), action: vi.fn() },
-    transform: { cancel: vi.fn() },
-    localUndo: { cancel: vi.fn() },
-    active: () => new Set(),
-    recorder: { command: vi.fn() },
-    finishes: createModalFinishes()
-  });
+    }
+
+    return { status: 'committed' };
+  }
 
   const context = {
     brushSettings,
@@ -319,8 +271,8 @@ export function createTestServices() {
     loadColor: (color: string) => spies.setColor(color),
     setColor: (color: string) => spies.setColor(color),
     toggleTool: () => spies.toggleTool(),
-    operate: gate.operate,
-    selectionAction: gate.selectionAction,
+    operate,
+    selectionAction: async () => ({ status: 'noop', reason: 'No pixels selected.' }),
     selectionTool: () => undefined
   } satisfies PaintOperatorSession;
 

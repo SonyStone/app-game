@@ -24,6 +24,7 @@
     "./composition/symmetryFeature": "./src/composition/symmetryFeature.ts",
     "./debugProtocol": "./src/debugProtocol.ts",
     "./document": "./src/document.ts",
+    "./fuzz/standardOperators": "./src/fuzz/standardOperators.ts",
     "./gpu/pixelGrid": "./src/gpu/pixelGrid.ts",
     "./gpu/renderer": "./src/gpu/renderer.ts",
     "./gpu/solvers/ribbonBrushSolver": "./src/gpu/solvers/ribbonBrushSolver.ts",

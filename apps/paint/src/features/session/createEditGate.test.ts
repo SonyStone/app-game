@@ -3,12 +3,11 @@ import { defaultCamera } from '@app-game/paint-core/camera';
 import { createDocument } from '@app-game/paint-core/document';
 import type { EditReceipt } from '@app-game/paint-core/protocol';
 import { summarizeSelection, emptySelection } from '@app-game/paint-core/selectionMask';
-import { ok, type Result } from 'neverthrow';
+import { err, ok, type Result } from 'neverthrow';
 import type { ActiveModal } from '@app-game/paint-core/operations/modal';
 import { createRoot, createSignal, flush } from 'solid-js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { PaintError } from '../../shared/errors';
-import { OperatorUnavailable } from '../operators';
+import { engineError, type PaintError } from '../../shared/errors';
 import { createTransform } from '../transform';
 import { createEditGate, createModalFinishes, type EditCommand } from './createEditGate';
 import { createSessionOverlays } from './createSessionOverlays';
@@ -20,6 +19,8 @@ function setup(overrides: {
   localUndoOpen?: boolean;
   selectionBusy?: boolean;
   transform?: Parameters<typeof createEditGate>[0]['transform'];
+  localUndo?: Parameters<typeof createEditGate>[0]['localUndo'];
+  session?: Parameters<typeof createEditGate>[0]['engine']['session'];
   selection?: Parameters<typeof createEditGate>[0]['selection'];
   finishes?: ReturnType<typeof createModalFinishes>;
   active?: () => ReadonlySet<ActiveModal>;
@@ -32,10 +33,10 @@ function setup(overrides: {
   const operate = vi.fn(async () => ({ status: 'committed' as const }));
 
   const gate = createEditGate({
-    engine: { send, operate, runEdit: vi.fn() },
+    engine: { send, operate, runEdit: vi.fn(), session: overrides.session ?? (() => engineSession) },
     selection: overrides.selection ?? { cancel: cancelSelection, action: vi.fn() },
     transform: overrides.transform ?? { cancel: cancelTransform },
-    localUndo: { cancel: cancelLocalUndo },
+    localUndo: overrides.localUndo ?? { cancel: cancelLocalUndo },
     active: overrides.active ?? (() => {
       const result = new Set<ActiveModal>();
       if (overrides.transformActive) {
@@ -93,13 +94,6 @@ describe('createEditGate', () => {
     const allowed = gate.edit({ type: 'png' });
     expect(allowed).toBeUndefined();
     expect(send).toHaveBeenCalledWith({ type: 'png' });
-  });
-
-  it('reports no-op when Local Undo had no preview to cancel', async () => {
-    const { gate, cancelLocalUndo, operate } = setup({ localUndoOpen: true });
-    cancelLocalUndo.mockResolvedValueOnce(undefined);
-    await expect(gate.operate({ id: 'history.undo' }, 'undo')).resolves.toMatchObject({ status: 'noop' });
-    expect(operate).not.toHaveBeenCalled();
   });
 
   it('posts Undo after a real transform controller finishes its queued Apply', async () => {
@@ -165,6 +159,71 @@ describe('createEditGate', () => {
       flush();
       expect(overlay.transform.active()).toBe(false);
       expect(overlay.transform.starting()).toBe(false);
+      expect(operate).not.toHaveBeenCalled();
+    } finally {
+      dispose();
+    }
+  });
+
+  it.each(['transform', 'localUndo'] as const)('posts history Undo if the opening %s preview is declined', async (tool) => {
+    const opening = Promise.withResolvers<Result<unknown, PaintError>>();
+    const run = vi.fn<Parameters<typeof createTransform>[0]['run']>().mockReturnValueOnce(opening.promise);
+    const { dispose, overlay, gate, operate } = setupOverlays(run);
+    try {
+      if (tool === 'transform') {
+        void overlay.transform.start('begin');
+      } else {
+        overlay.localUndo.update({ mode: 'tap' });
+        overlay.localUndo.canvasAction.run({ x: 0, y: 0 }, { pressure: 1, altKey: false, shiftKey: false });
+      }
+
+      const undo = gate.operate({ id: 'history.undo' }, 'undo');
+      await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
+      expect(operate).not.toHaveBeenCalled();
+      opening.resolve(tool === 'transform' ? err(engineError('failed', 'Preview failed.')) : ok(undefined));
+      await expect(undo).resolves.toEqual({ status: 'committed' });
+      expect(run).toHaveBeenCalledOnce();
+      expect(operate).toHaveBeenCalledExactlyOnceWith({
+        type: 'operation', operation: { id: 'history.undo' }, requestId: 'undo'
+      });
+      expect(overlay.activeModals()).toEqual(new Set());
+    } finally {
+      dispose();
+    }
+  });
+
+  it('cancels an opening Local Undo preview when the mark succeeds', async () => {
+    const opening = Promise.withResolvers<ReturnType<typeof openPreview>>();
+    const run = vi.fn<Parameters<typeof createTransform>[0]['run']>()
+      .mockReturnValueOnce(opening.promise)
+      .mockResolvedValueOnce(ok(undefined));
+    const { dispose, overlay, gate, operate } = setupOverlays(run);
+    try {
+      overlay.localUndo.update({ mode: 'tap' });
+      overlay.localUndo.canvasAction.run({ x: 0, y: 0 }, { pressure: 1, altKey: false, shiftKey: false });
+      const undo = gate.operate({ id: 'history.undo' }, 'undo');
+      opening.resolve(openPreview(3));
+      await expect(undo).resolves.toMatchObject({ status: 'rolled-back', canceledModal: true });
+      expect(run.mock.calls[1]?.[0]).toMatchObject({ command: { type: 'cancel' }, requestId: 'undo', previewOpId: 3 });
+      expect(operate).not.toHaveBeenCalled();
+      expect(overlay.activeModals()).toEqual(new Set());
+    } finally {
+      dispose();
+    }
+  });
+
+  it('does not send the fallback Undo to a replacement engine', async () => {
+    const opening = Promise.withResolvers<ReturnType<typeof openPreview>>();
+    const run = vi.fn<Parameters<typeof createTransform>[0]['run']>().mockReturnValueOnce(opening.promise);
+    const { dispose, overlay, gate, operate, replaceEngine } = setupOverlays(run);
+    try {
+      const starting = overlay.transform.start('begin');
+      const undo = gate.operate({ id: 'history.undo' }, 'undo');
+      replaceEngine({ mode: 'main' });
+      flush();
+      opening.resolve(openPreview(3));
+      await starting;
+      await expect(undo).resolves.toMatchObject({ status: 'noop' });
       expect(operate).not.toHaveBeenCalled();
     } finally {
       dispose();
@@ -249,11 +308,10 @@ describe('createEditGate', () => {
     }
   });
 
-  it('blocks disallowed edits while selection is busy and cancels selection gesture on recover', () => {
+  it('blocks disallowed edits while selection is busy and cancels selection gesture on recover', async () => {
     const busy = setup({ selectionBusy: true });
-    const refused = busy.gate.edit({ type: 'undo' });
-    expect(refused).toBeInstanceOf(OperatorUnavailable);
-    expect(busy.send).not.toHaveBeenCalled();
+    await expect(busy.gate.operate({ id: 'history.undo' }, 'undo')).resolves.toMatchObject({ status: 'refused', code: 'modal' });
+    expect(busy.operate).not.toHaveBeenCalled();
 
     const idle = setup({ selectionBusy: false });
     idle.gate.edit({ type: 'recover' });
@@ -307,6 +365,8 @@ function setupOverlays(run: Parameters<typeof createTransform>[0]['run']) {
   const { gate, operate } = setup({
     selection: overlay.selection,
     transform: { cancel: overlay.transform.cancelAndWait },
+    localUndo: { cancel: overlay.localUndo.cancelAndWait },
+    session,
     active: overlay.activeModals,
     finishes: overlay.finishes
   });

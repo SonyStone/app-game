@@ -1,6 +1,6 @@
 import {
-  documentOperationDefinition, documentOperations,
-  type DocumentOperation, type OperationCommand, type OperationSettlement
+  createOperationCommand, documentOperationDefinition, documentOperations,
+  type DocumentOperation, type OperationSettlement
 } from '@app-game/paint-core/operations/document';
 import {
   canTapHistory, commandModalOperation, modalEditPolicy, type ActiveModal, type ModalEditDecision, type ModalOperation
@@ -17,10 +17,10 @@ import type { Selection } from '../selection';
  * Coordinates document-mutating commands through the session's active modal guards and input recorder.
  *
  * Commands with concrete targets are recorded before guard checks. Pixel edits capture and record their target after
- * pending preview finishes settle. Undo closes a Local Undo or Transform preview and preserves the history stack.
+ * pending preview finishes settle. Undo closes a Local Undo or Transform preview when one opened.
  */
 export function createEditGate(options: {
-  engine: Pick<PaintEngine, 'send' | 'operate' | 'runEdit'>;
+  engine: Pick<PaintEngine, 'operate' | 'runEdit'> & { send: (command: EditCommand) => void; session: () => object | undefined };
   selection: Pick<Selection, 'cancel' | 'action'>;
   transform: { cancel: CancelModal };
   localUndo: { cancel: CancelModal };
@@ -70,13 +70,8 @@ export function createEditGate(options: {
 
     function dispatch() {
       const decision = modalEditPolicy(operation, untrack(active));
-      if (decision.action === 'refuse') {
+      if (decision.action !== 'allow') {
         return new OperatorUnavailable(decision.reason, 'modal');
-      }
-
-      if (decision.action === 'cancel') {
-        void closeModal(decision);
-        return;
       }
 
       if (decision.cancelSelectionGesture) {
@@ -112,8 +107,8 @@ export function createEditGate(options: {
     }));
   }
 
-  function recordOperation(operation: DocumentOperation, requestId: string): OperationCommand {
-    const command: OperationCommand = { type: 'operation', operation, requestId };
+  function recordOperation(operation: DocumentOperation, requestId: string) {
+    const command = createOperationCommand(operation, requestId);
     options.recorder.command(command);
     return command;
   }
@@ -134,7 +129,7 @@ export function createEditGate(options: {
     }
 
     if (decision.action === 'cancel') {
-      return closeModal(decision, requestId);
+      return options.finishes.track(cancelOrUndo(decision, requestId, send));
     }
 
     if (decision.cancelSelectionGesture) {
@@ -144,23 +139,20 @@ export function createEditGate(options: {
     return send();
   }
 
+  /** Undo still has work to do when an opening preview never acquired a transaction. */
+  async function cancelOrUndo(
+    decision: Extract<ModalEditDecision, { action: 'cancel' }>, requestId: string,
+    undo: () => Promise<OperationSettlement>
+  ) {
+    const engine = untrack(options.engine.session);
+    const canceled = await closeModal(decision, requestId);
+    return canceled.status === 'noop' && engine === untrack(options.engine.session) ? undo() : canceled;
+  }
+
   async function closeModal(
-    { modal, reason }: Extract<ModalEditDecision, { action: 'cancel' }>, requestId?: string
+    { modal, reason }: Extract<ModalEditDecision, { action: 'cancel' }>, requestId: string
   ): Promise<OperationSettlement> {
-    const result = await options[modal].cancel(requestId);
-    if (!result) {
-      return { status: 'noop', reason: 'There was no preview to cancel.' };
-    }
-
-    if (result.isErr()) {
-      const { error } = result;
-      const uncertain = error.kind === 'engine' && (error.code === 'timeout' || error.code === 'disconnected');
-      return uncertain
-        ? { status: 'accepted', reason: error.message }
-        : { status: 'refused', code: 'failed', reason: error.message };
-    }
-
-    return result.settlement?.status === 'noop' ? result.settlement : { status: 'rolled-back', reason, canceledModal: true };
+    return settleEdit(options[modal].cancel(requestId), { status: 'rolled-back', reason, canceledModal: true }, 'not-started');
   }
 
 }
@@ -188,8 +180,8 @@ export function createModalFinishes() {
 
 type ModalFinishes = ReturnType<typeof createModalFinishes>;
 
-/** Commands accepted by `PaintEngine.send`. */
-export type EditCommand = Parameters<PaintEngine['send']>[0];
+/** Raw commands gated ahead of engine submission. Correlated operations use `operate`. */
+export type EditCommand = Exclude<Parameters<PaintEngine['send']>[0], { type: 'operation' }>;
 
 /** The session's gated edit commands; see {@link createEditGate}. */
 export type EditGate = ReturnType<typeof createEditGate>;

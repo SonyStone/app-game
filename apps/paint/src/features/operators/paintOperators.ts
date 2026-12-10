@@ -1,3 +1,4 @@
+import { standardGremlinOperators } from '@app-game/paint-core/fuzz/standardOperators';
 import {
   documentOperations, type DocumentOperation, type OperationSettlement
 } from '@app-game/paint-core/operations/document';
@@ -132,7 +133,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     // Tools
     localOperator({
       id: 'tool.choose',
-      gremlin: { weight: 3, samples: ['brush', 'eraser', 'lasso'].map((tool) => ({ tool })) },
+      gremlin: standardGremlinOperators['tool.choose'],
       label: 'Choose tool',
       category: 'tool',
       description: 'Switches to the specified paint tool.',
@@ -141,7 +142,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
     localOperator({
       id: 'tool.toggle',
-      gremlin: { weight: 2, samples: ['eraser', 'lasso'].map((tool) => ({ tool })) },
+      gremlin: standardGremlinOperators['tool.toggle'],
       label: 'Toggle tool',
       category: 'tool',
       description: 'Toggles a tool back to the previous brush slot. Fill requires a selection.',
@@ -339,12 +340,12 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     // History
     documentOperator({
       ...documentOperations.undo,
-      gremlin: { weight: 4, history: 'undo' },
+      gremlin: standardGremlinOperators['history.undo'],
       run: (s, _params, requestId) => s.operate({ id: documentOperations.undo.id }, requestId)
     }),
     documentOperator({
       ...documentOperations.redo,
-      gremlin: { weight: 3, history: 'redo' },
+      gremlin: standardGremlinOperators['history.redo'],
       run: (s, _params, requestId) => s.operate({ id: documentOperations.redo.id }, requestId)
     }),
     documentOperator({
@@ -355,7 +356,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     // Layers
     documentOperator({
       id: 'layer.add',
-      gremlin: { weight: 4, adds: 'layer' },
+      gremlin: standardGremlinOperators['layer.add'],
       scope: 'document',
       modal: 'edit',
       label: 'Add layer',
@@ -367,7 +368,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
     documentOperator({
       id: 'layer.addGroup',
-      gremlin: { weight: 2, adds: 'group' },
+      gremlin: standardGremlinOperators['layer.addGroup'],
       scope: 'document',
       modal: 'edit',
       label: 'Add folder',
@@ -380,33 +381,33 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
     documentOperator({
       id: 'layer.duplicate',
-      gremlin: { weight: 2, adds: 'layer' },
+      gremlin: standardGremlinOperators['layer.duplicate'],
       scope: 'document',
       modal: 'edit',
       label: 'Duplicate layer',
       category: 'layer',
       description: 'Duplicates the active or specified layer.',
       params: z.object({ id: z.string().optional() }).optional(),
-      when: (s, params) => !layerCommand('duplicate', s.engine.state(), s.ready(), params?.id).disabled,
+      when: (s, params) => layerTargetAvailable(s, 'duplicate', params?.id),
       run: (s, params, requestId) =>
         runLayer(s, layerCommand('duplicate', s.engine.state(), s.ready(), params?.id).action, requestId)
     }),
     documentOperator({
       id: 'layer.delete',
-      gremlin: { weight: 3 },
+      gremlin: standardGremlinOperators['layer.delete'],
       scope: 'document',
       modal: 'edit',
       label: 'Delete layer',
       category: 'layer',
       description: 'Deletes the active or specified layer while keeping at least one raster layer.',
       params: z.object({ id: z.string().optional() }).optional(),
-      when: (s, params) => !layerCommand('delete', s.engine.state(), s.ready(), params?.id).disabled,
+      when: (s, params) => layerTargetAvailable(s, 'delete', params?.id),
       run: (s, params, requestId) =>
         runLayer(s, layerCommand('delete', s.engine.state(), s.ready(), params?.id).action, requestId)
     }),
     documentOperator({
       id: 'layer.mergeDown',
-      gremlin: { weight: 3 },
+      gremlin: standardGremlinOperators['layer.mergeDown'],
       scope: 'document',
       modal: 'edit',
       label: 'Merge down',
@@ -419,7 +420,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
     documentOperator({
       id: 'layer.moveUp',
-      gremlin: { weight: 2 },
+      gremlin: standardGremlinOperators['layer.moveUp'],
       scope: 'document',
       modal: 'edit',
       label: 'Move layer up',
@@ -430,7 +431,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
     documentOperator({
       id: 'layer.moveDown',
-      gremlin: { weight: 2 },
+      gremlin: standardGremlinOperators['layer.moveDown'],
       scope: 'document',
       modal: 'edit',
       label: 'Move layer down',
@@ -441,7 +442,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
     documentOperator({
       id: 'layer.toggleAlphaLock',
-      gremlin: { weight: 2 },
+      gremlin: standardGremlinOperators['layer.toggleAlphaLock'],
       scope: 'document',
       modal: 'edit',
       label: 'Lock transparent pixels',
@@ -452,7 +453,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
     documentOperator({
       id: 'layer.toggleClip',
-      gremlin: { weight: 2 },
+      gremlin: standardGremlinOperators['layer.toggleClip'],
       scope: 'document',
       modal: 'edit',
       label: 'Clip to layer below',
@@ -463,7 +464,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
     documentOperator({
       id: 'layer.select',
-      gremlin: { weight: 3, targetLayer: true },
+      gremlin: standardGremlinOperators['layer.select'],
       scope: 'document',
       modal: 'edit',
       label: 'Select layer',
@@ -476,7 +477,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
     documentOperator({
       id: 'layer.setVisibility',
-      gremlin: { weight: 3, samples: [{ visible: true }, { visible: true }, { visible: true }, { visible: false }] },
+      gremlin: standardGremlinOperators['layer.setVisibility'],
       scope: 'document',
       modal: 'edit',
       label: 'Set layer visibility',
@@ -489,7 +490,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
     documentOperator({
       ...documentOperations.opacity,
-      gremlin: { weight: 3, samples: opacitySamples },
+      gremlin: standardGremlinOperators['layer.setOpacity'],
       run: (s, { id, opacity }, requestId) =>
         s.operate({
           id: documentOperations.opacity.id, params: { id: activeLayerId(s, id), opacity }
@@ -497,7 +498,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
     documentOperator({
       id: 'layer.setBlend',
-      gremlin: { weight: 3, samples: blendSamples, groupSamples: [{ blend: 'pass-through' }, ...blendSamples] },
+      gremlin: standardGremlinOperators['layer.setBlend'],
       scope: 'document',
       modal: 'edit',
       label: 'Set layer blend mode',
@@ -532,7 +533,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
     documentOperator({
       id: 'layer.addMask',
-      gremlin: { weight: 3, mask: 'missing' },
+      gremlin: standardGremlinOperators['layer.addMask'],
       scope: 'document',
       modal: 'edit',
       label: 'Add layer mask',
@@ -545,7 +546,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
     documentOperator({
       id: 'layer.deleteMask',
-      gremlin: { weight: 2, mask: 'present' },
+      gremlin: standardGremlinOperators['layer.deleteMask'],
       scope: 'document',
       modal: 'edit',
       label: 'Delete layer mask',
@@ -558,7 +559,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
     documentOperator({
       id: 'layer.applyMask',
-      gremlin: { weight: 2, mask: 'raster' },
+      gremlin: standardGremlinOperators['layer.applyMask'],
       scope: 'document',
       modal: 'edit',
       label: 'Apply layer mask',
@@ -571,12 +572,12 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
     documentOperator({
       ...documentOperations.maskOverlay,
-      gremlin: { weight: 1, mask: 'present', samples: [{ enabled: true }, { enabled: false }] },
+      gremlin: standardGremlinOperators['layer.setMaskOverlay'],
       run: (s, params, requestId) => s.operate({ id: documentOperations.maskOverlay.id, params }, requestId)
     }),
     documentOperator({
       ...documentOperations.maskPaint,
-      gremlin: { weight: 2, mask: 'present', samples: [{ paint: 'reveal' }, { paint: 'hide' }] },
+      gremlin: standardGremlinOperators['layer.setMaskPaint'],
       run: (s, params, requestId) => s.operate({ id: documentOperations.maskPaint.id, params }, requestId)
     }),
     documentOperator({
@@ -585,7 +586,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
     documentOperator({
       id: 'layer.toggleLinearBlending',
-      gremlin: { weight: 1 },
+      gremlin: standardGremlinOperators['layer.toggleLinearBlending'],
       scope: 'document',
       modal: 'edit',
       label: 'Smooth color',
@@ -618,7 +619,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
     localOperator({
       id: brushSize.write.operator,
-      gremlin: { weight: 2, samples: [1, 4, 14, 28, 56, 96].map((size) => ({ size })) },
+      gremlin: standardGremlinOperators['brush.setSize'],
       label: 'Set brush size',
       category: 'brush',
       description: 'Sets the active brush diameter in pixels, from 1 to the brush’s maximum.',
@@ -655,7 +656,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
     localOperator({
       id: 'brush.scaleSize',
-      gremlin: { weight: 1, samples: [0.6, 0.8, 1.25, 1.5].map((factor) => ({ factor })) },
+      gremlin: standardGremlinOperators['brush.scaleSize'],
       label: 'Scale brush size',
       category: 'brush',
       description: 'Multiplies the active brush size by `factor`.',
@@ -664,7 +665,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
     localOperator({
       id: brushOpacity.write.operator,
-      gremlin: { weight: 2, samples: opacitySamples },
+      gremlin: standardGremlinOperators['brush.setOpacity'],
       label: 'Set brush opacity',
       category: 'brush',
       description: 'Sets the active brush opacity from 0 to 1.',
@@ -804,7 +805,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
     localOperator({
       id: colorValue.write.operator,
-      gremlin: { weight: 2, samples: ['#1f2937', '#d9480f', '#2b8a3e', '#1971c2', '#e8590c', '#ffffff'].map((color) => ({ color })) },
+      gremlin: standardGremlinOperators['color.set'],
       label: 'Set color',
       category: 'color',
       description: 'Sets the painting foreground color, leaving only the eraser for the brush.',
@@ -829,7 +830,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
     localOperator({
       id: 'color.swap',
-      gremlin: { weight: 1 },
+      gremlin: standardGremlinOperators['color.swap'],
       label: 'Swap colors',
       category: 'color',
       description: 'Swaps foreground and background colors.',
@@ -837,7 +838,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
     localOperator({
       id: 'color.reset',
-      gremlin: { weight: 1 },
+      gremlin: standardGremlinOperators['color.reset'],
       label: 'Reset colors',
       category: 'color',
       description: 'Resets foreground and background colors to default.',
@@ -869,7 +870,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
     localOperator({
       id: 'camera.zoomBy',
-      gremlin: { weight: 1, samples: [0.8, 0.9, 1.15, 1.3].map((factor) => ({ factor })) },
+      gremlin: standardGremlinOperators['camera.zoomBy'],
       scope: 'view',
       modal: 'view',
       label: 'Zoom canvas',
@@ -880,7 +881,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
     localOperator({
       id: 'camera.resetZoom',
-      gremlin: { weight: 1 },
+      gremlin: standardGremlinOperators['camera.resetZoom'],
       scope: 'view',
       modal: 'view',
       label: 'Reset zoom',
@@ -899,7 +900,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
     localOperator({
       id: 'camera.toggleMirror',
-      gremlin: { weight: 1 },
+      gremlin: standardGremlinOperators['camera.toggleMirror'],
       scope: 'view',
       modal: 'view',
       label: 'Mirror canvas view',
@@ -909,7 +910,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     }),
     localOperator({
       id: 'camera.reset',
-      gremlin: { weight: 1 },
+      gremlin: standardGremlinOperators['camera.reset'],
       scope: 'view',
       modal: 'view',
       label: 'Reset view',
@@ -923,7 +924,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       id: 'symmetry.toggle',
       scope: 'document',
       modal: 'safe',
-      gremlin: { weight: 1 },
+      gremlin: standardGremlinOperators['symmetry.toggle'],
       label: 'Toggle symmetry',
       category: 'symmetry',
       description: 'Toggles paint symmetry on using the last enabled mode (or vertical) or off.',
@@ -934,7 +935,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       id: symmetryMode.write.operator,
       scope: 'document',
       modal: 'safe',
-      gremlin: { weight: 1, samples: ['off', 'vertical', 'horizontal', 'dual', 'radial'].map((mode) => ({ mode })) },
+      gremlin: standardGremlinOperators['symmetry.setMode'],
       label: 'Set symmetry mode',
       category: 'symmetry',
       description: 'Switches paint symmetry to a specific axis mode or turns it off.',
@@ -1135,15 +1136,12 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       run: (s, params, requestId) => s.operate({ id: documentOperations.psd.id, params }, requestId)
     }),
     documentOperator({
-      id: documentOperations.folder.id,
-      label: documentOperations.folder.label,
-      modal: documentOperations.folder.modal,
-      scope: 'document',
+      ...documentOperations.folder,
       params: z.object({ action: z.enum(['save', 'open', 'unlink', 'allow']) }),
       when: (s, params) => !params || (params.action !== 'save' && params.action !== 'open') || s.drawingFolder.supported,
       run: async (s, { action }, requestId) => {
         let outcome: Promise<OperationSettlement> | undefined;
-        await s.drawingFolder[action](({ type: _type, ...params }) => {
+        await s.drawingFolder[action]((params) => {
           outcome = s.operate({ id: documentOperations.folder.id, params }, requestId);
         });
         return outcome ?? { status: 'noop', reason: 'The drawing folder did not change.' };
@@ -1368,6 +1366,17 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
   ];
 }
 
+/** Distinguishes a stale layer ID from a command that cannot run on an existing layer. */
+function layerTargetAvailable(session: PaintOperatorSession, command: 'delete' | 'duplicate', target?: string) {
+  const state = session.engine.state();
+  const id = target ?? state.activeId;
+  if (!state.nodes.some((node) => node.id === id)) {
+    return new OperatorUnavailable(`Layer ${id} does not exist.`, 'missing-target');
+  }
+
+  return !layerCommand(command, state, session.ready(), id).disabled;
+}
+
 /** Resolves an omitted layer target against the most recent editor state. */
 function activeLayerId(session: PaintOperatorSession, id?: string) {
   return id ?? latest(session.engine.state).activeId;
@@ -1399,8 +1408,6 @@ async function settlePreset(reply: PresetReply): Promise<OperationSettlement> {
   return settleEdit(result);
 }
 
-const opacitySamples = [0, 0.1, 0.25, 0.33, 0.5, 0.66, 0.75, 0.9, 1].map((opacity) => ({ opacity }));
-const blendSamples = ['normal', 'multiply', 'screen', 'overlay'].map((blend) => ({ blend }));
 
 const brushPresetParams = z.discriminatedUnion('action', [
   z.object({ action: z.enum(['reset', 'delete', 'abandon']), id: z.string().min(1) }),

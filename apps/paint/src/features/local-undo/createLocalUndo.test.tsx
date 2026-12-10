@@ -3,7 +3,7 @@ import { createBrushResources } from '@app-game/abr-paint/resources';
 import { createMemoryStorage } from '@app-game/paint-core/composition/memoryStorage';
 import { createDocument, TILE_BYTES } from '@app-game/paint-core/document';
 import { createPaintRuntime } from '@app-game/paint-core/paintRuntime';
-import { encodePaintInput, type EditReceipt, type PaintEvent, type PaintRuntimeCommand } from '@app-game/paint-core/protocol';
+import { encodeRecordedPaintInput, type EditReceipt, type PaintEvent, type PaintRuntimeCommand } from '@app-game/paint-core/protocol';
 import { render } from '@solidjs/web';
 import { err, ok } from 'neverthrow';
 import { createSignal, flush } from 'solid-js';
@@ -135,7 +135,7 @@ it('uses real runtime acceptance to close a Local Undo preview before its caller
     engines: {}, processors: {}, features: [], edits: [localUndoEdit],
     selectEngine: () => 'none', selectProcessor: () => 'none'
   });
-  const send = (command: PaintRuntimeCommand) => runtime.receive(encodePaintInput(command, 1, ++seq));
+  const send = (command: PaintRuntimeCommand) => runtime.receive(encodeRecordedPaintInput(command, 1, ++seq));
   const engineSession = {};
   dispose = render(() => {
     localUndo = createLocalUndo({

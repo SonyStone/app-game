@@ -1,4 +1,5 @@
-import type { ObserverCommand, PaintRuntimeCommand } from '../protocol';
+import { documentOperations, type DocumentOperation } from '../operations/documentOperations';
+import type { ObserverCommand, PaintConnectionCommand, PaintRuntimeCommand } from '../protocol';
 import { commandTags, type ProtocolCommand } from './command';
 import { lifecycleTags, replyTags, type PaintConnectionEvent, type ProtocolEvent, type ProtocolReply } from './event';
 import { queryTags, type ProtocolQuery } from './query';
@@ -33,9 +34,44 @@ export function inputGeneration(value: unknown): number | undefined {
   }
 }
 
-/** Wraps an existing command without copying its payload or its transferables. */
-export function encodePaintInput(payload: PaintRuntimeCommand, generation: number, seq: number): PaintInputEnvelope {
+/** Wraps a command without copying its payload or transferables. */
+export function encodePaintInput(payload: PaintConnectionCommand, generation: number, seq: number): PaintInputEnvelope {
   return { version: 1, generation, seq, channel: inputChannel(payload), payload } as PaintInputEnvelope;
+}
+
+/** Reuses the original sequence while translating v1 tape and direct-runtime fixture mutations for the connection. */
+export function encodeRecordedPaintInput(input: PaintRuntimeCommand, generation: number, seq: number): PaintInputEnvelope {
+  return encodePaintInput(connectionCommand(input, `legacy:${generation}:${seq}`), generation, seq);
+}
+
+function connectionCommand(command: PaintRuntimeCommand, requestId: string): PaintConnectionCommand {
+  let operation: DocumentOperation;
+  switch (command.type) {
+    case 'undo': operation = { id: documentOperations.undo.id }; break;
+    case 'redo': operation = { id: documentOperations.redo.id }; break;
+    case 'layer': operation = { id: documentOperations.layer.id, params: command.action }; break;
+    case 'blending': operation = { id: documentOperations.blending.id, params: { linear: command.linear } }; break;
+    case 'history-source': operation = { id: documentOperations.historySource.id, params: { id: command.id } }; break;
+    case 'feature':
+      operation = { id: documentOperations.feature.id, params: { feature: command.feature, command: command.command } };
+      break;
+    case 'import':
+      operation = { id: documentOperations.import.id, params: 'file' in command ? { file: command.file } : { text: command.text } };
+      break;
+    case 'folder': {
+      const { type: _type, ...params } = command;
+      operation = { id: documentOperations.folder.id, params };
+      break;
+    }
+    case 'selection': {
+      const { type: _type, ...params } = command;
+      operation = { id: documentOperations.selectionPixels.id, params };
+      break;
+    }
+    default: return command;
+  }
+
+  return { type: 'operation', operation, requestId };
 }
 
 /** Wraps an existing event without copying its payload or its transferables. */
@@ -72,7 +108,7 @@ function validEnvelope(value: Record<string, unknown>): value is Record<string, 
   return value.version === 1 && positiveInteger(value.generation) && positiveInteger(value.seq);
 }
 
-function inputChannel(payload: PaintRuntimeCommand): PaintInputEnvelope['channel'] {
+function inputChannel(payload: PaintConnectionCommand): PaintInputEnvelope['channel'] {
   if (payload.type === 'brush-resources' && payload.action === 'stats') {
     return 'query';
   }
@@ -100,5 +136,5 @@ type AllInputTags = keyof typeof commandTags | keyof typeof queryTags | keyof ty
 type AllOutputTags = keyof typeof lifecycleTags | keyof typeof replyTags | keyof typeof outputStreamTags |
   ProtocolOutputStream['type'] | 'download';
 type AssertCovered<Missing extends never> = Missing;
-type _InputTagsCovered = AssertCovered<Exclude<PaintRuntimeCommand['type'], AllInputTags>>;
+type _InputTagsCovered = AssertCovered<Exclude<PaintConnectionCommand['type'], AllInputTags>>;
 type _OutputTagsCovered = AssertCovered<Exclude<PaintConnectionEvent['type'], AllOutputTags>>;

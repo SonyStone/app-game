@@ -29,7 +29,7 @@ type Messages<Map> = { [K in keyof Map]: { type: K } & Map[K] }[keyof Map];
 export type ObserverCommand = Messages<ObserverCommands>;
 export type ObserverEvent = Messages<ObserverEvents>;
 
-/** Main-thread commands are processed in order; all sample batches precede their stroke end. */
+/** Direct runtime and recorded commands. Use PaintConnectionCommand at a transport boundary. */
 export type PaintCommand =
   | {
       type: 'init';
@@ -148,7 +148,8 @@ export type PaintCommand =
    */
   | { type: 'replace-stroke'; samples: Sample[] }
   | { type: 'checkpoint'; includeTools?: boolean }
-  | { type: 'end' | 'cancel' | 'undo' | 'redo' | 'save' | 'recover' }
+  | { type: 'end' | 'cancel' | 'save' | 'recover' }
+  | { type: 'undo' | 'redo' }
   /**
    * Saves and stops the engine, which then posts `disposed`. With `handoff`, the undo history and renderer tools are
    * saved with the drawing, and the next engine to open it continues them; see `EngineHandoff`.
@@ -204,10 +205,18 @@ export type PaintCommand =
 /** Starts a runtime on a transferred canvas; the first command of every worker connection. */
 export type InitCommand = Extract<PaintCommand, { type: 'init' }>;
 
-/** Local execution accepts a DOM canvas; the worker protocol only permits a transferable canvas. */
+/** Runtime payloads include DOM-canvas initialization and legacy input for direct execution. */
 export type PaintRuntimeCommand =
   | Exclude<PaintCommand, { type: 'init' }>
   | (Omit<InitCommand, 'canvas'> & { canvas: OffscreenCanvas | HTMLCanvasElement });
+
+/** Older intent tapes and direct runtime fixtures use these tags. The connection accepts correlated operations. */
+export type LegacyMutationCommand = Extract<PaintRuntimeCommand, {
+  type: 'undo' | 'redo' | 'layer' | 'import' | 'folder' | 'selection' | 'feature' | 'history-source' | 'blending'
+}>;
+
+/** Commands admitted by an editor connection in either execution mode. */
+export type PaintConnectionCommand = Exclude<PaintRuntimeCommand, LegacyMutationCommand>;
 
 /** Resolved runtime engine, solver, and sampled tip resource ID for a stroke (dev/debug bridge only). */
 export type StrokeResolution = {
@@ -410,4 +419,4 @@ export type { ProtocolQuery } from './protocol/query';
 export type { ProtocolInputStream, ProtocolOutputStream } from './protocol/stream';
 export type { EditMilestone, MilestoneEvent, PaintConnectionEvent, ProtocolEvent, ProtocolReply } from './protocol/event';
 export type { PaintInputEnvelope, PaintOutputEnvelope } from './protocol/envelope';
-export { decodePaintInput, decodePaintOutput, encodePaintInput, encodePaintOutput } from './protocol/envelope';
+export { decodePaintInput, decodePaintOutput, encodePaintInput, encodePaintOutput, encodeRecordedPaintInput } from './protocol/envelope';

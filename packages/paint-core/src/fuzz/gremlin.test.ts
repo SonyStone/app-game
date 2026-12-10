@@ -1,3 +1,4 @@
+import { standardGremlinOperators } from './standardOperators';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { prepareAbrBrush } from '@app-game/abr-paint/preset';
 import { createBrushResources } from '@app-game/abr-paint/resources';
@@ -41,29 +42,10 @@ import {
   type GremlinTargetState
 } from './gremlin';
 
+const standardOperators = Object.entries(standardGremlinOperators);
+const disabledSamples = new Set(['layer.delete', 'layer.mergeDown', 'layer.moveUp', 'layer.moveDown']);
 const sampleOperators: readonly GremlinOperatorDescriptor[] = [
-  { id: 'tool.choose', enabled: true, gremlin: { weight: 3, samples: [{ tool: 'brush' }, { tool: 'eraser' }, { tool: 'lasso' }] } },
-  { id: 'tool.toggle', enabled: true, gremlin: { weight: 2, samples: [{ tool: 'eraser' }, { tool: 'lasso' }] } },
-  { id: 'layer.add', enabled: true, gremlin: { weight: 4, adds: 'layer' } },
-  { id: 'layer.addGroup', enabled: true, gremlin: { weight: 2, adds: 'group' } },
-  { id: 'layer.duplicate', enabled: true, gremlin: { weight: 2, adds: 'layer' } },
-  { id: 'layer.delete', enabled: false, gremlin: { weight: 3 } },
-  { id: 'layer.mergeDown', enabled: false, gremlin: { weight: 3 } },
-  { id: 'layer.moveUp', enabled: false, gremlin: { weight: 2 } },
-  { id: 'layer.moveDown', enabled: false, gremlin: { weight: 2 } },
-  { id: 'layer.setVisibility', enabled: true, gremlin: { weight: 3, samples: [{ visible: true }, { visible: false }] } },
-  { id: 'layer.setOpacity', enabled: true, gremlin: { weight: 3, samples: [{ opacity: 0 }, { opacity: 0.5 }, { opacity: 1 }] } },
-  { id: 'layer.setBlend', enabled: true, gremlin: { weight: 3, samples: [{ blend: 'normal' }, { blend: 'multiply' }] } },
-  { id: 'layer.addMask', enabled: true, gremlin: { weight: 3, mask: 'missing' } },
-  { id: 'layer.deleteMask', enabled: true, gremlin: { weight: 2, mask: 'present' } },
-  { id: 'layer.applyMask', enabled: true, gremlin: { weight: 2, mask: 'raster' } },
-  { id: 'layer.toggleLinearBlending', enabled: true, gremlin: { weight: 1 } },
-  { id: 'history.undo', enabled: true, gremlin: { weight: 4, history: 'undo' } },
-  { id: 'history.redo', enabled: true, gremlin: { weight: 3, history: 'redo' } },
-  { id: 'brush.setSize', enabled: true, gremlin: { weight: 2, samples: [{ size: 4 }, { size: 28 }, { size: 96 }] } },
-  { id: 'brush.setOpacity', enabled: true, gremlin: { weight: 2, samples: [{ opacity: 0 }, { opacity: 0.5 }, { opacity: 1 }] } },
-  { id: 'color.set', enabled: true, gremlin: { weight: 2, samples: [{ color: '#e8590c' }, { color: '#1971c2' }] } },
-  { id: 'symmetry.toggle', enabled: true, gremlin: { weight: 1 } },
+  ...standardOperators.map(([id, gremlin]) => ({ id, enabled: !disabledSamples.has(id), gremlin })),
   { id: 'file.download', enabled: true }
 ];
 
@@ -1022,43 +1004,19 @@ async function createHeadlessRuntimeTarget(options: HeadlessRuntimeOptions = {})
           below.visible
       );
 
-      return [
-        { id: 'tool.choose', enabled: true, gremlin: { weight: 3, samples: [{ tool: 'brush' }, { tool: 'eraser' }, { tool: 'lasso' }] } },
-        { id: 'tool.toggle', enabled: true, gremlin: { weight: 2, samples: [{ tool: 'eraser' }, { tool: 'lasso' }] } },
-        { id: 'layer.add', enabled: true, gremlin: { weight: 4, adds: 'layer' } },
-        { id: 'layer.addGroup', enabled: true, gremlin: { weight: 2, adds: 'group' } },
-        { id: 'layer.duplicate', enabled: true, gremlin: { weight: 2, adds: 'layer' } },
-        { id: 'layer.delete', enabled: canDelete, gremlin: { weight: 3 } },
-        { id: 'layer.mergeDown', enabled: canMergeDown, gremlin: { weight: 3 } },
-        { id: 'layer.moveUp', enabled: siblingIndex >= 0 && siblingIndex < siblings.length - 1, gremlin: { weight: 2 } },
-        { id: 'layer.moveDown', enabled: siblingIndex > 0, gremlin: { weight: 2 } },
-        { id: 'layer.toggleAlphaLock', enabled: active?.kind !== 'group', gremlin: { weight: 2 } },
-        { id: 'layer.toggleClip', enabled: active?.kind !== 'group' && siblingIndex > 0, gremlin: { weight: 2 } },
-        { id: 'layer.select', enabled: doc.nodes.length > 0, gremlin: { weight: 3, targetLayer: true } },
-        { id: 'layer.setVisibility', enabled: true, gremlin: { weight: 3, samples: [{ visible: true }, { visible: false }] } },
-        { id: 'layer.setOpacity', enabled: true, gremlin: { weight: 3, samples: [{ opacity: 0 }, { opacity: 0.5 }, { opacity: 1 }] } },
-        { id: 'layer.setBlend', enabled: true, gremlin: { weight: 3, samples: [{ blend: 'normal' }, { blend: 'multiply' }] } },
-        { id: 'layer.addMask', enabled: Boolean(active && !active.mask), gremlin: { weight: 3, mask: 'missing' } },
-        { id: 'layer.deleteMask', enabled: Boolean(active?.mask), gremlin: { weight: 2, mask: 'present' } },
-        { id: 'layer.applyMask', enabled: Boolean(active && active.kind !== 'group' && active.mask), gremlin: { weight: 2, mask: 'raster' } },
-        { id: 'layer.setMaskOverlay', enabled: true, gremlin: { weight: 1, mask: 'present', samples: [{ enabled: true }, { enabled: false }] } },
-        { id: 'layer.setMaskPaint', enabled: true, gremlin: { weight: 2, mask: 'present', samples: [{ paint: 'hide' }, { paint: 'reveal' }] } },
-        { id: 'layer.toggleLinearBlending', enabled: true, gremlin: { weight: 1 } },
-        { id: 'history.undo', enabled: true, gremlin: { weight: 4, history: 'undo' } },
-        { id: 'history.redo', enabled: true, gremlin: { weight: 3, history: 'redo' } },
-        { id: 'brush.setSize', enabled: true, gremlin: { weight: 2, samples: [{ size: 4 }, { size: 28 }, { size: 96 }] } },
-        { id: 'brush.scaleSize', enabled: true, gremlin: { weight: 1, samples: [{ factor: 0.8 }, { factor: 1.25 }] } },
-        { id: 'brush.setOpacity', enabled: true, gremlin: { weight: 2, samples: [{ opacity: 0 }, { opacity: 0.5 }, { opacity: 1 }] } },
-        { id: 'color.set', enabled: true, gremlin: { weight: 2, samples: [{ color: '#e8590c' }, { color: '#1971c2' }] } },
-        { id: 'color.swap', enabled: true, gremlin: { weight: 1 } },
-        { id: 'color.reset', enabled: true, gremlin: { weight: 1 } },
-        { id: 'camera.zoomBy', enabled: true, gremlin: { weight: 1, samples: [{ factor: 0.8 }, { factor: 1.25 }] } },
-        { id: 'camera.resetZoom', enabled: true, gremlin: { weight: 1 } },
-        { id: 'camera.toggleMirror', enabled: true, gremlin: { weight: 1 } },
-        { id: 'camera.reset', enabled: true, gremlin: { weight: 1 } },
-        { id: 'symmetry.toggle', enabled: true, gremlin: { weight: 1 } },
-        { id: 'symmetry.setMode', enabled: true, gremlin: { weight: 1, samples: [{ mode: 'vertical' }, { mode: 'off' }] } }
-      ];
+      const availability: Partial<Record<string, boolean>> = {
+        'layer.delete': canDelete,
+        'layer.mergeDown': canMergeDown,
+        'layer.moveUp': siblingIndex >= 0 && siblingIndex < siblings.length - 1,
+        'layer.moveDown': siblingIndex > 0,
+        'layer.toggleAlphaLock': active?.kind !== 'group',
+        'layer.toggleClip': active?.kind !== 'group' && siblingIndex > 0,
+        'layer.select': doc.nodes.length > 0,
+        'layer.addMask': Boolean(active && !active.mask),
+        'layer.deleteMask': Boolean(active?.mask),
+        'layer.applyMask': Boolean(active && active.kind !== 'group' && active.mask)
+      } satisfies Partial<Record<keyof typeof standardGremlinOperators, boolean>>;
+      return standardOperators.map(([id, gremlin]) => ({ id, gremlin, enabled: availability[id] ?? true }));
     };
 
     const state = (): GremlinTargetState => {

@@ -1,5 +1,7 @@
 import { screenToWorld, type Point, type ViewSize } from '@app-game/paint-core/camera';
 import { placeImageEdit } from '@app-game/paint-core/composition/placeImageEdit';
+import { documentOperations } from '@app-game/paint-core/operations/document';
+import type { PaintCommand } from '@app-game/paint-core/protocol';
 import type { Accessor } from 'solid-js';
 import type { PaintError } from '../../shared/errors';
 import type { createBrushTools } from '../brush';
@@ -29,11 +31,11 @@ export function createDocumentFeatures(options: {
   cursor: Accessor<Point | undefined>;
   selection: Pick<Selection, 'isBusy' | 'summary'>;
   tools: Pick<ReturnType<typeof createBrushTools>, 'brush'>;
-  edit: EditGate['edit'];
+  operate: EditGate['operate'];
   runEdit: EditGate['runEdit'];
   onError: (error: PaintError) => void;
 }) {
-  const { engine, camera, size, cursor, selection, tools, edit } = options;
+  const { engine, camera, size, cursor, selection, tools } = options;
 
   /** Symmetry can change while the engine accepts commands and no selection edit is waiting. */
   const canUpdateSymmetry = () => engine.canEdit() && !selection.isBusy();
@@ -41,21 +43,26 @@ export function createDocumentFeatures(options: {
   const symmetry = createSymmetry({
     restored: () => engine.restored()?.features,
     canUpdate: canUpdateSymmetry,
-    send: engine.send
+    send: configureFeature
   });
 
   const viewOptions = createViewOptions({ ready: engine.canEdit, send: engine.send });
 
   const drawingFolder = createDrawingFolder({
     status: engine.folder,
-    send: edit,
     onError: options.onError
   });
 
   const frames = createFrames({
     restored: () => engine.restored()?.features,
     canUpdate: () => engine.canEdit() && !selection.isBusy(),
-    send: engine.send,
+    send(command) {
+      if (command.type === 'feature') {
+        configureFeature(command);
+      } else {
+        engine.send(command);
+      }
+    },
     navigate: camera.navigate,
     camera: camera.camera,
     size,
@@ -95,6 +102,11 @@ export function createDocumentFeatures(options: {
     live,
     canUpdateSymmetry
   };
+
+  /** Linked frames can restore their active state without a host dispatch. */
+  function configureFeature({ feature, command }: Extract<PaintCommand, { type: 'feature' }>) {
+    void options.operate({ id: documentOperations.feature.id, params: { feature, command } }, crypto.randomUUID());
+  }
 
   /** Places an image as a named layer centered in the view, with a margin around large images. */
   function placeImage(file: File, requestId: string) {

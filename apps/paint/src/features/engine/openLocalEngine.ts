@@ -1,4 +1,4 @@
-import type { PaintInputEnvelope, PaintRuntimeCommand } from '@app-game/paint-core/protocol';
+import type { PaintConnectionCommand, PaintInputEnvelope } from '@app-game/paint-core/protocol';
 import { ok, Result } from 'neverthrow';
 import { engineError } from '../../shared/errors';
 import type { EngineCommand, EngineHandlers, EngineInit, PaintTransport, PaintWireClient } from './openPaintTransport';
@@ -68,7 +68,7 @@ export function openLocalEngine(
     }
   }
 
-  function deliver(command: PaintRuntimeCommand) {
+  function deliver(command: PaintConnectionCommand) {
     const message = wire.encode(command);
     if (runtime) {
       runtime.receive(message);

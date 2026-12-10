@@ -1,6 +1,8 @@
-import type { PaintCommand, StateEvent } from '@app-game/paint-core/protocol';
+import { documentOperations } from '@app-game/paint-core/operations/document';
+import type { StateEvent } from '@app-game/paint-core/protocol';
 import { readLinkedFolder } from '@app-game/paint-core/tileStore';
 import { createEffect } from 'solid-js';
+import type { z } from 'zod';
 import { engineError, type PaintError } from '../../shared/errors';
 
 /**
@@ -12,7 +14,6 @@ import { engineError, type PaintError } from '../../shared/errors';
 export function createDrawingFolder(options: {
   /** The folder the engine reports, if the drawing is kept in one. */
   status: () => FolderStatus | undefined;
-  send: (command: Extract<PaintCommand, { type: 'folder' }>) => void;
   onError: (error: PaintError) => void;
   /** Storage the engine keeps the drawing in; the engine's default. */
   storageName?: string;
@@ -37,7 +38,7 @@ export function createDrawingFolder(options: {
      * Asks for a folder and keeps the drawing there from now on. A folder that already holds a drawing is replaced only
      * after the user agrees. Does nothing when the user cancels.
      */
-    async save(send = options.send) {
+    async save(send: SendFolder) {
       const directory = await pickFolder();
       if (!directory) {
         return;
@@ -50,28 +51,28 @@ export function createDrawingFolder(options: {
         return;
       }
 
-      send({ type: 'folder', action: 'save', directory });
+      send({ action: 'save', directory });
     },
     /** Asks for a folder holding a drawing and opens it, kept there. Does nothing when the user cancels. */
-    async open(send = options.send) {
+    async open(send: SendFolder) {
       const directory = await pickFolder();
       if (directory) {
-        send({ type: 'folder', action: 'open', directory });
+        send({ action: 'open', directory });
       }
     },
     /** Stops keeping the drawing in its folder; the drawing stays in the browser. */
-    unlink(send = options.send) {
-      send({ type: 'folder', action: 'unlink' });
+    unlink(send: SendFolder) {
+      send({ action: 'unlink' });
     },
     /** Asks the user to let the browser use the drawing's folder again, after a restart; call it from a click. */
-    async allow(send = options.send) {
+    async allow(send: SendFolder) {
       try {
         const directory = await readLinkedFolder(options.storageName ?? defaultStorage);
         if (
           directory &&
           (await (directory as FolderPermission).requestPermission({ mode: 'readwrite' })) === 'granted'
         ) {
-          send({ type: 'folder', action: 'access' });
+          send({ action: 'access' });
         }
       } catch (error) {
         options.onError(engineError('failed', error instanceof Error ? error.message : String(error), error));
@@ -95,6 +96,8 @@ export function createDrawingFolder(options: {
 
 /** The drawing folder: its state and commands; see `createDrawingFolder`. */
 export type DrawingFolderControl = ReturnType<typeof createDrawingFolder>;
+
+type SendFolder = (params: z.output<typeof documentOperations.folder.params>) => void;
 
 /** The folder the engine reports; see the state event's `folder`. */
 export type FolderStatus = NonNullable<StateEvent['folder']>;
