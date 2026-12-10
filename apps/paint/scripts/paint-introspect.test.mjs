@@ -52,11 +52,7 @@ test('stdout is one JSON document with definitions from the runtime registries',
     assert.equal(new Set(features.map(({ id }) => id)).size, features.length);
     const provided = new Set();
     for (const feature of features) {
-      assert.deepEqual(Object.keys(feature).sort(), ['id', 'provides', 'requires']);
-      for (const key of feature.requires) {
-        assert.ok(provided.has(key), `${feature.id} requires ${key} before it is provided`);
-      }
-
+      assert.deepEqual(Object.keys(feature).sort(), ['id', 'provides']);
       for (const key of feature.provides) {
         assert.ok(!provided.has(key), `${key} already provided`);
         provided.add(key);

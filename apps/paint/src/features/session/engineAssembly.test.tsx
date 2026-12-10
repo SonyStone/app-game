@@ -28,7 +28,7 @@ import {
   type ExecutionMode
 } from '../engine';
 import { createPaintSession } from './createPaintSession';
-import { describePaintFeatures } from './sessionRecipe';
+import { describePaintFeatures } from './sessionFeatures';
 
 // The drawing engine assembled with the brush tools, preset uploads, symmetry and shortcuts that must survive its
 // replacement. The session composes these features, so the test lives here.

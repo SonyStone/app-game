@@ -100,7 +100,7 @@ const sections = {
     return [...createPaintOperators().map(describeOperator), ...describeLegoOperators()];
   },
   async features(runner) {
-    const { describePaintFeatures } = await runner.import('/src/features/session/sessionRecipe.ts');
+    const { describePaintFeatures } = await runner.import('/src/features/session/sessionFeatures.ts');
     return describePaintFeatures();
   },
   async renderGraph(runner) {

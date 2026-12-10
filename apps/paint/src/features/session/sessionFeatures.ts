@@ -9,8 +9,7 @@ export function describePaintFeatures() {
         'setEditor', 'setStage', 'stage', 'setCanvas', 'canvas', 'error', 'setError', 'developer', 'size',
         'monitor', 'fullscreen', 'recorder', 'palmSettings', 'penHover', 'palm', 'freshTab', 'nativeShell',
         'windows', 'pressureCalibration', 'penPressure', 'restoreRenderer'
-      ],
-      requires: []
+      ]
     },
     {
       id: 'document',
@@ -18,8 +17,7 @@ export function describePaintFeatures() {
         'engine', 'connectCanvas', 'takeOverDrawing', 'retryDrawing', 'ready', 'setWorkerEnabled',
         'layerThumbnails', 'symmetry', 'canUpdateSymmetry', 'viewOptions', 'drawingFolder', 'frames',
         'layerFilter', 'live', 'images', 'hiddenLayer'
-      ],
-      requires: ['size']
+      ]
     },
     {
       id: 'brush',
@@ -28,27 +26,23 @@ export function describePaintFeatures() {
         'brushAdjust', 'colorWheel', 'recentColors', 'coolorus', 'mixer', 'colorPicker', 'fill', 'gradient',
         'quickShape', 'rememberTools', 'canChangeBrush', 'paintsWithBrush', 'supportsSymmetry', 'masksWithBrush',
         'selectionTool', 'chooseTool', 'choosePreset', 'usePreset', 'toggleTool', 'setColor', 'loadColor'
-      ],
-      requires: ['ready']
+      ]
     },
     {
       id: 'canvas',
       provides: [
         'camera', 'cursor', 'blockCursor', 'cursorSize', 'selection', 'transform', 'localUndo', 'input',
         'canTouchHistory', 'touchHistory', 'chooseLocalUndo', 'toggleTransform', 'visibleArea', 'boundsCorners'
-      ],
-      requires: ['size', 'tools', 'engine']
+      ]
     },
     {
       id: 'commands',
       provides: [
         'properties', 'operators', 'createShortcuts', 'undo', 'redo'
-      ],
-      requires: ['tools', 'engine', 'selection']
+      ]
     },
   ] satisfies { [Id in keyof PaintSession]: {
     id: Id;
     provides: (keyof PaintSession[Id])[];
-    requires: string[];
   } }[keyof PaintSession][];
 }
