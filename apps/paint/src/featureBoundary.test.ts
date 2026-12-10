@@ -206,6 +206,7 @@ const deepImportAllowlist = new Set<string>([
   'features/session/engineAssembly.test.tsx (vi.mock) -> features/engine/openPaintTransport.ts',
   'variants/lego/LegoStudio.test.tsx (vi.mock) -> features/engine/openPaintTransport.ts',
   'variants/lego/debug/legoDebug.test.tsx (vi.mock) -> features/engine/openPaintTransport.ts',
+  'variants/lego/debug/semanticTree.test.tsx (vi.mock) -> features/engine/openPaintTransport.ts',
   'variants/lego/sessionFeatures.test.tsx (vi.mock) -> features/engine/openPaintTransport.ts'
 ]);
 
