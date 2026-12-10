@@ -169,8 +169,15 @@ test('MCP lists the introspected operators and round-trips live properties throu
   const mcp = await connectMcp(baseURL);
   try {
     const introspect = fileURLToPath(new URL('../../scripts/paint-introspect.mjs', import.meta.url));
-    const { stdout } = await promisify(execFile)(process.execPath, [introspect, '--section=operators'], { timeout: 60_000 });
-    const { operators: definitions } = JSON.parse(stdout) as { operators: { id: string }[] };
+    const { stdout } = await promisify(execFile)(process.execPath, [introspect], { timeout: 60_000 });
+    const { operators: definitions, properties: propertyFacts } = JSON.parse(stdout) as {
+      operators: { id: string }[];
+      properties: ReturnType<PaintDebugApi['listProperties']>;
+    };
+    const live = await mcp.call<ReturnType<PaintDebugApi['listProperties']>>('paint_properties');
+    const identity = ({ key, path, capabilities, schema, writeOperator }: (typeof live)[number]) =>
+      ({ key, path, capabilities, schema, writeOperator });
+    expect(live.map(identity)).toEqual(propertyFacts.map(identity));
     const operators = await mcp.call<ReturnType<PaintDebugApi['listOperators']>>('paint_list_operators');
     expect(operators.map(({ id }) => id)).toEqual(definitions.map(({ id }) => id));
     const operator = (id: string) => operators.find((definition) => definition.id === id);
@@ -190,11 +197,12 @@ test('MCP lists the introspected operators and round-trips live properties throu
     await mcp.call('paint_dispatch', { id: 'layer.action', params: { type: 'add' } });
     const { activeId: layerId } = await mcp.call<PaintDebugState>('paint_wait_settled');
     const key = `layer[${layerId}].opacity`;
+    const path = { kind: 'layer', layerId, field: 'opacity' };
     const list = (filter: NonNullable<Parameters<PaintDebugApi['listProperties']>[0]>) =>
       mcp.call<ReturnType<PaintDebugApi['listProperties']>>('paint_properties', filter);
     const layer = await list({ layerId });
     expect(layer).toHaveLength(6);
-    expect(layer).toEqual(expect.arrayContaining([expect.objectContaining({ key, value: 1, writeOperator: 'layer.action' })]));
+    expect(layer).toEqual(expect.arrayContaining([expect.objectContaining({ key, path, value: 1, writeOperator: 'layer.action' })]));
     expect(await list({ layerId, keys: ['brush.size', key] })).toEqual([layer.find((entry) => entry.key === key)]);
 
     expect(await mcp.toolResult('paint_set_property', { key, value: -1 })).toMatchObject({
@@ -207,8 +215,11 @@ test('MCP lists the introspected operators and round-trips live properties throu
       isError: true, value: { status: 'refused', code: 'disabled', requestId: expect.any(String) }
     });
     expect(await mcp.call('paint_set_property', { key: 'brush.size', value: 37 })).toMatchObject({ status: 'committed' });
-    const write = await mcp.call<{ requestId: string }>('paint_set_property', { key, value: 0.437 });
-    expect(write).toMatchObject({ status: 'committed', requestId: expect.any(String) });
+    const write = await mcp.call<{ requestId: string }>('paint_set_property', { path, value: 0.437 });
+    expect(write).toMatchObject({
+      status: 'committed', requestId: expect.any(String), key, path,
+      capabilities: { requiresTarget: false, writable: true }
+    });
     await mcp.call('paint_wait_settled');
     expect(await list({ keys: ['brush.size', key] })).toMatchObject([
       { key: 'brush.size', value: 37 }, { key, value: 0.437, scope: { kind: 'layerId', layerId } }

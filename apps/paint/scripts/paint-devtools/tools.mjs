@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { concretePropertyAddressSchema } from '../../src/features/properties/propertyAddress.mjs';
 import { captureScreenshot, comparePngs, exportPaintFile, exportPaintIntents, loadPaintFile, replayPaintInput } from './artifacts.mjs';
 import {
   encodedPixelBytes,
@@ -92,12 +93,14 @@ export const devtoolsTools = [
   ),
   tool(
     'paint_set_property',
-    'Sets a property in the units reported by paint_properties. Correlated writes return status and requestId.',
+    'Sets a property in the units reported by paint_properties. Provide exactly one of path or key. Correlated writes return status and requestId.',
     z.strictObject({
-      key: z.string().min(1).describe('Exact key of an editable session or live layer property.'),
+      key: z.string().min(1).optional().describe('Exact legacy key of an editable property.'),
+      path: concretePropertyAddressSchema.optional().describe('Concrete structured address from paint_properties.'),
       value: z.json().describe('Value in the property schema and units, such as 0.5 for 50% opacity.')
-    }),
-    async ({ key, value }, invoke) => requireOperatorSuccess(await invoke('setProperty', [key, value]))
+    }).refine(({ key, path }) => (key === undefined) !== (path === undefined), 'Provide exactly one of path or key.')
+      .meta({ oneOf: [{ required: ['key'] }, { required: ['path'] }] }),
+    async ({ key, path, value }, invoke) => requireOperatorSuccess(await invoke('setProperty', [path ?? key, value]))
   ),
   tool(
     'paint_dispatch',
@@ -322,7 +325,7 @@ export const devtoolsTools = [
  * @returns {DevtoolsTool}
  */
 function tool(name, description, schema, run) {
-  const input = schema.safeExtend({ sessionId });
+  const input = schema.safeExtend({ sessionId }).meta(schema.meta() ?? {});
   return {
     name,
     description,

@@ -23,13 +23,14 @@ import type { PaintError } from '../../shared/errors';
 import type { PaintTool } from '../brush';
 import type { ExecutionMode, PaintEngine } from '../engine';
 import type { DispatchResult, OperatorDescriptor, OperatorDispatcher } from '../operators';
-import type { createPaintProperties, PaintPropertyFilter } from '../properties';
+import { concretePropertyAddressSchema, type ConcretePropertyAddress } from '../properties/propertyAddress.mjs';
+import type { createPaintProperties, PaintPropertyFilter, PropertyIdentity } from '../properties';
 import type { InputRecording } from '../recording';
 import { dispatchRecording } from './dispatchRecording';
 import type { createPaintTrace, PaintTrace, PaintTraceError } from './paintTrace';
 
 /** Cloneable settlement shared by operator dispatch and debug property writes. */
-export type PaintDebugDispatchResult = DispatchResult;
+export type PaintDebugDispatchResult = DispatchResult & Partial<PropertyIdentity>;
 
 /** Developer and test access to the editor's primary drawing session. */
 export type PaintDebugApi = {
@@ -102,7 +103,7 @@ export type PaintDebugApi = {
    * Dispatches the property's setter operator. Opacity writes return the engine settlement, including no-ops.
    * Other properties can return `changed: false` when unchanged or `disabled` with a refusal reason.
    */
-  setProperty(key: string, value: unknown): Promise<PaintDebugDispatchResult>;
+  setProperty(address: ConcretePropertyAddress | string, value: unknown): Promise<PaintDebugDispatchResult>;
   /** Dispatches an operator by id with optional params and resolves to its cloneable outcome. */
   dispatch(id: string, params?: unknown): Promise<DispatchResult>;
 };
@@ -192,7 +193,7 @@ export function installPaintDebug(
     hasClipboard?: () => boolean;
     operators: Pick<OperatorDispatcher<never>, 'list' | 'dispatch'>;
     /** Session registry used for property descriptors and brush opacity in snapshots. */
-    properties?: Pick<ReturnType<typeof createPaintProperties>, 'describe' | 'get' | 'prepareWrite'>;
+    properties?: Pick<ReturnType<typeof createPaintProperties>, 'describe' | 'get' | 'prepareWireWrite'>;
   }
 ) {
   const { engine, properties } = session;
@@ -325,9 +326,17 @@ export function installPaintDebug(
       const parsed = propertyFilterSchema.parse(filter);
       return structuredClone(untrack(() => propertyRegistry().describe(parsed)));
     },
-    async setProperty(key, value) {
-      const write = untrack(() => propertyRegistry().prepareWrite(key, value));
-      return write.status === 'dispatch' ? api.dispatch(write.id, write.params) : { ...write, requestId: crypto.randomUUID() };
+    async setProperty(address, value) {
+      const parsed = propertyTargetSchema.safeParse(address);
+      if (!parsed.success) {
+        return { status: 'refused', code: 'invalid-params', reason: 'Invalid property address.', requestId: crypto.randomUUID() };
+      }
+
+      const { intent, property } = untrack(() => propertyRegistry().prepareWireWrite(parsed.data, value));
+      const settlement = intent.status === 'dispatch'
+        ? await api.dispatch(intent.id, intent.params)
+        : { ...intent, requestId: crypto.randomUUID() };
+      return { ...settlement, ...property };
     },
     async dispatch(id, params) {
       const outcome = await untrack(() => session.operators.dispatch(id, params, { source: 'debug' }));
@@ -534,6 +543,8 @@ function matches<Kind extends DebugProbeReply['kind']>(
 ): reply is Extract<DebugProbeReply, { kind: Kind }> {
   return reply.kind === kind;
 }
+
+const propertyTargetSchema = z.union([z.string(), concretePropertyAddressSchema]);
 
 /** The filter of `listProperties`, as the devtools tool takes it: no unknown keys, no empty keys or layer IDs. */
 const propertyFilterSchema = z
