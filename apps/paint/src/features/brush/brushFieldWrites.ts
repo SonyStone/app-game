@@ -87,13 +87,16 @@ export function compareVersions(a: BrushVersion | undefined, b: BrushVersion | u
  * The write ledger of brush fields: last writer wins per preset and field ({@link BrushField}), by Lamport version.
  *
  * - A write made now (`write`) ticks the clock and becomes the latest version of each field it names.
- * - Asynchronous work captures the clock when it is dispatched (`now`) and its result carries that clock (`at`). On
- *   arrival the result is merged field by field (`merge`): a field takes it only when no write since the dispatch
- *   overtook it, and the clock moves past the result's.
+ * - Asynchronous work takes its version when it is dispatched (`dispatch`), and its result carries it. On arrival the
+ *   result is merged field by field (`merge`): a field takes it only when no write since the dispatch overtook it, and
+ *   the clock moves past the result's.
  * - A pending write published later (`holds`) keeps only the fields it is still the latest version of.
+ * - Document fields nest: a write of an object, a removal taking it out included, or of `document`, the whole
+ *   document, writes every field within it, so a field is overtaken by a newer write of itself, of an object holding
+ *   it, or of a field within it.
  *
- * `last`, `latest`, `holds` and `now` read the ledger as written, this turn included, and do not subscribe; `version`
- * does, and changes with every write recorded and every preset forgotten.
+ * `last`, `latest`, `holds` and `overtakes` read the ledger as written, this turn included, and do not
+ * subscribe; `version` does, and changes with every write recorded and every preset forgotten.
  */
 export function createBrushFieldWrites() {
   let clock = 0;
@@ -103,11 +106,14 @@ export function createBrushFieldWrites() {
   return {
     /** Changes with every write recorded and every preset forgotten; reactive. */
     version: () => notices.state.revision,
-    /** The clock now, for tagging asynchronous work dispatched now; see `at`. */
-    now: () => clock,
-    /** The version an asynchronous result of `writer` dispatched at the clock `dispatched` carries. */
-    at: (dispatched: number, writer: BrushWriter): BrushVersion => ({ clock: dispatched, writer }),
-    /** The latest version of the field `field` of preset `id`; `undefined` before any write. */
+    /**
+     * Dispatches asynchronous work of `writer` now: ticks the clock and returns the version its result carries, newer
+     * than every write made before and older than every write made after; see `merge`. Records nothing.
+     */
+    dispatch(writer: BrushWriter): BrushVersion {
+      return { clock: ++clock, writer };
+    },
+    /** The latest version of the field `field` of preset `id` itself, nesting aside; `undefined` before any write. */
     last(id: string, field: BrushField) {
       return presets.get(id)?.fields.get(field);
     },
@@ -115,19 +121,12 @@ export function createBrushFieldWrites() {
     latest(id: string) {
       return presets.get(id)?.latest;
     },
-    /** The fields of preset `id` written later than `version`. */
-    since(id: string, version: BrushVersion): BrushField[] {
-      const fields = presets.get(id)?.fields ?? new Map<BrushField, BrushVersion>();
-      return [...fields].filter(([, last]) => compareVersions(last, version) > 0).map(([field]) => field);
-    },
-    /** Whether `version` is still the latest version of the field `field` of preset `id`. */
+    /** Whether `version` is still the latest write of the field `field` of preset `id`, nesting included. */
     holds(id: string, field: BrushField, version: BrushVersion) {
-      return compareVersions(presets.get(id)?.fields.get(field), version) === 0;
+      return compareVersions(presets.get(id)?.fields.get(field), version) === 0 && !overtakes(id, field, version);
     },
-    /** Whether a write of `field` of preset `id` newer than `version` has been recorded. */
-    overtakes(id: string, field: BrushField, version: BrushVersion) {
-      return compareVersions(presets.get(id)?.fields.get(field), version) > 0;
-    },
+    /** Whether a write of `field` of preset `id` newer than `version` has been recorded, nesting included. */
+    overtakes,
     /**
      * Records a write by `writer` of the fields `fields` of preset `id`, made now, and returns its version. Writing no
      * field records nothing and returns the preset's `latest`.
@@ -143,11 +142,12 @@ export function createBrushFieldWrites() {
       return version;
     },
     /**
-     * Merges the fields `fields` of an asynchronous result carrying `version` (see `at`) into preset `id`: each field
-     * whose latest write is older takes `version`, the others keep theirs. Returns the fields taken.
+     * Merges the fields `fields` of an asynchronous result carrying `version` (see `dispatch`) into preset `id`: each field
+     * no write at least as new overtook, nesting included, takes `version`; the others keep theirs. Returns the fields
+     * taken.
      */
     merge(id: string, fields: Iterable<BrushField>, version: BrushVersion): BrushField[] {
-      const taken = [...fields].filter((field) => compareVersions(version, presets.get(id)?.fields.get(field)) > 0);
+      const taken = [...fields].filter((field) => !overtakes(id, field, version, true));
       clock = Math.max(clock, version.clock) + 1;
       if (taken.length) {
         record(id, taken, version);
@@ -162,6 +162,48 @@ export function createBrushFieldWrites() {
       }
     }
   };
+
+  /**
+   * Whether a write of `field` of preset `id` newer than `version`, or with `orSame` as new, has been recorded: of the
+   * field itself, of an object or the document holding it, or of a field within it.
+   */
+  function overtakes(id: string, field: BrushField, version: BrushVersion, orSame = false) {
+    const fields = presets.get(id)?.fields;
+    if (!fields) {
+      return false;
+    }
+
+    const newer = (other: BrushVersion | undefined) => {
+      const order = compareVersions(other, version);
+      return order > 0 || (orSame && order === 0);
+    };
+    if (newer(fields.get(field))) {
+      return true;
+    }
+
+    if (field !== 'document' && !field.startsWith('/')) {
+      return false;
+    }
+
+    if (field !== 'document' && newer(fields.get('document'))) {
+      return true;
+    }
+
+    for (let end = field.lastIndexOf('/'); end > 0; end = field.lastIndexOf('/', end - 1)) {
+      if (newer(fields.get(field.slice(0, end) as BrushField))) {
+        return true;
+      }
+    }
+
+    const within = field === 'document' ? '/' : field + '/';
+    for (const [other, written] of fields) {
+      if (other.startsWith(within) && newer(written)) {
+        return true;
+      }
+    }
+
+    return false;
+  }
 
   function record(id: string, fields: readonly BrushField[], version: BrushVersion) {
     const preset = presets.get(id) ?? { latest: version, fields: new Map<BrushField, BrushVersion>() };
