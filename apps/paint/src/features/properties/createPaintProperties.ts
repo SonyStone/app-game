@@ -1,6 +1,6 @@
 import type { Brush } from '@app-game/paint-core/brush';
 import type { Camera } from '@app-game/paint-core/camera';
-import type { OperationOutcome } from '@app-game/paint-core/operations/document';
+import { documentOperations } from '@app-game/paint-core/operations/document';
 import { paintSymmetrySchema, type PaintSymmetry } from '@app-game/paint-core/symmetry';
 import { createEffect, createMemo, createRoot, getOwner, onCleanup, runWithOwner } from 'solid-js';
 import { z } from 'zod';
@@ -104,10 +104,14 @@ export function createPaintProperties(owners: PaintPropertyOwners, layers: Layer
 
       const layer = layerKey(key);
       if (layer) {
-        return {
-          status: 'refused', code: 'missing-target', requestId: crypto.randomUUID(),
-          reason: `Layer ${layer.id} does not exist.`
-        };
+        const id = documentOperations.layer.id;
+        const parsed = layerPropertyDefinitions[layer.field].schema.safeParse(value);
+        if (!parsed.success) {
+          return { status: 'invalid-params', id, message: parsed.error.issues[0]?.message ?? 'Invalid value.' };
+        }
+
+        // The gate and worker settle writes to deleted targets in the same order as other layer edits.
+        return { status: 'dispatch', id, params: { type: 'update', id: layer.id, patch: { [layer.field]: parsed.data } } };
       }
 
       return { status: 'invalid-params', id: key, message: `Unknown property "${key}".` };
@@ -181,7 +185,6 @@ export function describePaintProperties(): PropertyFacts[] {
  * false`), a value the schema refuses, or a target that cannot take it now, with the reason.
  */
 type PropertyWrite =
-  | Extract<OperationOutcome, { status: 'refused' }>
   | { status: 'dispatch'; id: string; params: unknown }
   | { status: 'ok'; changed: false }
   | { status: 'invalid-params'; id: string; message: string }
