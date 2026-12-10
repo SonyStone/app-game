@@ -243,9 +243,9 @@ it('preserves preventDefault parity for selection shortcuts and disabled undo/re
   expect(resetZoom.defaultPrevented).toBe(true);
   expect(actions.resetZoom).not.toHaveBeenCalled();
 
-  expect(events.map((entry) => [entry.id, entry.source, entry.outcome.status])).toEqual([
-    ['selection.copy', 'shortcut', 'ok'],
-    ['selection.delete', 'shortcut', 'ok'],
+  expect(events.map(({ id, source, outcome }) => [id, source, outcome.status === 'refused' ? outcome.code : outcome.status])).toEqual([
+    ['selection.copy', 'shortcut', 'committed'],
+    ['selection.delete', 'shortcut', 'committed'],
     ['history.undo', 'shortcut', 'disabled'],
     ['camera.resetZoom', 'shortcut', 'disabled']
   ]);

@@ -79,7 +79,7 @@ export const paintKeymap: readonly ShortcutBinding[] = [
   },
   {
     match: ({ modifier, event, key }) => modifier && !event.altKey && !event.isComposing && event.shiftKey && key === 'z',
-    operator: 'history.redo',
+    operator: documentOperations.redo.id,
     preventDefault: true
   },
   {
@@ -90,10 +90,10 @@ export const paintKeymap: readonly ShortcutBinding[] = [
   },
   {
     match: ({ modifier, event, key }) => modifier && !event.shiftKey && key === 'y',
-    operator: 'history.redo',
+    operator: documentOperations.redo.id,
     preventDefault: true
   },
-  { match: ({ modifier, key }) => modifier && key === 's', operator: 'file.download', preventDefault: true },
+  { match: ({ modifier, key }) => modifier && key === 's', operator: documentOperations.download.id, preventDefault: true },
   {
     match: ({ modifier, key }) => modifier && (key === '=' || key === '+'),
     operator: 'camera.zoomBy',
