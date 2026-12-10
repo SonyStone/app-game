@@ -1,12 +1,10 @@
-import {
-  decodePaintOutput, encodePaintInput,
-  type PaintConnectionCommand, type PaintConnectionEvent, type PaintInputEnvelope
-} from '@app-game/paint-core/protocol';
+import { decodePaintOutput, encodePaintInput, type PaintConnectionCommand, type PaintConnectionEvent } from '@app-game/paint-core/protocol';
 import { openWorker, type WorkerFactory } from '@app-game/solid-gpu/worker/openWorker';
 import type { WorkerFailure } from '@app-game/solid-gpu/worker/workerProtocol';
 import { err, ok, type Result } from 'neverthrow';
 import { engineError, type EngineError } from '../../shared/errors';
 import { openLocalEngine } from './openLocalEngine';
+import { createSharedPaintSamples, type PaintWorkerInput } from './sharedPaintSamples';
 import PaintWorker from './paint.worker?worker';
 import { notifyPaintCanvas } from '../../shared/paintCanvasUpdates';
 
@@ -100,7 +98,14 @@ function openPaintWorker(
     worker.close();
     return err(engineError('stopped', 'Could not transfer the drawing canvas.', cause));
   }
-  const started = worker.post(wire.encode({ type: 'init', canvas: offscreen, ...init }), [offscreen]);
+  const startup = wire.encode({ type: 'init', canvas: offscreen, ...init });
+  let ring = createSharedPaintSamples();
+  let started = ring && worker.post({ ...startup, sampleBuffer: ring.sampleBuffer }, [offscreen]);
+  if (!started || started.isErr()) {
+    // A synchronous serialization failure leaves the canvas transferable and the init sequence unused.
+    ring = undefined;
+    started = worker.post(startup, [offscreen]);
+  }
   if (started.isErr()) {
     worker.close();
     return err(engineError('stopped', 'Could not start the drawing worker.', started.error));
@@ -115,16 +120,32 @@ function openPaintWorker(
           .mapErr((cause) => engineError('stopped', 'Could not send brush pixels.', cause));
       }
 
+      const envelope = wire.encode(command);
+      if (ring && command.type === 'samples') {
+        const range = ring.write(envelope, command);
+        if (range) {
+          const sent = worker.post(range);
+          if (sent.isOk()) {
+            return ok();
+          }
+          // Earlier descriptors are still readable. Fall back for this and future packets.
+          ring = undefined;
+        }
+      }
+
       return worker
-        .post(wire.encode(command))
+        .post(envelope)
         .mapErr((failure) => engineError('stopped', 'Could not send the command to the drawing worker.', failure));
     },
-    close: worker.close
+    close() {
+      ring = undefined;
+      worker.close();
+    }
   });
 }
 
 /** The native module constructor carries no message types. Bind its Paint protocol here. */
-const createPaintWorker: WorkerFactory<PaintInputEnvelope, unknown> = () => new PaintWorker();
+const createPaintWorker: WorkerFactory<PaintWorkerInput, unknown> = () => new PaintWorker();
 
 /** Selects v1 before a canvas is transferred and rejects stale or replayed events. */
 export function createPaintWireClient(message: EngineHandlers['message']) {

@@ -1,4 +1,5 @@
 import { isWorkerShutdown } from '@app-game/solid-gpu/worker/workerProtocol';
+import { createPaintWorkerInput } from './sharedPaintSamples';
 import { createStudioRuntime } from './studioRuntime';
 
 /**
@@ -6,6 +7,7 @@ import { createStudioRuntime } from './studioRuntime';
  * on `dispose`. On `workerShutdown` it releases GPU and storage resources within the transport's grace period.
  */
 const runtime = createStudioRuntime((event) => self.postMessage(event), () => self.close());
+const receive = createPaintWorkerInput(runtime.receive);
 
 self.onmessage = ({ data }: MessageEvent<unknown>) => {
   if (isWorkerShutdown(data)) {
@@ -13,5 +15,5 @@ self.onmessage = ({ data }: MessageEvent<unknown>) => {
     return;
   }
 
-  runtime.receive(data);
+  receive(data);
 };

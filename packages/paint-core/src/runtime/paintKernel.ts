@@ -189,10 +189,10 @@ export function assemblePaintKernel(
 
   return { kernel: { send, receive, receiveValidated, setTarget: viewport.setTarget.bind(undefined, runtime), terminate }, runtime };
 
-  /** Reads the transport's first init before accepting more messages, including queued input during startup. */
-  function receive(value: unknown) {
+  /** Returns true for an admitted v1 envelope. The transport can relinquish a sample packet for in-place batching. */
+  function receive(value: unknown, ownedSamples = false) {
     if (!lifetime.active) {
-      return;
+      return false;
     }
 
     if (typeof output === 'function') {
@@ -207,15 +207,15 @@ export function assemblePaintKernel(
         if (middleware?.traceIngress?.()) {
           post({ type: 'ingress-warning', reason: 'wrong-generation', generation: sender, seq: 0 });
         }
-        return;
+        return false;
       }
 
       const message = sender === undefined ? 'Expected a v1 Paint protocol envelope.' : 'Invalid Paint protocol message.';
       rejectInput(message, sender);
-      return;
+      return false;
     }
 
-    admit(decoded.payload, decoded.generation, decoded.seq);
+    return admit(decoded.payload, decoded.generation, decoded.seq, false, ownedSamples);
   }
 
   /** Admits a payload already validated by the host, preserving wire generation and sequence checks. */
@@ -223,15 +223,15 @@ export function assemblePaintKernel(
     admit(command, sender, seq, true);
   }
 
-  function admit(command: PaintRuntimeCommand, sender: number, seq: number, validated = false) {
+  function admit(command: PaintRuntimeCommand, sender: number, seq: number, validated = false, ownedSamples = false) {
     if (!lifetime.active) {
-      return;
+      return false;
     }
 
     if (admission.inputSeq === 0) {
       if (command.type !== 'init') {
         rejectInput('The Paint connection must start with a supported init message.', sender);
-        return;
+        return false;
       }
       admission.generation = sender;
     } else {
@@ -243,14 +243,15 @@ export function assemblePaintKernel(
         if (middleware?.traceIngress?.()) {
           post({ type: 'ingress-warning', reason, generation: sender, seq });
         }
-        return;
+        return false;
       }
     }
 
     admission.inputSeq = seq;
     const normalized = filterPaintSamples(command, reportDiscardedSamples);
     onAdmission?.({ generation: admission.generation, seq, message: normalized });
-    dispatchInput(normalized, seq, validated);
+    dispatchInput(normalized, seq, validated, ownedSamples && !onAdmission);
+    return true;
   }
 
   function rejectInput(message: string, sender: number | undefined) {
@@ -291,7 +292,7 @@ export function assemblePaintKernel(
     return observers.has(type);
   }
 
-  function dispatchInput(command: PaintRuntimeCommand, seq: number, validated = false) {
+  function dispatchInput(command: PaintRuntimeCommand, seq: number, validated = false, ownedSamples = false) {
     if (!lifetime.active) {
       return;
     }
@@ -330,7 +331,7 @@ export function assemblePaintKernel(
         }
       }
 
-      const batch = batchCommand(runtime, command);
+      const batch = batchCommand(runtime, command, ownedSamples);
       if (batch) {
         enqueue({ kind: 'command', batch: { command: batch, generation: admission.generation, seq, validated } });
       }
