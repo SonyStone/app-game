@@ -1,7 +1,7 @@
 import type { BrushResource } from '@app-game/abr-paint/resources';
 import { abortedError } from '@app-game/solid-gpu/errors';
 import { err, ok, type Result } from 'neverthrow';
-import { getObserver, getOwner, isDisposed } from 'solid-js';
+import { getOwner, isDisposed } from 'solid-js';
 import { createTransactionalStore } from '../../shared/createTransactionalStore';
 import { brushError, engineError, type PaintError } from '../../shared/errors';
 import type { BrushPreset } from './brushPresets';
@@ -38,7 +38,7 @@ export function createPresetUploads<Slot extends string>(options: {
   const owner = getOwner();
   const uploads = createTransactionalStore({ working: false });
   /** Whether an upload runs, one started earlier in this event included; the published value in tracking scopes. */
-  const isWorking = () => (getObserver() ? uploads.state.working : uploads.peek((s) => s.working));
+  const isWorking = () => uploads.read((s) => s.working);
   /** Counts the choices made; each slot's latest choice is the one whose upload may still select its preset. */
   let choices = 0;
   const latestChoice = new Map<Slot, number>();

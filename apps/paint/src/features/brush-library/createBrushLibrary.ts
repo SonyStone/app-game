@@ -1,7 +1,7 @@
 import type { BrushResource } from '@app-game/abr-paint/resources';
 import { brushSchema, parseDocument } from '@app-game/paint-core/paintbrush/document';
 import { err, ok, type Result } from 'neverthrow';
-import { createMemo, getObserver } from 'solid-js';
+import { createMemo } from 'solid-js';
 import { createTransactionalStore } from '../../shared/createTransactionalStore';
 import { brushError, type PaintError } from '../../shared/errors';
 import { syncAbrPreset } from './abrHost';
@@ -37,9 +37,9 @@ export function createBrushLibrary(options: {
   );
   // Solid 2.0.0-rc.13 gives a lazy memo that first reads a store key no one tracks yet the key's staged value, not the
   // published one; an eager memo tracking the key keeps every reader on the published value.
-  const published = createMemo(() => library.state.known);
+  createMemo(() => library.state.known);
   /** Loaded user presets by id: staged ones for commands, published ones in tracking scopes. */
-  const known = () => (getObserver() ? published() : library.peek((s) => s.known));
+  const known = () => library.read((s) => s.known);
   /** Presets deleted in this session, so that late reads do not bring them back. */
   const removed = new Set<string>();
   const images = createImageCache(options.imageBudget ?? 64 * 1024 * 1024);

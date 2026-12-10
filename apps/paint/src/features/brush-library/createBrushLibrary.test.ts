@@ -4,7 +4,7 @@ import { defaultBrush } from '@app-game/paint-core/brush';
 import { defaultStrokeSettings } from '@app-game/paint-core/strokeSettings';
 import { supportsPaintSymmetry } from '@app-game/paint-core/symmetry';
 import 'fake-indexeddb/auto';
-import { createRoot, flush } from 'solid-js';
+import { createMemo, createRoot, flush } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { BrushPreset } from './brushPresets';
 import { createBrushLibrary } from './createBrushLibrary';
@@ -63,6 +63,22 @@ it('stores user presets and loads them lazily, one at a time or as a list, witho
   expect(resources.map(({ id, pixels }) => [id, [...pixels]])).toEqual([['tip', [1, 2, 3, 4]]]);
   expect(readResources).toHaveBeenCalledExactlyOnceWith(['tip']);
   expect(await second.library.load(marker.id)).toBeUndefined();
+});
+
+it('shows commands a preset added in the same event and tracking readers created then the published list', () => {
+  const { library } = open(crypto.randomUUID());
+  flush();
+
+  const added = library.add(preset('Fresh'));
+  expect(library.find(added.id)?.name).toBe('Fresh');
+  const names = createRoot((dispose) => {
+    disposers.push(dispose);
+    return createMemo(() => library.presets().map(({ name }) => name), { lazy: true });
+  });
+  expect(names()).not.toContain('Fresh');
+
+  flush();
+  expect(names()).toContain('Fresh');
 });
 
 it('migrates each round preset once and leaves a failed record usable', async () => {
