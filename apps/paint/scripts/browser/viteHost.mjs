@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { rm } from 'node:fs/promises';
 import { createServer, preview } from 'vite';
 
-const [cacheDir, mode] = process.argv.slice(2);
+const [cacheDir, mode, channel] = process.argv.slice(2);
 const stopped = once(process, 'disconnect');
 const loopback = { host: '127.0.0.1', port: 0, strictPort: false };
 let server;
@@ -36,7 +36,7 @@ try {
 /** A cold dependency optimization can invalidate the first page's module URLs. Retry with a fresh page. */
 async function warmPages(url) {
   const browser = await chromium.launch({
-    channel: process.env.PAINT_BROWSER_CHANNEL || 'chrome',
+    channel: channel || undefined,
     args: ['--enable-unsafe-webgpu', ...(process.platform === 'darwin' ? ['--use-angle=metal'] : [])]
   });
   try {

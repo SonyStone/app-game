@@ -21,7 +21,7 @@ const output = process.env.PAINT_OUTPUT ?? path.join(os.tmpdir(), 'paint-verific
 const requested = process.argv.slice(2).filter((argument) => argument !== '--');
 
 await fs.mkdir(output, { recursive: true });
-const server = process.env.PAINT_URL ? undefined : await startBrowserServer();
+const server = process.env.PAINT_URL ? undefined : await startBrowserServer({ channel: process.env.PAINT_BROWSER_CHANNEL || '' });
 const baseURL = process.env.PAINT_URL ?? server.url;
 const results = [];
 let browser;
