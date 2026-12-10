@@ -5,7 +5,6 @@ import type { PaintSession } from '../../../features/session';
 import {
   cellGap,
   findPart,
-  ownedPanel,
   panelPadding,
   partsBounds,
   safeArea,
@@ -526,16 +525,21 @@ async function executeAction(host: LegoDebugHost, action: LegoUiAction): Promise
       if (!partId) {
         return fail('invalid_action', 'Opening a swatch panel requires a part ID.');
       }
-      const owned = ownedPanel(board, partId);
-      if (
-        !tile ||
-        tile.meta().invalid ||
-        !(owned || (debug?.editing() && found && partDefinition(found.part.kind)?.owned))
-      ) {
+      const boardNode = tree.byId(semanticBoardId);
+      const folderReady = () =>
+        host.ui().openPanel === partId && tree.list('panel').some((panel) => panel.meta().owner === partId);
+      if (!tile || !Object.hasOwn(tile.actions, 'togglePanel')) {
         return fail('precondition_failed', `Part "${partId}" has no reachable swatch panel.`);
       }
-      const folderReady = () => tree.list('panel').some((panel) => panel.meta().owner === partId);
-      return folderReady() ? { ok: true, waitForReady: folderReady } : invoke(tile, 'togglePanel', [], folderReady);
+
+      if (debug?.editing() && host.ui().openPanel !== partId) {
+        const tap = gestures?.select(partId) ?? unmounted();
+        if (!tap.ok || host.ui().openPanel === partId) {
+          return tap.ok ? { ok: true, waitForReady: folderReady } : tap;
+        }
+        // Tapping an ancestor closes its folder. Reopen it as the requested innermost owner.
+      }
+      return invoke(boardNode, 'openPanel', [partId], folderReady);
     }
 
     const kind = name === 'fileMenu' ? 'action:file' : partKind;
@@ -615,11 +619,12 @@ async function invoke(
   if (!node) {
     return fail('precondition_failed', 'The requested semantic node is not mounted.');
   }
-  if (!Object.hasOwn(node.actions, op)) {
+  const actions = node.actions;
+  if (!Object.hasOwn(actions, op)) {
     return fail('invalid_action', `Node "${node.id}" has no "${op}" action.`);
   }
   try {
-    const result = await node.actions[op]!(...(args as never[]));
+    const result = await actions[op]!(...(args as never[]));
     return result === false
       ? fail('precondition_failed', `Node "${node.id}" refused "${op}".`)
       : { ok: true, waitForReady };
