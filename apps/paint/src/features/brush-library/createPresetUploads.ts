@@ -13,7 +13,11 @@ import type { BrushPreset } from './brushPresets';
  * images are not read. A preset in use whose images cannot be read is reported through `onUnavailable` and skipped,
  * so that missing brush images never keep the engine paused.
  *
- * Must be created within a Solid owner; uploads finishing after disposal resolve as aborted.
+ * The upload of a chosen preset is an asynchronous result: it selects its preset only while it is still the latest choice
+ * for its slot, so a preset chosen at once (one without images) while another one's images upload stays chosen.
+ *
+ * Must be created within a Solid owner; uploads finishing after disposal or after a later choice for their slot resolve
+ * as aborted.
  */
 export function createPresetUploads<Slot extends string>(options: {
   /** Reads a preset's images; see `BrushLibrary.resources`. */
@@ -35,6 +39,9 @@ export function createPresetUploads<Slot extends string>(options: {
   const uploads = createTransactionalStore({ working: false });
   /** Whether an upload runs, one started earlier in this event included; the published value in tracking scopes. */
   const isWorking = () => (getObserver() ? uploads.state.working : uploads.peek((s) => s.working));
+  /** Counts the choices made; each slot's latest choice is the one whose upload may still select its preset. */
+  let choices = 0;
+  const latestChoice = new Map<Slot, number>();
   let settled = false;
   void options.loaded.then(() => {
     settled = true;
@@ -68,14 +75,16 @@ export function createPresetUploads<Slot extends string>(options: {
   };
 
   /**
-   * Uploads a preset's resources, if any, and then makes `slot` use it. Returns a retryable `busy` error, changing
-   * nothing, while another upload, stroke, selection edit or brush command is running.
+   * Uploads a preset's resources, if any, and then makes `slot` use it, unless another preset was chosen for `slot`
+   * meanwhile (`aborted`). Returns a retryable `busy` error, changing nothing, while another upload, stroke, selection
+   * edit or brush command is running.
    */
   async function choose(preset: BrushPreset, slot: Slot): Promise<Result<void, PaintError>> {
     if (preset.unavailable) {
       return err(brushError('invalid-preset', preset.unavailable));
     }
     if (preset.resourceIds.length === 0) {
+      latestChoice.set(slot, ++choices);
       options.select(preset.id, slot);
       return ok();
     }
@@ -84,6 +93,8 @@ export function createPresetUploads<Slot extends string>(options: {
       return err(engineError('busy', 'Wait for Paint to finish the current operation.'));
     }
 
+    const choice = ++choices;
+    latestChoice.set(slot, choice);
     setWorking(true);
     const resources = await options.resources(preset);
     const uploaded = resources.isOk() ? await options.upload(resources.value) : err(resources.error);
@@ -94,6 +105,10 @@ export function createPresetUploads<Slot extends string>(options: {
     setWorking(false);
     if (uploaded.isErr()) {
       return uploaded;
+    }
+
+    if (latestChoice.get(slot) !== choice) {
+      return err(abortedError());
     }
 
     options.select(preset.id, slot);
