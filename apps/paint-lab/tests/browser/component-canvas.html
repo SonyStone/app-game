@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="icon" href="data:," />
+    <title>Paint Lab component canvas smoke test</title>
+  </head>
+  <body>
+    <main id="app"></main>
+    <script type="module">
+      import { render } from '@solidjs/web';
+      import { ComponentCanvas } from '../../src/component-canvas/ComponentCanvas.tsx';
+      import 'uno.css';
+
+      render(ComponentCanvas, document.getElementById('app'));
+    </script>
+  </body>
+</html>
