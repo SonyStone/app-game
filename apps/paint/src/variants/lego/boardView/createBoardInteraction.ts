@@ -8,6 +8,7 @@ import {
   findPart,
   freeSpot,
   newId,
+  panelPadding,
   partData,
   putPanel,
   safeArea,
@@ -449,6 +450,25 @@ export function createBoardInteraction(options: BoardInteractionOptions) {
     dispatchPress(event, { type: 'start-new-part', ...lift });
   }
 
+  /** Finds room for a new plate, leaving clearance for a drag to miss nearby panels' join targets. */
+  function freePanelSpot(span: Span) {
+    const pitch = grid.pitch();
+    const margin = Math.max(16, Math.ceil(pitch / 2) + panelPadding + 2);
+    return freeSpot(pitch, options.board.latest(), view(), span, margin, partStretch);
+  }
+
+  /** Puts away the given parts and their owned panels, retaining only surviving selections and open folders. */
+  function putAwayParts(ids: ReadonlySet<string>) {
+    const next = putAwaySelectedBoard(options.board.latest(), ids);
+    const open = options.openPanel();
+    options.board.set(next);
+    setSelected(new Set([...untrack(selected)].filter((id) => findPart(next, id))));
+
+    if (open !== undefined && !findPart(next, open)) {
+      options.onOpenPanel(undefined);
+    }
+  }
+
   function keepSelected() {
     const block = selectionBlock(untrack(visible), untrack(selected), grid.pitch());
     if (!block) {
@@ -612,7 +632,7 @@ export function createBoardInteraction(options: BoardInteractionOptions) {
       options.board.set(
         putPanel(board, {
           id: newId('panel'),
-          at: freeSpot(grid.pitch(), board, view(), span, 16, partStretch),
+          at: freePanelSpot(span),
           parts: [{ id: newId('part'), kind, cell: { column: 0, row: 0 }, span }]
         })
       );
@@ -643,10 +663,7 @@ export function createBoardInteraction(options: BoardInteractionOptions) {
       dispatch({ type: 'start-edit-bar-drag', pointer: event.pointerId, button: event.button, point: pointAt(event) });
     },
     /** Takes the selected parts off the board. */
-    putAwaySelected: () => {
-      options.board.set(putAwaySelectedBoard(options.board.latest(), untrack(selected)));
-      setSelected(new Set<string>());
-    },
+    putAwaySelected: () => putAwayParts(untrack(selected)),
     /** Copies the selection beside itself and selects the copy. */
     duplicateSelected: () => {
       const block = selectionBlock(untrack(visible), untrack(selected), grid.pitch());
@@ -669,6 +686,10 @@ export function createBoardInteraction(options: BoardInteractionOptions) {
     ...(paintDebugEnabled
       ? {
           debug: {
+            editing: options.editing,
+            grid,
+            freePanelSpot,
+            putAwayParts,
             shown,
             visible,
             view,
