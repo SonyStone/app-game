@@ -5,6 +5,7 @@ import { createRendererDouble } from '../../tests/fixtures/rendererDouble';
 import { defaultBrush, type Sample } from '../brush';
 import { defaultCamera } from '../camera';
 import type { BrushEngine, PaintModules } from '../composition/contracts';
+import { defineDocumentEdit } from '../composition/documentEdit';
 import { createMemoryStorage } from '../composition/memoryStorage';
 import { createDocument } from '../document';
 import { writePaintFile } from '../paintFile';
@@ -82,7 +83,21 @@ it('captures normalized v1 ingress and replays identical tile bytes, idle work a
     selectProcessor: () => 'raw',
     selectEngine: () => 'test',
     features: [],
-    edits: []
+    edits: [defineDocumentEdit({
+      id: 'preview',
+      parse: (command) => command,
+      async run({ active, preview }, command) {
+        const pixels = new Uint8Array(TILE_BYTES).fill(112);
+        const layerId = active!.id;
+        if (command === 'begin') {
+          preview.show([{ layerId, key: '1,0', pixels }]);
+          return { changes: [] };
+        }
+
+        preview.clear();
+        return { changes: [{ layerId, key: '1,0', before: undefined, after: pixels }] };
+      }
+    })]
   };
   const events: PaintConnectionEvent[] = [];
   const admitted: number[] = [];
@@ -113,6 +128,7 @@ it('captures normalized v1 ingress and replays identical tile bytes, idle work a
     await next(({ type }) => type === 'ready');
     source.receive(encodePaintInput({ type: 'undo' }, 42, 200));
     source.receive(encodePaintInput({ type: 'undo' }, 41, 1));
+    send({ type: 'undo' });
     await probe('start', { kind: 'start-intents' });
     send({ type: 'brush-resources', action: 'put', requestId: 'tip', resource: {
       id: 'tip', width: 2, height: 1, format: 'r8unorm', pixels: new Uint8Array([11, 19])
@@ -146,6 +162,14 @@ it('captures normalized v1 ingress and replays identical tile bytes, idle work a
       result: { ok: true, value: { status: 'committed' } }
     });
 
+    send({ type: 'edit', edit: 'preview', command: 'begin', requestId: 'preview' });
+    const preview = await next((event) => event.type === 'edited' && event.requestId === 'preview');
+    if (preview.type !== 'edited' || preview.previewOpId === undefined) {
+      throw new Error('Paint did not open a preview.');
+    }
+
+    send({ type: 'edit', edit: 'preview', command: 'apply', previewOpId: preview.previewOpId });
+
     const actual = await probe('hash', { kind: 'document-hash' });
     const tiles = await probe('tiles', { kind: 'layer-tile-hashes' });
     const exported = await probe('tape', { kind: 'export-intents' });
@@ -155,6 +179,7 @@ it('captures normalized v1 ingress and replays identical tile bytes, idle work a
 
     expect(admitted).toEqual(Array.from({ length: seq }, (_, index) => index + 1));
     const tape = parseIntentTape(JSON.parse(JSON.stringify(exported.tape)));
+    expect(tape.header.ingress.lastOpId).toBe(1);
     expect(tape.header.ids).toHaveLength(1);
     expect(tape.header.deviceLimits?.maxTextureDimension2D).toBe(8192);
     expect(tape.header.progress).toContain(true);

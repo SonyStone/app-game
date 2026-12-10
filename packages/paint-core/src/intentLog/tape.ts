@@ -25,7 +25,7 @@ const tapeSchema = z.object({
     engine: z.literal(intentEngineVersion),
     baseline: digest,
     restored: z.boolean(),
-    ingress: z.object({ generation: count.positive(), seq: count.positive() }),
+    ingress: z.object({ generation: count.positive(), seq: count.positive(), lastOpId: count.optional() }),
     view: z.object({
       camera: z.object({
         x: z.number(), y: z.number(), zoom: z.number().positive(), angle: z.number(), mirrored: z.boolean()

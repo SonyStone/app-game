@@ -33,6 +33,7 @@ export type PaintIntentReplay = {
 export type IntentReplayHooks = {
   signal: AbortSignal;
   baseline: {
+    lastOpId?: number;
     camera: PaintIntentTape['header']['view']['camera'];
     controls?: {
       viewport: ReturnType<ReturnType<typeof createViewportService>['intentControls']>;
@@ -112,7 +113,7 @@ export async function replayPaintIntents(
     clock: timeline.clock,
     intentReplay: {
       signal,
-      baseline: { camera: header.view.camera, controls },
+      baseline: { camera: header.view.camera, controls, lastOpId: ingress.lastOpId },
       progress(draw) {
         if (!header.progress) {
           return draw;
