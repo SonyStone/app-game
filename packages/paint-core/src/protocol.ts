@@ -120,7 +120,7 @@ export type PaintCommand =
       modifiers?: Parameters<BrushEngine>[0]['modifiers'];
       /** The engine's authoritative seed for tape capture and replay. Replacement retains this seed. */
       seed?: number;
-      /** Resolved level from intent capture. Only an isolated replay can override the renderer's stroke LOD. */
+      /** Contact LOD stored on the begin command by version 1 intent tapes. */
       lod?: number;
     }
   | {

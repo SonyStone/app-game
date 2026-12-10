@@ -821,7 +821,8 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID(), 
     },
     /**
      * Replaces the drawing with `next`, a validated one whose node `selected` becomes active, painting its mask with
-     * `paintMask` when it has one, and clears undo history. Missing identity starts new Paint creation facts. Throws,
+     * `paintMask` when it has one, and clears undo history. Missing identity starts new Paint creation facts. Live
+     * updates carry only layers and omit `nextFeatures`. Imports supply the complete persisted feature values. Throws,
      * changing nothing, for a tree `orderLayerTree` refuses, one without a raster layer, a `selected` it does not have,
      * or masks `checkMasks` refuses; puts the nodes in canonical order.
      */
@@ -831,7 +832,7 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID(), 
       linear = true,
       identity?: PsdDocumentIdentity,
       paintMask = false,
-      nextFeatures: Readonly<Record<string, unknown>> = {}
+      nextFeatures?: Readonly<Record<string, unknown>>
     ) {
       const ordered = orderLayerTree(next);
       if (!rasters(ordered).length || !ordered.some((node) => node.id === selected)) {
@@ -839,7 +840,7 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID(), 
       }
 
       checkMasks(ordered);
-      const restoredFeatures = snapshotFeatures(nextFeatures);
+      const restoredFeatures = nextFeatures === undefined ? features : snapshotFeatures(nextFeatures);
       const restoredIdentity = identity ? structuredClone(identity) : newPsdIdentity();
       nodes = ordered;
       features = restoredFeatures;
