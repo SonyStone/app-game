@@ -44,7 +44,15 @@ export type PaintSessionOptions = {
   debugBridge?: boolean;
 };
 
-/** Opens one drawing under the calling Solid owner. Its stage connects the engine after preparation is registered. */
+/**
+ * Opens one drawing under the calling Solid owner. The stage connects the engine after brush preparation is
+ * registered. Disposing the owner stops the engine and releases the page listeners.
+ *
+ * The session blocks the context menu and browser page gestures, marks the editor with the current pointer type,
+ * rejects palm touches near the pen, and restores a paused renderer. If Chrome loses pen hover, the session can
+ * move the drawing to a fresh tab. The Android shell supplies pen hover and routes native Back through the
+ * variant's shortcut handler to close its panel.
+ */
 export function createPaintSession(options: PaintSessionOptions = {}) {
   const { editor, setEditor, stage, setStage, canvas, setCanvas, error, setError, cursor, setCursor } = createHostRefs();
   const size = createViewSize(stage);
@@ -155,6 +163,7 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
       canvas,
       /** The latest failure to show, until dismissed or restored; see `SessionNotices`. */
       error,
+      /** Sets or clears the host notice directly. */
       setError,
       developer,
       size,
@@ -199,16 +208,39 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
     },
     /** The saved drawing, its engine connection, and the tools that inspect document state. */
     document: {
-      ...documentControls(engine, documentFeatures), setWorkerEnabled, layerThumbnails, images, hiddenLayer: toolset.hiddenLayer
+      ...documentControls(engine, documentFeatures),
+      /** Switches or restarts the engine directly when selection edits, uploads and brush commands are idle. */
+      setWorkerEnabled,
+      /** Supplies layer pixel previews while a layer panel subscribes. */
+      layerThumbnails,
+      images,
+      hiddenLayer: toolset.hiddenLayer
     },
     /** The brush library, active tools, and shared color preferences. */
     tools: {
-      ...toolControls(library, tools, brushSettings, toolset, operators), colorWheel, recentColors, coolorus
+      ...toolControls(library, tools, brushSettings, toolset, operators),
+      /** Remembers the Color panel's picker, harmony and gamut mask on this device. */
+      colorWheel,
+      /** Recent colors shared by the session's pickers and mixing palette. */
+      recentColors,
+      /** Persisted Coolorus preferences shared by every picker instance. */
+      coolorus
     },
     /** Camera, modal previews, cursor and canvas gestures for the stage. */
     canvas: {
-      ...canvasControls(camera, overlays, operators), cursor, blockCursor: toolset.blockCursor, cursorSize: toolset.cursorSize,
-      input: canvasInput, canTouchHistory, touchHistory, visibleArea, boundsCorners
+      ...canvasControls(camera, overlays, operators),
+      /** Position of the hovering or drawing pointer in canvas CSS pixels while it is over the canvas. */
+      cursor,
+      blockCursor: toolset.blockCursor,
+      cursorSize: toolset.cursorSize,
+      /** Builds calibrated canvas input with optional touch gesture and navigation puck overrides. */
+      input: canvasInput,
+      /** Whether a two- or three-finger tap can undo, redo or close a modal preview. */
+      canTouchHistory,
+      /** Dispatches touch Undo or Redo. The optional callback runs when a history change commits. */
+      touchHistory,
+      visibleArea,
+      boundsCorners
     },
     /** Dispatcher, property registry and shortcuts shared by all command sources. */
     commands
