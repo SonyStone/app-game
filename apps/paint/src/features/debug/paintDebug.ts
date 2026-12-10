@@ -97,8 +97,8 @@ export type PaintDebugApi = {
   /** Lists all registered operators (session and host-extended) with live enabled flags. */
   listOperators(): OperatorDescriptor[];
   /**
-   * Lists live session properties and keyed templates by default. Select a layer ID or concrete keys for live
-   * layer values. Throws a ZodError if the filter has an invalid shape.
+   * Lists live session properties and keyed templates by default. Request concrete keys for device properties
+   * such as `pen.pressureCurve`, or use a layer ID to list a layer's live values. Invalid filters throw ZodError.
    */
   listProperties(filter?: PaintPropertyFilter): ReturnType<ReturnType<typeof createPaintProperties>['describe']>;
   /**
@@ -326,7 +326,10 @@ export function installPaintDebug(
     listOperators: () => structuredClone(untrack(() => session.operators.list())),
     listProperties(filter) {
       const parsed = propertyFilterSchema.parse(filter);
-      return structuredClone(untrack(() => propertyRegistry().describe(parsed)));
+      const described = untrack(() => propertyRegistry().describe(parsed));
+      return structuredClone(parsed?.keys === undefined
+        ? described.filter(({ persistence }) => persistence !== 'device')
+        : described);
     },
     async setProperty(address, value) {
       const parsed = propertyTargetSchema.safeParse(address);
