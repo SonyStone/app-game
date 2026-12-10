@@ -9,7 +9,11 @@ import type { SessionTools } from './createSessionTools';
 
 type Dispatcher = OperatorDispatcher<PaintOperatorSession>;
 
-/** Exposes brush and color controls to hosts, routing changes through session operators. */
+/**
+ * Tool selection and color commands dispatch session operators. Hosts can also mutate the preset library
+ * directly or edit the brush settings document, which updates tool state and uploads brush resources.
+ * Those direct writes bypass operator admission and receipts.
+ */
 export function toolControls(
   library: BrushLibrary, tools: ReturnType<typeof createBrushTools>, brushSettings: ReturnType<typeof createBrushSettingsEditor>,
   toolset: SessionTools, operators: Dispatcher
@@ -78,7 +82,7 @@ export function documentControls(engine: PaintEngine, features: ReturnType<typeo
     connectCanvas: engine.connect,
     /** Requests access after another tab's storage lock blocked opening this drawing. */
     takeOverDrawing: engine.takeOver,
-    /** Restarts the engine to retry opening the drawing after a storage lock. */
+    /** Restarts the engine directly to retry opening the drawing after a storage lock. */
     retryDrawing: () => engine.restart(),
     ready: engine.ready,
     symmetry: sessionView(symmetry, 'symmetry'),

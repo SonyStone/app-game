@@ -37,7 +37,9 @@ export function createSessionCommands({ context, guards, setError }: {
   });
 
   return {
+    /** Live scalar and keyed properties shared by the variant and debug tools. */
     properties,
+    /** Registry and dispatcher shared by shortcuts, UI hosts and debug tools. */
     operators,
     createShortcuts,
     undo: () => operators.dispatch(documentOperations.undo.id, undefined, { source: 'session' }),
