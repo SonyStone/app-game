@@ -3,7 +3,7 @@ import type { Camera } from '@app-game/paint-core/camera';
 import type { PaintSymmetry } from '@app-game/paint-core/symmetry';
 import { z } from 'zod';
 import { maxBrushSize } from '../brush-library';
-import { brushSizeRejection, propertyOperations } from '../operators/propertyOperations';
+import { brushSizeRejection, propertyOperations } from './propertyOperations';
 import type { createSymmetry } from '../symmetry';
 import type { BrushSettingsOwner } from './brushSettingRules';
 import type { PropertyDefinition, PropertyOperation, PropertyValue } from './defineProperty';

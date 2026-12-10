@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { brushSettingName } from '../brush-editor';
-import { propertyOperations } from '../operators/propertyOperations';
+import { propertyOperations } from './propertyOperations';
 import {
   brushSettingAvailable, brushSettingUnchanged, propertyBrushSettings, type BrushSettingValue, type BrushSettingView
 } from './brushSettingRules';

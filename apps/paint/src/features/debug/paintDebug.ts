@@ -23,8 +23,10 @@ import type { PaintError } from '../../shared/errors';
 import type { PaintTool } from '../brush';
 import type { ExecutionMode, PaintEngine } from '../engine';
 import type { DispatchResult, OperatorDescriptor, OperatorDispatcher } from '../operators';
-import { concretePropertyAddressSchema, type ConcretePropertyAddress } from '../properties/propertyAddress.mjs';
-import type { createPaintProperties, PaintPropertyFilter, PropertyIdentity } from '../properties';
+import {
+  concretePropertyAddressSchema, type ConcretePropertyAddress, type createPaintProperties, type PaintPropertyFilter,
+  type PropertyIdentity
+} from '../properties';
 import type { InputRecording } from '../recording';
 import { dispatchRecording } from './dispatchRecording';
 import type { createPaintTrace, PaintTrace, PaintTraceError } from './paintTrace';
@@ -100,8 +102,8 @@ export type PaintDebugApi = {
    */
   listProperties(filter?: PaintPropertyFilter): ReturnType<ReturnType<typeof createPaintProperties>['describe']>;
   /**
-   * Dispatches the property's setter operator. Opacity writes return the engine settlement, including no-ops.
-   * Other properties can return `changed: false` when unchanged or `disabled` with a refusal reason.
+   * Dispatches the setter of a structured address or a legacy key. The reply includes the property identity when known.
+   * Opacity writes return the engine settlement, including for unchanged values and deleted layers.
    */
   setProperty(address: ConcretePropertyAddress | string, value: unknown): Promise<PaintDebugDispatchResult>;
   /** Dispatches an operator by id with optional params and resolves to its cloneable outcome. */

@@ -1,4 +1,4 @@
-import { propertyOperations } from '../operators/propertyOperations';
+import { propertyOperations } from './propertyOperations';
 import { layerBlendSchema, layerOpacitySchema } from '@app-game/paint-core/operations/layers';
 import type { LayerInfo } from '@app-game/paint-core/document';
 import { getOwner, runWithOwner } from 'solid-js';

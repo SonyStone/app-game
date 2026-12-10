@@ -4,7 +4,7 @@ import type { ModalOperation } from '@app-game/paint-core/operations/modal';
 import { paintSymmetrySchema } from '@app-game/paint-core/symmetry';
 import { z } from 'zod';
 import { maxBrushSize } from '../brush-library';
-import { brushSettingParams } from '../properties/brushSettingRules';
+import { brushSettingParams } from './brushSettingRules';
 
 /** Canonical operator IDs, parameter schemas, and registration metadata used by property writes. */
 export const propertyOperations = {

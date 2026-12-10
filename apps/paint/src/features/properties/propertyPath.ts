@@ -1,6 +1,6 @@
 import type { z } from 'zod';
 import type { BrushSetting } from '../brush-editor';
-import type { propertyOperations } from '../operators/propertyOperations';
+import type { propertyOperations } from './propertyOperations';
 import { propertyBrushSetting } from './brushSettingRules';
 import type { PropertyOperation, PropertyValue } from './defineProperty';
 import { layerPropertyDefinitions } from './layerProperties';
