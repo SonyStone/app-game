@@ -450,11 +450,17 @@ export function createBoardInteraction(options: BoardInteractionOptions) {
     dispatchPress(event, { type: 'start-new-part', ...lift });
   }
 
-  /** Finds room for a new plate, leaving clearance for a drag to miss nearby panels' join targets. */
-  function freePanelSpot(span: Span) {
-    const pitch = grid.pitch();
-    const margin = Math.max(16, Math.ceil(pitch / 2) + panelPadding + 2);
-    return freeSpot(pitch, options.board.latest(), view(), span, margin, partStretch);
+  /**
+   * Finds room for a new plate `margin` px from other panels and the safe area. Keyboard placement keeps master's 16 px;
+   * the debug spawn passes {@link joinClearance} so its synthesized drag misses nearby panels' join targets.
+   */
+  function freePanelSpot(span: Span, margin = 16) {
+    return freeSpot(grid.pitch(), options.board.latest(), view(), span, margin, partStretch);
+  }
+
+  /** Clearance around a spawned plate that keeps a drag onto it outside nearby panels' join targets. */
+  function joinClearance() {
+    return Math.max(16, Math.ceil(grid.pitch() / 2) + panelPadding + 2);
   }
 
   /** Puts away the given parts and their owned panels, retaining only surviving selections and open folders. */
@@ -688,7 +694,8 @@ export function createBoardInteraction(options: BoardInteractionOptions) {
           debug: {
             editing: options.editing,
             grid,
-            freePanelSpot,
+            /** Room for a spawned plate, clear of nearby panels' join targets. */
+            freePanelSpot: (span: Span) => freePanelSpot(span, joinClearance()),
             putAwayParts,
             shown,
             visible,
