@@ -1,7 +1,7 @@
 import type { BrushResource } from '@app-game/abr-paint/resources';
 import type { Brush } from '@app-game/paint-core/brush';
-import { createMemo, createSignal, onCleanup, untrack } from 'solid-js';
-import { createImmediateSignal } from '../../shared/createImmediateSignal';
+import { createMemo, onCleanup, untrack } from 'solid-js';
+import { createTransactionalStore } from '../../shared/createTransactionalStore';
 import { brushView } from '../brush-editor';
 import {
   chooseRenderPath,
@@ -13,12 +13,15 @@ import {
 } from '../brush-library';
 import type { PaintEngine } from '../engine';
 import type { createPenPressureProbe, createPressureCalibration } from '../pressure-calibration';
+import { documentChanges, putDocumentFields, type BrushDocumentField } from './brushDocumentFields';
 import {
   brushField,
   brushFieldPaths,
   changedBrushFields,
+  compareVersions,
   putBrushField,
-  type BrushFieldPath
+  type BrushFieldPath,
+  type BrushVersion
 } from './brushFieldWrites';
 import type { BrushSelection, createBrushTools } from './createBrushTools';
 
@@ -26,31 +29,33 @@ import type { BrushSelection, createBrushTools } from './createBrushTools';
  * The brush studio's editing of the session's current brush, the same for every brush: the studio reads the brush's
  * document (`view`) and every edit is the document's next text (`edit`), which is resolved (Paint's round renderer or
  * the ABR one, chosen from the document alone), its new images uploaded, and then published. One model decides what an
- * edit publishes and what the studio shows until then:
+ * edit publishes and what the studio shows until then: last writer wins per field, by Lamport version.
  *
- * - Fields and writes. Paint's own settings are fields (`brushFieldPaths`: size, flow, each member of the stroke...).
- *   Every write of a field takes the next number of one sequence in the tools' write ledger (`tools.writes`), per
- *   preset and field: the board's and any other owner's as it changes the brush through the tools, an edit's as it is
- *   made. An edit writes the fields its document holds otherwise than the document it was made over (`latest`). The
- *   rest of the document, such as the Photoshop groups, only edits write.
+ * - Fields and versions. Paint's own settings are fields (`brushFieldPaths`: size, flow, each member of the stroke...),
+ *   and so is every leaf of the brush document (`BrushDocumentField`: each Photoshop group's values, the dual brush,
+ *   the texture, the dynamics...). Every write of a field takes a version from the tools' write ledger
+ *   (`tools.writes`), per preset and field: the board's and any other owner's as it changes the brush through the
+ *   tools, an edit's as it is made. An edit writes the fields its document holds otherwise than the document it was
+ *   made over (`latest`).
  * - Pending. The edits not yet published are one record per selection: the latest edit's document, which every edit
- *   builds on, and for each field they wrote, the value and the number of the write.
- * - Echo. The studio shows the selected preset's document with the brush's fields written in (`syncHost`): the
- *   accepted document, or while edits are pending, the latest edit's document with the pending fields that are still
- *   their field's latest write laid over the brush. A size set on the board while an edit uploads shows at once; a
- *   flow the edit set and nobody wrote since stays.
- * - Publication. Last writer wins per field: the latest edit, once resolved and its images resident, publishes the
- *   engine its document resolves to and each pending field whose write is still the field's latest, so a field written
- *   later by anyone keeps the later value. Round and ribbon documents publish at once; an ABR document resolves after
- *   the turn it was made in, so the edits of a drag each echo and only the last of a turn resolves and uploads.
+ *   builds on, and for each field they wrote, the value and the version of the write.
+ * - Echo. The studio shows the selected preset's document with the pending fields written in: the latest edit's
+ *   document while nothing was written since it, else the accepted document with the pending fields that are still
+ *   their field's latest write laid over it and the brush (`syncHost`). A size set on the board while an edit uploads
+ *   shows at once; a flow the edit set and nobody wrote since stays.
+ * - Publication. The latest edit resolves after the turn it was made in (round and ribbon documents at once), so the
+ *   edits of a drag each echo and only the last of a turn resolves and uploads. Its result is an asynchronous output
+ *   rebased on arrival: when the accepted document changed under it, the pending fields are laid over the accepted
+ *   document again and that is resolved instead; otherwise the engine it resolved to is published with each pending
+ *   field still its field's latest write, so a field written later by anyone keeps the later value.
  * - Selection. An edit is made for the preset the tools select at that moment, with that preset's document as `latest`
  *   gives it, and publishes to it, even while reactive reads still show the preset before. Every change of the
  *   selected preset starts a selection generation, a preset left and chosen again within one turn included; the edits
  *   of an earlier one never publish and the view shows the accepted document again.
  * - Outcome. `published` once the edit is the brush; `superseded` when a later edit, a revert or another selection
  *   overtook it, whether its upload succeeded or failed later; `failed` with the reason, also in `editError`, when the
- *   current edit could not be resolved or its images uploaded. A failed edit's pending fields, which include those of
- *   the edits it overtook, are dropped: the brush keeps what it had and the view returns to it.
+ *   current edit could not be resolved or its images uploaded. A failed edit drops only the fields it wrote itself; the
+ *   fields of the edits it overtook are resolved again without it, and dropped in turn if that fails too.
  *
  * `latest` serves write decisions; reads, availability and bounds come from `view`. The view is parsed when first
  * read, not at session start. `checkpoint` takes what Cancel returns to and `revert` returns to it: the document edit
@@ -62,8 +67,18 @@ export function createBrushSettingsEditor(session: BrushSettingsOwners) {
   const preset = createMemo(() => tools.preset());
   // Colors are the user's, not the brush's: changing them leaves the document alone.
   const live = createMemo(brush, { equals: sameSettings });
-  const [pending, setPending, currentPending] = createImmediateSignal<Pending | undefined>(undefined);
-  const [editError, setEditError] = createSignal('');
+  /** The pending edits, the last edit's error, and the images of the latest edit, which the saved images lack. */
+  const store = createTransactionalStore<{
+    pending: Pending | undefined;
+    error: string;
+    edited: { preset: string; resources: readonly BrushResource[] } | undefined;
+  }>({ pending: undefined, error: '', edited: undefined }, { shallow: true });
+  /** The pending edits as staged, this event's included; not reactive. */
+  const staged = () => store.peek((s) => s.pending);
+  // Solid 2.0.0-rc.13 gives a lazy memo that first reads a store key no one tracks yet the key's staged value, not the
+  // published one; an eager memo tracking the key keeps every reader on the published value.
+  /** The pending edits as published; reactive. */
+  const pending = createMemo(() => store.state.pending);
   const text = createMemo(
     () => {
       // The echo decides by the ledger, which a write keeping the brush's values changes without changing `live`.
@@ -85,8 +100,6 @@ export function createBrushSettingsEditor(session: BrushSettingsOwners) {
     },
     { lazy: true }
   );
-  // The images of the latest edit, which the preset's saved images lack.
-  const [edited, setEdited] = createSignal<{ preset: string; resources: readonly BrushResource[] }>();
   /** The view `latest` last built, and what it was built from. */
   let latestCache: { from: readonly unknown[]; view: BrushView | undefined } | undefined;
   let disposed = false;
@@ -105,14 +118,16 @@ export function createBrushSettingsEditor(session: BrushSettingsOwners) {
      * another, or as a change of preset, builds on this. Reactive like `view`.
      */
     latest(): BrushView | undefined {
-      tools.selection();
+      const selection = tools.selection();
       live();
       pending();
       tools.writes.version();
-      tools.documentText(untrack(preset));
-      return latestView();
+      tools.documentText(selection.preset);
+      // What this turn staged, even within a tracking scope: write decisions build on it.
+      return untrack(latestView);
     },
-    editError,
+    /** Why the last edit failed; empty while it did not. Reactive. */
+    editError: () => store.state.error,
     /**
      * Edits the document of the preset the tools select now to `next`, which should be `latest`'s text patched.
      * Resolves how the edit ended; see `BrushEdit` and the model above.
@@ -128,7 +143,7 @@ export function createBrushSettingsEditor(session: BrushSettingsOwners) {
     },
     /** The images the latest edit of the chosen preset made, which its saved images lack; reactive. */
     resources: () => {
-      const edits = edited();
+      const edits = store.state.edited;
       return edits?.preset === preset() ? edits.resources : [];
     },
     /**
@@ -165,9 +180,9 @@ export function createBrushSettingsEditor(session: BrushSettingsOwners) {
       }
 
       setPending(undefined);
-      setEditError('');
+      setError('');
       tools.restoreDocumentEdit(checkpoint.preset, checkpoint.edit);
-      tools.updateBrush(structuredClone(checkpoint.brush));
+      tools.updateBrush(structuredClone(checkpoint.brush), { writer: 'studio' });
     },
     saveAs
   };
@@ -195,7 +210,7 @@ export function createBrushSettingsEditor(session: BrushSettingsOwners) {
     const source = checkpoint.preset;
     const saved = await tools.savePresetAsStored(name);
     if (saved.isErr()) {
-      setEditError(saved.error.message);
+      setError(saved.error.message);
       return false;
     }
 
@@ -211,29 +226,54 @@ export function createBrushSettingsEditor(session: BrushSettingsOwners) {
   function echoText(selection: BrushSelection, host: Brush, edit: Pending | undefined) {
     try {
       if (edit && sameSelection(edit.selection, selection)) {
-        // Nothing written since the latest edit: its document is the echo.
-        return tools.writes.latest(selection.preset) === edit.known
-          ? edit.text
-          : syncHost(edit.text, overlay(edit, host));
+        return unchangedSince(edit) ? edit.text : composed(edit, host);
       }
 
-      const chosen = library.find(selection.preset);
-      const saved = tools.documentText(selection.preset) ?? chosen?.abrDocument;
+      const saved = accepted(selection.preset);
       if (saved) {
         return syncHost(saved, host);
       }
 
-      return host.engine?.id === 'abr' ? undefined : roundDocumentText(chosen, host);
+      return host.engine?.id === 'abr' ? undefined : roundDocumentText(library.find(selection.preset), host);
     } catch {
       return undefined;
     }
   }
 
+  /** The document the preset `id` has now: its accepted edit, or its saved document; `undefined` for a round preset without one. */
+  function accepted(id: string) {
+    return tools.documentText(id) ?? library.find(id)?.abrDocument;
+  }
+
+  /** Whether nothing was written to the edit's preset since its latest edit was made, nor its document accepted. */
+  function unchangedSince(edit: Pending) {
+    const id = edit.selection.preset;
+    return compareVersions(tools.writes.latest(id), edit.known.write) === 0 && accepted(id) === edit.known.accepted;
+  }
+
+  /**
+   * The edit's document over what the preset has now: while its accepted document is the one the edit was made over,
+   * the edit's own document, which holds every pending field, else, or with `rebuild`, that accepted document with
+   * the pending document fields laid over it; then the brush `host` with the pending fields that are still their
+   * field's latest write. Throws when the document cannot be written.
+   */
+  function composed(edit: Pending, host: Brush, rebuild = false) {
+    const id = edit.selection.preset;
+    const now = accepted(id);
+    let document = edit.text;
+    if (rebuild || now !== edit.known.accepted) {
+      const base = now ?? roundDocumentText(library.find(id), host);
+      document = putDocumentFields(base, documentFieldsOf(edit));
+    }
+
+    return syncHost(document, overlay(edit, host));
+  }
+
   /** `host` with the fields of `edit` that are still their field's latest write. */
   function overlay(edit: Pending, host: Brush): Brush {
     const patch: Partial<Brush> = {};
-    for (const [path, field] of edit.fields) {
-      if (field.value !== undefined && tools.writes.last(edit.selection.preset, path) === field.sequence) {
+    for (const [path, field] of paintFieldsOf(edit)) {
+      if (field.value !== undefined && tools.writes.holds(edit.selection.preset, path, field.version)) {
         putBrushField(patch, host, path, field.value);
       }
     }
@@ -244,9 +284,9 @@ export function createBrushSettingsEditor(session: BrushSettingsOwners) {
   /** `latest`'s view, from what the tools and the editor hold now; built again only when one of them changed. */
   function latestView(): BrushView | undefined {
     const selection = tools.currentSelection();
-    const last = currentPending();
+    const last = staged();
     const edit = last && sameSelection(last.selection, selection) ? last : undefined;
-    if (edit && tools.writes.latest(selection.preset) === edit.known) {
+    if (edit && unchangedSince(edit)) {
       return edit.view;
     }
 
@@ -277,85 +317,98 @@ export function createBrushSettingsEditor(session: BrushSettingsOwners) {
   }
 
   /**
-   * Makes `next` the pending edit of the selected preset, echoed at once, and publishes it: at once for a document
-   * Paint's round or ribbon renderer draws, which needs neither images nor the ABR adapter; otherwise once it is
-   * resolved after this turn and its new images are resident for the next stroke.
+   * Makes `next` the pending edit of the selected preset, echoed at once, and publishes it; see `resolve`. A document
+   * that cannot be read fails at once and writes nothing: the edits still pending go on.
    */
   async function update(next: string): Promise<BrushEdit> {
     const selection = tools.currentSelection();
-    const chosen = library.find(selection.preset);
-    setEditError('');
+    setError('');
     let edit: Pending;
     try {
       edit = pend(selection, next);
     } catch (error) {
-      // The edit would have carried the pending ones: they go with it.
-      if (currentPending() && sameSelection(currentPending()!.selection, selection)) {
-        setPending(undefined);
-      }
-
       return failed(error);
     }
 
-    const current = () =>
-      !disposed && currentPending() === edit && sameSelection(edit.selection, tools.currentSelection());
+    return resolve(edit);
+  }
+
+  /**
+   * Publishes `edit`, the pending record: at once for a document Paint's round or ribbon renderer draws, which needs
+   * neither images nor the ABR adapter; otherwise once it is resolved after this turn and its new images are resident
+   * for the next stroke. The result is rebased on arrival (see the model above). A failure drops the fields the latest
+   * edit wrote and resolves the rest again (`fail`).
+   */
+  async function resolve(edit: Pending): Promise<BrushEdit> {
+    const current = () => !disposed && staged() === edit && sameSelection(edit.selection, tools.currentSelection());
     const superseded = { status: 'superseded' } as const;
     try {
-      const native = edit.view.photoshopPath ? undefined : chooseRenderPath(edit.view.document);
-      if (native && native.path !== 'abr') {
-        publish(edit, native.settings, []);
-        return { status: 'published' };
-      }
+      let view = edit.view;
+      for (let round = 0; ; round++) {
+        const native = view.photoshopPath ? undefined : chooseRenderPath(view.document);
+        if (native && native.path !== 'abr') {
+          publish(edit, view.text, native.settings, []);
+          return { status: 'published' };
+        }
 
-      // The later edits of this turn overtake this one before it resolves anything.
-      await Promise.resolve();
-      if (!current()) {
-        return superseded;
-      }
+        if (round === 0) {
+          // The later edits of this turn overtake this one before it resolves anything.
+          await Promise.resolve();
+          if (!current()) {
+            return superseded;
+          }
+        }
 
-      const images = chosen?.assetIds?.length ? await library.assets(chosen) : undefined;
-      if (!current()) {
-        return superseded;
-      }
-
-      if (images?.isErr()) {
-        throw new Error(images.error.message);
-      }
-
-      const coverage = images?.isOk() ? images.value : [];
-      const {
-        settings: resolved,
-        resources = [],
-        reasons
-      } = await resolveDocument(edit.view.document, coverageMap(coverage), tools.currentBrush());
-      if (!current()) {
-        return superseded;
-      }
-
-      if (!resolved) {
-        throw new Error(reasons.join(', '));
-      }
-
-      if (resources.length) {
-        const uploaded = await engine.putResources(resources);
+        const chosen = library.find(edit.selection.preset);
+        const images = chosen?.assetIds?.length ? await library.assets(chosen) : undefined;
         if (!current()) {
           return superseded;
         }
 
-        if (uploaded.isErr()) {
-          throw new Error(uploaded.error.message);
+        if (images?.isErr()) {
+          throw new Error(images.error.message);
         }
-      }
 
-      publish(edit, resolved, resources);
-      return { status: 'published' };
+        const coverage = images?.isOk() ? images.value : [];
+        const {
+          settings: resolved,
+          resources = [],
+          reasons
+        } = await resolveDocument(view.document, coverageMap(coverage), tools.currentBrush());
+        if (!current()) {
+          return superseded;
+        }
+
+        if (!resolved) {
+          throw new Error(reasons.join(', '));
+        }
+
+        if (resources.length) {
+          const uploaded = await engine.putResources(resources);
+          if (!current()) {
+            return superseded;
+          }
+
+          if (uploaded.isErr()) {
+            throw new Error(uploaded.error.message);
+          }
+        }
+
+        const rebased = accepted(edit.selection.preset) === edit.known.accepted ? undefined : rebase(edit);
+        if (!rebased) {
+          publish(edit, view.text, resolved, resources);
+          return { status: 'published' };
+        }
+
+        edit = rebased;
+        view = rebased.view;
+      }
     } catch (error) {
       if (!current()) {
         return superseded;
       }
 
-      setPending(undefined);
-      return failed(error);
+      return fail(edit, error);
     }
   }
 
@@ -372,44 +425,104 @@ export function createBrushSettingsEditor(session: BrushSettingsOwners) {
     // Both views read what the document leaves out from the brush as it is now, so only the document's changes differ.
     const after = view.brush;
     const written = base ? changedBrushFields(base.brush, after) : brushFieldPaths;
-    const previous = currentPending();
-    const fields = new Map(previous && sameSelection(previous.selection, selection) ? previous.fields : undefined);
-    const sequence = tools.writes.record(id, written);
-    for (const path of written) {
-      fields.set(path, { value: brushField(after, path), sequence });
+    const documentWritten = documentChanges(base?.text, next);
+    const previous = staged();
+    const fields: Map<PendingField, { value: unknown; version: BrushVersion }> = new Map(
+      previous && sameSelection(previous.selection, selection) ? previous.fields : undefined
+    );
+    const version = tools.writes.write(id, [...written, ...documentWritten.keys()], 'studio');
+    if (version) {
+      for (const path of written) {
+        fields.set(path, { value: brushField(after, path), version });
+      }
+
+      for (const [field, value] of documentWritten) {
+        fields.set(field, { value, version });
+      }
     }
 
-    const edit = { selection, text: next, view, fields, known: tools.writes.latest(id) };
+    const edit: Pending = {
+      selection,
+      text: next,
+      view,
+      fields,
+      own: new Set([...written, ...documentWritten.keys()]),
+      known: { write: tools.writes.latest(id), accepted: accepted(id) }
+    };
     setPending(edit);
     return edit;
+  }
+
+  /**
+   * `edit` made again over what its preset has now, as an asynchronous result is rebased: the accepted document with
+   * its pending fields laid over it, made anew with `rebuild` even when it has not changed. The fields it carries stay
+   * its own. Throws when the document cannot be written.
+   */
+  function rebase(edit: Pending, rebuild = false): Pending {
+    const id = edit.selection.preset;
+    const host = tools.currentBrush();
+    const text = composed(edit, host, rebuild);
+    const rebased: Pending = {
+      ...edit,
+      text,
+      view: brushView(text, host),
+      known: { write: tools.writes.latest(id), accepted: accepted(id) }
+    };
+    setPending(rebased);
+    return rebased;
+  }
+
+  /**
+   * Ends `edit`, the current one, as failed with `error`: the fields it wrote itself are dropped, and the fields of
+   * the edits it overtook, which it would have published, are resolved again without them as an edit of their own,
+   * which `saveAs` waits for before it reports the failure.
+   */
+  function fail(edit: Pending, error: unknown): BrushEdit {
+    const ended = failed(error);
+    const rest = new Map([...edit.fields].filter(([field]) => !edit.own.has(field)));
+    if (!rest.size) {
+      setPending(undefined);
+      return ended;
+    }
+
+    try {
+      const retry = rebase({ ...edit, fields: rest, own: new Set(rest.keys()) }, true);
+      resolving = resolve(retry).then(() => ended);
+    } catch {
+      setPending(undefined);
+    }
+
+    return ended;
   }
 
   /** Ends an edit that could not be published, showing why. */
   function failed(error: unknown): BrushEdit {
     const message = error instanceof Error ? error.message : String(error);
-    setEditError(message);
+    setError(message);
     return { status: 'failed', message };
   }
 
   /**
-   * Publishes `edit`, the current one, resolved to `resolved`: its document as the preset's edit, its images, its
-   * engine, and each of its fields still that field's latest write, which then is no longer pending.
+   * Publishes `edit`, the current one, resolved from `document` to `resolved`: the document as the preset's edit, its
+   * images, its engine, and each of its fields still that field's latest write, which then is no longer pending.
    */
-  function publish(edit: Pending, resolved: Partial<Brush>, resources: readonly BrushResource[]) {
+  function publish(edit: Pending, document: string, resolved: Partial<Brush>, resources: readonly BrushResource[]) {
     const id = edit.selection.preset;
     const chosen = library.find(id);
     const host = tools.currentBrush();
     const settings: Partial<Brush> = { engine: resolved.engine };
-    for (const [path, field] of edit.fields) {
+    const held: BrushFieldPath[] = [];
+    for (const [path, field] of paintFieldsOf(edit)) {
       const value = brushField(resolved, path);
-      if (value !== undefined && tools.writes.last(id, path) === field.sequence) {
+      if (value !== undefined && tools.writes.holds(id, path, field.version)) {
         putBrushField(settings, host, path, value);
+        held.push(path);
       }
     }
 
     const published = { ...host, ...settings };
     // Written since the edit was made: its document takes the brush's fields as published.
-    const text = tools.writes.latest(id) === edit.known ? edit.text : syncHost(edit.text, published);
+    const text = unchangedSince(edit) ? document : syncHost(document, published);
     // A round brush whose document says no more than its settings needs no document edit.
     if (
       !chosen?.abrDocument &&
@@ -421,9 +534,37 @@ export function createBrushSettingsEditor(session: BrushSettingsOwners) {
       tools.setDocumentEdit(id, text, settings.engine, resources);
     }
 
-    setEdited({ preset: id, resources });
-    setPending(undefined);
-    tools.updateBrush(settings);
+    store.transact((draft) => {
+      draft.edited = { preset: id, resources };
+      draft.pending = undefined;
+    });
+    tools.updateBrush(settings, { writer: 'studio', published: held });
+  }
+
+  /** Paint's fields among the fields `edit` wrote. */
+  function paintFieldsOf(edit: Pending) {
+    return [...edit.fields].filter((entry): entry is [BrushFieldPath, PendingValue] => !entry[0].startsWith('/'));
+  }
+
+  /** The document fields `edit` wrote, by field, as `putDocumentFields` takes them. */
+  function documentFieldsOf(edit: Pending) {
+    return new Map(
+      [...edit.fields]
+        .filter((entry): entry is [BrushDocumentField, PendingValue] => entry[0].startsWith('/'))
+        .map(([field, { value }]) => [field, value])
+    );
+  }
+
+  function setPending(pending: Pending | undefined) {
+    store.transact((draft) => {
+      draft.pending = pending;
+    });
+  }
+
+  function setError(message: string) {
+    store.transact((draft) => {
+      draft.error = message;
+    });
   }
 }
 
@@ -436,6 +577,12 @@ export type BrushEdit =
 /** The document as the studio reads it; see `brushView`. */
 type BrushView = ReturnType<typeof brushView>;
 
+/** A field an edit writes: one of Paint's, or one of the document's. */
+type PendingField = BrushFieldPath | BrushDocumentField;
+
+/** A pending field's value, `removed` for a document field the edit took out, and the version of its write. */
+type PendingValue = { readonly value: unknown; readonly version: BrushVersion };
+
 /** The edits of one selection not yet published; see the model of `createBrushSettingsEditor`. */
 type Pending = {
   /** The preset and selection generation the edits were made for. */
@@ -443,10 +590,15 @@ type Pending = {
   /** The latest edit's document, which every edit builds on, and its view. */
   readonly text: string;
   readonly view: BrushView;
-  /** For each field the edits wrote, the value written and the number of the write in the tools' ledger. */
-  readonly fields: ReadonlyMap<BrushFieldPath, { readonly value: unknown; readonly sequence: number }>;
-  /** The preset's latest write number when the latest edit was made: while it stands, `text` is the echo itself. */
-  readonly known: number;
+  /** For each field the edits wrote, the value written and the version of the write in the tools' ledger. */
+  readonly fields: ReadonlyMap<PendingField, PendingValue>;
+  /** The fields the latest edit wrote itself, which its failure drops; all of them for a retry. */
+  readonly own: ReadonlySet<PendingField>;
+  /**
+   * The preset's latest write and its accepted document when the latest edit was made: while both stand, `text` is
+   * the echo itself, and its resolution publishes as it is.
+   */
+  readonly known: { readonly write: BrushVersion | undefined; readonly accepted: string | undefined };
 };
 
 /** Whether two selections are the same preset in the same selection generation. */
