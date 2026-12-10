@@ -48,6 +48,15 @@ export function createEditTransactions({ revision, captureHash, lifecycle, onCom
   return {
     start, run, activate, interrupt,
     lifecycle,
+    /** The most recent allocated operation ID, including commands that skipped a receipt. */
+    get lastOpId() {
+      return lastId;
+    },
+    /** Resumes captured IDs after the isolated replay has loaded its baseline drawing. */
+    restoreWatermark(opId: number) {
+      lastId = opId;
+      nextReceipt = opId + 1;
+    },
     /** Only the activated transaction owns a worker preview. */
     get modal() {
       return active ? activeModal(active) : 'none';

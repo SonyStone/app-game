@@ -625,6 +625,11 @@ export function createPaintRuntime(
 
     await viewport.draw();
     if (!viewport.lost) {
+      const lastOpId = intentReplay?.baseline.lastOpId;
+      if (lastOpId !== undefined) {
+        transactions.restoreWatermark(lastOpId);
+      }
+
       post({ type: 'ready' });
     }
   }
@@ -639,7 +644,7 @@ export function createPaintRuntime(
           throw new Error('Paint intent recording is already active.');
         }
         ensureIntentBoundary();
-        const capture = createIntentCapture(clock, { generation, seq: dispatchSeq }, probe.seed);
+        const capture = createIntentCapture(clock, { generation, seq: dispatchSeq, lastOpId: transactions.lastOpId }, probe.seed);
         await capture.seal({
           snapshot: snapshot(), read: storage.requireStore().read,
           view: { camera: viewport.camera, size: viewport.size, dpr: viewport.dpr },
