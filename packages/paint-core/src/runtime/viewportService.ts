@@ -534,14 +534,14 @@ export function createViewportService(
     if (documentState.revision !== document.revision) {
       documentState = document.state();
     }
-    const viewSignature = `${document.revision}|${camera.x},${camera.y},${camera.zoom},${camera.angle}|${size.width},${size.height}`;
+    const viewSignature = `${document.layerRevision}|${camera.x},${camera.y},${camera.zoom},${camera.angle}|${size.width},${size.height}`;
     if (inView.signature !== viewSignature) {
       inView = { signature: viewSignature, ids: layersInView(document.layers, camera, size) };
     }
-    if (watched.revision !== document.revision) {
+    if (watched.revision !== document.layerRevision) {
       watched = {
         ...watched,
-        revision: document.revision,
+        revision: document.layerRevision,
         layers: Object.fromEntries(
           Object.entries(watched.regions).map(([name, rect]) => [name, layersInRect(document.layers, rect)])
         )

@@ -144,6 +144,17 @@ export const documentOperations = {
 
 const definitionsById = new Map(Object.values(documentOperations).map((definition) => [definition.id, definition]));
 
+const selectionTarget = documentOperations.selectionPixels.params.extend({
+  layerId: z.string().min(1),
+  offset: z.object({ x: z.number(), y: z.number() }).optional()
+});
+
+/** Earlier recordings supplied the full document revision. Current commands supply the layer revision. */
+export const selectionPixelParams = z.union([
+  selectionTarget.extend({ layerRevision: z.number().int().nonnegative() }).strict(),
+  selectionTarget.extend({ revision: z.number().int().nonnegative() }).strict()
+]);
+
 /** Resolves an engine request to its operation metadata. */
 export function documentOperationDefinition(operation: DocumentOperation) {
   return definitionsById.get(operation.id)!;
@@ -160,10 +171,7 @@ export const documentOperationSchema = z.discriminatedUnion('id', [
   wireOperation(documentOperations.blending),
   z.object({
     id: z.literal(documentOperations.selectionPixels.id),
-    params: documentOperations.selectionPixels.params.extend({
-      layerId: z.string().min(1), revision: z.number().int().nonnegative(),
-      offset: z.object({ x: z.number(), y: z.number() }).optional()
-    })
+    params: selectionPixelParams
   }),
   wireOperation(documentOperations.import),
   z.object({ id: z.literal(documentOperations.download.id) }),

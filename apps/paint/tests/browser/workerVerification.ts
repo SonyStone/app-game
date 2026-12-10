@@ -100,7 +100,7 @@ export async function verifyWorker(report: (message: string) => void) {
       const done = wait((e) => e.type === 'selection');
       send(createOperationCommand({
         id: documentOperations.selectionPixels.id,
-        params: { action, offset, layerId: latest!.document.activeId, revision: latest!.document.revision }
+        params: { action, offset, layerId: latest!.document.activeId, layerRevision: latest!.document.layerRevision }
       }));
       await done;
     };

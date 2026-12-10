@@ -1,4 +1,4 @@
-import type { OperationCommand, OperationReply, OperationSettlement } from './operations/documentOperations';
+import type { DocumentOperation, OperationCommand, OperationReply, OperationSettlement } from './operations/documentOperations';
 import type { RendererToolState } from '@app-game/abr-paint/gpu/toolState';
 import type { BrushResource, createBrushResources } from '@app-game/abr-paint/resources';
 import type { GpuError } from '@app-game/solid-gpu/errors';
@@ -180,8 +180,8 @@ export type PaintCommand =
   | { type: 'live-read'; requestId: string; versions: string[] }
   /** For a live session's viewer: shows the author's drawing as `state` says, outside undo history. */
   | { type: 'live-apply'; state: LiveState }
-  /** A pixel edit of the engine's selection on layer `layerId` at document `revision`; see `SelectionAction`. */
-  | { type: 'selection'; action: SelectionAction; offset?: Point; layerId: string; revision: number }
+  /** A pixel edit of the engine's selection on a specific layer revision. */
+  | ({ type: 'selection' } & Extract<DocumentOperation, { id: 'selection.pixels' }>['params'])
   /** Runs a pixel edit registered in `PaintModules.edits`, such as a bucket fill; see `defineDocumentEdit`. */
   | {
       type: 'edit';

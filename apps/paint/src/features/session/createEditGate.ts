@@ -99,7 +99,7 @@ export function createEditGate(options: {
     return runOperation(documentOperationDefinition(operation), requestId, () => options.engine.operate(command));
   }
 
-  /** Reads the selected pixels' target and revision only after pending preview finishes settle. */
+  /** Reads the selected pixels' target and layer revision after pending preview finishes settle. */
   function selectionAction(kind: Parameters<Selection['action']>[0], requestId: string): Promise<OperationSettlement> {
     return runOperation(documentOperations.selectionPixels, requestId, () => options.selection.action(kind, (params) => {
       const command = recordOperation({ id: documentOperations.selectionPixels.id, params }, requestId);

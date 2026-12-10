@@ -153,7 +153,9 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID(), 
   let features = snapshotFeatures(initialFeatures ?? {});
   let revision = 0;
   let layerRevision = 0;
-  const advanceLayers = () => { layerRevision = ++revision; };
+  const advanceLayers = () => {
+    layerRevision = ++revision;
+  };
   let nextHistoryId = 0,
     baseHistoryId = 0;
   let historySource: HistorySource = { id: 0, label: 'Opened document', layers: cloneLayers(rasters(nodes)) };
@@ -299,11 +301,11 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID(), 
     get layers(): ShownLayer[] {
       return shownNow() as ShownLayer[];
     },
-    /** Changes only when committed document metadata or pixels change; excludes active preview stamps. */
+    /** Changes when committed layer state or persisted features change. Preview stamps leave it alone. */
     get revision() {
       return revision;
     },
-    /** Revision of the layer state used to validate pixel previews across feature-only changes. */
+    /** Revision of the layer state used by pixel edits, previews and live sync. */
     get layerRevision() {
       return layerRevision;
     },
@@ -373,6 +375,7 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID(), 
       const layer = activeLayer();
       return {
         revision,
+        layerRevision,
         historySource: { id: historySource.id, label: historySource.label },
         historyCurrentId: undo.at(-1)?.id ?? baseHistoryId,
         historyStates: [

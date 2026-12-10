@@ -89,7 +89,10 @@ export function createSelectionService(
       if (lost || !renderer) {
         throw new Error('Restore the renderer before editing a selection.');
       }
-      if (document.activeId !== command.layerId || document.revision !== command.revision) {
+      const stale = 'layerRevision' in command
+        ? document.layerRevision !== command.layerRevision
+        : document.revision !== command.revision;
+      if (document.activeId !== command.layerId || stale) {
         throw new Error('The layer changed. Select the pixels again.');
       }
       const target = paintTarget(document);
