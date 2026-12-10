@@ -12,13 +12,13 @@
  *   pnpm --filter @app-game/paint paint:session -- --headed
  *
  * Stdout is one JSON object and nothing else:
- * `{ url, cdpEndpoint, wsEndpoint, pid, vitePid, adapter, ready }`.
+ * `{ url, cdpEndpoint, wsEndpoint, pid, vitePid, sessionId, adapter, ready }`.
  * `pid` is Chrome. `vitePid` is the Vite child and is omitted with `--url`. `adapter` is
  * `{ vendor, architecture }` from `navigator.gpu.requestAdapter()`. `ready`
  * is true only after `window.__paintDebug.getState().ready`.
  *
  * Attach from Playwright. `browser.close()` disconnects and leaves Chrome up.
- * This process removes its Chrome profile and closes its Vite server on shutdown.
+ * The IPC host removes its Chrome profile and closes its Vite server on shutdown.
  *
  *   import { chromium } from '@playwright/test';
  *   const browser = await chromium.connectOverCDP(session.cdpEndpoint);
@@ -45,89 +45,130 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 const paintRoot = fileURLToPath(new URL('../', import.meta.url));
-const children = {
-  host: undefined,
-  hostClosed: undefined,
-  context: undefined,
-  chromePid: undefined
-};
-
 if (process.send && process.argv[2] === '--session-host') {
-  await hostUntilDisconnect(process.argv[3] !== '--profile-only');
+  await hostUntilDisconnect(parseOptions(process.argv.slice(3)));
 } else {
   await main();
 }
 
+/** Relays the host's readiness report. Closing IPC releases every resource, even after SIGKILL. */
 async function main() {
+  const args = process.argv.slice(2);
+  parseOptions(args);
+  const host = fork(fileURLToPath(import.meta.url), ['--session-host', ...args], {
+    cwd: paintRoot, env: { ...process.env, NODE_ENV: 'development' },
+    detached: true, stdio: ['ignore', 2, 2, 'ipc']
+  });
+  const stop = () => {
+    if (host.connected) {
+      host.disconnect();
+    }
+  };
+  for (const event of ['SIGINT', 'SIGTERM', 'SIGHUP', 'disconnect']) {
+    process.once(event, stop);
+  }
+  if (process.send && !process.connected) {
+    stop();
+  }
+
+  host.once('message', report => process.stdout.write(`${JSON.stringify(report)}\n`));
+  const [code] = await once(host, 'exit');
+  process.exitCode = code ?? 1;
+  if (process.connected) {
+    process.disconnect();
+  }
+}
+
+/** The detached host owns Chrome, the profile, and only the Vite server it started. */
+async function hostUntilDisconnect(options) {
   const stop = new AbortController();
-  process.on('SIGINT', () => stop.abort());
-  process.on('SIGTERM', () => stop.abort());
-  process.on('SIGHUP', () => stop.abort());
-  let code = 0;
+  process.once('disconnect', () => stop.abort());
+  if (!process.connected) {
+    stop.abort();
+  }
+  const stopped = waitForStop(stop.signal);
+  let server;
+  let profile;
+  let context;
+  let pid;
   try {
-    await run(parseOptions(process.argv.slice(2)), stop.signal);
+    profile = await mkdtemp(join(tmpdir(), 'paint-session-chrome-'));
+    if (!options.url && !stop.signal.aborted) {
+      const { createServer } = await import('vite');
+      server = await createServer({
+        root: paintRoot,
+        cacheDir: join(profile, 'vite-cache'),
+        optimizeDeps: { entries: ['index.html', 'tests/browser/harness.html'] },
+        server: { host: '127.0.0.1', port: await freePort(), strictPort: false, hmr: false, watch: null }
+      });
+      await server.listen();
+      await server.environments.client.depsOptimizer?.scanProcessing;
+    }
+    if (stop.signal.aborted) {
+      return;
+    }
+
+    const origin = options.url ?? server.resolvedUrls.local[0];
+    const url = options.path ? new URL(options.path, origin).href : origin;
+    const cdpPort = await freePort();
+    context = await chromium.launchPersistentContext(profile, {
+      channel: 'chrome',
+      headless: !options.headed,
+      handleSIGINT: false,
+      handleSIGTERM: false,
+      handleSIGHUP: false,
+      timeout: 45_000,
+      args: [
+        `--remote-debugging-port=${cdpPort}`,
+        '--enable-unsafe-webgpu',
+        ...(process.platform === 'darwin' ? ['--use-angle=metal'] : [])
+      ]
+    });
+    if (stop.signal.aborted) {
+      return;
+    }
+
+    const cdp = await waitForCdp(cdpPort, stop.signal);
+    if (!cdp) {
+      return;
+    }
+
+    pid = await chromePid(cdpPort);
+    const page = context.pages()[0] ?? await context.newPage();
+    const adapter = await Promise.race([openEditor(page, url), stopped]);
+    if (stop.signal.aborted) {
+      return;
+    }
+
+    const report = {
+      url,
+      cdpEndpoint: cdp.cdpEndpoint,
+      wsEndpoint: cdp.wsEndpoint,
+      pid,
+      ...(!options.url ? { vitePid: process.pid } : {}),
+      sessionId: await page.evaluate(() => window.paintDevtoolsConnector?.sessionId),
+      adapter,
+      ready: true
+    };
+    if (process.connected) {
+      process.send(report);
+      await stopped;
+    }
   } catch (error) {
     if (!stop.signal.aborted) {
-      code = exitCodeOf(error);
+      process.exitCode = exitCodeOf(error);
       console.error(error instanceof Error ? error.message : error);
     }
   } finally {
-    await stopChildren();
+    if (context) {
+      await closeChrome(context, pid);
+    }
+    await Promise.race([server?.close(), delay(3_000)]);
+    if (profile) {
+      await rm(profile, { recursive: true, force: true, maxRetries: 3 });
+    }
+    process.exit(process.exitCode ?? 0);
   }
-
-  process.exit(code);
-}
-
-async function run(options, signal) {
-  const stopped = waitForStop(signal);
-  const resources = await Promise.race([startHost(options.url), stopped]);
-  if (signal.aborted) {
-    return;
-  }
-
-  const origin = options.url ?? resources.origin;
-  const url = options.path ? new URL(options.path, origin).href : origin;
-  const cdpPort = await freePort();
-  children.context = await chromium.launchPersistentContext(resources.profile, {
-    channel: 'chrome',
-    headless: !options.headed,
-    handleSIGINT: false,
-    handleSIGTERM: false,
-    handleSIGHUP: false,
-    timeout: 45_000,
-    args: [
-      `--remote-debugging-port=${cdpPort}`,
-      '--enable-unsafe-webgpu',
-      ...(process.platform === 'darwin' ? ['--use-angle=metal'] : [])
-    ]
-  });
-  if (signal.aborted) {
-    return;
-  }
-
-  const cdp = await waitForCdp(cdpPort, signal);
-  if (!cdp) {
-    return;
-  }
-
-  children.chromePid = await chromePid(cdpPort);
-  const page = children.context.pages()[0] ?? await children.context.newPage();
-  const adapter = await Promise.race([openEditor(page, url), stopped]);
-  if (signal.aborted) {
-    return;
-  }
-
-  const report = {
-    url,
-    cdpEndpoint: cdp.cdpEndpoint,
-    wsEndpoint: cdp.wsEndpoint,
-    pid: children.chromePid,
-    ...(!options.url ? { vitePid: children.host.pid } : {}),
-    adapter,
-    ready: true
-  };
-  process.stdout.write(`${JSON.stringify(report)}\n`);
-  await stopped;
 }
 
 async function openEditor(page, url) {
@@ -179,53 +220,6 @@ function parseOptions(args) {
   return values;
 }
 
-async function startHost(externalUrl) {
-  const args = externalUrl ? ['--session-host', '--profile-only'] : ['--session-host'];
-  const host = fork(fileURLToPath(import.meta.url), args, {
-    cwd: paintRoot,
-    // Deliver terminal signals to the session. Vite installs its own SIGTERM exit handler.
-    detached: true,
-    stdio: ['ignore', 2, 2, 'ipc']
-  });
-  children.host = host;
-  children.hostClosed = once(host, 'exit');
-  const [resources] = await Promise.race([
-    once(host, 'message'),
-    children.hostClosed.then(([code, signal]) => {
-      throw new Error(`Session host exited during startup (${signal ?? code}).`);
-    })
-  ]);
-  return resources;
-}
-
-/** Owns the profile and optional Vite server. IPC disconnect also fires when the session is killed. */
-async function hostUntilDisconnect(servePaint) {
-  const disconnected = once(process, 'disconnect');
-  const profile = await mkdtemp(join(tmpdir(), 'paint-session-chrome-'));
-  let server;
-  try {
-    if (servePaint) {
-      const { createServer } = await import('vite');
-      server = await createServer({
-        root: paintRoot,
-        server: { host: '127.0.0.1', port: await freePort(), strictPort: true }
-      });
-      await server.listen();
-    }
-
-    if (process.connected) {
-      await new Promise((resolve, reject) => {
-        process.send({ profile, origin: server?.resolvedUrls.local[0] }, (error) => error ? reject(error) : resolve());
-      });
-      await disconnected;
-    }
-  } finally {
-    await rm(profile, { recursive: true, force: true, maxRetries: 3 });
-    await Promise.race([server?.close(), delay(3_000)]);
-  }
-  process.exit(0);
-}
-
 async function waitForCdp(port, signal) {
   const cdpEndpoint = `http://127.0.0.1:${port}`;
   const deadline = Date.now() + 10_000;
@@ -265,21 +259,7 @@ function waitForStop(signal) {
   });
 }
 
-async function stopChildren() {
-  try {
-    if (children.context) {
-      await closeChrome(children.context);
-    }
-  } finally {
-    if (children.host?.connected) {
-      children.host.disconnect();
-    }
-    await children.hostClosed;
-  }
-}
-
-async function closeChrome(context) {
-  const pid = children.chromePid;
+async function closeChrome(context, pid) {
   const tree = pid ? await processTree(pid).catch(() => [pid]) : [];
   await Promise.race([context.close().catch(() => undefined), delay(5_000)]);
   signalTree(tree, 'SIGKILL');

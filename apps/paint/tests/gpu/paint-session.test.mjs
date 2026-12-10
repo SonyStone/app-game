@@ -14,6 +14,7 @@ import { createServer } from 'node:http';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -88,6 +89,77 @@ test('releases the Vite port when the session is killed', gpuTest, async (t) => 
   assert.equal(await gone(session.pid), true, 'Chrome survived the session');
   await assertProfileRemoved(run);
 });
+
+test('MCP closes owned launches on request and EOF, including a wedged Chrome attached to another server', gpuTest, async t => {
+  const temp = await mkdtemp(join(tmpdir(), 'paint-mcp-launch-test-'));
+  const clients = [];
+  t.after(async () => {
+    await Promise.all(clients.map(client => client.end()));
+    await rm(temp, { recursive: true, force: true });
+  });
+  const owner = await startMcp(clients, temp);
+  const created = await owner.call('paint_launch');
+  if (created.error?.includes('did not return a WebGPU adapter')) {
+    t.skip(created.error);
+    return;
+  }
+
+  assert.ok(created.ready, JSON.stringify(created));
+  assert.notEqual(created.sessionId, created.launchId);
+  const guest = await startMcp(clients, temp);
+  const attached = await guest.call('paint_launch', { path: '/?paintThread=main' });
+  assert.ok(attached.ready, JSON.stringify(attached));
+  assert.equal(attached.vitePid, undefined);
+  assert.equal(new URL(attached.url).origin, new URL(created.url).origin);
+  assert.notEqual(attached.sessionId, created.sessionId);
+  assert.match((await guest.call('paint_close', { launchId: created.launchId })).error, /Unknown owned/);
+  assert.match((await owner.call('paint_close', { launchId: created.sessionId })).error, /Unknown owned/);
+  const tabs = await guest.call('paint_sessions');
+  assert.deepEqual(tabs.map(tab => tab.sessionId).sort(), [created.sessionId, attached.sessionId].sort());
+
+  process.kill(attached.pid, 'SIGSTOP');
+  assert.equal((await guest.call('paint_close', { launchId: attached.launchId })).closed, true);
+  assert.equal(await gone(attached.pid), true);
+  assert.equal(await listed(created.vitePid), true);
+  assert.equal(await listed(created.pid), true);
+  await owner.end();
+  assert.equal(await gone(created.pid), true);
+  assert.equal(await gone(created.vitePid), true);
+  await assertProfileRemoved({ temp });
+});
+
+/** Exercises the same JSON lines and EOF a real MCP client sends. */
+async function startMcp(clients, temp) {
+  const child = spawn(process.execPath, [fileURLToPath(new URL('../../scripts/paint-devtools-mcp.mjs', import.meta.url))], {
+    cwd: fileURLToPath(new URL('../..', import.meta.url)),
+    env: { ...process.env, TMPDIR: temp, PAINT_DEVTOOLS_URL: '', PAINT_DEVTOOLS_TOKEN: '' },
+    stdio: ['pipe', 'pipe', 'inherit']
+  });
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const closed = once(child, 'close');
+  const end = async () => {
+    child.stdin.end();
+    await closed;
+  };
+  clients.push({ end });
+  let id = 0;
+  const request = async (method, params) => {
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }) + '\n');
+    const { value, done } = await lines.next();
+    assert.equal(done, false, 'unexpected MCP exit');
+    const reply = JSON.parse(value);
+    assert.equal(reply.error, undefined, JSON.stringify(reply));
+    return reply.result;
+  };
+  await request('initialize', { protocolVersion: '2025-06-18', clientInfo: { name: 'test', version: '0' }, capabilities: {} });
+  return {
+    end,
+    async call(name, args = {}) {
+      const result = await request('tools/call', { name, arguments: args });
+      return JSON.parse(result.content[0].text);
+    }
+  };
+}
 
 test('reports unavailable adapters and startup errors before waiting for readiness', gpuTest, async (t) => {
   const pages = {

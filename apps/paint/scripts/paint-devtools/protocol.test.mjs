@@ -57,6 +57,8 @@ test('initialize, tools/list, and ping', async () => {
     'paint_inspect_pixel',
     'paint_trace',
     'paint_replay',
+    'paint_launch',
+    'paint_close',
     'paint_sessions',
     'paint_telemetry',
     'paint_layer_tile_hashes',
@@ -81,7 +83,8 @@ test('initialize, tools/list, and ping', async () => {
     assert.ok(tool.inputSchema && typeof tool.inputSchema === 'object');
     assert.equal(tool.inputSchema.$schema, undefined);
     assert.equal(tool.inputSchema.type, 'object', tool.name);
-    assert.equal(tool.inputSchema.properties.sessionId.type, 'string', tool.name);
+    const local = tool.name === 'paint_launch' || tool.name === 'paint_close';
+    assert.equal(tool.inputSchema.properties.sessionId?.type, local ? undefined : 'string', tool.name);
     for (const keyword of ['oneOf', 'anyOf', 'allOf']) {
       assert.ok(!Object.hasOwn(tool.inputSchema, keyword), `${tool.name}: top-level ${keyword}`);
     }

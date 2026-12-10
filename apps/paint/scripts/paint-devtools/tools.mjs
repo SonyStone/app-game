@@ -225,6 +225,14 @@ export const devtoolsTools = [
     }),
     replayPaintInput
   ),
+  localTool('paint_launch', 'Opens Chrome on the selected Paint server. Starts Vite when discovery finds none. Returns launchId for closing and sessionId for editor calls.',
+    z.strictObject({
+      headed: z.boolean().optional().describe('Show the Chrome window. Defaults to headless.'),
+      path: z.string().regex(/^\/(?![\/\\])/).refine(p => new URL(p, 'http://localhost').origin === 'http://localhost')
+        .optional().describe('Path on the selected server, including optional query parameters.')
+    }), (args, invoke) => invoke('launch', [args])),
+  localTool('paint_close', 'Closes Chrome and any Vite server started by this MCP launch.',
+    z.strictObject({ launchId: z.string().min(1) }), ({ launchId }, invoke) => invoke('closeLaunch', [launchId])),
   tool('paint_sessions', 'Lists connected Paint tabs. A sessionId filters the list.', z.strictObject({}),
     (_args, invoke) => invoke('sessions')),
   tool('paint_telemetry', 'Enables telemetry and reads its latest sample, or null while pending.', z.strictObject({}),
@@ -325,11 +333,16 @@ export const devtoolsTools = [
  */
 function tool(name, description, schema, run) {
   const input = schema.safeExtend({ sessionId }).meta(schema.meta() ?? {});
+  return localTool(name, description, input, run);
+}
+
+/** Defines a tool whose arguments have no implicit tab selection. */
+function localTool(name, description, schema, run) {
   return {
     name,
     description,
-    inputSchema: jsonSchema(input),
-    schema: input,
+    inputSchema: jsonSchema(schema),
+    schema,
     run,
     timeoutMs: () => defaultTimeoutMs
   };
