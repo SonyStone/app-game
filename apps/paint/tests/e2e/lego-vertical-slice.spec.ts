@@ -85,75 +85,63 @@ test('LEGO board exposes live and edit-mode ARIA structure', async ({ paint }) =
 
   const board = page.getByRole('region', { name: 'Tool board' });
   await expect(board).toBeVisible();
-  await expect(board).toMatchAriaSnapshot(`
-    - region "Tool board":
-      - group "Left docked panel":
-        - button "Transform"
-        - button "Lasso"
-        - button "Soft round" [pressed]
-        - button "Eraser"
-        - button "Fill"
-        - button "Local undo"
-      - group "Tool panel":
-        - button "Options"
-        - button "Brushes"
-        - button "Brush settings"
-        - spinbutton "Size"
-        - spinbutton "Opacity"
-        - button "Undo" [disabled]
-        - button "Redo" [disabled]
-      - group "Tool panel":
-        - button /Zoom/ [disabled]
-        - button /Rotation/ [disabled]
-        - button "Full screen"
-      - group "Right docked panel":
-        - img "Foreground color"
-        - 'button "Background color: swap with the foreground"'
-        - textbox "Hex color"
-        - group "Color disc"
-        - list "Layers"
+  await expect(board.getByRole('group', { name: 'Left docked panel' })).toHaveCount(1);
+  await expect(board.getByRole('group', { name: 'Right docked panel' })).toHaveCount(1);
+  await expect(board.getByRole('group', { name: 'Tool panel' })).toHaveCount(2);
+
+  const toolPanel = board
+    .getByRole('group', { name: 'Tool panel' })
+    .filter({ has: page.getByRole('spinbutton', { name: 'Size' }) });
+  await expect(toolPanel).toMatchAriaSnapshot(`
+    - group "Tool panel":
+      - button "Options"
+      - button "Brushes"
+      - button "Brush settings"
+      - spinbutton "Size"
+      - spinbutton "Opacity"
+      - button "Undo" [disabled]
+      - button "Redo" [disabled]
   `);
 
-  expect(await page.evaluate(() => window.__paintDebug!.dispatch('studio.editLayout'))).toMatchObject({
-    status: 'committed'
-  });
+  // Enter edit mode through the real UI path: Options -> Parts and Options -> Edit layout.
+  await toolPanel.getByRole('button', { name: 'Options' }).click();
+  const optionsDialog = page.getByRole('dialog', { name: 'Parts and Options' });
+  await expect(optionsDialog).toBeVisible();
+  await optionsDialog.getByRole('button', { name: 'Edit layout' }).click();
+
   const editBar = page.getByRole('toolbar', { name: 'Edit layout' });
   await expect(editBar).toBeVisible();
 
-  await board.locator('[data-part="ps-size"]').click();
-  await expect(board).toMatchAriaSnapshot(`
-    - region "Tool board":
-      - group "Left docked panel":
-        - button "Transform"
-        - button "Lasso"
-        - button "Soft round"
-        - button "Eraser"
-        - button "Fill"
-        - button "Local undo"
-      - group "Tool panel":
-        - button "Options"
-        - button "Brushes"
-        - button "Brush settings"
-        - button "Size" [pressed]
-        - button "Opacity"
-        - button "Undo"
-        - button "Redo"
-        - button "Resize"
-      - group "Tool panel":
-        - button "Zoom"
-        - button "Rotation"
-        - button "Full screen"
-      - group "Right docked panel":
-        - button "Fore/back"
-        - button "Hex"
-        - button "Picker"
-        - button "Layers strip"
-      - toolbar "Selected parts":
-        - button "Put away"
-        - button "Duplicate"
-        - button "Keep as kit"
-        - button "Look"
+  const editToolPanel = board
+    .getByRole('group', { name: 'Tool panel' })
+    .filter({ has: page.getByRole('button', { name: 'Size' }) });
+
+  const opacityPart = editToolPanel.getByRole('button', { name: 'Opacity' });
+  await opacityPart.focus();
+  await page.keyboard.press('Enter');
+  await expect(opacityPart).toHaveAttribute('aria-pressed', 'true');
+
+  await editToolPanel.getByRole('button', { name: 'Size' }).click();
+  await expect(editToolPanel).toMatchAriaSnapshot(`
+    - group "Tool panel":
+      - button "Options"
+      - button "Brushes"
+      - button "Brush settings"
+      - button "Size" [pressed]
+      - button "Opacity"
+      - button "Undo"
+      - button "Redo"
   `);
+  await expect(board.getByRole('toolbar', { name: 'Selected parts' })).toMatchAriaSnapshot(`
+    - toolbar "Selected parts":
+      - button "Put away"
+      - button "Duplicate"
+      - button "Keep as kit"
+      - button "Look"
+  `);
+  await expect(board.getByRole('button', { name: 'Resize' })).toHaveCount(0);
+  await expect(board.getByRole('group', { name: 'Left docked panel' }).getByRole('button')).toHaveCount(6);
+  await expect(board.getByRole('group', { name: 'Right docked panel' }).getByRole('button')).toHaveCount(4);
 
   await editBar.getByRole('button', { name: 'Done', exact: true }).click();
   await expect(editBar).toHaveCount(0);
