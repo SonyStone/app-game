@@ -861,7 +861,7 @@ async function createHeadlessRuntimeTarget(options: HeadlessRuntimeOptions = {})
       },
       () => {},
       {
-        document: () => createDocument({ paged: true }),
+        document: (options) => createDocument({ ...options, paged: true }),
         storage: async () => storage,
         renderer: (async () => renderer) as unknown as RendererFactory,
         processors: { ...studioProcessors, abr: createAbrProcessor },

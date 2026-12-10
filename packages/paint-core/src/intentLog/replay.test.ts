@@ -7,12 +7,14 @@ import { defaultCamera } from '../camera';
 import type { BrushEngine, PaintModules } from '../composition/contracts';
 import { defineDocumentEdit } from '../composition/documentEdit';
 import { createMemoryStorage } from '../composition/memoryStorage';
+import { symmetryFeature } from '../composition/symmetryFeature';
 import { createDocument } from '../document';
 import { writePaintFile } from '../paintFile';
 import { createPaintRuntime } from '../paintRuntime';
 import { encodeRecordedPaintInput, type PaintConnectionEvent, type PaintRuntimeCommand } from '../protocol';
 import { snapshotDocument } from '../storage';
 import { createRawProcessor } from '../strokeProcessors';
+import { defaultPaintSymmetry } from '../symmetry';
 import { compressTile } from '../tileCodec';
 import { documentHash } from '../tileHash';
 import { packTile, TILE_BYTES } from '../tilePixels';
@@ -39,20 +41,26 @@ it('marks a tape incomplete before cloning a payload that exceeds the recording 
   }
 });
 
-it('captures normalized v1 ingress and replays identical tile bytes, idle work and replacement seeds twice', async () => {
+it('replays frozen contact plans and fails when the engine resolves a different solver', async () => {
   // The protocol still checks the canvas brand in Node; the renderer double never calls canvas methods.
   vi.stubGlobal('OffscreenCanvas', class {});
   const makeCanvas = () => new OffscreenCanvas(1, 1);
-  const calls: { seed: number | undefined; lod: number; samples: number[]; idle: number[] }[] = [];
+  const calls: { seed?: number; lod: number; view: unknown; adaptiveQuality?: boolean; samples: number[]; idle: number[] }[] = [];
+  const marks: number[][] = [];
+  const tipReads: Uint8Array[] = [];
   let executionMs = 0;
   let sourceRenderer = true;
-  const engine: BrushEngine = ({ layer, seed, lod }) => {
-    const observation = { seed, lod: lod ?? 0, samples: [] as number[], idle: [] as number[] };
+  let solverId = 'round';
+  const engine: BrushEngine = ({ layer, brush, renderer, resources, seed, lod, view, adaptiveQuality }) => {
+    tipReads.push(resources.get('tip').pixels);
+    renderer.begin(layer, brush, solverId);
+    const observation = { seed, lod: lod ?? 0, view, adaptiveQuality, samples: [] as number[], idle: [] as number[] };
     let previews = 0;
     calls.push(observation);
     return {
       async add(samples) {
         observation.samples.push(...samples.map(({ time }) => time));
+        await renderer.paint(samples.map(({ x, y }) => ({ x, y, radius: 1, flow: 1 })));
         if (sourceRenderer && samples.length === 16) {
           executionMs += 20;
         }
@@ -75,6 +83,7 @@ it('captures normalized v1 ingress and replays identical tile bytes, idle work a
     document: createDocument,
     renderer: async () => createRendererDouble({
       brushLod: () => sourceRenderer ? 5 : 1,
+      paint: async (dabs: readonly { x: number }[]) => { marks.push(dabs.map(({ x }) => x)); },
       deviceLimits: { maxTextureDimension2D: 8192, maxTextureArrayLayers: 256 }
     }),
     storage: createMemoryStorage(),
@@ -83,7 +92,7 @@ it('captures normalized v1 ingress and replays identical tile bytes, idle work a
     engines: { test: engine },
     selectProcessor: () => 'raw',
     selectEngine: () => 'test',
-    features: [],
+    features: [symmetryFeature],
     edits: [defineDocumentEdit({
       id: 'preview',
       parse: (command) => command,
@@ -130,6 +139,7 @@ it('captures normalized v1 ingress and replays identical tile bytes, idle work a
     source.receive(encodeRecordedPaintInput({ type: 'undo' }, 42, 200));
     source.receive(encodeRecordedPaintInput({ type: 'undo' }, 41, 1));
     send({ type: 'undo' });
+    send(symmetryFeature.command({ ...defaultPaintSymmetry(), mode: 'vertical' }));
     await probe('start', { kind: 'start-intents' });
     send({ type: 'brush-resources', action: 'put', requestId: 'tip', resource: {
       id: 'tip', width: 2, height: 1, format: 'r8unorm', pixels: new Uint8Array([11, 19])
@@ -144,6 +154,10 @@ it('captures normalized v1 ingress and replays identical tile bytes, idle work a
     const layerRequestId = 'add-layer';
     send({ type: 'operation', requestId: layerRequestId, operation: { id: 'layer.action', params: { type: 'add' } } });
     begin(30);
+    await next(() => calls.length === 2);
+    send({ type: 'adaptive-quality', enabled: false });
+    send({ type: 'view', camera: { ...defaultCamera(), zoom: 4, angle: 1, mirrored: true }, size: { width: 256, height: 256 }, dpr: 1 });
+    send(symmetryFeature.command({ ...defaultPaintSymmetry(), mode: 'horizontal' }));
     const backlog = Array.from({ length: 17 }, (_, index) => sample(31 + index));
     send({ type: 'samples', samples: backlog, predicted: [sample(61)] });
     send({ type: 'samples', samples: [sample(32)], predicted: [] });
@@ -181,7 +195,8 @@ it('captures normalized v1 ingress and replays identical tile bytes, idle work a
 
     expect(admitted).toEqual(Array.from({ length: seq }, (_, index) => index + 1));
     const tape = parseIntentTape(JSON.parse(JSON.stringify(exported.tape)));
-    expect(tape.header.ingress.lastOpId).toBe(1);
+    expect(tape.header.ingress.lastOpId).toBe(2);
+    expect(tape.header.revisions).toEqual({ document: 1, layer: 0 });
     expect(tape.header.ids).toHaveLength(1);
     expect(tape.header.deviceLimits?.maxTextureDimension2D).toBe(8192);
     expect(tape.header.progress).toContain(true);
@@ -194,7 +209,18 @@ it('captures normalized v1 ingress and replays identical tile bytes, idle work a
     expect(captured.map(({ samples }) => samples)).toEqual([[3], [30, ...backlog.map(({ time }) => time), 32], [40, 50]]);
     expect(captured.map(({ lod }) => lod)).toEqual([5, 5, 5]);
     expect(captured[2]?.seed).toBe(captured[1]?.seed);
+    expect(captured[2]?.view).toEqual(captured[1]?.view);
+    expect(captured[2]?.adaptiveQuality).toBe(true);
     expect(captured[2]?.idle).toEqual([]);
+    expect(tipReads[2]).toBe(tipReads[1]);
+    expect(marks.at(-1)).toEqual([40, -40, 50, -50]);
+    const plans = tape.body.flatMap((entry) => entry.kind === 'input' && entry.stroke ? [entry.stroke] : []);
+    expect(plans).toHaveLength(3);
+    expect(plans[1]).toEqual(plans[2]);
+    expect(plans[2]).toMatchObject({ brushLod: 5, execution: {
+      engineId: 'test', processorId: 'raw', solverId: 'round', resourceIds: ['tip'], documentRevision: 3,
+      target: { type: 'pixels', id: tape.header.ids[0] }, features: { symmetry: { mode: 'vertical' } }
+    } });
 
     sourceRenderer = false;
     const legacyTape = structuredClone(tape);
@@ -212,6 +238,9 @@ it('captures normalized v1 ingress and replays identical tile bytes, idle work a
       expect(calls.slice((run + 1) * captured.length)).toEqual(captured);
     }
     console.info(`[node paint intent] source and two replays: ${actual.hash}`);
+
+    solverId = 'ribbon';
+    await expect(replayPaintIntents(tape, modules, makeCanvas())).rejects.toThrow('Paint replay stroke plan drift');
 
     const corrupted = structuredClone(tape);
     corrupted.header.resources[corrupted.header.baseline]!.data = 'AAAA';
@@ -306,6 +335,60 @@ it('restores a nonempty checkpoint with undo history and carries imported and li
   }
 });
 
+it('replays a v1 contact with its ingress seed, LOD, feature boundary and old document hash', async () => {
+  vi.stubGlobal('OffscreenCanvas', class {});
+  const { clock } = createIntentClock();
+  const capture = createIntentCapture(clock, { generation: 1, seq: 1 });
+  const drawing = createDocument();
+  const camera = defaultCamera();
+  await capture.seal({
+    snapshot: snapshotDocument(drawing.nodes, drawing.activeId, camera),
+    read: async () => { throw new Error('The empty baseline has no tiles.'); },
+    view: { camera, size: { width: 64, height: 64 }, dpr: 1 },
+    revisions: { document: 0, layer: 0 }, tools: undefined, controls: undefined,
+    deviceLimits: { maxTextureDimension2D: 4096, maxTextureArrayLayers: 256 }
+  });
+  const feature = { ...defaultPaintSymmetry(), mode: 'vertical' } as const;
+  const commands: PaintRuntimeCommand[] = [
+    { type: 'begin', seed: 73, lod: 4, brush: defaultBrush(), samples: [] },
+    symmetryFeature.command(feature),
+    { type: 'replace-stroke', samples: [] },
+    { type: 'end' }
+  ];
+  for (const [i, command] of commands.entries()) {
+    const seq = i + 2;
+    capture.admit(seq, command);
+    capture.dispatch(seq);
+    capture.complete(seq);
+  }
+  capture.stop();
+  const tape = await capture.exportTape();
+  tape.header.engine = 1;
+  delete tape.header.revisions;
+
+  const pixels = new Uint8Array(TILE_BYTES);
+  pixels.set([73, 4, 0, 255]);
+  const engine = vi.fn<BrushEngine>(({ seed, lod, layer }) => ({
+    add: async () => {}, preview() {}, cancel() {},
+    finish: async () => {
+      const tile = new Uint8Array(TILE_BYTES);
+      tile.set([seed!, lod!, 0, 255]);
+      return [{ layerId: layer.id, key: '0,0', before: undefined, after: tile }];
+    }
+  }));
+  const replay = await replayPaintIntents(tape, {
+    document: createDocument, storage: createMemoryStorage(), resources: createBrushResources,
+    renderer: async () => createRendererDouble(), edits: [], features: [symmetryFeature],
+    processors: { raw: createRawProcessor }, engines: { test: engine }, selectProcessor: () => 'raw', selectEngine: () => 'test'
+  }, new OffscreenCanvas(1, 1));
+
+  expect(engine).toHaveBeenCalledOnce();
+  expect(engine.mock.calls[0]?.[0]).toMatchObject({ seed: 73, lod: 4 });
+  drawing.commit([{ layerId: drawing.activeId, key: '0,0', before: undefined, after: pixels }]);
+  expect(replay.documentHash).toBe(documentHash({ nodes: drawing.nodes, activeId: drawing.activeId,
+    maskTarget: false, linearBlending: true, features: { symmetry: feature }, version: 1 }));
+});
+
 it.each([
   { title: 'rolls back the preview and hides its layer', mutation: 'hide', history: false },
   { title: 'rolls back the preview and undoes the last step', mutation: 'undo', history: true },
@@ -334,7 +417,7 @@ it.each([
   }
 
   expect(result.documentHash).toBe(documentHash({
-    nodes: drawing.nodes, activeId, maskTarget: false, linearBlending: drawing.linearBlending()
+    nodes: drawing.nodes, activeId, maskTarget: false, linearBlending: drawing.linearBlending(), version: 1
   }));
 });
 
@@ -359,6 +442,7 @@ async function replayLegacyPreview(drawing: ReturnType<typeof createDocument>, p
     await capture.seal({
       snapshot: snapshotDocument(drawing.nodes, drawing.activeId, camera), read: store.read, history: drawing.history(),
       view: { camera, size: { width: 64, height: 64 }, dpr: 1 },
+      revisions: { document: drawing.revision, layer: drawing.layerRevision },
       tools: undefined, controls: undefined, deviceLimits: renderer.deviceLimits
     });
   } finally {
@@ -394,7 +478,10 @@ async function replayLegacyPreview(drawing: ReturnType<typeof createDocument>, p
   }
 
   capture.stop();
-  return replayPaintIntents(await capture.exportTape(), {
+  const tape = await capture.exportTape();
+  tape.header.engine = 1;
+  delete tape.header.revisions;
+  return replayPaintIntents(tape, {
     document: createDocument, storage, resources: createBrushResources,
     renderer: async () => renderer,
     edits: [transform], features: [], processors: {}, engines: {},

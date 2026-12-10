@@ -307,6 +307,11 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID(), 
     get layerRevision() {
       return layerRevision;
     },
+    /** Resumes the source's revision numbers after loading an isolated intent checkpoint. */
+    restoreRevisions(next: { document: number; layer: number }) {
+      revision = next.document;
+      layerRevision = next.layer;
+    },
     /** Immutable persisted feature values, including features this runtime does not register. */
     get features(): Readonly<Record<string, unknown>> {
       return features;

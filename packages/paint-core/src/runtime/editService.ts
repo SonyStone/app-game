@@ -550,7 +550,7 @@ export function createEditService(
     }
     if (
       shown?.layers === document.layers &&
-      shown.revision === document.revision &&
+      shown.revision === document.layerRevision &&
       shown.preview === tilePreview
     ) {
       return shown.result;
@@ -584,7 +584,7 @@ export function createEditService(
 
       return { ...layer, tiles: replaced };
     });
-    shown = { layers: document.layers, revision: document.revision, preview: tilePreview, result };
+    shown = { layers: document.layers, revision: document.layerRevision, preview: tilePreview, result };
     return result;
   }
 

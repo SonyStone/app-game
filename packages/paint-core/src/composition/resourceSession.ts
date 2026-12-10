@@ -5,7 +5,7 @@ import type { BrushSession } from './contracts';
  * Failed operations cancel transient output; a cancellation failure preserves both errors.
  */
 export function createResourceSession(
-  cache: ReturnType<typeof createBrushResources>,
+  cache: Pick<ReturnType<typeof createBrushResources>, 'open'>,
   create: (resources: BrushResourceReader) => BrushSession
 ): BrushSession {
   const scope = cache.open();

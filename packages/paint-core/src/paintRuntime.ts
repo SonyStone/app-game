@@ -200,8 +200,15 @@ export function createPaintRuntime(
   const stroke = createStrokeService(context, {
     viewport, storage, selection: () => selection.mask, resources, debugEnabled,
     ...(paintDebugEnabled && {
-      intentReplay: !!intentReplay,
-      recordStroke: (seed: number, lod: number) => intentCapture?.stroke(dispatchSeq, seed, lod),
+      replayContact: intentReplay && (legacyIntents
+        ? ({ seed, lod }) => ({ seed, lod })
+        : () => intentReplay.strokeInputs(dispatchSeq)),
+      observePlan: (plan) => {
+        if (intentReplay && !legacyIntents) {
+          return intentReplay.verifyStroke(dispatchSeq, plan);
+        }
+        intentCapture?.stroke(dispatchSeq, plan);
+      },
       drawProgress(draw: boolean) {
         intentCapture?.progress(draw);
         return intentReplay?.progress(draw) ?? draw;
@@ -656,6 +663,10 @@ export function createPaintRuntime(
     if (tools !== undefined) {
       viewport.renderer!.restoreTools(tools);
     }
+    const revisions = intentReplay?.baseline.revisions;
+    if (revisions) {
+      document.restoreRevisions(revisions);
+    }
 
     await viewport.draw();
     if (!viewport.lost) {
@@ -685,6 +696,7 @@ export function createPaintRuntime(
           history: probe.history ? document.history() : undefined,
           tools: await viewport.renderer.snapshotTools(),
           controls: { viewport: viewport.intentControls(), selection: selection.intentControls(), stroke: stroke.intentControls() },
+          revisions: { document: document.revision, layer: document.layerRevision },
           deviceLimits: viewport.renderer.deviceLimits
         });
         nextStrokeIdle = 0;
@@ -902,7 +914,7 @@ export function createPaintRuntime(
   }
 
   function reportedFeatures() {
-    return document.features;
+    return Object.fromEntries(modules.features.map(({ id }) => [id, document.features[id]]));
   }
 
   function debugEnabled() {

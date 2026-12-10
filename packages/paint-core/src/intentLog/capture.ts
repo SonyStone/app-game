@@ -3,13 +3,17 @@ import { writePaintFile } from '../paintFile';
 import type { PaintRuntimeCommand } from '../protocol';
 import { canRecordOperation } from '../operations/documentOperations';
 import type { RuntimeClock } from '../runtime/context';
+import { recordedStrokePlan, type StrokeExecutionPlan } from '../runtime/strokeExecutionPlan';
 import type { SavedDocument } from '../storage';
 import {
   createIntentEncoder, intentEngineVersion, maxIntentTapeBytes, type IntentEntry, type PaintIntentTape
 } from './tape';
 
 type Header = PaintIntentTape['header'];
-type CapturedInput = Omit<Extract<IntentEntry, { kind: 'input' }>, 'message'> & { message: PaintRuntimeCommand };
+type CapturedInput = Omit<Extract<IntentEntry, { kind: 'input' }>, 'message' | 'stroke'> & {
+  message: PaintRuntimeCommand;
+  stroke?: ReturnType<typeof recordedStrokePlan>;
+};
 type CapturedEntry = Exclude<IntentEntry, { kind: 'input' }> | CapturedInput;
 
 /** Records one explicit session, starting at a queue watermark after the baseline has been sealed. */
@@ -34,10 +38,16 @@ export function createIntentCapture(clock: RuntimeClock, ingress: Header['ingres
       fence(seq, 'complete');
       inputs.delete(seq);
     },
-    stroke(seq: number, seed: number, lod: number) {
+    stroke(seq: number, plan: StrokeExecutionPlan) {
       const input = inputs.get(seq);
-      if (input?.message.type === 'begin') {
-        input.message = { ...input.message, seed, lod };
+      if (input && !failure) {
+        try {
+          const stroke = recordedStrokePlan(plan);
+          reserve(stroke);
+          input.stroke = stroke;
+        } catch (error) {
+          fail(error);
+        }
       }
     },
     allocateId(id: string) { append(ids, id, 64); },
@@ -66,7 +76,7 @@ export function createIntentCapture(clock: RuntimeClock, ingress: Header['ingres
       reserve(message);
       const input: CapturedInput = { kind: 'input', seq, atUs: atUs(), message: structuredClone(message) };
       body.push(input);
-      if (message.type === 'begin') {
+      if (message.type === 'begin' || message.type === 'replace-stroke') {
         inputs.set(seq, input);
       }
     } catch (error) {
@@ -75,7 +85,7 @@ export function createIntentCapture(clock: RuntimeClock, ingress: Header['ingres
   }
 
   async function seal({
-    snapshot, read, view, tools, history, controls, deviceLimits
+    snapshot, read, view, tools, history, controls, deviceLimits, revisions
   }: {
     snapshot: SavedDocument;
     read: PaintStorage['read'];
@@ -84,6 +94,7 @@ export function createIntentCapture(clock: RuntimeClock, ingress: Header['ingres
     tools: unknown;
     controls: unknown;
     deviceLimits: PaintRenderer['deviceLimits'];
+    revisions: NonNullable<Header['revisions']>;
   }) {
     try {
       // Charge metadata and resource bytes before cloning, hydration or base64 conversion.
@@ -95,7 +106,7 @@ export function createIntentCapture(clock: RuntimeClock, ingress: Header['ingres
       baseline = {
         schema: 'paint-intents', version: 1, engine: intentEngineVersion,
         baseline: await encoder.binary(new Uint8Array(await file.arrayBuffer())),
-        ingress, restored: true, view, deviceLimits,
+        ingress, restored: true, view, deviceLimits, revisions,
         history: await encoder.encode(historyData),
         tools: await encoder.encode(tools),
         controls: await encoder.encode(await hydrate(controls, read)),
@@ -119,7 +130,13 @@ export function createIntentCapture(clock: RuntimeClock, ingress: Header['ingres
 
     const entries: IntentEntry[] = [];
     for (const item of body) {
-      entries.push(item.kind === 'input' ? { ...item, message: await encoder.encode(item.message) } : item);
+      if (item.kind === 'input') {
+        const { message, stroke, ...fence } = item;
+        entries.push({ ...fence, message: await encoder.encode(message),
+          ...(stroke && { stroke: await encodeStrokePlan(stroke, encoder) }) });
+      } else {
+        entries.push(item);
+      }
     }
 
     return {
@@ -203,6 +220,14 @@ export function createIntentCapture(clock: RuntimeClock, ingress: Header['ingres
   function incomplete() {
     return new Error(`Paint intent capture is incomplete. ${failure?.message ?? ''}`, { cause: failure });
   }
+}
+
+/** Uses the tape's binary codec for brush settings, including any embedded structured data. */
+export async function encodeStrokePlan(
+  { seed, brushLod, ...execution }: ReturnType<typeof recordedStrokePlan>,
+  encoder: ReturnType<typeof createIntentEncoder>
+) {
+  return { seed, brushLod, execution: await encoder.encode(execution) };
 }
 
 /** Recording and replay controls never become tape input. */
