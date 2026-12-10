@@ -52,7 +52,10 @@ import { ViewToolLayer } from './ViewToolLayer';
 export function DesktopStudio(props: PaintVariantProps) {
   const [popup, setPopup] = createSignal<OpenPopup>();
   const session = createPaintSession({ panel: () => popupName(popup()) });
-  const { engine, brush, tools: brushTools, camera, colorPicker, presets, operators } = session;
+  const { engine } = session.document;
+  const { current: brush, tools: brushTools, colorPicker, presets } = session.brush;
+  const { camera } = session.canvas;
+  const { operators } = session.commands;
   const workspace = createWorkspace();
   const tools = createDesktopTools(session);
   const [colorTarget, setColorTarget] = createSignal<'color' | 'backgroundColor'>('color');
@@ -62,7 +65,7 @@ export function DesktopStudio(props: PaintVariantProps) {
   let drawingInput!: HTMLInputElement;
   let imageInput!: HTMLInputElement;
 
-  const { recentColors } = session;
+  const { recentColors } = session.brush;
   const context = createPaletteContext(session, props.experimentsHref !== undefined);
   // Before the variant's own key listeners, which run the shortcuts it offers commands beside.
   const typeAhead = createTypeAhead({
@@ -94,7 +97,7 @@ export function DesktopStudio(props: PaintVariantProps) {
         }
 
         if (picking) {
-          session.operators.dispatch('color.armPicker');
+          session.commands.operators.dispatch('color.armPicker');
         }
       };
     },
@@ -119,7 +122,7 @@ export function DesktopStudio(props: PaintVariantProps) {
     },
     experimentsHref: props.experimentsHref
   });
-  session.createShortcuts({
+  session.commands.createShortcuts({
     closePanel() {
       if (!popup()) {
         return false;
@@ -179,23 +182,23 @@ export function DesktopStudio(props: PaintVariantProps) {
               icon="undo"
               label="Undo"
               title="Undo · two-finger tap"
-              disabled={!session.ready() || !engine.state().canUndo}
-              onClick={session.undo}
+              disabled={!session.document.ready() || !engine.state().canUndo}
+              onClick={session.commands.undo}
             />
             <IconButton
               icon="redo"
               label="Redo"
               title="Redo · three-finger tap"
-              disabled={!session.ready() || !engine.state().canRedo}
-              onClick={session.redo}
+              disabled={!session.document.ready() || !engine.state().canRedo}
+              onClick={session.commands.redo}
             />
-            <Show when={session.fullscreen.shown}>
+            <Show when={session.host.fullscreen.shown}>
               <IconButton
-                icon={session.fullscreen.isActive() ? 'fullscreenExit' : 'fullscreen'}
+                icon={session.host.fullscreen.isActive() ? 'fullscreenExit' : 'fullscreen'}
                 label="Full screen"
-                pressed={session.fullscreen.isActive()}
+                pressed={session.host.fullscreen.isActive()}
                 disabled={!document.fullscreenEnabled}
-                onClick={() => void session.fullscreen.props.onClick()}
+                onClick={() => void session.host.fullscreen.props.onClick()}
               />
             </Show>
           </MenuBar>
@@ -224,7 +227,7 @@ export function DesktopStudio(props: PaintVariantProps) {
             <Errored fallback={null}>
               <ToolColumn
                 active={tools.active()}
-                selected={session.selection.selected()}
+                selected={session.canvas.selection.selected()}
                 foreground={brush().color}
                 background={brush().backgroundColor ?? '#ffffff'}
                 editing={colorTarget()}
@@ -233,8 +236,8 @@ export function DesktopStudio(props: PaintVariantProps) {
                   setColorTarget(which);
                   workspace.reveal('color');
                 }}
-                onSwap={() => session.operators.dispatch('color.swap')}
-                onReset={() => session.operators.dispatch('color.reset')}
+                onSwap={() => session.commands.operators.dispatch('color.swap')}
+                onReset={() => session.commands.operators.dispatch('color.reset')}
               />
             </Errored>
           </div>
@@ -245,7 +248,7 @@ export function DesktopStudio(props: PaintVariantProps) {
             <StageOverlays session={session} cursor={!tools.viewMode()} />
             <Show when={tools.viewMode()}>{(mode) => <ViewToolLayer session={session} mode={mode()} />}</Show>
             <Show when={camera.navigation.center()}>
-              <NavigationPuck navigation={camera.navigation} focusTarget={() => session.canvas()!} />
+              <NavigationPuck navigation={camera.navigation} focusTarget={() => session.host.canvas()!} />
             </Show>
           </PaintStage>
           <div class={styles.notices}>
@@ -271,7 +274,7 @@ export function DesktopStudio(props: PaintVariantProps) {
                         background={brush().backgroundColor ?? '#ffffff'}
                         target={colorTarget()}
                         onTarget={setColorTarget}
-                        onChange={(patch) => session.operators.dispatch('brush.update', patch)}
+                        onChange={(patch) => session.commands.operators.dispatch('brush.update', patch)}
                       />
                     )
                   },
@@ -286,8 +289,8 @@ export function DesktopStudio(props: PaintVariantProps) {
                         layers={engine.state().layers}
                         nodes={engine.state().nodes}
                         activeId={engine.state().activeId}
-                        ready={session.ready()}
-                        onAction={(action) => session.operators.dispatch(documentOperations.layer.id, action)}
+                        ready={session.document.ready()}
+                        onAction={(action) => session.commands.operators.dispatch(documentOperations.layer.id, action)}
                       />
                     )
                   }
@@ -332,7 +335,7 @@ export function DesktopStudio(props: PaintVariantProps) {
         type="file"
         accept=".paint,.psd,application/json,image/vnd.adobe.photoshop"
         hidden
-        onChange={(event) => picked(event, (file) => session.operators.dispatch(documentOperations.import.id, { file }))}
+        onChange={(event) => picked(event, (file) => session.commands.operators.dispatch(documentOperations.import.id, { file }))}
       />
       <input
         ref={imageInput}
@@ -346,10 +349,10 @@ export function DesktopStudio(props: PaintVariantProps) {
           open={abrOpen()}
           close={() => setAbrOpen(false)}
           mixing={brush().mixing}
-          onMixingChange={(mixing) => session.operators.dispatch('brush.update', { mixing })}
+          onMixingChange={(mixing) => session.commands.operators.dispatch('brush.update', { mixing })}
           onUseBrush={(asset) => {
-            session.operators.dispatch('mixer.cancelPick');
-            session.operators.dispatch('color.cancelPicker');
+            session.commands.operators.dispatch('mixer.cancelPick');
+            session.commands.operators.dispatch('color.cancelPicker');
             return presets.useBrush(asset);
           }}
         />

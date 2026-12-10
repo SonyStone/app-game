@@ -33,7 +33,7 @@ export function PaintEditor(props: {
   children: JSX.Element;
 }) {
   return (
-    <div ref={props.session.setEditor} class={`${styles.editor} ${props.class ?? ''}`} style={props.style}>
+    <div ref={props.session.host.setEditor} class={`${styles.editor} ${props.class ?? ''}`} style={props.style}>
       {props.children}
       <Show when={props.windows ?? true}>
         <SessionWindows session={props.session} />
@@ -48,18 +48,19 @@ export function PaintEditor(props: {
  */
 export function PaintStage(props: {
   session: PaintSession;
-  /** Variant-specific canvas input; see `PaintSession.canvasInput`. Read once. */
-  input?: Parameters<PaintSession['canvasInput']>[0];
+  /** Variant-specific canvas input; see `PaintSession.canvas.input`. Read once. */
+  input?: Parameters<PaintSession['canvas']['input']>[0];
   class?: string;
   children?: JSX.Element;
 }) {
   const session = untrack(() => props.session);
-  const input = session.canvasInput(untrack(() => props.input));
-  const { engine, mixer, colorPicker, images, tool } = session;
+  const input = session.canvas.input(untrack(() => props.input));
+  const { engine, images } = session.document;
+  const { mixer, colorPicker, tool } = session.brush;
 
   return (
     <main
-      ref={[session.setStage, images.ref]}
+      ref={[session.host.setStage, images.ref]}
       class={`${styles.stage} ${props.class ?? ''}`}
       aria-label="Drawing workspace"
       data-picking={mixer.picking() || colorPicker.armed()}
@@ -68,15 +69,15 @@ export function PaintStage(props: {
       <Show when={engine.session()} keyed>
         {(running) => (
           <PaintCanvas
-            connect={(element) => session.connectCanvas(element, running.mode)}
+            connect={(element) => session.document.connectCanvas(element, running.mode)}
             input={input}
             crosshair={
               tool() === 'lasso' ||
               tool() === 'fill' ||
               tool() === 'gradient' ||
-              (tool() === 'local-undo' && !session.masksWithBrush())
+              (tool() === 'local-undo' && !session.brush.masksWithBrush())
             }
-            ref={session.setCanvas}
+            ref={session.host.setCanvas}
           />
         )}
       </Show>
@@ -88,20 +89,20 @@ export function PaintStage(props: {
 /** Frame outlines and the symmetry axes, drawn on the canvas under every other overlay. */
 export function StageGuides(props: { session: PaintSession }) {
   const toScreen = (point: { x: number; y: number }) =>
-    worldToScreen(point, props.session.camera.camera(), props.session.size());
+    worldToScreen(point, props.session.canvas.camera.camera(), props.session.host.size());
 
   return (
     <>
       <FrameGuides
-        frames={props.session.frames.frames()}
-        activeId={props.session.frames.activeFrame()?.id}
+        frames={props.session.document.frames.frames()}
+        activeId={props.session.document.frames.activeFrame()?.id}
         toScreen={toScreen}
       />
       <SymmetryGuide
-        symmetry={props.session.symmetry.symmetry()}
-        camera={props.session.camera.camera()}
-        size={props.session.size()}
-        active={props.session.supportsSymmetry()}
+        symmetry={props.session.document.symmetry.symmetry()}
+        camera={props.session.canvas.camera.camera()}
+        size={props.session.host.size()}
+        active={props.session.brush.supportsSymmetry()}
       />
     </>
   );
@@ -118,14 +119,16 @@ export function StageOverlays(props: {
   cursor?: boolean;
 }) {
   const session = untrack(() => props.session);
-  const { camera, size, brush, transform, colorPicker, gradient, selection, mixer, quickShape, localUndo } = session;
+  const { camera, transform, selection, localUndo } = session.canvas;
+  const { size } = session.host;
+  const { current: brush, colorPicker, gradient, mixer, quickShape } = session.brush;
   const toScreen = (point: { x: number; y: number }) => worldToScreen(point, camera.camera(), size());
   const toDocument = (point: { x: number; y: number }) => screenToWorld(point, camera.current(), size());
-  const dispatch = (id: string, params?: unknown) => session.operators.dispatch(id, params, { source: 'session' });
+  const dispatch = (id: string, params?: unknown) => session.commands.operators.dispatch(id, params, { source: 'session' });
 
   return (
     <>
-      <Show when={session.brushAdjust.anchor()}>
+      <Show when={session.brush.brushAdjust.anchor()}>
         {(anchor) => (
           <BrushAdjustHud
             anchor={anchor()}
@@ -161,16 +164,16 @@ export function StageOverlays(props: {
       <Show
         when={
           (props.cursor ?? true) &&
-          session.ready() &&
-          session.paintsWithBrush() &&
+          session.document.ready() &&
+          session.brush.paintsWithBrush() &&
           !transform.active() &&
           !colorPicker.preview() &&
-          session.cursor()
+          session.canvas.cursor()
         }
       >
-        {(point) => <BrushCursor point={point()} size={session.cursorSize()} square={session.blockCursor()} />}
+        {(point) => <BrushCursor point={point()} size={session.canvas.cursorSize()} square={session.canvas.blockCursor()} />}
       </Show>
-      <Show when={(props.cursor ?? true) && session.ready() && session.masksWithBrush() && session.cursor()}>
+      <Show when={(props.cursor ?? true) && session.document.ready() && session.brush.masksWithBrush() && session.canvas.cursor()}>
         {(point) => (
           <BrushCursor
             point={point()}
@@ -179,7 +182,7 @@ export function StageOverlays(props: {
           />
         )}
       </Show>
-      <Show when={session.tool() === 'local-undo'}>
+      <Show when={session.brush.tool() === 'local-undo'}>
         <LocalUndoOverlay
           outline={localUndo.shown()?.outline}
           gesture={localUndo.gesture()}
@@ -212,7 +215,10 @@ export function StageOverlays(props: {
  * developer settings.
  */
 export function StageDiagnostics(props: { session: PaintSession }) {
-  const { developer, engine, camera, size, monitor, palm } = untrack(() => props.session);
+  const session = untrack(() => props.session);
+  const { developer, size, monitor, palm } = session.host;
+  const { engine } = session.document;
+  const { camera } = session.canvas;
 
   return (
     <>

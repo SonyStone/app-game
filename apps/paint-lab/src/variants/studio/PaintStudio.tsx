@@ -69,47 +69,28 @@ export function PaintStudio(props: {
   const {
     library,
     tools,
-    brush,
+    current: brush,
     tool,
-    engine,
-    ready,
-    selection,
-    operators,
-    size,
-    camera,
-    symmetry,
     mixer,
     uploads,
     presets,
     colorPicker,
     fill,
     gradient,
-    transform,
-    localUndo,
-    fullscreen,
     colorWheel,
-    viewOptions,
-    drawingFolder,
-    frames,
-    layerFilter,
     recentPresets,
-    live,
-    recorder,
-    developer,
-    palmSettings,
-    penHover,
-    freshTab,
     chooseTool,
     choosePreset,
     usePreset,
-    canUpdateSymmetry,
     canChangeBrush,
     selectionTool,
     paintsWithBrush,
-    supportsSymmetry,
-    blockCursor,
-    boundsCorners
-  } = session;
+    supportsSymmetry
+  } = session.brush;
+  const { engine, ready, symmetry, viewOptions, drawingFolder, frames, layerFilter, live, canUpdateSymmetry } = session.document;
+  const { selection, camera, transform, localUndo, blockCursor, boundsCorners } = session.canvas;
+  const { operators } = session.commands;
+  const { size, fullscreen, recorder, developer, palmSettings, penHover, freshTab } = session.host;
   const radial = createRadialMenu({
     center: camera.navigation.center,
     items: radialItems,
@@ -128,7 +109,7 @@ export function PaintStudio(props: {
   const panelPins = createPanelPins();
   // Panels leave the canvas usable: a contact on it closes an unpinned panel and still draws or navigates.
   createEventListener(
-    session.stage,
+    session.host.stage,
     'pointerdown',
     (event) => {
       const open = panel();
@@ -147,7 +128,7 @@ export function PaintStudio(props: {
   /** The control that opened the current panel or dialog; focus returns to it on close. */
   let launcher: HTMLElement | undefined;
 
-  session.createShortcuts({
+  session.commands.createShortcuts({
     closePanel() {
       if (!panel()) {
         return false;
@@ -214,7 +195,7 @@ export function PaintStudio(props: {
         <StageOverlays session={session} />
         <Show when={camera.navigation.center()}>
           {(center) => (
-            <NavigationPuck navigation={camera.navigation} focusTarget={() => session.canvas()!}>
+            <NavigationPuck navigation={camera.navigation} focusTarget={() => session.host.canvas()!}>
               <RadialMenu
                 center={center()}
                 items={radialItems()}
@@ -234,10 +215,10 @@ export function PaintStudio(props: {
             launcher?.focus();
           }}
           mixing={brush().mixing}
-          onMixingChange={(mixing) => session.operators.dispatch('brush.update', { mixing })}
+          onMixingChange={(mixing) => session.commands.operators.dispatch('brush.update', { mixing })}
           onUseBrush={(asset) => {
-            session.operators.dispatch('mixer.cancelPick');
-            session.operators.dispatch('color.cancelPicker');
+            session.commands.operators.dispatch('mixer.cancelPick');
+            session.commands.operators.dispatch('color.cancelPicker');
             return presets.useBrush(asset);
           }}
         />
@@ -250,9 +231,9 @@ export function PaintStudio(props: {
           fullscreen={fullscreen}
           zoom={camera.camera().zoom}
           angle={camera.camera().angle}
-          onZoomBy={(factor) => session.operators.dispatch('camera.zoomBy', { factor })}
-          onResetZoom={() => session.operators.dispatch('camera.resetZoom')}
-          onResetRotation={() => session.operators.dispatch('camera.resetRotation')}
+          onZoomBy={(factor) => session.commands.operators.dispatch('camera.zoomBy', { factor })}
+          onResetZoom={() => session.commands.operators.dispatch('camera.resetZoom')}
+          onResetRotation={() => session.commands.operators.dispatch('camera.resetRotation')}
         />
         <ToolBar
           tool={tool()}
@@ -262,7 +243,7 @@ export function PaintStudio(props: {
           transforming={transform.active()}
           onTransform={() => void operators.dispatch('transform.toggle')}
           onChooseTool={chooseTool}
-          onToggleMirror={() => session.operators.dispatch('camera.toggleMirror')}
+          onToggleMirror={() => session.commands.operators.dispatch('camera.toggleMirror')}
           onTogglePanel={togglePanel}
         />
         <Show when={selectionTool() && !transform.active()}>
@@ -286,7 +267,7 @@ export function PaintStudio(props: {
             mode={selection.mode()}
             onMode={(mode) => operators.dispatch('selection.setMode', { mode })}
             wand={selection.wand()}
-            onWand={(patch) => session.operators.dispatch('selection.configureWand', patch)}
+            onWand={(patch) => session.commands.operators.dispatch('selection.configureWand', patch)}
             tool={selectionTool()!}
             onTool={chooseTool}
             onFillSelection={() => operators.dispatch('selection.fill')}
@@ -332,8 +313,8 @@ export function PaintStudio(props: {
             size={brush().size}
             max={maxBrushSize(brush())}
             disabled={!paintsWithBrush() || blockCursor() || transform.active() || !canChangeBrush()}
-            onPreview={(size) => session.operators.dispatch('brush.update', { size })}
-            onPick={(size) => session.operators.dispatch('brush.update', { size })}
+            onPreview={(size) => session.commands.operators.dispatch('brush.update', { size })}
+            onPick={(size) => session.commands.operators.dispatch('brush.update', { size })}
           />
           <button
             class={styles.colorLauncher}
@@ -351,12 +332,12 @@ export function PaintStudio(props: {
             aria-pressed={colorPicker.armed() ? 'true' : 'false'}
             onClick={() => {
               if (colorPicker.armed()) {
-                session.operators.dispatch('color.cancelPicker');
+                session.commands.operators.dispatch('color.cancelPicker');
                 return;
               }
 
               closePanel();
-              session.operators.dispatch('color.armPicker');
+              session.commands.operators.dispatch('color.armPicker');
             }}
           >
             <SketchIcon name="picker" size={22} />
@@ -434,55 +415,55 @@ export function PaintStudio(props: {
                     changed={(id) => tools.changes(id) !== undefined}
                     brush={brush()}
                     disabled={!ready() || uploads.busy()}
-                    onChange={(patch) => session.operators.dispatch('brush.update', patch)}
+                    onChange={(patch) => session.commands.operators.dispatch('brush.update', patch)}
                     onSelect={(id) => void choosePreset(id)}
-                    onReset={(id) => session.operators.dispatch('brush.managePreset', { action: 'reset', id })}
-                    onSave={() => session.operators.dispatch('brush.managePreset', { action: 'save' })}
-                    onSaveAs={(name, groups) => session.operators.dispatch('brush.managePreset', { action: 'save-as', name, groups })}
+                    onReset={(id) => session.commands.operators.dispatch('brush.managePreset', { action: 'reset', id })}
+                    onSave={() => session.commands.operators.dispatch('brush.managePreset', { action: 'save' })}
+                    onSaveAs={(name, groups) => session.commands.operators.dispatch('brush.managePreset', { action: 'save-as', name, groups })}
                     onRename={(id, name) => library.update(id, { name })}
-                    onDelete={(id) => session.operators.dispatch('brush.managePreset', { action: 'delete', id })}
+                    onDelete={(id) => session.commands.operators.dispatch('brush.managePreset', { action: 'delete', id })}
                     sharedSize={tools.sharedSize()}
-                    onSharedSizeChange={(shared) => session.operators.dispatch('brush.managePreset', { action: 'shared-size', shared })}
+                    onSharedSizeChange={(shared) => session.commands.operators.dispatch('brush.managePreset', { action: 'shared-size', shared })}
                     onOpenAbr={openAbrViewer}
                     eraser={
                       tool() === 'eraser'
                         ? {
                             mode: tools.eraserMode(),
                             canClear: tools.canClear(),
-                            onModeChange: (mode) => session.operators.dispatch('tool.setEraserMode', { mode })
+                            onModeChange: (mode) => session.commands.operators.dispatch('tool.setEraserMode', { mode })
                           }
                         : undefined
                     }
                   />
-                  <QuickShapeSettings settings={session.quickShape.settings()} onChange={(patch) => session.operators.dispatch('quickShape.configure', patch)} />
+                  <QuickShapeSettings settings={session.brush.quickShape.settings()} onChange={(patch) => session.commands.operators.dispatch('quickShape.configure', patch)} />
                 </Match>
                 <Match when={id === 'fill'}>
-                  <FillPanel settings={fill.settings()} onChange={(patch) => session.operators.dispatch('fill.configure', patch)} />
+                  <FillPanel settings={fill.settings()} onChange={(patch) => session.commands.operators.dispatch('fill.configure', patch)} />
                 </Match>
                 <Match when={id === 'local-undo'}>
                   <LocalUndoPanel
                     settings={localUndo.settings()}
-                    onChange={(patch) => session.operators.dispatch('localUndo.configure', patch)}
+                    onChange={(patch) => session.commands.operators.dispatch('localUndo.configure', patch)}
                     depth={localUndo.depth()}
-                    onDepth={(depth) => session.operators.dispatch('localUndo.setDepth', { depth })}
+                    onDepth={(depth) => session.commands.operators.dispatch('localUndo.setDepth', { depth })}
                     open={localUndo.open()}
                     shown={localUndo.shown()}
-                    onApply={() => void session.operators.dispatch('localUndo.apply')}
-                    onCancel={() => void session.operators.dispatch('localUndo.cancel')}
+                    onApply={() => void session.commands.operators.dispatch('localUndo.apply')}
+                    onCancel={() => void session.commands.operators.dispatch('localUndo.cancel')}
                   />
                 </Match>
                 <Match when={id === 'gradient'}>
                   <GradientPanel
                     settings={gradient.settings()}
                     colors={{ foreground: brush().color, background: brush().backgroundColor ?? '#ffffff' }}
-                    onChange={(patch) => session.operators.dispatch('gradient.configure', patch)}
+                    onChange={(patch) => session.commands.operators.dispatch('gradient.configure', patch)}
                   />
                 </Match>
                 <Match when={id === 'color'}>
                   <ColorPanel
-                    recentColors={session.recentColors}
+                    recentColors={session.brush.recentColors}
                     brush={brush()}
-                    onChange={(patch) => session.operators.dispatch('brush.update', patch)}
+                    onChange={(patch) => session.commands.operators.dispatch('brush.update', patch)}
                     alternatives={{
                       chosen: colorWheel.settings().picker,
                       onChoose: (picker) =>
@@ -514,24 +495,24 @@ export function PaintStudio(props: {
                   <ColorPickerSettings
                     source={colorPicker.settings.source()}
                     size={colorPicker.settings.size()}
-                    onChange={(patch) => session.operators.dispatch('color.configurePicker', patch)}
+                    onChange={(patch) => session.commands.operators.dispatch('color.configurePicker', patch)}
                   />
                   <div class={styles.fileActions}>
                     <button
-                      aria-pressed={session.windows.isOpen('palette') ? 'true' : 'false'}
-                      onClick={() => session.operators.dispatch('window.toggle', { id: 'palette' })}
+                      aria-pressed={session.host.windows.isOpen('palette') ? 'true' : 'false'}
+                      onClick={() => session.commands.operators.dispatch('window.toggle', { id: 'palette' })}
                     >
                       Mixing palette
-                      <span>{session.windows.isOpen('palette') ? 'Close the window' : 'Mix paint in a window'}</span>
+                      <span>{session.host.windows.isOpen('palette') ? 'Close the window' : 'Mix paint in a window'}</span>
                     </button>
                   </div>
                   <Show when={mixer.available()}>
                     <MixerActions
                       disabled={!ready() || engine.commandBusy()}
-                      onLoad={() => void session.operators.dispatch('mixer.command', { action: 'load' })}
-                      onClean={() => void session.operators.dispatch('mixer.command', { action: 'clean' })}
+                      onLoad={() => void session.commands.operators.dispatch('mixer.command', { action: 'load' })}
+                      onClean={() => void session.commands.operators.dispatch('mixer.command', { action: 'clean' })}
                       onPick={() => {
-                        session.operators.dispatch('mixer.pick');
+                        session.commands.operators.dispatch('mixer.pick');
                         closePanel();
                       }}
                     />
@@ -602,7 +583,7 @@ export function PaintStudio(props: {
                       closePanel();
                     }}
                     onResetView={() => {
-                      session.operators.dispatch('camera.reset');
+                      session.commands.operators.dispatch('camera.reset');
                       closePanel();
                     }}
                     onDeveloper={() => {
@@ -617,15 +598,15 @@ export function PaintStudio(props: {
                     }
                     pressureCalibration={
                       <PressureCalibrationButton
-                        calibrated={!!session.pressureCalibration.calibration()}
+                        calibrated={!!session.host.pressureCalibration.calibration()}
                         onOpen={() => {
                           closePanel();
-                          session.operators.dispatch('window.open', { id: 'pressure' });
+                          session.commands.operators.dispatch('window.open', { id: 'pressure' });
                         }}
                       />
                     }
                     viewOptions={
-                      <ViewOptionsControls settings={viewOptions.settings()} onChange={(patch) => session.operators.dispatch('view.configure', patch)} />
+                      <ViewOptionsControls settings={viewOptions.settings()} onChange={(patch) => session.commands.operators.dispatch('view.configure', patch)} />
                     }
                     palmRejection={
                       <PalmRejectionControls
@@ -635,7 +616,7 @@ export function PaintStudio(props: {
                       />
                     }
                     penHover={
-                      session.nativeShell.active ? undefined : (
+                      session.host.nativeShell.active ? undefined : (
                         <FreshTabControls auto={freshTab.auto()} onChange={freshTab.setAuto} />
                       )
                     }
@@ -657,7 +638,7 @@ export function PaintStudio(props: {
               workerEnabled={engine.mode() === 'worker'}
               switching={engine.switching()}
               metrics={engine.metrics()}
-              onWorkerEnabledChange={session.setWorkerEnabled}
+              onWorkerEnabledChange={session.document.setWorkerEnabled}
               onRecordInput={
                 import.meta.env.DEV
                   ? () => {
@@ -716,7 +697,7 @@ export function PaintStudio(props: {
         run: () => operators.dispatch(documentOperations.redo.id)
       },
       ...presets,
-      { id: 'picker', label: 'Pick color from canvas', icon: 'picker', slot: 8, run: () => session.operators.dispatch('color.armPicker') },
+      { id: 'picker', label: 'Pick color from canvas', icon: 'picker', slot: 8, run: () => session.commands.operators.dispatch('color.armPicker') },
       {
         id: 'undo',
         label: 'Undo',

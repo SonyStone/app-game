@@ -28,6 +28,7 @@ import {
   type ExecutionMode
 } from '../engine';
 import { createPaintSession } from './createPaintSession';
+import { describePaintFeatures } from './sessionRecipe';
 
 // The drawing engine assembled with the brush tools, preset uploads, symmetry and shortcuts that must survive its
 // replacement. The session composes these features, so the test lives here.
@@ -73,35 +74,40 @@ it('routes selection and frame events to session features and waits for preset r
     const session = createRoot((stop) => {
       dispose = stop;
       const session = createPaintSession();
-      createEffect(session.engine.mode, (mode) => session.connectCanvas(document.createElement('canvas'), mode));
+      createEffect(session.document.engine.mode, (mode) => session.document.connectCanvas(document.createElement('canvas'), mode));
       return session;
     });
-    session.setEditor(document.body);
+    session.host.setEditor(document.body);
     for (const key of ['send', 'operate', 'runEdit', 'runBrushCommand', 'exportFile']) {
-      expect(session.engine).not.toHaveProperty(key);
+      expect(session.document.engine).not.toHaveProperty(key);
     }
-    expect(session).not.toHaveProperty('edit');
-    expect(session.selection).not.toHaveProperty('action');
-    expect(session.selection).not.toHaveProperty('selectAll');
-    expect(session.transform).not.toHaveProperty('end');
-    expect(session.symmetry).not.toHaveProperty('update');
-    expect(session.drawingFolder).toEqual({ status: expect.any(Function), supported: expect.any(Boolean) });
-    session.developer.setPerformanceMonitor(true);
+    const features = describePaintFeatures();
+    expect(features.map(({ id }) => id).sort()).toEqual(Object.keys(session).sort());
+    for (const { id, provides } of features) {
+      expect([...provides].sort()).toEqual(Object.keys(session[id]).sort());
+    }
+    expect(session.commands).not.toHaveProperty('edit');
+    expect(session.canvas.selection).not.toHaveProperty('action');
+    expect(session.canvas.selection).not.toHaveProperty('selectAll');
+    expect(session.canvas.transform).not.toHaveProperty('end');
+    expect(session.document.symmetry).not.toHaveProperty('update');
+    expect(session.document.drawingFolder).toEqual({ status: expect.any(Function), supported: expect.any(Boolean) });
+    session.host.developer.setPerformanceMonitor(true);
     flush();
     const transport = transports.opened[0]!;
     reply(transport, { type: 'selection', selection: emptySummary, hasClipboard: true });
-    expect(session.selection.hasClipboard()).toBe(true);
+    expect(session.canvas.selection.hasClipboard()).toBe(true);
 
     reply(transport, { type: 'frame', renderMs: 2, queueWaitMs: 5 });
-    expect(session.monitor.samples()).toMatchObject([{ cpuMs: 2, gpuMs: 5 }]);
+    expect(session.host.monitor.samples()).toMatchObject([{ cpuMs: 2, gpuMs: 5 }]);
 
     // Preset restoration waits for the brush library and tool settings to load before enabling edits.
     reply(transport, { type: 'ready' });
-    expect(session.ready()).toBe(false);
-    await session.brushesLoaded;
+    expect(session.document.ready()).toBe(false);
+    await session.brush.loaded;
     await vi.waitFor(() => {
       flush();
-      expect(session.ready()).toBe(true);
+      expect(session.document.ready()).toBe(true);
     });
   } finally {
     dispose?.();

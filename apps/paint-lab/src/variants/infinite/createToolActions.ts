@@ -25,7 +25,9 @@ export function createToolActions(
     settings: () => void;
   }
 ) {
-  const { tools, tool, chooseTool, symmetry, camera, selection, transform } = session;
+  const { tools, tool, chooseTool } = session.brush;
+  const { symmetry } = session.document;
+  const { camera, selection, transform } = session.canvas;
   /** The stroke mode the Lazy guide replaced, restored when it is turned off. */
   let modeBeforeLazy: ReturnType<typeof tools.brush>['stroke']['mode'] = 'studio';
 
@@ -33,10 +35,10 @@ export function createToolActions(
     fill: () => toggleTool('fill'),
     gradient: () => toggleTool('gradient'),
     lazy: toggleLazy,
-    fit: () => session.operators.dispatch('camera.reset'),
-    flip: () => session.operators.dispatch('camera.toggleMirror'),
-    transform: () => session.operators.dispatch('transform.toggle'),
-    'local-undo': () => (tool() === 'local-undo' ? chooseTool(tools.slot()) : session.chooseLocalUndo()),
+    fit: () => session.commands.operators.dispatch('camera.reset'),
+    flip: () => session.commands.operators.dispatch('camera.toggleMirror'),
+    transform: () => session.commands.operators.dispatch('transform.toggle'),
+    'local-undo': () => (tool() === 'local-undo' ? chooseTool(tools.slot()) : session.canvas.chooseLocalUndo()),
     new: options.newDrawing,
     open: options.openDrawing,
     save: options.save,
@@ -99,31 +101,31 @@ export function createToolActions(
       return;
     }
 
-    session.operators.dispatch('selection.setTool', { tool: next });
+    session.commands.operators.dispatch('selection.setTool', { tool: next });
     chooseTool('lasso');
   }
 
   function toggleSymmetry(mode: PaintSymmetry['mode']) {
     const current = symmetry.symmetry();
     if (current.mode === mode) {
-      session.operators.dispatch('symmetry.configure', { ...current, mode: 'off' });
+      session.commands.operators.dispatch('symmetry.configure', { ...current, mode: 'off' });
       return;
     }
 
     // A guide turned on starts at the center of the view.
     const center = current.mode === 'off' ? { x: camera.camera().x, y: camera.camera().y } : {};
-    session.operators.dispatch('symmetry.configure', { ...current, ...center, mode });
+    session.commands.operators.dispatch('symmetry.configure', { ...current, ...center, mode });
   }
 
   function toggleLazy() {
     const stroke = tools.brush().stroke;
     if (stroke.mode === 'stabilizer') {
-      session.operators.dispatch('brush.update', { stroke: { ...stroke, mode: modeBeforeLazy } });
+      session.commands.operators.dispatch('brush.update', { stroke: { ...stroke, mode: modeBeforeLazy } });
       return;
     }
 
     modeBeforeLazy = stroke.mode;
-    session.operators.dispatch('brush.update', { stroke: { ...stroke, mode: 'stabilizer' } });
+    session.commands.operators.dispatch('brush.update', { stroke: { ...stroke, mode: 'stabilizer' } });
   }
 }
 

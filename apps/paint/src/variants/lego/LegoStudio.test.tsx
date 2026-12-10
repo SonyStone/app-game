@@ -15,7 +15,7 @@ import { getBrushSetting } from '../../features/brush-editor';
 import { hexToWheel, hsvToHex } from '../../features/color';
 import type { EngineCommand, EngineHandlers } from '../../features/engine';
 import type { OperatorDispatchEvent } from '../../features/operators';
-import type { PaintSession } from '../../features/session';
+import type { LegacyLegoSession as PaintSession } from '../../features/session';
 import { settingsKeys, settingsStorageName, workspaceBoardKey } from '../../shared/settings/settingsStore';
 import type { LegoServices } from './LegoServices';
 import { LegoStudio } from './LegoStudio';
@@ -112,9 +112,9 @@ vi.mock('../../features/session', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../features/session')>();
   return {
     ...actual,
-    createPaintSession: (...args: Parameters<typeof actual.createPaintSession>) => {
+    createLegacyLegoSession: (...args: Parameters<typeof actual.createLegacyLegoSession>) => {
       wiring.panel = args[0]?.panel;
-      wiring.session = actual.createPaintSession(...args);
+      wiring.session = actual.createLegacyLegoSession(...args);
       return wiring.session;
     }
   };

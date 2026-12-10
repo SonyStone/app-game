@@ -60,7 +60,9 @@ import { formatSize } from '@app-game/paint/shared/numbers';
 export function InfiniteStudio(props: PaintVariantProps) {
   const [popup, setPopup] = createSignal<OpenPopup>();
   const session = createPaintSession({ panel: () => popup()?.id });
-  const { tools, brush, tool, engine, ready, camera, colorPicker, selection, transform, presets, mixer } = session;
+  const { tools, current: brush, tool, colorPicker, presets, mixer } = session.brush;
+  const { engine, ready } = session.document;
+  const { camera, selection, transform } = session.canvas;
 
   const [hidden, setHidden] = createSignal(false);
   const [layersOpen, setLayersOpen] = createStoredSignal('paint.infinite.layers', true);
@@ -77,8 +79,8 @@ export function InfiniteStudio(props: PaintVariantProps) {
     newDrawing,
     openDrawing: () => drawingInput.click(),
     importImage: () => imageInput.click(),
-    save: () => session.operators.dispatch(documentOperations.download.id),
-    settings: () => session.operators.dispatch('window.open', { id: 'pen' })
+    save: () => session.commands.operators.dispatch(documentOperations.download.id),
+    settings: () => session.commands.operators.dispatch('window.open', { id: 'pen' })
   });
   const colorSettings = createInfiniteColorSettings();
   const [colorHistory, setColorHistory] = createStoredSignal<string[]>('paint.infinite.recentColors', []);
@@ -89,7 +91,7 @@ export function InfiniteStudio(props: PaintVariantProps) {
   const [dockArea, setDockArea] = createSignal<HTMLElement>();
   const dockDrag = createDockDrag({ drop: dropOnDock });
 
-  session.createShortcuts({
+  session.commands.createShortcuts({
     closePanel() {
       if (!popup()) {
         return false;
@@ -157,7 +159,7 @@ export function InfiniteStudio(props: PaintVariantProps) {
       return;
     }
 
-    session.operators.dispatch(documentOperations.import.id, { text: blankDrawing() });
+    session.commands.operators.dispatch(documentOperations.import.id, { text: blankDrawing() });
   }
 
   /** A dragged icon lands: on the custom toolbar's area it docks at the slot under the pointer, elsewhere it leaves. */
@@ -198,7 +200,7 @@ export function InfiniteStudio(props: PaintVariantProps) {
 
   const mode = (): ToolbarMode | undefined =>
     transform.active() ? undefined : tool() === 'brush' ? 'brush' : tool() === 'eraser' ? 'eraser' : undefined;
-  const adjustable = () => session.paintsWithBrush() && !transform.active() && session.canChangeBrush();
+  const adjustable = () => session.brush.paintsWithBrush() && !transform.active() && session.brush.canChangeBrush();
   const maxSize = () => maxBrushSize(brush());
 
   const [opacityTarget, setOpacityTarget] = createStoredSignal<OpacityTarget>(
@@ -211,7 +213,7 @@ export function InfiniteStudio(props: PaintVariantProps) {
   };
   const setOpacityValue = (value: number) => {
     const target = opacityTarget();
-    session.operators.dispatch('brush.update',
+    session.commands.operators.dispatch('brush.update',
       target === 'flow' ? { flow: value } : target === 'softness' ? { hardness: 1 - value } : { opacity: value }
     );
   };
@@ -227,7 +229,7 @@ export function InfiniteStudio(props: PaintVariantProps) {
   const setBrightness = (value: number, done: boolean) => {
     brightnessBase ??= currentHsv();
     hsv = { ...brightnessBase, v: value };
-    session.operators.dispatch('brush.update', { color: hsvToHex(hsv) });
+    session.commands.operators.dispatch('brush.update', { color: hsvToHex(hsv) });
     if (done) {
       brightnessBase = undefined;
     }
@@ -235,7 +237,7 @@ export function InfiniteStudio(props: PaintVariantProps) {
 
   /** The eyedropper dragged out of the Color button: client points become the canvas picker's document points. */
   function eyedropper(phase: 'start' | 'move' | 'end' | 'cancel', point: { x: number; y: number }) {
-    const stage = session.stage();
+    const stage = session.host.stage();
     if (!stage || !ready()) {
       return;
     }
@@ -246,7 +248,7 @@ export function InfiniteStudio(props: PaintVariantProps) {
     }
 
     const rect = stage.getBoundingClientRect();
-    const world = screenToWorld({ x: point.x - rect.left, y: point.y - rect.top }, camera.current(), session.size());
+    const world = screenToWorld({ x: point.x - rect.left, y: point.y - rect.top }, camera.current(), session.host.size());
     if (phase === 'start') {
       setPopup(undefined);
       colorPicker.canvasAction.run(world);
@@ -286,11 +288,11 @@ export function InfiniteStudio(props: PaintVariantProps) {
           id: 'transform',
           label: 'Transform',
           icon: 'move',
-          onClose: () => void session.operators.dispatch('transform.cancel'),
+          onClose: () => void session.commands.operators.dispatch('transform.cancel'),
           controls: (
             <>
-              <MiniBarButton label="Cancel" onClick={() => void session.operators.dispatch('transform.cancel')} />
-              <MiniBarButton label="Apply" onClick={() => void session.operators.dispatch('transform.confirm')} />
+              <MiniBarButton label="Cancel" onClick={() => void session.commands.operators.dispatch('transform.cancel')} />
+              <MiniBarButton label="Apply" onClick={() => void session.commands.operators.dispatch('transform.confirm')} />
             </>
           )
         }
@@ -314,12 +316,12 @@ export function InfiniteStudio(props: PaintVariantProps) {
             <MiniBarButton
               label="Add"
               pressed={selection.mode() === 'add'}
-              onClick={() => session.operators.dispatch('selection.setMode', { mode: selection.mode() === 'add' ? 'replace' : 'add' })}
+              onClick={() => session.commands.operators.dispatch('selection.setMode', { mode: selection.mode() === 'add' ? 'replace' : 'add' })}
             />
             <MiniBarButton
               label="Subtract"
               pressed={selection.mode() === 'subtract'}
-              onClick={() => session.operators.dispatch('selection.setMode', { mode: selection.mode() === 'subtract' ? 'replace' : 'subtract' })}
+              onClick={() => session.commands.operators.dispatch('selection.setMode', { mode: selection.mode() === 'subtract' ? 'replace' : 'subtract' })}
             />
           </>
         ) : undefined
@@ -347,7 +349,7 @@ export function InfiniteStudio(props: PaintVariantProps) {
         input={{
           touchGestures: {
             tap(fingers) {
-              session.touchHistory(fingers);
+              session.canvas.touchHistory(fingers);
 
               if (fingers === 4) {
                 setPopup(undefined);
@@ -369,7 +371,7 @@ export function InfiniteStudio(props: PaintVariantProps) {
         <StageGuides session={session} />
         <StageOverlays session={session} />
         <Show when={camera.navigation.center()}>
-          <NavigationPuck navigation={camera.navigation} focusTarget={() => session.canvas()!} />
+          <NavigationPuck navigation={camera.navigation} focusTarget={() => session.host.canvas()!} />
         </Show>
       </PaintStage>
 
@@ -412,15 +414,15 @@ export function InfiniteStudio(props: PaintVariantProps) {
                 onMode={(slot) => {
                   setPopup(undefined);
                   if (slot !== 'blend') {
-                    session.chooseTool(slot);
+                    session.brush.chooseTool(slot);
                   }
                 }}
                 onBrushes={(slot, anchor) => {
-                  void session.library.loadAll();
+                  void session.brush.library.loadAll();
                   togglePopup(slot === 'eraser' ? 'eraser' : 'brushes', anchor);
                 }}
                 sizeFraction={geometricFraction(brush().size, minBrushSize, maxSize())}
-                onSize={(fraction) => session.operators.dispatch('brush.update', { size: geometricValue(fraction, minBrushSize, maxSize()) })}
+                onSize={(fraction) => session.commands.operators.dispatch('brush.update', { size: geometricValue(fraction, minBrushSize, maxSize()) })}
                 onSizeTap={(anchor) => togglePopup('size', anchor)}
                 opacityValue={opacityValue()}
                 opacityLabel={opacityLabels[opacityTarget()]}
@@ -440,7 +442,7 @@ export function InfiniteStudio(props: PaintVariantProps) {
                       colors={colorHistory()}
                       height={toolbarColumnHeight}
                       side={toolbarPosition().x > innerWidth / 2 ? 'left' : 'right'}
-                      onPick={(color) => session.operators.dispatch('brush.update', { color })}
+                      onPick={(color) => session.commands.operators.dispatch('brush.update', { color })}
                     />
                   ) : undefined
                 }
@@ -453,17 +455,17 @@ export function InfiniteStudio(props: PaintVariantProps) {
           </Errored>
 
           <Show when={layersOpen()}>
-            <WantThumbnails want={() => session.layerThumbnails.want(64)} />
+            <WantThumbnails want={() => session.document.layerThumbnails.want(64)} />
             <div class={styles.layers}>
               <LayerPanel
                 layers={engine.state().layers}
                 nodes={engine.state().nodes}
                 activeId={engine.state().activeId}
-                thumbnail={(id) => session.layerThumbnails.thumbnail(id)?.src}
+                thumbnail={(id) => session.document.layerThumbnails.thumbnail(id)?.src}
                 expanded={layersExpanded()}
                 onExpanded={setLayersExpanded}
                 ready={ready()}
-                onAction={(action) => session.operators.dispatch(documentOperations.layer.id, action)}
+                onAction={(action) => session.commands.operators.dispatch(documentOperations.layer.id, action)}
               />
             </div>
           </Show>
@@ -483,14 +485,14 @@ export function InfiniteStudio(props: PaintVariantProps) {
             states={engine.state().historyStates.length}
             current={historyIndex()}
             disabled={!ready()}
-            onUndo={() => session.undo()}
-            onRedo={() => session.redo()}
+            onUndo={() => session.commands.undo()}
+            onRedo={() => session.commands.redo()}
             onStep={(steps) => {
               for (let step = 0; step < Math.abs(steps); step++) {
                 if (steps < 0) {
-                  session.undo();
+                  session.commands.undo();
                 } else {
-                  session.redo();
+                  session.commands.redo();
                 }
               }
             }}
@@ -540,7 +542,7 @@ export function InfiniteStudio(props: PaintVariantProps) {
                       onRun={runEntry}
                       onExport={(format) => {
                         setPopup(undefined);
-                        session.operators.dispatch(documentOperations[format].id);
+                        session.commands.operators.dispatch(documentOperations[format].id);
                       }}
                     />
                   </Match>
@@ -550,25 +552,25 @@ export function InfiniteStudio(props: PaintVariantProps) {
                       onAction={(action) => {
                         setPopup(undefined);
                         if (action === 'invert') {
-                          session.operators.dispatch('selection.invert');
+                          session.commands.operators.dispatch('selection.invert');
                         } else if (action === 'clear') {
-                          session.operators.dispatch('selection.deselect');
+                          session.commands.operators.dispatch('selection.deselect');
                         } else {
-                          session.operators.dispatch('selection.pixels', { action: action });
+                          session.commands.operators.dispatch('selection.pixels', { action: action });
                         }
                       }}
                     />
                   </Match>
                   <Match when={open.id === 'brushes' || open.id === 'eraser'}>
                     <BrushSelector
-                      presets={session.library.presets()}
-                      resources={session.library.resources}
-                      recent={session.recentPresets.recent(12)}
+                      presets={session.brush.library.presets()}
+                      resources={session.brush.library.resources}
+                      recent={session.brush.recentPresets.recent(12)}
                       preset={open.id === 'eraser' && tools.eraserMode() === 'clear' ? '' : tools.preset()}
-                      disabled={!ready() || session.uploads.busy()}
+                      disabled={!ready() || session.brush.uploads.busy()}
                       favorites={favorites.favorites()}
                       onFavorite={favorites.toggle}
-                      onChoose={(id) => void session.choosePreset(id, open.id === 'eraser' ? 'eraser' : 'brush')}
+                      onChoose={(id) => void session.brush.choosePreset(id, open.id === 'eraser' ? 'eraser' : 'brush')}
                       onImport={openAbrViewer}
                     />
                   </Match>
@@ -579,11 +581,11 @@ export function InfiniteStudio(props: PaintVariantProps) {
                       recent={colorHistory()}
                       settings={colorSettings.settings()}
                       onSettings={colorSettings.update}
-                      onInput={(color) => session.operators.dispatch('brush.update', { color })}
-                      onCommit={(color) => session.operators.dispatch('brush.update', { color })}
+                      onInput={(color) => session.commands.operators.dispatch('brush.update', { color })}
+                      onCommit={(color) => session.commands.operators.dispatch('brush.update', { color })}
                       onEyedropper={() => {
                         setPopup(undefined);
-                        session.operators.dispatch('color.armPicker');
+                        session.commands.operators.dispatch('color.armPicker');
                       }}
                     />
                   </Match>
@@ -591,36 +593,36 @@ export function InfiniteStudio(props: PaintVariantProps) {
                     <BrushSizePopup
                       brush={brush()}
                       resources={async () => {
-                        const preset = session.library.find(tools.preset());
+                        const preset = session.brush.library.find(tools.preset());
                         if (!preset) {
                           return [];
                         }
-                        const result = await session.library.resources(preset);
+                        const result = await session.brush.library.resources(preset);
                         if (result.isErr()) {
                           throw result.error;
                         }
                         return result.value;
                       }}
                       disabled={!adjustable()}
-                      onChange={(patch) => session.operators.dispatch('brush.update', patch)}
+                      onChange={(patch) => session.commands.operators.dispatch('brush.update', patch)}
                     />
                   </Match>
                   <Match when={open.id === 'opacity'}>
                     <BrushOpacityPopup
                       brush={brush()}
                       resources={async () => {
-                        const preset = session.library.find(tools.preset());
+                        const preset = session.brush.library.find(tools.preset());
                         if (!preset) {
                           return [];
                         }
-                        const result = await session.library.resources(preset);
+                        const result = await session.brush.library.resources(preset);
                         if (result.isErr()) {
                           throw result.error;
                         }
                         return result.value;
                       }}
                       disabled={!adjustable()}
-                      onChange={(patch) => session.operators.dispatch('brush.update', patch)}
+                      onChange={(patch) => session.commands.operators.dispatch('brush.update', patch)}
                       target={opacityTarget()}
                       onTarget={(target) => setOpacityTarget(target)}
                     />
@@ -647,14 +649,14 @@ export function InfiniteStudio(props: PaintVariantProps) {
         type="file"
         accept=".paint,.psd,application/json,image/vnd.adobe.photoshop"
         hidden
-        onChange={(event) => picked(event, (file) => session.operators.dispatch(documentOperations.import.id, { file }))}
+        onChange={(event) => picked(event, (file) => session.commands.operators.dispatch(documentOperations.import.id, { file }))}
       />
       <input
         ref={imageInput}
         type="file"
         accept="image/*"
         hidden
-        onChange={(event) => picked(event, (file) => session.operators.dispatch('file.placeImage', { file }))}
+        onChange={(event) => picked(event, (file) => session.commands.operators.dispatch('file.placeImage', { file }))}
       />
 
       <Show when={abrMounted()}>
@@ -662,10 +664,10 @@ export function InfiniteStudio(props: PaintVariantProps) {
           open={abrOpen()}
           close={() => setAbrOpen(false)}
           mixing={brush().mixing}
-          onMixingChange={(mixing) => session.operators.dispatch('brush.update', { mixing })}
+          onMixingChange={(mixing) => session.commands.operators.dispatch('brush.update', { mixing })}
           onUseBrush={(asset) => {
-            session.operators.dispatch('mixer.cancelPick');
-            session.operators.dispatch('color.cancelPicker');
+            session.commands.operators.dispatch('mixer.cancelPick');
+            session.commands.operators.dispatch('color.cancelPicker');
             return presets.useBrush(asset);
           }}
         />
@@ -725,7 +727,7 @@ const minBrushSize = 0.5;
 
 /**
  * Asks the engine for layer thumbnails while mounted, as the layer panel shows them; see
- * `session.layerThumbnails.want`.
+ * `session.document.layerThumbnails.want`.
  */
 function WantThumbnails(props: { want: () => () => void }) {
   onSettled(() => untrack(() => props.want()));

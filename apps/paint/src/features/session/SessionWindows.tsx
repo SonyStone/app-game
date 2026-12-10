@@ -10,29 +10,18 @@ import type { PaintSession } from './createPaintSession';
 
 /**
  * The session's floating windows that are open, over the variant's UI: `PaintEditor` shows them in every variant, so
- * a variant only opens them (see `PaintSession.windows`). The mixing palette loads the brush with paint mixed from
+ * a variant only opens them (see `PaintSession.host.windows`). The mixing palette loads the brush with paint mixed from
  * tubes; the Pen window holds palm rejection, what to do when Chrome loses the pen hover (not in the Android shell,
  * which supplies it) and the way to the pen
  * pressure calibration, whose window draws with the current brush; the Local undo window holds that tool's settings,
  * Apply and Cancel, and shows only while the tool is active.
  */
 export function SessionWindows(props: { session: PaintSession }) {
-  const {
-    windows,
-    palmSettings,
-    penHover,
-    freshTab,
-    nativeShell,
-    brush,
-    loadColor,
-    recentColors,
-    pressureCalibration,
-    tools,
-    library,
-    localUndo,
-    operators,
-    tool
-  } = untrack(() => props.session);
+  const session = untrack(() => props.session);
+  const { windows, palmSettings, penHover, freshTab, nativeShell, pressureCalibration } = session.host;
+  const { current: brush, loadColor, recentColors, tools, library, tool } = session.brush;
+  const { localUndo } = session.canvas;
+  const { operators } = session.commands;
 
   return (
     <>

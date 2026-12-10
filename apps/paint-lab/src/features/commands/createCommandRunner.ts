@@ -39,7 +39,10 @@ export function createCommandRunner(options: {
   };
 }) {
   const { session, ui } = options;
-  const { tools, engine, selection, camera, symmetry, mixer, viewOptions, operators } = session;
+  const { tools, mixer } = session.brush;
+  const { engine, symmetry, viewOptions } = session.document;
+  const { selection, camera } = session.canvas;
+  const { operators } = session.commands;
   const dispatch = (id: string, params?: unknown) => operators.dispatch(id, params, { source: 'lab' });
 
   return {
@@ -86,7 +89,7 @@ export function createCommandRunner(options: {
         return selection instanceof Promise ? selection.then(chooseLasso) : chooseLasso(selection);
       }
       case 'transform': {
-        const active = latest(session.transform.active);
+        const active = latest(session.canvas.transform.active);
         return runOperation('transform.toggle', undefined,
           () => done(active ? 'Transform applied' : 'Transform · Enter applies, Escape cancels'), refuse);
       }
@@ -174,7 +177,7 @@ export function createCommandRunner(options: {
           return runOperation('window.open', { id: intent.window }, done, refuse);
         }
 
-        const opening = !session.windows.isOpen('palette');
+        const opening = !session.host.windows.isOpen('palette');
         return runOperation('window.toggle', { id: 'palette' },
           () => done(opening ? 'Mixing palette' : 'Mixing palette closed'), refuse);
       }
@@ -185,7 +188,7 @@ export function createCommandRunner(options: {
           return runOperation('quickShape.configure', { enabled: true, delay: intent.delay }, done, refuse);
         }
 
-        const enabled = intent.enabled ?? !latest(session.quickShape.settings).enabled;
+        const enabled = intent.enabled ?? !latest(session.brush.quickShape.settings).enabled;
         return runOperation('quickShape.configure', { enabled },
           () => done(enabled ? 'QuickShape on · hold the pen at the end of a stroke' : 'QuickShape off'), refuse);
       }
@@ -344,7 +347,7 @@ export function createCommandRunner(options: {
         return runOperation('camera.toggleMirror', undefined, () => done(mirrored ? 'View mirrored' : 'View not mirrored'), refuse);
       }
       case 'fullscreen':
-        if (!session.fullscreen.shown) {
+        if (!session.host.fullscreen.shown) {
           return refuse('Paint always runs full screen in the app.');
         }
 
@@ -353,7 +356,7 @@ export function createCommandRunner(options: {
         }
 
         return runOperation('view.toggleFullscreen', undefined,
-          () => done(latest(session.fullscreen.isActive) ? 'Full screen off' : 'Full screen'), refuse);
+          () => done(latest(session.host.fullscreen.isActive) ? 'Full screen off' : 'Full screen'), refuse);
       case 'pixel-grid': {
         const pixelGrid = !viewOptions.settings().pixelGrid;
         return runOperation('view.configure', { pixelGrid }, () => done(pixelGrid ? 'Pixel grid on' : 'Pixel grid off'), refuse);
@@ -370,12 +373,12 @@ export function createCommandRunner(options: {
     const current = latest(symmetry.symmetry);
     // A guide turned on starts at the center of the view.
     const center = current.mode === 'off' ? { x: camera.current().x, y: camera.current().y } : {};
-    if (!session.canUpdateSymmetry()) {
+    if (!session.document.canUpdateSymmetry()) {
       return refuse('Symmetry can change once the drawing is ready.');
     }
 
     return runOperation('symmetry.configure', { ...current, ...center, mode, ...(segments === undefined ? {} : { segments }) },
-      () => mode !== 'off' && !latest(session.supportsSymmetry)
+      () => mode !== 'off' && !latest(session.brush.supportsSymmetry)
         ? done(`${describeIntent({ type: 'symmetry', mode, segments }, options.context())} · not for this brush`)
         : done(), refuse);
   }
@@ -423,7 +426,8 @@ export function createCommandRunner(options: {
  * page to return to. Must be created within a Solid owner.
  */
 export function createPaletteContext(session: PaintSession, playground: boolean) {
-  const { engine, library, mixer } = session;
+  const { engine } = session.document;
+  const { library, mixer } = session.brush;
   return createMemo((): PaletteContext => {
     const { layers, activeId } = engine.state();
     return {

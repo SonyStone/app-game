@@ -1,0 +1,15 @@
+import { createPaintSession, type PaintSessionOptions } from './createPaintSession';
+
+/** LEGO's flat session projection. Temporary, removed by Phase 3 lane 2. */
+export function createLegacyLegoSession(options?: PaintSessionOptions) {
+  const session = createPaintSession(options);
+  const { current: brush, loaded: brushesLoaded, settings: brushSettings, ...brushTools } = session.brush;
+  const { input: canvasInput, ...canvasTools } = session.canvas;
+  return {
+    session, ...session.host, ...session.document, ...brushTools, ...canvasTools, ...session.commands,
+    brush, brushesLoaded, brushSettings, canvasInput
+  };
+}
+
+/** Session shape consumed by LEGO until its parts migrate to the subsystems. */
+export type LegacyLegoSession = ReturnType<typeof createLegacyLegoSession>;

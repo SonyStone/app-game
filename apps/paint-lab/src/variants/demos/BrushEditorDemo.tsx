@@ -39,14 +39,16 @@ import { createDemoStart } from './createDemoStart';
  */
 export function BrushEditorDemo(props: PaintVariantProps) {
   const session = createPaintSession({ storageName: 'paint-demo-brush-editor' });
-  const { camera, engine, ready, tools, brush, library, uploads, presets, colorPicker } = session;
+  const { camera } = session.canvas;
+  const { engine, ready } = session.document;
+  const { tools, current: brush, library, uploads, presets, colorPicker } = session.brush;
   createDemoStart(session, {});
   void addGrainSample(library).catch((cause) => {
-    session.setError(brushError('invalid-preset', 'Could not load the grain sample: ' + String(cause), cause));
+    session.host.setError(brushError('invalid-preset', 'Could not load the grain sample: ' + String(cause), cause));
   });
   const [studioOpen, setStudioOpen] = createSignal(false);
   // Escape and the Android back gesture close the studio, keeping its changes.
-  session.createShortcuts({
+  session.commands.createShortcuts({
     closePanel() {
       if (studioOpen()) {
         setStudioOpen(false);
@@ -63,7 +65,8 @@ export function BrushEditorDemo(props: PaintVariantProps) {
   });
   // The preset's id alone: the tool state it is read from changes with every edit, which must keep the baseline.
   const preset = createMemo(() => tools.preset());
-  const editor = session.brushSettings;
+  const editor = session.brush.settings;
+  const studioSession = { tools, brush, library, pressureCalibration: session.host.pressureCalibration, penPressure: session.host.penPressure };
   const { view, editError, update: updateEditor } = editor;
   // What Cancel changes returns to: the brush when the panel opens and whenever another preset is chosen.
   const baseline = createMemo(() => {
@@ -94,7 +97,7 @@ export function BrushEditorDemo(props: PaintVariantProps) {
         <StageGuides session={session} />
         <StageOverlays session={session} />
         <Show when={camera.navigation.center()}>
-          <NavigationPuck navigation={camera.navigation} focusTarget={() => session.canvas()!} />
+          <NavigationPuck navigation={camera.navigation} focusTarget={() => session.host.canvas()!} />
         </Show>
       </PaintStage>
       <div ref={setControls} class={styles.ui}>
@@ -107,10 +110,10 @@ export function BrushEditorDemo(props: PaintVariantProps) {
               </a>
             )}
           </Show>
-          <button aria-label="Undo" disabled={!engine.state().canUndo || !ready()} onClick={session.undo}>
+          <button aria-label="Undo" disabled={!engine.state().canUndo || !ready()} onClick={session.commands.undo}>
             <SketchIcon name="undo" size={18} />
           </button>
-          <button aria-label="Redo" disabled={!engine.state().canRedo || !ready()} onClick={session.redo}>
+          <button aria-label="Redo" disabled={!engine.state().canRedo || !ready()} onClick={session.commands.redo}>
             <SketchIcon name="redo" size={18} />
           </button>
           <button
@@ -146,22 +149,22 @@ export function BrushEditorDemo(props: PaintVariantProps) {
               changed={(id) => tools.changes(id) !== undefined}
               brush={brush()}
               disabled={!ready() || uploads.busy()}
-              onChange={(patch) => session.operators.dispatch('brush.update', patch)}
-              onSelect={(id) => void session.choosePreset(id)}
-              onReset={(id) => session.operators.dispatch('brush.managePreset', { action: 'reset', id })}
-              onSave={() => session.operators.dispatch('brush.managePreset', { action: 'save' })}
-              onSaveAs={(name, groups) => session.operators.dispatch('brush.managePreset', { action: 'save-as', name, groups })}
+              onChange={(patch) => session.commands.operators.dispatch('brush.update', patch)}
+              onSelect={(id) => void session.brush.choosePreset(id)}
+              onReset={(id) => session.commands.operators.dispatch('brush.managePreset', { action: 'reset', id })}
+              onSave={() => session.commands.operators.dispatch('brush.managePreset', { action: 'save' })}
+              onSaveAs={(name, groups) => session.commands.operators.dispatch('brush.managePreset', { action: 'save-as', name, groups })}
               onRename={(id, name) => library.update(id, { name })}
-              onDelete={(id) => session.operators.dispatch('brush.managePreset', { action: 'delete', id })}
+              onDelete={(id) => session.commands.operators.dispatch('brush.managePreset', { action: 'delete', id })}
               sharedSize={tools.sharedSize()}
-              onSharedSizeChange={(shared) => session.operators.dispatch('brush.managePreset', { action: 'shared-size', shared })}
+              onSharedSizeChange={(shared) => session.commands.operators.dispatch('brush.managePreset', { action: 'shared-size', shared })}
               onOpenAbr={() => {
                 setAbrMounted(true);
                 setAbrOpen(true);
               }}
               eraser={
                 tools.tool() === 'eraser'
-                  ? { mode: tools.eraserMode(), canClear: tools.canClear(), onModeChange: (mode) => session.operators.dispatch('tool.setEraserMode', { mode }) }
+                  ? { mode: tools.eraserMode(), canClear: tools.canClear(), onModeChange: (mode) => session.commands.operators.dispatch('tool.setEraserMode', { mode }) }
                   : undefined
               }
             />
@@ -200,7 +203,7 @@ export function BrushEditorDemo(props: PaintVariantProps) {
                   name={library.find(preset())?.name}
                   onChange={(text) => void updateEditor(text)}
                   onDone={() => setOpen(false)}
-                  preview={<SessionStrokePreview session={session} editor={editor} height={84} />}
+                  preview={<SessionStrokePreview session={studioSession} editor={editor} height={84} />}
                 />
               )}
             </Show>
@@ -208,17 +211,17 @@ export function BrushEditorDemo(props: PaintVariantProps) {
         </aside>
       </Show>
       <Show when={studioOpen()}>
-        <BrushStudioDialog ref={setStudio} session={session} editor={editor} onClose={() => setStudioOpen(false)} />
+        <BrushStudioDialog ref={setStudio} session={studioSession} editor={editor} onClose={() => setStudioOpen(false)} />
       </Show>
       <Show when={abrMounted()}>
         <AbrViewerDialog
           open={abrOpen()}
           close={() => setAbrOpen(false)}
           mixing={brush().mixing}
-          onMixingChange={(mixing) => session.operators.dispatch('brush.update', { mixing })}
+          onMixingChange={(mixing) => session.commands.operators.dispatch('brush.update', { mixing })}
           onUseBrush={(asset) => {
-            session.operators.dispatch('mixer.cancelPick');
-            session.operators.dispatch('color.cancelPicker');
+            session.commands.operators.dispatch('mixer.cancelPick');
+            session.commands.operators.dispatch('color.cancelPicker');
             return presets.useBrush(asset);
           }}
         />

@@ -76,11 +76,12 @@ const toolNames = {
  */
 function BrushOptions(props: { session: PaintSession; onPresets: (anchor: HTMLElement) => void }) {
   const { session } = props;
-  const { brush, tools, library, mixer, engine, quickShape } = session;
-  const update = (patch: Partial<ReturnType<typeof tools.brush>>) => session.operators.dispatch('brush.update', patch);
+  const { current: brush, tools, library, mixer, quickShape } = session.brush;
+  const { engine } = session.document;
+  const update = (patch: Partial<ReturnType<typeof tools.brush>>) => session.commands.operators.dispatch('brush.update', patch);
   const round = () => brush().engine === undefined;
   const pressureShown = () => brush().engine?.id !== 'abr';
-  const disabled = () => !session.ready();
+  const disabled = () => !session.document.ready();
   const presetName = () => library.find(tools.preset())?.name ?? 'Brush';
   const stroke = () => brush().stroke;
   const smoothing = (patch: Partial<StrokeSettings>) =>
@@ -100,7 +101,7 @@ function BrushOptions(props: { session: PaintSession; onPresets: (anchor: HTMLEl
       >
         <span
           class={styles.presetDot}
-          style={{ background: session.tool() === 'eraser' ? 'var(--ink)' : brush().color }}
+          style={{ background: session.brush.tool() === 'eraser' ? 'var(--ink)' : brush().color }}
         />
         <span class={styles.presetName}>{presetName()}</span>
         <SketchIcon name="down" size={12} />
@@ -114,7 +115,7 @@ function BrushOptions(props: { session: PaintSession; onPresets: (anchor: HTMLEl
         step={brush().size < 10 ? 0.5 : 1}
         scale="log"
         unit="px"
-        disabled={disabled() || session.blockCursor()}
+        disabled={disabled() || session.canvas.blockCursor()}
         onInput={(size) => update({ size })}
         onChange={(size) => update({ size })}
       />
@@ -215,7 +216,7 @@ function BrushOptions(props: { session: PaintSession; onPresets: (anchor: HTMLEl
         label="QuickShape"
         title="Hold the pen still at the end of a stroke to make it a line, arc, ellipse or polygon; for every brush"
         on={quickShape.settings().enabled}
-        onToggle={() => props.session.operators.dispatch('quickShape.configure', { enabled: !quickShape.settings().enabled })}
+        onToggle={() => props.session.commands.operators.dispatch('quickShape.configure', { enabled: !quickShape.settings().enabled })}
       />
       <ScrubField
         caption="Hold"
@@ -227,32 +228,32 @@ function BrushOptions(props: { session: PaintSession; onPresets: (anchor: HTMLEl
         unit="ms"
         width={64}
         disabled={!quickShape.settings().enabled}
-        onChange={(delay) => props.session.operators.dispatch('quickShape.configure', { delay })}
+        onChange={(delay) => props.session.commands.operators.dispatch('quickShape.configure', { delay })}
       />
-      <Show when={session.tool() === 'eraser'}>
+      <Show when={session.brush.tool() === 'eraser'}>
         <Divider />
         <Toggle
           label="Erase with brush"
           title="The eraser erases with the brush's tip instead of its own preset"
           on={tools.eraserMode() === 'clear' && tools.canClear()}
           disabled={!tools.canClear()}
-          onToggle={() => props.session.operators.dispatch('tool.setEraserMode', { mode: tools.eraserMode() === 'clear' ? 'preset' : 'clear' })}
+          onToggle={() => props.session.commands.operators.dispatch('tool.setEraserMode', { mode: tools.eraserMode() === 'clear' ? 'preset' : 'clear' })}
         />
       </Show>
-      <Show when={session.tool() === 'brush' && mixer.available()}>
+      <Show when={session.brush.tool() === 'brush' && mixer.available()}>
         <Divider />
         <Group label="Mixer Brush" caption="Mixer">
           <TextButton
             label="Load"
             title="Load the brush with the foreground color"
             disabled={disabled() || engine.commandBusy()}
-            onClick={() => void props.session.operators.dispatch('mixer.command', { action: 'load' })}
+            onClick={() => void props.session.commands.operators.dispatch('mixer.command', { action: 'load' })}
           />
           <TextButton
             label="Clean"
             title="Clean the brush"
             disabled={disabled() || engine.commandBusy()}
-            onClick={() => void props.session.operators.dispatch('mixer.command', { action: 'clean' })}
+            onClick={() => void props.session.commands.operators.dispatch('mixer.command', { action: 'clean' })}
           />
         </Group>
       </Show>
@@ -270,8 +271,8 @@ const smoothingModes: readonly { value: StrokeSettings['mode']; label: string }[
 
 /** The selection: its tool and how it combines, the wand's settings, and the selection commands. */
 function SelectionOptions(props: { session: PaintSession; onFeather: () => void }) {
-  const { selection } = props.session;
-  const idle = () => props.session.ready() && !selection.busy() && !selection.drawing();
+  const { selection } = props.session.canvas;
+  const idle = () => props.session.document.ready() && !selection.busy() && !selection.drawing();
   const selected = () => selection.selected() && idle();
 
   return (
@@ -287,7 +288,7 @@ function SelectionOptions(props: { session: PaintSession; onFeather: () => void 
           { value: 'wand', label: 'Magic wand (W)', icon: 'magicWand' }
         ]}
         disabled={selection.drawing()}
-        onChange={(tool) => props.session.operators.dispatch('selection.setTool', { tool })}
+        onChange={(tool) => props.session.commands.operators.dispatch('selection.setTool', { tool })}
       />
       <Segmented
         label="Combine"
@@ -298,7 +299,7 @@ function SelectionOptions(props: { session: PaintSession; onFeather: () => void 
           { value: 'subtract', label: 'Subtract from the selection (Alt)', icon: 'selectSubtract' },
           { value: 'intersect', label: 'Intersect with the selection (Shift+Alt)', icon: 'selectIntersect' }
         ]}
-        onChange={(mode) => props.session.operators.dispatch('selection.setMode', { mode })}
+        onChange={(mode) => props.session.commands.operators.dispatch('selection.setMode', { mode })}
       />
       <Show when={selection.tool() === 'wand'}>
         <Divider />
@@ -309,19 +310,19 @@ function SelectionOptions(props: { session: PaintSession; onFeather: () => void 
           min={0}
           max={255}
           width={54}
-          onChange={(tolerance) => props.session.operators.dispatch('selection.configureWand', { tolerance })}
+          onChange={(tolerance) => props.session.commands.operators.dispatch('selection.configureWand', { tolerance })}
         />
         <Toggle
           label="Contiguous"
           title="Select only connected pixels"
           on={selection.wand().contiguous}
-          onToggle={() => props.session.operators.dispatch('selection.configureWand', { contiguous: !selection.wand().contiguous })}
+          onToggle={() => props.session.commands.operators.dispatch('selection.configureWand', { contiguous: !selection.wand().contiguous })}
         />
         <Toggle
           label="Anti-alias"
           title="Smooth the selection's edges"
           on={selection.wand().antialias}
-          onToggle={() => props.session.operators.dispatch('selection.configureWand', { antialias: !selection.wand().antialias })}
+          onToggle={() => props.session.commands.operators.dispatch('selection.configureWand', { antialias: !selection.wand().antialias })}
         />
         <Choice
           label="Sample"
@@ -330,21 +331,21 @@ function SelectionOptions(props: { session: PaintSession; onFeather: () => void 
             { value: 'layer', label: 'Current layer' },
             { value: 'all', label: 'All layers' }
           ]}
-          onChange={(source) => props.session.operators.dispatch('selection.configureWand', { source })}
+          onChange={(source) => props.session.commands.operators.dispatch('selection.configureWand', { source })}
         />
       </Show>
       <Divider />
-      <TextButton label="Select all" disabled={!idle()} onClick={() => void props.session.operators.dispatch('selection.selectAll')} />
-      <TextButton label="Inverse" disabled={!selected()} onClick={() => props.session.operators.dispatch('selection.invert')} />
+      <TextButton label="Select all" disabled={!idle()} onClick={() => void props.session.commands.operators.dispatch('selection.selectAll')} />
+      <TextButton label="Inverse" disabled={!selected()} onClick={() => props.session.commands.operators.dispatch('selection.invert')} />
       <span data-feather-anchor>
         <TextButton label="Feather…" disabled={!selected()} onClick={props.onFeather} />
       </span>
-      <TextButton label="Deselect" disabled={!selected()} onClick={() => props.session.operators.dispatch('selection.deselect')} />
+      <TextButton label="Deselect" disabled={!selected()} onClick={() => props.session.commands.operators.dispatch('selection.deselect')} />
       <TextButton
         label="Fill"
         title="Fill the selection with the foreground color"
         disabled={!selected()}
-        onClick={() => void props.session.operators.dispatch('selection.fill')}
+        onClick={() => void props.session.commands.operators.dispatch('selection.fill')}
       />
     </>
   );
@@ -352,7 +353,7 @@ function SelectionOptions(props: { session: PaintSession; onFeather: () => void 
 
 /** The fill: tolerance, growth, gap closing, opacity, what it samples and anti-aliasing. */
 function FillOptions(props: { session: PaintSession }) {
-  const { fill } = props.session;
+  const { fill } = props.session.brush;
   const settings = () => fill.settings();
 
   return (
@@ -364,7 +365,7 @@ function FillOptions(props: { session: PaintSession }) {
         min={0}
         max={255}
         width={54}
-        onChange={(tolerance) => props.session.operators.dispatch('fill.configure', { tolerance })}
+        onChange={(tolerance) => props.session.commands.operators.dispatch('fill.configure', { tolerance })}
       />
       <ScrubField
         caption="Expand"
@@ -374,7 +375,7 @@ function FillOptions(props: { session: PaintSession }) {
         max={32}
         unit="px"
         width={56}
-        onChange={(expand) => props.session.operators.dispatch('fill.configure', { expand })}
+        onChange={(expand) => props.session.commands.operators.dispatch('fill.configure', { expand })}
       />
       <ScrubField
         caption="Close gaps"
@@ -384,7 +385,7 @@ function FillOptions(props: { session: PaintSession }) {
         max={16}
         unit="px"
         width={56}
-        onChange={(gap) => props.session.operators.dispatch('fill.configure', { gap })}
+        onChange={(gap) => props.session.commands.operators.dispatch('fill.configure', { gap })}
       />
       <ScrubField
         caption="Opacity"
@@ -394,13 +395,13 @@ function FillOptions(props: { session: PaintSession }) {
         max={100}
         unit="%"
         width={58}
-        onChange={(opacity) => props.session.operators.dispatch('fill.configure', { opacity: opacity / 100 })}
+        onChange={(opacity) => props.session.commands.operators.dispatch('fill.configure', { opacity: opacity / 100 })}
       />
       <Toggle
         label="Anti-alias"
         title="Smooth the fill's edges"
         on={settings().antialias}
-        onToggle={() => props.session.operators.dispatch('fill.configure', { antialias: !settings().antialias })}
+        onToggle={() => props.session.commands.operators.dispatch('fill.configure', { antialias: !settings().antialias })}
       />
       <Choice
         label="Sample"
@@ -409,7 +410,7 @@ function FillOptions(props: { session: PaintSession }) {
           { value: 'layer', label: 'Current layer' },
           { value: 'all', label: 'All layers' }
         ]}
-        onChange={(source) => props.session.operators.dispatch('fill.configure', { source })}
+        onChange={(source) => props.session.commands.operators.dispatch('fill.configure', { source })}
       />
       <span class={styles.note}>Fills inside the selection</span>
     </>
@@ -418,7 +419,7 @@ function FillOptions(props: { session: PaintSession }) {
 
 /** The gradient: its colors, shape, repeat and opacity. */
 function GradientOptions(props: { session: PaintSession }) {
-  const { gradient } = props.session;
+  const { gradient } = props.session.brush;
   const settings = () => gradient.settings();
   const colors = () => presetOf(settings());
 
@@ -434,7 +435,7 @@ function GradientOptions(props: { session: PaintSession }) {
         ]}
         onChange={(preset) => {
           if (preset !== 'custom') {
-            props.session.operators.dispatch('gradient.configure', { stops: [...gradientPresets[preset]] });
+            props.session.commands.operators.dispatch('gradient.configure', { stops: [...gradientPresets[preset]] });
           }
         }}
       />
@@ -442,13 +443,13 @@ function GradientOptions(props: { session: PaintSession }) {
         label="Shape"
         value={settings().kind}
         options={gradientKinds.map((kind) => ({ value: kind, label: kindLabels[kind] }))}
-        onChange={(kind) => props.session.operators.dispatch('gradient.configure', { kind })}
+        onChange={(kind) => props.session.commands.operators.dispatch('gradient.configure', { kind })}
       />
       <Choice
         label="Past the end"
         value={settings().repeat}
         options={gradientRepeats.map((repeat) => ({ value: repeat, label: repeatLabels[repeat] }))}
-        onChange={(repeat) => props.session.operators.dispatch('gradient.configure', { repeat })}
+        onChange={(repeat) => props.session.commands.operators.dispatch('gradient.configure', { repeat })}
       />
       <ScrubField
         caption="Opacity"
@@ -458,7 +459,7 @@ function GradientOptions(props: { session: PaintSession }) {
         max={100}
         unit="%"
         width={58}
-        onChange={(opacity) => props.session.operators.dispatch('gradient.configure', { opacity: opacity / 100 })}
+        onChange={(opacity) => props.session.commands.operators.dispatch('gradient.configure', { opacity: opacity / 100 })}
       />
       <span class={styles.note}>Drag inside the selection</span>
     </>
@@ -497,7 +498,7 @@ function presetOf(settings: GradientSettings): keyof typeof gradientPresets | 'c
 
 /** The transform in progress: apply or cancel it, its settings, flips, quarter turns, distort and warp. */
 function TransformOptions(props: { session: PaintSession }) {
-  const { transform } = props.session;
+  const { transform } = props.session.canvas;
   const settings = () => transform.settings();
   const box = () => transform.box();
 
@@ -507,7 +508,7 @@ function TransformOptions(props: { session: PaintSession }) {
         label="Proportional"
         title="Corner handles keep the proportions; Shift does the opposite"
         on={settings().proportional}
-        onToggle={() => props.session.operators.dispatch('transform.editPreview', { action: 'settings', patch: { proportional: !settings().proportional } })}
+        onToggle={() => props.session.commands.operators.dispatch('transform.editPreview', { action: 'settings', patch: { proportional: !settings().proportional } })}
       />
       <Choice
         label="Interpolation"
@@ -516,55 +517,56 @@ function TransformOptions(props: { session: PaintSession }) {
           { value: 'smooth', label: 'Smooth' },
           { value: 'pixels', label: 'Pixels (nearest)' }
         ]}
-        onChange={(interpolation) => props.session.operators.dispatch('transform.editPreview', { action: 'settings', patch: { interpolation } })}
+        onChange={(interpolation) => props.session.commands.operators.dispatch('transform.editPreview', { action: 'settings', patch: { interpolation } })}
       />
       <Divider />
-      <IconButton icon="mirror" label="Flip horizontally" onClick={() => props.session.operators.dispatch('transform.editPreview', { action: 'flip', axis: 'x' })} />
-      <IconButton icon="flipVertical" label="Flip vertically" onClick={() => props.session.operators.dispatch('transform.editPreview', { action: 'flip', axis: 'y' })} />
-      <IconButton icon="rotate" label="Rotate 90° clockwise" onClick={() => props.session.operators.dispatch('transform.editPreview', { action: 'rotate' })} />
+      <IconButton icon="mirror" label="Flip horizontally" onClick={() => props.session.commands.operators.dispatch('transform.editPreview', { action: 'flip', axis: 'x' })} />
+      <IconButton icon="flipVertical" label="Flip vertically" onClick={() => props.session.commands.operators.dispatch('transform.editPreview', { action: 'flip', axis: 'y' })} />
+      <IconButton icon="rotate" label="Rotate 90° clockwise" onClick={() => props.session.commands.operators.dispatch('transform.editPreview', { action: 'rotate' })} />
       <Toggle
         label="Distort"
         title="Move the corners freely"
         on={box().corners !== undefined && box().warp === undefined}
-        onToggle={() => props.session.operators.dispatch('transform.editPreview', { action: 'distort', on: box().corners === undefined })}
+        onToggle={() => props.session.commands.operators.dispatch('transform.editPreview', { action: 'distort', on: box().corners === undefined })}
       />
       <Toggle
         label="Warp"
         title="Bend the pixels with a grid"
         on={box().warp !== undefined}
-        onToggle={() => props.session.operators.dispatch('transform.editPreview', { action: 'warp', on: box().warp === undefined })}
+        onToggle={() => props.session.commands.operators.dispatch('transform.editPreview', { action: 'warp', on: box().warp === undefined })}
       />
-      <TextButton label="Reset" title="Back to the original placement" onClick={() => props.session.operators.dispatch('transform.reset')} />
+      <TextButton label="Reset" title="Back to the original placement" onClick={() => props.session.commands.operators.dispatch('transform.reset')} />
       <Divider />
-      <TextButton label="Cancel" title="Cancel the transform (Esc)" onClick={() => void props.session.operators.dispatch('transform.cancel')} />
-      <TextButton label="Apply" title="Apply the transform (Enter)" onClick={() => void props.session.operators.dispatch('transform.confirm')} />
+      <TextButton label="Cancel" title="Cancel the transform (Esc)" onClick={() => void props.session.commands.operators.dispatch('transform.cancel')} />
+      <TextButton label="Apply" title="Apply the transform (Enter)" onClick={() => void props.session.commands.operators.dispatch('transform.confirm')} />
     </>
   );
 }
 
 /** The local undo: its settings window, which holds the mode, steps back and mask brush, and Cancel and Apply. */
 function LocalUndoOptions(props: { session: PaintSession }) {
-  const { localUndo, windows } = props.session;
+  const { localUndo } = props.session.canvas;
+  const { windows } = props.session.host;
 
   return (
     <>
       <TextButton
         label="Settings…"
         title="How to mark the area, how far back and the mask brush"
-        onClick={() => props.session.operators.dispatch('window.open', { id: 'local-undo' })}
+        onClick={() => props.session.commands.operators.dispatch('window.open', { id: 'local-undo' })}
       />
       <Divider />
       <TextButton
         label="Cancel"
         title="Cancel the local undo (Esc)"
         disabled={!localUndo.open()}
-        onClick={() => void props.session.operators.dispatch('localUndo.cancel')}
+        onClick={() => void props.session.commands.operators.dispatch('localUndo.cancel')}
       />
       <TextButton
         label="Apply"
         title="Apply the local undo (Enter)"
         disabled={!localUndo.open()}
-        onClick={() => void props.session.operators.dispatch('localUndo.apply')}
+        onClick={() => void props.session.commands.operators.dispatch('localUndo.apply')}
       />
     </>
   );
@@ -572,7 +574,7 @@ function LocalUndoOptions(props: { session: PaintSession }) {
 
 /** The eyedropper: what it samples and how many pixels it averages. */
 function PickerOptions(props: { session: PaintSession }) {
-  const { colorPicker } = props.session;
+  const { colorPicker } = props.session.brush;
   const settings = colorPicker.settings;
 
   return (
@@ -584,7 +586,7 @@ function PickerOptions(props: { session: PaintSession }) {
           { value: 'view', label: 'All layers' },
           { value: 'layer', label: 'Current layer' }
         ]}
-        onChange={(source) => props.session.operators.dispatch('color.configurePicker', { source })}
+        onChange={(source) => props.session.commands.operators.dispatch('color.configurePicker', { source })}
       />
       <Segmented
         label="Sample size"
@@ -594,7 +596,7 @@ function PickerOptions(props: { session: PaintSession }) {
           { value: '3', label: '3 by 3 average', text: '3×3' },
           { value: '5', label: '5 by 5 average', text: '5×5' }
         ]}
-        onChange={(size) => props.session.operators.dispatch('color.configurePicker', { size: Number(size) })}
+        onChange={(size) => props.session.commands.operators.dispatch('color.configurePicker', { size: Number(size) })}
       />
       <span class={styles.note}>Picks once, then returns to the tool · Alt picks while painting</span>
     </>
@@ -603,7 +605,7 @@ function PickerOptions(props: { session: PaintSession }) {
 
 /** The view tools: hand, zoom and rotate, the zoom and angle, and the view commands. */
 function ViewOptions(props: { session: PaintSession; tools: DesktopTools }) {
-  const { camera } = props.session;
+  const { camera } = props.session.canvas;
 
   return (
     <>
@@ -642,10 +644,10 @@ function ViewOptions(props: { session: PaintSession; tools: DesktopTools }) {
         onInput={(degrees) => camera.navigate(turned(camera.current(), degrees))}
         onChange={(degrees) => camera.navigate(turned(camera.current(), degrees))}
       />
-      <TextButton label="100%" title="Actual pixels" onClick={() => props.session.operators.dispatch('camera.resetZoom')} />
-      <TextButton label="Reset rotation" onClick={() => props.session.operators.dispatch('camera.resetRotation')} />
-      <TextButton label="Reset view" onClick={() => props.session.operators.dispatch('camera.reset')} />
-      <Toggle label="Mirror" title="Mirror the view (M)" on={camera.camera().mirrored} onToggle={() => props.session.operators.dispatch('camera.toggleMirror')} />
+      <TextButton label="100%" title="Actual pixels" onClick={() => props.session.commands.operators.dispatch('camera.resetZoom')} />
+      <TextButton label="Reset rotation" onClick={() => props.session.commands.operators.dispatch('camera.resetRotation')} />
+      <TextButton label="Reset view" onClick={() => props.session.commands.operators.dispatch('camera.reset')} />
+      <Toggle label="Mirror" title="Mirror the view (M)" on={camera.camera().mirrored} onToggle={() => props.session.commands.operators.dispatch('camera.toggleMirror')} />
     </>
   );
 

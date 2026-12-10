@@ -1,7 +1,7 @@
 import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import { createEffect, createSignal, For, onSettled, Show, useContext } from 'solid-js';
 import { isViewMeasured } from '../../features/camera';
-import type { PaintSession } from '../../features/session';
+import type { LegacyLegoSession as PaintSession } from '../../features/session';
 import type { Span } from './board';
 import { BoardSelectionOverlay, DiscardCapsule, EditBar } from './boardView/BoardEditChrome';
 import { BoardPanel } from './boardView/BoardPanel';

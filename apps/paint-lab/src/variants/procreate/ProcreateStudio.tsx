@@ -57,26 +57,22 @@ export function ProcreateStudio(props: PaintVariantProps) {
   const {
     library,
     tools,
-    brush,
+    current: brush,
     tool,
-    engine,
-    ready,
-    selection,
-    camera,
-    symmetry,
     mixer,
     uploads,
     presets,
     colorPicker,
     gradient,
-    transform,
-    fullscreen,
     recentPresets,
     chooseTool,
-    choosePreset,
-    operators
-  } = session;
-  const { recentColors } = session;
+    choosePreset
+  } = session.brush;
+  const { engine, ready, symmetry } = session.document;
+  const { selection, camera, transform } = session.canvas;
+  const { fullscreen } = session.host;
+  const { operators } = session.commands;
+  const { recentColors } = session.brush;
   const [colorMode, setColorMode] = createSignal<ColorMode>('disc');
   const [sidebar, setSidebar] = createInterfaceSide();
   /** The interface is hidden by a four-finger tap, leaving the canvas alone, as Procreate's full-screen mode does. */
@@ -85,7 +81,7 @@ export function ProcreateStudio(props: PaintVariantProps) {
   const [abrMounted, setAbrMounted] = createSignal(false);
   const [ui, setUi] = createSignal<HTMLElement>();
 
-  session.createShortcuts({
+  session.commands.createShortcuts({
     closePanel() {
       if (!popover()) {
         return false;
@@ -144,7 +140,7 @@ export function ProcreateStudio(props: PaintVariantProps) {
    */
   function toggleSelection() {
     setPopover(undefined);
-    chooseTool(session.selectionTool() ? tools.slot() : 'lasso');
+    chooseTool(session.brush.selectionTool() ? tools.slot() : 'lasso');
   }
 
   /**
@@ -158,17 +154,17 @@ export function ProcreateStudio(props: PaintVariantProps) {
       return;
     }
 
-    session.chooseLocalUndo();
+    session.canvas.chooseLocalUndo();
   }
 
   function toggleEyedropper() {
     setPopover(undefined);
     if (colorPicker.armed()) {
-      session.operators.dispatch('color.cancelPicker');
+      session.commands.operators.dispatch('color.cancelPicker');
       return;
     }
 
-    session.operators.dispatch('color.armPicker');
+    session.commands.operators.dispatch('color.armPicker');
   }
 
   /** Opens the ABR importer from the Brush Library. */
@@ -182,11 +178,11 @@ export function ProcreateStudio(props: PaintVariantProps) {
     const current = symmetry.symmetry();
     // A guide turned on starts at the center of the view.
     const center = current.mode === 'off' ? { x: camera.camera().x, y: camera.camera().y } : {};
-    session.operators.dispatch('symmetry.configure', { ...current, ...center, mode });
+    session.commands.operators.dispatch('symmetry.configure', { ...current, ...center, mode });
   }
 
   /** Brush size and opacity can change: a painting tool is active and no stroke or upload is running. */
-  const adjustable = () => session.paintsWithBrush() && !transform.active() && session.canChangeBrush();
+  const adjustable = () => session.brush.paintsWithBrush() && !transform.active() && session.brush.canChangeBrush();
   const maxSize = () => maxBrushSize(brush());
 
   return (
@@ -196,7 +192,7 @@ export function ProcreateStudio(props: PaintVariantProps) {
         input={{
           touchGestures: {
             tap(fingers) {
-              session.touchHistory(fingers);
+              session.canvas.touchHistory(fingers);
 
               if (fingers === 4) {
                 setPopover(undefined);
@@ -218,7 +214,7 @@ export function ProcreateStudio(props: PaintVariantProps) {
         <StageGuides session={session} />
         <StageOverlays session={session} />
         <Show when={camera.navigation.center()}>
-          <NavigationPuck navigation={camera.navigation} focusTarget={() => session.canvas()!} />
+          <NavigationPuck navigation={camera.navigation} focusTarget={() => session.host.canvas()!} />
         </Show>
       </PaintStage>
       <div ref={setUi} class={styles.ui} data-side={sidebar()}>
@@ -248,7 +244,7 @@ export function ProcreateStudio(props: PaintVariantProps) {
               <BarButton
                 label="Selection"
                 icon="selection"
-                active={session.selectionTool() !== undefined && !transform.active()}
+                active={session.brush.selectionTool() !== undefined && !transform.active()}
                 onClick={toggleSelection}
               />
               <BarButton label="Transform" icon="transform" active={transform.active()}
@@ -302,9 +298,9 @@ export function ProcreateStudio(props: PaintVariantProps) {
                   toFraction={(size) => geometricFraction(size, minBrushSize, maxSize())}
                   fromFraction={(fraction) => geometricValue(fraction, minBrushSize, maxSize())}
                   side={sidebar()}
-                  disabled={!adjustable() || session.blockCursor()}
+                  disabled={!adjustable() || session.canvas.blockCursor()}
                   valueText={`${formatSize(brush().size)} px`}
-                  onChange={(size) => session.operators.dispatch('brush.update', { size })}
+                  onChange={(size) => session.commands.operators.dispatch('brush.update', { size })}
                   preview={
                     <BrushPreview
                       diameter={brush().size * camera.camera().zoom}
@@ -331,7 +327,7 @@ export function ProcreateStudio(props: PaintVariantProps) {
                   side={sidebar()}
                   disabled={!adjustable()}
                   valueText={`${Math.round(brush().opacity * 100)} %`}
-                  onChange={(opacity) => session.operators.dispatch('brush.update', { opacity })}
+                  onChange={(opacity) => session.commands.operators.dispatch('brush.update', { opacity })}
                   preview={
                     <BrushPreview
                       diameter={64}
@@ -348,7 +344,7 @@ export function ProcreateStudio(props: PaintVariantProps) {
                   aria-keyshortcuts="Control+Z Meta+Z"
                   title="Undo · two-finger tap"
                   disabled={!engine.state().canUndo || !ready()}
-                  onClick={() => session.undo()}
+                  onClick={() => session.commands.undo()}
                 >
                   <SketchIcon name="undo" size={24} />
                 </button>
@@ -358,27 +354,27 @@ export function ProcreateStudio(props: PaintVariantProps) {
                   aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z"
                   title="Redo · three-finger tap"
                   disabled={!engine.state().canRedo || !ready()}
-                  onClick={() => session.redo()}
+                  onClick={() => session.commands.redo()}
                 >
                   <SketchIcon name="redo" size={24} />
                 </button>
               </div>
             </div>
           </Errored>
-          <Show when={session.selectionTool() && !transform.active()}>
+          <Show when={session.brush.selectionTool() && !transform.active()}>
             <SelectionToolbar
               tool={selection.tool()}
-              onTool={(tool) => session.operators.dispatch('selection.setTool', { tool })}
+              onTool={(tool) => session.commands.operators.dispatch('selection.setTool', { tool })}
               mode={selection.mode()}
-              onMode={(mode) => session.operators.dispatch('selection.setMode', { mode })}
+              onMode={(mode) => session.commands.operators.dispatch('selection.setMode', { mode })}
               selected={selection.selected() && !selection.drawing()}
               disabled={!ready() || selection.drawing() || selection.busy()}
               wand={selection.wand()}
-              onWand={(patch) => session.operators.dispatch('selection.configureWand', patch)}
-              onInvert={() => session.operators.dispatch('selection.invert')}
+              onWand={(patch) => session.commands.operators.dispatch('selection.configureWand', patch)}
+              onInvert={() => session.commands.operators.dispatch('selection.invert')}
               onFeather={(radius) => operators.dispatch('selection.feather', { radius })}
               onColorFill={() => operators.dispatch('selection.fill')}
-              onClear={() => session.operators.dispatch('selection.deselect')}
+              onClear={() => session.commands.operators.dispatch('selection.deselect')}
             />
           </Show>
         </Show>
@@ -412,7 +408,7 @@ export function ProcreateStudio(props: PaintVariantProps) {
                       }}
                       onResetView={() => {
                         setPopover(undefined);
-                        session.operators.dispatch('camera.reset');
+                        session.commands.operators.dispatch('camera.reset');
                       }}
                       experimentsHref={props.experimentsHref}
                     />
@@ -432,15 +428,15 @@ export function ProcreateStudio(props: PaintVariantProps) {
                       }}
                       onSelectionAction={(action) => {
                         setPopover(undefined);
-                        session.operators.dispatch('selection.pixels', { action: action });
+                        session.commands.operators.dispatch('selection.pixels', { action: action });
                       }}
-                      onFlip={() => session.operators.dispatch('camera.toggleMirror')}
+                      onFlip={() => session.commands.operators.dispatch('camera.toggleMirror')}
                       onSymmetry={setSymmetry}
                       onResetView={() => {
                         setPopover(undefined);
-                        session.operators.dispatch('camera.reset');
+                        session.commands.operators.dispatch('camera.reset');
                       }}
-                      onResetRotation={() => session.operators.dispatch('camera.resetRotation')}
+                      onResetRotation={() => session.commands.operators.dispatch('camera.resetRotation')}
                       onShare={(format) => {
                         setPopover(undefined);
                         operators.dispatch(documentOperations[format].id);
@@ -449,10 +445,10 @@ export function ProcreateStudio(props: PaintVariantProps) {
                       onFullscreen={() => void fullscreen.props.onClick()}
                       onPen={() => {
                         setPopover(undefined);
-                        session.operators.dispatch('window.open', { id: 'pen' });
+                        session.commands.operators.dispatch('window.open', { id: 'pen' });
                       }}
-                      quickShape={session.quickShape.settings()}
-                      onQuickShape={(patch) => session.operators.dispatch('quickShape.configure', patch)}
+                      quickShape={session.brush.quickShape.settings()}
+                      onQuickShape={(patch) => session.commands.operators.dispatch('quickShape.configure', patch)}
                     />
                   </Match>
                   <Match when={open.id === 'brush' || open.id === 'eraser'}>
@@ -473,14 +469,14 @@ export function ProcreateStudio(props: PaintVariantProps) {
                             <button
                               class={menu.row}
                               disabled={!ready() || engine.commandBusy()}
-                              onClick={() => void session.operators.dispatch('mixer.command', { action: 'load' })}
+                              onClick={() => void session.commands.operators.dispatch('mixer.command', { action: 'load' })}
                             >
                               <span class={menu.label}>Load the brush</span>
                             </button>
                             <button
                               class={menu.row}
                               disabled={!ready() || engine.commandBusy()}
-                              onClick={() => void session.operators.dispatch('mixer.command', { action: 'clean' })}
+                              onClick={() => void session.commands.operators.dispatch('mixer.command', { action: 'clean' })}
                             >
                               <span class={menu.label}>Clean the brush</span>
                             </button>
@@ -489,7 +485,7 @@ export function ProcreateStudio(props: PaintVariantProps) {
                               disabled={!ready() || engine.commandBusy()}
                               onClick={() => {
                                 setPopover(undefined);
-                                session.operators.dispatch('mixer.pick');
+                                session.commands.operators.dispatch('mixer.pick');
                               }}
                             >
                               <span class={menu.label}>Load paint from the canvas</span>
@@ -504,7 +500,7 @@ export function ProcreateStudio(props: PaintVariantProps) {
                           role="switch"
                           aria-checked={tools.eraserMode() === 'clear' && tools.canClear() ? 'true' : 'false'}
                           disabled={!tools.canClear()}
-                          onClick={() => session.operators.dispatch('tool.setEraserMode', { mode: tools.eraserMode() === 'clear' ? 'preset' : 'clear' })}
+                          onClick={() => session.commands.operators.dispatch('tool.setEraserMode', { mode: tools.eraserMode() === 'clear' ? 'preset' : 'clear' })}
                         >
                           <span class={menu.label}>Erase with the current brush</span>
                           <span class={menu.switch} />
@@ -526,11 +522,11 @@ export function ProcreateStudio(props: PaintVariantProps) {
                       recent={recentColors.colors()}
                       mode={colorMode()}
                       onMode={setColorMode}
-                      onInput={(color) => session.operators.dispatch('brush.update', { color })}
+                      onInput={(color) => session.commands.operators.dispatch('brush.update', { color })}
                       onCommit={recentColors.remember}
-                      onSwap={() => session.operators.dispatch('color.swap')}
-                      mixing={session.windows.isOpen('palette')}
-                      onMixing={() => session.operators.dispatch('window.toggle', { id: 'palette' })}
+                      onSwap={() => session.commands.operators.dispatch('color.swap')}
+                      mixing={session.host.windows.isOpen('palette')}
+                      onMixing={() => session.commands.operators.dispatch('window.toggle', { id: 'palette' })}
                     />
                   </Match>
                 </Switch>
@@ -545,10 +541,10 @@ export function ProcreateStudio(props: PaintVariantProps) {
           open={abrOpen()}
           close={() => setAbrOpen(false)}
           mixing={brush().mixing}
-          onMixingChange={(mixing) => session.operators.dispatch('brush.update', { mixing })}
+          onMixingChange={(mixing) => session.commands.operators.dispatch('brush.update', { mixing })}
           onUseBrush={(asset) => {
-            session.operators.dispatch('mixer.cancelPick');
-            session.operators.dispatch('color.cancelPicker');
+            session.commands.operators.dispatch('mixer.cancelPick');
+            session.commands.operators.dispatch('color.cancelPicker');
             return presets.useBrush(asset);
           }}
         />

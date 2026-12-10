@@ -9,7 +9,9 @@ import { Swatches } from './Swatches';
 /** Demo of symmetric painting, starting with a six-way radial symmetry around the origin. */
 export function SymmetryDemo(props: PaintVariantProps) {
   const session = createPaintSession({ storageName: 'paint-demo-symmetry' });
-  const { symmetry, camera, tools, brush } = session;
+  const { symmetry } = session.document;
+  const { camera } = session.canvas;
+  const { tools, current: brush } = session.brush;
   const { reset } = createDemoStart(session, {
     features: { symmetry: { ...defaultPaintSymmetry(), mode: 'radial', segments: 6 } }
   });
@@ -27,13 +29,13 @@ export function SymmetryDemo(props: PaintVariantProps) {
       onReset={reset}
       experimentsHref={props.experimentsHref}
     >
-      <Swatches color={brush().color} onPick={(color) => session.operators.dispatch('brush.update', { color })} />
+      <Swatches color={brush().color} onPick={(color) => session.commands.operators.dispatch('brush.update', { color })} />
       <SymmetryPanel
         symmetry={symmetry.symmetry()}
-        disabled={!session.canUpdateSymmetry()}
-        inactive={!session.supportsSymmetry()}
+        disabled={!session.document.canUpdateSymmetry()}
+        inactive={!session.brush.supportsSymmetry()}
         viewCenter={camera.camera()}
-        onChange={(settings) => session.operators.dispatch('symmetry.configure', settings)}
+        onChange={(settings) => session.commands.operators.dispatch('symmetry.configure', settings)}
       />
     </FeatureDemo>
   );

@@ -7,22 +7,22 @@ import type { PaintSession } from '@app-game/paint/features/session';
  * within a Solid owner.
  */
 export function createKeptTool(session: PaintSession, tool: 'fill' | 'gradient') {
-  const { selection } = session;
+  const { selection } = session.canvas;
 
   createEffect(
-    () => (session.ready() && !selection.isBusy() ? { selected: selection.selected(), tool: session.tool() } : undefined),
+    () => (session.document.ready() && !selection.isBusy() ? { selected: selection.selected(), tool: session.brush.tool() } : undefined),
     (state) => {
       if (!state) {
         return;
       }
 
       if (!state.selected) {
-        session.operators.dispatch('selection.selectAll');
+        session.commands.operators.dispatch('selection.selectAll');
         return;
       }
 
       if (state.tool !== tool) {
-        session.chooseTool(tool);
+        session.brush.chooseTool(tool);
       }
     }
   );

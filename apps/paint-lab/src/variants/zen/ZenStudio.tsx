@@ -47,10 +47,12 @@ export function ZenStudio(props: PaintVariantProps) {
   const owner = getOwner()!;
   const [open, setOpen] = createSignal<Open>();
   const session = createPaintSession({ panel: () => open()?.kind });
-  const { library, tools, brush, tool, engine, ready, camera, colorPicker, presets, fullscreen } =
-    session;
+  const { library, tools, current: brush, tool, colorPicker, presets } = session.brush;
+  const { engine, ready } = session.document;
+  const { camera } = session.canvas;
+  const { fullscreen } = session.host;
   const settings = createZenSettings();
-  const { recentColors } = session;
+  const { recentColors } = session.brush;
   const [ui, setUi] = createSignal<HTMLElement>();
   const [abrOpen, setAbrOpen] = createSignal(false);
   const [abrMounted, setAbrMounted] = createSignal(false);
@@ -59,25 +61,25 @@ export function ZenStudio(props: PaintVariantProps) {
   let flashTimer: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => clearTimeout(flashTimer));
 
-  const drawing = createPenContact(session.canvas);
+  const drawing = createPenContact(session.host.canvas);
   const pebble = createPebble({
     placement: settings.placement,
     setPlacement: settings.setPlacement,
-    view: session.size,
+    view: session.host.size,
     still: () => open() !== undefined
   });
-  const inward = createMemo(() => inwardAngle(pebble.center(), session.size()));
+  const inward = createMemo(() => inwardAngle(pebble.center(), session.host.size()));
   const rewind = createRewind({
     center: pebble.center,
-    canvas: session.canvas,
-    enabled: () => !open() && ready() && !drawing() && !session.transform.active() && !session.selection.isBusy(),
+    canvas: session.host.canvas,
+    enabled: () => !open() && ready() && !drawing() && !session.canvas.transform.active() && !session.canvas.selection.isBusy(),
     canUndo: () => engine.state().canUndo,
     canRedo: () => engine.state().canRedo,
-    undo: session.undo,
-    redo: session.redo
+    undo: session.commands.undo,
+    redo: session.commands.redo
   });
 
-  session.createShortcuts({
+  session.commands.createShortcuts({
     closePanel() {
       if (!open()) {
         return false;
@@ -131,7 +133,7 @@ export function ZenStudio(props: PaintVariantProps) {
   };
   /** Where the color disc opens: beside the fan's nearest arc, like the sheets. */
   const discAt = () =>
-    placeSheet(pebble.center(), inward(), { width: discSize, height: discSize }, session.size(), sheetOffset + 10);
+    placeSheet(pebble.center(), inward(), { width: discSize, height: discSize }, session.host.size(), sheetOffset + 10);
 
   return (
     <PaintEditor session={session} class={styles.editor}>
@@ -140,11 +142,11 @@ export function ZenStudio(props: PaintVariantProps) {
         input={{
           touchGestures: {
             tap(fingers) {
-              session.touchHistory(fingers, () => showFlash(fingers === 2 ? 'Undo' : 'Redo'));
+              session.canvas.touchHistory(fingers, () => showFlash(fingers === 2 ? 'Undo' : 'Redo'));
             },
             // Touch and hold: the eyedropper follows the finger under a loupe and picks the color where it lifts.
             hold(point) {
-              if (!ready() || session.transform.active()) {
+              if (!ready() || session.canvas.transform.active()) {
                 return;
               }
 
@@ -158,7 +160,7 @@ export function ZenStudio(props: PaintVariantProps) {
         <StageGuides session={session} />
         <StageOverlays session={session} />
         <Show when={camera.navigation.center()}>
-          <NavigationPuck navigation={camera.navigation} focusTarget={() => session.canvas()!} />
+          <NavigationPuck navigation={camera.navigation} focusTarget={() => session.host.canvas()!} />
         </Show>
       </PaintStage>
       <div ref={setUi} class={styles.ui} data-drawing={drawing() ? '' : undefined}>
@@ -177,7 +179,7 @@ export function ZenStudio(props: PaintVariantProps) {
               <Fan
                 center={pebble.center()}
                 inward={inward()}
-                view={session.size()}
+                view={session.host.size()}
                 quiet={current().kind !== 'fan'}
                 slots={settings.slots()}
                 active={activeSlot()}
@@ -186,14 +188,14 @@ export function ZenStudio(props: PaintVariantProps) {
                 canUndo={engine.state().canUndo && ready()}
                 canRedo={engine.state().canRedo && ready()}
                 moreOpen={current().kind === 'more'}
-                onUndo={session.undo}
-                onRedo={session.redo}
+                onUndo={session.commands.undo}
+                onRedo={session.commands.redo}
                 onMore={() => setOpen(open()?.kind === 'more' ? { kind: 'fan' } : { kind: 'more' })}
                 onSlot={(index) => void chooseSlot(index)}
                 onSlotHold={(index) => setOpen({ kind: 'chooser', slot: index })}
                 onEraser={() => {
                   setOpen(undefined);
-                  session.chooseTool('eraser');
+                  session.brush.chooseTool('eraser');
                 }}
                 onColor={(color) => {
                   setOpen(undefined);
@@ -209,25 +211,25 @@ export function ZenStudio(props: PaintVariantProps) {
                   <Sheet
                     center={pebble.center()}
                     inward={inward()}
-                    view={session.size()}
+                    view={session.host.size()}
                     width={252}
                     label="Layers and export"
                   >
                     <MoreSheet
                       state={engine.state()}
                       ready={ready()}
-                      onLayer={(action) => session.operators.dispatch(documentOperations.layer.id, action)}
+                      onLayer={(action) => session.commands.operators.dispatch(documentOperations.layer.id, action)}
                       onExport={(format) => {
                         setOpen(undefined);
-                        session.operators.dispatch(documentOperations[format].id);
+                        session.commands.operators.dispatch(documentOperations[format].id);
                       }}
                       onOpen={(file) => {
                         setOpen(undefined);
-                        session.operators.dispatch(documentOperations.import.id, { file });
+                        session.commands.operators.dispatch(documentOperations.import.id, { file });
                       }}
                       onInsertImage={(file) => {
                         setOpen(undefined);
-                        session.operators.dispatch('file.placeImage', { file });
+                        session.commands.operators.dispatch('file.placeImage', { file });
                       }}
                       onImportBrushes={() => {
                         setOpen(undefined);
@@ -236,24 +238,24 @@ export function ZenStudio(props: PaintVariantProps) {
                       }}
                       hand={settings.hand()}
                       onHand={settings.setHand}
-                      paletteOpen={session.windows.isOpen('palette')}
+                      paletteOpen={session.host.windows.isOpen('palette')}
                       onPalette={() => {
                         setOpen(undefined);
-                        session.operators.dispatch('window.toggle', { id: 'palette' });
+                        session.commands.operators.dispatch('window.toggle', { id: 'palette' });
                       }}
                       onPen={() => {
                         setOpen(undefined);
-                        session.operators.dispatch('window.open', { id: 'pen' });
+                        session.commands.operators.dispatch('window.open', { id: 'pen' });
                       }}
-                      quickShape={session.quickShape.settings()}
-                      onQuickShape={(patch) => session.operators.dispatch('quickShape.configure', patch)}
-                      localUndo={session.tool() === 'local-undo'}
+                      quickShape={session.brush.quickShape.settings()}
+                      onQuickShape={(patch) => session.commands.operators.dispatch('quickShape.configure', patch)}
+                      localUndo={session.brush.tool() === 'local-undo'}
                       onLocalUndo={() => {
                         setOpen(undefined);
-                        if (session.tool() === 'local-undo') {
-                          session.chooseTool(session.tools.slot());
+                        if (session.brush.tool() === 'local-undo') {
+                          session.brush.chooseTool(session.brush.tools.slot());
                         } else {
-                          session.chooseLocalUndo();
+                          session.canvas.chooseLocalUndo();
                         }
                       }}
                       fullscreen={{
@@ -272,7 +274,7 @@ export function ZenStudio(props: PaintVariantProps) {
                       <Sheet
                         center={pebble.center()}
                         inward={inward()}
-                        view={session.size()}
+                        view={session.host.size()}
                         width={264}
                         label="Brushes"
                       >
@@ -282,7 +284,7 @@ export function ZenStudio(props: PaintVariantProps) {
                           current={slot().chosen ? slot().preset : undefined}
                           color={brush().color}
                           resources={library.resources}
-                          disabled={!ready() || session.uploads.busy()}
+                          disabled={!ready() || session.brush.uploads.busy()}
                           onDefault={() => {
                             settings.replaceSlot(open().slot, 'default');
                             void chooseSlot(open().slot);
@@ -306,7 +308,7 @@ export function ZenStudio(props: PaintVariantProps) {
                   <div class={styles.discHolder} style={{ left: `${discAt().x}px`, top: `${discAt().y}px` }}>
                     <ColorDisc
                       color={brush().color}
-                      onInput={(color) => session.operators.dispatch('brush.update', { color })}
+                      onInput={(color) => session.commands.operators.dispatch('brush.update', { color })}
                       onCommit={recentColors.remember}
                     />
                   </div>
@@ -318,7 +320,7 @@ export function ZenStudio(props: PaintVariantProps) {
         <Errored fallback={null}>
           <Pebble
             center={pebble.center()}
-            view={session.size()}
+            view={session.host.size()}
             hand={settings.hand()}
             hidden={drawing()}
             open={open() !== undefined}
@@ -327,7 +329,7 @@ export function ZenStudio(props: PaintVariantProps) {
             erasing={tool() === 'eraser'}
             zoom={camera.camera().zoom}
             maxSize={maxBrushSize(brush())}
-            adjustable={session.paintsWithBrush() && session.canChangeBrush() && !session.blockCursor()}
+            adjustable={session.brush.paintsWithBrush() && session.brush.canChangeBrush() && !session.canvas.blockCursor()}
             counter={counter()}
             onTap={() => setOpen(open() ? undefined : { kind: 'fan' })}
             onCarry={(center) => {
@@ -335,7 +337,7 @@ export function ZenStudio(props: PaintVariantProps) {
               pebble.carry(center);
             }}
             onDrop={pebble.drop}
-            onAdjust={(patch) => session.operators.dispatch('brush.update', patch)}
+            onAdjust={(patch) => session.commands.operators.dispatch('brush.update', patch)}
             onAdjusted={(patch) => {
               const index = activeSlot();
               if (index !== undefined) {
@@ -351,10 +353,10 @@ export function ZenStudio(props: PaintVariantProps) {
           open={abrOpen()}
           close={() => setAbrOpen(false)}
           mixing={brush().mixing}
-          onMixingChange={(mixing) => session.operators.dispatch('brush.update', { mixing })}
+          onMixingChange={(mixing) => session.commands.operators.dispatch('brush.update', { mixing })}
           onUseBrush={(asset) => {
-            session.operators.dispatch('mixer.cancelPick');
-            session.operators.dispatch('color.cancelPicker');
+            session.commands.operators.dispatch('mixer.cancelPick');
+            session.commands.operators.dispatch('color.cancelPicker');
             return presets.useBrush(asset);
           }}
         />
@@ -372,20 +374,20 @@ export function ZenStudio(props: PaintVariantProps) {
 
     settings.setActive(index);
     if (tool() !== 'brush') {
-      session.chooseTool('brush');
+      session.brush.chooseTool('brush');
     }
 
-    await session.choosePreset(slot.preset, 'brush');
-    session.operators.dispatch('brush.update', slot.settings);
+    await session.brush.choosePreset(slot.preset, 'brush');
+    session.commands.operators.dispatch('brush.update', slot.settings);
   }
 
   /** Paints in `color`, remembering it; the eraser gives way to the brush. */
   function chooseColor(color: string) {
     if (tool() === 'eraser') {
-      session.chooseTool('brush');
+      session.brush.chooseTool('brush');
     }
 
-    session.operators.dispatch('brush.update', { color });
+    session.commands.operators.dispatch('brush.update', { color });
     recentColors.remember(color);
   }
 

@@ -3,7 +3,7 @@ import { createOwnBrushes } from '../../features/brush';
 import { type BrushPreset, drawnResources } from '../../features/brush-library';
 import { hexToHsv, hexToWheel, type Hsv, hsvToHex, wheelToHex, type WheelColor } from '../../features/color';
 import { dispatchPropertyWrite } from '../../features/operators';
-import type { PaintSession } from '../../features/session';
+import type { LegacyLegoSession as PaintSession } from '../../features/session';
 import { createLegoOperators } from './legoOperators';
 import { deviceCell } from './options';
 import type { WorkspaceControls } from './workspaces';

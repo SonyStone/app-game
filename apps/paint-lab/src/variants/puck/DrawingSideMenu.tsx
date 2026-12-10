@@ -19,8 +19,10 @@ export function DrawingSideMenu(props: {
   experimentsHref?: string;
   children: JSX.Element;
 }) {
-  const { operators, windows, camera, fullscreen } = props.session;
-  const ready = () => props.session.ready();
+  const { operators } = props.session.commands;
+  const { windows, fullscreen } = props.session.host;
+  const { camera } = props.session.canvas;
+  const ready = () => props.session.document.ready();
   // Outside the panel, which turns inert as the menu closes.
   let drawingFile!: HTMLInputElement;
   let imageFile!: HTMLInputElement;
@@ -75,12 +77,12 @@ export function DrawingSideMenu(props: {
               </SideMenuItem>
             </SideMenuGroup>
             <SideMenuGroup caption="Windows" small>
-              <SideMenuItem onSelect={() => props.session.operators.dispatch('window.open', { id: 'palette' })}>Mixing palette</SideMenuItem>
-              <SideMenuItem onSelect={() => props.session.operators.dispatch('window.open', { id: 'pen' })}>Pen and palm</SideMenuItem>
-              <SideMenuItem onSelect={() => props.session.operators.dispatch('window.open', { id: 'pressure' })}>Pen pressure</SideMenuItem>
+              <SideMenuItem onSelect={() => props.session.commands.operators.dispatch('window.open', { id: 'palette' })}>Mixing palette</SideMenuItem>
+              <SideMenuItem onSelect={() => props.session.commands.operators.dispatch('window.open', { id: 'pen' })}>Pen and palm</SideMenuItem>
+              <SideMenuItem onSelect={() => props.session.commands.operators.dispatch('window.open', { id: 'pressure' })}>Pen pressure</SideMenuItem>
             </SideMenuGroup>
             <SideMenuGroup caption="View" small>
-              <SideMenuItem onSelect={() => props.session.operators.dispatch('camera.reset')}>Reset view</SideMenuItem>
+              <SideMenuItem onSelect={() => props.session.commands.operators.dispatch('camera.reset')}>Reset view</SideMenuItem>
               <Show when={fullscreen.shown}>
                 <SideMenuItem disabled={fullscreen.props.disabled} onSelect={() => void fullscreen.props.onClick()}>
                   {fullscreen.isActive() ? 'Leave full screen' : 'Full screen'}

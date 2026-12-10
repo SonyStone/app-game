@@ -109,7 +109,7 @@ export function createTypeAhead(options: {
     () => strip() !== undefined,
     (open) => {
       if (open) {
-        void session.library.loadAll();
+        void session.brush.library.loadAll();
       }
     }
   );
@@ -124,7 +124,7 @@ export function createTypeAhead(options: {
     /** The keyboard's row: an index into the offer's entries, in section order, or into `results`; −1 for none. */
     selected,
     /** The hand that holds the pen, whose side the strip avoids. */
-    hand: () => session.palmSettings.settings().hand,
+    hand: () => session.host.palmSettings.settings().hand,
     /** Opens the command line with `query`, without a shortcut key; Ctrl/Cmd+K in a variant, say. */
     search(query = '') {
       const open = current();
@@ -414,13 +414,13 @@ export function createTypeAhead(options: {
 
   /** Remembers what keys and commands may change, returning what puts it back. */
   function remember() {
-    const tools = session.rememberTools();
-    const view = session.camera.current();
+    const tools = session.brush.rememberTools();
+    const view = session.canvas.camera.current();
     const variant = options.remember?.();
     return () => {
       void tools();
-      if (session.camera.current() !== view) {
-        session.camera.navigate(view);
+      if (session.canvas.camera.current() !== view) {
+        session.canvas.camera.navigate(view);
       }
 
       variant?.();

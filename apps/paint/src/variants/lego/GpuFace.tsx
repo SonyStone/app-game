@@ -9,7 +9,7 @@ import {
   observeMainCanvas,
   observeWorkerCanvas
 } from '../../features/gpu-faces';
-import type { PaintSession } from '../../features/session';
+import type { LegacyLegoSession as PaintSession } from '../../features/session';
 import styles from './LegoStudio.module.css';
 
 /** Registers decorative faces with the surrounding LEGO board. */

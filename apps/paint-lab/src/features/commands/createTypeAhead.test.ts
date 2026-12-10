@@ -13,9 +13,8 @@ afterEach(() => {
 it('lets an Escape pressed right after a shortcut key, in the same task, take back what the key did', () => {
   const restoreTools = vi.fn(async () => {});
   const session = {
-    library: { loadAll: async () => {} },
-    rememberTools: () => restoreTools,
-    camera: { current: () => undefined, navigate: () => {} }
+    brush: { library: { loadAll: async () => {} }, rememberTools: () => restoreTools },
+    canvas: { camera: { current: () => undefined, navigate: () => {} } }
   } as unknown as PaintSession;
   const typeAhead = createRoot((dispose) => {
     disposers.push(dispose);

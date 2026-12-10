@@ -8,7 +8,7 @@ import { attribution } from 'solid-js/attribution';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { PreviewAttachment } from '../../features/brush-library';
 import { createPaintProperties } from '../../features/properties';
-import { createPaintSession } from '../../features/session';
+import { createLegacyLegoSession } from '../../features/session';
 import { BoardView } from './BoardView';
 import { createBoard } from './createBoard';
 import { attachCataloguePreview, createCatalogueFixture } from './createCatalogueFixture';
@@ -123,7 +123,7 @@ it.each([undefined, true] as const)(
   async (floating) => {
     const fixture = owned(createCatalogueFixture);
     await fixture.tools.loaded;
-    const session = owned(createPaintSession);
+    const session = owned(createLegacyLegoSession);
     const [layerState, setLayerState] = owned(() => createSignal(session.engine.state()));
     const services = owned(() =>
       createLegoServices({
