@@ -1,5 +1,4 @@
-import { createEffect, untrack, type Accessor } from 'solid-js';
-import { createImmediateSignal } from '../../shared/createImmediateSignal';
+import { createEffect, createSignal, type Accessor } from 'solid-js';
 import { jsonSetting, settingsKeys, settingsStore } from '../../shared/settings/settingsStore';
 
 /**
@@ -13,15 +12,14 @@ export function createRecentPresets(options: {
   /** Whether a preset still exists; deleted presets are skipped. */
   exists: (id: string) => boolean;
 }) {
-  const [ids, setIds, latestIds] = createImmediateSignal(settingsStore.read(entry));
+  const [ids, setIds] = createSignal(settingsStore.read(entry));
 
   createEffect(options.current, (id) => {
     if (id === undefined) {
       return;
     }
 
-    const next = [id, ...untrack(latestIds).filter((candidate) => candidate !== id)].slice(0, limit);
-    setIds(next);
+    const next = setIds((previous) => [id, ...previous.filter((candidate) => candidate !== id)].slice(0, limit));
     settingsStore.write(entry, next);
   });
 

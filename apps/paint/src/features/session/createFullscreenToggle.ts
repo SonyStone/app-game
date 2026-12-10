@@ -1,7 +1,6 @@
 import { errorMessage } from '@app-game/solid-gpu/errors';
 import { createFullscreen } from '@solid-primitives/fullscreen';
-import { getOwner, isDisposed, untrack, type Accessor } from 'solid-js';
-import { createImmediateSignal } from '../../shared/createImmediateSignal';
+import { createSignal, getOwner, isDisposed, untrack, type Accessor } from 'solid-js';
 import type { FullscreenError } from '../../shared/errors';
 import { nativeShell } from '../native-shell';
 
@@ -16,7 +15,7 @@ export function createFullscreenToggle(
   onError: (error: FullscreenError) => void
 ) {
   const owner = getOwner()!;
-  const [pending, setPending, isRequesting] = createImmediateSignal(false);
+  const [pending, setPending] = createSignal(false);
   // createFullscreen reads `container` once during setup; keep that read out of the caller's tracking scope.
   const { enter, exit, isActive } = untrack(() => createFullscreen(container));
   const supported = () => document.fullscreenEnabled;
@@ -52,11 +51,19 @@ export function createFullscreenToggle(
    * request settles is ignored. Failures after disposal are not reported.
    */
   async function toggle() {
-    if (isDisposed(owner) || isRequesting() || !supported()) {
+    if (isDisposed(owner) || !supported()) {
       return;
     }
 
-    setPending(true);
+    let busy = false;
+    setPending((current) => {
+      busy = current;
+      return true;
+    });
+    if (busy) {
+      return;
+    }
+
     try {
       await (isActive() ? exit() : enter());
     } catch (cause) {

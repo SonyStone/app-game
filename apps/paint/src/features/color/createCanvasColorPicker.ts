@@ -3,7 +3,7 @@ import type { ColorSample, PickedColor } from '@app-game/paint-core/colorSample'
 import { createEventListener } from '@solid-primitives/event-listener';
 import type { Result } from 'neverthrow';
 import { createEffect, createSignal, getOwner, isDisposed, type Accessor } from 'solid-js';
-import { createImmediateSignal } from '../../shared/createImmediateSignal';
+import { createTransactionalStore } from '../../shared/createTransactionalStore';
 import { createStoredSettings } from '../../shared/createStoredSettings';
 import type { PaintError } from '../../shared/errors';
 import { jsonSetting, settingsKeys } from '../../shared/settings/settingsStore';
@@ -34,7 +34,8 @@ export function createCanvasColorPicker(options: {
 }) {
   const owner = getOwner()!;
   const settings = createColorPickerSettings();
-  const [armed, setArmed, isArmed] = createImmediateSignal(false);
+  const armState = createTransactionalStore({ armed: false });
+  const armed = () => armState.state.armed;
   const [preview, setPreview] = createSignal<PickerPreview>();
   /** Alt/Option is held. */
   const [alt, setAlt] = createSignal(false);
@@ -53,16 +54,24 @@ export function createCanvasColorPicker(options: {
   return {
     /** The next canvas contact picks a color instead of painting. */
     armed,
-    arm: () => setArmed(true),
-    cancel: () => setArmed(false),
+    arm: () =>
+      armState.transact((draft) => {
+        draft.armed = true;
+      }),
+    cancel: () =>
+      armState.transact((draft) => {
+        draft.armed = false;
+      }),
     settings,
     /** Where a held contact samples and what it shows; undefined while not picking. */
     preview,
     /** Canvas contact handler for `attachInput`. */
     canvasAction: {
-      enabled: (event: Pick<PointerEvent, 'altKey'>) => isArmed() || (event.altKey && options.paints()),
+      enabled: (event: Pick<PointerEvent, 'altKey'>) => armState.peek((s) => s.armed) || (event.altKey && options.paints()),
       run(point: Point) {
-        setArmed(false);
+        armState.transact((draft) => {
+          draft.armed = false;
+        });
         begin(point);
       },
       move: (point: Point) => follow(point),

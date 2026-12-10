@@ -1,6 +1,6 @@
 import { createEventListener } from '@solid-primitives/event-listener';
-import type { Accessor } from 'solid-js';
-import { createImmediateSignal } from '../../shared/createImmediateSignal';
+import { getObserver, type Accessor } from 'solid-js';
+import { createTransactionalStore } from '../../shared/createTransactionalStore';
 import { settingsKeys, settingsStore, textSetting } from '../../shared/settings/settingsStore';
 
 /**
@@ -25,34 +25,43 @@ export function createFreshTab(options: {
    */
   moveOut: () => Promise<boolean>;
 }) {
-  const [, setAuto, auto] = createImmediateSignal(settingsStore.read(freshTabAuto));
-  const [, setDismissed, dismissed] = createImmediateSignal(false);
-  const [, setBlocked, blocked] = createImmediateSignal(false);
-  const [, setMoving, moving] = createImmediateSignal(false);
+  const store = createTransactionalStore({
+    auto: settingsStore.read(freshTabAuto),
+    dismissed: false,
+    blocked: false,
+    moving: false
+  });
+  const read = <K extends keyof typeof store.state>(key: K) =>
+    getObserver() ? store.state[key] : store.peek((s) => s[key]);
   const lost = () => options.lostContacts() >= lostContactsToMove;
 
   // In the bubbling phase, after the canvas ended the stroke of this lift.
   createEventListener(window, 'pointerup', (event) => {
-    if (event.pointerType === 'pen' && auto() && lost() && !moving() && options.idle()) {
+    if (event.pointerType === 'pen' && store.peek((s) => s.auto && !s.moving) && lost() && options.idle()) {
       move();
     }
   });
 
   return {
     /** Whether to offer the move: hover is lost, and the move neither started nor was dismissed. */
-    offered: () => lost() && !moving() && !dismissed(),
+    offered: () => lost() && !read('moving') && !read('dismissed'),
     /** Whether Chrome refused to open the tab, so that the move needs a tap. */
-    blocked,
+    blocked: () => read('blocked'),
     /** Whether the move happens by itself at the pen's lift; remembered on this device. */
-    auto,
+    auto: () => read('auto'),
     /** Changes and remembers `auto`. */
     setAuto(next: boolean) {
-      setAuto(next);
+      store.transact((draft) => {
+        draft.auto = next;
+      });
       settingsStore.write(freshTabAuto, next);
     },
     move,
     /** Stops offering the move in this tab. */
-    dismiss: () => setDismissed(true)
+    dismiss: () =>
+      store.transact((draft) => {
+        draft.dismissed = true;
+      })
   };
 
   /**
@@ -61,7 +70,7 @@ export function createFreshTab(options: {
    * a tab the user opened stays, showing that the drawing moved. Does nothing while a move is in progress.
    */
   function move() {
-    if (moving()) {
+    if (store.peek((s) => s.moving)) {
       return;
     }
 
@@ -70,12 +79,16 @@ export function createFreshTab(options: {
     // With an opener, Chrome copies this tab's sessionStorage to the new one.
     const opened = window.open(url.href, '_blank');
     if (!opened) {
-      setBlocked(true);
+      store.transact((draft) => {
+        draft.blocked = true;
+      });
       return;
     }
 
-    setBlocked(false);
-    setMoving(true);
+    store.transact((draft) => {
+      draft.blocked = false;
+      draft.moving = true;
+    });
     void options.moveOut().then((stopped) => {
       if (stopped) {
         window.close();

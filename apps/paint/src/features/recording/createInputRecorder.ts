@@ -2,7 +2,7 @@ import { createEventListener } from '@solid-primitives/event-listener';
 import { createTimer } from '@solid-primitives/timer';
 import type { Result } from 'neverthrow';
 import { createEffect, createSignal, untrack } from 'solid-js';
-import { createImmediateSignal } from '../../shared/createImmediateSignal';
+import { createTransactionalStore } from '../../shared/createTransactionalStore';
 import type { PaintError } from '../../shared/errors';
 import { paintBuild } from '../pwa';
 import {
@@ -36,7 +36,8 @@ export function createInputRecorder(options: {
   /** Longest recording in milliseconds; defaults to ten minutes. */
   maxDurationMs?: number;
 }) {
-  const [status, setStatus, currentStatus] = createImmediateSignal<'idle' | 'recording' | 'review' | 'saving'>('idle');
+  const machine = createTransactionalStore<{ status: 'idle' | 'recording' | 'review' | 'saving' }>({ status: 'idle' });
+  const status = () => machine.state.status;
   const [now, setNow] = createSignal(0);
   const [saved, setSaved] = createSignal<string>();
   const [failure, setFailure] = createSignal<string>();
@@ -117,7 +118,7 @@ export function createInputRecorder(options: {
 
   /** Starts a recording; ignored unless idle. Exports the document and the view as they are before any new input. */
   function start() {
-    if (currentStatus() !== 'idle') {
+    if (machine.peek((s) => s.status) !== 'idle') {
       return;
     }
 
@@ -136,18 +137,22 @@ export function createInputRecorder(options: {
     setSaved(undefined);
     setFailure(undefined);
     setNow(origin);
-    setStatus('recording');
+    machine.transact((draft) => {
+      draft.status = 'recording';
+    });
   }
 
   /** Stops recording and exports the final view; the recording waits for `save` or `discard`. */
   function stop() {
-    if (!take || currentStatus() !== 'recording') {
+    if (!take || machine.peek((s) => s.status) !== 'recording') {
       return;
     }
 
     take.stoppedAt = performance.now();
     take.endView = options.exportFile('view');
-    setStatus('review');
+    machine.transact((draft) => {
+      draft.status = 'review';
+    });
   }
 
   /**
@@ -156,11 +161,13 @@ export function createInputRecorder(options: {
    */
   async function save(note: string) {
     const current = take;
-    if (!current || currentStatus() !== 'review') {
+    if (!current || machine.peek((s) => s.status) !== 'review') {
       return;
     }
 
-    setStatus('saving');
+    machine.transact((draft) => {
+      draft.status = 'saving';
+    });
     const [document, startView, endView] = await Promise.all([
       current.document,
       current.startView,
@@ -212,27 +219,33 @@ export function createInputRecorder(options: {
       take = undefined;
       setFailure(undefined);
       setSaved(directory);
-      setStatus('idle');
+      machine.transact((draft) => {
+        draft.status = 'idle';
+      });
     } catch (error) {
       setFailure(error instanceof Error ? error.message : String(error));
-      setStatus('review');
+      machine.transact((draft) => {
+        draft.status = 'review';
+      });
     }
   }
 
   /** Forgets the stopped recording without saving it. */
   function discard() {
-    if (currentStatus() !== 'review') {
+    if (machine.peek((s) => s.status) !== 'review') {
       return;
     }
 
     take = undefined;
     setFailure(undefined);
-    setStatus('idle');
+    machine.transact((draft) => {
+      draft.status = 'idle';
+    });
   }
 
   /** Records a document command sent by the editor while recording. */
   function command(sent: unknown) {
-    if (currentStatus() === 'recording') {
+    if (machine.peek((s) => s.status) === 'recording') {
       record({ time: time(performance.now()), kind: 'command', command: abbreviate(sent) });
     }
   }

@@ -1,5 +1,4 @@
-import type { Accessor } from 'solid-js';
-import { createImmediateSignal } from '../../shared/createImmediateSignal';
+import { createSignal, type Accessor } from 'solid-js';
 import { parseHex } from './hsv';
 import { jsonSetting, settingsKeys, settingsStore } from '../../shared/settings/settingsStore';
 
@@ -13,16 +12,15 @@ export function createRecentColors(): {
   /** Moves a color to the front and persists the list when storage allows. */
   remember: (hex: string) => void;
 } {
-  // `remember` builds on the list it last wrote, so repeated calls in one event keep every color.
-  const [colors, setColors, latestColors] = createImmediateSignal<readonly string[]>(settingsStore.read(entry));
+  // The updater form builds on the staged list, so repeated calls in one event keep every color.
+  const [colors, setColors] = createSignal<readonly string[]>(settingsStore.read(entry));
 
   return {
     /** Up to {@link LIMIT} distinct lowercase `#rrggbb` colors. */
     colors,
     /** Moves `hex` to the front, dropping a duplicate and the oldest entry beyond the limit. */
     remember(hex: string) {
-      const next = [hex, ...latestColors().filter((color) => color !== hex)].slice(0, LIMIT);
-      setColors(next);
+      const next = setColors((previous) => [hex, ...previous.filter((color) => color !== hex)].slice(0, LIMIT));
       settingsStore.write(entry, next);
     }
   };

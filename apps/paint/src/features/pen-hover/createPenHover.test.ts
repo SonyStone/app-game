@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createRoot } from 'solid-js';
+import { createEffect, createRoot, flush } from 'solid-js';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { createPenHover } from './createPenHover';
 
@@ -96,6 +96,40 @@ it('forgets the hover when a page opened to get it back touches down before it h
   pointer('pointerup', 0);
   pointer('pointerdown', 1);
   expect(reloaded.lostContacts()).toBe(0);
+});
+
+it('exposes updated hover state to later listeners in the same pointerdown event and notifies reactive observers', () => {
+  const reactive: (boolean | undefined)[] = [];
+  const penHover = createRoot((disposeRoot) => {
+    dispose = disposeRoot;
+    const created = createPenHover();
+    createEffect(
+      () => created.hovers(),
+      (value) => {
+        reactive.push(value);
+      }
+    );
+    return created;
+  });
+  flush();
+  expect(reactive).toEqual([undefined]);
+
+  const seenInListener: { hovers: boolean | undefined; lostContacts: number }[] = [];
+  const listener = () => {
+    seenInListener.push({ hovers: penHover.hovers(), lostContacts: penHover.lostContacts() });
+  };
+  window.addEventListener('pointerdown', listener);
+  try {
+    pointer('pointermove', 0);
+    pointer('pointerup', 0);
+    pointer('pointerdown', 1);
+  } finally {
+    window.removeEventListener('pointerdown', listener);
+  }
+
+  expect(seenInListener).toEqual([{ hovers: false, lostContacts: 1 }]);
+  flush();
+  expect(reactive).toEqual([undefined, false]);
 });
 
 function start(options?: Parameters<typeof createPenHover>[0]) {

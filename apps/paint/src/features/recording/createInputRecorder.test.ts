@@ -93,6 +93,37 @@ it('stops by itself after the longest duration', () => {
   vi.useRealTimers();
 });
 
+it('guards state transitions and records commands in the same turn before flush', async () => {
+  const { recorder, uploads, dispose } = setup();
+
+  // Repeated start, immediate command, and repeated stop all in one turn without flushing.
+  recorder.start();
+  recorder.start();
+  recorder.command({ type: 'undo' });
+  recorder.stop();
+  recorder.stop();
+  recorder.command({ type: 'redo' });
+
+  // Concurrent same-turn saves upload only once.
+  await Promise.all([recorder.save('same-turn'), recorder.save('duplicate')]);
+  flush();
+
+  const recording = JSON.parse(await uploads.get('recording.json')!.text()) as InputRecording;
+  expect(recording.note).toBe('same-turn');
+  expect(recording.events).toHaveLength(1);
+  expect(recording.events[0]).toMatchObject({ kind: 'command', command: { type: 'undo' } });
+  expect(recorder.status()).toBe('idle');
+
+  // Same-turn start -> stop -> discard returns to idle so another start succeeds immediately.
+  recorder.start();
+  recorder.stop();
+  recorder.discard();
+  recorder.start();
+  flush();
+  expect(recorder.status()).toBe('recording');
+  dispose();
+});
+
 function setup(maxDurationMs?: number) {
   const uploads = new Map<string, Blob>();
   let failing = false;
