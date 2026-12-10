@@ -22,6 +22,7 @@ import {
   type ShownLayer
 } from './layerTree';
 import { packTile, type TileData } from './tilePixels';
+import { canonicalJson, snapshotFeatures } from './documentFeatures';
 export type { LayerAction } from './operations/layerAction';
 export type { LayerMask, MaskInfo, MaskPatch } from './layerMask';
 export { TILE_BYTES } from './tilePixels';
@@ -129,16 +130,18 @@ export type PsdDocumentIdentity = {
 };
 
 /**
- * Owns the layer tree and bounded tile-snapshot history. GPU resources are disposable caches of these pixels.
+ * Owns the layer tree, persisted features and bounded tile history. GPU resources cache committed tile versions.
  *
  * The tree is one list of nodes, raster layers and folders, in canonical order (see `layerTree`). Every command that
  * changes it, or a node's properties, is one undo step that records the whole list before and after; history replays
  * those lists, so undoing restores structure and pixels together.
  */
-export function createDocument({ paged, allocateId = () => crypto.randomUUID() }: {
+export function createDocument({ paged, allocateId = () => crypto.randomUUID(), features: initialFeatures }: {
   paged?: boolean;
   /** Supplies new layer and mask IDs. Defaults to random UUIDs in a normal document. */
   allocateId?: () => string;
+  /** The registered features' initial persisted values. */
+  features?: Readonly<Record<string, unknown>>;
 } = {}) {
   let nodes: DocumentNode[] = [newLayer('layer-1', 'Layer 1')];
   let active = 'layer-1';
@@ -147,7 +150,10 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID() }
   let psdIdentity = newPsdIdentity();
   /** Layers blend in linear light ("Smooth color") rather than in encoded sRGB, for every blend mode. */
   let linearBlending = true;
+  let features = snapshotFeatures(initialFeatures ?? {});
   let revision = 0;
+  let layerRevision = 0;
+  const advanceLayers = () => { layerRevision = ++revision; };
   let nextHistoryId = 0,
     baseHistoryId = 0;
   let historySource: HistorySource = { id: 0, label: 'Opened document', layers: cloneLayers(rasters(nodes)) };
@@ -191,7 +197,7 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID() }
       historyBytes -= removed.bytes;
       baseHistoryId = removed.id;
     }
-    revision++;
+    advanceLayers();
   };
   const node = (id: string) => nodes.find((candidate) => candidate.id === id);
   const activeLayer = () => shownNow().find((layer) => layer.id === active);
@@ -240,7 +246,7 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID() }
       for (let index = undo.length; index < target; index++)
         snapshot = projectHistory(snapshot, redo[redo.length - 1 - (index - undo.length)]!, 'after');
       historySource = { id, label: id === 0 ? 'Opened document' : `State ${id}`, layers: snapshot };
-      revision++;
+      advanceLayers();
     },
     /** Borrowed read-only source for the active tool; an absent layer cannot be restored from that state. */
     historySourceLayer(id: string) {
@@ -255,7 +261,7 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID() }
       historySource = { ...source, layers: cloneLayers(source.layers) };
       nextHistoryId = Math.max(nextHistoryId, source.id) + 1;
       baseHistoryId = nextHistoryId;
-      revision++;
+      advanceLayers();
     },
     /** Replaces resident snapshots with immutable disk references, including history. */
     persist(capture: (pixels: TileData) => TileData) {
@@ -296,6 +302,28 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID() }
     /** Changes only when committed document metadata or pixels change; excludes active preview stamps. */
     get revision() {
       return revision;
+    },
+    /** Revision of the layer state used to validate pixel previews across feature-only changes. */
+    get layerRevision() {
+      return layerRevision;
+    },
+    /** Immutable persisted feature values, including features this runtime does not register. */
+    get features(): Readonly<Record<string, unknown>> {
+      return features;
+    },
+    /** Versions a feature change without adding an undo step or invalidating the pixel preview. */
+    setFeature(id: string, next: unknown, legacy = false) {
+      const serialize = legacy ? JSON.stringify : canonicalJson;
+      if (Object.hasOwn(features, id) && serialize(features[id]) === serialize(next)) {
+        return false;
+      }
+
+      features = Object.freeze({ ...features, ...snapshotFeatures({ [id]: next }) });
+      // Version 1 tapes used unversioned feature changes. Their selection commands refer to those revisions.
+      if (!legacy) {
+        revision++;
+      }
+      return true;
     },
     /** Id of the active node: the raster layer strokes paint on, or a folder, which nothing paints on. */
     get activeId() {
@@ -438,7 +466,7 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID() }
         if (selected) {
           active = action.id;
           maskTarget = action.target === 'mask' && !!selected.mask;
-          revision++;
+          advanceLayers();
         }
         return;
       }
@@ -696,7 +724,7 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID() }
       if (entry) {
         apply(entry, 'before');
         redo.push(entry);
-        revision++;
+        advanceLayers();
       }
 
       return entry?.tiles;
@@ -721,7 +749,7 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID() }
           this.commit(tiles, layer);
         } else {
           touchPsdLayers(psdIdentity, entry);
-          revision++;
+          advanceLayers();
         }
       } catch (error) {
         apply(entry, 'after', false);
@@ -751,7 +779,7 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID() }
       if (entry) {
         apply(entry, 'after');
         undo.push(entry);
-        revision++;
+        advanceLayers();
       }
 
       return entry?.tiles;
@@ -783,7 +811,7 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID() }
     setLinearBlending(linear: boolean) {
       if (linear !== linearBlending) {
         linearBlending = linear;
-        revision++;
+        advanceLayers();
       }
     },
     /**
@@ -797,7 +825,8 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID() }
       selected: string,
       linear = true,
       identity?: PsdDocumentIdentity,
-      paintMask = false
+      paintMask = false,
+      nextFeatures: Readonly<Record<string, unknown>> = {}
     ) {
       const ordered = orderLayerTree(next);
       if (!rasters(ordered).length || !ordered.some((node) => node.id === selected)) {
@@ -805,8 +834,11 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID() }
       }
 
       checkMasks(ordered);
+      const restoredFeatures = snapshotFeatures(nextFeatures);
+      const restoredIdentity = identity ? structuredClone(identity) : newPsdIdentity();
       nodes = ordered;
-      psdIdentity = identity ? structuredClone(identity) : newPsdIdentity();
+      features = restoredFeatures;
+      psdIdentity = restoredIdentity;
       active = selected;
       maskTarget = paintMask && !!node(selected)?.mask;
       linearBlending = linear;
@@ -814,7 +846,7 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID() }
       historyBytes = 0;
       nextHistoryId = baseHistoryId = 0;
       historySource = { id: 0, label: 'Opened document', layers: cloneLayers(rasters(nodes)) };
-      revision++;
+      advanceLayers();
     },
     /**
      * The session's undo history and Erase to History source, for a document that continues this session elsewhere,
@@ -859,7 +891,7 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID() }
       baseHistoryId = next.baseId;
       historyBytes = next.bytes;
       historySource = { ...next.source, layers: cloneLayers(next.source.layers) };
-      revision++;
+      advanceLayers();
     }
   };
 }

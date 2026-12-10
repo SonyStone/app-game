@@ -1,4 +1,5 @@
 import type { DocumentNode } from './document';
+import { canonicalJson } from './documentFeatures';
 import { MASK_TILE_PIXELS, maskCoverage } from './layerMask';
 import { isEmptyPackedTile, tileHasAlpha, unpackTile, type TileData, type TileReference } from './tilePixels';
 
@@ -11,10 +12,13 @@ export type DocumentHashState = {
   linearBlending: boolean;
   activeId: string | null;
   maskTarget: boolean;
+  features?: Readonly<Record<string, unknown>>;
+  /** Version 1 is the layer-only hash used by legacy intent tapes. */
+  version?: 1 | 2;
 };
 
 /**
- * Hashes the ordered layer tree, all layer and mask properties (including names), plane roots, and edit target.
+ * Hashes the ordered layer tree, all layer and mask properties, plane roots, edit target, and persisted features.
  * Resident and previously hashed versions work synchronously. Supply a reader for cold storage references.
  */
 export function documentHash(state: DocumentHashState): string;
@@ -33,7 +37,9 @@ export function documentHash(state: DocumentHashState, read?: ReadTile): string 
         ? [node.mask.enabled, node.mask.linked, node.mask.inverted, planes.get(node.mask.id)!.hash]
         : null
     ]);
-    return hashRecord([linearBlending, active, layers]);
+    return state.version === 1
+      ? hashRecord([linearBlending, active, layers])
+      : hashRecord([2, linearBlending, active, layers, canonicalJson(state.features ?? {})]);
   };
 
   if (read) {

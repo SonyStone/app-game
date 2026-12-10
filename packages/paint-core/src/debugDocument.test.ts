@@ -38,7 +38,7 @@ it('hashes decoded planes independent of storage, sparse insertion order and ran
     m: { '0,0': referenceHash(coverage) }
   });
   const baseline = await debugDocumentHash(nodes, true, load);
-  expect(baseline).toBe(documentHash({ nodes, linearBlending: true, activeId: null, maskTarget: false }));
+  expect(baseline).toBe(documentHash({ nodes, linearBlending: true, activeId: null, maskTarget: false, version: 1 }));
   expect(await debugDocumentHash([{ ...group, id: 'g-fresh' }, paged], true, load)).toBe(baseline);
   expect(await debugDocumentHash(nodes, false, load)).not.toBe(baseline);
   expect(await debugDocumentHash([group, { ...layer, opacity: 0.5 }], true, load)).not.toBe(baseline);

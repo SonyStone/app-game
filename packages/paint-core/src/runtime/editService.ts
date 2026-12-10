@@ -73,7 +73,7 @@ export function createEditService(
 
   /** A preview is readable only at the revision it was made for. */
   function dropStalePreview() {
-    if (tilePreview && tilePreview.revision !== document.revision) {
+    if (tilePreview && tilePreview.revision !== document.layerRevision) {
       return transactions.interrupt('stale-preview');
     }
   }
@@ -365,12 +365,12 @@ export function createEditService(
             }
           },
           history: document.undoSteps(),
-          revision: document.revision,
+          revision: document.layerRevision,
           preview: {
             show(tiles) {
               const previous = tilePreview?.tiles ?? new Map<string, PreviewTile>();
               const next = new Map(tiles.map((tile) => [previewId(tile), { ...tile }]));
-              tilePreview = { tiles: next, revision: document.revision };
+              tilePreview = { tiles: next, revision: document.layerRevision };
               showedPreview = true;
               clearPreview = false;
               // Only tiles whose shown pixels changed reload.
@@ -443,7 +443,7 @@ export function createEditService(
 
     // A preview shown by a command that also committed describes the document after its changes.
     if (showedPreview && tilePreview) {
-      tilePreview.revision = document.revision;
+      tilePreview.revision = document.layerRevision;
     }
 
     if (previewRemaining && !interaction) {

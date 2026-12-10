@@ -29,7 +29,7 @@ export function createStudioRuntime(
   onPresent?: PaintRendererOptions['onPresent']
 ) {
   return createPaintRuntime({ postEnvelope }, close, {
-    document: ({ allocateId }) => createDocument({ paged: true, allocateId }),
+    document: (options) => createDocument({ ...options, paged: true }),
     storage: studioStorage,
     renderer: (canvas, onLost, options) =>
       createPaintRenderer(canvas, onLost, {

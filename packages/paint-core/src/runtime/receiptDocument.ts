@@ -37,7 +37,8 @@ export function createReceiptHashes(
         nodes: document.nodes.map(copyNode),
         activeId: document.activeId,
         maskTarget: document.activeTarget.type === 'mask',
-        linearBlending: document.linearBlending()
+        linearBlending: document.linearBlending(),
+        features: document.features
       };
       pending.add(state.nodes);
       return async () => {

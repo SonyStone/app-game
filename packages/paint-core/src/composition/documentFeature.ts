@@ -18,8 +18,8 @@ export function defineDocumentFeature<const Id extends string, Data, Command = n
   initial: () => Data;
   /**
    * Changes the data. Commands arrive as `{ type: 'feature', feature: id, command }`; `parse` validates the untrusted
-   * payload and `apply` returns the next data. A change ends the stroke in progress and marks the document unsaved;
-   * it is not an undo step.
+   * payload and `apply` returns the next data. A change versions the document outside undo history. Features that
+   * decorate a stroke are captured at contact, so a command affects subsequent contacts.
    */
   commands?: { parse: (input: unknown) => Command; apply: (data: Data, command: Command) => Data };
   /** Wraps the renderer for one stroke, for example to paint mirrored copies. Called at pen-down. */

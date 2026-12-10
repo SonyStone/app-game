@@ -30,7 +30,7 @@ export function startStudioRuntime(options: {
   ) as RendererFactory;
   const createStorage = (async () => options.storage) as unknown as (name: string) => Promise<PaintStorage>;
   const application = createPaintRuntime(events.push, () => {}, {
-    document: () => createDocument({ paged: true }),
+    document: (options) => createDocument({ ...options, paged: true }),
     storage: createStorage,
     renderer: createRenderer,
     processors: { ...studioProcessors, abr: createAbrProcessor },

@@ -265,7 +265,7 @@ function liveState(value: unknown) {
 }
 
 function operationKind(value: unknown) {
-  return oneOf(value, ['stroke', 'edit', 'selection', 'layer', 'import', 'live', 'history']);
+  return oneOf(value, ['stroke', 'edit', 'selection', 'layer', 'import', 'live', 'history', 'feature']);
 }
 
 function milestone(value: unknown) {

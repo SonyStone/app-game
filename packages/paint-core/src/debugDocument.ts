@@ -8,7 +8,7 @@ import { tileCoordinates, unpackTile, type TileData } from './tilePixels';
 
 /** Hashes tree and plane content across sessions. The legacy probe has no active-target input. */
 export async function debugDocumentHash(nodes: readonly DocumentNode[], linear: boolean, read: ReadTile) {
-  return documentHash({ nodes, linearBlending: linear, activeId: null, maskTarget: false }, read);
+  return documentHash({ nodes, linearBlending: linear, activeId: null, maskTarget: false, version: 1 }, read);
 }
 
 /** Hashes canonical RGBA and stored mask coverage by plane ID and sorted tile key. Implicit tiles are omitted. */

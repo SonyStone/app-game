@@ -13,7 +13,7 @@ const entry = z.discriminatedUnion('kind', [
 ]);
 
 /** Separately versioned engine semantics. Bump when a tape needs a different runtime to replay faithfully. */
-export const intentEngineVersion = 1;
+export const intentEngineVersion = 2;
 
 /** Maximum encoded tape size. Leaves room for the DevTools transport envelope. */
 export const maxIntentTapeBytes = 64 * 1024 * 1024;
@@ -22,7 +22,7 @@ const tapeSchema = z.object({
   header: z.object({
     schema: z.literal('paint-intents'),
     version: z.literal(1),
-    engine: z.literal(intentEngineVersion),
+    engine: z.literal([1, intentEngineVersion]),
     baseline: digest,
     restored: z.boolean(),
     ingress: z.object({ generation: count.positive(), seq: count.positive(), lastOpId: count.optional() }),
