@@ -7,6 +7,7 @@ import { path } from '../../features/properties';
 import type { PaintSession } from '../../features/session';
 import { createLegoOperators } from './legoOperators';
 import { deviceCell } from './options';
+import type { CatalogTarget } from './PartsTray';
 import type { WorkspaceControls } from './workspaces';
 
 /**
@@ -30,13 +31,17 @@ export function createLegoServices(
     cell: () => number;
     setCell: (cell: number) => void;
     open: () => void;
+    openCatalog?: (target: CatalogTarget) => void;
     editLayout?: () => void;
+    exitEdit?: () => void;
     workspaces?: WorkspaceControls;
   } = {
     cell: deviceCell,
     setCell: () => {},
     open: () => {},
-    editLayout: () => {}
+    openCatalog: () => {},
+    editLayout: () => {},
+    exitEdit: () => {}
   }
 ) {
   const { operators, properties } = session.commands;
@@ -47,7 +52,9 @@ export function createLegoServices(
       openPen,
       openAbr,
       openOptions: options.open,
+      openCatalog: options.openCatalog ?? (() => {}),
       editLayout: options.editLayout ?? (() => {}),
+      exitEdit: options.exitEdit ?? (() => {}),
       setCell: options.setCell,
       workspaces: options.workspaces
     })

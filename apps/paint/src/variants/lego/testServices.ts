@@ -90,7 +90,9 @@ export function createTestServices() {
     openBrushStudio: vi.fn(),
     openPen: vi.fn(),
     openOptions: vi.fn(),
+    openCatalog: vi.fn(),
     editLayout: vi.fn(),
+    exitEdit: vi.fn(),
     setCell: vi.fn((cell: number) => setGridCell(cell)),
     saveCurve: vi.fn((curve: PressureCurve) => setPenCurve(isIdentityPressureCurve(curve) ? undefined : curve)),
     resetCurve: vi.fn(() => setPenCurve(undefined)),
@@ -352,7 +354,9 @@ export function createTestServices() {
       cell: gridCell,
       setCell: (cell) => spies.setCell(cell),
       open: () => spies.openOptions(),
-      editLayout: () => spies.editLayout()
+      openCatalog: (target) => spies.openCatalog(target),
+      editLayout: () => spies.editLayout(),
+      exitEdit: () => spies.exitEdit()
     }
   );
   services.presets.recent = () => [];
