@@ -115,7 +115,7 @@ export function setTelemetry(runtime: RuntimeState, command: Command<'telemetry'
   if (viewState.telemetry && (frameState.renderer || runtime.save.tileStore)) {
     scheduleTelemetry(runtime);
     if (frameState.renderer && viewState.primaryAttached && !frameState.lost) {
-      scheduleDraw(runtime);
+      runtime.emit({ frameDirty: true });
     }
   }
 }
@@ -153,7 +153,7 @@ export function setPixelView(runtime: RuntimeState, command: Command<'pixel-view
   const frameState = runtime.frame;
   viewState.pixelView = { smooth: command.smooth, grid: command.grid };
   frameState.renderer?.setPixelView(viewState.pixelView);
-  scheduleDraw(runtime);
+  runtime.emit({ frameDirty: true });
 }
 
 /** Serializes reactive attachment with input/GPU work. Removing a target releases only its view resources. */
@@ -227,7 +227,7 @@ function syncBlending(runtime: RuntimeState) {
   if (frameState.renderer && viewState.rendererLinear !== document.linearBlending()) {
     viewState.rendererLinear = document.linearBlending();
     frameState.renderer.setLinearBlending(viewState.rendererLinear);
-    scheduleDraw(runtime);
+    runtime.emit({ frameDirty: true });
   }
 }
 

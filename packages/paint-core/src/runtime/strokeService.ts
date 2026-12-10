@@ -137,7 +137,7 @@ async function startStroke(runtime: RuntimeState, command: Command<'begin'>, op:
 export async function samples(runtime: RuntimeState, command: Command<'samples'>) {
   const strokeState = runtime.stroke;
 
-  if (command.predicted) {
+  if (command.predicted !== undefined) {
     strokeState.prediction = command.predicted;
   }
 
@@ -184,13 +184,15 @@ async function finishStroke(runtime: RuntimeState, op: EditTransaction, reason: 
   if (!strokeState.strokeSession || !runtime.frame.renderer) {
     return;
   }
+  let captured = false;
   try {
     // Readback can fail before commit. Discard that preview and release the strokeSession too,
     // otherwise every later begin/save retries the same rejected stroke.
     const changes = await strokeState.strokeSession.finish();
     document.commit(changes);
     try {
-      document.persist(requireStore(runtime).capture);
+      runtime.emit({ captureCommit: true });
+      captured = true;
     } finally {
       if (changes.length) {
         op.complete('committed', [...new Set(changes.map(({ layerId }) => layerId))], reason);
@@ -205,13 +207,13 @@ async function finishStroke(runtime: RuntimeState, op: EditTransaction, reason: 
       failure(cancellation.error);
     }
     runtime.frame.renderer.reset();
-    publishCommit(runtime);
+    publishCommit(runtime, captured);
     throw error;
   } finally {
     strokeState.strokeSession = undefined;
     releaseContact(runtime);
   }
-  publishCommit(runtime);
+  publishCommit(runtime, captured);
 }
 
 /** Releases the pinned session. Only an ordinary cancellation wakes saves and the renderer. */

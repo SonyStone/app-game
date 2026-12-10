@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { createBrushResources } from '@app-game/abr-paint/resources';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { createRendererDouble } from '../../tests/fixtures/rendererDouble';
 import { untilMicrotasks } from '../../tests/fixtures/studioRuntime';
 import { defaultBrush } from '../brush';
@@ -10,10 +10,12 @@ import { createMemoryStorage } from '../composition/memoryStorage';
 import { roundBrush } from '../composition/roundBrushEngine';
 import { createDocument } from '../document';
 import { createIntentClock } from '../intentLog/clock';
-import type { PaintEvent } from '../protocol';
+import { documentOperations } from '../operations/documentOperations';
+import { encodePaintInput, type PaintConnectionCommand, type PaintConnectionEvent, type PaintEvent } from '../protocol';
 import { createRawProcessor } from '../strokeProcessors';
 import { TILE_BYTES } from '../tilePixels';
 import { createPaintKernel } from './paintKernel';
+import { createPaintRuntime } from './assemble';
 
 it('posts commit state and the operation reply before presentation and durability', async () => {
   const clock = createIntentClock();
@@ -197,6 +199,193 @@ it('presents whole-dab and sample-chunk progress before consuming the rest of a 
     expect(order).toEqual(['whole-dab', 'frame', 'remaining-dabs', 'frame', 'remaining-sample', 'frame']);
   } finally {
     await kernel.terminate();
+  }
+});
+
+it('pins stroke pixels once before the commit milestone and overview, then publishes after the overview', async () => {
+  const time = createIntentClock();
+  const overview = fence();
+  const order: string[] = [];
+  let ready = false;
+  let layerId = '';
+  const kernel = createPaintKernel((event) => {
+    ready ||= event.type === 'ready';
+    if (event.type === 'state') {
+      layerId = event.document.activeId;
+      if (event.document.canUndo) {
+        order.push('state');
+      }
+    }
+  }, () => {}, modules({
+    document(options) {
+      const document = createDocument(options);
+      const persist = document.persist;
+      document.persist = (capture) => {
+        if (ready) {
+          order.push('capture');
+        }
+        persist(capture);
+      };
+      return document;
+    },
+    renderer: async () => createRendererDouble({
+      finish: async () => [{ layerId, key: '0,0', before: undefined, after: new Uint8Array(TILE_BYTES).fill(255) }],
+      async prepareOverview() {
+        if (ready) {
+          order.push('overview');
+          await overview.promise;
+        }
+      }
+    })
+  }), {
+    clock: time.clock,
+    onMilestone({ milestone }) {
+      if (milestone === 'committed') {
+        order.push(milestone);
+      }
+    }
+  });
+
+  try {
+    kernel.send(init);
+    await untilMicrotasks(() => ready, () => order.join(', '));
+    kernel.send({ type: 'begin', brush: defaultBrush(), samples: [{ x: 8, y: 8, pressure: 1, time: 1 }] });
+    kernel.send({ type: 'end' });
+    await untilMicrotasks(() => order.includes('overview'), () => order.join(', '));
+    expect(order).toEqual(['capture', 'committed', 'overview']);
+
+    overview.resolve();
+    await untilMicrotasks(() => order.includes('state'), () => order.join(', '));
+    expect(order).toEqual(['capture', 'committed', 'overview', 'state']);
+  } finally {
+    overview.resolve();
+    await kernel.terminate();
+  }
+});
+
+it('keeps frame clock and event order when telemetry, pixel view and blending change', async () => {
+  const time = createIntentClock();
+  const order: string[] = [];
+  let ready = false;
+  const kernel = createPaintKernel((event) => {
+    if (ready) {
+      order.push(event.type);
+    }
+    ready ||= event.type === 'ready';
+  }, () => {}, modules({
+    renderer: async () => createRendererDouble({
+      setPassTiming() { order.push('timing'); },
+      setPixelView() { order.push('pixel-view'); },
+      setLinearBlending() { order.push('blending'); },
+      async render() { order.push('render'); }
+    })
+  }), {
+    clock: {
+      ...time.clock,
+      setTimeout(run, delay) {
+        if (ready && delay === 0) {
+          order.push('arm');
+        }
+        return time.clock.setTimeout(run, delay);
+      }
+    }
+  });
+  const after = (event: string) => untilMicrotasks(() => order.includes(event), () => order.join(', '));
+  const drainFrame = async () => {
+    await time.advanceTo(0);
+    kernel.send({ type: 'checkpoint' });
+    await after('checkpointed');
+    expect(order).toContain('render');
+    order.length = 0;
+  };
+
+  try {
+    kernel.send(init);
+    await untilMicrotasks(() => ready, () => order.join(', '));
+    await drainFrame();
+    kernel.send({ type: 'telemetry', enabled: true });
+    await after('telemetry');
+    expect(order).toEqual(['timing', 'arm', 'telemetry']);
+    await drainFrame();
+    kernel.send({ type: 'telemetry', enabled: false });
+    order.length = 0;
+
+    kernel.send({ type: 'pixel-view', smooth: false, grid: true });
+    await after('arm');
+    expect(order).toEqual(['pixel-view', 'arm']);
+    await drainFrame();
+
+    kernel.send({ type: 'operation', requestId: 'blend', operation: { id: documentOperations.blending.id, params: { linear: false } } });
+    await after('operated');
+    expect(order).toEqual(['receipt', 'blending', 'arm', 'state', 'operated']);
+    await drainFrame();
+  } finally {
+    await kernel.terminate();
+  }
+});
+
+it('records owned sample packets across a blocked capture fence and adopts the decoded batch', async () => {
+  vi.stubGlobal('OffscreenCanvas', class {});
+  const baseline = fence();
+  let sealing = false;
+  const events: PaintConnectionEvent[] = [];
+  const runtime = createPaintRuntime({ postEnvelope: ({ payload }) => events.push(payload) }, () => {}, modules({
+    renderer: async () => createRendererDouble({
+      async snapshotTools() {
+        sealing = true;
+        await baseline.promise;
+        return { version: 1 as const };
+      }
+    })
+  }));
+  let seq = 0;
+  const send = (command: PaintConnectionCommand, owned = false) => runtime.receive(encodePaintInput(command, 19, ++seq), owned);
+  const point = (time: number) => ({ x: time, y: 8, pressure: 0.5, time });
+  type Samples = Extract<PaintConnectionCommand, { type: 'samples' }>;
+  const first: Samples = { type: 'samples', samples: [point(2)], predicted: [point(8)] };
+  const clear: Samples = { type: 'samples', samples: [point(3)], predicted: [] };
+  const last: Samples = { type: 'samples', samples: [point(4)] };
+  const caller: Samples = { type: 'samples', samples: [point(6)] };
+  const next: Samples = { type: 'samples', samples: [point(7)] };
+
+  try {
+    send({ ...init, canvas: new OffscreenCanvas(32, 32), debugBridge: true });
+    send({ type: 'debug-probe', probe: { kind: 'start-intents' }, requestId: 'start' });
+    await untilMicrotasks(() => sealing, () => events.map(({ type }) => type).join(', '));
+    send({ type: 'begin', brush: defaultBrush(), samples: [point(1)] });
+    send(first, true);
+    send(clear);
+    send(last);
+    send({ type: 'end' });
+    send({ type: 'begin', brush: defaultBrush(), samples: [point(5)] });
+    send(caller);
+    send(next, true);
+    send({ type: 'end' });
+    send({ type: 'debug-probe', probe: { kind: 'export-intents' }, requestId: 'export' });
+    expect(first.samples).toEqual([point(2)]);
+    expect(events.some((event) => event.type === 'debug-probed')).toBe(false);
+
+    baseline.resolve();
+    const tape = await vi.waitFor(() => {
+      const exported = events.find((event) => event.type === 'debug-probed' && event.requestId === 'export');
+      if (!exported || exported.type !== 'debug-probed' || !exported.result.ok || exported.result.value.kind !== 'export-intents') {
+        throw new Error('Expected the captured tape.');
+      }
+      return exported.result.value.tape;
+    });
+    const inputs = tape.body.flatMap((entry) => entry.kind === 'input' ? [entry.message] : []);
+    expect(inputs).toEqual([
+      expect.objectContaining({ type: 'begin' }),
+      { type: 'samples', samples: [point(2)], predicted: [point(8)] }, clear, last, { type: 'end' },
+      expect.objectContaining({ type: 'begin' }), caller, next, { type: 'end' }
+    ]);
+    expect(first.samples).toEqual([point(2), point(3), point(4)]);
+    expect(first.predicted).toEqual([]);
+    expect(caller.samples).toEqual([point(6)]);
+  } finally {
+    baseline.resolve();
+    await runtime.terminate();
+    vi.unstubAllGlobals();
   }
 });
 

@@ -2,9 +2,9 @@ import { restoreFeatureData } from '../composition/documentFeature';
 import { snapshotDocument, type restoreDocument } from '../storage';
 import type { RuntimeState } from './runtimeState';
 
-/** Publishes a settled edit at its legacy event boundary before the caller continues. */
-export function publishCommit({ emit }: Pick<RuntimeState, 'emit'>) {
-  emit({ captureCommit: true, statusChanged: true, frameDirty: true, saveDue: true, observersChanged: true });
+/** Publishes a settled edit, capturing its tiles unless the caller already pinned them. */
+export function publishCommit({ emit }: Pick<RuntimeState, 'emit'>, captured = false) {
+  emit({ captureCommit: captured ? undefined : true, statusChanged: true, frameDirty: true, saveDue: true, observersChanged: true });
 }
 
 /** Restores hierarchical document state from a loaded drawing. */
