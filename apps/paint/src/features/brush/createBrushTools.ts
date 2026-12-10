@@ -88,10 +88,8 @@ export function createBrushTools(options: {
   );
   /** The tool state as published; reactive. */
   const state = () => store.state.tools;
-  // Solid 2.0.0-rc.13 gives a lazy memo that first reads a store key no one tracks yet the key's staged value, not the
-  // published one; an eager memo tracking the key keeps every reader on the published value.
-  const selection = createMemo(() => store.state.selection);
-  createMemo(() => store.state.edits);
+  /** The selection as published; reactive. */
+  const selection = () => store.state.selection;
   /** The tool state as staged, this event's commands included; not reactive. */
   const current = () => store.peek((s) => s.tools);
   const brush = createMemo(() => toolBrush(state(), state().slot));
@@ -624,11 +622,8 @@ export function createBrushTools(options: {
     writer: BrushWriter,
     { whole = false, merged = false }: { whole?: boolean; merged?: boolean } = {}
   ) {
-    const before = validEdit(
-      store.peek((s) => s.edits),
-      id
-    )?.abrDocument;
-    store.transact((draft) => {
+    const before = store.transact((draft) => {
+      const before = validEdit(draft.edits, id)?.abrDocument;
       const edits: Record<string, DocumentEdit> = Object.create(null);
       for (const [key, value] of Object.entries(draft.edits)) {
         if (key !== id && validEdit(draft.edits, key) === value) {
@@ -641,6 +636,7 @@ export function createBrushTools(options: {
       }
 
       draft.edits = edits;
+      return before;
     });
     if (!merged) {
       writes.write(id, whole ? ['document'] : changedDocumentFields(id, before, edit?.abrDocument), writer);

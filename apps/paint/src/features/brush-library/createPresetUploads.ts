@@ -46,9 +46,7 @@ export function createPresetUploads<Slot extends string, Dispatched = never>(opt
   loaded: Promise<unknown>;
 }) {
   const owner = getOwner();
-  const uploads = createTransactionalStore({ working: false });
-  /** Whether an upload runs, one started earlier in this event included; the published value in tracking scopes. */
-  const isWorking = () => uploads.read((s) => s.working);
+  const uploads = createTransactionalStore({ working: false }, { shallow: true });
   /** Counts the choices made; each slot's latest choice is the one whose upload may still select its preset. */
   let choices = 0;
   const latestChoice = new Map<Slot, number>();
@@ -60,8 +58,11 @@ export function createPresetUploads<Slot extends string, Dispatched = never>(opt
   return {
     /** A preset's images are being read or uploaded. */
     busy: () => uploads.state.working,
-    /** Like `busy`, including uploads started earlier in the current event; for synchronous guards. */
-    isBusy: isWorking,
+    /**
+     * Like `busy`, including uploads started earlier in the current event, for synchronous guards; inside tracking scopes
+     * it subscribes and returns the published state, as `busy` does (see `TransactionalStore.read`).
+     */
+    isBusy: () => uploads.read((s) => s.working),
     choose,
     /**
      * Uploads the images of the presets in use to a replacement engine. Returns `undefined` when the presets in use are
@@ -99,21 +100,22 @@ export function createPresetUploads<Slot extends string, Dispatched = never>(opt
       return ok();
     }
 
-    if (isWorking() || !options.canChange()) {
+    if (!options.canChange() || !startWorking()) {
       return err(engineError('busy', 'Wait for Paint to finish the current operation.'));
     }
 
     const choice = ++choices;
     latestChoice.set(slot, choice);
     const dispatched = options.dispatch?.();
-    setWorking(true);
     const resources = await options.resources(preset);
     const uploaded = resources.isOk() ? await options.upload(resources.value) : err(resources.error);
     if (isDisposed(owner!)) {
       return err(abortedError());
     }
 
-    setWorking(false);
+    uploads.transact((draft) => {
+      draft.working = false;
+    });
     // Overtaken first: a later choice for the slot makes this one's outcome, a failure included, nobody's business.
     if (latestChoice.get(slot) !== choice) {
       return err(abortedError());
@@ -132,9 +134,15 @@ export function createPresetUploads<Slot extends string, Dispatched = never>(opt
     return ok();
   }
 
-  function setWorking(working: boolean) {
-    uploads.transact((draft) => {
-      draft.working = working;
+  /** Marks an upload as running unless one already runs, this event's included; returns whether it did. */
+  function startWorking() {
+    return uploads.transact((draft) => {
+      if (draft.working) {
+        return false;
+      }
+
+      draft.working = true;
+      return true;
     });
   }
 

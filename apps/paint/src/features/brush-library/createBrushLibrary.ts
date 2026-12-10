@@ -1,7 +1,6 @@
 import type { BrushResource } from '@app-game/abr-paint/resources';
 import { brushSchema, parseDocument } from '@app-game/paint-core/paintbrush/document';
 import { err, ok, type Result } from 'neverthrow';
-import { createMemo } from 'solid-js';
 import { createTransactionalStore } from '../../shared/createTransactionalStore';
 import { brushError, type PaintError } from '../../shared/errors';
 import { syncAbrPreset } from './abrHost';
@@ -35,9 +34,6 @@ export function createBrushLibrary(options: {
     { known: Object.create(null) },
     { shallow: true }
   );
-  // Solid 2.0.0-rc.13 gives a lazy memo that first reads a store key no one tracks yet the key's staged value, not the
-  // published one; an eager memo tracking the key keeps every reader on the published value.
-  createMemo(() => library.state.known);
   /** Loaded user presets by id: staged ones for commands, published ones in tracking scopes. */
   const known = () => library.read((s) => s.known);
   /** Presets deleted in this session, so that late reads do not bring them back. */
@@ -195,18 +191,21 @@ export function createBrushLibrary(options: {
       removed.add(id);
       sampledOriginals.delete(id);
       options.storage?.deletePreset(id);
-      const existing = knownPreset(id);
-      if (existing) {
-        const next = withoutKnown(known(), id);
-        if (!options.storage) {
-          const used = new Set(Object.values(next).flatMap((p) => [...p.resourceIds, ...(p.assetIds ?? [])]));
-          for (const key of [...existing.resourceIds, ...(existing.assetIds ?? [])]) {
-            if (!used.has(key)) {
-              images.forget(key);
-            }
+      const taken = library.transact((draft) => {
+        const existing = ownPreset(draft.known, id);
+        if (existing) {
+          const next = withoutKnown(draft.known, id);
+          draft.known = next;
+          return { existing, next };
+        }
+      });
+      if (taken && !options.storage) {
+        const used = new Set(Object.values(taken.next).flatMap((p) => [...p.resourceIds, ...(p.assetIds ?? [])]));
+        for (const key of [...taken.existing.resourceIds, ...(taken.existing.assetIds ?? [])]) {
+          if (!used.has(key)) {
+            images.forget(key);
           }
         }
-        setKnown(() => next);
       }
     }
   };
@@ -430,8 +429,7 @@ export function createBrushLibrary(options: {
 
   /** The loaded user preset `id`, staged ones included; `undefined` for ids it does not hold, `__proto__` among them. */
   function knownPreset(id: string): StoredPreset | undefined {
-    const current = known();
-    return Object.hasOwn(current, id) ? current[id] : undefined;
+    return ownPreset(known(), id);
   }
 
   /** Remembers a preset and writes it with its new images, which stay in memory until the write commits. */
@@ -531,6 +529,11 @@ function isNative(preset: BrushPreset) {
     !preset.abrDocument &&
     (!preset.settings.engine || ['round', 'ribbon'].includes(preset.settings.engine.id))
   );
+}
+
+/** The preset `id` among `known`; `undefined` for ids it does not hold, `__proto__` among them. */
+function ownPreset(known: Readonly<Record<string, StoredPreset>>, id: string): StoredPreset | undefined {
+  return Object.hasOwn(known, id) ? known[id] : undefined;
 }
 
 /** `known` without the preset `id`, as a new record without a prototype. */
