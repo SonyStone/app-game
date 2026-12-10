@@ -94,7 +94,7 @@ export function WheelPart(props: PickerProps & { look: string; span: Span }) {
  * The brush color as a swatch, with its hex where the hex fits. A tap opens the swatch's own panel (`onOpen`), which
  * the user fills with parts like any other.
  */
-export function SwatchPart(props: { span: Span; color: string; onOpen: (anchor: Element) => void }) {
+export function SwatchPart(props: { span: Span; color: string; open?: boolean; onOpen: (anchor: Element) => void }) {
   const grid = useGrid();
   const color = () => props.color;
 
@@ -104,6 +104,7 @@ export function SwatchPart(props: { span: Span; color: string; onOpen: (anchor: 
       class={styles.color}
       style={{ position: 'relative', background: color(), color: luminance(color()) > 0.4 ? '#1c1c1e' : '#ffffff' }}
       aria-label={`Color ${color()}`}
+      aria-expanded={props.open ? 'true' : 'false'}
       onClick={(event) => props.onOpen(event.currentTarget)}
     >
       <GpuFace recipe="studio.swatch" data={color()} inset="calc(100% - 7px) 4px 3px" />
@@ -494,8 +495,12 @@ function Square(props: PickerProps) {
   return (
     <div
       class={styles.square}
-      role="group"
+      role="slider"
       aria-label="Saturation and brightness"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(hsv().v * 100)}
+      aria-valuetext={`Saturation ${Math.round(hsv().s * 100)}%, brightness ${Math.round(hsv().v * 100)}%`}
       style={{ '--hue': hsvToHex({ h: hsv().h, s: 1, v: 1 }) }}
       {...press}
     >
@@ -585,13 +590,16 @@ function Chips(props: {
 }
 
 function Chip(props: { color: string; current: string; onChoose: () => void }) {
+  const active = () => props.color.toLowerCase() === props.current.toLowerCase();
+
   return (
     <button
       type="button"
       class={styles.chip}
-      data-current={props.color.toLowerCase() === props.current.toLowerCase() ? '' : undefined}
+      data-current={active() ? '' : undefined}
       style={{ background: props.color }}
       aria-label={props.color}
+      aria-pressed={active() ? 'true' : 'false'}
       title={props.color}
       onClick={props.onChoose}
     />

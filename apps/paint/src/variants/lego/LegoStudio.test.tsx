@@ -1093,7 +1093,7 @@ it('a studio row and the board part of one setting are the same control and show
   pointer(slider(dialog), 'pointerdown', 0.2, 0);
   pointer(slider(dialog), 'pointerup', 0.2, 0);
   expect(wiring.session!.tools.current().flow).toBeCloseTo(0.21, 2);
-  expect(shown()).toEqual(['20', '20']);
+  expect(shown()).toEqual(['21', '21']);
   expect(slider(board).textContent).toContain('21%');
   expect(slider(dialog).textContent).toBe(slider(board).textContent);
 

@@ -37,6 +37,9 @@ export const colorParts = [
         get span() {
           return f.span;
         },
+        get open() {
+          return f.open;
+        },
         onOpen: f.onOpen
       };
     },

@@ -56,6 +56,7 @@ function PresetPart(props: ReturnType<typeof presetNeeds>) {
       type="button"
       class={[styles.preset, large() && styles.large]}
       data-active={props.active ? '' : undefined}
+      aria-pressed={props.active ? 'true' : 'false'}
       aria-label={`${props.preset?.name ?? 'Brush'}${props.modified ? ', modified' : ''}`}
       title={props.modified ? `${props.preset?.name ?? 'Brush'}: changed, not saved` : undefined}
       onClick={props.choose}
