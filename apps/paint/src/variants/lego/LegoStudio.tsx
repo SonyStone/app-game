@@ -2,7 +2,7 @@ import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createElementSize } from '@solid-primitives/resize-observer';
 import type { JSX } from '@solidjs/web';
-import { createEffect, createMemo, createSignal, Match, Show, Switch, useContext } from 'solid-js';
+import { createEffect, createMemo, createSignal, Match, onCleanup, Show, Switch, useContext } from 'solid-js';
 import { AbrViewerDialog } from '../../features/abr';
 import { BrushStudioDialog } from '../../features/brush';
 import type { BrushPreset } from '../../features/brush-library';
@@ -24,7 +24,8 @@ import {
   createSemanticTree,
   registerSemanticNode,
   semanticOverlayId,
-  SemanticTreeContext
+  SemanticTreeContext,
+  type SemanticTree
 } from './debug/semanticTree';
 import { FileApplicationControls, type FileCommandSet } from './FileMenu';
 import { createFaceBoard, FaceBoardContext } from './GpuFace';
@@ -112,10 +113,20 @@ export function LegoStudio(
   const popupSize = createElementSize(popupElement);
 
   const debugHost = paintDebugEnabled && useContext(PaintDebugHost);
-  const inheritedSemanticTree = paintDebugEnabled && debugHost ? useContext(SemanticTreeContext) : null;
-  const semanticTree = paintDebugEnabled && debugHost ? (inheritedSemanticTree ?? createSemanticTree()) : null;
+  const inheritedSemanticTree = paintDebugEnabled ? useContext(SemanticTreeContext) : null;
+  let semanticTree: SemanticTree | null = null;
+  if (paintDebugEnabled && debugHost) {
+    // Adopt an unclaimed tree provided by a test harness; nested or sibling studios get isolated trees so ids never collide.
+    semanticTree =
+      inheritedSemanticTree && !claimedSemanticTrees!.has(inheritedSemanticTree)
+        ? inheritedSemanticTree
+        : createSemanticTree();
+    claimedSemanticTrees!.add(semanticTree);
+    const ownedTree = semanticTree;
+    onCleanup(() => claimedSemanticTrees!.delete(ownedTree));
+  }
+
   let uiElement: HTMLDivElement | undefined;
-  let abrDialogElement: HTMLDialogElement | undefined;
   const session = createPaintSession({
     debugBridge: debugHost,
     panel: () => {
@@ -292,26 +303,34 @@ export function LegoStudio(
     });
   }
 
-  return (
-    <SemanticTreeContext value={semanticTree}>
-      <GridContext value={grid}>
-        <FaceBoardContext value={faceBoard}>
-          <LegoServicesContext value={services}>
-            <PaintEditor
-              session={session}
-              class={styles.editor}
-              style={{
-                '--lego-cell': `${grid.cell()}px`,
-                '--lego-gap': `${cellGap}px`,
-                '--lego-hit-size': `${referenceCell}px`,
-                '--lego-radius': `${plateRadius(grid.cell())}px`
-              }}
+  const renderStudio = () => (
+    <GridContext value={grid}>
+      <FaceBoardContext value={faceBoard}>
+        <LegoServicesContext value={services}>
+          <PaintEditor
+            session={session}
+            class={styles.editor}
+            style={{
+              '--lego-cell': `${grid.cell()}px`,
+              '--lego-gap': `${cellGap}px`,
+              '--lego-hit-size': `${referenceCell}px`,
+              '--lego-radius': `${plateRadius(grid.cell())}px`
+            }}
+          >
+            <PaintStage session={session} class={styles.workspace}>
+              <StageGuides session={session} />
+              <StageOverlays session={session} />
+            </PaintStage>
+            <div
+              ref={
+                paintDebugEnabled
+                  ? (element) => {
+                      uiElement = element;
+                    }
+                  : undefined
+              }
+              class={styles.ui}
             >
-              <PaintStage session={session} class={styles.workspace}>
-                <StageGuides session={session} />
-                <StageOverlays session={session} />
-              </PaintStage>
-              <div ref={uiElement} class={styles.ui}>
                 <RegionBoundary
                   name="The board"
                   actions={(retry) => (
@@ -490,9 +509,6 @@ export function LegoStudio(
                 <Show when={abrMounted()}>
                   <RegionBoundary name="The brush file viewer" onClose={() => send({ type: 'abrViewerFailed' })}>
                     <AbrViewerDialog
-                      ref={(element) => {
-                        abrDialogElement = element;
-                      }}
                       open={abrOpen()}
                       close={() => send({ type: 'closeAbrViewer' })}
                       mixing={session.tools.current().mixing}
@@ -511,7 +527,7 @@ export function LegoStudio(
                         nodeKind: 'overlay',
                         role: 'dialog',
                         name: () => 'ABR brush editor',
-                        element: () => abrDialogElement ?? queryStudioDialog(uiElement, 'ABR brush editor'),
+                        element: () => queryStudioDialog(uiElement, 'ABR brush editor'),
                         fallbackRect: () =>
                           centeredModalFallbackRect(studioViewportFallback(session.host.size(), boardControls()?.debug?.view())),
                         zTier: () => modalZTier(latestUi(), 'abrViewer'),
@@ -527,7 +543,7 @@ export function LegoStudio(
                             return true;
                           }
 
-                          const dialog = abrDialogElement ?? queryStudioDialog(uiElement, 'ABR brush editor');
+                          const dialog = queryStudioDialog(uiElement, 'ABR brush editor');
                           return Boolean(dialog && dialog.open && dialog.children.length > 1);
                         },
                         actions: {
@@ -540,14 +556,13 @@ export function LegoStudio(
                 )}
                 <Show when={studio()}>
                   {(open) => {
-                    let studioDialogElement: HTMLDialogElement | undefined;
                     if (paintDebugEnabled) {
                       registerSemanticNode({
                         id: semanticOverlayId('brushStudio'),
                         nodeKind: 'overlay',
                         role: 'dialog',
                         name: () => 'Brush studio',
-                        element: () => studioDialogElement ?? queryStudioDialog(uiElement, 'Brush studio'),
+                        element: () => queryStudioDialog(uiElement, 'Brush studio'),
                         fallbackRect: () => studioViewportFallback(session.host.size(), boardControls()?.debug?.view()),
                         zTier: () => modalZTier(latestUi(), 'brushStudio'),
                         meta: () => {
@@ -561,7 +576,7 @@ export function LegoStudio(
                           };
                         },
                         ready: () => {
-                          const dialog = studioDialogElement ?? queryStudioDialog(uiElement, 'Brush studio');
+                          const dialog = queryStudioDialog(uiElement, 'Brush studio');
                           return Boolean(dialog && dialog.open);
                         },
                         actions: {
@@ -573,9 +588,6 @@ export function LegoStudio(
                     return (
                       <RegionBoundary name="The brush studio" onClose={() => send({ type: 'closeBrushStudio' })}>
                         <BrushStudioDialog
-                          ref={(element) => {
-                            studioDialogElement = element;
-                          }}
                           class={styles.brushStudio}
                           session={{
                             tools: session.tools.brushTools,
@@ -647,7 +659,12 @@ export function LegoStudio(
           </LegoServicesContext>
         </FaceBoardContext>
       </GridContext>
-    </SemanticTreeContext>
+  );
+
+  return paintDebugEnabled && (semanticTree !== null || inheritedSemanticTree !== null) ? (
+    <SemanticTreeContext value={semanticTree}>{renderStudio()}</SemanticTreeContext>
+  ) : (
+    renderStudio()
   );
 }
 
@@ -765,6 +782,9 @@ function validCell(cell: number | undefined) {
  * high. A part lifted from the row takes the span its name and value need (`namedSliderSpan`).
  */
 const studioPartSpan: Span = { columns: 6, rows: 1 };
+
+/** Semantic trees currently owned by a mounted `LegoStudio` instance; dev-only so production tree-shakes it. */
+const claimedSemanticTrees = paintDebugEnabled ? new WeakSet<SemanticTree>() : undefined;
 
 /**
  * The span the pen pressure curve's part shows at on the studio's Pen page: a large graph with its name and buttons

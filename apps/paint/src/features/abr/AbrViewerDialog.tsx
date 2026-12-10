@@ -21,8 +21,6 @@ export function AbrViewerDialog(props: {
   onMixingChange: (mixing: Brush['mixing']) => void;
   /** Applies a preset; the dialog closes on success and the viewer shows the error message on failure. */
   onUseBrush: (brush: BrushAsset) => Promise<Result<void, PaintError>>;
-  /** Receives the dialog element while mounted, and `undefined` on disposal. */
-  ref?: (element: HTMLDialogElement | undefined) => void;
 }) {
   let dialog!: HTMLDialogElement;
   createEffect(
@@ -35,17 +33,11 @@ export function AbrViewerDialog(props: {
       }
     }
   );
-  onCleanup(() => {
-    dialog.close();
-    props.ref?.(undefined);
-  });
+  onCleanup(() => dialog.close());
 
   return (
     <dialog
-      ref={(element) => {
-        dialog = element;
-        props.ref?.(element);
-      }}
+      ref={dialog}
       class={styles.abrViewer}
       aria-label="ABR brush editor"
       onCancel={(event) => {

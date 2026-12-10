@@ -45,7 +45,6 @@ export function BoardPanel(props: {
   const grid = useGrid();
   const panel = () => props.entry.panel;
   const frame = () => props.entry.frame;
-  const panelId = untrack(() => props.entry.panel.id);
   let panelElement: HTMLDivElement | undefined;
 
   // The sides each part fuses along, from the parts' cells alone: recomputed as parts move, never per frame. A
@@ -66,6 +65,7 @@ export function BoardPanel(props: {
     partHeightPx(part, panel(), frame().rect.height, panelBounds(), grid.pitch(), partStretch);
 
   if (paintDebugEnabled) {
+    const panelId = untrack(() => props.entry.panel.id);
     registerSemanticNode({
       id: semanticPanelId(panelId),
       nodeKind: 'panel',
@@ -98,7 +98,13 @@ export function BoardPanel(props: {
 
   return (
     <div
-      ref={panelElement}
+      ref={
+        paintDebugEnabled
+          ? (element) => {
+              panelElement = element;
+            }
+          : undefined
+      }
       class={[styles.panel, panel().owner !== undefined && styles.owned]}
       role="group"
       aria-label={panelLabel(panel())}
@@ -147,13 +153,14 @@ export function BoardPanel(props: {
         <For each={panel().parts} keyed={(part) => part.id}>
           {(part) => {
             // The lifted part, or a carried block's parts, show only where they would land.
-            const partId = untrack(() => part().id);
             let partElement: HTMLDivElement | undefined;
             const isLifted = () => props.isCarried(part().id);
             const isSelected = () => props.editing && !isLifted() && props.selection.has(part().id);
             const partName = () => kindLabel(part().kind, props.presets?.() ?? []);
 
             if (paintDebugEnabled) {
+              const panelId = untrack(() => props.entry.panel.id);
+              const partId = untrack(() => part().id);
               registerSemanticNode({
                 id: semanticPartId(partId),
                 nodeKind: 'part',
@@ -222,7 +229,13 @@ export function BoardPanel(props: {
 
             return (
               <div
-                ref={partElement}
+                ref={
+                  paintDebugEnabled
+                    ? (element) => {
+                        partElement = element;
+                      }
+                    : undefined
+                }
                 class={styles.part}
                 role={props.editing ? 'button' : undefined}
                 tabindex={props.editing ? 0 : undefined}

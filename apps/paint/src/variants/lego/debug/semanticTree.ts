@@ -21,7 +21,7 @@ export type SemanticNode = {
   readonly nodeKind: SemanticNodeKind;
   /** Parent semantic node id, omitted for top-level board and overlay nodes. */
   readonly parentId?: string;
-  /** Primary ARIA role describing this node's interactive semantics. */
+  /** Primary ARIA role describing this node's interactive semantics; may be a getter reflecting live DOM role. */
   readonly role: string;
   /** Accessible name of the node as currently presented. */
   readonly name: () => string;
@@ -42,8 +42,9 @@ export type SemanticNode = {
 };
 
 /**
- * Dev-only semantic UI tree context provided by `LegoStudio` only when `paintDebugEnabled && debugHost` is true.
- * Remains `null` in production builds and in hosts without `PaintDebugHost`, letting call sites tree-shake away.
+ * Dev-only semantic UI tree context mounted by `LegoStudio` only when `paintDebugEnabled && debugHost` is true.
+ * Omitted in production builds (never wrapped with `value={null}`) and remains `null` outside a debug host so
+ * production bundles tree-shake the registry and context away.
  */
 export const SemanticTreeContext = createContext<SemanticTree | null>(null);
 

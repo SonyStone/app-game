@@ -156,9 +156,6 @@ export function BoardView(props: {
     });
   }
 
-  const showSelectionBar = () =>
-    props.editing && !interaction.band() && Boolean(interaction.boardSelectionRect()) && !interaction.drag();
-
   // Handed out once the board has settled, not while it renders: the host keeps the controls in a signal.
   onSettled(() => {
     props.ref?.({
@@ -195,10 +192,14 @@ export function BoardView(props: {
   return (
     <>
       <div
-        ref={(element) => {
-          boardLayerElement = element;
-          interaction.setLayer(element);
-        }}
+        ref={
+          paintDebugEnabled
+            ? (element) => {
+                boardLayerElement = element;
+                interaction.setLayer(element);
+              }
+            : interaction.setLayer
+        }
         class={styles.board}
         role="region"
         aria-label="Tool board"
@@ -257,14 +258,22 @@ export function BoardView(props: {
             onKeep={interaction.keepSelected}
             onToggleDock={interaction.toggleDockSelected}
             onLooks={openLooksPopup}
-            selectionBarRef={(element) => {
-              selectionBarElement = element;
-            }}
+            selectionBarRef={
+              paintDebugEnabled
+                ? (element) => {
+                    selectionBarElement = element;
+                  }
+                : undefined
+            }
           />
         </Show>
 
         {paintDebugEnabled && (
-          <Show when={showSelectionBar()}>
+          <Show
+            when={
+              props.editing && !interaction.band() && Boolean(interaction.boardSelectionRect()) && !interaction.drag()
+            }
+          >
             {(_shown) => {
               registerSemanticNode({
                 id: semanticOverlayId('selectionBar'),
@@ -332,12 +341,16 @@ export function BoardView(props: {
             });
           }
 
-          return (
-            <EditBar
-              ref={(element) => {
+          const setEditBarRef = paintDebugEnabled
+            ? (element: HTMLElement) => {
                 editBarElement = element;
                 interaction.setEditBar(element);
-              }}
+              }
+            : interaction.setEditBar;
+
+          return (
+            <EditBar
+              ref={setEditBarRef}
               pos={pos()}
               onGripPointerDown={interaction.dragEditBar}
               onOpenParts={() => props.onOpenCatalog('parts')}
@@ -373,12 +386,16 @@ export function BoardView(props: {
             });
           }
 
-          return (
-            <DiscardCapsule
-              ref={(element) => {
+          const setDiscardRef = paintDebugEnabled
+            ? (element: HTMLElement) => {
                 discardElement = element;
                 interaction.setDiscardZone(element);
-              }}
+              }
+            : interaction.setDiscardZone;
+
+          return (
+            <DiscardCapsule
+              ref={setDiscardRef}
               fromBox={fromBox()}
               over={interaction.isPointOverDiscard(current().point)}
             />
@@ -456,9 +473,13 @@ export function BoardView(props: {
           return (
             <RegionBoundary name="The part menu" onClose={interaction.closeSpawnMenu}>
               <SpawnMenu
-                ref={(element) => {
-                  spawnElement = element;
-                }}
+                debugRef={
+                  paintDebugEnabled
+                    ? (element) => {
+                        spawnElement = element;
+                      }
+                    : undefined
+                }
                 at={{ x: open().at.x - interaction.overlay().x, y: open().at.y - interaction.overlay().y }}
                 pressedAt={open().at}
                 held={open().held}

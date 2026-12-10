@@ -37,8 +37,8 @@ vi.mock('@app-game/paint-core/preview/client', () => ({
 
 vi.mock('../../../features/abr', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../features/abr')>()),
-  AbrViewerDialog: (props: { open: boolean; ref?: (element: HTMLDialogElement | undefined) => void }) => (
-    <dialog ref={props.ref} aria-label="ABR brush editor" open={props.open}>
+  AbrViewerDialog: (props: { open: boolean }) => (
+    <dialog aria-label="ABR brush editor" open={props.open}>
       <header>ABR</header>
       <div>Viewer content</div>
     </dialog>
@@ -73,6 +73,7 @@ vi.mock('../../../features/engine/openPaintTransport', () => ({
 const disposers: (() => void)[] = [];
 
 beforeAll(() => {
+  Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: null });
   globalThis.ResizeObserver ??= class {
     observe() {}
     unobserve() {}
@@ -385,6 +386,64 @@ describe('SemanticTree registry', () => {
     );
     flush();
     expect(externalTree.list()).toEqual([]);
+  });
+
+  it('isolates nested LegoStudio instances so their semantic trees do not collide on ids', () => {
+    seedBoard({
+      panels: [
+        {
+          id: 'shared-panel',
+          at: { x: 0.1, y: 0.1 },
+          parts: [
+            { id: 'shared-file', kind: 'action:file', cell: { column: 0, row: 0 }, span: { columns: 1, rows: 1 } },
+            { id: 'shared-part', kind: 'action:undo', cell: { column: 1, row: 0 }, span: { columns: 1, rows: 1 } }
+          ]
+        }
+      ]
+    });
+
+    const outerTree = createSemanticTree();
+    const host = document.createElement('div');
+    document.body.append(host);
+
+    disposers.push(
+      render(
+        () => (
+          <PaintDebugHost value={true}>
+            <SemanticTreeContext value={outerTree}>
+              <LegoStudio applicationControls={<LegoStudio />} />
+            </SemanticTreeContext>
+          </PaintDebugHost>
+        ),
+        host
+      )
+    );
+    flush();
+
+    const outerBoard = outerTree.byId(semanticBoardId)!;
+    const outerBoardEl = outerBoard.element();
+    const outerPanel = outerTree.byId(semanticPanelId('shared-panel'))!;
+    const outerPart = outerTree.byId(semanticPartId('shared-part'))!;
+    expect(outerBoardEl).toBeTruthy();
+
+    // Opening FileMenu mounts the nested <LegoStudio /> inside the outer studio's SemanticTreeContext.
+    expect((outerTree.byId(semanticPartId('shared-file'))!.actions.openPopup as () => boolean)()).toBe(true);
+    flush();
+    expect(document.querySelectorAll('[role="region"][aria-label="Tool board"]')).toHaveLength(2);
+
+    // Outer studio's semantic nodes must not be overwritten by the nested studio.
+    expect(outerTree.byId(semanticBoardId)).toBe(outerBoard);
+    expect(outerTree.byId(semanticBoardId)?.element()).toBe(outerBoardEl);
+    expect(outerTree.byId(semanticPanelId('shared-panel'))).toBe(outerPanel);
+    expect(outerTree.byId(semanticPartId('shared-part'))).toBe(outerPart);
+
+    // Closing FileMenu unmounts the nested studio without unregistering any outer node.
+    outerTree.byId(semanticOverlayId('fileMenu'))!.actions.close!();
+    flush();
+    expect(document.querySelectorAll('[role="region"][aria-label="Tool board"]')).toHaveLength(1);
+    expect(outerTree.byId(semanticBoardId)).toBe(outerBoard);
+    expect(outerTree.byId(semanticPanelId('shared-panel'))).toBe(outerPanel);
+    expect(outerTree.byId(semanticPartId('shared-part'))).toBe(outerPart);
   });
 });
 

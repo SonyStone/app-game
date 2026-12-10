@@ -30,11 +30,13 @@ export function SelectionBar(props: {
   onLooks: () => void;
   /** Docks or undocks the selected whole panel. */
   onToggleDock?: () => void;
-  /** Receives the toolbar element while mounted, and `undefined` on disposal. */
-  ref?: (element: HTMLElement | undefined) => void;
+  /** Dev-only element hook for semantic tree registration while mounted, cleared with `undefined` on disposal. */
+  debugRef?: (element: HTMLElement | undefined) => void;
 }) {
   const [bar, setBar] = createSignal<HTMLElement>();
-  onCleanup(() => props.ref?.(undefined));
+  if (paintDebugEnabled) {
+    onCleanup(() => props.debugRef?.(undefined));
+  }
   const size = createElementSize(bar);
   const place = () => {
     const width = size.width ?? 0;
@@ -71,10 +73,14 @@ export function SelectionBar(props: {
 
   return (
     <div
-      ref={(element) => {
-        setBar(element);
-        props.ref?.(element);
-      }}
+      ref={
+        paintDebugEnabled
+          ? (element) => {
+              setBar(element);
+              props.debugRef?.(element);
+            }
+          : setBar
+      }
       class={styles.selectionBar}
       role="toolbar"
       aria-label="Selected parts"

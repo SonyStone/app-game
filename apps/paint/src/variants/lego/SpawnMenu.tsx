@@ -34,12 +34,14 @@ export function SpawnMenu(props: {
   onLift: (event: PointerEvent, kind: string) => void;
   onLiftKit: (event: PointerEvent, kit: Kit) => void;
   onClose: () => void;
-  /** Receives the menu's root element while mounted, and `undefined` on disposal. */
-  ref?: (element: HTMLElement | undefined) => void;
+  /** Dev-only element hook for semantic tree registration while mounted, cleared with `undefined` on disposal. */
+  debugRef?: (element: HTMLElement | undefined) => void;
 }) {
   const grid = useGrid();
   const [root, setRoot] = createSignal<HTMLElement>();
-  onCleanup(() => props.ref?.(undefined));
+  if (paintDebugEnabled) {
+    onCleanup(() => props.debugRef?.(undefined));
+  }
   const [card, setCard] = createSignal<HTMLElement>();
   const cardSize = createElementSize(card);
   const [chosen, setChosen] = createSignal<string>();
@@ -108,10 +110,14 @@ export function SpawnMenu(props: {
 
   return (
     <div
-      ref={(element) => {
-        setRoot(element);
-        props.ref?.(element);
-      }}
+      ref={
+        paintDebugEnabled
+          ? (element) => {
+              setRoot(element);
+              props.debugRef?.(element);
+            }
+          : setRoot
+      }
       class={styles.spawn}
       role="dialog"
       aria-label="Add part"
