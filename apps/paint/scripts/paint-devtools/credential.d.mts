@@ -1,5 +1,8 @@
 export function canonicalWorktreeRoot(directory?: string): string;
 
+/** Recognizes localhost, IPv4 and IPv6 loopback aliases on the same scheme and port. */
+export function sameDevtoolsOrigin(recorded: URL, requested: URL): boolean;
+
 export function devtoolsCredentialDirectory(): string;
 
 export function devtoolsCredentialPath(port: number, directory?: string): string;

@@ -5,7 +5,8 @@ import {
   clientTimerDelay,
   devtoolsClientProtocolPrefix,
   devtoolsInstanceProtocolPrefix,
-  maxPayloadBytes
+  maxPayloadBytes,
+  launchLeaseProtocol
 } from './limits.mjs';
 
 /** Must match `paintDevtoolsSocketPath` in src/features/debug/devtoolsPath.ts. */
@@ -51,6 +52,7 @@ export function devtoolsWebSocketUrl(pageUrl) {
  * @param {{
  *   url: string,
  *   token?: string,
+ *   launchLease?: boolean,
  *   instance?: string,
  *   env?: Record<string, string | undefined>,
  *   WebSocket?: typeof WebSocket,
@@ -221,6 +223,10 @@ export function createPaintBridge(options) {
 
     if (typeof auth.instance === 'string' && auth.instance.length > 0) {
       protocols.push(`${devtoolsInstanceProtocolPrefix}${auth.instance}`);
+    }
+
+    if (options.launchLease) {
+      protocols.push(launchLeaseProtocol);
     }
 
     return protocols;

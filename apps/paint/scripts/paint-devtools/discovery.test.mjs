@@ -17,7 +17,8 @@ test('discovers live instances in the current checkout after starts, ambiguity a
     writeFileSync(join(root, '.git'), 'gitdir: ../linked-worktree');
     return root;
   });
-  const discovery = createBridgeDiscovery({ cwd: join(roots[0], 'apps/paint'), directory, env: {} });
+  const warnings = [];
+  const discovery = createBridgeDiscovery({ cwd: join(roots[0], 'apps/paint'), directory, warn: message => warnings.push(message) });
   const servers = [];
   t.after(async () => {
     discovery.close();
@@ -46,10 +47,15 @@ test('discovers live instances in the current checkout after starts, ambiguity a
   assert.equal(await discovery.find(), undefined);
   await serve(roots[1], 'neighbor');
   const first = await serve(roots[0], 'first');
+  writeFileSync(join(directory, '1.json'), 'malformed', { mode: 0o600 });
   assert.equal((await discovery.find()).url, first.credential.url);
+  assert.match(warnings[0], /1\.json.*not valid JSON/);
   const second = await serve(roots[0], 'second');
   await assert.rejects(discovery.find(), error => error.message.includes('--url') &&
     [first, second].every(({ credential }) => error.message.includes(credential.url)));
+  assert.equal((await discovery.find({ preferred: 'first' })).instance, 'first');
+  assert.equal((await discovery.find({ url: second.credential.url.replace('127.0.0.1', 'localhost') })).instance, 'second');
+  await assert.rejects(discovery.find({ url: 'http://localhost:1' }), /No live Paint/);
   writeDevtoolsCredential(first.port, { ...first.credential, instance: 'stale' }, directory);
   assert.equal((await discovery.find()).url, second.credential.url);
   writeDevtoolsCredential(second.port, { ...second.credential, pid: 2147483647 }, directory);

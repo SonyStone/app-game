@@ -225,13 +225,15 @@ export const devtoolsTools = [
     }),
     replayPaintInput
   ),
-  localTool('paint_launch', 'Opens Chrome on the selected Paint server. Starts Vite when discovery finds none. Returns launchId for closing and sessionId for editor calls.',
+  localTool('paint_launch', 'Opens Chrome on the selected Paint server. If none exists, starts Vite with HMR and file watching disabled. Restart that server after edits. /__performance needs HMR. Returns launchId for closing and sessionId for editor calls.',
     z.strictObject({
+      url: z.url({ protocol: /^https?$/ }).optional().describe('Select a registered server by URL when several serve this worktree.'),
+      cdp: z.boolean().optional().describe('Expose a loopback Chrome debugging port and return its endpoints. Defaults to false.'),
       headed: z.boolean().optional().describe('Show the Chrome window. Defaults to headless.'),
       path: z.string().regex(/^\/(?![\/\\])/).refine(p => new URL(p, 'http://localhost').origin === 'http://localhost')
         .optional().describe('Path on the selected server, including optional query parameters.')
     }), (args, invoke) => invoke('launch', [args])),
-  localTool('paint_close', 'Closes Chrome and any Vite server started by this MCP launch.',
+  localTool('paint_close', 'Closes Chrome for a launch issued by this MCP. Its Vite server stops after the last attached launch closes. Repeated closes succeed.',
     z.strictObject({ launchId: z.string().min(1) }), ({ launchId }, invoke) => invoke('closeLaunch', [launchId])),
   tool('paint_sessions', 'Lists connected Paint tabs. A sessionId filters the list.', z.strictObject({}),
     (_args, invoke) => invoke('sessions')),

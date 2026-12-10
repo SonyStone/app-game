@@ -2,7 +2,7 @@ import { DevtoolsActionError, devtoolsTools } from './tools.mjs';
 import { DevtoolsBridgeError } from './bridgeClient.mjs';
 
 /**
- * @typedef {{ invoke: (method: string, args: unknown[], timeoutMs: number, sessionId?: string, selected?: (id: string) => void) => Promise<unknown> }} McpDeps
+ * @typedef {{ invoke: (method: string, args: unknown[], timeoutMs: number, sessionId?: string, selected?: (id: string) => void, signal?: AbortSignal) => Promise<unknown> }} McpDeps
  */
 
 /**
@@ -28,8 +28,8 @@ export function createMcpSession(deps) {
   let initialized = false;
 
   return {
-    /** @param {unknown} message */
-    async handle(message) {
+    /** @param {unknown} message @param {AbortSignal} [signal] */
+    async handle(message, signal) {
       const request = readRequest(message);
 
       if (request.error) {
@@ -45,7 +45,7 @@ export function createMcpSession(deps) {
       }
 
       try {
-        return await dispatch(request);
+        return await dispatch(request, signal);
       } catch (error) {
         return rpcError(request.id, internalError, errorText(error));
       }
@@ -54,8 +54,9 @@ export function createMcpSession(deps) {
 
   /**
    * @param {{ id: string | number | null, method: string, params: unknown }} request
+   * @param {AbortSignal} [signal]
    */
-  async function dispatch(request) {
+  async function dispatch(request, signal) {
     if (request.method === 'ping') {
       return rpcResult(request.id, {});
     }
@@ -82,14 +83,14 @@ export function createMcpSession(deps) {
     }
 
     if (request.method === 'tools/call') {
-      return callTool(request.id, request.params);
+      return callTool(request.id, request.params, signal);
     }
 
     return rpcError(request.id, methodNotFound, `Unknown method: ${request.method}`);
   }
 
-  /** @param {string | number | null} id @param {unknown} params */
-  async function callTool(id, params) {
+  /** @param {string | number | null} id @param {unknown} params @param {AbortSignal} [signal] */
+  async function callTool(id, params, signal) {
     if (!params || typeof params !== 'object' || Array.isArray(params)) {
       return rpcError(id, invalidParams, 'tools/call params must be an object.');
     }
@@ -117,7 +118,7 @@ export function createMcpSession(deps) {
     try {
       let sessionId = parsed.data.sessionId;
       const value = await found.run(parsed.data, (method, methodArgs = [], timeoutMs = found.timeoutMs(parsed.data)) =>
-        deps.invoke(method, methodArgs, timeoutMs, sessionId, (id) => { sessionId ??= id; }));
+        deps.invoke(method, methodArgs, timeoutMs, sessionId, (id) => { sessionId ??= id; }, signal));
       return rpcResult(id, content(value));
     } catch (error) {
       if (error instanceof DevtoolsActionError) {
