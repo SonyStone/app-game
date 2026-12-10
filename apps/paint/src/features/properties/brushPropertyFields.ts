@@ -1,4 +1,4 @@
-import type { BrushField } from '../brush/brushFieldWrites';
+import type { BrushField } from '../brush';
 import { path } from './propertyPath';
 
 /**

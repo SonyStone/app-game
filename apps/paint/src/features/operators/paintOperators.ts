@@ -24,16 +24,15 @@ import type { createGradient } from '../gradient';
 import { layerCommand } from '../layers';
 import type { createLocalUndo } from '../local-undo';
 import type { createPressureCalibration } from '../pressure-calibration';
-import { brushFieldForProperty } from '../properties/brushPropertyFields';
-import { brushSettingAvailable, patchBrushSetting, propertyBrushSetting } from '../properties/brushSettingRules';
-import { path } from '../properties/propertyPath';
-import type { PaintPropertyOwners } from '../properties/scalarProperties';
+import {
+  brushFieldForProperty, brushSettingAvailable, brushSizeRejection, patchBrushSetting, path, propertyBrushSetting,
+  propertyOperations, type PaintPropertyOwners
+} from '../properties';
 import type { createQuickShape } from '../quickshape';
 import type { createSelection } from '../selection';
 import type { createSymmetry } from '../symmetry';
 import { maxWarpCells, warpCells, type createTransform } from '../transform';
 import type { createViewOptions } from '../view-options';
-import { brushSizeRejection, propertyOperations } from './propertyOperations';
 import { OperatorUnavailable, settleEdit } from './operatorSettlement';
 import { defineDocumentOperator, defineOperator, type AnyOperator, type OperatorDefinition } from './defineOperator';
 
