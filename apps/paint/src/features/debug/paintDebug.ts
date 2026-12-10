@@ -326,10 +326,7 @@ export function installPaintDebug(
     listOperators: () => structuredClone(untrack(() => session.operators.list())),
     listProperties(filter) {
       const parsed = propertyFilterSchema.parse(filter);
-      const described = untrack(() => propertyRegistry().describe(parsed));
-      return structuredClone(parsed?.keys === undefined
-        ? described.filter(({ persistence }) => persistence !== 'device')
-        : described);
+      return structuredClone(untrack(() => propertyRegistry().describe(parsed)));
     },
     async setProperty(address, value) {
       const parsed = propertyTargetSchema.safeParse(address);
