@@ -1,10 +1,10 @@
 // @vitest-environment node
 import { createBrushResources } from '@app-game/abr-paint/resources';
-import { readFileSync } from 'node:fs';
+import { maskUndoRefreeze } from '../../tests/fixtures/maskUndoBaseline';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createRendererDouble } from '../../tests/fixtures/rendererDouble';
 import {
-  maskUndoCoverageTile, maskUndoDocumentHash, maskUndoHistory, maskUndoIntentTape, maskUndoPixelTileHash
+  maskUndoCoverageTile, maskUndoDocumentHash, maskUndoHistory, maskUndoIntentTape, maskUndoPixelTileHash, readMaskUndoHistory
 } from '../../tests/fixtures/maskUndoIntentTape';
 import { pixelIntentTape, pixelTapeRect, pixelTapeRgba } from '../../tests/fixtures/pixelIntentTape';
 import { brushRgb, TILE_SIZE, type Dab } from '../brush';
@@ -32,14 +32,17 @@ it.each([1, 2] as const)('presents pixel tape engine %i byte for byte', async (v
 it('replays the mask undo tape with frozen tile hashes and history', async () => {
   vi.stubGlobal('OffscreenCanvas', class {});
   const recorded = await maskUndoIntentTape();
-  expect(recorded.history).toEqual(maskUndoHistory);
-  const replay = await replayPaintIntents(recorded.tape, maskModules(), new OffscreenCanvas(32, 32));
-  expect(replay.documentHash).toBe(recorded.documentHash);
-  expect(Object.values(replay.tiles)).toEqual([{ '0,0': recorded.pixelTileHash }, {}]);
-  expect(recorded.pixelTileHash).toBe(maskUndoPixelTileHash);
-  expect(recorded.documentHash).toBe(maskUndoDocumentHash);
-  const saved = JSON.parse(readFileSync(new URL('../../tests/fixtures/maskUndoIntentTape.json', import.meta.url), 'utf8'));
-  expect(recorded.tape).toEqual(saved);
+  const hint = `If intentional, re-freeze with ${maskUndoRefreeze} and review maskUndoBaseline.ts.`;
+  await expect(JSON.stringify(recorded.tape), hint).toMatchFileSnapshot('../../tests/fixtures/maskUndoIntentTape.json');
+  expect(recorded.history, hint).toEqual(maskUndoHistory);
+  expect(recorded.pixelTileHash, hint).toBe(maskUndoPixelTileHash);
+  expect(recorded.documentHash, hint).toBe(maskUndoDocumentHash);
+
+  const document = vi.fn(createDocument);
+  const replay = await replayPaintIntents(recorded.tape, { ...maskModules(), document }, new OffscreenCanvas(32, 32));
+  expect(replay.documentHash, hint).toBe(maskUndoDocumentHash);
+  expect(Object.values(replay.tiles), hint).toEqual([{ '0,0': maskUndoPixelTileHash }, {}]);
+  expect(readMaskUndoHistory(document.mock.results[0]!.value), hint).toEqual(maskUndoHistory);
 });
 
 /** The pixel fixture's renderer double: one hard yellow dab on the visible tile. */

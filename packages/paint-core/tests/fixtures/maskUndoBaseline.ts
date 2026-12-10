@@ -25,3 +25,6 @@ export const maskUndoHistory = {
     { id: 2, label: 'State 2' }
   ]
 };
+
+/** Vitest updates the tape's file snapshot. Review changed hashes here after checking both browser modes. */
+export const maskUndoRefreeze = 'pnpm --dir packages/paint-core exec vitest run src/intentLog/goldenTape.test.ts -u';
