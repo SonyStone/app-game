@@ -803,8 +803,11 @@ function ValueControl(
               class={styles.knob}
               role="slider"
               aria-label={props.label}
-              aria-valuenow={Math.round(props.fraction * 100)}
+              aria-valuemin={props.min}
+              aria-valuemax={props.max}
+              aria-valuenow={props.active ? props.number : undefined}
               aria-valuetext={props.text}
+              aria-disabled={props.active ? 'false' : 'true'}
               data-face={props.face?.name ? '' : undefined}
               style={{
                 '--fraction': `${props.fraction * 360}deg`,
@@ -826,8 +829,11 @@ function ValueControl(
             role="slider"
             aria-label={props.label}
             aria-orientation={props.vertical ? 'vertical' : 'horizontal'}
-            aria-valuenow={Math.round(props.fraction * 100)}
+            aria-valuemin={props.min}
+            aria-valuemax={props.max}
+            aria-valuenow={props.active ? props.number : undefined}
             aria-valuetext={props.text}
+            aria-disabled={props.active ? 'false' : 'true'}
             data-levels={props.levels ? '' : undefined}
             data-entry={entry() ? '' : undefined}
             style={{
