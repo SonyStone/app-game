@@ -1,8 +1,8 @@
 import type { Camera, Point, ViewSize } from '@app-game/paint-core/camera';
 import type { DocumentRect } from '@app-game/paint-core/layersInView';
 import type { PaintCommand } from '@app-game/paint-core/protocol';
-import { createEffect, createMemo, latest, untrack, type Accessor } from 'solid-js';
-import { createImmediateSignal } from '../../shared/createImmediateSignal';
+import { createEffect, createMemo, type Accessor } from 'solid-js';
+import { createDocumentFeatureValue, type SendFeature } from '../../shared/createDocumentFeatureValue';
 import { framesFeature, type Frame, type FramesData } from './framesFeature';
 
 /**
@@ -13,11 +13,11 @@ import { framesFeature, type Frame, type FramesData } from './framesFeature';
  * Must be created within a Solid owner.
  */
 export function createFrames(options: {
-  /** Feature data of the loaded document; without frame data the current frames stay. */
-  restored: Accessor<Readonly<Record<string, unknown>> | undefined>;
+  /** Current document features; older documents without frames start with an empty list. */
+  features: Accessor<Readonly<Record<string, unknown>> | undefined>;
   /** Whether document commands are accepted. */
   canUpdate: Accessor<boolean>;
-  send: (command: Extract<PaintCommand, { type: 'feature' | 'watch-regions' }>) => void;
+  send: (command: Extract<PaintCommand, { type: 'feature' | 'watch-regions' }>) => Promise<unknown> | void;
   /** Moves the view, for `goTo`. */
   navigate: (camera: Camera) => void;
   camera: Accessor<Camera>;
@@ -25,17 +25,12 @@ export function createFrames(options: {
   /** The lasso outline, whose bounds a new frame takes; fewer than three points leave it the view. */
   selection?: Accessor<readonly Point[]>;
 }) {
-  const [data, setData, currentData] = createImmediateSignal<FramesData>(
-    framesFeature.read(untrack(options.restored)) ?? { frames: [] }
-  );
-  // A loaded document brings its own frames.
-  createEffect(options.restored, (restored) => {
-    const frames = framesFeature.read(restored);
-    if (frames) {
-      setData(frames);
-    }
-  });
-  const activeFrame = createMemo(() => data().frames.find((frame) => frame.id === data().active));
+  const { value: data, write } = createDocumentFeatureValue<FramesData>(options.features, framesFeature, emptyFrames);
+  const activeFrame = createMemo(() => {
+    const { frames, active } = data();
+    return frames.find((frame) => frame.id === active);
+  }, { equals: (a, b) => a?.id === b?.id && a?.name === b?.name &&
+    a?.left === b?.left && a?.top === b?.top && a?.width === b?.width && a?.height === b?.height });
   /** The frame a link named, until it is shown. */
   let linked = linkedFrame();
   createEffect(
@@ -44,10 +39,8 @@ export function createFrames(options: {
       if (found && linked !== undefined) {
         const id = linked;
         linked = undefined;
-        untrack(() => {
-          change({ ...currentData(), active: id });
-          goTo(id);
-        });
+        change({ ...data(), active: id });
+        goTo(id);
       }
     }
   );
@@ -63,7 +56,7 @@ export function createFrames(options: {
     },
     (command) => {
       if (command) {
-        untrack(() => options.send(command));
+        options.send(command);
       }
     }
   );
@@ -77,35 +70,37 @@ export function createFrames(options: {
      * Adds a frame around the lasso selection, or else covering the view, upright, and makes it active. Returns it, or
      * nothing while commands wait.
      */
-    add(send?: SendFrames): Frame | undefined {
-      const frame: Frame = { id: crypto.randomUUID(), name: nextName(currentData().frames), ...newRect() };
-      return change({ frames: [...currentData().frames, frame], active: frame.id }, send) ? frame : undefined;
+    add(send?: SendFeature): Frame | undefined {
+      const { frames } = data();
+      const frame: Frame = { id: crypto.randomUUID(), name: nextName(frames), ...newRect() };
+      return change({ frames: [...frames, frame], active: frame.id }, send) ? frame : undefined;
     },
     /** Makes `id` the active frame, or none for the whole canvas. */
-    activate: (id: string | undefined, send?: SendFrames) => change({ ...currentData(), active: id }, send),
-    rename(id: string, name: string, send?: SendFrames) {
+    activate: (id: string | undefined, send?: SendFeature) => change({ ...data(), active: id }, send),
+    rename(id: string, name: string, send?: SendFeature) {
       const trimmed = name.trim().slice(0, 64);
+      const current = data();
       return (
         trimmed !== '' &&
         change({
-          ...currentData(),
-          frames: currentData().frames.map((frame) => (frame.id === id ? { ...frame, name: trimmed } : frame))
+          ...current,
+          frames: current.frames.map((frame) => (frame.id === id ? { ...frame, name: trimmed } : frame))
         }, send)
       );
     },
     /** Gives frame `id` a new rectangle, in whole document pixels of at least one per side. */
-    resize(id: string, rect: DocumentRect, send?: SendFrames) {
+    resize(id: string, rect: DocumentRect, send?: SendFeature) {
       const left = Math.round(rect.left),
         top = Math.round(rect.top);
       const width = Math.max(1, Math.round(rect.left + rect.width) - left),
         height = Math.max(1, Math.round(rect.top + rect.height) - top);
-      return change({
-        ...currentData(),
-        frames: currentData().frames.map((frame) => (frame.id === id ? { ...frame, left, top, width, height } : frame))
+      const current = data();
+      return change({ ...current,
+        frames: current.frames.map((frame) => (frame.id === id ? { ...frame, left, top, width, height } : frame))
       }, send);
     },
-    remove(id: string, send?: SendFrames) {
-      const { frames, active } = currentData();
+    remove(id: string, send?: SendFeature) {
+      const { frames, active } = data();
       return change({ frames: frames.filter((frame) => frame.id !== id), active: active === id ? undefined : active }, send);
     },
     goTo,
@@ -115,7 +110,7 @@ export function createFrames(options: {
 
   /** Whole document pixels around the selection, or covering the view. */
   function newRect(): DocumentRect {
-    const points = latest(() => options.selection?.() ?? []);
+    const points = options.selection?.() ?? [];
     if (points.length >= 3) {
       const left = Math.floor(Math.min(...points.map(({ x }) => x))),
         top = Math.floor(Math.min(...points.map(({ y }) => y)));
@@ -127,8 +122,8 @@ export function createFrames(options: {
       };
     }
 
-    const camera = latest(options.camera),
-      size = latest(options.size);
+    const camera = options.camera(),
+      size = options.size();
     const width = Math.round(size.width / camera.zoom),
       height = Math.round(size.height / camera.zoom);
     return { left: Math.round(camera.x - width / 2), top: Math.round(camera.y - height / 2), width, height };
@@ -136,14 +131,14 @@ export function createFrames(options: {
 
   /** Fits frame `id` in the view, upright, with a margin. */
   function goTo(id: string) {
-    const frame = currentData().frames.find((candidate) => candidate.id === id);
+    const frame = data().frames.find((candidate) => candidate.id === id);
     if (!frame) {
       return;
     }
 
-    const size = latest(options.size);
+    const size = options.size();
     options.navigate({
-      ...latest(options.camera),
+      ...options.camera(),
       x: frame.left + frame.width / 2,
       y: frame.top + frame.height / 2,
       zoom: Math.min(size.width / frame.width, size.height / frame.height) * 0.9,
@@ -152,19 +147,17 @@ export function createFrames(options: {
   }
 
   /** Replaces the frames; returns false, changing nothing, while document commands are suspended. */
-  function change(next: FramesData, send: SendFrames = options.send): boolean {
-    if (!latest(options.canUpdate)) {
+  function change(next: FramesData, send: SendFeature = options.send): boolean {
+    if (!options.canUpdate()) {
       return false;
     }
 
-    const command = framesFeature.command(next);
-    setData(command.command);
-    send(command);
+    write(next, send);
     return true;
   }
 }
 
-type SendFrames = (command: Extract<PaintCommand, { type: 'feature' }>) => void;
+const emptyFrames: FramesData = { frames: [] };
 
 /** The frames module's state and commands. */
 export type Frames = ReturnType<typeof createFrames>;

@@ -132,6 +132,13 @@ it.each([false, true])(
       type: 'operation', operation: { id: documentOperations.feature.id, params: { feature: 'symmetry', command: settings } },
       requestId: expect.any(String)
     });
+    const featureEdit = first.post.mock.lastCall?.[0];
+    if (featureEdit?.type !== 'operation') {
+      throw new Error('Expected a correlated symmetry edit.');
+    }
+    const savedDocument = { ...stateEvent('saved'), features: { symmetry: settings } };
+    reply(first, savedDocument);
+    reply(first, { type: 'operated', requestId: featureEdit.requestId, result: { ok: true, value: { status: 'committed' } } });
 
     if (withTip) {
       const applying = presets.usePreset(sampledPreset(), 'abr:ink');
@@ -211,6 +218,7 @@ it.each([false, true])(
     expect(second.init).toMatchObject({ historySource });
     expect(second.init?.tools).toBe(tools2);
 
+    reply(second, savedDocument);
     reply(second, { type: 'ready' });
     if (withTip) {
       expect(engine.ready()).toBe(false);
@@ -785,11 +793,11 @@ function assemble(debug?: Parameters<typeof createPaintEngine>[0]['debug']) {
     debug
   });
   const symmetry = createSymmetry({
-    restored: () => engine.restored()?.features,
+    features: engine.features,
     canUpdate: engine.canEdit,
-    send: ({ feature, command }) => {
-      engine.send(createOperationCommand({ id: documentOperations.feature.id, params: { feature, command } }));
-    }
+    send: ({ feature, command }) => engine.operate(
+      createOperationCommand({ id: documentOperations.feature.id, params: { feature, command } })
+    )
   });
   const uploads = createPresetUploads({
     resources: library.resources,

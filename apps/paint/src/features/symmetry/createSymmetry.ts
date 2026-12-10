@@ -1,8 +1,8 @@
 import type { Point } from '@app-game/paint-core/camera';
 import { symmetryFeature } from '@app-game/paint-core/composition/symmetryFeature';
-import type { PaintCommand } from '@app-game/paint-core/protocol';
 import { defaultPaintSymmetry, type PaintSymmetry } from '@app-game/paint-core/symmetry';
-import { createSignal, latest, type Accessor } from 'solid-js';
+import type { Accessor } from 'solid-js';
+import { createDocumentFeatureValue, type SendFeature } from '../../shared/createDocumentFeatureValue';
 
 /**
  * The UI half of the paint symmetry feature: guides and mirrored stroke copies, whose engine half is `symmetryFeature`
@@ -10,14 +10,14 @@ import { createSignal, latest, type Accessor } from 'solid-js';
  * a Solid owner.
  */
 export function createSymmetry(options: {
-  /** Feature data of the loaded document; without symmetry data the current settings stay. */
-  restored: Accessor<Readonly<Record<string, unknown>> | undefined>;
+  /** Current document features; older documents without symmetry use the default settings. */
+  features: Accessor<Readonly<Record<string, unknown>> | undefined>;
   /** Whether document commands are accepted. */
   canUpdate: Accessor<boolean>;
-  send: (command: Extract<PaintCommand, { type: 'feature' }>) => void;
+  send: SendFeature;
 }) {
-  const [symmetry, setSymmetry] = createSignal<PaintSymmetry>(
-    (previous) => symmetryFeature.read(options.restored()) ?? previous ?? defaultPaintSymmetry()
+  const { value: symmetry, write } = createDocumentFeatureValue(
+    options.features, symmetryFeature, defaultPaintSymmetry()
   );
   let lastEnabledMode: Exclude<PaintSymmetry['mode'], 'off'> = 'vertical';
 
@@ -27,8 +27,8 @@ export function createSymmetry(options: {
     setMode,
     /** Enables the remembered mode at the view center, or remembers the current mode and turns it off. */
     toggle(viewCenter: Point, send?: typeof options.send): boolean {
-      const mode = latest(symmetry).mode;
-      if (mode !== 'off' && latest(options.canUpdate)) {
+      const mode = symmetry().mode;
+      if (mode !== 'off' && options.canUpdate()) {
         lastEnabledMode = mode;
       }
 
@@ -38,7 +38,7 @@ export function createSymmetry(options: {
 
   /** Changes modes, recenters when currently off, and remembers accepted non-off selections. */
   function setMode(mode: PaintSymmetry['mode'], viewCenter: Point, send?: typeof options.send): boolean {
-    const current = latest(symmetry);
+    const current = symmetry();
     const center = current.mode === 'off' ? viewCenter : current;
     const accepted = update({
       ...current,
@@ -60,13 +60,11 @@ export function createSymmetry(options: {
    * commands are suspended. Only mode selection and toggling change the remembered mode.
    */
   function update(settings: PaintSymmetry, send = options.send): boolean {
-    if (!latest(options.canUpdate)) {
+    if (!options.canUpdate()) {
       return false;
     }
 
-    const command = symmetryFeature.command(settings);
-    setSymmetry(command.command);
-    send(command);
+    write(settings, send);
     return true;
   }
 }

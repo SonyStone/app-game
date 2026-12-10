@@ -117,7 +117,7 @@ export function createCatalogueFixture() {
       present: () => {},
       navigation: { close: () => {} }
     },
-    symmetry: createSymmetry({ restored: () => undefined, canUpdate: ready, send: () => {} }),
+    symmetry: createSymmetry({ features: () => undefined, canUpdate: ready, send: () => {} }),
     frames: { canUpdate: ready,
       add: () => undefined, activate: () => false, rename: () => false, resize: () => false, remove: () => false, goTo: () => {}
     },

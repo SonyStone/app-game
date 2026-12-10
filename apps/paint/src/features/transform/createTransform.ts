@@ -2,8 +2,8 @@ import type { Point } from '@app-game/paint-core/camera';
 import type { OperationSettlement } from '@app-game/paint-core/operations/document';
 import type { EditReceipt, PaintCommand } from '@app-game/paint-core/protocol';
 import type { Result } from 'neverthrow';
-import { createEffect, createMemo, getOwner, isDisposed, onCleanup, untrack } from 'solid-js';
-import { createImmediateSignal } from '../../shared/createImmediateSignal';
+import { createEffect, createMemo, getOwner, isDisposed, onCleanup } from 'solid-js';
+import { createTransactionalStore } from '../../shared/createTransactionalStore';
 import type { PaintError } from '../../shared/errors';
 import { applyAffine, boxAffine, type Affine } from './affine';
 import { applyProjective, fromAffine, rectToQuad, type Projective } from './projective';
@@ -39,15 +39,21 @@ export function createTransform(options: {
   onError: (error: PaintError) => void;
 }) {
   const owner = getOwner()!;
-  const [session, setSession, currentSession] = createImmediateSignal<Session | undefined>(undefined);
-  const [box, setBox, currentBox] = createImmediateSignal<BoxState>(initialBox);
-  const [starting, setStarting, currentStarting] = createImmediateSignal(false);
-  const [settings, setSettings, currentSettings] = createImmediateSignal<TransformSettings>({
-    proportional: true,
-    interpolation: 'smooth',
-    perspective: true
-  });
-  const matrix = createMemo(() => transformMatrix(session()?.bounds, box()));
+  const view = createTransactionalStore<{
+    bounds: TransformBounds | undefined;
+    box: BoxState;
+    starting: boolean;
+    settings: TransformSettings;
+  }>({
+    bounds: undefined,
+    box: initialBox,
+    starting: false,
+    settings: { proportional: true, interpolation: 'smooth', perspective: true }
+  }, { shallow: true });
+  const bounds = () => view.read((s) => s.bounds);
+  const box = () => view.read((s) => s.box);
+  const settings = () => view.read((s) => s.settings);
+  const matrix = createMemo(() => transformMatrix(bounds(), box()));
   /** Commands in sending order; each starts after the previous one's reply. */
   let chain: Promise<unknown> = Promise.resolve();
   /** The preview being opened, displayed, or finished. */
@@ -72,13 +78,13 @@ export function createTransform(options: {
 
   return {
     /** A transform session is open. */
-    active: () => session() !== undefined,
+    active: () => bounds() !== undefined,
     /** The engine is opening the preview and the box is still hidden. */
-    starting,
+    starting: () => view.read((s) => s.starting),
     /** Whether the modal gate should treat Transform as open, including a begin in the current turn. */
-    modalActive: () => currentStarting() || currentSession() !== undefined,
+    modalActive: () => view.peek((s) => s.starting || s.bounds !== undefined),
     /** Bounds of the pixels as the transform began, in document pixels. */
-    bounds: () => session()?.bounds,
+    bounds,
     /** The current transform from those bounds to where the pixels go. */
     matrix,
     box,
@@ -86,17 +92,16 @@ export function createTransform(options: {
     settings,
     /** Changes the settings; a new interpolation or perspective redraws the pixels. */
     setSettings(patch: Partial<TransformSettings>) {
-      const next = { ...currentSettings(), ...patch };
-      setSettings(next);
+      view.transact((s) => { s.settings = { ...s.settings, ...patch }; });
       if (patch.interpolation !== undefined || patch.perspective !== undefined) {
-        change(currentBox());
+        change(box());
       }
     },
     start,
     setBox: change,
     /** Mirrors the pixels horizontally or vertically within the box. */
     flip(axis: 'x' | 'y') {
-      const current = currentBox();
+      const current = box();
       if (current.warp) {
         change({ ...current, warp: flipWarp(current.warp, axis) });
         return;
@@ -112,8 +117,7 @@ export function createTransform(options: {
     },
     /** Turns the box by a quarter turn clockwise. */
     rotate() {
-      const current = currentBox();
-      const bounds = currentSession()?.bounds;
+      const { box: current, bounds } = view.peek((s) => s);
       if (current.warp) {
         change({ ...current, warp: moveWarp(current.warp, { x: 0, y: 0 }, Math.PI / 2, warpCenter(current.warp)) });
         return;
@@ -137,8 +141,7 @@ export function createTransform(options: {
      */
     distort(on: boolean) {
       // Distorting replaces a warp.
-      const { warp, ...current } = currentBox();
-      const bounds = currentSession()?.bounds;
+      const { box: { warp, ...current }, bounds } = view.peek((s) => s);
       if (!bounds || (on === !!current.corners && !warp)) {
         return;
       }
@@ -163,8 +166,7 @@ export function createTransform(options: {
      * off, the box returns to its shape from before the warp. Replaces distorting.
      */
     warp(on: boolean) {
-      const current = currentBox();
-      const bounds = currentSession()?.bounds;
+      const { box: current, bounds, settings } = view.peek((s) => s);
       if (!bounds || on === !!current.warp) {
         return;
       }
@@ -176,12 +178,12 @@ export function createTransform(options: {
       }
 
       // A bilinear distortion is already a warp; anything else starts from where the box puts the pixels.
-      const warp = boxWarp(current, currentSettings()) ?? warpFromMatrix(bounds, transformMatrix(bounds, current));
+      const warp = boxWarp(current, settings) ?? warpFromMatrix(bounds, transformMatrix(bounds, current));
       change({ ...current, warp });
     },
     /** Puts the warp on a grid of `cells` × `cells` patches, keeping its shape; see `regridWarp`. */
     warpGrid(cells: number) {
-      const current = currentBox();
+      const current = box();
       if (current.warp) {
         change({ ...current, warp: regridWarp(current.warp, cells) });
       }
@@ -202,11 +204,11 @@ export function createTransform(options: {
       enabled: (event: Pick<PointerEvent, 'pointerType'>) =>
         running !== undefined && !running.finishing && event.pointerType !== 'touch',
       run(point: Point) {
-        const current = currentBox();
+        const current = box();
         outside = current.warp ? { box: { ...current, warp: current.warp }, start: point } : undefined;
       },
       move(point: Point) {
-        if (outside && currentSession()) {
+        if (outside && bounds()) {
           const delta = { x: point.x - outside.start.x, y: point.y - outside.start.y };
           change({ ...outside.box, warp: moveWarp(outside.box.warp, delta) });
         }
@@ -223,9 +225,9 @@ export function createTransform(options: {
       return;
     }
 
-    const current: Preview = { engine: untrack(options.engineSession) };
+    const current: Preview = { engine: options.engineSession() };
     running = current;
-    setStarting(true);
+    view.transact((s) => { s.starting = true; });
     const opening = begin(current, requestId);
     chain = opening.catch(() => {});
     return opening;
@@ -254,11 +256,13 @@ export function createTransform(options: {
       }
 
       current.opId = begun.previewOpId;
-      setStarting(false);
-      if (!current.finishing) {
-        setBox(initialBox);
-        setSession({ bounds: (begun.value as { bounds: TransformBounds }).bounds });
-      }
+      view.transact((s) => {
+        s.starting = false;
+        if (!current.finishing) {
+          s.box = initialBox;
+          s.bounds = (begun.value as { bounds: TransformBounds }).bounds;
+        }
+      });
 
       return begun;
     } catch (error) {
@@ -269,15 +273,15 @@ export function createTransform(options: {
 
   /** Replaces the box: offset, scale and angle about the center of the bounds; the pixels follow. */
   function change(next: BoxState) {
-    const current = currentSession();
+    const { bounds, settings: currentSettings } = view.peek((s) => s);
     const preview = running;
-    if (!current || !preview || !owns(preview)) {
+    if (!bounds || !preview || !owns(preview)) {
       return;
     }
 
-    setBox(next);
+    view.transact((s) => { s.box = next; });
     const waiting = queued !== undefined;
-    queued = { matrix: transformMatrix(current.bounds, next), warp: boxWarp(next, currentSettings()) };
+    queued = { matrix: transformMatrix(bounds, next), warp: boxWarp(next, currentSettings) };
     if (!waiting) {
       chain = chain.then(async () => {
         if (!owns(preview)) {
@@ -290,7 +294,7 @@ export function createTransform(options: {
           phase: 'update',
           matrix: [...latest.matrix],
           ...(latest.warp ? { warp: [...latest.warp] } : {}),
-          interpolation: currentSettings().interpolation
+          interpolation: settings().interpolation
         }, undefined, preview.opId);
         if (updated.isErr() && owns(preview)) {
           options.onError(updated.error);
@@ -307,8 +311,7 @@ export function createTransform(options: {
     }
 
     current.finishing = true;
-    setStarting(false);
-    setSession(undefined);
+    hideBox();
     const finishing = chain.then(() => {
       if (!owns(current) || current.opId === undefined) {
         return;
@@ -319,7 +322,7 @@ export function createTransform(options: {
     });
     options.trackFinish?.(finishing);
     const finished = await finishing;
-    if (!isDisposed(owner) && current.engine === untrack(options.engineSession) && finished?.isErr()) {
+    if (!isDisposed(owner) && current.engine === options.engineSession() && finished?.isErr()) {
       options.onError(finished.error);
     }
 
@@ -327,7 +330,7 @@ export function createTransform(options: {
   }
 
   function owns(preview: Preview) {
-    return running === preview && !isDisposed(owner) && preview.engine === untrack(options.engineSession);
+    return running === preview && !isDisposed(owner) && preview.engine === options.engineSession();
   }
 
   /** Drops only this preview and any queued updates for it. */
@@ -339,8 +342,14 @@ export function createTransform(options: {
     running = undefined;
     outside = undefined;
     queued = undefined;
-    setStarting(false);
-    setSession(undefined);
+    hideBox();
+  }
+
+  function hideBox() {
+    view.transact((s) => {
+      s.starting = false;
+      s.bounds = undefined;
+    });
   }
 
   function send(
@@ -375,9 +384,6 @@ export type BoxState = { offset: Point; scale: Point; angle: number; corners?: Q
 
 /** Four corners, clockwise from the top-left, of a convex quad. */
 export type Quad = readonly [Point, Point, Point, Point];
-
-/** One transform session: the bounds of its pixels. */
-type Session = { bounds: TransformBounds };
 
 /** Identity captured by queued work, scoped to the engine that opened the preview. */
 type Preview = { engine: object; opId?: number; finishing?: boolean };

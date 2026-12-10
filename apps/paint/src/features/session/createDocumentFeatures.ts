@@ -24,12 +24,12 @@ import type { EditGate } from './createEditGate';
 export function createDocumentFeatures(options: {
   engine: Pick<
     PaintEngine,
-    'canEdit' | 'isDrawing' | 'restored' | 'send' | 'folder' | 'state' | 'layersInRegions' | 'layersInView' | 'liveList' | 'liveRead'
+    'canEdit' | 'isDrawing' | 'features' | 'send' | 'folder' | 'state' | 'layersInRegions' | 'layersInView' | 'liveList' | 'liveRead'
   >;
   camera: Pick<ReturnType<typeof createPaintCamera>, 'camera' | 'current' | 'navigate'>;
   size: Accessor<ViewSize>;
   cursor: Accessor<Point | undefined>;
-  selection: Pick<Selection, 'isBusy' | 'summary'>;
+  selection: Pick<Selection, 'busy' | 'summary'>;
   tools: Pick<ReturnType<typeof createBrushTools>, 'brush'>;
   operate: EditGate['operate'];
   runEdit: EditGate['runEdit'];
@@ -38,10 +38,10 @@ export function createDocumentFeatures(options: {
   const { engine, camera, size, cursor, selection, tools } = options;
 
   /** Symmetry can change while the engine accepts commands and no selection edit is waiting. */
-  const canUpdateSymmetry = () => engine.canEdit() && !selection.isBusy();
+  const canUpdateSymmetry = () => engine.canEdit() && !selection.busy();
 
   const symmetry = createSymmetry({
-    restored: () => engine.restored()?.features,
+    features: engine.features,
     canUpdate: canUpdateSymmetry,
     send: configureFeature
   });
@@ -54,14 +54,13 @@ export function createDocumentFeatures(options: {
   });
 
   const frames = createFrames({
-    restored: () => engine.restored()?.features,
-    canUpdate: () => engine.canEdit() && !selection.isBusy(),
+    features: engine.features,
+    canUpdate: canUpdateSymmetry,
     send(command) {
       if (command.type === 'feature') {
-        configureFeature(command);
-      } else {
-        engine.send(command);
+        return configureFeature(command);
       }
+      engine.send(command);
     },
     navigate: camera.navigate,
     camera: camera.camera,
@@ -105,7 +104,7 @@ export function createDocumentFeatures(options: {
 
   /** Linked frames can restore their active state without a host dispatch. */
   function configureFeature({ feature, command }: Extract<PaintCommand, { type: 'feature' }>) {
-    void options.operate({ id: documentOperations.feature.id, params: { feature, command } }, crypto.randomUUID());
+    return options.operate({ id: documentOperations.feature.id, params: { feature, command } }, crypto.randomUUID());
   }
 
   /** Places an image as a named layer centered in the view, with a margin around large images. */

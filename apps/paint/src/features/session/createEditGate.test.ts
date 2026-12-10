@@ -146,8 +146,10 @@ describe('createEditGate', () => {
     const { dispose, overlay, gate, operate } = setupOverlays(run);
     try {
       const starting = overlay.transform.start('begin');
+      expect(overlay.transform.modalActive()).toBe(true);
       const importDrawing = gate.operate({ id: 'file.import', params: { text: '{}' } }, 'import');
       const undo = gate.operate({ id: 'history.undo' }, 'undo');
+      expect(overlay.transform.modalActive()).toBe(false);
       await expect(importDrawing).resolves.toMatchObject({ status: 'refused', code: 'modal' });
       expect(run).toHaveBeenCalledTimes(1);
       expect(operate).not.toHaveBeenCalled();
@@ -160,6 +162,24 @@ describe('createEditGate', () => {
       expect(overlay.transform.active()).toBe(false);
       expect(overlay.transform.starting()).toBe(false);
       expect(operate).not.toHaveBeenCalled();
+    } finally {
+      dispose();
+    }
+  });
+
+  it('refuses a layer operation in the same turn as a selection edit begins', async () => {
+    const pending = Promise.withResolvers<Result<unknown, PaintError>>();
+    const { dispose, overlay, gate, operate } = setupOverlays(() => pending.promise);
+    try {
+      const selecting = overlay.selection.selectAll();
+      expect(overlay.activeModals()).toEqual(new Set(['selectionEdit']));
+      await expect(gate.operate({ id: 'layer.action', params: { type: 'add' } }, 'add'))
+        .resolves.toMatchObject({ status: 'refused', code: 'modal' });
+      expect(operate).not.toHaveBeenCalled();
+      overlay.selection.receive({ type: 'selection', selection: summarizeSelection(emptySelection), hasClipboard: false });
+      expect(overlay.activeModals()).toEqual(new Set());
+      pending.resolve(ok(undefined));
+      await selecting;
     } finally {
       dispose();
     }

@@ -1,7 +1,7 @@
 import { abortedError } from '@app-game/solid-gpu/errors';
 import { err, ok, type Result } from 'neverthrow';
-import { getOwner, onCleanup, runWithOwner } from 'solid-js';
-import { createImmediateSignal } from '../../shared/createImmediateSignal';
+import { onCleanup } from 'solid-js';
+import { createTransactionalStore } from '../../shared/createTransactionalStore';
 import { engineError, type PaintError } from '../../shared/errors';
 
 /**
@@ -22,16 +22,15 @@ export function createEngineRpc<Replies extends Record<string, unknown>>(options
 }) {
   type Kind = keyof Replies & string;
 
-  const owner = getOwner();
-  const waiting = new Map<Kind, ReturnType<typeof createImmediateSignal<number>>>();
+  const waiting = createTransactionalStore<Partial<Record<Kind, number>>>(Object.create(null));
   const outstanding = new Map<string, Outstanding<Kind>>();
   onCleanup(() => disconnect(abortedError()));
 
   return {
     /** Whether a caller of `kind` is waiting for a reply. */
-    busy: (kind: Kind) => counter(kind)[0]() > 0,
+    busy: (kind: Kind) => (waiting.read((counts) => counts[kind]) ?? 0) > 0,
     /** Like `busy`, including requests of `kind` started earlier in the current event; for synchronous guards. */
-    isBusy: (kind: Kind) => counter(kind)[2]() > 0,
+    isBusy: (kind: Kind) => (waiting.peek((counts) => counts[kind]) ?? 0) > 0,
     pendingCount,
     request,
     receive,
@@ -72,8 +71,7 @@ export function createEngineRpc<Replies extends Record<string, unknown>>(options
       postedId = requestId;
     }
 
-    const [, setWaiting, currentlyWaiting] = counter(kind);
-    setWaiting(currentlyWaiting() + 1);
+    waiting.transact((counts) => { counts[kind] = (counts[kind] ?? 0) + 1; });
     try {
       return await withTimeout(reply, timeoutMs, signal);
     } finally {
@@ -81,7 +79,7 @@ export function createEngineRpc<Replies extends Record<string, unknown>>(options
         outstanding.delete(postedId);
       }
 
-      setWaiting(currentlyWaiting() - 1);
+      waiting.transact((counts) => { counts[kind] = counts[kind]! - 1; });
     }
   }
 
@@ -130,16 +128,6 @@ export function createEngineRpc<Replies extends Record<string, unknown>>(options
     }
 
     return count;
-  }
-
-  function counter(kind: Kind) {
-    let entry = waiting.get(kind);
-    if (!entry) {
-      entry = runWithOwner(owner, () => createImmediateSignal(0));
-      waiting.set(kind, entry);
-    }
-
-    return entry;
   }
 
   function failureFor(kind: Kind): (message: string) => PaintError {

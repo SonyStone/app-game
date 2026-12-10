@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { coverageReader } from '@app-game/paint-core/layerMask';
 import {
   emptySelection,
@@ -10,6 +11,24 @@ import { flush } from 'solid-js';
 import { expect, it, vi } from 'vitest';
 import { createSelection, spannedShape } from './createSelection';
 import { selectionEdit, type SelectionCommand } from './selectionEdit';
+
+it('admits only one outline or pixel edit in an event, and holds pixel admission through its selection reply', async () => {
+  const { selection, commands, settle } = setup();
+  void selection.selectAll();
+  expect(selection.isBusy()).toBe(true);
+  expect(selection.invert()).toMatchObject({ status: 'refused', code: 'modal' });
+  expect(commands()).toEqual([{ op: 'all' }]);
+  await settle();
+
+  const pending = Promise.withResolvers<{ status: 'committed' }>();
+  const action = selection.action('delete', () => pending.promise);
+  selection.receive({ type: 'selection', selection: summarizeSelection(emptySelection), hasClipboard: false });
+  expect(selection.isBusy()).toBe(true);
+  expect(selection.clear()).toMatchObject({ status: 'refused', code: 'modal' });
+  pending.resolve({ status: 'committed' });
+  await action;
+  expect(selection.isBusy()).toBe(false);
+});
 
 it('applies a lasso through the engine, and moves only the outline when dragged inside it', async () => {
   const { selection, commands, mask, settle } = setup();

@@ -1384,11 +1384,12 @@ function activeLayerId(session: PaintOperatorSession, id?: string) {
 
 function runFeature(
   session: PaintOperatorSession, requestId: string,
-  update: (send: (command: Extract<PaintCommand, { type: 'feature' }>) => void) => void
+  update: (send: (command: Extract<PaintCommand, { type: 'feature' }>) => Promise<OperationSettlement>) => void
 ) {
   let outcome: Promise<OperationSettlement> | undefined;
   update(({ type: _type, ...params }) => {
     outcome = session.operate({ id: documentOperations.feature.id, params }, requestId);
+    return outcome;
   });
   return outcome ?? { status: 'noop', reason: 'The feature settings did not change.' } as const;
 }

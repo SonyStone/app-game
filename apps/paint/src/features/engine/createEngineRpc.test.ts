@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { err, ok, type Result } from 'neverthrow';
 import { createRoot, flush } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -119,6 +120,19 @@ it('tracks busy, isBusy and pendingCount independently per kind', async () => {
   flush();
   expect(rpc.busy('export')).toBe(false);
   expect(rpc.pendingCount()).toBe(0);
+});
+
+it('keeps a kind busy across two requests started in one event before Solid flushes', async () => {
+  const { rpc, posted, post } = setup();
+  const first = rpc.request('command', post);
+  const second = rpc.request('command', post);
+  expect(rpc.isBusy('command')).toBe(true);
+  rpc.receive(posted[0]!, { ok: true, value: 'first' });
+  await first;
+  expect(rpc.isBusy('command')).toBe(true);
+  rpc.receive(posted[1]!, { ok: true, value: 'second' });
+  await second;
+  expect(rpc.isBusy('command')).toBe(false);
 });
 
 it('forgets an unshared probe when its caller aborts or times out', async () => {

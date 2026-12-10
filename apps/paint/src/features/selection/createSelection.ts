@@ -9,8 +9,7 @@ import {
   type SelectionSummary
 } from '@app-game/paint-core/selectionMask';
 import type { Result } from 'neverthrow';
-import { createSignal } from 'solid-js';
-import { createImmediateSignal } from '../../shared/createImmediateSignal';
+import { createTransactionalStore } from '../../shared/createTransactionalStore';
 import type { PaintError } from '../../shared/errors';
 import { selectionEdit, type SelectionCommand } from './selectionEdit';
 
@@ -42,20 +41,27 @@ export function createSelection(options: {
   closeDistance: () => number;
   onError: (error: PaintError) => void;
 }) {
-  const [summary, setSummary, currentSummary] = createImmediateSignal<SelectionSummary>(emptySummary);
-  // `isBusy` includes changes made earlier in the current event.
-  const [busy, setBusy, isBusy] = createImmediateSignal(false);
-  let pixelPending = false;
-  const [hasClipboard, setHasClipboard] = createSignal(false);
-  const [tool, setTool] = createSignal<SelectionTool>('lasso');
-  const [mode, setMode] = createSignal<SelectionMode>('replace');
-  const [wand, setWand] = createSignal<WandSettings>({
-    tolerance: 32,
-    contiguous: true,
-    source: 'layer',
-    antialias: true
-  });
-  const [preview, setPreview, currentPreview] = createImmediateSignal<SelectionPreview | undefined>(undefined);
+  const view = createTransactionalStore<{
+    summary: SelectionSummary;
+    pending: 'outline' | 'pixels' | undefined;
+    hasClipboard: boolean;
+    tool: SelectionTool;
+    mode: SelectionMode;
+    wand: WandSettings;
+    preview: SelectionPreview | undefined;
+    drawing: boolean;
+  }>({
+    summary: emptySummary,
+    pending: undefined,
+    hasClipboard: false,
+    tool: 'lasso',
+    mode: 'replace',
+    wand: { tolerance: 32, contiguous: true, source: 'layer', antialias: true },
+    preview: undefined,
+    drawing: false
+  }, { shallow: true });
+  const summary = () => view.read((s) => s.summary);
+  const isBusy = () => view.peek((s) => s.pending !== undefined);
   /** The pointer gesture or polygon in progress. */
   let gesture:
     | { kind: 'lasso'; mode: SelectionMode; points: Point[] }
@@ -63,7 +69,6 @@ export function createSelection(options: {
     | { kind: 'polygon'; mode: SelectionMode; corners: Point[]; pointer: Point; pressedAt: number }
     | { kind: 'move'; start: Point; offset: Point }
     | undefined;
-  const [drawing, setDrawing] = createSignal(false);
 
   return {
     /** What the engine reports of the selection; see `SelectionSummary`. */
@@ -71,29 +76,31 @@ export function createSelection(options: {
     /** Whether anything is selected. */
     selected: () => summary().selected,
     /** A selection change or pixel command is waiting for the engine. */
-    busy,
+    busy: () => view.read((s) => s.pending !== undefined),
     /** Like `busy`, including a change started earlier in the current event; for synchronous guards. */
     isBusy,
     /** A gesture is in progress, including an open polygon. */
-    drawing,
+    drawing: () => view.read((s) => s.drawing),
     /** The engine holds copied pixels that Paste can insert. */
-    hasClipboard,
+    hasClipboard: () => view.read((s) => s.hasClipboard),
     /** The tool that the next press uses. */
-    tool,
+    tool: () => view.read((s) => s.tool),
     setTool(next: SelectionTool) {
       cancel();
-      setTool(next);
+      view.transact((s) => { s.tool = next; });
     },
     /** How the next shape or wand region combines with the selection, unless keys say otherwise. */
-    mode,
-    setMode,
+    mode: () => view.read((s) => s.mode),
+    setMode(mode: SelectionMode) {
+      view.transact((s) => { s.mode = mode; });
+    },
     /** Magic wand settings. */
-    wand,
+    wand: () => view.read((s) => s.wand),
     updateWand(patch: Partial<WandSettings>) {
-      setWand({ ...wand(), ...patch });
+      view.transact((s) => { s.wand = { ...s.wand, ...patch }; });
     },
     /** The gesture shown before it applies, for the outline. */
-    preview,
+    preview: () => view.read((s) => s.preview),
     /** Runs a command on the selected pixels; see `SelectionAction`. */
     action,
     /** Selects everything, as far as the canvas reaches. */
@@ -123,28 +130,28 @@ export function createSelection(options: {
         return;
       }
 
-      const chosen = keyMode(keys) ?? mode();
-      if (tool() === 'wand') {
-        const settings = wand();
-        change({ op: 'wand', point, area: options.area(), ...settings, mode: chosen });
+      const { tool, mode, wand, summary } = view.peek((s) => s);
+      const chosen = keyMode(keys) ?? mode;
+      if (tool === 'wand') {
+        change({ op: 'wand', point, area: options.area(), ...wand, mode: chosen });
         return;
       }
 
-      if (chosen === 'replace' && !keyMode(keys) && hitsSelection(currentSummary(), point)) {
+      if (chosen === 'replace' && !keyMode(keys) && hitsSelection(summary, point)) {
         gesture = { kind: 'move', start: point, offset: { x: 0, y: 0 } };
         setPreview({ kind: 'offset', offset: { x: 0, y: 0 } });
-      } else if (tool() === 'polygon') {
+      } else if (tool === 'polygon') {
         gesture = { kind: 'polygon', mode: chosen, corners: [point], pointer: point, pressedAt: performance.now() };
         showShape();
-      } else if (tool() === 'lasso') {
+      } else if (tool === 'lasso') {
         gesture = { kind: 'lasso', mode: chosen, points: [point] };
         showShape();
       } else {
-        gesture = { kind: tool() as 'rectangle' | 'ellipse', mode: chosen, start: point };
+        gesture = { kind: tool, mode: chosen, start: point };
         setPreview(undefined);
       }
 
-      setDrawing(true);
+      view.transact((s) => { s.drawing = true; });
     },
     /** Continues the gesture to `point`: drags the outline, extends the lasso, spans the shape or places the corner. */
     move(point: Point) {
@@ -197,10 +204,9 @@ export function createSelection(options: {
         return;
       }
 
-      gesture = undefined;
-      setDrawing(false);
+      const shape = view.peek((s) => s.preview);
+      cancel();
       if (finished.kind === 'move') {
-        setPreview(undefined);
         if (finished.offset.x || finished.offset.y) {
           change({ op: 'translate', offset: finished.offset });
         }
@@ -208,8 +214,6 @@ export function createSelection(options: {
         return;
       }
 
-      const shape = currentPreview();
-      setPreview(undefined);
       apply(shape?.kind === 'shape' ? shape.points : [], finished.mode);
     },
     /** Closes the open polygon and applies it. */
@@ -224,9 +228,7 @@ export function createSelection(options: {
       }
 
       const { corners, mode: chosen } = gesture;
-      gesture = undefined;
-      setDrawing(false);
-      setPreview(undefined);
+      cancel();
       return apply(corners, chosen, requestId);
     },
     /**
@@ -234,13 +236,19 @@ export function createSelection(options: {
      * the engine is replaced.
      */
     receive(event: SelectionEvent) {
-      setSummary(event.selection);
-      setHasClipboard(event.hasClipboard);
-      if (!pixelPending) {
-        setBusy(false);
-      }
+      view.transact((s) => {
+        s.summary = event.selection;
+        s.hasClipboard = event.hasClipboard;
+        if (s.pending !== 'pixels') {
+          s.pending = undefined;
+        }
+      });
     }
   };
+
+  function setPreview(preview: SelectionPreview | undefined) {
+    view.transact((s) => { s.preview = preview; });
+  }
 
   /** Adds a polygon corner at `point`, or closes the polygon when the press is on its first corner or a double press. */
   function corner(point: Point) {
@@ -255,9 +263,7 @@ export function createSelection(options: {
     const double = performance.now() - gesture.pressedAt < doublePressMs && near(point, last);
     if (corners.length >= 3 && (near(point, first) || double)) {
       const chosen = gesture.mode;
-      gesture = undefined;
-      setDrawing(false);
-      setPreview(undefined);
+      cancel();
       apply(corners, chosen);
       return;
     }
@@ -294,7 +300,7 @@ export function createSelection(options: {
       return change({ op: 'shape', points: [...points], mode: chosen }, requestId);
     }
 
-    if (chosen === 'replace' && currentSummary().selected) {
+    if (chosen === 'replace' && view.peek((s) => s.summary.selected)) {
       return change({ op: 'clear' }, requestId);
     }
   }
@@ -316,12 +322,12 @@ export function createSelection(options: {
       return refusal;
     }
 
-    setBusy(true);
+    view.transact((s) => { s.pending = 'outline'; });
     const edit = selectionEdit.command(command);
     return options.run({ ...edit, requestId }).then((result) => {
       // A change that leaves the selection as it was still gets a selection event; a failure gets none.
       if (result.isErr()) {
-        setBusy(false);
+        view.transact((s) => { s.pending = undefined; });
         options.onError(result.error);
       }
 
@@ -345,25 +351,25 @@ export function createSelection(options: {
       return { status: 'refused', code: 'disabled', reason: 'The drawing engine is not ready.' };
     }
 
-    if (kind !== 'paste' && !currentSummary().selected) {
+    if (kind !== 'paste' && !view.peek((s) => s.summary.selected)) {
       return { status: 'noop', reason: 'There are no selected pixels.' };
     }
 
-    pixelPending = true;
-    setBusy(true);
+    view.transact((s) => { s.pending = 'pixels'; });
     try {
       const { activeId, revision } = options.document();
       return await send({ action: kind, layerId: activeId, revision });
     } finally {
-      pixelPending = false;
-      setBusy(false);
+      view.transact((s) => { s.pending = undefined; });
     }
   }
 
   function cancel() {
     gesture = undefined;
-    setDrawing(false);
-    setPreview(undefined);
+    view.transact((s) => {
+      s.drawing = false;
+      s.preview = undefined;
+    });
   }
 }
 

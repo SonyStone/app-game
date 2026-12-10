@@ -80,6 +80,33 @@ it('takes the frames of a loaded document and opens a linked frame once it exist
   dispose();
 });
 
+it('composes two frame additions in one event and keeps the newer draft through the first reply', async () => {
+  const { frames, setRestored, dispose } = setup();
+  const firstReply = Promise.withResolvers<void>();
+  const secondReply = Promise.withResolvers<void>();
+  try {
+    const first = frames.add(() => firstReply.promise)!;
+    const second = frames.add(() => secondReply.promise)!;
+    expect(frames.frames().map(({ name }) => name)).toEqual(['Frame 1', 'Frame 2']);
+
+    const published = { frames: [first], active: first.id };
+    setRestored({ frames: published });
+    firstReply.resolve();
+    await firstReply.promise;
+    flush();
+    expect(frames.activeFrame()?.id).toBe(second.id);
+
+    // The second command was refused, so the controller returns to the reported frames when its reply arrives.
+    secondReply.resolve();
+    await secondReply.promise;
+    flush();
+    expect(frames.frames()).toEqual([first]);
+    expect(frames.activeFrame()?.id).toBe(first.id);
+  } finally {
+    dispose();
+  }
+});
+
 function setup() {
   return createRoot((dispose) => {
     const sent: Extract<PaintCommand, { type: 'feature' | 'watch-regions' }>[] = [];
@@ -87,9 +114,9 @@ function setup() {
     const [restored, setRestored] = createSignal<Record<string, unknown>>();
     const [selection, setSelection] = createSignal<readonly { x: number; y: number }[]>([]);
     const frames = createFrames({
-      restored,
+      features: restored,
       canUpdate: () => true,
-      send: (command) => sent.push(command),
+      send: (command) => { sent.push(command); },
       navigate: setCamera,
       camera,
       size: () => ({ width: 800, height: 600 }),
