@@ -1,11 +1,7 @@
 import type { PaintIntentTape } from '../../intentLog/tape';
 import type { PaintRuntimeCommand } from '../../protocol';
-import type { Command } from '../context';
-import { applyFeatureCommand } from '../featureCommand';
 import type { PaintRuntimeMiddleware, RuntimeInitialState, RuntimeInput } from '../middleware';
 import type { MutationPolicy } from '../mutationPolicy';
-import type { RuntimeState } from '../runtimeState';
-import { publishCommit } from '../drawingState';
 import type { StrokeExecutionPlan } from '../strokeExecutionPlan';
 import type { StrokeHooks } from '../strokeService';
 
@@ -30,7 +26,6 @@ export type IntentReplayHooks = {
 
 /** Applies tape decisions at the same boundaries where they were captured. */
 export function createReplayMiddleware(replay: IntentReplayHooks) {
-  let host: RuntimeState;
   let dispatchSeq = 0;
   const legacy = replay.engineVersion === 1;
   const stroke: StrokeHooks = {
@@ -40,7 +35,6 @@ export function createReplayMiddleware(replay: IntentReplayHooks) {
     drawProgress: replay.progress
   };
   return {
-    connect(runtime: RuntimeState) { host = runtime; },
     dispatch,
     stroke,
     allocateId: replay.allocateId,
@@ -64,7 +58,7 @@ export function createReplayMiddleware(replay: IntentReplayHooks) {
       }
 
       if (legacy && validated && command.type === 'feature') {
-        await mutateFeatureV1(host, command);
+        await next(legacyFeaturePolicy);
       } else {
         await next(validated ? rawMutationPolicy : undefined);
       }
@@ -85,16 +79,4 @@ const rawMutationPolicy = {
 } satisfies MutationPolicy;
 
 /** Version 1 feature writes checked equality before interrupting and did not allocate a receipt. */
-async function mutateFeatureV1(runtime: RuntimeState, command: Command<'feature'>) {
-  const { document, transactions } = runtime;
-  const next = applyFeatureCommand(runtime, command);
-  const { feature } = command;
-  const current = document.features;
-  if (Object.hasOwn(current, feature) && JSON.stringify(current[feature]) === JSON.stringify(next)) {
-    return;
-  }
-
-  await transactions.interrupt('feature', undefined, undefined, rawMutationPolicy.editModal);
-  document.setFeature(feature, next, true);
-  publishCommit(runtime);
-}
+const legacyFeaturePolicy = { ...rawMutationPolicy, legacyFeature: true } satisfies MutationPolicy;

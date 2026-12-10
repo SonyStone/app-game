@@ -62,7 +62,7 @@ it('applies immediate controls during input backpressure and starts a due save a
     await until(() => renderer.submitted.mock.calls.length === 1);
     kernel.send({ type: 'samples', samples: [sample(10)] });
     kernel.send({ type: 'samples', samples: [sample(12)] });
-    expect(runtime.admission.pendingSamples?.samples).toEqual([sample(10), sample(12)]);
+    expect(runtime.batch.pendingSamples?.samples).toEqual([sample(10), sample(12)]);
     kernel.send({ type: 'end' });
     await until(() => renderer.submitted.mock.calls.length === 2);
 

@@ -41,11 +41,11 @@ it('expires the settlement deadline at 15 seconds on the injected clock', async 
   const time = createIntentClock();
   const post = vi.fn();
   const observersIdle = vi.fn(() => new Promise<void>(() => {}));
-  const { kernel, runtime } = kernelRuntime(post, { clock: time.clock });
+  const { kernel, runtime, host } = kernelRuntime(post, { clock: time.clock });
   runtime.frame.renderer = createRendererDouble();
   runtime.save.tileStore = await createMemoryStorage()('debug-deadline');
   runtime.observers.set('test', { changed() {}, receive() {}, dispose() {}, whenIdle: observersIdle });
-  const service = createDebugService(runtime, { writes });
+  const service = createDebugService(host, { writes });
   service.enable(true);
   const result = service.probe({ type: 'debug-probe', requestId: 'deadline', probe: { kind: 'settle', persisted: false } });
   await vi.waitFor(() => expect(observersIdle).toHaveBeenCalledOnce());
@@ -64,11 +64,11 @@ it('expires the settlement deadline at 15 seconds on the injected clock', async 
 /** Runs one `inspect-pixel` probe against a document and a viewport double. */
 async function inspect(viewport: { lost: boolean; renderer: { debugHalfRounding: () => Promise<HalfRounding> } | undefined }) {
   const posted: PaintEvent[] = [];
-  const { kernel, runtime } = kernelRuntime((event) => posted.push(event));
+  const { kernel, runtime, host } = kernelRuntime((event) => posted.push(event));
   runtime.frame.renderer = viewport.renderer && createRendererDouble(viewport.renderer);
   runtime.frame.lost = viewport.lost;
   runtime.save.tileStore = await createMemoryStorage()('debug-inspect');
-  const service = createDebugService(runtime, { writes });
+  const service = createDebugService(host, { writes });
   service.enable(true);
 
   await service.probe({

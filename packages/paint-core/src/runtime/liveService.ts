@@ -2,11 +2,10 @@ import { attempt } from '../asyncResult';
 import { applyLiveState, listLiveTiles, readLiveTiles } from '../liveDrawing';
 import type { Command } from './context';
 import { dirtyDocumentLayers } from './receiptDocument';
-import { requireStore } from './storageService';
 import { publishCommit } from './drawingState';
-import { syncBlending } from './viewportService';
-import type { RuntimeState } from './runtimeState';
+import { requireStore, type RuntimeState } from './runtimeState';
 
+/** Lists current document planes and pins the tile versions a live peer can request. */
 export async function list(runtime: RuntimeState, command: Command<'live-list'>) {
   const { document, post } = runtime;
   const liveState = runtime.live;
@@ -33,6 +32,7 @@ export async function list(runtime: RuntimeState, command: Command<'live-list'>)
   });
 }
 
+/** Reads a version advertised to a live peer even after the local document has changed. */
 export async function read(runtime: RuntimeState, command: Command<'live-read'>) {
   const { post } = runtime;
   const liveState = runtime.live;
@@ -44,6 +44,7 @@ export async function read(runtime: RuntimeState, command: Command<'live-read'>)
   });
 }
 
+/** Installs a live update and settles it as a document commit before preparing the overview. */
 export function apply(runtime: RuntimeState, command: Command<'live-apply'>) {
   const { document, transactions } = runtime;
   return transactions.run('live', async (op) => {
@@ -53,7 +54,7 @@ export function apply(runtime: RuntimeState, command: Command<'live-apply'>) {
     document.replace(applied.layers, command.state.activeId, command.state.linearBlending, document.psdIdentity());
     op.complete('committed', dirtyDocumentLayers(before, document.nodes, applied.changes));
     publishCommit(runtime);
-    syncBlending(runtime);
+    runtime.emit({ blendingChanged: true });
     const { renderer, lost } = runtime.frame;
     if (renderer && !lost) {
       for (const id of applied.removed) {

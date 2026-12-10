@@ -2,7 +2,7 @@ import type { PaintDocument, PaintModules } from '../composition/contracts';
 import type { PaintEvent, PaintRuntimeCommand } from '../protocol';
 import { errorMessage, type GpuError } from '@app-game/solid-gpu/errors';
 import type { createEditTransactions } from './transactions';
-import type { PhaseWork } from './phaseWork';
+import type { ClockWork, InlineFrame, PhaseEffects, PhaseWork } from './phaseWork';
 
 /** Host dependencies shared by the phase handlers of one kernel. */
 export type RuntimeContext = {
@@ -15,6 +15,12 @@ export type RuntimeContext = {
   /** Allocates IDs for new document planes. */
   allocateId: () => string;
   enqueue: (work: PhaseWork) => void;
+  /** Runs clocks that may fire during backpressure, without starting another document command. */
+  runClock: (work: ClockWork) => void;
+  /** Advances this tick through the effects at the current publication boundary. */
+  emit: (effects: PhaseEffects) => void;
+  /** Presents before the current command can continue or reply. */
+  drawInline: (reason: InlineFrame) => Promise<void>;
   background: (action: () => Promise<unknown>) => Promise<void>;
   failure: ReturnType<typeof createFailureReporter>;
 };

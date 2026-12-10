@@ -10,4 +10,6 @@ export type MutationPolicy = {
   checkLayerAction?: false;
   /** Surfaces an import error to the dispatch caller even when it was sent back as an RPC reply. */
   throwImportFailure?: true;
+  /** Replays the feature equality and receipt rules of engine 1 tapes. */
+  legacyFeature?: true;
 };

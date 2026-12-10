@@ -2,55 +2,53 @@ import type { PaintRuntimeCommand } from '../protocol';
 import type { RuntimeState } from './runtimeState';
 
 /** Coalesces consecutive waiting input packets without dropping real samples or crossing a queued command. */
-export function batchCommand(runtime: RuntimeState, command: PaintRuntimeCommand): PaintRuntimeCommand | undefined {
-  const strokeState = runtime.stroke;
-  const admissionState = runtime.admission;
+export function batchCommand({ batch }: RuntimeState, command: PaintRuntimeCommand): PaintRuntimeCommand | undefined {
   if ((command.type === 'begin' || command.type === 'samples') && command.samples.length) {
-    strokeState.receivedInputTime = command.samples.at(-1)?.time;
+    batch.receivedInputTime = command.samples.at(-1)?.time;
   }
 
-  if (command.type === 'samples' && admissionState.pendingSamples) {
+  if (command.type === 'samples' && batch.pendingSamples) {
     for (const sample of command.samples) {
-      admissionState.pendingSamples.samples.push(sample);
+      batch.pendingSamples.samples.push(sample);
     }
 
     if (command.predicted) {
-      admissionState.pendingSamples.predicted = command.predicted;
+      batch.pendingSamples.predicted = command.predicted;
     }
 
     return;
   }
 
   // Only the latest of consecutive waiting replacements matters.
-  if (command.type === 'replace-stroke' && admissionState.pendingReplace) {
-    admissionState.pendingReplace.samples = command.samples;
+  if (command.type === 'replace-stroke' && batch.pendingReplace) {
+    batch.pendingReplace.samples = command.samples;
     return;
   }
 
   if (command.type === 'replace-stroke') {
     command = { ...command };
-    admissionState.pendingReplace = command;
+    batch.pendingReplace = command;
   } else {
-    admissionState.pendingReplace = undefined;
+    batch.pendingReplace = undefined;
   }
 
   // Later packets append to this batch, so it must not share the caller's array.
   if (command.type === 'samples') {
     command = { ...command, samples: [...command.samples] };
-    admissionState.pendingSamples = command;
+    batch.pendingSamples = command;
   } else {
-    admissionState.pendingSamples = undefined;
+    batch.pendingSamples = undefined;
   }
 
   return command;
 }
 
 /** Releases a batch only when its handler starts. Replay middleware can suspend dispatch before that point. */
-export function claimCommand({ admission }: RuntimeState, command: PaintRuntimeCommand) {
-  if (admission.pendingSamples === command) {
-    admission.pendingSamples = undefined;
+export function claimCommand({ batch }: RuntimeState, command: PaintRuntimeCommand) {
+  if (batch.pendingSamples === command) {
+    batch.pendingSamples = undefined;
   }
-  if (admission.pendingReplace === command) {
-    admission.pendingReplace = undefined;
+  if (batch.pendingReplace === command) {
+    batch.pendingReplace = undefined;
   }
 }

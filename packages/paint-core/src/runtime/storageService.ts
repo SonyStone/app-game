@@ -1,24 +1,11 @@
 import type { PaintStorage } from '../composition/contracts';
-import type { StateEvent } from '../protocol';
 import { lockStorage, lockedStorage } from '../storageLock';
 import type { EngineHandoff, snapshotDocument } from '../storage';
 import type { TileData } from '../tilePixels';
 import type { Command } from './context';
-import type { EditTransaction } from './transactions';
-import { publishCommit, replaceDrawing, snapshot } from './drawingState';
-import { scheduleDraw, status } from './viewportService';
-import type { RuntimeState } from './runtimeState';
+import { snapshot } from './drawingState';
+import { requireStore, type RuntimeState } from './runtimeState';
 import type { FolderPoll } from './phaseWork';
-
-/** The opened store, for work that only runs after initialization; throws before opening succeeds. */
-export function requireStore(runtime: RuntimeState) {
-  const saveState = runtime.save;
-  if (!saveState.tileStore) {
-    throw new Error('Paint storage is used before it was opened.');
-  }
-
-  return saveState.tileStore;
-}
 
 /** Acquires storage before loading the last checkpoint. The caller continues renderer initialization. */
 export async function open(runtime: RuntimeState, command: Pick<Command<'init'>, 'storageName' | 'storageWaitMs' | 'takeOver'>) {
@@ -55,16 +42,12 @@ export function releaseLock(runtime: RuntimeState) {
   saveState.storageLock?.release();
 }
 
-export function saveStatus(runtime: RuntimeState): StateEvent['saveState'] {
-  const saveState = runtime.save;
-  return runtime.stroke.strokeSession !== undefined ? 'unsaved' : saveState.pendingSaves > 0 ? 'saving' : saveState.saved ? 'saved' : 'unsaved';
-}
-
 /** The initial checkpoint follows renderer preparation and does not advance the autosave version. */
 export function writeInitialCheckpoint(runtime: RuntimeState) {
   return writeCheckpoint(runtime, requireStore(runtime), snapshot(runtime), runtime.document.revision, runtime.save.saveVersion);
 }
 
+/** Settles pending edits, writes a checkpoint and optionally returns the renderer's tool handoff. */
 export async function checkpoint(runtime: RuntimeState, command: Command<'checkpoint'>) {
   const { document, post, transactions } = runtime;
   await transactions.interrupt('checkpoint');
@@ -78,6 +61,7 @@ export async function checkpoint(runtime: RuntimeState, command: Command<'checkp
   });
 }
 
+/** Settles the current edit and replaces the debounced checkpoint with an immediate write. */
 export async function saveCommand(runtime: RuntimeState) {
   const { transactions } = runtime;
   await transactions.interrupt('save');
@@ -92,12 +76,19 @@ export function markUnsaved(runtime: RuntimeState) {
   saveState.saveVersion++;
 }
 
+/** Forces a checkpoint attempt at the current version for an armed storage fault probe. */
+export function invalidateCheckpoint({ save }: RuntimeState) {
+  save.saved = false;
+}
+
+/** Suspends checkpoint writes and tile collection while a drawing is being staged. */
 export function beginImport(runtime: RuntimeState) {
   const saveState = runtime.save;
   saveState.importing = true;
   pauseCollect(runtime);
 }
 
+/** Allows checkpoint writes again and rearms the debounce if the drawing is dirty. */
 export function endImport(runtime: RuntimeState) {
   const saveState = runtime.save;
   saveState.importing = false;
@@ -106,18 +97,21 @@ export function endImport(runtime: RuntimeState) {
   }
 }
 
+/** Cancels collection while an interaction may still stage or pin uncommitted tiles. */
 export function pauseCollect(runtime: RuntimeState) {
   const { clock } = runtime;
   const saveState = runtime.save;
   clock.clearTimeout(saveState.collectTimer);
 }
 
+/** Cancels the debounced checkpoint before an explicit save or shutdown. */
 export function clearScheduledSave(runtime: RuntimeState) {
   const { clock } = runtime;
   const saveState = runtime.save;
   clock.clearTimeout(saveState.saveTimer);
 }
 
+/** Stops persistence and its timers after lease loss or teardown. */
 export function stop(runtime: RuntimeState) {
   const { clock } = runtime;
   const saveState = runtime.save;
@@ -147,49 +141,8 @@ export async function loadTile(runtime: RuntimeState, data: TileData) {
   return data instanceof Uint8Array ? data : await requireStore(runtime).read(data);
 }
 
-export async function folder(runtime: RuntimeState, command: Command<'folder'>, requestId?: string) {
-  const { transactions } = runtime;
-  if (command.action === 'open') {
-    await transactions.run('import', (op) => openFolder(runtime, command.directory, op), requestId);
-    scheduleDraw(runtime);
-    return false; // The replacement transaction reports whether it committed.
-  }
-
-  const folder = requireStore(runtime).folder;
-  if (!folder) {
-    throw new Error('This storage cannot keep drawings in folders.');
-  }
-
-  let updated: boolean;
-  if (command.action === 'save') {
-    await folder.save(command.directory);
-    publishCommit(runtime);
-    updated = true;
-  } else if (command.action === 'unlink') {
-    updated = await folder.unlink(() => liveTiles(runtime));
-  } else {
-    updated = await folder.access();
-  }
-
-  scheduleDraw(runtime);
-  return updated;
-}
-
-async function openFolder(runtime: RuntimeState, directory: FileSystemDirectoryHandle, op: EditTransaction) {
-  const folder = requireStore(runtime).folder;
-  if (!folder) {
-    throw new Error('This storage cannot keep drawings in folders.');
-  }
-
-  beginImport(runtime);
-  try {
-    await replaceDrawing(runtime, await folder.open(directory), op);
-  } finally {
-    endImport(runtime);
-  }
-}
-
-function liveTiles(runtime: RuntimeState) {
+/** Lists tile versions pinned by document history, clipboard, staging and middleware. */
+export function liveTiles(runtime: RuntimeState) {
   const { document } = runtime;
   return [...document.snapshots(), ...runtime.edit.stagedLayerTiles,
     ...(runtime.selection.clipboard?.tiles.values() ?? []), ...(runtime.middleware?.pinnedTiles?.() ?? [])];
@@ -208,7 +161,7 @@ export async function save(runtime: RuntimeState, handoff?: () => Promise<Engine
   const revision = document.revision;
   document.persist(store.capture);
   saveState.pendingSaves++;
-  status(runtime);
+  runtime.emit({ statusChanged: true });
   try {
     await writeCheckpoint(runtime, store, snapshot(runtime), revision, version, handoff);
     if (saveState.stopped) {
@@ -226,7 +179,7 @@ export async function save(runtime: RuntimeState, handoff?: () => Promise<Engine
   } finally {
     saveState.pendingSaves--;
     if (!saveState.stopped) {
-      status(runtime);
+      runtime.emit({ statusChanged: true });
     }
   }
 }
@@ -260,7 +213,7 @@ async function writeCheckpoint(
 
 /** While the drawing's folder is being written, reports its progress every second, and once more when done. */
 function reportFolder(runtime: RuntimeState) {
-  const { enqueue } = runtime;
+  const { runClock } = runtime;
   const saveState = runtime.save;
   if (saveState.stopped) {
     return;
@@ -275,7 +228,7 @@ function reportFolder(runtime: RuntimeState) {
   saveState.folderPoll = poll;
   pollFolder(runtime, poll);
   void folder.idle().then(() => {
-    enqueue({ kind: 'folder-progress', poll, done: true });
+    runClock({ kind: 'folder-progress', poll, done: true });
   });
 }
 
@@ -293,16 +246,16 @@ export function folderProgress(runtime: RuntimeState, poll: FolderPoll, done: bo
     pollFolder(runtime, poll);
   }
 
-  status(runtime);
+  runtime.emit({ statusChanged: true });
 }
 
-function pollFolder({ clock, enqueue }: RuntimeState, poll: FolderPoll) {
-  poll.timer = clock.setTimeout(() => enqueue({ kind: 'folder-progress', poll, done: false }), 1000);
+function pollFolder({ clock, runClock }: RuntimeState, poll: FolderPoll) {
+  poll.timer = clock.setTimeout(() => runClock({ kind: 'folder-progress', poll, done: false }), 1000);
 }
 
 /** Collects unreachable tile versions after edits settle; strokes, imports and selection edits postpone it. */
 export function scheduleCollect(runtime: RuntimeState) {
-  const { clock, enqueue } = runtime;
+  const { clock, runClock } = runtime;
   const saveState = runtime.save;
   const store = saveState.tileStore;
   if (saveState.stopped || !store) {
@@ -310,7 +263,7 @@ export function scheduleCollect(runtime: RuntimeState) {
   }
 
   clock.clearTimeout(saveState.collectTimer);
-  saveState.collectTimer = clock.setTimeout(() => enqueue({ kind: 'collect' }), collectDelay);
+  saveState.collectTimer = clock.setTimeout(() => runClock({ kind: 'collect' }), collectDelay);
 }
 
 /** Starts a background collection with live tiles read inside the storage transaction. */
@@ -372,6 +325,7 @@ export async function saveView(runtime: RuntimeState) {
   }
 }
 
+/** Registers an already-started write with middleware that can wait for storage to settle. */
 export function startWrite(runtime: RuntimeState, pending: Promise<void>) {
   runtime.middleware?.onWriteStarted?.(pending);
   return pending;

@@ -7,6 +7,7 @@ import type { RuntimeState, SelectionState, StrokeState, ViewState } from './run
 import type { StrokeHooks } from './strokeService';
 import type { createEditTransactions } from './transactions';
 import type { ViewportHooks } from './viewportService';
+import type { shownLayers } from './editService';
 
 /** Normalized input at ingress or dispatch. Dispatch may carry a batch formed from several inputs. */
 export type RuntimeInput = {
@@ -31,9 +32,32 @@ export type RuntimeInitialState = {
   lastOpId?: number;
 };
 
+/** Live read views and command-scoped actions available to diagnostic middleware. */
+export type MiddlewareHost = Pick<RuntimeState, 'post' | 'clock' | 'failure' | 'lifetime'> & {
+  document: Readonly<Pick<RuntimeState['document'], 'nodes' | 'activeId' | 'activeTarget' | 'features' |
+    'revision' | 'layerRevision' | 'linearBlending' | 'psdIdentity' | 'history' | 'node'>>;
+  modules: Readonly<PaintModules>;
+  frame: Readonly<Pick<RuntimeState['frame'], 'renderer' | 'lost' | 'redraw' | 'previousFrame'>>;
+  view: Readonly<Pick<ViewState, 'canvas' | 'camera' | 'size' | 'dpr' | 'primaryAttached' | 'pixelView' | 'maskOverlay' | 'maskPaint'>>;
+  save: Readonly<Pick<RuntimeState['save'], 'tileStore' | 'pendingSaves' | 'viewTimer' | 'saved'>>;
+  stroke: Readonly<Pick<StrokeState, 'strokeSession' | 'liveTail' | 'adaptiveQuality'>>;
+  selection: Readonly<Pick<SelectionState, 'selection' | 'clipboard' | 'selectionPreview' | 'selectionAnimate' | 'editingSelection'>>;
+  transactions: Readonly<Pick<ReturnType<typeof createEditTransactions>, 'active' | 'lastOpId' | 'whenReceiptsReady'>>;
+  /** Waits for observer work triggered by earlier commands. */
+  whenObserversIdle: () => Promise<unknown>;
+  shownLayers: () => ReturnType<typeof shownLayers>;
+  /** Draws a dirty frame while the probe holds the queue and waits for its fence. */
+  flushFrame: () => Promise<void>;
+  saveView: () => Promise<void>;
+  /** Saves now, optionally invalidating the checkpoint after a probe arms an injected failure. */
+  saveCheckpoint: (injectFailure?: () => void) => Promise<void>;
+  publishStatus: () => void;
+};
+
 /** Wraps the kernel at admission, ordered dispatch and event publication. All hooks are optional. */
 export type PaintRuntimeMiddleware = {
-  connect?: (runtime: RuntimeState) => void;
+  /** Gives diagnostic middleware live read views and explicit actions once the kernel is assembled. */
+  connect?: (host: MiddlewareHost) => void;
   /** Runs before controls apply or strokes batch. A fence can retain the continuation to resume admission later. */
   admit?: (input: RuntimeInput, next: () => void) => void;
   /** Runs in the command queue. Awaiting the continuation fences completion of that dispatch. */

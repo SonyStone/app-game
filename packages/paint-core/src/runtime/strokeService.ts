@@ -1,7 +1,7 @@
 import { attempt } from '../asyncResult';
 import type { Brush } from '../brush';
 import { brushStrokeRenderer } from '../composition/brushStrokeRenderer';
-import type { BrushSession } from '../composition/contracts';
+import type { BrushSession, PaintModules } from '../composition/contracts';
 import { nodeShows, type Layer } from '../document';
 import { maskPlane } from '../gpu/maskPlane';
 import { maskStrokeBrush, maskStrokeRefusal } from '../maskStroke';
@@ -14,10 +14,10 @@ import { paintTarget } from './paintTarget';
 import type { EditInterrupt } from '../operations/modalPolicy';
 import type { EditTransaction } from './transactions';
 import { compileStrokeContact, snapshotStrokeBrush, type StrokeExecutionPlan } from './strokeExecutionPlan';
-import { markUnsaved, requireStore, scheduleSave } from './storageService';
+import { markUnsaved } from './storageService';
 import { publishCommit } from './drawingState';
-import { draw, scheduleDraw } from './viewportService';
-import type { RuntimeState, StrokeState } from './runtimeState';
+import type { RuntimeInitialState } from './middleware';
+import { requireStore, type RuntimeState, type StrokeState } from './runtimeState';
 
 /** Optional inputs and observers at the contact and in-command presentation boundaries. */
 export type StrokeHooks = {
@@ -31,23 +31,30 @@ export type StrokeHooks = {
   idle?: Pick<RuntimeContext['clock'], 'setTimeout' | 'clearTimeout'> & { elapsed: (elapsed: number) => number };
 };
 
-/** Takes the same input timestamps the frame would have reported before the next draw. */
-export function frameTiming(runtime: RuntimeState, renderMs: number) {
-  const strokeState = runtime.stroke;
-  const timing = { processedInputTime: strokeState.processedInputTime, receivedInputTime: strokeState.receivedInputTime, oldestInputTime: strokeState.oldestInputTime, renderMs };
-  strokeState.oldestInputTime = undefined;
-  return timing;
-}
-
 /** One pointer segment may contain hundreds of dabs. Present between whole dabs without re-entering the queue. */
 export async function paintProgress(runtime: RuntimeState) {
   const { lifetime } = runtime;
   const strokeState = runtime.stroke;
   if (strokeState.strokeSession && !strokeState.replacing && lifetime.active && !runtime.frame.lost && wantsProgress(runtime)) {
-    await draw(runtime);
+    await runtime.drawInline('stroke-progress');
   }
 }
 
+/** Restores recorded stroke controls and resources before the first contact. */
+export function restoreControls({ stroke }: RuntimeState, controls: NonNullable<RuntimeInitialState['controls']>['stroke'], cache: ReturnType<PaintModules['resources']>) {
+  stroke.liveTail = controls.liveTail;
+  stroke.adaptiveQuality = controls.adaptiveQuality;
+  for (const resource of controls.resources) {
+    cache.put(resource);
+  }
+}
+
+/** Selects whether subsequent contacts use the brush's LOD-based quality policy. */
+export function setAdaptiveQuality({ stroke }: RuntimeState, command: Command<'adaptive-quality'>) {
+  stroke.adaptiveQuality = command.enabled;
+}
+
+/** Opens a contact and presents its first packet before release or readback can run. */
 export function begin(runtime: RuntimeState, command: Command<'begin'>) {
   const { transactions } = runtime;
   return transactions.run('stroke', (op) => startStroke(runtime, command, op));
@@ -119,19 +126,16 @@ async function startStroke(runtime: RuntimeState, command: Command<'begin'>, op:
     }
     await addSamples(runtime, command.samples);
     // Present contact before a queued release can start readback/overview preparation.
-    await draw(runtime);
+    await runtime.drawInline('stroke-packet');
   } catch (error) {
     await transactions.interrupt('cancel');
     throw error;
   }
 }
 
+/** Paints a coalesced packet and presents its final preview before a queued release. */
 export async function samples(runtime: RuntimeState, command: Command<'samples'>) {
-  const admissionState = runtime.admission;
   const strokeState = runtime.stroke;
-  if (admissionState.pendingSamples === command) {
-    admissionState.pendingSamples = undefined;
-  }
 
   if (command.predicted) {
     strokeState.prediction = command.predicted;
@@ -139,17 +143,14 @@ export async function samples(runtime: RuntimeState, command: Command<'samples'>
 
   if (strokeState.strokeSession && runtime.frame.renderer && !runtime.frame.lost) {
     await addSamples(runtime, command.samples);
-    await draw(runtime);
+    await runtime.drawInline('stroke-packet');
   }
 }
 
+/** Replays replacement samples using the contact's pinned engine, target and resources. */
 export async function replace(runtime: RuntimeState, command: Command<'replace-stroke'>) {
   const { transactions } = runtime;
-  const admissionState = runtime.admission;
   const strokeState = runtime.stroke;
-  if (admissionState.pendingReplace === command) {
-    admissionState.pendingReplace = undefined;
-  }
 
   if (strokeState.strokeSession && strokeState.strokeContact && runtime.frame.renderer && !runtime.frame.lost) {
     const contact = strokeState.strokeContact;
@@ -157,7 +158,7 @@ export async function replace(runtime: RuntimeState, command: Command<'replace-s
       try {
         await transactions.interrupt('replace-stroke');
         await replaceStroke(runtime, contact, command.samples, op);
-        await draw(runtime);
+        await runtime.drawInline('stroke-packet');
       } catch (error) {
         try {
           await transactions.interrupt('cancel');
@@ -236,10 +237,7 @@ function rollbackStroke(runtime: RuntimeState, reason: EditInterrupt) {
     return;
   }
 
-  if (!runtime.save.saved) {
-    scheduleSave(runtime);
-  }
-  scheduleDraw(runtime);
+  runtime.emit({ frameDirty: true, saveDue: runtime.save.saved ? undefined : true });
 }
 
 function releaseContact(runtime: RuntimeState) {
@@ -249,6 +247,7 @@ function releaseContact(runtime: RuntimeState) {
   contact?.release();
 }
 
+/** Updates the live prediction without ending the current contact. */
 export async function setLiveTail(runtime: RuntimeState, command: Command<'live-tail'>) {
   const { transactions } = runtime;
   const strokeState = runtime.stroke;
@@ -259,9 +258,10 @@ export async function setLiveTail(runtime: RuntimeState, command: Command<'live-
     await transactions.interrupt('stroke-failed');
     throw error;
   }
-  scheduleDraw(runtime);
+  runtime.emit({ frameDirty: true });
 }
 
+/** Updates the decoded resource cache and replies with evictions and remaining capacity. */
 export async function brushResources(runtime: RuntimeState, command: Command<'brush-resources'>) {
   const { post } = runtime;
   const resources = runtime.resources;
@@ -279,6 +279,7 @@ export async function brushResources(runtime: RuntimeState, command: Command<'br
   });
 }
 
+/** Lets the selected engine update its tool state after any active interaction is settled. */
 export async function brushCommand(runtime: RuntimeState, command: Command<'brush-command'>) {
   const { document, modules, post, transactions } = runtime;
   const resources = runtime.resources;
@@ -317,6 +318,7 @@ export async function brushCommand(runtime: RuntimeState, command: Command<'brus
   });
 }
 
+/** Invalidates both the current idle timer and any idle work already queued. */
 export function stopIdle(runtime: RuntimeState) {
   const strokeState = runtime.stroke;
   const idleClock = runtime.middleware?.stroke?.idle ?? runtime.clock;
@@ -357,15 +359,15 @@ async function addSamples(runtime: RuntimeState, samples: Parameters<BrushSessio
   try {
     // Backpressure can merge many pointer packets. Present progress between
     // bounded chunks instead of hiding the whole stroke until that backlog ends.
-    strokeState.presentedAt = clock.now();
+    strokeState.progressSince = clock.now();
     for (let offset = 0; offset < samples.length; offset += 16) {
-      strokeState.oldestInputTime ??= samples[offset]?.time;
+      runtime.frame.oldestInputTime ??= samples[offset]?.time;
       await strokeState.strokeSession?.add(samples.slice(offset, offset + 16));
       strokeState.processedInputTime = samples[Math.min(samples.length, offset + 16) - 1]?.time;
       if (!strokeState.replacing && offset + 16 < samples.length && wantsProgress(runtime)) {
         strokeState.strokeSession?.preview(strokeState.liveTail);
-        await draw(runtime);
-        strokeState.presentedAt = clock.now();
+        await runtime.drawInline('stroke-progress');
+        strokeState.progressSince = clock.now();
       }
     }
     strokeState.strokeSession?.preview(strokeState.liveTail);
@@ -380,7 +382,7 @@ function wantsProgress(runtime: RuntimeState) {
   const { clock } = runtime;
   const strokeState = runtime.stroke;
   const hooks = runtime.middleware?.stroke;
-  const due = clock.now() - strokeState.presentedAt >= progressFrameInterval;
+  const due = clock.now() - Math.max(strokeState.progressSince, runtime.frame.presentedAt) >= progressFrameInterval;
   return hooks?.drawProgress?.(due) ?? due;
 }
 
@@ -420,7 +422,7 @@ export async function idleStroke(runtime: RuntimeState, generation: number, prev
     }
 
     session.preview(stroke.liveTail);
-    await draw(runtime);
+    await runtime.drawInline('stroke-idle');
     scheduleIdle(runtime, now);
   } catch (error) {
     await transactions.interrupt('stroke-failed');

@@ -6,6 +6,7 @@ import type { PreviewTile } from '../composition/documentEdit';
 import type { Layer } from '../document';
 import type { FloatingPixels } from '../gpu/floatingPixels';
 import type { DocumentRect } from '../layersInView';
+import type { StateEvent } from '../protocol';
 import type { SelectionPixels } from '../selection';
 import { emptySelection, type SelectionMask, type SelectionPreview } from '../selectionMask';
 import type { StorageLock } from '../storageLock';
@@ -17,18 +18,32 @@ import type { compileStrokeContact } from './strokeExecutionPlan';
 
 type Timer = ReturnType<RuntimeClock['setTimeout']>;
 
-/** The current connection and its waiting, coalescible input packets. */
+/**
+ * The transport and the ingress sequence of the current dispatch.
+ * Written by the kernel.
+ */
 export type AdmissionState = {
   generation: number;
   inputSeq: number;
   outputSeq: number;
   dispatchSeq: number;
   terminating: boolean;
-  pendingReplace?: Command<'replace-stroke'>;
-  pendingSamples?: Command<'samples'>;
 };
 
-/** Settings that can be updated at ingress, even when GPU work has suspended the command. */
+/**
+ * Waiting coalescible packets and the most recent sample received at ingress.
+ * Written by command batching.
+ */
+export type BatchState = {
+  pendingReplace?: Command<'replace-stroke'>;
+  pendingSamples?: Command<'samples'>;
+  receivedInputTime?: number;
+};
+
+/**
+ * Settings that can be updated at ingress, even when GPU work has suspended the command.
+ * Written by viewport and the kernel's compose effects.
+ */
 export type ViewState = {
   canvas?: CanvasTargetValue['canvas'];
   camera: Camera;
@@ -51,7 +66,10 @@ export type ViewState = {
   watched: { regions: Record<string, DocumentRect>; revision: number; layers: Record<string, string[]> };
 };
 
-/** GPU ownership, fences and the coalesced draw and hover clocks. */
+/**
+ * GPU ownership, fences and the coalesced draw and hover clocks.
+ * Written by viewport. Stroke input records the oldest sample awaiting a frame.
+ */
 export type FrameState = {
   renderer?: PaintRenderer;
   rendererEpoch: number;
@@ -64,6 +82,8 @@ export type FrameState = {
   warmUntil: number;
   warmTimer?: Timer;
   warming: boolean;
+  presentedAt: number;
+  oldestInputTime?: number;
 };
 
 /** A primary presentation can attach its fence before the draw moves on to secondary targets. */
@@ -74,7 +94,10 @@ export type PrimarySubmission = {
   fence?: Promise<void>;
 };
 
-/** The pinned stroke contact, current session and input timestamps used by presentation. */
+/**
+ * The pinned stroke contact, current session and input timestamps used by presentation.
+ * Written by stroke input, including baseline restore.
+ */
 export type StrokeState = {
   liveTail: boolean;
   adaptiveQuality: boolean;
@@ -85,15 +108,15 @@ export type StrokeState = {
   prediction: readonly Sample[];
   idleTimer?: Timer;
   idleGeneration: number;
-  presentedAt: number;
-  oldestInputTime?: number;
+  progressSince: number;
   processedInputTime?: number;
-  receivedInputTime?: number;
 };
 
-/** Interaction state for document edits and the preview cache for composition. */
+/**
+ * Interaction state for document edits and the preview cache for composition.
+ * Written by document edits, including preview projection and rollback during composition.
+ */
 export type EditState = {
-  activeOperation?: { requestId: string; committed: boolean };
   stagedLayerTiles: Set<TileData>;
   editStates: Map<string, unknown>;
   lastEdit?: { edit: string; historyId: number };
@@ -103,7 +126,10 @@ export type EditState = {
   shown?: { layers: Layer[]; revision: number; preview: EditState['tilePreview']; result: Layer[] };
 };
 
-/** Selection mask, gesture preview and the clipboard tile versions it keeps alive. */
+/**
+ * Selection mask, gesture preview and the clipboard tile versions it keeps alive.
+ * Written by selection, including baseline restore.
+ */
 export type SelectionState = {
   clipboard?: SelectionPixels;
   editingSelection: boolean;
@@ -113,7 +139,10 @@ export type SelectionState = {
   selectionTimer?: Timer;
 };
 
-/** The current storage lease, save versions and persistence clocks. */
+/**
+ * The current storage lease, save versions and persistence clocks.
+ * Written by storage, including checkpoint invalidation requested by a probe.
+ */
 export type SaveState = {
   tileStore?: PaintStorage;
   memoryStorage: boolean;
@@ -134,34 +163,44 @@ export type SaveState = {
 /** Tables for one Paint kernel. Phase handlers receive the same tables for the lifetime of the connection. */
 export type RuntimeState = RuntimeContext & {
   admission: AdmissionState;
+  batch: BatchState;
+  /** Written by the kernel as an operation settles. */
+  operation: { active?: { requestId: string; committed: boolean } };
   view: ViewState;
   frame: FrameState;
   stroke: StrokeState;
   edit: EditState;
   selection: SelectionState;
   save: SaveState;
+  /** Written by Live Drawing as it exports tile versions. */
   live: { liveVersions: Map<string, TileData> };
+  /** Written by the kernel while connecting document observers. */
   observers: Map<string, ReturnType<DocumentObserver['open']>>;
+  /** Written by stroke input and the kernel during baseline restore and teardown. */
   resources: ReturnType<PaintModules['resources']>;
   middleware?: PaintRuntimeMiddleware;
 };
 
 /** Initializes the tables before any renderer, observer or middleware can inspect them. */
 export function createRuntimeTables(generation: number, document: PaintDocument, clock: RuntimeClock):
-  Pick<RuntimeState, 'admission' | 'view' | 'frame' | 'stroke' | 'edit' | 'selection' | 'save' | 'live' | 'observers'> {
+  Pick<RuntimeState, 'admission' | 'batch' | 'operation' | 'view' | 'frame' | 'stroke' | 'edit' | 'selection' | 'save' | 'live' | 'observers'> {
+  const documentState = document.state();
+  const now = clock.now();
   return {
     admission: { generation, inputSeq: 0, outputSeq: 0, dispatchSeq: 1, terminating: false } satisfies AdmissionState,
+    batch: {},
+    operation: {},
     view: {
       camera: defaultCamera(), size: { width: 1, height: 1 }, dpr: 1,
       targets: new Map(), failedTargets: new WeakSet(), primaryAttached: true,
       debug: false, debugAt: 0, rendererLinear: false, pixelView: { smooth: true, grid: false },
       maskOverlay: false, maskPaint: 'reveal', diagnostics: false, telemetry: false, telemetryPending: false,
-      documentState: document.state(), inView: { signature: '', ids: [] }, watched: { regions: {}, revision: -1, layers: {} }
+      documentState, inView: { signature: '', ids: [] }, watched: { regions: {}, revision: -1, layers: {} }
     } satisfies ViewState,
-    frame: { rendererEpoch: 0, lost: false, renderMs: 0, redraw: false, warmUntil: 0, warming: false } satisfies FrameState,
+    frame: { rendererEpoch: 0, lost: false, renderMs: 0, redraw: false, warmUntil: 0, warming: false, presentedAt: now } satisfies FrameState,
     stroke: {
       liveTail: true, adaptiveQuality: true, strokeReplaced: false, replacing: false,
-      prediction: [], idleGeneration: 0, presentedAt: clock.now()
+      prediction: [], idleGeneration: 0, progressSince: now
     } satisfies StrokeState,
     edit: { stagedLayerTiles: new Set(), editStates: new Map(), previewHidden: false } satisfies EditState,
     selection: { editingSelection: false, selection: emptySelection, selectionAnimate: true } satisfies SelectionState,
@@ -172,4 +211,17 @@ export function createRuntimeTables(generation: number, document: PaintDocument,
     live: { liveVersions: new Map<string, TileData>() },
     observers: new Map<string, ReturnType<DocumentObserver['open']>>()
   };
+}
+
+/** Provides the already-opened storage port to a consumer of pixels. */
+export function requireStore({ save }: { save: Readonly<Pick<SaveState, 'tileStore'>> }) {
+  if (!save.tileStore) {
+    throw new Error('Paint storage is used before it was opened.');
+  }
+  return save.tileStore;
+}
+
+/** Projects the current stroke and write state into the status reported to the editor. */
+export function saveStatus({ save, stroke }: Pick<RuntimeState, 'save' | 'stroke'>): StateEvent['saveState'] {
+  return stroke.strokeSession !== undefined ? 'unsaved' : save.pendingSaves > 0 ? 'saving' : save.saved ? 'saved' : 'unsaved';
 }
