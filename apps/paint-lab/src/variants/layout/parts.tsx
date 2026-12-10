@@ -1,25 +1,23 @@
 import type { Brush } from '@app-game/paint-core/brush';
 import type { LayerAction } from '@app-game/paint-core/document';
-import type { JSX } from '@solidjs/web';
-import { createSignal } from 'solid-js';
 import {
-  maxBrushSize,
-  type PaintTool,
-  type BrushPreset,
   BrushLibraryView as BrushLibrary,
   BrushSizeGrid,
-  ColorPanel,
   ColorDisc,
+  ColorPanel,
   ColorWheel,
-  type ColorWheelSettings,
   CoolorusWheel,
-  type createCoolorusSettings,
   HueTriangle,
-  type DocumentState
+  maxBrushSize,
+  type BrushPreset,
+  type ColorWheelSettings,
+  type DocumentState,
+  type PaintSession,
+  type PaintTool
 } from '@app-game/paint/kit';
+import type { JSX } from '@solidjs/web';
+import { createSignal } from 'solid-js';
 import { LayersPanel } from '../../layers/LayersPanel';
-import studio from '../studio/PaintStudio.module.css';
-import { ToolBar } from '../studio/ToolBar';
 import { ColorPanel as DesktopColorPanel } from '../desktop/ColorPanel';
 import desktop from '../desktop/DesktopStudio.module.css';
 import { LayersPanel as DesktopLayersPanel } from '../desktop/LayersPanel';
@@ -29,8 +27,10 @@ import popover from '../procreate/Popover.module.css';
 import procreate from '../procreate/ProcreateStudio.module.css';
 import cluster from '../puck/cluster.module.css';
 import { ColorCard } from '../puck/ColorCard';
-import { sizes } from '../puck/layout';
 import { LayersCard } from '../puck/LayersCard';
+import { sizes } from '../puck/layout';
+import studio from '../studio/PaintStudio.module.css';
+import { ToolBar } from '../studio/ToolBar';
 import zen from '../zen/ZenStudio.module.css';
 import styles from './parts.module.css';
 
@@ -64,7 +64,7 @@ export type PartContext = {
   /** The mixing palette window. */
   palette: { open: () => boolean; toggle: () => void };
   /** Shared picker preferences; the session persists them, the constructor owns its own choices. */
-  coolorus: ReturnType<typeof createCoolorusSettings>;
+  coolorus: PaintSession['tools']['coolorus'];
   /** The color wheel's and the Color panel's picker settings, shared with Studio. */
   wheel: { settings: () => ColorWheelSettings; update: (patch: Partial<ColorWheelSettings>) => void };
 };
@@ -348,10 +348,7 @@ function ProcreateCard(props: { width: number; children: JSX.Element }) {
   return (
     <div class={procreate.editor}>
       {/* Inline, as the variant's stylesheet may load later and keep the card absolutely placed. */}
-      <section
-        class={popover.popover}
-        style={{ position: 'relative', animation: 'none', width: `${props.width}px` }}
-      >
+      <section class={popover.popover} style={{ position: 'relative', animation: 'none', width: `${props.width}px` }}>
         <div class={popover.body}>{props.children}</div>
       </section>
     </div>
