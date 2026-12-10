@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { createServer, preview } from 'vite';
 
 const [cacheDir, mode, channel, warm = 'paint'] = process.argv.slice(2);
-const entries = ['index.html', 'tests/browser/harness.html', 'variants.html'].filter(entry => existsSync(join(process.cwd(), entry)));
+const entries = ['index.html', 'tests/browser/harness.html', 'variants.html', 'tests/browser/component-canvas.html'].filter(entry => existsSync(join(process.cwd(), entry)));
 const stopped = once(process, 'disconnect');
 const loopback = { host: '127.0.0.1', port: 0, strictPort: false };
 let server;
