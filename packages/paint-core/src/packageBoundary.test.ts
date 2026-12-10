@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { dirname, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -42,17 +42,39 @@ it('keeps source and test imports inside the package and uses Paint-owned GPU ut
   }
 });
 
-it('keeps diagnostic switches and implementations outside the Paint kernel and services', () => {
-  const runtime = new URL('./runtime/', import.meta.url);
-  const files = readdirSync(runtime).filter((name) => name.endsWith('Service.ts'));
-  const core = [...files, 'paintKernel.ts', 'transactions.ts', 'receiptDocument.ts'];
-  for (const name of core) {
-    const source = readFileSync(new URL(name, runtime), 'utf8');
-    expect(source, name).not.toMatch(/paintDebugEnabled|intentCapture|intentReplay|['"][^'"]*middleware\//);
-  }
+it('keeps diagnostic dependencies outside the Paint kernel and runtime helpers', () => {
+  const src = fileURLToPath(new URL('.', import.meta.url));
+  const files = ts.sys.readDirectory(
+    src,
+    ['.ts', '.tsx', '.mts', '.cts'],
+    ['runtime/assemble.ts', 'runtime/middleware/**', '**/*.test.*', '**/*.spec.*'],
+    ['runtime/**/*', 'paintRuntime.ts']
+  );
+  for (const file of files) {
+    const name = relative(src, file);
+    const source = readFileSync(file, 'utf8');
+    for (const { fileName: specifier } of ts.preProcessFile(source, true, true).importedFiles) {
+      const target = relative(src, resolve(dirname(file), specifier)).split(sep).join('/').replace(/\.[cm]?[jt]sx?$/, '');
+      const forbidden =
+        target === 'paintDebugEnabled' ||
+        target === 'intentLog' || target.startsWith('intentLog/') ||
+        target.startsWith('runtime/middleware/') ||
+        (target === 'runtime/assemble' && name !== 'paintRuntime.ts');
+      expect(forbidden, `${name}: diagnostic dependency ${specifier}`).toBe(false);
+    }
 
-  const entry = readFileSync(new URL('./paintRuntime.ts', import.meta.url), 'utf8');
-  expect(entry).not.toMatch(/paintDebugEnabled|intentCapture|intentReplay/);
+    const ast = ts.createSourceFile(name, source, ts.ScriptTarget.Latest);
+    for (const statement of ast.statements) {
+      const bindings = ts.isImportDeclaration(statement) ? statement.importClause?.namedBindings :
+        ts.isExportDeclaration(statement) ? statement.exportClause : undefined;
+      if (bindings && (ts.isNamedImports(bindings) || ts.isNamedExports(bindings))) {
+        for (const binding of bindings.elements) {
+          const symbol = (binding.propertyName ?? binding.name).text;
+          expect(diagnosticSymbols.has(symbol), `${name}: diagnostic binding ${symbol}`).toBe(false);
+        }
+      }
+    }
+  }
 });
 
 /** Require named imports of ABR effects so aliases cannot hide a moved color utility. */
@@ -89,6 +111,10 @@ const abrGpuModules = new Set([
   '@app-game/abr-paint/gpu/paintRound'
 ]);
 const abrEffects = '@app-game/abr-brush/effects';
+const diagnosticSymbols = new Set([
+  'paintDebugEnabled', 'intentCapture', 'intentReplay', 'createIntentCapture', 'replayPaintIntents',
+  'IntentReplayHooks', 'createDiagnosticMiddleware', 'createCaptureMiddleware', 'createReplayMiddleware'
+]);
 const colorMixingSymbols = new Set([
   'ColorMixing', 'decodePremultiplied', 'encodePremultiplied', 'linearSourceOver',
   'lockAlpha', 'mixPremultiplied', 'sampleMixing'
