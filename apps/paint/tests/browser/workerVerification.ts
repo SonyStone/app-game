@@ -1,6 +1,6 @@
 import { createOperationCommand, documentOperations } from '@app-game/paint-core/operations/document';
 import { equalDocuments } from './equalDocuments';
-import { defaultBrush } from '@app-game/paint-core/brush';
+import { defaultBrush, type Sample } from '@app-game/paint-core/brush';
 import { defaultCamera } from '@app-game/paint-core/camera';
 import { verifyBrushResourceTransport } from './resourceVerification';
 import { sampledFixture } from '../gpu/sampledFixture';
@@ -10,9 +10,11 @@ import { readPaintFile } from '@app-game/paint-core/testing/paintFile';
 import type { PaintCommand, PaintConnectionEvent } from '@app-game/paint-core/protocol';
 import { unpackTile } from '@app-game/paint-core/tilePixels';
 import { createPaintEvents } from './paintEvents';
+import type { PaintWorkerInput } from '../../src/features/engine/sharedPaintSamples';
 
 /** Exercises the production worker protocol and IndexedDB using a unique disposable database. */
 export async function verifyWorker(report: (message: string) => void) {
+  await verifySampleTransport(report);
   const storageName = `paint-studio-qa-${crypto.randomUUID()}`;
   let worker!: ReturnType<typeof openHarnessEngine>;
   let latest: Extract<PaintConnectionEvent, { type: 'state' }> | undefined;
@@ -230,6 +232,99 @@ export async function verifyWorker(report: (message: string) => void) {
   } finally {
     worker?.close();
     indexedDB.deleteDatabase(storageName);
+  }
+}
+
+/** Confirms which packets really reach the Worker, then compares its committed tile and PNG bytes. */
+async function verifySampleTransport(report: (message: string) => void) {
+  const nativePost = Worker.prototype.postMessage;
+  const fallback = await paint(false);
+  const automatic = await paint(true);
+  if (fallback.ranges !== 0 || fallback.packets !== 3 ||
+    automatic.ranges !== (crossOriginIsolated ? 2 : 0) || automatic.packets !== (crossOriginIsolated ? 1 : 3)) {
+    throw new Error(`Unexpected sample transport counts: ${JSON.stringify({
+      isolated: crossOriginIsolated,
+      fallback: [fallback.ranges, fallback.packets], automatic: [automatic.ranges, automatic.packets]
+    })}`);
+  }
+
+  if (!(await equalFiles(automatic.png, fallback.png)) || automatic.tiles.size === 0 ||
+    automatic.tiles.size !== fallback.tiles.size ||
+    ![...automatic.tiles].every(([key, tile]) => {
+      const other = fallback.tiles.get(key);
+      if (other === undefined) {
+        return false;
+      }
+      const pixels = unpackTile(other);
+      return unpackTile(tile).every((byte, index) => byte === pixels[index]);
+    })) {
+    throw new Error('Worker sample transport changed committed tile or PNG bytes.');
+  }
+  report(crossOriginIsolated
+    ? 'PASS: shared samples interleaved with overflow match postMessage tile and PNG bytes'
+    : 'PASS: default worker uses postMessage for every sample packet');
+
+  async function paint(allowSharedSamples: boolean) {
+    const storageName = `paint-sample-transport-${crypto.randomUUID()}`;
+    const events = createPaintEvents();
+    let ranges = 0;
+    let packets = 0;
+    let worker: ReturnType<typeof openHarnessEngine> | undefined;
+    Worker.prototype.postMessage = function (
+      this: Worker, message: PaintWorkerInput, options?: Transferable[] | StructuredSerializeOptions
+    ) {
+      nativePost.call(this, message, Array.isArray(options) ? { transfer: options } : options);
+      if (message.payload?.type === 'sample-range') {
+        ranges++;
+      } else if (message.payload?.type === 'samples') {
+        packets++;
+      }
+    };
+
+    try {
+      const ready = events.wait('ready');
+      const sharedBuffer = Object.getOwnPropertyDescriptor(globalThis, 'SharedArrayBuffer');
+      if (!allowSharedSamples) {
+        Object.defineProperty(globalThis, 'SharedArrayBuffer', { configurable: true, value: undefined });
+      }
+      try {
+        worker = openHarnessEngine('worker', { storageName, size: { width: 320, height: 240 }, dpr: 1 }, events.receive);
+      } finally {
+        if (!allowSharedSamples) {
+          if (sharedBuffer) {
+            Object.defineProperty(globalThis, 'SharedArrayBuffer', sharedBuffer);
+          } else {
+            Reflect.deleteProperty(globalThis, 'SharedArrayBuffer');
+          }
+        }
+      }
+      await ready;
+      const point = (n: number): Sample => ({
+        x: -60 + n / 16, y: 8 + n / 64, time: n / 32, pressure: 0.25 + n / 4096,
+        pointerType: 'pen', tiltX: 0.375 + n / 64, tiltY: -13.125, rotation: n / 4, tangentialPressure: 0.125
+      });
+      worker.send({ type: 'begin', seed: 27, brush: { ...defaultBrush(), size: 12 }, samples: [point(0)] });
+      worker.send({ type: 'samples', samples: [point(1)], predicted: [point(20)] });
+      // This packet exceeds the ring even if the worker has decoded every earlier packet.
+      worker.send({ type: 'samples', samples: Array.from({ length: 1025 }, (_, index) => point(index + 2)) });
+      worker.send({ type: 'samples', samples: [point(1027)], predicted: [] });
+      worker.send({ type: 'end' });
+
+      const exported = events.wait('download', (event) => event.blob.type !== 'image/png');
+      worker.send({ type: 'download' });
+      const tiles = (await readPaintFile((await exported).blob)).layers[0]!.tiles;
+      const png = events.wait('download', (event) => event.blob.type === 'image/png');
+      worker.send({ type: 'png' });
+      const presented = (await png).blob;
+      const disposed = events.wait('disposed');
+      worker.send({ type: 'dispose' });
+      await disposed;
+      return { tiles, png: presented, ranges, packets };
+    } finally {
+      worker?.close();
+      Worker.prototype.postMessage = nativePost;
+      indexedDB.deleteDatabase(storageName);
+    }
   }
 }
 

@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { ok } from 'neverthrow';
+import { err, ok } from 'neverthrow';
 import { afterEach, expect, it, vi } from 'vitest';
-import { openPaintTransport } from './openPaintTransport';
+import { openPaintTransport, type EngineCommand } from './openPaintTransport';
 import { encodePaintInput, encodePaintOutput, type PaintInputEnvelope } from '@app-game/paint-core/protocol';
 import { createStudioRuntime } from './studioRuntime';
+import type { PaintWorkerInput } from './sharedPaintSamples';
 
 const worker = vi.hoisted(() => ({ close: vi.fn(), post: vi.fn(), message: vi.fn<(event: { data: unknown }) => void>() }));
 vi.mock('@app-game/solid-gpu/worker/openWorker', () => ({
@@ -59,6 +60,39 @@ it('closes the newly opened worker when the primary canvas already has a context
   expect(result.isErr() && result.error).toMatchObject({ code: 'stopped', cause });
   expect(worker.post).not.toHaveBeenCalled();
   expect(worker.close).toHaveBeenCalledOnce();
+});
+
+it.each(['init', 'sample-range'] as const)('retries a rejected shared %s on the ordinary wire with the same sequence', (reject) => {
+  vi.stubGlobal('navigator', { gpu: {} });
+  vi.stubGlobal('crossOriginIsolated', true);
+  const canvas = document.createElement('canvas');
+  const offscreen = {} as OffscreenCanvas;
+  canvas.transferControlToOffscreen = () => offscreen;
+  worker.post.mockImplementation((message: PaintWorkerInput) => {
+    if (message.payload.type === reject && (reject !== 'init' || 'sampleBuffer' in message)) {
+      return err({ kind: 'post', cause: new DOMException('Cannot share buffer', 'DataCloneError') });
+    }
+    return ok();
+  });
+
+  const transport = openPaintTransport('worker', canvas, { size: { width: 1, height: 1 }, dpr: 1 }, {
+    message: vi.fn(), error: vi.fn()
+  })._unsafeUnwrap();
+  const packet = { type: 'samples', samples: [{ x: 3, y: 2, pressure: 0.5, time: 1 }] } satisfies EngineCommand;
+  transport.post(packet)._unsafeUnwrap();
+  transport.post(packet)._unsafeUnwrap();
+
+  const [startup, second, third, fourth] = worker.post.mock.calls.map(([message]) => message);
+  expect(startup).toHaveProperty('sampleBuffer');
+  expect(second).not.toHaveProperty('sampleBuffer');
+  expect([third, fourth]).toEqual([2, 3].map((seq) => encodePaintInput(packet, transport.generation, seq)));
+  if (reject === 'init') {
+    expect(second).toEqual(encodePaintInput({ type: 'init', canvas: offscreen, size: { width: 1, height: 1 }, dpr: 1 },
+      transport.generation, 1));
+  } else {
+    expect(second).toMatchObject({ seq: 2, payload: { type: 'sample-range' } });
+  }
+  transport.close();
 });
 
 it('rejects an unwrapped init synchronously so the worker reports an error', async () => {

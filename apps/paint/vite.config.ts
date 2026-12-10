@@ -60,12 +60,14 @@ export default defineConfig(({ command }) => ({
   ],
   server: {
     host: '0.0.0.0',
+    headers: isolationHeaders(),
     // `capturePaintErrors` wraps console.error and console.warn. Ignore-listing the wrapper makes browser DevTools skip
     // it when showing a console message's origin. Playwright's Chromium `ConsoleMessage.location()` takes the first CDP
     // call frame and does not apply this list, so it still reports the wrapper.
     sourcemapIgnoreList: (sourcePath) =>
       sourcePath.includes('node_modules') || sourcePath.endsWith('/features/debug/capturePaintErrors.ts')
   },
+  preview: { headers: isolationHeaders() },
   worker: { format: 'es', plugins: () => [solid(), typegpu()] },
   build: {
     target: 'esnext',
@@ -80,6 +82,16 @@ export default defineConfig(({ command }) => ({
     }
   }
 }));
+
+/** Opts standalone dev and preview into the shared-memory worker transport. */
+function isolationHeaders() {
+  if (process.env.PAINT_CROSS_ORIGIN_ISOLATED === '1') {
+    return {
+      'Cross-Origin-Opener-Policy': 'same-origin',
+      'Cross-Origin-Embedder-Policy': 'require-corp'
+    };
+  }
+}
 
 /**
  * Serves live frame-cost reports from every open editor tab during `vite dev`, so agents can read what the running

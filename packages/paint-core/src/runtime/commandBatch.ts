@@ -2,7 +2,7 @@ import type { PaintRuntimeCommand } from '../protocol';
 import type { RuntimeState } from './runtimeState';
 
 /** Coalesces consecutive waiting input packets without dropping real samples or crossing a queued command. */
-export function batchCommand({ batch }: RuntimeState, command: PaintRuntimeCommand): PaintRuntimeCommand | undefined {
+export function batchCommand({ batch }: RuntimeState, command: PaintRuntimeCommand, ownedSamples: boolean): PaintRuntimeCommand | undefined {
   if ((command.type === 'begin' || command.type === 'samples') && command.samples.length) {
     batch.receivedInputTime = command.samples.at(-1)?.time;
   }
@@ -12,7 +12,7 @@ export function batchCommand({ batch }: RuntimeState, command: PaintRuntimeComma
       batch.pendingSamples.samples.push(sample);
     }
 
-    if (command.predicted) {
+    if (command.predicted !== undefined) {
       batch.pendingSamples.predicted = command.predicted;
     }
 
@@ -32,9 +32,11 @@ export function batchCommand({ batch }: RuntimeState, command: PaintRuntimeComma
     batch.pendingReplace = undefined;
   }
 
-  // Later packets append to this batch, so it must not share the caller's array.
+  // Later packets append to this batch. Only transfer-owned arrays can be grown in place.
   if (command.type === 'samples') {
-    command = { ...command, samples: [...command.samples] };
+    if (!ownedSamples) {
+      command = { ...command, samples: [...command.samples] };
+    }
     batch.pendingSamples = command;
   } else {
     batch.pendingSamples = undefined;
