@@ -40,9 +40,13 @@ export function createKits(onSavingError?: (message: string) => void) {
   const userKits = createTransactionalStore<{ saved: Kit[] }>({ saved: storage.initial }, { shallow: true });
   /** The user's kits: as saved so far in commands, as published in tracking scopes. */
   const saved = () => userKits.read((s) => s.saved);
-  const store = (next: Kit[]) => {
-    userKits.transact((draft) => {
-      draft.saved = next;
+  /** Replaces the user's kits with `change` of the last saved ones, builds on every earlier change of the event. */
+  const update = (change: (kits: readonly Kit[]) => Kit[]) => {
+    const next = userKits.transact((draft) => {
+      const kits = change(draft.saved);
+      draft.saved = kits;
+
+      return kits;
     });
     storage.write(next);
   };
@@ -51,8 +55,9 @@ export function createKits(onSavingError?: (message: string) => void) {
     /** Every kit, the ready ones first. */
     kits: () => [...readyKits, ...saved()],
     /**
-     * The kit, ready or the user's, of just these `parts` laid out the same way, if there is one; see `sameLayout`.
-     * Sees a kit saved earlier in the same event.
+     * The kit, ready or the user's, of just these `parts` laid out the same way and with the same `floating` grip, if
+     * there is one; see `sameLayout`. Like `saved`, it sees a kit saved earlier in the same event outside tracking
+     * scopes and reads the published kits, subscribing, inside them.
      */
     findSame(parts: readonly Part[], floating?: Panel['floating']) {
       const layout = sameLayout(parts);
@@ -65,15 +70,15 @@ export function createKits(onSavingError?: (message: string) => void) {
     /** Keeps `panel` of `board`, with the panels of its swatches, as a kit named `name`; returns the new kit. */
     save(board: Board, panel: Panel, name: string) {
       const kit = kitOf(board, panel, name);
-      store([...saved(), kit]);
+      update((kits) => [...kits, kit]);
       return kit;
     },
     remove(id: string) {
-      store(saved().filter((kit) => kit.id !== id));
+      update((kits) => kits.filter((kit) => kit.id !== id));
     },
     /** Renames a readable kit; broken kits keep their original record until removed. */
     rename(id: string, name: string) {
-      store(saved().map((kit) => (kit.id === id && !(opaqueData in kit) ? { ...kit, name } : kit)));
+      update((kits) => kits.map((kit) => (kit.id === id && !(opaqueData in kit) ? { ...kit, name } : kit)));
     },
     /** `name`, or with the first number after it that no kit of the user's has. */
     uniqueName(name: string) {
