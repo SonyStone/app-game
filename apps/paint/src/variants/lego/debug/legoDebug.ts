@@ -81,11 +81,19 @@ export function installLegoDebugSurface(host: LegoDebugHost): LegoDebugApi {
 
 /** Dev-only wire API for inspection and control of the mounted LEGO studio. */
 export type LegoDebugApi = {
-  /** Part rectangles describe the target layout, including during CSS transitions. */
+  /**
+   * Reads an untracked snapshot. Part rectangles describe the target layout during the 120 ms move and resize
+   * transitions. Await the relevant animations' `finished` promises before comparing rendered bounds.
+   */
   getUiState(): LegoUiState;
   /** Finds the registered node under a client point in browser paint order. */
   hitTest(point: Point): LegoUiHitTestResult;
-  /** Awaits overlay readiness or one layout frame after dispatch. */
+  /**
+   * Runs the component action, gesture or operator and returns its failure or the resulting UI state.
+   * Overlay open/close and edit-mode requests poll DOM readiness for up to five seconds and report `ready` when
+   * observed. Layout actions and readiness timeouts report `layout` after flushing and yielding a frame when
+   * available. CSS transitions may still be running.
+   */
   act(action: LegoUiAction): Promise<LegoUiActionResult>;
 };
 
@@ -103,16 +111,22 @@ export type LegoDebugHost = {
 
 /** JSON snapshot of the studio, including the descriptors and operations of its mounted nodes. */
 export type LegoUiState = ReturnType<typeof buildUiState>;
+/** Board grid dimensions and viewport geometry in client CSS pixels. */
 export type LegoUiBoardGeometry = LegoUiState['board'];
+/** A client rectangle measured in CSS pixels. */
 export type LegoUiRect = Rect;
+/** Position and span in grid cells relative to the panel origin. */
 export type LegoUiCellRect = Cell & Span;
 
 type PanelFlags = {
   floating: boolean;
   dock?: DockSide;
+  /** True for a docked panel or one whose origin stays fixed during a drag. */
   pinned: boolean;
+  /** Whether the current board layout includes this panel and its parts. */
   visible: boolean;
   owner?: string;
+  /** ID of the ready or saved kit matching this panel layout. */
   kit?: string;
 };
 
@@ -139,6 +153,7 @@ export type LegoUiPart = PanelFlags & {
   carried: boolean;
 };
 
+/** Overlay names reported in the studio snapshot. */
 export type LegoUiOverlayType =
   | 'selectionBar'
   | 'editBar'
@@ -149,6 +164,7 @@ export type LegoUiOverlayType =
   | 'catalog'
   | 'abrViewer'
   | 'brushStudio';
+/** An open overlay with client bounds and kind-specific properties, listed in paint order. */
 export type LegoUiOverlay = {
   name: LegoUiOverlayType;
   kind: 'bar' | 'menu' | 'popup' | 'modal';
@@ -164,6 +180,7 @@ export type LegoUiHitTestResult =
   | (Hit & { target: 'board'; rect: Rect })
   | { hit: false; target: 'none'; point: Point; local: null };
 
+/** Targets accepted by openOverlay and closeOverlay, including folders and layout edit mode. */
 export type LegoUiOverlayName =
   Exclude<LegoUiOverlayType, 'selectionBar' | 'editBar' | 'discardCapsule'> | 'swatchPanel' | 'editLayout';
 /** UI commands. Invoke accepts positional arguments for an operation listed on a mounted node. */
@@ -181,13 +198,17 @@ export type LegoUiAction =
     }
   | { type: 'closeOverlay'; overlay?: LegoUiOverlayName }
   | { type: 'setEditing'; editing: boolean }
-  | { type: 'selectPart'; partId: string | null; partIds?: readonly string[] }
+  /** A single ID taps the part, including its folder toggle. Null clears the selection. */
+  | { type: 'selectPart'; partId: string | null; partIds?: undefined }
+  /** Replaces the selection without tapping any part, even when the array contains one ID. */
+  | { type: 'selectPart'; partIds: readonly string[]; partId?: string | null }
   | { type: 'movePart'; partId: string; panelId?: string; cell: Cell; span?: Span }
   | { type: 'resizePart'; partId: string; span: Span }
   | { type: 'spawnPart'; kind: string; panelId?: string; cell?: Cell; span?: Span }
   | { type: 'removePart'; partId: string }
   | { type: 'switchWorkspace'; workspaceId: WorkspaceId };
 
+/** Wire error codes for malformed commands, unavailable targets, refused actions and handler failures. */
 export type LegoUiErrorCode =
   | Extract<BoardGestureResult, { ok: false }>['error']['code']
   | 'unknown_action' | 'unknown_overlay' | 'unknown_workspace' | 'handler_failed' | 'disposed';
@@ -222,7 +243,7 @@ function buildUiState(host: LegoDebugHost) {
     const kit = host.kits.findSame(panel.parts, panel.floating)?.id;
     const flags = {
       floating: !!panel.floating,
-      visible: !!node,
+      visible: visible.has(panel.id),
       pinned: !!panel.dock || !!pinned?.has(panel.id),
       ...(panel.owner !== undefined && { owner: panel.owner }),
       ...(panel.dock && { dock: panel.dock }),
@@ -264,7 +285,9 @@ function buildUiState(host: LegoDebugHost) {
       cellGap,
       pitch,
       panelPadding,
+      /** Whole grid columns that fit inside the viewport at the current pitch. */
       columns: Math.floor((viewport.width + cellGap) / pitch),
+      /** Whole grid rows that fit inside the viewport at the current pitch. */
       rows: Math.floor((viewport.height + cellGap) / pitch),
       viewport,
       safeArea: toClient(area)
@@ -443,7 +466,7 @@ async function executeAction(host: LegoDebugHost, action: LegoUiAction): Promise
       ) {
         return fail('invalid_action', 'Expected partIds or one partId or null.');
       }
-      return gestures?.select(action.partIds ?? action.partId) ?? unmounted();
+      return gestures?.select(action.partIds !== undefined ? action.partIds : action.partId) ?? unmounted();
     case 'movePart':
       return gestures?.move(action.partId, action) ?? unmounted();
     case 'resizePart':
