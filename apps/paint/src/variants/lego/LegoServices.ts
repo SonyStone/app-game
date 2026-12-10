@@ -3,7 +3,7 @@ import { createOwnBrushes } from '../../features/brush';
 import { type BrushPreset, drawnResources } from '../../features/brush-library';
 import { hexToHsv, hexToWheel, type Hsv, hsvToHex, wheelToHex, type WheelColor } from '../../features/color';
 import { dispatchPropertyWrite } from '../../features/operators';
-import type { LegacyLegoSession as PaintSession } from '../../features/session';
+import type { LegacyLegoSession } from '../../features/session';
 import { createLegoOperators } from './legoOperators';
 import { deviceCell } from './options';
 import type { WorkspaceControls } from './workspaces';
@@ -163,15 +163,15 @@ export function createLegoServices(
 }
 
 /**
- * The parts of a drawing session (`PaintSession`) the LEGO facade reads: its operators and property registry, the
+ * The parts of a drawing session (`LegacyLegoSession`) the LEGO facade reads: its operators and property registry, the
  * brush tools and presets, the colors, the pen, and the engine's layer state.
  */
 export type LegoSession = Pick<
-  PaintSession,
+  LegacyLegoSession,
   'operators' | 'properties' | 'recentColors' | 'coolorus' | 'colorWheel' | 'tool' | 'ready' | 'usePreset'
 > & {
   tools: Pick<
-    PaintSession['tools'],
+    LegacyLegoSession['tools'],
     | 'preset'
     | 'eraserMode'
     | 'canClear'
@@ -180,16 +180,16 @@ export type LegoSession = Pick<
     | 'asDrawn'
     | 'modified'
   >;
-  library: Pick<PaintSession['library'], 'presets' | 'resources' | 'find' | 'update'>;
-  engine: Pick<PaintSession['engine'], 'state' | 'maskView'>;
+  library: Pick<LegacyLegoSession['library'], 'presets' | 'resources' | 'find' | 'update'>;
+  engine: Pick<LegacyLegoSession['engine'], 'state' | 'maskView'>;
   /** Layer images for the layer parts; without it they show none. */
-  layerThumbnails?: Pick<PaintSession['layerThumbnails'], 'want' | 'thumbnail'>;
-  windows: Pick<PaintSession['windows'], 'isOpen'>;
-  pressureCalibration: Pick<PaintSession['pressureCalibration'], 'curve' | 'calibration'>;
-  penPressure: Pick<PaintSession['penPressure'], 'marker' | 'measured'>;
-  quickShape: Pick<PaintSession['quickShape'], 'settings'>;
-  recentPresets: Pick<PaintSession['recentPresets'], 'recent'>;
-  transform: Pick<PaintSession['transform'], 'active'>;
+  layerThumbnails?: Pick<LegacyLegoSession['layerThumbnails'], 'want' | 'thumbnail'>;
+  windows: Pick<LegacyLegoSession['windows'], 'isOpen'>;
+  pressureCalibration: Pick<LegacyLegoSession['pressureCalibration'], 'curve' | 'calibration'>;
+  penPressure: Pick<LegacyLegoSession['penPressure'], 'marker' | 'measured'>;
+  quickShape: Pick<LegacyLegoSession['quickShape'], 'settings'>;
+  recentPresets: Pick<LegacyLegoSession['recentPresets'], 'recent'>;
+  transform: Pick<LegacyLegoSession['transform'], 'active'>;
 };
 
 /** The inferred capabilities keep their contracts tied to the session and feature factories. */

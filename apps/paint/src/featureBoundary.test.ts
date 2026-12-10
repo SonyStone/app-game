@@ -47,9 +47,8 @@ describe('feature boundaries', () => {
     expect(ownerCycles(edges)).toEqual([]);
   });
 
-  it('routes host edits through the operator dispatcher', () => {
-    const roots = [resolve(sourceRoot, 'variants'), resolve(sourceRoot, '../../paint-lab/src')];
-    expect(rawHostCapabilities(roots)).toEqual([]);
+  it('keeps raw session factories out of hosts and the legacy LEGO session out of Paint Lab', () => {
+    expect(rawHostCapabilities()).toEqual([]);
   }, 20_000);
 
   it('treats an empty re-export as a value reference and a type-only one as a type reference', () => {
@@ -261,9 +260,10 @@ function scanSources(root: string) {
  * PaintSession omits the raw controllers. Prevent a host from acquiring them separately by resolving imported
  * declarations, including aliases and namespace access, to their owner.
  */
-function rawHostCapabilities(roots: readonly string[]) {
-  const files = roots.flatMap((root) => readdirSync(root, { recursive: true, encoding: 'utf8' })
-    .filter((file) => /\.[cm]?tsx?$/.test(file) && !/\.test\.[cm]?tsx?$/.test(file))
+function rawHostCapabilities() {
+  const lab = resolve(sourceRoot, '../../paint-lab/src');
+  const files = [resolve(sourceRoot, 'variants'), lab].flatMap((root) => readdirSync(root, { recursive: true, encoding: 'utf8' })
+    .filter((file) => /\.[cm]?tsx?$/.test(file) && (root === lab || !/\.test\.[cm]?tsx?$/.test(file)))
     .map((file) => join(root, file)));
   const config = ts.readConfigFile(resolve(sourceRoot, '../tsconfig.json'), ts.sys.readFile);
   const { options } = ts.parseJsonConfigFileContent(config.config, ts.sys, dirname(sourceRoot));
@@ -273,13 +273,20 @@ function rawHostCapabilities(roots: readonly string[]) {
     ['createPaintEngine', 'features/engine/createPaintEngine.ts'],
     ['createEngineConnection', 'features/engine/createEngineConnection.ts'],
     ['openPaintTransport', 'features/engine/openPaintTransport.ts'],
-    ['createEditGate', 'features/session/createEditGate.ts']
+    ['createEditGate', 'features/session/createEditGate.ts'],
+    ['createLegacyLegoSession', 'features/session/legacyLegoSession.ts']
   ]);
   const violations: string[] = [];
 
   for (const file of files) {
     const source = program.getSourceFile(file);
-    if (!source || moduleReferences(source).some(({ specifier }) => testRunners.has(specifier))) {
+    if (!source) {
+      continue;
+    }
+
+    const inLab = file.startsWith(lab + sep);
+    const isTest = /\.test\.[cm]?tsx?$/.test(file) || moduleReferences(source).some(({ specifier }) => testRunners.has(specifier));
+    if (isTest && !inLab) {
       continue;
     }
 
@@ -293,8 +300,10 @@ function rawHostCapabilities(roots: readonly string[]) {
         }
 
         if (symbol) {
-          const owner = privateFactories.get(symbol.getName());
-          if (owner && symbol.declarations?.some((declaration) =>
+          const name = symbol.getName();
+          const owner = privateFactories.get(name);
+          const forbidden = name === 'createLegacyLegoSession' ? inLab : !isTest;
+          if (owner && forbidden && symbol.declarations?.some((declaration) =>
             declaration.getSourceFile().fileName === resolve(sourceRoot, owner))) {
             const line = source!.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
             violations.push(`${relative(sourceRoot, file)}:${line} ${node.getText(source)}`);

@@ -9,7 +9,7 @@ import {
   observeMainCanvas,
   observeWorkerCanvas
 } from '../../features/gpu-faces';
-import type { LegacyLegoSession as PaintSession } from '../../features/session';
+import type { LegacyLegoSession } from '../../features/session';
 import styles from './LegoStudio.module.css';
 
 /** Registers decorative faces with the surrounding LEGO board. */
@@ -58,10 +58,10 @@ function MountedFace(props: {
 type Anchor = { id: string; revision: number; anchor: HTMLElement; recipe: string; data: unknown };
 
 /** Coalesces layout changes into one measure per frame and supplies the resulting rectangles to the face host. */
-export function createFaceBoard(session: Pick<PaintSession, 'canvas' | 'size' | 'setWorkerEnabled'> & {
-  operators: Pick<PaintSession['operators'], 'dispatch'>;
-  developer: Pick<PaintSession['developer'], 'faceMode' | 'setFaceMode'>;
-  engine: Pick<PaintSession['engine'], 'mode' | 'switching'>;
+export function createFaceBoard(session: Pick<LegacyLegoSession, 'canvas' | 'size' | 'setWorkerEnabled'> & {
+  operators: Pick<LegacyLegoSession['operators'], 'dispatch'>;
+  developer: Pick<LegacyLegoSession['developer'], 'faceMode' | 'setFaceMode'>;
+  engine: Pick<LegacyLegoSession['engine'], 'mode' | 'switching'>;
 }) {
   const mode = session.developer.faceMode;
   const host = createFaceHost({
