@@ -19,7 +19,7 @@ import type { PaintSession } from './createPaintSession';
 export function SessionWindows(props: { session: PaintSession }) {
   const session = untrack(() => props.session);
   const { windows, palmSettings, penHover, freshTab, nativeShell, pressureCalibration } = session.host;
-  const { current: brush, loadColor, recentColors, tools, library, tool } = session.brush;
+  const { current: brush, loadColor, recentColors, brushTools: tools, library, tool } = session.tools;
   const { localUndo } = session.canvas;
   const { operators } = session.commands;
 

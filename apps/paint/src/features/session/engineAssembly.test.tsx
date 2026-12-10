@@ -104,7 +104,7 @@ it('routes selection and frame events to session features and waits for preset r
     // Preset restoration waits for the brush library and tool settings to load before enabling edits.
     reply(transport, { type: 'ready' });
     expect(session.document.ready()).toBe(false);
-    await session.brush.loaded;
+    await session.tools.loaded;
     await vi.waitFor(() => {
       flush();
       expect(session.document.ready()).toBe(true);

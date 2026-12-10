@@ -10,7 +10,7 @@ export function createKeptTool(session: PaintSession, tool: 'fill' | 'gradient')
   const { selection } = session.canvas;
 
   createEffect(
-    () => (session.document.ready() && !selection.isBusy() ? { selected: selection.selected(), tool: session.brush.tool() } : undefined),
+    () => (session.document.ready() && !selection.isBusy() ? { selected: selection.selected(), tool: session.tools.tool() } : undefined),
     (state) => {
       if (!state) {
         return;
@@ -22,7 +22,7 @@ export function createKeptTool(session: PaintSession, tool: 'fill' | 'gradient')
       }
 
       if (state.tool !== tool) {
-        session.brush.chooseTool(tool);
+        session.tools.chooseTool(tool);
       }
     }
   );

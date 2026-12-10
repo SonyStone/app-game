@@ -9,7 +9,7 @@ import { Swatches } from './Swatches';
 /** Demo of the gradient tool on an empty drawing of its own. */
 export function GradientDemo(props: PaintVariantProps) {
   const session = createPaintSession({ storageName: 'paint-demo-gradient' });
-  const { gradient, tools, current: brush } = session.brush;
+  const { gradient, brushTools: tools, current: brush } = session.tools;
   const { reset } = createDemoStart(session, {});
   createKeptTool(session, 'gradient');
   const colors = () => ({ foreground: brush().color, background: brush().backgroundColor ?? '#ffffff' });

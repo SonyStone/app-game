@@ -20,9 +20,9 @@ export function describePaintFeatures() {
       ]
     },
     {
-      id: 'brush',
+      id: 'tools',
       provides: [
-        'library', 'tools', 'settings', 'current', 'tool', 'loaded', 'uploads', 'presets', 'recentPresets',
+        'library', 'brushTools', 'settings', 'current', 'tool', 'loaded', 'uploads', 'presets', 'recentPresets',
         'brushAdjust', 'colorWheel', 'recentColors', 'coolorus', 'mixer', 'colorPicker', 'fill', 'gradient',
         'quickShape', 'rememberTools', 'canChangeBrush', 'paintsWithBrush', 'supportsSymmetry', 'masksWithBrush',
         'selectionTool', 'chooseTool', 'choosePreset', 'usePreset', 'toggleTool', 'setColor', 'loadColor'

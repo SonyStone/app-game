@@ -58,7 +58,7 @@ export function CommandStudio(props: PaintVariantProps) {
   /** The open palette; `focus` puts the caret in its command line, for a keyboard. */
   const [palette, setPalette] = createSignal<{ focus: boolean }>();
   const session = createPaintSession({ panel: () => (palette() ? 'commands' : undefined) });
-  const { library, tools, current: brush, tool, colorPicker, presets } = session.brush;
+  const { library, brushTools: tools, current: brush, tool, colorPicker, presets } = session.tools;
   const { engine, symmetry } = session.document;
   const { selection, camera } = session.canvas;
   const [query, setQuery] = createSignal('');
@@ -66,7 +66,7 @@ export function CommandStudio(props: PaintVariantProps) {
   const [used, setUsed] = createStoredChoice(usedKey, ['no', 'yes'] as const);
   const [abrOpen, setAbrOpen] = createSignal(false);
   const [abrMounted, setAbrMounted] = createSignal(false);
-  const { recentColors } = session.brush;
+  const { recentColors } = session.tools;
   const recents = createRecentCommands();
   const toast = createToast();
   let fileInput!: HTMLInputElement;
@@ -319,7 +319,7 @@ export function CommandStudio(props: PaintVariantProps) {
       ...recentColors.colors().map((hex) => ({ name: hex, hex })),
       ...swatchColors.filter((swatch) => !recentColors.colors().includes(swatch.hex))
     ].slice(0, 24);
-    const brushes = [tools.preset(), ...session.brush.recentPresets.recent(7)].flatMap((id) => {
+    const brushes = [tools.preset(), ...session.tools.recentPresets.recent(7)].flatMap((id) => {
       const preset = library.find(id);
       return preset ? [entry([{ type: 'preset', id: preset.id, name: preset.name }])] : [];
     });
@@ -358,7 +358,7 @@ export function CommandStudio(props: PaintVariantProps) {
         : { type: 'tool', tool: tool() as Exclude<PaintTool, 'lasso'> },
       context()
     );
-    const preset = session.brush.paintsWithBrush() ? library.find(tools.preset())?.name : undefined;
+    const preset = session.tools.paintsWithBrush() ? library.find(tools.preset())?.name : undefined;
 
     return [
       { value: toolName, unit: preset && ` · ${preset}`, query: 'brush', title: 'Tool and brush' },

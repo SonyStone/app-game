@@ -32,7 +32,7 @@ export function PuckStudio(props: PaintVariantProps) {
   const session = createPaintSession();
   const { camera } = session.canvas;
   const { engine } = session.document;
-  const { library, tools, current: brush, colorPicker, presets } = session.brush;
+  const { library, brushTools: tools, current: brush, colorPicker, presets } = session.tools;
   const view = createViewDrag({
     camera: camera.current,
     navigate: camera.navigate,

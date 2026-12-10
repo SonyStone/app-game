@@ -68,7 +68,7 @@ export function PaintStudio(props: {
   const session = createPaintSession({ panel });
   const {
     library,
-    tools,
+    brushTools: tools,
     current: brush,
     tool,
     mixer,
@@ -86,7 +86,7 @@ export function PaintStudio(props: {
     selectionTool,
     paintsWithBrush,
     supportsSymmetry
-  } = session.brush;
+  } = session.tools;
   const { engine, ready, symmetry, viewOptions, drawingFolder, frames, layerFilter, live, canUpdateSymmetry } = session.document;
   const { selection, camera, transform, localUndo, blockCursor, boundsCorners } = session.canvas;
   const { operators } = session.commands;
@@ -435,7 +435,7 @@ export function PaintStudio(props: {
                         : undefined
                     }
                   />
-                  <QuickShapeSettings settings={session.brush.quickShape.settings()} onChange={(patch) => session.commands.operators.dispatch('quickShape.configure', patch)} />
+                  <QuickShapeSettings settings={session.tools.quickShape.settings()} onChange={(patch) => session.commands.operators.dispatch('quickShape.configure', patch)} />
                 </Match>
                 <Match when={id === 'fill'}>
                   <FillPanel settings={fill.settings()} onChange={(patch) => session.commands.operators.dispatch('fill.configure', patch)} />
@@ -461,7 +461,7 @@ export function PaintStudio(props: {
                 </Match>
                 <Match when={id === 'color'}>
                   <ColorPanel
-                    recentColors={session.brush.recentColors}
+                    recentColors={session.tools.recentColors}
                     brush={brush()}
                     onChange={(patch) => session.commands.operators.dispatch('brush.update', patch)}
                     alternatives={{

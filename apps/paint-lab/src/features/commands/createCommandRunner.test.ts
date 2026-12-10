@@ -12,7 +12,7 @@ it('waits for each Redo settlement before sending the next history or layer comm
     .mockReturnValueOnce(second.promise)
     .mockReturnValueOnce(added);
   const runner = createCommandRunner({
-    session: { brush: {}, document: {}, canvas: {}, commands: { operators: { dispatch } } } as unknown as PaintSession,
+    session: { tools: {}, document: {}, canvas: {}, commands: { operators: { dispatch } } } as unknown as PaintSession,
     context: () => ({ presets: [], layers: [] }),
     ui: { pickFile: vi.fn(), openAbr: vi.fn(), showHelp: vi.fn(), setHand: vi.fn(), rememberColor: vi.fn() }
   });
@@ -41,7 +41,7 @@ it('shows synchronous zoom and fullscreen refusals in the command result', async
   const dispatch = vi.fn().mockReturnValueOnce(zoom).mockReturnValueOnce(fullscreen);
   const runner = createCommandRunner({
     session: {
-      brush: {}, document: {},
+      tools: {}, document: {},
       canvas: { camera: { current: () => ({ zoom: 1 }) } },
       host: { fullscreen: { shown: true } },
       commands: { operators: { dispatch } }

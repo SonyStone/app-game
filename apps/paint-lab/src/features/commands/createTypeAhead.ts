@@ -109,7 +109,7 @@ export function createTypeAhead(options: {
     () => strip() !== undefined,
     (open) => {
       if (open) {
-        void session.brush.library.loadAll();
+        void session.tools.library.loadAll();
       }
     }
   );
@@ -414,7 +414,7 @@ export function createTypeAhead(options: {
 
   /** Remembers what keys and commands may change, returning what puts it back. */
   function remember() {
-    const tools = session.brush.rememberTools();
+    const tools = session.tools.rememberTools();
     const view = session.canvas.camera.current();
     const variant = options.remember?.();
     return () => {

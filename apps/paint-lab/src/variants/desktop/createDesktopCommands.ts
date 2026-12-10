@@ -34,7 +34,7 @@ export function createDesktopCommands(options: {
   const { session, workspace, tools } = options;
   const { engine } = session.document;
   const { selection, camera, transform } = session.canvas;
-  const { gradient } = session.brush;
+  const { gradient } = session.tools;
   const apple = isApple();
   const ready = () => session.document.ready();
   const activeLayer = () => engine.state().layers.find((layer) => layer.id === engine.state().activeId);

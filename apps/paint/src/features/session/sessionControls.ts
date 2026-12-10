@@ -10,7 +10,7 @@ import type { SessionTools } from './createSessionTools';
 type Dispatcher = OperatorDispatcher<PaintOperatorSession>;
 
 /** Exposes brush and color controls to hosts, routing changes through session operators. */
-export function brushControls(
+export function toolControls(
   library: BrushLibrary, tools: ReturnType<typeof createBrushTools>, brushSettings: ReturnType<typeof createBrushSettingsEditor>,
   toolset: SessionTools, operators: Dispatcher
 ) {
@@ -21,7 +21,7 @@ export function brushControls(
 
   return {
     library,
-    tools: sessionView(tools,
+    brushTools: sessionView(tools,
       'brush', 'tool', 'slot', 'preset', 'selection', 'changes', 'rememberedChanges', 'asDrawn', 'modified',
       'editedResources', 'sharedSize', 'eraserMode', 'erasesWithBrush', 'canClear'
     ),

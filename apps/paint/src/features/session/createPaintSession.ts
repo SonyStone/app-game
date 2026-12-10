@@ -28,7 +28,7 @@ import { createEditGate } from './createEditGate';
 import { createSessionCommands } from './createSessionCommands';
 import { createSessionOverlays } from './createSessionOverlays';
 import { createSessionTools } from './createSessionTools';
-import { brushControls, canvasControls, documentControls } from './sessionControls';
+import { toolControls, canvasControls, documentControls } from './sessionControls';
 import { createSessionWindows } from './createSessionWindows';
 
 /** Host configuration shared by all variants of the Paint session. */
@@ -202,8 +202,8 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
       ...documentControls(engine, documentFeatures), setWorkerEnabled, layerThumbnails, images, hiddenLayer: toolset.hiddenLayer
     },
     /** The brush library, active tools, and shared color preferences. */
-    brush: {
-      ...brushControls(library, tools, brushSettings, toolset, operators), colorWheel, recentColors, coolorus
+    tools: {
+      ...toolControls(library, tools, brushSettings, toolset, operators), colorWheel, recentColors, coolorus
     },
     /** Camera, modal previews, cursor and canvas gestures for the stage. */
     canvas: {

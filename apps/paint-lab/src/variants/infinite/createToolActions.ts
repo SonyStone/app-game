@@ -25,7 +25,7 @@ export function createToolActions(
     settings: () => void;
   }
 ) {
-  const { tools, tool, chooseTool } = session.brush;
+  const { brushTools: tools, tool, chooseTool } = session.tools;
   const { symmetry } = session.document;
   const { camera, selection, transform } = session.canvas;
   /** The stroke mode the Lazy guide replaced, restored when it is turned off. */

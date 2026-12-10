@@ -53,7 +53,7 @@ export function DesktopStudio(props: PaintVariantProps) {
   const [popup, setPopup] = createSignal<OpenPopup>();
   const session = createPaintSession({ panel: () => popupName(popup()) });
   const { engine } = session.document;
-  const { current: brush, tools: brushTools, colorPicker, presets } = session.brush;
+  const { current: brush, brushTools, colorPicker, presets } = session.tools;
   const { camera } = session.canvas;
   const { operators } = session.commands;
   const workspace = createWorkspace();
@@ -65,7 +65,7 @@ export function DesktopStudio(props: PaintVariantProps) {
   let drawingInput!: HTMLInputElement;
   let imageInput!: HTMLInputElement;
 
-  const { recentColors } = session.brush;
+  const { recentColors } = session.tools;
   const context = createPaletteContext(session, props.experimentsHref !== undefined);
   // Before the variant's own key listeners, which run the shortcuts it offers commands beside.
   const typeAhead = createTypeAhead({

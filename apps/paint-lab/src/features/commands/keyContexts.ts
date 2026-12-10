@@ -65,20 +65,20 @@ export function keyContext(
       entry({ type: 'scale-size', factor: 0.8 }, { title: 'Smaller', shortcut: '[' }),
       entry({ type: 'scale-size', factor: 1.25 }, { title: 'Bigger', shortcut: ']' }),
       ...sizeSteps.map((px) =>
-        entry({ type: 'size', px }, { title: String(px), current: Math.round(session.brush.current().size) === px })
+        entry({ type: 'size', px }, { title: String(px), current: Math.round(session.tools.current().size) === px })
       )
     ]
   };
   const swatches: OfferSection = {
     title: 'Color',
     look: 'swatches',
-    entries: [...new Set([session.brush.current().color, ...colors, ...swatchColors.map((color) => color.hex)])]
+    entries: [...new Set([session.tools.current().color, ...colors, ...swatchColors.map((color) => color.hex)])]
       .slice(0, swatchCount)
       .map((hex) => {
         const named = swatchColors.find((color) => color.hex === hex);
         return entry(
           { type: 'color', hex, name: named?.name ?? hex },
-          { swatch: hex, current: hex === session.brush.current().color }
+          { swatch: hex, current: hex === session.tools.current().color }
         );
       })
   };
@@ -86,13 +86,13 @@ export function keyContext(
 
   switch (id) {
     case 'brush': {
-      const brushes = [session.brush.tools.preset(), ...session.brush.recentPresets.recent(brushCount - 1)].flatMap((preset) => {
-        const found = session.brush.library.find(preset);
+      const brushes = [session.tools.brushTools.preset(), ...session.tools.recentPresets.recent(brushCount - 1)].flatMap((preset) => {
+        const found = session.tools.library.find(preset);
         return found
           ? [
               entry(
                 { type: 'preset', id: found.id, name: found.name },
-                { current: found.id === session.brush.tools.preset() }
+                { current: found.id === session.tools.brushTools.preset() }
               )
             ]
           : [];
@@ -118,7 +118,7 @@ export function keyContext(
     case 'size':
       return {
         id,
-        title: brushTitle(session, session.brush.tool() === 'eraser' ? 'Eraser' : 'Brush'),
+        title: brushTitle(session, session.tools.tool() === 'eraser' ? 'Eraser' : 'Brush'),
         sections: [sizes],
         value: size,
         groups: ['Brush'],
@@ -126,7 +126,7 @@ export function keyContext(
       };
     case 'selection': {
       const selected = session.canvas.selection.selected();
-      const current = session.brush.tool() === 'lasso' ? session.canvas.selection.tool() : undefined;
+      const current = session.tools.tool() === 'lasso' ? session.canvas.selection.tool() : undefined;
       return {
         id,
         title: current ? describeSelectionTool(current, context) : 'Selection',
@@ -248,8 +248,8 @@ function sizeIntent(px: number): Intent {
 
 /** The brush tool, its preset and size: `Brush · Soft round · 24 px`. */
 function brushTitle(session: PaintSession, tool: string) {
-  const preset = session.brush.paintsWithBrush() ? session.brush.library.find(session.brush.tools.preset())?.name : undefined;
-  return [tool, preset, `${formatSize(session.brush.current().size)} px`].filter(Boolean).join(' · ');
+  const preset = session.tools.paintsWithBrush() ? session.tools.library.find(session.tools.brushTools.preset())?.name : undefined;
+  return [tool, preset, `${formatSize(session.tools.current().size)} px`].filter(Boolean).join(' · ');
 }
 
 function describeSelectionTool(tool: SelectionTool, context: PaletteContext) {

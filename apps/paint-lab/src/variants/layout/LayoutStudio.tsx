@@ -61,10 +61,10 @@ export function layoutPage(layout: PageLayout): Component<PaintVariantProps> {
 
 /** What page parts read and change, from the drawing session. Must be created within a Solid owner. */
 function sessionContext(session: PaintSession): PartContext {
-  const { recentColors } = session.brush;
+  const { recentColors } = session.tools;
 
   return {
-    brush: session.brush.current,
+    brush: session.tools.current,
     updateBrush: (patch) => session.commands.operators.dispatch('brush.update', patch),
     swapColors: () => session.commands.operators.dispatch('color.swap'),
     recentColors: recentColors.colors,
@@ -73,16 +73,16 @@ function sessionContext(session: PaintSession): PartContext {
     ready: session.document.ready,
     layer: (action) => session.commands.operators.dispatch(documentOperations.layer.id, action),
     blending: (linear) => session.commands.operators.dispatch(documentOperations.blending.id, { linear }),
-    presets: session.brush.library.presets,
-    preset: session.brush.tools.preset,
-    recentPresets: () => [session.brush.tools.preset(), ...session.brush.recentPresets.recent(7)],
-    usePreset: session.brush.usePreset,
-    tool: session.brush.tool,
-    chooseTool: session.brush.chooseTool,
+    presets: session.tools.library.presets,
+    preset: session.tools.brushTools.preset,
+    recentPresets: () => [session.tools.brushTools.preset(), ...session.tools.recentPresets.recent(7)],
+    usePreset: session.tools.usePreset,
+    tool: session.tools.tool,
+    chooseTool: session.tools.chooseTool,
     mirrored: () => session.canvas.camera.camera().mirrored,
     toggleMirror: () => session.commands.operators.dispatch('camera.toggleMirror'),
     palette: { open: () => session.host.windows.isOpen('palette'), toggle: () => session.commands.operators.dispatch('window.toggle', { id: 'palette' }) },
-    coolorus: session.brush.coolorus,
-    wheel: session.brush.colorWheel
+    coolorus: session.tools.coolorus,
+    wheel: session.tools.colorWheel
   };
 }

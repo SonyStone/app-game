@@ -47,12 +47,12 @@ export function ZenStudio(props: PaintVariantProps) {
   const owner = getOwner()!;
   const [open, setOpen] = createSignal<Open>();
   const session = createPaintSession({ panel: () => open()?.kind });
-  const { library, tools, current: brush, tool, colorPicker, presets } = session.brush;
+  const { library, brushTools: tools, current: brush, tool, colorPicker, presets } = session.tools;
   const { engine, ready } = session.document;
   const { camera } = session.canvas;
   const { fullscreen } = session.host;
   const settings = createZenSettings();
-  const { recentColors } = session.brush;
+  const { recentColors } = session.tools;
   const [ui, setUi] = createSignal<HTMLElement>();
   const [abrOpen, setAbrOpen] = createSignal(false);
   const [abrMounted, setAbrMounted] = createSignal(false);
@@ -195,7 +195,7 @@ export function ZenStudio(props: PaintVariantProps) {
                 onSlotHold={(index) => setOpen({ kind: 'chooser', slot: index })}
                 onEraser={() => {
                   setOpen(undefined);
-                  session.brush.chooseTool('eraser');
+                  session.tools.chooseTool('eraser');
                 }}
                 onColor={(color) => {
                   setOpen(undefined);
@@ -247,13 +247,13 @@ export function ZenStudio(props: PaintVariantProps) {
                         setOpen(undefined);
                         session.commands.operators.dispatch('window.open', { id: 'pen' });
                       }}
-                      quickShape={session.brush.quickShape.settings()}
+                      quickShape={session.tools.quickShape.settings()}
                       onQuickShape={(patch) => session.commands.operators.dispatch('quickShape.configure', patch)}
-                      localUndo={session.brush.tool() === 'local-undo'}
+                      localUndo={session.tools.tool() === 'local-undo'}
                       onLocalUndo={() => {
                         setOpen(undefined);
-                        if (session.brush.tool() === 'local-undo') {
-                          session.brush.chooseTool(session.brush.tools.slot());
+                        if (session.tools.tool() === 'local-undo') {
+                          session.tools.chooseTool(session.tools.brushTools.slot());
                         } else {
                           session.canvas.chooseLocalUndo();
                         }
@@ -284,7 +284,7 @@ export function ZenStudio(props: PaintVariantProps) {
                           current={slot().chosen ? slot().preset : undefined}
                           color={brush().color}
                           resources={library.resources}
-                          disabled={!ready() || session.brush.uploads.busy()}
+                          disabled={!ready() || session.tools.uploads.busy()}
                           onDefault={() => {
                             settings.replaceSlot(open().slot, 'default');
                             void chooseSlot(open().slot);
@@ -329,7 +329,7 @@ export function ZenStudio(props: PaintVariantProps) {
             erasing={tool() === 'eraser'}
             zoom={camera.camera().zoom}
             maxSize={maxBrushSize(brush())}
-            adjustable={session.brush.paintsWithBrush() && session.brush.canChangeBrush() && !session.canvas.blockCursor()}
+            adjustable={session.tools.paintsWithBrush() && session.tools.canChangeBrush() && !session.canvas.blockCursor()}
             counter={counter()}
             onTap={() => setOpen(open() ? undefined : { kind: 'fan' })}
             onCarry={(center) => {
@@ -374,17 +374,17 @@ export function ZenStudio(props: PaintVariantProps) {
 
     settings.setActive(index);
     if (tool() !== 'brush') {
-      session.brush.chooseTool('brush');
+      session.tools.chooseTool('brush');
     }
 
-    await session.brush.choosePreset(slot.preset, 'brush');
+    await session.tools.choosePreset(slot.preset, 'brush');
     session.commands.operators.dispatch('brush.update', slot.settings);
   }
 
   /** Paints in `color`, remembering it; the eraser gives way to the brush. */
   function chooseColor(color: string) {
     if (tool() === 'eraser') {
-      session.brush.chooseTool('brush');
+      session.tools.chooseTool('brush');
     }
 
     session.commands.operators.dispatch('brush.update', { color });
