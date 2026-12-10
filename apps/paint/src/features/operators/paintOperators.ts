@@ -3,7 +3,6 @@ import {
   documentOperations, type DocumentOperation, type OperationSettlement
 } from '@app-game/paint-core/operations/document';
 import { layerBlendSchema, layerPlaceSchema, type LayerAction } from '@app-game/paint-core/operations/layers';
-import type { PressureCurve } from '@app-game/paint-core/pressureCurve';
 import type { PaintCommand, SelectionAction } from '@app-game/paint-core/protocol';
 import { paintSymmetrySchema } from '@app-game/paint-core/symmetry';
 import type { Result } from 'neverthrow';
@@ -25,7 +24,7 @@ import { layerCommand } from '../layers';
 import type { createLocalUndo } from '../local-undo';
 import type { createPressureCalibration } from '../pressure-calibration';
 import {
-  brushFieldForProperty, brushSettingAvailable, brushSizeRejection, patchBrushSetting, path, propertyBrushSetting,
+  brushSettingAvailable, brushSizeRejection, patchBrushSetting, propertyBrushSetting,
   propertyOperations, type PaintPropertyOwners
 } from '../properties';
 import type { createQuickShape } from '../quickshape';
@@ -110,10 +109,7 @@ export const sessionWindowSchema = z.enum(['palette', 'pen', 'pressure', 'local-
 /** Developer face rendering modes accepted by `developer.setFaceMode`. */
 export const faceModeSchema = z.enum(['dom', 'gpu-canvas', 'gpu-overlay']);
 
-/** Pressure curve schema accepted by `pen.saveCurve`. */
-export const pressureCurveSchema = z.object({
-  points: z.array(z.object({ x: z.number().finite(), y: z.number().finite() })).min(2)
-});
+export { pressureCurveSchema } from '../properties/propertyOperations';
 
 /** Builds the session-scoped operator set over `PaintOperatorSession`. */
 export function createPaintOperators(): readonly AnyOperator<PaintOperatorSession>[] {
@@ -621,7 +617,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
           return new OperatorUnavailable(rejection);
         }
 
-        s.tools.updateBrush({ [brushFieldForProperty(path.brush.size)]: size });
+        s.tools.updateBrush({ size });
       }
     }),
     documentOperator({
@@ -658,7 +654,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
     localOperator({
       ...propertyOperations.brushOpacity,
       gremlin: standardGremlinOperators['brush.setOpacity'],
-      run: (s, { opacity }) => s.tools.updateBrush({ [brushFieldForProperty(path.brush.opacity)]: opacity })
+      run: (s, { opacity }) => s.tools.updateBrush({ opacity })
     }),
     documentOperator({
       id: 'brush.usePreset',
@@ -1244,12 +1240,8 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
 
     // Pen
     localOperator({
-      id: 'pen.saveCurve',
-      label: 'Save pen pressure curve',
-      category: 'pen',
-      description: 'Saves the device’s pen pressure calibration curve.',
-      params: z.object({ curve: pressureCurveSchema }),
-      run: (s, { curve }) => s.pressureCalibration.save(curve as PressureCurve)
+      ...propertyOperations.pressureCurve,
+      run: (s, { curve }) => s.pressureCalibration.save(curve)
     }),
     localOperator({
       id: 'pen.resetCurve',

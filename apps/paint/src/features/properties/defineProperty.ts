@@ -1,5 +1,5 @@
 import type { OperationSettlement } from '@app-game/paint-core/operations/document';
-import { createMemo, type Accessor } from 'solid-js';
+import { createMemo, createSignal, type Accessor } from 'solid-js';
 import { z } from 'zod';
 import type { ConcretePropertyAddress, PropertyAddress } from './propertyAddress.mjs';
 import { formatPropertyKey } from './propertyKey';
@@ -71,7 +71,7 @@ export type PropertyDefinition<
     /** Can include same-turn writes that reactive observers do not see yet. Defaults to read availability. */
     readonly available?: (owners: Owners, target: Scope) => boolean;
   };
-  readonly ui?: Omit<PropertyUiHints, DynamicHint> & {
+  readonly ui?: Omit<PropertyUiHints, DynamicHint | 'displayScale'> & {
     readonly [Hint in DynamicHint]?: PropertyUiHints[Hint] | ((owners: Owners, target: Scope) => PropertyUiHints[Hint]);
   };
   /** Optional custom text for numeric values in display units. */
@@ -141,6 +141,20 @@ export type BoundProperty<
     readonly format: (value: number) => string;
   };
   readonly write: PropertyWriteBinding<Value, Scope, Operation> | undefined;
+  /** Starts an independent draft for a writable on-release property. Dispatch the command returned by its commit. */
+  readonly begin?: () => PropertyEdit<Value, z.input<Operation['params']>>;
+};
+
+/** A control-local, one-shot edit. The underlying property continues to report its committed value. */
+export type PropertyEdit<Value extends PropertyValue, Params> = {
+  /** Shows the draft while editing and the live value after commit or cancellation. */
+  readonly read: Accessor<Value>;
+  /** Changes the control's draft without dispatching an operation. */
+  readonly preview: (value: Value) => void;
+  /** Closes the edit and returns a single command if the draft changed. */
+  readonly commit: () => ReturnType<PropertyHandle<Value, Params>['command']>;
+  /** Discards the draft and closes the edit. */
+  readonly cancel: () => void;
 };
 
 /** What a write from outside the UI comes to after lookup and validation. */
@@ -164,15 +178,15 @@ export function bindProperty<
 } {
   const scope = { ...target };
   const path = addressForTarget(definition.address, scope);
-  const read = createMemo(() => definition.read(owners, scope));
+  const read = createMemo(() => definition.read(owners, scope), { lazy: true });
   const available = () => definition.available?.(owners, scope) ?? true;
   const ui = createMemo<PropertyUiHints | undefined>((previous) => {
     const hints = hintsOf(definition.ui, owners, scope);
     // Preserve identity when only unrelated owner state changes.
     return previous && hints && dynamicHints.every((name) => previous[name] === hints[name]) ? previous : hints;
-  });
+  }, { lazy: true });
   const binding = definition.write;
-  const displayScale = definition.ui?.displayScale ?? 1;
+  const displayScale = propertyDisplayScale(definition.ui?.format);
   const toDisplay = (value: number) => value * displayScale;
 
   function encode(value: Value) {
@@ -180,7 +194,6 @@ export function bindProperty<
   }
 
   function command(value: Value) {
-    // Even a handle whose owner was disposed keeps editing its captured target.
     if (
       !binding ||
       binding.rejects?.(value, owners, scope) !== undefined ||
@@ -216,6 +229,7 @@ export function bindProperty<
     },
     write: binding && { operation: binding.operation, params: binding.params },
     command,
+    ...(binding && definition.commit === 'on-release' && { begin: () => beginPropertyEdit(read, command) }),
     rejection,
     describe: () => liveDescriptor(definition, scope, read(), available(), ui()),
     prepareWrite(value) {
@@ -239,6 +253,42 @@ export function bindProperty<
   };
 }
 
+function beginPropertyEdit<Value extends PropertyValue, Params>(
+  read: Accessor<Value>,
+  command: PropertyHandle<Value, Params>['command']
+): PropertyEdit<Value, Params> {
+  const initial = read();
+  const [draft, setDraft] = createSignal<Value>();
+  // Solid batches signal writes, so a number entry can preview and commit before the signal flushes.
+  let pending: Value | undefined;
+  let open = true;
+
+  function cancel() {
+    open = false;
+    pending = undefined;
+    setDraft(undefined);
+  }
+
+  return {
+    read: () => {
+      const preview = draft();
+      return preview === undefined ? read() : preview;
+    },
+    preview(value) {
+      if (open) {
+        pending = value;
+        setDraft(() => value);
+      }
+    },
+    commit() {
+      const next = pending;
+      cancel();
+      return next !== undefined && !Object.is(next, initial) ? command(next) : undefined;
+    },
+    cancel
+  };
+}
+
 /** Describes a live value without allocating a handle or registering a Solid owner. */
 export function describeProperty<Scope extends PropertyScope, Owners>(
   definition: DescriptorDefinition & Pick<PropertyDefinition<PropertyAddress, Scope, z.ZodType<PropertyValue>, Owners>, 'read' | 'available' | 'ui'>,
@@ -255,14 +305,16 @@ export function describeProperty<Scope extends PropertyScope, Owners>(
 export function describePropertyFacts(
   definition: DescriptorDefinition & {
     readonly available?: unknown;
-    readonly ui?: Omit<PropertyUiHints, DynamicHint> & {
+    readonly ui?: Omit<PropertyUiHints, DynamicHint | 'displayScale'> & {
       readonly [Hint in DynamicHint]?: PropertyUiHints[Hint] | ((...owners: never[]) => PropertyUiHints[Hint]);
     };
   }
 ): PropertyFacts {
   const dynamic = dynamicHints.filter((hint) => typeof definition.ui?.[hint] === 'function');
+  const scale = propertyDisplayScale(definition.ui?.format);
   const ui = definition.ui && {
     ...Object.fromEntries(Object.entries(definition.ui).filter(([, hint]) => typeof hint !== 'function' && hint !== undefined)),
+    ...(scale !== 1 && { displayScale: scale }),
     ...(dynamic.length ? { dynamic } : {})
   };
 
@@ -276,13 +328,34 @@ export function describePropertyFacts(
 
 /** Formats a canonical numeric value using the standard presentation hint. */
 export function formatPropertyNumber(value: number, format: NonNullable<PropertyUiHints['format']>): string {
+  const display = Math.round(value * propertyDisplayScale(format));
   switch (format) {
     case 'integer':
-      return `${Math.round(value)}`;
+      return `${display}`;
     case 'percent':
-      return `${Math.round(value * 100)}%`;
+      return `${display}%`;
     case 'degrees':
-      return `${Math.round((value * 180) / Math.PI)}°`;
+      return `${display}°`;
+  }
+}
+
+/** Converts a numeric schema's explicit checks to display units. */
+export function propertyNumberBounds(schema: z.ZodNumber, format: PropertyUiHints['format']) {
+  const scale = propertyDisplayScale(format);
+  return {
+    min: schema.minValue === null ? undefined : schema.minValue * scale,
+    max: schema.maxValue === null ? undefined : schema.maxValue * scale
+  };
+}
+
+function propertyDisplayScale(format: PropertyUiHints['format']): number {
+  switch (format) {
+    case 'percent':
+      return 100;
+    case 'degrees':
+      return 180 / Math.PI;
+    default:
+      return 1;
   }
 }
 
@@ -353,6 +426,10 @@ function hintsOf<Scope extends PropertyScope, Owners>(
   }
 
   const hints: Record<string, unknown> = { ...ui };
+  const scale = propertyDisplayScale(ui.format);
+  if (scale !== 1) {
+    hints.displayScale = scale;
+  }
   for (const name of dynamicHints) {
     const hint = ui[name];
     hints[name] = typeof hint === 'function' ? hint(owners, target) : hint;

@@ -78,6 +78,9 @@ export function patchBrushSetting(setting: BrushSetting, view: BrushSettingView,
 /** The value accepted by a property-backed brush setting, in the studio row's units. */
 export type BrushSettingValue = ReturnType<BrushSetting['read']>;
 
+/** A value validated against a studio choice row whose options are generated at runtime. */
+export type BrushSettingOption = z.output<ReturnType<typeof choiceSchema>>;
+
 function schemaOf(setting: BrushSetting): z.ZodType<BrushSettingValue> {
   switch (setting.kind) {
     case 'number':
@@ -85,8 +88,12 @@ function schemaOf(setting: BrushSetting): z.ZodType<BrushSettingValue> {
     case 'toggle':
       return z.boolean();
     case 'choice':
-      return z.enum(setting.options.map((option) => option.value));
+      return choiceSchema(setting);
   }
+}
+
+function choiceSchema(setting: Extract<BrushSetting, { kind: 'choice' }>) {
+  return z.enum(setting.options.map((option) => option.value)).brand<'BrushSettingOption'>();
 }
 
 const byId = new Map(propertyBrushSettings.map((row) => [row.setting.id, row]));

@@ -1,7 +1,7 @@
 import type { z } from 'zod';
 import type { BrushSetting } from '../brush-editor';
 import type { propertyOperations } from './propertyOperations';
-import { propertyBrushSetting } from './brushSettingRules';
+import { propertyBrushSetting, type BrushSettingOption } from './brushSettingRules';
 import type { BoundProperty, PropertyOperation, PropertyScope, PropertyValue } from './defineProperty';
 import { layerPropertyDefinitions } from './layerProperties';
 import type { ConcretePropertyAddress, LayerPropertyField } from './propertyAddress.mjs';
@@ -23,6 +23,15 @@ export type BoundPropertyPath<Path extends PropertyPath<PropertyValue>> =
       & { readonly path: Path }
     : never;
 
+/** A studio row's path, with the accepted value inferred from the row's kind and options. */
+export type BrushSettingPath<Setting extends BrushSetting> = Setting extends BrushSetting
+  ? PropertyPath<BrushSettingPathValue<Setting>, typeof propertyOperations.brushSetting, { kind: 'brush-setting'; settingId: Setting['id'] }>
+  : never;
+
+type BrushSettingPathValue<Setting extends BrushSetting> = Setting extends { kind: 'choice'; options: readonly { value: infer Option extends string }[] }
+  ? string extends Option ? BrushSettingOption : Option
+  : ReturnType<Setting['read']>;
+
 /**
  * Identifies properties for controls and data projections such as `{ path: path.layer(id).opacity, widget, look }`.
  * Pass a path to the session's `properties.bind` to read it reactively or build a command for the operator registry.
@@ -31,15 +40,20 @@ export const path = {
   brush: {
     size: scalar(paintPropertyDefinitions.brushSize),
     opacity: scalar(paintPropertyDefinitions.brushOpacity),
-    /** Size and Opacity have scalar paths. Use a registered studio row for every other setting. */
-    setting<Setting extends BrushSetting>(setting: Setting) {
+    /**
+     * Use a registered studio row. Size and Opacity use their scalar paths. Choice rows with
+     * runtime options accept values parsed by the binding's schema.
+     */
+    setting<const Setting extends BrushSetting>(setting: Setting): BrushSettingPath<Setting> {
+      if (setting.id === 'size' || setting.id === 'opacity') {
+        throw new Error(`Use path.brush.${setting.id} for the "${setting.label}" setting.`);
+      }
+
       if (propertyBrushSetting(setting.id)?.setting.kind !== setting.kind) {
         throw new Error(`Unknown brush setting "${setting.id}".`);
       }
 
-      return typedPath<ReturnType<Setting['read']>, typeof propertyOperations.brushSetting>()({
-        kind: 'brush-setting', settingId: setting.id
-      });
+      return { kind: 'brush-setting', settingId: setting.id } as BrushSettingPath<Setting>;
     }
   },
   color: {
@@ -53,6 +67,7 @@ export const path = {
     fullscreen: scalar(paintPropertyDefinitions.viewFullscreen)
   },
   symmetry: { mode: scalar(paintPropertyDefinitions.symmetryMode) },
+  pen: { pressureCurve: scalar(paintPropertyDefinitions.pressureCurve) },
   /** Captures the layer ID so a change in selection cannot retarget an open control. */
   layer(layerId: string) {
     const { name, visible, opacity, blend, alphaLock, clipping } = layerPropertyDefinitions;

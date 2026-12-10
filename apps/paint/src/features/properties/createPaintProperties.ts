@@ -1,4 +1,5 @@
-import { createEffect, createMemo, createRoot, getOwner, onCleanup, runWithOwner } from 'solid-js';
+import { getOwner, runWithOwner } from 'solid-js';
+import type { BrushSetting } from '../brush-editor';
 import { brushSettingDefinition, brushSettingDefinitions } from './brushSettingProperties';
 import {
   bindProperty, describeProperty, describePropertyFacts, identifyProperty,
@@ -8,16 +9,23 @@ import {
 import { createLayerProperties, layerPropertyDefinitions, type LayerPropertyOwners } from './layerProperties';
 import type { ConcretePropertyAddress, LayerPropertyField } from './propertyAddress.mjs';
 import { formatPropertyKey, parsePropertyKey } from './propertyKey';
-import type { BoundPropertyPath, PropertyPath } from './propertyPath';
+import { path, type BoundPropertyPath, type BrushSettingPath, type PropertyPath } from './propertyPath';
 import { paintPropertyDefinitions, paintPropertyScope, type PaintPropertyOwners } from './scalarProperties';
 
 /** Filters live descriptors by exact legacy keys, a layer ID, or both. */
 export type PaintPropertyFilter = { readonly keys?: readonly string[]; readonly layerId?: string };
 
-/** Creates the registry under the session's Solid owner and releases live bindings when their layers leave. */
+/** The binding for a studio row. Narrow `kind` before using the property's typed read or command. */
+export type BoundBrushSetting<Setting extends BrushSetting = BrushSetting> = Setting extends BrushSetting
+  ? { readonly kind: Setting['kind']; readonly property: BoundPropertyPath<BrushSettingPath<Setting>> }
+  : never;
+
+/** Creates the session property registry. Layer handles belong to the owner that binds them. */
 export function createPaintProperties(owners: PaintPropertyOwners, layers: LayerPropertyOwners) {
-  const { brushSize, brushOpacity, colorValue, colorBackground, viewZoom, viewAngle, viewMirrored, viewFullscreen, symmetryMode } =
-    paintPropertyDefinitions;
+  const {
+    brushSize, brushOpacity, colorValue, colorBackground, viewZoom, viewAngle, viewMirrored, viewFullscreen,
+    symmetryMode, pressureCurve
+  } = paintPropertyDefinitions;
   const handles = {
     [brushSize.address.key]: bindProperty(brushSize, owners, paintPropertyScope),
     [brushOpacity.address.key]: bindProperty(brushOpacity, owners, paintPropertyScope),
@@ -27,28 +35,24 @@ export function createPaintProperties(owners: PaintPropertyOwners, layers: Layer
     [viewAngle.address.key]: bindProperty(viewAngle, owners, paintPropertyScope),
     [viewMirrored.address.key]: bindProperty(viewMirrored, owners, paintPropertyScope),
     [viewFullscreen.address.key]: bindProperty(viewFullscreen, owners, paintPropertyScope),
-    [symmetryMode.address.key]: bindProperty(symmetryMode, owners, paintPropertyScope)
+    [symmetryMode.address.key]: bindProperty(symmetryMode, owners, paintPropertyScope),
+    [pressureCurve.address.key]: bindProperty(pressureCurve, owners, paintPropertyScope)
   };
   const byKey = new Map(Object.entries(handles));
   const brushSetting = createBrushSettingLookup(owners);
-  const bindLayer = createLayerProperties(layers).layer;
-  const { lookup: liveLayer, ids: liveLayerIds } = createLiveLayerLookup(layers, bindLayer);
-  const hasLayer = (id: string) => liveLayerIds().has(id);
-  const layer = (id: string) => liveLayer(id) ?? bindLayer(id);
+  const { layer } = createLayerProperties(layers);
+  const hasLayer = (id: string) => layers.state().nodes.some((node) => node.id === id);
 
   return {
     /**
      * Resolves a typed path to its schema, live read, UI hints, policies and write binding. Layer paths capture
      * the original ID even if the layer disappears. Dispatch `command(value)` through the operator registry.
      */
-    bind<Path extends PropertyPath<PropertyValue>>(path: Path): BoundPropertyPath<Path> {
-      const handle = path.kind === 'layer' ? layer(path.layerId)[path.field] : find(path);
-      if (!handle) {
-        throw new Error(`Unknown property "${formatPropertyKey(path)}".`);
-      }
-
-      // The path builder derives the value and operation type from the same definition used by each lookup.
-      return handle as unknown as BoundPropertyPath<Path>;
+    bind,
+    /** Binds a studio row so a list can switch on its kind and retain the corresponding value type. */
+    bindBrushSetting<const Setting extends BrushSetting>(setting: Setting): BoundBrushSetting<Setting> {
+      const property = bind(path.brush.setting(setting));
+      return { kind: setting.kind, property } as BoundBrushSetting<Setting>;
     },
     /** Compatibility lookup for scalar controls still using legacy keys. */
     get<Key extends keyof typeof handles>(key: Key) {
@@ -56,10 +60,11 @@ export function createPaintProperties(owners: PaintPropertyOwners, layers: Layer
     },
     /** Shares handles for a registered setting, binding each one on first use. */
     brushSetting,
-    /** Shares handles for live layers. Missing layers have uncached handles with neutral reads. */
+    /** Captures a layer ID under the caller's owner. Reads recover when a missing layer is restored. */
     layer,
     /**
-     * With no filter, returns the session values, brush settings, and layer templates in definition order.
+     * With no filter, returns session values, brush settings, and layer templates in definition order.
+     * A live layer with ID `id` takes the templates' place, matching the legacy key lookup.
      * Keys alone are deduplicated in request order. With a layer ID, exact keys filter that layer in field order.
      */
     describe({ keys, layerId }: PaintPropertyFilter = {}): (PropertyDescriptor | PropertyFacts)[] {
@@ -76,7 +81,9 @@ export function createPaintProperties(owners: PaintPropertyOwners, layers: Layer
         return [
           ...Object.values(handles).map((handle) => handle.describe()),
           ...brushSettingDefinitions.map((definition) => describeProperty(definition, owners, paintPropertyScope)),
-          ...Object.values(layerPropertyDefinitions).map(describePropertyFacts)
+          ...(hasLayer('id')
+            ? layerFields.map((field) => describeLayerField('id', field))
+            : Object.values(layerPropertyDefinitions).map(describePropertyFacts))
         ];
       }
 
@@ -86,13 +93,27 @@ export function createPaintProperties(owners: PaintPropertyOwners, layers: Layer
         return descriptor ? [descriptor] : [];
       });
     },
-    /** Validates a wire value and prepares the same operation a bound property would send. */
+    /**
+     * Validates a wire value and prepares its operation. A structured layer ID stays concrete even if
+     * the layer is absent. With no live layer named `id`, a legacy `layer[id].*` key resolves to a
+     * template and is refused as invalid parameters before dispatch.
+     */
     prepareWrite(addressOrKey: ConcretePropertyAddress | string, value: unknown): PropertyWrite {
       return prepareWireWrite(addressOrKey, value).intent;
     },
-    /** Prepares an external write and returns the addressed property's wire identity if it is known. */
+    /** Prepares an external write with the same address rules as `prepareWrite` and returns its known identity. */
     prepareWireWrite
   };
+
+  function bind<Path extends PropertyPath<PropertyValue>>(address: Path): BoundPropertyPath<Path> {
+    const handle = find(address);
+    if (!handle) {
+      throw new Error(`Unknown property "${formatPropertyKey(address)}".`);
+    }
+
+    // The path builder derives the value and operation type from the same definition used by each lookup.
+    return handle as unknown as BoundPropertyPath<Path>;
+  }
 
   function prepareWireWrite(
     addressOrKey: ConcretePropertyAddress | string,
@@ -151,7 +172,7 @@ export function createPaintProperties(owners: PaintPropertyOwners, layers: Layer
       case 'brush-setting':
         return brushSetting(address.settingId);
       case 'layer':
-        return liveLayer(address.layerId)?.[address.field];
+        return layer(address.layerId)[address.field];
     }
   }
 }
@@ -174,45 +195,6 @@ function prepareMissingLayerWrite(layerId: string, field: LayerPropertyField, va
 
   // Schema and encoder are from the same field. Only the gate and worker can settle this target.
   return { status: 'dispatch', id: write.operation.id, params: write.params({ kind: 'layerId', layerId }, parsed.data as never) };
-}
-
-function createLiveLayerLookup(layers: LayerPropertyOwners, bindLayer: ReturnType<typeof createLayerProperties>['layer']) {
-  const owner = getOwner();
-  const ids = createMemo<ReadonlySet<string>>((previous) => {
-    const { nodes } = layers.state();
-    if (previous?.size === nodes.length && nodes.every(({ id }) => previous.has(id))) {
-      return previous;
-    }
-
-    return new Set(nodes.map(({ id }) => id));
-  });
-  const bound = new Map<string, { handles: ReturnType<typeof bindLayer>; dispose: () => void }>();
-  createEffect(ids, (present) => {
-    for (const [id, entry] of bound) {
-      if (!present.has(id)) {
-        entry.dispose();
-        bound.delete(id);
-      }
-    }
-  });
-  onCleanup(() => bound.clear());
-
-  /** Bind a live layer's fields lazily under its own root, even from ownerless callers. */
-  function lookup(layerId: string) {
-    if (!ids().has(layerId)) {
-      return undefined;
-    }
-
-    let entry = bound.get(layerId);
-    if (!entry) {
-      entry = runWithOwner(owner, () => createRoot((dispose) => ({ handles: bindLayer(layerId), dispose })));
-      bound.set(layerId, entry);
-    }
-
-    return entry.handles;
-  }
-
-  return { lookup, ids };
 }
 
 const layerFields = Object.keys(layerPropertyDefinitions) as LayerPropertyField[];

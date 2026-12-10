@@ -1,12 +1,13 @@
 import type { Brush } from '@app-game/paint-core/brush';
 import type { Camera } from '@app-game/paint-core/camera';
+import { identityPressureCurve, type PressureCurve } from '@app-game/paint-core/pressureCurve';
 import type { PaintSymmetry } from '@app-game/paint-core/symmetry';
 import { z } from 'zod';
 import { maxBrushSize } from '../brush-library';
 import { brushSizeRejection, propertyOperations } from './propertyOperations';
 import type { createSymmetry } from '../symmetry';
 import type { BrushSettingsOwner } from './brushSettingRules';
-import type { PropertyDefinition, PropertyOperation, PropertyValue } from './defineProperty';
+import { propertyNumberBounds, type PropertyDefinition, type PropertyOperation, type PropertyValue } from './defineProperty';
 
 /** Existing session capabilities used by the scalar properties. */
 export type PaintPropertyOwners = {
@@ -18,6 +19,8 @@ export type PaintPropertyOwners = {
   fullscreen: { isActive: () => boolean };
   /** The session's one brush settings editor, which the `brush.setting[<id>]` properties read and edit. */
   brushSettings: BrushSettingsOwner;
+  /** Device calibration, when supplied by the host. An uncalibrated pen uses the identity curve. */
+  pressureCalibration?: { calibration: () => { curve: PressureCurve } | undefined };
 };
 
 /** Target shared by the session property handles and their operators. */
@@ -38,6 +41,9 @@ const zoomSchema = z.number().positive();
 const angleSchema = z.number();
 const mirroredSchema = z.boolean();
 const fullscreenSchema = z.boolean();
+const pressureCurveValueSchema: z.ZodType<PressureCurve> = propertyOperations.pressureCurve.params.shape.curve;
+const opacityFormat = 'percent';
+const opacityBounds = propertyNumberBounds(opacitySchema, opacityFormat);
 
 /** Symmetry modes accepted by Paint's document feature and setter operator. */
 export const symmetryModeSchema = propertyOperations.symmetryMode.params.shape.mode;
@@ -60,7 +66,7 @@ export const paintPropertyDefinitions = {
       label: 'Size',
       short: 'Sz',
       unit: 'px',
-      min: 1,
+      min: sizeSchema.minValue!,
       max: (s) => maxBrushSize(s.tools.brush()),
       curve: 'log',
       format: 'integer'
@@ -77,7 +83,13 @@ export const paintPropertyDefinitions = {
     persistence: 'brush-tools',
     undo: 'none',
     commit: 'live',
-    ui: { label: 'Opacity', short: 'Op', unit: '%', min: 1, max: 100, format: 'percent', displayScale: 100 }
+    ui: {
+      label: 'Opacity', short: 'Op', unit: '%',
+      // Keep the slider's 1% floor. The operator also accepts zero from callers such as MCP.
+      min: Math.max(1, opacityBounds.min!),
+      max: opacityBounds.max!,
+      format: opacityFormat
+    }
   } satisfies PaintPropertyDefinition<'brush.opacity', typeof opacitySchema, typeof propertyOperations.brushOpacity>,
   colorValue: {
     address: { kind: 'scalar', key: 'color.value' },
@@ -107,7 +119,7 @@ export const paintPropertyDefinitions = {
     persistence: 'document',
     undo: 'none',
     commit: 'live',
-    ui: { label: 'Zoom', unit: '%', format: 'percent', displayScale: 100 }
+    ui: { label: 'Zoom', unit: '%', format: 'percent' }
   } satisfies PaintPropertyDefinition<'view.zoom', typeof zoomSchema>,
   viewAngle: {
     address: { kind: 'scalar', key: 'view.angle' },
@@ -116,7 +128,7 @@ export const paintPropertyDefinitions = {
     persistence: 'document',
     undo: 'none',
     commit: 'live',
-    ui: { label: 'Rotation', unit: '°', format: 'degrees', displayScale: 180 / Math.PI }
+    ui: { label: 'Rotation', unit: '°', format: 'degrees' }
   } satisfies PaintPropertyDefinition<'view.angle', typeof angleSchema>,
   viewMirrored: {
     address: { kind: 'scalar', key: 'view.mirrored' },
@@ -150,5 +162,16 @@ export const paintPropertyDefinitions = {
     undo: 'none',
     commit: 'live',
     ui: { label: 'Symmetry' }
-  } satisfies PaintPropertyDefinition<'symmetry.mode', typeof symmetryModeSchema, typeof propertyOperations.symmetryMode>
+  } satisfies PaintPropertyDefinition<'symmetry.mode', typeof symmetryModeSchema, typeof propertyOperations.symmetryMode>,
+  pressureCurve: {
+    address: { kind: 'scalar', key: 'pen.pressureCurve' },
+    schema: pressureCurveValueSchema,
+    available: (s) => s.pressureCalibration !== undefined,
+    read: (s) => s.pressureCalibration?.calibration()?.curve ?? identityPressureCurve,
+    write: { operation: propertyOperations.pressureCurve, params: (_target, { points }) => ({ curve: { points: [...points] } }) },
+    persistence: 'device',
+    undo: 'none',
+    commit: 'live',
+    ui: { label: 'Pen pressure' }
+  } satisfies PaintPropertyDefinition<'pen.pressureCurve', typeof pressureCurveValueSchema, typeof propertyOperations.pressureCurve>
 };
