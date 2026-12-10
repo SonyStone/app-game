@@ -1,9 +1,13 @@
 import { z } from 'zod';
 import { defineOperator, describeOperator, type AnyOperator } from '../../features/operators';
+import type { CatalogTarget } from './PartsTray';
 import type { WorkspaceControls, WorkspaceId } from './workspaces';
 
 /** Workspace identifier schema matching `workspaceList`. */
 export const workspaceIdSchema = z.enum(['photoshop', 'procreate', 'custom']);
+
+/** Catalog section schema matching `CatalogTarget`. */
+export const catalogTargetSchema = z.enum(['interface', 'parts']);
 
 /** Host callbacks supplied by `LegoStudio` (or a test/catalogue host) for LEGO-only operators. */
 export type LegoHostActions = {
@@ -11,7 +15,9 @@ export type LegoHostActions = {
   openPen: (measure: boolean) => void;
   openAbr?: () => void;
   openOptions: () => void;
+  openCatalog: (target: CatalogTarget) => void;
   editLayout: () => void;
+  exitEdit: () => void;
   setCell: (cell: number) => void;
   workspaces?: Pick<WorkspaceControls, 'switchTo'>;
 };
@@ -48,12 +54,27 @@ function defineLegoOperators<Context>(actions: () => LegoHostActions): readonly 
       description: 'Opens the Parts and Options dialog on the Interface section.',
       run: () => actions().openOptions()
     }),
+    defineOperator<Context, z.ZodOptional<z.ZodObject<{ target: z.ZodOptional<typeof catalogTargetSchema> }>>>({
+      id: 'studio.openCatalog',
+      label: 'Parts and Options',
+      category: 'studio',
+      description: 'Opens the Parts and Options dialog on the requested section (defaults to parts).',
+      params: z.object({ target: catalogTargetSchema.optional() }).optional(),
+      run: (_ctx, params) => actions().openCatalog(params?.target ?? 'parts')
+    }),
     defineOperator<Context>({
       id: 'studio.editLayout',
       label: 'Edit layout',
       category: 'studio',
       description: 'Enters LEGO board layout edit mode.',
       run: () => actions().editLayout()
+    }),
+    defineOperator<Context>({
+      id: 'studio.exitEdit',
+      label: 'Done editing layout',
+      category: 'studio',
+      description: 'Exits LEGO board layout edit mode.',
+      run: () => actions().exitEdit()
     }),
     defineOperator<Context, z.ZodOptional<z.ZodObject<{ measure: z.ZodOptional<z.ZodBoolean> }>>>({
       id: 'studio.openPen',

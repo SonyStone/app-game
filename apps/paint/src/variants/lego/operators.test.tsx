@@ -380,7 +380,9 @@ it('maps every LEGO action/layer part kind and every Paint shortcut to registere
         openPen: () => {},
         openAbr: () => {},
         openOptions: () => {},
+        openCatalog: () => {},
         editLayout: () => {},
+        exitEdit: () => {},
         setCell: () => {}
       })
     );
