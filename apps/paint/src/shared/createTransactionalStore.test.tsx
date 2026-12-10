@@ -196,6 +196,33 @@ describe('createTransactionalStore', () => {
     expect(peekEffectRuns).toBe(1);
   });
 
+  it('read subscribes inside tracking scopes and reads staged writes elsewhere', () => {
+    const store = createRoot((dispose) => {
+      disposers.push(dispose);
+      return createTransactionalStore({ count: 0 });
+    });
+    const seen: number[] = [];
+    createRoot((dispose) => {
+      disposers.push(dispose);
+      createEffect(
+        () => store.read((s) => s.count),
+        (count) => {
+          seen.push(count);
+        }
+      );
+    });
+    flush();
+
+    store.transact((draft) => {
+      draft.count = 5;
+    });
+    expect(store.read((s) => s.count)).toBe(5);
+    expect(seen).toEqual([0]);
+
+    flush();
+    expect(seen).toEqual([0, 5]);
+  });
+
   it('batches multiple same-turn transacts into a single effect run on the microtask flush without forcing flush', async () => {
     const observed: number[] = [];
     const store = createRoot((dispose) => {

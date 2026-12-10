@@ -1,4 +1,4 @@
-import { createSignal, getObserver } from 'solid-js';
+import { createSignal } from 'solid-js';
 import { createTransactionalStore } from '../../shared/createTransactionalStore';
 import { jsonSetting, settingsKeys, settingsStore, textSetting } from '../../shared/settings/settingsStore';
 
@@ -22,7 +22,7 @@ export function createDeveloperSettings() {
     new URL(location.href).searchParams.has('performance')
   );
   const readLatency = <K extends keyof PenLatency>(key: K) =>
-    getObserver() ? latency.state[key] : latency.peek((s) => s[key]);
+    latency.read((s) => s[key]);
   /** Changes pen latency switches and remembers them. */
   const rememberLatency = (patch: Partial<PenLatency>) => {
     latency.transact((draft) => {
