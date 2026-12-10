@@ -9,4 +9,4 @@ export * from './propertyKey';
 export * from './propertyPath';
 export * from './scalarProperties';
 export { brushSettingAvailable, patchBrushSetting, propertyBrushSetting } from './brushSettingRules';
-export { brushSizeRejection, propertyOperations } from './propertyOperations';
+export { brushSizeRejection, pressureCurveSchema, propertyOperations } from './propertyOperations';
