@@ -826,8 +826,8 @@ function movePartDrag(
   const moved = distance(point, current.start) >= tapDistance;
   const effects: BoardInteractionEffect[] = [];
   let closedPanel = current.closedPanel;
-  if (moved && openChain(ctx.board, ctx.openPanel).has(current.id)) {
-    const owner = findPart(ctx.board, current.id)?.panel.owner;
+  if (moved && ctx.openPanel !== undefined && openChain(current.before, ctx.openPanel).has(current.id)) {
+    const owner = findPart(current.before, current.id)?.panel.owner;
     effects.push({ type: 'open-panel', owner });
     closedPanel ??= { previous: ctx.openPanel, closedTo: owner };
   }
