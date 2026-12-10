@@ -18,9 +18,9 @@ export default async function setup() {
 }
 
 /** Starts an isolated Vite child. Readiness includes cold editor and harness initialization in Chrome. */
-export async function startBrowserServer({ preview = false } = {}) {
+export async function startBrowserServer({ preview = false, channel = 'chrome' } = {}) {
   const cache = await mkdtemp(join(process.env.PAINT_BROWSER_CACHE_PARENT || tmpdir(), 'paint-browser-vite-'));
-  const host = fork(new URL('./viteHost.mjs', import.meta.url), [cache, preview ? 'preview' : 'dev'], {
+  const host = fork(new URL('./viteHost.mjs', import.meta.url), [cache, preview ? 'preview' : 'dev', channel], {
     cwd: new URL('../../', import.meta.url),
     env: { ...process.env, NODE_ENV: preview ? 'production' : 'development' },
     detached: true, stdio: ['ignore', 2, 2, 'ipc']
