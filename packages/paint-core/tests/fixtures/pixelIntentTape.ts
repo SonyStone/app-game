@@ -4,7 +4,7 @@ import { createDocument } from '../../src/document';
 import { createIntentCapture } from '../../src/intentLog/capture';
 import { createIntentClock } from '../../src/intentLog/clock';
 import { snapshotDocument } from '../../src/storage';
-import { defaultPaintSymmetry } from '../../src/symmetry';
+import type { PaintSymmetry } from '../../src/symmetry';
 import { TILE_BYTES } from '../../src/tilePixels';
 
 /** Includes the dab and the unpainted red/green boundary in the baseline. */
@@ -68,10 +68,11 @@ export async function pixelIntentTape(version: 1 | 2 = 2) {
   await timeline.advanceTo(1000);
   capture.admit(4, { type: 'begin', brush, samples: [sample], seed: 7, lod: 0 });
   capture.dispatch(4);
+  const symmetry = { mode: 'off', x: 0, y: 0, angle: 0, segments: 6, visible: true } satisfies PaintSymmetry;
   capture.stroke(4, {
     recipeVersion: 1, target: { type: 'pixels', id: bottom }, documentRevision: document.revision,
     brush, engineId: 'round', processorId: 'none', solverId: 'round', resourceIds: [], seed: 7, clip: undefined,
-    brushLod: 0, adaptiveQuality: true, view: camera, modifiers: undefined, features: { symmetry: defaultPaintSymmetry() }
+    brushLod: 0, adaptiveQuality: true, view: camera, modifiers: undefined, features: { symmetry }
   });
   // Admit the release before the first presentation fence completes.
   await timeline.advanceTo(2000);
