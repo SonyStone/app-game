@@ -288,7 +288,10 @@ export function checkBundle(directory) {
   }
 }
 
-const forbiddenMarkers = ['__paintDebug', 'mockLayers', '__paintLegoDebug', '__paintBreadcrumbSink'];
+const forbiddenMarkers = [
+  '__paintDebug', 'mockLayers', '__paintLegoDebug', '__paintBreadcrumbSink',
+  'Paint intent recording is already active.', 'Paint replay stroke plan drift', 'Receipt hashing stopped with the runtime.'
+];
 
 /** Extracts counts only from complete TAP or Vitest summaries, leaving unknown counts unset. */
 function parseCounts({ id }, log) {
