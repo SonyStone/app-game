@@ -379,6 +379,8 @@ function createBrushEditor(brush: Accessor<Brush>, setBrush: Setter<Brush>) {
     selection: () => selection,
     currentSelection: () => selection,
     currentBrush: () => untrack(brush),
+    owner: () => ({ slot: 'brush', preset: '' }),
+    snapshot: () => ({ slots: { brush: { preset: '' }, eraser: { preset: '' } } }),
     writes: createBrushFieldWrites(),
     documentText: () => edit()?.abrDocument,
     documentEdit: () => edit(),

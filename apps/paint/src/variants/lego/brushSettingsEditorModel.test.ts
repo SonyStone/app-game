@@ -2,7 +2,7 @@
 import type { BrushAsset } from '@app-game/abr-brush/library';
 import type { AbrBrushSettings } from '@app-game/abr-paint/engine';
 import { initAbr, pixels, readLibrary } from '@app-game/abr-parser';
-import type { Brush } from '@app-game/paint-core/brush';
+import { defaultBrush, type Brush } from '@app-game/paint-core/brush';
 import 'fake-indexeddb/auto';
 import { err, ok, type Result } from 'neverthrow';
 import { Blob } from 'node:buffer';
@@ -12,7 +12,7 @@ import { resolve } from 'node:path';
 import { createRoot, flush } from 'solid-js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { brushFieldPaths, createBrushSettingsEditor, createBrushTools, type BrushEdit } from '../../features/brush';
-import { getBrushSetting } from '../../features/brush-editor';
+import { brushView, getBrushSetting } from '../../features/brush-editor';
 import { createBrushLibrary, createBrushStorage, loadAbrConversion } from '../../features/brush-library';
 import {
   createOperatorDispatcher,
@@ -568,6 +568,61 @@ it('reopens an ABR edit of a round preset with the brush as last published', asy
   expect(reopened.tools.brush()).toMatchObject({ size: 120, flow: 0.43, engine: { id: 'abr' } });
 });
 
+it('keeps a stored document edit, field by field, when the studio edits the brush while the page loads', async () => {
+  const s = await start();
+  expect(await change(s, 'abr-scattering-scatter', 160)).toMatchObject({ value: 'published' });
+  const reopened = await reload(s, (booting) => void change(booting, 'flow', 20));
+  expect(drawn(reopened).scattering.scatter).toBe(160);
+  expect(reopened.tools.brush().flow).toBeCloseTo(0.2);
+});
+
+it('merges a preset no tool uses field by field with what the board wrote to it while the page loaded', async () => {
+  const s = await start(false);
+  await change(s, 'flow', 17);
+  s.tools.selectPreset(ribbon, 'brush');
+  const reopened = await reload(s, (booting) => booting.tools.updateBrush({ opacity: 0.27 }));
+  expect(reopened.tools.preset()).toBe(ribbon);
+  reopened.tools.selectPreset(softRound, 'brush');
+  flush();
+  expect(reopened.tools.brush()).toMatchObject({ opacity: 0.27, flow: 0.17 });
+});
+
+it('keeps the commands made while the page loads, the values they keep included', async () => {
+  const s = await start(false);
+  await change(s, 'flow', 17);
+  s.tools.chooseTool('eraser');
+  s.tools.updateBrush({ size: 81 });
+  let reopened = await reload(s, (booting) => booting.tools.selectPreset(softRound, 'brush'));
+  expect(reopened.tools.tool()).toBe('brush');
+  expect(reopened.tools.eraser().size).toBe(81);
+
+  reopened = await reload(reopened, (booting) => {
+    booting.tools.resetPreset(softRound);
+    booting.tools.chooseTool('eraser');
+    booting.tools.updateBrush({ size: 53 });
+  });
+  expect(reopened.tools.brush().flow).toBe(reopened.library.find(softRound)!.settings.flow);
+  expect(reopened.tools.eraser().size).toBe(53);
+});
+
+it('lets a document accepted whole overtake the fields it changes in a held edit, and publishes the others', async () => {
+  const s = await start();
+  const upload = hold(s);
+  const flowed = change(s, 'flow', 43);
+  const scattered = change(s, 'abr-scattering-scatter', 120);
+  await upload.started;
+  (await prepareAccept(s, 180))();
+  flush();
+  expect([row(s, 'flow'), row(s, 'abr-scattering-scatter')]).toEqual([43, 180]);
+
+  upload.ok();
+  expect(await flowed).toMatchObject({ value: 'superseded' });
+  expect(await scattered).toMatchObject({ value: 'published' });
+  flush();
+  expect(drawn(s).scattering.scatter).toBe(180);
+  expect(s.tools.brush().flow).toBeCloseTo(0.43);
+});
+
 it('lists the same brush fields the model writes out', () => {
   expect([...brushFieldPaths].sort()).toEqual([...modelFields].sort());
 });
@@ -622,75 +677,105 @@ function scatterOf(brush: Brush) {
   return brush.engine?.id === 'abr' ? (brush.engine.settings as AbrBrushSettings).values.scattering.scatter : undefined;
 }
 
+const eraserPreset = 'builtin:eraser';
+
+/** The owner of the tools' own fields among the reference's stamps. */
+const toolsOwner = '';
+
 /**
- * The reference the editor is checked against, written independently of it: a plain last-writer-wins map. Every write,
- * the board's or an edit's, takes the next stamp; a field's latest write is the one with its highest stamp. Paint's
- * fields are plain values and the ABR scatter one more field (`scatter`) only edits write. The pending edits of a
- * selection are one map from field to the value, stamp and edit of its write; the latest edit publishes each pending
- * field still its field's latest write. A failed edit takes away the pending fields it wrote itself; the rest are
- * published again by a retry of their own, which owns them all. A selection is a preset and a generation, which every
- * choice of a preset, reset and reload starts anew.
+ * A field of the reference: one of Paint's, the ABR scatter of a preset's accepted document, or one of the tools' own:
+ * the active tool and the brush tool's preset (`active`).
  */
-function createReference(brush: Brush) {
+type ReferenceField = ModelField | 'scatter' | 'tool' | 'active';
+
+/**
+ * The tools of one page as the reference holds them, apart from the tools themselves. Each preset has its own brush,
+ * the saved one until written, which the brush tool paints with while it uses the preset (`active`); the eraser erases
+ * with that brush at its own size (`eraserSize`, the eraser preset's field); each preset has the scatter of its
+ * accepted document, absent for a round or ribbon document. `stamps` holds each field's latest write by owner: a
+ * preset, or {@link toolsOwner}.
+ */
+type ReferencePage = {
+  tool: 'brush' | 'eraser';
+  active: string;
+  values: Map<string, Brush>;
+  eraserSize: number;
+  accepted: Map<string, number | undefined>;
+  stamps: Map<string, Map<ReferenceField, number>>;
+};
+
+/**
+ * The reference the tools and the editor are checked against, written independently of them: a plain last-writer-wins
+ * map. Every write, the board's, an edit's or a command's, takes the next stamp for each field it names under the field's
+ * owner: the size of the eraser, which erases with the brush, is the eraser preset's; every other field is the preset's
+ * the brush tool uses. A command writes every field it assigns, kept values included: choosing a preset writes the tool
+ * and the brush tool's preset; resetting a preset writes all of its fields.
+ *
+ * The pending edits of a selection are one map from owner and field to the value, stamp and edit of its write; the
+ * latest edit publishes each pending field still its field's latest write into its owner. A failed edit takes away the
+ * pending fields it wrote itself; the rest are published again by a retry of their own, which owns them all. A selection
+ * is a preset and a generation, which every choice of a preset, reset and reload starts anew.
+ *
+ * A reload merges the stored page with the page the user wrote while it loaded, field by field: each field the boot page
+ * wrote keeps its value there, every other takes the stored one, an inactive preset's fields included.
+ */
+function createReference(saved: (id: string) => Brush, page: ReferencePage) {
   let stamp = 0;
-  /** The stamp of each field's latest write, by preset. */
-  const latest = new Map<string, Map<ReferenceField, number>>();
-  const reference = {
-    preset: softRound,
+  const reference: Reference = {
+    page,
     generation: 0,
-    brush: structuredClone(brush),
-    accepted: scatterOf(brush),
-    pending: undefined as
-      { generation: number; fields: Map<ReferenceField, PendingWrite>; latest: ReferenceEdit } | undefined,
-    checkpoint: undefined as { generation: number; brush: Brush; accepted: number | undefined } | undefined,
+    pending: undefined,
+    checkpoint: undefined,
     /** Publishes in which a later write took a pending field: the edit's late result was rejected for it. */
     rejected: 0,
+    /** The brush the tools draw with now. */
+    brush(): Brush {
+      return shown(reference.page);
+    },
+    /** The scatter of the active preset's accepted document. */
+    accepted(): number | undefined {
+      return reference.page.accepted.get(reference.page.active);
+    },
     /** Whether `write` is still its field's latest write. */
-    holds(field: ReferenceField, write: PendingWrite) {
-      return latest.get(this.preset)?.get(field) === write.stamp;
+    holds(write: PendingWrite): boolean {
+      return stampOf(reference.page, write.owner, write.field) === write.stamp;
     },
-    /** Takes the next stamp for a write of `fields`. */
-    write(fields: readonly ReferenceField[]) {
-      stamp++;
-      const preset = latest.get(this.preset) ?? new Map<ReferenceField, number>();
-      latest.set(this.preset, preset);
-      for (const field of fields) {
-        preset.set(field, stamp);
-      }
-
-      return stamp;
-    },
-    /** What the studio should show: the brush with the pending fields that are still their field's latest write. */
-    echo() {
-      const shown = structuredClone(this.brush);
-      let scatter = this.accepted;
-      for (const [field, write] of this.current()?.fields ?? []) {
-        if (!this.holds(field, write)) {
+    /** What the studio should show: the brush with the pending fields still their field's latest write and owned as now. */
+    echo(): { brush: Brush; scatter: number | undefined } {
+      const page = reference.page;
+      const brush = shown(page);
+      let scatter = reference.accepted();
+      for (const write of reference.current()?.fields.values() ?? []) {
+        if (!reference.holds(write) || write.owner !== ownerOf(page, write.field)) {
           continue;
         }
 
-        if (field === 'scatter') {
+        if (write.field === 'scatter') {
           scatter = write.value as number;
         } else {
-          put(shown, field, write.value);
+          put(brush, write.field as ModelField, write.value);
         }
       }
 
-      return { brush: shown, scatter };
+      return { brush, scatter };
     },
-    current() {
-      return this.pending?.generation === this.generation ? this.pending : undefined;
+    current(): ReferencePending | undefined {
+      return reference.pending?.generation === reference.generation ? reference.pending : undefined;
     },
     /** A write by the board: the fields it changes, and the scalar fields it names, are written now. */
-    board(patch: Partial<Brush>) {
-      const after = { ...this.brush, ...structuredClone(patch) };
+    board(patch: Partial<Brush>, target = reference.page): void {
+      const before = shown(target);
+      const after = { ...before, ...structuredClone(patch) };
       const named = scalarFields.filter((field) => field in patch);
-      this.write([...new Set([...differing(this.brush, after), ...named])]);
-      this.brush = after;
+      write(
+        target,
+        [...new Set([...differing(before, after), ...named])].map((field) => [field, read(after, field)] as const)
+      );
     },
     /** An edit setting the echo's field to `value` (`scatter` the ABR group's). */
-    edit(field: EditedField, value: number, edit: ReferenceEdit) {
-      const before = this.echo();
+    edit(field: EditedField, value: number, edit: ReferenceEdit): void {
+      const page = reference.page;
+      const before = reference.echo();
       const after = structuredClone(before.brush);
       if (field === 'flow') {
         after.flow = value / 100;
@@ -701,110 +786,265 @@ function createReference(brush: Brush) {
       }
 
       const written: ReferenceField[] = field === 'scatter' ? ['scatter'] : differing(before.brush, after);
-      const at = this.write(written);
-      const fields = new Map(this.current()?.fields);
+      const fields = new Map(reference.current()?.fields);
+      stamp++;
       for (const name of written) {
-        fields.set(name, { value: name === 'scatter' ? value : read(after, name), stamp: at, edit });
+        const owner = ownerOf(page, name);
+        stampsOf(page, owner).set(name, stamp);
+        const pending = { field: name, owner, value: name === 'scatter' ? value : read(after, name as ModelField) };
+        fields.set(owner + '\n' + name, { ...pending, stamp, edit });
       }
 
-      this.pending = { generation: this.generation, fields, latest: edit };
+      reference.pending = { generation: reference.generation, fields, latest: edit, reaccepted: false };
     },
-    /** Publishes the current pending edits: last writer wins per field. */
-    publish() {
-      const pending = this.current()!;
-      const after = structuredClone(this.brush);
-      let scatter = this.accepted;
-      for (const [field, write] of pending.fields) {
-        if (!this.holds(field, write)) {
-          this.rejected++;
-        } else if (field === 'scatter') {
-          scatter = write.value as number;
+    /** Publishes the current pending edits: last writer wins per field, each into its owner. */
+    publish(): void {
+      const pending = reference.current()!;
+      for (const write of pending.fields.values()) {
+        if (reference.holds(write)) {
+          setValue(reference.page, write.owner, write.field, write.value);
         } else {
-          put(after, field, write.value);
+          reference.rejected++;
         }
       }
 
-      this.brush = after;
-      this.accepted = scatter;
-      this.pending = undefined;
+      reference.pending = undefined;
     },
     /**
      * The current edit failed: the pending fields it wrote are dropped. Returns the retry that publishes the rest, which
      * owns every field left, or `undefined` when none is left.
      */
     fail(): ReferenceEdit | undefined {
-      const pending = this.current()!;
+      const pending = reference.current()!;
       const rest = [...pending.fields].filter(([, write]) => write.edit !== pending.latest);
       if (!rest.length) {
-        this.pending = undefined;
+        reference.pending = undefined;
         return undefined;
       }
 
       const retry: ReferenceEdit = { label: `retry of ${pending.latest.label}`, retry: true };
-      this.pending = {
-        generation: this.generation,
-        fields: new Map(rest.map(([field, write]) => [field, { ...write, edit: retry }])),
-        latest: retry
+      reference.pending = {
+        generation: reference.generation,
+        fields: new Map(rest.map(([key, write]) => [key, { ...write, edit: retry }])),
+        latest: retry,
+        reaccepted: false
       };
       return retry;
     },
-    /**
-     * A new selection of `preset` with `brush`, the tools' business: another preset chosen, the preset reset, or the
-     * page reloaded (`forget`, which starts every field's history anew). Pending edits of the selection before never
-     * publish.
-     */
-    select(preset: string, brush: Brush, forget = false) {
-      this.preset = preset;
-      this.generation++;
-      this.brush = structuredClone(brush);
-      this.accepted = scatterOf(brush);
-      if (forget) {
-        latest.clear();
+    /** Chooses `preset` for the brush tool and activates it: a new selection, writing the tool and the preset. */
+    select(preset: string, target = reference.page): void {
+      write(target, [
+        ['tool', 'brush'],
+        ['active', preset]
+      ]);
+      if (target === reference.page) {
+        reference.generation++;
       }
     },
-    /**
-     * The page reloaded while the board wrote `patch` on the default brush: the stored brush comes back with the fields
-     * the board wrote in the meantime, when the stored preset is the default one, and as stored otherwise.
-     */
-    reload(patch: Partial<Brush>) {
-      const brush = structuredClone(this.brush);
-      if (this.preset === softRound) {
-        Object.assign(brush, structuredClone(patch));
+    /** Resets `preset` to its saved settings and document: every field of it written, a new selection. */
+    reset(preset: string, target = reference.page): void {
+      stamp++;
+      const stamps = stampsOf(target, preset);
+      for (const field of [...modelFields, 'scatter'] as const) {
+        stamps.set(field, stamp);
       }
 
-      const accepted = this.accepted;
-      this.select(this.preset, brush, true);
-      this.accepted = accepted;
+      target.values.delete(preset);
+      target.accepted.set(preset, undefined);
+      if (target === reference.page && preset === target.active) {
+        reference.generation++;
+      }
+    },
+    /** Activates the brush or the eraser, the selection staying: both paint with the brush tool's preset. */
+    chooseTool(tool: 'brush' | 'eraser', target = reference.page): void {
+      write(target, [['tool', tool]]);
+    },
+    /**
+     * Accepts the active preset's document again with the scatter `value`: a write of the scatter now, when it changes
+     * the accepted one. An accepted document writes the fields it changes, so edits of the others still publish.
+     */
+    accept(value: number): void {
+      if (value === reference.accepted()) {
+        return;
+      }
+
+      write(reference.page, [['scatter', value]]);
+      const pending = reference.current();
+      if (pending) {
+        pending.reaccepted = true;
+      }
+    },
+    /** A page as a reload starts it: the brush tool on soft round, the saved brushes, no document edit, nothing written. */
+    boot(eraserSize: number): ReferencePage {
+      return {
+        tool: 'brush',
+        active: softRound,
+        values: new Map(),
+        eraserSize,
+        accepted: new Map(),
+        stamps: new Map()
+      };
+    },
+    /** The page reloaded with the user writing `boot` while it loaded; see the reference's model. */
+    reload(boot: ReferencePage): void {
+      const stored = reference.page;
+      const wrote = (owner: string, field: ReferenceField) => boot.stamps.get(owner)?.has(field) ?? false;
+      const merged: ReferencePage = {
+        tool: wrote(toolsOwner, 'tool') ? boot.tool : stored.tool,
+        active: wrote(toolsOwner, 'active') ? boot.active : stored.active,
+        values: new Map(),
+        eraserSize: wrote(eraserPreset, 'size') ? boot.eraserSize : stored.eraserSize,
+        accepted: new Map(),
+        stamps: boot.stamps
+      };
+      for (const preset of [softRound, ribbon]) {
+        const brush = structuredClone(presetBrush(stored, preset));
+        for (const field of modelFields) {
+          if (wrote(preset, field)) {
+            put(brush, field, read(presetBrush(boot, preset), field));
+          }
+        }
+
+        merged.values.set(preset, brush);
+        merged.accepted.set(preset, (wrote(preset, 'scatter') ? boot : stored).accepted.get(preset));
+      }
+
+      reference.page = merged;
+      reference.pending = undefined;
+      reference.generation++;
     },
     /** What Cancel returns to, taken as the studio takes it: whenever the selection changes. */
-    keep() {
-      if (this.checkpoint?.generation !== this.generation) {
-        this.checkpoint = { generation: this.generation, brush: structuredClone(this.brush), accepted: this.accepted };
+    keep(): boolean {
+      if (reference.checkpoint?.generation !== reference.generation) {
+        reference.checkpoint = {
+          generation: reference.generation,
+          brush: reference.brush(),
+          accepted: reference.accepted()
+        };
         return true;
       }
 
       return false;
     },
     /** Cancel: the checkpoint's brush and document, while its selection is still the current one. */
-    revert() {
-      const checkpoint = this.checkpoint;
-      if (checkpoint?.generation !== this.generation) {
+    revert(): void {
+      const checkpoint = reference.checkpoint;
+      if (checkpoint?.generation !== reference.generation) {
         return;
       }
 
-      this.pending = undefined;
-      this.board(structuredClone(checkpoint.brush));
-      this.accepted = checkpoint.accepted;
+      reference.pending = undefined;
+      reference.board(structuredClone(checkpoint.brush));
+      if (reference.accepted() !== checkpoint.accepted) {
+        write(reference.page, [['scatter', checkpoint.accepted]]);
+      }
     }
   };
   return reference;
+
+  /** The brush of `preset` on `target`: as last written, else as saved. */
+  function presetBrush(target: ReferencePage, preset: string) {
+    return target.values.get(preset) ?? saved(preset);
+  }
+
+  /** The brush `target`'s tools draw with: the active preset's, at the eraser's size while the eraser is active. */
+  function shown(target: ReferencePage): Brush {
+    const brush = structuredClone(presetBrush(target, target.active));
+    if (target.tool === 'eraser') {
+      brush.size = target.eraserSize;
+    }
+
+    return brush;
+  }
+
+  /** Whose field `field` of the brush shown on `target` is; see the reference's model. */
+  function ownerOf(target: ReferencePage, field: ReferenceField) {
+    if (field === 'tool' || field === 'active') {
+      return toolsOwner;
+    }
+
+    return field === 'size' && target.tool === 'eraser' ? eraserPreset : target.active;
+  }
+
+  function stampsOf(target: ReferencePage, owner: string) {
+    const stamps = target.stamps.get(owner) ?? new Map<ReferenceField, number>();
+    target.stamps.set(owner, stamps);
+    return stamps;
+  }
+
+  function stampOf(target: ReferencePage, owner: string, field: ReferenceField) {
+    return target.stamps.get(owner)?.get(field);
+  }
+
+  /** Writes each field of `fields` with its value, owned as `target` owns it now, under one new stamp. */
+  function write(target: ReferencePage, fields: readonly (readonly [ReferenceField, unknown])[]) {
+    if (!fields.length) {
+      return;
+    }
+
+    stamp++;
+    const owners = fields.map(([field]) => ownerOf(target, field));
+    for (const [index, [field, value]] of fields.entries()) {
+      stampsOf(target, owners[index]!).set(field, stamp);
+      setValue(target, owners[index]!, field, value);
+    }
+  }
+
+  /** Sets the field `field` of `owner` on `target` to `value`. */
+  function setValue(target: ReferencePage, owner: string, field: ReferenceField, value: unknown) {
+    if (field === 'tool') {
+      target.tool = value as ReferencePage['tool'];
+    } else if (field === 'active') {
+      target.active = value as string;
+    } else if (owner === eraserPreset) {
+      target.eraserSize = value as number;
+    } else if (field === 'scatter') {
+      target.accepted.set(owner, value as number | undefined);
+    } else {
+      const brush = structuredClone(presetBrush(target, owner));
+      put(brush, field, value);
+      target.values.set(owner, brush);
+    }
+  }
 }
 
-/** A field of the reference: one of Paint's, or the ABR scatter. */
-type ReferenceField = ModelField | 'scatter';
+/** The reference's state and actions; see `createReference`. Named, since the reference refers to itself. */
+type Reference = {
+  page: ReferencePage;
+  generation: number;
+  pending: ReferencePending | undefined;
+  checkpoint: { generation: number; brush: Brush; accepted: number | undefined } | undefined;
+  rejected: number;
+  brush(): Brush;
+  accepted(): number | undefined;
+  holds(write: PendingWrite): boolean;
+  echo(): { brush: Brush; scatter: number | undefined };
+  current(): ReferencePending | undefined;
+  board(patch: Partial<Brush>, target?: ReferencePage): void;
+  edit(field: EditedField, value: number, edit: ReferenceEdit): void;
+  publish(): void;
+  fail(): ReferenceEdit | undefined;
+  select(preset: string, target?: ReferencePage): void;
+  reset(preset: string, target?: ReferencePage): void;
+  chooseTool(tool: 'brush' | 'eraser', target?: ReferencePage): void;
+  accept(value: number): void;
+  boot(eraserSize: number): ReferencePage;
+  reload(boot: ReferencePage): void;
+  keep(): boolean;
+  revert(): void;
+};
 
-/** A pending write of the reference: the value, the stamp of the write, and the edit that made it. */
-type PendingWrite = { value: unknown; stamp: number; edit: ReferenceEdit };
+/** The pending edits of a selection in the reference; see `createReference`. */
+type ReferencePending = {
+  generation: number;
+  fields: Map<string, PendingWrite>;
+  latest: ReferenceEdit;
+  /** The preset's document was accepted again while the latest edit uploaded: it is rebased and uploaded again. */
+  reaccepted: boolean;
+};
+
+/** A pending write of the reference: the field, its owner and value, the stamp of the write, and the edit that made it. */
+type PendingWrite = { field: ReferenceField; owner: string; value: unknown; stamp: number; edit: ReferenceEdit };
 
 type EditedField = 'flow' | 'size' | 'smoothing' | 'scatter';
 
@@ -847,6 +1087,74 @@ function generator(seed: number) {
   };
 }
 
+/** A preset's saved settings as a whole brush, read from the library, not the tools. */
+function savedBrush(s: Scope, id: string): Brush {
+  return { ...defaultBrush(), ...structuredClone(s.library.find(id)!.settings) };
+}
+
+/**
+ * Accepts the active preset's document again with the scatter `value`, as a caller of the tools' document edits does:
+ * the document resolved first, then accepted and drawn in one turn. Returns the turn's part.
+ */
+async function prepareAccept(s: Scope, value: number) {
+  const id = s.tools.preset();
+  const text = getBrushSetting('abr-scattering-scatter')!.write(
+    brushView(s.tools.documentText(id)!, s.tools.currentBrush()),
+    value as never
+  );
+  const images = await s.library.assets(s.library.find(id)!);
+  const { resolveDraft } = await loadAbrConversion();
+  const { engine, resources } = await resolveDraft(text, images._unsafeUnwrap());
+  return () => {
+    s.tools.setDocumentEdit(id, text, engine, resources);
+    s.tools.updateBrush({ engine }, { writer: 'studio' });
+  };
+}
+
+/** What the user does while a reloaded page loads, in the model run: see `bootActions`. */
+type BootAction =
+  | { kind: 'board'; patch: Partial<Brush> }
+  | { kind: 'studio flow'; value: number }
+  | { kind: 'select'; preset: string }
+  | { kind: 'reset' }
+  | { kind: 'eraser'; size: number }
+  | { kind: 'brush tool' };
+
+/** Up to three things the user does while a page loads. */
+function bootActions(random: ReturnType<typeof generator>): BootAction[] {
+  return Array.from({ length: random.int(0, 3) }, (): BootAction => {
+    const roll = random.next();
+    if (roll < 0.3) {
+      return {
+        kind: 'board',
+        patch: random.pick([
+          { size: random.int(5, 200) },
+          { opacity: random.int(1, 20) / 20 },
+          { flow: random.int(1, 20) / 20 }
+        ])
+      };
+    }
+
+    if (roll < 0.45) {
+      return { kind: 'studio flow', value: random.int(5, 95) };
+    }
+
+    if (roll < 0.65) {
+      return { kind: 'select', preset: random.pick([softRound, ribbon]) };
+    }
+
+    if (roll < 0.75) {
+      return { kind: 'reset' };
+    }
+
+    if (roll < 0.9) {
+      return { kind: 'eraser', size: random.int(5, 200) };
+    }
+
+    return { kind: 'brush tool' };
+  });
+}
+
 const runs = 60;
 const turnsPerRun = 9;
 
@@ -855,15 +1163,27 @@ it(`matches a reference of last writer wins per field over ${runs} seeded runs o
     runs: 0,
     turns: 0,
     editorWrites: 0,
+    eraserEdits: 0,
     boardWrites: 0,
+    eraserWrites: 0,
     sameSizes: 0,
     selections: 0,
     pairedEdits: 0,
     switchReturns: 0,
+    toolSwitches: 0,
     resets: 0,
     reverts: 0,
+    accepts: 0,
+    reacceptedUploads: 0,
     reloads: 0,
-    bootWrites: 0,
+    reloadsOnRibbon: 0,
+    reloadsWithDraft: 0,
+    bootBoard: 0,
+    bootStudio: 0,
+    bootSelects: 0,
+    bootResets: 0,
+    bootEraser: 0,
+    bootBrushTool: 0,
     settles: 0,
     retries: 0,
     rejectedEchoes: 0
@@ -886,7 +1206,17 @@ it(`matches a reference of last writer wins per field over ${runs} seeded runs o
           })
       );
     queue(s);
-    const reference = createReference(s.tools.currentBrush());
+    const saved = (id: string) => savedBrush(s, id);
+    // The run starts from the brush `start` leaves: soft round with its ABR edit, the eraser at its first size.
+    const reference = createReference(saved, {
+      tool: 'brush',
+      active: softRound,
+      values: new Map([[softRound, structuredClone(s.tools.currentBrush())]]),
+      eraserSize: s.tools.eraser().size,
+      accepted: new Map([[softRound, scatterOf(s.tools.currentBrush())]]),
+      stamps: new Map()
+    });
+    const bootEraserSize = s.tools.eraser().size;
     let checkpoint = s.editor.checkpoint();
     reference.keep();
     const edits: ReferenceEdit[] = [];
@@ -895,30 +1225,72 @@ it(`matches a reference of last writer wins per field over ${runs} seeded runs o
     const trace: string[] = [];
     stats.runs!++;
 
-    // The last turn drains: every upload still held succeeds, so every edit's outcome is checked.
-    for (let turn = 0; turn <= turnsPerRun; turn++) {
-      const drain = turn === turnsPerRun;
+    // The last turns drain: every upload still held succeeds, so every edit's outcome is checked, those uploading
+    // again included.
+    for (
+      let turn = 0;
+      turn <= turnsPerRun || (turn < turnsPerRun + 5 && uploads.some((upload) => !upload.done));
+      turn++
+    ) {
+      const drain = turn >= turnsPerRun;
       stats.turns!++;
-      if (!drain && turn > 0 && random.next() < 0.1) {
-        // A reload: the edits still uploading never publish; the brush comes back as last published, merged field by
-        // field with what the board writes while the page loads.
+      if (!drain && turn > 0 && random.next() < 0.14) {
+        // A reload: the edits still uploading never publish; the tools come back as last published, merged field by
+        // field with what the user does while the page loads.
         for (const upload of uploads.filter((item) => !item.done)) {
           upload.edit.uploading = false;
           upload.edit.expected = 'superseded';
         }
 
         operatorErrors += s.operatorErrors.mock.calls.length;
-        const boot: Partial<Brush> =
-          random.next() < 0.5
-            ? {}
-            : random.next() < 0.5
-              ? { size: random.int(5, 200) }
-              : { opacity: random.int(1, 20) / 20 };
+        const actions = bootActions(random);
+        stats.reloadsOnRibbon! += reference.page.active === ribbon ? 1 : 0;
+        stats.reloadsWithDraft! += [...reference.page.accepted.values()].some((scatter) => scatter !== undefined)
+          ? 1
+          : 0;
+        const boot = reference.boot(bootEraserSize);
+        const studio: Promise<unknown>[] = [];
         s = await reload(s, (booting) => {
-          if (Object.keys(boot).length) {
-            booting.tools.updateBrush(boot);
+          for (const action of actions) {
+            if (action.kind === 'board') {
+              booting.tools.updateBrush(action.patch);
+              reference.board(action.patch, boot);
+              stats.bootBoard!++;
+            } else if (action.kind === 'studio flow') {
+              // A round or ribbon document: the edit publishes at once.
+              const flow = Math.round(booting.tools.currentBrush().flow * 100);
+              const value = action.value === flow ? action.value + 1 : action.value;
+              studio.push(Promise.resolve(change(booting, 'flow', value)));
+              reference.board({ flow: value / 100 }, boot);
+              stats.bootStudio!++;
+            } else if (action.kind === 'select') {
+              booting.tools.selectPreset(action.preset, 'brush');
+              reference.select(action.preset, boot);
+              stats.bootSelects!++;
+            } else if (action.kind === 'reset') {
+              booting.tools.resetPreset(boot.active);
+              reference.reset(boot.active, boot);
+              stats.bootResets!++;
+            } else if (action.kind === 'eraser') {
+              booting.tools.chooseTool('eraser');
+              reference.chooseTool('eraser', boot);
+              booting.tools.updateBrush({ size: action.size });
+              reference.board({ size: action.size }, boot);
+              stats.bootEraser!++;
+            } else {
+              booting.tools.chooseTool('brush');
+              reference.chooseTool('brush', boot);
+              stats.bootBrushTool!++;
+            }
           }
         });
+        for (const result of await Promise.all(studio)) {
+          expect(result, `seed ${seed}: the studio's flow while the page loads`).toMatchObject({
+            status: 'committed',
+            value: 'published'
+          });
+        }
+
         for (const upload of uploads.filter((item) => !item.done)) {
           upload.done = true;
           upload.settle(ok(undefined));
@@ -926,9 +1298,8 @@ it(`matches a reference of last writer wins per field over ${runs} seeded runs o
 
         await settled(() => edits.every((edit) => edit.uploading || edit.actual !== undefined));
         queue(s);
-        trace.push(`reload, the board writing ${JSON.stringify(boot)} meanwhile`);
+        trace.push(`reload, the user doing ${JSON.stringify(actions)} meanwhile`);
         stats.reloads!++;
-        stats.bootWrites! += Object.keys(boot).length;
         reference.reload(boot);
         checkFields(`seed ${seed}, turn ${turn}, after reload:\n${trace.join('\n')}`);
         // The studio of the reloaded page takes its own checkpoint.
@@ -938,11 +1309,23 @@ it(`matches a reference of last writer wins per field over ${runs} seeded runs o
 
       const madeThisTurn: ReferenceEdit[] = [];
       const settledThisTurn: { edit: ReferenceEdit; ok: boolean }[] = [];
+      if (!drain && reference.accepted() !== undefined && random.next() < 0.15) {
+        // The active preset's document accepted again, whole, by another caller of the tools: first in its turn, since
+        // resolving it takes turns of its own.
+        const value = random.int(0, 300);
+        const accept = await prepareAccept(s, value);
+        trace.push(`accept a document with scatter ${value}`);
+        stats.accepts!++;
+        accept();
+        reference.accept(value);
+        checkShown(s.editor.latest()!, `seed ${seed}, turn ${turn}, after accepting:\n${trace.join('\n')}\nlatest`);
+      }
+
       const steps = drain ? uploads.filter((upload) => !upload.done).length : random.int(1, 3);
       for (let op = steps; op > 0; op--) {
         const roll = drain ? 0 : random.next();
         const open = uploads.filter((upload) => !upload.done);
-        if (roll < 0.22 && open.length) {
+        if (roll < 0.2 && open.length) {
           const upload = drain ? open[0]! : random.pick(open);
           const succeeded = drain || random.next() < 0.55;
           upload.done = true;
@@ -950,7 +1333,7 @@ it(`matches a reference of last writer wins per field over ${runs} seeded runs o
           settledThisTurn.push({ edit: upload.edit, ok: succeeded });
           trace.push(`settle ${upload.edit.label} ${succeeded ? 'ok' : 'fail'}`);
           stats.settles!++;
-        } else if (roll < 0.55) {
+        } else if (roll < 0.5) {
           // An edit of one field, or, on an ABR brush, of one of Paint's fields and then the scatter in one action, so
           // the scatter's edit carries the other one's field and its failure leaves that field to a retry.
           const paired = reference.echo().scatter !== undefined && random.next() < 0.35;
@@ -984,8 +1367,9 @@ it(`matches a reference of last writer wins per field over ${runs} seeded runs o
             value = value === current ? (value === range[0] ? value + 1 : value - 1) : value;
             const edit: ReferenceEdit = { label: `#${edits.length} ${field} ${value}` };
             edits.push(edit);
-            trace.push(`edit ${edit.label} on ${reference.preset}`);
+            trace.push(`edit ${edit.label} on ${reference.page.active} with the ${reference.page.tool}`);
             stats.editorWrites!++;
+            stats.eraserEdits! += reference.page.tool === 'eraser' ? 1 : 0;
             const result =
               field === 'size'
                 ? s.editor
@@ -1014,7 +1398,7 @@ it(`matches a reference of last writer wins per field over ${runs} seeded runs o
               edit.expected = 'published';
             }
           }
-        } else if (roll < 0.72) {
+        } else if (roll < 0.62) {
           const brush = s.tools.currentBrush();
           const kind = random.pick(['size', 'opacity', 'catchUp', 'smoothing'] as const);
           const patch: Partial<Brush> =
@@ -1025,39 +1409,47 @@ it(`matches a reference of last writer wins per field over ${runs} seeded runs o
                 : kind === 'catchUp'
                   ? { stroke: { ...brush.stroke, catchUp: !brush.stroke.catchUp } }
                   : { stroke: { ...brush.stroke, ...smoothing(brush.stroke, random.int(0, 22)) } };
-          trace.push(`board ${JSON.stringify(patch)}`);
+          trace.push(`board ${JSON.stringify(patch)} with the ${reference.page.tool}`);
           stats.boardWrites!++;
+          stats.eraserWrites! += reference.page.tool === 'eraser' && 'size' in patch ? 1 : 0;
           s.tools.updateBrush(patch);
           reference.board(patch);
-        } else if (roll < 0.77) {
+        } else if (roll < 0.66) {
           // The board sets the size the brush has: an explicit write all the same.
-          const size = reference.brush.size;
+          const size = reference.brush().size;
           trace.push(`board setSize ${size}`);
           stats.sameSizes!++;
           const dispatched = s.operators.dispatch('brush.setSize', { size });
           expect(s.tools.currentBrush().size).toBe(size);
           void Promise.resolve(dispatched).then((outcome) => expect(outcome).toMatchObject({ status: 'committed' }));
           reference.board({ size });
-        } else if (roll < 0.84) {
-          const next = reference.preset === softRound ? ribbon : softRound;
+        } else if (roll < 0.72) {
+          const next = reference.page.active === softRound ? ribbon : softRound;
           trace.push(`select ${next}`);
           stats.selections!++;
           s.tools.selectPreset(next, 'brush');
-          reference.select(next, s.tools.currentBrush());
-        } else if (roll < 0.87) {
+          reference.select(next);
+        } else if (roll < 0.75) {
           // Another preset and back within one action: a new selection of the same preset all the same.
-          const other = reference.preset === softRound ? ribbon : softRound;
+          const back = reference.page.active;
+          const other = back === softRound ? ribbon : softRound;
           trace.push(`select ${other} and back`);
           stats.switchReturns!++;
           s.tools.selectPreset(other, 'brush');
-          reference.select(other, s.tools.currentBrush());
-          s.tools.selectPreset(reference.preset === softRound ? ribbon : softRound, 'brush');
-          reference.select(other === softRound ? ribbon : softRound, s.tools.currentBrush());
-        } else if (roll < 0.92) {
-          trace.push(`reset ${reference.preset}`);
+          reference.select(other);
+          s.tools.selectPreset(back, 'brush');
+          reference.select(back);
+        } else if (roll < 0.79) {
+          trace.push(`reset ${reference.page.active}`);
           stats.resets!++;
-          s.tools.resetPreset(reference.preset);
-          reference.select(reference.preset, s.tools.currentBrush());
+          s.tools.resetPreset(reference.page.active);
+          reference.reset(reference.page.active);
+        } else if (roll < 0.87) {
+          const tool = reference.page.tool === 'brush' ? 'eraser' : 'brush';
+          trace.push(`choose the ${tool}`);
+          stats.toolSwitches!++;
+          s.tools.chooseTool(tool);
+          reference.chooseTool(tool);
         } else {
           trace.push('cancel');
           stats.reverts!++;
@@ -1076,7 +1468,7 @@ it(`matches a reference of last writer wins per field over ${runs} seeded runs o
       }
 
       // After the turn: its ABR edits but the current one are overtaken, the current one uploads, and the uploads
-      // settled in it publish, fail, or are overtaken.
+      // settled in it publish, fail, are overtaken, or, when the document was accepted again meanwhile, upload again.
       const pending = reference.current();
       for (const edit of madeThisTurn) {
         if (pending?.latest === edit) {
@@ -1089,13 +1481,23 @@ it(`matches a reference of last writer wins per field over ${runs} seeded runs o
       }
 
       for (const { edit, ok: succeeded } of settledThisTurn) {
-        edit.uploading = false;
-        if (reference.current()?.latest !== edit) {
+        const current = reference.current();
+        if (current?.latest !== edit) {
+          edit.uploading = false;
           edit.expected = 'superseded';
+        } else if (succeeded && current.reaccepted) {
+          // Rebased over the document accepted meanwhile, resolved and uploaded again.
+          current.reaccepted = false;
+          trace.push(`${edit.label} uploads again`);
+          stats.reacceptedUploads!++;
+          waiting.push(edit);
+          expectedUploads++;
         } else if (succeeded) {
+          edit.uploading = false;
           edit.expected = 'published';
           reference.publish();
         } else {
+          edit.uploading = false;
           edit.expected = 'failed';
           const retry = reference.fail();
           if (retry) {
@@ -1143,52 +1545,64 @@ it(`matches a reference of last writer wins per field over ${runs} seeded runs o
     expect(failures).toBe(failedDispatches);
     expect(operatorErrors + s.operatorErrors.mock.calls.length).toBe(failedDispatches);
 
-    /** The brush, the view and the drawn and shown documents against the reference, field by field. */
+    /**
+     * The tools against the reference, field by field: the active tool and preset, the brush, the view, the drawn and
+     * shown documents, the eraser's size, and every other preset's remembered brush and accepted document.
+     */
     function checkFields(context: string) {
-      const brush = s.tools.brush();
-      for (const field of modelFields) {
-        const want = read(reference.brush, field);
-        if (typeof want === 'number') {
-          expect(read(brush, field) as number, `${context}\nbrush ${field}`).toBeCloseTo(want, 9);
-        } else {
-          expect(read(brush, field), `${context}\nbrush ${field}`).toEqual(want);
-        }
+      const page = reference.page;
+      expect([s.tools.tool(), s.tools.preset()], `${context}\ntool and preset`).toEqual([page.tool, page.active]);
+      checkBrush(s.tools.brush(), reference.brush(), `${context}\nbrush`);
+      checkShown(s.editor.view()!, `${context}\nview`);
+      expect(scatterOf(s.tools.brush()), `${context}\ndrawn scatter`).toBe(reference.accepted());
+      expect(s.tools.eraser().size, `${context}\neraser size`).toBe(page.eraserSize);
+      if (page.active === ribbon) {
+        expect(s.tools.brush().engine?.id, context).toBe('ribbon');
       }
 
-      checkShown(s.editor.view()!, `${context}\nview`);
-      expect(scatterOf(brush), `${context}\ndrawn scatter`).toBe(reference.accepted);
-      if (reference.preset === ribbon) {
-        expect(brush.engine?.id, context).toBe('ribbon');
+      for (const preset of [softRound, ribbon].filter((id) => id !== page.active)) {
+        const remembered = { ...saved(preset), ...s.tools.rememberedChanges(preset) };
+        checkBrush(remembered, page.values.get(preset) ?? saved(preset), `${context}\n${preset} remembered`);
+        expect(
+          scatterOf({ engine: s.tools.documentEdit(preset)?.engine } as Brush),
+          `${context}\n${preset} document`
+        ).toBe(page.accepted.get(preset));
+      }
+    }
+
+    /** `actual` against `expected`, field by field, but the fields `skip` names. */
+    function checkBrush(actual: Brush, expected: Brush, context: string, skip: readonly ModelField[] = []) {
+      for (const field of modelFields.filter((name) => !skip.includes(name))) {
+        const want = read(expected, field);
+        if (typeof want === 'number') {
+          expect(read(actual, field) as number, `${context} ${field}`).toBeCloseTo(want, 9);
+        } else {
+          expect(read(actual, field), `${context} ${field}`).toEqual(want);
+        }
       }
     }
 
     /** A document as the studio shows it, `view` or `latest`, against the reference's echo, field by field. */
     function checkShown(view: NonNullable<ReturnType<Scope['editor']['view']>>, context: string) {
       const echo = reference.echo();
-      for (const field of modelFields) {
-        const shown = read(echo.brush, field);
-        if (typeof shown === 'number') {
-          expect(read(view.brush, field) as number, `${context} ${field}`).toBeCloseTo(shown, 9);
-        } else {
-          expect(read(view.brush, field), `${context} ${field}`).toEqual(shown);
-        }
-      }
-
+      checkBrush(view.brush, echo.brush, context);
       if (echo.scatter !== undefined) {
         expect(view.values.scattering.scatter, `${context} scatter`).toBe(echo.scatter);
       }
     }
   }
 
-  // Every kind of step occurred and every outcome: editor and board writes, sizes set to their own value, preset
-  // changes, a preset left and chosen again in one action, resets, cancels, reloads with and without board writes while
-  // loading, settled uploads, retries after a failed edit, and late results a later write overtook.
+  // Every kind of step occurred and every outcome: editor and board writes, with the brush and with the eraser, sizes
+  // set to their own value, preset changes, a preset left and chosen again in one action, tool switches, resets,
+  // cancels, documents accepted again under a held edit, reloads over another preset and over a document edit with
+  // every kind of action while loading, settled uploads, retries after a failed edit, and late results a later write
+  // overtook.
   const counts = { ...stats, ...outcomes };
   expect(
     Object.values(counts).every((count) => count > 0),
     JSON.stringify(counts)
   ).toBe(true);
-}, 180_000);
+}, 300_000);
 
 /** Waits, a macrotask at a time and at most 200, until `done`. */
 async function settled(done: () => boolean) {
