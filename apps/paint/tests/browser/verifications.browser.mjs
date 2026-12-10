@@ -2,8 +2,7 @@ import { chromium } from '@playwright/test';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { createServer } from 'vite';
+import { startBrowserServer } from '../../scripts/browser/server.mjs';
 import { readAdobeBrushFixture } from '../../../../scripts/adobe-brush-fixture.mjs';
 
 /**
@@ -17,22 +16,21 @@ import { readAdobeBrushFixture } from '../../../../scripts/adobe-brush-fixture.m
  * Playwright's Chromium. Per-verification logs and a JSON report are written outside the repository (`PAINT_OUTPUT`,
  * default `$TMPDIR/paint-verifications`). Exits non-zero when any verification fails.
  */
-const root = fileURLToPath(new URL('../../', import.meta.url));
 const timeout = Number(process.env.PAINT_VERIFY_TIMEOUT_MS ?? 5 * 60 * 1000);
 const output = process.env.PAINT_OUTPUT ?? path.join(os.tmpdir(), 'paint-verifications');
 const requested = process.argv.slice(2).filter((argument) => argument !== '--');
 
 await fs.mkdir(output, { recursive: true });
-const server = process.env.PAINT_URL ? undefined : await startServer();
-const baseURL = process.env.PAINT_URL ?? server.resolvedUrls.local[0].replace(/\/$/, '');
-const browser = await chromium.launch({
-  channel: process.env.PAINT_BROWSER_CHANNEL || undefined,
-  headless: true,
-  args: ['--enable-unsafe-webgpu', ...(process.platform === 'darwin' ? ['--use-angle=metal'] : [])]
-});
+const server = process.env.PAINT_URL ? undefined : await startBrowserServer();
+const baseURL = process.env.PAINT_URL ?? server.url;
 const results = [];
-
+let browser;
 try {
+  browser = await chromium.launch({
+    channel: process.env.PAINT_BROWSER_CHANNEL || undefined,
+    headless: true,
+    args: ['--enable-unsafe-webgpu', ...(process.platform === 'darwin' ? ['--use-angle=metal'] : [])]
+  });
   const available = await withPage(async (page) => {
     await page.goto(`${baseURL}/tests/browser/harness.html`);
     await page.waitForFunction(() => window.paintVerifications);
@@ -85,8 +83,11 @@ try {
     console.log(`${entry.ok ? 'PASS' : 'FAIL'} ${name} (${entry.seconds}s)${entry.ok ? '' : `\n  ${[entry.error, ...entry.pageErrors].filter(Boolean).join('\n  ')}`}`);
   }
 } finally {
-  await browser.close();
-  await server?.close();
+  try {
+    await browser?.close();
+  } finally {
+    await server?.close();
+  }
 }
 
 await fs.writeFile(path.join(output, 'report.json'), JSON.stringify(results, null, 2));
@@ -132,16 +133,4 @@ async function withPage(action) {
     clearTimeout(timer);
     await context.close();
   }
-}
-
-/** A dev server without file watching, so edits made while the suite runs never reload a page mid-verification. */
-async function startServer() {
-  const server = await createServer({
-    root,
-    configFile: path.join(root, 'vite.config.ts'),
-    logLevel: 'error',
-    server: { host: '127.0.0.1', port: 0, strictPort: false, hmr: false, watch: null }
-  });
-  await server.listen();
-  return server;
 }

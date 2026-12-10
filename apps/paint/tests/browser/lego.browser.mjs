@@ -1,11 +1,9 @@
 import { chromium, expect } from '@playwright/test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { createServer as createNetServer } from 'node:net';
+import { mkdir, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath, URL } from 'node:url';
-import { createServer } from 'vite';
+import { startBrowserServer } from '../../scripts/browser/server.mjs';
 import { verifyLegoDebug } from './legoDebug.mjs';
 import { enterEdit, exitEdit, openParts, storeBoard, waitForBoard } from './legoEditing.mjs';
 import { verifyLegoFeatures } from './legoFeaturesVerification.mjs';
@@ -16,16 +14,15 @@ import { verifyLegoFeatures } from './legoFeaturesVerification.mjs';
  * PAINT_MASTER_URL optionally compares a separately served baseline board.
  * PAINT_SCREENSHOTS defaults to paint-lego-browser in the system temp directory.
  */
-const root = fileURLToPath(new URL('../../', import.meta.url));
 const output = process.env.PAINT_SCREENSHOTS ?? path.join(os.tmpdir(), 'paint-lego-browser');
-const servers = [];
-const caches = [];
+let server;
 let browser;
 let page;
 
 try {
   await mkdir(output, { recursive: true });
-  const url = process.env.PAINT_URL ?? (await startServer(root));
+  server = process.env.PAINT_URL ? undefined : await startBrowserServer();
+  const url = process.env.PAINT_URL ?? server.url;
   browser = await chromium.launch({
     channel: 'chrome',
     headless: true,
@@ -250,9 +247,11 @@ try {
   console.error(error);
   process.exitCode = 1;
 } finally {
-  await browser?.close();
-  await Promise.all(servers.map((server) => server.close()));
-  await Promise.all(caches.map((cache) => rm(cache, { recursive: true, force: true })));
+  try {
+    await browser?.close();
+  } finally {
+    await server?.close();
+  }
 }
 
 /** A cold Vite optimizer may invalidate its first dependency URLs; reload once after its discovery pass. */
@@ -363,28 +362,6 @@ async function checkLayout(tab, parts, label) {
     }
   }
   await writeFile(path.join(output, `${label}-layout.json`), JSON.stringify(measurements, null, 2));
-}
-
-/** Serves a checkout without watching or writing a Vite cache in that checkout. */
-async function startServer(appRoot) {
-  const cacheDir = await mkdtemp(path.join(os.tmpdir(), 'paint-lego-vite-'));
-  caches.push(cacheDir);
-  const socket = createNetServer();
-  await new Promise((resolve) => socket.listen(0, '127.0.0.1', resolve));
-  const port = socket.address().port;
-  await new Promise((resolve) => socket.close(resolve));
-  const server = await createServer({
-    root: appRoot,
-    configFile: path.join(appRoot, 'vite.config.ts'),
-    cacheDir,
-    optimizeDeps: { entries: [path.join(appRoot, 'index.html')] },
-    logLevel: 'error',
-    server: { host: '127.0.0.1', port, strictPort: true, hmr: false, watch: null }
-  });
-  servers.push(server);
-  await server.listen();
-  await server.environments.client.depsOptimizer?.scanProcessing;
-  return server.resolvedUrls.local[0].replace(/\/$/, '');
 }
 
 /** Checks real specimen content, including transformed backing sizes; error and missing tiles stay measurable. */
