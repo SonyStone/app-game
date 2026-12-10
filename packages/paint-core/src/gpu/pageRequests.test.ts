@@ -61,6 +61,26 @@ it('prefers a reserved request and drops a released target', () => {
   expect(requests.take()).toBeUndefined();
 });
 
+it('refreshes merged demand after changes and keeps shared requests in their original tie order', () => {
+  const requests = createPageRequests<string>();
+  const first = requests.demand();
+  const second = requests.demand();
+  first.request('shared', 'first copy', 2);
+  first.request('other', 'other page', 0);
+  expect(requests.pending()).toBe(2);
+
+  second.request('shared', 'more urgent copy', 0);
+  expect(requests.take()).toEqual({ key: 'shared', page: 'more urgent copy' });
+  expect(requests.pending()).toBe(1);
+  first.begin([]);
+  expect(requests.pending()).toBe(0);
+
+  second.request('left', 'left page', 1);
+  expect(requests.pending()).toBe(1);
+  requests.clear();
+  expect(requests.take()).toBeUndefined();
+});
+
 it("tells whether one target's frame already wants a page, for loading ahead without demoting it", () => {
   const requests = createPageRequests<string>();
   const first = requests.demand();
