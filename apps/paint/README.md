@@ -23,6 +23,8 @@ pnpm --filter @app-game/paint-lab test:safari # smoke test in the real Safari (W
 
 `src/main.tsx` mounts `PaintApp`, the standalone shell that adds PWA installation and build identity to LEGO’s File menu. Importing the editor elsewhere never registers a service worker. Test harnesses are not exported. `tests/browser/harness.html` runs them for `test:browser`; the manual GPU QA page `apps/web/paint-studio-qa.html` (served by `pnpm dev` at the repository root, http://localhost:3120/paint-studio-qa.html) imports the same functions and adds the benchmarks.
 
+`pnpm --filter @app-game/paint test:e2e` runs Playwright in a detached process group. The launcher starts with a 30-minute deadline. The default reporter replaces it with two minutes at suite startup, then the test timeout plus 30 seconds while a test runs, and 30 seconds after each test ends. A zero test timeout disables that test's deadline. Interactive runs disable these timers. If the launcher exits, the runner stops its process group when its IPC connection closes.
+
 ## Paint DevTools MCP
 
 Start the stdio MCP from the target worktree with `node apps/paint/scripts/paint-devtools-mcp.mjs`. It discovers live servers through the worktree's private credential files. If several servers match, call `paint_launch` with an origin, for example `{"url":"http://localhost:3030"}`. Later calls use the server of the most recent successful launch that is still open. To pin the connection at startup, pass `--url http://localhost:3030` or set `PAINT_DEVTOOLS_URL`. Only `--url` enables the `PAINT_DEVTOOLS_TOKEN` override.
