@@ -109,7 +109,7 @@ export const sessionWindowSchema = z.enum(['palette', 'pen', 'pressure', 'local-
 /** Developer face rendering modes accepted by `developer.setFaceMode`. */
 export const faceModeSchema = z.enum(['dom', 'gpu-canvas', 'gpu-overlay']);
 
-export { pressureCurveSchema } from '../properties/propertyOperations';
+export { pressureCurveSchema } from '../properties';
 
 /** Builds the session-scoped operator set over `PaintOperatorSession`. */
 export function createPaintOperators(): readonly AnyOperator<PaintOperatorSession>[] {

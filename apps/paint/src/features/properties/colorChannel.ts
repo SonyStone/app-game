@@ -1,5 +1,4 @@
-import { hexToHsv, hsvToHex, type Hsv } from '../color/hsv';
-import { hexToWheel, wheelToHex, type WheelColor } from '../color/oklch';
+import { hexToHsv, hexToWheel, hsvToHex, wheelToHex, type Hsv, type WheelColor } from '../color';
 import type { BoundPropertyPath, path } from './propertyPath';
 
 type Foreground = Pick<BoundPropertyPath<typeof path.color.value>, 'path' | 'read'>;
