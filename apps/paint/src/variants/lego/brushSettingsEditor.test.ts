@@ -9,9 +9,7 @@ import { Blob } from 'node:buffer';
 import { webcrypto } from 'node:crypto';
 import { createRoot, flush } from 'solid-js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { engineError } from '../../shared/errors';
-import type { LegoServices } from './LegoServices';
-import { brushChannels } from './parts/brushChannels';
+import { createBrushSettingsEditor, createBrushTools } from '../../features/brush';
 import { getBrushSetting } from '../../features/brush-editor';
 import {
   createBrushLibrary,
@@ -20,7 +18,6 @@ import {
   loadPaintbrushFile,
   resolveDocument
 } from '../../features/brush-library';
-import { createBrushSettingsEditor, createBrushTools } from '../../features/brush';
 import {
   createOperatorDispatcher,
   createOperatorRegistry,
@@ -28,6 +25,9 @@ import {
   type PaintOperatorSession
 } from '../../features/operators';
 import { createPaintProperties } from '../../features/properties';
+import { engineError } from '../../shared/errors';
+import type { LegoServices } from './LegoServices';
+import { brushChannels } from './parts/brushChannels';
 
 const { convertAbr } = await loadAbrConversion();
 const { exportPaintbrush, importPaintbrush } = await loadPaintbrushFile();
@@ -343,6 +343,67 @@ it('saves the edited brush as a new brush, goes on with it, and leaves the one i
   expect(row(reopened, 'size')).toBe(40);
 });
 
+it('leaves the ribbon nib on the copy saved as new and the original at its checkpoint angle', async () => {
+  const s = open(crypto.randomUUID());
+  await s.tools.loaded;
+  s.tools.selectPreset('builtin:ribbon', 'brush');
+  flush();
+  const checkpoint = s.editor.checkpoint();
+  expect(row(s, 'ribbon-nib-angle')).toBe(-35);
+  await studio(s, 'ribbon-nib-angle', 71);
+
+  expect(await s.editor.saveAs('Steep nib', checkpoint)).toBe(true);
+  flush();
+  expect(row(s, 'ribbon-nib-angle')).toBe(71);
+  s.tools.selectPreset('builtin:ribbon', 'brush');
+  flush();
+  expect(row(s, 'ribbon-nib-angle')).toBe(-35);
+});
+
+it('remembers the eraser’s own flow on a preset both tools use after a reload', async () => {
+  const db = crypto.randomUUID();
+  const s = open(db);
+  await s.tools.loaded;
+  s.tools.selectPreset('builtin:soft-round', 'brush');
+  s.tools.selectPreset('builtin:soft-round', 'eraser');
+  s.tools.updateBrush({ flow: 0.74 });
+  flush();
+  expect(s.tools.brush().flow).toBe(0.74);
+  await s.storage.idle();
+
+  const reopened = open(db);
+  await reopened.tools.loaded;
+  flush();
+  expect(reopened.tools.brush().flow).toBe(0.74);
+  // The brush on the same preset draws with its own flow; the preset remembers the eraser's, the last one changed.
+  reopened.tools.selectPreset('builtin:ribbon', 'eraser');
+  reopened.tools.selectPreset('builtin:soft-round', 'eraser');
+  flush();
+  expect(reopened.tools.brush().flow).toBe(0.74);
+});
+
+it('keeps a saved preset’s color after a reload when another tool changed the foreground', async () => {
+  const db = crypto.randomUUID();
+  const s = open(db);
+  await s.tools.loaded;
+  s.tools.selectPreset('builtin:soft-round', 'brush');
+  s.tools.updateBrush({ color: '#ff0000' });
+  const red = s.tools.savePresetAs('Red', ['tip', 'color']);
+  expect(red.settings.color).toBe('#ff0000');
+  s.tools.selectPreset(red.id, 'eraser');
+  s.tools.selectPreset('builtin:soft-round', 'brush');
+  s.tools.updateBrush({ color: '#0000ff' });
+  flush();
+  await s.storage.idle();
+
+  const reopened = open(db);
+  await reopened.tools.loaded;
+  flush();
+  reopened.tools.selectPreset(red.id, 'eraser');
+  flush();
+  expect(reopened.tools.brush().color).toBe('#ff0000');
+});
+
 it('saves nothing and changes nothing when storage refuses the new brush', async () => {
   const s = open(crypto.randomUUID());
   await s.tools.loaded;
@@ -586,7 +647,9 @@ it('reports an edit whose preset was left and chosen again before its upload fai
   let refuse!: () => void;
   s.engine.putResources.mockImplementationOnce(
     () =>
-      new Promise((resolve) => (refuse = () => resolve(err(engineError('failed', 'The GPU refused the masks'))))) as never
+      new Promise(
+        (resolve) => (refuse = () => resolve(err(engineError('failed', 'The GPU refused the masks'))))
+      ) as never
   );
   const edit = s.services.operators.dispatch('brush.setSetting', { id: 'abr-scattering-useScattering', value: true });
   await vi.waitFor(() => expect(s.engine.putResources).toHaveBeenCalled());
@@ -609,7 +672,10 @@ it('writes nothing for a value that rounds to the setting’s current one', asyn
   flush();
   await s.services.operators.dispatch('brush.setSetting', { id: 'flow', value: 45 });
   flush();
-  expect(s.services.properties.prepareWrite('brush.setting[flow]', 45.1)).toEqual({ status: 'noop', reason: 'The property is unchanged.' });
+  expect(s.services.properties.prepareWrite('brush.setting[flow]', 45.1)).toEqual({
+    status: 'noop',
+    reason: 'The property is unchanged.'
+  });
   expect(s.services.properties.prepareWrite('brush.setting[flow]', 46)).toMatchObject({ status: 'dispatch' });
 });
 

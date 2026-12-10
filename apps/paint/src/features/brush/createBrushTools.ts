@@ -399,7 +399,7 @@ export function createBrushTools(options: {
 
       const staged = current();
       const taken = new Set(writes.merge(id, brushFieldPaths, dispatched));
-      const merged = mergeChanges(preset, staged, staged.changes[id], changes, taken);
+      const merged = mergeChanges(preset, staged, staged.changes[id], changes, taken, dispatched);
       setState(
         { ...staged, changes: merged ? { ...staged.changes, [id]: merged } : without(staged.changes, id) },
         { merged: true }
@@ -884,16 +884,20 @@ export function createBrushTools(options: {
   }
 
   /**
-   * The remembered changes of `preset` with each field `taken` names from `theirs` and every other from `ours`, both
-   * its remembered changes in `staged`'s terms; `undefined` without any. While sizes are shared a preset's size is no
-   * change of it, but the size it remembers from before stays, from the side that wins the size.
+   * The remembered changes of `preset` merged from `ours` and `theirs`, an asynchronous result of `version`, both its
+   * remembered changes in `staged`'s terms; `undefined` without any. Each of Paint's fields `taken` names comes from
+   * `theirs`, every other from `ours`. The keys the ledger does not version under the preset follow the fields that
+   * hold them: the engine (a ribbon's nib) the preset's `document`, the colors the tools' own colors; each comes from
+   * `theirs` unless a write since `version` overtook that field. While sizes are shared a preset's size is no change of
+   * it, but the size it remembers from before stays, from the side that wins the size.
    */
   function mergeChanges(
     preset: BrushPreset,
     staged: ToolState,
     ours: Partial<Brush> | undefined,
     theirs: Partial<Brush> | undefined,
-    taken: ReadonlySet<BrushField>
+    taken: ReadonlySet<BrushField>,
+    version: BrushVersion
   ): Partial<Brush> | undefined {
     const base = staged.slots.brush.brush;
     const sides = { ours: applyPreset(base, preset, ours ?? {}), theirs: applyPreset(base, preset, theirs ?? {}) };
@@ -904,7 +908,17 @@ export function createBrushTools(options: {
       }
     }
 
-    const changes = presetChanges(preset, { ...brush, ...staged.colors }, sizeKeys(staged));
+    if (!writes.overtakes(preset.id, 'document', version)) {
+      brush.engine = sides.theirs.engine;
+    }
+
+    for (const key of ['color', 'backgroundColor'] as const) {
+      if (!writes.overtakes('', `tools.${key}`, version)) {
+        brush[key] = sides.theirs[key]!;
+      }
+    }
+
+    const changes = presetChanges(preset, brush, sizeKeys(staged));
     const size = (taken.has('size') ? theirs : ours)?.size;
     if (staged.sharedSize && size !== undefined) {
       changes.size = size;
@@ -1130,14 +1144,9 @@ export function createBrushTools(options: {
       merged.slots = { ...merged.slots, [slot]: { ...entry, brush } };
     }
 
-    // Each preset's remembered changes: from its slot's brush while a slot uses it, else from its merged fields. While
-    // sizes are shared a preset's size is no change of it, but the size it remembers from before stays, from the side
-    // that wins the size.
-    for (const id of new Set([
-      ...brushSlots.map((slot) => merged.slots[slot].preset),
-      ...Object.keys(staged.changes),
-      ...Object.keys(restored.changes)
-    ])) {
+    // Each preset's remembered changes, merged from both sides' remembered changes field by field: a slot using the
+    // preset may draw with other values, as two slots on one preset may (see `mergeChanges`).
+    for (const id of new Set([...Object.keys(staged.changes), ...Object.keys(restored.changes)])) {
       const preset = options.library.find(id);
       if (!preset) {
         // Not loaded, so not written since: its stored changes come back as they are.
@@ -1145,17 +1154,9 @@ export function createBrushTools(options: {
         continue;
       }
 
-      const slot = brushSlots.find((name) => merged.slots[name].preset === id);
-      const brush = slot
-        ? merged.slots[slot].brush
-        : mergeFields(id, applyPreset(merged.slots.brush.brush, preset, restored.changes[id] ?? staged.changes[id]));
-      const changes = presetChanges(preset, { ...brush, ...merged.colors }, sizeKeys(merged));
-      const size = (takes(id, 'size') ? restored : staged).changes[id]?.size;
-      if (merged.sharedSize && size !== undefined) {
-        changes.size = size;
-      }
-
-      if (Object.keys(changes).length) {
+      const fields = new Set(brushFieldPaths.filter((path) => takes(id, path)));
+      const changes = mergeChanges(preset, merged, staged.changes[id], restored.changes[id], fields, at);
+      if (changes) {
         merged.changes[id] = changes;
       }
     }
