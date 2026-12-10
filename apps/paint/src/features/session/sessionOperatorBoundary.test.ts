@@ -110,6 +110,27 @@ it('settles Studio edits with last-writer ordering and restores or saves a check
   }
 });
 
+it('keeps only the newest checkpoints captured without an owner', async () => {
+  const { operators, brushStudio, tools, dispose } = openBrushOperators();
+  try {
+    await tools.loaded;
+    const ids: string[] = [];
+    for (let index = 0; index < 17; index++) {
+      ids.push(String((await operators.dispatch('brush.captureSettingsCheckpoint')).value));
+    }
+
+    expect(brushStudio.revert(ids[0]!)).toMatchObject({ status: 'refused', code: 'missing-target' });
+    expect(brushStudio.revert(ids[1]!)).toMatchObject({ status: 'committed' });
+  } finally {
+    dispose();
+  }
+});
+
+/**
+ * Master let a worker switch start mid-transform, but the old engine rolled the transform's preview back as it
+ * disposed and the new engine had no edit to update or end, so the box stayed without its pixels. Refusing until the
+ * transform is applied or canceled keeps the preview; Retry and Take over replace the engine the same way.
+ */
 it('refuses connection changes during a transform before invoking the engine', () => {
   const drawingConnection = {
     canSwitchWorker: () => true, canTakeOver: () => true, setWorkerEnabled: vi.fn(), retry: vi.fn(), takeOver: vi.fn()

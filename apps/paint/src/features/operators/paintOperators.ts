@@ -1176,7 +1176,8 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       run: (s, { file }, requestId) => s.placeImage(file, requestId)
     }),
 
-    // Drawing connection
+    // Drawing connection. Each replaces the engine, whose disposal rolls back an open transform preview, so the modal
+    // policy refuses them mid-transform (master let them start and left the box without its pixels).
     localOperator({
       id: 'document.setWorkerEnabled',
       label: 'Set drawing worker mode',
