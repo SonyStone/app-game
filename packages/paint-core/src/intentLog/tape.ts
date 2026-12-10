@@ -7,7 +7,8 @@ const time = { atUs: count };
 const identity = { seq: count.positive() };
 const entry = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('input'), ...identity, ...time, message: z.json(),
-    stroke: z.object({ seed: count.max(0xffff_ffff), brushLod: count, execution: z.json() }).optional() }),
+    // A dispatched contact may be refused or ignored before a plan is compiled. Coalesced inputs have no field.
+    stroke: z.object({ seed: count.max(0xffff_ffff), brushLod: count, execution: z.json() }).nullable().optional() }),
   z.object({ kind: z.literal('dispatch'), ...identity, ...time }),
   z.object({ kind: z.literal('complete'), ...identity, ...time }),
   z.object({ kind: z.literal('stroke-idle'), timer: count.positive(), ...time })

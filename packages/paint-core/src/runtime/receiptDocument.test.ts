@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { createMemoryStorage } from '../composition/memoryStorage';
 import { createDocument } from '../document';
+import { documentHash } from '../tileHash';
 import { TILE_BYTES } from '../tilePixels';
 import { createReceiptHashes, dirtyDocumentLayers } from './receiptDocument';
 
@@ -50,6 +51,23 @@ it('compares immutable tile versions in replacement planes', () => {
   expect(dirtyDocumentLayers(after, [{ ...after[0]!, tiles: new Map(changedLayer.tiles) }], [], true)).toEqual([]);
 });
 
+it.each([1, 2] as const)('captures receipt hashes with the v%i document hash recipe', async (version) => {
+  vi.useFakeTimers();
+  const { hashes, document, store } = await startHashes(version);
+  try {
+    document.setFeature('symmetry', { mode: 'radial' });
+    const pending = hashes.capture()!();
+    await vi.advanceTimersByTimeAsync(1);
+    const state = {
+      nodes: document.nodes, activeId: document.activeId, maskTarget: false,
+      linearBlending: document.linearBlending(), features: document.features
+    };
+    await expect(pending).resolves.toBe(await documentHash({ ...state, version }, store.read));
+  } finally {
+    await store.close();
+  }
+});
+
 it('cancels deferred receipt timers, unpins their tiles and rejects later captures on teardown', async () => {
   vi.useFakeTimers();
   const { hashes, read, lifetime, store } = await startHashes();
@@ -91,7 +109,7 @@ it('stops reading the remaining receipt tiles when teardown happens during a rea
 });
 
 /** Uses cold references so the receipt has to consult the store for each tile. */
-async function startHashes() {
+async function startHashes(version?: 1 | 2) {
   const document = createDocument();
   const store = await createMemoryStorage()('receipt-hashes');
   document.commit(['0,0', '1,0'].map((key) => ({
@@ -100,7 +118,7 @@ async function startHashes() {
   document.persist(store.capture);
   const read = vi.fn(store.read);
   const lifetime = { active: true };
-  const hashes = createReceiptHashes(document, () => ({ ...store, read }), lifetime);
+  const hashes = createReceiptHashes(document, () => ({ ...store, read }), lifetime, undefined, version);
   hashes.enable(true);
-  return { hashes, read, lifetime, store };
+  return { hashes, document, read, lifetime, store };
 }

@@ -12,7 +12,7 @@ import {
 type Header = PaintIntentTape['header'];
 type CapturedInput = Omit<Extract<IntentEntry, { kind: 'input' }>, 'message' | 'stroke'> & {
   message: PaintRuntimeCommand;
-  stroke?: ReturnType<typeof recordedStrokePlan>;
+  stroke?: ReturnType<typeof recordedStrokePlan> | null;
 };
 type CapturedEntry = Exclude<IntentEntry, { kind: 'input' }> | CapturedInput;
 
@@ -36,6 +36,10 @@ export function createIntentCapture(clock: RuntimeClock, ingress: Header['ingres
     dispatch(seq: number) { fence(seq, 'dispatch'); },
     complete(seq: number) {
       fence(seq, 'complete');
+      const input = inputs.get(seq);
+      if (input && input.stroke === undefined) {
+        input.stroke = null;
+      }
       inputs.delete(seq);
     },
     stroke(seq: number, plan: StrokeExecutionPlan) {
@@ -134,7 +138,7 @@ export function createIntentCapture(clock: RuntimeClock, ingress: Header['ingres
       if (item.kind === 'input') {
         const { message, stroke, ...fence } = item;
         entries.push({ ...fence, message: await encoder.encode(message),
-          ...(stroke && { stroke: await encodeStrokePlan(stroke, encoder) }) });
+          ...(stroke !== undefined && { stroke: stroke && await encodeStrokePlan(stroke, encoder) }) });
       } else {
         entries.push(item);
       }

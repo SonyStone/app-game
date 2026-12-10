@@ -4,12 +4,13 @@ import { documentHash } from '../tileHash';
 import { paintDebugEnabled } from '../paintDebugEnabled';
 import { systemClock, type RuntimeClock } from './context';
 
-/** Captures hash input before the next command can mutate its tile maps. */
+/** Captures hash input before the next command can mutate its tile maps. Version 1 matches legacy replay probes. */
 export function createReceiptHashes(
   document: ReturnType<typeof createDocument>,
   store: () => PaintStorage | undefined,
   lifetime: { readonly active: boolean },
-  clock: RuntimeClock = systemClock
+  clock: RuntimeClock = systemClock,
+  version: 1 | 2 = 2
 ) {
   let enabled = false;
   let cancelled = false;
@@ -38,7 +39,8 @@ export function createReceiptHashes(
         activeId: document.activeId,
         maskTarget: document.activeTarget.type === 'mask',
         linearBlending: document.linearBlending(),
-        features: document.features
+        features: document.features,
+        version
       };
       pending.add(state.nodes);
       return async () => {
