@@ -1,5 +1,6 @@
 import { createPaintBridge } from './bridgeClient.mjs';
 import { createBridgeDiscovery } from './discovery.mjs';
+import { createOwnedLaunches } from './launches.mjs';
 import { createFrameDecoder, encodeFrame } from './frames.mjs';
 import { createMcpSession, parseErrorResponse } from './protocol.mjs';
 
@@ -19,11 +20,20 @@ export function startPaintDevtoolsMcp(io) {
   const url = readDevtoolsUrl(io.argv ?? [], env);
   const explicit = url && (io.createBridge ?? ((target) => createPaintBridge({ url: target, env })))(url);
   const discovery = !url && createBridgeDiscovery({ env });
+  const launches = createOwnedLaunches();
   const session = createMcpSession({
     async invoke(method, args, timeoutMs, sessionId, selected) {
+      if (method === 'launch') {
+        const origin = url ?? (await discovery.find())?.url;
+        return launches.launch({ ...args[0], url: origin });
+      }
+      if (method === 'closeLaunch') {
+        return launches.close(args[0]);
+      }
+
       const bridge = explicit || (await discovery.find())?.bridge;
       if (!bridge) {
-        throw new Error('No live Paint dev server found for this worktree. Start Paint or supply --url.');
+        throw new Error('No live Paint dev server found for this worktree. Use paint_launch, start Paint, or supply --url.');
       }
 
       return method === 'sessions' && bridge.sessions
@@ -52,9 +62,10 @@ export function startPaintDevtoolsMcp(io) {
       enqueueFrame(frame);
     }
   });
-  io.input.on('end', () => {
+  io.input.on('end', async () => {
     explicit?.close?.();
     discovery?.close?.();
+    await launches.closeAll();
     io.exit?.(0);
   });
 
@@ -119,7 +130,7 @@ function isDiagnosticRead(message) {
  * @param {Record<string, string | undefined>} env
  */
 export function readDevtoolsUrl(argv, env) {
-  let url = env.PAINT_DEVTOOLS_URL;
+  let url = env.PAINT_DEVTOOLS_URL || undefined;
 
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];

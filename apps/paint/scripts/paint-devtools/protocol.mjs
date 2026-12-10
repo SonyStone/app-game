@@ -184,7 +184,7 @@ function negotiateInitialize(params) {
       protocolVersion,
       capabilities: { tools: { listChanged: false } },
       serverInfo: { name: 'paint-devtools', version: '0.0.0' },
-      instructions: 'Drives the live Paint editor. Start it with pnpm --filter @app-game/paint dev, open it in a browser, then call the paint_* tools. Launch this MCP server with node apps/paint/scripts/paint-devtools-mcp.mjs so stdout stays JSON-RPC only.'
+      instructions: 'Drives the live Paint editor. Use paint_launch to open Paint in Chrome, or connect to a tab on the selected dev server. Launch this MCP server with node apps/paint/scripts/paint-devtools-mcp.mjs so stdout stays JSON-RPC only.'
     }
   };
 }
