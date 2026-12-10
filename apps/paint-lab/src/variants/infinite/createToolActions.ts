@@ -33,9 +33,9 @@ export function createToolActions(
     fill: () => toggleTool('fill'),
     gradient: () => toggleTool('gradient'),
     lazy: toggleLazy,
-    fit: () => camera.reset(),
-    flip: () => camera.toggleMirror(),
-    transform: () => session.toggleTransform(),
+    fit: () => session.operators.dispatch('camera.reset'),
+    flip: () => session.operators.dispatch('camera.toggleMirror'),
+    transform: () => session.operators.dispatch('transform.toggle'),
     'local-undo': () => (tool() === 'local-undo' ? chooseTool(tools.slot()) : session.chooseLocalUndo()),
     new: options.newDrawing,
     open: options.openDrawing,
@@ -99,31 +99,31 @@ export function createToolActions(
       return;
     }
 
-    selection.setTool(next);
+    session.operators.dispatch('selection.setTool', { tool: next });
     chooseTool('lasso');
   }
 
   function toggleSymmetry(mode: PaintSymmetry['mode']) {
     const current = symmetry.symmetry();
     if (current.mode === mode) {
-      symmetry.update({ ...current, mode: 'off' });
+      session.operators.dispatch('symmetry.configure', { ...current, mode: 'off' });
       return;
     }
 
     // A guide turned on starts at the center of the view.
     const center = current.mode === 'off' ? { x: camera.camera().x, y: camera.camera().y } : {};
-    symmetry.update({ ...current, ...center, mode });
+    session.operators.dispatch('symmetry.configure', { ...current, ...center, mode });
   }
 
   function toggleLazy() {
     const stroke = tools.brush().stroke;
     if (stroke.mode === 'stabilizer') {
-      tools.updateBrush({ stroke: { ...stroke, mode: modeBeforeLazy } });
+      session.operators.dispatch('brush.update', { stroke: { ...stroke, mode: modeBeforeLazy } });
       return;
     }
 
     modeBeforeLazy = stroke.mode;
-    tools.updateBrush({ stroke: { ...stroke, mode: 'stabilizer' } });
+    session.operators.dispatch('brush.update', { stroke: { ...stroke, mode: 'stabilizer' } });
   }
 }
 

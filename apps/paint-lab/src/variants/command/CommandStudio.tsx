@@ -1,3 +1,4 @@
+import { documentOperations } from '@app-game/paint-core/operations/document';
 import { NavigationPuck } from '@app-game/navigation-puck';
 import { editable } from '@app-game/paint-core/input';
 import type { PaintSymmetry } from '@app-game/paint-core/symmetry';
@@ -224,9 +225,9 @@ export function CommandStudio(props: PaintVariantProps) {
           }
 
           if (input.dataset.purpose === 'insert') {
-            session.images.place(file);
+            session.operators.dispatch('file.placeImage', { file });
           } else {
-            session.edit({ type: 'import', file });
+            session.operators.dispatch(documentOperations.import.id, { file });
           }
         }}
       />
@@ -235,10 +236,10 @@ export function CommandStudio(props: PaintVariantProps) {
           open={abrOpen()}
           close={() => setAbrOpen(false)}
           mixing={brush().mixing}
-          onMixingChange={(mixing) => tools.updateBrush({ mixing })}
+          onMixingChange={(mixing) => session.operators.dispatch('brush.update', { mixing })}
           onUseBrush={(asset) => {
             mixer.cancelPick();
-            colorPicker.cancel();
+            session.operators.dispatch('color.cancelPicker');
             return presets.useBrush(asset);
           }}
         />

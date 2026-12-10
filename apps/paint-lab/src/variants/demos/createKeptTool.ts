@@ -17,7 +17,7 @@ export function createKeptTool(session: PaintSession, tool: 'fill' | 'gradient')
       }
 
       if (!state.selected) {
-        selection.selectAll();
+        session.operators.dispatch('selection.selectAll');
         return;
       }
 

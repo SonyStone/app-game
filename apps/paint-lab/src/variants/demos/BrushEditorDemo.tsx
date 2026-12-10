@@ -146,7 +146,7 @@ export function BrushEditorDemo(props: PaintVariantProps) {
               changed={(id) => tools.changes(id) !== undefined}
               brush={brush()}
               disabled={!ready() || uploads.busy()}
-              onChange={tools.updateBrush}
+              onChange={(patch) => session.operators.dispatch('brush.update', patch)}
               onSelect={(id) => void session.choosePreset(id)}
               onReset={tools.resetPreset}
               onSave={tools.savePreset}
@@ -161,7 +161,7 @@ export function BrushEditorDemo(props: PaintVariantProps) {
               }}
               eraser={
                 tools.tool() === 'eraser'
-                  ? { mode: tools.eraserMode(), canClear: tools.canClear(), onModeChange: tools.setEraserMode }
+                  ? { mode: tools.eraserMode(), canClear: tools.canClear(), onModeChange: (mode) => session.operators.dispatch('tool.setEraserMode', { mode }) }
                   : undefined
               }
             />
@@ -215,10 +215,10 @@ export function BrushEditorDemo(props: PaintVariantProps) {
           open={abrOpen()}
           close={() => setAbrOpen(false)}
           mixing={brush().mixing}
-          onMixingChange={(mixing) => tools.updateBrush({ mixing })}
+          onMixingChange={(mixing) => session.operators.dispatch('brush.update', { mixing })}
           onUseBrush={(asset) => {
             mixer.cancelPick();
-            colorPicker.cancel();
+            session.operators.dispatch('color.cancelPicker');
             return presets.useBrush(asset);
           }}
         />

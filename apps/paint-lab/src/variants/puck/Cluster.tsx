@@ -1,3 +1,4 @@
+import { documentOperations } from '@app-game/paint-core/operations/document';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createSignal, For, onCleanup, Show } from 'solid-js';
 import { maxBrushSize, type PaintTool } from '@app-game/paint/features/brush';
@@ -109,7 +110,7 @@ export function Cluster(props: {
           box={props.layout.boxes.sizeBar}
           setting={brushTool() && !session.blockCursor() ? sizeSetting(maxBrushSize(brush())) : undefined}
           value={brush().size}
-          onChange={(size) => tools.updateBrush({ size })}
+          onChange={(size) => session.operators.dispatch('brush.update', { size })}
           title="Brush size: drag, or [ and ]"
           glyph={
             <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
@@ -138,7 +139,7 @@ export function Cluster(props: {
           box={props.layout.boxes.opacityBar}
           setting={brushTool() ? opacitySetting : undefined}
           value={Math.round(brush().opacity * 100)}
-          onChange={(opacity) => tools.updateBrush({ opacity: opacity / 100 })}
+          onChange={(opacity) => session.operators.dispatch('brush.update', { opacity: opacity / 100 })}
           title="Opacity: drag"
           glyph={
             <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
@@ -161,10 +162,10 @@ export function Cluster(props: {
           box={props.layout.boxes.color}
           color={brush().color}
           background={brush().backgroundColor ?? '#ffffff'}
-          onColor={(color) => tools.updateBrush({ color })}
-          onSwap={tools.swapColors}
+          onColor={(color) => session.operators.dispatch('brush.update', { color })}
+          onSwap={() => props.session.operators.dispatch('color.swap')}
           mixing={session.windows.isOpen('palette')}
-          onMixing={() => session.windows.toggle('palette')}
+          onMixing={() => props.session.operators.dispatch('window.toggle', { id: 'palette' })}
           done={props.summon.done}
         />
         <LayersCard
@@ -173,7 +174,7 @@ export function Cluster(props: {
           nodes={engine.state().nodes}
           activeId={engine.state().activeId}
           ready={session.ready()}
-          onAction={(action) => session.edit({ type: 'layer', action })}
+          onAction={(action) => session.operators.dispatch(documentOperations.layer.id, action)}
           done={props.summon.done}
           onEscape={props.summon.onEscape}
         />
@@ -256,7 +257,7 @@ function ToolsPill(props: { session: PaintSession; box: Box; showKeys: boolean; 
   const unavailable = (id: ToolId) => (id === 'fill' || id === 'gradient') && !session.selection.selected();
   const choose = (id: ToolId) => {
     if (id === 'transform') {
-      session.toggleTransform();
+      session.operators.dispatch('transform.toggle');
     } else if (id === 'local-undo') {
       session.chooseLocalUndo();
     } else {
@@ -329,18 +330,18 @@ function ViewPill(props: { session: PaintSession; box: Box; center: Point; view:
   const toggleSymmetry = () => {
     const current = symmetry.symmetry();
     if (current.mode !== 'off') {
-      symmetry.update({ ...current, mode: 'off' });
+      props.session.operators.dispatch('symmetry.configure', { ...current, mode: 'off' });
       return;
     }
 
     // The axis goes through the middle of the view, the camera's center.
     const { x, y } = camera.camera();
-    symmetry.update({ ...current, mode: 'vertical', x, y });
+    props.session.operators.dispatch('symmetry.configure', { ...current, mode: 'vertical', x, y });
   };
 
   return (
     <div class={[css.card, css.view]} style={placed(props.box)}>
-      <TapButton class={css.viewButton} title="Reset the view: 100% at the origin" onTap={run(camera.reset)}>
+      <TapButton class={css.viewButton} title="Reset the view: 100% at the origin" onTap={run(() => props.session.operators.dispatch('camera.reset'))}>
         <SketchIcon name="home" size={18} />
       </TapButton>
       <TapButton class={css.viewButton} title="Zoom to 100%" onTap={run(() => props.view.zoomTo(1, props.center))}>
@@ -349,7 +350,7 @@ function ViewPill(props: { session: PaintSession; box: Box; center: Point; view:
       <TapButton
         class={[css.viewButton, { [css.on!]: camera.camera().mirrored }]}
         title="Mirror the view"
-        onTap={run(camera.toggleMirror)}
+        onTap={run(() => props.session.operators.dispatch('camera.toggleMirror'))}
       >
         <SketchIcon name="mirror" size={18} />
       </TapButton>

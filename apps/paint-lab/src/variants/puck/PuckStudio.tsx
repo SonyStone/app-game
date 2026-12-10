@@ -155,10 +155,10 @@ export function PuckStudio(props: PaintVariantProps) {
           open={abrOpen()}
           close={() => setAbrOpen(false)}
           mixing={brush().mixing}
-          onMixingChange={(mixing) => tools.updateBrush({ mixing })}
+          onMixingChange={(mixing) => session.operators.dispatch('brush.update', { mixing })}
           onUseBrush={(asset) => {
             mixer.cancelPick();
-            colorPicker.cancel();
+            session.operators.dispatch('color.cancelPicker');
             return presets.useBrush(asset);
           }}
         />
@@ -182,7 +182,7 @@ export function PuckStudio(props: PaintVariantProps) {
     } else if (slot === 'redo' && engine.state().canRedo) {
       session.redo();
     } else if (slot === 'picker') {
-      colorPicker.arm();
+      session.operators.dispatch('color.armPicker');
       summon.done();
     }
   }
