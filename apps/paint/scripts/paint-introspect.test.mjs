@@ -17,16 +17,20 @@ test('stdout is one JSON document with definitions from the runtime registries',
   const server = await createIntrospectionServer();
   try {
     const runner = server.environments.ssr.runner;
-    const { paintPropertyDefinitions, brushSettingDefinitions, layerPropertyDefinitions } =
+    const { paintPropertyDefinitions, brushSettingDefinitions, layerPropertyDefinitions, formatPropertyKey } =
       await runner.import('/src/features/properties/index.ts');
     assert.deepEqual(properties.map(({ key }) => key), [
       ...Object.values(paintPropertyDefinitions), ...brushSettingDefinitions, ...Object.values(layerPropertyDefinitions)
-    ].map(({ key }) => key));
+    ].map(({ address }) => formatPropertyKey(address)));
+    assert.equal(properties.length, 149);
+    assert.ok(properties.every(({ key, path }) => formatPropertyKey(path) === key));
     assert.deepEqual(properties.find(({ key }) => key === 'brush.size').ui.dynamic, ['max']);
     const layerProperties = properties.filter(({ scope }) => scope.kind === 'layerId');
     assert.ok(layerProperties.length);
     for (const property of layerProperties) {
       assert.match(property.key, /^layer\[id\]\./);
+      assert.equal(property.path.layerId, null);
+      assert.deepEqual(property.capabilities, { writable: true, requiresTarget: true });
       assert.equal(property.writeOperator, 'layer.action');
       assert.equal(property.available, 'dynamic');
       assert.ok(!Object.hasOwn(property, 'value'));

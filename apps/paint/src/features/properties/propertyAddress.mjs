@@ -1,0 +1,11 @@
+import { z } from 'zod';
+
+export const layerPropertyFieldSchema = z.enum(['name', 'visible', 'opacity', 'blend', 'alphaLock', 'clipping']);
+const id = z.string().min(1);
+
+/** The concrete addresses accepted by the editor and the MCP server. Descriptors also allow a null layer ID. */
+export const concretePropertyAddressSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('scalar'), key: id }),
+  z.strictObject({ kind: z.literal('layer'), layerId: id, field: layerPropertyFieldSchema }),
+  z.strictObject({ kind: z.literal('brush-setting'), settingId: id })
+]);

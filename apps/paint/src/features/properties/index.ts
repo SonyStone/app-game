@@ -3,3 +3,7 @@ export * from './brushSettingProperties';
 export * from './createPaintProperties';
 export * from './defineProperty';
 export * from './layerProperties';
+export * from './propertyAddress.mjs';
+export * from './propertyKey';
+export * from './propertyPath';
+export * from './scalarProperties';

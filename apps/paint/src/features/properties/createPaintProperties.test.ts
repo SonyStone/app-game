@@ -1,11 +1,15 @@
 // @vitest-environment jsdom
+import { documentOperations } from '@app-game/paint-core/operations/document';
 import { defaultBrush } from '@app-game/paint-core/brush';
 import { defaultCamera } from '@app-game/paint-core/camera';
 import { createDocument } from '@app-game/paint-core/document';
 import { defaultPaintSymmetry } from '@app-game/paint-core/symmetry';
 import { createRoot, createSignal, flush } from 'solid-js';
-import { expect, it, vi } from 'vitest';
+import { expect, expectTypeOf, it, vi } from 'vitest';
 import { z } from 'zod';
+import { getBrushSetting } from '../brush-editor';
+import { path } from './propertyPath';
+import { formatPropertyKey, parsePropertyKey } from './propertyKey';
 import { brushSettingDefinitions } from './brushSettingProperties';
 import { createPaintProperties } from './createPaintProperties';
 import { bindProperty, type PropertyDefinition } from './defineProperty';
@@ -62,6 +66,95 @@ it('shares keyed handles across callers and releases them when a layer is delete
   }
 });
 
+it('binds typed paths to schema values, exact operation parameters and display conversions', () => {
+  createRoot((dispose) => {
+    try {
+      const document = createDocument();
+      const properties = createPaintProperties(owners(), { state: document.state });
+      const size = properties.bind(path.brush.size);
+      const zoom = properties.bind(path.view.zoom);
+      const angle = properties.bind(path.view.angle);
+      const layer = properties.bind(path.layer(document.activeId).opacity);
+      const flow = getBrushSetting('flow');
+      const toggle = getBrushSetting('catch-up');
+      const choice = brushSettingDefinitions.find(({ setting }) => setting.kind === 'choice')?.setting;
+      if (flow?.kind !== 'number' || toggle?.kind !== 'toggle' || choice?.kind !== 'choice') {
+        throw new Error('Expected studio setting rows of all three kinds.');
+      }
+
+      const numeric = properties.bind(path.brush.setting(flow));
+      const boolean = properties.bind(path.brush.setting(toggle));
+      const text = properties.bind(path.brush.setting(choice));
+      expectTypeOf(size.read).returns.toEqualTypeOf<number>();
+      expectTypeOf(size.write!.params).returns.toEqualTypeOf<{ size: number }>();
+      expectTypeOf(numeric.command).parameter(0).toEqualTypeOf<number>();
+      expectTypeOf(boolean.command).parameter(0).toEqualTypeOf<boolean>();
+      expectTypeOf(text.command).parameter(0).toEqualTypeOf<string>();
+
+      expect(size).toBe(properties.get('brush.size'));
+      expect(numeric).toBe(properties.brushSetting('flow'));
+      expect(numeric.ui()).toMatchObject({ step: 1, unit: '%' });
+      expect(text.ui()?.options).toEqual(choice.options);
+      expect(zoom.write).toBeUndefined();
+      expect(zoom.display.toDisplay(1.5)).toBe(150);
+      expect(angle.display.fromDisplay(180)).toBe(Math.PI);
+      expect(layer.display.toDisplay(0.437)).toBe(43.7);
+      expect(layer.display.fromDisplay(43.7)).toBeCloseTo(0.437);
+      expect(layer.display.format(0.437)).toBe('44%');
+      expect(layer.schema.safeParse(1.5).success).toBe(false);
+      expect(layer).toMatchObject({ persistence: 'document', undo: 'document-step', commit: 'on-release' });
+      expect(layer.write?.operation).toBe(documentOperations.layer);
+      expect(layer.write?.params(layer.target, 0.437)).toEqual({
+        type: 'update', id: document.activeId, patch: { opacity: 0.437 }
+      });
+    } finally {
+      dispose();
+    }
+  });
+});
+
+it('preserves literal IDs, the request order and precedence of a live layer called id', () => {
+  const document = createDocument();
+  const literalId = 'a].name[$&]\n';
+  const [state, setState] = createSignal({
+    nodes: [{ ...document.state().nodes[0]!, id: 'id' }, { ...document.state().nodes[0]!, id: literalId }]
+  }, { ownedWrite: true });
+  createRoot((dispose) => {
+    try {
+      const properties = createPaintProperties(owners(), { state });
+      const literal = path.layer(literalId).name;
+      const key = formatPropertyKey(literal);
+      expect(key).toBe(`layer[${literalId}].name`);
+      expect(parsePropertyKey(key)).toEqual(literal);
+      const setting = { kind: 'brush-setting', settingId: literalId } as const;
+      expect(parsePropertyKey(formatPropertyKey(setting))).toEqual(setting);
+
+      expect(properties.describe({ keys: [key, 'view.zoom', key, 'layer[id].opacity', 'layer[].name', 'unknown'] }))
+        .toMatchObject([
+          { key, path: literal, value: expect.any(String) },
+          { key: 'view.zoom' },
+          { key: 'layer[id].opacity', path: path.layer('id').opacity, value: 1 }
+        ]);
+      expect(properties.describe({ layerId: literalId, keys: [formatPropertyKey(path.layer(literalId).visible), key, key] })
+        .map(({ path }) => path)).toEqual([literal, path.layer(literalId).visible]);
+      expect(properties.prepareWrite('layer[id].opacity', 0.4).status).toBe('dispatch');
+      setState({ nodes: [] });
+      flush();
+
+      expect(properties.describe({ keys: ['layer[id].opacity'] })).toMatchObject([{
+        path: { kind: 'layer', layerId: null, field: 'opacity' },
+        capabilities: { requiresTarget: true, writable: true }
+      }]);
+      expect(properties.prepareWrite('layer[id].opacity', 0.4)).toMatchObject({ status: 'refused', code: 'invalid-params' });
+      expect(properties.prepareWrite(path.layer('id').opacity, 0.4)).toMatchObject({
+        status: 'dispatch', id: 'layer.action', params: { id: 'id', patch: { opacity: 0.4 } }
+      });
+    } finally {
+      dispose();
+    }
+  });
+});
+
 it('describes the nine session properties, the brush settings and the keyed templates in stable JSON order and follows live bounds and availability', () => {
   createRoot((dispose) => {
     try {
@@ -85,7 +178,7 @@ it('describes the nine session properties, the brush settings and the keyed temp
       expect(JSON.stringify(properties.describe())).toBe(serialized);
       // The brush settings follow the session values: without a brush document they read neutral and are unavailable.
       const settings = description.slice(9, 9 + brushSettingDefinitions.length);
-      expect(settings.map((entry) => entry.key)).toEqual(brushSettingDefinitions.map((definition) => definition.key));
+      expect(settings.map((entry) => entry.key)).toEqual(brushSettingDefinitions.map(({ address }) => formatPropertyKey(address)));
       expect(settings.every((entry) => 'value' in entry && entry.available === false)).toBe(true);
       expect(description.slice(9 + brushSettingDefinitions.length).map((entry) => entry.key)).toEqual([
         'layer[id].name',
@@ -102,8 +195,16 @@ it('describes the nine session properties, the brush settings and the keyed temp
         [
           {
             "available": true,
+            "capabilities": {
+              "requiresTarget": false,
+              "writable": true,
+            },
             "commit": "live",
             "key": "brush.size",
+            "path": {
+              "key": "brush.size",
+              "kind": "scalar",
+            },
             "persistence": "brush-tools",
             "schema": {
               "minimum": 1,
@@ -127,8 +228,16 @@ it('describes the nine session properties, the brush settings and the keyed temp
           },
           {
             "available": true,
+            "capabilities": {
+              "requiresTarget": false,
+              "writable": true,
+            },
             "commit": "live",
             "key": "brush.opacity",
+            "path": {
+              "key": "brush.opacity",
+              "kind": "scalar",
+            },
             "persistence": "brush-tools",
             "schema": {
               "maximum": 1,
@@ -139,6 +248,7 @@ it('describes the nine session properties, the brush settings and the keyed temp
               "kind": "session",
             },
             "ui": {
+              "displayScale": 100,
               "format": "percent",
               "label": "Opacity",
               "max": 100,
@@ -152,8 +262,16 @@ it('describes the nine session properties, the brush settings and the keyed temp
           },
           {
             "available": true,
+            "capabilities": {
+              "requiresTarget": false,
+              "writable": true,
+            },
             "commit": "live",
             "key": "color.value",
+            "path": {
+              "key": "color.value",
+              "kind": "scalar",
+            },
             "persistence": "brush-tools",
             "schema": {
               "minLength": 1,
@@ -171,8 +289,16 @@ it('describes the nine session properties, the brush settings and the keyed temp
           },
           {
             "available": true,
+            "capabilities": {
+              "requiresTarget": false,
+              "writable": false,
+            },
             "commit": "live",
             "key": "color.background",
+            "path": {
+              "key": "color.background",
+              "kind": "scalar",
+            },
             "persistence": "brush-tools",
             "schema": {
               "minLength": 1,
@@ -189,8 +315,16 @@ it('describes the nine session properties, the brush settings and the keyed temp
           },
           {
             "available": true,
+            "capabilities": {
+              "requiresTarget": false,
+              "writable": false,
+            },
             "commit": "live",
             "key": "view.zoom",
+            "path": {
+              "key": "view.zoom",
+              "kind": "scalar",
+            },
             "persistence": "document",
             "schema": {
               "exclusiveMinimum": 0,
@@ -200,6 +334,7 @@ it('describes the nine session properties, the brush settings and the keyed temp
               "kind": "session",
             },
             "ui": {
+              "displayScale": 100,
               "format": "percent",
               "label": "Zoom",
               "unit": "%",
@@ -209,8 +344,16 @@ it('describes the nine session properties, the brush settings and the keyed temp
           },
           {
             "available": true,
+            "capabilities": {
+              "requiresTarget": false,
+              "writable": false,
+            },
             "commit": "live",
             "key": "view.angle",
+            "path": {
+              "key": "view.angle",
+              "kind": "scalar",
+            },
             "persistence": "document",
             "schema": {
               "type": "number",
@@ -219,6 +362,7 @@ it('describes the nine session properties, the brush settings and the keyed temp
               "kind": "session",
             },
             "ui": {
+              "displayScale": 57.29577951308232,
               "format": "degrees",
               "label": "Rotation",
               "unit": "°",
@@ -228,8 +372,16 @@ it('describes the nine session properties, the brush settings and the keyed temp
           },
           {
             "available": true,
+            "capabilities": {
+              "requiresTarget": false,
+              "writable": false,
+            },
             "commit": "live",
             "key": "view.mirrored",
+            "path": {
+              "key": "view.mirrored",
+              "kind": "scalar",
+            },
             "persistence": "document",
             "schema": {
               "type": "boolean",
@@ -245,8 +397,16 @@ it('describes the nine session properties, the brush settings and the keyed temp
           },
           {
             "available": true,
+            "capabilities": {
+              "requiresTarget": false,
+              "writable": false,
+            },
             "commit": "live",
             "key": "view.fullscreen",
+            "path": {
+              "key": "view.fullscreen",
+              "kind": "scalar",
+            },
             "persistence": "session",
             "schema": {
               "type": "boolean",
@@ -262,8 +422,16 @@ it('describes the nine session properties, the brush settings and the keyed temp
           },
           {
             "available": false,
+            "capabilities": {
+              "requiresTarget": false,
+              "writable": true,
+            },
             "commit": "live",
             "key": "symmetry.mode",
+            "path": {
+              "key": "symmetry.mode",
+              "kind": "scalar",
+            },
             "persistence": "document",
             "schema": {
               "enum": [
@@ -321,25 +489,22 @@ it('captures a keyed property target when an interaction looks it up', () => {
     try {
       const schema = z.number().min(0).max(1);
       const definition = {
-        key: 'layer.opacity',
-        scope: 'layerId',
+        address: { kind: 'layer', layerId: null, field: 'opacity' },
         schema,
         read: (values, { layerId }) => values[layerId] ?? 1,
         write: {
-          operator: 'layer.setOpacity',
-          params: (opacity, { layerId }) => ({ id: layerId, opacity }),
-          apply: (values, opacity, { layerId }) => {
-            values[layerId] = opacity;
-          }
+          operation: documentOperations.opacity,
+          params: ({ layerId }, opacity) => ({ id: layerId, opacity })
         },
         persistence: 'document',
         undo: 'document-step',
         commit: 'on-release'
       } satisfies PropertyDefinition<
-        'layer.opacity',
+        { kind: 'layer'; layerId: null; field: 'opacity' },
         { kind: 'layerId'; layerId: string },
         typeof schema,
-        Record<string, number>
+        Record<string, number>,
+        typeof documentOperations.opacity
       >;
       const target = { kind: 'layerId', layerId: 'ink' } as const;
       const values = { ink: 0.8, sketch: 0.5 };
