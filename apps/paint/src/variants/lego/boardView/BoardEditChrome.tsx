@@ -81,6 +81,8 @@ export function BoardSelectionOverlay(props: {
   onKeep: () => void;
   onToggleDock: () => void;
   onLooks: () => void;
+  /** Receives the selection toolbar element while mounted, and `undefined` on disposal. */
+  selectionBarRef?: (element: HTMLElement | undefined) => void;
 }) {
   return (
     <>
@@ -98,6 +100,7 @@ export function BoardSelectionOverlay(props: {
             <div class={styles.selection} data-joins={props.sizableJoins} style={rectStyle(rect())} />
             <Show when={props.showBar}>
               <SelectionBar
+                ref={props.selectionBarRef}
                 rect={rect()}
                 area={props.safeArea}
                 avoid={props.avoid}

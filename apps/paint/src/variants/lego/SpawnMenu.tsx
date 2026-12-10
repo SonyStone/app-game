@@ -1,7 +1,7 @@
 import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createElementSize } from '@solid-primitives/resize-observer';
-import { createSignal, For, Show, untrack } from 'solid-js';
+import { createSignal, For, onCleanup, Show, untrack } from 'solid-js';
 import { besideRect, type Point } from './board';
 import { useGrid } from './grid';
 import type { createKits, Kit } from './kits';
@@ -34,9 +34,12 @@ export function SpawnMenu(props: {
   onLift: (event: PointerEvent, kind: string) => void;
   onLiftKit: (event: PointerEvent, kit: Kit) => void;
   onClose: () => void;
+  /** Receives the menu's root element while mounted, and `undefined` on disposal. */
+  ref?: (element: HTMLElement | undefined) => void;
 }) {
   const grid = useGrid();
   const [root, setRoot] = createSignal<HTMLElement>();
+  onCleanup(() => props.ref?.(undefined));
   const [card, setCard] = createSignal<HTMLElement>();
   const cardSize = createElementSize(card);
   const [chosen, setChosen] = createSignal<string>();
@@ -105,8 +108,13 @@ export function SpawnMenu(props: {
 
   return (
     <div
-      ref={setRoot}
+      ref={(element) => {
+        setRoot(element);
+        props.ref?.(element);
+      }}
       class={styles.spawn}
+      role="dialog"
+      aria-label="Add part"
       data-lego-overlay={paintDebugEnabled ? 'spawnMenu' : undefined}
       data-hidden={props.hidden ? '' : undefined}
       data-keeps-panel

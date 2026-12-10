@@ -1,11 +1,19 @@
-import { createMemo, For, Show } from 'solid-js';
+import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
+import { createMemo, For, Show, untrack } from 'solid-js';
+import type { BrushPreset } from '../../../features/brush-library';
 import { cellGap, partData, partsBounds, type Panel, type Part, type Point, type Span } from '../board';
+import {
+  registerSemanticNode,
+  semanticBoardId,
+  semanticPanelId,
+  semanticPartId
+} from '../debug/semanticTree';
 import { FloatingGrip } from '../FloatingGrip';
 import { joinsAttribute, panelEdges, partEdges, partJoins, sameCells } from '../fusion';
 import { useGrid } from '../grid';
 import styles from '../LegoStudio.module.css';
 import { PartFrame } from '../PartFrame';
-import { lookOf, partGroup, partStretch } from '../parts';
+import { kindLabel, lookOf, partDefinition, partGroup, partStretch } from '../parts';
 import type { Popup } from '../parts/definition';
 import { partHeightPx, type BoardViewMetrics, type VisiblePanelEntry } from './boardGeometry';
 import type { PanelDrag } from './boardInteraction';
@@ -29,10 +37,14 @@ export function BoardPanel(props: {
   onResizePointerDown: (event: PointerEvent, panelId: string, partId: string, span: Span) => void;
   onToggleOpen: (partId: string) => void;
   onPopup: (anchor: Element, popup: Popup) => void;
+  /** Brush presets for naming preset tiles in edit-mode ARIA labels and semantic nodes. */
+  presets?: () => BrushPreset[];
 }) {
   const grid = useGrid();
   const panel = () => props.entry.panel;
   const frame = () => props.entry.frame;
+  const panelId = untrack(() => props.entry.panel.id);
+  let panelElement: HTMLDivElement | undefined;
 
   // The sides each part fuses along, from the parts' cells alone: recomputed as parts move, never per frame. A
   // carried part's landing place fuses with nothing, nor does a part that failed to load.
@@ -51,9 +63,43 @@ export function BoardPanel(props: {
   const partHeight = (part: Part) =>
     partHeightPx(part, panel(), frame().rect.height, panelBounds(), grid.pitch(), partStretch);
 
+  if (paintDebugEnabled) {
+    registerSemanticNode({
+      id: semanticPanelId(panelId),
+      nodeKind: 'panel',
+      parentId: semanticBoardId,
+      role: 'group',
+      name: () => panelLabel(panel()),
+      element: () => panelElement,
+      fallbackRect: () => ({
+        left: props.view.left + frame().rect.left,
+        top: props.view.top + frame().rect.top,
+        width: frame().rect.width,
+        height: frame().rect.height
+      }),
+      zTier: () => panelZTier(panel(), props.panelDrag?.panel),
+      meta: () => {
+        const current = panel();
+        return {
+          panelId: current.id,
+          floating: current.floating === true,
+          ...(current.dock !== undefined ? { dock: current.dock } : {}),
+          ...(current.owner !== undefined ? { owner: current.owner } : {}),
+          partIds: current.parts.map((part) => part.id),
+          origin: { x: props.view.left + frame().origin.x, y: props.view.top + frame().origin.y },
+          visible: true
+        };
+      },
+      actions: {}
+    });
+  }
+
   return (
     <div
+      ref={panelElement}
       class={[styles.panel, panel().owner !== undefined && styles.owned]}
+      role="group"
+      aria-label={panelLabel(panel())}
       data-panel={panel().id}
       data-dock={panel().dock}
       data-dock-preview={isDockPreview() ? '' : undefined}
@@ -99,16 +145,90 @@ export function BoardPanel(props: {
         <For each={panel().parts} keyed={(part) => part.id}>
           {(part) => {
             // The lifted part, or a carried block's parts, show only where they would land.
+            const partId = untrack(() => part().id);
+            let partElement: HTMLDivElement | undefined;
             const isLifted = () => props.isCarried(part().id);
+            const isSelected = () => props.editing && !isLifted() && props.selection.has(part().id);
+            const partName = () => kindLabel(part().kind, props.presets?.() ?? []);
+
+            if (paintDebugEnabled) {
+              registerSemanticNode({
+                id: semanticPartId(partId),
+                nodeKind: 'part',
+                parentId: semanticPanelId(panelId),
+                role: 'group',
+                name: partName,
+                element: () => partElement,
+                fallbackRect: () => {
+                  const current = part();
+                  const join = joins().get(current.id);
+                  const leftInset = join?.left ? 1 : 0;
+                  const topInset = join?.top ? 1 : 0;
+                  const rightOutset = join?.right ? 2 : 0;
+                  const bottomOutset = join?.bottom ? 2 : 0;
+                  return {
+                    left: props.view.left + frame().origin.x + current.cell.column * grid.pitch() - leftInset,
+                    top: props.view.top + frame().origin.y + current.cell.row * grid.pitch() - topInset,
+                    width: grid.length(current.span.columns) + leftInset + rightOutset,
+                    height: partHeight(current) + topInset + bottomOutset
+                  };
+                },
+                meta: () => {
+                  const current = part();
+                  const currentPanel = panel();
+                  const definition = partDefinition(current.kind);
+                  return {
+                    partId: current.id,
+                    panelId: currentPanel.id,
+                    kind: current.kind,
+                    cell: {
+                      column: current.cell.column || 0,
+                      row: current.cell.row || 0,
+                      columns: current.span.columns,
+                      rows: current.span.rows
+                    },
+                    look: lookOf(current, grid.room(current.span)) ?? null,
+                    floating: currentPanel.floating === true,
+                    ...(currentPanel.dock !== undefined ? { dock: currentPanel.dock } : {}),
+                    ...(currentPanel.owner !== undefined ? { owner: currentPanel.owner } : {}),
+                    visible: true,
+                    selected: isSelected(),
+                    carried: isLifted(),
+                    open: props.chain.has(current.id),
+                    hasPopup: definition?.hasPopup === true,
+                    invalid: Boolean(current[partData]?.invalid)
+                  };
+                },
+                property: () => partDefinition(part().kind)?.property,
+                actions: {
+                  onPopup: (anchor: Element, popup: Popup) => props.onPopup(anchor, popup),
+                  openPopup: (popup?: Popup) => {
+                    if (!partElement) {
+                      return false;
+                    }
+
+                    props.onPopup(partElement, popup ?? { kind: 'part', partKind: part().kind });
+                    return true;
+                  },
+                  onOpen: () => props.onToggleOpen(partId),
+                  togglePanel: () => props.onToggleOpen(partId)
+                }
+              });
+            }
+
             return (
               <div
+                ref={partElement}
                 class={styles.part}
+                role={props.editing ? 'button' : undefined}
+                aria-label={props.editing ? partName() : undefined}
+                aria-pressed={props.editing ? (isSelected() ? 'true' : 'false') : undefined}
                 data-part={part().id}
                 data-joins={joinsAttribute(joins().get(part().id))}
                 data-edges={joinsAttribute(partEdges(part(), panel().parts, edges(), panel().floating))}
                 data-lifted={isLifted() ? '' : undefined}
                 data-open={props.chain.has(part().id) ? '' : undefined}
-                data-selected={props.editing && !isLifted() && props.selection.has(part().id) ? '' : undefined}
+                data-selected={isSelected() ? '' : undefined}
                 style={{
                   left: `${part().cell.column * grid.pitch()}px`,
                   top: `${part().cell.row * grid.pitch()}px`,
@@ -146,6 +266,7 @@ export function BoardPanel(props: {
           {(part) => (
             <span
               class={styles.corner}
+              role="button"
               aria-label="Resize"
               style={{
                 left: `${(part().cell.column + part().span.columns) * grid.pitch() - cellGap}px`,
@@ -158,4 +279,42 @@ export function BoardPanel(props: {
       </div>
     </div>
   );
+}
+
+/** Accessible label for a board panel based on its docking, floating, or folder role. */
+function panelLabel(panel: Panel): string {
+  if (panel.owner !== undefined) {
+    return 'Folder panel';
+  }
+
+  if (panel.dock === 'left') {
+    return 'Left docked panel';
+  }
+
+  if (panel.dock === 'right') {
+    return 'Right docked panel';
+  }
+
+  if (panel.floating) {
+    return 'Floating panel';
+  }
+
+  return 'Tool panel';
+}
+
+/** CSS z-index tier of `panel`, matching `LegoStudio.module.css` stacking order. */
+function panelZTier(panel: Panel, movingPanelId: string | undefined): number {
+  if (panel.id === movingPanelId) {
+    return 3;
+  }
+
+  if (panel.owner !== undefined) {
+    return 5;
+  }
+
+  if (panel.floating) {
+    return 2;
+  }
+
+  return 0;
 }
