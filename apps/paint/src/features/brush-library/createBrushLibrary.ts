@@ -1,7 +1,8 @@
 import type { BrushResource } from '@app-game/abr-paint/resources';
 import { brushSchema, parseDocument } from '@app-game/paint-core/paintbrush/document';
 import { err, ok, type Result } from 'neverthrow';
-import { createImmediateSignal } from '../../shared/createImmediateSignal';
+import { getObserver } from 'solid-js';
+import { createTransactionalStore } from '../../shared/createTransactionalStore';
 import { brushError, type PaintError } from '../../shared/errors';
 import { syncAbrPreset } from './abrHost';
 import { builtInPresets, type BrushPreset } from './brushPresets';
@@ -28,8 +29,14 @@ export function createBrushLibrary(options: {
   imageBudget?: number;
   onError?: (error: PaintError) => void;
 }) {
-  // Several commands in one event, such as import and select, must see each other's presets.
-  const [known, setKnown, latestKnown] = createImmediateSignal<ReadonlyMap<string, StoredPreset>>(new Map());
+  // Several commands in one event, such as import and select, must see each other's presets: commands read the
+  // staged list, tracking scopes the published one.
+  const library = createTransactionalStore<{ known: Readonly<Record<string, StoredPreset>> }>(
+    { known: Object.create(null) },
+    { shallow: true }
+  );
+  /** Loaded user presets by id: staged ones for commands, published ones in tracking scopes. */
+  const known = () => (getObserver() ? library.state.known : library.peek((s) => s.known));
   /** Presets deleted in this session, so that late reads do not bring them back. */
   const removed = new Set<string>();
   const images = createImageCache(options.imageBudget ?? 64 * 1024 * 1024);
@@ -42,7 +49,7 @@ export function createBrushLibrary(options: {
   return {
     /** Built-in presets, then the user's presets loaded so far, in creation order; see `loadAll`. */
     presets(): BrushPreset[] {
-      const user = [...known().values()].sort((left, right) => left.created - right.created);
+      const user = Object.values(known()).sort((left, right) => left.created - right.created);
       return [...builtInPresets, ...user.map(withoutCreated)];
     },
     find,
@@ -54,7 +61,7 @@ export function createBrushLibrary(options: {
       }
 
       const stored = await options.storage.readPreset(id);
-      if (stored && !removed.has(id) && !latestKnown().has(id)) {
+      if (stored && !removed.has(id) && !Object.hasOwn(known(), id)) {
         await loadStored(stored);
       }
 
@@ -94,9 +101,9 @@ export function createBrushLibrary(options: {
     async addImported(batch: readonly { preset: BrushPreset; resources: readonly BrushResource[] }[]) {
       await loadAll();
       const presets: StoredPreset[] = [];
-      const ids = new Set(latestKnown().keys());
+      const ids = new Set(Object.keys(known()));
       const resources = new Map<string, BrushResource>();
-      let created = Math.max(Date.now(), ...[...latestKnown().values()].map((p) => p.created + 1));
+      let created = Math.max(Date.now(), ...Object.values(known()).map((p) => p.created + 1));
       for (const item of batch) {
         const input = item.preset;
         const copy = input.id.startsWith('builtin:') || ids.has(input.id) || Object.hasOwn(Object.prototype, input.id);
@@ -119,12 +126,10 @@ export function createBrushLibrary(options: {
         images.put(image, !!options.storage);
       }
       images.trim();
-      const next = new Map(latestKnown());
       for (const preset of presets) {
         removed.delete(preset.id);
-        next.set(preset.id, preset);
       }
-      setKnown(next);
+      setKnown((current) => Object.assign(Object.create(null), current, ...presets.map((p) => ({ [p.id]: p }))));
     },
     /**
      * Adds an imported preset with its images, replacing the earlier import of the same `source` in place, so that
@@ -142,12 +147,12 @@ export function createBrushLibrary(options: {
       async function importOne() {
         await loadAll();
         const resourceIds = preset.resourceIds ?? resources.map(({ id }) => id);
-        const existing = [...latestKnown().values()].find((candidate) => candidate.source === preset.source);
+        const existing = Object.values(known()).find((candidate) => candidate.source === preset.source);
         const imported = preparePreset({
           ...preset,
           resourceIds,
           id: existing?.id ?? crypto.randomUUID(),
-          created: existing?.created ?? Math.max(Date.now(), ...[...latestKnown().values()].map((p) => p.created + 1))
+          created: existing?.created ?? Math.max(Date.now(), ...Object.values(known()).map((p) => p.created + 1))
         });
         if (!preset.abrDocument) {
           store(imported, resources);
@@ -173,7 +178,7 @@ export function createBrushLibrary(options: {
       patch: Partial<Pick<BrushPreset, 'name' | 'settings' | 'abrDocument' | 'resourceIds'>>,
       resources: readonly BrushResource[] = []
     ) {
-      const existing = latestKnown().get(id);
+      const existing = knownPreset(id);
       if (existing) {
         store(preparePreset({ ...existing, ...patch }, !!patch.settings), resources);
       }
@@ -187,19 +192,18 @@ export function createBrushLibrary(options: {
       removed.add(id);
       sampledOriginals.delete(id);
       options.storage?.deletePreset(id);
-      const existing = latestKnown().get(id);
+      const existing = knownPreset(id);
       if (existing) {
-        const next = new Map(latestKnown());
-        next.delete(id);
+        const next = withoutKnown(known(), id);
         if (!options.storage) {
-          const used = new Set([...next.values()].flatMap((p) => [...p.resourceIds, ...(p.assetIds ?? [])]));
+          const used = new Set(Object.values(next).flatMap((p) => [...p.resourceIds, ...(p.assetIds ?? [])]));
           for (const key of [...existing.resourceIds, ...(existing.assetIds ?? [])]) {
             if (!used.has(key)) {
               images.forget(key);
             }
           }
         }
-        setKnown(next);
+        setKnown(() => next);
       }
     }
   };
@@ -233,7 +237,7 @@ export function createBrushLibrary(options: {
 
   /** A built-in or loaded preset, including presets added earlier in the current event. */
   function find(id: string): BrushPreset | undefined {
-    const preset = builtInPresets.find((candidate) => candidate.id === id) ?? latestKnown().get(id);
+    const preset = builtInPresets.find((candidate) => candidate.id === id) ?? knownPreset(id);
     return preset && withoutCreated(preset);
   }
 
@@ -249,7 +253,7 @@ export function createBrushLibrary(options: {
 
   /** `preset` prepared for storage with a new id, created after every preset known so far. */
   function newPreset(preset: Omit<BrushPreset, 'id' | 'builtIn'>): StoredPreset {
-    const latest = Math.max(0, ...[...latestKnown().values()].map(({ created }) => created));
+    const latest = Math.max(0, ...Object.values(known()).map(({ created }) => created));
     // Strictly increasing, so presets created within one millisecond keep their order.
     return preparePreset({ ...preset, id: crypto.randomUUID(), created: Math.max(Date.now(), latest + 1) }, true);
   }
@@ -258,7 +262,7 @@ export function createBrushLibrary(options: {
   function loadAll(): Promise<void> {
     listing ??= (async () => {
       for (const preset of (await options.storage?.readPresets()) ?? []) {
-        if (!removed.has(preset.id) && !latestKnown().has(preset.id)) {
+        if (!removed.has(preset.id) && !Object.hasOwn(known(), preset.id)) {
           await loadStored(preset);
         }
       }
@@ -373,7 +377,7 @@ export function createBrushLibrary(options: {
       } else {
         converted = readNativePreset(record);
       }
-      if (removed.has(record.id) || latestKnown().has(record.id)) {
+      if (removed.has(record.id) || Object.hasOwn(known(), record.id)) {
         return;
       }
       // Keep the original round settings in storage for older readers, even for sparse presets.
@@ -396,7 +400,7 @@ export function createBrushLibrary(options: {
         record = { ...record, unavailable: String(cause) };
       }
     }
-    if (!removed.has(record.id) && !latestKnown().has(record.id)) {
+    if (!removed.has(record.id) && !Object.hasOwn(known(), record.id)) {
       remember(record);
     }
   }
@@ -411,7 +415,20 @@ export function createBrushLibrary(options: {
   }
 
   function remember(preset: StoredPreset) {
-    setKnown(new Map(latestKnown()).set(preset.id, preset));
+    setKnown((current) => Object.assign(Object.create(null), current, { [preset.id]: preset }));
+  }
+
+  /** Replaces the loaded presets with what `next` makes of the staged ones. */
+  function setKnown(next: (current: Readonly<Record<string, StoredPreset>>) => Readonly<Record<string, StoredPreset>>) {
+    library.transact((draft) => {
+      draft.known = next(draft.known);
+    });
+  }
+
+  /** The loaded user preset `id`, staged ones included; `undefined` for ids it does not hold, `__proto__` among them. */
+  function knownPreset(id: string): StoredPreset | undefined {
+    const current = known();
+    return Object.hasOwn(current, id) ? current[id] : undefined;
   }
 
   /** Remembers a preset and writes it with its new images, which stay in memory until the write commits. */
@@ -511,4 +528,11 @@ function isNative(preset: BrushPreset) {
     !preset.abrDocument &&
     (!preset.settings.engine || ['round', 'ribbon'].includes(preset.settings.engine.id))
   );
+}
+
+/** `known` without the preset `id`, as a new record without a prototype. */
+function withoutKnown(known: Readonly<Record<string, StoredPreset>>, id: string): Record<string, StoredPreset> {
+  const next = Object.assign(Object.create(null), known) as Record<string, StoredPreset>;
+  delete next[id];
+  return next;
 }

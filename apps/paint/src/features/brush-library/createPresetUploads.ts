@@ -1,8 +1,8 @@
 import type { BrushResource } from '@app-game/abr-paint/resources';
 import { abortedError } from '@app-game/solid-gpu/errors';
 import { err, ok, type Result } from 'neverthrow';
-import { getOwner, isDisposed } from 'solid-js';
-import { createImmediateSignal } from '../../shared/createImmediateSignal';
+import { getObserver, getOwner, isDisposed } from 'solid-js';
+import { createTransactionalStore } from '../../shared/createTransactionalStore';
 import { brushError, engineError, type PaintError } from '../../shared/errors';
 import type { BrushPreset } from './brushPresets';
 
@@ -32,7 +32,9 @@ export function createPresetUploads<Slot extends string>(options: {
   loaded: Promise<unknown>;
 }) {
   const owner = getOwner();
-  const [working, setWorking, isWorking] = createImmediateSignal(false);
+  const uploads = createTransactionalStore({ working: false });
+  /** Whether an upload runs, one started earlier in this event included; the published value in tracking scopes. */
+  const isWorking = () => (getObserver() ? uploads.state.working : uploads.peek((s) => s.working));
   let settled = false;
   void options.loaded.then(() => {
     settled = true;
@@ -40,7 +42,7 @@ export function createPresetUploads<Slot extends string>(options: {
 
   return {
     /** A preset's images are being read or uploaded. */
-    busy: working,
+    busy: () => uploads.state.working,
     /** Like `busy`, including uploads started earlier in the current event; for synchronous guards. */
     isBusy: isWorking,
     choose,
@@ -96,6 +98,12 @@ export function createPresetUploads<Slot extends string>(options: {
 
     options.select(preset.id, slot);
     return ok();
+  }
+
+  function setWorking(working: boolean) {
+    uploads.transact((draft) => {
+      draft.working = working;
+    });
   }
 
   /** Images of the presets in use that can be read, each once. */
