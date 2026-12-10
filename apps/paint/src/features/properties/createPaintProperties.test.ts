@@ -75,6 +75,7 @@ it('binds typed paths to schema values, exact operation parameters and display c
       const zoom = properties.bind(path.view.zoom);
       const angle = properties.bind(path.view.angle);
       const layer = properties.bind(path.layer(document.activeId).opacity);
+      const projected = properties.bind(size.available() ? path.brush.size : path.layer(document.activeId).name);
       const flow = getBrushSetting('flow');
       const toggle = getBrushSetting('catch-up');
       const choice = brushSettingDefinitions.find(({ setting }) => setting.kind === 'choice')?.setting;
@@ -85,6 +86,7 @@ it('binds typed paths to schema values, exact operation parameters and display c
       const numeric = properties.bind(path.brush.setting(flow));
       const boolean = properties.bind(path.brush.setting(toggle));
       const text = properties.bind(path.brush.setting(choice));
+      expectTypeOf<ReturnType<typeof projected.read>>().toEqualTypeOf<string | number>();
       expectTypeOf(size.read).returns.toEqualTypeOf<number>();
       expectTypeOf(size.write!.params).returns.toEqualTypeOf<{ size: number }>();
       expectTypeOf(numeric.command).parameter(0).toEqualTypeOf<number>();
