@@ -18,7 +18,7 @@ export function createTransactionalStore<T extends object>(
   initial: NoFunction<T>,
   options?: StoreOptions
 ): TransactionalStore<T> {
-  const [state, setState] = createStore<T>(initial, options);
+  const [state, setState] = createStore<T>(cloneInitial(initial, Boolean(options?.shallow)) as NoFunction<T>, options);
 
   function transact<R>(fn: (draft: T) => R): R {
     let result!: R;
@@ -50,6 +50,35 @@ export type TransactionalStore<T extends object> = {
    */
   peek: <R>(fn: (current: Readonly<T>) => R) => R;
 };
+
+/** Clones `initial` so draft writes never mutate a shared default object owned by the caller. */
+function cloneInitial<T extends object>(initial: T, shallow: boolean): T {
+  if (shallow) {
+    return (Array.isArray(initial) ? [...initial] : { ...initial }) as T;
+  }
+
+  return clonePlain(initial);
+}
+
+function clonePlain<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map(clonePlain) as T;
+  }
+
+  if (value !== null && typeof value === 'object') {
+    const prototype = Object.getPrototypeOf(value);
+    if (prototype === Object.prototype || prototype === null) {
+      const copy: Record<PropertyKey, unknown> = prototype === null ? Object.create(null) : {};
+      for (const key of Object.keys(value)) {
+        copy[key] = clonePlain((value as Record<PropertyKey, unknown>)[key]);
+      }
+
+      return copy as T;
+    }
+  }
+
+  return value;
+}
 
 // Mirrors createStore's value overload, which excludes functions because a function selects the derived store form.
 // eslint-disable-next-line @typescript-eslint/no-unsafe-function-type

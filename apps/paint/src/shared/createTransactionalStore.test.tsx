@@ -284,4 +284,26 @@ describe('createTransactionalStore', () => {
       });
     }).toThrow(/REACTIVE_WRITE_IN_OWNED_SCOPE/);
   });
+
+  it('does not mutate a shared initial object or its nested plain objects/arrays when transacting', () => {
+    const shared = { flag: false, nested: { count: 0 }, items: ['a'] };
+    const first = createRoot((dispose) => {
+      disposers.push(dispose);
+      return createTransactionalStore(shared);
+    });
+
+    first.transact((draft) => {
+      draft.flag = true;
+      draft.nested.count = 42;
+      draft.items.push('b');
+    });
+    flush();
+
+    expect(shared).toEqual({ flag: false, nested: { count: 0 }, items: ['a'] });
+    const second = createRoot((dispose) => {
+      disposers.push(dispose);
+      return createTransactionalStore(shared);
+    });
+    expect(second.peek((s) => s)).toEqual({ flag: false, nested: { count: 0 }, items: ['a'] });
+  });
 });
