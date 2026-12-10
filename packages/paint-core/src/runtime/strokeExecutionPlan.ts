@@ -57,6 +57,10 @@ export function compileStrokeContact(
   const ids = new Set<string>();
   let locked = false;
   let initialBegin: Readonly<BeginArgs> | undefined;
+  let setup: { replacing: boolean; began: boolean } | undefined;
+  // The engine borrows one brush and renderer throughout the contact. Opaque settings in the plan stay private.
+  const brush = freezePlainData(structuredClone(inputs.brush));
+  const strokeRenderer = { ...renderer, begin } satisfies BrushStrokeRenderer;
   try {
     const session = start(inputs, initialProcessor, false);
     locked = true;
@@ -76,10 +80,8 @@ export function compileStrokeContact(
 
   function start(snapshot: ContactInputs, processor: StrokeProcessor, replace: boolean) {
     clipRenderer(snapshot.clip);
-    // Engines get an owned copy, so even opaque settings such as typed arrays cannot mutate the saved snapshot.
-    const brush = structuredClone(snapshot.brush);
-    let constructing = true;
-    let began = false;
+    const starting = { replacing: replace, began: false };
+    setup = starting;
     const pinned = replace ? new Set<string>() : ids;
     const cache = { open: () => ({ get, release() {} }) };
     try {
@@ -87,30 +89,16 @@ export function compileStrokeContact(
         ...context, brush, settings: brush.engine?.settings, processor,
         seed: snapshot.seed, lod: snapshot.brushLod, adaptiveQuality: snapshot.adaptiveQuality,
         view: snapshot.view, modifiers: snapshot.modifiers,
-        resources,
-        renderer: {
-          ...renderer,
-          begin(...args) {
-            if (!constructing || began) {
-              throw new Error(`Stroke engine "${inputs.engineId}" must select its solver once at contact.`);
-            }
-            if (replace && (!initialBegin || (args[2] ?? 'round') !== (initialBegin[2] ?? 'round'))) {
-              throw new Error(`Stroke engine "${inputs.engineId}" changed its solver during replacement.`);
-            }
-            began = true;
-            initialBegin ??= Object.freeze(args);
-            return renderer.begin(...initialBegin);
-          }
-        }
+        resources, renderer: strokeRenderer
       }));
-      if (replace && (began !== Boolean(initialBegin) || pinned.size !== ids.size)) {
-        began = false;
+      if (replace && (starting.began !== Boolean(initialBegin) || pinned.size !== ids.size)) {
+        starting.began = false;
         session.cancel();
         throw new Error(`Stroke engine "${inputs.engineId}" changed its solver or resources during replacement.`);
       }
       return session;
     } catch (error) {
-      if (began) {
+      if (starting.began) {
         try {
           renderer.cancel();
         } catch (cancellation) {
@@ -119,7 +107,7 @@ export function compileStrokeContact(
       }
       throw error;
     } finally {
-      constructing = false;
+      setup = undefined;
     }
 
     function get(id: string) {
@@ -130,6 +118,18 @@ export function compileStrokeContact(
       pinned.add(id);
       return value;
     }
+  }
+
+  function begin(...args: BeginArgs) {
+    if (!setup || setup.began) {
+      throw new Error(`Stroke engine "${inputs.engineId}" must select its solver once at contact.`);
+    }
+    if (setup.replacing && (!initialBegin || (args[2] ?? 'round') !== (initialBegin[2] ?? 'round'))) {
+      throw new Error(`Stroke engine "${inputs.engineId}" changed its solver during replacement.`);
+    }
+    setup.began = true;
+    initialBegin ??= Object.freeze(args);
+    return renderer.begin(...initialBegin);
   }
 }
 

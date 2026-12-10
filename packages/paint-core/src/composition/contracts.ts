@@ -69,6 +69,7 @@ export type BrushEngine = ((context: {
   settings?: unknown;
   /** Decoded textures pinned for this stroke. Resolve required IDs before creating GPU state. */
   resources: BrushResourceReader;
+  /** Borrowed contact settings. Engines must treat the brush and nested preset data as read-only. */
   brush: Brush;
   layer: Layer;
   /** Ordered current layers for engines that sample beyond the active layer. */
