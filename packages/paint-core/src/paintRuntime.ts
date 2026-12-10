@@ -88,8 +88,8 @@ export function createPaintRuntime(
   let dispatchSeq = 1;
   let traceIngress = false;
   const stopTimers: (() => void)[] = [];
-  const receiptHashes = paintDebugEnabled && !intentReplay
-    ? createReceiptHashes(document, () => storage.store, lifetime, clock)
+  const receiptHashes = paintDebugEnabled && (!intentReplay || legacyIntents)
+    ? createReceiptHashes(document, () => storage.store, lifetime, clock, legacyIntents ? 1 : 2)
     : undefined;
   const lifecycle = createEditLifecycle({
     identity: () => ({ generation, ingressSeq: dispatchSeq }),
@@ -469,6 +469,11 @@ export function createPaintRuntime(
     }
 
     try {
+      // Recorded diagnostic reads keep their queue fence. A probe issued by the replay itself runs normally.
+      if (permit && command.type === 'debug-probe' &&
+          command.probe.kind !== 'settle' && command.probe.kind !== 'inject-fault') {
+        return;
+      }
       await dispatch(command, recordedMutation);
     } catch (cause) {
       if (recordedMutation) {

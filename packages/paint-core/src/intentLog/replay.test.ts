@@ -167,6 +167,7 @@ it('replays frozen contact plans and fails when the engine resolves a different 
     await timeline.advanceTo(48_000);
     send({ type: 'end' });
     send(symmetryFeature.command({ ...defaultPaintSymmetry(), mode: 'horizontal' }));
+    send({ type: 'replace-stroke', samples: [sample(90)] });
     const added = events.findLast((event) => event.type === 'state' && event.document.nodes.length === 2);
     if (added?.type !== 'state') {
       throw new Error('Paint did not report the new layer.');
@@ -217,6 +218,7 @@ it('replays frozen contact plans and fails when the engine resolves a different 
     expect(marks.at(-1)).toEqual([40, -40, 50, -50]);
     const plans = tape.body.flatMap((entry) => entry.kind === 'input' && entry.stroke ? [entry.stroke] : []);
     expect(plans).toHaveLength(3);
+    expect(tape.body.filter((entry) => entry.kind === 'input' && entry.stroke === null)).toHaveLength(1);
     expect(plans[1]).toEqual(plans[2]);
     expect(plans[2]).toMatchObject({ brushLod: 5, execution: {
       engineId: 'test', processorId: 'raw', solverId: 'round', resourceIds: ['tip'], documentRevision: 3,
@@ -224,6 +226,15 @@ it('replays frozen contact plans and fails when the engine resolves a different 
     } });
 
     sourceRenderer = false;
+    const missingPlan = structuredClone(tape);
+    const contact = missingPlan.body.find((entry) => entry.kind === 'input' && entry.stroke);
+    if (contact?.kind !== 'input') {
+      throw new Error('Paint did not record a contact plan.');
+    }
+    delete contact.stroke;
+    await expect(replayPaintIntents(missingPlan, modules, makeCanvas()))
+      .rejects.toThrow(`Missing Paint intent stroke plan at input ${contact.seq}.`);
+
     const legacyTape = structuredClone(tape);
     const layer = legacyTape.body.find((entry) => entry.kind === 'input' && typeof entry.message === 'object' &&
       entry.message !== null && 'requestId' in entry.message && entry.message.requestId === layerRequestId);
@@ -366,6 +377,12 @@ it('replays a v1 contact with its ingress seed, LOD, feature boundary and old do
   const tape = await capture.exportTape();
   tape.header.engine = 1;
   delete tape.header.revisions;
+  delete tape.header.featureInterruptsStroke;
+  for (const entry of tape.body) {
+    if (entry.kind === 'input') {
+      delete entry.stroke;
+    }
+  }
 
   const pixels = new Uint8Array(TILE_BYTES);
   pixels.set([73, 4, 0, 255]);

@@ -96,23 +96,26 @@ export async function replayPaintIntents(
       throw new Error(`Invalid Paint intent input ${entry.seq}.`);
     }
 
-    // Keep the original queue fence for read-only probes without running another diagnostic readback.
-    const message: PaintConnectionCommand = command.type === 'debug-probe' &&
-      command.probe.kind !== 'settle' && command.probe.kind !== 'inject-fault'
-      ? { type: 'receipts', hash: false }
-      : command;
-    return { ...entry, message, legacy: false as const };
+    return { ...entry, message: command, legacy: false as const };
   };
   // A malformed resource or command fails before the renderer or queue is created.
   const schedule = await waitForIntentWork(Promise.all(body.map((entry) => entry.kind === 'input' ? readInput(entry) : entry)), signal);
   const fences = new Map(body.flatMap((entry) => entry.kind === 'dispatch' ? [[entry.seq, makeFence()] as const] : []));
   const strokes = new Map<number, NonNullable<Extract<IntentEntry, { kind: 'input' }>['stroke']>>();
   for (const entry of schedule) {
-    if (entry.kind === 'input' && entry.stroke) {
-      if (header.engine === 1 || !fences.has(entry.seq) ||
-          (entry.message.type !== 'begin' && entry.message.type !== 'replace-stroke')) {
-        throw new Error(`Invalid Paint intent stroke plan at input ${entry.seq}.`);
-      }
+    if (entry.kind !== 'input') {
+      continue;
+    }
+
+    const dispatchedContact = fences.has(entry.seq) &&
+      (entry.message.type === 'begin' || entry.message.type === 'replace-stroke');
+    if (entry.stroke !== undefined && (header.engine === 1 || !dispatchedContact)) {
+      throw new Error(`Invalid Paint intent stroke plan at input ${entry.seq}.`);
+    }
+    if (header.engine === 2 && dispatchedContact && entry.stroke === undefined) {
+      throw new Error(`Missing Paint intent stroke plan at input ${entry.seq}.`);
+    }
+    if (entry.stroke) {
       strokes.set(entry.seq, entry.stroke);
     }
   }
