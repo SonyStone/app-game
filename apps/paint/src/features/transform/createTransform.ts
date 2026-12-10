@@ -2,7 +2,7 @@ import type { Point } from '@app-game/paint-core/camera';
 import type { OperationSettlement } from '@app-game/paint-core/operations/document';
 import type { EditReceipt, PaintCommand } from '@app-game/paint-core/protocol';
 import type { Result } from 'neverthrow';
-import { createEffect, createMemo, getObserver, getOwner, isDisposed, onCleanup, runWithOwner } from 'solid-js';
+import { createEffect, createMemo, getOwner, isDisposed, onCleanup } from 'solid-js';
 import { createTransactionalStore } from '../../shared/createTransactionalStore';
 import type { PaintError } from '../../shared/errors';
 import { applyAffine, boxAffine, type Affine } from './affine';
@@ -82,7 +82,7 @@ export function createTransform(options: {
     /** The engine is opening the preview and the box is still hidden. */
     starting: () => read('starting'),
     /** Whether the modal gate should treat Transform as open, including a begin in the current turn. */
-    modalActive: () => runWithOwner(null, () => view.transact((s) => s.starting || s.bounds !== undefined)),
+    modalActive: () => view.peek((s) => s.starting || s.bounds !== undefined),
     /** Bounds of the pixels as the transform began, in document pixels. */
     bounds,
     /** The current transform from those bounds to where the pixels go. */
@@ -221,7 +221,7 @@ export function createTransform(options: {
 
   /** Reads a single shallow field, including staged changes in event handlers. */
   function read<K extends keyof typeof view.state>(key: K) {
-    return getObserver() ? view.state[key] : runWithOwner(null, () => view.transact((s) => s[key]));
+    return view.read((s) => s[key]);
   }
 
   /** Starts a session over the selection, or the whole active layer; reports why it cannot start. */
