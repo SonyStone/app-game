@@ -1,4 +1,3 @@
-import type { PaintCommand } from '@app-game/paint-core/protocol';
 import type { PressureCurve } from '@app-game/paint-core/pressureCurve';
 import { errorMessage } from '@app-game/solid-gpu/errors';
 import { ok } from 'neverthrow';
@@ -75,15 +74,6 @@ export function createCatalogueFixture() {
     colors: recent,
     remember: (hex: string) => {
       setRecent((colors) => [hex, ...colors.filter((entry) => entry !== hex)].slice(0, 12));
-    }
-  };
-  const edit = (command: PaintCommand) => {
-    if (command.type === 'layer') {
-      drawing.changeLayer(command.action);
-      setState(drawing.state());
-    } else if (command.type === 'blending') {
-      drawing.setLinearBlending(command.linear);
-      setState(drawing.state());
     }
   };
   const ready = createMemo(() => true);

@@ -59,7 +59,7 @@ export function createIntentCapture(clock: RuntimeClock, ingress: Header['ingres
     }
 
     try {
-      if (message.type === 'folder' || (message.type === 'operation' && !canRecordOperation(message.operation))) {
+      if (message.type === 'operation' && !canRecordOperation(message.operation)) {
         throw new Error('Local folder handles cannot be saved in an intent tape.');
       }
       charge(512);
