@@ -35,6 +35,31 @@ it('waits for each Redo settlement before sending the next history or layer comm
   expect(dispatch.mock.calls.at(-1)).toEqual([documentOperations.layer.id, { type: 'add' }, { source: 'lab' }]);
 });
 
+it('shows synchronous zoom and fullscreen refusals in the command result', async () => {
+  const zoom = { status: 'refused', code: 'invalid-params', requestId: 'zoom', reason: 'Zoom must be positive.' } as const;
+  const fullscreen = { status: 'refused', code: 'disabled', requestId: 'fullscreen', reason: 'Full screen is busy.' } as const;
+  const dispatch = vi.fn().mockReturnValueOnce(zoom).mockReturnValueOnce(fullscreen);
+  const runner = createCommandRunner({
+    session: {
+      camera: { current: () => ({ zoom: 1 }) },
+      fullscreen: { shown: true },
+      operators: { dispatch }
+    } as unknown as PaintSession,
+    context: () => ({ presets: [], layers: [] }),
+    ui: { pickFile: vi.fn(), openAbr: vi.fn(), showHelp: vi.fn(), setHand: vi.fn(), rememberColor: vi.fn() }
+  });
+
+  vi.stubGlobal('document', { fullscreenEnabled: true });
+  try {
+    expect(await runner.run([{ type: 'zoom', percent: 0 }, { type: 'view', action: 'fullscreen' }])).toEqual([
+      { ok: false, message: zoom.reason, operations: [zoom] },
+      { ok: false, message: fullscreen.reason, operations: [fullscreen] }
+    ]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 function pendingOutcome() {
   let resolve!: (outcome: OperationOutcome) => void;
   const promise = new Promise<OperationOutcome>((settle) => {

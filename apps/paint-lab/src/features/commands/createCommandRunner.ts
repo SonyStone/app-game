@@ -65,18 +65,26 @@ export function createCommandRunner(options: {
           return refuse(`Select an area first: the ${intent.tool} works inside a selection.`);
         }
 
-        if (intent.tool === 'local-undo') {
-          dispatch('localUndo.choose');
-        } else {
-          dispatch('tool.choose', { tool: intent.tool });
-        }
-
-        return done();
+        return intent.tool === 'local-undo'
+          ? runOperation('localUndo.choose', undefined, done, refuse)
+          : runOperation('tool.choose', { tool: intent.tool }, done, refuse);
       }
-      case 'selection-tool':
-        dispatch('selection.setTool', { tool: intent.tool });
-        dispatch('tool.choose', { tool: 'lasso' });
-        return done();
+      case 'selection-tool': {
+        const selection = runOperation('selection.setTool', { tool: intent.tool }, done, refuse);
+        const chooseLasso = (first: Outcome) => {
+          if (!first.ok) {
+            return first;
+          }
+
+          const tool = runOperation('tool.choose', { tool: 'lasso' }, done, refuse);
+          const combine = (second: Outcome) => ({
+            ...second,
+            operations: [...first.operations ?? [], ...second.operations ?? []]
+          });
+          return tool instanceof Promise ? tool.then(combine) : combine(tool);
+        };
+        return selection instanceof Promise ? selection.then(chooseLasso) : chooseLasso(selection);
+      }
       case 'transform': {
         const active = latest(session.transform.active);
         return runOperation('transform.toggle', undefined,
@@ -87,33 +95,24 @@ export function createCommandRunner(options: {
       case 'size': {
         const brush = latest(tools.brush);
         const size = clamp(intent.px, 1, maxBrushSize(brush));
-        dispatch('brush.update', { size });
-        return done(`Brush ${formatSize(size)} px`);
+        return runOperation('brush.update', { size }, () => done(`Brush ${formatSize(size)} px`), refuse);
       }
       case 'scale-size': {
         const brush = latest(tools.brush);
         const size = clamp(brush.size * intent.factor, 1, maxBrushSize(brush));
-        dispatch('brush.update', { size });
-        return done(`Brush ${formatSize(size)} px`);
+        return runOperation('brush.update', { size }, () => done(`Brush ${formatSize(size)} px`), refuse);
       }
       case 'brush-value':
-        dispatch('brush.update', { [intent.key]: intent.value });
-        return done();
+        return runOperation('brush.update', { [intent.key]: intent.value }, done, refuse);
       case 'color':
-        dispatch('color.set', { color: intent.hex });
-        ui.rememberColor(intent.hex);
-        return done();
+        return runOperation('color.set', { color: intent.hex }, () => {
+          ui.rememberColor(intent.hex);
+          return done();
+        }, refuse);
       case 'colors':
-        if (intent.action === 'swap') {
-          dispatch('color.swap');
-        } else if (intent.action === 'reset') {
-          dispatch('color.reset');
-        } else {
-          dispatch('color.armPicker');
-          return done('Touch the canvas to pick a color');
-        }
-
-        return done();
+        return intent.action === 'pick'
+          ? runOperation('color.armPicker', undefined, () => done('Touch the canvas to pick a color'), refuse)
+          : runOperation(intent.action === 'swap' ? 'color.swap' : 'color.reset', undefined, done, refuse);
       case 'layer':
         return runLayer(intent, done, refuse);
       case 'layer-flag': {
@@ -157,38 +156,38 @@ export function createCommandRunner(options: {
 
         return runOperation('selection.feather', { radius: intent.px }, done, refuse);
       case 'zoom':
-        dispatch('camera.zoomBy', { factor: intent.percent / 100 / camera.current().zoom });
-        return done();
-      case 'zoom-by':
-        dispatch('camera.zoomBy', { factor: intent.factor });
-        return done(`Zoom ${Math.round(clamp(camera.current().zoom * intent.factor, 0.05, 32) * 100)}%`);
+        return runOperation('camera.zoomBy', { factor: intent.percent / 100 / camera.current().zoom }, done, refuse);
+      case 'zoom-by': {
+        const percent = Math.round(clamp(camera.current().zoom * intent.factor, 0.05, 32) * 100);
+        return runOperation('camera.zoomBy', { factor: intent.factor }, () => done(`Zoom ${percent}%`), refuse);
+      }
       case 'rotate': {
         const view = camera.current();
         const angle = intent.relative ? view.angle + toRadians(intent.degrees) : toRadians(intent.degrees);
-        dispatch('camera.navigate', { ...view, angle });
-        return done(intent.relative ? `Rotated to ${Math.round(toDegrees(angle))}°` : undefined);
+        return runOperation('camera.navigate', { ...view, angle },
+          () => done(intent.relative ? `Rotated to ${Math.round(toDegrees(angle))}°` : undefined), refuse);
       }
       case 'view':
         return runView(intent.action, done, refuse);
-      case 'window':
+      case 'window': {
         if (intent.window !== 'palette') {
-          dispatch('window.open', { id: intent.window });
-          return done();
+          return runOperation('window.open', { id: intent.window }, done, refuse);
         }
 
-        dispatch('window.toggle', { id: 'palette' });
-        return done(session.windows.isOpen('palette') ? 'Mixing palette' : 'Mixing palette closed');
+        const opening = !session.windows.isOpen('palette');
+        return runOperation('window.toggle', { id: 'palette' },
+          () => done(opening ? 'Mixing palette' : 'Mixing palette closed'), refuse);
+      }
       case 'symmetry':
         return runSymmetry(intent.mode, intent.segments, done, refuse);
       case 'quickshape': {
         if (intent.delay !== undefined) {
-          dispatch('quickShape.configure', { enabled: true, delay: intent.delay });
-          return done();
+          return runOperation('quickShape.configure', { enabled: true, delay: intent.delay }, done, refuse);
         }
 
         const enabled = intent.enabled ?? !latest(session.quickShape.settings).enabled;
-        dispatch('quickShape.configure', { enabled });
-        return done(enabled ? 'QuickShape on · hold the pen at the end of a stroke' : 'QuickShape off');
+        return runOperation('quickShape.configure', { enabled },
+          () => done(enabled ? 'QuickShape on · hold the pen at the end of a stroke' : 'QuickShape off'), refuse);
       }
       case 'history': {
         return runHistory(intent.action, intent.count, done, refuse);
@@ -209,8 +208,7 @@ export function createCommandRunner(options: {
         }
 
         if (intent.action === 'pick') {
-          dispatch('mixer.pick');
-          return done('Touch the canvas to load paint');
+          return runOperation('mixer.pick', undefined, () => done('Touch the canvas to load paint'), refuse);
         }
 
         return runOperation('mixer.command', { action: intent.action }, done, refuse);
@@ -286,16 +284,21 @@ export function createCommandRunner(options: {
     return runOperation(documentOperations.layer.id, action, done, refuse);
   }
 
-  async function runOperation(
+  /** Preserves synchronous execution for commands that need the current browser gesture. */
+  function runOperation(
     id: string, params: unknown, done: (message?: string) => Outcome, refuse: (message: string) => Outcome
-  ): Promise<Outcome> {
-    const outcome = await dispatch(id, params);
-    switch (outcome.status) {
-      case 'committed': return { ...done(), operations: [outcome] };
-      case 'noop': return { ...done(outcome.reason), operations: [outcome] };
-      case 'accepted': return { ...done(`Unconfirmed: ${outcome.reason}`), operations: [outcome] };
-      case 'refused': return { ...refuse(outcome.reason), operations: [outcome] };
-      case 'rolled-back': return { ...(outcome.canceledModal ? done(outcome.reason) : refuse(outcome.reason)), operations: [outcome] };
+  ): Outcome | Promise<Outcome> {
+    const result = dispatch(id, params);
+    return result instanceof Promise ? result.then(describe) : describe(result);
+
+    function describe(outcome: OperationOutcome): Outcome {
+      switch (outcome.status) {
+        case 'committed': return { ...done(), operations: [outcome] };
+        case 'noop': return { ...done(outcome.reason), operations: [outcome] };
+        case 'accepted': return { ...done(`Unconfirmed: ${outcome.reason}`), operations: [outcome] };
+        case 'refused': return { ...refuse(outcome.reason), operations: [outcome] };
+        case 'rolled-back': return { ...(outcome.canceledModal ? done(outcome.reason) : refuse(outcome.reason)), operations: [outcome] };
+      }
     }
   }
 
@@ -332,15 +335,13 @@ export function createCommandRunner(options: {
     action: Extract<Intent, { type: 'view' }>['action'],
     done: (message?: string) => Outcome,
     refuse: (message: string) => Outcome
-  ): Outcome {
+  ): Outcome | Promise<Outcome> {
     switch (action) {
       case 'reset':
-        dispatch('camera.reset');
-        return done();
+        return runOperation('camera.reset', undefined, done, refuse);
       case 'mirror': {
         const mirrored = !camera.current().mirrored;
-        dispatch('camera.toggleMirror');
-        return done(mirrored ? 'View mirrored' : 'View not mirrored');
+        return runOperation('camera.toggleMirror', undefined, () => done(mirrored ? 'View mirrored' : 'View not mirrored'), refuse);
       }
       case 'fullscreen':
         if (!session.fullscreen.shown) {
@@ -351,12 +352,11 @@ export function createCommandRunner(options: {
           return refuse('Full screen is unavailable in this browser.');
         }
 
-        dispatch('view.toggleFullscreen');
-        return done(latest(session.fullscreen.isActive) ? 'Full screen off' : 'Full screen');
+        return runOperation('view.toggleFullscreen', undefined,
+          () => done(latest(session.fullscreen.isActive) ? 'Full screen off' : 'Full screen'), refuse);
       case 'pixel-grid': {
         const pixelGrid = !viewOptions.settings().pixelGrid;
-        dispatch('view.configure', { pixelGrid });
-        return done(pixelGrid ? 'Pixel grid on' : 'Pixel grid off');
+        return runOperation('view.configure', { pixelGrid }, () => done(pixelGrid ? 'Pixel grid on' : 'Pixel grid off'), refuse);
       }
     }
   }
@@ -366,12 +366,12 @@ export function createCommandRunner(options: {
     segments: number | undefined,
     done: (message?: string) => Outcome,
     refuse: (message: string) => Outcome
-  ): Promise<Outcome> {
+  ): Outcome | Promise<Outcome> {
     const current = latest(symmetry.symmetry);
     // A guide turned on starts at the center of the view.
     const center = current.mode === 'off' ? { x: camera.current().x, y: camera.current().y } : {};
     if (!session.canUpdateSymmetry()) {
-      return Promise.resolve(refuse('Symmetry can change once the drawing is ready.'));
+      return refuse('Symmetry can change once the drawing is ready.');
     }
 
     return runOperation('symmetry.configure', { ...current, ...center, mode, ...(segments === undefined ? {} : { segments }) },
@@ -415,7 +415,6 @@ export function createCommandRunner(options: {
     const state = latest(engine.state);
     return index === undefined ? state.layers.find((layer) => layer.id === state.activeId) : state.layers[index - 1];
   }
-
 }
 
 /**
