@@ -181,6 +181,73 @@ it('writes a hardware-key keypad entry to the layer active at Enter', () => {
   expect(spies.layerAction).toHaveBeenCalledExactlyOnceWith({ type: 'update', id: second, patch: { opacity: 0.03 } });
 });
 
+it('lets a knob tap leave no edit open: the knob follows the next layer selected', () => {
+  const { host, doc, select, sync } = mountPart('value:layer-opacity', { columns: 1, rows: 1 }, 'knob');
+  const first = doc.state().activeId;
+  const second = addLayer(doc, select);
+  select(first);
+  setOpacity(doc, sync, first, 0.5);
+  const knob = host.querySelector<HTMLElement>('[role="slider"]')!;
+  knob.setPointerCapture = vi.fn();
+  expect(knob.getAttribute('aria-valuetext')).toBe('50%');
+
+  pointer(knob, 'pointerdown', 0);
+  pointer(knob, 'pointerup', 0);
+  select(second);
+  expect(knob.getAttribute('aria-valuetext')).toBe('100%');
+});
+
+it('lets a number tap closed by Escape leave no edit open: the field follows the next layer selected', () => {
+  const { input, doc, spies, select, sync } = mountOpacity();
+  const first = doc.state().activeId;
+  const second = addLayer(doc, select);
+  select(first);
+  setOpacity(doc, sync, first, 0.5);
+  spies.layerAction.mockClear();
+
+  pointer(input, 'pointerdown', 120);
+  pointer(input, 'pointerup', 120);
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  input.blur();
+  flush();
+  select(second);
+  expect(input.value).toBe('100');
+  expect(spies.layerAction).not.toHaveBeenCalled();
+});
+
+it('closes a number scrub that returns to its start: the next selection and arrow key edit the layer then active', () => {
+  const { input, doc, spies, select, sync } = mountOpacity();
+  const first = doc.state().activeId;
+  const second = addLayer(doc, select);
+  select(first);
+  setOpacity(doc, sync, first, 0.5);
+  spies.layerAction.mockClear();
+
+  pointer(input, 'pointerdown', 120);
+  pointer(input, 'pointermove', 60);
+  pointer(input, 'pointermove', 120);
+  pointer(input, 'pointerup', 120);
+  expect(spies.layerAction).not.toHaveBeenCalled();
+  select(second);
+  expect(input.value).toBe('100');
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+  flush();
+  expect(spies.layerAction).toHaveBeenCalledExactlyOnceWith({ type: 'update', id: second, patch: { opacity: 0.99 } });
+});
+
+it('closes a number scrub held against the clamp: later changes from outside show', () => {
+  const { input, doc, spies, sync } = mountOpacity();
+  const first = doc.state().activeId;
+  spies.layerAction.mockClear();
+
+  pointer(input, 'pointerdown', 120);
+  pointer(input, 'pointermove', 180);
+  pointer(input, 'pointerup', 180);
+  expect(spies.layerAction).not.toHaveBeenCalled();
+  setOpacity(doc, sync, first, 0.3);
+  expect(input.value).toBe('30');
+});
+
 it('applies a picked blend mode to the layer active at the pick', () => {
   const { host, doc, spies, select } = mountPart('layers:blend', { columns: 3, rows: 1 });
   const first = doc.state().activeId;
@@ -275,6 +342,12 @@ function addLayer(doc: ReturnType<typeof createDocument>, select: (id: string) =
   return id;
 }
 
+/** Sets a layer's opacity from outside the part, as undo or another panel would. */
+function setOpacity(doc: ReturnType<typeof createDocument>, sync: () => void, id: string, opacity: number) {
+  doc.changeLayer({ type: 'update', id, patch: { opacity } });
+  sync();
+}
+
 /** Mounts the layer opacity part against a reactive document, without engine resources. */
 function mountOpacity() {
   const mounted = mountPart('value:layer-opacity', { columns: 4, rows: 1 }, 'number');
@@ -285,7 +358,7 @@ function mountOpacity() {
 }
 
 /** Mounts part `kind` against a reactive document whose layer actions the document applies. */
-function mountPart(kind: string, span: { columns: number; rows: number }, look?: 'number' | 'slider') {
+function mountPart(kind: string, span: { columns: number; rows: number }, look?: 'number' | 'slider' | 'knob') {
   const created = createRoot((dispose) => {
     disposers.push(dispose);
     return createTestServices();

@@ -92,6 +92,38 @@ it('does not commit a drag that returns to its start or stays clamped', () => {
   expect(changes).toEqual([]);
 });
 
+it('closes every press that commits nothing with onCancel: a tap, a scrub back to its start, a clamped scrub', () => {
+  const onStart = vi.fn();
+  const onCancel = vi.fn();
+  const { changes, pointer } = mount({ min: 50, max: 290, onStart, onCancel }, true);
+  pointer('pointerdown', 0, 0);
+  pointer('pointerup', 0, 0);
+  expect(onCancel.mock.calls).toEqual([[50]]);
+  document.querySelector('input')!.blur();
+  flush();
+
+  pointer('pointerdown', 0, 0);
+  pointer('pointermove', 20, 0);
+  pointer('pointermove', 0, 0);
+  pointer('pointerup', 0, 0);
+  pointer('pointerdown', 0, 0);
+  pointer('pointermove', -20, 0);
+  pointer('pointerup', -20, 0);
+  expect(onStart).toHaveBeenCalledTimes(3);
+  expect(onCancel.mock.calls).toEqual([[50], [50], [50]]);
+  expect(changes).toEqual([]);
+});
+
+it('closes a pressed tap with onCancel when disposed before the lift', () => {
+  const onCancel = vi.fn();
+  const { pointer } = mount({ onCancel });
+  pointer('pointerdown', 0, 0);
+  dispose?.();
+  dispose = undefined;
+  flush();
+  expect(onCancel.mock.calls).toEqual([[50]]);
+});
+
 it('restores an echoed draft when disposed during a gesture', () => {
   const { changes, inputs, pointer } = mount({}, true);
   pointer('pointerdown', 0, 0);
