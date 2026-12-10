@@ -53,6 +53,8 @@ export function PartFrame(props: {
       data-part-kind={props.kind}
       data-mode={props.mode ?? 'live'}
       inert={props.mode === 'edit' || props.mode === 'preview' || undefined}
+      // `inert` blocks interaction in browsers, but DOM-based role queries (e.g. Playwright `getByRole`) still traverse inert subtrees without `aria-hidden`.
+      aria-hidden={props.mode === 'edit' ? 'true' : undefined}
     >
       <Errored
         fallback={(_error, reset) => (
