@@ -77,7 +77,7 @@ export const devtoolsTools = [
   ),
   tool(
     'paint_list_operators',
-    'Lists registered operators and whether each one is currently enabled.',
+    'Lists live operators with their parameter JSON schema, modal policy, scope, and enabled state.',
     z.strictObject({}),
     (_args, invoke) => invoke('listOperators')
   ),
@@ -101,7 +101,7 @@ export const devtoolsTools = [
   ),
   tool(
     'paint_dispatch',
-    'Runs an operator by id. Pass params when required. Correlated operators return status and requestId.',
+    'Runs an operator by id and returns its settlement with status and requestId. Pass params when required.',
     z.strictObject({
       id: z.string().min(1).describe('Operator id, for example "history.undo" or "tool.choose".'),
       params: z.unknown().optional().describe('Argument object for the operator. Omit it when the operator takes none.')

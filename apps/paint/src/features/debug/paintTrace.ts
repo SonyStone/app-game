@@ -25,10 +25,10 @@ export type PaintTraceOperator = {
   id: string;
   source?: string;
   status: DispatchResult['status'];
-  requestId?: string;
+  requestId: string;
+  code?: Extract<DispatchResult, { status: 'refused' }>['code'];
   reason?: string;
   params?: TraceValue;
-  message?: string;
 };
 
 /** One abbreviated command or event. Sequence numbers correlate traffic across the trace arrays. */
@@ -204,10 +204,10 @@ export function createPaintTrace(capacity = 500, breadcrumbs = false) {
         id: event.id,
         ...(event.source !== undefined ? { source: event.source } : {}),
         status: event.outcome.status,
-        ...('requestId' in event.outcome ? { requestId: event.outcome.requestId } : {}),
+        requestId: event.outcome.requestId,
+        ...(event.outcome.status === 'refused' ? { code: event.outcome.code } : {}),
         ...('reason' in event.outcome ? { reason: event.outcome.reason } : {}),
-        ...(event.params !== undefined ? { params: summarize(event.params, 3) } : {}),
-        ...('message' in event.outcome ? { message: event.outcome.message } : {})
+        ...(event.params !== undefined ? { params: summarize(event.params, 3) } : {})
       });
       notify();
     },

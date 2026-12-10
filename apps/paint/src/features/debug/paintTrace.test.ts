@@ -39,11 +39,11 @@ it('keeps bounded ordered traffic, abbreviates payloads and retains GPU errors s
   trace.recordOperator({
     id: 'tool.choose',
     params: { tool: 'eraser' },
-    outcome: { status: 'ok', value: undefined },
+    outcome: { status: 'committed', requestId: 'operation-1' },
     source: 'debug'
   });
   expect(trace.read().operators).toMatchObject([
-    { id: 'tool.choose', source: 'debug', status: 'ok', params: { tool: 'eraser' } }
+    { id: 'tool.choose', source: 'debug', status: 'committed', params: { tool: 'eraser' } }
   ]);
   trace.clear();
   expect(trace.read()).toEqual({ commands: [], events: [], operators: [], errors: [], warnings: [], gpuErrors: [], receipts: [] });

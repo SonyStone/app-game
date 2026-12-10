@@ -65,7 +65,10 @@ test('MCP server drives the live editor through the dev bridge', async ({ paint,
       }
     }, { timeout: 20_000 }).toBe('ready');
 
-    const operators = await mcp.call<{ id: string }[]>('paint_list_operators');
+    const operators = await mcp.call<ReturnType<PaintDebugApi['listOperators']>>('paint_list_operators');
+    expect(operators.find(({ id }) => id === 'history.redo')).toMatchObject({
+      modal: 'history', scope: 'document', params: { not: {} }
+    });
     expect(operators).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'history.undo', enabled: expect.any(Boolean) }),
       expect.objectContaining({ id: 'history.redo' })
@@ -132,7 +135,7 @@ test('MCP server drives the live editor through the dev bridge', async ({ paint,
     await mcp.call('paint_wait_settled');
     expect(await mcp.call('paint_document_hash')).toBe(baseline);
 
-    expect(await mcp.call('paint_dispatch', { id: 'history.redo' })).toEqual({ status: 'ok' });
+    expect(await mcp.call('paint_dispatch', { id: 'history.redo' })).toMatchObject({ status: 'committed' });
     await mcp.call('paint_wait_settled');
     expect(await mcp.call('paint_document_hash')).toBe(painted);
 
@@ -178,10 +181,13 @@ test('MCP lists the introspected operators and round-trips live properties throu
     expect(await mcp.toolResult('paint_set_property', { key, value: -1 })).toMatchObject({
       isError: true, value: { status: 'invalid-params', id: 'layer.action' }
     });
+    expect(await mcp.toolResult('paint_dispatch', { id: 'tool.choose', params: { tool: 'unknown' } })).toMatchObject({
+      isError: true, value: { status: 'refused', code: 'invalid-params', requestId: expect.any(String) }
+    });
     expect(await mcp.toolResult('paint_set_property', { key: 'view.zoom', value: 2 })).toMatchObject({
       isError: true, value: { status: 'disabled', id: 'view.zoom' }
     });
-    expect(await mcp.call('paint_set_property', { key: 'brush.size', value: 37 })).toMatchObject({ status: 'ok' });
+    expect(await mcp.call('paint_set_property', { key: 'brush.size', value: 37 })).toMatchObject({ status: 'committed' });
     const write = await mcp.call<{ requestId: string }>('paint_set_property', { key, value: 0.437 });
     expect(write).toMatchObject({ status: 'committed', requestId: expect.any(String) });
     await mcp.call('paint_wait_settled');
@@ -199,7 +205,7 @@ test('MCP lists the introspected operators and round-trips live properties throu
         { id: 'layer.action', source: 'debug', status: 'noop' }
       ]);
     expect(trace.operators).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: 'brush.setSize', source: 'debug', status: 'ok', params: { size: 37 } })
+      expect.objectContaining({ id: 'brush.setSize', source: 'debug', status: 'committed', params: { size: 37 } })
     ]));
 
     await mcp.call('paint_dispatch', { id: 'history.undo' });
