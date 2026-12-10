@@ -239,6 +239,42 @@ export function patch(source: string, path: string, value: unknown): string {
   return source.slice(0, node.offset) + replacement + source.slice(node.offset + node.length);
 }
 
+/**
+ * Removes the object member at a JSON Pointer, with its separating comma, without serializing any untouched sibling;
+ * `source` itself when it has no such member. Throws on an invalid pointer or JSON.
+ */
+export function unpatch(source: string, path: string): string {
+  if (!pointer.safeParse(path).success) {
+    throw new Error('Invalid JSON pointer: ' + path);
+  }
+
+  const keys = path
+    .slice(1)
+    .split('/')
+    .map((key) => key.replace(/~1/g, '/').replace(/~0/g, '~'));
+  let node: Node | undefined = tree(source);
+  for (const key of keys.slice(0, -1)) {
+    node = findNodeAtLocation(node, [node.type === 'array' && /^(0|[1-9]\d*)$/.test(key) ? Number(key) : key]);
+    if (!node) {
+      return source;
+    }
+  }
+
+  const members = node.type === 'object' ? (node.children ?? []) : [];
+  const index = members.findIndex((member) => member.children![0]!.value === keys[keys.length - 1]);
+  if (index < 0) {
+    return source;
+  }
+
+  const member = members[index]!;
+  const previous = members[index - 1];
+  const next = members[index + 1];
+  // The comma before the member goes with it, or, for the first member, the comma after it.
+  const start = previous ? previous.offset + previous.length : member.offset;
+  const end = previous || !next ? member.offset + member.length : next.offset;
+  return source.slice(0, start) + source.slice(end);
+}
+
 function tree(source: string) {
   const errors: ParseError[] = [];
   const root = parseTree(source, errors, { disallowComments: true, allowTrailingComma: false });
