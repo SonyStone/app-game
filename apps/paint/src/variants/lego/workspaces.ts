@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { createImmediateSignal } from '../../shared/createImmediateSignal';
+import { createTransactionalStore } from '../../shared/createTransactionalStore';
 import { decodeSetting, jsonSetting, settingsKeys, settingsStore, workspaceBoardKey } from '../../shared/settings/settingsStore';
 import type { Board, Panel, Part, StretchResolver } from './board';
 import { createBoard, defaultBoard } from './createBoard';
@@ -28,7 +28,11 @@ export function createWorkspaces(
         : createBoard(onSavingError, { key: workspaceKey(workspace.id), original: workspace.board, builtIn: true })
     ])
   ) as Record<WorkspaceId, ReturnType<typeof createBoard>>;
-  const [active, setActive, activeNow] = createImmediateSignal<WorkspaceId>(choice.active);
+  const store = createTransactionalStore<{ active: WorkspaceId }>({ active: choice.active });
+  /** The workspace shown, as published; reactive. */
+  const active = () => store.state.active;
+  /** The workspace shown, a switch made earlier in this event included; the published one in tracking scopes. */
+  const activeNow = () => store.read((s) => s.active);
   let envelope = choice.envelope;
 
   if (choice.fresh) {
@@ -64,7 +68,9 @@ export function createWorkspaces(
         return;
       }
 
-      setActive(id);
+      store.transact((draft) => {
+        draft.active = id;
+      });
       if (!choice.writable || !writeChoice(envelope, id)) {
         onSavingError?.(choiceMessage);
         return;
