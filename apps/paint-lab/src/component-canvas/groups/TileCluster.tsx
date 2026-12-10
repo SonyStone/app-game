@@ -1,12 +1,12 @@
 import type { JSX } from '@solidjs/web';
 import { createSignal } from 'solid-js';
-import { ClusterActions } from '../../mockups/tile-cluster/clusterActions';
-import { createDebugOptions, defaultOptions } from '../../mockups/tile-cluster/debugOptions';
-import { DebugSidebar } from '../../mockups/tile-cluster/DebugSidebar';
-import mockup from '../../mockups/tile-cluster/mockup.module.css';
-import { PuckRing } from '../../mockups/tile-cluster/PuckRing';
-import { RingEditor } from '../../mockups/tile-cluster/RingEditor';
-import { createRingLayout, defaultRingLayout } from '../../mockups/tile-cluster/ringLayout';
+import { ClusterActions } from '../../../legacy/tile-cluster/clusterActions';
+import { createDebugOptions, defaultOptions } from '../../../legacy/tile-cluster/debugOptions';
+import { DebugSidebar } from '../../../legacy/tile-cluster/DebugSidebar';
+import mockup from '../../../legacy/tile-cluster/mockup.module.css';
+import { PuckRing } from '../../../legacy/tile-cluster/PuckRing';
+import { RingEditor } from '../../../legacy/tile-cluster/RingEditor';
+import { createRingLayout, defaultRingLayout } from '../../../legacy/tile-cluster/ringLayout';
 import {
   ColorTile,
   LayersTile,
@@ -15,8 +15,8 @@ import {
   SettingsTile,
   ToolsTile,
   type MockLayer
-} from '../../mockups/tile-cluster/tiles';
-import { defaultSettings, toolSections, type SettingValue, type ToolId } from '../../mockups/tile-cluster/toolSettings';
+} from '../../../legacy/tile-cluster/tiles';
+import { defaultSettings, toolSections, type SettingValue, type ToolId } from '../../../legacy/tile-cluster/toolSettings';
 import styles from '../ComponentCanvas.module.css';
 import { CanvasGroup, CanvasRow, Specimen } from '../Specimen';
 

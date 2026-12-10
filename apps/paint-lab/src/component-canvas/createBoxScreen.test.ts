@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createRoot } from 'solid-js';
 import { afterEach, expect, it } from 'vitest';
-import type { VariantScreen } from '../mockups/puck-gallery/kit/screen';
+import type { VariantScreen } from '../../legacy/puck-gallery/kit/screen';
 import { createBoxScreen } from './GalleryStage';
 
 let dispose: (() => void) | undefined;

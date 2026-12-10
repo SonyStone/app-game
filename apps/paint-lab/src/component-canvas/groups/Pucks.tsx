@@ -2,7 +2,7 @@ import { attachNavigationPuck, createNavigationPuck, NavigationPuck } from '@app
 import { defaultCamera } from '@app-game/paint-core/camera';
 import { createSignal, onSettled, Show, untrack } from 'solid-js';
 import { createRadialMenu, RadialMenu, radialLayout, type RadialItem } from '@app-game/paint/features/radial-menu';
-import { pie } from '../../mockups/puck-gallery/variants/pie';
+import { pie } from '../../../legacy/puck-gallery/variants/pie';
 import { Capsule } from '../../variants/puck/controls';
 import { createViewDrag } from '../../variants/puck/createViewDrag';
 import { QuickMenu } from '../../variants/puck/QuickMenu';

@@ -3,7 +3,7 @@ import { createEffect, createSignal, For, Show, untrack } from 'solid-js';
 import { arrivedByMove, createFreshTab, FreshTabNotice } from '@app-game/paint/features/fresh-tab';
 import { createPalmRejection, createPalmRejectionSettings } from '@app-game/paint/features/palm-rejection';
 import { createPenHover } from '@app-game/paint/features/pen-hover';
-import { watchTapTargets } from '../mockups/puck-gallery/kit/watchTapTargets';
+import { watchTapTargets } from '../../legacy/puck-gallery/kit/watchTapTargets';
 import { layoutParts } from '../variants/layout/parts';
 import styles from './ComponentCanvas.module.css';
 import { createCanvasCamera } from './createCanvasCamera';

@@ -13,5 +13,5 @@
     "jsx": "preserve",
     "jsxImportSource": "@solidjs/web"
   },
-  "include": ["src", "tests", "vite.config.ts", "vitest.config.ts", "choicesBridge.ts", "layoutsBridge.ts"]
+  "include": ["src", "legacy", "tests", "vite.config.ts", "vitest.config.ts", "choicesBridge.ts", "layoutsBridge.ts"]
 }
