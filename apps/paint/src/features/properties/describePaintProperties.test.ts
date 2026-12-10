@@ -20,7 +20,6 @@ it('describes the session properties and the keyed templates without owners, DOM
     'view.mirrored',
     'view.fullscreen',
     'symmetry.mode',
-    'pen.pressureCurve',
     ...brushSettingDefinitions.map(({ address }) => formatPropertyKey(address)),
     'layer[id].name',
     'layer[id].visible',

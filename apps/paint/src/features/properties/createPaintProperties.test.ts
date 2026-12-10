@@ -266,6 +266,10 @@ it('binds the device pressure curve to the existing pen.saveCurve schema and ope
       expect(curve.read()).toEqual(identityPressureCurve);
       expect(curve.available()).toBe(true);
       expect(curve.persistence).toBe('device');
+      expect(properties.describe().some(({ key }) => key === path.pen.pressureCurve.key)).toBe(false);
+      expect(properties.describe({ keys: [path.pen.pressureCurve.key] })).toMatchObject([
+        { key: path.pen.pressureCurve.key, value: identityPressureCurve, writeOperator: 'pen.saveCurve', persistence: 'device' }
+      ]);
       expect(curve.command(next)).toEqual({ id: 'pen.saveCurve', params: { curve: next } });
       expect(curve.schema.safeParse({ points: [{ x: 0, y: 0 }] }).success).toBe(false);
       expect(properties.prepareWrite(path.pen.pressureCurve, next)).toMatchObject({
@@ -336,11 +340,10 @@ it('describes the session properties, brush settings and keyed templates in stab
       const serialized = JSON.stringify(description);
       expect(JSON.parse(serialized)).toEqual(description);
       expect(JSON.stringify(properties.describe())).toBe(serialized);
-      const pressure = description.findIndex(({ key }) => key === path.pen.pressureCurve.key);
-      expect(description[pressure]).toMatchObject({ value: identityPressureCurve, available: false });
-      const settingsEnd = pressure + 1 + brushSettingDefinitions.length;
+      const firstSetting = 9;
+      const settingsEnd = firstSetting + brushSettingDefinitions.length;
       // The brush settings follow the session values: without a brush document they read neutral and are unavailable.
-      const settings = description.slice(pressure + 1, settingsEnd);
+      const settings = description.slice(firstSetting, settingsEnd);
       expect(settings.map((entry) => entry.key)).toEqual(brushSettingDefinitions.map(({ address }) => formatPropertyKey(address)));
       expect(settings.every((entry) => 'value' in entry && entry.available === false)).toBe(true);
       expect(description.slice(settingsEnd).map((entry) => entry.key)).toEqual([
@@ -354,7 +357,7 @@ it('describes the session properties, brush settings and keyed templates in stab
       expect(
         description.slice(settingsEnd).every((entry) => !('value' in entry) && entry.scope.kind === 'layerId')
       ).toBe(true);
-      expect(description.slice(0, pressure)).toMatchInlineSnapshot(`
+      expect(description.slice(0, firstSetting)).toMatchInlineSnapshot(`
         [
           {
             "available": true,

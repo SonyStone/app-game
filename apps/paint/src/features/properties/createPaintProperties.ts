@@ -3,7 +3,7 @@ import type { BrushSetting } from '../brush-editor';
 import { brushSettingDefinition, brushSettingDefinitions } from './brushSettingProperties';
 import {
   bindProperty, describeProperty, describePropertyFacts, identifyProperty,
-  type PropertyDescriptor, type PropertyFacts, type PropertyIdentity,
+  type PropertyDescriptor, type PropertyFacts, type PropertyIdentity, type PropertyPolicy,
   type PropertyValue, type PropertyWrite
 } from './defineProperty';
 import { createLayerProperties, layerPropertyDefinitions, type LayerPropertyOwners } from './layerProperties';
@@ -65,6 +65,7 @@ export function createPaintProperties(owners: PaintPropertyOwners, layers: Layer
     /**
      * With no filter, returns session values, brush settings, and layer templates in definition order.
      * A live layer with ID `id` takes the templates' place, matching the legacy key lookup.
+     * Request device properties such as `pen.pressureCurve` by key.
      * Keys alone are deduplicated in request order. With a layer ID, exact keys filter that layer in field order.
      */
     describe({ keys, layerId }: PaintPropertyFilter = {}): (PropertyDescriptor | PropertyFacts)[] {
@@ -79,7 +80,7 @@ export function createPaintProperties(owners: PaintPropertyOwners, layers: Layer
 
       if (keys === undefined) {
         return [
-          ...Object.values(handles).map((handle) => handle.describe()),
+          ...Object.values(handles).filter(isSessionProperty).map((handle) => handle.describe()),
           ...brushSettingDefinitions.map((definition) => describeProperty(definition, owners, paintPropertyScope)),
           ...(hasLayer('id')
             ? layerFields.map((field) => describeLayerField('id', field))
@@ -177,13 +178,17 @@ export function createPaintProperties(owners: PaintPropertyOwners, layers: Layer
   }
 }
 
-/** Describes the registry's definitions without a DOM, a GPU or a Solid owner. */
+/** Describes the same default property listing as a live session, without a DOM, GPU or Solid owner. */
 export function describePaintProperties(): PropertyFacts[] {
   return [
-    ...Object.values(paintPropertyDefinitions),
+    ...Object.values(paintPropertyDefinitions).filter(isSessionProperty),
     ...brushSettingDefinitions,
     ...Object.values(layerPropertyDefinitions)
   ].map(describePropertyFacts);
+}
+
+function isSessionProperty({ persistence }: PropertyPolicy) {
+  return persistence !== 'device';
 }
 
 function prepareMissingLayerWrite(layerId: string, field: LayerPropertyField, value: unknown): PropertyWrite {
