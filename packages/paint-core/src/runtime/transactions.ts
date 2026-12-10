@@ -29,11 +29,13 @@ type Interaction = {
 };
 
 /** Owns the one active interaction and publishes completed receipts in operation order. */
-export function createEditTransactions({ revision, captureHash, lifecycle, post }: {
+export function createEditTransactions({ revision, captureHash, lifecycle, onComplete, post }: {
   revision: () => number;
   /** Captures the current versions synchronously and optionally returns deferred hash work. */
   captureHash?: () => (() => Promise<string>) | undefined;
   lifecycle?: ReturnType<typeof createEditLifecycle>;
+  /** Observes the completed transaction before ordered or hashed receipt publication. */
+  onComplete?: (receipt: EditReceipt) => void;
   post: (receipt: EditReceipt) => void;
 }) {
   let active: Interaction | undefined;
@@ -101,6 +103,7 @@ export function createEditTransactions({ revision, captureHash, lifecycle, post 
           ...(completingRequestId === undefined ? {} : { requestId: completingRequestId }),
           ...(paintDebugEnabled && extra ? extra : {})
         };
+        onComplete?.(receipt);
         milestones?.accept(receipt.revision, false);
         milestones?.settle(receipt);
         let hash: (() => Promise<string>) | undefined;

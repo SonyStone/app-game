@@ -75,8 +75,8 @@ export function createSelectionService(
     viewport.scheduleDraw();
   }
 
-  function edit(command: Command<'selection'>) {
-    return transactions.run('selection', (op) => editPixels(command, op));
+  function edit(command: Command<'selection'>, requestId?: string) {
+    return transactions.run('selection', (op) => editPixels(command, op), requestId);
   }
 
   async function editPixels(command: Command<'selection'>, op: EditTransaction) {

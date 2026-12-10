@@ -199,9 +199,9 @@ export function createStorageService(
     return data instanceof Uint8Array ? data : await requireStore().read(data);
   }
 
-  async function folder(command: Command<'folder'>) {
+  async function folder(command: Command<'folder'>, requestId?: string) {
     if (command.action === 'open') {
-      await transactions.run('import', (op) => openFolder(command.directory, op));
+      await transactions.run('import', (op) => openFolder(command.directory, op), requestId);
       scheduleDraw();
       return;
     }

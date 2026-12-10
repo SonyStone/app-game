@@ -1,5 +1,4 @@
-import type { z } from 'zod';
-import { documentOperations, type OperationOutcome } from '../operations/documentOperations';
+import type { GremlinOperatorSpec, OperationOutcome } from '../operations/documentOperations';
 import {
   buildFailureBundle,
   type GremlinBundleDiagnostics,
@@ -81,6 +80,7 @@ export type GremlinOperatorDescriptor = {
   readonly id: string;
   readonly enabled: boolean;
   readonly params?: Record<string, unknown>;
+  readonly gremlin?: GremlinOperatorSpec;
 };
 
 /** Minimal summary of one layer used to keep generated layer/mask/transform dispatches valid. */
@@ -107,11 +107,7 @@ export type GremlinTargetState = {
 };
 
 /** Outcome returned by {@link GremlinTarget.dispatch}. */
-export type GremlinDispatchOutcome = OperationOutcome | {
-  readonly status: 'ok' | 'unknown-operator' | 'invalid-params' | 'disabled' | 'failed';
-  readonly message?: string;
-  readonly value?: unknown;
-};
+export type GremlinDispatchOutcome = OperationOutcome;
 
 /** Optional outcome returned by {@link GremlinTarget.stroke}. */
 export type GremlinStrokeOutcome = {
@@ -297,8 +293,10 @@ export type GremlinSessionOptions = Omit<GremlinGeneratorOptions, 'state'> &
   RunGremlinOptions & {
     /** PRNG seed controlling the entire session. */
     readonly seed: number;
-    /** Number of actions to generate and execute. */
+    /** Number of actions to execute, including any initial actions. */
     readonly steps: number;
+    /** Fixed initial actions to guarantee coverage before adaptive generation begins. */
+    readonly initialActions?: readonly GremlinAction[];
   };
 
 /** Outcome of running a generated or replayed gremlin sequence against a target. */
@@ -388,11 +386,11 @@ export function generateGremlinAction(
   const engines = options.engines && options.engines.length > 0 ? options.engines : defaultBrushEngines;
   const canvas = options.canvas ?? defaultCanvasSize;
   const state = options.state;
-  const enabledById = new Map(operators.filter((operator) => operator.enabled).map((operator) => [operator.id, operator]));
+  const enabled = operators.filter((operator) => operator.enabled && operator.gremlin);
 
   // When a transform session is open, prioritize closing it so subsequent edits are not blocked.
   if (state?.transformActive) {
-    const closeIds = ['transform.confirm', 'transform.cancel'].filter((id) => enabledById.has(id));
+    const closeIds = enabled.filter(({ gremlin }) => gremlin?.transform === 'close').map(({ id }) => id);
     if (closeIds.length > 0 && rng.bool(0.85)) {
       return { kind: 'dispatch', id: rng.pick(closeIds) };
     }
@@ -403,7 +401,7 @@ export function generateGremlinAction(
     return { kind: 'fault', fault: 'storage-error' };
   }
 
-  const candidates = buildDispatchCandidates(enabledById, state, options);
+  const candidates = buildDispatchCandidates(enabled, state, options);
   const canStroke = !state || (!state.transformActive && state.activePaintable);
   const strokeProbability = options.strokeProbability ?? defaultStrokeProbability;
 
@@ -412,7 +410,7 @@ export function generateGremlinAction(
   }
 
   const chosen = rng.weighted(candidates);
-  return chosen.build(rng, state);
+  return buildDispatch(chosen, rng, state);
 }
 
 /**
@@ -430,9 +428,13 @@ export async function runGremlinSession(
   const stopOnError = options.stopOnError ?? true;
 
   for (let step = 0; step < options.steps; step++) {
-    const operators = await target.listOperators();
-    const state = target.state ? await target.state() : undefined;
-    const action = generateGremlinAction(rng, operators, { ...options, state });
+    let action = options.initialActions?.[step];
+    if (!action) {
+      const operators = await target.listOperators();
+      const state = target.state ? await target.state() : undefined;
+      action = generateGremlinAction(rng, operators, { ...options, state });
+    }
+
     actions.push(action);
 
     const violation = await executeAction(target, action, step, strokeTracker);
@@ -764,14 +766,13 @@ async function executeAction(
     );
 
     // `disabled` is benign during shrinking when earlier setup actions have been removed.
-    if (outcome.status === 'ok' || outcome.status === 'disabled' || outcome.status === 'committed' ||
-        outcome.status === 'noop' ||
+    if (outcome.status === 'committed' || outcome.status === 'noop' ||
         (outcome.status === 'refused' && ['disabled', 'modal', 'missing-target'].includes(outcome.code)) ||
         (outcome.status === 'rolled-back' && outcome.canceledModal)) {
       return undefined;
     }
 
-    const reason = 'reason' in outcome ? outcome.reason : 'message' in outcome ? outcome.message : undefined;
+    const reason = outcome.reason;
     return {
       kind: 'dispatch-error',
       message: `Step ${step}: operator "${action.id}" returned ${outcome.status}${reason ? ` (${reason})` : ''}.`,
@@ -992,177 +993,77 @@ function appendMemoryViolations(
   }
 }
 
-type DispatchCandidate = {
-  readonly weight: number;
-  readonly value: {
-    readonly id: string;
-    readonly build: (rng: SeededPrng, state?: GremlinTargetState) => GremlinDispatchAction;
-  };
-};
-
-/** Builds the weighted set of enabled, precondition-safe operator dispatches for the current step. */
+/** Selects enabled, safe actions according to the generation hints in their definitions. */
 function buildDispatchCandidates(
-  enabledById: ReadonlyMap<string, GremlinOperatorDescriptor>,
+  operators: readonly GremlinOperatorDescriptor[],
   state: GremlinTargetState | undefined,
   options: GremlinGeneratorOptions
-): DispatchCandidate[] {
+) {
+  const layer = state?.layers.find(({ id }) => id === state.activeId);
   const maxLayers = options.maxLayers ?? defaultMaxLayers;
   const maxGroups = options.maxGroups ?? defaultMaxGroups;
-  const activeLayer = state?.layers.find((layer) => layer.id === state.activeId);
-  const groupCount = state ? state.layers.filter((layer) => layer.kind === 'group').length : 0;
-  const layerCount = state?.layers.length ?? 0;
-  const candidates: DispatchCandidate[] = [];
+  const groups = state?.layers.filter(({ kind }) => kind === 'group').length ?? 0;
 
-  const allow = (
-    id: string,
-    weight: number,
-    condition: boolean,
-    build: (rng: SeededPrng, current?: GremlinTargetState) => GremlinDispatchAction = () => ({ kind: 'dispatch', id })
-  ) => {
-    if (condition && enabledById.has(id)) {
-      candidates.push({ weight, value: { id, build } });
-    }
-  };
-
-  // Tool switching
-  allow('tool.choose', 3, true, (rng) => ({
-    kind: 'dispatch',
-    id: 'tool.choose',
-    params: { tool: rng.pick(fuzzTools) }
-  }));
-  allow('tool.toggle', 2, true, (rng) => ({
-    kind: 'dispatch',
-    id: 'tool.toggle',
-    params: { tool: rng.pick(fuzzToggleTools) }
-  }));
-
-  // Layer tree structure
-  allow('layer.add', 4, !state || layerCount < maxLayers);
-  allow('layer.addGroup', 2, !state || (layerCount < maxLayers && groupCount < maxGroups));
-  allow('layer.duplicate', 2, !state || layerCount < maxLayers);
-  allow('layer.delete', 3, true);
-  allow('layer.mergeDown', 3, true);
-  allow('layer.moveUp', 2, true);
-  allow('layer.moveDown', 2, true);
-  allow('layer.toggleAlphaLock', 2, !state || activeLayer?.kind !== 'group');
-  allow('layer.toggleClip', 2, !state || activeLayer?.kind !== 'group');
-
-  // Layer selection (position-indexed for deterministic replay across fresh sessions)
-  allow('layer.select', 3, !state || layerCount > 1 || Boolean(activeLayer?.hasMask), (rng, current) => {
-    if (!current || current.layers.length === 0) {
-      return { kind: 'dispatch', id: 'layer.select', layerIndex: rng.int(0, 3), params: {} };
+  return operators.flatMap(({ id, gremlin }) => {
+    if (!gremlin || (state && !available(gremlin, state))) {
+      return [];
     }
 
-    const layerIndex = rng.int(0, current.layers.length - 1);
-    const chosen = current.layers[layerIndex]!;
-    const target = chosen.hasMask && rng.bool(0.5) ? 'mask' : 'pixels';
-    return { kind: 'dispatch', id: 'layer.select', layerIndex, params: { target } };
+    return [{ weight: gremlin.weight, value: { id, gremlin } }];
   });
 
-  // Layer properties
-  allow('layer.setVisibility', 3, true, (rng) => ({
-    kind: 'dispatch',
-    id: 'layer.setVisibility',
-    params: { visible: rng.bool(0.75) }
-  }));
-  const opacity = documentOperations.opacity;
-  allow(opacity.id, 3, true, (rng) => ({
-    kind: 'dispatch',
-    id: opacity.id,
-    params: { opacity: pickOpacity(rng) } satisfies z.input<typeof opacity.params>
-  }));
-  allow('layer.setBlend', 3, true, (rng) => ({
-    kind: 'dispatch',
-    id: 'layer.setBlend',
-    params: { blend: rng.pick(activeLayer?.kind === 'group' ? groupBlendModes : rasterBlendModes) }
-  }));
-  allow('layer.toggleLinearBlending', 1, true);
+  function available(spec: GremlinOperatorSpec, state: GremlinTargetState) {
+    if (spec.adds && (state.layers.length >= maxLayers || (spec.adds === 'group' && groups >= maxGroups))) {
+      return false;
+    }
 
-  // Layer masks
-  allow('layer.addMask', 3, !state || (activeLayer !== undefined && !activeLayer.hasMask));
-  allow('layer.deleteMask', 2, !state || Boolean(activeLayer?.hasMask));
-  allow('layer.applyMask', 2, !state || (activeLayer?.kind === 'raster' && activeLayer.hasMask));
-  allow('layer.setMaskOverlay', 1, !state || Boolean(activeLayer?.hasMask), (rng) => ({
-    kind: 'dispatch',
-    id: 'layer.setMaskOverlay',
-    params: { enabled: rng.bool() }
-  }));
-  allow('layer.setMaskPaint', 2, !state || Boolean(activeLayer?.hasMask), (rng) => ({
-    kind: 'dispatch',
-    id: 'layer.setMaskPaint',
-    params: { paint: rng.pick(['reveal', 'hide'] as const) }
-  }));
+    if (spec.targetLayer && state.layers.length < 2 && !layer?.hasMask) {
+      return false;
+    }
 
-  // Selections and clear
-  allow('selection.selectAll', 2, true);
-  allow('selection.deselect', 2, true);
-  allow('selection.invert', 2, true);
-  allow('selection.setTool', 1, true, (rng) => ({
-    kind: 'dispatch',
-    id: 'selection.setTool',
-    params: { tool: rng.pick(selectionSubTools) }
-  }));
-  allow('selection.copy', 2, !state || state.activePaintable);
-  allow('selection.cut', 2, !state || state.activePaintable);
-  allow('selection.delete', 2, !state || state.activePaintable);
-  allow('selection.paste', 2, !state || (state.activePaintable && Boolean(state.hasClipboard)));
+    if (spec.mask === 'missing' && (!layer || layer.hasMask) ||
+        spec.mask === 'present' && !layer?.hasMask ||
+        spec.mask === 'raster' && !(layer?.kind === 'raster' && layer.hasMask)) {
+      return false;
+    }
 
-  // Transforms (only open when active raster layer has pixels and no linked mask)
-  const canStartTransform =
-    !state ||
-    (state.activePaintable &&
-      state.activeTarget === 'layer' &&
-      !state.transformActive &&
-      activeLayer?.kind === 'raster' &&
-      !activeLayer.hasMask &&
-      activeLayer.hasPaint !== false);
-  allow('transform.toggle', 2, canStartTransform);
-  allow('transform.confirm', 4, !state || Boolean(state.transformActive));
-  allow('transform.cancel', 4, !state || Boolean(state.transformActive));
+    if (spec.selection && (!state.activePaintable || (spec.selection === 'clipboard' && !state.hasClipboard))) {
+      return false;
+    }
 
-  // History
-  allow(documentOperations.undo.id, 4, !state || state.transformActive || state.canUndo !== false);
-  allow('history.redo', 3, !state || state.canRedo !== false);
+    if (spec.history === 'undo' && state.canUndo === false && !state.transformActive ||
+        spec.history === 'redo' && state.canRedo === false) {
+      return false;
+    }
 
-  // Brush, color, camera, symmetry
-  allow('brush.setSize', 2, true, (rng) => ({
-    kind: 'dispatch',
-    id: 'brush.setSize',
-    params: { size: rng.pick(brushSizes) }
-  }));
-  allow('brush.scaleSize', 1, true, (rng) => ({
-    kind: 'dispatch',
-    id: 'brush.scaleSize',
-    params: { factor: rng.pick(brushScaleFactors) }
-  }));
-  allow('brush.setOpacity', 2, true, (rng) => ({
-    kind: 'dispatch',
-    id: 'brush.setOpacity',
-    params: { opacity: pickOpacity(rng) }
-  }));
-  allow('color.set', 2, true, (rng) => ({
-    kind: 'dispatch',
-    id: 'color.set',
-    params: { color: rng.pick(paletteColors) }
-  }));
-  allow('color.swap', 1, true);
-  allow('color.reset', 1, true);
-  allow('camera.zoomBy', 1, true, (rng) => ({
-    kind: 'dispatch',
-    id: 'camera.zoomBy',
-    params: { factor: rng.pick(cameraZoomFactors) }
-  }));
-  allow('camera.resetZoom', 1, true);
-  allow('camera.toggleMirror', 1, true);
-  allow('camera.reset', 1, true);
-  allow('symmetry.toggle', 1, true);
-  allow('symmetry.setMode', 1, true, (rng) => ({
-    kind: 'dispatch',
-    id: 'symmetry.setMode',
-    params: { mode: rng.pick(symmetryModes) }
-  }));
+    if (spec.transform === 'open') {
+      return !state.transformActive && state.activePaintable && state.activeTarget === 'layer' &&
+        layer?.kind === 'raster' && !layer.hasMask && layer.hasPaint !== false;
+    }
 
-  return candidates;
+    return spec.transform !== 'close' || !!state.transformActive;
+  }
+}
+
+function buildDispatch(
+  { id, gremlin }: { id: string; gremlin: GremlinOperatorSpec },
+  rng: SeededPrng,
+  state: GremlinTargetState | undefined
+): GremlinDispatchAction {
+  if (gremlin.targetLayer) {
+    const layerIndex = rng.int(0, state?.layers.length ? state.layers.length - 1 : 3);
+    const layer = state?.layers[layerIndex];
+    return {
+      kind: 'dispatch', id, layerIndex,
+      params: layer ? { target: layer.hasMask && rng.bool(0.5) ? 'mask' : 'pixels' } : {}
+    };
+  }
+
+  const active = state?.layers.find(({ id }) => id === state.activeId);
+  const samples = active?.kind === 'group' ? gremlin.groupSamples ?? gremlin.samples : gremlin.samples;
+  return samples?.length
+    ? { kind: 'dispatch', id, params: rng.pick(samples) }
+    : { kind: 'dispatch', id };
 }
 
 /** Generates a synthetic stroke covering regular curves, single-point taps, micro-strokes, zig-zags, and edge strokes. */
@@ -1297,14 +1198,6 @@ function pickPressure(rng: SeededPrng): number {
   return round2(rng.float(0.05, 1));
 }
 
-function pickOpacity(rng: SeededPrng): number {
-  if (rng.bool(0.4)) {
-    return rng.pick(edgeOpacities);
-  }
-
-  return round2(rng.float(0.1, 1));
-}
-
 function round2(value: number): number {
   return Math.round(value * 100) / 100;
 }
@@ -1332,15 +1225,4 @@ const defaultStrokeProbability = 0.35;
 const defaultMaxLayers = 8;
 const defaultMaxGroups = 3;
 
-const fuzzTools = ['brush', 'eraser', 'lasso'] as const;
-const fuzzToggleTools = ['eraser', 'lasso'] as const;
-const selectionSubTools = ['lasso', 'polygon', 'rectangle', 'ellipse', 'wand'] as const;
-const rasterBlendModes = ['normal', 'multiply', 'screen', 'overlay'] as const;
-const groupBlendModes = ['pass-through', 'normal', 'multiply', 'screen', 'overlay'] as const;
-const symmetryModes = ['off', 'vertical', 'horizontal', 'dual', 'radial'] as const;
-const brushSizes = [1, 4, 14, 28, 56, 96] as const;
-const brushScaleFactors = [0.6, 0.8, 1.25, 1.5] as const;
-const cameraZoomFactors = [0.8, 0.9, 1.15, 1.3] as const;
 const edgePressures = [0, 0.01, 0.25, 0.5, 1] as const;
-const edgeOpacities = [0, 0.25, 0.5, 0.75, 1] as const;
-const paletteColors = ['#1f2937', '#d9480f', '#2b8a3e', '#1971c2', '#e8590c', '#ffffff'] as const;

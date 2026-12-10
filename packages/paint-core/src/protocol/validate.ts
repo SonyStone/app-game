@@ -1,4 +1,4 @@
-import { operationCommandSchema, operationReplySchema } from '../operations/documentOperations';
+import { operationCommandSchema, operationReplySchema, operationSettlementSchema } from '../operations/documentOperations';
 import { layerActionSchema } from '../operations/layerAction';
 import { rendererToolState } from '@app-game/abr-paint/gpu/toolState';
 import type { Sample } from '../brush';
@@ -111,7 +111,8 @@ export function validOutput(value: unknown): value is PaintConnectionEvent {
       return id(value.requestId) && oneOf(value.phase, ['draw', 'overview', 'observers', 'gpu', 'checkpoint']);
     case 'operated': return operationReplySchema.safeParse(value).success;
     case 'edited':
-      return id(value.requestId) && result(value.result) && optional(value.previewOpId, positiveInteger);
+      return id(value.requestId) && result(value.result) && optional(value.previewOpId, positiveInteger) &&
+        optional(value.settlement, (settlement) => operationSettlementSchema.safeParse(settlement).success);
     case 'brush-resources': case 'brush-command': case 'imported': case 'picked-color':
     case 'debug-probed': case 'live-listed': case 'live-tiles':
       return id(value.requestId) && result(value.result);

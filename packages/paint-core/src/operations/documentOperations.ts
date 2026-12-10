@@ -5,6 +5,30 @@ import type { ModalOperation } from './modalPolicy';
 /** Resolves a layer target in the editor before crossing the transport. */
 const resolvedOpacityParams = z.object({ id: z.string().min(1), opacity: layerOpacitySchema });
 
+/** Document actions await the runtime. View and session actions settle when their controller finishes. */
+export type OperationScope = 'document' | 'view' | 'session';
+
+/** Serializable generation hints supplied by an operation definition to the seeded fuzzer. */
+export type GremlinOperatorSpec = {
+  readonly weight: number;
+  readonly samples?: readonly unknown[];
+  readonly groupSamples?: readonly unknown[];
+  readonly adds?: 'layer' | 'group';
+  readonly targetLayer?: true;
+  readonly mask?: 'missing' | 'present' | 'raster';
+  readonly selection?: 'paintable' | 'clipboard';
+  readonly history?: 'undo' | 'redo';
+  readonly transform?: 'open' | 'close';
+};
+
+/** Input accepted by operations with no arguments. */
+export const noOperationParams = z.undefined();
+
+const exportParams = z.object({
+  region: z.object({ left: z.number(), top: z.number(), width: z.number().positive(), height: z.number().positive() }).optional(),
+  name: z.string().optional()
+}).optional();
+
 /** The schema and editor metadata of the correlated document operations. */
 export const documentOperations = {
   opacity: {
@@ -12,6 +36,7 @@ export const documentOperations = {
     label: 'Set layer opacity',
     description: 'Sets opacity (0 to 1) on the active or specified layer.',
     modal: 'edit',
+    scope: 'document',
     params: resolvedOpacityParams.partial({ id: true })
   },
   layer: {
@@ -19,33 +44,130 @@ export const documentOperations = {
     label: 'Layer action',
     description: 'Dispatches a validated low-level layer tree command.',
     modal: 'edit',
+    scope: 'document',
     params: layerActionSchema
   },
   undo: {
     id: 'history.undo',
     label: 'Undo',
     description: 'Undoes the last edit, or cancels an active transform or local undo session.',
-    modal: 'undo'
+    modal: 'undo',
+    scope: 'document',
+    params: noOperationParams
+  },
+  redo: {
+    id: 'history.redo',
+    label: 'Redo',
+    description: 'Redoes the last undone edit.',
+    modal: 'history',
+    scope: 'document',
+    params: noOperationParams
+  },
+  blending: {
+    id: 'layer.setLinearBlending',
+    label: 'Set linear blending',
+    description: 'Sets whether layers composite in linear light.',
+    modal: 'edit',
+    scope: 'document',
+    params: z.object({ linear: z.boolean() })
+  },
+  selectionPixels: {
+    id: 'selection.pixels',
+    label: 'Edit selected pixels',
+    description: 'Applies a command to the selected pixels in the active layer.',
+    modal: 'selection',
+    scope: 'document',
+    params: z.object({
+      action: z.enum(['copy', 'cut', 'paste', 'delete', 'new-layer', 'move'])
+    })
+  },
+  import: {
+    id: 'file.import',
+    label: 'Open drawing',
+    description: 'Opens a Paint or PSD file or a serialized Paint drawing.',
+    modal: 'replace',
+    scope: 'document',
+    params: z.union([
+      z.object({ file: z.instanceof(Blob).describe('Drawing file supplied by the host') }),
+      z.object({ text: z.string() })
+    ])
+  },
+  download: {
+    id: 'file.download', label: 'Save drawing', description: 'Downloads a Paint file.',
+    modal: 'safe', scope: 'document', params: noOperationParams
+  },
+  png: {
+    id: 'file.exportPng', label: 'Export picture', description: 'Exports the visible canvas as a PNG image.',
+    modal: 'safe', scope: 'document', params: exportParams
+  },
+  psd: {
+    id: 'file.exportPsd', label: 'Export layers', description: 'Exports the drawing layers as a PSD file.',
+    modal: 'edit', scope: 'document', params: exportParams
+  },
+  historySource: {
+    id: 'history.setSource', label: 'Set history source', description: 'Selects a Local Undo source.',
+    modal: 'edit', scope: 'document', params: z.object({ id: z.number().int().nonnegative() })
+  },
+  feature: {
+    id: 'document.configureFeature', label: 'Configure feature', description: 'Persists a drawing feature command.',
+    modal: 'safe', scope: 'document', params: z.object({ feature: z.string().min(1), command: z.unknown() })
+  },
+  folder: {
+    id: 'file.folder', label: 'Drawing folder', description: 'Opens or changes the folder that holds the drawing.',
+    modal: 'edit', scope: 'document', recordable: false,
+    params: z.discriminatedUnion('action', [
+      z.object({ action: z.enum(['unlink', 'access']) }),
+      z.object({
+        action: z.enum(['save', 'open']),
+        directory: z.custom<FileSystemDirectoryHandle>((value) =>
+          typeof value === 'object' && value !== null &&
+          Reflect.get(value, 'kind') === 'directory' && typeof Reflect.get(value, 'getDirectoryHandle') === 'function'
+        )
+      })
+    ])
+  },
+  cancelStroke: {
+    id: 'stroke.cancel', label: 'Cancel stroke', description: 'Discards the stroke in progress.',
+    modal: 'safe', scope: 'document', params: noOperationParams
   }
-} as const satisfies Record<string, ModalOperation & { id: string; label: string; description: string; params?: z.ZodType }>;
+} as const satisfies Record<string, ModalOperation & {
+  id: string; label: string; description: string; scope: OperationScope; params: z.ZodType; recordable?: false
+}>;
 
-const definitionsById = {
-  [documentOperations.opacity.id]: documentOperations.opacity,
-  [documentOperations.layer.id]: documentOperations.layer,
-  [documentOperations.undo.id]: documentOperations.undo
-} satisfies Record<DocumentOperation['id'], ModalOperation>;
+const definitionsById = new Map(Object.values(documentOperations).map((definition) => [definition.id, definition]));
 
 /** Resolves an engine request to its operation metadata. */
 export function documentOperationDefinition(operation: DocumentOperation) {
-  return definitionsById[operation.id];
+  return definitionsById.get(operation.id)!;
 }
 
 /** The operation as executed by the engine. All layer targets are already concrete. */
 export const documentOperationSchema = z.discriminatedUnion('id', [
   z.object({ id: z.literal(documentOperations.opacity.id), params: resolvedOpacityParams }),
   z.object({ id: z.literal(documentOperations.layer.id), params: documentOperations.layer.params }),
-  z.object({ id: z.literal(documentOperations.undo.id) })
+  z.object({ id: z.literal(documentOperations.undo.id) }),
+  z.object({ id: z.literal(documentOperations.redo.id) }),
+  wireOperation(documentOperations.blending),
+  z.object({
+    id: z.literal(documentOperations.selectionPixels.id),
+    params: documentOperations.selectionPixels.params.extend({
+      layerId: z.string().min(1), revision: z.number().int().nonnegative(),
+      offset: z.object({ x: z.number(), y: z.number() }).optional()
+    })
+  }),
+  wireOperation(documentOperations.import),
+  z.object({ id: z.literal(documentOperations.download.id) }),
+  wireOperation(documentOperations.png),
+  wireOperation(documentOperations.psd),
+  wireOperation(documentOperations.historySource),
+  wireOperation(documentOperations.feature),
+  wireOperation(documentOperations.folder),
+  z.object({ id: z.literal(documentOperations.cancelStroke.id) })
 ]);
+
+function wireOperation<Id extends string, Schema extends z.ZodType>({ id, params }: { id: Id; params: Schema }) {
+  return z.object({ id: z.literal(id), params });
+}
 
 export type DocumentOperation = z.infer<typeof documentOperationSchema>;
 
@@ -57,6 +179,12 @@ export const operationCommandSchema = z.object({
 });
 
 export type OperationCommand = z.infer<typeof operationCommandSchema>;
+
+/** Intent tapes can replay portable commands, but cannot recreate a local directory handle. */
+export function canRecordOperation(operation: DocumentOperation): boolean {
+  const definition = documentOperationDefinition(operation);
+  return !('recordable' in definition) || definition.recordable;
+}
 
 /** Why an operation could not start. */
 const refusalCodeSchema = z.enum(['invalid-params', 'unknown-operator', 'disabled', 'modal', 'missing-target', 'failed']);

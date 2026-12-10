@@ -42,28 +42,28 @@ import {
 } from './gremlin';
 
 const sampleOperators: readonly GremlinOperatorDescriptor[] = [
-  { id: 'tool.choose', enabled: true },
-  { id: 'tool.toggle', enabled: true },
-  { id: 'layer.add', enabled: true },
-  { id: 'layer.addGroup', enabled: true },
-  { id: 'layer.duplicate', enabled: true },
-  { id: 'layer.delete', enabled: false },
-  { id: 'layer.mergeDown', enabled: false },
-  { id: 'layer.moveUp', enabled: false },
-  { id: 'layer.moveDown', enabled: false },
-  { id: 'layer.setVisibility', enabled: true },
-  { id: 'layer.setOpacity', enabled: true },
-  { id: 'layer.setBlend', enabled: true },
-  { id: 'layer.addMask', enabled: true },
-  { id: 'layer.deleteMask', enabled: true },
-  { id: 'layer.applyMask', enabled: true },
-  { id: 'layer.toggleLinearBlending', enabled: true },
-  { id: 'history.undo', enabled: true },
-  { id: 'history.redo', enabled: true },
-  { id: 'brush.setSize', enabled: true },
-  { id: 'brush.setOpacity', enabled: true },
-  { id: 'color.set', enabled: true },
-  { id: 'symmetry.toggle', enabled: true },
+  { id: 'tool.choose', enabled: true, gremlin: { weight: 3, samples: [{ tool: 'brush' }, { tool: 'eraser' }, { tool: 'lasso' }] } },
+  { id: 'tool.toggle', enabled: true, gremlin: { weight: 2, samples: [{ tool: 'eraser' }, { tool: 'lasso' }] } },
+  { id: 'layer.add', enabled: true, gremlin: { weight: 4, adds: 'layer' } },
+  { id: 'layer.addGroup', enabled: true, gremlin: { weight: 2, adds: 'group' } },
+  { id: 'layer.duplicate', enabled: true, gremlin: { weight: 2, adds: 'layer' } },
+  { id: 'layer.delete', enabled: false, gremlin: { weight: 3 } },
+  { id: 'layer.mergeDown', enabled: false, gremlin: { weight: 3 } },
+  { id: 'layer.moveUp', enabled: false, gremlin: { weight: 2 } },
+  { id: 'layer.moveDown', enabled: false, gremlin: { weight: 2 } },
+  { id: 'layer.setVisibility', enabled: true, gremlin: { weight: 3, samples: [{ visible: true }, { visible: false }] } },
+  { id: 'layer.setOpacity', enabled: true, gremlin: { weight: 3, samples: [{ opacity: 0 }, { opacity: 0.5 }, { opacity: 1 }] } },
+  { id: 'layer.setBlend', enabled: true, gremlin: { weight: 3, samples: [{ blend: 'normal' }, { blend: 'multiply' }] } },
+  { id: 'layer.addMask', enabled: true, gremlin: { weight: 3, mask: 'missing' } },
+  { id: 'layer.deleteMask', enabled: true, gremlin: { weight: 2, mask: 'present' } },
+  { id: 'layer.applyMask', enabled: true, gremlin: { weight: 2, mask: 'raster' } },
+  { id: 'layer.toggleLinearBlending', enabled: true, gremlin: { weight: 1 } },
+  { id: 'history.undo', enabled: true, gremlin: { weight: 4, history: 'undo' } },
+  { id: 'history.redo', enabled: true, gremlin: { weight: 3, history: 'redo' } },
+  { id: 'brush.setSize', enabled: true, gremlin: { weight: 2, samples: [{ size: 4 }, { size: 28 }, { size: 96 }] } },
+  { id: 'brush.setOpacity', enabled: true, gremlin: { weight: 2, samples: [{ opacity: 0 }, { opacity: 0.5 }, { opacity: 1 }] } },
+  { id: 'color.set', enabled: true, gremlin: { weight: 2, samples: [{ color: '#e8590c' }, { color: '#1971c2' }] } },
+  { id: 'symmetry.toggle', enabled: true, gremlin: { weight: 1 } },
   { id: 'file.download', enabled: true }
 ];
 
@@ -281,7 +281,7 @@ describe('headless paint-core runtime gremlin fuzzing', () => {
 
     const brokenTarget: GremlinTarget = {
       listOperators: () => [],
-      dispatch: () => ({ status: 'ok' }),
+      dispatch: () => ({ status: 'committed', requestId: crypto.randomUUID() }),
       stroke: () => {},
       documentHash: () => {
         if (reloadDiverges) {
@@ -323,7 +323,7 @@ describe('headless paint-core runtime gremlin fuzzing', () => {
   it('flags missing gpuBytes telemetry, skipped strokes, engine mismatches, and zero-undo walks', async () => {
     const faultyTarget: GremlinTarget = {
       listOperators: () => [],
-      dispatch: () => ({ status: 'ok' }),
+      dispatch: () => ({ status: 'committed', requestId: crypto.randomUUID() }),
       stroke: (action) =>
         action.engine.id === 'abr'
           ? { applied: false, skippedReason: 'Sampled ABR brush unavailable.' }
@@ -611,7 +611,7 @@ describe('headless paint-core runtime gremlin fuzzing', () => {
               sawEdit = true;
             }
 
-            return { status: 'ok' };
+            return { status: 'committed', requestId: crypto.randomUUID() };
           },
           stroke: () => ({ applied: true, actualEngine: 'round', solverId: 'round' }),
           fault: () => {
@@ -1023,41 +1023,41 @@ async function createHeadlessRuntimeTarget(options: HeadlessRuntimeOptions = {})
       );
 
       return [
-        { id: 'tool.choose', enabled: true },
-        { id: 'tool.toggle', enabled: true },
-        { id: 'layer.add', enabled: true },
-        { id: 'layer.addGroup', enabled: true },
-        { id: 'layer.duplicate', enabled: true },
-        { id: 'layer.delete', enabled: canDelete },
-        { id: 'layer.mergeDown', enabled: canMergeDown },
-        { id: 'layer.moveUp', enabled: siblingIndex >= 0 && siblingIndex < siblings.length - 1 },
-        { id: 'layer.moveDown', enabled: siblingIndex > 0 },
-        { id: 'layer.toggleAlphaLock', enabled: active?.kind !== 'group' },
-        { id: 'layer.toggleClip', enabled: active?.kind !== 'group' && siblingIndex > 0 },
-        { id: 'layer.select', enabled: doc.nodes.length > 0 },
-        { id: 'layer.setVisibility', enabled: true },
-        { id: 'layer.setOpacity', enabled: true },
-        { id: 'layer.setBlend', enabled: true },
-        { id: 'layer.addMask', enabled: Boolean(active && !active.mask) },
-        { id: 'layer.deleteMask', enabled: Boolean(active?.mask) },
-        { id: 'layer.applyMask', enabled: Boolean(active && active.kind !== 'group' && active.mask) },
-        { id: 'layer.setMaskOverlay', enabled: true },
-        { id: 'layer.setMaskPaint', enabled: true },
-        { id: 'layer.toggleLinearBlending', enabled: true },
-        { id: 'history.undo', enabled: true },
-        { id: 'history.redo', enabled: true },
-        { id: 'brush.setSize', enabled: true },
-        { id: 'brush.scaleSize', enabled: true },
-        { id: 'brush.setOpacity', enabled: true },
-        { id: 'color.set', enabled: true },
-        { id: 'color.swap', enabled: true },
-        { id: 'color.reset', enabled: true },
-        { id: 'camera.zoomBy', enabled: true },
-        { id: 'camera.resetZoom', enabled: true },
-        { id: 'camera.toggleMirror', enabled: true },
-        { id: 'camera.reset', enabled: true },
-        { id: 'symmetry.toggle', enabled: true },
-        { id: 'symmetry.setMode', enabled: true }
+        { id: 'tool.choose', enabled: true, gremlin: { weight: 3, samples: [{ tool: 'brush' }, { tool: 'eraser' }, { tool: 'lasso' }] } },
+        { id: 'tool.toggle', enabled: true, gremlin: { weight: 2, samples: [{ tool: 'eraser' }, { tool: 'lasso' }] } },
+        { id: 'layer.add', enabled: true, gremlin: { weight: 4, adds: 'layer' } },
+        { id: 'layer.addGroup', enabled: true, gremlin: { weight: 2, adds: 'group' } },
+        { id: 'layer.duplicate', enabled: true, gremlin: { weight: 2, adds: 'layer' } },
+        { id: 'layer.delete', enabled: canDelete, gremlin: { weight: 3 } },
+        { id: 'layer.mergeDown', enabled: canMergeDown, gremlin: { weight: 3 } },
+        { id: 'layer.moveUp', enabled: siblingIndex >= 0 && siblingIndex < siblings.length - 1, gremlin: { weight: 2 } },
+        { id: 'layer.moveDown', enabled: siblingIndex > 0, gremlin: { weight: 2 } },
+        { id: 'layer.toggleAlphaLock', enabled: active?.kind !== 'group', gremlin: { weight: 2 } },
+        { id: 'layer.toggleClip', enabled: active?.kind !== 'group' && siblingIndex > 0, gremlin: { weight: 2 } },
+        { id: 'layer.select', enabled: doc.nodes.length > 0, gremlin: { weight: 3, targetLayer: true } },
+        { id: 'layer.setVisibility', enabled: true, gremlin: { weight: 3, samples: [{ visible: true }, { visible: false }] } },
+        { id: 'layer.setOpacity', enabled: true, gremlin: { weight: 3, samples: [{ opacity: 0 }, { opacity: 0.5 }, { opacity: 1 }] } },
+        { id: 'layer.setBlend', enabled: true, gremlin: { weight: 3, samples: [{ blend: 'normal' }, { blend: 'multiply' }] } },
+        { id: 'layer.addMask', enabled: Boolean(active && !active.mask), gremlin: { weight: 3, mask: 'missing' } },
+        { id: 'layer.deleteMask', enabled: Boolean(active?.mask), gremlin: { weight: 2, mask: 'present' } },
+        { id: 'layer.applyMask', enabled: Boolean(active && active.kind !== 'group' && active.mask), gremlin: { weight: 2, mask: 'raster' } },
+        { id: 'layer.setMaskOverlay', enabled: true, gremlin: { weight: 1, mask: 'present', samples: [{ enabled: true }, { enabled: false }] } },
+        { id: 'layer.setMaskPaint', enabled: true, gremlin: { weight: 2, mask: 'present', samples: [{ paint: 'hide' }, { paint: 'reveal' }] } },
+        { id: 'layer.toggleLinearBlending', enabled: true, gremlin: { weight: 1 } },
+        { id: 'history.undo', enabled: true, gremlin: { weight: 4, history: 'undo' } },
+        { id: 'history.redo', enabled: true, gremlin: { weight: 3, history: 'redo' } },
+        { id: 'brush.setSize', enabled: true, gremlin: { weight: 2, samples: [{ size: 4 }, { size: 28 }, { size: 96 }] } },
+        { id: 'brush.scaleSize', enabled: true, gremlin: { weight: 1, samples: [{ factor: 0.8 }, { factor: 1.25 }] } },
+        { id: 'brush.setOpacity', enabled: true, gremlin: { weight: 2, samples: [{ opacity: 0 }, { opacity: 0.5 }, { opacity: 1 }] } },
+        { id: 'color.set', enabled: true, gremlin: { weight: 2, samples: [{ color: '#e8590c' }, { color: '#1971c2' }] } },
+        { id: 'color.swap', enabled: true, gremlin: { weight: 1 } },
+        { id: 'color.reset', enabled: true, gremlin: { weight: 1 } },
+        { id: 'camera.zoomBy', enabled: true, gremlin: { weight: 1, samples: [{ factor: 0.8 }, { factor: 1.25 }] } },
+        { id: 'camera.resetZoom', enabled: true, gremlin: { weight: 1 } },
+        { id: 'camera.toggleMirror', enabled: true, gremlin: { weight: 1 } },
+        { id: 'camera.reset', enabled: true, gremlin: { weight: 1 } },
+        { id: 'symmetry.toggle', enabled: true, gremlin: { weight: 1 } },
+        { id: 'symmetry.setMode', enabled: true, gremlin: { weight: 1, samples: [{ mode: 'vertical' }, { mode: 'off' }] } }
       ];
     };
 
@@ -1092,10 +1092,10 @@ async function createHeadlessRuntimeTarget(options: HeadlessRuntimeOptions = {})
         switch (id) {
           case 'tool.choose':
             tool = (arg.tool as typeof tool) ?? 'brush';
-            return { status: 'ok' };
+            return { status: 'committed', requestId: crypto.randomUUID() };
           case 'tool.toggle':
             tool = tool === arg.tool ? 'brush' : ((arg.tool as typeof tool) ?? 'eraser');
-            return { status: 'ok' };
+            return { status: 'committed', requestId: crypto.randomUUID() };
           case 'layer.add':
             send({ type: 'layer', action: { type: 'add' } });
             break;
@@ -1119,7 +1119,7 @@ async function createHeadlessRuntimeTarget(options: HeadlessRuntimeOptions = {})
             break;
           case 'layer.toggleAlphaLock':
             if (active?.kind === 'group') {
-              return { status: 'disabled' };
+              return { status: 'refused', code: 'disabled', reason: 'Test target unavailable.', requestId: crypto.randomUUID() };
             }
 
             send({
@@ -1129,7 +1129,7 @@ async function createHeadlessRuntimeTarget(options: HeadlessRuntimeOptions = {})
             break;
           case 'layer.toggleClip':
             if (active?.kind === 'group') {
-              return { status: 'disabled' };
+              return { status: 'refused', code: 'disabled', reason: 'Test target unavailable.', requestId: crypto.randomUUID() };
             }
 
             send({
@@ -1141,7 +1141,7 @@ async function createHeadlessRuntimeTarget(options: HeadlessRuntimeOptions = {})
             const targetIndex = meta?.layerIndex ?? 0;
             const chosen = doc.nodes[targetIndex % doc.nodes.length];
             if (!chosen) {
-              return { status: 'disabled' };
+              return { status: 'refused', code: 'disabled', reason: 'Test target unavailable.', requestId: crypto.randomUUID() };
             }
 
             const requestedTarget = arg.target === 'mask' && chosen.mask ? 'mask' : 'pixels';
@@ -1157,7 +1157,7 @@ async function createHeadlessRuntimeTarget(options: HeadlessRuntimeOptions = {})
           case 'layer.setBlend': {
             const requestedBlend = String(arg.blend) as GroupBlendMode;
             if (active?.kind !== 'group' && requestedBlend === 'pass-through') {
-              return { status: 'disabled' };
+              return { status: 'refused', code: 'disabled', reason: 'Test target unavailable.', requestId: crypto.randomUUID() };
             }
 
             send({
@@ -1168,21 +1168,21 @@ async function createHeadlessRuntimeTarget(options: HeadlessRuntimeOptions = {})
           }
           case 'layer.addMask':
             if (active?.mask) {
-              return { status: 'disabled' };
+              return { status: 'refused', code: 'disabled', reason: 'Test target unavailable.', requestId: crypto.randomUUID() };
             }
 
             send({ type: 'layer', action: { type: 'add-mask', id: doc.activeId } });
             break;
           case 'layer.deleteMask':
             if (!active?.mask) {
-              return { status: 'disabled' };
+              return { status: 'refused', code: 'disabled', reason: 'Test target unavailable.', requestId: crypto.randomUUID() };
             }
 
             send({ type: 'layer', action: { type: 'delete-mask', id: doc.activeId } });
             break;
           case 'layer.applyMask':
             if (!active?.mask || active.kind === 'group') {
-              return { status: 'disabled' };
+              return { status: 'refused', code: 'disabled', reason: 'Test target unavailable.', requestId: crypto.randomUUID() };
             }
 
             send({ type: 'layer', action: { type: 'apply-mask', id: doc.activeId } });
@@ -1204,20 +1204,20 @@ async function createHeadlessRuntimeTarget(options: HeadlessRuntimeOptions = {})
             break;
           case 'brush.setSize':
             brush = { ...brush, size: Math.max(1, Number(arg.size)) };
-            return { status: 'ok' };
+            return { status: 'committed', requestId: crypto.randomUUID() };
           case 'brush.scaleSize':
             brush = { ...brush, size: Math.max(1, Math.min(256, brush.size * Number(arg.factor))) };
-            return { status: 'ok' };
+            return { status: 'committed', requestId: crypto.randomUUID() };
           case 'brush.setOpacity':
             brush = { ...brush, opacity: Math.max(0, Math.min(1, Number(arg.opacity))) };
-            return { status: 'ok' };
+            return { status: 'committed', requestId: crypto.randomUUID() };
           case 'color.set':
             brush = { ...brush, color: String(arg.color) };
-            return { status: 'ok' };
+            return { status: 'committed', requestId: crypto.randomUUID() };
           case 'color.swap':
           case 'color.reset':
             brush = { ...brush, color: '#344b66' };
-            return { status: 'ok' };
+            return { status: 'committed', requestId: crypto.randomUUID() };
           case 'camera.zoomBy':
             camera = { ...camera, zoom: Math.max(0.25, Math.min(8, camera.zoom * Number(arg.factor))) };
             send({ type: 'view', camera, size: { width: 640, height: 480 }, dpr: 1 });
@@ -1251,11 +1251,11 @@ async function createHeadlessRuntimeTarget(options: HeadlessRuntimeOptions = {})
             });
             break;
           default:
-            return { status: 'unknown-operator', message: `Unknown headless operator "${id}".` };
+            return { status: 'refused', code: 'unknown-operator', requestId: crypto.randomUUID(), reason: `Unknown headless operator "${id}".` };
         }
 
         await settle();
-        return { status: 'ok' };
+        return { status: 'committed', requestId: crypto.randomUUID() };
       });
 
     const stroke = async (action: GremlinStrokeAction) =>

@@ -1,4 +1,4 @@
-import type { OperationCommand, OperationReply } from './operations/documentOperations';
+import type { OperationCommand, OperationReply, OperationSettlement } from './operations/documentOperations';
 import type { RendererToolState } from '@app-game/abr-paint/gpu/toolState';
 import type { BrushResource, createBrushResources } from '@app-game/abr-paint/resources';
 import type { GpuError } from '@app-game/solid-gpu/errors';
@@ -350,6 +350,8 @@ export type PaintEvent =
       type: 'edited';
       requestId: string;
       result: Result<unknown, string>;
+      /** Effect of a successful module command on the document, outline or preview. */
+      settlement?: OperationSettlement;
       /** ID of the transaction holding this edit's preview after the command, if one remains. */
       previewOpId?: number;
     }
