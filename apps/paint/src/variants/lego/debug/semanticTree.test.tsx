@@ -448,6 +448,27 @@ describe('SemanticTree registry', () => {
 });
 
 describe('LEGO studio semantic nodes, ARIA semantics, and studio operators', () => {
+  it('reports operator refusals and handler exceptions through invoke', async () => {
+    mountStudioWithTree();
+    const api = globalThis.__paintLegoDebug!;
+    await api.act({ type: 'setEditing', editing: true });
+    const dispatch = vi.spyOn(wiring.session!.commands.operators, 'dispatch');
+    const invoke = (nodeId: string, op: string) => api.act({ type: 'invoke', nodeId, op });
+    for (const [nodeId, op] of [
+      ['board', 'enterEdit'], ['board', 'exitEdit'], ['board', 'openCatalog'],
+      ['overlay:editBar', 'openParts'], ['overlay:editBar', 'onDone']
+    ] as const) {
+      dispatch.mockResolvedValueOnce({ status: 'refused', code: 'disabled', requestId: op, reason: 'Editing is locked.' });
+      expect(await invoke(nodeId, op)).toMatchObject({
+        ok: false, error: { code: 'precondition_failed', message: 'Editing is locked.' }
+      });
+    }
+    dispatch.mockRejectedValueOnce(new Error('Catalog failed to load.'));
+    expect(await invoke('board', 'openCatalog')).toMatchObject({
+      ok: false, error: { code: 'handler_failed', message: 'Catalog failed to load.' }
+    });
+  });
+
   it('registers board, panel, part, and every overlay kind with real handlers and ARIA attributes', () => {
     seedBoard({
       panels: [

@@ -20,6 +20,8 @@ import { RegionBoundary } from './RegionBoundary';
 import { SpawnMenu } from './SpawnMenu';
 import type { BoardStore, WorkspaceControls } from './workspaces';
 
+type BoardOperatorResult = ReturnType<PaintSession['commands']['operators']['dispatch']> | void;
+
 /**
  * The board over the drawing, always at 1:1 scale: its panels, and in edit mode the studs, the floating draggable
  * Edit bar, the modal Parts catalog, and the drags that arrange them. While editing, the drawing takes no strokes.
@@ -52,12 +54,12 @@ export function BoardView(props: {
   catalog: CatalogTarget | undefined;
   /** The drawing's file commands for the dialog's File section, guarded by the host. */
   files: FileCommandSet;
-  onOpenCatalog: (target: CatalogTarget) => void;
+  onOpenCatalog: (target: CatalogTarget) => BoardOperatorResult;
   onCloseCatalog: () => void;
   /** Enters layout edit mode (from Parts & Options → Interface → Edit layout). */
-  onEnterEdit: () => void;
+  onEnterEdit: () => BoardOperatorResult;
   /** Exits layout edit mode (from the floating Edit bar's Done button). */
-  onExitEdit: () => void;
+  onExitEdit: () => BoardOperatorResult;
   /** The swatch whose panel is open; the panels of the swatches it lies in show too. */
   openPanel: string | undefined;
   onOpenPanel: (owner: string | undefined) => void;
@@ -150,7 +152,7 @@ export function BoardView(props: {
           interaction.debug.dispatch({ type: 'open-spawn-menu', point }).handled === true,
         enterEdit: () => props.onEnterEdit(),
         exitEdit: () => props.onExitEdit(),
-        openCatalog: (target?: CatalogTarget) => props.onOpenCatalog(target ?? 'parts'),
+        openCatalog: (target: CatalogTarget = 'parts') => props.onOpenCatalog(target),
         closeCatalog: () => props.onCloseCatalog(),
         openPanel: (owner?: unknown) => {
           if (owner !== undefined) {

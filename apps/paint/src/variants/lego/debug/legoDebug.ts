@@ -190,7 +190,7 @@ export type LegoUiAction =
 
 export type LegoUiErrorCode =
   | Extract<BoardGestureResult, { ok: false }>['error']['code']
-  | 'unknown_action' | 'unknown_overlay' | 'unknown_workspace' | 'disposed';
+  | 'unknown_action' | 'unknown_overlay' | 'unknown_workspace' | 'handler_failed' | 'disposed';
 export type LegoUiActionError = { code: LegoUiErrorCode; message: string };
 export type LegoUiSettledMode = 'ready' | 'layout';
 
@@ -404,11 +404,22 @@ async function executeAction(host: LegoDebugHost, action: LegoUiAction): Promise
   const unmounted = () => fail('precondition_failed', 'Board controls are not mounted.');
 
   switch (action.type) {
-    case 'invoke':
+    case 'invoke': {
       if (!named(action.nodeId) || !named(action.op) || (action.args !== undefined && !Array.isArray(action.args))) {
         return fail('invalid_action', 'Invoke requires nodeId, op and optional positional args.');
       }
-      return invoke(tree.byId(action.nodeId), action.op, action.args);
+      const openModals = host.ui().modals.map(({ kind }) => kind);
+      const outcome = await invoke(tree.byId(action.nodeId), action.op, action.args);
+      if (!outcome.ok) {
+        return outcome;
+      }
+
+      const opened = host.ui().modals.filter(({ kind }) => !openModals.includes(kind));
+      if (opened.length) {
+        return { ok: true, waitForReady: () => opened.every(({ kind }) => overlay(kind)?.ready?.()) };
+      }
+      return outcome;
+    }
     case 'switchWorkspace':
       if (!named(action.workspaceId)) {
         return fail('invalid_action', 'Expected a workspace ID.');
@@ -452,7 +463,7 @@ async function executeAction(host: LegoDebugHost, action: LegoUiAction): Promise
     const result = await host.session.commands.operators.dispatch(id, params, { source: 'debug' });
     return result.status === 'committed'
       ? { ok: true, waitForReady }
-      : fail('precondition_failed', `${id} returned ${result.status}.`);
+      : fail('precondition_failed', result.reason);
   }
 
   function setEditing(editing: boolean) {
@@ -625,11 +636,15 @@ async function invoke(
   }
   try {
     const result = await actions[op]!(...(args as never[]));
+    if (result && typeof result === 'object' && 'status' in result && result.status !== 'committed') {
+      const reason = 'reason' in result && typeof result.reason === 'string' ? result.reason : String(result.status);
+      return fail('precondition_failed', reason);
+    }
     return result === false
       ? fail('precondition_failed', `Node "${node.id}" refused "${op}".`)
       : { ok: true, waitForReady };
   } catch (error) {
-    return fail('invalid_action', error instanceof Error ? error.message : String(error));
+    return fail('handler_failed', error instanceof Error ? error.message : String(error));
   }
 }
 

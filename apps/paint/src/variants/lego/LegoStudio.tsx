@@ -356,16 +356,16 @@ export function LegoStudio(
                       editing={editing()}
                       catalog={catalog()}
                       files={files}
-                      onOpenCatalog={(target) => {
-                        void services.operators.dispatch('studio.openCatalog', { target }, { source: 'menu' });
-                      }}
+                      onOpenCatalog={(target) =>
+                        services.operators.dispatch('studio.openCatalog', { target }, { source: 'menu' })
+                      }
                       onCloseCatalog={() => send({ type: 'closeCatalog' })}
-                      onEnterEdit={() => {
-                        void services.operators.dispatch('studio.editLayout', undefined, { source: 'menu' });
-                      }}
-                      onExitEdit={() => {
-                        void services.operators.dispatch('studio.exitEdit', undefined, { source: 'menu' });
-                      }}
+                      onEnterEdit={() =>
+                        services.operators.dispatch('studio.editLayout', undefined, { source: 'menu' })
+                      }
+                      onExitEdit={() =>
+                        services.operators.dispatch('studio.exitEdit', undefined, { source: 'menu' })
+                      }
                       openPanel={openPanel()}
                       onOpenPanel={(owner) => send({ type: 'setOpenPanel', owner })}
                       onPopup={(anchor, next, control = anchor) => {
