@@ -2,8 +2,8 @@
 import { createBrushResources } from '@app-game/abr-paint/resources';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createRendererDouble } from '../../tests/fixtures/rendererDouble';
-import { pixelIntentTape, pixelTapeRect, pixelTapeRgba } from '../../tests/fixtures/pixelIntentTape';
-import { defaultBrush, TILE_SIZE, type Sample } from '../brush';
+import { pixelIntentTape, pixelTapeRect, pixelTapeRgba } from '@app-game/paint-core/testing/pixelIntentTape';
+import { brushRgb, defaultBrush, TILE_SIZE, type Dab, type Sample } from '../brush';
 import { defaultCamera, screenToWorld } from '../camera';
 import type { BrushEngine, PaintModules, PaintRenderer } from '../composition/contracts';
 import { roundBrush } from '../composition/roundBrushEngine';
@@ -20,7 +20,7 @@ import { createRawProcessor } from '../strokeProcessors';
 import { defaultPaintSymmetry } from '../symmetry';
 import { compressTile } from '../tileCodec';
 import { documentHash } from '../tileHash';
-import { packTile, TILE_BYTES, unpackTile } from '../tilePixels';
+import { packTile, TILE_BYTES, unpackTile, type TileData } from '../tilePixels';
 import { createIntentClock } from './clock';
 import { createIntentCapture } from './capture';
 import { replayPaintIntents } from './replay';
@@ -30,9 +30,13 @@ afterEach(() => vi.unstubAllGlobals());
 
 it.each([1, 2] as const)('presents the shared pixel fixture byte for byte with tape engine %i', async (version) => {
   vi.stubGlobal('OffscreenCanvas', class {});
+  const dabs: Dab[] = [];
   const replay = await replayPaintIntents(await pixelIntentTape(version), {
     document: createDocument, storage: createMemoryStorage(), resources: createBrushResources,
     renderer: async (_canvas, _lost, options) => {
+      const begin = vi.fn<PaintRenderer['begin']>();
+      const readTile = async (tile: TileData) =>
+        unpackTile(tile instanceof Uint8Array ? tile : await options!.readTile!(tile));
       // This fixture uses opaque, unmasked layers. Read the top visible raster at the requested screen pixels.
       const readDebugPresented: NonNullable<PaintRenderer['readDebugPresented']> = async (layers, camera, size, dpr, rect) => {
         const { x, y, width, height } = rect ?? pixelTapeRect;
@@ -42,7 +46,7 @@ it.each([1, 2] as const)('presents the shared pixel fixture byte for byte with t
           throw new Error('No visible tile reached the renderer double.');
         }
 
-        const rgba = unpackTile(tile instanceof Uint8Array ? tile : await options!.readTile!(tile));
+        const rgba = await readTile(tile);
         const data = new Uint8ClampedArray(width * height * 4);
         for (let row = 0; row < height; row++) {
           for (let col = 0; col < width; col++) {
@@ -54,12 +58,30 @@ it.each([1, 2] as const)('presents the shared pixel fixture byte for byte with t
 
         return { width, height, data };
       };
-      return createRendererDouble({ readDebugPresented });
+      return createRendererDouble({
+        begin,
+        async paint(marks: Dab[]) { dabs.push(...marks); },
+        async finish() {
+          const [layer, brush, solver] = begin.mock.lastCall!;
+          expect(solver).toBe('round');
+          const key = '0,0';
+          const before = layer.tiles.get(key)!;
+          const rgba = await readTile(before);
+          for (const dab of dabs) {
+            // The fixture's one-pixel hard stamp is centered exactly on a pixel.
+            const offset = (Math.floor(dab.y) * TILE_SIZE + Math.floor(dab.x)) * 4;
+            rgba.set([...brushRgb(brush.color).map((channel) => channel * 255), 255], offset);
+          }
+          return [{ layerId: layer.id, key, before, after: packTile(rgba) }];
+        },
+        readDebugPresented
+      });
     },
-    edits: [], features: [], processors: { raw: createRawProcessor }, engines: { round: roundBrush.engine },
-    selectProcessor: () => 'raw', selectEngine: () => 'round'
+    edits: [], features: [symmetryFeature], processors: { none: createRawProcessor }, engines: { round: roundBrush.engine },
+    selectProcessor: () => 'none', selectEngine: () => 'round'
   }, new OffscreenCanvas(32, 32), { presented: pixelTapeRect });
 
+  expect(dabs).toEqual([{ x: 13.5, y: 15.5, radius: 0.5, flow: 1 }]);
   expect(replay.presented).toMatchObject(pixelTapeRect);
   expect([...Buffer.from(replay.presented!.data, 'base64')]).toEqual(pixelTapeRgba);
 });
