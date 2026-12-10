@@ -2,7 +2,7 @@ import type { PuckPicker } from '@app-game/navigation-puck';
 import { worldToScreen } from '@app-game/paint-core/camera';
 import { makeEventListener } from '@solid-primitives/event-listener';
 import { createSignal, onCleanup } from 'solid-js';
-import type { PaintSession } from '@app-game/paint/features/session';
+import type { PaintSession } from '@app-game/paint/kit';
 import { createFlick } from './createFlick';
 import type { ViewDrag } from './createViewDrag';
 import type { Hand, Point } from './layout';

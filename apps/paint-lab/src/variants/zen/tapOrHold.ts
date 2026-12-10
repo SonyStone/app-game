@@ -1,4 +1,4 @@
-import { pressHandlers } from '@app-game/paint/shared/ui/pressHandlers';
+import { pressHandlers } from '@app-game/paint/kit';
 
 /**
  * Press handlers for a button with a second meaning on a long press: `hold` runs once the press has stayed still for

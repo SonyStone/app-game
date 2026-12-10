@@ -9,7 +9,11 @@ export default defineConfig({
   resolve: { conditions: ['development', 'browser'] },
   test: {
     environment: 'node',
-    setupFiles: [fileURLToPath(import.meta.resolve('@testing-library/jest-dom/vitest'))],
+    // Paint's Vitest adapter replaces the engine transport with fakes, since jsdom has no WebGPU.
+    setupFiles: [
+      fileURLToPath(import.meta.resolve('@testing-library/jest-dom/vitest')),
+      fileURLToPath(import.meta.resolve('@app-game/paint/kit/testing'))
+    ],
     include: ['{src,legacy}/**/*.test.{ts,tsx}']
   }
 });

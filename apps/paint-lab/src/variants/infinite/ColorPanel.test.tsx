@@ -2,7 +2,7 @@
 import { render } from '@solidjs/web';
 import { createSignal, flush } from 'solid-js';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { hexToHsv, hsvToHex, tone } from '@app-game/paint/features/color';
+import { hexToHsv, hsvToHex, tone } from '@app-game/paint/kit';
 import { orbColor } from '../../features/lighting-orb';
 import { ColorPanel } from './ColorPanel';
 import { defaultInfiniteColorSettings, type InfiniteColorSettings } from './createInfiniteColorSettings';

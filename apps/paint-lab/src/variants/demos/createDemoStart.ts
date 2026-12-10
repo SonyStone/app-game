@@ -2,7 +2,7 @@ import { documentOperations } from '@app-game/paint-core/operations/document';
 import { encodeDocument, snapshotDocument } from '@app-game/paint-core/storage';
 import { defaultCamera } from '@app-game/paint-core/camera';
 import { createEffect } from 'solid-js';
-import type { PaintSession } from '@app-game/paint/features/session';
+import type { PaintSession } from '@app-game/paint/kit';
 
 /**
  * The prepared start of a feature demo. When the demo's drawing is empty on the first ready engine, and on every

@@ -1,4 +1,4 @@
-import { createTransactionalStore } from '@app-game/paint/shared/createTransactionalStore';
+import { createTransactionalStore } from '@app-game/paint/kit';
 
 /**
  * The brushes marked with the brush selector's heart, newest first, kept in `localStorage` under

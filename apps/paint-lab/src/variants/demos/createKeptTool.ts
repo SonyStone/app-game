@@ -1,5 +1,5 @@
 import { createEffect } from 'solid-js';
-import type { PaintSession } from '@app-game/paint/features/session';
+import type { PaintSession } from '@app-game/paint/kit';
 
 /**
  * Keeps the whole canvas selected and `tool` chosen, for demos of tools that work only inside a selection, such as

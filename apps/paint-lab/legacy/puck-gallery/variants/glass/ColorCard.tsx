@@ -1,5 +1,5 @@
 import { createEffect, createSignal, For } from 'solid-js';
-import { hexToHsv, type Hsv } from '@app-game/paint/features/color';
+import { hexToHsv, type Hsv } from '@app-game/paint/kit';
 import { palette } from '../../kit/catalog';
 import type { Studio } from '../../kit/createStudio';
 import { pressHandlers, type Press } from '../../kit/pressHandlers';

@@ -2,7 +2,7 @@ import { documentOperations } from '@app-game/paint-core/operations/document';
 import type { LayerAction } from '@app-game/paint-core/document';
 import { editable } from '@app-game/paint-core/input';
 import { createEventListener } from '@solid-primitives/event-listener';
-import type { PaintSession } from '@app-game/paint/features/session';
+import type { PaintSession } from '@app-game/paint/kit';
 import type { DesktopTools } from './createDesktopTools';
 import type { Workspace } from './createWorkspace';
 import { isApple, matchesKeys } from './keys';

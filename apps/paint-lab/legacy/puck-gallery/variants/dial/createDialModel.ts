@@ -1,5 +1,5 @@
 import { createMemo, createSignal, onCleanup } from 'solid-js';
-import { hexToHsv, hsvToHex, type Hsv } from '@app-game/paint/features/color';
+import { hexToHsv, hsvToHex, type Hsv } from '@app-game/paint/kit';
 import { presets, tools, type Setting, type SettingValue, type ToolId } from '../../kit/catalog';
 import { blendLabel, blendModes, type Point } from '../../kit/createSketchCanvas';
 import type { Studio } from '../../kit/createStudio';

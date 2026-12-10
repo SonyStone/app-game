@@ -1,4 +1,4 @@
-import type { PaintSession } from '@app-game/paint/features/session';
+import type { PaintSession } from '@app-game/paint/kit';
 import { documentOperations, type OperationOutcome } from '@app-game/paint-core/operations/document';
 import { expect, it, vi } from 'vitest';
 import { createCommandRunner } from './createCommandRunner';

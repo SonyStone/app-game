@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { PaintSession } from '@app-game/paint/features/session';
+import type { PaintSession } from '@app-game/paint/kit';
 import { createRoot, flush } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createTypeAhead } from './createTypeAhead';

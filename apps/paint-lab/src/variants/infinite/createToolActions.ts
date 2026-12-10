@@ -1,6 +1,5 @@
 import type { PaintSymmetry } from '@app-game/paint-core/symmetry';
-import type { SelectionTool } from '@app-game/paint/features/selection';
-import type { PaintSession } from '@app-game/paint/features/session';
+import type { SelectionTool, PaintSession } from '@app-game/paint/kit';
 import type { ToolId } from './toolCatalog';
 
 /**

@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For, Show, untrack } from 'solid-js';
-import { SketchIcon, type SketchIconName } from '@app-game/paint/shared/ui/SketchIcon';
+import { SketchIcon, type SketchIconName } from '@app-game/paint/kit';
 import { presets, type Preset } from '../../kit/catalog';
 import type { Point } from '../../kit/createSketchCanvas';
 import type { Studio } from '../../kit/createStudio';

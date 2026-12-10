@@ -1,4 +1,4 @@
-import type { BrushPreset } from '@app-game/paint/features/brush-library';
+import type { BrushPreset } from '@app-game/paint/kit';
 
 /**
  * The Brushes panel's sets, in the order its set menu lists them: recently used brushes, the built-in brushes,

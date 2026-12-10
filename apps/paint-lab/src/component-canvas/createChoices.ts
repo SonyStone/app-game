@@ -1,4 +1,4 @@
-import { createTransactionalStore } from '@app-game/paint/shared/createTransactionalStore';
+import { createTransactionalStore } from '@app-game/paint/kit';
 import { createSignal, onCleanup } from 'solid-js';
 
 /**

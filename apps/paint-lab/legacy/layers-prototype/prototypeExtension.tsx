@@ -4,7 +4,7 @@ import {
   LegoSlider,
   type LayerNode,
   type LayersStripExtension
-} from '@app-game/paint/lego/layers-strip';
+} from '@app-game/paint/kit';
 import { For, Show, type Accessor } from 'solid-js';
 import { BlendIfScale } from './BlendIfScale';
 import {

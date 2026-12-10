@@ -1,4 +1,4 @@
-import { StrokePreview as PaintStrokePreview } from '@app-game/paint/features/brush-library';
+import { StrokePreview as PaintStrokePreview } from '@app-game/paint/kit';
 import type { Preset } from './catalog';
 
 /** Gallery settings adapter for Paint's shared engine preview. */

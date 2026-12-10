@@ -3,10 +3,10 @@ import {
   type LayerNode,
   type LayerProperties,
   type LayersModel,
-  type ReorderZone
-} from '@app-game/paint/lego/layers-strip';
-import { createTransactionalStore } from '@app-game/paint/shared/createTransactionalStore';
-import { clamp } from '@app-game/paint/shared/numbers';
+  type ReorderZone,
+  createTransactionalStore,
+  clamp
+} from '@app-game/paint/kit';
 import { createMemo } from 'solid-js';
 import {
   defaultBlendIf,

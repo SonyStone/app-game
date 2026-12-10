@@ -1,5 +1,5 @@
 import { createSignal, For, Show } from 'solid-js';
-import { pressHandlers, type Press } from '@app-game/paint/shared/ui/pressHandlers';
+import { pressHandlers, type Press } from '@app-game/paint/kit';
 import styles from './RecentColorsStrip.module.css';
 
 /**

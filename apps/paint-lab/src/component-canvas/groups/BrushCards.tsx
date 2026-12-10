@@ -1,8 +1,8 @@
 import { defaultBrush, type Brush } from '@app-game/paint-core/brush';
 import { ok } from 'neverthrow';
 import { createSignal, untrack } from 'solid-js';
-import { BrushLibraryPanel } from '@app-game/paint/features/brush';
 import {
+  BrushLibraryPanel,
   applyPreset,
   builtInPresets,
   defaultPresetGroups,
@@ -11,7 +11,7 @@ import {
   type BrushPreset,
   BrushLibraryView as BrushLibrary,
   DabPresetStroke as PresetStroke
-} from '@app-game/paint/features/brush-library';
+} from '@app-game/paint/kit';
 import { BrushOpacityPopup, BrushSizePopup, type OpacityTarget } from '../../variants/infinite/BrushPopups';
 import { BrushSelector } from '../../variants/infinite/BrushSelector';
 import { PresetChooser } from '../../variants/zen/PresetChooser';

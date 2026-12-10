@@ -1,5 +1,5 @@
 import { createSignal, flush, For, Show } from 'solid-js';
-import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon';
+import { SketchIcon } from '@app-game/paint/kit';
 import type { Point } from '../../kit/createSketchCanvas';
 import type { Studio } from '../../kit/createStudio';
 import { pressHandlers } from '../../kit/pressHandlers';

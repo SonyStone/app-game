@@ -1,5 +1,5 @@
 import { createSignal } from 'solid-js';
-import type { SketchIconName } from '@app-game/paint/shared/ui/SketchIcon';
+import type { SketchIconName } from '@app-game/paint/kit';
 
 /**
  * The functions a sector of the Puck ring can hold. `continuous` ones run while the press continues and hide the

@@ -5,26 +5,27 @@ import { createEventListener } from '@solid-primitives/event-listener';
 import type { JSX } from '@solidjs/web';
 import { createEffect, createSignal, Errored, Match, Show, Switch } from 'solid-js';
 import type { PaintVariantProps } from '..';
-import { AbrViewerDialog } from '@app-game/paint/features/abr';
-import { maxBrushSize } from '@app-game/paint/features/brush';
-import { BrushLibraryView as BrushLibrary, drawnResources } from '@app-game/paint/features/brush-library';
 import {
+  AbrViewerDialog,
+  maxBrushSize,
+  BrushLibraryView as BrushLibrary,
+  drawnResources,
   createPaintSession,
   PaintEditor,
   PaintStage,
   SessionNotices,
   StageGuides,
-  StageOverlays
-} from '@app-game/paint/features/session';
-import {
+  StageOverlays,
   geometricFraction,
   geometricValue,
   linearFraction,
   linearValue,
   minBrushSize,
-  minOpacity
-} from '@app-game/paint/shared/sliderScale';
-import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon';
+  minOpacity,
+  SketchIcon,
+  watchTapTargets,
+  formatSize
+} from '@app-game/paint/kit';
 import { ActionsPopover } from './ActionsPopover';
 import { ColorsPopover, type ColorMode } from './ColorsPopover';
 import { GalleryPopover } from './GalleryPopover';
@@ -36,8 +37,6 @@ import styles from './ProcreateStudio.module.css';
 import { SelectionToolbar } from './SelectionToolbar';
 import { BrushPreview, SidebarSlider } from './Sidebar';
 import sidebarStyles from './Sidebar.module.css';
-import { watchTapTargets } from '@app-game/paint/shared/ui/watchTapTargets';
-import { formatSize } from '@app-game/paint/shared/numbers';
 
 /**
  * The Procreate variant: a close copy of Procreate's iPad interface on Paint's engine, as the reference testers

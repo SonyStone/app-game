@@ -1,8 +1,7 @@
 import type { Point } from '@app-game/paint-core/camera';
 import { transformAt } from '@app-game/paint-core/camera';
 import { untrack } from 'solid-js';
-import type { PaintSession } from '@app-game/paint/features/session';
-import { pressHandlers } from '@app-game/paint/shared/ui/pressHandlers';
+import { type PaintSession, pressHandlers } from '@app-game/paint/kit';
 import styles from './DesktopStudio.module.css';
 import { clickZoom, dragView, type ViewMode } from './viewDrag';
 

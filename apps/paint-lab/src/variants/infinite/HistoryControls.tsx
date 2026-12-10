@@ -1,5 +1,5 @@
 import { createSignal, Show } from 'solid-js';
-import { pressHandlers, type Press } from '@app-game/paint/shared/ui/pressHandlers';
+import { pressHandlers, type Press } from '@app-game/paint/kit';
 import styles from './HistoryControls.module.css';
 import { InfiniteIcon } from './icons';
 import theme from './theme.module.css';

@@ -1,14 +1,18 @@
 import { defaultBrush, type Brush } from '@app-game/paint-core/brush';
 import { createSignal, For, Show, useContext } from 'solid-js';
-import type { PaintTool } from '@app-game/paint/features/brush';
-import { builtInPresets } from '@app-game/paint/features/brush-library';
-import type { ColorWheelSettings } from '@app-game/paint/features/color-wheel';
-import { defaultCoolorusSettings, type CoolorusSettings } from '@app-game/paint/features/coolorus-wheel';
+import {
+  type PaintTool,
+  builtInPresets,
+  type ColorWheelSettings,
+  defaultCoolorusSettings,
+  type CoolorusSettings,
+  fourLayers,
+  seededDocument
+} from '@app-game/paint/kit';
 import { layoutId, parsePageLayout, type PageLayout } from '../../variants/layout';
 import { layoutParts, type PartContext } from '../../variants/layout/parts';
 import styles from '../ComponentCanvas.module.css';
 import { PageConstructor } from '../createPageConstructor';
-import { fourLayers, seededDocument } from '@app-game/paint/shared/seededLayers';
 import { CanvasGroup, CanvasRow } from '../Specimen';
 
 /**

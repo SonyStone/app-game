@@ -1,9 +1,17 @@
 import { createEffect, createSignal, For, Match, Switch } from 'solid-js';
-import { hexToHsv, hsvToHex, luminance, type Hsv } from '@app-game/paint/features/color';
+import {
+  hexToHsv,
+  hsvToHex,
+  luminance,
+  type Hsv,
+  discColor,
+  discPoint,
+  paintDisc,
+  PopoverHeader,
+  pressHandlers,
+  type Press
+} from '@app-game/paint/kit';
 import styles from './ColorsPopover.module.css';
-import { discColor, discPoint, paintDisc } from '@app-game/paint/shared/ui/colorDisc';
-import { PopoverHeader } from '@app-game/paint/shared/ui/PopoverHeader';
-import { pressHandlers, type Press } from '@app-game/paint/shared/ui/pressHandlers';
 import { Slider } from './Slider';
 
 /**

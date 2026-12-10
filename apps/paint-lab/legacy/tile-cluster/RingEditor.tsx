@@ -1,5 +1,5 @@
 import { createSignal, For, Show } from 'solid-js';
-import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon';
+import { SketchIcon } from '@app-game/paint/kit';
 import styles from './mockup.module.css';
 import { polar, PuckRing } from './PuckRing';
 import {

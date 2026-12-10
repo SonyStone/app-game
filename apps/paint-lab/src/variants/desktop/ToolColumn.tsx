@@ -1,5 +1,5 @@
 import { For } from 'solid-js';
-import { SketchIcon, type SketchIconName } from '@app-game/paint/shared/ui/SketchIcon';
+import { SketchIcon, type SketchIconName } from '@app-game/paint/kit';
 import { SwapIcon } from './controls';
 import type { DesktopTool } from './createDesktopTools';
 import styles from './ToolColumn.module.css';

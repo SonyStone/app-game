@@ -1,7 +1,6 @@
 import { createResizeObserver } from '@solid-primitives/resize-observer';
 import { createEffect, createMemo, createSignal, Show, untrack } from 'solid-js';
-import { hexToHsv, type Hsv } from '@app-game/paint/features/color';
-import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon';
+import { hexToHsv, type Hsv, SketchIcon } from '@app-game/paint/kit';
 import { presets } from '../../kit/catalog';
 import type { Point } from '../../kit/createSketchCanvas';
 import type { Studio } from '../../kit/createStudio';

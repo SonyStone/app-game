@@ -1,15 +1,15 @@
 import { NavigationPuck } from '@app-game/navigation-puck';
 import type { JSX } from '@solidjs/web';
 import { createSignal, For, Show, untrack } from 'solid-js';
-import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon';
 import {
+  SketchIcon,
   PaintEditor,
   PaintStage,
   SessionNotices,
   StageGuides,
   StageOverlays,
   type PaintSession
-} from '@app-game/paint/features/session';
+} from '@app-game/paint/kit';
 import styles from './FeatureDemo.module.css';
 
 /**

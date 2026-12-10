@@ -10,7 +10,7 @@ import {
   hsvToHex,
   parseHex,
   type Hsv
-} from '@app-game/paint/features/color';
+} from '@app-game/paint/kit';
 import styles from './ColorPanel.module.css';
 import { createColorCoordinates } from './createColorCoordinates';
 import type { InfiniteColorModel } from './createInfiniteColorSettings';

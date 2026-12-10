@@ -4,23 +4,39 @@ import type { SelectionMode } from '@app-game/paint-core/selectionMask';
 import { defaultPaintSymmetry, type PaintSymmetry } from '@app-game/paint-core/symmetry';
 import type { JSX } from '@solidjs/web';
 import { createSignal } from 'solid-js';
-import { BrushAdvancedControls, BrushDailyControls, MixerActions } from '@app-game/paint/features/brush';
-import { ColorPickerSettings } from '@app-game/paint/features/color';
-import { FillPanel, type FillSettings } from '@app-game/paint/features/fill';
-import { FreshTabControls } from '@app-game/paint/features/fresh-tab';
-import { GradientPanel, type GradientSettings } from '@app-game/paint/features/gradient';
-import { HistorySourceControl } from '@app-game/paint/features/layers';
-import { LocalUndoPanel, type LocalUndoSettings } from '@app-game/paint/features/local-undo';
-import { createMixingPalette, MixingPalette } from '@app-game/paint/features/mixing-palette';
-import { defaultPalmRejection, PalmRejectionControls, type PalmRejectionSettings } from '@app-game/paint/features/palm-rejection';
-import { PressureCalibrationControls } from '@app-game/paint/features/pressure-calibration';
-import { QuickShapeSettings, type QuickShapePreferences } from '@app-game/paint/features/quickshape';
-import { SelectionActions, type SelectionTool, type WandSettings } from '@app-game/paint/features/selection';
-import { SymmetryPanel } from '@app-game/paint/features/symmetry';
-import { TransformActions, type TransformSettings } from '@app-game/paint/features/transform';
-import { ViewOptionsControls, type ViewOptions } from '@app-game/paint/features/view-options';
+import {
+  BrushAdvancedControls,
+  BrushDailyControls,
+  MixerActions,
+  ColorPickerSettings,
+  FillPanel,
+  type FillSettings,
+  FreshTabControls,
+  GradientPanel,
+  type GradientSettings,
+  HistorySourceControl,
+  LocalUndoPanel,
+  type LocalUndoSettings,
+  createMixingPalette,
+  MixingPalette,
+  defaultPalmRejection,
+  PalmRejectionControls,
+  type PalmRejectionSettings,
+  PressureCalibrationControls,
+  QuickShapeSettings,
+  type QuickShapePreferences,
+  SelectionActions,
+  type SelectionTool,
+  type WandSettings,
+  SymmetryPanel,
+  TransformActions,
+  type TransformSettings,
+  ViewOptionsControls,
+  type ViewOptions,
+  fourLayers,
+  SeededLayers
+} from '@app-game/paint/kit';
 import styles from '../ComponentCanvas.module.css';
-import { fourLayers, SeededLayers } from '@app-game/paint/shared/seededLayers';
 import { CanvasGroup, CanvasRow, Specimen } from '../Specimen';
 
 /**

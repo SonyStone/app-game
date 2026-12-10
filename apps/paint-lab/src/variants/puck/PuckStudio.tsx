@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, Errored, Show } from 'solid-js';
 import type { PaintVariantProps } from '..';
-import { AbrViewerDialog } from '@app-game/paint/features/abr';
 import {
+  AbrViewerDialog,
   createPaintSession,
   PaintEditor,
   PaintStage,
@@ -10,7 +10,7 @@ import {
   StageGuides,
   StageHint,
   StageOverlays
-} from '@app-game/paint/features/session';
+} from '@app-game/paint/kit';
 import { createEdgePull, menuGeometry } from '../../features/side-menu';
 import { Cluster } from './Cluster';
 import { createSummon, ringDelay } from './createSummon';

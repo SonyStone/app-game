@@ -1,5 +1,5 @@
 import { createEffect, createSignal } from 'solid-js';
-import type { PaintSession } from '@app-game/paint/features/session';
+import type { PaintSession } from '@app-game/paint/kit';
 import type { ViewMode } from './viewDrag';
 
 /**

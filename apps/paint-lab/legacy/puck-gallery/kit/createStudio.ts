@@ -1,5 +1,5 @@
 import { createSignal } from 'solid-js';
-import { hexToHsv, hsvToHex } from '@app-game/paint/features/color';
+import { hexToHsv, hsvToHex } from '@app-game/paint/kit';
 import { defaultValues, presets, tools, toolSettings, type Setting, type SettingValue, type ToolId } from './catalog';
 import { createSketchCanvas, type Point } from './createSketchCanvas';
 
