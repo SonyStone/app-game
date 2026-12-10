@@ -32,16 +32,18 @@ export function createDesktopCommands(options: {
   experimentsHref?: string;
 }) {
   const { session, workspace, tools } = options;
-  const { engine, selection, camera, transform, gradient } = session;
+  const { engine } = session.document;
+  const { selection, camera, transform } = session.canvas;
+  const { gradient } = session.brush;
   const apple = isApple();
-  const ready = () => session.ready();
+  const ready = () => session.document.ready();
   const activeLayer = () => engine.state().layers.find((layer) => layer.id === engine.state().activeId);
   const layerBelow = () => {
     const layers = engine.state().layers;
     const index = layers.findIndex((layer) => layer.id === engine.state().activeId);
     return index > 0 ? layers[index - 1] : undefined;
   };
-  const layer = (action: LayerAction) => session.operators.dispatch(documentOperations.layer.id, action);
+  const layer = (action: LayerAction) => session.commands.operators.dispatch(documentOperations.layer.id, action);
   const onActive = (make: (id: string) => LayerAction) => () => {
     const id = engine.state().activeId;
     if (id) {
@@ -57,7 +59,7 @@ export function createDesktopCommands(options: {
   };
   const duplicateOrCopy = () => {
     if (selected()) {
-      session.operators.dispatch('selection.pixels', { action: 'new-layer' });
+      session.commands.operators.dispatch('selection.pixels', { action: 'new-layer' });
       return;
     }
 
@@ -74,15 +76,15 @@ export function createDesktopCommands(options: {
           label: 'Save as .paint',
           keys: 'Mod+S',
           session: true,
-          run: () => session.operators.dispatch(documentOperations.download.id),
+          run: () => session.commands.operators.dispatch(documentOperations.download.id),
           enabled: ready
         },
         'separator',
         { label: 'Place image…', keys: 'Mod+Shift+O', run: options.importImage, enabled: ready },
         { label: 'Import ABR brushes…', run: options.openAbr },
         'separator',
-        { label: 'Export PNG', keys: 'Mod+Shift+E', run: () => session.operators.dispatch(documentOperations.png.id), enabled: ready },
-        { label: 'Export PSD', keys: 'Mod+Shift+S', run: () => session.operators.dispatch(documentOperations.psd.id), enabled: ready }
+        { label: 'Export PNG', keys: 'Mod+Shift+E', run: () => session.commands.operators.dispatch(documentOperations.png.id), enabled: ready },
+        { label: 'Export PSD', keys: 'Mod+Shift+S', run: () => session.commands.operators.dispatch(documentOperations.psd.id), enabled: ready }
       ]
     },
     {
@@ -93,49 +95,49 @@ export function createDesktopCommands(options: {
           label: 'Undo',
           keys: 'Mod+Z',
           session: true,
-          run: session.undo,
+          run: session.commands.undo,
           enabled: () => ready() && engine.state().canUndo
         },
         {
           label: 'Redo',
           keys: 'Mod+Shift+Z',
           session: true,
-          run: session.redo,
+          run: session.commands.redo,
           enabled: () => ready() && engine.state().canRedo
         },
         'separator',
         // Handled here with any tool; the session's own handle them only with the selection tools.
-        { label: 'Cut', keys: 'Mod+X', run: () => session.operators.dispatch('selection.pixels', { action: 'cut' }), enabled: selected },
-        { label: 'Copy', keys: 'Mod+C', run: () => session.operators.dispatch('selection.pixels', { action: 'copy' }), enabled: selected },
+        { label: 'Cut', keys: 'Mod+X', run: () => session.commands.operators.dispatch('selection.pixels', { action: 'cut' }), enabled: selected },
+        { label: 'Copy', keys: 'Mod+C', run: () => session.commands.operators.dispatch('selection.pixels', { action: 'copy' }), enabled: selected },
         {
           label: 'Paste',
           keys: 'Mod+V',
-          run: () => session.operators.dispatch('selection.pixels', { action: 'paste' }),
+          run: () => session.commands.operators.dispatch('selection.pixels', { action: 'paste' }),
           enabled: () => ready() && !selection.busy() && selection.hasClipboard()
         },
-        { label: 'Clear', keys: 'Delete', run: () => session.operators.dispatch('selection.pixels', { action: 'delete' }), enabled: selected },
-        { label: 'Fill with foreground', keys: 'Alt+Backspace', run: () => session.operators.dispatch('selection.fill'), enabled: selected },
+        { label: 'Clear', keys: 'Delete', run: () => session.commands.operators.dispatch('selection.pixels', { action: 'delete' }), enabled: selected },
+        { label: 'Fill with foreground', keys: 'Alt+Backspace', run: () => session.commands.operators.dispatch('selection.fill'), enabled: selected },
         'separator',
         {
           label: 'Free transform',
           keys: 'Mod+T',
           session: true,
-          run: () => session.operators.dispatch('transform.toggle'),
+          run: () => session.commands.operators.dispatch('transform.toggle'),
           enabled: ready,
           checked: transform.active
         },
         'separator',
-        { label: 'Swap colors', keys: 'X', session: true, run: () => session.operators.dispatch('color.swap') },
-        { label: 'Default colors', keys: 'D', session: true, run: () => session.operators.dispatch('color.reset') }
+        { label: 'Swap colors', keys: 'X', session: true, run: () => session.commands.operators.dispatch('color.swap') },
+        { label: 'Default colors', keys: 'D', session: true, run: () => session.commands.operators.dispatch('color.reset') }
       ]
     },
     {
       id: 'select',
       label: 'Select',
       items: [
-        { label: 'All', keys: 'Mod+A', session: true, run: () => session.operators.dispatch('selection.selectAll'), enabled: ready },
-        { label: 'Deselect', keys: 'Mod+D', session: true, run: () => session.operators.dispatch('selection.deselect'), enabled: selected },
-        { label: 'Inverse', keys: 'Mod+Shift+I', session: true, run: () => session.operators.dispatch('selection.invert'), enabled: selected },
+        { label: 'All', keys: 'Mod+A', session: true, run: () => session.commands.operators.dispatch('selection.selectAll'), enabled: ready },
+        { label: 'Deselect', keys: 'Mod+D', session: true, run: () => session.commands.operators.dispatch('selection.deselect'), enabled: selected },
+        { label: 'Inverse', keys: 'Mod+Shift+I', session: true, run: () => session.commands.operators.dispatch('selection.invert'), enabled: selected },
         { label: 'Feather…', keys: 'Shift+F6', run: options.openFeather, enabled: selected },
         'separator',
         {
@@ -143,7 +145,7 @@ export function createDesktopCommands(options: {
           keys: 'L',
           session: true,
           run: () => {
-            session.operators.dispatch('selection.setTool', { tool: 'lasso' });
+            session.commands.operators.dispatch('selection.setTool', { tool: 'lasso' });
             tools.choose('select');
           },
           checked: () => tools.active() === 'select' && selection.tool() === 'lasso'
@@ -153,7 +155,7 @@ export function createDesktopCommands(options: {
           keys: 'W',
           session: true,
           run: () => {
-            session.operators.dispatch('selection.setTool', { tool: 'wand' });
+            session.commands.operators.dispatch('selection.setTool', { tool: 'wand' });
             tools.choose('select');
           },
           checked: () => tools.active() === 'select' && selection.tool() === 'wand'
@@ -219,15 +221,15 @@ export function createDesktopCommands(options: {
       id: 'view',
       label: 'View',
       items: [
-        { label: 'Zoom in', keys: 'Mod+=', session: true, run: () => session.operators.dispatch('camera.zoomBy', { factor: 1.25 }) },
-        { label: 'Zoom out', keys: 'Mod+-', session: true, run: () => session.operators.dispatch('camera.zoomBy', { factor: 0.8 }) },
-        { label: 'Actual pixels (100%)', keys: 'Mod+0', session: true, run: () => session.operators.dispatch('camera.resetZoom') },
-        { label: 'Reset view', keys: 'Mod+Shift+0', run: () => session.operators.dispatch('camera.reset') },
+        { label: 'Zoom in', keys: 'Mod+=', session: true, run: () => session.commands.operators.dispatch('camera.zoomBy', { factor: 1.25 }) },
+        { label: 'Zoom out', keys: 'Mod+-', session: true, run: () => session.commands.operators.dispatch('camera.zoomBy', { factor: 0.8 }) },
+        { label: 'Actual pixels (100%)', keys: 'Mod+0', session: true, run: () => session.commands.operators.dispatch('camera.resetZoom') },
+        { label: 'Reset view', keys: 'Mod+Shift+0', run: () => session.commands.operators.dispatch('camera.reset') },
         'separator',
         { label: 'Rotate left 15°', keys: '4', run: () => turn(-15) },
         { label: 'Rotate right 15°', keys: '6', run: () => turn(15) },
-        { label: 'Reset rotation', keys: '5', run: () => session.operators.dispatch('camera.resetRotation') },
-        { label: 'Mirror view', keys: 'M', run: () => session.operators.dispatch('camera.toggleMirror'), checked: () => camera.camera().mirrored },
+        { label: 'Reset rotation', keys: '5', run: () => session.commands.operators.dispatch('camera.resetRotation') },
+        { label: 'Mirror view', keys: 'M', run: () => session.commands.operators.dispatch('camera.toggleMirror'), checked: () => camera.camera().mirrored },
         'separator',
         { label: 'Show panels', keys: 'Tab', run: workspace.togglePanels, checked: workspace.panelsShown },
         {
@@ -244,20 +246,20 @@ export function createDesktopCommands(options: {
         'separator',
         {
           label: 'Mixing palette',
-          run: () => session.operators.dispatch('window.toggle', { id: 'palette' }),
-          checked: () => session.windows.isOpen('palette')
+          run: () => session.commands.operators.dispatch('window.toggle', { id: 'palette' }),
+          checked: () => session.host.windows.isOpen('palette')
         },
-        { label: 'Pen and palm rejection…', run: () => session.operators.dispatch('window.open', { id: 'pen' }) },
-        { label: 'Calibrate pen pressure…', run: () => session.operators.dispatch('window.open', { id: 'pressure' }) },
-        ...(session.fullscreen.shown
+        { label: 'Pen and palm rejection…', run: () => session.commands.operators.dispatch('window.open', { id: 'pen' }) },
+        { label: 'Calibrate pen pressure…', run: () => session.commands.operators.dispatch('window.open', { id: 'pressure' }) },
+        ...(session.host.fullscreen.shown
           ? [
               'separator' as const,
               {
                 label: 'Full screen',
                 keys: 'Mod+Shift+F',
-                run: () => void session.fullscreen.props.onClick(),
+                run: () => void session.host.fullscreen.props.onClick(),
                 enabled: () => document.fullscreenEnabled,
-                checked: session.fullscreen.isActive
+                checked: session.host.fullscreen.isActive
               }
             ]
           : [])
@@ -290,8 +292,8 @@ export function createDesktopCommands(options: {
     { label: 'Hand', keys: 'H', run: () => tools.chooseView('hand') },
     { label: 'Zoom tool', keys: 'Z', run: () => tools.chooseView('zoom') },
     { label: 'Rotate view', keys: 'R', run: () => tools.chooseView('rotate') },
-    { label: 'Smaller brush', keys: '[', session: true, run: () => session.operators.dispatch('brush.scaleSize', { factor: 0.8 }) },
-    { label: 'Larger brush', keys: ']', session: true, run: () => session.operators.dispatch('brush.scaleSize', { factor: 1.25 }) },
+    { label: 'Smaller brush', keys: '[', session: true, run: () => session.commands.operators.dispatch('brush.scaleSize', { factor: 0.8 }) },
+    { label: 'Larger brush', keys: ']', session: true, run: () => session.commands.operators.dispatch('brush.scaleSize', { factor: 1.25 }) },
     { label: 'Keyboard shortcuts', keys: '?', run: options.openShortcuts }
   ];
 
@@ -338,7 +340,7 @@ export function createDesktopCommands(options: {
   };
 
   function turn(degrees: number) {
-    camera.navigate(rotateView(camera.current(), session.size(), degrees));
+    camera.navigate(rotateView(camera.current(), session.host.size(), degrees));
   }
 }
 

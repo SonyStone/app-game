@@ -39,7 +39,7 @@ export function FeatherBox(props: { session: PaintSession; onDone: () => void })
     setRadius(value);
   };
   const apply = () => {
-    props.session.operators.dispatch('selection.feather', { radius: chosen });
+    props.session.commands.operators.dispatch('selection.feather', { radius: chosen });
     props.onDone();
   };
 

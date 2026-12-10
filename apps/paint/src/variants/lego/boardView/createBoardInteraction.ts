@@ -2,7 +2,7 @@ import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createElementSize } from '@solid-primitives/resize-observer';
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js';
-import type { PaintSession } from '../../../features/session';
+import type { LegacyLegoSession as PaintSession } from '../../../features/session';
 import { jsonSetting, settingsKeys, settingsStore, textSetting } from '../../../shared/settings/settingsStore';
 import {
   findPart,

@@ -5,4 +5,4 @@ export * from './PaintStage';
 export * from './SessionNotices';
 export * from './SessionWindows';
 export { createFullscreenToggle } from './createFullscreenToggle';
-export type { PaintSessionOptions } from './sessionRecipe';
+export * from './legacyLegoSession';

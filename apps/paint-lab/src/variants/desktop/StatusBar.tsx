@@ -11,9 +11,11 @@ import { angleDegrees } from './viewDrag';
  * scrub field, the view's rotation (pressing it resets it), the active layer and whether the drawing is saved.
  */
 export function StatusBar(props: { session: PaintSession; tool: DesktopTool }) {
-  const { camera, engine, size } = props.session;
+  const { camera } = props.session.canvas;
+  const { engine } = props.session.document;
+  const { size } = props.session.host;
   const position = () => {
-    const point = props.session.cursor();
+    const point = props.session.canvas.cursor();
     return point && screenToWorld(point, camera.camera(), size());
   };
   const layerName = () => engine.state().layers.find((layer) => layer.id === engine.state().activeId)?.name ?? '';
@@ -50,7 +52,7 @@ export function StatusBar(props: { session: PaintSession; tool: DesktopTool }) {
         class={styles.item}
         title={angle() === 0 ? 'View rotation' : 'View rotation: press to reset'}
         disabled={angle() === 0}
-        onClick={() => props.session.operators.dispatch('camera.resetRotation')}
+        onClick={() => props.session.commands.operators.dispatch('camera.resetRotation')}
       >
         ⟳ {angle()}°{camera.camera().mirrored ? ' · mirrored' : ''}
       </button>
@@ -62,7 +64,7 @@ export function StatusBar(props: { session: PaintSession; tool: DesktopTool }) {
   );
 }
 
-const saveLabels: Record<ReturnType<PaintSession['engine']['saveState']>, string> = {
+const saveLabels: Record<ReturnType<PaintSession['document']['engine']['saveState']>, string> = {
   saved: 'Saved',
   saving: 'Saving…',
   unsaved: 'Unsaved'

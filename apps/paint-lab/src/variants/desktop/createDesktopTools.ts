@@ -11,7 +11,8 @@ import type { ViewMode } from './viewDrag';
  * once the selection exists. Must be created within a Solid owner.
  */
 export function createDesktopTools(session: PaintSession) {
-  const { tool, transform, colorPicker, selection } = session;
+  const { tool, colorPicker } = session.brush;
+  const { transform, selection } = session.canvas;
   const [viewMode, setViewMode] = createSignal<ViewMode>();
   /** A fill or gradient waiting for Select All to finish. */
   const [pending, setPending] = createSignal<'fill' | 'gradient'>();
@@ -21,7 +22,7 @@ export function createDesktopTools(session: PaintSession) {
     (waiting) => {
       if (waiting) {
         setPending(undefined);
-        session.chooseTool(waiting);
+        session.brush.chooseTool(waiting);
       }
     }
   );
@@ -57,7 +58,7 @@ export function createDesktopTools(session: PaintSession) {
       setPending(undefined);
       if (next === 'transform') {
         if (!transform.active()) {
-          session.operators.dispatch('transform.toggle');
+          session.commands.operators.dispatch('transform.toggle');
         }
 
         return;
@@ -65,27 +66,27 @@ export function createDesktopTools(session: PaintSession) {
 
       if (next === 'eyedropper') {
         if (transform.active()) {
-          void session.operators.dispatch('transform.confirm');
+          void session.commands.operators.dispatch('transform.confirm');
         }
 
-        session.operators.dispatch('color.armPicker');
+        session.commands.operators.dispatch('color.armPicker');
         return;
       }
 
-      session.operators.dispatch('color.cancelPicker');
+      session.commands.operators.dispatch('color.cancelPicker');
       if (next === 'local-undo') {
-        session.chooseLocalUndo();
+        session.canvas.chooseLocalUndo();
         return;
       }
 
       const paintTool = next === 'select' ? 'lasso' : next;
       if ((paintTool === 'fill' || paintTool === 'gradient') && !selection.selected()) {
         setPending(paintTool);
-        session.operators.dispatch('selection.selectAll');
+        session.commands.operators.dispatch('selection.selectAll');
         return;
       }
 
-      session.chooseTool(paintTool);
+      session.brush.chooseTool(paintTool);
     },
     /** Leaves the view tool, as the session's own tool shortcuts do. */
     leaveView() {
@@ -96,10 +97,10 @@ export function createDesktopTools(session: PaintSession) {
   /** Chooses the view tool `mode`: the canvas then pans, zooms or rotates instead of painting. */
   function chooseView(mode: ViewMode) {
     if (transform.active()) {
-      void session.operators.dispatch('transform.confirm');
+      void session.commands.operators.dispatch('transform.confirm');
     }
 
-    session.operators.dispatch('color.cancelPicker');
+    session.commands.operators.dispatch('color.cancelPicker');
     setViewMode(mode);
   }
 }

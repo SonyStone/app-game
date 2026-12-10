@@ -12,7 +12,9 @@ import { clickZoom, dragView, type ViewMode } from './viewDrag';
  * rotate tool turns the view around its center (Shift snaps to 15°). The wheel zooms, as over the canvas.
  */
 export function ViewToolLayer(props: { session: PaintSession; mode: ViewMode }) {
-  const { camera, size } = untrack(() => props.session);
+  const session = untrack(() => props.session);
+  const { camera } = session.canvas;
+  const { size } = session.host;
   let layer!: HTMLDivElement;
   let drag: { press: Point; last: Point; startAngle: number; swept: number } | undefined;
   const local = (point: Point) => {

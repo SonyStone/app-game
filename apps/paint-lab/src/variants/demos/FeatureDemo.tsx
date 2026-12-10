@@ -31,9 +31,10 @@ export function FeatureDemo(props: {
   children: JSX.Element;
 }) {
   const session = untrack(() => props.session);
-  const { camera, engine, ready } = session;
+  const { camera } = session.canvas;
+  const { engine, ready } = session.document;
   const [folded, setFolded] = createSignal(false);
-  session.createShortcuts({ closePanel: () => false });
+  session.commands.createShortcuts({ closePanel: () => false });
 
   return (
     <PaintEditor session={session} class={styles.demo}>
@@ -41,7 +42,7 @@ export function FeatureDemo(props: {
         <StageGuides session={session} />
         <StageOverlays session={session} />
         <Show when={camera.navigation.center()}>
-          <NavigationPuck navigation={camera.navigation} focusTarget={() => session.canvas()!} />
+          <NavigationPuck navigation={camera.navigation} focusTarget={() => session.host.canvas()!} />
         </Show>
       </PaintStage>
       <div class={styles.ui}>
@@ -78,7 +79,7 @@ export function FeatureDemo(props: {
                 aria-label="Undo"
                 title="Undo"
                 disabled={!engine.state().canUndo || !ready()}
-                onClick={session.undo}
+                onClick={session.commands.undo}
               >
                 <SketchIcon name="undo" size={18} />
               </button>
@@ -87,7 +88,7 @@ export function FeatureDemo(props: {
                 aria-label="Redo"
                 title="Redo"
                 disabled={!engine.state().canRedo || !ready()}
-                onClick={session.redo}
+                onClick={session.commands.redo}
               >
                 <SketchIcon name="undo" size={18} />
               </button>

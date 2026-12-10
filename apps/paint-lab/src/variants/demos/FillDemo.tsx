@@ -10,7 +10,7 @@ import { Swatches } from './Swatches';
 /** Demo of the fill on prepared line art, in a drawing of its own. */
 export function FillDemo(props: PaintVariantProps) {
   const session = createPaintSession({ storageName: 'paint-demo-fill' });
-  const { fill, tools } = session;
+  const { fill, tools } = session.brush;
   const { reset } = createDemoStart(session, { seed: lineArtFile });
   createKeptTool(session, 'fill');
 
@@ -27,8 +27,8 @@ export function FillDemo(props: PaintVariantProps) {
       onReset={reset}
       experimentsHref={props.experimentsHref}
     >
-      <Swatches color={tools.brush().color} onPick={(color) => session.operators.dispatch('brush.update', { color })} />
-      <FillPanel settings={fill.settings()} onChange={(patch) => session.operators.dispatch('fill.configure', patch)} />
+      <Swatches color={tools.brush().color} onPick={(color) => session.commands.operators.dispatch('brush.update', { color })} />
+      <FillPanel settings={fill.settings()} onChange={(patch) => session.commands.operators.dispatch('fill.configure', patch)} />
     </FeatureDemo>
   );
 }

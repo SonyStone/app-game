@@ -14,7 +14,10 @@ import { ErrorNotice } from './ErrorNotice';
  * Place it over the canvas, inside the variant's UI layer.
  */
 export function SessionNotices(props: { session: PaintSession }) {
-  const { engine, drawingFolder, hiddenLayer, freshTab, size, operators, setError } = untrack(() => props.session);
+  const session = untrack(() => props.session);
+  const { engine, drawingFolder, hiddenLayer } = session.document;
+  const { freshTab, size, setError } = session.host;
+  const { operators } = session.commands;
   /** The count of lost tiles the user last closed the notice at. */
   const [missingSeen, setMissingSeen] = createSignal(0);
 
@@ -49,21 +52,21 @@ export function SessionNotices(props: { session: PaintSession }) {
       <Show when={freshTab.offered()}>
         <FreshTabNotice
           size={size()}
-          hand={props.session.palmSettings.settings().hand}
+          hand={props.session.host.palmSettings.settings().hand}
           blocked={freshTab.blocked()}
           onMove={freshTab.move}
           onDismiss={freshTab.dismiss}
         />
       </Show>
       <Show when={engine.storageLock()}>
-        {(state) => <StorageLockNotice state={state()} onTakeOver={props.session.takeOverDrawing} />}
+        {(state) => <StorageLockNotice state={state()} onTakeOver={props.session.document.takeOverDrawing} />}
       </Show>
-      <Show when={props.session.error()}>
+      <Show when={props.session.host.error()}>
         {(current) => (
           <ErrorNotice
             error={current()}
-            onRestore={props.session.restoreRenderer}
-            onRestart={props.session.retryDrawing}
+            onRestore={props.session.host.restoreRenderer}
+            onRestart={props.session.document.retryDrawing}
             onDismiss={() => setError(undefined)}
           />
         )}

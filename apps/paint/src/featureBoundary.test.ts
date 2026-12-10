@@ -273,7 +273,6 @@ function rawHostCapabilities(roots: readonly string[]) {
     ['createPaintEngine', 'features/engine/createPaintEngine.ts'],
     ['createEngineConnection', 'features/engine/createEngineConnection.ts'],
     ['openPaintTransport', 'features/engine/openPaintTransport.ts'],
-    ['assemblePaintFeatures', 'features/session/sessionRecipe.ts'],
     ['createEditGate', 'features/session/createEditGate.ts']
   ]);
   const violations: string[] = [];

@@ -21,14 +21,14 @@ export function createDemoStart(
   let started = false;
 
   createEffect(
-    () => session.ready(),
+    () => session.document.ready(),
     (ready) => {
       if (!ready || started) {
         return;
       }
 
       started = true;
-      if (session.engine.state().tileCount === 0) {
+      if (session.document.engine.state().tileCount === 0) {
         reset();
       }
     }
@@ -38,9 +38,9 @@ export function createDemoStart(
 
   /** Replaces the drawing with the demo's start; undo cannot bring the previous drawing back. */
   function reset() {
-    session.operators.dispatch(documentOperations.import.id, { text: blankDrawing(options.features ?? {}) });
+    session.commands.operators.dispatch(documentOperations.import.id, { text: blankDrawing(options.features ?? {}) });
     // The engine runs commands in order, so the image lands on the blank drawing.
-    void options.seed?.().then((file) => session.operators.dispatch('file.placeImage', { file }));
+    void options.seed?.().then((file) => session.commands.operators.dispatch('file.placeImage', { file }));
   }
 }
 

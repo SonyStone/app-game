@@ -26,18 +26,18 @@ import { layoutParts, type PartContext } from './parts';
 export function LayoutStudio(props: PaintVariantProps & { layout: PageLayout }) {
   const session = createPaintSession();
   const context = sessionContext(session);
-  session.createShortcuts({ closePanel: () => false });
+  session.commands.createShortcuts({ closePanel: () => false });
 
   return (
     <PaintEditor session={session} class={styles.editor}>
       <PaintStage session={session}>
         <StageGuides session={session} />
-        <Show when={session.ready() && session.engine.state().tileCount === 0}>
+        <Show when={session.document.ready() && session.document.engine.state().tileCount === 0}>
           <StageHint>Pen to draw. Space, the right button or the pen's side button for the view.</StageHint>
         </Show>
         <StageOverlays session={session} />
-        <Show when={session.camera.navigation.center()}>
-          <NavigationPuck navigation={session.camera.navigation} focusTarget={() => session.canvas()!} />
+        <Show when={session.canvas.camera.navigation.center()}>
+          <NavigationPuck navigation={session.canvas.camera.navigation} focusTarget={() => session.host.canvas()!} />
         </Show>
       </PaintStage>
       <div class={styles.parts}>
@@ -61,28 +61,28 @@ export function layoutPage(layout: PageLayout): Component<PaintVariantProps> {
 
 /** What page parts read and change, from the drawing session. Must be created within a Solid owner. */
 function sessionContext(session: PaintSession): PartContext {
-  const { recentColors } = session;
+  const { recentColors } = session.brush;
 
   return {
-    brush: session.brush,
-    updateBrush: (patch) => session.operators.dispatch('brush.update', patch),
-    swapColors: () => session.operators.dispatch('color.swap'),
+    brush: session.brush.current,
+    updateBrush: (patch) => session.commands.operators.dispatch('brush.update', patch),
+    swapColors: () => session.commands.operators.dispatch('color.swap'),
     recentColors: recentColors.colors,
     rememberColor: recentColors.remember,
-    document: session.engine.state,
-    ready: session.ready,
-    layer: (action) => session.operators.dispatch(documentOperations.layer.id, action),
-    blending: (linear) => session.operators.dispatch(documentOperations.blending.id, { linear }),
-    presets: session.library.presets,
-    preset: session.tools.preset,
-    recentPresets: () => [session.tools.preset(), ...session.recentPresets.recent(7)],
-    usePreset: session.usePreset,
-    tool: session.tool,
-    chooseTool: session.chooseTool,
-    mirrored: () => session.camera.camera().mirrored,
-    toggleMirror: () => session.operators.dispatch('camera.toggleMirror'),
-    palette: { open: () => session.windows.isOpen('palette'), toggle: () => session.operators.dispatch('window.toggle', { id: 'palette' }) },
-    coolorus: session.coolorus,
-    wheel: session.colorWheel
+    document: session.document.engine.state,
+    ready: session.document.ready,
+    layer: (action) => session.commands.operators.dispatch(documentOperations.layer.id, action),
+    blending: (linear) => session.commands.operators.dispatch(documentOperations.blending.id, { linear }),
+    presets: session.brush.library.presets,
+    preset: session.brush.tools.preset,
+    recentPresets: () => [session.brush.tools.preset(), ...session.brush.recentPresets.recent(7)],
+    usePreset: session.brush.usePreset,
+    tool: session.brush.tool,
+    chooseTool: session.brush.chooseTool,
+    mirrored: () => session.canvas.camera.camera().mirrored,
+    toggleMirror: () => session.commands.operators.dispatch('camera.toggleMirror'),
+    palette: { open: () => session.host.windows.isOpen('palette'), toggle: () => session.commands.operators.dispatch('window.toggle', { id: 'palette' }) },
+    coolorus: session.brush.coolorus,
+    wheel: session.brush.colorWheel
   };
 }

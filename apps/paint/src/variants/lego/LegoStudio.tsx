@@ -8,7 +8,7 @@ import { brushSettingName } from '../../features/brush-editor';
 import { BrushStudioDialog } from '../../features/brush';
 import { PaintDebugHost } from '../../features/debug';
 import {
-  createPaintSession,
+  createLegacyLegoSession,
   PaintEditor,
   PaintStage,
   SessionNotices,
@@ -105,7 +105,7 @@ export function LegoStudio(
   const popupSize = createElementSize(popupElement);
 
   const debugHost = paintDebugEnabled && useContext(PaintDebugHost);
-  const session = createPaintSession({
+  const session = createLegacyLegoSession({
     debugBridge: debugHost,
     panel: () => {
       const open = popup()?.popup;
@@ -286,7 +286,7 @@ export function LegoStudio(
       <FaceBoardContext value={faceBoard}>
         <LegoServicesContext value={services}>
           <PaintEditor
-            session={session}
+            session={session.session}
             class={styles.editor}
             style={{
               '--lego-cell': `${grid.cell()}px`,
@@ -295,9 +295,9 @@ export function LegoStudio(
               '--lego-radius': `${plateRadius(grid.cell())}px`
             }}
           >
-            <PaintStage session={session} class={styles.workspace}>
-              <StageGuides session={session} />
-              <StageOverlays session={session} />
+            <PaintStage session={session.session} class={styles.workspace}>
+              <StageGuides session={session.session} />
+              <StageOverlays session={session.session} />
             </PaintStage>
             <div class={styles.ui}>
               <RegionBoundary
@@ -477,7 +477,7 @@ export function LegoStudio(
                 </RegionBoundary>
               </Show>
               <RegionBoundary name="The notices">
-                <SessionNotices session={session} />
+                <SessionNotices session={session.session} />
               </RegionBoundary>
             </div>
           </PaintEditor>

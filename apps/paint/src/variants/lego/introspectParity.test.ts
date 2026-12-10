@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createRoot, flush } from 'solid-js';
 import { expect, it, vi } from 'vitest';
 import type { OperatorDescriptor } from '../../features/operators';
-import { createPaintSession } from '../../features/session';
+import { createLegacyLegoSession } from '../../features/session';
 import { createLegoServices } from './LegoServices';
 
 // The CLI starts its own Vite server, which takes several seconds while the rest of the suite runs beside it.
@@ -24,7 +24,7 @@ it('describes the operators registered by a Paint session with its LEGO host', {
   });
   const session = createRoot((dispose) => {
     onTestFinished(dispose);
-    const session = createPaintSession();
+    const session = createLegacyLegoSession();
     createLegoServices(session);
     return session;
   });

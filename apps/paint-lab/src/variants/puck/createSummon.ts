@@ -33,7 +33,7 @@ export function createSummon(options: {
   run: (slot: SlotId) => void;
 }) {
   const { session } = options;
-  const { navigation } = session.camera;
+  const { navigation } = session.canvas.camera;
   const flick = createFlick({ view: options.view, pivot: options.pivot, run: options.run });
   const [hand, setHandSignal] = createSignal<Hand>(storedHand());
   /** A finger held still on the drawing, shown as a filling ring until the long press opens the cluster. */
@@ -96,10 +96,10 @@ export function createSummon(options: {
      * which may then slide toward a QuickMenu button and lift to choose it.
      */
     touchGestures: {
-      tap: session.touchHistory,
+      tap: session.canvas.touchHistory,
       hold(point: Point) {
         setPressRing(undefined);
-        if (navigation.center() || !session.ready()) {
+        if (navigation.center() || !session.document.ready()) {
           return;
         }
 
@@ -121,7 +121,7 @@ export function createSummon(options: {
   /** Closes the cluster and gives the keyboard back to the canvas. */
   function close() {
     navigation.close();
-    session.canvas()?.focus({ preventScroll: true });
+    session.host.canvas()?.focus({ preventScroll: true });
   }
 
   /** Whether a flick's result finishes the cluster: a view drag or the eyedropper; Undo and Redo keep it open. */
@@ -131,8 +131,8 @@ export function createSummon(options: {
 
   /** A document point of a touch hold in client pixels. */
   function toClient(point: Point) {
-    const screen = worldToScreen(point, session.camera.current(), session.size());
-    const origin = session.stage()?.getBoundingClientRect();
+    const screen = worldToScreen(point, session.canvas.camera.current(), session.host.size());
+    const origin = session.host.stage()?.getBoundingClientRect();
     return { x: screen.x + (origin?.left ?? 0), y: screen.y + (origin?.top ?? 0) };
   }
 
@@ -144,7 +144,7 @@ export function createSummon(options: {
       event.stopImmediatePropagation();
     };
     const inside = (event: Event) => event.target instanceof Element && !!event.target.closest('[data-puck-ui]');
-    const onStage = (event: Event) => event.target instanceof Node && !!session.stage()?.contains(event.target);
+    const onStage = (event: Event) => event.target instanceof Node && !!session.host.stage()?.contains(event.target);
     let spaceDown = false;
     /** The press drawing through a held cluster, which opens again where it lifts while Space is held. */
     let through: number | undefined;
@@ -287,7 +287,7 @@ export function createSummon(options: {
         finger ||
         !event.isPrimary ||
         event.pointerType !== 'touch' ||
-        event.target !== session.canvas() ||
+        event.target !== session.host.canvas() ||
         navigation.center()
       ) {
         stop();

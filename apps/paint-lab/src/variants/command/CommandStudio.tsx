@@ -58,13 +58,15 @@ export function CommandStudio(props: PaintVariantProps) {
   /** The open palette; `focus` puts the caret in its command line, for a keyboard. */
   const [palette, setPalette] = createSignal<{ focus: boolean }>();
   const session = createPaintSession({ panel: () => (palette() ? 'commands' : undefined) });
-  const { library, tools, brush, tool, engine, selection, camera, symmetry, colorPicker, presets } = session;
+  const { library, tools, current: brush, tool, colorPicker, presets } = session.brush;
+  const { engine, symmetry } = session.document;
+  const { selection, camera } = session.canvas;
   const [query, setQuery] = createSignal('');
   const [hand, setHand] = createStoredChoice(handKey, ['left', 'right'] as const);
   const [used, setUsed] = createStoredChoice(usedKey, ['no', 'yes'] as const);
   const [abrOpen, setAbrOpen] = createSignal(false);
   const [abrMounted, setAbrMounted] = createSignal(false);
-  const { recentColors } = session;
+  const { recentColors } = session.brush;
   const recents = createRecentCommands();
   const toast = createToast();
   let fileInput!: HTMLInputElement;
@@ -113,7 +115,7 @@ export function CommandStudio(props: PaintVariantProps) {
   });
   const entries = createMemo(() => (palette() ? searchPalette(query(), context()) : []));
 
-  session.createShortcuts({
+  session.commands.createShortcuts({
     closePanel() {
       if (!palette()) {
         return false;
@@ -141,13 +143,13 @@ export function CommandStudio(props: PaintVariantProps) {
         input={{
           touchGestures: {
             tap(fingers) {
-              if (session.canTouchHistory(fingers)) {
+              if (session.canvas.canTouchHistory(fingers)) {
                 void execute([{ type: 'history', action: fingers === 2 ? 'undo' : 'redo', count: 1 }], 'gesture');
               }
             },
             // A finger held still picks the color under it, where it lifts.
             hold(point) {
-              if (!session.ready() || session.transform.active()) {
+              if (!session.document.ready() || session.canvas.transform.active()) {
                 return;
               }
 
@@ -161,7 +163,7 @@ export function CommandStudio(props: PaintVariantProps) {
         {/* A press outside the open palette only closes it, so the brush cursor would promise a stroke. */}
         <StageOverlays session={session} cursor={!palette()} />
         <Show when={camera.navigation.center()}>
-          <NavigationPuck navigation={camera.navigation} focusTarget={() => session.canvas()!} />
+          <NavigationPuck navigation={camera.navigation} focusTarget={() => session.host.canvas()!} />
         </Show>
       </PaintStage>
       <div class={styles.ui} data-hand={hand()}>
@@ -225,9 +227,9 @@ export function CommandStudio(props: PaintVariantProps) {
           }
 
           if (input.dataset.purpose === 'insert') {
-            session.operators.dispatch('file.placeImage', { file });
+            session.commands.operators.dispatch('file.placeImage', { file });
           } else {
-            session.operators.dispatch(documentOperations.import.id, { file });
+            session.commands.operators.dispatch(documentOperations.import.id, { file });
           }
         }}
       />
@@ -236,10 +238,10 @@ export function CommandStudio(props: PaintVariantProps) {
           open={abrOpen()}
           close={() => setAbrOpen(false)}
           mixing={brush().mixing}
-          onMixingChange={(mixing) => session.operators.dispatch('brush.update', { mixing })}
+          onMixingChange={(mixing) => session.commands.operators.dispatch('brush.update', { mixing })}
           onUseBrush={(asset) => {
-            session.operators.dispatch('mixer.cancelPick');
-            session.operators.dispatch('color.cancelPicker');
+            session.commands.operators.dispatch('mixer.cancelPick');
+            session.commands.operators.dispatch('color.cancelPicker');
             return presets.useBrush(asset);
           }}
         />
@@ -317,7 +319,7 @@ export function CommandStudio(props: PaintVariantProps) {
       ...recentColors.colors().map((hex) => ({ name: hex, hex })),
       ...swatchColors.filter((swatch) => !recentColors.colors().includes(swatch.hex))
     ].slice(0, 24);
-    const brushes = [tools.preset(), ...session.recentPresets.recent(7)].flatMap((id) => {
+    const brushes = [tools.preset(), ...session.brush.recentPresets.recent(7)].flatMap((id) => {
       const preset = library.find(id);
       return preset ? [entry([{ type: 'preset', id: preset.id, name: preset.name }])] : [];
     });
@@ -356,7 +358,7 @@ export function CommandStudio(props: PaintVariantProps) {
         : { type: 'tool', tool: tool() as Exclude<PaintTool, 'lasso'> },
       context()
     );
-    const preset = session.paintsWithBrush() ? library.find(tools.preset())?.name : undefined;
+    const preset = session.brush.paintsWithBrush() ? library.find(tools.preset())?.name : undefined;
 
     return [
       { value: toolName, unit: preset && ` · ${preset}`, query: 'brush', title: 'Tool and brush' },
@@ -441,7 +443,7 @@ export function CommandStudio(props: PaintVariantProps) {
     );
 
     createTwoFingerHold({
-      target: session.stage,
+      target: session.host.stage,
       snapshot: camera.current,
       onHold(view) {
         camera.navigate(view);

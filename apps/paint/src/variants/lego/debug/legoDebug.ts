@@ -1,7 +1,7 @@
 import { flush, onCleanup, untrack } from 'solid-js';
 import type { FaceMode } from '../../../features/developer';
 import type { ExecutionMode } from '../../../features/engine';
-import type { PaintSession } from '../../../features/session';
+import type { LegacyLegoSession as PaintSession } from '../../../features/session';
 import { openLegoModal, type LegoModalName, type LegoUi as LegoStudioUi, type LegoUiEvent } from '../legoUiState';
 import {
   cellGap,

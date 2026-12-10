@@ -30,13 +30,15 @@ import type { SlotId } from './slots';
  */
 export function PuckStudio(props: PaintVariantProps) {
   const session = createPaintSession();
-  const { camera, engine, library, tools, brush, colorPicker, presets } = session;
+  const { camera } = session.canvas;
+  const { engine } = session.document;
+  const { library, tools, current: brush, colorPicker, presets } = session.brush;
   const view = createViewDrag({
     camera: camera.current,
     navigate: camera.navigate,
-    size: session.size,
+    size: session.host.size,
     origin: () => {
-      const bounds = session.stage()?.getBoundingClientRect();
+      const bounds = session.host.stage()?.getBoundingClientRect();
       return { x: bounds?.left ?? 0, y: bounds?.top ?? 0 };
     }
   });
@@ -44,13 +46,13 @@ export function PuckStudio(props: PaintVariantProps) {
   const summon = createSummon({ session, view, pivot: () => layout()?.center, run: runSlot });
   const layout = createMemo(() => {
     const at = summon.at();
-    return at && clusterLayout(at, session.size(), summon.hand());
+    return at && clusterLayout(at, session.host.size(), summon.hand());
   });
   const [menuOpen, setMenuOpen] = createSignal(false);
   const edgePull = createEdgePull({
-    target: session.stage,
-    enabled: () => session.ready() && !menuOpen(),
-    distance: () => menuGeometry(session.size()).panel,
+    target: session.host.stage,
+    enabled: () => session.document.ready() && !menuOpen(),
+    distance: () => menuGeometry(session.host.size()).panel,
     // The first fingers may have nudged the view before the last one landed.
     snapshot: () => {
       const view = camera.current();
@@ -61,7 +63,7 @@ export function PuckStudio(props: PaintVariantProps) {
   const [abrOpen, setAbrOpen] = createSignal(false);
   const [abrMounted, setAbrMounted] = createSignal(false);
 
-  session.createShortcuts({ closePanel: () => false });
+  session.commands.createShortcuts({ closePanel: () => false });
   // The library lists the user's presets once it has read them.
   createEffect(
     () => summon.at() !== undefined,
@@ -107,7 +109,7 @@ export function PuckStudio(props: PaintVariantProps) {
           }}
         >
           <StageGuides session={session} />
-          <Show when={session.ready() && engine.state().tileCount === 0 && !summon.at()}>
+          <Show when={session.document.ready() && engine.state().tileCount === 0 && !summon.at()}>
             <StageHint>Pen to draw. Hold Space, right-click, press the pen button or long-press for tools.</StageHint>
           </Show>
           {/* A press outside a toggled cluster only closes it, so the brush cursor would promise a stroke. */}
@@ -155,10 +157,10 @@ export function PuckStudio(props: PaintVariantProps) {
           open={abrOpen()}
           close={() => setAbrOpen(false)}
           mixing={brush().mixing}
-          onMixingChange={(mixing) => session.operators.dispatch('brush.update', { mixing })}
+          onMixingChange={(mixing) => session.commands.operators.dispatch('brush.update', { mixing })}
           onUseBrush={(asset) => {
-            session.operators.dispatch('mixer.cancelPick');
-            session.operators.dispatch('color.cancelPicker');
+            session.commands.operators.dispatch('mixer.cancelPick');
+            session.commands.operators.dispatch('color.cancelPicker');
             return presets.useBrush(asset);
           }}
         />
@@ -178,11 +180,11 @@ export function PuckStudio(props: PaintVariantProps) {
   /** Runs an instant QuickMenu button: undo and redo keep the cluster open, the eyedropper arms and finishes. */
   function runSlot(slot: SlotId) {
     if (slot === 'undo' && engine.state().canUndo) {
-      session.undo();
+      session.commands.undo();
     } else if (slot === 'redo' && engine.state().canRedo) {
-      session.redo();
+      session.commands.redo();
     } else if (slot === 'picker') {
-      session.operators.dispatch('color.armPicker');
+      session.commands.operators.dispatch('color.armPicker');
       summon.done();
     }
   }

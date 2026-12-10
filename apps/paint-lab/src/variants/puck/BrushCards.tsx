@@ -22,7 +22,7 @@ import { percentSetting, sizeSetting, type NumberSetting } from './values';
  * the ABR viewer to import brushes.
  */
 export function BrushLibrary(props: { session: PaintSession; box: Box; done: () => void; onOpenAbr: () => void }) {
-  const { library, tools, recentPresets } = props.session;
+  const { library, tools, recentPresets } = props.session.brush;
   const [chosen, setChosen] = createSignal<SetId>('recent');
   const sets = () => {
     const presets = library.presets();
@@ -37,13 +37,13 @@ export function BrushLibrary(props: { session: PaintSession; box: Box; done: () 
       .filter((set) => set.presets.length > 0);
   };
   const shown = () => sets().find((set) => set.id === chosen()) ?? sets()[0];
-  const disabled = () => !props.session.canChangeBrush() || props.session.uploads.busy();
+  const disabled = () => !props.session.brush.canChangeBrush() || props.session.brush.uploads.busy();
   // The list scrolls by dragging and picks a preset on a tap.
   const brushPress = scrollingList({
     selector: '[data-preset]',
     tap(item) {
       if (!disabled() && item.dataset.preset) {
-        props.session.operators.dispatch('brush.usePreset', { id: item.dataset.preset });
+        props.session.commands.operators.dispatch('brush.usePreset', { id: item.dataset.preset });
         props.done();
       }
     }
@@ -57,7 +57,7 @@ export function BrushLibrary(props: { session: PaintSession; box: Box; done: () 
           class={css.headerButton}
           title="Pen: pressure and palm rejection"
           onTap={() => {
-            props.session.operators.dispatch('window.open', { id: 'pen' });
+            props.session.commands.operators.dispatch('window.open', { id: 'pen' });
             props.done();
           }}
         >
@@ -143,10 +143,11 @@ export function ToolCard(props: {
   onPreview: (kind: 'size' | 'opacity' | undefined) => void;
 }) {
   const { session } = props;
-  const { tools, fill, gradient, selection, transform, localUndo } = session;
-  const kind = () => (transform.active() ? 'transform' : session.tool());
+  const { tools, fill, gradient } = session.brush;
+  const { selection, transform, localUndo } = session.canvas;
+  const kind = () => (transform.active() ? 'transform' : session.brush.tool());
   const heading = () => headings[kind()];
-  const presetName = () => session.library.find(tools.preset())?.name;
+  const presetName = () => session.brush.library.find(tools.preset())?.name;
 
   return (
     <section class={[css.card, styles.studio]} style={placed(props.box)}>
@@ -155,7 +156,7 @@ export function ToolCard(props: {
           <SketchIcon name={heading().icon} size={18} />
         </span>
         <h3>{heading().title}</h3>
-        <Show when={session.paintsWithBrush() && !transform.active()}>
+        <Show when={session.brush.paintsWithBrush() && !transform.active()}>
           <small>{presetName()}</small>
         </Show>
       </header>
@@ -166,7 +167,7 @@ export function ToolCard(props: {
               <TapButton
                 class={styles.command}
                 onTap={() => {
-                  void props.session.operators.dispatch('transform.confirm');
+                  void props.session.commands.operators.dispatch('transform.confirm');
                   props.done();
                 }}
               >
@@ -175,7 +176,7 @@ export function ToolCard(props: {
               <TapButton
                 class={styles.command}
                 onTap={() => {
-                  void props.session.operators.dispatch('transform.cancel');
+                  void props.session.commands.operators.dispatch('transform.cancel');
                   props.done();
                 }}
               >
@@ -189,7 +190,7 @@ export function ToolCard(props: {
                 class={styles.command}
                 disabled={!localUndo.open()}
                 onTap={() => {
-                  void props.session.operators.dispatch('localUndo.apply');
+                  void props.session.commands.operators.dispatch('localUndo.apply');
                   props.done();
                 }}
               >
@@ -199,7 +200,7 @@ export function ToolCard(props: {
                 class={styles.command}
                 disabled={!localUndo.open()}
                 onTap={() => {
-                  void props.session.operators.dispatch('localUndo.cancel');
+                  void props.session.commands.operators.dispatch('localUndo.cancel');
                   props.done();
                 }}
               >
@@ -208,7 +209,7 @@ export function ToolCard(props: {
               <TapButton
                 class={styles.command}
                 onTap={() => {
-                  props.session.operators.dispatch('window.open', { id: 'local-undo' });
+                  props.session.commands.operators.dispatch('window.open', { id: 'local-undo' });
                   props.done();
                 }}
               >
@@ -226,33 +227,33 @@ export function ToolCard(props: {
             <PillScrubber
               setting={toleranceSetting}
               value={fill.settings().tolerance}
-              onChange={(tolerance) => props.session.operators.dispatch('fill.configure', { tolerance: Math.round(tolerance) })}
+              onChange={(tolerance) => props.session.commands.operators.dispatch('fill.configure', { tolerance: Math.round(tolerance) })}
             />
             <PillScrubber
               setting={expandSetting}
               value={fill.settings().expand}
-              onChange={(expand) => props.session.operators.dispatch('fill.configure', { expand: Math.round(expand) })}
+              onChange={(expand) => props.session.commands.operators.dispatch('fill.configure', { expand: Math.round(expand) })}
             />
             <PillScrubber
               setting={gapSetting}
               value={fill.settings().gap}
-              onChange={(gap) => props.session.operators.dispatch('fill.configure', { gap: Math.round(gap) })}
+              onChange={(gap) => props.session.commands.operators.dispatch('fill.configure', { gap: Math.round(gap) })}
             />
             <PillScrubber
               setting={percentSetting('Opacity', 1)}
               value={Math.round(fill.settings().opacity * 100)}
-              onChange={(opacity) => props.session.operators.dispatch('fill.configure', { opacity: opacity / 100 })}
+              onChange={(opacity) => props.session.commands.operators.dispatch('fill.configure', { opacity: opacity / 100 })}
             />
             <SwitchRow
               label="Anti-alias"
               on={fill.settings().antialias}
-              onToggle={() => props.session.operators.dispatch('fill.configure', { antialias: !fill.settings().antialias })}
+              onToggle={() => props.session.commands.operators.dispatch('fill.configure', { antialias: !fill.settings().antialias })}
             />
             <Segmented
               label="Sample"
               options={sampleOptions}
               value={fill.settings().source}
-              onChange={(source) => props.session.operators.dispatch('fill.configure', { source })}
+              onChange={(source) => props.session.commands.operators.dispatch('fill.configure', { source })}
             />
           </Match>
           <Match when={kind() === 'gradient'}>
@@ -260,24 +261,24 @@ export function ToolCard(props: {
               label="Shape"
               options={gradientKinds.map((value) => ({ value, label: gradientKindLabels[value] }))}
               value={gradient.settings().kind}
-              onChange={(value) => props.session.operators.dispatch('gradient.configure', { kind: value })}
+              onChange={(value) => props.session.commands.operators.dispatch('gradient.configure', { kind: value })}
             />
             <Segmented
               label="Beyond the ends"
               options={gradientRepeats.map((value) => ({ value, label: gradientRepeatLabels[value] }))}
               value={gradient.settings().repeat}
-              onChange={(value) => props.session.operators.dispatch('gradient.configure', { repeat: value })}
+              onChange={(value) => props.session.commands.operators.dispatch('gradient.configure', { repeat: value })}
             />
             <PillScrubber
               setting={percentSetting('Opacity', 1)}
               value={Math.round(gradient.settings().opacity * 100)}
-              onChange={(opacity) => props.session.operators.dispatch('gradient.configure', { opacity: opacity / 100 })}
+              onChange={(opacity) => props.session.commands.operators.dispatch('gradient.configure', { opacity: opacity / 100 })}
             />
             <SwitchRow
               label="Smooth color"
               on={gradient.settings().mixing === 'linear'}
               onToggle={() =>
-                props.session.operators.dispatch('gradient.configure', { mixing: gradient.settings().mixing === 'linear' ? 'classic' : 'linear' })
+                props.session.commands.operators.dispatch('gradient.configure', { mixing: gradient.settings().mixing === 'linear' ? 'classic' : 'linear' })
               }
             />
             <Show when={selection.selected()}>
@@ -295,15 +296,15 @@ export function ToolCard(props: {
  * QuickShape with its hold time, which apply to every brush.
  */
 function BrushSettings(props: { session: PaintSession; onPreview: (kind: 'size' | 'opacity' | undefined) => void }) {
-  const { tools, brush, quickShape } = props.session;
+  const { tools, current: brush, quickShape } = props.session.brush;
   const round = () => brush().engine === undefined;
-  const update = (patch: Partial<Brush>) => props.session.operators.dispatch('brush.update', patch);
+  const update = (patch: Partial<Brush>) => props.session.commands.operators.dispatch('brush.update', patch);
   const updateStroke = (patch: Partial<StrokeSettings>) =>
     update({ stroke: normalizeStrokeSettings({ ...brush().stroke, ...patch }) });
 
   return (
     <>
-      <Show when={props.session.tool() === 'eraser'}>
+      <Show when={props.session.brush.tool() === 'eraser'}>
         <Segmented
           label="Erase with"
           options={[
@@ -311,13 +312,13 @@ function BrushSettings(props: { session: PaintSession; onPreview: (kind: 'size' 
             { value: 'preset', label: 'Its own preset', title: 'Erase with the eraser’s own preset' }
           ]}
           value={tools.eraserMode()}
-          onChange={(mode) => props.session.operators.dispatch('tool.setEraserMode', { mode })}
+          onChange={(mode) => props.session.commands.operators.dispatch('tool.setEraserMode', { mode })}
         />
       </Show>
       <PillScrubber
         setting={sizeSetting(maxBrushSize(brush()))}
         value={brush().size}
-        disabled={props.session.blockCursor()}
+        disabled={props.session.canvas.blockCursor()}
         onChange={(size) => update({ size })}
         onActive={(active) => props.onPreview(active ? 'size' : undefined)}
       />
@@ -358,13 +359,13 @@ function BrushSettings(props: { session: PaintSession; onPreview: (kind: 'size' 
       <SwitchRow
         label="QuickShape"
         on={quickShape.settings().enabled}
-        onToggle={() => props.session.operators.dispatch('quickShape.configure', { enabled: !quickShape.settings().enabled })}
+        onToggle={() => props.session.commands.operators.dispatch('quickShape.configure', { enabled: !quickShape.settings().enabled })}
       />
       <PillScrubber
         setting={holdSetting}
         value={quickShape.settings().delay}
         disabled={!quickShape.settings().enabled}
-        onChange={(delay) => props.session.operators.dispatch('quickShape.configure', { delay })}
+        onChange={(delay) => props.session.commands.operators.dispatch('quickShape.configure', { delay })}
       />
     </>
   );
@@ -372,7 +373,7 @@ function BrushSettings(props: { session: PaintSession; onPreview: (kind: 'size' 
 
 /** The lasso's shape and mode, the magic wand's settings, and the selection's commands. */
 function SelectionSettings(props: { session: PaintSession; done: () => void }) {
-  const { selection } = props.session;
+  const { selection } = props.session.canvas;
 
   return (
     <>
@@ -380,24 +381,24 @@ function SelectionSettings(props: { session: PaintSession; done: () => void }) {
         label="Shape"
         options={shapeOptions}
         value={selection.tool()}
-        onChange={(tool) => props.session.operators.dispatch('selection.setTool', { tool })}
+        onChange={(tool) => props.session.commands.operators.dispatch('selection.setTool', { tool })}
       />
       <Segmented
         label="Combine"
         options={modeOptions}
         value={selection.mode()}
-        onChange={(mode) => props.session.operators.dispatch('selection.setMode', { mode })}
+        onChange={(mode) => props.session.commands.operators.dispatch('selection.setMode', { mode })}
       />
       <Show when={selection.tool() === 'wand'}>
         <PillScrubber
           setting={toleranceSetting}
           value={selection.wand().tolerance}
-          onChange={(tolerance) => props.session.operators.dispatch('selection.configureWand', { tolerance: Math.round(tolerance) })}
+          onChange={(tolerance) => props.session.commands.operators.dispatch('selection.configureWand', { tolerance: Math.round(tolerance) })}
         />
         <SwitchRow
           label="Contiguous"
           on={selection.wand().contiguous}
-          onToggle={() => props.session.operators.dispatch('selection.configureWand', { contiguous: !selection.wand().contiguous })}
+          onToggle={() => props.session.commands.operators.dispatch('selection.configureWand', { contiguous: !selection.wand().contiguous })}
         />
       </Show>
       <SelectionCommands session={props.session} done={props.done} />
@@ -407,8 +408,9 @@ function SelectionSettings(props: { session: PaintSession; done: () => void }) {
 
 /** The selection's commands as a grid; each one finishes. */
 function SelectionCommands(props: { session: PaintSession; done: () => void }) {
-  const { selection, gradient } = props.session;
-  const unavailable = () => !props.session.ready() || selection.busy() || selection.drawing();
+  const { selection } = props.session.canvas;
+  const { gradient } = props.session.brush;
+  const unavailable = () => !props.session.document.ready() || selection.busy() || selection.drawing();
   const commands = (): {
     label: string;
     icon: SketchIconName;
@@ -416,18 +418,18 @@ function SelectionCommands(props: { session: PaintSession; done: () => void }) {
     disabled: boolean;
   }[] => {
     const selected = selection.selected();
-    const action = (name: SelectionAction) => () => props.session.operators.dispatch('selection.pixels', { action: name });
+    const action = (name: SelectionAction) => () => props.session.commands.operators.dispatch('selection.pixels', { action: name });
     return [
-      { label: 'Select all', icon: 'fullscreen', run: () => props.session.operators.dispatch('selection.selectAll'), disabled: false },
-      { label: 'Deselect', icon: 'close', run: () => props.session.operators.dispatch('selection.deselect'), disabled: !selected },
-      { label: 'Invert', icon: 'reset', run: () => props.session.operators.dispatch('selection.invert'), disabled: !selected },
-      { label: 'Transform', icon: 'move', run: () => void props.session.operators.dispatch('transform.toggle'), disabled: false },
+      { label: 'Select all', icon: 'fullscreen', run: () => props.session.commands.operators.dispatch('selection.selectAll'), disabled: false },
+      { label: 'Deselect', icon: 'close', run: () => props.session.commands.operators.dispatch('selection.deselect'), disabled: !selected },
+      { label: 'Invert', icon: 'reset', run: () => props.session.commands.operators.dispatch('selection.invert'), disabled: !selected },
+      { label: 'Transform', icon: 'move', run: () => void props.session.commands.operators.dispatch('transform.toggle'), disabled: false },
       { label: 'Copy', icon: 'copy', run: action('copy'), disabled: !selected },
       { label: 'Cut', icon: 'cut', run: action('cut'), disabled: !selected },
       { label: 'Paste', icon: 'paste', run: action('paste'), disabled: !selection.hasClipboard() },
       { label: 'Delete', icon: 'trash', run: action('delete'), disabled: !selected },
       { label: 'New layer', icon: 'layers', run: action('new-layer'), disabled: !selected },
-      { label: 'Fill', icon: 'fill', run: () => props.session.operators.dispatch('selection.fill'), disabled: !selected }
+      { label: 'Fill', icon: 'fill', run: () => props.session.commands.operators.dispatch('selection.fill'), disabled: !selected }
     ];
   };
 
