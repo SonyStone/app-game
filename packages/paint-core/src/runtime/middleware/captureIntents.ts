@@ -2,13 +2,16 @@ import type { DebugProbe, DebugProbeReply } from '../../debugProtocol';
 import { createIntentCapture, isIntentProbe } from '../../intentLog/capture';
 import type { replayPaintIntents } from '../../intentLog/replay';
 import type { Command, RuntimeClock } from '../context';
-import type { PaintRuntimeMiddleware, RuntimeInput, RuntimeMiddlewareHost } from '../middleware';
+import { snapshot } from '../drawingState';
+import type { PaintRuntimeMiddleware, RuntimeInput } from '../middleware';
+import type { RuntimeState } from '../runtimeState';
+import { requireStore } from '../storageService';
 import type { StrokeHooks } from '../strokeService';
 import type { createDebugService } from './probes';
 
 /** Records one live connection and runs replay probes on a separate runtime. */
 export function createCaptureMiddleware(clock: RuntimeClock, runReplay: typeof replayPaintIntents, wire: boolean) {
-  let host: RuntimeMiddlewareHost;
+  let host: RuntimeState;
   let debug: ReturnType<typeof createDebugService>;
   let capture: ReturnType<typeof createIntentCapture> | undefined;
   let stopped: typeof capture;
@@ -53,7 +56,7 @@ export function createCaptureMiddleware(clock: RuntimeClock, runReplay: typeof r
     admit,
     dispatch,
     stroke,
-    connect(runtime: RuntimeMiddlewareHost, probes: ReturnType<typeof createDebugService>) {
+    connect(runtime: RuntimeState, probes: ReturnType<typeof createDebugService>) {
       host = runtime;
       debug = probes;
     },
@@ -134,10 +137,10 @@ export function createCaptureMiddleware(clock: RuntimeClock, runReplay: typeof r
   }
 
   async function probe(probe: Extract<DebugProbe, { kind: `${string}-intents` }>): Promise<DebugProbeReply> {
-    const { viewport, storage, context: { document, modules, transactions }, snapshot, selection, stroke } = host;
+    const { view, frame, document, modules, transactions, selection, stroke } = host;
     switch (probe.kind) {
       case 'start-intents': {
-        if (!wire || !viewport.renderer || viewport.lost) {
+        if (!wire || !frame.renderer || frame.lost) {
           throw new Error('Paint intent capture needs a ready v1 debug connection.');
         }
         if (capture) {
@@ -151,17 +154,20 @@ export function createCaptureMiddleware(clock: RuntimeClock, runReplay: typeof r
           generation: boundary.generation, seq: boundary.seq, lastOpId: transactions.lastOpId
         }, probe.seed);
         await recording.seal({
-          snapshot: snapshot(), read: storage.requireStore().read,
-          view: { camera: viewport.camera, size: viewport.size, dpr: viewport.dpr },
+          snapshot: snapshot(host), read: requireStore(host).read,
+          view: { camera: view.camera, size: view.size, dpr: view.dpr },
           history: probe.history ? document.history() : undefined,
-          tools: await viewport.renderer.snapshotTools(),
+          tools: await frame.renderer.snapshotTools(),
           controls: {
-            viewport: viewport.snapshotControls(),
-            selection: selection.snapshotControls(),
-            stroke: { ...stroke.snapshotControls(), resources: tracked.snapshot() }
+            viewport: { pixelView: view.pixelView, maskOverlay: view.maskOverlay, maskPaint: view.maskPaint },
+            selection: {
+              selection: selection.selection, clipboard: selection.clipboard,
+              selectionPreview: selection.selectionPreview, selectionAnimate: selection.selectionAnimate
+            },
+            stroke: { liveTail: stroke.liveTail, adaptiveQuality: stroke.adaptiveQuality, resources: tracked.snapshot() }
           },
           revisions: { document: document.revision, layer: document.layerRevision },
-          deviceLimits: viewport.renderer.deviceLimits
+          deviceLimits: frame.renderer.deviceLimits
         });
         nextIdle = 0;
         stopped = undefined;
@@ -177,8 +183,8 @@ export function createCaptureMiddleware(clock: RuntimeClock, runReplay: typeof r
         if (closing) {
           throw new Error('The drawing engine is closing.');
         }
-        const canvas = 'ownerDocument' in viewport.canvas
-          ? viewport.canvas.ownerDocument.createElement('canvas')
+        const canvas = view.canvas && 'ownerDocument' in view.canvas
+          ? view.canvas.ownerDocument.createElement('canvas')
           : new OffscreenCanvas(1, 1);
         const replay = new AbortController();
         replays.add(replay);
@@ -191,7 +197,7 @@ export function createCaptureMiddleware(clock: RuntimeClock, runReplay: typeof r
     }
 
     function ensureBoundary() {
-      if (transactions.active || selection.editing) {
+      if (transactions.active || selection.editingSelection) {
         throw new Error('Finish the current stroke or edit before changing Paint intent recording.');
       }
     }

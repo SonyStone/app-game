@@ -5,6 +5,8 @@ import { documentHash } from '../tileHash';
 import { TILE_BYTES } from '../tilePixels';
 import { dirtyDocumentLayers } from './receiptDocument';
 import { createReceiptHashes } from './middleware/receiptHashes';
+import { systemClock } from './context';
+import { createRuntimeTables } from './runtimeState';
 
 afterEach(() => vi.useRealTimers());
 
@@ -119,7 +121,9 @@ async function startHashes(version?: 1 | 2) {
   document.persist(store.capture);
   const read = vi.fn(store.read);
   const lifetime = { active: true };
-  const hashes = createReceiptHashes(document, () => ({ ...store, read }), lifetime, undefined, version);
+  const { save } = createRuntimeTables(1, document, systemClock);
+  save.tileStore = { ...store, read };
+  const hashes = createReceiptHashes({ document, save, lifetime, clock: systemClock }, version);
   hashes.enable(true);
   return { hashes, document, read, lifetime, store };
 }

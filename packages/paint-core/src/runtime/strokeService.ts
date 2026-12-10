@@ -1,21 +1,23 @@
 import { attempt } from '../asyncResult';
-import type { Brush, Sample } from '../brush';
+import type { Brush } from '../brush';
 import { brushStrokeRenderer } from '../composition/brushStrokeRenderer';
-import type { BrushSession, PaintModules } from '../composition/contracts';
+import type { BrushSession } from '../composition/contracts';
 import { nodeShows, type Layer } from '../document';
 import { maskPlane } from '../gpu/maskPlane';
 import { maskStrokeBrush, maskStrokeRefusal } from '../maskStroke';
 import type { PaintRuntimeCommand } from '../protocol';
-import { isSelected, type SelectionMask } from '../selectionMask';
+import { isSelected } from '../selectionMask';
 import { withPrediction } from '../strokePrediction';
 import { createReplacementProcessor } from '../strokeProcessors';
 import type { Command, RuntimeContext } from './context';
 import { paintTarget } from './paintTarget';
-import type { createStorageService } from './storageService';
-import type { createViewportService } from './viewportService';
 import type { EditInterrupt } from '../operations/modalPolicy';
 import type { EditTransaction } from './transactions';
 import { compileStrokeContact, snapshotStrokeBrush, type StrokeExecutionPlan } from './strokeExecutionPlan';
+import { markUnsaved, requireStore, scheduleSave } from './storageService';
+import { publishCommit } from './drawingState';
+import { draw, scheduleDraw } from './viewportService';
+import type { RuntimeState, StrokeState } from './runtimeState';
 
 /** Optional inputs and observers at the contact and in-command presentation boundaries. */
 export type StrokeHooks = {
@@ -29,473 +31,424 @@ export type StrokeHooks = {
   idle?: Pick<RuntimeContext['clock'], 'setTimeout' | 'clearTimeout'> & { elapsed: (elapsed: number) => number };
 };
 
-type StrokeDependencies = {
-  viewport: Pick<ReturnType<typeof createViewportService>,
-    'renderer' | 'lost' | 'camera' | 'size' | 'dpr' | 'maskPaint' | 'draw' | 'scheduleDraw'>;
-  storage: Pick<ReturnType<typeof createStorageService>, 'requireStore' | 'markUnsaved' | 'changed' | 'saved' | 'scheduleSave'>;
-  selection: () => SelectionMask;
-  resources: ReturnType<PaintModules['resources']>;
-  hooks?: StrokeHooks;
-};
+/** Takes the same input timestamps the frame would have reported before the next draw. */
+export function frameTiming(runtime: RuntimeState, renderMs: number) {
+  const strokeState = runtime.stroke;
+  const timing = { processedInputTime: strokeState.processedInputTime, receivedInputTime: strokeState.receivedInputTime, oldestInputTime: strokeState.oldestInputTime, renderMs };
+  strokeState.oldestInputTime = undefined;
+  return timing;
+}
 
-/** Owns input batching and the pinned engine, processor and resources for each active stroke. */
-export function createStrokeService(
-  { document, modules, post, enqueue, lifetime, failure, onCleanup, transactions, clock }: RuntimeContext,
-  { viewport, storage, selection, resources, hooks }: StrokeDependencies
-) {
-  const { draw, scheduleDraw } = viewport;
-  const { changed } = storage;
-  let liveTail = true;
-  let adaptiveQuality = true;
-  let strokeSession: BrushSession | undefined;
-  let strokeContact: ReturnType<typeof compileStrokeContact>['contact'] | undefined;
-  let strokeReplaced = false;
-  let replacing = false;
-  let pendingReplace: Command<'replace-stroke'> | undefined;
-  let pendingSamples: Command<'samples'> | undefined;
-  let prediction: readonly Sample[] = [];
-  const idleClock = hooks?.idle ?? clock;
-  let idleTimer: ReturnType<typeof clock.setTimeout> | undefined;
-  let idleGeneration = 0;
-  let presentedAt = clock.now();
-  let oldestInputTime: number | undefined;
-  let processedInputTime: number | undefined;
-  let receivedInputTime: number | undefined;
+/** One pointer segment may contain hundreds of dabs. Present between whole dabs without re-entering the queue. */
+export async function paintProgress(runtime: RuntimeState) {
+  const { lifetime } = runtime;
+  const strokeState = runtime.stroke;
+  if (strokeState.strokeSession && !strokeState.replacing && lifetime.active && !runtime.frame.lost && wantsProgress(runtime)) {
+    await draw(runtime);
+  }
+}
 
-  onCleanup(stopIdle);
+export function begin(runtime: RuntimeState, command: Command<'begin'>) {
+  const { transactions } = runtime;
+  return transactions.run('stroke', (op) => startStroke(runtime, command, op));
+}
 
-  return {
-    /** Whether a stroke currently owns an engine session. */
-    get drawing() { return strokeSession !== undefined; },
-    batch, begin, samples, replace, stopIdle,
-    brushResources, brushCommand, setLiveTail, frameTiming, paintProgress,
-    /** Releases the decoded brush cache after the stroke and renderer have released their pins. */
-    disposeResources() { resources.dispose(); },
-    setAdaptiveQuality(command: Command<'adaptive-quality'>) { adaptiveQuality = command.enabled; },
-    didPresent() { presentedAt = clock.now(); },
-    /** Reads the stroke controls used by the next contact. */
-    snapshotControls: () => ({ liveTail, adaptiveQuality }),
-    /** Restores stroke controls before the first contact. */
-    restoreControls(next: { liveTail: boolean; adaptiveQuality: boolean }) {
-      ({ liveTail, adaptiveQuality } = next);
+async function startStroke(runtime: RuntimeState, command: Command<'begin'>, op: EditTransaction) {
+  const { document, modules, transactions } = runtime;
+  const strokeState = runtime.stroke;
+  const hooks = runtime.middleware?.stroke;
+  const resources = runtime.resources;
+  strokeState.processedInputTime = undefined;
+  strokeState.prediction = [];
+  // A stroke needs a target that shows, a raster layer's pixels or a mask; otherwise it is ignored, and the
+  // editor reads why from `activePaintable`. A tool that cannot paint a mask throws, telling the user.
+  const resolved = runtime.frame.renderer && !runtime.frame.lost ? strokeTarget(runtime, command.brush, command.modifiers) : undefined;
+  if (!runtime.frame.renderer || !resolved) {
+    op.complete('rejected', [], 'There is no visible paint target on a ready renderer.');
+    return;
+  }
+  const { layer, brush, target } = resolved;
+  await transactions.interrupt('begin');
+  const engineId = brush.engine?.id ?? modules.selectEngine(brush);
+  const processorId = modules.selectProcessor(brush);
+  const engine = Object.hasOwn(modules.engines, engineId) ? modules.engines[engineId] : undefined;
+  const processor = Object.hasOwn(modules.processors, processorId)
+    ? modules.processors[processorId]
+    : undefined;
+  if (!engine) {
+    throw new Error(`Brush engine "${engineId}" is not registered.`);
+  }
+  if (!processor) {
+    throw new Error(`Stroke processor "${processorId}" is not registered.`);
+  }
+  const mask = runtime.selection.selection;
+  const { camera, size, dpr } = runtime.view;
+  const { renderer } = runtime.frame;
+  const view = Object.freeze({ ...camera, zoom: command.zoom ?? camera.zoom });
+  const inputs = hooks?.contactInputs?.(command);
+  const brushLod = inputs?.lod ?? renderer.brushLod?.(document.layers, layer, camera, size, dpr) ?? 0;
+  const seed = inputs?.seed ?? command.seed ?? crypto.getRandomValues(new Uint32Array(1))[0]!;
+  const features: [string, unknown][] = [];
+  let decorated = brushStrokeRenderer(renderer);
+  for (const feature of modules.features) {
+    if (feature.decorateStroke) {
+      const data = document.features[feature.id];
+      features.push([feature.id, data]);
+      decorated = feature.decorateStroke({ data, brush, renderer: decorated });
     }
   }
-
-  /** Coalesces consecutive waiting input packets without dropping real samples or crossing a queued command. */
-  function batch(command: PaintRuntimeCommand): PaintRuntimeCommand | undefined {
-    if ((command.type === 'begin' || command.type === 'samples') && command.samples.length) {
-      receivedInputTime = command.samples.at(-1)?.time;
+  const initialProcessor = withPrediction(processor(brush, view.zoom), () => strokeState.prediction);
+  const { contact, session } = compileStrokeContact({
+    target: Object.freeze(target), documentRevision: document.revision,
+    brush: snapshotStrokeBrush(brush), engineId, processorId, seed, brushLod, adaptiveQuality: strokeState.adaptiveQuality, view,
+    clip: isSelected(mask) ? mask : undefined,
+    modifiers: command.modifiers && Object.freeze({ ...command.modifiers }),
+    features: Object.freeze(Object.fromEntries(features))
+  }, { layer, layers: document.layers, historySource: document.historySourceLayer(layer.id) },
+  engine, initialProcessor, decorated, (clip) => renderer.clipStroke(clip),
+  resources.open());
+  strokeState.strokeContact = contact;
+  strokeState.strokeSession = session;
+  strokeState.strokeReplaced = false;
+  activateStroke(runtime, op);
+  markUnsaved(runtime);
+  try {
+    const verification = hooks?.onPlan?.(contact.plan, op);
+    if (verification) {
+      await verification;
     }
+    await addSamples(runtime, command.samples);
+    // Present contact before a queued release can start readback/overview preparation.
+    await draw(runtime);
+  } catch (error) {
+    await transactions.interrupt('cancel');
+    throw error;
+  }
+}
 
-    if (command.type === 'samples' && pendingSamples) {
-      for (const sample of command.samples) {
-        pendingSamples.samples.push(sample);
-      }
-
-      if (command.predicted) {
-        pendingSamples.predicted = command.predicted;
-      }
-
-      return;
-    }
-
-    // Only the latest of consecutive waiting replacements matters.
-    if (command.type === 'replace-stroke' && pendingReplace) {
-      pendingReplace.samples = command.samples;
-      return;
-    }
-
-    if (command.type === 'replace-stroke') {
-      command = { ...command };
-      pendingReplace = command;
-    } else {
-      pendingReplace = undefined;
-    }
-
-    // Later packets append to this batch, so it must not share the caller's array.
-    if (command.type === 'samples') {
-      command = { ...command, samples: [...command.samples] };
-      pendingSamples = command;
-    } else {
-      pendingSamples = undefined;
-    }
-
-    return command;
+export async function samples(runtime: RuntimeState, command: Command<'samples'>) {
+  const admissionState = runtime.admission;
+  const strokeState = runtime.stroke;
+  if (admissionState.pendingSamples === command) {
+    admissionState.pendingSamples = undefined;
   }
 
-  /** Takes the same input timestamps the frame would have reported before the next draw. */
-  function frameTiming(renderMs: number) {
-    const timing = { processedInputTime, receivedInputTime, oldestInputTime, renderMs };
-    oldestInputTime = undefined;
-    return timing;
+  if (command.predicted) {
+    strokeState.prediction = command.predicted;
   }
 
-  /** One pointer segment may contain hundreds of dabs. Present between whole dabs without re-entering the queue. */
-  async function paintProgress() {
-    if (strokeSession && !replacing && lifetime.active && !viewport.lost && wantsProgress()) {
-      await draw();
-    }
+  if (strokeState.strokeSession && runtime.frame.renderer && !runtime.frame.lost) {
+    await addSamples(runtime, command.samples);
+    await draw(runtime);
+  }
+}
+
+export async function replace(runtime: RuntimeState, command: Command<'replace-stroke'>) {
+  const { transactions } = runtime;
+  const admissionState = runtime.admission;
+  const strokeState = runtime.stroke;
+  if (admissionState.pendingReplace === command) {
+    admissionState.pendingReplace = undefined;
   }
 
-  function begin(command: Command<'begin'>) {
-    return transactions.run('stroke', (op) => startStroke(command, op));
-  }
-
-  async function startStroke(command: Command<'begin'>, op: EditTransaction) {
-    processedInputTime = undefined;
-    prediction = [];
-    // A stroke needs a target that shows, a raster layer's pixels or a mask; otherwise it is ignored, and the
-    // editor reads why from `activePaintable`. A tool that cannot paint a mask throws, telling the user.
-    const resolved = viewport.renderer && !viewport.lost ? strokeTarget(command.brush, command.modifiers) : undefined;
-    if (!viewport.renderer || !resolved) {
-      op.complete('rejected', [], 'There is no visible paint target on a ready renderer.');
-      return;
-    }
-    const { layer, brush, target } = resolved;
-    await transactions.interrupt('begin');
-    const engineId = brush.engine?.id ?? modules.selectEngine(brush);
-    const processorId = modules.selectProcessor(brush);
-    const engine = Object.hasOwn(modules.engines, engineId) ? modules.engines[engineId] : undefined;
-    const processor = Object.hasOwn(modules.processors, processorId)
-      ? modules.processors[processorId]
-      : undefined;
-    if (!engine) {
-      throw new Error(`Brush engine "${engineId}" is not registered.`);
-    }
-    if (!processor) {
-      throw new Error(`Stroke processor "${processorId}" is not registered.`);
-    }
-    const mask = selection();
-    const { camera, size, dpr, renderer } = viewport;
-    const view = Object.freeze({ ...camera, zoom: command.zoom ?? camera.zoom });
-    const inputs = hooks?.contactInputs?.(command);
-    const brushLod = inputs?.lod ?? renderer.brushLod?.(document.layers, layer, camera, size, dpr) ?? 0;
-    const seed = inputs?.seed ?? command.seed ?? crypto.getRandomValues(new Uint32Array(1))[0]!;
-    const features: [string, unknown][] = [];
-    let decorated = brushStrokeRenderer(renderer);
-    for (const feature of modules.features) {
-      if (feature.decorateStroke) {
-        const data = document.features[feature.id];
-        features.push([feature.id, data]);
-        decorated = feature.decorateStroke({ data, brush, renderer: decorated });
-      }
-    }
-    const initialProcessor = withPrediction(processor(brush, view.zoom), () => prediction);
-    const { contact, session } = compileStrokeContact({
-      target: Object.freeze(target), documentRevision: document.revision,
-      brush: snapshotStrokeBrush(brush), engineId, processorId, seed, brushLod, adaptiveQuality, view,
-      clip: isSelected(mask) ? mask : undefined,
-      modifiers: command.modifiers && Object.freeze({ ...command.modifiers }),
-      features: Object.freeze(Object.fromEntries(features))
-    }, { layer, layers: document.layers, historySource: document.historySourceLayer(layer.id) },
-    engine, initialProcessor, decorated, (clip) => renderer.clipStroke(clip),
-    resources.open());
-    strokeContact = contact;
-    strokeSession = session;
-    strokeReplaced = false;
-    activateStroke(op);
-    storage.markUnsaved();
-    try {
-      const verification = hooks?.onPlan?.(contact.plan, op);
-      if (verification) {
-        await verification;
-      }
-      await addSamples(command.samples);
-      // Present contact before a queued release can start readback/overview preparation.
-      await draw();
-    } catch (error) {
-      await transactions.interrupt('cancel');
-      throw error;
-    }
-  }
-
-  async function samples(command: Command<'samples'>) {
-    if (pendingSamples === command) {
-      pendingSamples = undefined;
-    }
-
-    if (command.predicted) {
-      prediction = command.predicted;
-    }
-
-    if (strokeSession && viewport.renderer && !viewport.lost) {
-      await addSamples(command.samples);
-      await draw();
-    }
-  }
-
-  async function replace(command: Command<'replace-stroke'>) {
-    if (pendingReplace === command) {
-      pendingReplace = undefined;
-    }
-
-    if (strokeSession && strokeContact && viewport.renderer && !viewport.lost) {
-      const contact = strokeContact;
-      await transactions.run('stroke', async (op) => {
-        try {
-          await transactions.interrupt('replace-stroke');
-          await replaceStroke(contact, command.samples, op);
-          await draw();
-        } catch (error) {
-          try {
-            await transactions.interrupt('cancel');
-          } finally {
-            releaseContact();
-          }
-          throw error;
-        }
-      });
-    }
-  }
-
-  function activateStroke(op: EditTransaction) {
-    transactions.activate(op, { commit: (reason) => finishStroke(op, reason), rollback: rollbackStroke });
-  }
-
-  /** Finishes the stroke and commits its immutable tiles before notifying the rest of the runtime. */
-  async function finishStroke(op: EditTransaction, reason: EditInterrupt) {
-    stopIdle();
-    if (!strokeSession || !viewport.renderer) {
-      return;
-    }
-    try {
-      // Readback can fail before commit. Discard that preview and release the strokeSession too,
-      // otherwise every later begin/save retries the same rejected stroke.
-      const changes = await strokeSession.finish();
-      document.commit(changes);
+  if (strokeState.strokeSession && strokeState.strokeContact && runtime.frame.renderer && !runtime.frame.lost) {
+    const contact = strokeState.strokeContact;
+    await transactions.run('stroke', async (op) => {
       try {
-        document.persist(storage.requireStore().capture);
-      } finally {
-        if (changes.length) {
-          op.complete('committed', [...new Set(changes.map(({ layerId }) => layerId))], reason);
-        } else {
-          op.skip();
-        }
-      }
-      await viewport.renderer.prepareOverview(document.layers);
-    } catch (error) {
-      const cancellation = await attempt(() => strokeSession?.cancel());
-      if (!cancellation.ok) {
-        failure(cancellation.error);
-      }
-      viewport.renderer.reset();
-      changed();
-      throw error;
-    } finally {
-      strokeSession = undefined;
-      releaseContact();
-    }
-    changed();
-  }
-
-  /** Releases the pinned session. Only an ordinary cancellation wakes saves and the renderer. */
-  function rollbackStroke(reason: EditInterrupt) {
-    stopIdle();
-    const abandoned = strokeSession;
-    strokeSession = undefined;
-    try {
-      abandoned?.cancel();
-    } finally {
-      if (reason !== 'replace-stroke') {
-        releaseContact();
-      }
-    }
-    if (reason === 'stroke-failed') {
-      viewport.renderer?.reset();
-      changed();
-      return;
-    }
-
-    if (reason === 'gpu-loss' || reason === 'terminate' || reason === 'replace-stroke') {
-      return;
-    }
-
-    if (!storage.saved) {
-      storage.scheduleSave();
-    }
-    scheduleDraw();
-  }
-
-  function releaseContact() {
-    const contact = strokeContact;
-    strokeContact = undefined;
-    contact?.release();
-  }
-
-  async function setLiveTail(command: Command<'live-tail'>) {
-    liveTail = command.enabled;
-    try {
-      strokeSession?.preview(liveTail);
-    } catch (error) {
-      await transactions.interrupt('stroke-failed');
-      throw error;
-    }
-    scheduleDraw();
-  }
-
-  async function brushResources(command: Command<'brush-resources'>) {
-    const result = await attempt(() => {
-      const evicted = command.action === 'put' ? resources.put(command.resource) : [];
-      if (command.action === 'delete') {
-        resources.delete(command.id);
-      }
-      return { evicted, stats: resources.stats() };
-    });
-    post({
-      type: 'brush-resources',
-      requestId: command.requestId,
-      result: result.ok ? result : { ok: false, error: result.error.message }
-    });
-  }
-
-  async function brushCommand(command: Command<'brush-command'>) {
-    const result = await attempt(() => transactions.run('edit', async (op) => {
-      const { renderer, lost } = viewport;
-      if (!renderer || lost) {
-        throw new Error('The drawing engine is not ready.');
-      }
-      await transactions.interrupt('brush-command');
-      const id = command.brush.engine?.id ?? modules.selectEngine(command.brush);
-      const engine = Object.hasOwn(modules.engines, id) ? modules.engines[id] : undefined;
-      if (!engine?.command) {
-        throw new Error(`Brush engine "${id}" does not support commands.`);
-      }
-      const layer = paintTarget(document);
-      const scope = resources.open();
-      try {
-        await engine.command({
-          resources: scope,
-          renderer: brushStrokeRenderer(renderer),
-          brush: command.brush,
-          settings: command.brush.engine?.settings,
-          layer,
-          layers: document.layers,
-          command: command.command
-        });
-      } finally {
-        scope.release();
-      }
-      op.skip();
-    }, command.requestId));
-    post({
-      type: 'brush-command',
-      requestId: command.requestId,
-      result: result.ok ? result : { ok: false, error: result.error.message }
-    });
-  }
-
-  function stopIdle() {
-    idleGeneration++;
-    idleClock.clearTimeout(idleTimer);
-    idleTimer = undefined;
-  }
-
-  /**
-   * What a stroke beginning now paints, pinned for the whole stroke: the active raster layer's pixels with `brush` as
-   * it is, or the active mask's plane (`maskPlane`) with `brush` painting the `mask-paint` goal, Reveal or Hide (see
-   * `maskStrokeBrush`). Undefined when the target does not show or nothing can be painted; throws, changing nothing,
-   * for a tool that cannot paint a mask (`maskStrokeRefusal`).
-   */
-  function strokeTarget(brush: Brush, modifiers: Extract<PaintRuntimeCommand, { type: 'begin' }>['modifiers']) {
-    const target = document.activeTarget;
-    if (target.type === 'pixels') {
-      const layer = document.activeLayer;
-      return layer?.visible ? { layer: layer as Layer, brush, target: { type: 'pixels' as const, id: layer.id } } : undefined;
-    }
-
-    const mask = document.activeMask;
-    if (target.type !== 'mask' || !mask || !nodeShows(document.nodes, document.activeId)) {
-      return undefined;
-    }
-    const refusal = maskStrokeRefusal(brush, modifiers, modules.selectEngine(brush));
-    if (refusal) {
-      throw new Error(refusal);
-    }
-    return { layer: maskPlane(mask) as Layer, brush: maskStrokeBrush(brush, mask, viewport.maskPaint === 'reveal' ? 255 : 0), target };
-  }
-
-  async function addSamples(samples: Parameters<BrushSession['add']>[0]) {
-    stopIdle();
-    try {
-      // Backpressure can merge many pointer packets. Present progress between
-      // bounded chunks instead of hiding the whole stroke until that backlog ends.
-      presentedAt = clock.now();
-      for (let offset = 0; offset < samples.length; offset += 16) {
-        oldestInputTime ??= samples[offset]?.time;
-        await strokeSession?.add(samples.slice(offset, offset + 16));
-        processedInputTime = samples[Math.min(samples.length, offset + 16) - 1]?.time;
-        if (!replacing && offset + 16 < samples.length && wantsProgress()) {
-          strokeSession?.preview(liveTail);
-          await draw();
-          presentedAt = clock.now();
-        }
-      }
-      strokeSession?.preview(liveTail);
-      scheduleIdle();
-    } catch (error) {
-      await transactions.interrupt('stroke-failed');
-      throw error;
-    }
-  }
-
-  function wantsProgress() {
-    const due = clock.now() - presentedAt >= progressFrameInterval;
-    return hooks?.drawProgress?.(due) ?? due;
-  }
-
-  /** At most one idle operation is queued. Input/end invalidates even a timer already waiting in the GPU queue. */
-  function scheduleIdle(previousTime = clock.now()) {
-    const session = strokeSession;
-    if (!session?.idle || strokeReplaced || !lifetime.active || viewport.lost) {
-      return;
-    }
-    const generation = idleGeneration;
-    idleTimer = idleClock.setTimeout(() => {
-      idleTimer = undefined;
-      enqueue(async () => {
-        if (generation !== idleGeneration || strokeSession !== session || viewport.lost) {
-          return;
-        }
-        const now = clock.now();
+        await transactions.interrupt('replace-stroke');
+        await replaceStroke(runtime, contact, command.samples, op);
+        await draw(runtime);
+      } catch (error) {
         try {
-          const elapsed = now - previousTime;
-          if (!(await session.idle!(hooks?.idle?.elapsed(elapsed) ?? elapsed))) {
-            return;
-          }
-          if (generation !== idleGeneration || strokeSession !== session || viewport.lost) {
-            return;
-          }
-          session.preview(liveTail);
-          await draw();
-          scheduleIdle(now);
-        } catch (error) {
-          await transactions.interrupt('stroke-failed');
-          throw error;
+          await transactions.interrupt('cancel');
+        } finally {
+          releaseContact(runtime);
         }
-      });
-    }, 16);
+        throw error;
+      }
+    });
+  }
+}
+
+function activateStroke(runtime: RuntimeState, op: EditTransaction) {
+  const { transactions } = runtime;
+  transactions.activate(op, { commit: (reason) => finishStroke(runtime, op, reason), rollback: (reason) => rollbackStroke(runtime, reason) });
+}
+
+/** Finishes the stroke and commits its immutable tiles before notifying the rest of the runtime. */
+async function finishStroke(runtime: RuntimeState, op: EditTransaction, reason: EditInterrupt) {
+  const { document, failure } = runtime;
+  const strokeState = runtime.stroke;
+  stopIdle(runtime);
+  if (!strokeState.strokeSession || !runtime.frame.renderer) {
+    return;
+  }
+  try {
+    // Readback can fail before commit. Discard that preview and release the strokeSession too,
+    // otherwise every later begin/save retries the same rejected stroke.
+    const changes = await strokeState.strokeSession.finish();
+    document.commit(changes);
+    try {
+      document.persist(requireStore(runtime).capture);
+    } finally {
+      if (changes.length) {
+        op.complete('committed', [...new Set(changes.map(({ layerId }) => layerId))], reason);
+      } else {
+        op.skip();
+      }
+    }
+    await runtime.frame.renderer.prepareOverview(document.layers);
+  } catch (error) {
+    const cancellation = await attempt(() => strokeState.strokeSession?.cancel());
+    if (!cancellation.ok) {
+      failure(cancellation.error);
+    }
+    runtime.frame.renderer.reset();
+    publishCommit(runtime);
+    throw error;
+  } finally {
+    strokeState.strokeSession = undefined;
+    releaseContact(runtime);
+  }
+  publishCommit(runtime);
+}
+
+/** Releases the pinned session. Only an ordinary cancellation wakes saves and the renderer. */
+function rollbackStroke(runtime: RuntimeState, reason: EditInterrupt) {
+  const strokeState = runtime.stroke;
+  stopIdle(runtime);
+  const abandoned = strokeState.strokeSession;
+  strokeState.strokeSession = undefined;
+  try {
+    abandoned?.cancel();
+  } finally {
+    if (reason !== 'replace-stroke') {
+      releaseContact(runtime);
+    }
+  }
+  if (reason === 'stroke-failed') {
+    runtime.frame.renderer?.reset();
+    publishCommit(runtime);
+    return;
   }
 
-  /**
-   * Discards the current stroke's pixels and paints `samples` with a new session of the same engine and context,
-   * bypassing smoothing; see the `replace-stroke` command. The prediction shown ahead of the old stroke goes with it.
-   * Nothing is presented in between, so the old stroke does not flash away.
-   */
-  async function replaceStroke(contact: NonNullable<typeof strokeContact>, samples: Parameters<BrushSession['add']>[0], op: EditTransaction) {
-    prediction = [];
-    strokeReplaced = true;
-    replacing = true;
-    try {
-      strokeSession = contact.replace(createReplacementProcessor());
-      activateStroke(op);
-      const verification = hooks?.onPlan?.(contact.plan, op);
-      if (verification) {
-        await verification;
-      }
-      await addSamples(samples);
-    } finally {
-      replacing = false;
+  if (reason === 'gpu-loss' || reason === 'terminate' || reason === 'replace-stroke') {
+    return;
+  }
+
+  if (!runtime.save.saved) {
+    scheduleSave(runtime);
+  }
+  scheduleDraw(runtime);
+}
+
+function releaseContact(runtime: RuntimeState) {
+  const strokeState = runtime.stroke;
+  const contact = strokeState.strokeContact;
+  strokeState.strokeContact = undefined;
+  contact?.release();
+}
+
+export async function setLiveTail(runtime: RuntimeState, command: Command<'live-tail'>) {
+  const { transactions } = runtime;
+  const strokeState = runtime.stroke;
+  strokeState.liveTail = command.enabled;
+  try {
+    strokeState.strokeSession?.preview(strokeState.liveTail);
+  } catch (error) {
+    await transactions.interrupt('stroke-failed');
+    throw error;
+  }
+  scheduleDraw(runtime);
+}
+
+export async function brushResources(runtime: RuntimeState, command: Command<'brush-resources'>) {
+  const { post } = runtime;
+  const resources = runtime.resources;
+  const result = await attempt(() => {
+    const evicted = command.action === 'put' ? resources.put(command.resource) : [];
+    if (command.action === 'delete') {
+      resources.delete(command.id);
     }
+    return { evicted, stats: resources.stats() };
+  });
+  post({
+    type: 'brush-resources',
+    requestId: command.requestId,
+    result: result.ok ? result : { ok: false, error: result.error.message }
+  });
+}
+
+export async function brushCommand(runtime: RuntimeState, command: Command<'brush-command'>) {
+  const { document, modules, post, transactions } = runtime;
+  const resources = runtime.resources;
+  const result = await attempt(() => transactions.run('edit', async (op) => {
+    const { renderer, lost } = runtime.frame;
+    if (!renderer || lost) {
+      throw new Error('The drawing engine is not ready.');
+    }
+    await transactions.interrupt('brush-command');
+    const id = command.brush.engine?.id ?? modules.selectEngine(command.brush);
+    const engine = Object.hasOwn(modules.engines, id) ? modules.engines[id] : undefined;
+    if (!engine?.command) {
+      throw new Error(`Brush engine "${id}" does not support commands.`);
+    }
+    const layer = paintTarget(document);
+    const scope = resources.open();
+    try {
+      await engine.command({
+        resources: scope,
+        renderer: brushStrokeRenderer(renderer),
+        brush: command.brush,
+        settings: command.brush.engine?.settings,
+        layer,
+        layers: document.layers,
+        command: command.command
+      });
+    } finally {
+      scope.release();
+    }
+    op.skip();
+  }, command.requestId));
+  post({
+    type: 'brush-command',
+    requestId: command.requestId,
+    result: result.ok ? result : { ok: false, error: result.error.message }
+  });
+}
+
+export function stopIdle(runtime: RuntimeState) {
+  const strokeState = runtime.stroke;
+  const idleClock = runtime.middleware?.stroke?.idle ?? runtime.clock;
+  strokeState.idleGeneration++;
+  idleClock.clearTimeout(strokeState.idleTimer);
+  strokeState.idleTimer = undefined;
+}
+
+/**
+ * What a stroke beginning now paints, pinned for the whole stroke: the active raster layer's pixels with `brush` as
+ * it is, or the active mask's plane (`maskPlane`) with `brush` painting the `mask-paint` goal, Reveal or Hide (see
+ * `maskStrokeBrush`). Undefined when the target does not show or nothing can be painted; throws, changing nothing,
+ * for a tool that cannot paint a mask (`maskStrokeRefusal`).
+ */
+function strokeTarget(runtime: RuntimeState, brush: Brush, modifiers: Extract<PaintRuntimeCommand, { type: 'begin' }>['modifiers']) {
+  const { document, modules } = runtime;
+  const target = document.activeTarget;
+  if (target.type === 'pixels') {
+    const layer = document.activeLayer;
+    return layer?.visible ? { layer: layer as Layer, brush, target: { type: 'pixels' as const, id: layer.id } } : undefined;
+  }
+
+  const mask = document.activeMask;
+  if (target.type !== 'mask' || !mask || !nodeShows(document.nodes, document.activeId)) {
+    return undefined;
+  }
+  const refusal = maskStrokeRefusal(brush, modifiers, modules.selectEngine(brush));
+  if (refusal) {
+    throw new Error(refusal);
+  }
+  return { layer: maskPlane(mask) as Layer, brush: maskStrokeBrush(brush, mask, runtime.view.maskPaint === 'reveal' ? 255 : 0), target };
+}
+
+async function addSamples(runtime: RuntimeState, samples: Parameters<BrushSession['add']>[0]) {
+  const { clock, transactions } = runtime;
+  const strokeState = runtime.stroke;
+  stopIdle(runtime);
+  try {
+    // Backpressure can merge many pointer packets. Present progress between
+    // bounded chunks instead of hiding the whole stroke until that backlog ends.
+    strokeState.presentedAt = clock.now();
+    for (let offset = 0; offset < samples.length; offset += 16) {
+      strokeState.oldestInputTime ??= samples[offset]?.time;
+      await strokeState.strokeSession?.add(samples.slice(offset, offset + 16));
+      strokeState.processedInputTime = samples[Math.min(samples.length, offset + 16) - 1]?.time;
+      if (!strokeState.replacing && offset + 16 < samples.length && wantsProgress(runtime)) {
+        strokeState.strokeSession?.preview(strokeState.liveTail);
+        await draw(runtime);
+        strokeState.presentedAt = clock.now();
+      }
+    }
+    strokeState.strokeSession?.preview(strokeState.liveTail);
+    scheduleIdle(runtime);
+  } catch (error) {
+    await transactions.interrupt('stroke-failed');
+    throw error;
+  }
+}
+
+function wantsProgress(runtime: RuntimeState) {
+  const { clock } = runtime;
+  const strokeState = runtime.stroke;
+  const hooks = runtime.middleware?.stroke;
+  const due = clock.now() - strokeState.presentedAt >= progressFrameInterval;
+  return hooks?.drawProgress?.(due) ?? due;
+}
+
+/** At most one idle operation is queued. Input/end invalidates even a timer already waiting in the GPU queue. */
+function scheduleIdle(runtime: RuntimeState, previousTime = runtime.clock.now()) {
+  const { enqueue, lifetime } = runtime;
+  const strokeState = runtime.stroke;
+  const idleClock = runtime.middleware?.stroke?.idle ?? runtime.clock;
+  const session = strokeState.strokeSession;
+  if (!session?.idle || strokeState.strokeReplaced || !lifetime.active || runtime.frame.lost) {
+    return;
+  }
+  const generation = strokeState.idleGeneration;
+  strokeState.idleTimer = idleClock.setTimeout(() => {
+    strokeState.idleTimer = undefined;
+    enqueue({ kind: 'stroke-idle', generation, previousTime });
+  }, 16);
+}
+
+/** Applies one idle update to the contact that scheduled it. */
+export async function idleStroke(runtime: RuntimeState, generation: number, previousTime: number) {
+  const { clock, frame, middleware, stroke, transactions } = runtime;
+  const session = stroke.strokeSession;
+  if (!session?.idle || generation !== stroke.idleGeneration || frame.lost) {
+    return;
+  }
+
+  const now = clock.now();
+  try {
+    const elapsed = now - previousTime;
+    if (!(await session.idle(middleware?.stroke?.idle?.elapsed(elapsed) ?? elapsed))) {
+      return;
+    }
+
+    if (generation !== stroke.idleGeneration || stroke.strokeSession !== session || frame.lost) {
+      return;
+    }
+
+    session.preview(stroke.liveTail);
+    await draw(runtime);
+    scheduleIdle(runtime, now);
+  } catch (error) {
+    await transactions.interrupt('stroke-failed');
+    throw error;
+  }
+}
+
+/**
+ * Discards the current stroke's pixels and paints `samples` with a new session of the same engine and context,
+ * bypassing smoothing; see the `replace-stroke` command. The prediction shown ahead of the old stroke goes with it.
+ * Nothing is presented in between, so the old stroke does not flash away.
+ */
+async function replaceStroke(runtime: RuntimeState, contact: NonNullable<StrokeState['strokeContact']>, samples: Parameters<BrushSession['add']>[0], op: EditTransaction) {
+  const strokeState = runtime.stroke;
+  const hooks = runtime.middleware?.stroke;
+  strokeState.prediction = [];
+  strokeState.strokeReplaced = true;
+  strokeState.replacing = true;
+  try {
+    strokeState.strokeSession = contact.replace(createReplacementProcessor());
+    activateStroke(runtime, op);
+    const verification = hooks?.onPlan?.(contact.plan, op);
+    if (verification) {
+      await verification;
+    }
+    await addSamples(runtime, samples);
+  } finally {
+    strokeState.replacing = false;
   }
 }
 

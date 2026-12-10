@@ -2,8 +2,9 @@ import type { PaintDocument, PaintModules } from '../composition/contracts';
 import type { PaintEvent, PaintRuntimeCommand } from '../protocol';
 import { errorMessage, type GpuError } from '@app-game/solid-gpu/errors';
 import type { createEditTransactions } from './transactions';
+import type { PhaseWork } from './phaseWork';
 
-/** Shared document, transport and queue for one runtime. Services own their mutable state. */
+/** Host dependencies shared by the phase handlers of one kernel. */
 export type RuntimeContext = {
   document: PaintDocument;
   modules: PaintModules;
@@ -12,10 +13,8 @@ export type RuntimeContext = {
   lifetime: Readonly<{ active: boolean }>;
   clock: RuntimeClock;
   /** Allocates IDs for new document planes. */
-  allocateId?: () => string;
-  /** Registers service cleanup before observers and engine resources are released. */
-  onCleanup: (cleanup: () => void) => void;
-  enqueue: (action: () => void | Promise<void>) => void;
+  allocateId: () => string;
+  enqueue: (work: PhaseWork) => void;
   background: (action: () => Promise<unknown>) => Promise<void>;
   failure: ReturnType<typeof createFailureReporter>;
 };

@@ -1,4 +1,5 @@
 import type { EditMilestone, EditReceipt } from '../protocol';
+import type { AdmissionState } from './runtimeState';
 
 type Identity = Pick<EditMilestone, 'generation' | 'opId' | 'kind' | 'revision'> &
   ({ requestId: string; ingressSeq?: never } | { ingressSeq: number; requestId?: never });
@@ -8,10 +9,13 @@ type Outcome = EditMilestone extends infer Event
 type PresentationReason = Extract<EditMilestone, { milestone: 'presentation-skipped' }>['reason'];
 type SaveReason = Extract<EditMilestone, { milestone: 'durability-skipped' }>['reason'];
 
+type FrameMilestones = { epoch: number; operations: Identity[] };
+type SaveMilestones = { savedRevision: number; saveVersion: number; operations: Identity[] };
+
 /** Tracks each operation through its document boundary and independent render and storage work. */
-export function createEditLifecycle({ identity, enabled, detailed = enabled, post }: {
-  identity: () => { generation: number; ingressSeq: number };
-  enabled: () => boolean;
+export function createEditLifecycle({ admission, enabled, detailed = () => enabled, post }: {
+  admission: Readonly<Pick<AdmissionState, 'generation' | 'dispatchSeq'>>;
+  enabled: boolean;
   /** Detailed milestones are only allocated when a diagnostic subscriber is active. */
   detailed?: () => boolean;
   post: (event: EditMilestone) => void;
@@ -24,18 +28,18 @@ export function createEditLifecycle({ identity, enabled, detailed = enabled, pos
   let leaseLost = false;
 
   return {
-    start, frame, noPresentation, setRendererEpoch, captureSave, loseLease, close,
+    start, captureFrame, completeFrame, noPresentation, setRendererEpoch, captureSave, completeSave, loseLease, close,
     get needsPresentation() { return presentation.size !== 0; }
   };
 
   /** Allocates milestone state only for connections that consume it. */
   function start(opId: number, kind: EditReceipt['kind'], requestId?: string) {
     const trackDetails = detailed();
-    if (!enabled() || (!trackDetails && (kind !== 'edit' || requestId === undefined))) {
+    if (!enabled || (!trackDetails && (kind !== 'edit' || requestId === undefined))) {
       return;
     }
 
-    const { generation, ingressSeq } = identity();
+    const { generation, dispatchSeq: ingressSeq } = admission;
     let correlation: { requestId: string } | { ingressSeq: number } =
       requestId === undefined ? { ingressSeq } : { requestId };
     let accepted = false;
@@ -79,7 +83,7 @@ export function createEditLifecycle({ identity, enabled, detailed = enabled, pos
   }
 
   /** Captures all committed operations represented by this primary submission. */
-  function frame(revision: number, epoch: number) {
+  function captureFrame(revision: number, epoch: number): FrameMilestones | undefined {
     if (presentation.size === 0 || epoch !== rendererEpoch) {
       return;
     }
@@ -95,17 +99,20 @@ export function createEditLifecycle({ identity, enabled, detailed = enabled, pos
       captured.push(op);
     }
 
-    return (reason?: PresentationReason) => {
-      for (const op of captured) {
-        if (inFlight.delete(op)) {
-          if (reason) {
-            skipPresentation(op, reason, epoch);
-          } else {
-            publish(op, { milestone: 'presented', rendererEpoch: epoch });
-          }
+    return { epoch, operations: captured };
+  }
+
+  /** Settles only the operations attached to this renderer submission. */
+  function completeFrame({ epoch, operations }: FrameMilestones, reason?: PresentationReason) {
+    for (const op of operations) {
+      if (inFlight.delete(op)) {
+        if (reason) {
+          skipPresentation(op, reason, epoch);
+        } else {
+          publish(op, { milestone: 'presented', rendererEpoch: epoch });
         }
       }
-    };
+    }
   }
 
   /** Explains why pending operations could not reach the primary view. */
@@ -135,27 +142,35 @@ export function createEditLifecycle({ identity, enabled, detailed = enabled, pos
   }
 
   /** Captures the operations included in a checkpoint before its asynchronous write begins. */
-  function captureSave(savedRevision: number, saveVersion: number) {
+  function captureSave(savedRevision: number, saveVersion: number): SaveMilestones | undefined {
     lastSave = { saveVersion, savedRevision };
     if (!durability.size) {
       return;
     }
 
-    const captured = [...durability].filter((op) => op.revision <= savedRevision);
-    return (reason?: SaveReason) => {
-      for (const op of captured) {
-        if (!durability.has(op)) {
-          continue;
-        }
+    return { savedRevision, saveVersion, operations: [...durability].filter((op) => op.revision <= savedRevision) };
+  }
 
-        if (reason !== 'failed') {
-          durability.delete(op);
-        }
-        publish(op, reason === undefined
-          ? { milestone: 'durable', saveVersion, savedRevision }
-          : { milestone: 'durability-skipped', reason, saveVersion, savedRevision });
+  /** A write certifies its captured revision and version, even after a newer edit. */
+  function completeSave(checkpoint: SaveMilestones | undefined, reason?: SaveReason) {
+    if (!checkpoint) {
+      return;
+    }
+
+    const { savedRevision, saveVersion, operations } = checkpoint;
+    for (const op of operations) {
+      if (!durability.has(op)) {
+        continue;
       }
-    };
+
+      if (reason !== 'failed') {
+        durability.delete(op);
+      }
+
+      publish(op, reason === undefined
+        ? { milestone: 'durable', saveVersion, savedRevision }
+        : { milestone: 'durability-skipped', reason, saveVersion, savedRevision });
+    }
   }
 
   function close() {
