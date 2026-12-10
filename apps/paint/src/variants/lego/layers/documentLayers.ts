@@ -1,8 +1,8 @@
-import type { BlendMode, LayerAction } from '@app-game/paint-core/document';
+import type { LayerAction } from '@app-game/paint-core/document';
 import { editLayerTree, subtreeIds, type LayerPlace } from '@app-game/paint-core/layerTree';
 import type { PaintCommand } from '@app-game/paint-core/protocol';
-import { createMemo, createSignal } from 'solid-js';
-import { layerBlendSchema } from '../../../features/properties';
+import { createMemo, createSignal, getOwner, runWithOwner } from 'solid-js';
+import { path } from '../../../features/properties';
 import type { LegoServices } from '../LegoServices';
 import {
   findNode,
@@ -14,10 +14,11 @@ import {
 } from './layersModel';
 
 /**
- * The drawing's own layers as a `LayersModel`, over `layers` (`LegoServices['layers']`). Every edit is one
+ * The drawing's own layers as a `LayersModel`, over `layers` (`LegoServices['document']`). Every edit is one
  * `LayerAction` through `send`, so it lands in the document's undo history and the board's Undo takes it back; a
  * change that would leave the drawing as it is sends nothing, so it adds no empty undo step. The editable properties
- * are the registry's `layer[id].*` handles (`layerProperties.layer(id)`), which encode each edit and drop the empty ones.
+ * are the registry's `layer[id].*` handles (`layerProperties.bind(path.layer(id).*)`), which encode each edit and drop
+ * the empty ones.
  *
  * The engine keeps a tree of raster layers and folders. Raster layers have name, visibility, opacity, four blend
  * modes, alpha lock and clipping; folders have name, visibility, opacity and the same blend modes or Pass Through,
@@ -43,8 +44,8 @@ export function createDocumentLayers(options: {
   /** Sends how masks are painted, the red overlay or Reveal and Hide: the part's guarded mask operator dispatch. */
   view: (command: Extract<PaintCommand, { type: 'mask-overlay' | 'mask-paint' }>) => void;
   thumbnails: () => boolean;
-  /** The session's property registry, whose `layer(id)` handles are the layer properties the model edits. */
-  layerProperties: Pick<LegoServices['properties'], 'layer'>;
+  /** The session's property registry, whose `bind(path.layer(id).*)` handles are the layer properties the model edits. */
+  layerProperties: Pick<LegoServices['properties'], 'bind'>;
 }): LayersModel {
   const { layers: document, send, view, layerProperties } = options;
   /** The engine's layer tree in canonical order: every folder right after its children, siblings bottom first. */
@@ -147,63 +148,7 @@ export function createDocumentLayers(options: {
     activeLayer: () => findNode(tree(), activeId()),
     totalCount: () => engineNodes().length,
     select,
-    properties(id) {
-      /** The handles bound now: edits keep them, since a command judges the owners' current state, not a memo. */
-      const handles = layerProperties.layer(id);
-      /**
-       * The registry's handles for the layer as it is now. A read resolves them again, tracked, because the session's
-       * handles are released while the layer is deleted and a new set serves it once an undo brings it back; a read
-       * through `handles` would keep a released memo and its last value.
-       */
-      const live = () => layerProperties.layer(id);
-      const commit = (command: { params: LayerAction } | undefined) => command && send(command.params);
-      const field = <Value extends string | boolean>(
-        handle: { command: (value: Value) => { params: LayerAction } | undefined },
-        read: () => Value
-      ): LayerField<Value> => ({ read, set: (value) => commit(handle.command(value)) });
-
-      return {
-        get name() {
-          return field(handles.name, () => live().name.read());
-        },
-        get visible() {
-          return field(handles.visible, () => live().visible.read());
-        },
-        get opacity() {
-          const { opacity } = handles;
-          return {
-            read: () => Math.round(live().opacity.read() * 100),
-            set(percent: number) {
-              // The slider works in whole percents, so a value that rounds to what it shows is no change, however
-              // fine the stored fraction is; the property itself keeps exact values.
-              const whole = Math.max(0, Math.min(100, Math.round(percent)));
-              const node = document.state().nodes.find((candidate) => candidate.id === id);
-              if (node && whole !== Math.round(node.opacity * 100)) {
-                commit(opacity.command(whole / 100));
-              }
-            }
-          };
-        },
-        get blend() {
-          const { blend } = handles;
-          return {
-            read: () => live().blend.read(),
-            set: (mode: string) => {
-              const accepted = layerBlendSchema.safeParse(mode);
-              if (accepted.success) {
-                commit(blend.command(accepted.data));
-              }
-            }
-          };
-        },
-        get alphaLock() {
-          return field(handles.alphaLock, () => live().alphaLock.read());
-        },
-        get clipping() {
-          return field(handles.clipping, () => live().clipping.read());
-        }
-      };
-    },
+    properties: (id) => bindLayerProperties(layerProperties, id, send),
     addLayer: () => send({ type: 'add', place: newPlace() }),
     duplicate: (id) => send({ type: 'duplicate', id }),
     canDelete: (id) => leavesLayer([id]),
@@ -476,11 +421,61 @@ function canMergeDown(nodes: readonly DocumentNode[], id: string, shows: (id: st
   );
 }
 
-const documentBlendModes = { normal: true, multiply: true, screen: true, overlay: true } satisfies Record<
-  BlendMode,
-  true
->;
+type LayerPropertyPath = ReturnType<typeof path.layer>[keyof ReturnType<typeof path.layer>];
 
-function isDocumentBlend(mode: string): mode is BlendMode {
-  return Object.hasOwn(documentBlendModes, mode);
+/** Lazily binds `layer[id].*` fields under the caller's Solid owner so views only allocate fields they read. */
+function bindLayerProperties(
+  properties: Pick<LegoServices['properties'], 'bind'>,
+  id: string,
+  send: (action: LayerAction) => void
+): ReturnType<LayersModel['properties']> {
+  const owner = getOwner();
+  const fields = {} as Record<string, LayerField<unknown>>;
+  for (const [key, propertyPath] of Object.entries(path.layer(id))) {
+    let cached: LayerField<unknown> | undefined;
+    Object.defineProperty(fields, key, {
+      enumerable: true,
+      get: () => (cached ??= runWithOwner(owner, () => bindLayerField(properties, propertyPath, send)))
+    });
+  }
+
+  return fields as ReturnType<LayersModel['properties']>;
+}
+
+/**
+ * Binds one `layer[id].*` property to `LayerField`: validates writes with the property's schema, converts percentage
+ * fields between canonical [0, 1] and whole percents [0, 100] (dropping writes that round to the displayed percent),
+ * and dispatches non-empty updates through `send`.
+ */
+function bindLayerField(
+  properties: Pick<LegoServices['properties'], 'bind'>,
+  propertyPath: LayerPropertyPath,
+  send: (action: LayerAction) => void
+): LayerField<unknown> {
+  const bound = properties.bind(propertyPath);
+  const percent = bound.ui()?.format === 'percent';
+  return {
+    read: () => (percent ? Math.round(bound.display.toDisplay(bound.read() as number)) : bound.read()),
+    set(value) {
+      let canonical: unknown;
+      if (percent) {
+        const whole = Math.max(0, Math.min(100, Math.round(value as number)));
+        if (!bound.available() || whole === Math.round(bound.display.toDisplay(bound.read() as number))) {
+          return;
+        }
+
+        canonical = bound.display.fromDisplay(whole);
+      } else {
+        canonical = bound.schema.safeParse(value).data;
+        if (canonical === undefined) {
+          return;
+        }
+      }
+
+      const command = bound.command(canonical as never);
+      if (command) {
+        send(command.params);
+      }
+    }
+  };
 }
