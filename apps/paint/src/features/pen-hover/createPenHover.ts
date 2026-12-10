@@ -1,5 +1,4 @@
 import { createEventListener } from '@solid-primitives/event-listener';
-import { getObserver } from 'solid-js';
 import { createTransactionalStore } from '../../shared/createTransactionalStore';
 import { settingsKeys, settingsStore, textSetting } from '../../shared/settings/settingsStore';
 
@@ -104,9 +103,9 @@ export function createPenHover(
 
   return {
     /** Whether the pen hovers: `undefined` while unknown; see {@link createPenHover}. */
-    hovers: () => (getObserver() ? store.state.hovers : store.peek((s) => s.hovers)),
+    hovers: () => store.read((s) => s.hovers),
     /** Touches in a row without hover after the pen hovered in this page; see {@link createPenHover}. */
-    lostContacts: () => (getObserver() ? store.state.lostContacts : store.peek((s) => s.lostContacts))
+    lostContacts: () => store.read((s) => s.lostContacts)
   };
 }
 

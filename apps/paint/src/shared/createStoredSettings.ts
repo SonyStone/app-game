@@ -1,4 +1,3 @@
-import { getObserver } from 'solid-js';
 import { createTransactionalStore } from './createTransactionalStore';
 import { settingsStore, type Setting } from './settings/settingsStore';
 
@@ -12,7 +11,7 @@ export function createStoredSettings<T extends object>(entry: Setting<T>, normal
   /** Reactive accessor for the stored value; updates on Solid's next flush. */
   const settings = () => store.state.value;
   /** Reads the latest staged value immediately outside tracking scopes, and subscribes inside tracking scopes. */
-  const current = () => (getObserver() ? store.state.value : store.peek((s) => s.value));
+  const current = () => store.read((s) => s.value);
 
   const update = (patch: Partial<T>) => {
     const next = store.transact((draft) => {

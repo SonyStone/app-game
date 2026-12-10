@@ -1,4 +1,4 @@
-import { createStore, snapshot, untrack, type Store, type StoreOptions } from 'solid-js';
+import { createStore, getObserver, snapshot, untrack, type Store, type StoreOptions } from 'solid-js';
 
 /**
  * A Solid store with synchronous same-turn transactions and untracked peeks.
@@ -32,7 +32,11 @@ export function createTransactionalStore<T extends object>(
     return untrack(() => fn(snapshot(state)));
   }
 
-  return { state, transact, peek };
+  function read<R>(fn: (current: Readonly<T>) => R): R {
+    return getObserver() ? fn(state) : peek(fn);
+  }
+
+  return { state, transact, peek, read };
 }
 
 /** Return shape of {@link createTransactionalStore}. */
@@ -41,14 +45,21 @@ export type TransactionalStore<T extends object> = {
   readonly state: Store<T>;
   /**
    * Mutates the store through a writable Solid draft and returns `fn`'s value without replacing the store root. Reads
-   * on `draft` see all writes staged earlier in the same turn. Never forces `flush()`.
+   * on `draft` see all writes staged earlier in the same turn. Never forces `flush()`. Return primitives or plain values
+   * the caller owns: returning `draft.x` of a non-shallow store hands out a writable draft proxy.
    */
   transact: <R>(fn: (draft: T) => R) => R;
   /**
    * Reads a snapshot of the latest staged state without subscribing or flushing, including writes to keys never read
-   * in a tracking scope.
+   * in a tracking scope. Costs O(store size) per call because it snapshots the whole store; keep stores read from
+   * pointer paths small.
    */
   peek: <R>(fn: (current: Readonly<T>) => R) => R;
+  /**
+   * Reads through `state` inside a tracking scope (subscribing; the committed value) and through {@link peek}
+   * elsewhere (untracked; the latest staged value), so one accessor serves both JSX and same-turn command code.
+   */
+  read: <R>(fn: (current: Readonly<T>) => R) => R;
 };
 
 /** Clones `initial` so draft writes never mutate a shared default object owned by the caller. */

@@ -1,5 +1,5 @@
 import { createEventListener } from '@solid-primitives/event-listener';
-import { getObserver, type Accessor } from 'solid-js';
+import type { Accessor } from 'solid-js';
 import { createTransactionalStore } from '../../shared/createTransactionalStore';
 import { settingsKeys, settingsStore, textSetting } from '../../shared/settings/settingsStore';
 
@@ -32,7 +32,7 @@ export function createFreshTab(options: {
     moving: false
   });
   const read = <K extends keyof typeof store.state>(key: K) =>
-    getObserver() ? store.state[key] : store.peek((s) => s[key]);
+    store.read((s) => s[key]);
   const lost = () => options.lostContacts() >= lostContactsToMove;
 
   // In the bubbling phase, after the canvas ended the stroke of this lift.

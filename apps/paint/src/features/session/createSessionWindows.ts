@@ -1,4 +1,3 @@
-import { getObserver } from 'solid-js';
 import { createTransactionalStore } from '../../shared/createTransactionalStore';
 import { jsonSetting, settingsKeys, settingsStore } from '../../shared/settings/settingsStore';
 
@@ -11,10 +10,9 @@ export function createSessionWindows() {
   const store = createTransactionalStore(settingsStore.read(entry));
 
   return {
-    isOpen: (id: SessionWindowId) => (getObserver() ? store.state[id]?.open : store.peek((s) => s[id]?.open)) ?? false,
+    isOpen: (id: SessionWindowId) => store.read((s) => s[id]?.open) ?? false,
     /** The window's top-left corner, or its default place until it was moved. */
-    position: (id: SessionWindowId) =>
-      (getObserver() ? store.state[id]?.position : store.peek((s) => s[id]?.position)) ?? defaultPosition(id),
+    position: (id: SessionWindowId) => store.read((s) => s[id]?.position) ?? defaultPosition(id),
     open: (id: SessionWindowId) => update(id, { open: true }),
     close: (id: SessionWindowId) => update(id, { open: false }),
     toggle(id: SessionWindowId) {
@@ -30,7 +28,7 @@ export function createSessionWindows() {
     },
     /** Moves the window; `done` once a drag ends, which remembers the place. */
     move(id: SessionWindowId, position: { x: number; y: number }, done: boolean) {
-      update(id, { position }, done);
+      update(id, { position: { x: position.x, y: position.y } }, done);
     }
   };
 
