@@ -115,10 +115,16 @@ export function documentControls(engine: PaintEngine, features: ReturnType<typeo
   };
 }
 
-/** Keeps checkpoint contents in the session. Operators and studio controls share their opaque IDs. */
+/**
+ * Keeps checkpoint contents in the session. Operators and studio controls share their opaque IDs. A checkpoint lives
+ * until the owner that captured it is disposed (the brush studio's), until a capture under another brush selection
+ * clears the rest, or, captured without an owner (as `brush.captureSettingsCheckpoint` from MCP), until
+ * `ownerlessLimit` newer ownerless captures replace it.
+ */
 export function createBrushCheckpoints(editor: BrushSettingsEditor, selection: ReturnType<typeof createBrushTools>['currentSelection']) {
   type Checkpoint = ReturnType<BrushSettingsEditor['checkpoint']>;
   const checkpoints = new Map<string, Checkpoint>();
+  const ownerless: string[] = [];
   let generation: number | undefined;
 
   return {
@@ -126,6 +132,7 @@ export function createBrushCheckpoints(editor: BrushSettingsEditor, selection: R
       const checkpoint = editor.checkpoint();
       if (checkpoint.selection.generation !== generation) {
         checkpoints.clear();
+        ownerless.length = 0;
         generation = checkpoint.selection.generation;
       }
 
@@ -133,6 +140,8 @@ export function createBrushCheckpoints(editor: BrushSettingsEditor, selection: R
       checkpoints.set(id, checkpoint);
       if (getOwner()) {
         onCleanup(() => checkpoints.delete(id));
+      } else if (ownerless.push(id) > ownerlessLimit) {
+        checkpoints.delete(ownerless.shift()!);
       }
 
       return id;
@@ -160,6 +169,9 @@ export function createBrushCheckpoints(editor: BrushSettingsEditor, selection: R
       : undefined;
   }
 }
+
+/** How many checkpoints captured without an owner stay revertible at once; see `createBrushCheckpoints`. */
+const ownerlessLimit = 16;
 
 /** Adapts dispatcher outcomes to the studio's edit, Cancel and Save As controls. */
 export function brushStudioControls(editor: BrushSettingsEditor, checkpoints: ReturnType<typeof createBrushCheckpoints>, operators: Dispatcher) {
