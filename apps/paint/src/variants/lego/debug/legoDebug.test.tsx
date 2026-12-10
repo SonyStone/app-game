@@ -358,6 +358,14 @@ describe('getUiState snapshot after real interactions', () => {
       });
     }
     expect(await invoke('board', 'openPanel')).toMatchObject({ ok: true, state: { selection: { openPanelOwner: null } } });
+
+    const outer = document.querySelector<HTMLElement>('[data-part="outer"]')!;
+    const rect = api.getUiState().parts.find(({ id }) => id === 'outer')!.rect!;
+    sendPointer(outer, 'pointerdown', rect.left + 5, rect.top + 5);
+    sendPointer(window, 'pointermove', rect.left + 300, rect.top + 300);
+    expect(await invoke('board', 'openPanel', 'outer')).toMatchObject(refused);
+    expect(api.getUiState().selection.openPanelOwner).toBeNull();
+    sendPointer(window, 'pointercancel', rect.left + 300, rect.top + 300);
   });
 
   it('tracks real user interactions: swatch folder visibility, file menu, catalog, edit mode, selection, and focus', () => {

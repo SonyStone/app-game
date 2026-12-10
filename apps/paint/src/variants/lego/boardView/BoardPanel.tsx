@@ -214,7 +214,7 @@ export function BoardPanel(props: {
                 get actions() {
                   const current = part();
                   const definition = partDefinition(current.kind);
-                  if (current[partData]?.invalid) {
+                  if (current[partData]?.invalid || isLifted()) {
                     return {};
                   }
 
