@@ -23,6 +23,10 @@ type OperatorMetadata = ModalOperation & Pick<AnyOperator, 'gremlin'> & {
   readonly category: string;
   readonly description?: string;
   readonly params: Record<string, unknown>;
+  /** Whether the caller may omit params entirely. */
+  readonly paramsOptional: boolean;
+  /** True when the operation requires a value the JSON bridge cannot carry. */
+  readonly hostOnly?: boolean;
   readonly scope: OperationScope;
 };
 
@@ -152,11 +156,15 @@ export function createOperatorDispatcher<Context>(
       return registry.has(id);
     },
     /**
-     * Registers host-scoped operators into the underlying registry.
+     * Registers host-scoped operators that capture their own dependencies without receiving the editor context.
      * Automatically removed when the caller's Solid owner disposes.
      */
-    register(operators: readonly AnyOperator<Context>[]): () => void {
-      return registry.register(operators);
+    register(operators: readonly AnyOperator<undefined>[]): () => void {
+      return registry.register(operators.map(({ when, run, ...operator }) => ({
+        ...operator,
+        when: when && ((_ctx, params) => when(undefined, params)),
+        run: (_ctx, params, requestId) => run(undefined, params, requestId)
+      })));
     },
     /**
      * Subscribes `listener` to every dispatch outcome. Automatically unsubscribes on caller owner disposal.
@@ -267,6 +275,7 @@ export type OperatorDispatcher<Context = unknown> = ReturnType<typeof createOper
 type CompiledOperator<Context> = AnyOperator<Context> & {
   readonly category: string;
   readonly paramsSchema: Record<string, unknown>;
+  readonly paramsOptional: boolean;
 };
 
 function compileInitial<Context>(initial: readonly AnyOperator<Context>[]) {
@@ -286,7 +295,8 @@ function compileOperator<Context>(definition: AnyOperator<Context>): CompiledOpe
   return {
     ...definition,
     category: definition.category ?? defaultCategory(definition.id),
-    paramsSchema: describeParams(definition.params)
+    paramsSchema: describeParams(definition.params),
+    paramsOptional: definition.params.safeParse(undefined).success
   };
 }
 
@@ -299,6 +309,8 @@ function describeCompiledOperator<Context>(operator: CompiledOperator<Context>):
     scope: operator.scope,
     modal: operator.modal,
     params: operator.paramsSchema,
+    paramsOptional: operator.paramsOptional,
+    ...(operator.hostOnly ? { hostOnly: true } : {}),
     ...(operator.gremlin === undefined ? {} : { gremlin: operator.gremlin })
   };
 }
@@ -310,10 +322,19 @@ function defaultCategory(id: string): string {
 
 function describeParams(schema: z.ZodType): Record<string, unknown> {
   if (schema === noOperationParams) {
-    return { not: {}, description: 'This operation takes no parameters. Omit params.' };
+    return { type: 'object', properties: {}, additionalProperties: false };
   }
 
-  const json = z.toJSONSchema(schema, { unrepresentable: 'any' }) as Record<string, unknown>;
+  const json = z.toJSONSchema(schema, {
+    io: 'input',
+    unrepresentable: 'any',
+    override({ zodSchema, jsonSchema }) {
+      // A mixed schema such as file.import still accepts its text branch.
+      if (zodSchema._zod.def.type === 'custom') {
+        jsonSchema.not = {};
+      }
+    }
+  });
   const { $schema: _ignored, ...rest } = json;
   return rest;
 }
@@ -323,7 +344,7 @@ function validateParams(
   params: unknown
 ): { ok: true; value: unknown } | { ok: false; message: string } {
   if (operator.params === noOperationParams) {
-    if (params !== undefined) {
+    if (params !== undefined && !emptyParams.safeParse(params).success) {
       return { ok: false, message: `Operator "${operator.id}" does not accept parameters.` };
     }
 
@@ -339,3 +360,5 @@ function validateParams(
 
   return { ok: true, value: parsed.data };
 }
+
+const emptyParams = z.strictObject({});

@@ -383,19 +383,19 @@ test('failed operator outcomes are tool errors and huge pixel rects are rejected
     async invoke(method, args, timeoutMs) {
       seen.push({ method, args, timeoutMs });
       if (method === 'dispatch' && args[0] === 'missing.op') {
-        return { status: 'unknown-operator', id: 'missing.op' };
+        return { status: 'refused', code: 'unknown-operator', reason: 'Unknown operator', requestId: 'unknown' };
       }
 
       if (method === 'dispatch' && args[0] === 'file.import') {
-        return { status: 'failed', id: 'file.import', message: 'Corrupt drawing' };
+        return { status: 'rolled-back', reason: 'Corrupt drawing', requestId: 'import' };
       }
 
-      if (method === 'dispatch' && args[0] === 'history.redo') {
-        return { status: 'ok' };
+      if (method === 'dispatch' && args[0] === 'transform.cancel') {
+        return { status: 'rolled-back', reason: 'Transform canceled.', canceledModal: true, requestId: 'cancel' };
       }
 
       if (method === 'dispatch') {
-        return { status: 'disabled', id: args[0], message: 'Nothing to undo.' };
+        return { status: 'refused', code: 'disabled', reason: 'Nothing to undo.', requestId: 'disabled' };
       }
 
       return { ok: true };
@@ -408,7 +408,7 @@ test('failed operator outcomes are tool errors and huge pixel rects are rejected
     params: { name: 'paint_dispatch', arguments: { id: 'missing.op' } }
   });
   assert.equal(unknown.result.isError, true);
-  assert.deepEqual(JSON.parse(unknown.result.content[0].text), { status: 'unknown-operator', id: 'missing.op' });
+  assert.deepEqual(JSON.parse(unknown.result.content[0].text), { status: 'refused', code: 'unknown-operator', reason: 'Unknown operator', requestId: 'unknown' });
 
   const failed = await session.handle({
     jsonrpc: '2.0', id: 3, method: 'tools/call',
@@ -416,7 +416,7 @@ test('failed operator outcomes are tool errors and huge pixel rects are rejected
   });
   assert.equal(failed.result.isError, true);
   assert.deepEqual(JSON.parse(failed.result.content[0].text), {
-    status: 'failed', id: 'file.import', message: 'Corrupt drawing'
+    status: 'rolled-back', reason: 'Corrupt drawing', requestId: 'import'
   });
 
   const disabled = await session.handle({
@@ -424,14 +424,16 @@ test('failed operator outcomes are tool errors and huge pixel rects are rejected
     params: { name: 'paint_dispatch', arguments: { id: 'history.undo' } }
   });
   assert.equal(disabled.result.isError, true);
-  assert.match(JSON.parse(disabled.result.content[0].text).message, /undo/);
+  assert.match(JSON.parse(disabled.result.content[0].text).reason, /undo/);
 
   const ok = await session.handle({
     jsonrpc: '2.0', id: 5, method: 'tools/call',
-    params: { name: 'paint_dispatch', arguments: { id: 'history.redo' } }
+    params: { name: 'paint_dispatch', arguments: { id: 'transform.cancel' } }
   });
   assert.equal(ok.result.isError, undefined);
-  assert.deepEqual(JSON.parse(ok.result.content[0].text), { status: 'ok' });
+  assert.deepEqual(JSON.parse(ok.result.content[0].text), {
+    status: 'rolled-back', reason: 'Transform canceled.', canceledModal: true, requestId: 'cancel'
+  });
 
   const tooSlow = await session.handle({
     jsonrpc: '2.0', id: 6, method: 'tools/call',

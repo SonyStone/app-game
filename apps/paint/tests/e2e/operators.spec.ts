@@ -104,7 +104,7 @@ test('Ctrl+Z cancels the first stroke while undo history is empty', async ({ pai
   expect(await page.evaluate(() => window.__paintDebug!.getDocumentHash())).toBe(baseline);
 });
 
-test('debug import reports a corrupt drawing as failed', async ({ paint }) => {
+test('a corrupt drawing rolls back and shows the import error', async ({ paint }) => {
   const { page } = paint;
   await paint.goto();
   const baseline = await page.evaluate(() => window.__paintDebug!.getDocumentHash());
@@ -112,10 +112,14 @@ test('debug import reports a corrupt drawing as failed', async ({ paint }) => {
     window.__paintDebug!.dispatch('file.import', { file: new Blob(['corrupt drawing']) })
   );
   expect(outcome).toMatchObject({ status: 'rolled-back', reason: expect.any(String), requestId: expect.any(String) });
+  if (outcome.status !== 'rolled-back') {
+    throw new Error('Expected a rolled-back import.');
+  }
+
+  await expect(page.getByRole('alert')).toContainText(outcome.reason);
   await paint.waitSettled();
   expect(await page.evaluate(() => window.__paintDebug!.getDocumentHash())).toBe(baseline);
 });
-
 
 test('settles queued opacity writes against the captured layer and reports a rejected mutation', async ({ paint }) => {
   const { page } = paint;
@@ -173,7 +177,7 @@ test('settles queued opacity writes against the captured layer and reports a rej
   });
   expect(updates.deletion).toMatchObject({ status: 'committed' });
   expect(updates.missing).toMatchObject({ status: 'refused', reason: `Layer ${first} does not exist.` });
-  expect(updates.invalid).toMatchObject({ status: 'invalid-params', id: 'layer.action' });
+  expect(updates.invalid).toMatchObject({ status: 'refused', code: 'invalid-params', requestId: expect.any(String) });
   expect(updates.deletedWrite).toMatchObject({ status: 'refused', code: 'missing-target', requestId: expect.any(String) });
   expect(updates.trace).toMatchObject({ id: 'layer.action', source: 'debug', status: 'refused' });
   expect(updates.afterDelete.layers).toMatchObject([{ id: second, opacity: 1 }]);

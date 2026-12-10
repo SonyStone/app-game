@@ -104,7 +104,7 @@ it.each(directories)(
         const imported = await convertAbr(brush);
         const library = createRoot(() => createBrushLibrary({}));
         const bytes = await exportPaintbrush({ ...imported.preset, id: brush.id }, imported.resources);
-        expect(await importPaintbrush(bytes, library)).toEqual([]);
+        expect((await importPaintbrush(bytes, library)).rejected).toEqual([]);
         const restored = library.find(brush.id)!;
         expect(restored.settings).toEqual(imported.preset.settings);
         const document = parseDocument(restored.abrDocument!, brushSchema);

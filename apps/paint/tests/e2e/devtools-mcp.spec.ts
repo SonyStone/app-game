@@ -67,7 +67,7 @@ test('MCP server drives the live editor through the dev bridge', async ({ paint,
 
     const operators = await mcp.call<ReturnType<PaintDebugApi['listOperators']>>('paint_list_operators');
     expect(operators.find(({ id }) => id === 'history.redo')).toMatchObject({
-      modal: 'history', scope: 'document', params: { not: {} }
+      modal: 'history', scope: 'document', paramsOptional: true, params: { type: 'object', additionalProperties: false }
     });
     expect(operators).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'history.undo', enabled: expect.any(Boolean) }),
@@ -131,6 +131,12 @@ test('MCP server drives the live editor through the dev bridge', async ({ paint,
       finalRgba: [expect.any(Number), expect.any(Number), expect.any(Number), expect.any(Number)]
     });
 
+    await mcp.call('paint_dispatch', { id: 'transform.toggle' });
+    expect(await mcp.call('paint_dispatch', { id: 'transform.cancel' })).toMatchObject({
+      status: 'rolled-back', canceledModal: true, requestId: expect.any(String)
+    });
+    expect(await mcp.call<string>('paint_document_hash')).toBe(painted);
+
     expect(await mcp.call('paint_dispatch', { id: 'history.undo' })).toMatchObject({ status: 'committed', requestId: expect.any(String) });
     await mcp.call('paint_wait_settled');
     expect(await mcp.call('paint_document_hash')).toBe(baseline);
@@ -167,6 +173,19 @@ test('MCP lists the introspected operators and round-trips live properties throu
     const { operators: definitions } = JSON.parse(stdout) as { operators: { id: string }[] };
     const operators = await mcp.call<ReturnType<PaintDebugApi['listOperators']>>('paint_list_operators');
     expect(operators.map(({ id }) => id)).toEqual(definitions.map(({ id }) => id));
+    const operator = (id: string) => operators.find((definition) => definition.id === id);
+    expect(operator('layer.add')).toMatchObject({ paramsOptional: true });
+    expect(operator('layer.duplicate')).toMatchObject({ paramsOptional: true });
+    expect(operator('history.undo')).toMatchObject({
+      paramsOptional: true, params: { type: 'object', properties: {}, additionalProperties: false }
+    });
+    expect(operator('tool.choose')).toMatchObject({ paramsOptional: false });
+    expect(operator('tool.choose')?.params).not.toHaveProperty('additionalProperties');
+    expect(operator('file.placeImage')).toMatchObject({
+      hostOnly: true, params: { properties: { file: { not: {} } } }
+    });
+    expect(operator('file.import')).not.toHaveProperty('hostOnly');
+    expect(await mcp.call('paint_dispatch', { id: 'history.undo', params: {} })).toMatchObject({ status: 'noop' });
 
     await mcp.call('paint_dispatch', { id: 'layer.action', params: { type: 'add' } });
     const { activeId: layerId } = await mcp.call<PaintDebugState>('paint_wait_settled');
@@ -179,13 +198,13 @@ test('MCP lists the introspected operators and round-trips live properties throu
     expect(await list({ layerId, keys: ['brush.size', key] })).toEqual([layer.find((entry) => entry.key === key)]);
 
     expect(await mcp.toolResult('paint_set_property', { key, value: -1 })).toMatchObject({
-      isError: true, value: { status: 'invalid-params', id: 'layer.action' }
+      isError: true, value: { status: 'refused', code: 'invalid-params', requestId: expect.any(String) }
     });
     expect(await mcp.toolResult('paint_dispatch', { id: 'tool.choose', params: { tool: 'unknown' } })).toMatchObject({
       isError: true, value: { status: 'refused', code: 'invalid-params', requestId: expect.any(String) }
     });
     expect(await mcp.toolResult('paint_set_property', { key: 'view.zoom', value: 2 })).toMatchObject({
-      isError: true, value: { status: 'disabled', id: 'view.zoom' }
+      isError: true, value: { status: 'refused', code: 'disabled', requestId: expect.any(String) }
     });
     expect(await mcp.call('paint_set_property', { key: 'brush.size', value: 37 })).toMatchObject({ status: 'committed' });
     const write = await mcp.call<{ requestId: string }>('paint_set_property', { key, value: 0.437 });

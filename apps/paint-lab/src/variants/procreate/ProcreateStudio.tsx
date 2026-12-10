@@ -375,10 +375,10 @@ export function ProcreateStudio(props: PaintVariantProps) {
               disabled={!ready() || selection.drawing() || selection.busy()}
               wand={selection.wand()}
               onWand={(patch) => session.operators.dispatch('selection.configureWand', patch)}
-              onInvert={selection.invert}
+              onInvert={() => session.operators.dispatch('selection.invert')}
               onFeather={(radius) => operators.dispatch('selection.feather', { radius })}
               onColorFill={() => operators.dispatch('selection.fill')}
-              onClear={selection.clear}
+              onClear={() => session.operators.dispatch('selection.deselect')}
             />
           </Show>
         </Show>
@@ -547,7 +547,7 @@ export function ProcreateStudio(props: PaintVariantProps) {
           mixing={brush().mixing}
           onMixingChange={(mixing) => session.operators.dispatch('brush.update', { mixing })}
           onUseBrush={(asset) => {
-            mixer.cancelPick();
+            session.operators.dispatch('mixer.cancelPick');
             session.operators.dispatch('color.cancelPicker');
             return presets.useBrush(asset);
           }}

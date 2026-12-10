@@ -20,7 +20,6 @@ import {
   loadPaintbrushFile,
   resolveDocument
 } from '../../features/brush-library';
-import type { PaintSession } from '../../features/session';
 import { createBrushSettingsEditor, createBrushTools } from '../../features/brush';
 import {
   createOperatorDispatcher,
@@ -62,7 +61,7 @@ function open(name: string) {
     const library = createBrushLibrary({ storage, onError });
     const tools = createBrushTools({ library, storage });
     const engine = { putResources: vi.fn(async () => ok(undefined)) };
-    const editor = createBrushSettingsEditor({ tools, brush: tools.brush, library, engine } as unknown as PaintSession);
+    const editor = createBrushSettingsEditor({ tools, brush: tools.brush, library, engine });
     // What the board's parts read and write: the studio's settings as properties over the editor, edited through
     // the session's brush.setSetting operator.
     const owners = { tools, brushSettings: editor } as unknown as PaintOperatorSession;
@@ -133,7 +132,7 @@ it('edits both ribbon nib controls and preserves them in a saved and exported co
   const copy = s.library.find(s.tools.preset())!;
   expect(copy.settings.engine).toEqual(selection);
   const target = open(crypto.randomUUID());
-  expect(await importPaintbrush(await exportPaintbrush(copy, []), target.library)).toEqual([]);
+  expect((await importPaintbrush(await exportPaintbrush(copy, []), target.library)).rejected).toEqual([]);
   expect(target.library.find(copy.id)?.settings.engine).toEqual(selection);
 });
 
@@ -254,7 +253,7 @@ it('saves a round brush with scattering on as a copy that survives reload, expor
 
   const bytes = await exportPaintbrush(saved, (await reopened.library.assets(saved))._unsafeUnwrap());
   const other = open(crypto.randomUUID());
-  expect(await importPaintbrush(bytes, other.library)).toEqual([]);
+  expect((await importPaintbrush(bytes, other.library)).rejected).toEqual([]);
   const imported = other.library.find(copy.id)!;
   expect(imported.settings.engine?.id).toBe('abr');
   const resolved = await resolveDocument(parseDocument(imported.abrDocument!, brushSchema), new Map());
@@ -425,7 +424,7 @@ it('saves a brush with a computed second tip switched on as a copy that survives
 
     const bytes = await exportPaintbrush(saved, (await reopened.library.assets(saved))._unsafeUnwrap());
     const other = open(crypto.randomUUID());
-    expect(await importPaintbrush(bytes, other.library)).toEqual([]);
+    expect((await importPaintbrush(bytes, other.library)).rejected).toEqual([]);
     const imported = other.library.find(copy.id)!;
     expect(imported.settings.engine?.id, id).toBe('abr');
     const resolved = await resolveDocument(
@@ -486,7 +485,7 @@ it('fails a dispatch with the reason a refused upload gives, and tells an overta
   // Two edits in one turn: the first is overtaken by the second, which is the brush.
   const first = s.services.operators.dispatch('brush.setSetting', { id: 'abr-scattering-useScattering', value: true });
   const second = s.services.operators.dispatch('brush.setSetting', { id: 'abr-scattering-scatter', value: 150 });
-  expect(await first).toMatchObject({ status: 'committed', value: 'superseded' });
+  expect(await first).toMatchObject({ status: 'noop', value: 'superseded' });
   expect(await second).toMatchObject({ status: 'committed', value: 'published' });
   flush();
   expect(s.tools.brush().engine?.id).toBe('abr');
@@ -504,7 +503,7 @@ it('reads no brush document until something asks for the view', async () => {
       brush: s.tools.brush,
       library: s.library,
       engine: s.engine
-    } as unknown as PaintSession);
+    });
   });
   flush();
   expect(documentText).not.toHaveBeenCalled();
@@ -548,7 +547,7 @@ it('keeps a size set during an edit’s upload when a later edit overtakes it', 
 
   const scatter = s.services.operators.dispatch('brush.setSetting', { id: 'abr-scattering-scatter', value: 150 });
   release();
-  expect(await enable).toMatchObject({ status: 'committed', value: 'superseded' });
+  expect(await enable).toMatchObject({ status: 'noop', value: 'superseded' });
   expect(await scatter).toMatchObject({ status: 'committed', value: 'published' });
   flush();
   expect(s.tools.brush().engine?.id).toBe('abr');
@@ -571,7 +570,7 @@ it('drops an edit still uploading when its preset is left, so coming back shows 
   s.tools.selectPreset('builtin:ribbon', 'brush');
   flush();
   release();
-  expect(await edit).toMatchObject({ status: 'committed', value: 'superseded' });
+  expect(await edit).toMatchObject({ status: 'noop', value: 'superseded' });
 
   s.tools.selectPreset('builtin:soft-round', 'brush');
   flush();
@@ -596,7 +595,7 @@ it('reports an edit whose preset was left and chosen again before its upload fai
   s.tools.selectPreset('builtin:soft-round', 'brush');
   flush();
   refuse();
-  expect(await edit).toMatchObject({ status: 'committed', value: 'superseded' });
+  expect(await edit).toMatchObject({ status: 'noop', value: 'superseded' });
   flush();
   expect(s.operatorErrors).not.toHaveBeenCalled();
   expect(s.editor.editError()).toBe('');
@@ -610,7 +609,7 @@ it('writes nothing for a value that rounds to the setting’s current one', asyn
   flush();
   await s.services.operators.dispatch('brush.setSetting', { id: 'flow', value: 45 });
   flush();
-  expect(s.services.properties.prepareWrite('brush.setting[flow]', 45.1)).toEqual({ status: 'ok', changed: false });
+  expect(s.services.properties.prepareWrite('brush.setting[flow]', 45.1)).toEqual({ status: 'noop', reason: 'The property is unchanged.' });
   expect(s.services.properties.prepareWrite('brush.setting[flow]', 46)).toMatchObject({ status: 'dispatch' });
 });
 

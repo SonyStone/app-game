@@ -226,33 +226,33 @@ export function ToolCard(props: {
             <PillScrubber
               setting={toleranceSetting}
               value={fill.settings().tolerance}
-              onChange={(tolerance) => fill.update({ tolerance: Math.round(tolerance) })}
+              onChange={(tolerance) => props.session.operators.dispatch('fill.configure', { tolerance: Math.round(tolerance) })}
             />
             <PillScrubber
               setting={expandSetting}
               value={fill.settings().expand}
-              onChange={(expand) => fill.update({ expand: Math.round(expand) })}
+              onChange={(expand) => props.session.operators.dispatch('fill.configure', { expand: Math.round(expand) })}
             />
             <PillScrubber
               setting={gapSetting}
               value={fill.settings().gap}
-              onChange={(gap) => fill.update({ gap: Math.round(gap) })}
+              onChange={(gap) => props.session.operators.dispatch('fill.configure', { gap: Math.round(gap) })}
             />
             <PillScrubber
               setting={percentSetting('Opacity', 1)}
               value={Math.round(fill.settings().opacity * 100)}
-              onChange={(opacity) => fill.update({ opacity: opacity / 100 })}
+              onChange={(opacity) => props.session.operators.dispatch('fill.configure', { opacity: opacity / 100 })}
             />
             <SwitchRow
               label="Anti-alias"
               on={fill.settings().antialias}
-              onToggle={() => fill.update({ antialias: !fill.settings().antialias })}
+              onToggle={() => props.session.operators.dispatch('fill.configure', { antialias: !fill.settings().antialias })}
             />
             <Segmented
               label="Sample"
               options={sampleOptions}
               value={fill.settings().source}
-              onChange={(source) => fill.update({ source })}
+              onChange={(source) => props.session.operators.dispatch('fill.configure', { source })}
             />
           </Match>
           <Match when={kind() === 'gradient'}>

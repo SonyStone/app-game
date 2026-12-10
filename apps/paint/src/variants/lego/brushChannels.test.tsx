@@ -321,10 +321,10 @@ it('edits a setting from a part and from outside the UI through the same brush.s
     ]);
 
     // The value it already has, a switched-off group, an unknown row and a value of the wrong kind send nothing.
-    expect(services.properties.prepareWrite('brush.setting[flow]', 60)).toEqual({ status: 'ok', changed: false });
-    expect(services.properties.prepareWrite('brush.setting[abr-scattering-scatter]', 120)).toMatchObject({ status: 'disabled' });
-    expect(services.properties.prepareWrite('brush.setting[nope]', 1)).toMatchObject({ status: 'invalid-params' });
-    expect(services.properties.prepareWrite('brush.setting[flow]', true)).toMatchObject({ status: 'invalid-params' });
+    expect(services.properties.prepareWrite('brush.setting[flow]', 60)).toEqual({ status: 'noop', reason: 'The property is unchanged.' });
+    expect(services.properties.prepareWrite('brush.setting[abr-scattering-scatter]', 120)).toMatchObject({ status: 'refused', code: 'disabled' });
+    expect(services.properties.prepareWrite('brush.setting[nope]', 1)).toMatchObject({ status: 'refused', code: 'invalid-params' });
+    expect(services.properties.prepareWrite('brush.setting[flow]', true)).toMatchObject({ status: 'refused', code: 'invalid-params' });
     expect(await services.operators.dispatch('brush.setSetting', { id: 'flow', value: 'x' })).toMatchObject({
       status: 'refused', code: 'invalid-params'
     });
@@ -348,7 +348,11 @@ it.each([
   try {
     // No flush between the writes: the second edits the document the first left, not the one reactive reads show.
     const outcomes = writes.map(([id, value]) => services.operators.dispatch('brush.setSetting', { id, value }));
-    expect(await Promise.all(outcomes)).toEqual(writes.map(() => expect.objectContaining({ status: 'committed' })));
+    const [first, second] = await Promise.all(outcomes);
+    expect(second).toMatchObject({ status: 'committed', value: 'published' });
+    expect(first).toMatchObject(writes[0][0] === 'abr-scattering-useScattering'
+      ? { status: 'noop', value: 'superseded' }
+      : { status: 'committed', value: 'published' });
     flush();
     for (const [id, value] of writes) {
       expect(services.properties.brushSetting(id)!.read(), id).toBe(value);
@@ -385,7 +389,7 @@ it('drags a setting with one dispatch and one document patch per changed move, a
     publications = 0;
     write.mockClear();
     const outcomes: unknown[] = [];
-    services.operators.observe(({ outcome }) => outcomes.push(outcome.status === 'committed' ? outcome.value : outcome));
+    services.operators.observe(({ outcome }) => outcomes.push({ status: outcome.status, value: outcome.value }));
     const input = host.querySelector('input')!;
     input.setPointerCapture = vi.fn();
     input.hasPointerCapture = vi.fn(() => true);
@@ -399,7 +403,10 @@ it('drags a setting with one dispatch and one document patch per changed move, a
     await vi.waitFor(() => expect(outcomes).toHaveLength(20));
     flush();
     expect(write).toHaveBeenCalledTimes(20);
-    expect(outcomes).toEqual([...Array<string>(19).fill('superseded'), 'published']);
+    expect(outcomes).toEqual([
+      ...Array.from({ length: 19 }, () => ({ status: 'noop', value: 'superseded' })),
+      { status: 'committed', value: 'published' }
+    ]);
     expect(publications).toBe(1);
     expect(brush().flow).toBeCloseTo((services.properties.brushSetting('flow')!.read() as number) / 100);
   } finally {

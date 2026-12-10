@@ -13,7 +13,7 @@ for (const engine of ['worker', 'main'] as const) {
       expect((await paint.goto(engine)).executionMode).toBe(engine);
       await page.evaluate(() => window.__paintDebug!.clearTrace());
       expect(await page.evaluate(() => window.__paintDebug!.dispatch('color.set', { color: '#d03060' })))
-        .toMatchObject({ status: 'ok' });
+        .toMatchObject({ status: 'committed', requestId: expect.any(String) });
       await setFaceMode(page, mode);
       await expect(page.locator('canvas[data-gpu-faces]')).toHaveCount(mode === 'gpu-canvas' ? 2 : 1);
 
@@ -101,7 +101,7 @@ test('the mounted overview follows the replacement canvas on worker → main →
   await paint.goto('worker');
   await setFaceMode(page, 'gpu-overlay');
   expect(await page.evaluate(() => window.__paintDebug!.dispatch('color.set', { color: '#d03060' })))
-    .toMatchObject({ status: 'ok' });
+    .toMatchObject({ status: 'committed', requestId: expect.any(String) });
 
   const drawing = page.getByLabel(/^Drawing canvas/);
   const overview = page.locator('[data-gpu-face="studio.overview"]');
@@ -111,7 +111,7 @@ test('the mounted overview follows the replacement canvas on worker → main →
   for (const [step, mode] of (['main', 'worker'] as const).entries()) {
     const previousCanvas = (await drawing.elementHandle())!;
     expect(await page.evaluate(() => window.__paintDebug!.dispatch('studio.openOptions')))
-      .toMatchObject({ status: 'ok' });
+      .toMatchObject({ status: 'committed', requestId: expect.any(String) });
     const options = page.getByRole('dialog', { name: 'Parts and Options' });
     const worker = options.getByRole('checkbox', { name: 'Drawing worker' });
     await worker.click();
@@ -147,7 +147,7 @@ test('a floating session window covers the shared GPU canvas until moved away', 
   await expect.poll(async () => (await readFace(page, overview)).paper).toBe(true);
 
   expect(await page.evaluate(() => window.__paintDebug!.dispatch('window.open', { id: 'pen' })))
-    .toMatchObject({ status: 'ok' });
+    .toMatchObject({ status: 'committed', requestId: expect.any(String) });
   const pen = page.getByRole('dialog', { name: 'Pen', exact: true });
   await expect(pen).toBeVisible();
   await expect.poll(async () => (await readFace(page, overview)).paper).toBe(false);
@@ -171,7 +171,7 @@ async function seedWorkspace(page: Page, extraPanels: readonly (typeof coverPane
 
 async function drawOverviewInk(page: Page) {
   expect(await page.evaluate(() => window.__paintDebug!.dispatch('color.set', { color: '#d03060' })))
-    .toMatchObject({ status: 'ok' });
+    .toMatchObject({ status: 'committed', requestId: expect.any(String) });
   const { x, y, width, height } = (await page.getByLabel(/^Drawing canvas/).boundingBox())!;
   await page.mouse.move(x + width * 0.6, y + height * 0.65);
   await page.mouse.down();
@@ -194,7 +194,7 @@ async function dragGrip(page: Page, grip: Locator, point: { x: number; y: number
 
 async function setFaceMode(page: Page, mode: 'dom' | 'gpu-canvas' | 'gpu-overlay') {
   expect(await page.evaluate((mode) => window.__paintDebug!.dispatch('developer.setFaceMode', { mode }), mode))
-    .toMatchObject({ status: 'ok' });
+    .toMatchObject({ status: 'committed', requestId: expect.any(String) });
 }
 
 const boardKey = settingsStorageName(settingsKeys.workspace.board);

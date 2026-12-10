@@ -52,7 +52,7 @@ import { ViewToolLayer } from './ViewToolLayer';
 export function DesktopStudio(props: PaintVariantProps) {
   const [popup, setPopup] = createSignal<OpenPopup>();
   const session = createPaintSession({ panel: () => popupName(popup()) });
-  const { engine, brush, tools: brushTools, camera, mixer, colorPicker, presets, operators } = session;
+  const { engine, brush, tools: brushTools, camera, colorPicker, presets, operators } = session;
   const workspace = createWorkspace();
   const tools = createDesktopTools(session);
   const [colorTarget, setColorTarget] = createSignal<'color' | 'backgroundColor'>('color');
@@ -233,8 +233,8 @@ export function DesktopStudio(props: PaintVariantProps) {
                   setColorTarget(which);
                   workspace.reveal('color');
                 }}
-                onSwap={brushTools.swapColors}
-                onReset={brushTools.resetColors}
+                onSwap={() => session.operators.dispatch('color.swap')}
+                onReset={() => session.operators.dispatch('color.reset')}
               />
             </Errored>
           </div>
@@ -348,7 +348,7 @@ export function DesktopStudio(props: PaintVariantProps) {
           mixing={brush().mixing}
           onMixingChange={(mixing) => session.operators.dispatch('brush.update', { mixing })}
           onUseBrush={(asset) => {
-            mixer.cancelPick();
+            session.operators.dispatch('mixer.cancelPick');
             session.operators.dispatch('color.cancelPicker');
             return presets.useBrush(asset);
           }}

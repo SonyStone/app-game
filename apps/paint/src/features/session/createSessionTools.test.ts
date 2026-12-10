@@ -77,6 +77,7 @@ function setup() {
       tools,
       canStartEdit: () => true,
       edit,
+      runEdit: async () => ({ status: 'committed' }),
       onError
     });
     return { library, tools, sessionTools };

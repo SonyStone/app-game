@@ -24,7 +24,7 @@ export function createGradient(options: {
   /** Whether a gradient can be drawn now: the engine accepts edits and no stroke or selection edit runs. */
   canDraw: () => boolean;
   send: (command: Extract<PaintCommand, { type: 'edit' }>) => void;
-  runEdit?: (command: Extract<PaintCommand, { type: 'edit' }>, requestId: string) => Promise<OperationSettlement>;
+  runEdit: (command: Extract<PaintCommand, { type: 'edit' }>, requestId: string) => Promise<OperationSettlement>;
 }) {
   const { settings, current: currentSettings, update } = createStoredSettings<GradientSettings>(entry);
   const [drag, setDrag] = createSignal<{ start: Point; end: Point }>();
@@ -43,11 +43,15 @@ export function createGradient(options: {
     },
     /**
      * Fills the whole selection with the foreground color at full opacity, in the gradient's mixing, as one undo step.
-     * Does nothing without a selection or while drawing is not possible.
+     * Reports an empty selection as a no-op and a blocked drawing as a refusal.
      */
-    fillSelection(requestId?: string) {
-      if (!options.selected() || !options.canDraw()) {
-        return;
+    fillSelection(requestId: string): OperationSettlement | Promise<OperationSettlement> {
+      if (!options.canDraw()) {
+        return { status: 'refused', code: 'modal', reason: 'Finish the current drawing edit before filling.' };
+      }
+
+      if (!options.selected()) {
+        return { status: 'noop', reason: 'There is no selection to fill.' };
       }
 
       const color = options.colors().foreground;
@@ -64,11 +68,7 @@ export function createGradient(options: {
           mixing: currentSettings().mixing,
           area: options.area()
       });
-      if (requestId !== undefined && options.runEdit) {
-        return options.runEdit(edit, requestId);
-      }
-
-      options.send(edit);
+      return options.runEdit(edit, requestId);
     },
     canvasAction: {
       enabled: (event: Pick<PointerEvent, 'altKey' | 'pointerType'>) =>

@@ -77,7 +77,7 @@ export const devtoolsTools = [
   ),
   tool(
     'paint_list_operators',
-    'Lists live operators with their parameter JSON schema, modal policy, scope, and enabled state.',
+    'Lists live operators with their JSON input schema, paramsOptional, modal policy, scope, and enabled state. Operators marked hostOnly require a host value and cannot run through paint_dispatch.',
     z.strictObject({}),
     (_args, invoke) => invoke('listOperators')
   ),
@@ -394,9 +394,7 @@ function requireOperatorSuccess(value) {
       return { ...value, message: reason ? `Unconfirmed: ${reason}` : 'Operation unconfirmed.' };
     }
 
-    if (['unknown-operator', 'invalid-params', 'disabled', 'failed', 'refused', 'rolled-back'].includes(
-      String(value.status)
-    )) {
+    if (value.status === 'refused' || (value.status === 'rolled-back' && value.canceledModal !== true)) {
       throw new DevtoolsActionError(/** @type {Record<string, unknown>} */ (value));
     }
   }
@@ -478,7 +476,7 @@ function assertPixelBudget(width, height, channels, label) {
 
 /** @param {import('zod').ZodType} schema */
 function jsonSchema(schema) {
-  const document = z.toJSONSchema(schema, { target: 'draft-07' });
+  const document = z.toJSONSchema(schema, { target: 'draft-07', io: 'input' });
   const { $schema: _schema, ...rest } = document;
   return rest;
 }

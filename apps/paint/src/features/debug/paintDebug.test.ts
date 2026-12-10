@@ -123,7 +123,7 @@ function install(properties?: Parameters<typeof installPaintDebug>[1]['propertie
       tool: () => 'brush' as never,
       brush: () => ({ id: 'b', size: 1, color: '#000' }),
       error: () => undefined,
-      operators: { list: () => [], dispatch: async () => ({ status: 'ok', value: undefined }) } as never
+      operators: { list: () => [], dispatch: async () => ({ status: 'committed', requestId: 'test' }) }
     });
     return { api: window.__paintDebug!, dispose };
   });

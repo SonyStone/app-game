@@ -68,7 +68,8 @@ it('turns settings saved before stops into stops and resolves stops when drawing
       area: () => ({ left: 0, top: 0, width: 100, height: 100 }),
       selected: () => false,
       canDraw: () => true,
-      send: (command) => sent.push(command)
+      send: (command) => sent.push(command),
+      runEdit: async () => ({ status: 'committed' })
     })
   );
   expect(gradient.settings().stops.map((stop) => stop.color)).toEqual(['background', 'foreground']);

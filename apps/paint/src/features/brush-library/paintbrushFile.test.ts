@@ -115,7 +115,8 @@ it('imports only drawable brushes from a mixed archive without changing the acti
     minReader: [1, 0],
     brushes: [...docs.keys()].map((file) => ({ file }))
   };
-  const rejected = await importPaintbrush(writeArchive(JSON.stringify(manifest), docs), library);
+  const { rejected, imported } = await importPaintbrush(writeArchive(JSON.stringify(manifest), docs), library);
+  expect(imported).toBe(1);
   expect(rejected).toHaveLength(1);
   expect(rejected[0]).toContain('Alternating lettering pen');
   expect(library.presets()).toHaveLength(builtInPresets.length + 1);

@@ -49,8 +49,8 @@ describe('feature boundaries', () => {
 
   it('routes host edits through the operator dispatcher', () => {
     const roots = [resolve(sourceRoot, 'variants'), resolve(sourceRoot, '../../paint-lab/src')];
-    expect(roots.flatMap(rawHostCommands)).toEqual([]);
-  });
+    expect(rawHostCapabilities(roots)).toEqual([]);
+  }, 20_000);
 
   it('treats an empty re-export as a value reference and a type-only one as a type reference', () => {
     const kinds = (text: string) =>
@@ -257,25 +257,49 @@ function scanSources(root: string) {
   return edges;
 }
 
-/** Detects direct method access as well as calls, so passing an engine method as a callback still fails. */
-function rawHostCommands(root: string) {
-  const files = readdirSync(root, { recursive: true, encoding: 'utf8' })
-    .filter((file) => /\.[cm]?tsx?$/.test(file) && !/\.test\.[cm]?tsx?$/.test(file));
+/**
+ * PaintSession omits the raw controllers. Prevent a host from acquiring them separately by resolving imported
+ * declarations, including aliases and namespace access, to their owner.
+ */
+function rawHostCapabilities(roots: readonly string[]) {
+  const files = roots.flatMap((root) => readdirSync(root, { recursive: true, encoding: 'utf8' })
+    .filter((file) => /\.[cm]?tsx?$/.test(file) && !/\.test\.[cm]?tsx?$/.test(file))
+    .map((file) => join(root, file)));
+  const config = ts.readConfigFile(resolve(sourceRoot, '../tsconfig.json'), ts.sys.readFile);
+  const { options } = ts.parseJsonConfigFileContent(config.config, ts.sys, dirname(sourceRoot));
+  const program = ts.createProgram(files, options);
+  const checker = program.getTypeChecker();
+  const privateFactories = new Map([
+    ['createPaintEngine', 'features/engine/createPaintEngine.ts'],
+    ['createEngineConnection', 'features/engine/createEngineConnection.ts'],
+    ['openPaintTransport', 'features/engine/openPaintTransport.ts'],
+    ['assemblePaintFeatures', 'features/session/sessionRecipe.ts'],
+    ['createEditGate', 'features/session/createEditGate.ts']
+  ]);
   const violations: string[] = [];
+
   for (const file of files) {
-    const path = join(root, file);
-    const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true);
+    const source = program.getSourceFile(file);
+    if (!source || moduleReferences(source).some(({ specifier }) => testRunners.has(specifier))) {
+      continue;
+    }
+
     visit(source);
 
     function visit(node: ts.Node) {
-      if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
-        const method = ts.isPropertyAccessExpression(node) ? node.name.text :
-          ts.isStringLiteral(node.argumentExpression) ? node.argumentExpression.text : undefined;
-        const receiver = node.expression.getText(source);
-        if ((method === 'edit' && /(?:^|\.)(?:session|s)(?:\(\))?$/.test(receiver)) ||
-            (method === 'send' && /(?:^|\.)engine(?:\(\))?$/.test(receiver))) {
-          const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
-          violations.push(`${relative(sourceRoot, path)}:${line} ${node.getText(source)}`);
+      if (ts.isIdentifier(node) || ts.isStringLiteralLike(node) && ts.isElementAccessExpression(node.parent)) {
+        let symbol = checker.getSymbolAtLocation(node);
+        if (symbol && symbol.flags & ts.SymbolFlags.Alias) {
+          symbol = checker.getAliasedSymbol(symbol);
+        }
+
+        if (symbol) {
+          const owner = privateFactories.get(symbol.getName());
+          if (owner && symbol.declarations?.some((declaration) =>
+            declaration.getSourceFile().fileName === resolve(sourceRoot, owner))) {
+            const line = source!.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+            violations.push(`${relative(sourceRoot, file)}:${line} ${node.getText(source)}`);
+          }
         }
       }
 

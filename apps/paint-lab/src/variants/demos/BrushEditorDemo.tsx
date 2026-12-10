@@ -39,7 +39,7 @@ import { createDemoStart } from './createDemoStart';
  */
 export function BrushEditorDemo(props: PaintVariantProps) {
   const session = createPaintSession({ storageName: 'paint-demo-brush-editor' });
-  const { camera, engine, ready, tools, brush, library, uploads, presets, mixer, colorPicker } = session;
+  const { camera, engine, ready, tools, brush, library, uploads, presets, colorPicker } = session;
   createDemoStart(session, {});
   void addGrainSample(library).catch((cause) => {
     session.setError(brushError('invalid-preset', 'Could not load the grain sample: ' + String(cause), cause));
@@ -148,13 +148,13 @@ export function BrushEditorDemo(props: PaintVariantProps) {
               disabled={!ready() || uploads.busy()}
               onChange={(patch) => session.operators.dispatch('brush.update', patch)}
               onSelect={(id) => void session.choosePreset(id)}
-              onReset={tools.resetPreset}
-              onSave={tools.savePreset}
-              onSaveAs={(name, groups) => void tools.savePresetAs(name, groups)}
+              onReset={(id) => session.operators.dispatch('brush.managePreset', { action: 'reset', id })}
+              onSave={() => session.operators.dispatch('brush.managePreset', { action: 'save' })}
+              onSaveAs={(name, groups) => session.operators.dispatch('brush.managePreset', { action: 'save-as', name, groups })}
               onRename={(id, name) => library.update(id, { name })}
-              onDelete={tools.deletePreset}
+              onDelete={(id) => session.operators.dispatch('brush.managePreset', { action: 'delete', id })}
               sharedSize={tools.sharedSize()}
-              onSharedSizeChange={tools.setSharedSize}
+              onSharedSizeChange={(shared) => session.operators.dispatch('brush.managePreset', { action: 'shared-size', shared })}
               onOpenAbr={() => {
                 setAbrMounted(true);
                 setAbrOpen(true);
@@ -217,7 +217,7 @@ export function BrushEditorDemo(props: PaintVariantProps) {
           mixing={brush().mixing}
           onMixingChange={(mixing) => session.operators.dispatch('brush.update', { mixing })}
           onUseBrush={(asset) => {
-            mixer.cancelPick();
+            session.operators.dispatch('mixer.cancelPick');
             session.operators.dispatch('color.cancelPicker');
             return presets.useBrush(asset);
           }}

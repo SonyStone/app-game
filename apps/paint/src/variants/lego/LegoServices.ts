@@ -65,7 +65,15 @@ export function createLegoServices(
     return kept && wheelToHex(kept) === hex ? kept : hexToWheel(hex, kept);
   });
 
-  const own = createOwnBrushes({ library: session.library, tools: session.tools, choose: session.usePreset });
+  const own = createOwnBrushes({
+    library: session.library,
+    tools: {
+      preset: session.tools.preset,
+      abandonPreset: (id) => { void session.operators.dispatch('brush.managePreset', { action: 'abandon', id }, { source: 'part' }); },
+      deletePreset: (id) => { void session.operators.dispatch('brush.managePreset', { action: 'delete', id }, { source: 'part' }); }
+    },
+    choose: session.usePreset
+  });
   const thumbnails = session.layerThumbnails;
 
   return {
@@ -171,8 +179,6 @@ export type LegoSession = Pick<
     | 'editedResources'
     | 'asDrawn'
     | 'modified'
-    | 'abandonPreset'
-    | 'deletePreset'
   >;
   library: Pick<PaintSession['library'], 'presets' | 'resources' | 'find' | 'update'>;
   engine: Pick<PaintSession['engine'], 'state' | 'maskView'>;

@@ -12,7 +12,7 @@ export class OperatorUnavailable {
 
 /** Adapts a controller's correlated engine reply for the dispatcher. */
 export async function settleEdit(
-  reply: ModuleReply | undefined | Promise<ModuleReply | undefined>,
+  reply: EditReply | Promise<EditReply>,
   success?: OperationSettlement
 ): Promise<OperationSettlement> {
   const result = await reply;
@@ -20,13 +20,14 @@ export async function settleEdit(
     return { status: 'noop', reason: 'There was no edit to apply.' };
   }
 
-  if (result.isOk()) {
-    if (success && result.settlement?.status !== 'noop') {
-      return success;
-    }
+  if ('status' in result) {
+    return result;
+  }
 
-    if (result.settlement?.status === 'rolled-back') {
-      return { status: 'noop', reason: result.settlement.reason };
+  if (result.isOk()) {
+    if (success && (!result.settlement || result.settlement.status === 'committed' ||
+      (success.status === 'rolled-back' && success.canceledModal && result.settlement.status === 'rolled-back'))) {
+      return success;
     }
 
     return result.settlement ?? { status: 'committed' };
@@ -41,3 +42,4 @@ export async function settleEdit(
 }
 
 type ModuleReply = Result<unknown, PaintError> & { settlement?: OperationSettlement };
+type EditReply = ModuleReply | OperationSettlement | void;

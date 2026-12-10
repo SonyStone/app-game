@@ -290,8 +290,8 @@ export function createDesktopCommands(options: {
     { label: 'Hand', keys: 'H', run: () => tools.chooseView('hand') },
     { label: 'Zoom tool', keys: 'Z', run: () => tools.chooseView('zoom') },
     { label: 'Rotate view', keys: 'R', run: () => tools.chooseView('rotate') },
-    { label: 'Smaller brush', keys: '[', session: true, run: () => session.tools.scaleSize(0.8) },
-    { label: 'Larger brush', keys: ']', session: true, run: () => session.tools.scaleSize(1.25) },
+    { label: 'Smaller brush', keys: '[', session: true, run: () => session.operators.dispatch('brush.scaleSize', { factor: 0.8 }) },
+    { label: 'Larger brush', keys: ']', session: true, run: () => session.operators.dispatch('brush.scaleSize', { factor: 1.25 }) },
     { label: 'Keyboard shortcuts', keys: '?', run: options.openShortcuts }
   ];
 

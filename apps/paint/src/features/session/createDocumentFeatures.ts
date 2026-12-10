@@ -27,7 +27,7 @@ export function createDocumentFeatures(options: {
   camera: Pick<ReturnType<typeof createPaintCamera>, 'camera' | 'current' | 'navigate'>;
   size: Accessor<ViewSize>;
   cursor: Accessor<Point | undefined>;
-  selection: Pick<Selection, 'busy' | 'summary'>;
+  selection: Pick<Selection, 'isBusy' | 'summary'>;
   tools: Pick<ReturnType<typeof createBrushTools>, 'brush'>;
   edit: EditGate['edit'];
   runEdit: EditGate['runEdit'];
@@ -35,8 +35,8 @@ export function createDocumentFeatures(options: {
 }) {
   const { engine, camera, size, cursor, selection, tools, edit } = options;
 
-  /** Symmetry and frames may change: the engine accepts commands and no selection edit is waiting for it. */
-  const canUpdateSymmetry = () => engine.canEdit() && !selection.busy();
+  /** Symmetry can change while the engine accepts commands and no selection edit is waiting. */
+  const canUpdateSymmetry = () => engine.canEdit() && !selection.isBusy();
 
   const symmetry = createSymmetry({
     restored: () => engine.restored()?.features,
@@ -54,7 +54,7 @@ export function createDocumentFeatures(options: {
 
   const frames = createFrames({
     restored: () => engine.restored()?.features,
-    canUpdate: canUpdateSymmetry,
+    canUpdate: () => engine.canEdit() && !selection.isBusy(),
     send: engine.send,
     navigate: camera.navigate,
     camera: camera.camera,

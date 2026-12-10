@@ -77,7 +77,7 @@ const toolNames = {
 function BrushOptions(props: { session: PaintSession; onPresets: (anchor: HTMLElement) => void }) {
   const { session } = props;
   const { brush, tools, library, mixer, engine, quickShape } = session;
-  const update = (patch: Parameters<typeof tools.updateBrush>[0]) => session.operators.dispatch('brush.update', patch);
+  const update = (patch: Partial<ReturnType<typeof tools.brush>>) => session.operators.dispatch('brush.update', patch);
   const round = () => brush().engine === undefined;
   const pressureShown = () => brush().engine?.id !== 'abr';
   const disabled = () => !session.ready();
@@ -335,11 +335,11 @@ function SelectionOptions(props: { session: PaintSession; onFeather: () => void 
       </Show>
       <Divider />
       <TextButton label="Select all" disabled={!idle()} onClick={() => void props.session.operators.dispatch('selection.selectAll')} />
-      <TextButton label="Inverse" disabled={!selected()} onClick={selection.invert} />
+      <TextButton label="Inverse" disabled={!selected()} onClick={() => props.session.operators.dispatch('selection.invert')} />
       <span data-feather-anchor>
         <TextButton label="Feather…" disabled={!selected()} onClick={props.onFeather} />
       </span>
-      <TextButton label="Deselect" disabled={!selected()} onClick={selection.clear} />
+      <TextButton label="Deselect" disabled={!selected()} onClick={() => props.session.operators.dispatch('selection.deselect')} />
       <TextButton
         label="Fill"
         title="Fill the selection with the foreground color"
@@ -364,7 +364,7 @@ function FillOptions(props: { session: PaintSession }) {
         min={0}
         max={255}
         width={54}
-        onChange={(tolerance) => fill.update({ tolerance })}
+        onChange={(tolerance) => props.session.operators.dispatch('fill.configure', { tolerance })}
       />
       <ScrubField
         caption="Expand"
@@ -374,7 +374,7 @@ function FillOptions(props: { session: PaintSession }) {
         max={32}
         unit="px"
         width={56}
-        onChange={(expand) => fill.update({ expand })}
+        onChange={(expand) => props.session.operators.dispatch('fill.configure', { expand })}
       />
       <ScrubField
         caption="Close gaps"
@@ -384,7 +384,7 @@ function FillOptions(props: { session: PaintSession }) {
         max={16}
         unit="px"
         width={56}
-        onChange={(gap) => fill.update({ gap })}
+        onChange={(gap) => props.session.operators.dispatch('fill.configure', { gap })}
       />
       <ScrubField
         caption="Opacity"
@@ -394,13 +394,13 @@ function FillOptions(props: { session: PaintSession }) {
         max={100}
         unit="%"
         width={58}
-        onChange={(opacity) => fill.update({ opacity: opacity / 100 })}
+        onChange={(opacity) => props.session.operators.dispatch('fill.configure', { opacity: opacity / 100 })}
       />
       <Toggle
         label="Anti-alias"
         title="Smooth the fill's edges"
         on={settings().antialias}
-        onToggle={() => fill.update({ antialias: !settings().antialias })}
+        onToggle={() => props.session.operators.dispatch('fill.configure', { antialias: !settings().antialias })}
       />
       <Choice
         label="Sample"
@@ -409,7 +409,7 @@ function FillOptions(props: { session: PaintSession }) {
           { value: 'layer', label: 'Current layer' },
           { value: 'all', label: 'All layers' }
         ]}
-        onChange={(source) => fill.update({ source })}
+        onChange={(source) => props.session.operators.dispatch('fill.configure', { source })}
       />
       <span class={styles.note}>Fills inside the selection</span>
     </>
@@ -507,7 +507,7 @@ function TransformOptions(props: { session: PaintSession }) {
         label="Proportional"
         title="Corner handles keep the proportions; Shift does the opposite"
         on={settings().proportional}
-        onToggle={() => transform.setSettings({ proportional: !settings().proportional })}
+        onToggle={() => props.session.operators.dispatch('transform.editPreview', { action: 'settings', patch: { proportional: !settings().proportional } })}
       />
       <Choice
         label="Interpolation"
@@ -516,23 +516,23 @@ function TransformOptions(props: { session: PaintSession }) {
           { value: 'smooth', label: 'Smooth' },
           { value: 'pixels', label: 'Pixels (nearest)' }
         ]}
-        onChange={(interpolation) => transform.setSettings({ interpolation })}
+        onChange={(interpolation) => props.session.operators.dispatch('transform.editPreview', { action: 'settings', patch: { interpolation } })}
       />
       <Divider />
-      <IconButton icon="mirror" label="Flip horizontally" onClick={() => transform.flip('x')} />
-      <IconButton icon="flipVertical" label="Flip vertically" onClick={() => transform.flip('y')} />
-      <IconButton icon="rotate" label="Rotate 90° clockwise" onClick={() => transform.rotate()} />
+      <IconButton icon="mirror" label="Flip horizontally" onClick={() => props.session.operators.dispatch('transform.editPreview', { action: 'flip', axis: 'x' })} />
+      <IconButton icon="flipVertical" label="Flip vertically" onClick={() => props.session.operators.dispatch('transform.editPreview', { action: 'flip', axis: 'y' })} />
+      <IconButton icon="rotate" label="Rotate 90° clockwise" onClick={() => props.session.operators.dispatch('transform.editPreview', { action: 'rotate' })} />
       <Toggle
         label="Distort"
         title="Move the corners freely"
         on={box().corners !== undefined && box().warp === undefined}
-        onToggle={() => transform.distort(box().corners === undefined)}
+        onToggle={() => props.session.operators.dispatch('transform.editPreview', { action: 'distort', on: box().corners === undefined })}
       />
       <Toggle
         label="Warp"
         title="Bend the pixels with a grid"
         on={box().warp !== undefined}
-        onToggle={() => transform.warp(box().warp === undefined)}
+        onToggle={() => props.session.operators.dispatch('transform.editPreview', { action: 'warp', on: box().warp === undefined })}
       />
       <TextButton label="Reset" title="Back to the original placement" onClick={() => props.session.operators.dispatch('transform.reset')} />
       <Divider />
@@ -584,7 +584,7 @@ function PickerOptions(props: { session: PaintSession }) {
           { value: 'view', label: 'All layers' },
           { value: 'layer', label: 'Current layer' }
         ]}
-        onChange={(source) => settings.update({ source })}
+        onChange={(source) => props.session.operators.dispatch('color.configurePicker', { source })}
       />
       <Segmented
         label="Sample size"
@@ -594,7 +594,7 @@ function PickerOptions(props: { session: PaintSession }) {
           { value: '3', label: '3 by 3 average', text: '3×3' },
           { value: '5', label: '5 by 5 average', text: '5×5' }
         ]}
-        onChange={(size) => settings.update({ size: Number(size) as 1 | 3 | 5 })}
+        onChange={(size) => props.session.operators.dispatch('color.configurePicker', { size: Number(size) })}
       />
       <span class={styles.note}>Picks once, then returns to the tool · Alt picks while painting</span>
     </>

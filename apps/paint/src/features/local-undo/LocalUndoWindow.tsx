@@ -8,7 +8,11 @@ import { LocalUndoPanel } from './LocalUndoPanel';
  * of their own for them; see `LocalUndoPanel`.
  */
 export function LocalUndoWindow(props: {
-  localUndo: LocalUndo;
+  localUndo: Pick<LocalUndo, 'settings' | 'depth' | 'open' | 'shown'>;
+  onChange: Parameters<typeof LocalUndoPanel>[0]['onChange'];
+  onDepth: Parameters<typeof LocalUndoPanel>[0]['onDepth'];
+  onApply: () => void;
+  onCancel: () => void;
   position: { x: number; y: number };
   onMove: (position: { x: number; y: number }, done: boolean) => void;
   onClose: () => void;
@@ -24,13 +28,13 @@ export function LocalUndoWindow(props: {
       <div class={styles.window}>
         <LocalUndoPanel
           settings={props.localUndo.settings()}
-          onChange={props.localUndo.update}
+          onChange={props.onChange}
           depth={props.localUndo.depth()}
-          onDepth={props.localUndo.setDepth}
+          onDepth={props.onDepth}
           open={props.localUndo.open()}
           shown={props.localUndo.shown()}
-          onApply={() => void props.localUndo.apply()}
-          onCancel={() => void props.localUndo.cancel()}
+          onApply={props.onApply}
+          onCancel={props.onCancel}
         />
       </div>
     </FloatingWindow>

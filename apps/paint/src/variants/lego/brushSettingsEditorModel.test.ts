@@ -15,8 +15,7 @@ import {
   brushFieldPaths,
   createBrushSettingsEditor,
   createBrushTools,
-  type BrushEdit,
-  type BrushStudioSession
+  type BrushEdit
 } from '../../features/brush';
 import { getBrushSetting } from '../../features/brush-editor';
 import { createBrushLibrary, createBrushStorage, loadAbrConversion } from '../../features/brush-library';
@@ -67,7 +66,7 @@ function open(name: string = crypto.randomUUID()) {
       brush: tools.brush,
       library,
       engine
-    } as unknown as BrushStudioSession);
+    });
     const owners = { tools, brushSettings: editor } as unknown as PaintOperatorSession;
     const properties = createPaintProperties(owners, { state: () => ({ nodes: [] }) });
     const operators = createOperatorDispatcher(owners, createOperatorRegistry(createPaintOperators()), {
@@ -150,7 +149,7 @@ it('shows a flow still uploading and publishes it with a later edit of another s
 
   const scattered = change(s, 'abr-scattering-scatter', 150);
   upload.ok();
-  expect(await raised).toMatchObject({ status: 'committed', value: 'superseded' });
+  expect(await raised).toMatchObject({ status: 'noop', value: 'superseded' });
   expect(await scattered).toMatchObject({ status: 'committed', value: 'published' });
   flush();
   expect(row(s, 'flow')).toBeCloseTo(45);
@@ -171,7 +170,7 @@ it('takes a flow set back to its published value while the raised one uploads', 
 
   const lowered = change(s, 'flow', 35);
   upload.ok();
-  expect(await raised).toMatchObject({ status: 'committed', value: 'superseded' });
+  expect(await raised).toMatchObject({ status: 'noop', value: 'superseded' });
   expect(await lowered).toMatchObject({ status: 'committed', value: 'published' });
   flush();
   expect(s.tools.brush().flow).toBeCloseTo(0.35);
@@ -219,7 +218,7 @@ it('reports an edit whose preset was left and chosen again in one turn as overta
     s.tools.selectPreset(softRound, 'brush');
     flush();
     upload[settle]();
-    expect(await edit, settle).toMatchObject({ status: 'committed', value: 'superseded' });
+    expect(await edit, settle).toMatchObject({ status: 'noop', value: 'superseded' });
     flush();
     expect(s.operatorErrors, settle).not.toHaveBeenCalled();
     expect(s.editor.editError(), settle).toBe('');
@@ -251,7 +250,7 @@ it('judges a write in the turn its group is switched on by the latest document, 
   await on;
   flush();
   const off = change(s, 'abr-scattering-useScattering', false);
-  expect([available(), s.properties.prepareWrite(key, 150).status]).toEqual([true, 'disabled']);
+  expect([available(), s.properties.prepareWrite(key, 150).status]).toEqual([true, 'refused']);
   await off;
 });
 
@@ -327,8 +326,8 @@ it('keeps nested texture and dual-brush edits made while an upload is held', asy
   const diameter = change(s, 'abr-dualBrush-diameter', 21);
   upload.ok();
   expect(await Promise.all([depth, dual, diameter])).toEqual([
-    { status: 'committed', value: 'superseded' , requestId: expect.any(String) },
-    { status: 'committed', value: 'superseded' , requestId: expect.any(String) },
+    { status: 'noop', value: 'superseded', reason: expect.any(String), requestId: expect.any(String) },
+    { status: 'noop', value: 'superseded', reason: expect.any(String), requestId: expect.any(String) },
     { status: 'committed', value: 'published' , requestId: expect.any(String) }
   ]);
   flush();
@@ -404,7 +403,7 @@ it('keeps a newer published edit when an older upload is refused afterwards', as
   expect(await change(s, 'abr-scattering-scatter', 160)).toMatchObject({ status: 'committed', value: 'published' });
 
   upload.fail();
-  expect(await older).toMatchObject({ status: 'committed', value: 'superseded' });
+  expect(await older).toMatchObject({ status: 'noop', value: 'superseded' });
   flush();
   expect(row(s, 'abr-scattering-scatter')).toBe(160);
   expect(drawn(s).scattering.scatter).toBe(160);
@@ -424,7 +423,7 @@ it('drops the fields a failed edit inherited, even when the edit it overtook upl
   last.fail();
   expect(await scattered).toMatchObject({ status: 'refused', code: 'failed' });
   first.ok();
-  expect(await flowed).toMatchObject({ status: 'committed', value: 'superseded' });
+  expect(await flowed).toMatchObject({ status: 'noop', value: 'superseded' });
   flush();
   expect(s.operatorErrors).toHaveBeenCalledTimes(1);
   expect(s.tools.currentBrush().flow).toBe(before);
@@ -441,7 +440,7 @@ it('reports an edit of a preset reset while it uploads as overtaken, keeping the
   expect(s.tools.currentBrush().engine).toBeUndefined();
 
   upload.ok();
-  expect(await edit).toMatchObject({ status: 'committed', value: 'superseded' });
+  expect(await edit).toMatchObject({ status: 'noop', value: 'superseded' });
   flush();
   expect(s.tools.currentBrush().engine).toBeUndefined();
   expect(row(s, 'abr-scattering-useScattering')).toBe(false);
@@ -470,7 +469,7 @@ it('saves no copy and restores nothing when the preset is reset while Save As wa
   const reset = s.tools.currentBrush();
 
   upload.ok();
-  expect(await edit).toMatchObject({ status: 'committed', value: 'superseded' });
+  expect(await edit).toMatchObject({ status: 'noop', value: 'superseded' });
   expect(await saved).toBe(false);
   flush();
   expect(s.library.presets()).toHaveLength(count);
@@ -883,7 +882,7 @@ it(`matches a reference of last writer wins per field over ${runs} seeded runs o
                   .then((edited) => edited.status)
               : Promise.resolve(change(s, field === 'scatter' ? 'abr-scattering-scatter' : field, value)).then(
                   (dispatched) =>
-                    dispatched.status === 'committed' ? (dispatched.value as BrushEdit['status']) :
+                    dispatched.value === 'published' || dispatched.value === 'superseded' ? dispatched.value :
                       dispatched.status === 'refused' ? dispatched.code : dispatched.status
                 );
           void result.then((status) => {

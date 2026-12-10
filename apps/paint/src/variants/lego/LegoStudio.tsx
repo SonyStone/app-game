@@ -407,7 +407,7 @@ export function LegoStudio(
                     open={abrOpen()}
                     close={() => send({ type: 'closeAbrViewer' })}
                     mixing={session.brush().mixing}
-                    onMixingChange={(mixing) => session.tools.updateBrush({ mixing })}
+                    onMixingChange={(mixing) => session.operators.dispatch('brush.update', { mixing }, { source: 'session' })}
                     onUseBrush={session.presets.useBrush}
                   />
                 </RegionBoundary>

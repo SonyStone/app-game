@@ -69,6 +69,8 @@ export function createFrames(options: {
   );
 
   return {
+    /** Whether the engine can accept frame edits now. */
+    canUpdate: options.canUpdate,
     frames: () => data().frames,
     activeFrame,
     /**

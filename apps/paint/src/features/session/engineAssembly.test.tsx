@@ -72,10 +72,19 @@ it('routes selection and frame events to session features and waits for preset r
     const session = createRoot((stop) => {
       dispose = stop;
       const session = createPaintSession();
-      createEffect(session.engine.mode, (mode) => session.engine.connect(document.createElement('canvas'), mode));
+      createEffect(session.engine.mode, (mode) => session.connectCanvas(document.createElement('canvas'), mode));
       return session;
     });
     session.setEditor(document.body);
+    for (const key of ['send', 'operate', 'runEdit', 'runBrushCommand', 'exportFile']) {
+      expect(session.engine).not.toHaveProperty(key);
+    }
+    expect(session).not.toHaveProperty('edit');
+    expect(session.selection).not.toHaveProperty('action');
+    expect(session.selection).not.toHaveProperty('selectAll');
+    expect(session.transform).not.toHaveProperty('end');
+    expect(session.symmetry).not.toHaveProperty('update');
+    expect(session.drawingFolder).toEqual({ status: expect.any(Function), supported: expect.any(Boolean) });
     session.developer.setPerformanceMonitor(true);
     flush();
     const transport = transports.opened[0]!;
@@ -88,7 +97,7 @@ it('routes selection and frame events to session features and waits for preset r
     // Preset restoration waits for the brush library and tool settings to load before enabling edits.
     reply(transport, { type: 'ready' });
     expect(session.ready()).toBe(false);
-    await session.tools.loaded;
+    await session.brushesLoaded;
     await vi.waitFor(() => {
       flush();
       expect(session.ready()).toBe(true);
