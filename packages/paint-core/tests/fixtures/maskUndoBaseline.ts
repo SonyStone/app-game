@@ -4,6 +4,12 @@
  */
 export const maskUndoDocumentHash = '3a4579ede159d261';
 
+/**
+ * The same tape replayed in the Paint app. The app also stores the frames feature, so this hash
+ * differs from {@link maskUndoDocumentHash}.
+ */
+export const maskUndoAppDocumentHash = 'bf64c599703033c5';
+
 /** Hash of the red baseline tile, as `layer-tile-hashes` reports it. */
 export const maskUndoPixelTileHash = '1ae0842349a42325';
 
