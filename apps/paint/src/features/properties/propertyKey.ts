@@ -25,12 +25,6 @@ export function parsePropertyKey(key: string, hasLayer: (id: string) => boolean 
 }
 
 /** Formats the exact legacy spelling, including the ambiguous `layer[id]` spelling for templates. */
-export function formatPropertyKey<Key extends string>(address: { readonly kind: 'scalar'; readonly key: Key }): Key;
-export function formatPropertyKey<Id extends string>(address: { readonly kind: 'brush-setting'; readonly settingId: Id }): `brush.setting[${Id}]`;
-export function formatPropertyKey<Id extends string | null, Field extends string>(
-  address: { readonly kind: 'layer'; readonly layerId: Id; readonly field: Field }
-): `layer[${Id extends null ? 'id' : Id}].${Field}`;
-export function formatPropertyKey(address: PropertyAddress): string;
 export function formatPropertyKey(address: PropertyAddress): string {
   switch (address.kind) {
     case 'scalar':
