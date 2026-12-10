@@ -5,6 +5,9 @@ import { jsonSetting, settingsKeys, settingsStore } from '../../shared/settings/
 /**
  * Most recently applied colors, newest first, remembered on this device so they survive closing the panel and
  * reloading. Storage failures (private mode, quota) leave the list working for its owning session.
+ *
+ * Device state outside the intent system: `color.remember` dispatches through the operator registry for parts and MCP,
+ * but the list never enters undo history, an intent tape or a replay.
  */
 export function createRecentColors(): {
   /** Up to twelve distinct lowercase hex colors, newest first. */

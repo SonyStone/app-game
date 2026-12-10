@@ -9,6 +9,9 @@ import { jsonSetting, settingsKeys, settingsStore, textSetting } from '../../sha
  * defaults. The engine receives the wireframe, live tail and adaptive quality switches; the canvas input reads the pen
  * cursor and pen latency switches; the performance monitor starts enabled when the URL has a `performance` query
  * parameter.
+ *
+ * Device state outside the operator and intent system: the Developer panel writes it directly, never into undo
+ * history, an intent tape or a replay; the `developer.*` operators are shortcuts over the same setters.
  */
 export function createDeveloperSettings() {
   const [faceMode, setFaceMode] = createSignal<FaceMode>(settingsStore.read(faceModeSetting));
