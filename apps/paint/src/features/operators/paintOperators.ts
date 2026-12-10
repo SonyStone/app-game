@@ -1290,7 +1290,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       label: 'Toggle wireframe debug',
       category: 'developer',
       description: 'Toggles the canvas tile/page wireframe and palm rejection debug overlay.',
-      run: (s) => s.developer.setDebug(!s.developer.debug())
+      run: (s) => { s.developer.setDebug(!s.developer.debug()); }
     }),
     localOperator({
       id: 'developer.toggleLiveTail',
@@ -1299,7 +1299,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       label: 'Toggle live tail',
       category: 'developer',
       description: 'Toggles the disposable stroke tail preview between the last sample and the pen.',
-      run: (s) => s.developer.setLiveTail(!s.developer.liveTail())
+      run: (s) => { s.developer.setLiveTail(!s.developer.liveTail()); }
     }),
     localOperator({
       id: 'developer.toggleAdaptiveQuality',
@@ -1308,7 +1308,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       label: 'Toggle adaptive quality',
       category: 'developer',
       description: 'Toggles adaptive brush level-of-detail rendering.',
-      run: (s) => s.developer.setAdaptiveQuality(!s.developer.adaptiveQuality())
+      run: (s) => { s.developer.setAdaptiveQuality(!s.developer.adaptiveQuality()); }
     }),
     localOperator({
       id: 'developer.togglePenCursor',
@@ -1317,7 +1317,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       label: 'Toggle pen cursor',
       category: 'developer',
       description: 'Toggles keeping the pen cursor visible while drawing.',
-      run: (s) => s.developer.setShowPenCursor(!s.developer.showPenCursor())
+      run: (s) => { s.developer.setShowPenCursor(!s.developer.showPenCursor()); }
     }),
     localOperator({
       id: 'developer.togglePredictStrokes',
@@ -1353,7 +1353,7 @@ export function createPaintOperators(): readonly AnyOperator<PaintOperatorSessio
       label: 'Toggle performance monitor',
       category: 'developer',
       description: 'Toggles the frame-cost monitor overlay.',
-      run: (s) => s.developer.setPerformanceMonitor(!s.developer.performanceMonitor())
+      run: (s) => { s.developer.setPerformanceMonitor(!s.developer.performanceMonitor()); }
     }),
     localOperator({
       id: 'developer.setFaceMode',
