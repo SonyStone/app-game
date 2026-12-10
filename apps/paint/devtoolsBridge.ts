@@ -32,7 +32,7 @@ const protocolToken = /^[!#$%&'*+\-.0-9A-Z^_`|a-z~]+$/;
  * `http://localhost:<port>` on the device. Rejected upgrades get HTTP 401 or
  * 403 before the WebSocket handshake. A socket's role is fixed at upgrade time.
  *
- * The bridge pings each MCP client socket every {@link clientPingMs} and terminates one that missed
+ * The bridge pings each MCP command socket every {@link clientPingMs} and terminates one that missed
  * {@link clientMissedPongs} pongs in a row, so a hung or suspended MCP process releases its attachment. `ws`
  * answers protocol-level pings automatically; tab sockets are not pinged.
  */
@@ -121,6 +121,13 @@ export function devtoolsBridge(options: { clientPingMs?: number } = {}): Plugin 
         }
 
         sockets.handleUpgrade(request, socket, head, (ws) => {
+          if (decision.role === 'client' && protocols.includes(launchLeaseProtocol)) {
+            // A suspended MCP can still own a live Chrome. Its local socket closes when the process exits.
+            ws.on('error', () => ws.terminate());
+            httpServer.emit(launchLeaseProtocol, ws);
+            return;
+          }
+
           const peer = peerFor(ws);
           router.bind(peer, decision.role);
           ws.on('error', () => router.disconnect(peer));
@@ -128,10 +135,6 @@ export function devtoolsBridge(options: { clientPingMs?: number } = {}): Plugin 
           ws.on('close', () => router.disconnect(peer));
 
           if (decision.role === 'client') {
-            if (protocols.includes(launchLeaseProtocol)) {
-              httpServer.emit(launchLeaseProtocol, ws);
-            }
-
             watchClientLiveness(ws, pingMs);
           }
         });
