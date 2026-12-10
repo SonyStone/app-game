@@ -13,9 +13,11 @@ import type { DocumentFeature } from './composition/documentFeature';
 import { createMemoryStorage } from './composition/memoryStorage';
 import { symmetryFeature } from './composition/symmetryFeature';
 import { createDocument, type Layer, type TileChange } from './document';
+import type { IntentReplayHooks } from './intentLog/replay';
 import type { DocumentOperation } from './operations/documentOperations';
 import { createPaintRuntime } from './paintRuntime';
 import { encodePaintInput, encodeRecordedPaintInput, type EditMilestone, type PaintConnectionEvent, type PaintEvent, type PaintRuntimeCommand } from './protocol';
+import { systemClock } from './runtime/context';
 import { polygonSelection, selectionBounds, type SelectionMask } from './selectionMask';
 import { encodeDocument, snapshotDocument } from './storage';
 import { defaultPaintSymmetry } from './symmetry';
@@ -982,6 +984,54 @@ it('commits the active stroke before publishing a feature change', async () => {
   ]);
 });
 
+it('ignores unchanged raw feature commands in version 1 intent replay', async () => {
+  const generation = 1;
+  const afterDispatch = vi.fn();
+  const recordedMutationFailed = vi.fn();
+  const paint = await start({
+    generation, engine: pixelStroke(), features: [symmetryFeature], debugBridge: true,
+    intentReplay: {
+      engineVersion: 1,
+      signal: new AbortController().signal,
+      baseline: { camera: defaultCamera() },
+      strokeInputs: () => ({}),
+      verifyStroke: async () => {},
+      allocateId: () => crypto.randomUUID(),
+      progress: (draw) => draw,
+      queuedView: () => false,
+      beforeDispatch: () => undefined,
+      afterDispatch,
+      recordedMutationFailed,
+      idle: { ...systemClock, elapsed: (elapsed) => elapsed }
+    }
+  });
+  const { runtime, events, document, storage, waitFor } = paint;
+  const state = () => events.findLast(({ type }) => type === 'state');
+  const same = symmetryFeature.command(defaultPaintSymmetry());
+  try {
+    runtime.receiveRecordedMutation(same, generation, 2);
+    await waitFor(() => afterDispatch.mock.lastCall?.[0] === 2);
+    expect(state()).toMatchObject({ saveState: 'saved' });
+    expect(storage.save).not.toHaveBeenCalled();
+
+    runtime.receive(encodeRecordedPaintInput(beginPixelStroke(), generation, 3));
+    runtime.receiveRecordedMutation(same, generation, 4);
+    await waitFor(() => afterDispatch.mock.lastCall?.[0] === 4);
+    expect(state()).toMatchObject({ transaction: { kind: 'stroke' } });
+    expect(document.layerRevision).toBe(0);
+
+    const changed = { ...defaultPaintSymmetry(), mode: 'vertical' } as const;
+    runtime.receiveRecordedMutation(symmetryFeature.command(changed), generation, 5);
+    await waitFor(() => afterDispatch.mock.lastCall?.[0] === 5);
+    expect(document.features.symmetry).toEqual(changed);
+    expect(document.layerRevision).toBe(1);
+    expect(document.revision).toBe(1);
+    expect(recordedMutationFailed).not.toHaveBeenCalled();
+  } finally {
+    await runtime.terminate();
+  }
+});
+
 it('rolls back the newly opened preview when overview preparation fails after commit', async () => {
   const preview = receiptPreview();
   const paint = await start({ edits: [preview] });
@@ -1501,6 +1551,7 @@ async function start(
     generation?: number;
     presentFrames?: boolean;
     subscribeMilestones?: boolean;
+    intentReplay?: IntentReplayHooks;
     onRendererStart?: (epoch: number, lose: Parameters<PaintModules['renderer']>[1]) => void;
   } = {}
 ) {
@@ -1556,7 +1607,10 @@ async function start(
     },
     () => {},
     modules,
-    { onMilestone: options.subscribeMilestones === false ? undefined : (event) => milestones.push(event) }
+    {
+      onMilestone: options.subscribeMilestones === false ? undefined : (event) => milestones.push(event),
+      intentReplay: options.intentReplay
+    }
   );
   // Tile codecs run on real (De)CompressionStream I/O that fake timers do not advance, so the budget is wall time:
   // a fixed tick count runs out before that I/O finishes on a busy CI runner.
