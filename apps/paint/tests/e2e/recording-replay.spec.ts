@@ -1,6 +1,6 @@
 import { expect, test, type PaintPage } from './support/fixtures';
 import { prepareRecordingReplay, readRecording } from './support/recordingReplay';
-import { pixelIntentTape, pixelTapeRect, pixelTapeRgba } from '../../../../packages/paint-core/tests/fixtures/pixelIntentTape';
+import { pixelIntentTape, pixelTapeRect, pixelTapeRgba } from '@app-game/paint-core/testing/pixelIntentTape';
 
 const take = await readRecording(new URL('../fixtures/recordings/pen-mask/', import.meta.url));
 test.use({

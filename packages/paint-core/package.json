@@ -74,6 +74,7 @@
     "./testing/gpu/virtualTexture": "./src/gpu/virtualTexture.ts",
     "./testing/maskStroke": "./src/maskStroke.ts",
     "./testing/paintFile": "./src/paintFile.ts",
+    "./testing/pixelIntentTape": "./tests/fixtures/pixelIntentTape.ts",
     "./testing/pixelProvenance": "./src/pixelProvenance.ts",
     "./testing/smoothStroke": "./tests/smoothStroke.ts",
     "./testing/strokePrediction": "./src/strokePrediction.ts",
