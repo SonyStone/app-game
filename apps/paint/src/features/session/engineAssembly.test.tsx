@@ -27,7 +27,7 @@ import {
   type EngineInit,
   type ExecutionMode
 } from '../engine';
-import { createPaintSession } from './createPaintSession';
+import { createLegacyLegoSession } from './legacyLegoSession';
 import { describePaintFeatures } from './sessionFeatures';
 
 // The drawing engine assembled with the brush tools, preset uploads, symmetry and shortcuts that must survive its
@@ -71,27 +71,35 @@ it('routes selection and frame events to session features and waits for preset r
     disconnect() {}
   });
   try {
-    const session = createRoot((stop) => {
+    const legacy = createRoot((stop) => {
       dispose = stop;
-      const session = createPaintSession();
+      const legacy = createLegacyLegoSession();
+      const { session } = legacy;
       createEffect(session.document.engine.mode, (mode) => session.document.connectCanvas(document.createElement('canvas'), mode));
-      return session;
+      return legacy;
     });
+    const { session } = legacy;
     session.host.setEditor(document.body);
     for (const key of ['send', 'operate', 'runEdit', 'runBrushCommand', 'exportFile']) {
       expect(session.document.engine).not.toHaveProperty(key);
+      expect(legacy.engine).not.toHaveProperty(key);
+      expect(legacy).not.toHaveProperty(key);
     }
     const features = describePaintFeatures();
     expect(features.map(({ id }) => id).sort()).toEqual(Object.keys(session).sort());
     for (const { id, provides } of features) {
       expect([...provides].sort()).toEqual(Object.keys(session[id]).sort());
     }
-    expect(session.commands).not.toHaveProperty('edit');
-    expect(session.canvas.selection).not.toHaveProperty('action');
-    expect(session.canvas.selection).not.toHaveProperty('selectAll');
-    expect(session.canvas.transform).not.toHaveProperty('end');
-    expect(session.document.symmetry).not.toHaveProperty('update');
-    expect(session.document.drawingFolder).toEqual({ status: expect.any(Function), supported: expect.any(Boolean) });
+    for (const { commands, selection, transform, symmetry, drawingFolder } of [
+      { commands: session.commands, ...session.canvas, ...session.document }, { commands: legacy, ...legacy }
+    ]) {
+      expect(commands).not.toHaveProperty('edit');
+      expect(selection).not.toHaveProperty('action');
+      expect(selection).not.toHaveProperty('selectAll');
+      expect(transform).not.toHaveProperty('end');
+      expect(symmetry).not.toHaveProperty('update');
+      expect(drawingFolder).toEqual({ status: expect.any(Function), supported: expect.any(Boolean) });
+    }
     session.host.developer.setPerformanceMonitor(true);
     flush();
     const transport = transports.opened[0]!;

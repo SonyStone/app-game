@@ -15,7 +15,7 @@ import { getBrushSetting } from '../../features/brush-editor';
 import { hexToWheel, hsvToHex } from '../../features/color';
 import type { EngineCommand, EngineHandlers } from '../../features/engine';
 import type { OperatorDispatchEvent } from '../../features/operators';
-import type { LegacyLegoSession as PaintSession } from '../../features/session';
+import type { LegacyLegoSession } from '../../features/session';
 import { settingsKeys, settingsStorageName, workspaceBoardKey } from '../../shared/settings/settingsStore';
 import type { LegoServices } from './LegoServices';
 import { LegoStudio } from './LegoStudio';
@@ -32,7 +32,7 @@ const procreateStorageName = settingsStorageName(workspaceBoardKey('procreate'))
 const pinHintStorageName = settingsStorageName(settingsKeys.workspace.pinHintSeen);
 
 const wiring = vi.hoisted(() => ({
-  session: undefined as PaintSession | undefined,
+  session: undefined as LegacyLegoSession | undefined,
   services: undefined as LegoServices | undefined,
   handlers: undefined as EngineHandlers | undefined,
   posted: [] as EngineCommand[],

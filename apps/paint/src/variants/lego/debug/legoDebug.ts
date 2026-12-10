@@ -1,7 +1,7 @@
 import { flush, onCleanup, untrack } from 'solid-js';
 import type { FaceMode } from '../../../features/developer';
 import type { ExecutionMode } from '../../../features/engine';
-import type { LegacyLegoSession as PaintSession } from '../../../features/session';
+import type { LegacyLegoSession } from '../../../features/session';
 import { openLegoModal, type LegoModalName, type LegoUi as LegoStudioUi, type LegoUiEvent } from '../legoUiState';
 import {
   cellGap,
@@ -163,7 +163,7 @@ export type LegoDebugApi = {
 
 /** Live studio state accessors and callbacks supplied by `LegoStudio` to `installLegoDebugSurface`. */
 export type LegoDebugHost = {
-  session: Pick<PaintSession, 'size' | 'library' | 'developer' | 'engine' | 'operators'>;
+  session: Pick<LegacyLegoSession, 'size' | 'library' | 'developer' | 'engine' | 'operators'>;
   workspaces: Pick<Workspaces, 'list' | 'active' | 'board' | 'edited'>;
   grid: ReturnType<typeof createGrid>;
   kits: Pick<ReturnType<typeof createKits>, 'findSame'>;
@@ -626,7 +626,7 @@ function collectPanelAndParts(
   pitch: number,
   grid: ReturnType<typeof createGrid>,
   kits: Pick<ReturnType<typeof createKits>, 'findSame'>,
-  presets: ReturnType<PaintSession['library']['presets']>,
+  presets: ReturnType<LegacyLegoSession['library']['presets']>,
   faceMode: FaceMode,
   editing: boolean,
   selectedSet: ReadonlySet<string>,
@@ -2490,7 +2490,7 @@ function readTheme(
   };
 }
 
-function readExecutionMode(engine: PaintSession['engine']): ExecutionMode | null {
+function readExecutionMode(engine: LegacyLegoSession['engine']): ExecutionMode | null {
   try {
     return engine.mode();
   } catch {

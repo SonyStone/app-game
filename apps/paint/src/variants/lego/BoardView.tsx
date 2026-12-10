@@ -1,7 +1,7 @@
 import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import { createEffect, createSignal, For, onSettled, Show, useContext } from 'solid-js';
 import { isViewMeasured } from '../../features/camera';
-import type { LegacyLegoSession as PaintSession } from '../../features/session';
+import type { LegacyLegoSession } from '../../features/session';
 import type { Span } from './board';
 import { BoardSelectionOverlay, DiscardCapsule, EditBar } from './boardView/BoardEditChrome';
 import { BoardPanel } from './boardView/BoardPanel';
@@ -40,7 +40,7 @@ export function BoardView(props: {
   /** The workspaces whose active board `board` is; a switch drops what is being dragged, the selection and menus. */
   workspaces?: WorkspaceControls;
   kits: ReturnType<typeof createKits>;
-  session: Pick<PaintSession, 'size' | 'library' | 'brush'>;
+  session: Pick<LegacyLegoSession, 'size' | 'library' | 'brush'>;
   editing: boolean;
   /** Which section the unified Options & Parts dialog is open on, or `undefined` while closed. */
   catalog: CatalogTarget | undefined;

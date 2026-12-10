@@ -2,7 +2,7 @@ import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createElementSize } from '@solid-primitives/resize-observer';
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js';
-import type { LegacyLegoSession as PaintSession } from '../../../features/session';
+import type { LegacyLegoSession } from '../../../features/session';
 import { jsonSetting, settingsKeys, settingsStore, textSetting } from '../../../shared/settings/settingsStore';
 import {
   findPart,
@@ -66,7 +66,7 @@ export type BoardInteractionOptions = {
   /** A switch of the active workspace drops the drag, the selection, the spawn menu and every running wait. */
   workspaces: () => WorkspaceControls | undefined;
   kits: ReturnType<typeof createKits>;
-  session: Pick<PaintSession, 'size' | 'library' | 'brush'>;
+  session: Pick<LegacyLegoSession, 'size' | 'library' | 'brush'>;
   /** Leaving edit mode clears the selection, the spawn menu and the Edit bar. */
   editing: () => boolean;
   catalog: () => CatalogTarget | undefined;
