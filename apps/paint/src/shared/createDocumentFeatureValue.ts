@@ -1,5 +1,5 @@
 import type { PaintCommand } from '@app-game/paint-core/protocol';
-import type { Accessor } from 'solid-js';
+import { getObserver, runWithOwner, type Accessor } from 'solid-js';
 import { createTransactionalStore } from './createTransactionalStore';
 
 type FeatureData = Readonly<Record<string, unknown>>;
@@ -20,26 +20,42 @@ export function createDocumentFeatureValue<T>(
   const draft = createTransactionalStore<{ edit: Draft | undefined }>({ edit: undefined }, { shallow: true });
 
   function value() {
+    const edit = getObserver() ? draft.state.edit : runWithOwner(null, () => draft.transact((s) => s.edit));
+    if (edit && !edit.until) {
+      return edit.value;
+    }
+
     const source = features();
-    const edit = draft.read((s) => s.edit);
-    return edit && (!edit.until || edit.until.source === source) ? edit.value : feature.read(source) ?? initial;
+    return edit?.until && edit.until.source === source ? edit.value : feature.read(source) ?? initial;
   }
 
   function write(data: T, send: SendFeature) {
     const command = feature.command(data);
-    const source = features();
-    const settled = send(command);
-    // Standalone controllers with a synchronous sender retain the edit until a new document is supplied.
-    const edit: Draft = { value: command.command, until: settled ? undefined : { source } };
-    draft.transact((s) => { s.edit = edit; });
-    if (settled) {
-      void settled.then(clear, clear);
+    const edit: Draft = { value: command.command, until: undefined };
+    const previous = draft.transact((s) => {
+      const previous = s.edit;
+      s.edit = edit;
+      return previous;
+    });
+
+    try {
+      const settled = send(command);
+      if (settled) {
+        const clear = () => replace(undefined);
+        void settled.then(clear, clear);
+      } else {
+        // Standalone controllers with a synchronous sender retain the edit until a new document is supplied.
+        replace({ ...edit, until: { source: features() } });
+      }
+    } catch (error) {
+      replace(previous);
+      throw error;
     }
 
-    function clear() {
+    function replace(next: Draft | undefined) {
       draft.transact((s) => {
         if (s.edit === edit) {
-          s.edit = undefined;
+          s.edit = next;
         }
       });
     }

@@ -2,12 +2,20 @@
 import { defaultCamera, type Camera } from '@app-game/paint-core/camera';
 import type { PaintCommand } from '@app-game/paint-core/protocol';
 import { createRoot, createSignal, flush } from 'solid-js';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createFrames, frameRegion } from './createFrames';
 import { framesFeature } from './framesFeature';
 
+beforeEach(() => {
+  vi.spyOn(console, 'warn');
+});
+
 afterEach(() => {
   history.replaceState(null, '', '/');
+  const warn = vi.mocked(console.warn);
+  const strictReads = warn.mock.calls.filter(([message]) => String(message).includes('[STRICT_READ_UNTRACKED]'));
+  warn.mockRestore();
+  expect(strictReads).toEqual([]);
 });
 
 it('adds frames covering the view, names, renames and removes them, and saves them with the document', () => {
@@ -107,19 +115,42 @@ it('composes two frame additions in one event and keeps the newer draft through 
   }
 });
 
+it('stages frame data before sending and restores the previous draft if send throws', () => {
+  const { frames, dispose } = setup();
+  try {
+    const first = frames.add()!;
+    const failure = new Error('Transport closed');
+    expect(() => frames.add(() => {
+      expect(frames.frames().map(({ name }) => name)).toEqual(['Frame 1', 'Frame 2']);
+      throw failure;
+    })).toThrow(failure);
+    expect(frames.frames()).toEqual([first]);
+    flush();
+    expect(frames.activeFrame()).toEqual(first);
+  } finally {
+    dispose();
+  }
+});
+
 function setup() {
   return createRoot((dispose) => {
     const sent: Extract<PaintCommand, { type: 'feature' | 'watch-regions' }>[] = [];
     const [camera, setCamera] = createSignal<Camera>({ ...defaultCamera(), x: 100, y: 50, zoom: 2, angle: 0.3 });
     const [restored, setRestored] = createSignal<Record<string, unknown>>();
     const [selection, setSelection] = createSignal<readonly { x: number; y: number }[]>([]);
+    const [size] = createSignal({ width: 800, height: 600 });
+    const [canUpdate] = createSignal(true);
     const frames = createFrames({
       features: restored,
-      canUpdate: () => true,
-      send: (command) => { sent.push(command); },
+      canUpdate,
+      send: (command) => {
+        if (canUpdate()) {
+          sent.push(command);
+        }
+      },
       navigate: setCamera,
       camera,
-      size: () => ({ width: 800, height: 600 }),
+      size,
       selection
     });
     flush();

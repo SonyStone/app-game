@@ -1,7 +1,7 @@
 import type { Camera, Point, ViewSize } from '@app-game/paint-core/camera';
 import type { DocumentRect } from '@app-game/paint-core/layersInView';
 import type { PaintCommand } from '@app-game/paint-core/protocol';
-import { createEffect, createMemo, type Accessor } from 'solid-js';
+import { createEffect, createMemo, untrack, type Accessor } from 'solid-js';
 import { createDocumentFeatureValue, type SendFeature } from '../../shared/createDocumentFeatureValue';
 import { framesFeature, type Frame, type FramesData } from './framesFeature';
 
@@ -39,8 +39,10 @@ export function createFrames(options: {
       if (found && linked !== undefined) {
         const id = linked;
         linked = undefined;
-        change({ ...data(), active: id });
-        goTo(id);
+        untrack(() => {
+          change({ ...data(), active: id });
+          goTo(id);
+        });
       }
     }
   );
@@ -56,7 +58,7 @@ export function createFrames(options: {
     },
     (command) => {
       if (command) {
-        options.send(command);
+        untrack(() => options.send(command));
       }
     }
   );
