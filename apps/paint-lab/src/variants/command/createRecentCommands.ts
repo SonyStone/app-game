@@ -1,4 +1,4 @@
-import { createTransactionalStore } from '@app-game/paint/shared/createTransactionalStore';
+import { createTransactionalStore } from '@app-game/paint/kit';
 import { intentKey, type Intent } from '../../features/commands';
 
 /**

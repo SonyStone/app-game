@@ -1,7 +1,6 @@
 import type { JSX } from '@solidjs/web';
 import { createSignal, Show } from 'solid-js';
-import { trackFraction } from '@app-game/paint/shared/sliderScale';
-import { pressHandlers, type Press } from '@app-game/paint/shared/ui/pressHandlers';
+import { trackFraction, pressHandlers, type Press } from '@app-game/paint/kit';
 import styles from './Sidebar.module.css';
 
 /**

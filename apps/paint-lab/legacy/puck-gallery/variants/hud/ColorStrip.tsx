@@ -1,5 +1,5 @@
 import { createSignal, flush, For } from 'solid-js';
-import { hexToHsv, hsvToHex, type Hsv } from '@app-game/paint/features/color';
+import { hexToHsv, hsvToHex, type Hsv } from '@app-game/paint/kit';
 import type { Point } from '../../kit/createSketchCanvas';
 import { galleryUi } from '../../kit/variant';
 import { clamp, insideRect, openSide, shiftRect, unionRect, type Rect } from './geometry';

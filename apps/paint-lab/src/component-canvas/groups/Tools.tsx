@@ -1,8 +1,7 @@
 import { defaultBrush } from '@app-game/paint-core/brush';
 import type { SelectionMode } from '@app-game/paint-core/selectionMask';
 import { createSignal } from 'solid-js';
-import type { PaintTool } from '@app-game/paint/features/brush';
-import type { SelectionTool, WandSettings } from '@app-game/paint/features/selection';
+import type { PaintTool, SelectionTool, WandSettings } from '@app-game/paint/kit';
 import type { PanelId } from '../../variants/studio/StudioPanel';
 import { ToolBar } from '../../variants/studio/ToolBar';
 import type { DesktopTool } from '../../variants/desktop/createDesktopTools';

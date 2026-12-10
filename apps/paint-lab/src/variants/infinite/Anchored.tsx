@@ -3,7 +3,7 @@ import { createElementSize } from '@solid-primitives/resize-observer';
 import type { JSX } from '@solidjs/web';
 import { createSignal } from 'solid-js';
 import styles from './Anchored.module.css';
-import { clamp } from '@app-game/paint/shared/numbers';
+import { clamp } from '@app-game/paint/kit';
 
 /**
  * A panel that Infinite Painter opens from a button, placed by the button and kept inside the window: `below` hangs

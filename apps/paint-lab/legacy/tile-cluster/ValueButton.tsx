@@ -1,5 +1,5 @@
 import { For, Show } from 'solid-js';
-import { BRUSH_SIZE_PRESETS } from '@app-game/paint/features/brush-size';
+import { BRUSH_SIZE_PRESETS } from '@app-game/paint/kit';
 import { createPickPopup, placeAt, type PopupRect } from './createPickPopup';
 import styles from './ValueButton.module.css';
 

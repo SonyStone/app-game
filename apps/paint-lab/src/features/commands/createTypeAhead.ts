@@ -1,6 +1,5 @@
 import { editable } from '@app-game/paint-core/input';
-import type { PaintSession } from '@app-game/paint/features/session';
-import { createTransactionalStore } from '@app-game/paint/shared/createTransactionalStore';
+import { type PaintSession, createTransactionalStore } from '@app-game/paint/kit';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
 import { parsedEntry, searchPalette, type PaletteContext, type PaletteEntry } from './catalog';

@@ -8,18 +8,18 @@ import {
   ColorPickerLoupe,
   type PickerPreview,
   ColorDisc,
-  mergeSimilar
-} from '@app-game/paint/features/color';
-import {
+  mergeSimilar,
   ColorWheel,
   gamutMasks,
   harmonies,
   type ColorWheelSettings,
   type GamutMask,
-  type Harmony
-} from '@app-game/paint/features/color-wheel';
-import { CoolorusWheel, defaultCoolorusSettings, type CoolorusSettings } from '@app-game/paint/features/coolorus-wheel';
-import { HueTriangle } from '@app-game/paint/features/hue-triangle';
+  type Harmony,
+  CoolorusWheel,
+  defaultCoolorusSettings,
+  type CoolorusSettings,
+  HueTriangle
+} from '@app-game/paint/kit';
 import { LightingOrb, type OrbChip, type OrbPoint } from '../../features/lighting-orb';
 import { ColorPanel as DesktopColorPanel } from '../../variants/desktop/ColorPanel';
 import { ColorPanel as InfiniteColorPanel } from '../../variants/infinite/ColorPanel';

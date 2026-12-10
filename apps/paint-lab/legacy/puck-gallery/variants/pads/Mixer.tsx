@@ -1,7 +1,7 @@
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createResizeObserver } from '@solid-primitives/resize-observer';
 import { createEffect, createSignal, For } from 'solid-js';
-import { SketchIcon, type SketchIconName } from '@app-game/paint/shared/ui/SketchIcon';
+import { SketchIcon, type SketchIconName } from '@app-game/paint/kit';
 import { blendLabel, blendModes, type BlendMode, type Layer, type LayerId } from '../../kit/createSketchCanvas';
 import type { Studio } from '../../kit/createStudio';
 import { LayerThumb } from '../../kit/LayerThumb';

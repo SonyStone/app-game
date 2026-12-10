@@ -1,33 +1,16 @@
 // @vitest-environment jsdom
 import type { PaintEvent } from '@app-game/paint-core/protocol';
-import type { EngineHandlers, EngineInit, ExecutionMode } from '@app-game/paint/testing/features/engine';
-import { settingsKeys, settingsStorageName } from '@app-game/paint/testing/shared/settings/settingsStore';
+import { openedTransports, settingsKeys, settingsStorageName, type FakePaintTransport } from '@app-game/paint/kit/testing';
 import { render } from '@solidjs/web';
-import { ok } from 'neverthrow';
 import { flush } from 'solid-js';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { paintVariants as allVariants, featureDemos } from '.';
 
 const windowsStorageName = settingsStorageName(settingsKeys.prefs.windows);
 
-const transports = vi.hoisted(() => ({ opened: [] as FakeTransport[] }));
-vi.mock('@app-game/paint/testing/features/engine/openPaintTransport', () => ({
-  openPaintTransport: (mode: ExecutionMode, canvas: HTMLCanvasElement, init: EngineInit, handlers: EngineHandlers) => {
-    const transport = { mode, canvas, init, handlers, post: vi.fn(() => ok()), close: vi.fn() };
-    transports.opened.push(transport);
-    return ok(transport);
-  }
-}));
 
 /** LEGO's session features are checked in `apps/paint/src/variants/lego/sessionFeatures.test.tsx`. */
 const paintVariants = allVariants.filter(({ id }) => id !== 'lego');
-
-type FakeTransport = {
-  canvas: HTMLCanvasElement;
-  init: EngineInit;
-  handlers: EngineHandlers;
-  post: ReturnType<typeof vi.fn>;
-};
 
 let dispose: (() => void) | undefined;
 /** The pointer types of presses that reached the document, after the window's capture listeners. */
@@ -83,7 +66,7 @@ afterEach(() => {
   dispose?.();
   dispose = undefined;
   document.removeEventListener('pointerdown', record, { capture: true });
-  transports.opened.length = 0;
+  openedTransports.length = 0;
   document.body.replaceChildren();
   localStorage.clear();
   history.replaceState(null, '', '/');
@@ -97,8 +80,8 @@ it.each([...paintVariants, ...featureDemos].map((variant) => [variant.name, vari
     const Variant = await variant.load();
     dispose = render(() => <Variant />, document.body);
     flush();
-    await vi.waitFor(() => expect(transports.opened).toHaveLength(1));
-    const transport = transports.opened[0]!;
+    await vi.waitFor(() => expect(openedTransports).toHaveLength(1));
+    const transport = openedTransports[0]!;
     expect(transport.init.storageWaitMs).toBe(30_000);
     expect(location.search).toBe('');
     reply(transport, { type: 'ready' });
@@ -165,8 +148,8 @@ it.each(
   const Variant = await variant.load();
   dispose = render(() => <Variant />, document.body);
   flush();
-  await vi.waitFor(() => expect(transports.opened).toHaveLength(1));
-  const transport = transports.opened[0]!;
+  await vi.waitFor(() => expect(openedTransports).toHaveLength(1));
+  const transport = openedTransports[0]!;
   reply(transport, { type: 'ready' });
   // Ready once the presets are restored, which sends the view.
   await vi.waitFor(() => expect(transport.post).toHaveBeenCalled());
@@ -211,8 +194,8 @@ it.each(paintVariants.filter(({ id }) => id !== 'puck').map((variant) => [varian
     const Variant = await variant.load();
     dispose = render(() => <Variant />, document.body);
     flush();
-    await vi.waitFor(() => expect(transports.opened).toHaveLength(1));
-    reply(transports.opened[0]!, { type: 'ready' });
+    await vi.waitFor(() => expect(openedTransports).toHaveLength(1));
+    reply(openedTransports[0]!, { type: 'ready' });
 
     await localUndoOpeners[variant.id]!();
     flush();
@@ -279,7 +262,7 @@ function click(selector: string) {
   flush();
 }
 
-function reply(transport: FakeTransport, event: PaintEvent) {
+function reply(transport: FakePaintTransport, event: PaintEvent) {
   transport.handlers.message(event);
   flush();
 }

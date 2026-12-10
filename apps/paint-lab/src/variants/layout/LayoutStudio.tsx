@@ -12,7 +12,7 @@ import {
   StageHint,
   StageOverlays,
   type PaintSession
-} from '@app-game/paint/features/session';
+} from '@app-game/paint/kit';
 import styles from './LayoutStudio.module.css';
 import { placementOf, type PageLayout } from './pageLayout';
 import { layoutParts, type PartContext } from './parts';

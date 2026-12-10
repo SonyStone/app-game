@@ -2,7 +2,7 @@
 import { render } from '@solidjs/web';
 import { createSignal, flush } from 'solid-js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { builtInPresets, type BrushPreset } from '@app-game/paint/features/brush-library';
+import { builtInPresets, type BrushPreset } from '@app-game/paint/kit';
 import { BrushSelector } from './BrushSelector';
 import { createBrushFavorites } from './createBrushFavorites';
 

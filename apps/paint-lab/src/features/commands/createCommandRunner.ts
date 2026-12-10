@@ -2,11 +2,9 @@ import { documentOperations, operationFailed, type OperationOutcome } from '@app
 import type { LayerAction } from '@app-game/paint-core/operations/layers';
 import type { PaintSymmetry } from '@app-game/paint-core/symmetry';
 import { createMemo, latest } from 'solid-js';
-import { maxBrushSize } from '@app-game/paint/features/brush';
-import type { PaintSession } from '@app-game/paint/features/session';
+import { maxBrushSize, type PaintSession, clamp, formatSize } from '@app-game/paint/kit';
 import type { PaletteContext } from './catalog';
 import { describeIntent, type CommandContext, type Intent } from './commands';
-import { clamp, formatSize } from '@app-game/paint/shared/numbers';
 
 /** What running a command did, in a few words for the toast; `ok` is false when it could not run. */
 export type Outcome = {

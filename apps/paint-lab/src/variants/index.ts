@@ -1,3 +1,4 @@
+import { loadLegoStudio } from '@app-game/paint/kit';
 import type { Component } from 'solid-js';
 import { layoutVariants } from './layout';
 
@@ -28,7 +29,7 @@ export const paintVariants: PaintVariant[] = [
     name: 'LEGO',
     description:
       'Paint’s interface: parts on plates over the drawing, rearranged in edit mode.',
-    load: () => import('@app-game/paint/lego').then(({ LegoStudio }) => LegoStudio)
+    load: loadLegoStudio
   },
   {
     id: 'studio',

@@ -1,7 +1,6 @@
 import type { JSX } from '@solidjs/web';
 import { For } from 'solid-js';
-import { ScrubNumber } from '@app-game/paint/shared/ui/ScrubNumber';
-import { SketchIcon, type SketchIconName } from '@app-game/paint/shared/ui/SketchIcon';
+import { ScrubNumber, SketchIcon, type SketchIconName } from '@app-game/paint/kit';
 import styles from './controls.module.css';
 
 // Small controls shared by the Desktop variant's bars and panels, in its dense grey look: icon buttons, text toggles,

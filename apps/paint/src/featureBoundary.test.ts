@@ -159,7 +159,7 @@ describe('feature boundaries', () => {
       return (
         Object.keys(manifest.exports)
           // A package root is its primary public contract, even without a workspace importer.
-          .filter((entry) => entry !== '.' && !/^\.\/testing(?:\/|$)/.test(entry))
+          .filter((entry) => entry !== '.' && !isTestingEntry(entry))
           .map((entry) => manifest.name + entry.slice(1))
           .filter((specifier) => ![...(importers.get(specifier) ?? [])].some((file) => !file.startsWith(root + sep)))
       );
@@ -170,7 +170,7 @@ describe('feature boundaries', () => {
   it('keeps testing entries out of production code', () => {
     const workspace = resolve(sourceRoot, '../../..');
     const leaks = [...productionImports(workspace)]
-      .filter(([specifier]) => /^@app-game\/paint(?:-core|-gpu)?\/testing(?:\/|$)/.test(specifier))
+      .filter(([specifier]) => /^@app-game\/paint(?:-core|-gpu)?\//.test(specifier) && isTestingEntry(specifier))
       .flatMap(([specifier, files]) => [...files].map((file) => `${relative(workspace, file)} -> ${specifier}`));
     expect(leaks).toEqual([]);
   });
@@ -204,6 +204,8 @@ const deepImportAllowlist = new Set<string>([
   // come from the index.
   'features/layer-thumbnails/createLayerThumbnails.test.tsx (vi.mock) -> features/engine/openPaintTransport.ts',
   'features/session/engineAssembly.test.tsx (vi.mock) -> features/engine/openPaintTransport.ts',
+  // The Paint Lab Vitest adapter gives every Lab test the same fake transport.
+  'kit/testing.ts (vi.mock) -> features/engine/openPaintTransport.ts',
   'variants/lego/LegoStudio.test.tsx (vi.mock) -> features/engine/openPaintTransport.ts',
   'variants/lego/debug/legoDebug.test.tsx (vi.mock) -> features/engine/openPaintTransport.ts',
   'variants/lego/debug/semanticTree.test.tsx (vi.mock) -> features/engine/openPaintTransport.ts',
@@ -499,6 +501,11 @@ function productionImports(workspace: string) {
 }
 
 const testRunners = new Set(['vitest', '@playwright/test', 'node:test']);
+
+/** True for an export entry or specifier with a `testing` path segment, such as `./testing/x` or `./kit/testing`. */
+function isTestingEntry(entry: string) {
+  return /\/testing(?:\/|$)/.test(entry);
+}
 
 function exceptionKey(edge: Edge) {
   return `${edge.from} (${edge.kind}) -> ${edge.to}`;

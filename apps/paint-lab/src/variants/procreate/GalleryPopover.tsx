@@ -1,5 +1,5 @@
 import { Show } from 'solid-js';
-import { PopoverHeader } from '@app-game/paint/shared/ui/PopoverHeader';
+import { PopoverHeader } from '@app-game/paint/kit';
 import menu from './menu.module.css';
 
 /**

@@ -5,19 +5,24 @@ import { encodeDocument, snapshotDocument } from '@app-game/paint-core/storage';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createEffect, createSignal, Errored, For, Match, onSettled, Show, Switch, untrack } from 'solid-js';
 import type { PaintVariantProps } from '..';
-import { AbrViewerDialog } from '@app-game/paint/features/abr';
-import { maxBrushSize } from '@app-game/paint/features/brush';
-import { hexToHsv, hsvToHex, type Hsv, mergeSimilar } from '@app-game/paint/features/color';
 import {
+  AbrViewerDialog,
+  maxBrushSize,
+  hexToHsv,
+  hsvToHex,
+  type Hsv,
+  mergeSimilar,
   createPaintSession,
   PaintEditor,
   PaintStage,
   SessionNotices,
   StageGuides,
-  StageOverlays
-} from '@app-game/paint/features/session';
-import { geometricFraction, geometricValue } from '@app-game/paint/shared/sliderScale';
-import { watchTapTargets } from '@app-game/paint/shared/ui/watchTapTargets';
+  StageOverlays,
+  geometricFraction,
+  geometricValue,
+  watchTapTargets,
+  formatSize
+} from '@app-game/paint/kit';
 import { Anchored } from './Anchored';
 import { BrushOpacityPopup, BrushSizePopup, type OpacityTarget } from './BrushPopups';
 import { BrushSelector } from './BrushSelector';
@@ -39,7 +44,6 @@ import { creativeTools, editingTools, findTool } from './toolCatalog';
 import { MiniBarButton, ToolMiniBars, type MiniBar } from './ToolMiniBars';
 import { ToolsMenu } from './ToolsMenu';
 import { TopBar, type TopBarMenu } from './TopBar';
-import { formatSize } from '@app-game/paint/shared/numbers';
 
 /**
  * The Infinite Painter variant: a close copy of Infinite Painter 7.1 for Android on Paint's engine, after its

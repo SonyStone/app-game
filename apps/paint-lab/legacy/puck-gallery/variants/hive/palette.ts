@@ -1,4 +1,4 @@
-import { hsvToHex } from '@app-game/paint/features/color';
+import { hsvToHex } from '@app-game/paint/kit';
 
 /**
  * The Hive's hexagonal palette, after the classic hex colour pickers: hues around, the middle cell's grey toward

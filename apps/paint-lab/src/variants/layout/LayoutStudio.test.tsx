@@ -1,21 +1,12 @@
 // @vitest-environment jsdom
 import { render } from '@solidjs/web';
-import { ok } from 'neverthrow';
 import { flush } from 'solid-js';
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
-import type { EngineHandlers, EngineInit, ExecutionMode } from '@app-game/paint/testing/features/engine';
+import { openedTransports } from '@app-game/paint/kit/testing';
 import { LayoutStudio } from './LayoutStudio';
 import type { PageLayout } from './pageLayout';
 import { layoutParts } from './parts';
 
-const transports = vi.hoisted(() => ({ opened: [] as unknown[] }));
-vi.mock('@app-game/paint/testing/features/engine/openPaintTransport', () => ({
-  openPaintTransport: (mode: ExecutionMode, canvas: HTMLCanvasElement, init: EngineInit, handlers: EngineHandlers) => {
-    const transport = { mode, canvas, init, handlers, post: vi.fn(() => ok()), close: vi.fn() };
-    transports.opened.push(transport);
-    return ok(transport);
-  }
-}));
 
 let dispose: (() => void) | undefined;
 
@@ -52,7 +43,7 @@ beforeAll(() => {
 afterEach(() => {
   dispose?.();
   dispose = undefined;
-  transports.opened.length = 0;
+  openedTransports.length = 0;
   document.body.replaceChildren();
   localStorage.clear();
 });
@@ -83,5 +74,5 @@ it('shows every part of a page over the drawing session where the layout places 
   expect(placed).toHaveLength(ids.length);
   expect(placed[0]!.style.left).toBe('20px');
   expect(document.querySelector('[aria-label="Layer name"]')).toBeTruthy();
-  expect(transports.opened).toHaveLength(1);
+  expect(openedTransports).toHaveLength(1);
 });

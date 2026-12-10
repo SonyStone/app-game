@@ -1,5 +1,4 @@
-import { GradientPanel } from '@app-game/paint/features/gradient';
-import { createPaintSession } from '@app-game/paint/features/session';
+import { GradientPanel, createPaintSession } from '@app-game/paint/kit';
 import type { PaintVariantProps } from '..';
 import { createDemoStart } from './createDemoStart';
 import { createKeptTool } from './createKeptTool';

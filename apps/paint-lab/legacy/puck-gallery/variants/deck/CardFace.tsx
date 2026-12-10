@@ -1,5 +1,5 @@
 import { Match, Switch } from 'solid-js';
-import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon';
+import { SketchIcon } from '@app-game/paint/kit';
 import type { Preset } from '../../kit/catalog';
 import type { Studio } from '../../kit/createStudio';
 import { LayerThumb } from '../../kit/LayerThumb';

@@ -1,8 +1,7 @@
 import type { BlendMode, LayerAction, RasterInfo } from '@app-game/paint-core/document';
 import { flatLayerMove, siblingBelow, type TreeNode } from '@app-game/paint-core/layerTree';
 import { createSignal, For, Show } from 'solid-js';
-import { pressHandlers } from '@app-game/paint/shared/ui/pressHandlers';
-import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon';
+import { pressHandlers, SketchIcon } from '@app-game/paint/kit';
 import { Choice, IconButton, ScrubField } from './controls';
 import styles from './panels.module.css';
 

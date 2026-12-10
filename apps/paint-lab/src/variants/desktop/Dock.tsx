@@ -1,7 +1,6 @@
 import type { JSX } from '@solidjs/web';
 import { For, Show } from 'solid-js';
-import { pressHandlers } from '@app-game/paint/shared/ui/pressHandlers';
-import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon';
+import { pressHandlers, SketchIcon } from '@app-game/paint/kit';
 import type { Workspace } from './createWorkspace';
 import styles from './Dock.module.css';
 import { panelIds, resizePair, sashPair, type PanelId } from './layout';

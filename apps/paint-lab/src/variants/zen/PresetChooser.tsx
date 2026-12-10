@@ -1,5 +1,5 @@
 import { For } from 'solid-js';
-import { type BrushPreset, DabPresetStroke as PresetStroke } from '@app-game/paint/features/brush-library';
+import { type BrushPreset, DabPresetStroke as PresetStroke } from '@app-game/paint/kit';
 import { shapeNames, type ToolShape as Shape } from './tools';
 import { ToolShape } from './ToolShape';
 import styles from './ZenStudio.module.css';

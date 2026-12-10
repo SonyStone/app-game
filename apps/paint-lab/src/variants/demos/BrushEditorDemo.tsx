@@ -2,22 +2,24 @@ import { NavigationPuck } from '@app-game/navigation-puck';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createMemo, createSignal, For, Show, untrack } from 'solid-js';
 import type { PaintVariantProps } from '..';
-import { AbrViewerDialog } from '@app-game/paint/features/abr';
-import { BrushLibraryPanel, BrushStudioDialog, SessionStrokePreview } from '@app-game/paint/features/brush';
-import { BrushEditor } from '@app-game/paint/features/brush-editor';
-import { loadAbrConversion } from '@app-game/paint/features/brush-library';
 import {
+  AbrViewerDialog,
+  BrushLibraryPanel,
+  BrushStudioDialog,
+  SessionStrokePreview,
+  BrushEditor,
+  loadAbrConversion,
   createPaintSession,
   PaintEditor,
   PaintStage,
   SessionNotices,
   StageGuides,
   StageOverlays,
-  type PaintSession
-} from '@app-game/paint/features/session';
-import { brushError } from '@app-game/paint/shared/errors';
-import { pressHandlers } from '@app-game/paint/shared/ui/pressHandlers';
-import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon';
+  type PaintSession,
+  brushError,
+  pressHandlers,
+  SketchIcon
+} from '@app-game/paint/kit';
 import styles from './BrushEditorDemo.module.css';
 import { createDemoStart } from './createDemoStart';
 

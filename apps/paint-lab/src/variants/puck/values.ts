@@ -1,4 +1,4 @@
-import { BRUSH_SIZE_PRESETS } from '@app-game/paint/features/brush-size';
+import { BRUSH_SIZE_PRESETS } from '@app-game/paint/kit';
 
 /**
  * A number the cluster edits with a capsule or a pill, in the unit it shows: a range, the unit, whether the range is

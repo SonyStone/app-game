@@ -1,7 +1,7 @@
 import { documentOperations } from '@app-game/paint-core/operations/document';
 import type { JSX } from '@solidjs/web';
 import { Show } from 'solid-js';
-import type { PaintSession } from '@app-game/paint/features/session';
+import type { PaintSession } from '@app-game/paint/kit';
 import { SideMenu, SideMenuGroup, SideMenuItem } from '../../features/side-menu';
 
 /**

@@ -5,10 +5,10 @@ import {
   LayerList,
   LayerName,
   type DocumentState,
-  type LayerCommand
-} from '@app-game/paint/features/layers';
-import { ScrubNumber } from '@app-game/paint/shared/ui/ScrubNumber';
-import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon';
+  type LayerCommand,
+  ScrubNumber,
+  SketchIcon
+} from '@app-game/paint/kit';
 import { Show } from 'solid-js';
 import styles from './LayersPanel.module.css';
 

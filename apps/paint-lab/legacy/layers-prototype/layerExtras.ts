@@ -1,4 +1,4 @@
-import { findNode, type BlendModeInfo, type LayerNode } from '@app-game/paint/lego/layers-strip';
+import { findNode, type BlendModeInfo, type LayerNode } from '@app-game/paint/kit';
 
 /** The colour tags a prototype layer may carry, with the swatch each shows. */
 export const layerColorTags: readonly { id: LayerColorTag; label: string; hex: string | undefined }[] = [

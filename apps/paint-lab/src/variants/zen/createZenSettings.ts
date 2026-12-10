@@ -1,5 +1,5 @@
 import type { Brush } from '@app-game/paint-core/brush';
-import { createTransactionalStore } from '@app-game/paint/shared/createTransactionalStore';
+import { createTransactionalStore } from '@app-game/paint/kit';
 import { defaultPlacement, mirrorPlacement, parsePlacement, type Placement } from './placement';
 import { defaultSlots, type ToolShape, type ToolSlot } from './tools';
 

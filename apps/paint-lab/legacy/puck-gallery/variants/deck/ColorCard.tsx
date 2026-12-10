@@ -1,5 +1,5 @@
 import { createSignal, For, onCleanup } from 'solid-js';
-import { hexToHsv, hsvToHex, luminance, type Hsv } from '@app-game/paint/features/color';
+import { hexToHsv, hsvToHex, luminance, type Hsv } from '@app-game/paint/kit';
 import { palette } from '../../kit/catalog';
 import type { Studio } from '../../kit/createStudio';
 import type { Press } from '../../kit/pressHandlers';

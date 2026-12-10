@@ -1,5 +1,5 @@
 import { createSignal, For } from 'solid-js';
-import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon';
+import { SketchIcon } from '@app-game/paint/kit';
 import { CanvasGroup, CanvasRow, Specimen } from '../Specimen';
 import styles from './Styles.module.css';
 

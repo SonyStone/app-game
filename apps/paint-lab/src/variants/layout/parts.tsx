@@ -2,14 +2,21 @@ import type { Brush } from '@app-game/paint-core/brush';
 import type { LayerAction } from '@app-game/paint-core/document';
 import type { JSX } from '@solidjs/web';
 import { createSignal } from 'solid-js';
-import { maxBrushSize, type PaintTool } from '@app-game/paint/features/brush';
-import { type BrushPreset, BrushLibraryView as BrushLibrary } from '@app-game/paint/features/brush-library';
-import { BrushSizeGrid } from '@app-game/paint/features/brush-size';
-import { ColorPanel, ColorDisc } from '@app-game/paint/features/color';
-import { ColorWheel, type ColorWheelSettings } from '@app-game/paint/features/color-wheel';
-import { CoolorusWheel, type createCoolorusSettings } from '@app-game/paint/features/coolorus-wheel';
-import { HueTriangle } from '@app-game/paint/features/hue-triangle';
-import type { DocumentState } from '@app-game/paint/features/layers';
+import {
+  maxBrushSize,
+  type PaintTool,
+  type BrushPreset,
+  BrushLibraryView as BrushLibrary,
+  BrushSizeGrid,
+  ColorPanel,
+  ColorDisc,
+  ColorWheel,
+  type ColorWheelSettings,
+  CoolorusWheel,
+  type createCoolorusSettings,
+  HueTriangle,
+  type DocumentState
+} from '@app-game/paint/kit';
 import { LayersPanel } from '../../layers/LayersPanel';
 import studio from '../studio/PaintStudio.module.css';
 import { ToolBar } from '../studio/ToolBar';

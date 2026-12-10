@@ -1,7 +1,7 @@
 import type { SelectionAction } from '@app-game/paint-core/protocol';
 import type { PaintSymmetry } from '@app-game/paint-core/symmetry';
 import { createSignal, For, Match, Show, Switch } from 'solid-js';
-import { maximumDelay, minimumDelay, type QuickShapePreferences } from '@app-game/paint/features/quickshape';
+import { maximumDelay, minimumDelay, type QuickShapePreferences } from '@app-game/paint/kit';
 import styles from './ActionsPopover.module.css';
 import { ProcreateIcon, type ProcreateIconName } from './icons';
 import menu from './menu.module.css';

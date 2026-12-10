@@ -1,4 +1,4 @@
-import { createTransactionalStore } from '@app-game/paint/shared/createTransactionalStore';
+import { createTransactionalStore } from '@app-game/paint/kit';
 import { createSignal } from 'solid-js';
 import { clampDockWidth, defaultLayout, readLayout, type PanelId, type WorkspaceLayout } from './layout';
 

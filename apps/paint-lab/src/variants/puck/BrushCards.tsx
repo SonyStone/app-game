@@ -2,12 +2,19 @@ import type { Brush } from '@app-game/paint-core/brush';
 import type { SelectionAction } from '@app-game/paint-core/protocol';
 import { normalizeStrokeSettings, type StrokeSettings } from '@app-game/paint-core/strokeSettings';
 import { createSignal, For, Match, Show, Switch } from 'solid-js';
-import { maxBrushSize, type PaintTool } from '@app-game/paint/features/brush';
-import { type BrushPreset, DabPresetStroke as PresetStroke } from '@app-game/paint/features/brush-library';
-import { gradientKinds, gradientRepeats } from '@app-game/paint/features/gradient';
-import { maximumDelay, minimumDelay } from '@app-game/paint/features/quickshape';
-import type { PaintSession } from '@app-game/paint/features/session';
-import { SketchIcon, type SketchIconName } from '@app-game/paint/shared/ui/SketchIcon';
+import {
+  maxBrushSize,
+  type PaintTool,
+  type BrushPreset,
+  DabPresetStroke as PresetStroke,
+  gradientKinds,
+  gradientRepeats,
+  maximumDelay,
+  minimumDelay,
+  type PaintSession,
+  SketchIcon,
+  type SketchIconName
+} from '@app-game/paint/kit';
 import styles from './BrushCards.module.css';
 import css from './cluster.module.css';
 import { PillScrubber, scrollingList, Segmented, SwitchRow, TapButton } from './controls';

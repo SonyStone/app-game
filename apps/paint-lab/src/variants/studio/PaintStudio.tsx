@@ -4,30 +4,41 @@ import { screenToWorld, worldToScreen } from '@app-game/paint-core/camera';
 import { createEventListener } from '@solid-primitives/event-listener';
 import type { JSX } from '@solidjs/web';
 import { createEffect, createSignal, Match, Show, Switch } from 'solid-js';
-import { SketchIcon } from '@app-game/paint/shared/ui/SketchIcon';
-import { AbrViewerDialog } from '@app-game/paint/features/abr';
-import { BrushLibraryPanel, maxBrushSize, MixerActions, type PaintTool } from '@app-game/paint/features/brush';
-import { BrushSizeGrid } from '@app-game/paint/features/brush-size';
-import { ColorPanel, ColorPickerSettings } from '@app-game/paint/features/color';
-import { ColorWheel } from '@app-game/paint/features/color-wheel';
-import { DeveloperDialog } from '@app-game/paint/features/developer';
-import { DrawingFolderControls } from '@app-game/paint/features/drawing-folder';
-import { FillPanel } from '@app-game/paint/features/fill';
-import { FrameEditor, FramesSection } from '@app-game/paint/features/frames';
-import { FreshTabControls } from '@app-game/paint/features/fresh-tab';
-import { GradientPanel } from '@app-game/paint/features/gradient';
-import { LocalUndoPanel } from '@app-game/paint/features/local-undo';
-import { HueTriangle } from '@app-game/paint/features/hue-triangle';
-import { HistorySourceControl } from '@app-game/paint/features/layers';
-import { LayersPanel } from '../../layers/LayersPanel';
-import { LiveBadge, LiveControls, LiveViewer, liveRelayUrl, watchedRoom, watchLink } from '@app-game/paint/features/live';
-import { PalmRejectionControls } from '@app-game/paint/features/palm-rejection';
-import { PressureCalibrationButton } from '@app-game/paint/features/pressure-calibration';
-import { QuickShapeSettings } from '@app-game/paint/features/quickshape';
-import { createRadialMenu, RadialMenu, type RadialItem } from '@app-game/paint/features/radial-menu';
-import { RecordingControls } from '@app-game/paint/features/recording';
-import { SelectionActions } from '@app-game/paint/features/selection';
 import {
+  SketchIcon,
+  AbrViewerDialog,
+  BrushLibraryPanel,
+  maxBrushSize,
+  MixerActions,
+  type PaintTool,
+  BrushSizeGrid,
+  ColorPanel,
+  ColorPickerSettings,
+  ColorWheel,
+  DeveloperDialog,
+  DrawingFolderControls,
+  FillPanel,
+  FrameEditor,
+  FramesSection,
+  FreshTabControls,
+  GradientPanel,
+  LocalUndoPanel,
+  HueTriangle,
+  HistorySourceControl,
+  LiveBadge,
+  LiveControls,
+  LiveViewer,
+  liveRelayUrl,
+  watchedRoom,
+  watchLink,
+  PalmRejectionControls,
+  PressureCalibrationButton,
+  QuickShapeSettings,
+  createRadialMenu,
+  RadialMenu,
+  type RadialItem,
+  RecordingControls,
+  SelectionActions,
   createPaintSession,
   PaintEditor,
   PaintStage,
@@ -35,10 +46,11 @@ import {
   StageDiagnostics,
   StageGuides,
   StageHint,
-  StageOverlays
-} from '@app-game/paint/features/session';
-import { SymmetryPanel } from '@app-game/paint/features/symmetry';
-import { ViewOptionsControls } from '@app-game/paint/features/view-options';
+  StageOverlays,
+  SymmetryPanel,
+  ViewOptionsControls
+} from '@app-game/paint/kit';
+import { LayersPanel } from '../../layers/LayersPanel';
 import { createPanelPins } from './createPanelPins';
 import { DrawingMenu } from './DrawingMenu';
 import styles from './PaintStudio.module.css';

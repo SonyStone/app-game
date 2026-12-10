@@ -1,4 +1,4 @@
-import { createTransactionalStore } from '@app-game/paint/shared/createTransactionalStore';
+import { createTransactionalStore } from '@app-game/paint/kit';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createSignal } from 'solid-js';
 import { findTool } from './toolCatalog';

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { LayersStripPart } from '@app-game/paint/lego/layers-strip';
+import { LayersStripPart } from '@app-game/paint/kit';
 import { render } from '@solidjs/web';
 import { createRoot, flush } from 'solid-js';
 import { afterEach, describe, expect, it, vi } from 'vitest';

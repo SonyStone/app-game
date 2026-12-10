@@ -1,4 +1,4 @@
-import { LayersStripPart, layersStripTheme } from '@app-game/paint/lego/layers-strip';
+import { LayersStripPart, layersStripTheme } from '@app-game/paint/kit';
 import { Show } from 'solid-js';
 import styles from './LayersPrototype.module.css';
 import { createMockLayers, prototypeLayersModel } from './mockLayers';

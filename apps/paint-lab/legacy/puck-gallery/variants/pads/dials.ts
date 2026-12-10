@@ -1,4 +1,4 @@
-import type { Hsv } from '@app-game/paint/features/color';
+import type { Hsv } from '@app-game/paint/kit';
 import { defaultValues, type Setting } from '../../kit/catalog';
 import type { LayerId } from '../../kit/createSketchCanvas';
 import type { Studio } from '../../kit/createStudio';

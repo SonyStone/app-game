@@ -2,22 +2,11 @@
 import type { PaintEvent } from '@app-game/paint-core/protocol';
 import type { OperationCommand } from '@app-game/paint-core/operations/document';
 import { render } from '@solidjs/web';
-import { ok } from 'neverthrow';
 import { flush } from 'solid-js';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { paintVariants } from '.';
-import type { EngineHandlers, EngineInit } from '@app-game/paint/testing/features/engine';
+import { openedTransports } from '@app-game/paint/kit/testing';
 
-const transports = vi.hoisted(() => ({ opened: [] as FakeTransport[] }));
-vi.mock('@app-game/paint/testing/features/engine/openPaintTransport', () => ({
-  openPaintTransport: (_mode: unknown, _canvas: unknown, init: EngineInit, handlers: EngineHandlers) => {
-    const transport = { init, handlers, post: vi.fn(() => ok()), close: vi.fn() };
-    transports.opened.push(transport);
-    return ok(transport);
-  }
-}));
-
-type FakeTransport = { init: EngineInit; handlers: EngineHandlers; post: ReturnType<typeof vi.fn> };
 
 let dispose: (() => void) | undefined;
 
@@ -55,7 +44,7 @@ beforeAll(async () => {
 afterEach(() => {
   dispose?.();
   dispose = undefined;
-  transports.opened.length = 0;
+  openedTransports.length = 0;
   document.body.replaceChildren();
   localStorage.clear();
 });
@@ -147,8 +136,8 @@ async function mount(id: string) {
   const Variant = await paintVariants.find((variant) => variant.id === id)!.load();
   dispose = render(() => <Variant />, document.body);
   flush();
-  await vi.waitFor(() => expect(transports.opened).toHaveLength(1));
-  const transport = transports.opened[0]!;
+  await vi.waitFor(() => expect(openedTransports).toHaveLength(1));
+  const transport = openedTransports[0]!;
   transport.handlers.message({ type: 'ready' } as PaintEvent);
   flush();
   return transport;
