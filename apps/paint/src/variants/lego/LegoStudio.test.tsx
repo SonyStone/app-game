@@ -489,7 +489,7 @@ it('applies the current transform before a pending selection can block a tool sw
   }
 
   wiring.handlers!.message({
-    type: 'edited', requestId: request.requestId,
+    type: 'edited', requestId: request.requestId, previewOpId: 1,
     result: { ok: true, value: { bounds: { left: 0, top: 0, right: 32, bottom: 32 } } }
   });
   await starting;

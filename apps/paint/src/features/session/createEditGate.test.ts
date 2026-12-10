@@ -1,17 +1,26 @@
+// @vitest-environment jsdom
+import { defaultCamera } from '@app-game/paint-core/camera';
+import { createDocument } from '@app-game/paint-core/document';
+import type { EditReceipt } from '@app-game/paint-core/protocol';
+import { summarizeSelection, emptySelection } from '@app-game/paint-core/selectionMask';
 import { ok, type Result } from 'neverthrow';
 import type { ActiveModal } from '@app-game/paint-core/operations/modal';
-import { createRoot } from 'solid-js';
-import { describe, expect, it, vi } from 'vitest';
+import { createRoot, createSignal, flush } from 'solid-js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PaintError } from '../../shared/errors';
 import { OperatorUnavailable } from '../operators';
 import { createTransform } from '../transform';
 import { createEditGate, createModalFinishes, type EditCommand } from './createEditGate';
+import { createSessionOverlays } from './createSessionOverlays';
+
+afterEach(() => vi.unstubAllGlobals());
 
 function setup(overrides: {
   transformActive?: boolean;
   localUndoOpen?: boolean;
   selectionBusy?: boolean;
   transform?: Parameters<typeof createEditGate>[0]['transform'];
+  selection?: Parameters<typeof createEditGate>[0]['selection'];
   finishes?: ReturnType<typeof createModalFinishes>;
   active?: () => ReadonlySet<ActiveModal>;
 } = {}) {
@@ -24,7 +33,7 @@ function setup(overrides: {
 
   const gate = createEditGate({
     engine: { send, operate, runEdit: vi.fn() },
-    selection: { cancel: cancelSelection },
+    selection: overrides.selection ?? { cancel: cancelSelection, action: vi.fn() },
     transform: overrides.transform ?? { cancel: cancelTransform },
     localUndo: { cancel: cancelLocalUndo },
     active: overrides.active ?? (() => {
@@ -98,11 +107,15 @@ describe('createEditGate', () => {
     let completeApply!: (result: Result<unknown, PaintError>) => void;
     const applied = new Promise<Result<unknown, PaintError>>((resolve) => { completeApply = resolve; });
     const run = vi.fn<Parameters<typeof createTransform>[0]['run']>()
-      .mockResolvedValueOnce(ok({ bounds: { left: 0, top: 0, right: 1, bottom: 1 } }))
+      .mockResolvedValueOnce(openPreview(1))
       .mockResolvedValueOnce(ok(undefined))
       .mockReturnValueOnce(applied);
     const { dispose, transform } = createRoot((dispose) => ({
-      dispose, transform: createTransform({ run, canStart: () => true, onError: vi.fn(), trackFinish: finishes.track })
+      dispose,
+      transform: createTransform({
+        run, canStart: () => true, onError: vi.fn(), trackFinish: finishes.track,
+        engineSession: () => engineSession, onReceipt: () => () => {}
+      })
     }));
 
     try {
@@ -111,8 +124,12 @@ describe('createEditGate', () => {
         transform: { cancel: transform.cancelAndWait }, finishes
       });
       await transform.start();
+      flush();
+      expect(transform.active()).toBe(true);
       transform.rotate();
       const ending = transform.end();
+      flush();
+      expect(transform.active()).toBe(false);
       const undo = gate.operate({ id: 'history.undo' }, 'after-apply');
       await vi.waitFor(() => expect(run.mock.calls.map(([command]) => command.command)).toMatchObject([
         { phase: 'begin' }, { phase: 'update' }, { phase: 'end' }
@@ -122,6 +139,111 @@ describe('createEditGate', () => {
       await ending;
       await expect(undo).resolves.toMatchObject({ status: 'committed' });
       expect(operate).toHaveBeenCalledOnce();
+    } finally {
+      dispose();
+    }
+  });
+
+  it('blocks import during begin and makes Undo cancel the opening preview', async () => {
+    const opening = Promise.withResolvers<ReturnType<typeof openPreview>>();
+    const run = vi.fn<Parameters<typeof createTransform>[0]['run']>()
+      .mockReturnValueOnce(opening.promise)
+      .mockResolvedValueOnce(ok(undefined));
+    const { dispose, overlay, gate, operate } = setupOverlays(run);
+    try {
+      const starting = overlay.transform.start('begin');
+      const importDrawing = gate.operate({ id: 'file.import', params: { text: '{}' } }, 'import');
+      const undo = gate.operate({ id: 'history.undo' }, 'undo');
+      await expect(importDrawing).resolves.toMatchObject({ status: 'refused', code: 'modal' });
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(operate).not.toHaveBeenCalled();
+
+      opening.resolve(openPreview(3));
+      await starting;
+      await expect(undo).resolves.toMatchObject({ status: 'rolled-back', canceledModal: true });
+      expect(run.mock.calls[1]?.[0]).toMatchObject({ command: { phase: 'cancel' }, requestId: 'undo', previewOpId: 3 });
+      flush();
+      expect(overlay.transform.active()).toBe(false);
+      expect(overlay.transform.starting()).toBe(false);
+      expect(operate).not.toHaveBeenCalled();
+    } finally {
+      dispose();
+    }
+  });
+
+  it('drops a begin reply that arrives after the worker rolled back the preview and closes on replacement', async () => {
+    const opening = Promise.withResolvers<ReturnType<typeof openPreview>>();
+    const run = vi.fn<Parameters<typeof createTransform>[0]['run']>()
+      .mockImplementationOnce((_command, accepted) => {
+        accepted?.(3);
+        return opening.promise;
+      })
+      .mockResolvedValueOnce(openPreview(4));
+    const { dispose, overlay, receipt, replaceEngine } = setupOverlays(run);
+    try {
+      const starting = overlay.transform.start('begin');
+      receipt({ kind: 'edit', opId: 3, revision: 0, status: 'rolled-back', dirtyLayers: [] });
+      opening.resolve(openPreview(3));
+      await expect(starting).resolves.toBeUndefined();
+      flush();
+      expect(overlay.transform.starting()).toBe(false);
+      expect(overlay.transform.active()).toBe(false);
+
+      await overlay.transform.start();
+      flush();
+      expect(overlay.transform.active()).toBe(true);
+      overlay.transform.rotate();
+      replaceEngine({ mode: 'main' });
+      flush();
+      await expect(overlay.transform.end()).resolves.toBeUndefined();
+      expect(overlay.transform.active()).toBe(false);
+      expect(run).toHaveBeenCalledTimes(2);
+    } finally {
+      dispose();
+    }
+  });
+
+  it('refuses pixel edits during Transform and captures the revision after Apply', async () => {
+    const applying = Promise.withResolvers<Result<unknown, PaintError>>();
+    const run = vi.fn<Parameters<typeof createTransform>[0]['run']>()
+      .mockResolvedValueOnce(openPreview(3))
+      .mockReturnValueOnce(applying.promise);
+    const { dispose, overlay, gate, operate, document, publishState } = setupOverlays(run);
+    try {
+      overlay.selection.receive({ type: 'selection', selection: summarizeSelection({ ...emptySelection, outside: 255 }), hasClipboard: false });
+      await overlay.transform.start();
+      await expect(gate.selectionAction('cut', 'blocked')).resolves.toMatchObject({ status: 'refused', code: 'modal' });
+
+      const end = overlay.transform.end();
+      const cut = gate.selectionAction('cut', 'after-apply');
+      expect(operate).not.toHaveBeenCalled();
+      expect(overlay.canStartEdit()).toBe(false);
+      document.changeLayer({ type: 'add' });
+      publishState(document.state());
+      applying.resolve(ok(undefined));
+      await end;
+      await expect(cut).resolves.toEqual({ status: 'committed' });
+      expect(operate).toHaveBeenCalledExactlyOnceWith({
+        type: 'operation', requestId: 'after-apply', operation: {
+          id: 'selection.pixels', params: { action: 'cut', layerId: document.activeId, revision: document.revision }
+        }
+      });
+    } finally {
+      dispose();
+    }
+  });
+
+  it('applies the preview after an update request throws', async () => {
+    const run = vi.fn<Parameters<typeof createTransform>[0]['run']>()
+      .mockResolvedValueOnce(openPreview(3))
+      .mockRejectedValueOnce(new Error('Update failed.'))
+      .mockResolvedValueOnce(ok(undefined));
+    const { dispose, overlay } = setupOverlays(run);
+    try {
+      await overlay.transform.start();
+      overlay.transform.rotate();
+      await expect(overlay.transform.end()).resolves.toMatchObject({ value: undefined });
+      expect(run.mock.calls[2]?.[0]).toMatchObject({ command: { phase: 'end' }, previewOpId: 3 });
     } finally {
       dispose();
     }
@@ -153,3 +275,47 @@ describe('createEditGate', () => {
     expect(blocked.operate).not.toHaveBeenCalled();
   });
 });
+
+const engineSession = { mode: 'main' } as const;
+
+function openPreview(previewOpId: number) {
+  return Object.assign(ok({ bounds: { left: 0, top: 0, right: 1, bottom: 1 } }), { previewOpId });
+}
+
+function setupOverlays(run: Parameters<typeof createTransform>[0]['run']) {
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
+  const document = createDocument();
+  const [session, replaceEngine] = createSignal(engineSession);
+  const [state, publishState] = createSignal(document.state());
+  const listeners = new Set<(receipt: EditReceipt) => void>();
+  const { dispose, overlay } = createRoot((dispose) => ({
+    dispose,
+    overlay: createSessionOverlays({
+      engine: {
+        send: vi.fn(), runEdit: run, state, canEdit: () => true, isDrawing: () => false,
+        session,
+        onReceipt(listener) {
+          listeners.add(listener);
+          return () => { listeners.delete(listener); };
+        }
+      },
+      camera: { camera: defaultCamera, current: defaultCamera },
+      cursor: () => undefined, size: () => ({ width: 64, height: 64 }),
+      tool: () => 'brush', visibleArea: () => ({ left: 0, top: 0, width: 64, height: 64 }), onError: vi.fn()
+    })
+  }));
+  const { gate, operate } = setup({
+    selection: overlay.selection,
+    transform: { cancel: overlay.transform.cancelAndWait },
+    active: overlay.activeModals,
+    finishes: overlay.finishes
+  });
+  return {
+    dispose, overlay, gate, operate, document, publishState, replaceEngine,
+    receipt(event: EditReceipt) {
+      for (const listener of listeners) {
+        listener(event);
+      }
+    }
+  };
+}

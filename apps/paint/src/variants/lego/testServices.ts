@@ -187,7 +187,7 @@ export function createTestServices() {
         return { status: 'committed' };
       }
     },
-    selection: { cancel: vi.fn() },
+    selection: { cancel: vi.fn(), action: vi.fn() },
     transform: { cancel: vi.fn() },
     localUndo: { cancel: vi.fn() },
     active: () => new Set(),
@@ -219,7 +219,6 @@ export function createTestServices() {
     selection: {
       isBusy: () => false,
       drawing: off,
-      action: vi.fn(),
       selectAll: vi.fn(),
       clear: vi.fn(),
       invert: vi.fn(),
@@ -309,6 +308,7 @@ export function createTestServices() {
     setColor: (color: string) => spies.setColor(color),
     toggleTool: () => spies.toggleTool(),
     operate: gate.operate,
+    selectionAction: gate.selectionAction,
     selectionTool: () => undefined
   } satisfies PaintOperatorSession;
 

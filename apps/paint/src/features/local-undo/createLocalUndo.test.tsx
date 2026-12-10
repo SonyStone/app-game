@@ -282,6 +282,19 @@ it('clears the old session when the engine is replaced at the same revision', as
   expect(localUndo.shown()).toBeUndefined();
 });
 
+it('runs new marks after a finish request throws', async () => {
+  const { localUndo, tap, run } = mount();
+  tap(5);
+  await settle();
+  run.mockRejectedValueOnce(new Error('Finish failed.'));
+  await expect(localUndo.apply()).rejects.toThrow('Finish failed.');
+
+  tap(8);
+  await settle();
+  expect(run).toHaveBeenCalledTimes(3);
+  expect(localUndo.shown()).toBeDefined();
+});
+
 /** Mounts Local Undo with RPC replies and independent receipts, without publishing any engine state. */
 function mount(deferFinishReceipt = false) {
   const [active, setActive] = createSignal(true);

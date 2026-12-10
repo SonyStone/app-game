@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest';
 import { applyAffine } from './affine';
 import { boxMatrix, createTransform, type BoxState, type Quad } from './createTransform';
 import { boxPoints, distortBox, moveBox, movePivot, rotateBox } from './transformDrag';
+import type { TransformCommand } from './transformEdit';
 
 const bounds = { left: 0, top: 0, right: 100, bottom: 50 };
 const square: Quad = [
@@ -40,13 +41,18 @@ it('moves one corner, an edge or the whole distorted box, and refuses to fold it
 });
 
 it('distorts the box by its corners, flips and turns them, and returns to the box when turned off', async () => {
-  const run = vi.fn(async (command: { command: { phase: string } }) =>
-    ok(command.command.phase === 'begin' ? { bounds } : undefined)
+  const run = vi.fn<Parameters<typeof createTransform>[0]['run']>(async (command) =>
+    (command.command as { phase: string }).phase === 'begin'
+      ? Object.assign(ok({ bounds }), { previewOpId: 1 })
+      : ok(undefined)
   );
+  const engineSession = {};
   const transform = createRoot(() =>
     createTransform({
-      run: run as never,
+      run,
       canStart: () => true,
+      engineSession: () => engineSession,
+      onReceipt: () => () => {},
       onError: () => {}
     })
   );
@@ -75,10 +81,10 @@ it('distorts the box by its corners, flips and turns them, and returns to the bo
   flush();
   expect(transform.box()).toEqual({ offset: { x: 10, y: 0 }, scale: { x: 1, y: 1 }, angle: 0 });
   await vi.waitFor(() => expect(run.mock.calls.length).toBeGreaterThan(1));
-  const update = run.mock.calls.find(([command]) => command.command.phase === 'update')![0] as never as {
-    command: { matrix: number[] };
-  };
-  expect(update.command.matrix).toHaveLength(9);
+  const update = run.mock.calls.map(([command]) => ({ ...command, command: command.command as TransformCommand }))
+    .find(({ command }) => command.phase === 'update');
+  expect(update?.previewOpId).toBe(1);
+  expect(update?.command.phase === 'update' && update.command.matrix).toHaveLength(9);
 });
 
 it('moves the pivot without moving the pixels, then turns and scales about it', () => {

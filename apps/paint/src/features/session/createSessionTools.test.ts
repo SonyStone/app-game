@@ -75,6 +75,7 @@ function setup() {
       windows: { open: openWindow },
       library,
       tools,
+      canStartEdit: () => true,
       edit,
       onError
     });

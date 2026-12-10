@@ -1,7 +1,7 @@
 import { documentOperations } from '@app-game/paint-core/operations/document';
 import { NavigationPuck } from '@app-game/navigation-puck';
 import { createEventListener } from '@solid-primitives/event-listener';
-import { createEffect, createMemo, createSignal, Errored, Match, onCleanup, Show, Switch } from 'solid-js';
+import { createEffect, createMemo, createSignal, Errored, getOwner, isDisposed, Match, onCleanup, Show, Switch } from 'solid-js';
 import type { PaintVariantProps } from '..';
 import { AbrViewerDialog } from '@app-game/paint/features/abr';
 import { maxBrushSize } from '@app-game/paint/features/brush';
@@ -44,6 +44,7 @@ import styles from './ZenStudio.module.css';
  * `createRewind`).
  */
 export function ZenStudio(props: PaintVariantProps) {
+  const owner = getOwner()!;
   const [open, setOpen] = createSignal<Open>();
   const session = createPaintSession({ panel: () => open()?.kind });
   const { library, tools, brush, tool, engine, ready, camera, mixer, colorPicker, presets, fullscreen } =
@@ -139,9 +140,7 @@ export function ZenStudio(props: PaintVariantProps) {
         input={{
           touchGestures: {
             tap(fingers) {
-              if (session.touchHistory(fingers)) {
-                showFlash(fingers === 2 ? 'Undo' : 'Redo');
-              }
+              session.touchHistory(fingers, () => showFlash(fingers === 2 ? 'Undo' : 'Redo'));
             },
             // Touch and hold: the eyedropper follows the finger under a loupe and picks the color where it lifts.
             hold(point) {
@@ -391,6 +390,10 @@ export function ZenStudio(props: PaintVariantProps) {
   }
 
   function showFlash(text: string) {
+    if (isDisposed(owner)) {
+      return;
+    }
+
     clearTimeout(flashTimer);
     setFlash(text);
     flashTimer = setTimeout(() => setFlash(undefined), 700);

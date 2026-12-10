@@ -6,6 +6,7 @@ import {
   canTapHistory, commandModalOperation, modalEditPolicy, type ActiveModal, type ModalEditDecision, type ModalOperation
 } from '@app-game/paint-core/operations/modal';
 import type { Result } from 'neverthrow';
+import { untrack } from 'solid-js';
 import type { PaintError } from '../../shared/errors';
 import type { PaintEngine } from '../engine';
 import { OperatorUnavailable, settleEdit } from '../operators';
@@ -15,12 +16,12 @@ import type { Selection } from '../selection';
 /**
  * Coordinates document-mutating commands through the session's active modal guards and input recorder.
  *
- * Every command is recorded before guard checks. Undo closes a Local Undo or Transform preview and preserves the
- * history stack. Other document edits wait for the user to close Transform or for a selection edit to finish.
+ * Commands with concrete targets are recorded before guard checks. Pixel edits capture and record their target after
+ * pending preview finishes settle. Undo closes a Local Undo or Transform preview and preserves the history stack.
  */
 export function createEditGate(options: {
   engine: Pick<PaintEngine, 'send' | 'operate' | 'runEdit'>;
-  selection: Pick<Selection, 'cancel'>;
+  selection: Pick<Selection, 'cancel' | 'action'>;
   transform: { cancel: CancelModal };
   localUndo: { cancel: CancelModal };
   active: () => ReadonlySet<ActiveModal>;
@@ -31,6 +32,7 @@ export function createEditGate(options: {
   return {
     edit,
     operate,
+    selectionAction,
     runEdit,
     active,
     /** Applies the same history admission rules to taps in every layout. */
@@ -67,7 +69,7 @@ export function createEditGate(options: {
     }
 
     function dispatch() {
-      const decision = modalEditPolicy(operation, active());
+      const decision = modalEditPolicy(operation, untrack(active));
       if (decision.action === 'refuse') {
         return new OperatorUnavailable(decision.reason, 'modal');
       }
@@ -97,10 +99,28 @@ export function createEditGate(options: {
    * Arbitrates a correlated document operation before posting it. Undo waits for modal cancellation to settle.
    * An operation triggered immediately after Undo waits for the in-flight cancellation before entering the worker.
    */
-  async function operate(operation: DocumentOperation, requestId: string): Promise<OperationSettlement> {
+  function operate(operation: DocumentOperation, requestId: string): Promise<OperationSettlement> {
+    const command = recordOperation(operation, requestId);
+    return runOperation(documentOperationDefinition(operation), requestId, () => options.engine.operate(command));
+  }
+
+  /** Reads the selected pixels' target and revision only after pending preview finishes settle. */
+  function selectionAction(kind: Parameters<Selection['action']>[0], requestId: string): Promise<OperationSettlement> {
+    return runOperation(documentOperations.selectionPixels, requestId, () => options.selection.action(kind, (params) => {
+      const command = recordOperation({ id: documentOperations.selectionPixels.id, params }, requestId);
+      return options.engine.operate(command);
+    }));
+  }
+
+  function recordOperation(operation: DocumentOperation, requestId: string): OperationCommand {
     const command: OperationCommand = { type: 'operation', operation, requestId };
     options.recorder.command(command);
-    const definition = documentOperationDefinition(operation);
+    return command;
+  }
+
+  async function runOperation(
+    definition: ModalOperation, requestId: string, send: () => Promise<OperationSettlement>
+  ): Promise<OperationSettlement> {
     if (waitsForFinish(definition)) {
       let pending: Promise<void> | undefined;
       while ((pending = options.finishes.pending())) {
@@ -108,7 +128,7 @@ export function createEditGate(options: {
       }
     }
 
-    const decision = modalEditPolicy(definition, active());
+    const decision = modalEditPolicy(definition, untrack(active));
     if (decision.action === 'refuse') {
       return { status: 'refused', code: 'modal', reason: decision.reason };
     }
@@ -121,7 +141,7 @@ export function createEditGate(options: {
       options.selection.cancel();
     }
 
-    return options.engine.operate(command);
+    return send();
   }
 
   async function closeModal(
@@ -140,7 +160,7 @@ export function createEditGate(options: {
         : { status: 'refused', code: 'failed', reason: error.message };
     }
 
-    return { status: 'rolled-back', reason, canceledModal: true };
+    return result.settlement?.status === 'noop' ? result.settlement : { status: 'rolled-back', reason, canceledModal: true };
   }
 
 }
@@ -174,4 +194,4 @@ export type EditCommand = Parameters<PaintEngine['send']>[0];
 /** The session's gated edit commands; see {@link createEditGate}. */
 export type EditGate = ReturnType<typeof createEditGate>;
 
-type CancelModal = (requestId?: string) => Promise<void | Result<unknown, PaintError>>;
+type CancelModal = (requestId?: string) => Promise<void | (Result<unknown, PaintError> & { settlement?: OperationSettlement })>;

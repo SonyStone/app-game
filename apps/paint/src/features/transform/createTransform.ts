@@ -1,7 +1,8 @@
 import type { Point } from '@app-game/paint-core/camera';
-import type { PaintCommand } from '@app-game/paint-core/protocol';
+import type { OperationSettlement } from '@app-game/paint-core/operations/document';
+import type { EditReceipt, PaintCommand } from '@app-game/paint-core/protocol';
 import type { Result } from 'neverthrow';
-import { createMemo, createSignal, getOwner, isDisposed } from 'solid-js';
+import { createEffect, createMemo, getOwner, isDisposed, onCleanup, untrack } from 'solid-js';
 import { createImmediateSignal } from '../../shared/createImmediateSignal';
 import type { PaintError } from '../../shared/errors';
 import { applyAffine, boxAffine, type Affine } from './affine';
@@ -19,26 +20,28 @@ import {
 } from './warp';
 
 /**
- * The UI half of the transform, whose engine half is `transformEdit` in the drawing engine's recipe: one transform
- * session at a time over the selection's pixels, or the whole active layer without one; the engine moves the
- * selection with them. The box follows every change at
- * once; the engine moves its floating copy of the pixels with at most one update in flight, always the latest, and
- * the document changes only when `end` keeps the result as one undo step. `cancel` leaves the pixels where they were. Must be created within a Solid owner; replies arriving after
- * disposal are dropped.
+ * Controls one `transformEdit` preview over the selected pixels or the whole active layer. The box updates at once,
+ * while the worker applies the latest placement with at most one update in flight. Apply commits one undo step and
+ * Cancel discards the preview. Must be created within a Solid owner. Late replies are dropped after disposal.
  */
 export function createTransform(options: {
-  /** Runs an edit and resolves its reply; see `PaintEngine.runEdit`. */
-  run: (command: Extract<PaintCommand, { type: 'edit' }>) => Promise<Result<unknown, PaintError>>;
+  /** Runs an edit and binds its preview before a following receipt can arrive. */
+  run: (command: Extract<PaintCommand, { type: 'edit' }>, onPreviewAccepted?: (opId: number) => void) =>
+    Promise<Result<unknown, PaintError> & { previewOpId?: number; settlement?: OperationSettlement }>;
   /** Makes queued Apply and Cancel requests visible to the session's edit gate. */
   trackFinish?: <T>(pending: Promise<T>) => Promise<T>;
   /** Whether a transform can start: the engine accepts edits and no stroke or other edit runs. */
   canStart: () => boolean;
+  /** Observes worker-side completion of previews, including rollbacks at the same revision. */
+  onReceipt: (listener: (receipt: EditReceipt) => void) => () => void;
+  /** Identifies the engine instance, since preview IDs are scoped to an engine. */
+  engineSession: () => object;
   onError: (error: PaintError) => void;
 }) {
   const owner = getOwner()!;
   const [session, setSession, currentSession] = createImmediateSignal<Session | undefined>(undefined);
   const [box, setBox, currentBox] = createImmediateSignal<BoxState>(initialBox);
-  const [starting, setStarting] = createSignal(false);
+  const [starting, setStarting, currentStarting] = createImmediateSignal(false);
   const [settings, setSettings, currentSettings] = createImmediateSignal<TransformSettings>({
     proportional: true,
     interpolation: 'smooth',
@@ -47,15 +50,33 @@ export function createTransform(options: {
   const matrix = createMemo(() => transformMatrix(session()?.bounds, box()));
   /** Commands in sending order; each starts after the previous one's reply. */
   let chain: Promise<unknown> = Promise.resolve();
+  /** The preview being opened, displayed, or finished. */
+  let running: Preview | undefined;
   /** A pen or mouse drag on the canvas outside a warp, which moves the whole warp. */
   let outside: { box: BoxState & { warp: Warp }; start: Point } | undefined;
   /** The latest placement waiting in `chain`; later changes replace it instead of queueing more updates. */
   let queued: { matrix: Projective; warp: Warp | undefined } | undefined;
 
+  createEffect(options.engineSession, (engine) => {
+    if (running && running.engine !== engine) {
+      close(running);
+    }
+  });
+  const unsubscribe = options.onReceipt((receipt) => {
+    if (running && owns(running) && receipt.kind === 'edit' && receipt.status !== 'rejected' &&
+        receipt.opId === running.opId) {
+      close(running);
+    }
+  });
+  onCleanup(unsubscribe);
+
   return {
     /** A transform session is open. */
     active: () => session() !== undefined,
+    /** The engine is opening the preview and the box is still hidden. */
     starting,
+    /** Whether the modal gate should treat Transform as open, including a begin in the current turn. */
+    modalActive: () => currentStarting() || currentSession() !== undefined,
     /** Bounds of the pixels as the transform began, in document pixels. */
     bounds: () => session()?.bounds,
     /** The current transform from those bounds to where the pixels go. */
@@ -179,7 +200,7 @@ export function createTransform(options: {
      */
     canvasAction: {
       enabled: (event: Pick<PointerEvent, 'pointerType'>) =>
-        currentSession() !== undefined && event.pointerType !== 'touch',
+        running !== undefined && !running.finishing && event.pointerType !== 'touch',
       run(point: Point) {
         const current = currentBox();
         outside = current.warp ? { box: { ...current, warp: current.warp }, start: point } : undefined;
@@ -197,32 +218,60 @@ export function createTransform(options: {
   };
 
   /** Starts a session over the selection, or the whole active layer; reports why it cannot start. */
-  async function start(requestId?: string) {
-    if (currentSession() || starting() || !options.canStart()) {
+  function start(requestId?: string) {
+    if (running || !options.canStart()) {
       return;
     }
 
+    const current: Preview = { engine: untrack(options.engineSession) };
+    running = current;
     setStarting(true);
-    const begun = await send({ phase: 'begin' }, requestId);
-    if (isDisposed(owner)) {
-      return begun;
-    }
+    const opening = begin(current, requestId);
+    chain = opening.catch(() => {});
+    return opening;
+  }
 
-    setStarting(false);
-    if (begun.isErr()) {
-      options.onError(begun.error);
-      return begun;
-    }
+  async function begin(current: Preview, requestId?: string) {
+    try {
+      const begun = await send({ phase: 'begin' }, requestId, undefined, (opId) => {
+        if (owns(current)) {
+          current.opId = opId;
+        }
+      });
+      if (!owns(current)) {
+        return;
+      }
 
-    setBox(initialBox);
-    setSession({ bounds: (begun.value as { bounds: TransformBounds }).bounds });
-    return begun;
+      if (begun.isErr()) {
+        close(current);
+        options.onError(begun.error);
+        return begun;
+      }
+
+      if (begun.previewOpId === undefined) {
+        close(current);
+        return;
+      }
+
+      current.opId = begun.previewOpId;
+      setStarting(false);
+      if (!current.finishing) {
+        setBox(initialBox);
+        setSession({ bounds: (begun.value as { bounds: TransformBounds }).bounds });
+      }
+
+      return begun;
+    } catch (error) {
+      close(current);
+      throw error;
+    }
   }
 
   /** Replaces the box: offset, scale and angle about the center of the bounds; the pixels follow. */
   function change(next: BoxState) {
     const current = currentSession();
-    if (!current) {
+    const preview = running;
+    if (!current || !preview || !owns(preview)) {
       return;
     }
 
@@ -231,6 +280,10 @@ export function createTransform(options: {
     queued = { matrix: transformMatrix(current.bounds, next), warp: boxWarp(next, currentSettings()) };
     if (!waiting) {
       chain = chain.then(async () => {
+        if (!owns(preview)) {
+          return;
+        }
+
         const latest = queued!;
         queued = undefined;
         const updated = await send({
@@ -238,35 +291,66 @@ export function createTransform(options: {
           matrix: [...latest.matrix],
           ...(latest.warp ? { warp: [...latest.warp] } : {}),
           interpolation: currentSettings().interpolation
-        });
-        if (updated.isErr() && !isDisposed(owner)) {
+        }, undefined, preview.opId);
+        if (updated.isErr() && owns(preview)) {
           options.onError(updated.error);
         }
-      });
+      }).catch(() => {});
     }
   }
 
-  /** Waits for pending updates, then ends or cancels the session. */
+  /** Hides the box immediately and waits for begin and queued updates before finishing the preview. */
   async function finish(phase: 'end' | 'cancel', requestId?: string) {
-    const current = currentSession();
-    if (!current) {
+    const current = running;
+    if (!current || current.finishing || !owns(current)) {
       return;
     }
 
+    current.finishing = true;
+    setStarting(false);
     setSession(undefined);
-    const finishing = chain.then(() => send({ phase }, requestId));
-    chain = options.trackFinish?.(finishing) ?? finishing;
+    const finishing = chain.then(() => {
+      if (!owns(current) || current.opId === undefined) {
+        return;
+      }
+
+      close(current);
+      return send({ phase }, requestId, current.opId);
+    });
+    options.trackFinish?.(finishing);
     const finished = await finishing;
-    if (!isDisposed(owner) && finished.isErr()) {
+    if (!isDisposed(owner) && current.engine === untrack(options.engineSession) && finished?.isErr()) {
       options.onError(finished.error);
     }
 
     return finished;
   }
 
-  function send(command: TransformCommand, requestId?: string) {
-    const edit = transformEdit.command(command);
-    return options.run(requestId === undefined ? edit : { ...edit, requestId });
+  function owns(preview: Preview) {
+    return running === preview && !isDisposed(owner) && preview.engine === untrack(options.engineSession);
+  }
+
+  /** Drops only this preview and any queued updates for it. */
+  function close(preview: Preview) {
+    if (running !== preview) {
+      return;
+    }
+
+    running = undefined;
+    outside = undefined;
+    queued = undefined;
+    setStarting(false);
+    setSession(undefined);
+  }
+
+  function send(
+    command: TransformCommand, requestId?: string, previewOpId?: number, onPreviewAccepted?: (opId: number) => void
+  ) {
+    return options.run({
+      ...transformEdit.command(command),
+      ...(requestId === undefined ? {} : { requestId }),
+      ...(previewOpId === undefined ? {} : { previewOpId })
+    }, onPreviewAccepted);
   }
 }
 
@@ -294,6 +378,9 @@ export type Quad = readonly [Point, Point, Point, Point];
 
 /** One transform session: the bounds of its pixels. */
 type Session = { bounds: TransformBounds };
+
+/** Identity captured by queued work, scoped to the engine that opened the preview. */
+type Preview = { engine: object; opId?: number; finishing?: boolean };
 
 const initialBox: BoxState = { offset: { x: 0, y: 0 }, scale: { x: 1, y: 1 }, angle: 0 };
 

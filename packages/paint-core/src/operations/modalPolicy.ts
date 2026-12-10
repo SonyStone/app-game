@@ -87,6 +87,7 @@ export type EditInterrupt =
   | 'checkpoint' | 'save' | 'download' | 'png' | 'psd' | 'pick-color' | 'feature' | 'history-source' | 'blending'
   | 'replace-drawing' | 'gpu-loss' | 'recover' | 'dispose' | 'terminate';
 
+/** Whether a worker boundary commits the current interaction, rolls it back, or refuses the incoming command. */
 export type InterruptPolicy = 'commit' | 'rollback' | 'block';
 
 /** Resolves worker preview boundaries. An admitted layer action can invalidate a preview only if the tree changes. */
@@ -96,9 +97,11 @@ export function interruptionPolicy(
   if (active === 'none') {
     return undefined;
   }
+
   if (boundaryRefusal(active, reason)) {
     return 'block';
   }
+
   if (active === 'transform' && reason === 'selection-outline') {
     return undefined;
   }

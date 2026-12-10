@@ -29,9 +29,6 @@ import { selectionEdit, type SelectionCommand } from './selectionEdit';
  * within a Solid owner.
  */
 export function createSelection(options: {
-  /** Sends a pixel command on the selection; the engine answers with a selection event. */
-  send: (command: Extract<PaintCommand, { type: 'selection' }>, requestId?: string) =>
-    void | Promise<OperationSettlement>;
   /** Runs a selection change and resolves when the engine has applied it; see `PaintEngine.runEdit`. */
   run: (command: Extract<PaintCommand, { type: 'edit' }>) => Promise<Result<unknown, PaintError>>;
   /** Active layer and revision that a pixel command applies to. */
@@ -39,8 +36,6 @@ export function createSelection(options: {
   ready: () => boolean;
   /** Whether the selection can change while another tool owns a preview. */
   canChange?: () => boolean;
-  /** Whether pixel operations can run while another tool owns a preview. */
-  canEditPixels?: () => boolean;
   /** The view's bounds in document pixels, which bound what the magic wand reaches. */
   area: () => { left: number; top: number; width: number; height: number };
   /** Document pixels within which a press closes a polygon at its first corner. */
@@ -50,6 +45,7 @@ export function createSelection(options: {
   const [summary, setSummary, currentSummary] = createImmediateSignal<SelectionSummary>(emptySummary);
   // `isBusy` includes changes made earlier in the current event.
   const [busy, setBusy, isBusy] = createImmediateSignal(false);
+  let pixelPending = false;
   const [hasClipboard, setHasClipboard] = createSignal(false);
   const [tool, setTool] = createSignal<SelectionTool>('lasso');
   const [mode, setMode] = createSignal<SelectionMode>('replace');
@@ -235,7 +231,9 @@ export function createSelection(options: {
     receive(event: SelectionEvent) {
       setSummary(event.selection);
       setHasClipboard(event.hasClipboard);
-      setBusy(false);
+      if (!pixelPending) {
+        setBusy(false);
+      }
     }
   };
 
@@ -316,27 +314,34 @@ export function createSelection(options: {
   }
 
   /**
-   * Sends one pixel command on the selection in the active layer. Ignored while another command or change is applying,
-   * during a gesture, before the engine is ready, or without a selection (except Paste).
+   * Captures the selection command's target immediately before sending. Holds the busy flag until the command settles,
+   * since failed pixel commands may send no selection event.
    */
-  function action(kind: SelectionAction, requestId?: string) {
-    if (isBusy() || gesture || !options.ready() || options.canEditPixels?.() === false ||
-        (kind !== 'paste' && !currentSummary().selected)) {
-      return;
+  async function action(
+    kind: SelectionAction,
+    send: (params: Omit<Extract<PaintCommand, { type: 'selection' }>, 'type'>) => Promise<OperationSettlement>
+  ): Promise<OperationSettlement> {
+    if (isBusy() || gesture) {
+      return { status: 'refused', code: 'modal', reason: 'Finish the current selection edit first.' };
     }
 
-    setBusy(true);
-    const { activeId, revision } = options.document();
-    const command = { type: 'selection', action: kind, layerId: activeId, revision } as const;
-    const pending = requestId === undefined ? options.send(command) : options.send(command, requestId);
-    return pending?.then((outcome) => {
-      // Successful pixel commands publish selection state before the settlement. An early refusal might not.
-      if (outcome.status === 'refused' || outcome.status === 'accepted') {
-        setBusy(false);
-      }
+    if (!options.ready()) {
+      return { status: 'refused', code: 'disabled', reason: 'The drawing engine is not ready.' };
+    }
 
-      return outcome;
-    });
+    if (kind !== 'paste' && !currentSummary().selected) {
+      return { status: 'noop', reason: 'There are no selected pixels.' };
+    }
+
+    pixelPending = true;
+    setBusy(true);
+    try {
+      const { activeId, revision } = options.document();
+      return await send({ action: kind, layerId: activeId, revision });
+    } finally {
+      pixelPending = false;
+      setBusy(false);
+    }
   }
 
   function cancel() {

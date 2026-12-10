@@ -116,7 +116,7 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
     canvasInput,
     /** Whether a two- or three-finger tap can perform history or close a modal preview. */
     canTouchHistory,
-    /** Runs the normal session Undo or Redo for a two- or three-finger tap. */
+    /** Dispatches touch Undo or Redo and calls the optional callback once a history change commits. */
     touchHistory,
     createShortcuts,
     setWorkerEnabled,
