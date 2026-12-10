@@ -3,6 +3,7 @@ import { writePaintFile } from '../paintFile';
 import type { PaintRuntimeCommand } from '../protocol';
 import { canRecordOperation } from '../operations/documentOperations';
 import type { RuntimeClock } from '../runtime/context';
+import type { RuntimeInitialState } from '../runtime/middleware';
 import { recordedStrokePlan, type StrokeExecutionPlan } from '../runtime/strokeExecutionPlan';
 import type { SavedDocument } from '../storage';
 import {
@@ -96,7 +97,7 @@ export function createIntentCapture(clock: RuntimeClock, ingress: Header['ingres
     view: Header['view'];
     history?: ReturnType<PaintDocument['history']>;
     tools: unknown;
-    controls: unknown;
+    controls: RuntimeInitialState['controls'];
     deviceLimits: PaintRenderer['deviceLimits'];
     revisions: NonNullable<Header['revisions']>;
   }) {
