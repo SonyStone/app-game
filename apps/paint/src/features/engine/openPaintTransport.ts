@@ -1,4 +1,6 @@
-import { decodePaintOutput, encodePaintInput, type PaintConnectionCommand, type PaintConnectionEvent } from '@app-game/paint-core/protocol';
+import {
+  decodePaintOutput, encodePaintInput, type PaintConnectionCommand, type PaintConnectionEvent, type PaintOutputEnvelope
+} from '@app-game/paint-core/protocol';
 import { openWorker, type WorkerFactory } from '@app-game/solid-gpu/worker/openWorker';
 import type { WorkerFailure } from '@app-game/solid-gpu/worker/workerProtocol';
 import { err, ok, type Result } from 'neverthrow';
@@ -82,8 +84,17 @@ function openPaintWorker(
   error: EngineHandlers['error'],
   wire: PaintWireClient
 ): Result<PaintTransport, EngineError> {
+  let ring: ReturnType<typeof createSharedPaintSamples>;
+  let ringReady = false;
   const opened = openWorker(createPaintWorker, {
-    message: ({ data }) => wire.receive(data),
+    message: ({ data }) => wire.receive(data, (event) => {
+      if (event.payload.type === 'ready') {
+        ringReady = 'sampleBufferAdopted' in event && event.sampleBufferAdopted === true;
+        if (!ringReady) {
+          ring = undefined;
+        }
+      }
+    }),
     error
   });
   if (opened.isErr()) {
@@ -99,7 +110,7 @@ function openPaintWorker(
     return err(engineError('stopped', 'Could not transfer the drawing canvas.', cause));
   }
   const startup = wire.encode({ type: 'init', canvas: offscreen, ...init });
-  let ring = createSharedPaintSamples();
+  ring = createSharedPaintSamples();
   let started = ring && worker.post({ ...startup, sampleBuffer: ring.sampleBuffer }, [offscreen]);
   if (!started || started.isErr()) {
     // A synchronous serialization failure leaves the canvas transferable and the init sequence unused.
@@ -121,7 +132,7 @@ function openPaintWorker(
       }
 
       const envelope = wire.encode(command);
-      if (ring && command.type === 'samples') {
+      if (ringReady && ring && command.type === 'samples') {
         const range = ring.write(envelope, command);
         if (range) {
           const sent = worker.post(range);
@@ -155,10 +166,12 @@ export function createPaintWireClient(message: EngineHandlers['message']) {
   return {
     generation,
     encode: (command: PaintConnectionCommand) => encodePaintInput(command, generation, ++sent),
-    receive(data: unknown) {
+    /** Calls `onAccepted` before delivering the payload, so the worker can finish its transport handshake first. */
+    receive(data: unknown, onAccepted?: (event: PaintOutputEnvelope) => void) {
       const event = decodePaintOutput(data);
       if (event?.generation === generation && event.seq > received) {
         received = event.seq;
+        onAccepted?.(event);
         message(event.payload);
       }
     }

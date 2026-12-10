@@ -78,6 +78,7 @@ it.each(['init', 'sample-range'] as const)('retries a rejected shared %s on the 
   const transport = openPaintTransport('worker', canvas, { size: { width: 1, height: 1 }, dpr: 1 }, {
     message: vi.fn(), error: vi.fn()
   })._unsafeUnwrap();
+  worker.message({ data: { ...encodePaintOutput({ type: 'ready' }, transport.generation, 1), sampleBufferAdopted: true } });
   const packet = { type: 'samples', samples: [{ x: 3, y: 2, pressure: 0.5, time: 1 }] } satisfies EngineCommand;
   transport.post(packet)._unsafeUnwrap();
   transport.post(packet)._unsafeUnwrap();
@@ -92,6 +93,30 @@ it.each(['init', 'sample-range'] as const)('retries a rejected shared %s on the 
   } else {
     expect(second).toMatchObject({ seq: 2, payload: { type: 'sample-range' } });
   }
+  transport.close();
+});
+
+it.each([true, false])('waits for the current ready envelope to confirm ring adoption (%s)', (adopted) => {
+  vi.stubGlobal('navigator', { gpu: {} });
+  vi.stubGlobal('crossOriginIsolated', true);
+  worker.post.mockReturnValue(ok());
+  const canvas = document.createElement('canvas');
+  canvas.transferControlToOffscreen = () => ({} as OffscreenCanvas);
+  const packet = { type: 'samples', samples: [{ x: 3, y: 2, pressure: 0.5, time: 1 }] } satisfies EngineCommand;
+  const transport = openPaintTransport('worker', canvas, { size: { width: 1, height: 1 }, dpr: 1 }, {
+    message: () => transport.post(packet)._unsafeUnwrap(),
+    error: vi.fn()
+  })._unsafeUnwrap();
+  const { generation } = transport;
+  worker.message({ data: { ...encodePaintOutput({ type: 'ready' }, generation + 1, 1), sampleBufferAdopted: true } });
+  transport.post(packet)._unsafeUnwrap();
+  const ready = encodePaintOutput({ type: 'ready' }, generation, 1);
+  worker.message({ data: adopted ? { ...ready, sampleBufferAdopted: true } : ready });
+
+  const [startup, before, after] = worker.post.mock.calls.map(([message]) => message);
+  expect(startup).toHaveProperty('sampleBuffer');
+  expect(before).toEqual(encodePaintInput(packet, generation, 2));
+  expect(after).toMatchObject({ seq: 3, payload: { type: adopted ? 'sample-range' : 'samples' } });
   transport.close();
 });
 

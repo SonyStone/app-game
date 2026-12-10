@@ -44,23 +44,26 @@ it('interleaves full packets and controls in sequence even while all ring slots 
   ]);
 });
 
-it('ignores stale and duplicate ranges without releasing the current packet', () => {
+it('rejects bad cursors and counts without releasing the current packet', () => {
   const { wire, ring, receive, accept } = connection(1);
   const one = packet([sample(1)]);
   const first = ring.write(wire(one), one)!;
-  receive({ ...first, generation: first.generation - 1 });
-  receive({ ...first, payload: { ...first.payload, start: 1 } });
+  expect(() => receive({ ...first, payload: { ...first.payload, start: 1 } })).toThrow('Unreadable sample range');
+  expect(() => receive({ ...first, payload: { ...first.payload, count: 2 } })).toThrow('Unreadable sample range');
   expect(ring.write(wire(one), one)).toBeUndefined();
   expect(accept).not.toHaveBeenCalled();
 
   receive(first);
-  const two = packet([sample(2)]);
-  const second = ring.write(wire(two), two)!;
-  receive({ ...second, seq: first.seq });
-  receive(first);
   expect(accept).toHaveBeenCalledExactlyOnceWith({ ...first, payload: one }, true);
-  receive(second);
-  expect(accept).toHaveBeenLastCalledWith({ ...second, payload: two }, true);
+});
+
+it('declines an unsupported ring and reports its ranges as unreadable', () => {
+  const { wire, ring, receive, accept, input } = connection(1, new SharedArrayBuffer(8));
+  expect(input.sampleBufferAdopted).toBe(false);
+
+  const one = packet([sample(1)]);
+  expect(() => receive(ring.write(wire(one), one))).toThrow('Unreadable sample range');
+  expect(accept).not.toHaveBeenCalled();
 });
 
 it('falls back for unknown pointer strings or invalid axes without publishing a partial packet', () => {
@@ -77,18 +80,27 @@ it('falls back for unknown pointer strings or invalid axes without publishing a 
   expect(accept).toHaveBeenLastCalledWith(expect.objectContaining({ payload: input }), true);
 });
 
-function connection(capacity = 4) {
+function connection(capacity = 4, sampleBuffer?: SharedArrayBuffer) {
   const ring = createSharedPaintSamples(capacity)!;
   const accept = vi.fn<(value: unknown, ownedSamples?: boolean) => boolean>(() => true);
-  const receive = createPaintWorkerInput(accept);
+  const input = createPaintWorkerInput({
+    receive: accept,
+    receiveTransportSamples({ generation, seq }, decode) {
+      const payload = decode();
+      if (!payload) {
+        throw new Error('Unreadable sample range');
+      }
+      accept(encodePaintInput(payload, generation, seq), true);
+    }
+  });
   let seq = 0;
   const wire = (command: Parameters<typeof encodePaintInput>[0]) => encodePaintInput(command, 15, ++seq);
-  receive({
+  input.receive({
     ...wire({ type: 'init', canvas: {} as OffscreenCanvas, size: { width: 1, height: 1 }, dpr: 1 }),
-    sampleBuffer: ring.sampleBuffer
+    sampleBuffer: sampleBuffer ?? ring.sampleBuffer
   });
   accept.mockClear();
-  return { wire, ring, receive, accept };
+  return { wire, ring, receive: input.receive, accept, input };
 }
 
 function packet(samples: Sample[], predicted?: Sample[]) {
