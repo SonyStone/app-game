@@ -102,7 +102,7 @@ To report a bug that depends on real pen, touch or palm input, open **Developer 
 - `start.paint`: the drawing when the recording started, which **Drawing menu → Open drawing** loads;
 - `start.png` and `end.png`: the presented view at the start and at the end.
 
-`node scripts/recording-timeline.mjs recordings/<id>` prints the recording as a timeline: one line per contact, capture, key, command and state change, with the moves of each pointer merged into one line. `--from` and `--to` limit it to seconds since the start; `--events` prints the raw events in that range as JSON lines. Both dev servers, this app's and the playground's that `pnpm dev:tablet` runs, receive the files at `PUT /__recordings/<id>/<file>` (`recordingBridge.ts`); production builds have no recorder.
+`node scripts/recording-timeline.mjs recordings/<id>` prints the recording as a timeline: one line per contact, capture, key, command and state change, with the moves of each pointer merged into one line. `--from` and `--to` limit it to seconds since the start; `--events` prints the raw events in that range as JSON lines. Every dev server that serves the editor (this app's, Paint Lab's and the playground's that `pnpm dev:tablet` runs) receives the files at `PUT /__recordings/<id>/<file>` through the shared `@app-game/vite-plugin-paint-recordings` plugin; production builds have no recorder.
 
 ## Install and offline use
 

@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import typegpu from 'unplugin-typegpu/vite';
 import { defineConfig } from 'vite';
 import solid from 'vite-plugin-solid';
-import { recordingBridge } from '../paint/recordingBridge';
+import { recordingBridge } from '../../packages/vite-plugin-paint-recordings/src';
 import { choicesBridge } from './choicesBridge';
 import { layoutsBridge } from './layoutsBridge';
 
