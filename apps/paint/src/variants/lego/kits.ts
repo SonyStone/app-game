@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { createImmediateSignal } from '../../shared/createImmediateSignal';
+import { createTransactionalStore } from '../../shared/createTransactionalStore';
 import { fromOrigin, newId, type Board, type Panel, type Part } from './board';
 import { layersKit } from './layersKit';
 import {
@@ -37,9 +37,13 @@ export type Kit = {
 /** The kits on this device, ready ones first. `onSavingError` reports refused or failed local saves. */
 export function createKits(onSavingError?: (message: string) => void) {
   const storage = createPartStorage('paint.lego.kits', 'kits', [], read, onSavingError);
-  const [saved, setSaved, latest] = createImmediateSignal<Kit[]>(storage.initial);
+  const userKits = createTransactionalStore<{ saved: Kit[] }>({ saved: storage.initial }, { shallow: true });
+  /** The user's kits: as saved so far in commands, as published in tracking scopes. */
+  const saved = () => userKits.read((s) => s.saved);
   const store = (next: Kit[]) => {
-    setSaved(next);
+    userKits.transact((draft) => {
+      draft.saved = next;
+    });
     storage.write(next);
   };
 
@@ -52,7 +56,7 @@ export function createKits(onSavingError?: (message: string) => void) {
      */
     findSame(parts: readonly Part[], floating?: Panel['floating']) {
       const layout = sameLayout(parts);
-      return [...readyKits, ...latest()].find(
+      return [...readyKits, ...saved()].find(
         (kit) => !(opaqueData in kit) && sameLayout(kit.parts) === layout && kit.floating === floating
       );
     },
@@ -61,19 +65,19 @@ export function createKits(onSavingError?: (message: string) => void) {
     /** Keeps `panel` of `board`, with the panels of its swatches, as a kit named `name`; returns the new kit. */
     save(board: Board, panel: Panel, name: string) {
       const kit = kitOf(board, panel, name);
-      store([...latest(), kit]);
+      store([...saved(), kit]);
       return kit;
     },
     remove(id: string) {
-      store(latest().filter((kit) => kit.id !== id));
+      store(saved().filter((kit) => kit.id !== id));
     },
     /** Renames a readable kit; broken kits keep their original record until removed. */
     rename(id: string, name: string) {
-      store(latest().map((kit) => (kit.id === id && !(opaqueData in kit) ? { ...kit, name } : kit)));
+      store(saved().map((kit) => (kit.id === id && !(opaqueData in kit) ? { ...kit, name } : kit)));
     },
     /** `name`, or with the first number after it that no kit of the user's has. */
     uniqueName(name: string) {
-      const names = new Set(latest().map((kit) => kit.name));
+      const names = new Set(saved().map((kit) => kit.name));
       let unique = name;
       for (let number = 2; names.has(unique); number += 1) {
         unique = `${name} ${number}`;

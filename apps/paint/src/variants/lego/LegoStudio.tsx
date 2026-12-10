@@ -2,7 +2,7 @@ import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createElementSize } from '@solid-primitives/resize-observer';
 import type { JSX } from '@solidjs/web';
-import { createEffect, createMemo, createSignal, Match, Show, Switch, untrack, useContext } from 'solid-js';
+import { createEffect, createMemo, createSignal, Match, Show, Switch, useContext } from 'solid-js';
 import { AbrViewerDialog } from '../../features/abr';
 import { brushSettingName } from '../../features/brush-editor';
 import { BrushStudioDialog } from '../../features/brush';
@@ -23,7 +23,7 @@ import { FileApplicationControls, type FileCommandSet } from './FileMenu';
 import { createFaceBoard, FaceBoardContext } from './GpuFace';
 import { cellGap, createGrid, GridContext, plateRadius, referenceCell } from './grid';
 import { createKits } from './kits';
-import { initialLegoUi, openLegoModal, reduceLegoUi, type LegoUiEvent } from './legoUiState';
+import { initialLegoUi, openLegoModal, reduceLegoUi, type LegoUi, type LegoUiEvent } from './legoUiState';
 import { createLegoServices, LegoServicesContext } from './LegoServices';
 import styles from './LegoStudio.module.css';
 import { LookChooser } from './LookChooser';
@@ -38,7 +38,7 @@ import { namedSliderSpan } from './parts/values';
 import { RegionBoundary } from './RegionBoundary';
 import { StudioSettingRow } from './StudioSettingRow';
 import { createWorkspaces, type WorkspaceControls } from './workspaces';
-import { createImmediateSignal } from '../../shared/createImmediateSignal';
+import { createTransactionalStore } from '../../shared/createTransactionalStore';
 import { pinHintSeen, settingsStore } from '../../shared/settings/settingsStore';
 
 /**
@@ -83,10 +83,14 @@ export function LegoStudio(
   }
 ) {
   /**
-   * The studio's UI state, one value changed only through `send` (see `reduceLegoUi`). `latestUi` returns the last
-   * state sent at once, so a second event in the same task, such as an Escape right after an open, builds on it.
+   * The studio's UI state, one value changed only through `send` (see `reduceLegoUi`). Commands read the last state
+   * sent at once, so a second event in the same task, such as an Escape right after an open, builds on it.
    */
-  const [ui, setUi, latestUi] = createImmediateSignal(initialLegoUi);
+  const uiStore = createTransactionalStore<{ ui: LegoUi }>({ ui: initialLegoUi }, { shallow: true });
+  /** The UI state as published; reactive. */
+  const ui = () => uiStore.state.ui;
+  /** The UI state as last sent, also within the event that sent it; the published one in tracking scopes. */
+  const latestUi = () => uiStore.read((s) => s.ui);
   const editing = createMemo(() => ui().layout === 'editing');
   /** Which section the unified Options & Parts dialog is open on, or `undefined` while closed. */
   const catalog = createMemo(() => openLegoModal(ui(), 'catalog')?.target);
@@ -128,13 +132,15 @@ export function LegoStudio(
    * the new state; in DOM face mode it does nothing.
    */
   const send = (event: LegoUiEvent) => {
-    const current = untrack(latestUi);
+    const current = uiStore.peek((s) => s.ui);
     const next = reduceLegoUi(current, event);
     if (next === current) {
       return false;
     }
 
-    setUi(next);
+    uiStore.transact((draft) => {
+      draft.ui = next;
+    });
     faceBoard.invalidate();
     return true;
   };
@@ -226,7 +232,7 @@ export function LegoStudio(
       const element = popupElement();
       const inside = (container: Node | undefined) =>
         event.target instanceof Node && !!container?.contains(event.target);
-      const open = untrack(latestUi).popup;
+      const open = uiStore.peek((s) => s.ui.popup);
       if (open && !inside(element) && !inside(open.opener)) {
         send({ type: 'closePopup' });
       }

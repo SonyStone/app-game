@@ -1750,6 +1750,17 @@ it('closes the topmost modal first on Escape: the studio opened over the catalog
   expect(optionsSheet()).toBeNull();
 });
 
+it('builds a UI event on one sent earlier in the same task: an Escape right after an open closes it', () => {
+  storeParts(['action:brush-editor']);
+  mount();
+  wiring.services!.operators.dispatch('studio.openBrushEditor');
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  flush();
+
+  expect(document.querySelector('dialog[aria-label="Brush studio"]')).toBeNull();
+  expect(optionsSheet()).toBeNull();
+});
+
 it("lays the grid out anew at once as Options' grid size changes, and keeps the size on the device", () => {
   storeParts(['action:options']);
   mount();

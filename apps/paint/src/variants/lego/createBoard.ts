@@ -1,6 +1,6 @@
 import { createSignal } from 'solid-js';
 import { z } from 'zod';
-import { createImmediateSignal } from '../../shared/createImmediateSignal';
+import { createTransactionalStore } from '../../shared/createTransactionalStore';
 import { settingsKeys } from '../../shared/settings/settingsStore';
 import { pruneOwned, type Board } from './board';
 import { createPartStorage, migrateParts, migrateWindows, storedPanel } from './partStorage';
@@ -26,8 +26,12 @@ export function createBoard(
 ) {
   // Drags build on the last write, so several in one event compose.
   const storage = createPartStorage(key, 'board', original, read, onSavingError);
-  const [board, setBoard, latest] = createImmediateSignal<Board>(storage.initial);
+  const store = createTransactionalStore<{ board: Board }>({ board: storage.initial }, { shallow: true });
   const [edited, setEdited] = createSignal(storage.present());
+  const setBoard = (next: Board) =>
+    store.transact((draft) => {
+      draft.board = next;
+    });
   const set = (next: Board) => {
     setBoard(next);
     storage.write(next);
@@ -35,9 +39,10 @@ export function createBoard(
   };
 
   return {
-    board,
-    /** The board as last set, also within the event that set it. */
-    latest,
+    /** The board as published; reactive. */
+    board: () => store.state.board,
+    /** The board as last set, also within the event that set it; the published one in tracking scopes. */
+    latest: () => store.read((s) => s.board),
     /** Replaces the board and stores it. */
     set,
     /** Puts `original` back: stored for the user's own board, the stored edits removed for a built-in's. */

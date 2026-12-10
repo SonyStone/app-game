@@ -58,6 +58,7 @@ describe('storage', () => {
     const workspaces = make(() => false);
     const photoshop = withPanel(photoshopBoard, 'mine');
     workspaces.board.set(photoshop);
+    expect(workspaces.board.latest()).toBe(photoshop);
     workspaces.switchTo('procreate');
     expect(workspaces.board.latest()).toBe(procreateBoard);
     flush();
