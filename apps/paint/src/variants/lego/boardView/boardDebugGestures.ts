@@ -29,7 +29,7 @@ type MoveTarget = SpawnTarget & { cell: Cell };
 export function createBoardDebugGestures(bridge: Bridge) {
   return { select, move, resize, spawn, remove };
 
-  /** Taps one part. An array replaces the selection with its visible members, and null clears it. */
+  /** Taps a single ID, including toggling its folder. An array replaces the selection only if every ID is visible. Null clears it. */
   function select(ids: string | readonly string[] | null): BoardGestureResult {
     const selection = normalizeIds(ids === null ? [] : ids);
     if (!selection.ok) {
@@ -47,7 +47,7 @@ export function createBoardDebugGestures(bridge: Bridge) {
         return source;
       }
 
-      if (selection.ids.size === 1) {
+      if (typeof ids === 'string') {
         const { point, drag } = pressPart(source);
         return drag ? release(point) : fail('precondition_failed', `The board refused the tap on "${id}".`);
       }
@@ -108,8 +108,8 @@ export function createBoardDebugGestures(bridge: Bridge) {
     const span = target.span;
     const landed = findPart(bridge.shown(), id)?.part;
     if (span && landed && (span.columns !== landed.span.columns || span.rows !== landed.span.rows)) {
-      const tapped = select(id);
-      return tapped.ok ? resize(id, span) : tapped;
+      const selected = select([id]);
+      return selected.ok ? resize(id, span) : selected;
     }
 
     return { ok: true };
@@ -152,7 +152,7 @@ export function createBoardDebugGestures(bridge: Bridge) {
     return release({ x: (span.columns - start.columns) * pitch, y: (span.rows - start.rows) * pitch });
   }
 
-  /** Lifts a catalog tile and drops it onto a panel, or at the keyboard placement spot on a new plate. */
+  /** Drops a catalog tile in live or edit mode, onto a panel or onto a new plate clear of join targets. */
   function spawn(kind: string, target: SpawnTarget = {}): BoardGestureResult {
     if (!isName(kind) || !target || typeof target !== 'object') {
       return fail('invalid_action', 'Spawning requires a part kind and a placement target when provided.');
@@ -276,6 +276,8 @@ export function createBoardDebugGestures(bridge: Bridge) {
     }
   }
 
+  type VisiblePart = { entry: VisiblePanelEntry; part: Part };
+
   function visiblePart(id: string): ({ ok: true } & VisiblePart) | GestureFailure {
     const found = findPart(bridge.shown(), id);
     if (!found) {
@@ -373,7 +375,6 @@ export function createBoardDebugGestures(bridge: Bridge) {
   }
 }
 
-type VisiblePart = { entry: VisiblePanelEntry; part: Part };
 
 function normalizeIds(input: string | readonly string[]): { ok: true; ids: Set<string> } | GestureFailure {
   const ids = typeof input === 'string' ? [input] : input;

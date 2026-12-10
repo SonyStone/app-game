@@ -181,6 +181,47 @@ describe('board debug gestures', () => {
     driver.dispose();
   });
 
+  it.each([
+    ['free plate', {}],
+    ['floating plate', { floating: true }],
+    ['dock', { dock: 'left' as const }]
+  ] as const)('matches a pointer join of a sole-part plate onto a %s', (_label, targetFlags) => {
+    vi.useFakeTimers();
+    const fixture = twoPartBoard();
+    const source = fixture.panels[0]!;
+    const tile = source.parts.pop()!;
+    fixture.panels.push({ id: 'target', at: { x: 0.5, y: 0.2 }, parts: [tile], ...targetFlags });
+
+    const user = setup(fixture);
+    const target = user.interaction.visible().find(({ panel }) => panel.id === 'target')!;
+    const origin = target.frame.origin;
+    pressBoardPart(user, 'a');
+    dropAfterDwell({ x: origin.x + 16, y: origin.y + 16 });
+    const expected = user.committed.at(-1)!;
+    expect(findPart(expected, 'a')?.panel.id).toBe('target');
+    user.dispose();
+
+    const driver = setup(fixture);
+    const gestures = createBoardDebugGestures(driver.interaction.debug!);
+    expect(gestures.move('a', { panelId: 'target', cell: { column: 0, row: 0 } })).toEqual({ ok: true });
+    expect(driver.committed.at(-1)).toStrictEqual(expected);
+    driver.dispose();
+  });
+
+  it('selects a one-element array without tapping its folder, including during a move with resize', () => {
+    const fixture = twoPartBoard();
+    fixture.panels[0]!.parts[0]!.kind = 'color:swatch';
+    const driver = setup(fixture);
+    const gestures = createBoardDebugGestures(driver.interaction.debug!);
+    expect(gestures.select(['a'])).toEqual({ ok: true });
+    expect(driver.open()).toBeUndefined();
+    expect(gestures.move('a', { cell: { column: 0, row: 0 }, span: { columns: 2, rows: 1 } })).toEqual({ ok: true });
+    expect(driver.open()).toBeUndefined();
+    expect(gestures.select('a')).toEqual({ ok: true });
+    expect(driver.open()).toBe('a');
+    driver.dispose();
+  });
+
   it('waits for a same-panel reorder before selecting the moved part for an optional resize', () => {
     const driver = setup(twoPartBoard());
     const gestures = createBoardDebugGestures(driver.interaction.debug!);
