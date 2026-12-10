@@ -539,6 +539,26 @@ describe('hitTest stacking order, modal stack, and DOM elementsFromPoint (Findin
     expect(modals()).toEqual([['catalog', 'interface'], ['brushStudio', true, false]]);
   });
 
+  it('measures the spawn menu from its ring buttons and the active card', async () => {
+    mountStudio();
+    const api = debugApi();
+    await api.act({ type: 'setEditing', editing: true });
+    await api.act({ type: 'openOverlay', overlay: 'spawnMenu', at: { x: 400, y: 300 } });
+    const root = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Add part"]')!;
+    vi.spyOn(root, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1280, 800));
+    const [first, second] = root.querySelectorAll<HTMLButtonElement>('button[aria-pressed]');
+    vi.spyOn(first!, 'getBoundingClientRect').mockReturnValue(new DOMRect(300, 230, 40, 20));
+    vi.spyOn(second!, 'getBoundingClientRect').mockReturnValue(new DOMRect(460, 320, 40, 20));
+    const menu = () => api.getUiState().overlays.find(({ name }) => name === 'spawnMenu');
+    expect(menu()?.rect).toEqual({ left: 300, top: 230, width: 200, height: 110 });
+
+    first!.click();
+    flush();
+    vi.spyOn(root.children[1]!, 'getBoundingClientRect').mockReturnValue(new DOMRect(530, 200, 120, 170));
+    expect(menu()?.rect).toEqual({ left: 300, top: 200, width: 350, height: 170 });
+    expect(api.hitTest({ x: 535, y: 210 })).toMatchObject({ target: 'overlay', local: { x: 235, y: 10 } });
+  });
+
   it('uses document.elementsFromPoint order when the DOM is laid out in a browser', () => {
     storeCustomBoard({
       panels: [

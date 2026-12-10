@@ -381,7 +381,7 @@ function tier(node: SemanticNode) {
 }
 
 function nodeRect(node: SemanticNode): Rect | null {
-  const rect = node.element()?.getBoundingClientRect();
+  const rect = node.rect ? node.rect() : node.element()?.getBoundingClientRect();
   if (rect && rect.width > 0 && rect.height > 0) {
     const { left, top, width, height } = rect;
     return { left, top, width, height };

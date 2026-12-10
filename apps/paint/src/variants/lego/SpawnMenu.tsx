@@ -2,7 +2,7 @@ import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createElementSize } from '@solid-primitives/resize-observer';
 import { createSignal, For, onCleanup, Show, untrack } from 'solid-js';
-import { besideRect, type Point } from './board';
+import { besideRect, type Point, type Rect } from './board';
 import { useGrid } from './grid';
 import type { createKits, Kit } from './kits';
 import type { LegoServices } from './LegoServices';
@@ -197,6 +197,26 @@ export function SpawnMenu(props: {
       </Show>
     </div>
   );
+}
+
+/** Client bounds of the ring buttons and open card. Returns null until the menu has layout. */
+export function spawnMenuRect(root: HTMLElement | undefined): Rect | null {
+  if (!root) {
+    return null;
+  }
+
+  const boxes = Array.from(root.querySelectorAll(':scope > *, button[aria-pressed]'), (element) =>
+    element.getBoundingClientRect()
+  ).filter((box) => box.width > 0 && box.height > 0);
+  if (!boxes.length) {
+    return null;
+  }
+
+  const left = Math.min(...boxes.map((box) => box.left));
+  const top = Math.min(...boxes.map((box) => box.top));
+  const right = Math.max(...boxes.map((box) => box.right));
+  const bottom = Math.max(...boxes.map((box) => box.bottom));
+  return { left, top, width: right - left, height: bottom - top };
 }
 
 const kitsTitle = 'Kits';
