@@ -566,6 +566,8 @@ function bindColorChannel(services: LegoServices, spec: ColorChannelProjection):
         setIntent(start.base);
         services.operators.dispatch('color.restore', { color: start.color }, { source: 'part' });
       }
+
+      start = undefined;
     }
   };
 }
@@ -671,8 +673,15 @@ function ValueControl(
     pressing = true;
     props.onStart();
   };
-  /** Ends the press in progress with `settle` (`onCommit` or `onCancel`), which closes the edit `begin` opened. */
+  /**
+   * Ends the press in progress with `settle` (`onCommit` or `onCancel`), which closes the edit `begin` opened. A press
+   * ends once: an unmount cancels it before removal fires `lostpointercapture`, which must not cancel it again.
+   */
   const finish = (settle: () => void) => {
+    if (!pressing) {
+      return;
+    }
+
     pressing = false;
     settle();
   };
