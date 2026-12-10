@@ -649,7 +649,7 @@ describe('LEGO studio semantic nodes, ARIA semantics, and studio operators', () 
     expect(sizeWrapper.getAttribute('aria-pressed')).toBe('false');
     const sizePartFrame = sizeWrapper.querySelector('[data-part-kind]')!;
     expect(sizePartFrame.hasAttribute('inert')).toBe(true);
-    expect(sizePartFrame.getAttribute('aria-hidden')).toBeNull();
+    expect(sizePartFrame.getAttribute('aria-hidden')).toBe('true');
 
     // Keyboard activation (Enter / Space) and synthetic AT click select edit-mode parts honestly.
     const opacityWrapper = tree.byId(semanticPartId('p-opacity'))!.element() as HTMLElement;
