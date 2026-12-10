@@ -4,7 +4,7 @@ import { defaultBrush, type Brush } from '@app-game/paint-core/brush';
 import { brushSchema, parseDocument } from '@app-game/paint-core/paintbrush/document';
 import { normalizeStrokeSettings } from '@app-game/paint-core/strokeSettings';
 import type { Result } from 'neverthrow';
-import { createEffect, createMemo, getObserver } from 'solid-js';
+import { createEffect, createMemo } from 'solid-js';
 import { createTransactionalStore } from '../../shared/createTransactionalStore';
 import type { PaintError } from '../../shared/errors';
 import {
@@ -83,7 +83,7 @@ export function createBrushTools(options: {
   // Solid 2.0.0-rc.13 gives a lazy memo that first reads a store key no one tracks yet the key's staged value, not the
   // published one; an eager memo tracking the key keeps every reader on the published value.
   const selection = createMemo(() => store.state.selection);
-  const edits = createMemo(() => store.state.edits);
+  createMemo(() => store.state.edits);
   /** The tool state as staged, this event's commands included; not reactive. */
   const current = () => store.peek((s) => s.tools);
   const brush = createMemo(() => toolBrush(state(), state().slot));
@@ -560,7 +560,7 @@ export function createBrushTools(options: {
    * published in tracking scopes.
    */
   function documentEdit(id: string) {
-    return validEdit(getObserver() ? edits() : store.peek((s) => s.edits), id);
+    return validEdit(store.read((s) => s.edits), id);
   }
 
   /** The edit of `id` among `edits`, unless the saved document it was made over has changed since. */

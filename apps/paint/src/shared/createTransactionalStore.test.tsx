@@ -106,6 +106,74 @@ describe('Solid 2 browser/dev staged-write semantics (pinned)', () => {
     expect(store.a).toBe(10);
     expect(store.b).toBe(15);
   });
+
+  it('gives a memo that first reads a store key no one tracks yet the staged value, without losing later writes', () => {
+    let store!: { untracked: number; tracked: number; nested: { value: number } };
+    let setStore!: (fn: (draft: typeof store) => void) => void;
+
+    createRoot((dispose) => {
+      disposers.push(dispose);
+      [store, setStore] = createStore({ untracked: 1, tracked: 1, nested: { value: 1 } });
+      createEffect(
+        () => store.tracked,
+        () => {}
+      );
+    });
+    flush();
+
+    setStore((draft) => {
+      draft.untracked = 2;
+      draft.tracked = 2;
+      draft.nested.value = 2;
+    });
+
+    let untracked!: () => number;
+    let tracked!: () => number;
+    let nested!: () => number;
+    let lazy!: () => number;
+    createRoot((dispose) => {
+      disposers.push(dispose);
+      untracked = createMemo(() => store.untracked);
+      tracked = createMemo(() => store.tracked);
+      nested = createMemo(() => store.nested.value);
+      lazy = createMemo(() => store.untracked * 10, { lazy: true });
+    });
+
+    // A plain untracked read and a key already tracked elsewhere give the published value; the first tracking reader
+    // of any other key (eager or lazy memo, nested or top-level) creates its node from the staged value.
+    expect(store.untracked).toBe(1);
+    expect(tracked()).toBe(1);
+    expect(untracked()).toBe(2);
+    expect(nested()).toBe(2);
+    expect(lazy()).toBe(20);
+
+    // The early node still receives the writes that follow.
+    setStore((draft) => {
+      draft.untracked = 3;
+    });
+    expect(untracked()).toBe(2);
+
+    flush();
+    expect(untracked()).toBe(3);
+    expect(tracked()).toBe(2);
+  });
+
+  it('keeps a signal read in a new memo on the published value', () => {
+    const [value, setValue] = createRoot((dispose) => {
+      disposers.push(dispose);
+      return createSignal(1);
+    });
+    setValue(2);
+
+    const memo = createRoot((dispose) => {
+      disposers.push(dispose);
+      return createMemo(() => value(), { lazy: true });
+    });
+
+    expect(memo()).toBe(1);
+    flush();
+    expect(memo()).toBe(2);
+  });
 });
 
 describe('createTransactionalStore', () => {
@@ -221,6 +289,33 @@ describe('createTransactionalStore', () => {
 
     flush();
     expect(seen).toEqual([0, 5]);
+  });
+
+  it('read in a new memo sees a staged key no one tracks, and a published one once an eager memo anchors it', () => {
+    const store = createRoot((dispose) => {
+      disposers.push(dispose);
+      return createTransactionalStore({ loose: 0, anchored: 0 });
+    });
+    createRoot((dispose) => {
+      disposers.push(dispose);
+      createMemo(() => store.state.anchored);
+    });
+    flush();
+
+    store.transact((draft) => {
+      draft.loose = 1;
+      draft.anchored = 1;
+    });
+    const [loose, anchored] = createRoot((dispose) => {
+      disposers.push(dispose);
+      return [createMemo(() => store.read((s) => s.loose)), createMemo(() => store.read((s) => s.anchored))];
+    });
+
+    expect(loose()).toBe(1);
+    expect(anchored()).toBe(0);
+
+    flush();
+    expect(anchored()).toBe(1);
   });
 
   it('batches multiple same-turn transacts into a single effect run on the microtask flush without forcing flush', async () => {

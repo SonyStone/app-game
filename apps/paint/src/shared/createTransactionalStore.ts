@@ -13,6 +13,10 @@ import { createStore, getObserver, snapshot, untrack, type Store, type StoreOpti
  *   reactive writes inside owned scopes in development).
  * - Treat the value passed to `peek` as read-only: `snapshot` shares unmodified subtrees copy-on-write, so mutating it
  *   can corrupt store state.
+ * - Solid 2.0.0-rc.13 gives the first tracking reader of a key that nothing tracks yet (a memo or JSX created in the
+ *   same turn as a write) the staged value, not the published one; later writes still reach it. Usually harmless, as
+ *   the value is only early. Where tracking readers must agree with other published state, anchor the key with an
+ *   eager `createMemo(() => store.state.key)` under the store's owner.
  */
 export function createTransactionalStore<T extends object>(
   initial: NoFunction<T>,
@@ -56,8 +60,9 @@ export type TransactionalStore<T extends object> = {
    */
   peek: <R>(fn: (current: Readonly<T>) => R) => R;
   /**
-   * Reads through `state` inside a tracking scope (subscribing; the committed value) and through {@link peek}
-   * elsewhere (untracked; the latest staged value), so one accessor serves both JSX and same-turn command code.
+   * Reads through `state` inside a tracking scope (subscribing; the published value, or the staged one for a key
+   * nothing tracked yet, see {@link createTransactionalStore}) and through {@link peek} elsewhere (untracked; the latest
+   * staged value), so one accessor serves both JSX and same-turn command code.
    */
   read: <R>(fn: (current: Readonly<T>) => R) => R;
 };
