@@ -2,7 +2,7 @@ import type { Point } from '@app-game/paint-core/camera';
 import type { OperationSettlement } from '@app-game/paint-core/operations/document';
 import type { EditReceipt, PaintCommand } from '@app-game/paint-core/protocol';
 import type { Result } from 'neverthrow';
-import { createEffect, createMemo, getOwner, isDisposed, onCleanup } from 'solid-js';
+import { createEffect, createMemo, getObserver, getOwner, isDisposed, onCleanup, runWithOwner } from 'solid-js';
 import { createTransactionalStore } from '../../shared/createTransactionalStore';
 import type { PaintError } from '../../shared/errors';
 import { applyAffine, boxAffine, type Affine } from './affine';
@@ -50,9 +50,9 @@ export function createTransform(options: {
     starting: false,
     settings: { proportional: true, interpolation: 'smooth', perspective: true }
   }, { shallow: true });
-  const bounds = () => view.read((s) => s.bounds);
-  const box = () => view.read((s) => s.box);
-  const settings = () => view.read((s) => s.settings);
+  const bounds = () => read('bounds');
+  const box = () => read('box');
+  const settings = () => read('settings');
   const matrix = createMemo(() => transformMatrix(bounds(), box()));
   /** Commands in sending order; each starts after the previous one's reply. */
   let chain: Promise<unknown> = Promise.resolve();
@@ -80,9 +80,9 @@ export function createTransform(options: {
     /** A transform session is open. */
     active: () => bounds() !== undefined,
     /** The engine is opening the preview and the box is still hidden. */
-    starting: () => view.read((s) => s.starting),
+    starting: () => read('starting'),
     /** Whether the modal gate should treat Transform as open, including a begin in the current turn. */
-    modalActive: () => view.peek((s) => s.starting || s.bounds !== undefined),
+    modalActive: () => runWithOwner(null, () => view.transact((s) => s.starting || s.bounds !== undefined)),
     /** Bounds of the pixels as the transform began, in document pixels. */
     bounds,
     /** The current transform from those bounds to where the pixels go. */
@@ -208,7 +208,7 @@ export function createTransform(options: {
         outside = current.warp ? { box: { ...current, warp: current.warp }, start: point } : undefined;
       },
       move(point: Point) {
-        if (outside && bounds()) {
+        if (outside) {
           const delta = { x: point.x - outside.start.x, y: point.y - outside.start.y };
           change({ ...outside.box, warp: moveWarp(outside.box.warp, delta) });
         }
@@ -218,6 +218,11 @@ export function createTransform(options: {
       }
     }
   };
+
+  /** Reads a single shallow field, including staged changes in event handlers. */
+  function read<K extends keyof typeof view.state>(key: K) {
+    return getObserver() ? view.state[key] : runWithOwner(null, () => view.transact((s) => s[key]));
+  }
 
   /** Starts a session over the selection, or the whole active layer; reports why it cannot start. */
   function start(requestId?: string) {
@@ -273,15 +278,25 @@ export function createTransform(options: {
 
   /** Replaces the box: offset, scale and angle about the center of the bounds; the pixels follow. */
   function change(next: BoxState) {
-    const { bounds, settings: currentSettings } = view.peek((s) => s);
     const preview = running;
-    if (!bounds || !preview || !owns(preview)) {
+    if (!preview || !owns(preview)) {
       return;
     }
 
-    view.transact((s) => { s.box = next; });
+    const placement = view.transact((s) => {
+      if (!s.bounds) {
+        return;
+      }
+
+      s.box = next;
+      return { matrix: transformMatrix(s.bounds, next), warp: boxWarp(next, s.settings) };
+    });
+    if (!placement) {
+      return;
+    }
+
     const waiting = queued !== undefined;
-    queued = { matrix: transformMatrix(bounds, next), warp: boxWarp(next, currentSettings) };
+    queued = placement;
     if (!waiting) {
       chain = chain.then(async () => {
         if (!owns(preview)) {

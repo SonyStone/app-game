@@ -6,6 +6,7 @@ import { createPaintRuntime } from '@app-game/paint-core/paintRuntime';
 import { encodeRecordedPaintInput, type EditReceipt, type PaintEvent, type PaintRuntimeCommand } from '@app-game/paint-core/protocol';
 import { render } from '@solidjs/web';
 import { err, ok } from 'neverthrow';
+import * as solid from 'solid-js';
 import { createSignal, flush } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createRendererDouble } from '../../../../../packages/paint-core/tests/fixtures/rendererDouble';
@@ -64,6 +65,32 @@ it('sends a brush stroke in parts that continue each other, erasing with Alt', a
   expect(strokes[0]).toMatchObject({ erase: true, hardness: 0.5, depth: 1 });
   expect(strokes[0]!.points[0]!.radius).toBe(20);
   expect(localUndo.gesture()).toBeUndefined();
+});
+
+it('appends 2,000 brush points without snapshotting the growing trail', async () => {
+  const { localUndo, sent } = mount();
+  const { canvasAction } = localUndo;
+  canvasAction.run({ x: 0, y: 0 }, contact);
+  const first = localUndo.gesture();
+  const snapshots = vi.spyOn(solid, 'snapshot');
+  try {
+    for (let x = 1; x < 2_000; x++) {
+      canvasAction.move({ x, y: 0 }, contact);
+    }
+
+    // One read of the fixed-size brush settings per move. The gesture and shown outline are never visited.
+    expect(snapshots.mock.calls.length).toBeLessThanOrEqual(1_999);
+  } finally {
+    snapshots.mockRestore();
+  }
+
+  expect(first?.points).toHaveLength(1);
+  expect(localUndo.gesture()?.points).toHaveLength(2_000);
+  canvasAction.end(false);
+  await settle();
+  const strokes = sent().filter((command) => command.type === 'brush');
+  expect(strokes).toHaveLength(1);
+  expect(strokes[0]?.points).toHaveLength(2_000);
 });
 
 it.each(['rolled-back', 'committed'] as const)('closes on a %s receipt with no state event', async (status) => {

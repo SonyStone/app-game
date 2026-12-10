@@ -54,7 +54,7 @@ export function createLocalUndo(options: {
   /** The session that owns or is opening a preview, even if Apply or Cancel has already hidden its UI. */
   let runningSession: UndoSession | undefined;
   /** The brush stroke in progress: dabs not sent yet, the last one sent, whether it erases and has ended. */
-  let brushing: { pending: StrokePoint[]; last?: StrokePoint; erase: boolean; ended?: boolean } | undefined;
+  let brushing: { points: StrokePoint[]; pending: StrokePoint[]; last?: StrokePoint; erase: boolean; ended?: boolean } | undefined;
   let lassoing: { points: Point[]; mode: 'replace' | 'add' | 'subtract' } | undefined;
   /** A brush command is waiting for its reply. */
   let sending = false;
@@ -147,27 +147,25 @@ export function createLocalUndo(options: {
           const chosen = contact.shiftKey ? 'add' : contact.altKey ? 'remove' : area;
           const combine = chosen === 'add' ? 'add' : chosen === 'remove' ? 'subtract' : 'replace';
           lassoing = { points: [point], mode: combine };
-          setGesture({ kind: 'lasso', ...lassoing });
+          setGesture(trail(lassoing.points, { kind: 'lasso', mode: combine }));
           return;
         }
 
         const erase = !contact.shiftKey && (contact.altKey || area === 'remove');
-        brushing = { pending: [dab(point, contact)], erase };
-        setGesture({ kind: 'brush', points: [...brushing.pending], erase: brushing.erase });
+        const first = dab(point, contact);
+        brushing = { points: [first], pending: [first], erase };
+        setGesture(trail(brushing.points, { kind: 'brush', erase }));
         scheduleBrush();
       },
       move(point: Point, contact: CanvasContact) {
         if (lassoing) {
           lassoing.points.push(point);
-          setGesture({ kind: 'lasso', ...lassoing, points: [...lassoing.points] });
-        } else if (brushing) {
-          brushing.pending.push(dab(point, contact));
-          const current = view.peek((s) => s.gesture);
-          setGesture({
-            kind: 'brush',
-            points: [...(current?.kind === 'brush' ? current.points : []), brushing.pending.at(-1)!],
-            erase: brushing.erase
-          });
+          setGesture(trail(lassoing.points, { kind: 'lasso', mode: lassoing.mode }));
+        } else if (brushing && !brushing.ended) {
+          const next = dab(point, contact);
+          brushing.pending.push(next);
+          brushing.points.push(next);
+          setGesture(trail(brushing.points, { kind: 'brush', erase: brushing.erase }));
           scheduleBrush();
         }
       },
@@ -391,6 +389,17 @@ export type LocalUndo = ReturnType<typeof createLocalUndo>;
 export type LocalUndoGesture =
   | { kind: 'brush'; points: StrokePoint[]; erase: boolean }
   | { kind: 'lasso'; points: Point[]; mode: 'replace' | 'add' | 'subtract' };
+
+/** Captures an append-only trail at its current length. Only a reader of the outline pays to copy it. */
+function trail<P extends Point, const Style extends object>(points: P[], style: Style) {
+  const length = points.length;
+  return {
+    ...style,
+    get points() {
+      return points.slice(0, length);
+    }
+  };
+}
 
 /**
  * Local undo settings: how the region is marked, how a brush stroke or lasso outline combines with it without
