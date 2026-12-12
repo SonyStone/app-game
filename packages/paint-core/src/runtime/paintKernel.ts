@@ -182,7 +182,7 @@ export function assemblePaintKernel(
     try {
       releaseResources();
     } catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], 'Paint runtime setup and cleanup failed.');
+      throw new AggregateError([error, cleanupError], 'Paint runtime setup and cleanup failed.', { cause: cleanupError });
     }
     throw error;
   }
@@ -587,7 +587,7 @@ export function assemblePaintKernel(
 
   function startRenderer() {
     return viewport.startRenderer(runtime, {
-      paintProgress: () => stroke.paintProgress(runtime),
+      paintProgress: (work) => stroke.paintProgress(runtime, work),
       beforeLossReport() {
         stroke.stopIdle(runtime);
         // Cancel once the current GPU command releases the session. Invalidate its idle timer immediately.

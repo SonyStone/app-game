@@ -26,7 +26,7 @@ import {
 
 /** ABR stamps, canvas pickup and retouch reservoirs share a device. The tile host owns damage and snapshots. */
 export function createAbrBrushSolver(root: TgpuRoot, host: BrushSolverHost) {
-  const { allowsTile, comparisons } = host;
+  const { allowsTile, comparisons, onPaintProgress } = host;
   const device = root.device;
   let abrStamps: ReturnType<typeof createAbrStamps> | undefined;
   let smudgeDeposits: ReturnType<typeof createSmudgeDepositBatch> | undefined;
@@ -34,6 +34,7 @@ export function createAbrBrushSolver(root: TgpuRoot, host: BrushSolverHost) {
   const historyTiles = new Map<string, ReturnType<typeof historyTexture>>();
   const spareHistoryTiles: ReturnType<typeof historyTexture>[] = [];
   const scratchTiles = new WeakMap<StrokeScratch, AbrTile>();
+  let pickupWork = 1;
   const retouch = createAbrRetouch<Layer>(
     root,
     {
@@ -44,7 +45,7 @@ export function createAbrBrushSolver(root: TgpuRoot, host: BrushSolverHost) {
     {
       batchSmudgePasses: comparisons.batchSmudgePasses,
       batchSmudgeDabs: comparisons.batchSmudgeDabs,
-      onPaintProgress: host.onPaintProgress
+      onPaintProgress: onPaintProgress && (() => onPaintProgress(pickupWork))
     }
   );
   type Deposit = Parameters<typeof createAbrRetouch<Layer>>[1]['deposit'];
@@ -91,6 +92,8 @@ export function createAbrBrushSolver(root: TgpuRoot, host: BrushSolverHost) {
     return {
       transient,
       start() {
+        // Large smudge pickups span multiple tiles. Cap their weight to avoid redrawing after every dab.
+        pickupWork = settings.smudge ? Math.min(2, Math.max(1, settings.size / TILE_SIZE)) : 1;
         retouch.begin(settings, brush.color, transient && comparisons.sharedScratch !== false);
         deposit = paintStamps;
       },
@@ -115,15 +118,16 @@ export function createAbrBrushSolver(root: TgpuRoot, host: BrushSolverHost) {
           }
         }
 
-        const progress = host.onPaintProgress;
-        if (!progress) {
+        if (!onPaintProgress) {
           return paintStamps(dabs);
         }
 
         const batchSize = abr.paintBatchSize(dabs);
         for (let offset = 0; offset < dabs.length; offset += batchSize) {
-          await paintStamps(dabs.slice(offset, offset + batchSize));
-          await progress();
+          const batch = dabs.slice(offset, offset + batchSize);
+          await paintStamps(batch);
+          // Keep the same raster boundaries and replay decisions even for large reduced masks.
+          await onPaintProgress(abr.rasterScale() > 1 ? batch.length : 1);
         }
       },
       release(committed) {

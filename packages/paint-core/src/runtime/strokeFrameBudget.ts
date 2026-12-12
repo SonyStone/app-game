@@ -4,17 +4,17 @@
  * fence reduces the next allowance, while spare capacity restores it gradually.
  */
 export function createStrokeFrameBudget() {
-  let batches = 0;
+  let queued = 0;
   let limit = 56;
   return {
     /** Called once per safe presentation opportunity. The time limit also covers slow CPU batches. */
-    due(elapsedMs: number) {
-      batches++;
-      return batches >= limit || elapsedMs >= 16;
+    due(elapsedMs: number, work = 1) {
+      queued += work;
+      return queued >= limit || elapsedMs >= 16;
     },
     /** Excludes CPU render time. A final drain must not tune the next stroke. */
     presented(waitMs: number) {
-      batches = 0;
+      queued = 0;
       if (waitMs >= 8) {
         limit = Math.max(48, limit - 8);
       } else if (waitMs < 2) {

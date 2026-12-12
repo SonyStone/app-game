@@ -177,7 +177,8 @@ it('presents fast submissions within a segment even when the CPU clock has not a
     paint: vi.fn(async () => {
       while (batches < 130) {
         batches++;
-        await progress?.();
+        // The first coarse mask covers a dense group of stamps in one submission.
+        await progress?.(batches === 1 ? 96 : undefined);
       }
     }),
     render: vi.fn(async () => {
@@ -195,7 +196,8 @@ it('presents fast submissions within a segment even when the CPU clock has not a
   frames.length = 0;
   send({ type: 'begin', brush: defaultBrush(), samples: [{ x: 10, y: 10, pressure: 1, time: 1 }] });
   await untilMicrotasks(() => frames.includes(130), () => frames.join(', '), 1000);
-  expect(frames.length).toBeGreaterThanOrEqual(3);
+  expect(frames[0]).toBe(1);
+  expect(frames.length).toBeGreaterThanOrEqual(4);
   for (const [index, end] of frames.entries()) {
     expect(end - (frames[index - 1] ?? 0)).toBeLessThanOrEqual(64);
   }

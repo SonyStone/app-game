@@ -5,6 +5,7 @@ import type { Layer } from '../document';
 import type { CheckpointedEvent } from '../protocol';
 import type { TileData } from '../tilePixels';
 import type { PaintBounds } from './paintBounds';
+import type { PaintRendererOptions } from './renderer';
 import type { RendererComparisons } from './rendererAssembly';
 import type { StrokeRaster } from './strokeRaster';
 import type { PaintTile, StrokeScratch } from './tileTextures';
@@ -173,7 +174,7 @@ export type BrushSolverHost = {
   /** Samples the canvas through the solver that provides capture; throws when none does. */
   capture: CaptureCanvas;
   /** Awaited between complete sampling dabs once their GPU writes are submitted; see `PaintRendererOptions`. */
-  onPaintProgress: (() => Promise<void>) | undefined;
+  onPaintProgress: PaintRendererOptions['onPaintProgress'];
   /** Reference paths a GPU verification selected; empty in applications. Frozen: a solver cannot select one. */
   readonly comparisons: Readonly<RendererComparisons>;
 };

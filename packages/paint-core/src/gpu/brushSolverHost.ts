@@ -23,7 +23,7 @@ export function createBrushSolverHost(deps: {
   allowsTile: (key: string) => boolean;
   clip: StrokeClip;
   linearBlending: () => boolean;
-  onPaintProgress: (() => Promise<void>) | undefined;
+  onPaintProgress: BrushSolverHost['onPaintProgress'];
   comparisons: RendererComparisons;
 }): Omit<BrushSolverHost, 'capture'> {
   const { stroke, residency, displayCache, raster } = deps;
