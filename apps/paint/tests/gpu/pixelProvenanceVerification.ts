@@ -98,6 +98,20 @@ function grid() {
 
 /** The compared stacks. */
 const stacks: Record<string, { exact: boolean; build: (doc: Doc) => void }> = {
+  'one normal layer at every alpha and premultiplied red value': {
+    exact: true,
+    build(doc) {
+      const pixels = new Uint8Array(256 * 256 * 4);
+      for (let alpha = 0; alpha < 256; alpha++) {
+        for (let x = 0; x < 256; x++) {
+          const red = Math.min(x, alpha);
+          pixels.set([red, alpha - red, alpha, alpha], (alpha * 256 + x) * 4);
+        }
+      }
+
+      doc.commit([{ layerId: doc.activeId, key: '0,0', before: undefined, after: pixels }]);
+    }
+  },
   // The alpha of the base times the coverage of its mask crosses every rounding boundary of an 8-bit texture.
   'a masked clipping base with every alpha and coverage': {
     exact: true,

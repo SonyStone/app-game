@@ -60,6 +60,28 @@ it('notifies once per presenting target after submission and damage acknowledgem
   expect(onPresent.mock.lastCall?.[0]).toBe(second.target.canvas);
 });
 
+it('resolves one plain layer without float scratch and clears it when the last tile disappears', async () => {
+  const { composer, beginRenderPass } = presentationFixture();
+  const { target } = testTarget();
+  const camera = { x: 8, y: 8, zoom: 1, angle: 0, mirrored: false };
+  const size = { width: 16, height: 16 };
+  const layer = createDocument().active;
+  const view = target.view!;
+  const resolve = vi.spyOn(view, 'resolveOf');
+
+  await composer.render(target, [layer], camera, size, 1, false);
+  expect(view.compositionPool.size()).toBe(0);
+  expect(resolve).toHaveBeenCalledWith(view.entries.layer);
+  expect(beginRenderPass).toHaveBeenCalledWith({
+    colorAttachments: [{ view: view.entries.layer.render, loadOp: 'clear', storeOp: 'store' }]
+  });
+
+  for (const layers of [[{ ...layer, opacity: 0.5 }], [{ ...layer, visible: false }], [layer, createDocument().active]]) {
+    await composer.render(target, layers, camera, size, 1, false);
+    expect(resolve.mock.lastCall![0]).not.toBe(view.entries.layer);
+  }
+});
+
 it('reports CPU timings and prunes clean composition when the device lacks timestamps', async () => {
   const { composer, createQuerySet } = presentationFixture();
   const { target } = testTarget();
@@ -158,7 +180,7 @@ function drawings() {
 
   const flat = createDocument();
   flat.replace(
-    grouped.layers.map(({ parentId: _parentId, ...layer }) => ({ ...layer, tiles: new Map(layer.tiles) })),
+    grouped.layers.map(layer => ({ ...layer, parentId: undefined, tiles: new Map(layer.tiles) })),
     top
   );
   return { grouped, flat, ids: { base, folder, ink, shade, top } };
@@ -249,6 +271,7 @@ function sameBytes(a: Uint8Array | undefined, b: Uint8Array | undefined) {
 function presentationFixture(virtual?: Parameters<typeof createFrameComposer>[2]['virtual']) {
   const pass = { end: () => {}, setScissorRect: () => {} };
   const submit = vi.fn();
+  const beginRenderPass = vi.fn(() => pass);
   const createQuerySet = vi.fn();
   const root = {
     device: {
@@ -256,7 +279,7 @@ function presentationFixture(virtual?: Parameters<typeof createFrameComposer>[2]
       createQuerySet,
       queue: { submit },
       limits: { maxTextureDimension2D: 8192 },
-      createCommandEncoder: () => ({ beginRenderPass: () => pass, finish: () => ({}) })
+      createCommandEncoder: () => ({ beginRenderPass, finish: () => ({}) })
     },
     createRenderPipeline: () => ({
       with: () => ({ with: () => ({ draw: () => {} }), draw: () => {} })
@@ -265,6 +288,7 @@ function presentationFixture(virtual?: Parameters<typeof createFrameComposer>[2]
   // Empty layers exercise composition and presentation without allocating a tile or invoking the stroke rasterizer.
   const deps = {
     stroke: createStrokeData(),
+    floating: { layerId: () => undefined },
     virtual,
     animateSelection: () => false,
     pixelGrid: () => false,
@@ -272,7 +296,7 @@ function presentationFixture(virtual?: Parameters<typeof createFrameComposer>[2]
     overlay: () => undefined
   } as Parameters<typeof createFrameComposer>[2];
   const onPresent = vi.fn<(canvas: TargetView['canvas']) => void>();
-  return { composer: createFrameComposer(root, 'bgra8unorm', deps, { onPresent }), submit, onPresent, createQuerySet };
+  return { composer: createFrameComposer(root, 'bgra8unorm', deps, { onPresent }), submit, onPresent, createQuerySet, beginRenderPass };
 }
 
 function testTarget() {
@@ -286,6 +310,7 @@ function testTarget() {
     view: {
       width: 16,
       height: 16,
+      entries: { layer: { render: { label: 'layer' } } },
       compositionPool: createTransientPool(() => ({ render: {} }), () => {}),
       composedRender: {},
       resolveOf: () => ({}),

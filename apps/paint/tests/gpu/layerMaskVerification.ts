@@ -267,10 +267,10 @@ async function renderImage(layers: ShownLayer[], linear: boolean, zoom = 1): Pro
       1,
       true
     );
+    // Snapshot the current swapchain image before yielding to the next browser presentation.
+    const copy = new OffscreenCanvas(canvas.width, canvas.height).getContext('2d')!;
+    copy.drawImage(canvas, 0, 0);
     await renderer.submitted();
-    const bitmap = await createImageBitmap(await canvas.convertToBlob());
-    const copy = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!;
-    copy.drawImage(bitmap, 0, 0);
     if (errors.length) {
       throw new Error(errors.join('\n'));
     }

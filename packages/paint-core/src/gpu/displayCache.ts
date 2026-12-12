@@ -1,3 +1,5 @@
+import type { commandBatch } from '@app-game/paint-gpu/commandBatch';
+import { commandSlots } from '@app-game/paint-gpu/commandSlots';
 import { type TgpuRoot, type TgpuTexture } from 'typegpu';
 import { TILE_SIZE } from '../brush';
 import { unpackTile, type TileData } from '../tilePixels';
@@ -16,7 +18,9 @@ export function createDisplayCache(
   const entries = new Map<string, ReturnType<typeof createEntry>>();
   let bytes = 0;
   /** Full mip chains that reduced entries are generated in, by format. */
-  const scratch = new Map<DisplayFormat, ReturnType<typeof texture>>();
+  const scratch: Record<DisplayFormat, ReturnType<typeof texture>[]> = { rgba8unorm: [], r8unorm: [] };
+  // Queue uploads precede encoded mip passes. Reusing an upload texture requires submitting its reader first.
+  const reserveUpload = commandSlots(4);
   const remove = (id: string, beforeInvalidate?: () => void) => {
     const entry = entries.get(id);
     if (!entry) return;
@@ -55,7 +59,9 @@ export function createDisplayCache(
       version: TileData = pixels,
       beforeInvalidate?: (source: TgpuTexture) => void,
       /** `r8unorm` takes `pixels` as one byte per pixel, a mask's coverage. */
-      format: DisplayFormat = 'rgba8unorm'
+      format: DisplayFormat = 'rgba8unorm',
+      /** Borrow the current display batch until its next flush. Frames must be submitted in order. */
+      frame?: ReturnType<typeof commandBatch>
     ) {
       const level = Math.max(0, Math.min(8, Math.floor(-Math.log2(scale))));
       let entry = find(id, version, scale, beforeInvalidate);
@@ -67,10 +73,12 @@ export function createDisplayCache(
         remove(id);
       }
       entry = createEntry(root, sampler, version, level, format);
+      const reduce = format === 'rgba8unorm' ? generateMipmaps : undefined;
+      const batch = reduce && frame;
       let upload = entry.texture;
       if (level > 0) {
-        upload = scratch.get(format) ?? texture(root, 0, format);
-        scratch.set(format, upload);
+        const slot = batch ? reserveUpload(batch) : 0;
+        upload = scratch[format][slot] ??= texture(root, 0, format);
       }
       root.device.queue.writeTexture(
         { texture: root.unwrap(upload) },
@@ -81,9 +89,8 @@ export function createDisplayCache(
       if (level > 0) {
         // Keep the trilinear neighbours in the shared reduction pass. Later zoom changes
         // can extend the chain from the last copied level without reloading the tile.
-        const reduce = format === 'rgba8unorm' ? generateMipmaps : undefined;
         const last = reduce ? Math.min(8, level + 2) : 8;
-        const encoder = root.device.createCommandEncoder();
+        const encoder = batch?.encoder() ?? root.device.createCommandEncoder();
         if (reduce) {
           reduce(upload, 0, last, encoder);
         } else {
@@ -99,7 +106,9 @@ export function createDisplayCache(
         }
 
         entry.mipLevelReady = last - level;
-        root.device.queue.submit([encoder.finish()]);
+        if (!batch) {
+          root.device.queue.submit([encoder.finish()]);
+        }
       }
       entries.set(id, entry);
       bytes += entry.bytes;
@@ -117,15 +126,20 @@ export function createDisplayCache(
     },
     stats: () => ({
       tiles: entries.size,
-      bytes: bytes + [...scratch.keys()].reduce((sum, format) => sum + entryBytes(0, format), 0)
+      bytes: bytes + scratch.rgba8unorm.length * entryBytes(0, 'rgba8unorm') + scratch.r8unorm.length * entryBytes(0, 'r8unorm')
     }),
     clear() {
       for (const id of entries.keys()) remove(id);
     },
     destroy() {
       for (const id of entries.keys()) remove(id);
-      for (const texture of scratch.values()) texture.destroy();
-      scratch.clear();
+      for (const uploads of Object.values(scratch)) {
+        for (const upload of uploads) {
+          upload.destroy();
+        }
+
+        uploads.length = 0;
+      }
     }
   };
 }

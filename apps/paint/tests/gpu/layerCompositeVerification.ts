@@ -132,10 +132,10 @@ async function renderCenter(layers: Layer[], linear: boolean): Promise<number[]>
   renderer.setLinearBlending(linear);
   try {
     await renderer.render(layers, { x: 128, y: 128, zoom: 1, angle: 0, mirrored: false }, { width: 64, height: 64 }, 1, true);
+    // Snapshot the current swapchain image before yielding to the next browser presentation.
+    const copy = new OffscreenCanvas(canvas.width, canvas.height).getContext('2d')!;
+    copy.drawImage(canvas, 0, 0);
     await renderer.submitted();
-    const bitmap = await createImageBitmap(await canvas.convertToBlob());
-    const copy = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!;
-    copy.drawImage(bitmap, 0, 0);
     if (errors.length) {
       throw new Error(errors.join('\n'));
     }

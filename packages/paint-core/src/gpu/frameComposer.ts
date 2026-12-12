@@ -2,7 +2,7 @@ import { commandBatch } from '@app-game/paint-gpu/commandBatch';
 import { d, type TgpuRoot } from 'typegpu';
 import type { Camera, ViewSize } from '../camera';
 import type { LayerMask } from '../layerMask';
-import { shownMask, type ShownLayer } from '../layerTree';
+import { isFlatStack, shownMask, type ShownLayer } from '../layerTree';
 import { paintDebugEnabled } from '../paintDebugEnabled';
 import { frameComposerPasses, type FrameResource } from './frameComposerPasses';
 import { createFrameLayerDraw } from './frameLayerDraw';
@@ -15,6 +15,7 @@ import {
 } from './renderGraph';
 import * as shader from './shaders';
 import type { TargetView, ViewTexture, ViewTextures } from './targetView';
+import { clearAttachment } from './tileTextures';
 import type { DamagePlan } from './viewDamage';
 import type { createVirtualTexture } from './virtualTexture';
 
@@ -47,8 +48,10 @@ type FrameState = {
   cameraSignature: string;
   overlay: { mask: LayerMask; strength: number } | undefined;
   capture?: (texture: GPUTexture, encoder: GPUCommandEncoder) => void;
-  /** Pooled stack images, with the current result read by resolve. */
-  composition?: { pool: ReturnType<ViewTextures['compositionPool']['open']>; image: ViewTexture };
+  /** A plain layer can resolve directly. Only an actual blend needs floating-point scratch images. */
+  composition?:
+    | { layer: ShownLayer; image: ViewTexture }
+    | { pool: ReturnType<ViewTextures['compositionPool']['open']>; image: ViewTexture };
   swapchain?: GPUTexture;
   /** Callback for a presented canvas after all commands submit. */
   notifyPresent?: boolean;
@@ -129,8 +132,11 @@ export function createFrameComposer(
     'has-virtual-page-refinements': () => !!deps.virtual?.hasRefinements()
   };
   const runPass: Record<Pass['name'], PassRun> = {
-    'clear-composition': ({ frame, composition, plan }, clip) =>
-      stack.clear(frame, composition!.image, clip, plan.full),
+    'clear-composition': ({ frame, composition, plan }, clip) => {
+      if (composition && 'pool' in composition) {
+        stack.clear(frame, composition.image, clip, plan.full);
+      }
+    },
     'compose-layers': compose,
     'resolve-viewport': resolve,
     'present-viewport': present,
@@ -150,6 +156,15 @@ export function createFrameComposer(
       stackTextures: {
         lifetime: 'transient',
         acquire(state) {
+          const [layer] = state.layers;
+          if (state.layers.length === 1 && layer?.visible && layer.opacity === 1 && layer.blend === 'normal' &&
+              isFlatStack(state.layers) && !shownMask(layer)) {
+            state.composition = { layer, image: state.view.entries.layer };
+            return () => {
+              state.composition = undefined;
+            };
+          }
+
           const pool = state.view.compositionPool.open();
           state.composition = { pool, image: pool.take() };
           return () => {
@@ -310,17 +325,25 @@ export function createFrameComposer(
     const composition = state.composition!;
     pages?.begin(layers);
     const { drawLayer, drawMask } = layerSources(frame, view, region, camera, size, scale, exact, pages, stream);
-    composition.image = await stack.compose(
-      frame,
-      view,
-      composition.pool,
-      composition.image,
-      layers,
-      region,
-      drawLayer,
-      drawMask,
-      deps.linearBlending() ? 1 : 0
-    );
+    if ('layer' in composition) {
+      // No visible tiles means the damaged area was erased. Never resolve stale layer scratch.
+      if (!(await drawLayer(composition.layer))) {
+        clearAttachment(frame.encoder(), composition.image.render);
+      }
+    } else {
+      composition.image = await stack.compose(
+        frame,
+        view,
+        composition.pool,
+        composition.image,
+        layers,
+        region,
+        drawLayer,
+        drawMask,
+        deps.linearBlending() ? 1 : 0
+      );
+    }
+
     if (overlay) {
       // Keep a separate copy of the mask so a cached frame can still show its overlay.
       stack.copyRegion(frame, await drawMask(overlay.mask), view.overlay().image, region);

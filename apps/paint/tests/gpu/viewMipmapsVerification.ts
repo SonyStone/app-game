@@ -34,7 +34,15 @@ export async function verifyViewMipmaps(root: TgpuRoot) {
       const alpha = (x + y) % 3 ? 255 : 80;
       return [x % 2 ? alpha : 0, y % 7 ? 0 : alpha, (x + y) % 13 ? alpha : 0, alpha][i % 4]!;
     });
-    for (const key of ['-1,-1', '-1,0', '0,-1', '0,0']) document.active.tiles.set(key, pixels);
+    // Distinct colors reveal an upload slot reused before submission, including after the fourth tile.
+    for (const [index, key] of ['-1,-1', '-1,0', '0,-1', '0,0', '1,0', '1,-1'].entries()) {
+      const tile = pixels.slice();
+      for (let i = 0; i < tile.length; i += 4) {
+        tile[i] = Math.min(tile[i]!, 32 * (index + 1));
+      }
+
+      document.active.tiles.set(key, tile);
+    }
     const result: Uint8ClampedArray[] = [];
     try {
       for (const [index, frame] of frames.entries()) {
