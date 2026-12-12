@@ -93,7 +93,7 @@ export function createAbrBrushSolver(root: TgpuRoot, host: BrushSolverHost) {
       transient,
       start() {
         // Large smudge pickups span multiple tiles. Cap their weight to avoid redrawing after every dab.
-        pickupWork = settings.smudge ? Math.min(2, Math.max(1, settings.size / TILE_SIZE)) : 1;
+        pickupWork = settings.smudge ? Math.min(1.75, Math.max(1, settings.size / TILE_SIZE)) : 1;
         retouch.begin(settings, brush.color, transient && comparisons.sharedScratch !== false);
         deposit = paintStamps;
       },
@@ -122,12 +122,18 @@ export function createAbrBrushSolver(root: TgpuRoot, host: BrushSolverHost) {
           return paintStamps(dabs);
         }
 
-        const batchSize = abr.paintBatchSize(dabs);
+        // Coarse masks reduce raster work, but large tips still touch full-size document tiles.
+        const large = settings.size >= TILE_SIZE / 2;
+        const scale = abr.rasterScale();
+        const rasterBatch = abr.paintBatchSize(dabs);
+        const batchSize = large && scale >= 4 ? Math.min(64, rasterBatch) : rasterBatch;
+        // Four large full-resolution batches exhaust even a fully recovered frame budget.
+        const workLimit = scale > 1 ? batchSize : large ? 16 : 1;
+
         for (let offset = 0; offset < dabs.length; offset += batchSize) {
           const batch = dabs.slice(offset, offset + batchSize);
           await paintStamps(batch);
-          // Keep the same raster boundaries and replay decisions even for large reduced masks.
-          await onPaintProgress(abr.rasterScale() > 1 ? batch.length : 1);
+          await onPaintProgress(Math.min(workLimit, batch.length));
         }
       },
       release(committed) {
@@ -192,7 +198,8 @@ export function createAbrBrushSolver(root: TgpuRoot, host: BrushSolverHost) {
       const commands = batch ?? commandBatch(device);
       try {
         const capacity = direct && !settings.historySource && abr.canBatchDirect() ? host.directDepositCapacity() : 0;
-        if (direct && capacity) {
+        // A footprint narrower than one tile can intersect at most four destinations.
+        if (direct && capacity && (dabs[0]!.radius + 1) * 2 >= TILE_SIZE) {
           const keys = onlyTile ? [onlyTile].filter(allowsTile) : dabTiles(dabs[0]!).filter(allowsTile);
           if (keys.length >= 8) {
             await batchDirect(dabs[0]!, sampled, keys, capacity, commands, batch);

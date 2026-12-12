@@ -43,8 +43,8 @@ export type PaintRendererOptions = {
   onPresent?: (canvas: OffscreenCanvas | HTMLCanvasElement) => void;
   /** Arms the submit callback for a target. When omitted, every presentation notifies `onPresent`. */
   shouldNotifyPresent?: (canvas: OffscreenCanvas | HTMLCanvasElement) => boolean;
-  /** Awaited after a complete batch is submitted. Coarse masks pass their stamp count because
-   * they can cover many full-resolution tiles. Smudge weights wide pickups up to two. Defaults to one.
+  /** Awaited after a complete batch is submitted. Work defaults to one. Coarse masks count stamps,
+   * large full-resolution tips count up to 16 per batch, and wide smudge pickups scale with diameter up to 1.75.
    * May render/present progress. Must not paint, finish, cancel, reset or replace this renderer.
    */
   onPaintProgress?: (work?: number) => Promise<void>;

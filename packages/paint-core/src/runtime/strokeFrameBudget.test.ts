@@ -29,8 +29,12 @@ it('bounds fast submissions and shortens batches under sustained GPU pressure', 
   }
 });
 
-it('still presents slow CPU work at the first safe checkpoint after 16 ms', () => {
+it('leaves time for cold view uploads on first contact, then restores the full interval', () => {
   const budget = createStrokeFrameBudget();
+  expect(budget.due(3)).toBe(false);
+  expect(budget.due(4)).toBe(true);
+  budget.presented(0);
+
   expect(budget.due(15)).toBe(false);
   expect(budget.due(16)).toBe(true);
   budget.presented(0);
