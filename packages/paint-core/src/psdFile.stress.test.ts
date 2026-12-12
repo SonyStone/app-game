@@ -2,6 +2,7 @@ import { openPsd, type PsdResult } from '@app-game/psd/viewer';
 import { expect, it } from 'vitest';
 import { TILE_SIZE } from './brush';
 import type { Layer } from './document';
+import { threeLayerContext } from '../tests/fixtures/psdCreation';
 import { writePsdFile } from './psdFile';
 import { TILE_BYTES } from './tilePixels';
 
@@ -9,6 +10,7 @@ const requestedSize = Number(process.env.PSD_EXPORT_STRESS_SIZE);
 const sizes = requestedSize ? [requestedSize] : [2048, 4096];
 
 // Run 8192² separately with PSD_EXPORT_STRESS_SIZE=8192 to measure a fresh process's peak RSS.
+// Default to the editor’s full save. Set PSD_EXPORT_LEGACY=1 to measure compatibility output.
 it.each(sizes)('exports a dense %i-square canvas with bounded strict render scratch', async (size) => {
   const tile = denseTile();
   const tiles = new Map<string, Uint8Array>();
@@ -26,13 +28,15 @@ it.each(sizes)('exports a dense %i-square canvas with bounded strict render scra
     blend: 'normal',
     tiles
   }));
+  const context = process.env.PSD_EXPORT_LEGACY === '1' ? undefined : await threeLayerContext();
   const start = performance.now();
   const blob = await writePsdFile(layers, async () => {
     throw new Error('All tiles are in memory.');
-  });
+  }, undefined, true, context);
   const seconds = (performance.now() - start) / 1000;
   const peakMiB = process.resourceUsage().maxRSS / 1024;
-  process.stdout.write(`${JSON.stringify({ size, seconds, peakMiB, fileBytes: blob.size })}\n`);
+  process.stdout.write(`${JSON.stringify({ size, complete: !!context, seconds, peakMiB, fileBytes: blob.size })}\n`);
+  expect(tile.byteLength).toBe(TILE_BYTES);
   const bytes = new Uint8Array(await blob.arrayBuffer());
   // Three random RGB layers resist PackBits, exceeding 128 MiB of source storage already at 4096².
   if (size >= 4096) {

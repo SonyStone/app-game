@@ -1,4 +1,4 @@
-import { readPsd, writePsd, type PsdBlend, type PsdLayer, type PsdNewDocumentContext } from '@app-game/psd';
+import { readPsd, writePsd, type PsdBlend, type PsdDocument, type PsdLayer, type PsdNewDocumentContext } from '@app-game/psd';
 import { openPsd, type PsdBudgetOptions, type PsdViewerDocument } from '@app-game/psd/viewer';
 import { TILE_SIZE } from './brush';
 import type { Camera, ViewSize } from './camera';
@@ -9,6 +9,7 @@ import { coverageFactors, maskCoverage, maskPixels, type LayerMask } from './lay
 import { composeStack, normalized, quantized, scaledPixels, stackItems, type StackItem } from './layerStack';
 import { groupMode, isFlatStack, shownMask, type CompositeGroup, type ShownLayer } from './layerTree';
 import { packTile, unpackTile, type TileData } from './tilePixels';
+import { writeLargePsd } from './writeLargePsd';
 
 /**
  * Exports `layers` as a layered Photoshop document of `region`, or of the bounds of everything drawn when it is
@@ -21,8 +22,9 @@ import { packTile, unpackTile, type TileData } from './tilePixels';
  * PSB allows. `context` selects complete first-save creation; its caller-owned IDs and layer clocks must follow
  * `layers` order, including hidden and empty layers. Omission retains the codec's identity-only compatibility mode.
  * Invalid complete-mode operands throw PsdWriteError; supplied context is never replaced with legacy defaults.
- * Composites in 512² regions with bounded render scratch. The host still needs one full straight-RGBA buffer.
- * Throws PsdExportCompositeError when that buffer cannot fit the WASM32 writer or the layers cannot render exactly.
+ * Decodes one layer at a time and renders 512-row bands in 512² regions. The writer still needs straight
+ * RGBA storage for the cropped layers and the merged canvas. Large exports encode these separately.
+ * Throws PsdExportCompositeError when a pixel buffer cannot fit the WASM32 writer or the layers cannot render exactly.
  */
 export async function writePsdFile(
   layers: Layer[],
@@ -31,71 +33,61 @@ export async function writePsdFile(
   linearBlending = true,
   context?: PsdNewDocumentContext
 ): Promise<Blob> {
-  const loaded = await Promise.all(
-    layers.map(async (layer) => {
-      const tiles = new Map<string, Uint8Array>();
-      for (const [key, data] of layer.tiles) {
-        tiles.set(key, unpackTile(data instanceof Uint8Array ? data : await read(data)));
+  const psdLayers: PsdLayer[] = [];
+  let canvas = region;
+  let retainedBytes = 0;
+
+  for (const layer of layers) {
+    const tiles = new Map<string, Uint8Array>();
+    for (const [key, data] of layer.tiles) {
+      if (data instanceof Uint8Array) {
+        retainedBytes += data.byteLength;
       }
 
-      return { layer, tiles };
-    })
-  );
-  const canvas = region ?? unionBounds(loaded.map(({ tiles }) => alphaBounds(tiles)));
-  if (!canvas || canvas.width < 1 || canvas.height < 1) {
-    throw new Error('There is nothing to export yet.');
-  }
+      tiles.set(key, unpackTile(data instanceof Uint8Array ? data : await read(data)));
+    }
 
-  const composite = allocateComposite(canvas);
-  const psdLayers = loaded.map(({ layer, tiles }): PsdLayer => {
-    const bounds = intersect(alphaBounds(tiles), canvas) ?? { left: canvas.left, top: canvas.top, width: 0, height: 0 };
-    return {
+    const drawn = alphaBounds(tiles);
+    const bounds = region ? intersect(drawn, region) : drawn;
+    if (!region) {
+      canvas = unionBounds(canvas, drawn);
+    }
+
+    const pixels = bounds ? straightPixels(tiles, bounds) : new Uint8Array();
+    retainedBytes += pixels.byteLength;
+    psdLayers.push({
       name: layer.name,
-      left: bounds.left - canvas.left,
-      top: bounds.top - canvas.top,
-      width: bounds.width,
-      height: bounds.height,
-      pixels: straightPixels(tiles, bounds),
+      left: bounds?.left ?? 0,
+      top: bounds?.top ?? 0,
+      width: bounds?.width ?? 0,
+      height: bounds?.height ?? 0,
+      pixels,
       opacity: layer.opacity,
       visible: layer.visible,
       blend: layer.blend,
       clipping: !!layer.clipping,
       transparencyLocked: !!layer.alphaLock
-    };
-  });
-  const document = { width: canvas.width, height: canvas.height, layers: psdLayers };
-  // Only the serialized layers are rendered. Reuse the empty provisional composite for the final straight pixels.
-  const file = await writePsd(document, composite, context);
-  const retainedBytes =
-    composite.byteLength +
-    psdLayers.reduce((bytes, layer) => bytes + layer.pixels.byteLength, 0) +
-    loaded.reduce((bytes, { tiles }) => bytes + [...tiles.values()].reduce((sum, tile) => sum + tile.byteLength, 0), 0);
-  const budget = compositeBudget(file.byteLength, retainedBytes, canvas.width);
-  const opened = await openPsd(file, budget);
-  if (!opened.ok) {
-    throw new PsdExportCompositeError('OpenFailed', opened.error.message, { cause: opened.error });
+    });
   }
 
-  try {
-    for (let top = 0; top < canvas.height; top += compositeTileSize) {
-      for (let left = 0; left < canvas.width; left += compositeTileSize) {
-        copyCompositeTile(
-          opened.value,
-          composite,
-          canvas.width,
-          {
-            left,
-            top,
-            width: Math.min(compositeTileSize, canvas.width - left),
-            height: Math.min(compositeTileSize, canvas.height - top)
-          },
-          linearBlending,
-          budget
-        );
-      }
+  if (!canvas || canvas.width < 1 || canvas.height < 1) {
+    throw new Error('There is nothing to export yet.');
+  }
+
+  for (const layer of psdLayers) {
+    if (layer.width) {
+      layer.left -= canvas.left;
+      layer.top -= canvas.top;
     }
-  } finally {
-    opened.value.close();
+  }
+
+  const composite = allocatePixels(canvas);
+  const document = { width: canvas.width, height: canvas.height, layers: psdLayers };
+  await renderComposite(document, composite, retainedBytes + composite.byteLength, linearBlending, context);
+
+  // Split at the viewer's default 128 MiB allocation boundary, before a dense 8K write can exhaust WASM32.
+  if (composite.byteLength >= 128 * 1024 * 1024) {
+    return writeLargePsd(document, composite, context);
   }
 
   const final = await writePsd(document, composite, context);
@@ -135,10 +127,14 @@ export async function psdExportLayers(
     return maskCoverage(data && (await load(data)), mask.outside);
   };
   const plain = async (layer: ShownLayer): Promise<PsdExportLayer> => {
-    const { group: _group, clipGroup: _clipGroup, mask: _mask, ...own } = layer;
+    const own = { ...layer, sources: [layer.id] };
+    delete own.group;
+    delete own.clipGroup;
+    delete own.mask;
+
     const mask = shownMask(layer);
     if (!mask) {
-      return { ...own, sources: [layer.id] };
+      return own;
     }
 
     const tiles = new Map<string, TileData>();
@@ -149,7 +145,8 @@ export async function psdExportLayers(
       }
     }
 
-    return { ...own, tiles, sources: [layer.id] };
+    own.tiles = tiles;
+    return own;
   };
   if (isFlatStack(layers)) {
     return Promise.all(layers.map(plain));
@@ -205,8 +202,14 @@ export async function psdExportLayers(
 
       if (!cut.has(folder)) {
         const parent = below(folder.parent);
-        const { parent: _parent, ...own } = folder;
-        cut.set(folder, parent ? { ...own, parent } : own);
+        const own = { ...folder };
+        if (parent) {
+          own.parent = parent;
+        } else {
+          delete own.parent;
+        }
+
+        cut.set(folder, own);
       }
 
       return cut.get(folder);
@@ -268,7 +271,8 @@ export async function psdExportLayers(
           }
         }
 
-        const { mask: _mask, ...unmasked } = layer;
+        const unmasked = { ...layer };
+        delete unmasked.mask;
         out.push({ ...(await plain(unmasked)), clipping: false, tiles });
         continue;
       }
@@ -491,17 +495,67 @@ export async function readPsdFile(
   };
 }
 
-/** Allocates the required host composite, refusing sizes the WASM32 writer cannot address. */
-function allocateComposite(canvas: DocumentRect): Uint8Array {
+/**
+ * Paint exports flat raster layers with pixel-local blends. Slicing every layer at the same rows preserves
+ * clipping order and opacity while keeping the provisional PSD and its decoded channels out of the final write.
+ * Each band borrows contiguous rows from both the layer buffers and the still-empty part of the composite.
+ */
+async function renderComposite(
+  document: PsdDocument,
+  composite: Uint8Array,
+  retainedBytes: number,
+  linearBlending: boolean,
+  context?: PsdNewDocumentContext
+): Promise<void> {
+  const { width, height, layers } = document;
+  for (let top = 0; top < height; top += compositeTileSize) {
+    const rows = Math.min(compositeTileSize, height - top);
+    const band = rows === height
+      ? document
+      : { width, height: rows, layers: layers.map(layer => layerRows(layer, top, rows)) };
+    const target = composite.subarray(top * width * 4, (top + rows) * width * 4);
+    const file = await writePsd(band, target, context);
+    const budget = compositeBudget(file.byteLength, retainedBytes, width);
+    const opened = await openPsd(file, budget);
+    if (!opened.ok) {
+      throw new PsdExportCompositeError('OpenFailed', opened.error.message, { cause: opened.error });
+    }
+
+    try {
+      for (let left = 0; left < width; left += compositeTileSize) {
+        const rectangle = { left, top: 0, width: Math.min(compositeTileSize, width - left), height: rows };
+        copyCompositeTile(opened.value, target, width, rectangle, linearBlending, budget);
+      }
+    } finally {
+      opened.value.close();
+    }
+  }
+}
+
+/** Keep even empty clipping bases and hidden layers in their original context slots. */
+function layerRows(layer: PsdLayer, top: number, rows: number): PsdLayer {
+  const start = Math.max(top, layer.top);
+  const end = Math.min(top + rows, layer.top + layer.height);
+  if (end <= start) {
+    return { ...layer, left: 0, top: 0, width: 0, height: 0, pixels: new Uint8Array() };
+  }
+
+  const stride = layer.width * 4;
+  const pixels = layer.pixels.subarray((start - layer.top) * stride, (end - layer.top) * stride);
+  return { ...layer, top: start - top, height: end - start, pixels };
+}
+
+/** Allocates straight RGBA storage, refusing sizes the WASM32 writer cannot address. */
+function allocatePixels(canvas: DocumentRect): Uint8Array {
   const bytes = canvas.width * canvas.height * 4;
   try {
     if (!Number.isSafeInteger(bytes) || bytes > 0x7fffffff) {
-      throw new RangeError('The straight RGBA composite exceeds the WASM32 writer limit of 2 GiB.');
+      throw new RangeError('The straight RGBA buffer exceeds the WASM32 writer limit of 2 GiB.');
     }
 
     return new Uint8Array(bytes);
   } catch (cause) {
-    throw new PsdExportCompositeError('AllocationFailed', 'Cannot allocate the PSD export composite.', { cause });
+    throw new PsdExportCompositeError('AllocationFailed', 'Cannot allocate PSD export pixels.', { cause });
   }
 }
 
@@ -601,18 +655,16 @@ function alphaBounds(tiles: Map<string, Uint8Array>): DocumentRect | undefined {
   return left < right ? { left, top, width: right - left, height: bottom - top } : undefined;
 }
 
-function unionBounds(rects: (DocumentRect | undefined)[]): DocumentRect | undefined {
-  return rects.reduce<DocumentRect | undefined>((union, rect) => {
-    if (!rect || !union) {
-      return rect ?? union;
-    }
+function unionBounds(union: DocumentRect | undefined, rect: DocumentRect | undefined): DocumentRect | undefined {
+  if (!rect || !union) {
+    return rect ?? union;
+  }
 
-    const left = Math.min(union.left, rect.left),
-      top = Math.min(union.top, rect.top);
-    const right = Math.max(union.left + union.width, rect.left + rect.width);
-    const bottom = Math.max(union.top + union.height, rect.top + rect.height);
-    return { left, top, width: right - left, height: bottom - top };
-  }, undefined);
+  const left = Math.min(union.left, rect.left);
+  const top = Math.min(union.top, rect.top);
+  const right = Math.max(union.left + union.width, rect.left + rect.width);
+  const bottom = Math.max(union.top + union.height, rect.top + rect.height);
+  return { left, top, width: right - left, height: bottom - top };
 }
 
 function intersect(rect: DocumentRect | undefined, canvas: DocumentRect): DocumentRect | undefined {
@@ -629,7 +681,7 @@ function intersect(rect: DocumentRect | undefined, canvas: DocumentRect): Docume
 
 /** Copies `rect` out of premultiplied tiles as straight RGBA, as PSD channels store it. */
 function straightPixels(tiles: Map<string, Uint8Array>, rect: DocumentRect): Uint8Array {
-  const out = new Uint8Array(rect.width * rect.height * 4);
+  const out = allocatePixels(rect);
   for (let ty = Math.floor(rect.top / TILE_SIZE); ty * TILE_SIZE < rect.top + rect.height; ty++) {
     for (let tx = Math.floor(rect.left / TILE_SIZE); tx * TILE_SIZE < rect.left + rect.width; tx++) {
       const tile = tiles.get(`${tx},${ty}`);

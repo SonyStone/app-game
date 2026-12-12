@@ -1,7 +1,8 @@
-import { readPsd } from '@app-game/psd';
+import { readPsd, writePsd } from '@app-game/psd';
 import { openPsd } from '@app-game/psd/viewer';
 import { expect, it } from 'vitest';
 import type { Layer } from './document';
+import { threeLayerContext } from '../tests/fixtures/psdCreation';
 import { imageTiles } from './imageTiles';
 import { isPsdFile, readPsdFile, writePsdFile } from './psdFile';
 import { unpackTile } from './tilePixels';
@@ -53,6 +54,21 @@ it('exports a region and refuses an empty drawing', async () => {
 
   expect(psd.layers[0]).toMatchObject({ left: 0, top: 0, width: 10, height: 10 });
   await expect(writePsdFile([{ ...paper, tiles: new Map() }], read)).rejects.toThrow('nothing to export');
+});
+
+it('keeps a clipped layer attached to its empty base in the next band of a complete save', async () => {
+  const layers = [
+    solidLayer('Paper', [255, 255, 255, 255], -1, -4, 1, 513),
+    solidLayer('Base', [0, 0, 255, 255], -1, 507, 1, 1),
+    { ...solidLayer('Clip', [255, 0, 0, 255], -1, 507, 1, 2), clipping: true }
+  ];
+  const context = await threeLayerContext();
+  const file = await writePsdFile(layers, read, undefined, true, context);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const document = await readPsd(bytes);
+  const expected = new Uint8Array(513 * 4).fill(255);
+  expected.set([255, 0, 0, 255], 511 * 4);
+  expect(bytes).toEqual(await writePsd(document, expected, context));
 });
 
 // Two 513x514 strict renders plus the export exceed the 5 s default on shared CI runners.

@@ -113,10 +113,11 @@ it('assembles bounded tiles row by row, including both partial canvas edges', as
   const width = 513;
   const height = 514;
   render.mockImplementation((rectangle) => {
+    const bandTop = close.mock.calls.length * 512;
     const pixels = new Uint8Array(rectangle.width * rectangle.height * 4);
     for (let y = 0; y < rectangle.height; y++) {
       for (let x = 0; x < rectangle.width; x++) {
-        pixels.set([(rectangle.left + x) % 251, (rectangle.top + y) % 253, 77, 255], (y * rectangle.width + x) * 4);
+        pixels.set([(rectangle.left + x) % 251, (bandTop + rectangle.top + y) % 253, 77, 255], (y * rectangle.width + x) * 4);
       }
     }
 
@@ -126,10 +127,14 @@ it('assembles bounded tiles row by row, including both partial canvas edges', as
   expect(render.mock.calls.map(([rectangle]) => rectangle)).toEqual([
     { left: 0, top: 0, width: 512, height: 512 },
     { left: 512, top: 0, width: 1, height: 512 },
-    { left: 0, top: 512, width: 512, height: 2 },
-    { left: 512, top: 512, width: 1, height: 2 }
+    { left: 0, top: 0, width: 512, height: 2 },
+    { left: 512, top: 0, width: 1, height: 2 }
   ]);
-  const composite = vi.mocked(writePsd).mock.calls[1]![1];
+  const writes = vi.mocked(writePsd).mock.calls;
+  expect(writes.map(([document]) => document.height)).toEqual([512, 2, height]);
+  const composite = writes[2]![1];
+  expect(writes[0]![1].buffer).toBe(composite.buffer);
+  expect(writes[1]![1].buffer).toBe(composite.buffer);
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const offset = (y * width + x) * 4;
@@ -142,7 +147,17 @@ it('assembles bounded tiles row by row, including both partial canvas edges', as
     }
   }
 
-  expect(close).toHaveBeenCalledOnce();
+  expect(close).toHaveBeenCalledTimes(2);
+});
+
+it('releases each band and skips the final write if the next band fails', async () => {
+  render.mockReturnValueOnce({ ok: true, value: { ...image, height: 512, pixels: new Uint8Array(2048) } });
+  render.mockReturnValueOnce({ ok: false, error: { kind: 'unsupported', message: 'second band' } });
+  await expect(writePsdFile([layer], async () => new Uint8Array(), {
+    left: 0, top: 0, width: 1, height: 513
+  })).rejects.toMatchObject({ code: 'RenderFailed', message: 'second band' });
+  expect(close).toHaveBeenCalledTimes(2);
+  expect(writePsd).toHaveBeenCalledTimes(2);
 });
 
 it('closes the document and refuses an approximation in a later tile', async () => {
