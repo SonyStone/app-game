@@ -90,6 +90,7 @@ export async function verifySmudgePerformance(
     });
   }
   const errors: string[] = [];
+  type Stats = ReturnType<Awaited<ReturnType<typeof createPaintRenderer>>['stats']>;
   const measurements: {
     drawMs: number;
     finishMs: number;
@@ -97,6 +98,8 @@ export async function verifySmudgePerformance(
     submissions: number;
     maxFrameGapMs: number;
     gpuBytes: number;
+    gpuBytesByOwner: Stats['gpuBytesByOwner'];
+    readback: Stats['readback'];
     pixelHash: number;
   }[] = [];
   const warmTimes: number[] = [];
@@ -227,17 +230,22 @@ export async function verifySmudgePerformance(
       expectedHash = hash;
       if (run > 0) warmTimes.push(elapsed);
       if (run < 0 && run > firstRun) referenceTimes.push(elapsed);
-      if (options.present)
+      const stats = renderer.stats();
+      if (options.present) {
         report(
-          `Cache: ${renderer.stats().residentTiles} pixels, ${renderer.stats().samplingScratchTiles} scratch, ${(renderer.stats().gpuBytes / 1048576).toFixed(1)} MiB; readback: ${JSON.stringify(renderer.stats().readback)}`
+          `Cache: ${stats.residentTiles} pixels, ${stats.samplingScratchTiles} scratch, ${(stats.gpuBytes / 1048576).toFixed(1)} MiB; readback: ${JSON.stringify(stats.readback)}`
         );
+      }
+
       measurements.push({
         drawMs: elapsed,
         finishMs,
         stamps,
         submissions: submits,
         maxFrameGapMs: frameGaps.length ? Math.max(...frameGaps) : 0,
-        gpuBytes: renderer.stats().gpuBytes,
+        gpuBytesByOwner: stats.gpuBytesByOwner,
+        readback: stats.readback,
+        gpuBytes: stats.gpuBytes,
         pixelHash: hash >>> 0
       });
       renderer.destroy();
