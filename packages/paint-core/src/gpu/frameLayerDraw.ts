@@ -19,6 +19,8 @@ import { visibleTileKeys } from './visibleTileKeys';
 type Frame = ReturnType<typeof commandBatch>;
 
 type TileDrawingOptions = {
+  /** Resolve frequently used pipelines before an interactive stroke. */
+  interactive?: boolean;
   cacheTiles?: number;
   displayCache?: boolean;
   adaptiveMipmaps?: boolean;
@@ -49,6 +51,10 @@ export function createFrameLayerDraw(
     fragment: shader.tileFragment,
     targets: { format: 'rgba8unorm' }
   });
+
+  if (options.interactive) {
+    root.unwrap(tilePipeline);
+  }
 
   /** Binds the tile sources to one frame's clip and view state. */
   return function layerSources(

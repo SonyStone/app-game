@@ -224,7 +224,8 @@ async function assemblePaintRenderer(
 
   // Match virtual pages so touching a magnified tile does not change existing artwork's filtering.
   const sampler = root.createSampler({ minFilter: 'linear', magFilter: 'linear', mipmapFilter: 'linear' });
-  const generateMipmaps = comparisons.batchedMipmaps === false ? undefined : createTileMipmaps(root);
+  const interactive = !!options.onPaintProgress;
+  const generateMipmaps = comparisons.batchedMipmaps === false ? undefined : createTileMipmaps(root, interactive);
   const ensureMipmaps = createMipmapEnsurer(generateMipmaps);
   const displayCache = resources.keep(createDisplayCache(root, sampler, generateMipmaps));
   const stroke = createStrokeData();
@@ -294,7 +295,7 @@ async function assemblePaintRenderer(
       overlay: () => maskOverlay
     },
     {
-      ...comparisons, cacheTiles: options.cacheTiles, onPresent: options.onPresent,
+      ...comparisons, interactive, cacheTiles: options.cacheTiles, onPresent: options.onPresent,
       shouldNotifyPresent: options.shouldNotifyPresent
     }
   );

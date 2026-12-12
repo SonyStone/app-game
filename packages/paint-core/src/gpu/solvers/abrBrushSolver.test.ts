@@ -10,13 +10,16 @@ import { createStrokeData, createStrokeState } from '../strokeState';
 import type { StrokeScratch } from '../tileTextures';
 import { createAbrBrushSolver } from './abrBrushSolver';
 
+const warmSampledBrush = vi.hoisted(() => vi.fn());
 const rasterScale = vi.hoisted(() => vi.fn(() => 1));
 afterEach(() => {
+  warmSampledBrush.mockClear();
   rasterScale.mockReset();
 });
 const coverage = vi.hoisted(() => ({ clear: vi.fn(), restore: vi.fn() }));
 vi.mock('@app-game/abr-paint/gpu/abrStamps', () => ({
   createAbrStamps: () => ({
+    warmSampledBrush,
     prepare() {},
     beginPaint() {},
     endPaint() {},
@@ -28,6 +31,21 @@ vi.mock('@app-game/abr-paint/gpu/abrStamps', () => ({
     createTile: () => ({ coverage })
   })
 }));
+
+it('warms sampled pipelines once before interactive contact without touching the document or submitting work', () => {
+  fixture();
+  expect(warmSampledBrush).not.toHaveBeenCalled();
+
+  const host = fixture(async () => {});
+  expect(warmSampledBrush).toHaveBeenCalledOnce();
+  expect(host.submit).not.toHaveBeenCalled();
+  expect(host.configure).not.toHaveBeenCalled();
+  expect(host.stroke.current).toBeUndefined();
+
+  host.solver.prepare(host.layer, host.brush, host.settings);
+  host.solver.prepare(host.layer, host.brush, host.settings);
+  expect(warmSampledBrush).toHaveBeenCalledOnce();
+});
 
 it('submits an ordinary two-tile deposit once when evicting cached display textures', async () => {
   const host = fixture();

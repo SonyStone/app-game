@@ -7,13 +7,17 @@ import { common, d, std, tgpu, type RenderFlag, type TgpuRoot, type TgpuTexture 
  * Does not own textures or track their dirty levels.
  * Pixel filtering matches TypeGPU's generateMipmaps helper, including premultiplied stored values.
  */
-export function createTileMipmaps(root: TgpuRoot) {
+export function createTileMipmaps(root: TgpuRoot, interactive = false) {
   const sampler = root.createSampler({ minFilter: 'linear', magFilter: 'linear' });
   const pipeline = root.createRenderPipeline({
     vertex: common.fullScreenTriangle,
     fragment,
     targets: { format: 'rgba8unorm' }
   });
+  if (interactive) {
+    root.unwrap(pipeline);
+  }
+
   type Level = { view: GPUTextureView; group: ReturnType<typeof root.createBindGroup<typeof layout.entries>> };
   const textures = new WeakMap<TgpuTexture, Map<number, Level>>();
   return (texture: TgpuTexture & RenderFlag, base: number, last: number, encoder?: GPUCommandEncoder) => {
