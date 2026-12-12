@@ -142,7 +142,9 @@ export type BrushSolverHost = {
   ): Promise<PaintTile[]>;
   /** Records a tile's pre-stroke pixels for undo before a direct deposit. True on its first write in this stroke. */
   touch: StrokeRaster['touch'];
-  /** Reports a direct deposit into `tile`, invalidating its mips, cached display pixels and views. */
+  /** Invalidates a direct deposit's mips, display pixels and views. Pass the tile-local copy-back
+   * bounds to limit repainting, or omit them if any pixel in the tile could have changed.
+   */
   changed: StrokeRaster['changed'];
   /** Whether a tile lies inside the paint bounds and the selection. */
   allowsTile(key: string): boolean;

@@ -53,3 +53,25 @@ it('bounds dormant-view bookkeeping and keeps full invalidation until successful
   view.presented(plan(view));
   expect(plan(view).region).toBeUndefined();
 });
+
+it('unions disjoint writes until the latest frame is presented, including writes during a render', () => {
+  const view = createViewDamage();
+  view.presented(plan(view));
+  view.mark('0,0', { x: 10, y: 20, width: 6, height: 8 });
+  const pending = plan(view);
+  expect(pending.region).toEqual({ x: 519, y: 529, width: 12, height: 14 });
+
+  view.mark('0,0', { x: 80, y: 12, width: 4, height: 4 });
+  view.presented(pending);
+  expect(plan(view).region).toEqual({ x: 519, y: 521, width: 80, height: 22 });
+});
+
+it('never narrows a whole-tile change to a later write rectangle', () => {
+  const view = createViewDamage();
+  view.presented(plan(view));
+  const bounds = { x: 10, y: 10, width: 2, height: 2 };
+  view.mark('-1,-1', bounds);
+  view.mark('-1,-1');
+  view.mark('-1,-1', bounds);
+  expect(plan(view).region).toEqual({ x: 254, y: 254, width: 260, height: 260 });
+});

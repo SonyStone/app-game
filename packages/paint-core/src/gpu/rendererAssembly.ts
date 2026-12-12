@@ -230,7 +230,7 @@ async function assemblePaintRenderer(
   const stroke = createStrokeData();
   const residency = resources.keep(createTileResidency(root, sampler, stroke, options));
   const raster = resources.keep(
-    createStrokeRaster(root, { stroke, residency, displayCache, targets, sampler, paintBounds, allowsTile, clip })
+    createStrokeRaster(root, { stroke, residency, displayCache, targets, sampler, paintBounds, allowsTile, clip, streamed: !!virtual })
   );
   const solverHost = createBrushSolverHost({
     stroke,

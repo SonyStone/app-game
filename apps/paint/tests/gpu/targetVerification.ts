@@ -97,6 +97,18 @@ async function verifyIncrementalTargets(report: (message: string) => void, virtu
     report(
       `PASS: VT ${virtualTexture}: small stroke recomposited ${partial.pixels}/1048576 pixels; unchanged/offscreen views recomposited zero`
     );
+    // First contact may replace a streamed page. A later dab in the same tile
+    // should only recompose its own filtered footprint on both targets.
+    await renderer.paint([{ x: 144, y: 112, radius: 8, flow: 1 }]);
+    for (const target of [a, b]) {
+      const update = await render(target);
+      if (update.full || !update.pixels || update.pixels > 32 ** 2) {
+        throw new Error(`Small follow-up dab recomposited ${update.pixels} pixels`);
+      }
+    }
+
+    await equivalentToFull(a);
+    await equivalentToFull(b);
     renderer.preview([{ x: 350, y: 32, radius: 12, flow: 1 }]);
     await render(a);
     await render(b);

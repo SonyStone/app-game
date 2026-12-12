@@ -294,7 +294,7 @@ export function createAbrBrushSolver(root: TgpuRoot, host: BrushSolverHost) {
           chunk,
           tiles.map((tile) => root.unwrap(tile.texture))
         );
-        chunk.tiles.forEach(({ key }, i) => host.changed(layer, key, tiles[i]!, batch));
+        chunk.tiles.forEach(({ key, bounds }, i) => host.changed(layer, key, tiles[i]!, batch, bounds));
       }
     }
   }
