@@ -1,6 +1,6 @@
 import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import { render } from '@solidjs/web';
-import { lazy } from 'solid-js';
+import { lazy, Loading } from 'solid-js';
 import 'uno.css';
 import { loadDevtoolsConnector, PaintDebugHost } from './features/debug';
 import { PaintApp } from './app/PaintApp';
@@ -26,7 +26,11 @@ if (import.meta.env.DEV) {
 
 render(() => {
   if (/^\/paint\/lego\/parts\/?$/.test(location.pathname)) {
-    return <PartsShowcase />;
+    return (
+      <Loading fallback={<p role="status">Loading LEGO parts…</p>}>
+        <PartsShowcase />
+      </Loading>
+    );
   }
 
   if (paintDebugEnabled) {
