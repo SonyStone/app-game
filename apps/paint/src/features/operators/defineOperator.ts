@@ -1,5 +1,5 @@
 import {
-  noOperationParams, type GremlinOperatorSpec, type OperationScope, type OperationSettlement
+  noOperationParams, type DocumentOperation, type GremlinOperatorSpec, type OperationScope, type OperationSettlement
 } from '@app-game/paint-core/operations/document';
 import type { ModalOperation } from '@app-game/paint-core/operations/modal';
 import type { z } from 'zod';
@@ -41,6 +41,17 @@ export type OperatorDefinition<
 };
 
 type OperatorParams<Schema> = Schema extends z.ZodType ? z.output<Schema> : void;
+
+/** Binds a local operator family to its own capabilities while inferring each parameter schema. */
+export function defineLocalOperator<Context>() {
+  return <Schema extends z.ZodType | undefined = undefined>(definition: OperatorDefinition<Context, Schema>) =>
+    defineOperator(definition);
+}
+
+/** Submits an operation through the session's modal and recording gate. */
+export type OperationHost = {
+  operate: (operation: DocumentOperation, requestId: string) => Promise<OperationSettlement>;
+};
 
 /** An operator backed by a correlated engine or controller reply supplies its own settlement. */
 export function defineDocumentOperator<Context>() {

@@ -3,7 +3,7 @@ import type { BrushResource } from '@app-game/abr-paint/resources';
 import type { Brush } from '@app-game/paint-core/brush';
 import { defaultBrush } from '@app-game/paint-core/brush';
 import { createDocument, type LayerAction } from '@app-game/paint-core/document';
-import { identityPressureCurve, isIdentityPressureCurve, type PressureCurve } from '@app-game/paint-core/pressureCurve';
+import { isIdentityPressureCurve, type PressureCurve } from '@app-game/paint-core/pressureCurve';
 import { defaultPaintSymmetry, type PaintSymmetry } from '@app-game/paint-core/symmetry';
 import { errorMessage } from '@app-game/solid-gpu/errors';
 import { ok } from 'neverthrow';
@@ -96,20 +96,20 @@ export function createTestServices() {
     setCell: vi.fn((cell: number) => setGridCell(cell)),
     saveCurve: vi.fn((curve: PressureCurve) => setPenCurve(isIdentityPressureCurve(curve) ? undefined : curve)),
     resetCurve: vi.fn(() => setPenCurve(undefined)),
-    importBrushFile: vi.fn(async (_file: File) => {}),
-    exportBrushFile: vi.fn(async (_id: string) => {}),
+    importBrushFile: vi.fn<(file: File) => Promise<void>>().mockResolvedValue(undefined),
+    exportBrushFile: vi.fn<(id: string) => Promise<void>>().mockResolvedValue(undefined),
     usePreset: vi.fn(),
-    choosePreset: vi.fn(async (_id: string) => {}),
+    choosePreset: vi.fn<(id: string) => Promise<void>>().mockResolvedValue(undefined),
     toggleTransform: vi.fn(),
-    layerAction: vi.fn((_action: LayerAction) => {}),
-    blending: vi.fn((_linear: boolean) => {}),
-    maskOverlay: vi.fn((_enabled: boolean) => {}),
-    maskPaint: vi.fn((_paint: 'reveal' | 'hide') => {}),
-    fileImport: vi.fn((_file: Blob) => {}),
+    layerAction: vi.fn<(action: LayerAction) => void>(),
+    blending: vi.fn<(linear: boolean) => void>(),
+    maskOverlay: vi.fn<(enabled: boolean) => void>(),
+    maskPaint: vi.fn<(paint: 'reveal' | 'hide') => void>(),
+    fileImport: vi.fn<(file: Blob) => void>(),
     fileDownload: vi.fn(),
     filePng: vi.fn(),
     filePsd: vi.fn(),
-    filePlace: vi.fn((_file: File) => {}),
+    filePlace: vi.fn<(file: File) => void>(),
     resetZoom: vi.fn(() => setView((current) => ({ ...current, zoom: 1 }))),
     resetRotation: vi.fn(() => setView((current) => ({ ...current, angle: 0 }))),
     fullscreenToggle: vi.fn(async () => {})
@@ -180,7 +180,6 @@ export function createTestServices() {
     },
     engine: { state: engineState, canEdit: ready },
     selection: {
-      isBusy: () => false,
       drawing: off,
       selectAll: vi.fn(),
       clear: vi.fn(),
