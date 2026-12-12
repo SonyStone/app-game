@@ -217,7 +217,8 @@ export function createFrameLayerDraw(
         // Only actual painting may bring that scratch state back into the working set.
         const snapshot = stroke.tiles.get(id);
         // An evicted tile owns a pending snapshot, not an empty/committed replacement.
-        if (!residency.has(id)) {
+        const resident = residency.get(id);
+        if (!resident) {
           await residency.awaitSnapshots([snapshot?.pending]);
         }
 
@@ -229,8 +230,10 @@ export function createFrameLayerDraw(
           coverage
             ? maskCoverage(await residency.readTile(source), layer.maskOf.outside)
             : (await residency.readTile(source))!;
-        let tile =
-          tail || residency.has(id) || options.displayCache === false
+        // Presenting a frame must not reorder the brush's working set in viewport traversal order.
+        // A tail still needs a full-resolution tile and may load one on a miss.
+        let tile = resident ?? (
+          tail || options.displayCache === false
             ? await residency.ensure(layer, key, frame, pinned)
             : (displayCache.find(id, source, camera.zoom * scale, frame.flush) ??
               displayCache.get(
@@ -240,7 +243,8 @@ export function createFrameLayerDraw(
                 source,
                 frame.flush,
                 coverage ? 'r8unorm' : 'rgba8unorm'
-              ));
+              ))
+        );
         pinned.add(id);
         if (tail) {
           // prepareTail submits its own copies: encoded source clears must run first, and earlier
