@@ -88,6 +88,7 @@ export function createAbrBrushSolver(root: TgpuRoot, host: BrushSolverHost) {
     const coverage = abr.coveragePlan(transient);
     let segment: readonly Dab[] = [];
     let cursor = 0;
+    let firstBatch = true;
 
     return {
       transient,
@@ -126,12 +127,16 @@ export function createAbrBrushSolver(root: TgpuRoot, host: BrushSolverHost) {
         const large = settings.size >= TILE_SIZE / 2;
         const scale = abr.rasterScale();
         const rasterBatch = abr.paintBatchSize(dabs);
-        const batchSize = large && scale >= 4 ? Math.min(64, rasterBatch) : rasterBatch;
+        const batchSize = progressBatchSize(dabs, rasterBatch, scale, large);
         // Four large full-resolution batches exhaust even a fully recovered frame budget.
         const workLimit = scale > 1 ? batchSize : large ? 16 : 1;
 
-        for (let offset = 0; offset < dabs.length; offset += batchSize) {
-          const batch = dabs.slice(offset, offset + batchSize);
+        for (let offset = 0; offset < dabs.length;) {
+          // Leave room for cold view uploads on contact. Keep subsequent groups large for throughput.
+          const count = firstBatch && large && scale >= 4 ? Math.min(16, batchSize) : batchSize;
+          const batch = dabs.slice(offset, offset + count);
+          firstBatch = false;
+          offset += count;
           await paintStamps(batch);
           await onPaintProgress(Math.min(workLimit, batch.length));
         }
@@ -364,6 +369,27 @@ export function createAbrBrushSolver(root: TgpuRoot, host: BrushSolverHost) {
       maxDimension
     });
   }
+}
+
+/** Bound large coarse groups by tile traffic. Dense fine tips can fill one stamp buffer
+ * while staying within the rasterizer's one-megapixel budget, including antialiasing.
+ */
+function progressBatchSize(dabs: readonly Dab[], rasterBatch: number, scale: number, large: boolean) {
+  if (large && scale >= 4) {
+    return Math.min(64, rasterBatch);
+  }
+
+  // Only extend the sampled-mask count limit. Smaller batches can encode other solver constraints.
+  if (
+    !large &&
+    rasterBatch === STAMP_CAPACITY / 2 &&
+    dabs.length > rasterBatch &&
+    dabs.every((dab) => dab.radius + 1 <= 16)
+  ) {
+    return STAMP_CAPACITY;
+  }
+
+  return rasterBatch;
 }
 
 /** Resident history-source tiles per stroke (4 MiB); larger brushes recycle the least recently used. */
