@@ -1,10 +1,6 @@
 import {
-  createMemo,
-  createRoot,
   createStore,
   getObserver,
-  getOwner,
-  mapArray,
   snapshot,
   untrack,
   type Store,
@@ -18,16 +14,9 @@ import {
  * latest staged state through `peek`, seeing every write staged earlier in the same turn without forcing a `flush()`.
  * All mutations within a turn land together on Solid's next microtask flush.
  *
- * Guarantees:
- * - Every reader that tracks `state` (memo, effect, JSX) sees the same published value for a top-level key until the
- *   flush, however early or late in the turn it was created. Solid 2.0.0-rc.13 lets the first tracking reader of a key
- *   nothing tracks yet create its node from the staged value (a torn memo, a render effect running twice, a reader
- *   created mid-turn seeing a value written and reverted in the same turn), and re-arms that quirk whenever a key's
- *   last subscriber is disposed. The store therefore anchors every top-level key with its own memo for its lifetime
- *   (under the creating owner, or a detached root when created without one). A key added during a turn has no anchor
- *   until the flush, so its first reader sees the staged value.
- * - The anchor covers top-level keys only. Nested keys of a non-shallow store keep the first-reader quirk, so store
- *   immutable values with `{ shallow: true }` and replace them whole.
+ * Solid 2 keeps reactive reads on the published version until flush, even for newly subscribed keys.
+ * Commands need staged reads in owned scopes too, where opening a setter just to read would be illegal.
+ * Keep the draft snapshot from the last write and use the live draft during nested commands.
  *
  * Constraints:
  * - Store plain objects, arrays, and primitives only — never `Map`, `Set`, or other built-in mutable collections.
@@ -43,42 +32,32 @@ export function createTransactionalStore<T extends object>(
   const shallow = Boolean(options?.shallow);
   const [state, setState] = createStore<T>(cloneInitial(initial, shallow) as NoFunction<T>, options);
 
-  anchorTopLevelKeys(state);
+  let staged = snapshot(state);
+  let active: T | undefined;
 
   function transact<R>(fn: (draft: T) => R): R {
     let result!: R;
     setState((draft) => {
-      result = untrack(() => fn(draft));
+      const parent = active;
+      active = draft;
+      try {
+        result = untrack(() => fn(draft));
+      } finally {
+        active = parent;
+        if (!parent) {
+          staged = snapshot(draft);
+        }
+      }
     });
     return result;
   }
 
   function peek<R>(fn: (current: Readonly<T>) => R): R {
-    return untrack(() => fn(readStaged()));
+    return untrack(() => fn(copyOwnKeys(active ? snapshot(active) : staged)));
   }
 
   function read<R>(fn: (current: Readonly<T>) => R): R {
     return getObserver() ? fn(state) : peek(fn);
-  }
-
-  /**
-   * Returns the staged state. Outside owned scopes a no-write draft read copies only the root's own keys, so the cost
-   * does not grow with nested data. Solid rejects draft access in owned scopes, and a non-shallow store with object
-   * values would hand out writable nested drafts; both use the O(store size) `snapshot` instead.
-   */
-  function readStaged(): Readonly<T> {
-    if (getOwner() === null) {
-      let root: T | undefined;
-      setState((draft) => {
-        root = copyRoot(draft, shallow);
-      });
-
-      if (root !== undefined) {
-        return root;
-      }
-    }
-
-    return snapshot(state);
   }
 
   return { state, transact, peek, read };
@@ -99,10 +78,7 @@ export type TransactionalStore<T extends object> = {
   transact: <R>(fn: (draft: T) => R) => R;
   /**
    * Reads the latest staged state without subscribing or flushing, including writes to keys never read in a tracking
-   * scope. Outside owned scopes the cost is O(top-level keys) for shallow stores and for non-shallow stores holding
-   * only primitives; inside owned scopes (effect callbacks, `onMount`, `createRoot`) and for non-shallow stores with
-   * object values it falls back to a `snapshot` costing O(store size). Keep non-shallow stores read from pointer
-   * paths small, or make them shallow.
+   * scope. Each peek copies only the root outside transactions. Nested values must be treated as immutable.
    */
   peek: <R>(fn: (current: Readonly<T>) => R) => R;
   /**
@@ -111,41 +87,6 @@ export type TransactionalStore<T extends object> = {
    */
   read: <R>(fn: (current: Readonly<T>) => R) => R;
 };
-
-/**
- * Keeps a tracking node alive for every top-level key of `state`, so no reader ever creates one from a staged value.
- * One memo follows the key set and owns one value memo per key. A write re-runs only the written key's memo (about half
- * a microsecond, independent of the key count); only adding or deleting a key diffs the key list.
- */
-function anchorTopLevelKeys(state: object): void {
-  const anchor = () => {
-    const anchors = mapArray(
-      () => Object.keys(state),
-      (key) => createMemo(() => (state as Record<string, unknown>)[key])
-    );
-    createMemo(anchors);
-  };
-
-  if (getOwner() === null) {
-    createRoot(anchor);
-  } else {
-    anchor();
-  }
-}
-
-/**
- * Copies the root's own enumerable keys from a draft, or returns `undefined` when a nested value would be a writable
- * draft proxy (non-shallow stores only). Shallow stores hold raw values, which the caller must not mutate.
- */
-function copyRoot<T extends object>(draft: T, shallow: boolean): T | undefined {
-  const copy = copyOwnKeys(draft);
-
-  if (!shallow && Object.values(copy).some((value) => value !== null && typeof value === 'object')) {
-    return undefined;
-  }
-
-  return copy;
-}
 
 /** Copies a draft root's own enumerable keys into a fresh array or object, keeping a null prototype. */
 function copyOwnKeys<T extends object>(draft: T): T {

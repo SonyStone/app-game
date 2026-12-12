@@ -57,12 +57,12 @@ export function useGreaseRenderer(params: UseGreaseRendererParams) {
   createEffect(
     () => ({
       renderer: renderer(),
-      layers: [...params.renderLayers()],
+      layers: params.renderLayers(),
       workplane: params.workplane(),
       selection: params.selectedStrokeIds(),
       points: params.pointOverlays()
     }),
-    (value) => value.renderer?.setScene(value.layers, value.workplane, value.selection, value.points)
+    (value) => value.renderer?.setScene([...value.layers], value.workplane, value.selection, value.points)
   );
 
   createEffect(

@@ -81,7 +81,7 @@ export function CloudStorageProvider(props: { children: JSX.Element }): JSX.Elem
     breadcrumbs: [],
     expandedFolders: new Set(['root']),
     selection: {
-      selectedIds: new Set(),
+      selectedIds: new Set<string>(),
       lastSelectedId: null
     },
     contextMenu: {

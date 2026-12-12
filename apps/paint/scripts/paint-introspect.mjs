@@ -20,6 +20,7 @@ export async function createIntrospectionServer() {
     appType: 'custom',
     customLogger: createLogger('warn', { console: new Console(process.stderr) }),
     plugins: [solid({ ssr: true })],
+    ssr: { noExternal: [/^@app-game\//] },
     optimizeDeps: { noDiscovery: true },
     server: { middlewareMode: true, watch: null, ws: false, hmr: false },
     environments: {

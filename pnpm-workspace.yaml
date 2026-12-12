@@ -8,47 +8,52 @@ catalog:
   '@mdx-js/mdx': ^3.1.1
   '@mdx-js/rollup': ^3.1.1
   '@playwright/test': ^1.60.0
-  '@solid-primitives/active-element': 3.0.0-next.2
-  '@solid-primitives/async': 0.0.101-next.3
-  '@solid-primitives/clipboard': 2.0.0-next.17
-  '@solid-primitives/context': 2.0.0-next.2
-  '@solid-primitives/cursor': 1.0.0-next.2
-  '@solid-primitives/devices': 3.0.0-next.2
-  '@solid-primitives/drag-drop': 0.1.0-next.0
-  '@solid-primitives/event-bus': 3.0.0-next.3
-  '@solid-primitives/event-listener': 3.0.0-next.3
-  '@solid-primitives/fullscreen': 2.0.0-next.3
-  '@solid-primitives/history': 1.0.0-next.3
-  '@solid-primitives/i18n': 3.0.0-next.4
-  '@solid-primitives/intersection-observer': 3.0.0-next.3
-  '@solid-primitives/jsx-tokenizer': 3.0.0-next.2
-  '@solid-primitives/keyboard': 2.0.0-next.5
-  '@solid-primitives/keyed': 3.0.0-next.2
-  '@solid-primitives/map': 1.0.0-next.2
-  '@solid-primitives/match': 1.0.0-next.2
-  '@solid-primitives/media': 4.0.0-next.2
-  '@solid-primitives/memo': 2.0.0-next.2
-  '@solid-primitives/mouse': 4.0.0-next.3
-  '@solid-primitives/page-utilities': 3.0.0-next.0
-  '@solid-primitives/pointer': 1.0.0-next.2
-  '@solid-primitives/props': 4.0.0-next.3
-  '@solid-primitives/raf': 4.0.0-next.2
-  '@solid-primitives/refs': 3.0.0-next.2
-  '@solid-primitives/resize-observer': 4.0.0-next.3
-  '@solid-primitives/rootless': 2.0.0-next.2
-  '@solid-primitives/scheduled': 2.0.0-next.2
-  '@solid-primitives/scroll': 3.0.0-next.4
-  '@solid-primitives/set': 1.0.0-next.2
-  '@solid-primitives/storage': 5.0.0-next.4
-  '@solid-primitives/timer': 1.4.5-next.1
-  '@solid-primitives/trigger': 3.0.0-next.2
-  '@solid-primitives/upload': 1.0.0-next.4
-  '@solid-primitives/utils': 7.0.0-next.4
-  '@solid-primitives/virtual': 1.0.0-next.4
-  '@solidjs/router': 2.0.0-next.18
-  '@solidjs/h': 2.0.0-rc.13
-  '@solidjs/universal': 2.0.0-rc.13
-  '@solidjs/web': 2.0.0-rc.13
+  '@solid-primitives/active-element': 3.0.1
+  '@solid-primitives/async': 0.0.101
+  '@solid-primitives/clipboard': 2.1.0
+  '@solid-primitives/context': 2.0.0
+  '@solid-primitives/cursor': 1.0.1
+  '@solid-primitives/deep': 1.0.0
+  '@solid-primitives/devices': 3.0.0
+  '@solid-primitives/drag-drop': 0.1.0
+  '@solid-primitives/event-bus': 3.0.0
+  '@solid-primitives/event-listener': 3.0.0
+  '@solid-primitives/fullscreen': 2.0.0
+  '@solid-primitives/history': 1.0.0
+  '@solid-primitives/i18n': 3.0.1
+  '@solid-primitives/intersection-observer': 3.0.0
+  '@solid-primitives/jsx-tokenizer': 3.0.0
+  '@solid-primitives/keyboard': 2.1.0
+  '@solid-primitives/keyed': 3.0.0
+  '@solid-primitives/map': 1.0.0
+  '@solid-primitives/match': 1.0.0
+  '@solid-primitives/media': 4.0.0
+  '@solid-primitives/memo': 2.0.0
+  '@solid-primitives/mouse': 4.0.0
+  '@solid-primitives/mutation-observer': 3.0.1
+  '@solid-primitives/page-utilities': 3.0.0
+  '@solid-primitives/pointer': 1.0.0
+  '@solid-primitives/props': 4.0.0
+  '@solid-primitives/raf': 4.0.0
+  '@solid-primitives/refs': 3.0.0
+  '@solid-primitives/resize-observer': 4.1.0
+  '@solid-primitives/rootless': 2.0.0
+  '@solid-primitives/scheduled': 2.1.0
+  '@solid-primitives/scroll': 3.1.0
+  '@solid-primitives/set': 1.0.0
+  '@solid-primitives/static-store': 1.0.0
+  '@solid-primitives/storage': 5.0.2
+  '@solid-primitives/timer': 2.0.0
+  '@solid-primitives/transition-group': 2.0.0
+  '@solid-primitives/trigger': 3.0.0
+  '@solid-primitives/upload': 1.0.0
+  '@solid-primitives/utils': 7.0.1
+  '@solid-primitives/virtual': 1.1.0
+  '@solidjs/meta': 2.0.0
+  '@solidjs/router': 2.0.1
+  '@solidjs/h': 2.0.3
+  '@solidjs/universal': 2.0.5
+  '@solidjs/web': 2.0.5
   '@tabler/icons': 3.34.1
   '@testing-library/jest-dom': ^6.9.1
   '@types/node': 25.8.0
@@ -65,13 +70,13 @@ catalog:
   neverthrow: ^8.2.0
   pdfjs-dist: 6.3.289
   shiki: ^4.1.0
-  solid-js: 2.0.0-rc.13
+  solid-js: 2.0.5
   tailwind-merge: ^3.6.0
   typegpu-runtime-inspector-mcp: ^0.3.0
   typescript: ^6.0.3
   vite: 8.0.13
   vite-plugin-pwa: ^1.3.0
-  vite-plugin-solid: 3.0.0-next.27
+  vite-plugin-solid: npm:@solidjs/vite-plugin@3.0.1
   vite-tsconfig-paths: ^6.1.1
   vitest: 4.1.6
   workbox-window: ^7.4.1
@@ -79,9 +84,6 @@ catalog:
 catalogMode: strict
 patchedDependencies:
   '@kittl/little-cms@1.0.3': patches/@kittl__little-cms@1.0.3.patch
-  '@solid-primitives/drag-drop@0.1.0-next.0': patches/@solid-primitives__drag-drop@0.1.0-next.0.patch
-  '@solid-primitives/raf@4.0.0-next.2': patches/@solid-primitives__raf@4.0.0-next.2.patch
-  '@solid-primitives/storage@5.0.0-next.4': patches/@solid-primitives__storage@5.0.0-next.4.patch
   vite-plugin-solid-svg@0.8.1: patches/vite-plugin-solid-svg@0.8.1.patch
   vite-plugin-top-level-await@1.6.0: patches/vite-plugin-top-level-await@1.6.0.patch
 
@@ -89,12 +91,12 @@ peerDependencyRules:
   allowedVersions:
     grid-engine>phaser: 4.1.0
     tsconfck>typescript: 6.0.3
-    vite-plugin-solid-svg>solid-js: 2.0.0-rc.13
+    vite-plugin-solid-svg>solid-js: 2.0.5
 
 # The JSX compiler must match the solid-js runtime; vite-plugin-solid only asks for a range.
 overrides:
-  '@solidjs/babel-plugin': 2.0.0-rc.13
-  '@solidjs/compiler': 2.0.0-rc.13
+  '@solidjs/babel-plugin': 2.0.4
+  '@solidjs/compiler': 2.0.4
 
 # Packages whose install scripts may run: Bun downloads its native binary in one.
 onlyBuiltDependencies:

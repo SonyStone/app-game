@@ -92,7 +92,7 @@ describe('Solid 2 browser/dev staged-write semantics (pinned)', () => {
     expect(value()).toBe(20);
   });
 
-  it('defers store reads and latest() on untracked keys, while setStore drafts and snapshot() see staged writes', () => {
+  it('defers store reads and latest() on untracked keys, while setter drafts see staged writes', () => {
     let store!: { a: number; b: number };
     let setStore!: (fn: (draft: { a: number; b: number }) => void) => void;
 
@@ -109,21 +109,22 @@ describe('Solid 2 browser/dev staged-write semantics (pinned)', () => {
     expect(store.a).toBe(1);
     expect(latest(() => store.a)).toBe(1);
 
-    // Both a subsequent setter draft and snapshot() see the staged write immediately.
+    // Only a snapshot taken inside the setter sees staged writes.
     let sawInDraft = -1;
     setStore((draft) => {
       sawInDraft = draft.a;
       draft.b = draft.a + 5;
+      expect(snapshot(draft)).toEqual({ a: 10, b: 15 });
     });
     expect(sawInDraft).toBe(10);
-    expect(snapshot(store)).toEqual({ a: 10, b: 15 });
+    expect(snapshot(store)).toEqual({ a: 1, b: 2 });
 
     flush();
     expect(store.a).toBe(10);
     expect(store.b).toBe(15);
   });
 
-  it('gives a memo that first reads a store key no one tracks yet the staged value, without losing later writes', () => {
+  it('keeps first-time memo reads on the published version until flush', () => {
     let store!: { untracked: number; tracked: number; nested: { value: number } };
     let setStore!: (fn: (draft: typeof store) => void) => void;
 
@@ -155,19 +156,17 @@ describe('Solid 2 browser/dev staged-write semantics (pinned)', () => {
       lazy = createMemo(() => store.untracked * 10, { lazy: true });
     });
 
-    // A plain untracked read and a key already tracked elsewhere give the published value; the first tracking reader
-    // of any other key (eager or lazy memo, nested or top-level) creates its node from the staged value.
     expect(store.untracked).toBe(1);
     expect(tracked()).toBe(1);
-    expect(untracked()).toBe(2);
-    expect(nested()).toBe(2);
-    expect(lazy()).toBe(20);
+    expect(untracked()).toBe(1);
+    expect(nested()).toBe(1);
+    expect(lazy()).toBe(10);
 
     // The early node still receives the writes that follow.
     setStore((draft) => {
       draft.untracked = 3;
     });
-    expect(untracked()).toBe(2);
+    expect(untracked()).toBe(1);
 
     flush();
     expect(untracked()).toBe(3);
@@ -419,7 +418,7 @@ describe('createTransactionalStore', () => {
   });
 });
 
-describe('createTransactionalStore anchors', () => {
+describe('createTransactionalStore publication', () => {
   function create<T extends object>(initial: T, options?: Parameters<typeof createTransactionalStore>[1]) {
     return createRoot((dispose) => {
       disposers.push(dispose);
@@ -447,7 +446,6 @@ describe('createTransactionalStore anchors', () => {
       return createMemo(() => [store.state.left, store.state.right]);
     });
 
-    // Without anchors `right` had no node, so its first reader got the staged 2 next to the published 1.
     expect(pair()).toEqual([1, 1]);
 
     flush();
@@ -481,7 +479,6 @@ describe('createTransactionalStore anchors', () => {
     });
     flush();
 
-    // The published pair first, then the flushed one; without anchors `right` was born staged, giving '1:2' first.
     expect(seen).toEqual(['1:1', '2:2']);
   });
 
@@ -532,14 +529,13 @@ describe('createTransactionalStore anchors', () => {
       return createMemo(() => `${store.state.open}:${store.state.label}`);
     });
 
-    // Without anchors disposing the last subscriber deleted the key nodes, re-arming the staged-value first read.
     expect(view()).toBe('false:a');
 
     flush();
     expect(view()).toBe('true:b');
   });
 
-  it('anchors keys that appear later once they have been published', () => {
+  it('publishes dynamically added keys consistently', () => {
     const store = create<Record<string, number>>({});
     store.transact((draft) => {
       draft.added = 1;
@@ -560,7 +556,7 @@ describe('createTransactionalStore anchors', () => {
     expect(added()).toBe(2);
   });
 
-  it('anchors a store created without an owner on a detached root', () => {
+  it('keeps ownerless stores consistent', () => {
     const store = createTransactionalStore({ left: 1, right: 1 });
     flush();
     store.transact((draft) => {
@@ -589,36 +585,37 @@ describe('createTransactionalStore peek', () => {
     });
   }
 
-  it('reads shallow stores without snapshotting and returns the stored values by reference', () => {
+  it('peeks shallow stores without repeated snapshots and returns the stored values by reference', () => {
     const big = { entries: Array.from({ length: 1000 }, (_, index) => ({ index })) };
     const store = create({ big, count: 0 }, { shallow: true });
-    snapshotSpy.mockClear();
 
     store.transact((draft) => {
       draft.count = 1;
     });
 
+    snapshotSpy.mockClear();
     expect(store.peek((current) => current.count)).toBe(1);
     expect(store.peek((current) => current.big)).toBe(big);
     expect(snapshotSpy).not.toHaveBeenCalled();
   });
 
-  it('reads flat non-shallow stores without snapshotting, and falls back to snapshot when values are objects', () => {
+  it('reuses write snapshots for flat and nested reads', () => {
     const flat = create({ armed: false });
     const nested = create({ nested: { flag: false } });
-    snapshotSpy.mockClear();
 
     flat.transact((draft) => {
       draft.armed = true;
     });
+    snapshotSpy.mockClear();
     expect(flat.peek((current) => current.armed)).toBe(true);
     expect(snapshotSpy).not.toHaveBeenCalled();
 
     nested.transact((draft) => {
       draft.nested.flag = true;
     });
+    snapshotSpy.mockClear();
     expect(nested.peek((current) => current.nested.flag)).toBe(true);
-    expect(snapshotSpy).toHaveBeenCalledTimes(1);
+    expect(snapshotSpy).not.toHaveBeenCalled();
   });
 
   it('never hands out the writable draft: the root is a detached copy and nested values are raw or snapshots', () => {
@@ -639,13 +636,13 @@ describe('createTransactionalStore peek', () => {
     expect(nested.peek((current) => current.nested.count)).toBe(5);
   });
 
-  it('falls back to snapshot inside owned scopes instead of throwing', () => {
+  it('reads staged values inside owned scopes without opening another draft', () => {
     const store = create({ count: 0 }, { shallow: true });
     store.transact((draft) => {
       draft.count = 3;
     });
-    snapshotSpy.mockClear();
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    snapshotSpy.mockClear();
     const seen: number[] = [];
 
     createRoot((dispose) => {
@@ -664,7 +661,7 @@ describe('createTransactionalStore peek', () => {
     flush();
 
     expect(seen).toEqual([3, 3, 3]);
-    expect(snapshotSpy).toHaveBeenCalled();
+    expect(snapshotSpy).not.toHaveBeenCalled();
     expect(error).not.toHaveBeenCalled();
   });
 

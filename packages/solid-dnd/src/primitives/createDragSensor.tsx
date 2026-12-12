@@ -247,7 +247,10 @@ export function createDragSensorFactory(factoryOptions: DragSensorFactoryOptions
   });
 
   createEscapeKeyHandler({ cancel: () => cancel('escape'), isActive });
-  onCleanup(resetState);
+  onCleanup(() => {
+    session = null;
+    capture.release();
+  });
 
   function createSensor<TData = unknown, TElement extends HTMLElement = HTMLElement>(
     options: CreateDragSensorOptions<TData, TElement> = {}

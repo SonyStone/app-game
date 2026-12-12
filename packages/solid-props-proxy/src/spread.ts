@@ -94,7 +94,7 @@ type AppliedProp = {
 /**
  * Synchronizes a prop bag onto a target and disposes props that disappeared.
  *
- * This follows @solidjs/web 2.0.0-rc.13's assign step while keeping cleanup state for
+ * This follows @solidjs/web 2.0.5's assign step while keeping cleanup state for
  * reversible overlays on existing DOM nodes or plain objects.
  */
 function assign(target: object, entries: ReturnType<typeof readProps>, applied: Map<string, AppliedProp>): void {

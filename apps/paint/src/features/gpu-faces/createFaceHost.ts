@@ -1,6 +1,6 @@
 import { createGpuRoot, type GpuRoot } from '@app-game/solid-gpu/gpu';
 import { makeTimer } from '@solid-primitives/timer';
-import { createEffect, createMemo, createRoot, untrack, type Accessor } from 'solid-js';
+import { createEffect, createMemo, createRoot, getOwner, runWithOwner, untrack, type Accessor } from 'solid-js';
 import type { FaceMode } from '../developer';
 import type { Face, FaceRecipe } from './defineFaceRecipe';
 import { faceRecipes } from './faceRecipes';
@@ -30,6 +30,7 @@ export function createFaceHost(options: {
   let layouts: ReadonlyMap<HTMLElement, FaceLayout> = new Map();
   let presentation: ReturnType<typeof createPresentation> | undefined;
 
+  const owner = getOwner();
   const enabled = createMemo(() => options.mode() !== 'dom');
   createEffect(
     enabled,
@@ -38,7 +39,7 @@ export function createFaceHost(options: {
         return;
       }
 
-      return createRoot((dispose) => {
+      return runWithOwner(owner, () => createRoot((dispose) => {
         const state = createGpuRoot(() => 0);
         createEffect(options.source, (source) => presentation?.setSource(source));
         createEffect(state, (ready) => {
@@ -66,7 +67,7 @@ export function createFaceHost(options: {
           };
         });
         return dispose;
-      });
+      }));
     }
   );
 

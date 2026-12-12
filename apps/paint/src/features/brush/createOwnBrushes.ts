@@ -29,7 +29,15 @@ export function createOwnBrushes(options: {
   /** Deletions not yet final; read and written within one event, so a plain map. */
   const pending = new Map<string, { expires: number; cancel: () => void; chosen?: readonly string[] }>();
   const [deleting, setDeleting] = createSignal<ReadonlyMap<string, number>>(new Map());
-  onCleanup(finishAll);
+  // Solid forbids writes to the surviving library during cleanup. Close the undo window now
+  // and run the irreversible command just after disposal.
+  onCleanup(() => {
+    for (const [id, entry] of pending) {
+      entry.cancel();
+      queueMicrotask(() => options.tools.deletePreset(id));
+    }
+    pending.clear();
+  });
   if (typeof window !== 'undefined') {
     makeEventListener(window, 'pagehide', finishAll);
   }
