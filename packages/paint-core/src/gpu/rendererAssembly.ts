@@ -11,8 +11,8 @@ import { maxPresentedReadbackBytes, presentedReadbackBytes, presentedReadbackFit
 import type { Layer, LayerMask, TileChange } from '../document';
 import type { HalfRounding } from '../layerStack';
 import type { ShownLayer } from '../layerTree';
-import { unpackTile, type TileData } from '../tilePixels';
-import { viewLod, type OverviewStorage } from '../virtualPages';
+import { unpackTile } from '../tilePixels';
+import { viewLod } from '../virtualPages';
 import { createDisplayCache } from './displayCache';
 import { createFloatingPixels, type FloatingPixels } from './floatingPixels';
 import { createStrokeClip } from './strokeClip';
@@ -21,7 +21,7 @@ import { timingFeatures } from './gpuTiming';
 import { detectHalfRounding } from './halfRounding';
 import type { SelectionMask, SelectionPreview } from '../selectionMask';
 import { createSelectionOverlay } from './selectionOverlay';
-import { capturePaintBounds, clipPaintBounds, type PaintBounds } from './paintBounds';
+import { capturePaintBounds, clipPaintBounds } from './paintBounds';
 import { paperColor } from './shaders';
 import { createStrokeRaster } from './strokeRaster';
 import { createStrokeData, createStrokeState } from './strokeState';
@@ -439,6 +439,18 @@ async function assemblePaintRenderer(
       const virtualStats = virtual?.stats();
       const tiles = residency.stats();
       const frame = composer.stats();
+      const display = displayCache.stats();
+      const gpuBytesByOwner = {
+        raster: raster.bytes(),
+        solvers: solvers.bytes(),
+        tiles: tiles.bytes,
+        selection: selection.bytes(),
+        floating: floating.bytes(),
+        virtual: virtualStats?.gpuBytes ?? 0,
+        targets: targets.bytes(),
+        display: display.bytes
+      };
+
       return {
         residentTiles: tiles.residentTiles,
         samplingScratchTiles: tiles.samplingScratchTiles,
@@ -450,17 +462,11 @@ async function assemblePaintRenderer(
         scratchTextures: frame.scratchTextures,
         passTimings: frame.passTimings,
         virtual: virtualStats,
-        displayTiles: displayCache.stats().tiles,
+        displayTiles: display.tiles,
         brushTextures: solvers.textureStats(),
-        gpuBytes:
-          raster.bytes() +
-          solvers.bytes() +
-          tiles.bytes +
-          selection.bytes() +
-          floating.bytes() +
-          (virtualStats?.gpuBytes ?? 0) +
-          targets.bytes() +
-          displayCache.stats().bytes
+        /** Estimated bytes by owner. Tile residency includes the readback queue and stroke scratch. */
+        gpuBytesByOwner,
+        gpuBytes: Object.values(gpuBytesByOwner).reduce((sum, bytes) => sum + bytes, 0)
       };
     },
     /** Virtual-texture pages for `target`, defaulting to the primary canvas even after secondary renders. */
