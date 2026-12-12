@@ -80,7 +80,15 @@ export function createStrokeRaster(
     const commands = options.commands ?? commandBatch(root.device);
     let pendingTiles = 0;
     try {
-      for (const [key, touching] of groups(marks, options.onlyTile)) {
+      // One dab touches every tile returned by its solver. A pre-culled deposit also needs no grouping.
+      const grouped = marks.length > 1 && options.onlyTile === undefined ? groups(marks) : undefined;
+      const keys = grouped?.keys() ?? (options.onlyTile === undefined ? current.solver.tiles(marks[0]!) : [options.onlyTile]);
+      for (const key of keys) {
+        if (!grouped && !allowsTile(key)) {
+          continue;
+        }
+
+        const touching = grouped?.get(key) ?? marks;
         const [tx, ty] = tileCoordinates(key);
         const region = operation.bounds(touching, tx, ty);
         const bounds = region && clipPaintBounds(paintBounds, tx, ty, region);
@@ -129,27 +137,15 @@ export function createStrokeRaster(
   }
 
   /** Groups marks by writable tile in input order before any raster work. */
-  function groups(marks: readonly BrushMark[], onlyTile?: string) {
+  function groups(marks: readonly BrushMark[]) {
     const result = new Map<string, BrushMark[]>();
-    if (onlyTile !== undefined) {
-      if (allowsTile(onlyTile) && marks.length) {
-        result.set(onlyTile, [...marks]);
-      }
-
-      return result;
-    }
-
     const solver = stroke.current!.solver;
     for (const mark of marks) {
       for (const key of solver.tiles(mark)) {
-        if (!allowsTile(key)) {
-          continue;
-        }
-
         const group = result.get(key);
         if (group) {
           group.push(mark);
-        } else {
+        } else if (allowsTile(key)) {
           result.set(key, [mark]);
         }
       }
