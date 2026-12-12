@@ -17,19 +17,17 @@ import {
   syncAbrPreset,
   type BrushLibrary,
   type BrushPreset,
-  type
-  BrushStorage,
+  type BrushStorage,
   type PresetGroup
 } from '../brush-library';
-import { documentChanges, putDocumentFields } from './brushDocumentFields';
+import { mergeChanges, mergeDraft, mergeRestoredTools } from './brushMerge';
+import { documentChanges } from './brushDocumentFields';
 import {
   brushField,
   brushFieldPaths,
   changedBrushFields,
   createBrushFieldWrites,
-  putBrushField,
-  type
-  BrushField,
+  type BrushField,
   type BrushFieldPath,
   type BrushVersion,
   type BrushWriter
@@ -40,12 +38,11 @@ import {
   type BrushSlot,
   type EraserMode,
   type ToolSnapshot,
-  type
-  BrushSelection,
+  type BrushSelection,
   type FieldOwner,
   sharedSizeOwner,
   brushSlots,
-  toolFields,
+  type RestoredTools,
   type ToolField,
   changedToolFields,
   type ToolState,
@@ -54,7 +51,7 @@ import {
   defaultSlot,
   withoutSizes
 } from './brushToolState';
-import { validEdit, storedBrushTools, readBrushTools, resolveStoredDraft, type RestoredTools } from './brushToolStorage';
+import { validEdit, storedBrushTools, readBrushTools, resolveStoredDraft } from './brushToolStorage';
 
 export type { PaintTool, BrushSlot, EraserMode, ToolSnapshot, BrushSelection, FieldOwner } from './brushToolState';
 export { sharedSizeOwner } from './brushToolState';
@@ -418,7 +415,7 @@ export function createBrushTools(options: {
 
       const staged = current();
       const taken = new Set(writes.merge(id, brushFieldPaths, dispatched));
-      const merged = mergeChanges(preset, staged, staged.changes[id], changes, taken, dispatched);
+      const merged = mergeChanges(writes, preset, staged, staged.changes[id], changes, taken, dispatched);
       setState(
         { ...staged, changes: merged ? { ...staged.changes, [id]: merged } : without(staged.changes, id) },
         { merged: true }
@@ -897,50 +894,6 @@ export function createBrushTools(options: {
   }
 
   /**
-   * The remembered changes of `preset` merged from `ours` and `theirs`, an asynchronous result of `version`, both its
-   * remembered changes in `staged`'s terms; `undefined` without any. Each of Paint's fields `taken` names comes from
-   * `theirs`, every other from `ours`. The keys the ledger does not version under the preset follow the fields that
-   * hold them: the engine (a ribbon's nib) the preset's `document`, the colors the tools' own colors; each comes from
-   * `theirs` unless a write since `version` overtook that field. While sizes are shared a preset's size is no change of
-   * it, but the size it remembers from before stays, from the side that wins the size.
-   */
-  function mergeChanges(
-    preset: BrushPreset,
-    staged: ToolState,
-    ours: Partial<Brush> | undefined,
-    theirs: Partial<Brush> | undefined,
-    taken: ReadonlySet<BrushField>,
-    version: BrushVersion
-  ): Partial<Brush> | undefined {
-    const base = staged.slots.brush.brush;
-    const sides = { ours: applyPreset(base, preset, ours ?? {}), theirs: applyPreset(base, preset, theirs ?? {}) };
-    const brush = { ...sides.ours };
-    for (const path of brushFieldPaths) {
-      if (taken.has(path)) {
-        putBrushField(brush, brush, path, brushField(sides.theirs, path));
-      }
-    }
-
-    if (!writes.overtakes(preset.id, 'document', version)) {
-      brush.engine = sides.theirs.engine;
-    }
-
-    for (const key of ['color', 'backgroundColor'] as const) {
-      if (!writes.overtakes('', `tools.${key}`, version)) {
-        brush[key] = sides.theirs[key]!;
-      }
-    }
-
-    const changes = presetChanges(preset, brush, sizeKeys(staged));
-    const size = (taken.has('size') ? theirs : ours)?.size;
-    if (staged.sharedSize && size !== undefined) {
-      changes.size = size;
-    }
-
-    return Object.keys(changes).length ? changes : undefined;
-  }
-
-  /**
    * Merges the stored state in after loading the presets it uses, and then starts saving every change. The restore is
    * an asynchronous result dispatched at setup: field by field, it loses to every write made since (see `adopt`). Its
    * document edits are merged field by field too and resolved as merged; a write landing while they resolve merges
@@ -1002,14 +955,9 @@ export function createBrushTools(options: {
 
       try {
         const ours = documentEdit(id)?.abrDocument ?? preset.abrDocument ?? roundDocumentText(preset, presetBrush(id));
-        const changes = documentChanges(ours, text);
-        const taken = [...changes.keys()].filter((field) => !writes.overtakes(id, field, at));
-        if (taken.length) {
-          const kept = taken.length === changes.size;
-          merged.set(id, {
-            text: kept ? text : putDocumentFields(ours, new Map(taken.map((field) => [field, changes.get(field)]))),
-            taken
-          });
+        const draft = mergeDraft(writes, id, ours, text, at);
+        if (draft) {
+          merged.set(id, draft);
         }
       } catch (error) {
         options.onError?.('Could not restore brush edits: ' + String(error));
@@ -1028,18 +976,9 @@ export function createBrushTools(options: {
       : applyPreset(staged.slots.brush.brush, options.library.find(id)!, staged.changes[id]);
   }
 
-  /**
-   * Merges `restored`, a stored tool state, and `edits`, its merged and resolved document edits with the fields each
-   * takes, into the tools as last writer wins against `at`, the restore's version. Returns whether the tool state
-   * changed. Field by field, each takes the stored value unless written since `at`:
-   *
-   * - the tools' own fields: the tool, the slot, the eraser mode, shared sizes, each color, each slot's preset;
-   * - every brush field of every preset, the slots' and the others' alike: a slot's brush takes them for its preset,
-   *   which the merge chose, and a preset no slot uses keeps them as its remembered changes;
-   * - every field of a stored document edit (see `mergedDrafts`).
-   */
+  /** Claim the resolved edits before merging their slot settings, with no intervening asynchronous work. */
   function adopt(
-    { state: restored, published }: RestoredTools,
+    restored: RestoredTools,
     edits: ReadonlyMap<string, { edit: DocumentEdit; taken: BrushField[] }>,
     at: BrushVersion
   ) {
@@ -1050,110 +989,14 @@ export function createBrushTools(options: {
       }
     }
 
-    for (const slot of brushSlots) {
-      const entry = restored.slots[slot];
-      const draft = documentEdit(entry.preset);
-      if (draft?.engine?.id === 'abr' && entry.brush.engine?.id !== 'abr') {
-        // An ABR edit of a round preset: the slot's own settings, as last published, are the brush; the stored
-        // round document predates the edit.
-        entry.brush = { ...(published[slot] ?? entry.brush), tool: entry.brush.tool, engine: draft.engine };
-      } else if (draft) {
-        entry.brush.engine = draft.engine;
-      }
-    }
-
     const staged = current();
-    const taken = new Set(writes.merge('', toolFields, at));
-    const take = <T>(field: ToolField, ours: T, theirs: T) => (taken.has(field) ? theirs : ours);
-    /** The brush fields of each preset the restore takes, merged once per preset. */
-    const takenFields = new Map<string, Set<BrushField>>();
-    const takes = (id: string, path: BrushFieldPath) => {
-      if (!takenFields.has(id)) {
-        takenFields.set(id, new Set(writes.merge(id, brushFieldPaths, at)));
-      }
-
-      return takenFields.get(id)!.has(path);
-    };
-    /** The brush `base` with each brush field of preset `id`, from whichever side wins it; `slot` holds the preset. */
-    const mergeFields = (id: string, base: Brush, slot?: BrushSlot) => {
-      const brush = { ...base };
-      for (const path of brushFieldPaths) {
-        const value = presetValue(takes(id, path) ? restored : staged, id, path, slot);
-        if (value !== undefined) {
-          putBrushField(brush, brush, path, value);
-        }
-      }
-
-      return brush;
-    };
-
-    const merged: ToolState = {
-      ...staged,
-      tool: take('tools.tool', staged.tool, restored.tool),
-      slot: take('tools.slot', staged.slot, restored.slot),
-      eraserMode: take('tools.eraserMode', staged.eraserMode, restored.eraserMode),
-      sharedSize: take('tools.sharedSize', staged.sharedSize, restored.sharedSize),
-      colors: {
-        color: take('tools.color', staged.colors.color, restored.colors.color),
-        backgroundColor: take('tools.backgroundColor', staged.colors.backgroundColor, restored.colors.backgroundColor)
-      },
-      changes: {}
-    };
-    for (const slot of brushSlots) {
-      const ours = staged.slots[slot];
-      const theirs = restored.slots[slot];
-      const id = take(`tools.${slot}.preset`, ours.preset, theirs.preset);
-      // The stored slot keeps what it holds besides the brush, a sampled document for one, while it has the preset.
-      const entry = id === theirs.preset ? theirs : ours;
-      const engine = documentEdit(id)?.engine ?? entry.brush.engine;
-      const brush = { ...mergeFields(id, entry.brush, slot), engine };
-      // A shared size is the slot's own, whatever preset it has: merged under the slot.
-      if (merged.sharedSize) {
-        const sizeTaken = writes.merge(sharedSizeOwner(slot), ['size'], at).length > 0;
-        brush.size = (sizeTaken ? theirs : ours).brush.size;
-      }
-
-      merged.slots = { ...merged.slots, [slot]: { ...entry, brush } };
-    }
-
-    // Each preset's remembered changes, merged from both sides' remembered changes field by field: a slot using the
-    // preset may draw with other values, as two slots on one preset may (see `mergeChanges`).
-    for (const id of new Set([...Object.keys(staged.changes), ...Object.keys(restored.changes)])) {
-      const preset = options.library.find(id);
-      if (!preset) {
-        // Not loaded, so not written since: its stored changes come back as they are.
-        merged.changes[id] = (restored.changes[id] ?? staged.changes[id])!;
-        continue;
-      }
-
-      const fields = new Set(brushFieldPaths.filter((path) => takes(id, path)));
-      const changes = mergeChanges(preset, merged, staged.changes[id], restored.changes[id], fields, at);
-      if (changes) {
-        merged.changes[id] = changes;
-      }
-    }
-
+    const merged = mergeRestoredTools(staged, restored, at, writes, options.library.find, documentEdit);
     if (JSON.stringify(merged) === JSON.stringify(staged)) {
       return false;
     }
 
     setState(merged, { merged: true });
     return true;
-  }
-
-  /**
-   * The value of the field `path` of preset `id` in `state`: in the brush of `slot` or another slot using the preset,
-   * else in its remembered changes, else in its saved settings; `undefined` where none has it.
-   */
-  function presetValue(state: ToolState, id: string, path: BrushFieldPath, slot?: BrushSlot) {
-    const holder =
-      slot && state.slots[slot].preset === id ? slot : brushSlots.find((name) => state.slots[name].preset === id);
-    if (holder) {
-      return brushField(state.slots[holder].brush, path);
-    }
-
-    const changed = state.changes[id] && brushField(state.changes[id], path);
-    return changed !== undefined ? changed : brushField(options.library.find(id)?.settings ?? {}, path);
   }
 
   function persist(value: ToolState) {

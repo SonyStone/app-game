@@ -76,6 +76,12 @@ export function changedToolFields(before: ToolState, after: ToolState): ToolFiel
   return toolFields.filter((field) => value(before, field) !== value(after, field));
 }
 
+/** Slot settings as published, before a native document replaces them during restore. */
+export type RestoredTools = {
+  state: ToolState;
+  published: Partial<Record<BrushSlot, Brush>>;
+};
+
 /** Brush tool state; stored as is, so changes to its shape need `restoredState` to accept older versions. */
 export type ToolState = {
   version: 2;

@@ -14,6 +14,7 @@ import {
 } from '../brush-library';
 import {
   type DocumentEdit,
+  type RestoredTools,
   type PaintTool,
   type BrushSlot,
   brushSlots,
@@ -159,12 +160,6 @@ function storedPresetIds(stored: unknown): string[] {
     return isRecord(entry) && typeof entry.preset === 'string' ? [entry.preset] : [];
   });
 }
-
-/** Slot settings as published, before a native document replaces them during restore. */
-export type RestoredTools = {
-  state: ToolState;
-  published: Partial<Record<BrushSlot, Brush>>;
-};
 
 /**
  * Validates a stored tool state against the current brush shape and library. Brushes gain settings added since they
