@@ -3,7 +3,7 @@ import type { LayerThumbnailsEvent } from './createLayerThumbnails';
 import type { PaintEvent } from '@app-game/paint-core/protocol';
 import { render } from '@solidjs/web';
 import { ok } from 'neverthrow';
-import { createRoot, createSignal, flush, onSettled, Show } from 'solid-js';
+import { createEffect, createRoot, createSignal, flush, onSettled, Show } from 'solid-js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createPaintEngine, type EngineCommand, type EngineHandlers } from '../engine';
 import { createLayerThumbnails } from './createLayerThumbnails';
@@ -53,6 +53,26 @@ it('asks for the largest wanted size until every caller has released', () => {
   releaseSmall();
   flush();
   expect(thumbnails.size()).toBeUndefined();
+});
+
+it('refreshes the URL without invalidating readers of unchanged dimensions', () => {
+  const thumbnails = mount();
+  thumbnails.want();
+  flush();
+  thumbnails.receive(batch(['a'], ['a']));
+  flush();
+
+  const readWidth = vi.fn(() => thumbnails.thumbnail('a')?.width);
+  const stop = createRoot((disposeRoot) => {
+    createEffect(readWidth, () => {});
+    return disposeRoot;
+  });
+  flush();
+  thumbnails.receive(batch(['a'], ['a']));
+  flush();
+  stop();
+  expect(thumbnails.thumbnail('a')?.src).toBe('blob:2');
+  expect(readWidth).toHaveBeenCalledOnce();
 });
 
 it('shows each batch, revoking replaced and deleted images, and drops everything once nothing wants them', () => {

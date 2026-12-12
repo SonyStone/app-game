@@ -54,7 +54,8 @@ export type PaintSessionOptions = {
  * variant's shortcut handler to close its panel.
  */
 export function createPaintSession(options: PaintSessionOptions = {}) {
-  const { editor, setEditor, stage, setStage, canvas, setCanvas, error, setError, cursor, setCursor } = createHostRefs();
+  const { editor, setEditor, stage, setStage, canvas, setCanvas, cursor, setCursor } = createHostRefs();
+  const { error, setError, restoreRenderer } = createAutoRestore(() => editGate.edit({ type: 'recover' }));
   const size = createViewSize(stage);
   const developer = createDeveloperSettings();
   const { library, tools } = createSessionBrushes(setError);
@@ -102,11 +103,6 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
     engine, selection, transform: { cancel: transform.cancelAndWait }, localUndo: { cancel: localUndo.cancelAndWait },
     active: activeModals, finishes, recorder: guards.recorder
   });
-  function restoreRenderer() {
-    setError(undefined);
-    editGate.edit({ type: 'recover' });
-  }
-  createAutoRestore({ error, restore: restoreRenderer });
 
   const toolset = createSessionTools({
     engine, camera, size, cursor, visibleArea, selection, transform, localUndo, windows, library, tools,
@@ -278,10 +274,9 @@ function createHostRefs() {
   const [editor, setEditor] = createSignal<HTMLElement>();
   const [stage, setStage] = createSignal<HTMLElement>();
   const [canvas, setCanvas] = createSignal<HTMLCanvasElement>();
-  const [error, setError] = createSignal<PaintError>();
   const [cursor, setCursor] = createSignal<Point>();
 
-  return { editor, setEditor, stage, setStage, canvas, setCanvas, error, setError, cursor, setCursor };
+  return { editor, setEditor, stage, setStage, canvas, setCanvas, cursor, setCursor };
 }
 
 function createSessionBrushes(onError: (error: PaintError) => void) {

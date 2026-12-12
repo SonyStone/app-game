@@ -1,38 +1,53 @@
-import { createPageVisibility } from '@solid-primitives/page-utilities';
-import { createEffect, untrack, type Accessor } from 'solid-js';
+import { createEventListener } from '@solid-primitives/event-listener';
+import { createSignal, latest, onCleanup } from 'solid-js';
 import type { PaintError } from '../../shared/errors';
 
 /**
- * Restores the renderer by itself after the GPU device was lost, once the page is visible. iPad Safari and mobile
- * browsers drop the device of a background tab or under memory pressure, which is routine rather than a fault.
- * Other failures, and a loss within `retryWindowMs` of the previous automatic restore, stay with the error notice and
- * its "Restore renderer" button, so a device that keeps failing does not restart in a loop.
- * Must be created within a Solid owner.
+ * Owns the session notice. A visible GPU loss restarts the renderer after the engine has finished
+ * pausing. A hidden page waits for visibility. Dismissal, replacement and disposal cancel the retry.
+ * Repeated losses within 30 seconds stay available for manual recovery.
  */
-export function createAutoRestore(options: {
-  /** The editor's current error. */
-  error: Accessor<PaintError | undefined>;
-  /** Clears the error and restarts the renderer, as the notice's "Restore renderer" button does. */
-  restore: () => void;
-}) {
-  const visible = createPageVisibility();
+export function createAutoRestore(recover: () => void) {
+  const [error, publish] = createSignal<PaintError>();
   let restoredAt = -Infinity;
+  let disposed = false;
 
-  createEffect(
-    () => {
-      const error = options.error();
-      return visible() && error?.kind === 'gpu' && error.code === 'lost' ? error : undefined;
-    },
-    (lost) => {
-      if (!lost || performance.now() - restoredAt < retryWindowMs) {
-        return;
-      }
+  createEventListener(document, 'visibilitychange', retry);
+  onCleanup(() => {
+    disposed = true;
+  });
 
-      restoredAt = performance.now();
-      untrack(options.restore);
+  return { error, setError, restoreRenderer };
+
+  /** Functional updates see earlier notices from this turn, including a dismissal. */
+  function setError(next: PaintError | undefined | ((current: PaintError | undefined) => PaintError | undefined)) {
+    const notice = publish(next);
+    if (notice?.kind === 'gpu' && notice.code === 'lost') {
+      // The transport reports the error before it pauses the session. Recheck the latest notice afterwards.
+      queueMicrotask(retry);
     }
-  );
+    return notice;
+  }
+
+  function retry() {
+    if (disposed || document.visibilityState !== 'visible') {
+      return;
+    }
+
+    const notice = latest(error);
+    if (notice?.kind !== 'gpu' || notice.code !== 'lost' || performance.now() - restoredAt < retryWindowMs) {
+      return;
+    }
+
+    restoredAt = performance.now();
+    restoreRenderer();
+  }
+
+  /** Manual recovery bypasses the automatic retry window. */
+  function restoreRenderer() {
+    publish(undefined);
+    recover();
+  }
 }
 
-/** A device lost again this soon after an automatic restore is left to the user. */
 const retryWindowMs = 30_000;

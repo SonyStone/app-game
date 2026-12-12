@@ -87,14 +87,18 @@ export async function observePaintPage(
   return observed;
 }
 
+/** Dev builds report reactivity regressions as warnings even when the final frame looks correct. */
+const solidDiagnostic = /STRICT_READ_UNTRACKED|\[(?:IMMUTABLE_UPDATE_IN_STORE|EFFECT_WRITES_OWN_SOURCE|EFFECT_RELAY_TEAR)\]/;
+
 function createPaintPage(page: Page) {
   const pageErrors: string[] = [];
   const consoleErrors: string[] = [];
   let expectedErrors: ExpectedError[] = [];
   page.on('pageerror', (error) => pageErrors.push(error.stack ?? error.message));
   page.on('console', (entry) => {
-    if (entry.type() === 'error' || entry.text().includes('STRICT_READ_UNTRACKED')) {
-      consoleErrors.push(entry.text());
+    const message = entry.text();
+    if (entry.type() === 'error' || solidDiagnostic.test(message)) {
+      consoleErrors.push(message);
     }
   });
 

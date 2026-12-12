@@ -101,7 +101,7 @@ export function createLayerThumbnails() {
 
       const src = URL.createObjectURL(image);
       urls.set(layerId, src);
-      return { layerId, thumbnail: Object.freeze({ src, width, height }) };
+      return { layerId, thumbnail: { src, width, height } };
     });
     for (const id of removed) {
       urls.delete(id);
@@ -114,7 +114,12 @@ export function createLayerThumbnails() {
       }
 
       for (const { layerId, thumbnail } of added) {
-        draft[layerId] = thumbnail;
+        const current = draft[layerId];
+        if (current) {
+          Object.assign(current, thumbnail);
+        } else {
+          draft[layerId] = thumbnail;
+        }
       }
     });
     for (const url of stale) {
