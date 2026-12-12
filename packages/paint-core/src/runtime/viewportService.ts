@@ -319,7 +319,8 @@ export async function draw(runtime: DrawRuntime, exact = false) {
   });
   // While drawing, prepare the next frame while this one runs on GPU. Waiting
   // for the preceding fence caps this at two frames; idle/exact draws drain both.
-  const ready = runtime.stroke.strokeSession !== undefined && !exact ? frameState.previousFrame : completion;
+  const pipelined = runtime.stroke.strokeSession !== undefined && !exact;
+  const ready = pipelined ? frameState.previousFrame : completion;
   frameState.previousFrame = completion;
   if (ready) {
     const result = await ready;
@@ -328,6 +329,10 @@ export async function draw(runtime: DrawRuntime, exact = false) {
     }
   }
   frameState.presentedAt = clock.now();
+  if (pipelined) {
+    runtime.stroke.frameBudget?.presented(frameState.presentedAt - waitStart);
+  }
+
   if (!exact) {
     framePresented(runtime, frameState.renderer, frameState.lost);
   }

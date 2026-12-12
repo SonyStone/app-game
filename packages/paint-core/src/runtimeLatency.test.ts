@@ -23,7 +23,7 @@ it('presents the first pen contact before a queued release can wait on readback'
   const renderer = createRendererDouble({
     brushLod: vi.fn(() => 5),
     begin: vi.fn(() => order.push('begin')),
-    paint: vi.fn(async (_dabs: readonly Dab[]) => {
+    paint: vi.fn<(dabs: readonly Dab[]) => Promise<void>>(async () => {
       order.push('paint');
     }),
     render: vi.fn(async () => {
@@ -75,7 +75,7 @@ it.each([false, true])(
       release = resolve;
     });
     const renderer = createRendererDouble({
-      paint: vi.fn(async (_dabs: readonly Dab[]) => {
+      paint: vi.fn<(dabs: readonly Dab[]) => Promise<void>>(async () => {
         if (slow) elapsed += 20;
       })
     });
@@ -166,6 +166,39 @@ it('presents progress inside one expensive pointer segment without letting relea
     'render'
   ]);
   expect(order.indexOf('finish')).toBeGreaterThan(order.lastIndexOf('dab-5'));
+});
+
+it('presents fast submissions within a segment even when the CPU clock has not advanced', async () => {
+  vi.spyOn(performance, 'now').mockReturnValue(0);
+  let progress: PaintRendererOptions['onPaintProgress'];
+  const frames: number[] = [];
+  let batches = 0;
+  const renderer = createRendererDouble({
+    paint: vi.fn(async () => {
+      while (batches < 130) {
+        batches++;
+        await progress?.();
+      }
+    }),
+    render: vi.fn(async () => {
+      frames.push(batches);
+    })
+  });
+  const { send, init } = startStudioRuntime({
+    renderer: async (_canvas, _lost, options) => {
+      progress = options?.onPaintProgress;
+      return renderer;
+    },
+    storage: createStorageDouble()
+  });
+  await init();
+  frames.length = 0;
+  send({ type: 'begin', brush: defaultBrush(), samples: [{ x: 10, y: 10, pressure: 1, time: 1 }] });
+  await untilMicrotasks(() => frames.includes(130), () => frames.join(', '), 1000);
+  expect(frames.length).toBeGreaterThanOrEqual(3);
+  for (const [index, end] of frames.entries()) {
+    expect(end - (frames[index - 1] ?? 0)).toBeLessThanOrEqual(64);
+  }
 });
 
 it('overlaps two drawing frames, bounds the backlog, and reports completed input rather than received input', async () => {

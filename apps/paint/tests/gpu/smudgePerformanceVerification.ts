@@ -7,6 +7,7 @@ import { initAbr, percent, pixels } from '@app-game/abr-parser';
 import { attempt, unwrapResult, type Result } from '@app-game/paint-core/asyncResult';
 import { defaultBrush } from '@app-game/paint-core/brush';
 import { abrBrush } from '@app-game/paint-core/composition/abrBrushEngine';
+import { createStrokeFrameBudget } from '@app-game/paint-core/testing/strokeFrameBudget';
 import { createResourceSession } from '@app-game/paint-core/testing/composition/resourceSession';
 import { createDocument } from '@app-game/paint-core/document';
 import { createPaintRenderer } from '@app-game/paint-core/gpu/renderer';
@@ -40,7 +41,7 @@ export async function verifySmudgePerformance(
     compareViewMipmaps?: boolean;
     /** Compare completion-only display against progress frames inside one long pointer segment. */
     compareProgress?: boolean;
-    /** Match the editor's 16 ms cadence and previous-frame fence instead of draining every 8 ms. */
+    /** Match the editor's adaptive work budget and previous-frame fence instead of draining every 8 ms. */
     runtimeProgress?: boolean;
     /** Isolate per-dab submission batching at the same sampling, mipmap and display settings. */
     compareDabBatch?: boolean;
@@ -127,6 +128,7 @@ export async function verifySmudgePerformance(
       options.compareReference ? [run - runs, run] : [run]
     ).flat();
     for (const run of schedule) {
+      const budget = createStrokeFrameBudget();
       let lastProgress = 0;
       let lastCompleted = 0;
       let previous: Promise<Result<void>> | undefined;
@@ -162,6 +164,9 @@ export async function verifySmudgePerformance(
 
         lastProgress = performance.now();
         frameWaitMs += lastProgress - waitStart;
+        if (options.runtimeProgress && !final) {
+          budget.presented(lastProgress - waitStart);
+        }
       };
       renderer = await createPaintRendererForVerification(new OffscreenCanvas(512, 256), (message) => errors.push(message), {
         device: root.device,
@@ -183,7 +188,8 @@ export async function verifySmudgePerformance(
         onPaintProgress:
           options.compareProgress && run >= 0
             ? async () => {
-                if (performance.now() - lastProgress >= (options.runtimeProgress ? 16 : 8)) {
+                const elapsed = performance.now() - lastProgress;
+                if (options.runtimeProgress ? budget.due(elapsed) : elapsed >= 8) {
                   await presentProgress();
                 }
               }

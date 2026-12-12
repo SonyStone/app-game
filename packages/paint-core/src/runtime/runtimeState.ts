@@ -1,3 +1,4 @@
+import type { createStrokeFrameBudget } from './strokeFrameBudget';
 import type { Result } from '../asyncResult';
 import type { Sample } from '../brush';
 import { defaultCamera, type Camera } from '../camera';
@@ -109,6 +110,7 @@ export type StrokeState = {
   idleTimer?: Timer;
   idleGeneration: number;
   progressSince: number;
+  frameBudget?: ReturnType<typeof createStrokeFrameBudget>;
   processedInputTime?: number;
 };
 
