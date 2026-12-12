@@ -3,14 +3,18 @@ import { createPatternPyramid } from './patternPyramid';
 import { preparePatternRegion } from './patternRaster';
 import { createPatternSamplingGpu, samplePatternPlanByte } from './patternSamplingGpu';
 
+/** The pattern kernel is independent of the pattern pixels and can be shared across presets on this root. */
+export function createPatternRasterPipeline(root: TgpuRoot) {
+  return root.createComputePipeline({ compute: patternRasterKernel });
+}
+
 /** Owns four pattern levels and a GPU byte-raster pipeline. No hardware filtering
  * or automatic mip generation participates in this operation. Destroy this source
  * after submitting its last use. Each rasterized region has a separate lifetime.
  */
-export function createPatternRasterGpu(root: TgpuRoot, source: Parameters<typeof createPatternPyramid>[0]) {
+export function createPatternRasterGpu(root: TgpuRoot, source: Parameters<typeof createPatternPyramid>[0], pipeline = createPatternRasterPipeline(root)) {
   const levels = createPatternPyramid(source);
   const samplers = levels.map(level => createPatternSamplingGpu(root, level));
-  const pipeline = root.createComputePipeline({ compute: patternRasterKernel });
   return {
     /** Resident host pixels, packed GPU source bytes and size uniforms. */
     bytes: levels.reduce((sum, level) => sum + level.data.length + Math.ceil(level.data.length / 4) * 4 + 8, 0),

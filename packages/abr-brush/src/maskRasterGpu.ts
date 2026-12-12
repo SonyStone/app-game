@@ -10,16 +10,21 @@ import {
 } from './colorMaskAccumulationGpu';
 import { maskRoundingOffset } from './maskAccumulation';
 
+/** Builds reusable sampled-mask stages without allocating any per-tile scratch. */
+export function createSampledMaskPipelines(root: TgpuRoot, sample: (x: number, row: number) => number) {
+  return { coverage: createMaskCoveragePipeline(root, sample), ...createMaskBatchPipelines(root) };
+}
+
 /**
  * Bridges per-dab RGBA8 source rendering to Photoshop mask accumulation in a persistent RGBA8 texture.
  * All copies and compute dispatches use the caller's encoder. No pixel data leaves the GPU.
  * Shared scratch can serve multiple destinations in command order; batches belong to their callers.
  * directSource optionally returns byte coverage at rectangle-local x/row. It reads record data through maskParams.
- * Its GPU bindings are supplied when recording a batch.
+ * Alternatively pass the stages prepared for that sampler on the same root. Its GPU bindings are supplied when recording a batch.
  * coverageEntries sizes the shared coverage scratch of direct batches, in bytes of coverage; it is at least one
  * full rectangle. A batch whose stamps exceed it is accumulated in consecutive chunks.
  */
-export function createMaskRasterGpu(root: TgpuRoot, width: number, height: number, directSource?: (x: number, row: number) => number, coverageEntries = 0) {
+export function createMaskRasterGpu(root: TgpuRoot, width: number, height: number, directSource?: ((x: number, row: number) => number) | ReturnType<typeof createSampledMaskPipelines>, coverageEntries = 0) {
   const sourceTexture = root.createTexture({ size: [width, height], format: 'rgba8unorm' }).$usage('render');
   const entries = Math.ceil(Math.min(width, 2048) / 64) * 64 * Math.min(height, 256);
   const sourceEntries = Math.max(entries, coverageEntries);
@@ -31,10 +36,8 @@ export function createMaskRasterGpu(root: TgpuRoot, width: number, height: numbe
   const params = root.createBuffer(MaskAccumulationParams).$usage('uniform');
   const group = root.createBindGroup(maskAccumulationLayout, { params, source, destination, rounding: noise });
   const pipeline = root.createComputePipeline({ compute: paintbrushMaskKernel }).with(group);
-  const directPipeline = directSource
-    ? createMaskCoveragePipeline(root, directSource)
-    : undefined;
-  const batchPipelines = directSource ? createMaskBatchPipelines(root) : undefined;
+  const batchPipelines = typeof directSource === 'function' ? createSampledMaskPipelines(root, directSource) : directSource;
+  const directPipeline = batchPipelines?.coverage;
   // Per chunk record and rectangle row: earlier non-zero pixels and the row's rounding cursor.
   const rowInfo = directSource
     ? root.createBuffer(d.arrayOf(d.vec2u, maskChunkRecords * 256)).$usage('storage')

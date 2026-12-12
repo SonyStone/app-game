@@ -1,4 +1,4 @@
-import { createPatternRasterGpu } from '@app-game/abr-brush/patternRasterGpu';
+import { createPatternRasterGpu, createPatternRasterPipeline } from '@app-game/abr-brush/patternRasterGpu';
 import { createSampledTipTilePlanner } from '@app-game/abr-brush/sampledTipRaster';
 import { createTipPyramid } from '@app-game/abr-brush/tipPyramid';
 import { createTipRasterGpu } from '@app-game/abr-brush/tipRasterGpu';
@@ -12,11 +12,14 @@ import { abrBrushBudget, mipmappedBytes } from './abrTextureCache';
  * CPU-only plan, which validates budgets without side effects, and an apply step that allocates.
  */
 export function createAbrPresetSources(root: TgpuRoot, budget = abrBrushBudget) {
+  let pipeline: ReturnType<typeof createPatternRasterPipeline> | undefined;
+  const patternPipeline = () => (pipeline ??= createPatternRasterPipeline(root));
   let pattern: PatternSource | undefined;
   let sampled: TipSource | undefined;
   let secondary: TipSource | undefined;
 
   return {
+    patternPipeline,
     /** Four-level pattern rasterizer; key changes whenever the source is replaced. */
     get pattern() {
       return pattern;
@@ -59,7 +62,7 @@ export function createAbrPresetSources(root: TgpuRoot, budget = abrBrushBudget) 
           pattern = {
             key: Symbol('pattern source'),
             id: resource.id,
-            gpu: createPatternRasterGpu(root, { width: resource.width, height: resource.height, data: resource.pixels })
+            gpu: createPatternRasterGpu(root, { width: resource.width, height: resource.height, data: resource.pixels }, patternPipeline())
           };
         }
 

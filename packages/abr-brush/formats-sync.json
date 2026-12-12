@@ -1,8 +1,8 @@
 {
   "note": "Synced copy of photoshop-formats; edit it there and run `pnpm sync:formats` (scripts/sync-formats.mjs).",
   "repository": "photoshop-formats",
-  "commit": "858ef59f37ca56648aed7c6541cab9c56ec250a8",
-  "tree": "d649bb87ac179214dbd11fd787a4f06f8566f215",
+  "commit": "2293846e2b15b8a2582fcde6a4b4bc5cbacd4475",
+  "tree": "7bf761c58bf7883acc60776596579804df1b7f2b",
   "files": {
     "README.md": "1b050299f25b54caac5dcea3dea006587a467c4cc88f41e8026b89c6da1ce2f1",
     "package.json": "6dbf54ffc9d386fef15dcd87070193a3b7cc188d8642995d339d1c6782b75e00",
@@ -25,7 +25,7 @@
     "src/maskAccumulation.ts": "57b49ca10d1e20f90696c10d3acc38ac77932c8a30951a541adf2fde6acde034",
     "src/maskAccumulationGpu.ts": "acaf5f2893d76c476c73a88872dad8b3a94513383a9810b6b690e9d3dc22dc9e",
     "src/maskRaster.ts": "078070136a3cc8ee26d9d168f1d3fa35e32b5e08aa8c7a61adae243daa828566",
-    "src/maskRasterGpu.ts": "b60d3d9a843cf47d3e403551db253629aaebbe7df39b734c24d79e77661caad8",
+    "src/maskRasterGpu.ts": "ac97de03ff3e9238141db3719133cba7b20e844d55218e10285cd33beb61b9a4",
     "src/maskRounding.ts": "004a09bd845ac5e6d560d1b18fc32f4cc8bfe18475902d0a55b5dc3fc683a193",
     "src/mixer.test.ts": "7bd9d616baaf0e4447a834473ee03cd07219d2d9bcb3a17b01de012a0682f601",
     "src/mixer.ts": "adafcc7c3a27df75a824e92d35603255ec26b65728cbabba3e0bae432229294e",
@@ -34,7 +34,7 @@
     "src/paintDistance.ts": "389eed009b3fe521e806a14820e004c3acb05e13f241ebe5e86d2059fb556915",
     "src/patternPyramid.ts": "08cf480c8d2426de0e6239953c32427000574517b5b116b50ca90338ed9c0a6e",
     "src/patternRaster.ts": "5b820cb8419f9e413de715af4ffbc2fe16d16dd495422def57fc90d29fc09513",
-    "src/patternRasterGpu.ts": "e83eb5b397c949c9dff8630b9dbfe59a5ca1bf3cab1c85902197b846ebe0ab3e",
+    "src/patternRasterGpu.ts": "de2b21eb9c66e264ff758f48ba4a405792562bb8e62c3fb3d6c328c2047c56f7",
     "src/patternSampling.ts": "17b03c991755a0524d4070a452d6fb6f2c4290c4aa98ad498f3fd548d338cb1c",
     "src/patternSamplingGpu.ts": "72dc8a0a87ef2e580e5f46775e0266c90698149414925391f16f0f019e14cf4b",
     "src/pencil.ts": "d24b3cfa5dfc9a038862389aad4cf6d3adff72443552dde8baed570de92e5c1f",
