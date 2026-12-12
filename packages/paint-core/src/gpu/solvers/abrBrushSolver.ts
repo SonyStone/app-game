@@ -85,6 +85,8 @@ export function createAbrBrushSolver(root: TgpuRoot, host: BrushSolverHost) {
     const transient =
       !!(settings.smudge || settings.filter || settings.mixer) && !(settings.values.useDualBrush && settings.dual);
     const coverage = abr.coveragePlan(transient);
+    let segment: readonly Dab[] = [];
+    let cursor = 0;
 
     return {
       transient,
@@ -104,7 +106,13 @@ export function createAbrBrushSolver(root: TgpuRoot, host: BrushSolverHost) {
       },
       async paint(dabs) {
         if (retouch.active) {
-          return retouch.paint(dabs);
+          segment = dabs;
+          cursor = 0;
+          try {
+            return await retouch.paint(dabs);
+          } finally {
+            segment = [];
+          }
         }
 
         const progress = host.onPaintProgress;
@@ -266,8 +274,14 @@ export function createAbrBrushSolver(root: TgpuRoot, host: BrushSolverHost) {
       batch?: BrushCommands
     ) {
       smudgeDeposits ??= createSmudgeDepositBatch(root, abr);
+      // Retouch deposits in order but can skip the initial pickup and use other paths for smaller dabs.
+      const index = segment.indexOf(dab, cursor);
+      cursor = index + 1;
+      const next = index >= 0 ? segment[cursor] : undefined;
+      const upcoming = next && !next.abr?.secondary ? () => dabTiles(next) : undefined;
+
       for (const chunk of planSmudgeDeposits(dab, keys, capacity)) {
-        const tiles = await host.acquireDepositTiles(layer, chunk.tiles, commands);
+        const tiles = await host.acquireDepositTiles(layer, chunk.tiles, commands, upcoming);
 
         for (const { key } of chunk.tiles) {
           host.touch(layer, key);

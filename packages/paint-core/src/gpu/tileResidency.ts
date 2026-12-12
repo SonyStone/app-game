@@ -116,7 +116,12 @@ export function createTileResidency(
     /** Reserve the entire deposit before loading its first tile. A transient stroke only needs one
      * output texture per victim, so several evictions can share one mapping of the existing staging buffer.
      */
-    async ensureDeposit(layer: Layer, destinations: readonly { key: string }[], batch: ReturnType<typeof commandBatch>) {
+    async ensureDeposit(
+      layer: Layer,
+      destinations: readonly { key: string }[],
+      batch: ReturnType<typeof commandBatch>,
+      upcoming?: () => readonly string[]
+    ) {
       if (destinations.length > residentLimit) {
         throw new RangeError('A deposit cannot exceed the resident tile limit.');
       }
@@ -131,9 +136,12 @@ export function createTileResidency(
           }
         }
 
+        const reuse = upcoming && cache.size + missing > residentLimit
+          ? new Set(upcoming().map((key) => tileId(layer.id, key)))
+          : undefined;
         const limit = stroke.current?.solver.transient ? readbackBatch : evictionSize;
         while (cache.size + missing > residentLimit) {
-          await evict(batch, pinned, Math.min(limit, cache.size + missing - residentLimit));
+          await evict(batch, pinned, Math.min(limit, cache.size + missing - residentLimit), reuse);
         }
       }
 
@@ -326,12 +334,13 @@ export function createTileResidency(
   async function evict(
     batch: ReturnType<typeof commandBatch> | undefined,
     pinned: ReadonlySet<string> | undefined,
-    count = evictionSize
+    count = evictionSize,
+    reuse?: ReadonlySet<string>
   ) {
     // Submit every command referencing victims before readback or recycling their resources.
     batch?.flush();
     // Amortize readback synchronization over a small LRU batch as the stroke grows.
-    const victims = evictionVictims(cache, count, pinned);
+    const victims = evictionVictims(cache, count, pinned, reuse);
     // A tile loaded only for pickup still matches its saved snapshot. Reading it
     // back again makes large smudge footprints thrash the CPU/GPU boundary.
     const active = victims.filter(([id, tile]) => stroke.tiles.has(id) && tile.strokeDirty);
