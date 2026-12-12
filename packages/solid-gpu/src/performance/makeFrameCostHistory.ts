@@ -57,6 +57,8 @@ export type FrameCostSample = {
   gpuMs?: number;
   /** Age of the oldest new input when the completed frame reached its caller. */
   oldestInputAgeMs?: number;
+  /** Age of the newest fully processed input when its first completed frame reached the caller. */
+  processedInputAgeMs?: number;
   /** Milliseconds since the previous frame when the loop ran without pausing in between. */
   intervalMs?: number;
 };
