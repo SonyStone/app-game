@@ -32,6 +32,7 @@ export function createBrushSolverHost(deps: {
   return {
     paint: raster.paint,
     acquireTile: (layer, key, commands) => residency.ensure(layer, key, commands),
+    acquireDepositTiles: (layer, destinations, commands) => residency.ensureDeposit(layer, destinations, commands),
     touch: raster.touch,
     changed: raster.changed,
     allowsTile: deps.allowsTile,

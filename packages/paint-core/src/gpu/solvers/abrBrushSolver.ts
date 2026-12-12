@@ -21,7 +21,6 @@ import {
   replacePixels,
   STAMP_CAPACITY,
   tileCoordinates,
-  type PaintTile,
   type StrokeScratch
 } from '../tileTextures';
 
@@ -268,10 +267,7 @@ export function createAbrBrushSolver(root: TgpuRoot, host: BrushSolverHost) {
     ) {
       smudgeDeposits ??= createSmudgeDepositBatch(root, abr);
       for (const chunk of planSmudgeDeposits(dab, keys, capacity)) {
-        const tiles: PaintTile[] = [];
-        for (const { key } of chunk.tiles) {
-          tiles.push(await host.acquireTile(layer, key, commands));
-        }
+        const tiles = await host.acquireDepositTiles(layer, chunk.tiles, commands);
 
         for (const { key } of chunk.tiles) {
           host.touch(layer, key);

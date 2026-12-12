@@ -1,0 +1,63 @@
+import { commandBatch } from '@app-game/paint-gpu/commandBatch';
+import type { TgpuRoot } from 'typegpu';
+import { expect, it, vi } from 'vitest';
+import { createDocument } from '../document';
+import { createStrokeData } from './strokeState';
+import { createTileResidency } from './tileResidency';
+import { tileId } from './tileTextures';
+
+const capture = vi.hoisted(() => vi.fn(async (textures: number[]) => ({
+  ready: Promise.resolve({ ok: true, value: textures.map(id => Uint8Array.of(id)) })
+})));
+
+vi.mock('./readbackQueue', () => ({ createReadbackQueue: () => ({ capture }) }));
+vi.mock('./tileTextures', async original => ({
+  ...(await original<typeof import('./tileTextures')>()),
+  createTile: (_root: unknown, pixels: Uint8Array) => ({ texture: pixels[0], strokeDirty: false }),
+  replacePixels: vi.fn()
+}));
+
+it('retains later hits and groups transient snapshots within the staging limit', async () => {
+  const { layer, stroke, cache, commands } = await fullCache();
+  const first = cache.get(tileId(layer.id, '0,0'));
+  const last = cache.get(tileId(layer.id, '7,0'));
+  // Six misses in an eight-tile cache with four staging slots. The oldest tile is needed last.
+  const destinations = [8, 9, 10, 11, 12, 13, 7, 0].map(x => ({ key: `${x},0` }));
+  const tiles = await cache.ensureDeposit(layer, destinations, commands);
+  await cache.awaitSnapshots([...stroke.tiles.values()].map(snapshot => snapshot.pending));
+
+  expect(tiles[6]).toBe(last);
+  expect(tiles[7]).toBe(first);
+  expect(new Set(tiles).size).toBe(8);
+  expect(capture.mock.calls.map(([textures]) => textures)).toEqual([[1, 2, 3, 4], [5, 6]]);
+  for (let x = 1; x <= 6; x++) {
+    expect(stroke.tiles.get(tileId(layer.id, `${x},0`))?.output).toEqual(Uint8Array.of(x));
+  }
+});
+
+it('rejects an oversized deposit before recycling any destination', async () => {
+  const { layer, cache, commands } = await fullCache();
+  const destinations = Array.from({ length: 9 }, (_, x) => ({ key: `${x + 8},0` }));
+  await expect(cache.ensureDeposit(layer, destinations, commands)).rejects.toThrow(RangeError);
+  expect(capture).not.toHaveBeenCalled();
+});
+
+async function fullCache() {
+  capture.mockClear();
+  const layer = createDocument().active;
+  const stroke = createStrokeData();
+  stroke.current = { layer, solver: { transient: true } as NonNullable<typeof stroke.current>['solver'] };
+  const root = { device: {}, unwrap: (texture: unknown) => texture } as unknown as TgpuRoot;
+  const cache = createTileResidency(root, {} as ReturnType<TgpuRoot['createSampler']>, stroke, { cacheTiles: 8 });
+  cache.configure(true);
+  const commands = commandBatch(root.device);
+  for (let x = 0; x < 8; x++) {
+    const key = `${x},0`;
+    layer.tiles.set(key, Uint8Array.of(x));
+    const tile = await cache.ensure(layer, key);
+    tile.strokeDirty = true;
+    stroke.tiles.set(tileId(layer.id, key), { before: layer.tiles.get(key) });
+  }
+
+  return { layer, cache, stroke, commands };
+}
