@@ -16,8 +16,10 @@ import { changeSelection } from './selectionService';
 import { beginImport, endImport, liveTiles, stage } from './storageService';
 import { requireStore, type RuntimeState } from './runtimeState';
 
+type DownloadRuntime = Pick<RuntimeState, 'document' | 'post' | 'save' | 'transactions' | 'view'>;
+
 /** Exports the committed drawing in Paint's portable format after settling the current interaction. */
-export async function download(runtime: RuntimeState, command: Command<'download'>) {
+export async function download(runtime: DownloadRuntime, command: Command<'download'>) {
   const { post, transactions } = runtime;
   await transactions.interrupt('download');
   post({
@@ -28,8 +30,10 @@ export async function download(runtime: RuntimeState, command: Command<'download
   });
 }
 
+type ExportRuntime = Pick<RuntimeState, 'document' | 'drawInline' | 'edit' | 'emit' | 'frame' | 'post' | 'transactions' | 'view'>;
+
 /** Exports a document rectangle or an exact primary frame with transient previews hidden. */
-export async function png(runtime: RuntimeState, command: Command<'png'>) {
+export async function png(runtime: ExportRuntime, command: Command<'png'>) {
   const { document, post, transactions } = runtime;
   if (!runtime.view.primaryAttached) {
     throw new Error('Attach a primary canvas before exporting the view.');
@@ -58,7 +62,7 @@ export async function png(runtime: RuntimeState, command: Command<'png'>) {
 }
 
 /** Exports the committed document and its PSD identity after settling the current interaction. */
-export async function psd(runtime: RuntimeState, command: Command<'psd'>) {
+export async function psd(runtime: Pick<RuntimeState, 'document' | 'post' | 'save' | 'transactions'>, command: Command<'psd'>) {
   const { document, post, transactions } = runtime;
   await transactions.interrupt('psd');
   const name = command.name ?? 'drawing.psd';
@@ -125,8 +129,16 @@ export async function psd(runtime: RuntimeState, command: Command<'psd'>) {
   });
 }
 
+type ReplaceRuntime = Pick<
+  RuntimeState,
+  | 'document' | 'edit' | 'emit' | 'frame' | 'modules' | 'post' | 'selection' | 'transactions'
+  | 'view'
+>;
+
+type ImportRuntime = ReplaceRuntime & Pick<RuntimeState, 'allocateId' | 'clock' | 'enqueue' | 'save'>;
+
 /** Stages an imported drawing and replies with its settlement when the command carries a request ID. */
-export async function open(runtime: RuntimeState, command: Command<'import'>, throwFailure = false) {
+export async function open(runtime: ImportRuntime, command: Command<'import'>, throwFailure = false) {
   const { post, transactions } = runtime;
   const result = await attempt(() => transactions.run('import', (op) => importDrawing(runtime, command, op), command.requestId));
   if (command.requestId !== undefined) {
@@ -142,7 +154,7 @@ export async function open(runtime: RuntimeState, command: Command<'import'>, th
 }
 
 /** Opens a portable drawing using the normal import pipeline. */
-export async function importDrawing(runtime: RuntimeState, command: Command<'import'>, op: EditTransaction) {
+export async function importDrawing(runtime: ImportRuntime, command: Command<'import'>, op: EditTransaction) {
   const { allocateId } = runtime;
   beginImport(runtime);
   try {
@@ -162,7 +174,7 @@ export async function importDrawing(runtime: RuntimeState, command: Command<'imp
 }
 
 /** Opens, links or unlinks a folder within the command's document and storage fences. */
-export async function folder(runtime: RuntimeState, command: Command<'folder'>, requestId?: string) {
+export async function folder(runtime: ImportRuntime & Pick<RuntimeState, 'middleware'>, command: Command<'folder'>, requestId?: string) {
   const { transactions } = runtime;
   if (command.action === 'open') {
     await transactions.run('import', async (op) => {
@@ -194,7 +206,7 @@ export async function folder(runtime: RuntimeState, command: Command<'folder'>, 
   return updated;
 }
 
-function requireFolder(runtime: RuntimeState) {
+function requireFolder(runtime: Pick<RuntimeState, 'save'>) {
   const folder = requireStore(runtime).folder;
   if (!folder) {
     throw new Error('This storage cannot keep drawings in folders.');
@@ -203,7 +215,7 @@ function requireFolder(runtime: RuntimeState) {
 }
 
 /** Installs a fully staged drawing and publishes its commit before preparing renderer-derived data. */
-async function replaceDrawing(runtime: RuntimeState, next: ReturnType<typeof restoreDocument>, op: EditTransaction) {
+async function replaceDrawing(runtime: ReplaceRuntime, next: ReturnType<typeof restoreDocument>, op: EditTransaction) {
   const { document, emit, frame, post, transactions, view } = runtime;
   await transactions.interrupt('replace-drawing');
   changeSelection(runtime, emptySelection);

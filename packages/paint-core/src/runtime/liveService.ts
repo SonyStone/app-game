@@ -6,7 +6,7 @@ import { publishCommit } from './drawingState';
 import { requireStore, type RuntimeState } from './runtimeState';
 
 /** Lists current document planes and pins the tile versions a live peer can request. */
-export async function list(runtime: RuntimeState, command: Command<'live-list'>) {
+export async function list(runtime: Pick<RuntimeState, 'document' | 'live' | 'post' | 'save'>, command: Command<'live-list'>) {
   const { document, post } = runtime;
   const liveState = runtime.live;
   const result = await attempt(async () => {
@@ -33,7 +33,7 @@ export async function list(runtime: RuntimeState, command: Command<'live-list'>)
 }
 
 /** Reads a version advertised to a live peer even after the local document has changed. */
-export async function read(runtime: RuntimeState, command: Command<'live-read'>) {
+export async function read(runtime: Pick<RuntimeState, 'live' | 'post' | 'save'>, command: Command<'live-read'>) {
   const { post } = runtime;
   const liveState = runtime.live;
   const result = await attempt(() => readLiveTiles(liveState.liveVersions, command.versions, requireStore(runtime).read));
@@ -45,7 +45,7 @@ export async function read(runtime: RuntimeState, command: Command<'live-read'>)
 }
 
 /** Installs a live update and settles it as a document commit before preparing the overview. */
-export function apply(runtime: RuntimeState, command: Command<'live-apply'>) {
+export function apply(runtime: Pick<RuntimeState, 'document' | 'emit' | 'frame' | 'transactions'>, command: Command<'live-apply'>) {
   const { document, transactions } = runtime;
   return transactions.run('live', async (op) => {
     await transactions.interrupt('live-apply');

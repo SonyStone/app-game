@@ -8,7 +8,7 @@ export function publishCommit({ emit }: Pick<RuntimeState, 'emit'>, captured = f
 }
 
 /** Restores hierarchical document state from a loaded drawing. */
-export function replaceDocument({ document, modules }: RuntimeState, next: ReturnType<typeof restoreDocument>) {
+export function replaceDocument({ document, modules }: Pick<RuntimeState, 'document' | 'modules'>, next: ReturnType<typeof restoreDocument>) {
   document.replace(next.nodes, next.activeId, next.linearBlending, next.psdIdentity, next.maskTarget,
     restoreFeatureData(modules.features, next.features));
 }
@@ -25,6 +25,6 @@ export function snapshot({ document, view }: {
 }
 
 /** Projects the registered document feature values into a state event. */
-export function reportedFeatures({ document, modules }: RuntimeState) {
+export function reportedFeatures({ document, modules }: Pick<RuntimeState, 'document' | 'modules'>) {
   return Object.fromEntries(modules.features.map(({ id }) => [id, document.features[id]]));
 }
