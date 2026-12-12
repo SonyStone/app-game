@@ -26,6 +26,7 @@ export function createPerformanceMonitor(options: {
   /** Notifies `samples` readers; the history mutates its array in place. */
   const [changed, notifyChanged] = createSignal<void>(undefined, { equals: false });
   const [idle, setIdle] = createSignal(true);
+  let pendingInput: number | undefined;
   let clearSettle: (() => void) | undefined;
 
   createEffect(options.enabled, (enabled) => {
@@ -65,7 +66,7 @@ export function createPerformanceMonitor(options: {
   };
 
   /** Records an engine frame event; ignored while disabled, such as a late event after disabling. */
-  function record(frame: Pick<FrameEvent, 'renderMs' | 'queueWaitMs' | 'oldestInputTime'>) {
+  function record(frame: Pick<FrameEvent, 'renderMs' | 'queueWaitMs' | 'oldestInputTime' | 'processedInputTime'>) {
     if (!untrack(options.enabled)) {
       return;
     }
@@ -75,9 +76,19 @@ export function createPerformanceMonitor(options: {
     const gap = timestamp - (history.samples.at(-1)?.timestamp ?? -Infinity);
     const sample = history.record({ timestamp, delta: gap > 0 && gap <= continuityMs ? gap : 0 }, frame.renderMs);
 
-    if (frame.oldestInputTime !== undefined) {
+    if (frame.oldestInputTime !== undefined && frame.oldestInputTime <= arrival) {
+      pendingInput ??= frame.oldestInputTime;
       sample.oldestInputAgeMs = arrival - frame.oldestInputTime;
     }
+
+    // A progress frame can arrive halfway through a sample packet. Wait for its processed timestamp
+    // to catch up, then ignore redraws carrying the same timestamp without fresh input.
+    const processed = frame.processedInputTime;
+    if (pendingInput !== undefined && processed !== undefined && processed >= pendingInput && processed <= arrival) {
+      sample.processedInputAgeMs = arrival - processed;
+      pendingInput = frame.oldestInputTime !== undefined && frame.oldestInputTime > processed ? frame.oldestInputTime : undefined;
+    }
+
     sample.gpuMs = frame.queueWaitMs;
     setIdle(false);
     notifyChanged();
@@ -89,6 +100,7 @@ export function createPerformanceMonitor(options: {
   function reset() {
     clearSettle?.();
     clearSettle = undefined;
+    pendingInput = undefined;
     history.reset();
     setIdle(true);
     notifyChanged();

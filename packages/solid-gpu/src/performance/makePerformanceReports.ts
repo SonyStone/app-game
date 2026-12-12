@@ -80,6 +80,10 @@ export type MonitorReport = {
   gpuMs: Distribution | null;
   /** CPU plus GPU milliseconds per frame. */
   totalMs: Distribution | null;
+  /** Input to GPU completion notification, including transport. Excludes physical display scanout. */
+  oldestInputAgeMs: Distribution | null;
+  /** Newest fully processed sample per input-bearing frame, ignoring repeated presentations. */
+  processedInputAgeMs: Distribution | null;
   /** Frames whose total exceeded `budgetMs`. */
   overBudget: number;
   /** Per-frame records, oldest first, when requested. Unknown GPU times and intervals are omitted. */
@@ -105,6 +109,8 @@ export function describeMonitor(monitor: PerformanceMonitorSource, includeSample
     cpuMs: distribution(samples.map((sample) => sample.cpuMs)),
     gpuMs: distribution(samples.flatMap((sample) => (sample.gpuMs === undefined ? [] : [sample.gpuMs]))),
     totalMs: distribution(totals),
+    oldestInputAgeMs: distribution(samples.flatMap(sample => sample.oldestInputAgeMs ?? [])),
+    processedInputAgeMs: distribution(samples.flatMap(sample => sample.processedInputAgeMs ?? [])),
     overBudget: totals.filter((total) => total > budgetMs).length,
     ...(includeSamples ? { samples: samples.map(roundSample) } : {})
   };
@@ -121,7 +127,7 @@ export function answerPerformanceRequests(
   reports: Pick<PerformanceReports, 'report' | 'reset'>,
   channel: string
 ) {
-  const answer = ({ id, samples }: { id: string; samples: boolean }) =>
+  const answer = ({ id, samples }: ReportRequest) =>
     hot.send(`${channel}:report`, { id, report: reports.report({ samples }) });
   const reset = () => reports.reset();
 
@@ -134,10 +140,12 @@ export function answerPerformanceRequests(
   };
 }
 
+type ReportRequest = { id: string; samples: boolean };
+
 /** The part of Vite's `import.meta.hot` the responder uses. */
 export type PerformanceHot = {
-  on(event: string, listener: (payload: any) => void): void;
-  off(event: string, listener: (payload: any) => void): void;
+  on(event: string, listener: (payload: ReportRequest) => void): void;
+  off(event: string, listener: (payload: ReportRequest) => void): void;
   send(event: string, payload?: unknown): void;
 };
 
@@ -161,11 +169,12 @@ function distribution(values: readonly number[]): Distribution | null {
 }
 
 /** Copies a sample with rounded milliseconds, omitting unknown fields. */
-function roundSample({ timestamp, cpuMs, gpuMs, intervalMs, oldestInputAgeMs }: FrameCostSample): FrameCostSample {
+function roundSample({ timestamp, cpuMs, gpuMs, intervalMs, oldestInputAgeMs, processedInputAgeMs }: FrameCostSample): FrameCostSample {
   return {
     timestamp: round(timestamp),
     cpuMs: round(cpuMs),
     ...(oldestInputAgeMs === undefined ? {} : { oldestInputAgeMs: round(oldestInputAgeMs) }),
+    ...(processedInputAgeMs === undefined ? {} : { processedInputAgeMs: round(processedInputAgeMs) }),
     ...(gpuMs === undefined ? {} : { gpuMs: round(gpuMs) }),
     ...(intervalMs === undefined ? {} : { intervalMs: round(intervalMs) })
   };
