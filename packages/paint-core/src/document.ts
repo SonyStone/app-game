@@ -205,11 +205,15 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID(), 
   const activeLayer = () => shownNow().find((layer) => layer.id === active);
   /** The topmost raster layer, which becomes active when the active node goes. */
   const topLayer = () => rasters(nodes).at(-1)!.id;
-  const pixelBytes = () =>
-    [...planes(nodes).values()].reduce(
-      (n, tiles) => n + [...tiles.values()].reduce((sum, p) => sum + p.byteLength, 0),
-      0
-    );
+  const pixelBytes = (source = nodes) => {
+    let total = 0;
+    for (const tiles of planes(source).values()) {
+      for (const tile of tiles.values()) {
+        total += tile.byteLength;
+      }
+    }
+    return total;
+  };
   const tileCount = () => [...planes(nodes).values()].reduce((n, tiles) => n + tiles.size, 0);
   /** The paint target; see `activeTarget`. */
   const target = (): ActiveTarget => {
@@ -433,14 +437,18 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID(), 
               : tile.after
         };
       });
-      const bytes =
-        pixelBytes() + tiles.reduce((n, tile) => n + (tile.after?.byteLength ?? 0) - (tile.before?.byteLength ?? 0), 0);
+      // Paged documents only limit tile count. A single stroke must not scan every stored version.
       const count =
         tileCount() + tiles.reduce((n, tile) => n + Number(Boolean(tile.after)) - Number(Boolean(tile.before)), 0);
-      if ((!paged && bytes > MAX_DOCUMENT_BYTES) || count > MAX_DOCUMENT_TILES)
+      const exceedsBytes = !paged &&
+        pixelBytes() + tiles.reduce((n, tile) => n + (tile.after?.byteLength ?? 0) - (tile.before?.byteLength ?? 0), 0) >
+          MAX_DOCUMENT_BYTES;
+      if (count > MAX_DOCUMENT_TILES || exceedsBytes) {
         throw new Error(
           'The drawing reached its storage budget. The last stroke was not added. Save your drawing before freeing space.'
         );
+      }
+
       const entry: Omit<HistoryEntry, 'id'> = {
         before: info(),
         after: info(),
@@ -513,15 +521,13 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID(), 
           checkCapacity(nodes, rasters(copied).length, folders(copied).length);
           const copiedPlanes = [...planes(copied).values()];
           const copiedTiles = copiedPlanes.reduce((n, tiles) => n + tiles.size, 0);
-          const copiedBytes = copiedPlanes.reduce(
-            (n, tiles) => n + [...tiles.values()].reduce((sum, p) => sum + p.byteLength, 0),
-            0
-          );
           if (
-            (!paged && pixelBytes() + copiedBytes > MAX_DOCUMENT_BYTES) ||
-            tileCount() + copiedTiles > MAX_DOCUMENT_TILES
-          )
+            tileCount() + copiedTiles > MAX_DOCUMENT_TILES ||
+            (!paged && pixelBytes() + pixelBytes(copied) > MAX_DOCUMENT_BYTES)
+          ) {
             throw new Error('The drawing reached its storage budget. The layer was not duplicated.');
+          }
+
           const fresh = new Map(ids.map((id) => [id, allocateId()]));
           // Tile versions are immutable, so the copies share them until either layer is painted.
           const copies = copied.map((source): DocumentNode => {

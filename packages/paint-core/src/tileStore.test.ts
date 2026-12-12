@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import { defaultCamera } from './camera';
 import { createDocument } from './document';
 import { restoreDocument, snapshotDocument, type EngineHandoff } from './storage';
-import { unpackTile, type TileData } from './tilePixels';
+import { packTile, TILE_BYTES, unpackTile, type TileData } from './tilePixels';
 import { createTileStore } from './tileStore';
 
 it('keeps tiles captured while collection waits behind earlier saves', async () => {
@@ -34,6 +34,53 @@ it('removes tiles that no live reference or checkpoint uses', async () => {
   expect(unpackTile(await store.read(tile)).every((byte) => byte === 0)).toBe(true);
   expect(store.stats().missingTiles).toBe(1);
   await store.close();
+});
+
+it('collects evicted history over repeated checkpoints while preserving undo and the saved drawing', async () => {
+  const name = 'checkpoint-endurance';
+  const store = await createTileStore(name, 0);
+  const document = createDocument({ paged: true });
+  const key = '0,0';
+  const current = () => document.active.tiles.get(key);
+  try {
+    for (let version = 1; version <= 500; version++) {
+      const pixels = new Uint8Array(TILE_BYTES);
+      new DataView(pixels.buffer).setUint16(0, version);
+      pixels[3] = 255;
+      const after = store.capture(packTile(pixels));
+      document.commit([{ layerId: document.active.id, key, before: current(), after }]);
+      if (version % 50 !== 0) {
+        continue;
+      }
+
+      await store.save(snapshotDocument(document.nodes, document.active.id, defaultCamera()));
+      await store.collect(() => document.snapshots());
+      expect(store.stats()).toMatchObject({ ramBytes: 0, dirtyBytes: 0, pendingLoads: 0, missingTiles: 0 });
+      expect((await getRecords(name, 'tiles')).size).toBe(Math.min(version, 101));
+    }
+
+    for (let step = 0; step < 100; step++) {
+      document.undo();
+    }
+    expect(document.undo()).toBeUndefined();
+    expect(readVersion(await store.read(current()!))).toBe(400);
+  } finally {
+    await store.close();
+  }
+
+  const reopened = await createTileStore(name, 0);
+  try {
+    const saved = await reopened.load();
+    const tile = saved!.layers[0]!.tiles.get(key)!;
+    expect(readVersion(await reopened.read(tile))).toBe(500);
+  } finally {
+    await reopened.close();
+  }
+
+  function readVersion(tile: Uint8Array) {
+    const pixels = unpackTile(tile);
+    return new DataView(pixels.buffer, pixels.byteOffset).getUint16(0);
+  }
 });
 
 it('persists navigation in the view record without rewriting the checkpoint or staged tiles', async () => {
