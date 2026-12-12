@@ -33,6 +33,77 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it.each([undefined, 21])('refuses invalid operation parameters without losing generation %s', async (generation) => {
+  const session = await start({ generation });
+  const { document, events, send, waitFor } = session;
+  const opacity = (value: number) => ({
+    id: 'layer.setOpacity', params: { id: document.activeId, opacity: value }
+  } as const);
+  send({ type: 'operation', requestId: 'invalid', operation: opacity(-1) });
+  send({ type: 'operation', requestId: 'valid', operation: opacity(0.5) });
+  await waitFor(() => events.some((event) => event.type === 'operated' && event.requestId === 'valid'));
+  expect(events.filter((event) => event.type === 'operated')).toMatchObject([
+    { requestId: 'invalid', result: { value: { status: 'refused', code: 'invalid-params' } } },
+    { requestId: 'valid', result: { value: { status: 'committed' } } }
+  ]);
+  expect(document.activeNode.opacity).toBe(0.5);
+  expect(events.filter(({ type }) => type === 'error')).toEqual([]);
+  await stop(session);
+});
+
+it('reports cancellation when Undo interrupts the first stroke with no history', async () => {
+  const session = await start({ generation: 21, engine: pixelStroke() });
+  const { send, waitFor, events } = session;
+  send(beginPixelStroke());
+  send({ type: 'operation', requestId: 'undo', operation: { id: 'history.undo' } });
+  await waitFor(() => events.some((event) => event.type === 'operated'));
+  expect(events.find((event) => event.type === 'operated')).toMatchObject({
+    requestId: 'undo', result: { value: { status: 'rolled-back', canceledModal: true } }
+  });
+  expect(receiptsFrom(events)).toMatchObject([{ kind: 'stroke', status: 'rolled-back', reason: 'undo' }]);
+  await stop(session);
+});
+
+it('autosaves deleted pixels even if the renderer fails to restore the committed selection', async () => {
+  const outline = defineDocumentEdit({
+    id: 'outline', modal: 'selection-outline', parse: () => undefined,
+    async run() {
+      return { changes: [], selection: polygonSelection([{ x: 0, y: 0 }, { x: 5, y: 0 }, { x: 0, y: 5 }]) };
+    }
+  });
+  const openStorage = createMemoryStorage();
+  const session = await start({ generation: 21, engine: pixelStroke(), edits: [outline], openStorage });
+  const { send, waitFor, events, storage, renderer, document } = session;
+  send(beginPixelStroke());
+  send({ type: 'end' });
+  await waitFor(() => storage.save.mock.calls.length > 0);
+  send({ type: 'edit', edit: 'outline', command: undefined, requestId: 'outline' });
+  await waitFor(() => events.some((event) => event.type === 'edited'));
+  storage.save.mockClear();
+
+  renderer.restore.mockImplementationOnce(() => {
+    throw new Error('Restore failed after delete.');
+  });
+  send({ type: 'operation', requestId: 'delete', operation: {
+    id: 'selection.pixels', params: { action: 'delete', layerId: document.activeId, layerRevision: document.layerRevision }
+  } });
+  await waitFor(() => events.some((event) => event.type === 'error' && event.message === 'Restore failed after delete.'));
+  expect(events.find((event) => event.type === 'operated')).toMatchObject({
+    requestId: 'delete', result: { value: { status: 'committed' } }
+  });
+  await vi.advanceTimersByTimeAsync(10000);
+  expect(storage.save).toHaveBeenCalledOnce();
+
+  // Reopen before shutdown can write a final checkpoint. Only the selected pixels should be gone.
+  const reopened = await start({ openStorage });
+  const tile = reopened.document.active.tiles.get('0,0')!;
+  const pixels = unpackTile(tile instanceof Uint8Array ? tile : await reopened.storage.read(tile));
+  expect(pixels[3]).toBe(0);
+  expect(pixels[10 * 4 + 3]).toBe(255);
+  await stop(reopened);
+  await stop(session);
+});
+
 it('settles document operations against real previews, history, targets and receipts', async () => {
   const outline = defineDocumentEdit({
     id: 'outline',
