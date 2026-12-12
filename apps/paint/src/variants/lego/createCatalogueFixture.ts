@@ -64,7 +64,7 @@ export function createCatalogueFixture() {
   });
   const [coolorus, setCoolorus] = createSignal<CoolorusSettings>({ hues: 'ryb', lockLightness: false });
   const drawing = seededDocument(fourLayers);
-  const [state, setState] = createSignal(drawing.state());
+  const [state] = createSignal(drawing.state());
   const engineState = createMemo(() => ({ ...state(), canUndo: true, canRedo: false }));
   const [error, setError] = createSignal<PaintError>();
   const setColor = (next: string) => {
@@ -94,7 +94,6 @@ export function createCatalogueFixture() {
     tools,
     engine: { state: engineState, canEdit: ready },
     selection: {
-      isBusy: () => false,
       drawing: off,
       selectAll: async () => ok(undefined),
       clear: async () => ok(undefined),
@@ -155,7 +154,7 @@ export function createCatalogueFixture() {
       tools.selectPreset(id, slot);
       return ok(undefined);
     },
-    usePreset: async (_id: string) => ok(undefined),
+    usePreset: async () => ok(undefined),
     loadColor: setColor,
     setColor,
     toggleTool: () => true,
@@ -179,7 +178,7 @@ export function createCatalogueFixture() {
     },
     tools: {
       tool: tools.tool,
-      usePreset: (id) => { void context.usePreset(id); },
+      usePreset: context.usePreset,
       recentColors,
       coolorus: {
         settings: coolorus,
