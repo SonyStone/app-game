@@ -74,6 +74,25 @@ export function createDisplayCache(
       }
       entry = createEntry(root, sampler, version, level, format);
       const reduce = format === 'rgba8unorm' ? generateMipmaps : undefined;
+
+      // A constant tile has identical texels at every mip. Upload only the levels the view needs.
+      if (level > 0 && reduce && isUniformRgba(pixels)) {
+        entry.mipLevelReady = Math.min(2, 8 - level);
+        for (let mip = 0; mip <= entry.mipLevelReady; mip++) {
+          const side = TILE_SIZE >> (level + mip);
+          root.device.queue.writeTexture(
+            { texture: root.unwrap(entry.texture), mipLevel: mip },
+            pixels.subarray(0, side * side * 4) as Uint8Array<ArrayBuffer>,
+            { bytesPerRow: side * 4 },
+            [side, side]
+          );
+        }
+
+        entries.set(id, entry);
+        bytes += entry.bytes;
+        return entry;
+      }
+
       const batch = reduce && frame;
       let upload = entry.texture;
       if (level > 0) {
@@ -181,3 +200,20 @@ function texture(root: TgpuRoot, level: number, format: DisplayFormat) {
     .$usage('sampled', 'render');
 }
 const DISPLAY_BYTES = 96 * 1024 * 1024;
+
+/** Check every packed RGBA word. Unaligned and compressed sources use the regular unpack and reduction path. */
+function isUniformRgba(pixels: Uint8Array) {
+  if (pixels.byteLength !== TILE_SIZE * TILE_SIZE * 4 || pixels.byteOffset % 4 !== 0) {
+    return false;
+  }
+
+  const words = new Uint32Array(pixels.buffer, pixels.byteOffset, pixels.byteLength / 4);
+  const first = words[0];
+  for (let i = 1; i < words.length; i++) {
+    if (words[i] !== first) {
+      return false;
+    }
+  }
+
+  return true;
+}
