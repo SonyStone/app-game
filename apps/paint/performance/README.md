@@ -65,15 +65,17 @@ adb reverse tcp:3030 tcp:3030
 adb forward tcp:9224 localabstract:chrome_devtools_remote
 pnpm --filter @app-game/paint bench:brushes \
   --cdp http://127.0.0.1:9224 --device movinkpad-pro14 \
-  --baseline performance/baselines/movinkpad-pro14.json \
+  --cache-mode stress --baseline performance/baselines/movinkpad-pro14.json \
   --output /tmp/paint-performance-result.json
 ```
 
 With `--cdp`, `--device` is required and the dev server defaults to `http://localhost:3030`. The runner opens and closes its own test tab. It creates isolated documents, never reads saved artwork, and holds a screen wake lock during the run. It does not close Chrome. The benchmark module is not imported by the production app.
 
-Nine workloads cover actual 2B Pencil (9/222px) and Wet Blender (222/512px), fine/coarse LODs, and Classic/Smooth mixing. They use a fixed seed, pressure 1, opacity/flow 1, a 16-tile cache, and a 512×256 output. A single long input segment stresses progress within expensive drawing work. Each case runs four times; the first warm-up is retained in the JSON and the median of the next three is compared.
+Nine workloads cover actual 2B Pencil (9/222px) and Wet Blender (222/512px), fine/coarse LODs, and Classic/Smooth mixing. They use a fixed seed, pressure 1, opacity/flow 1, and a 512×256 output. A single long input segment stresses progress within expensive drawing work. Each case runs four times; the first warm-up is retained in the JSON and the median of the next three is compared.
 
-The gate compares configurations by the `--device` label, the WebGPU adapter (`adapter.info` vendor, architecture, device, and description), the viewport size, and `devicePixelRatio`. The browser user agent is recorded but not compared, so a Chrome update alone does not invalidate a baseline. An adapter field that the baseline does not record cannot be verified: the runner prints a warning and continues. `movinkpad-pro14.json` predates the adapter `device` field, so it produces that warning; record a replacement to verify it.
+The default `--cache-mode normal` uses the editor's cache budget and frame scheduling. The historical Wacom baseline uses `--cache-mode stress`, which forces a 16-tile cache and drains the queue on each frame. Add `--runtime-progress` to stress mode to isolate the effect of cache pressure with normal scheduling. Record separate baselines for each combination. The runner warns when an older baseline lacks smoothness metrics and still checks every metric it recorded.
+
+The gate compares configurations by cache mode, tile override, frame scheduling, the `--device` label, the WebGPU adapter (`adapter.info` vendor, architecture, device, and description), the viewport size, and `devicePixelRatio`. The browser user agent is recorded but not compared, so a Chrome update alone does not invalidate a baseline. An adapter field that the baseline does not record cannot be verified: the runner prints a warning and continues. `movinkpad-pro14.json` predates the adapter `device` field, so it produces that warning; record a replacement to verify it.
 
 The gate rejects different configurations, changed workloads, missing cases, changed output hashes, or increases beyond these tolerances:
 
@@ -81,8 +83,10 @@ The gate rejects different configurations, changed workloads, missing cases, cha
 | --- | --- |
 | Draw duration | 25% + 10 ms |
 | Finish/readback duration | 35% + 10 ms |
-| Longest progress-frame gap | 35% + 16 ms |
-| Stamp count | 10% |
+| P95 and longest progress-frame gaps, each | 35% + 16 ms |
+| Total frame wait | 50% + 32 ms |
+| Total wait for readback capacity | 50% + 16 ms |
+| Stamp count | Exact match across runs and against baseline |
 | GPU submissions | 15% + 8 |
 | Resident GPU bytes after finish | 15% + 1 MiB |
 

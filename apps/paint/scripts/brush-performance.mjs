@@ -18,8 +18,8 @@ import { compareBrushPerformance } from './compare-brush-performance.mjs';
  * useful for local A/B comparisons, not comparable with tablet baselines. With --cdp it attaches to a tablet's Chrome
  * and expects the Paint dev server at --url (default http://localhost:3030).
  *
- * --runtime-progress uses the editor's 16 ms progress interval and waits for the previous frame during a stroke.
- * By default each intermediate frame drains the queue for compatibility with historical benchmarks.
+ * Normal runs use the editor cache and frame scheduling. --cache-mode stress forces eviction at 16 tiles
+ * and drains each frame for historical comparisons. Add --runtime-progress to isolate cache pressure.
  * The result JSON is always written to --output, or to a timestamped file under the OS temporary directory.
  * --output must be outside the repository; --record may write inside it only under performance/baselines.
  */
@@ -32,8 +32,17 @@ const baselineDirectory = path.join(paintRoot, 'performance', 'baselines');
 const { values } = parseArgs({ options: {
   cdp: { type: 'string' }, url: { type: 'string' },
   device: { type: 'string' }, record: { type: 'string' }, baseline: { type: 'string' }, output: { type: 'string' },
-  verify: { type: 'boolean', default: false }, 'runtime-progress': { type: 'boolean', default: false }
+  verify: { type: 'boolean', default: false }, 'runtime-progress': { type: 'boolean' },
+  'cache-mode': { type: 'string', default: 'normal' }
 } });
+
+const cacheMode = values['cache-mode'];
+if (cacheMode !== 'normal' && cacheMode !== 'stress') {
+  throw new Error('--cache-mode must be normal or stress.');
+}
+
+const cacheTiles = cacheMode === 'stress' ? 16 : null;
+const runtimeProgress = cacheMode === 'normal' || !!values['runtime-progress'];
 
 if (values.cdp && !values.device) {
   throw new Error('--cdp requires --device NAME, for example --device movinkpad-pro14.');
@@ -55,7 +64,7 @@ const session = values.cdp
   ? await attachToTablet(values.cdp, values.url, fixture)
   : await launchHeadless(values.url, fixture);
 try {
-  const result = await measure(session, { verify: values.verify, runtimeProgress: values['runtime-progress'], headless: !values.cdp });
+  const result = await measure(session, { verify: values.verify, runtimeProgress, cacheMode, cacheTiles, headless: !values.cdp });
   result.environment.device = values.device ?? `headless-${process.platform}-${os.arch()}`;
   result.recordedAt = new Date().toISOString();
   result.commit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
@@ -94,7 +103,7 @@ process.exit(process.exitCode ?? 0);
  * serves the benchmark module; the session serves the cached Megapack in order at `fixtureUrls` instead of fetching it from
  * Adobe. The tablet run requires a screen wake lock; headless runs use it only when available.
  */
-async function measure({ page, url: baseUrl, fixtureUrls }, { verify, runtimeProgress, headless }) {
+async function measure({ page, url: baseUrl, fixtureUrls }, { verify, runtimeProgress, cacheMode, cacheTiles, headless }) {
   page.on('crash', () => console.error('The benchmark tab crashed.'));
   page.on('pageerror', error => console.error(error));
   page.on('console', message => {
@@ -106,7 +115,7 @@ async function measure({ page, url: baseUrl, fixtureUrls }, { verify, runtimePro
   await page.route(url, route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Brush performance checks</title>' }));
   await page.goto(url);
   await page.exposeFunction('reportBrushPerformance', message => console.log(message));
-  return await page.evaluate(async ({ verify, runtimeProgress, headless, fixtureUrls }) => {
+  return await page.evaluate(async ({ verify, runtimeProgress, cacheMode, cacheTiles, headless, fixtureUrls }) => {
     const adapter = await navigator.gpu?.requestAdapter();
     if (!adapter) {
       throw new Error(headless
@@ -136,12 +145,13 @@ async function measure({ page, url: baseUrl, fixtureUrls }, { verify, runtimePro
       return { schema: 1, environment: {
         userAgent: navigator.userAgent, dpr: devicePixelRatio, width: innerWidth, height: innerHeight,
         gpu: { vendor, architecture, device, description },
+        cacheMode, cacheTiles,
         progressMode: runtimeProgress ? 'runtime' : 'serial'
-      }, cases: await measureBrushPerformance(message => window.reportBrushPerformance(message), new Blob(parts), runtimeProgress) };
+      }, cases: await measureBrushPerformance(message => window.reportBrushPerformance(message), new Blob(parts), runtimeProgress, cacheTiles ?? undefined) };
     } finally {
       await lock?.release();
     }
-  }, { verify, runtimeProgress, headless, fixtureUrls });
+  }, { verify, runtimeProgress, cacheMode, cacheTiles, headless, fixtureUrls });
 }
 
 /**

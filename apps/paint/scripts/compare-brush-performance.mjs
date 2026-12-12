@@ -1,7 +1,7 @@
 /**
  * Compare a benchmark result with a baseline recorded on the same configuration.
  *
- * The configuration is the device label, the WebGPU adapter (`adapter.info` vendor, architecture, device,
+ * The configuration includes the cache and scheduling modes, the device label, the WebGPU adapter (`adapter.info` vendor, architecture, device,
  * description), the viewport, and `devicePixelRatio`. The browser user agent is recorded but not compared, so a
  * Chrome update does not invalidate a baseline; a different GPU or display configuration does. Adapter fields the
  * baseline does not record (older baselines lack `gpu.device`) cannot be verified and produce warnings instead of
@@ -20,7 +20,7 @@ export function compareBrushPerformance(baseline, actual) {
     return {
       failures: [
         ...configuration,
-        'Use the matching configuration; do not compare timings across devices, GPUs, or viewports.'
+        'Use matching device, GPU, viewport, cache and scheduling settings.'
       ],
       warnings
     };
@@ -33,7 +33,9 @@ export function compareBrushPerformance(baseline, actual) {
     };
   }
 
+  const legacy = baseline.environment?.cacheMode === undefined;
   const failures = [];
+  const skipped = new Set();
   for (const [index, previous] of baseline.cases.entries()) {
     const current = actual.cases[index];
     for (const field of ['preset', 'size', 'distance', 'lod', 'mixing']) {
@@ -43,16 +45,30 @@ export function compareBrushPerformance(baseline, actual) {
     }
 
     for (const [field, factor, slack] of tolerances) {
-      if (!Number.isFinite(current[field]) || !Number.isFinite(previous[field]) || current[field] < 0 ||
+      if (legacy && previous[field] === undefined && smoothnessMetrics.has(field)) {
+        skipped.add(field);
+        continue;
+      }
+
+      if (previous[field] < 0 || !Number.isFinite(current[field]) || !Number.isFinite(previous[field]) || current[field] < 0 ||
           current[field] > previous[field] * factor + slack) {
         failures.push(`${current.id}: ${field} regressed (${previous[field]} → ${current[field]}).`);
       }
     }
 
-    if (!current.stamps || current.pixelHash !== previous.pixelHash) {
-      failures.push(`${current.id}: output changed or no stamps were produced. Visual review required.`);
+    if (!Number.isSafeInteger(current.stamps) || current.stamps <= 0 || current.stamps !== previous.stamps) {
+      failures.push(`${current.id}: stamps changed (${previous.stamps} → ${current.stamps}).`);
+    }
+
+    if (!Number.isInteger(current.pixelHash) || current.pixelHash !== previous.pixelHash) {
+      failures.push(`${current.id}: output hash missing or changed. Visual review required.`);
     }
   }
+
+  if (skipped.size) {
+    warnings.push(`Legacy baseline lacks ${[...skipped].join(', ')} for some cases. Those comparisons were skipped.`);
+  }
+
   return { failures, warnings };
 }
 
@@ -64,7 +80,12 @@ function compareConfiguration(baseline, actual, warnings) {
     failures.push('Configuration progressMode differs. Use the same frame scheduling mode for both runs.');
   }
 
-  for (const field of ['device', 'width', 'height', 'dpr']) {
+  // The original runner always forced a 16-tile cache.
+  if (baseline.cacheMode === undefined && baseline.cacheTiles === undefined) {
+    baseline = { ...baseline, cacheMode: 'stress', cacheTiles: 16 };
+  }
+
+  for (const field of ['cacheMode', 'cacheTiles', 'device', 'width', 'height', 'dpr']) {
     if (baseline[field] !== actual[field]) {
       failures.push(`Configuration ${field} differs (${baseline[field]} → ${actual[field]}).`);
     }
@@ -85,8 +106,11 @@ function compareConfiguration(baseline, actual, warnings) {
 /** `GPUAdapterInfo` fields that identify the GPU configuration. */
 const adapterFields = ['vendor', 'architecture', 'device', 'description'];
 
+const smoothnessMetrics = new Set(['p95FrameGapMs', 'frameWaitMs', 'capacityWaitMs']);
+
 /** Metric, allowed ratio over the baseline, and absolute slack in the metric's unit. */
 const tolerances = [
   ['drawMs', 1.25, 10], ['finishMs', 1.35, 10], ['maxFrameGapMs', 1.35, 16],
-  ['stamps', 1.1, 0], ['submissions', 1.15, 8], ['gpuBytes', 1.15, 1048576]
+  ['p95FrameGapMs', 1.35, 16], ['frameWaitMs', 1.5, 32], ['capacityWaitMs', 1.5, 16],
+  ['submissions', 1.15, 8], ['gpuBytes', 1.15, 1048576]
 ];
