@@ -132,8 +132,14 @@ export type BrushSolverHost = {
   /**
    * Acquires a direct deposit's destinations in input order. All members stay resident during acquisition,
    * including later hits that would otherwise be recycled to satisfy an earlier miss.
+   * Under pressure, `upcoming` may supply same-layer keys to retain preferentially for the next pickup.
    */
-  acquireDepositTiles(layer: Layer, destinations: readonly { key: string }[], commands: BrushCommands): Promise<PaintTile[]>;
+  acquireDepositTiles(
+    layer: Layer,
+    destinations: readonly { key: string }[],
+    commands: BrushCommands,
+    upcoming?: () => readonly string[]
+  ): Promise<PaintTile[]>;
   /** Records a tile's pre-stroke pixels for undo before a direct deposit. True on its first write in this stroke. */
   touch: StrokeRaster['touch'];
   /** Reports a direct deposit into `tile`, invalidating its mips, cached display pixels and views. */
