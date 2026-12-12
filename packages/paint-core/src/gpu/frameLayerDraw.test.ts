@@ -11,8 +11,8 @@ it('presents resident ink without promoting tiles in viewport order or waiting f
     tiles: new Map([['ink/0,0', {}], ['ink/1,0', {}]]),
     tail: new Map()
   };
-  const pipeline = { with: vi.fn().mockReturnThis(), draw: vi.fn() };
-  const pass = { setScissorRect: vi.fn(), end: vi.fn() };
+  const pipeline = {};
+  const pass = { setPipeline: vi.fn(), setBindGroup: vi.fn(), draw: vi.fn(), setScissorRect: vi.fn(), end: vi.fn() };
   const tile = () => ({ camera: { write: vi.fn() }, viewGroup: {} });
   const first = tile();
   const second = tile();
@@ -21,7 +21,7 @@ it('presents resident ink without promoting tiles in viewport order or waiting f
   const stats = { sourceTileDraws: 0, previewTileDraws: 0 };
   type Inputs = Parameters<typeof createFrameLayerDraw>;
   const sources = createFrameLayerDraw(
-    { createRenderPipeline: () => pipeline } as unknown as Inputs[0],
+    { createRenderPipeline: () => pipeline, unwrap: (value: unknown) => value } as unknown as Inputs[0],
     { stroke, residency, floating: { layerId: () => undefined }, smoothPixels: () => smooth } as unknown as Inputs[1],
     {},
     stats
@@ -37,7 +37,9 @@ it('presents resident ink without promoting tiles in viewport order or waiting f
 
   expect(await frame().drawLayer(layer)).toBe(true);
   expect(stats.previewTileDraws).toBe(2);
-  expect(pipeline.draw).toHaveBeenCalledTimes(2);
+  expect(pass.setPipeline).toHaveBeenCalledExactlyOnceWith(pipeline);
+  expect(pass.setBindGroup.mock.calls).toEqual([[0, first.viewGroup], [0, second.viewGroup]]);
+  expect(pass.draw).toHaveBeenCalledTimes(2);
   expect(residency.ensure).not.toHaveBeenCalled();
   expect(residency.awaitSnapshots).not.toHaveBeenCalled();
 
