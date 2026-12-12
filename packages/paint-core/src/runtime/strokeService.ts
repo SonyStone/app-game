@@ -1,3 +1,4 @@
+import { createStrokeFrameBudget } from './strokeFrameBudget';
 import { attempt } from '../asyncResult';
 import type { Brush } from '../brush';
 import { brushStrokeRenderer } from '../composition/brushStrokeRenderer';
@@ -121,6 +122,7 @@ async function startStroke(runtime: StrokeRuntime, command: Command<'begin'>, op
   engine, initialProcessor, decorated, (clip) => renderer.clipStroke(clip),
   resources.open());
   strokeState.strokeContact = contact;
+  strokeState.frameBudget = createStrokeFrameBudget();
   strokeState.strokeSession = session;
   strokeState.strokeReplaced = false;
   activateStroke(runtime, op);
@@ -404,7 +406,8 @@ function wantsProgress(runtime: Pick<RuntimeState, 'clock' | 'frame' | 'middlewa
   const { clock } = runtime;
   const strokeState = runtime.stroke;
   const hooks = runtime.middleware?.stroke;
-  const due = clock.now() - Math.max(strokeState.progressSince, runtime.frame.presentedAt) >= progressFrameInterval;
+  const elapsed = clock.now() - Math.max(strokeState.progressSince, runtime.frame.presentedAt);
+  const due = strokeState.frameBudget?.due(elapsed) ?? false;
   return hooks?.drawProgress?.(due) ?? due;
 }
 
@@ -477,6 +480,3 @@ async function replaceStroke(runtime: ReplaceRuntime, contact: NonNullable<Strok
     strokeState.replacing = false;
   }
 }
-
-/** At most 60 intermediate redraws per second; first contact and packet completion still present immediately. */
-const progressFrameInterval = 16;

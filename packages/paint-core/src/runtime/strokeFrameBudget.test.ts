@@ -1,0 +1,38 @@
+import { expect, it } from 'vitest';
+import { createStrokeFrameBudget } from './strokeFrameBudget';
+
+it('bounds fast submissions and shortens batches under sustained GPU pressure', () => {
+  const budget = createStrokeFrameBudget();
+  const initial = checkpoints();
+  expect(initial).toBeLessThanOrEqual(64);
+  budget.presented(12);
+  expect(checkpoints()).toBeLessThan(initial);
+  for (let i = 0; i < 30; i++) {
+    budget.presented(20);
+  }
+
+  const stalled = checkpoints();
+  expect(stalled).toBeGreaterThan(1);
+  budget.presented(4);
+  expect(checkpoints()).toBe(stalled);
+  budget.presented(0);
+  expect(checkpoints()).toBeGreaterThan(stalled);
+
+  function checkpoints() {
+    for (let count = 1; count <= 64; count++) {
+      if (budget.due(0)) {
+        return count;
+      }
+    }
+
+    throw new Error('No progress frame within the submission limit');
+  }
+});
+
+it('still presents slow CPU work at the first safe checkpoint after 16 ms', () => {
+  const budget = createStrokeFrameBudget();
+  expect(budget.due(15)).toBe(false);
+  expect(budget.due(16)).toBe(true);
+  budget.presented(0);
+  expect(budget.due(0)).toBe(false);
+});
