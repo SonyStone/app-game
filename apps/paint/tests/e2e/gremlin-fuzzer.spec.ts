@@ -28,6 +28,11 @@ import { expect, test, type PaintPage } from './support/fixtures';
 import { prepareRecordingReplay, readRecording } from './support/recordingReplay';
 
 const gremlinSeeds = [1001, 2002] as const;
+// Opt into longer sessions with PAINT_GREMLIN_STEPS and Playwright's --timeout.
+const gremlinSteps = Number(process.env.PAINT_GREMLIN_STEPS ?? 30);
+if (!Number.isSafeInteger(gremlinSteps) || gremlinSteps < 30) {
+  throw new Error('PAINT_GREMLIN_STEPS must be an integer of at least 30 to cover the standard session.');
+}
 
 test('a multi-chunk sampled ABR stroke replays from a warmed brush cache', async ({ paint }) => {
   await paint.goto('worker');
@@ -87,7 +92,7 @@ for (const seed of gremlinSeeds) {
 
     const result = await runGremlinSession(target, {
       seed,
-      steps: 30,
+      steps: gremlinSteps,
       engines: setup.engines,
       canvas,
       initialActions: setup.engines.flatMap((engine) =>
@@ -105,12 +110,12 @@ for (const seed of gremlinSeeds) {
     });
 
     console.info(
-      `[gremlin gpu seed=${seed}] undo=${result.undoSteps} strokes=${JSON.stringify(result.strokeStats)} gpuBytes=${result.memory.gpuBytes} hash=${result.documentHash}`
+      `[gremlin gpu seed=${seed} steps=${gremlinSteps}] undo=${result.undoSteps} strokes=${JSON.stringify(result.strokeStats)} gpuBytes=${result.memory.gpuBytes} hash=${result.documentHash}`
     );
 
     expect(result.violations).toEqual([]);
     expect(result.ok).toBe(true);
-    expect(result.actions).toHaveLength(30);
+    expect(result.actions).toHaveLength(gremlinSteps);
     expect(result.undoSteps).toBeGreaterThan(0);
     expect(result.redoSteps).toBe(result.undoSteps);
     expect(result.strokeStats.byEngine.round ?? 0).toBeGreaterThan(0);
