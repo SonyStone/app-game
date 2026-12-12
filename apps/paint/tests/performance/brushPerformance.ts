@@ -8,7 +8,12 @@ import { verifyAbrSmudge } from '../gpu/abrSmudgeVerification';
 import { verifySmudgePerformance } from '../gpu/smudgePerformanceVerification';
 
 /** Device benchmark only. Uses isolated documents and downloaded Adobe presets; never opens saved artwork. */
-export async function measureBrushPerformance(report: (message: string) => void, fixture?: Blob, runtimeProgress = false) {
+export async function measureBrushPerformance(
+  report: (message: string) => void,
+  fixture?: Blob,
+  runtimeProgress = true,
+  cacheTiles?: number
+) {
   const response = fixture ?? await selectBrushFile('megapack.abr');
   await initAbr();
   const file = loadBrushLibrary(await response.arrayBuffer());
@@ -26,10 +31,15 @@ export async function measureBrushPerformance(report: (message: string) => void,
       mixing: scenario.mixing,
       adaptiveQuality: true,
       runs: 4,
-      cacheTiles: 16,
+      cacheTiles,
       compareProgress: true,
       runtimeProgress
     });
+    const stamps = measurements[0]!.stamps;
+    if (!Number.isSafeInteger(stamps) || stamps <= 0 || measurements.some(run => run.stamps !== stamps)) {
+      throw new Error(`${scenario.id}: invalid or inconsistent stamp counts across runs.`);
+    }
+
     // The first run compiles shaders. Retain it for inspection, but compare warm runs separately.
     const warm = measurements.slice(1);
     const median = (values: number[]) => values.sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
@@ -40,7 +50,9 @@ export async function measureBrushPerformance(report: (message: string) => void,
       finishMs: median(warm.map((run) => run.finishMs)),
       p95FrameGapMs: median(warm.map((run) => run.p95FrameGapMs)),
       maxFrameGapMs: median(warm.map((run) => run.maxFrameGapMs)),
-      stamps: warm[0]!.stamps,
+      frameWaitMs: median(warm.map((run) => run.frameWaitMs)),
+      capacityWaitMs: median(warm.map((run) => run.readback.capacityWaitMs)),
+      stamps,
       submissions: median(warm.map((run) => run.submissions)),
       gpuBytes: Math.max(...warm.map((run) => run.gpuBytes)),
       pixelHash: warm[0]!.pixelHash
