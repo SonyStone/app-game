@@ -43,6 +43,13 @@ export async function verifyViewMipmaps(root: TgpuRoot) {
 
       document.active.tiles.set(key, tile);
     }
+    // Interleave a constant, translucent tile with the patterned uploads. The reference filters every level.
+    const flat = new Uint8Array(pixels.length);
+    for (let i = 0; i < flat.length; i += 4) {
+      flat.set([29, 57, 113, 151], i);
+    }
+
+    document.active.tiles.set('0,-1', flat);
     const result: Uint8ClampedArray[] = [];
     try {
       for (const [index, frame] of frames.entries()) {
