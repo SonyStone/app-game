@@ -1,7 +1,7 @@
 import { commandBatch } from '@app-game/paint-gpu/commandBatch';
 import type { RenderFlag, TgpuRoot, TgpuTexture } from 'typegpu';
 import { TILE_SIZE } from '../brush';
-import { unpackTile } from '../tilePixels';
+import { isEmptyPackedTile, unpackTile } from '../tilePixels';
 import * as shader from './shaders';
 import type { createTileMipmaps } from './tileMipmaps';
 
@@ -150,7 +150,7 @@ export function replaceTransmittance(
 }
 
 /** Assigns every level-zero pixel when recycling a slot, including transparent source/base/mask.
- * Pixels upload immediately on the queue; a transparent clear is encoded in `batch` when given.
+ * An absent tile or an all-zero packed tile clears in `batch` when given. Other pixels upload on the queue.
  */
 export function replacePixels(
   device: GPUDevice,
@@ -158,7 +158,7 @@ export function replacePixels(
   pixels?: Uint8Array,
   batch?: ReturnType<typeof commandBatch>
 ) {
-  if (pixels) {
+  if (pixels && !isEmptyPackedTile(pixels)) {
     writePixels(device, texture, pixels);
     return;
   }

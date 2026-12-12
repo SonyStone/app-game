@@ -129,6 +129,11 @@ export type BrushSolverHost = {
   paint: StrokeRaster['paint'];
   /** Makes a tile of the stroke's layer resident and writable for a direct deposit; encodes uploads into `commands`. */
   acquireTile(layer: Layer, key: string, commands?: BrushCommands): Promise<PaintTile>;
+  /**
+   * Acquires a direct deposit's destinations in input order. All members stay resident during acquisition,
+   * including later hits that would otherwise be recycled to satisfy an earlier miss.
+   */
+  acquireDepositTiles(layer: Layer, destinations: readonly { key: string }[], commands: BrushCommands): Promise<PaintTile[]>;
   /** Records a tile's pre-stroke pixels for undo before a direct deposit. True on its first write in this stroke. */
   touch: StrokeRaster['touch'];
   /** Reports a direct deposit into `tile`, invalidating its mips, cached display pixels and views. */
@@ -174,7 +179,8 @@ export async function createBrushSolverRegistry<Factory>(
   const instances = new Map<string, BrushSolver>();
   const pending = new Map<string, Promise<BrushSolver>>();
   let disposed = false;
-  let sampling: BrushSolver | undefined;
+  // Factories receive captureRegion before the provider is selected. It must see undefined during initialization.
+  let sampling: BrushSolver | undefined = undefined;
 
   try {
     await Promise.all(

@@ -61,8 +61,8 @@ export function createTileResidency(
 
   return {
     /** Evicts least-recently-used tiles. Active mask readback occurs only when the cache is full.
-     * `batch` is flushed before victims are recycled and receives transparent clears. `pinned` ids are loaded
-     * members of an undrawn render batch; they are never evicted to make room.
+     * `batch` is flushed before victims are recycled and receives transparent clears.
+     * Members of an undrawn render batch in `pinned` are never evicted to make room.
      */
     async ensure(layer: Layer, key: string, batch?: ReturnType<typeof commandBatch>, pinned?: ReadonlySet<string>) {
       const id = tileId(layer.id, key);
@@ -111,6 +111,38 @@ export function createTileResidency(
         spareTiles.push(tile);
         throw error;
       }
+    },
+
+    /** Reserve the entire deposit before loading its first tile. A transient stroke only needs one
+     * output texture per victim, so several evictions can share one mapping of the existing staging buffer.
+     */
+    async ensureDeposit(layer: Layer, destinations: readonly { key: string }[], batch: ReturnType<typeof commandBatch>) {
+      if (destinations.length > residentLimit) {
+        throw new RangeError('A deposit cannot exceed the resident tile limit.');
+      }
+
+      // Most strokes fit without eviction. Only build the protected set under cache pressure.
+      if (cache.size + destinations.length > residentLimit) {
+        const pinned = new Set(destinations.map(({ key }) => tileId(layer.id, key)));
+        let missing = 0;
+        for (const id of pinned) {
+          if (!cache.has(id)) {
+            missing++;
+          }
+        }
+
+        const limit = stroke.current?.solver.transient ? readbackBatch : evictionSize;
+        while (cache.size + missing > residentLimit) {
+          await evict(batch, pinned, Math.min(limit, cache.size + missing - residentLimit));
+        }
+      }
+
+      const tiles = [];
+      for (const { key } of destinations) {
+        tiles.push(await this.ensure(layer, key, batch));
+      }
+
+      return tiles;
     },
 
     /** Resident tile for `id`, without loading or touching its LRU position. */
@@ -291,11 +323,15 @@ export function createTileResidency(
   }
 
   /** Retires one LRU group, starting a readback of any victim the active stroke changed. */
-  async function evict(batch: ReturnType<typeof commandBatch> | undefined, pinned: ReadonlySet<string> | undefined) {
+  async function evict(
+    batch: ReturnType<typeof commandBatch> | undefined,
+    pinned: ReadonlySet<string> | undefined,
+    count = evictionSize
+  ) {
     // Submit every command referencing victims before readback or recycling their resources.
     batch?.flush();
     // Amortize readback synchronization over a small LRU batch as the stroke grows.
-    const victims = evictionVictims(cache, evictionSize, pinned);
+    const victims = evictionVictims(cache, count, pinned);
     // A tile loaded only for pickup still matches its saved snapshot. Reading it
     // back again makes large smudge footprints thrash the CPU/GPU boundary.
     const active = victims.filter(([id, tile]) => stroke.tiles.has(id) && tile.strokeDirty);

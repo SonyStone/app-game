@@ -1,7 +1,9 @@
+import { commandBatch } from '@app-game/paint-gpu/commandBatch';
 import type { TgpuRoot } from 'typegpu';
 import { expect, it, vi } from 'vitest';
 import { TILE_SIZE } from '../brush';
-import { createStrokeScratch, destroyStrokeScratch, scratchBytes } from './tileTextures';
+import { packTile, TILE_BYTES } from '../tilePixels';
+import { createStrokeScratch, destroyStrokeScratch, replacePixels, scratchBytes } from './tileTextures';
 
 it('allocates only the base and mask for ABR, including during accounting and disposal', () => {
   const { root, textures } = textureRoot();
@@ -30,6 +32,29 @@ it('shares one coverage view across round and ribbon strokes and supports switch
   for (const texture of textures) {
     expect(texture.destroy).toHaveBeenCalledOnce();
   }
+});
+
+it('clears recycled empty tiles in the current batch and uploads nonempty packets', () => {
+  const view = {};
+  const texture = { createView: () => view } as unknown as GPUTexture;
+  const beginRenderPass = vi.fn(() => ({ end: vi.fn() }));
+  const writeTexture = vi.fn();
+  const device = {
+    queue: { writeTexture, submit: vi.fn() },
+    createCommandEncoder: () => ({ beginRenderPass, finish: vi.fn() })
+  } as unknown as GPUDevice;
+  const commands = commandBatch(device);
+  replacePixels(device, texture, packTile(new Uint8Array(TILE_BYTES)), commands);
+  expect(beginRenderPass).toHaveBeenCalledWith({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }] });
+  expect(writeTexture).not.toHaveBeenCalled();
+  commands.flush();
+
+  const ink = new Uint8Array(TILE_BYTES);
+  ink[3] = 255;
+  replacePixels(device, texture, packTile(ink), commands);
+  expect(writeTexture).toHaveBeenCalledOnce();
+  expect(writeTexture.mock.calls[0]![1][3]).toBe(255);
+  expect(beginRenderPass).toHaveBeenCalledOnce();
 });
 
 function textureRoot() {
