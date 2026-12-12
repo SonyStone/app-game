@@ -198,6 +198,16 @@ async function verifyDirtyView(report: (message: string) => void) {
     renderer.cancel();
     await renderer.render(document.layers, camera, size, 1);
     await compare('cancel');
+    for (const zoom of [0.17, 1.25, 24]) {
+      camera = { ...camera, x: -16, y: 28, zoom };
+      await renderer.render(document.layers, camera, size, 1);
+      renderer.begin(document.active, brush);
+      await renderer.paint([{ x: -16, y: 28, radius: 2, flow: 1 }]);
+      await renderer.render(document.layers, camera, size, 1);
+      await compare(`filtered rotated write at zoom ${zoom}`);
+      renderer.cancel();
+    }
+
     if (renderer.stats().residentTiles > 16) throw new Error('Dirty view exceeded tile-cache budget');
     if (errors.length) throw new Error(errors.join('\n'));
     report(

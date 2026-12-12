@@ -1,5 +1,6 @@
 import { d, type TgpuBindGroup, type TgpuBuffer, type TgpuRoot, type UniformFlag } from 'typegpu';
 import type { Camera, ViewSize } from '../camera';
+import type { PaintBounds } from './paintBounds';
 import { createTransientPool } from './renderGraph';
 import type { createSelectionOverlay } from './selectionOverlay';
 import * as shader from './shaders';
@@ -41,10 +42,10 @@ export function createTargetViews(
     get: (canvas: OffscreenCanvas | HTMLCanvasElement) => targets.get(canvas),
     all: () => targets.values(),
 
-    /** Damages one document tile on every target. */
-    mark(key: string) {
+    /** Damages a tile-local write rectangle, or the whole tile when omitted, on every target. */
+    mark(key: string, bounds?: PaintBounds) {
       for (const target of targets.values()) {
-        target.damage.mark(key);
+        target.damage.mark(key, bounds);
       }
     },
 

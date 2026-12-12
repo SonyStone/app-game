@@ -31,6 +31,8 @@ export function createStrokeRaster(
     targets: TargetViews;
     sampler: ReturnType<TgpuRoot['createSampler']>;
     paintBounds?: PaintBounds;
+    /** First contact replaces the entire streamed preview tile with live pixels. */
+    streamed?: boolean;
     allowsTile: (key: string) => boolean;
     clip: StrokeClip;
   }
@@ -113,7 +115,7 @@ export function createStrokeRaster(
 
         operation.draw({ tx, ty, target: tile.render, bounds, commands, scratch }, touching);
         deps.clip.restore(commands.encoder(), tile, scratch.base, key, bounds);
-        changed(current.layer, key, tile, options.batch);
+        changed(current.layer, key, tile, options.batch, bounds);
         if (++pendingTiles === (shared ? residency.scratchLimit : 32)) {
           commands.flush();
           pendingTiles = 0;
@@ -163,16 +165,20 @@ export function createStrokeRaster(
       return false;
     }
 
+    if (deps.streamed) {
+      targets.mark(key);
+    }
+
     stroke.tiles.set(id, { before: layer.tiles.get(key) });
     return true;
   }
 
   /** Invalidates mipmaps, cached display pixels and views after a tile write. */
-  function changed(layer: Layer, key: string, tile: PaintTile, batch?: BrushCommands) {
+  function changed(layer: Layer, key: string, tile: PaintTile, batch?: BrushCommands, bounds?: PaintBounds) {
     tile.mipLevelReady = 0;
     tile.strokeDirty = true;
     displayCache.remove(tileId(layer.id, key), batch?.flush);
-    targets.mark(key);
+    targets.mark(key, bounds);
   }
 
   /** Copies the committed base and solver coverage into an independent preview slot. */
