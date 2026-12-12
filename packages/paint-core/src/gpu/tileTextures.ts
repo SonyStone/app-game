@@ -57,15 +57,28 @@ export type StrokeScratch = ReturnType<typeof createStrokeScratch>;
  */
 export function createStrokeScratch(root: TgpuRoot) {
   const base = tileTexture(root);
-  const mask = tileTexture(root);
-  const transmittance = root
-    .createTexture({ size: [TILE_SIZE, TILE_SIZE], format: 'r16float' })
-    .$usage('sampled', 'render');
+  // ABR uses the mask, while round and ribbon brushes share transmittance. A cached slot can
+  // switch solvers between strokes, so retain each texture only after its first use.
+  let mask: ReturnType<typeof tileTexture> | undefined;
+  let transmittance: ReturnType<typeof createTransmittance> | undefined;
+  let render: GPUTextureView | undefined;
   return {
     base,
-    mask,
-    transmittance,
-    transmittanceRender: root.unwrap(transmittance).createView(),
+    get mask() {
+      return (mask ??= tileTexture(root));
+    },
+    get transmittance() {
+      return (transmittance ??= createTransmittance(root));
+    },
+    get transmittanceRender() {
+      return (render ??= root.unwrap(this.transmittance).createView());
+    },
+    textureBytes: () => TILE_SIZE * TILE_SIZE * (4 + (mask ? 4 : 0) + (transmittance ? 2 : 0)),
+    destroyTextures() {
+      mask?.destroy();
+      transmittance?.destroy();
+      base.destroy();
+    },
     /** Solvers attach their per-slot allocations here so eviction accounts for and releases them. */
     resources: new Set<{ bytes(): number; destroy(): void }>()
   };
@@ -73,7 +86,7 @@ export function createStrokeScratch(root: TgpuRoot) {
 
 /** Texture and instance-buffer footprint; small uniforms/bindings are excluded from this estimate. */
 export function scratchBytes(scratch: StrokeScratch) {
-  return TILE_SIZE * TILE_SIZE * (4 * 2 + 2) + [...scratch.resources].reduce((sum, resource) => sum + resource.bytes(), 0);
+  return scratch.textureBytes() + [...scratch.resources].reduce((sum, resource) => sum + resource.bytes(), 0);
 }
 
 /** Mipmapped tile texture plus any per-tile scratch. */
@@ -86,9 +99,7 @@ export function destroyStrokeScratch(scratch: StrokeScratch) {
     resource.destroy();
   }
 
-  scratch.mask.destroy();
-  scratch.transmittance.destroy();
-  scratch.base.destroy();
+  scratch.destroyTextures();
 }
 
 export function destroyTile(tile: PaintTile) {
@@ -183,6 +194,10 @@ export function createMipmapEnsurer(generate: ReturnType<typeof createTileMipmap
 
     tile.mipLevelReady = last;
   };
+}
+
+function createTransmittance(root: TgpuRoot) {
+  return root.createTexture({ size: [TILE_SIZE, TILE_SIZE], format: 'r16float' }).$usage('sampled', 'render');
 }
 
 function tileTexture(root: TgpuRoot, mipmaps = false) {
