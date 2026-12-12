@@ -1,6 +1,6 @@
 import { abrCoveragePlan } from '@app-game/abr-paint/gpu/coverage';
 import type { TgpuRoot } from 'typegpu';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { defaultBrush } from '../../brush';
 import { roundAbrSelection } from '../../composition/resolveRoundBrush';
 import { createDocument } from '../../document';
@@ -10,6 +10,10 @@ import { createStrokeData, createStrokeState } from '../strokeState';
 import type { StrokeScratch } from '../tileTextures';
 import { createAbrBrushSolver } from './abrBrushSolver';
 
+const rasterScale = vi.hoisted(() => vi.fn(() => 1));
+afterEach(() => {
+  rasterScale.mockReset();
+});
 const coverage = vi.hoisted(() => ({ clear: vi.fn(), restore: vi.fn() }));
 vi.mock('@app-game/abr-paint/gpu/abrStamps', () => ({
   createAbrStamps: () => ({
@@ -18,8 +22,8 @@ vi.mock('@app-game/abr-paint/gpu/abrStamps', () => ({
     endPaint() {},
     draw() {},
     composite() {},
-    rasterScale: () => 8,
-    paintBatchSize: () => 256,
+    rasterScale,
+    paintBatchSize: () => 512,
     coveragePlan: () => abrCoveragePlan({ mask: true, dual: false, scale: 1, transient: false }),
     createTile: () => ({ coverage })
   })
@@ -36,14 +40,29 @@ it('submits an ordinary two-tile deposit once when evicting cached display textu
 
 it('bounds large coarse masks while leaving small tips in their raster batch', async () => {
   for (const size of [9, 222]) {
+    rasterScale.mockReturnValue(4);
     const progress = vi.fn<(work?: number) => Promise<void>>().mockResolvedValue(undefined);
     const host = fixture(progress);
     host.state.begin(host.layer, () => host.solver.prepare(host.layer, host.brush, { ...host.settings, size }));
     const dabs = Array.from({ length: 145 }, () => ({ x: 128, y: 128, radius: size / 2, flow: 1 }));
     await host.stroke.current!.solver.paint!(dabs);
-
-    expect(progress.mock.calls.map(([work]) => work)).toEqual(size === 9 ? [145] : [64, 64, 17]);
+    await host.stroke.current!.solver.paint!(dabs);
+    expect(progress.mock.calls.map(([work]) => work)).toEqual(size === 9 ? [145, 145] : [16, 64, 64, 1, 64, 64, 17]);
   }
+});
+
+it('fills a stamp buffer for fine tips but respects the raster batch when a single dab grows', async () => {
+  const progress = vi.fn<(work?: number) => Promise<void>>().mockResolvedValue(undefined);
+  const host = fixture(progress);
+  host.state.begin(host.layer, () => host.solver.prepare(host.layer, host.brush, { ...host.settings, size: 9 }));
+  const dabs = Array.from({ length: 1025 }, () => ({ x: 128, y: 128, radius: 4.5, flow: 1 }));
+  await host.stroke.current!.solver.paint!(dabs);
+  expect(progress.mock.calls.map(([work]) => work)).toEqual([1, 1]);
+
+  progress.mockClear();
+  dabs[1024]!.radius = 16;
+  await host.stroke.current!.solver.paint!(dabs);
+  expect(progress.mock.calls.map(([work]) => work)).toEqual([1, 1, 1]);
 });
 
 it('clears coverage when a restored tile has no saved channels and rejects partial readback', () => {
