@@ -77,6 +77,57 @@ it('keeps diagnostic dependencies outside the Paint kernel and runtime helpers',
   }
 });
 
+it('limits runtime services to explicit capabilities, including local helper signatures', () => {
+  const runtime = fileURLToPath(new URL('./runtime/', import.meta.url));
+  const files = ts.sys.readDirectory(runtime, ['.ts'], undefined, ['**/*Service.ts', 'drawingState.ts']);
+  expect(files.length).toBeGreaterThan(0);
+
+  const violations: string[] = [];
+  for (const path of files) {
+    const file = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true);
+    const names = new Set(['RuntimeState']);
+    for (const statement of file.statements) {
+      if (!ts.isImportDeclaration(statement)) {
+        continue;
+      }
+
+      const bindings = statement.importClause?.namedBindings;
+      if (bindings && ts.isNamedImports(bindings)) {
+        for (const binding of bindings.elements) {
+          if (binding.propertyName?.text === 'RuntimeState') {
+            names.add(binding.name.text);
+          }
+        }
+      }
+    }
+
+    function visit(node: ts.Node) {
+      if (ts.isTypeReferenceNode(node) && names.has(ts.isIdentifier(node.typeName) ? node.typeName.text : node.typeName.right.text)) {
+        const parent = node.parent;
+        const member = ts.isIndexedAccessTypeNode(parent) && parent.objectType === node;
+        const pick = ts.isTypeReferenceNode(parent) && parent.typeName.getText(file) === 'Pick' &&
+          parent.typeArguments?.[0] === node && explicitKeys(parent.typeArguments[1]);
+        if (!member && !pick) {
+          const { line } = file.getLineAndCharacterOfPosition(node.getStart(file));
+          violations.push(`${relative(runtime, path)}:${line + 1} use Pick<RuntimeState, ...> with explicit keys`);
+        }
+      }
+
+      ts.forEachChild(node, visit);
+    }
+    visit(file);
+  }
+  expect(violations).toEqual([]);
+});
+
+function explicitKeys(node: ts.TypeNode | undefined): boolean {
+  if (!node) {
+    return false;
+  }
+  return ts.isUnionTypeNode(node) ? node.types.every(explicitKeys) :
+    ts.isLiteralTypeNode(node) && ts.isStringLiteral(node.literal);
+}
+
 /** Require named imports of ABR effects so aliases cannot hide a moved color utility. */
 function checkColorImports(name: string, source: string, importCount: number) {
   const file = ts.createSourceFile(name, source, ts.ScriptTarget.Latest);
