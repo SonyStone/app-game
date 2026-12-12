@@ -63,8 +63,12 @@ export const transformEdit = defineDocumentEdit({
     context.state.set(undefined);
     await context.floating.clear();
     const unchanged = !session.warp && session.matrix.every((value, index) => value === identity[index]);
-    if (command.phase === 'cancel' || unchanged) {
+    if (command.phase === 'cancel') {
       return { changes: [] };
+    }
+
+    if (unchanged) {
+      return { changes: [], noopReason: 'The transform did not move any pixels.' };
     }
 
     const changes = await transformed(context, session);

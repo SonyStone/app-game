@@ -494,7 +494,9 @@ async function runEdit(runtime: EditRuntime, command: Command<'edit'>, op: EditT
   const selectionChanged = result.selection !== undefined && result.selection !== previousSelection;
   const settlement: OperationSettlement = committed || selectionChanged || preview
     ? { status: 'committed' }
-    : interaction ? { status: 'rolled-back', reason: 'The preview closed without a document change.' } : unchanged;
+    : result.noopReason
+      ? { status: 'noop', reason: result.noopReason }
+      : interaction ? { status: 'rolled-back', reason: 'The preview closed without a document change.' } : unchanged;
   return { reply: result.reply, previewOpId: preview?.opId, settlement };
 
   function activatePreview(transaction: EditTransaction, replaces?: EditTransaction) {
