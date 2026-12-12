@@ -42,6 +42,8 @@ export function createFrameLayerDraw(
   stats: { sourceTileDraws: number; previewTileDraws: number }
 ) {
   const { stroke, residency, displayCache } = deps;
+  // Tile buffers survive pixel edits and can be recycled for another coordinate or target.
+  const placements = new WeakMap<object, string>();
   const tilePipeline = root.createRenderPipeline({
     vertex: shader.tileVertex,
     fragment: shader.tileFragment,
@@ -200,6 +202,8 @@ export function createFrameLayerDraw(
       return false;
     }
 
+    const sharp = deps.smoothPixels() ? 0 : 1;
+    const projection = `${size.width},${size.height},${camera.x},${camera.y},${camera.zoom},${camera.angle},${camera.mirrored},${sharp}`;
     const batchSize = Math.min(
       stroke.tail.size && !exact ? 8 : 64,
       Math.max(1, options.cacheTiles ?? MAX_RESIDENT_TILES)
@@ -242,7 +246,8 @@ export function createFrameLayerDraw(
                 camera.zoom * scale,
                 source,
                 frame.flush,
-                coverage ? 'r8unorm' : 'rgba8unorm'
+                coverage ? 'r8unorm' : 'rgba8unorm',
+                options.batchViewMipmaps === false ? undefined : frame
               ))
         );
         pinned.add(id);
@@ -253,14 +258,19 @@ export function createFrameLayerDraw(
           tile = deps.raster.prepareTail(residency.get(id)!, !!snapshot, tail, tailSlot++, x, y);
         }
 
-        tile.camera.write({
-          size: d.vec2f(size.width, size.height),
-          zoom: camera.zoom,
-          angle: camera.angle,
-          mirror: camera.mirrored ? -1 : 1,
-          sharp: deps.smoothPixels() ? 0 : 1,
-          offset: d.vec2f(x * TILE_SIZE - camera.x, y * TILE_SIZE - camera.y)
-        });
+        const placement = `${projection}:${key}`;
+        if (placements.get(tile.camera) !== placement) {
+          tile.camera.write({
+            size: d.vec2f(size.width, size.height),
+            zoom: camera.zoom,
+            angle: camera.angle,
+            mirror: camera.mirrored ? -1 : 1,
+            sharp,
+            offset: d.vec2f(x * TILE_SIZE - camera.x, y * TILE_SIZE - camera.y)
+          });
+          placements.set(tile.camera, placement);
+        }
+
         batch.push(tile);
       }
 

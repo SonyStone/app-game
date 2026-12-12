@@ -1,3 +1,4 @@
+import { commandBatch } from '@app-game/paint-gpu/commandBatch';
 import type { TgpuRoot } from 'typegpu';
 import { expect, it, vi } from 'vitest';
 import { TILE_BYTES } from '../tilePixels';
@@ -35,6 +36,23 @@ it('stops at the one-pixel mip for a deeply zoomed-out view', () => {
   expect(entry.mipLevelReady).toBe(0);
 });
 
+it('submits a group of reductions before overwriting a shared upload slot', () => {
+  const { cache, queue, device } = fixture();
+  const frame = commandBatch(device);
+  const pixels = new Uint8Array(TILE_BYTES);
+  for (let x = 0; x < 5; x++) {
+    cache.get(`layer/${x},0`, pixels, 0.25, pixels, frame.flush, 'rgba8unorm', frame);
+  }
+
+  const uploads = queue.writeTexture.mock.calls.map(([destination]) => destination.texture);
+  expect(new Set(uploads).size).toBe(4);
+  expect(uploads[4]).toBe(uploads[0]);
+  expect(queue.submit).toHaveBeenCalledOnce();
+  expect(queue.submit.mock.invocationCallOrder[0]).toBeLessThan(queue.writeTexture.mock.invocationCallOrder[4]!);
+  frame.flush();
+  expect(queue.submit).toHaveBeenCalledTimes(2);
+});
+
 function fixture() {
   const encoder = { copyTextureToTexture: vi.fn(), finish: vi.fn() };
   const queue = { writeTexture: vi.fn(), submit: vi.fn() };
@@ -47,5 +65,5 @@ function fixture() {
   } as unknown as TgpuRoot;
   const generate = vi.fn();
   const cache = createDisplayCache(root, {} as ReturnType<TgpuRoot['createSampler']>, generate);
-  return { cache, generate, encoder, queue };
+  return { cache, generate, encoder, queue, device: root.device };
 }
