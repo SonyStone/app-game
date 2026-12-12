@@ -2,7 +2,7 @@ import type { ColorMixing } from '@app-game/abr-brush/effects';
 import { blendModeId } from '@app-game/abr-brush/effects';
 import type { BrushFormValues } from '@app-game/abr-brush/form';
 import { maskRasterRects, paintbrushMaskMode, type MaskRasterRect } from '@app-game/abr-brush/maskRaster';
-import { createMaskRasterGpu } from '@app-game/abr-brush/maskRasterGpu';
+import { createMaskRasterGpu, createSampledMaskPipelines } from '@app-game/abr-brush/maskRasterGpu';
 import { paintModes } from '@app-game/abr-brush/paintBlend';
 import type { createPatternRasterGpu } from '@app-game/abr-brush/patternRasterGpu';
 import { usesPencilCoverage } from '@app-game/abr-brush/pencil';
@@ -104,6 +104,7 @@ export function createAbrStamps(root: TgpuRoot, batchSampledMasks = true) {
   const directStamps = Array.from({ length: 8 }, () => createDirectStamp(root));
   let nextDirectStamp = 0;
   const pipelines = createAbrPipelines(root);
+  let maskPipelines: ReturnType<typeof createSampledMaskPipelines> | undefined;
   let maskRaster: ReturnType<typeof createMaskRasterGpu> | undefined;
   const sources = createAbrPresetSources(root);
   const textures = createAbrTextureCache(root);
@@ -128,6 +129,16 @@ export function createAbrStamps(root: TgpuRoot, batchSampledMasks = true) {
   const recordIndices: number[] = [];
 
   return {
+    /** Resolve the common sampled paintbrush paths before contact. No preset, tile or queue submission is needed. */
+    warmSampledBrush() {
+      root.unwrap(pipelines.tracedPrimary);
+      root.unwrap(pipelines.composite);
+      root.unwrap(sources.patternPipeline());
+      maskPipelines ??= createSampledMaskPipelines(root, sampledMaskByte);
+      for (const stage of Object.values(maskPipelines)) {
+        root.unwrap(stage);
+      }
+    },
     /** Selects the preset for the next stroke. Budgets and device limits are validated before any
      * cached source or texture is replaced, so a rejected preset leaves the previous one intact.
      * If a GPU allocation or upload fails afterwards, every cached resource is released and the
@@ -627,7 +638,7 @@ export function createAbrStamps(root: TgpuRoot, batchSampledMasks = true) {
 
   /** The tile's mask batch for this mode, replacing one of another mode after its readers are submitted. */
   function maskBatchFor(tile: AbrTile, commands: ReturnType<typeof commandBatch>, mode: 1 | 2, direct: boolean) {
-    const raster = (maskRaster ??= createMaskRasterGpu(root, 256, 256, sampledMaskByte, maskCoverageEntries));
+    const raster = (maskRaster ??= createMaskRasterGpu(root, 256, 256, maskPipelines ?? sampledMaskByte, maskCoverageEntries));
     if (tile.maskBatch?.mode !== mode || tile.maskBatch.direct !== direct) {
       retireMaskBatch(tile, commands);
       tile.maskBatch = raster.createBatch(tile.capacity, mode, direct);

@@ -1,8 +1,8 @@
 {
   "note": "Synced copy of photoshop-formats; edit it there and run `pnpm sync:formats` (scripts/sync-formats.mjs).",
   "repository": "photoshop-formats",
-  "commit": "858ef59f37ca56648aed7c6541cab9c56ec250a8",
-  "tree": "d81bd9167d967cbc9090a1818991ff7d91d95218",
+  "commit": "2293846e2b15b8a2582fcde6a4b4bc5cbacd4475",
+  "tree": "49bfc71b4771f1a541b8a68451b38c789a4b4a43",
   "files": {
     "README.md": "82217ada3f3b9e82d2f04e187534e313f182f7fc20d88b1c9f2379d1c13de76e",
     "RUNTIME-FORMAT.md": "9e57563b560e9957e16c15a35c222bdf3c011ff18d6f1e5cdcb6248f901b1e3d",
@@ -16,10 +16,10 @@
     "src/engine.test.ts": "547cd041beda7e625c3cbf2799786893f1137107de85c6948317803ec5515225",
     "src/engine.ts": "024f7627581900690445db5136b8c8f75b9ee7b2bb128b80a7d26a9d72e9ab99",
     "src/examples.test.ts": "24bac9315eeb2f119d841f748d44d362c44669f483374be0133cd738787a8f20",
-    "src/gpu/abrPresetSources.ts": "5ca31f27226fed217cd82e220fc79a026462ec467d186d9819ce1f090a6a0115",
+    "src/gpu/abrPresetSources.ts": "362019ab1f18925ffd043931c425f3ae986e40638821df41de9b46964095e19e",
     "src/gpu/abrShaders.ts": "3258bdf9053a057b1ccc10dda68fe078d5379f2b97be22b078abea7cc1b80e15",
     "src/gpu/abrStamps.test.ts": "ad1ecc906d6fda0805657412931a09a1ebd8ffbcee29bba07e038f78ae44a454",
-    "src/gpu/abrStamps.ts": "7323ee477dd23e05467532cbf3afdaf17c414d0e3e8703acadbf5a6b5bb53b73",
+    "src/gpu/abrStamps.ts": "8a1fa8a1f80f7409f78d458cae2509940211c63f406b64db8a4b57616112a737",
     "src/gpu/abrTextureCache.ts": "02f50ed75222e3286abda93f68997b304df27f287bde0f042d577c91f92758a9",
     "src/gpu/brushBatchSize.test.ts": "2b7f73057b0da1d2d615849bb94e663e8330a547821395d425731b2a46cd0844",
     "src/gpu/brushBatchSize.ts": "82ba3d38b9fc2927f33f5f92907db20db4dc34a32d81298e5577276298ce66dc",
