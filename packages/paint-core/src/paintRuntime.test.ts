@@ -1103,6 +1103,28 @@ it('ignores unchanged raw feature commands in version 1 intent replay', async ()
   }
 });
 
+it('confirms an unchanged edit as a no-op while retiring its preview without history', async () => {
+  const preview = receiptPreview();
+  const paint = await start({ edits: [preview] });
+  const { runtime, events, waitFor, document } = paint;
+  try {
+    runtime.send(preview.command('floating', 'open'));
+    await waitFor(() => events.some((event) => event.type === 'edited' && event.requestId === 'open'));
+    runtime.send(preview.command('confirm-unchanged', 'confirm'));
+    await waitFor(() => events.some((event) => event.type === 'edited' && event.requestId === 'confirm'));
+
+    expect(events.findLast((event) => event.type === 'edited')).toMatchObject({
+      requestId: 'confirm', result: { ok: true }, settlement: { status: 'noop', reason: 'No movement.' }
+    });
+    expect(receiptsFrom(events)).toMatchObject([
+      { status: 'rolled-back', reason: 'preview-cleared', requestId: 'confirm' }
+    ]);
+    expect(document.state().canUndo).toBe(false);
+  } finally {
+    await stop(paint);
+  }
+});
+
 it('rolls back the newly opened preview when overview preparation fails after commit', async () => {
   const preview = receiptPreview();
   const paint = await start({ edits: [preview] });
@@ -1586,8 +1608,13 @@ function pixelStroke(): BrushEngine {
 function receiptPreview() {
   return defineDocumentEdit({
     id: 'receipt-preview',
-    parse: (input: unknown) => input as 'tile' | 'floating' | 'commit-and-preview' | 'noop',
+    parse: (input: unknown) => input as 'tile' | 'floating' | 'commit-and-preview' | 'noop' | 'confirm-unchanged',
     async run({ active, floating, preview, revision }, command) {
+      if (command === 'confirm-unchanged') {
+        await floating.clear();
+        return { changes: [], noopReason: 'No movement.' };
+      }
+
       if (command === 'tile') {
         preview.show([{ layerId: active!.id, key: '0,0', pixels: new Uint8Array(TILE_BYTES).fill(128) }]);
         return { changes: [], reply: { revision } };

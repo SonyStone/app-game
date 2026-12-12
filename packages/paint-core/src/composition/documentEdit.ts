@@ -177,6 +177,8 @@ export type DocumentEditResult = {
   changes: TileChange[];
   layer?: RasterInfo;
   amend?: boolean;
+  /** A successful no-op, such as confirming an unchanged preview. Ignored if the edit actually changed anything. */
+  noopReason?: string;
   reply?: unknown;
   selection?: SelectionMask;
 };

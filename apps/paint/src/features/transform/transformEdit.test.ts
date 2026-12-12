@@ -57,8 +57,8 @@ it('draws the latest transform into the layer when it ends', async () => {
   };
 
   // Ending without a change, or back where it began, leaves the layer and its history alone.
-  expect(await finish()).toEqual({ changes: [] });
-  expect(await finish(identity)).toEqual({ changes: [] });
+  expect(await finish()).toEqual({ changes: [], noopReason: 'The transform did not move any pixels.' });
+  expect(await finish(identity)).toEqual({ changes: [], noopReason: 'The transform did not move any pixels.' });
   expect(floating.clear).toHaveBeenCalledTimes(2);
 
   const moved = await finish([1, 0, 0, 1, 100, 0]);
