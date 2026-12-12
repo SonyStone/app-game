@@ -17,15 +17,28 @@ export function createDisplayCache(
 ) {
   const entries = new Map<string, ReturnType<typeof createEntry>>();
   let bytes = 0;
+  // Charge the requested mip chain even for single-texel fills so camera buffers and bindings stay bounded.
+  let reserved = 0;
   /** Full mip chains that reduced entries are generated in, by format. */
-  const scratch: Record<DisplayFormat, ReturnType<typeof texture>[]> = { rgba8unorm: [], r8unorm: [] };
+  const scratch: Partial<Record<DisplayFormat, ReturnType<typeof texture>>> = {};
   // Queue uploads precede encoded mip passes. Reusing an upload texture requires submitting its reader first.
   const reserveUpload = commandSlots(4);
+  let atlas: ReturnType<typeof texture> | undefined;
+  let atlasMip = 0;
+
+  function retain(id: string, entry: ReturnType<typeof createEntry>) {
+    entries.set(id, entry);
+    bytes += entry.bytes;
+    reserved += entry.reserved;
+    return entry;
+  }
+
   const remove = (id: string, beforeInvalidate?: () => void) => {
     const entry = entries.get(id);
     if (!entry) return;
     beforeInvalidate?.();
     bytes -= entry.bytes;
+    reserved -= entry.reserved;
     entry.texture.destroy();
     entry.camera.destroy();
     entries.delete(id);
@@ -67,40 +80,37 @@ export function createDisplayCache(
       let entry = find(id, version, scale, beforeInvalidate);
       if (entry) return entry;
       const required = entryBytes(level, format);
-      while (bytes + required > DISPLAY_BYTES && entries.size) {
+      while (reserved + required > DISPLAY_BYTES && entries.size) {
         const id = entries.keys().next().value!;
         beforeInvalidate?.(entries.get(id)!.texture);
         remove(id);
       }
-      entry = createEntry(root, sampler, version, level, format);
       const reduce = format === 'rgba8unorm' ? generateMipmaps : undefined;
-
-      // A constant tile has identical texels at every mip. Upload only the levels the view needs.
-      if (level > 0 && reduce && isUniformRgba(pixels)) {
-        entry.mipLevelReady = Math.min(2, 8 - level);
-        for (let mip = 0; mip <= entry.mipLevelReady; mip++) {
-          const side = TILE_SIZE >> (level + mip);
-          root.device.queue.writeTexture(
-            { texture: root.unwrap(entry.texture), mipLevel: mip },
-            pixels.subarray(0, side * side * 4) as Uint8Array<ArrayBuffer>,
-            { bytesPerRow: side * 4 },
-            [side, side]
-          );
-        }
-
-        entries.set(id, entry);
-        bytes += entry.bytes;
-        return entry;
+      const solid = level > 0 && !!reduce && isUniformRgba(pixels);
+      entry = createEntry(root, sampler, version, level, format, solid);
+      if (solid) {
+        // The entire filtered chain of a constant tile is the same premultiplied texel.
+        root.device.queue.writeTexture(
+          { texture: root.unwrap(entry.texture) },
+          pixels.subarray(0, 4) as Uint8Array<ArrayBuffer>,
+          {},
+          [1, 1]
+        );
+        return retain(id, entry);
       }
 
       const batch = reduce && frame;
       let upload = entry.texture;
+      const slot = level > 0 && batch ? reserveUpload(batch) : 0;
+      const x = (slot % 2) * TILE_SIZE;
+      const y = Math.floor(slot / 2) * TILE_SIZE;
       if (level > 0) {
-        const slot = batch ? reserveUpload(batch) : 0;
-        upload = scratch[format][slot] ??= texture(root, 0, format);
+        upload = batch
+          ? (atlas ??= texture(root, 0, format, 2))
+          : (scratch[format] ??= texture(root, 0, format));
       }
       root.device.queue.writeTexture(
-        { texture: root.unwrap(upload) },
+        { texture: root.unwrap(upload), origin: [x, y] },
         format === 'r8unorm' ? (pixels as Uint8Array<ArrayBuffer>) : unpackTile(pixels),
         { bytesPerRow: TILE_SIZE * bytesPerPixel[format] },
         [TILE_SIZE, TILE_SIZE]
@@ -111,14 +121,22 @@ export function createDisplayCache(
         const last = reduce ? Math.min(8, level + 2) : 8;
         const encoder = batch?.encoder() ?? root.device.createCommandEncoder();
         if (reduce) {
-          reduce(upload, 0, last, encoder);
+          // All four queue uploads precede submission. Halving the 2×2 atlas keeps tile edges
+          // aligned down to one texel each. Later slots can request a different mip range.
+          const base = slot === 0 ? 0 : atlasMip;
+          if (last > base) {
+            reduce(upload, base, last, encoder);
+            if (batch) {
+              atlasMip = last;
+            }
+          }
         } else {
           upload.generateMipmaps();
         }
 
         for (let mip = level; mip <= last; mip++) {
           encoder.copyTextureToTexture(
-            { texture: root.unwrap(upload), mipLevel: mip },
+            { texture: root.unwrap(upload), mipLevel: mip, origin: [x >> mip, y >> mip] },
             { texture: root.unwrap(entry.texture), mipLevel: mip - level },
             [TILE_SIZE >> mip, TILE_SIZE >> mip]
           );
@@ -129,9 +147,7 @@ export function createDisplayCache(
           root.device.queue.submit([encoder.finish()]);
         }
       }
-      entries.set(id, entry);
-      bytes += entry.bytes;
-      return entry;
+      return retain(id, entry);
     },
     /** Invalidates an entry, submitting borrowed readers before destroying its texture when requested. */
     remove,
@@ -145,20 +161,21 @@ export function createDisplayCache(
     },
     stats: () => ({
       tiles: entries.size,
-      bytes: bytes + scratch.rgba8unorm.length * entryBytes(0, 'rgba8unorm') + scratch.r8unorm.length * entryBytes(0, 'r8unorm')
+      bytes: bytes +
+        (atlas ? 4 * entryBytes(0, 'rgba8unorm') : 0) +
+        (scratch.rgba8unorm ? entryBytes(0, 'rgba8unorm') : 0) +
+        (scratch.r8unorm ? entryBytes(0, 'r8unorm') : 0)
     }),
     clear() {
       for (const id of entries.keys()) remove(id);
     },
     destroy() {
       for (const id of entries.keys()) remove(id);
-      for (const uploads of Object.values(scratch)) {
-        for (const upload of uploads) {
-          upload.destroy();
-        }
-
-        uploads.length = 0;
-      }
+      atlas?.destroy();
+      atlas = undefined;
+      scratch.rgba8unorm?.destroy();
+      scratch.r8unorm?.destroy();
+      scratch.rgba8unorm = scratch.r8unorm = undefined;
     }
   };
 }
@@ -179,9 +196,11 @@ function createEntry(
   sampler: ReturnType<TgpuRoot['createSampler']>,
   version: TileData,
   level: number,
-  format: DisplayFormat
+  format: DisplayFormat,
+  solid: boolean
 ) {
-  const image = texture(root, level, format);
+  // Keep the requested level for promotion and cache admission. Pickup requires a full-size texture.
+  const image = texture(root, solid ? 8 : level, format);
   const camera = root.createBuffer(viewLayout.entries.view.uniform).$usage('uniform');
   return {
     texture: image,
@@ -189,14 +208,15 @@ function createEntry(
     viewGroup: root.createBindGroup(viewLayout, { view: camera, image, sampler }),
     version,
     level,
-    bytes: entryBytes(level, format),
+    bytes: entryBytes(solid ? 8 : level, format),
+    reserved: entryBytes(level, format),
     mipLevelReady: 0
   };
 }
 
-function texture(root: TgpuRoot, level: number, format: DisplayFormat) {
+function texture(root: TgpuRoot, level: number, format: DisplayFormat, tiles = 1) {
   return root
-    .createTexture({ size: [TILE_SIZE >> level, TILE_SIZE >> level], format, mipLevelCount: 9 - level })
+    .createTexture({ size: [(TILE_SIZE >> level) * tiles, (TILE_SIZE >> level) * tiles], format, mipLevelCount: 9 - level })
     .$usage('sampled', 'render');
 }
 const DISPLAY_BYTES = 96 * 1024 * 1024;

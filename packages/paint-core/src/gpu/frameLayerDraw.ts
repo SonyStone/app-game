@@ -304,8 +304,10 @@ export function createFrameLayerDraw(
       pass.setScissorRect(region.x, region.y, region.width, region.height);
       // No blending: output includes the pre-stroke base and may be completely transparent
       // after erasing. Replace the layer pixels before applying its opacity/blend exactly once.
+      pass.setPipeline(root.unwrap(tilePipeline));
       for (const tile of batch) {
-        tilePipeline.with(pass).with(tile.viewGroup).draw(6);
+        pass.setBindGroup(0, root.unwrap(tile.viewGroup));
+        pass.draw(6);
       }
 
       for (const key of keys) {

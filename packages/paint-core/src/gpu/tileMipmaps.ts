@@ -35,7 +35,9 @@ export function createTileMipmaps(root: TgpuRoot) {
       const pass = commands.beginRenderPass({
         colorAttachments: [{ view: level.view, loadOp: 'clear', storeOp: 'store' }]
       });
-      pipeline.with(pass).with(level.group).draw(3);
+      pass.setPipeline(root.unwrap(pipeline));
+      pass.setBindGroup(0, root.unwrap(level.group));
+      pass.draw(3);
       pass.end();
     }
     if (!encoder) root.device.queue.submit([commands.finish()]);
