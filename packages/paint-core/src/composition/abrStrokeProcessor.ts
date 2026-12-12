@@ -18,6 +18,7 @@ export const createAbrProcessor: StrokeProcessorFactory = (brush, zoom) => {
   let latest: Sample | undefined;
   let finished = false;
   return {
+    canSplitContact: !smoothed,
     add(samples) {
       const points = samples.map((sample) => ({
         ...sample,

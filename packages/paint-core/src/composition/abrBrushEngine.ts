@@ -18,7 +18,7 @@ export const abrBrush = defineBrushEngine({
  */
 export function beginAbrStroke(context: Parameters<BrushEngine>[0] & { settings: AbrBrushSettings }) {
   const { renderer } = context;
-  return createAbrStroke({
+  const session = createAbrStroke({
     ...context,
     renderer: {
       ...brushStrokeRenderer(renderer),
@@ -41,4 +41,27 @@ export function beginAbrStroke(context: Parameters<BrushEngine>[0] & { settings:
       }
     }
   });
+
+  // A coalesced first movement can expand into thousands of stamps before the first paint call.
+  // Dual tips need the original secondary/primary order. Smoothing may depend on the whole packet.
+  const { values } = context.settings;
+  if (!context.processor.canSplitContact || values.tool.type !== 'PbTl' || values.useDualBrush || values.tipKind !== 'sampledBrush') {
+    return session;
+  }
+
+  let contact = true;
+  return {
+    ...session,
+    async add(samples: Parameters<typeof session.add>[0]) {
+      if (contact && samples.length) {
+        contact = false;
+        if (samples.length > 1) {
+          await session.add(samples.slice(0, 1));
+          samples = samples.slice(1);
+        }
+      }
+
+      await session.add(samples);
+    }
+  };
 }

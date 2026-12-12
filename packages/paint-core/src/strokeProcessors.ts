@@ -6,6 +6,8 @@ import { interpolateTabletAxes } from './tabletAxes';
 
 /** Per-stroke sample transformation. Preview must not advance committed state; finish flushes once. */
 export type StrokeProcessor = {
+  /** The first sample may be consumed separately without changing the filtered output or preview. */
+  readonly canSplitContact?: boolean;
   add(samples: readonly Sample[]): Sample[];
   preview(): Sample[];
   finish(): Sample[];
@@ -36,6 +38,7 @@ export function createRawProcessor(): StrokeProcessor {
   let finished = false;
   let latest: Sample | undefined;
   return {
+    canSplitContact: true,
     add(samples) {
       if (finished) {
         return [];
