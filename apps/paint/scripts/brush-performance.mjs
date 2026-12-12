@@ -1,3 +1,5 @@
+/* global Blob, URL, console, devicePixelRatio, fetch, innerHeight, innerWidth, navigator, process, window */
+
 import { readAdobeBrushFixture } from '../../../scripts/adobe-brush-fixture.mjs';
 import { chromium } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
@@ -87,10 +89,10 @@ process.exit(process.exitCode ?? 0);
 
 /**
  * Runs the benchmark module in the session's page. The page is a blank route on the Paint dev server so that Vite
- * serves the benchmark module; the session serves the cached Megapack at `fixtureUrl` instead of fetching it from
+ * serves the benchmark module; the session serves the cached Megapack in order at `fixtureUrls` instead of fetching it from
  * Adobe. The tablet run requires a screen wake lock; headless runs use it only when available.
  */
-async function measure({ page, url: baseUrl, fixtureUrl }, { verify, headless }) {
+async function measure({ page, url: baseUrl, fixtureUrls }, { verify, headless }) {
   page.on('crash', () => console.error('The benchmark tab crashed.'));
   page.on('pageerror', error => console.error(error));
   page.on('console', message => {
@@ -102,7 +104,7 @@ async function measure({ page, url: baseUrl, fixtureUrl }, { verify, headless })
   await page.route(url, route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Brush performance checks</title>' }));
   await page.goto(url);
   await page.exposeFunction('reportBrushPerformance', message => console.log(message));
-  return await page.evaluate(async ({ verify, headless, fixtureUrl }) => {
+  return await page.evaluate(async ({ verify, headless, fixtureUrls }) => {
     const adapter = await navigator.gpu?.requestAdapter();
     if (!adapter) {
       throw new Error(headless
@@ -120,14 +122,23 @@ async function measure({ page, url: baseUrl, fixtureUrl }, { verify, headless })
       }
 
       const { vendor, architecture, device, description } = adapter.info;
+      const parts = [];
+      for (const url of fixtureUrls) {
+        const response = await fetch(url);
+        if (!response.ok) {
+          throw new Error(`Brush fixture download failed (HTTP ${response.status}).`);
+        }
+        parts.push(await response.blob());
+      }
+
       return { schema: 1, environment: {
         userAgent: navigator.userAgent, dpr: devicePixelRatio, width: innerWidth, height: innerHeight,
         gpu: { vendor, architecture, device, description }
-      }, cases: await measureBrushPerformance(message => window.reportBrushPerformance(message), await (await fetch(fixtureUrl)).blob()) };
+      }, cases: await measureBrushPerformance(message => window.reportBrushPerformance(message), new Blob(parts)) };
     } finally {
       await lock?.release();
     }
-  }, { verify, headless, fixtureUrl });
+  }, { verify, headless, fixtureUrls });
 }
 
 /**
@@ -138,8 +149,17 @@ async function attachToTablet(cdp, url = 'http://localhost:3030', fixture) {
   const browser = await chromium.connectOverCDP(cdp);
   const page = await browser.contexts()[0].newPage();
   const fixtureUrl = new URL('/__megapack.abr', url).href;
-  await page.route(fixtureUrl, route => route.fulfill({ contentType: 'application/octet-stream', body: fixture }));
-  return { page, url, fixtureUrl, close: () => page.close() };
+  // Chrome caps CDP messages at 100 MiB, including base64 and protocol overhead.
+  const partSize = 16 * 1024 * 1024;
+  const fixtureUrls = [];
+  for (let offset = 0; offset < fixture.byteLength; offset += partSize) {
+    const body = fixture.subarray(offset, offset + partSize);
+    const partUrl = `${fixtureUrl}/${offset}`;
+    fixtureUrls.push(partUrl);
+    await page.route(partUrl, route => route.fulfill({ contentType: 'application/octet-stream', body }));
+  }
+
+  return { page, url, fixtureUrls, close: () => page.close() };
 }
 
 /**
@@ -165,7 +185,7 @@ async function launchHeadless(url, fixture) {
     return {
       page,
       url: baseUrl,
-      fixtureUrl,
+      fixtureUrls: [fixtureUrl],
       close: async () => {
         await browser.close();
         await server?.close();
