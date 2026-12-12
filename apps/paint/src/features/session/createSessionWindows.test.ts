@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createEffect, createRoot, flush } from 'solid-js';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { settingsKeys, settingsStorageName } from '../../shared/settings/settingsStore';
 import { createSessionWindows } from './createSessionWindows';
 
@@ -74,4 +74,25 @@ it('tracks windows fine-grained so toggling one window does not re-run an observ
   windows.close('palette');
   flush();
   expect(paletteStates).toEqual([false, true, false]);
+});
+
+it('moves one axis without invalidating readers of the other and persists the final point', () => {
+  const readY = vi.fn();
+  const windows = createRoot((dispose) => {
+    disposers.push(dispose);
+    const created = createSessionWindows();
+    createEffect(() => readY(created.position('pen').y), () => {});
+    return created;
+  });
+
+  windows.move('pen', { x: 40, y: 80 }, false);
+  flush();
+  expect(readY).toHaveBeenLastCalledWith(80);
+  readY.mockClear();
+  windows.move('pen', { x: 150, y: 80 }, true);
+  flush();
+
+  expect(readY).not.toHaveBeenCalled();
+  expect(windows.position('pen')).toEqual({ x: 150, y: 80 });
+  expect(JSON.parse(localStorage.getItem(storageName)!)).toMatchObject({ pen: { position: { x: 150, y: 80 } } });
 });
