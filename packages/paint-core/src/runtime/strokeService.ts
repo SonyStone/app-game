@@ -35,10 +35,10 @@ export type StrokeHooks = {
 type PaintProgressRuntime = Pick<RuntimeState, 'clock' | 'drawInline' | 'frame' | 'lifetime' | 'middleware' | 'stroke'>;
 
 /** One pointer segment may contain hundreds of dabs. Present between whole dabs without re-entering the queue. */
-export async function paintProgress(runtime: PaintProgressRuntime) {
+export async function paintProgress(runtime: PaintProgressRuntime, work?: number) {
   const { lifetime } = runtime;
   const strokeState = runtime.stroke;
-  if (strokeState.strokeSession && !strokeState.replacing && lifetime.active && !runtime.frame.lost && wantsProgress(runtime)) {
+  if (strokeState.strokeSession && !strokeState.replacing && lifetime.active && !runtime.frame.lost && wantsProgress(runtime, work)) {
     await runtime.drawInline('stroke-progress');
   }
 }
@@ -402,12 +402,12 @@ async function addSamples(runtime: SampleRuntime, samples: Parameters<BrushSessi
   }
 }
 
-function wantsProgress(runtime: Pick<RuntimeState, 'clock' | 'frame' | 'middleware' | 'stroke'>) {
+function wantsProgress(runtime: Pick<RuntimeState, 'clock' | 'frame' | 'middleware' | 'stroke'>, work?: number) {
   const { clock } = runtime;
   const strokeState = runtime.stroke;
   const hooks = runtime.middleware?.stroke;
   const elapsed = clock.now() - Math.max(strokeState.progressSince, runtime.frame.presentedAt);
-  const due = strokeState.frameBudget?.due(elapsed) ?? false;
+  const due = strokeState.frameBudget?.due(elapsed, work) ?? false;
   return hooks?.drawProgress?.(due) ?? due;
 }
 

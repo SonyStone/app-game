@@ -43,10 +43,11 @@ export type PaintRendererOptions = {
   onPresent?: (canvas: OffscreenCanvas | HTMLCanvasElement) => void;
   /** Arms the submit callback for a target. When omitted, every presentation notifies `onPresent`. */
   shouldNotifyPresent?: (canvas: OffscreenCanvas | HTMLCanvasElement) => boolean;
-  /** Awaited between complete sampling dabs, after their GPU writes are submitted.
+  /** Awaited after a complete batch is submitted. Coarse masks pass their stamp count because
+   * they can cover many full-resolution tiles. Smudge weights wide pickups up to two. Defaults to one.
    * May render/present progress. Must not paint, finish, cancel, reset or replace this renderer.
    */
-  onPaintProgress?: () => Promise<void>;
+  onPaintProgress?: (work?: number) => Promise<void>;
   /** Reports background failures (page streaming, eviction readback) that do not reject a call. */
   onError?: (error: unknown) => void;
 };

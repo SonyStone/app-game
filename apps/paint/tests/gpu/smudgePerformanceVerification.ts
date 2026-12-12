@@ -102,6 +102,8 @@ export async function verifySmudgePerformance(
     submissions: number;
     maxFrameGapMs: number;
     p95FrameGapMs: number;
+    /** Stroke start until the first completed display frame, including any cold view uploads. */
+    firstFrameGapMs: number;
     frames: number;
     frameRenderMs: number;
     frameWaitMs: number;
@@ -187,9 +189,9 @@ export async function verifySmudgePerformance(
         adaptivePickupMipmaps: !options.compareMipBatch || run >= 0,
         onPaintProgress:
           options.compareProgress && run >= 0
-            ? async () => {
+            ? async (work) => {
                 const elapsed = performance.now() - lastProgress;
-                if (options.runtimeProgress ? budget.due(elapsed) : elapsed >= 8) {
+                if (options.runtimeProgress ? budget.due(elapsed, work) : elapsed >= 8) {
                   await presentProgress();
                 }
               }
@@ -276,8 +278,10 @@ export async function verifySmudgePerformance(
         );
       }
 
+      const firstFrameGapMs = frameGaps[0] ?? 0;
       frameGaps.sort((a, b) => a - b);
       measurements.push({
+        firstFrameGapMs,
         frames: frameGaps.length,
         frameRenderMs,
         frameWaitMs,

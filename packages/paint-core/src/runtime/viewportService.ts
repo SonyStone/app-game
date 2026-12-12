@@ -3,6 +3,7 @@ import { screenToWorld } from '../camera';
 import { averageOpaque, defaultColorSample, sampleLayer, type PickedColor } from '../colorSample';
 import { layersInRect, layersInView } from '../layersInView';
 import type { CanvasTargetValue } from '../composition/contracts';
+import type { PaintRendererOptions } from '../gpu/renderer';
 import type { RenderGraphSnapshot } from '../gpu/renderGraph';
 import type { GpuError } from '@app-game/solid-gpu/errors';
 import type { Command } from './context';
@@ -436,7 +437,7 @@ type RendererRuntime = Pick<
 
 /** Creates a new renderer epoch, prepares its overview and fences the initial checkpoint before reporting readiness. */
 export async function startRenderer(runtime: RendererRuntime, boundaries: {
-  paintProgress: () => Promise<void>;
+  paintProgress: NonNullable<PaintRendererOptions['onPaintProgress']>;
   beforeLossReport: () => void;
   checkpointPrepared: () => Promise<void>;
 }) {

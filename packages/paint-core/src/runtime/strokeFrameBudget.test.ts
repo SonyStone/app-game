@@ -36,3 +36,11 @@ it('still presents slow CPU work at the first safe checkpoint after 16 ms', () =
   budget.presented(0);
   expect(budget.due(0)).toBe(false);
 });
+
+it('accounts for coarse stamps before CPU time reaches the frame interval', () => {
+  const budget = createStrokeFrameBudget();
+  expect(budget.due(2, 32)).toBe(false);
+  expect(budget.due(4, 32)).toBe(true);
+  budget.presented(0);
+  expect(budget.due(2, 32)).toBe(false);
+});
