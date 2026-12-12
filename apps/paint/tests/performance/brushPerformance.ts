@@ -8,7 +8,7 @@ import { verifyAbrSmudge } from '../gpu/abrSmudgeVerification';
 import { verifySmudgePerformance } from '../gpu/smudgePerformanceVerification';
 
 /** Device benchmark only. Uses isolated documents and downloaded Adobe presets; never opens saved artwork. */
-export async function measureBrushPerformance(report: (message: string) => void, fixture?: Blob) {
+export async function measureBrushPerformance(report: (message: string) => void, fixture?: Blob, runtimeProgress = false) {
   const response = fixture ?? await selectBrushFile('megapack.abr');
   await initAbr();
   const file = loadBrushLibrary(await response.arrayBuffer());
@@ -27,7 +27,8 @@ export async function measureBrushPerformance(report: (message: string) => void,
       adaptiveQuality: true,
       runs: 4,
       cacheTiles: 16,
-      compareProgress: true
+      compareProgress: true,
+      runtimeProgress
     });
     // The first run compiles shaders. Retain it for inspection, but compare warm runs separately.
     const warm = measurements.slice(1);

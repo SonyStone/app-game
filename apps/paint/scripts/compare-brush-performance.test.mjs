@@ -39,6 +39,15 @@ test('rejects missing cases, changed workload, different configurations, and los
   }
 });
 
+test('treats old baselines as serial and keeps runtime frame timings separate', () => {
+  const actual = fixture();
+  actual.environment.progressMode = 'serial';
+  assert.deepEqual(compareBrushPerformance(fixture(), actual).failures, []);
+  actual.environment.progressMode = 'runtime';
+  assert.match(compareBrushPerformance(fixture(), actual).failures[0], /progressMode/);
+  assert.deepEqual(compareBrushPerformance(actual, actual).failures, []);
+});
+
 test('ignores the browser user agent', () => {
   const actual = fixture();
   actual.environment.userAgent = 'Chrome/999';

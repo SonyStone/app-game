@@ -59,6 +59,11 @@ export function compareBrushPerformance(baseline, actual) {
 /** Returns one failure per differing configuration field; appends unverifiable adapter fields to `warnings`. */
 function compareConfiguration(baseline, actual, warnings) {
   const failures = [];
+  // Results recorded before the runtime option always drained the queue after each frame.
+  if ((baseline.progressMode ?? 'serial') !== (actual.progressMode ?? 'serial')) {
+    failures.push('Configuration progressMode differs. Use the same frame scheduling mode for both runs.');
+  }
+
   for (const field of ['device', 'width', 'height', 'dpr']) {
     if (baseline[field] !== actual[field]) {
       failures.push(`Configuration ${field} differs (${baseline[field]} → ${actual[field]}).`);
