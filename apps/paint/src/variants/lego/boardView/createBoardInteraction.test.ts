@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createRoot, createSignal, flush } from 'solid-js';
+import { createEffect, createRoot, createSignal, flush } from 'solid-js';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { findPart, type Board, type Panel, type Part, type Point } from '../board';
 import type { BoardStore, WorkspaceControls } from '../workspaces';
@@ -21,6 +21,33 @@ afterEach(() => {
 });
 
 describe('createBoardInteraction', () => {
+  it('hides the edit hint with the first selection and remembers it across boards', () => {
+    const board = setup(twoPartBoard());
+    const gestures = createBoardDebugGestures(board.interaction.debug!);
+    const seen: boolean[][] = [];
+    const stop = createRoot((dispose) => {
+      createEffect(
+        () => [board.interaction.selection().size > 0, board.interaction.hinted()],
+        (state) => {
+          seen.push([...state]);
+        }
+      );
+      return dispose;
+    });
+    flush();
+    gestures.select('a');
+    flush();
+    gestures.select(null);
+    flush();
+    expect(seen).toEqual([[false, false], [true, true], [false, true]]);
+    stop();
+    board.dispose();
+
+    const reopened = setup(twoPartBoard());
+    expect(reopened.interaction.hinted()).toBe(true);
+    reopened.dispose();
+  });
+
   it('consumes Escape only while a drag or Edit bar drag is under way', () => {
     const board = setup(twoPartBoard());
     const passed: KeyboardEvent[] = [];
