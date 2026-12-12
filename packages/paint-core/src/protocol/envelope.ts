@@ -1,4 +1,4 @@
-import { documentOperations, type DocumentOperation } from '../operations/documentOperations';
+import { documentOperations, operationCommandSchema, type DocumentOperation } from '../operations/documentOperations';
 import type { ObserverCommand, PaintConnectionCommand, PaintRuntimeCommand } from '../protocol';
 import { commandTags, type ProtocolCommand } from './command';
 import { lifecycleTags, replyTags, type PaintConnectionEvent, type ProtocolEvent, type ProtocolReply } from './event';
@@ -89,6 +89,24 @@ export function decodePaintInput(
   }
 
   return value as PaintInputEnvelope;
+}
+
+/** Only a well-addressed command with a known operation can receive a parameter refusal after decoding fails. */
+export function invalidOperationRequest(value: unknown) {
+  if (!record(value) || !validEnvelope(value) || value.channel !== 'command') {
+    return;
+  }
+
+  const { payload } = value;
+  if (!record(payload) || payload.type !== 'operation' || !record(payload.operation)) {
+    return;
+  }
+
+  const { id } = payload.operation;
+  const requestId = operationCommandSchema.shape.requestId.safeParse(payload.requestId);
+  if (requestId.success && Object.values(documentOperations).some((definition) => definition.id === id)) {
+    return { generation: value.generation, seq: value.seq, requestId: requestId.data };
+  }
 }
 
 /** Reads a runtime event after checking its header, tag and transport fields. */

@@ -12,7 +12,7 @@ import {
   type EditMilestone, type IngressWarning, type ObserverCommand, type PaintConnectionEvent, type PaintEvent,
   type PaintInputEnvelope, type PaintOutputEnvelope, type PaintRuntimeCommand
 } from '../protocol';
-import { inputGeneration } from '../protocol/envelope';
+import { inputGeneration, invalidOperationRequest } from '../protocol/envelope';
 import { filterPaintSamples } from '../protocol/validate';
 import type { EngineHandoff } from '../storage';
 import { createFailureReporter, systemClock, type Command, type RuntimeClock } from './context';
@@ -204,6 +204,17 @@ export function assemblePaintKernel(
 
     const decoded = decodePaintInput(value, hasObserver);
     if (!decoded) {
+      const invalid = invalidOperationRequest(value);
+      if (invalid) {
+        if (checkIngress('operation', invalid.generation, invalid.seq)) {
+          admission.inputSeq = invalid.seq;
+          post({ type: 'operated', requestId: invalid.requestId, result: { ok: true, value: {
+            status: 'refused', code: 'invalid-params', reason: 'Invalid operation parameters.'
+          } } });
+        }
+        return false;
+      }
+
       const sender = inputGeneration(value);
       // A stale client's malformed message is dropped like its valid ones, not fatal to the current connection.
       if (admission.inputSeq > 0 && sender !== undefined && sender !== admission.generation) {

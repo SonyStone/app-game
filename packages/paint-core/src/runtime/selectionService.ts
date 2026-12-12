@@ -142,9 +142,9 @@ async function editPixels(runtime: RuntimeState, command: Command<'selection'>, 
       return;
     }
 
-    renderer.restore(changes, document.layers);
-    // Mark the committed edit dirty even if preparing derived GPU pages fails.
+    // Persistence must survive failures in either GPU cache update.
     publishCommit(runtime);
+    renderer.restore(changes, document.layers);
     await renderer.prepareOverview(document.layers);
   } finally {
     selectionState.editingSelection = false;

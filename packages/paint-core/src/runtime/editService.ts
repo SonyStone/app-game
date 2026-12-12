@@ -92,6 +92,8 @@ async function restoreHistory(runtime: RuntimeState, type: 'undo' | 'redo', op: 
   if (!(type === 'undo' ? canUndo : canRedo)) {
     if (transactions.current('stroke')) {
       await transactions.interrupt(type);
+      skipUnchanged(runtime, op);
+      return { status: 'rolled-back', reason: 'Stroke canceled.', canceledModal: true };
     }
 
     skipUnchanged(runtime, op);
