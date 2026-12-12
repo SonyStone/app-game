@@ -4,7 +4,7 @@ Temporary prop layers for existing elements and objects, owned by a Solid scope.
 The element can be created elsewhere. Disposing the proxy or changing its target
 removes its props from the old target.
 
-This package targets the workspace's `solid-js` and `@solidjs/web` **2.0.0-rc.13**.
+This package targets the workspace's `solid-js` and `@solidjs/web` **2.0.5**.
 
 ```tsx
 const [target, setTarget] = createSignal<HTMLButtonElement | null>(null);
@@ -45,7 +45,7 @@ is handled after rendering. Calls after owner disposal are ignored.
 ## Relationship to Solid's client.ts
 
 The source of truth is
-[`packages/web/src/client.ts` at 2.0.0-rc.13](https://github.com/solidjs/solid/blob/solid-js%402.0.0-rc.13/packages/web/src/client.ts),
+[`packages/web/src/client.ts` at 2.0.5](https://github.com/solidjs/solid/blob/solid-js%402.0.5/packages/web/src/client.ts),
 matching the installed runtime. A newer local Solid checkout does not change this
 package's dependency version.
 
@@ -95,9 +95,9 @@ needs the literal text `"true"` or `"false"`. Stateful DOM properties such as in
 `value` remain properties; nullable input/textarea values normalize to an empty
 string. XML namespaces use `setAttributeNS` for HTML and SVG targets.
 
-Refs use Solid's own dispatcher: callbacks run without a reactive owner. Create
-reactive subscriptions in owned setup code, not inside the ref callback. A return
-value from a ref callback is not a disposer managed by this package.
+Refs use Solid's dispatcher. The callback can see the current owner, but Solid
+forbids registering cleanup inside a ref. Register cleanup in the factory that
+creates the ref. This package ignores return values from ref callbacks.
 
 `createPropsProxy` uses Solid 2's compute/apply effect phases. Prop reads happen in
 compute; DOM changes happen in apply. Server exports are inert and do not read

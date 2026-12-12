@@ -1,7 +1,7 @@
 import { makeEventListener } from '@solid-primitives/event-listener';
 import { makeIntersectionObserver } from '@solid-primitives/intersection-observer';
 import { makeResizeObserver } from '@solid-primitives/resize-observer';
-import { createContext, createEffect, createRoot, onCleanup, Show, untrack, useContext } from 'solid-js';
+import { createContext, createEffect, createRoot, getOwner, runWithOwner, onCleanup, Show, untrack, useContext } from 'solid-js';
 import {
   createFaceHost,
   type FaceLayout,
@@ -89,6 +89,7 @@ export function createFaceBoard(session: {
         : { stop: observeWorkerCanvas(canvas, receive) };
     }
   });
+  const owner = getOwner();
   const faces = new Set<Anchor>();
   let schedule = () => {};
 
@@ -97,7 +98,7 @@ export function createFaceBoard(session: {
       return;
     }
 
-    return createRoot((dispose) => {
+    return runWithOwner(owner, () => createRoot((dispose) => {
       schedule = observeFaceLayout(faces, layout);
       schedule();
       return () => {
@@ -105,7 +106,7 @@ export function createFaceBoard(session: {
         dispose();
         host.update(new Map());
       };
-    });
+    }));
 
     function layout(visible: ReadonlyMap<Element, boolean>) {
       const dpr = window.devicePixelRatio;

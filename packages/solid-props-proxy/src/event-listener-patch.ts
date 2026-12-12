@@ -84,7 +84,7 @@ export function setDelegatedEvent(element: Element, name: string, value: unknown
  * Prefix of the element slots read by @solidjs/web's delegated event dispatcher.
  *
  * Solid stores a delegated handler at `_$$<event>` and tuple data at `_$$<event>Data`
- * (2.0.0-rc.13; rc.4 used `$$<event>`). The runtime does not export this key, so it is
+ * (2.0.5; rc.4 used `$$<event>`). The runtime does not export this key, so it is
  * mirrored here and verified against compiled JSX by the delegation tests.
  */
 export const DELEGATED_EVENT_KEY = '_$$';

@@ -1,4 +1,4 @@
-import { assign, registerElementClaim, render } from '@solidjs/web';
+import { assign, claimElement, registerElementClaim, render } from '@solidjs/web';
 import { createRoot, createSignal, flush, getOwner } from 'solid-js';
 import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { createPropsProxy, PropsProxy } from './component';
@@ -77,12 +77,12 @@ describe('Solid 2 DOM assignment', () => {
     expect(input.value).toBe('base');
   });
 
-  it('supports nested ref arrays and invokes callbacks without an owner', () => {
+  it('supports nested ref arrays and invokes callbacks with the Solid ref owner', () => {
     const input = document.createElement('input');
     const calls: string[] = [];
     const first = vi.fn((element: HTMLInputElement) => {
       expect(element).toBe(input);
-      expect(getOwner()).toBeNull();
+      expect(getOwner()).not.toBeNull();
       calls.push('first');
     });
     const second = vi.fn(() => calls.push('second'));
@@ -284,15 +284,18 @@ describe('Solid 2 lifecycle and events', () => {
 
   it('passes tuple data and currentTarget through the actual delegated dispatcher', () => {
     const host = document.createElement('div');
-    const base = vi.fn();
-    const handler = vi.fn();
+    // Native currentTarget is cleared once dispatch returns.
+    const base = vi.fn((_data: string, event: MouseEvent) => event.currentTarget);
+    const handler = vi.fn((_data: { id: number }, event: MouseEvent) => event.currentTarget);
     const disposeRender = render(() => <button onClick={[base, 'base']} />, host);
     const button = host.querySelector('button')!;
     const data = { id: 1 };
     const proxy = overlay(button, { onClick: [handler, data] });
     button.click();
-    expect(base).toHaveBeenCalledWith('base', expect.objectContaining({ currentTarget: button }));
-    expect(handler).toHaveBeenCalledWith(data, expect.objectContaining({ currentTarget: button }));
+    expect(base).toHaveBeenCalledWith('base', expect.any(MouseEvent));
+    expect(base).toHaveReturnedWith(button);
+    expect(handler).toHaveBeenCalledWith(data, expect.any(MouseEvent));
+    expect(handler).toHaveReturnedWith(button);
     proxy.dispose();
     disposeRender();
   });
@@ -337,10 +340,11 @@ it('notifies Solid element claims when href is applied, updated, and restored', 
     if (element === link) values.push(element.getAttribute('href'));
   });
   try {
+    claimElement(link);
     const proxy = overlay(link, { href: '/proxy' });
     proxy.update({ href: '/next' });
     proxy.dispose();
-    expect(values).toEqual(['/proxy', '/next', '/base']);
+    expect(values).toEqual(['/base', '/proxy', '/next', '/base']);
   } finally {
     unregister();
   }

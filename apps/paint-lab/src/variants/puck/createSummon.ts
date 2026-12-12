@@ -278,7 +278,7 @@ export function createSummon(options: {
       finger = undefined;
       setPressRing(undefined);
     };
-    onCleanup(stop);
+    onCleanup(() => clearTimeout(timer));
 
     makeEventListener(window, 'pointerdown', (event) => {
       // Only the first finger down long-presses: the third of three fingers, after the second stopped the first's ring,

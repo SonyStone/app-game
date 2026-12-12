@@ -79,7 +79,8 @@ export function TileClusterMockup() {
   };
 
   const [tool, setTool] = createSignal<ToolId>('brush');
-  const [settings, setSettings] = createSignal(defaultSettings);
+  // Unmounting a value popup restores its preview in the surviving cluster.
+  const [settings, setSettings] = createSignal(defaultSettings, { ownedWrite: true });
   const [preset, setPreset] = createSignal<string>('gouache');
   const [color, setColor] = createSignal('#2d5a7b');
   const [committed, setCommitted] = createSignal('#2d5a7b');

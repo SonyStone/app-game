@@ -988,6 +988,8 @@ it('applies a centered Mandala through the LEGO selector and debug with one feat
 
   await readyEngine();
   session.canvas.camera.navigate({ ...defaultCamera(), x: 25, y: -40 });
+  // The first simulated state reply below echoes the published camera as the restored view.
+  flush();
   const start = { ...defaultPaintSymmetry(), x: 10, y: 20, segments: 12 };
   const sent = () => wiring.posted.filter(isFeatureCommand).length;
   function isFeatureCommand(command: EngineCommand) {

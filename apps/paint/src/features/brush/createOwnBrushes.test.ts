@@ -128,6 +128,7 @@ it('makes pending deletions final when its owner is disposed', async () => {
   const added = library.add({ name: 'One', settings: defaultBrush(), resourceIds: [] });
   own.remove(added.id);
   dispose();
+  await Promise.resolve();
   expect(library.find(added.id)).toBeUndefined();
 });
 
