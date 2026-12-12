@@ -35,6 +35,12 @@ export function createAbrBrushSolver(root: TgpuRoot, host: BrushSolverHost) {
   const spareHistoryTiles: ReturnType<typeof historyTexture>[] = [];
   const scratchTiles = new WeakMap<StrokeScratch, AbrTile>();
   let pickupWork = 1;
+  // Interactive renderers resolve the common pen paths once, before any document is touched.
+  if (onPaintProgress) {
+    abrStamps = createAbrStamps(root, comparisons.batchSampledMasks);
+    abrStamps.warmSampledBrush();
+  }
+
   const retouch = createAbrRetouch<Layer>(
     root,
     {

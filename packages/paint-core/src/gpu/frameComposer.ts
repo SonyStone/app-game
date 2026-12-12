@@ -121,6 +121,10 @@ export function createFrameComposer(
     })
   };
 
+  if (options.interactive) {
+    root.unwrap(pipelines.present);
+  }
+
   type Pass = (typeof frameComposerPasses)[number];
   type PassRun = GraphPass<FrameState, FrameResource>['run'];
   type PassCondition = Extract<Pass, { condition: string }>['condition'];
