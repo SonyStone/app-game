@@ -104,6 +104,12 @@ export async function verifySmudgePerformance(
     p95FrameGapMs: number;
     /** Stroke start until the first completed display frame, including any cold view uploads. */
     firstFrameGapMs: number;
+    /** Input processing and brush submission up to the first view render. */
+    firstFrameBrushMs: number;
+    /** Wall time inside the first renderer.render call, including view uploads. */
+    firstFrameEncodeMs: number;
+    /** From render return to fence notification. Includes overlapping CPU work and event loop delay. */
+    firstFrameFenceMs: number;
     frames: number;
     frameRenderMs: number;
     frameWaitMs: number;
@@ -134,6 +140,8 @@ export async function verifySmudgePerformance(
       let lastProgress = 0;
       let lastCompleted = 0;
       let previous: Promise<Result<void>> | undefined;
+      let firstFrameBrushMs = 0;
+      let firstFrameEncodeMs = 0;
       let frameRenderMs = 0;
       let frameWaitMs = 0;
       const frameGaps: number[] = [];
@@ -146,6 +154,11 @@ export async function verifySmudgePerformance(
           1
         );
         const waitStart = performance.now();
+        if (!previous && !frameGaps.length) {
+          firstFrameBrushMs = renderStart - start;
+          firstFrameEncodeMs = waitStart - renderStart;
+        }
+
         frameRenderMs += waitStart - renderStart;
         // Sample completion on the GPU fence, even when the CPU is already preparing the next frame.
         const completion = attempt(async () => {
@@ -282,6 +295,9 @@ export async function verifySmudgePerformance(
       frameGaps.sort((a, b) => a - b);
       measurements.push({
         firstFrameGapMs,
+        firstFrameBrushMs,
+        firstFrameEncodeMs,
+        firstFrameFenceMs: firstFrameGapMs - firstFrameBrushMs - firstFrameEncodeMs,
         frames: frameGaps.length,
         frameRenderMs,
         frameWaitMs,
