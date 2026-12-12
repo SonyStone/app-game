@@ -1,13 +1,14 @@
 import { commandBatch } from '@app-game/paint-gpu/commandBatch';
 import type { TgpuRoot } from 'typegpu';
 import { expect, it, vi } from 'vitest';
+import type { Result } from '../asyncResult';
 import { createDocument } from '../document';
 import { createStrokeData } from './strokeState';
 import { createTileResidency } from './tileResidency';
 import { tileId } from './tileTextures';
 
 const capture = vi.hoisted(() => vi.fn(async (textures: number[]) => ({
-  ready: Promise.resolve({ ok: true, value: textures.map(id => Uint8Array.of(id)) })
+  ready: Promise.resolve<Result<Uint8Array[]>>({ ok: true, value: textures.map(id => Uint8Array.of(id)) })
 })));
 
 vi.mock('./readbackQueue', () => ({ createReadbackQueue: () => ({ capture }) }));
@@ -65,6 +66,21 @@ it('rejects an oversized deposit before recycling any destination', async () => 
   const destinations = Array.from({ length: 9 }, (_, x) => ({ key: `${x + 8},0` }));
   await expect(cache.ensureDeposit(layer, destinations, commands)).rejects.toThrow(RangeError);
   expect(capture).not.toHaveBeenCalled();
+});
+
+it('reports an early map failure only to the caller while later batches wait for capacity', async () => {
+  const { layer, cache } = await fullCache();
+  const error = new Error('map failed');
+  capture.mockResolvedValueOnce({ ready: Promise.resolve({ ok: false, error }) });
+  capture.mockImplementationOnce(async () => {
+    // Cross a task boundary so the host would report a detached rejection.
+    await new Promise(resolve => setTimeout(resolve, 0));
+    return { ready: Promise.resolve({ ok: true, value: [] }) };
+  });
+
+  const ids = Array.from({ length: 8 }, (_, x) => tileId(layer.id, `${x},0`));
+  await expect(cache.readBack(ids)).rejects.toBe(error);
+  expect(capture).toHaveBeenCalledTimes(2);
 });
 
 async function fullCache() {

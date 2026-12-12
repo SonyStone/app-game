@@ -225,7 +225,7 @@ export function createTileResidency(
      */
     async readBack(ids: readonly string[]) {
       const outputs = new Map<string, { pixels: Uint8Array; alpha: boolean }>();
-      const reads: Promise<void>[] = [];
+      const reads: { chunk: string[]; alpha: boolean[]; ready: Promise<Result<Uint8Array[]>> }[] = [];
       for (let offset = 0; offset < ids.length; offset += readbackBatch) {
         const chunk = ids.slice(offset, offset + readbackBatch);
         const alpha: boolean[] = [];
@@ -233,15 +233,15 @@ export function createTileResidency(
           chunk.map((id) => root.unwrap(cache.get(id)!.texture)),
           (raw, index) => (alpha[index] = tileHasAlpha(raw))
         );
-        reads.push(
-          job.ready.then((result) => {
-            const pixels = unwrapResult(result);
-            chunk.forEach((id, index) => outputs.set(id, { pixels: pixels[index]!, alpha: alpha[index]! }));
-          })
-        );
+        reads.push({ chunk, alpha, ready: job.ready });
       }
 
-      await Promise.all(reads);
+      // Keep map failures as Results while capture waits for capacity. Only readBack may reject.
+      for (const { chunk, alpha, ready } of reads) {
+        const pixels = unwrapResult(await ready);
+        chunk.forEach((id, index) => outputs.set(id, { pixels: pixels[index]!, alpha: alpha[index]! }));
+      }
+
       return outputs;
     },
 
