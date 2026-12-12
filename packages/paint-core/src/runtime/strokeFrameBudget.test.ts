@@ -31,8 +31,8 @@ it('bounds fast submissions and shortens batches under sustained GPU pressure', 
 
 it('leaves time for cold view uploads on first contact, then restores the full interval', () => {
   const budget = createStrokeFrameBudget();
-  expect(budget.due(3)).toBe(false);
-  expect(budget.due(4)).toBe(true);
+  expect(budget.due(0.5)).toBe(false);
+  expect(budget.due(1)).toBe(true);
   budget.presented(0);
 
   expect(budget.due(15)).toBe(false);
@@ -43,8 +43,8 @@ it('leaves time for cold view uploads on first contact, then restores the full i
 
 it('accounts for coarse stamps before CPU time reaches the frame interval', () => {
   const budget = createStrokeFrameBudget();
-  expect(budget.due(2, 32)).toBe(false);
-  expect(budget.due(4, 32)).toBe(true);
+  expect(budget.due(0, 32)).toBe(false);
+  expect(budget.due(0, 32)).toBe(true);
   budget.presented(0);
   expect(budget.due(2, 32)).toBe(false);
 });

@@ -68,3 +68,44 @@ it.each([
     expect(cache.stats().pinnedBytes).toBe(0);
   }
 });
+
+it('paints contact before expanding a coalesced movement without changing any stamp', async () => {
+  const preset = prepareAbrBrush(megapack.find((brush) => brush.name === 'KYLE Ultimate 2B Pencil')!);
+  const cache = createBrushResources();
+  preset.resources.forEach((resource) => cache.put(resource));
+
+  async function record(canSplitContact: boolean) {
+    const batches: Dab[][] = [];
+    const stroke = createResourceSession(cache, (resources) => abrBrush.engine({
+      settings: { ...preset.engine.settings, seed: 12345 },
+      resources,
+      renderer: createRendererDouble({
+        paint: vi.fn(async (batch: readonly Dab[]) => {
+          if (batch.length) {
+            batches.push([...batch]);
+          }
+        })
+      }),
+      brush: { ...defaultBrush(), size: 9 },
+      layer: createDocument().active,
+      processor: { ...createRawProcessor(), canSplitContact },
+      adaptiveQuality: true,
+      lod: 3
+    }));
+    try {
+      await stroke.add([]);
+      await stroke.add([{ x: 0, y: 0, pressure: 0.7, time: 1 }, { x: 320, y: 10, pressure: 1, time: 10 }]);
+      await stroke.add([{ x: 340, y: 20, pressure: 1, time: 15 }, { x: 380, y: 25, pressure: 0.4, time: 25 }]);
+      await stroke.finish();
+      return batches;
+    } finally {
+      stroke.cancel();
+    }
+  }
+
+  const whole = await record(false);
+  const split = await record(true);
+  expect(split.length).toBe(whole.length + 1);
+  expect(split[0]!.length).toBeLessThan(whole[0]!.length);
+  expect(split.flat()).toEqual(whole.flat());
+});

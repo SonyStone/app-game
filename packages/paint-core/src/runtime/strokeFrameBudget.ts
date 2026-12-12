@@ -11,7 +11,7 @@ export function createStrokeFrameBudget() {
     /** Called once per safe presentation opportunity. The time limit also covers slow CPU batches. */
     due(elapsedMs: number, work = 1) {
       queued += work;
-      return queued >= limit || elapsedMs >= (first ? 4 : 16);
+      return queued >= limit || elapsedMs >= (first ? 1 : 16);
     },
     /** Excludes CPU render time. A final drain must not tune the next stroke. */
     presented(waitMs: number) {
