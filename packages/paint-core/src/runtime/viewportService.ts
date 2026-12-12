@@ -26,7 +26,7 @@ export type ViewportHooks = {
 };
 
 /** Sets startup canvas and diagnostics at ingress, before any immediate controls from the same turn. */
-export function initialize(runtime: RuntimeState, command: Command<'init'>) {
+export function initialize(runtime: Pick<RuntimeState, 'view'>, command: Command<'init'>) {
   const viewState = runtime.view;
   viewState.diagnostics = command.diagnostics ?? false;
   viewState.telemetry = command.telemetry ?? false;
@@ -36,7 +36,7 @@ export function initialize(runtime: RuntimeState, command: Command<'init'>) {
 }
 
 /** Restores the baseline camera and recorded view controls before renderer startup. */
-export function restoreView({ view }: RuntimeState, camera: RuntimeInitialState['camera'], controls?: NonNullable<RuntimeInitialState['controls']>['viewport']) {
+export function restoreView({ view }: Pick<RuntimeState, 'view'>, camera: RuntimeInitialState['camera'], controls?: NonNullable<RuntimeInitialState['controls']>['viewport']) {
   view.camera = camera;
   if (controls) {
     view.pixelView = { smooth: controls.pixelView.smooth, grid: controls.pixelView.grid };
@@ -46,7 +46,7 @@ export function restoreView({ view }: RuntimeState, camera: RuntimeInitialState[
 }
 
 /** A running renderer takes view updates immediately, even while the command queue is busy. */
-export function immediateView(runtime: RuntimeState, command: Command<'view'>) {
+export function immediateView(runtime: Pick<RuntimeState, 'emit' | 'frame' | 'view'>, command: Command<'view'>) {
   const frameState = runtime.frame;
   if (!frameState.renderer) {
     return false;
@@ -57,7 +57,7 @@ export function immediateView(runtime: RuntimeState, command: Command<'view'>) {
 }
 
 /** Applies navigation and dirties the frame, also debouncing camera persistence when the camera changed. */
-export function view(runtime: RuntimeState, command: Command<'view'>) {
+export function view(runtime: Pick<RuntimeState, 'emit' | 'view'>, command: Command<'view'>) {
   const viewState = runtime.view;
   const { camera: next } = command;
   const moved =
@@ -70,38 +70,46 @@ export function view(runtime: RuntimeState, command: Command<'view'>) {
 }
 
 /** Toggles the active mask overlay and reports the control immediately. */
-export function setMaskOverlay(runtime: RuntimeState, command: Command<'mask-overlay'>) {
+export function setMaskOverlay(runtime: Pick<RuntimeState, 'emit' | 'view'>, command: Command<'mask-overlay'>) {
   const viewState = runtime.view;
   viewState.maskOverlay = command.enabled;
   runtime.emit({ statusChanged: true, frameDirty: true });
 }
 
+type StatusRuntime = Pick<
+  RuntimeState,
+  | 'clock' | 'document' | 'frame' | 'lifetime' | 'modules' | 'post' | 'save' | 'stroke'
+  | 'transactions' | 'view'
+>;
+
 /** Changes the goal captured by the next mask stroke and reports it immediately. */
-export function setMaskPaint(runtime: RuntimeState, command: Command<'mask-paint'>) {
+export function setMaskPaint(runtime: StatusRuntime, command: Command<'mask-paint'>) {
   const viewState = runtime.view;
   viewState.maskPaint = command.paint;
   status(runtime);
 }
 
 /** Replaces the watched document rectangles and publishes their layer membership. */
-export function watchRegions(runtime: RuntimeState, command: Command<'watch-regions'>) {
+export function watchRegions(runtime: StatusRuntime, command: Command<'watch-regions'>) {
   const viewState = runtime.view;
   viewState.watched = { regions: command.regions, revision: -1, layers: {} };
   status(runtime);
 }
 
 /** Controls whether completed GPU fences post frame timing events. */
-export function setDiagnostics(runtime: RuntimeState, command: Command<'diagnostics'>) {
+export function setDiagnostics(runtime: Pick<RuntimeState, 'view'>, command: Command<'diagnostics'>) {
   const viewState = runtime.view;
   viewState.diagnostics = command.enabled;
 }
+
+type TelemetryRuntime = Pick<RuntimeState, 'clock' | 'document' | 'frame' | 'post' | 'save' | 'view'>;
 
 /**
  * Enables or disables on-demand telemetry; turning it on publishes a coalesced snapshot once ready. The render graph
  * costs a snapshot per frame, so it is built only while the command's `renderGraph` flag, which stays as last set
  * when omitted, has armed it in a debug build.
  */
-export function setTelemetry(runtime: RuntimeState, command: Command<'telemetry'>) {
+export function setTelemetry(runtime: TelemetryRuntime & Pick<RuntimeState, 'emit' | 'middleware' | 'lifetime'>, command: Command<'telemetry'>) {
   const hooks = runtime.middleware?.viewport;
   const viewState = runtime.view;
   const frameState = runtime.frame;
@@ -120,7 +128,7 @@ export function setTelemetry(runtime: RuntimeState, command: Command<'telemetry'
   }
 }
 
-function configurePassTiming(runtime: RuntimeState) {
+function configurePassTiming(runtime: TelemetryRuntime & Pick<RuntimeState, 'middleware' | 'lifetime'>) {
   const hooks = runtime.middleware?.viewport;
   const frameState = runtime.frame;
   const viewState = runtime.view;
@@ -140,7 +148,7 @@ function configurePassTiming(runtime: RuntimeState) {
 }
 
 /** Changes tile diagnostics and resets the throttle for the next telemetry snapshot. */
-export function setDebug(runtime: RuntimeState, command: Command<'debug'>) {
+export function setDebug(runtime: StatusRuntime, command: Command<'debug'>) {
   const viewState = runtime.view;
   viewState.debug = command.enabled;
   viewState.debugAt = 0;
@@ -148,7 +156,7 @@ export function setDebug(runtime: RuntimeState, command: Command<'debug'>) {
 }
 
 /** Applies pixel sampling and grid controls to the renderer and invalidates the frame. */
-export function setPixelView(runtime: RuntimeState, command: Command<'pixel-view'>) {
+export function setPixelView(runtime: Pick<RuntimeState, 'emit' | 'frame' | 'view'>, command: Command<'pixel-view'>) {
   const viewState = runtime.view;
   const frameState = runtime.frame;
   viewState.pixelView = { smooth: command.smooth, grid: command.grid };
@@ -157,13 +165,13 @@ export function setPixelView(runtime: RuntimeState, command: Command<'pixel-view
 }
 
 /** Serializes reactive attachment with input/GPU work. Removing a target releases only its view resources. */
-export function setTarget(runtime: RuntimeState, id: string, value: CanvasTargetValue | undefined) {
+export function setTarget(runtime: Pick<RuntimeState, 'enqueue'>, id: string, value: CanvasTargetValue | undefined) {
   const target = value ? { ...value, camera: { ...value.camera }, size: { ...value.size } } : undefined;
   runtime.enqueue({ kind: 'target', id, target });
 }
 
 /** Applies one queued target attachment or removal. */
-export function applyTarget(runtime: RuntimeState, id: string, target: CanvasTargetValue | undefined) {
+export function applyTarget(runtime: Pick<RuntimeState, 'emit' | 'frame' | 'save' | 'view'>, id: string, target: CanvasTargetValue | undefined) {
   const viewState = runtime.view;
   const frameState = runtime.frame;
   if (
@@ -200,8 +208,10 @@ export function applyTarget(runtime: RuntimeState, id: string, target: CanvasTar
   runtime.emit({ frameDirty: true, viewChanged: moved && runtime.save.tileStore ? true : undefined });
 }
 
+type ApplyCompositionEffectsRuntime = StatusRuntime & Pick<RuntimeState, 'emit'>;
+
 /** Applies viewport changes and publishes state before persistence clocks or document observers run. */
-export function applyCompositionEffects(runtime: RuntimeState, effects: PhaseEffects) {
+export function applyCompositionEffects(runtime: ApplyCompositionEffectsRuntime, effects: PhaseEffects) {
   if (effects.blendingChanged) {
     syncBlending(runtime);
   }
@@ -220,7 +230,7 @@ export function applyCompositionEffects(runtime: RuntimeState, effects: PhaseEff
 }
 
 /** Applies the blending mode before a commit's status event, preserving its early redraw registration. */
-function syncBlending(runtime: RuntimeState) {
+function syncBlending(runtime: Pick<RuntimeState, 'document' | 'emit' | 'frame' | 'view'>) {
   const { document } = runtime;
   const frameState = runtime.frame;
   const viewState = runtime.view;
@@ -231,8 +241,10 @@ function syncBlending(runtime: RuntimeState) {
   }
 }
 
+type DrawRuntime = StatusRuntime & Pick<RuntimeState, 'batch' | 'edit' | 'failure' | 'runClock' | 'selection'>;
+
 /** Presents the primary frame before secondary targets and enforces the two-frame stroke limit. */
-export async function draw(runtime: RuntimeState, exact = false) {
+export async function draw(runtime: DrawRuntime, exact = false) {
   const { clock, document, failure, lifetime, post } = runtime;
   const frameState = runtime.frame;
   const lifecycle = runtime.transactions.lifecycle;
@@ -321,20 +333,22 @@ export async function draw(runtime: RuntimeState, exact = false) {
   }
 }
 
-function scheduleDraw(runtime: RuntimeState) {
+type FrameSchedule = Pick<RuntimeState, 'clock' | 'enqueue' | 'frame' | 'lifetime'>;
+
+function scheduleDraw(runtime: FrameSchedule) {
   markFrameDirty(runtime);
   armRedraw(runtime);
 }
 
 /** Invalidates composition in the current tick. The queue will coalesce changes into one frame. */
-function markFrameDirty({ frame, lifetime }: RuntimeState) {
+function markFrameDirty({ frame, lifetime }: Pick<RuntimeState, 'frame' | 'lifetime'>) {
   if (lifetime.active) {
     frame.redraw = true;
   }
 }
 
 /** Arms the render clock after persistence has kept its original timer registration point. */
-export function armRedraw({ clock, enqueue, frame, lifetime }: RuntimeState) {
+export function armRedraw({ clock, enqueue, frame, lifetime }: FrameSchedule) {
   if (!lifetime.active || !frame.redraw || frame.renderTimer !== undefined) {
     return;
   }
@@ -342,8 +356,10 @@ export function armRedraw({ clock, enqueue, frame, lifetime }: RuntimeState) {
   frame.renderTimer = clock.setTimeout(() => enqueue({ kind: 'redraw' }), 0);
 }
 
+type RedrawRuntime = DrawRuntime & Pick<RuntimeState, 'enqueue'>;
+
 /** Drains the dirty frame and rearms its timer if a newer view arrived during submission. */
-export async function redraw(runtime: RuntimeState) {
+export async function redraw(runtime: RedrawRuntime) {
   const { frame } = runtime;
   try {
     if (frame.redraw) {
@@ -358,7 +374,7 @@ export async function redraw(runtime: RuntimeState) {
 }
 
 /** Runs the frame phase inside a command that already owns the queue. */
-export function flushDraw(runtime: RuntimeState) {
+export function flushDraw(runtime: DrawRuntime) {
   runtime.frame.redraw = false;
   return draw(runtime);
 }
@@ -367,7 +383,7 @@ export function flushDraw(runtime: RuntimeState) {
  * Extends hover warmup immediately, even when a frame is waiting in the queue. Mobile GPUs such as the
  * MovinkPad's Adreno clock down after about 200 ms idle. Keeping frames in flight avoids a slow first dab.
  */
-export function warmGpu(runtime: RuntimeState) {
+export function warmGpu(runtime: FrameSchedule) {
   const { clock, frame } = runtime;
   frame.warmUntil = clock.now() + warmWindowMs;
   if (!frame.warming) {
@@ -377,7 +393,7 @@ export function warmGpu(runtime: RuntimeState) {
 }
 
 /** Draws one idle warmup frame and keeps at most one warmup tick outstanding. */
-export async function warmFrame(runtime: RuntimeState) {
+export async function warmFrame(runtime: RedrawRuntime) {
   const { clock, frame, stroke } = runtime;
   try {
     if (!stroke.strokeSession && frame.renderer && !frame.lost) {
@@ -389,7 +405,7 @@ export async function warmFrame(runtime: RuntimeState) {
   }
 }
 
-function warmDue(runtime: RuntimeState) {
+function warmDue(runtime: FrameSchedule) {
   const { clock, frame, lifetime } = runtime;
   frame.warmTimer = undefined;
   if (!lifetime.active || clock.now() >= frame.warmUntil) {
@@ -401,14 +417,20 @@ function warmDue(runtime: RuntimeState) {
 }
 
 /** Stops viewport clocks before releasing the renderer. */
-export function stopFrames({ clock, frame, view }: RuntimeState) {
+export function stopFrames({ clock, frame, view }: Pick<RuntimeState, 'clock' | 'frame' | 'view'>) {
   clock.clearTimeout(frame.renderTimer);
   clock.clearTimeout(frame.warmTimer);
   view.telemetryPending = false;
 }
 
+type RendererRuntime = Pick<
+  RuntimeState,
+  | 'clock' | 'document' | 'edit' | 'emit' | 'enqueue' | 'failure' | 'frame' | 'lifetime'
+  | 'middleware' | 'modules' | 'post' | 'save' | 'selection' | 'transactions' | 'view'
+>;
+
 /** Creates a new renderer epoch, prepares its overview and fences the initial checkpoint before reporting readiness. */
-export async function startRenderer(runtime: RuntimeState, boundaries: {
+export async function startRenderer(runtime: RendererRuntime, boundaries: {
   paintProgress: () => Promise<void>;
   beforeLossReport: () => void;
   checkpointPrepared: () => Promise<void>;
@@ -494,7 +516,7 @@ export async function startRenderer(runtime: RuntimeState, boundaries: {
 }
 
 /** Pins the revision's presentation milestones to the primary submission before secondary targets submit. */
-function primaryPresented({ frame, transactions }: RuntimeState, submission: PrimarySubmission) {
+function primaryPresented({ frame, transactions }: Pick<RuntimeState, 'frame' | 'transactions'>, submission: PrimarySubmission) {
   const { epoch, revision } = submission;
   const { lifecycle } = transactions;
   const captured = lifecycle?.captureFrame(revision, epoch);
@@ -513,7 +535,7 @@ function primaryPresented({ frame, transactions }: RuntimeState, submission: Pri
 }
 
 /** Samples the current layer or primary presentation, waiting for an exact frame when requested. */
-export async function pickColor(runtime: RuntimeState, command: Command<'pick-color'>) {
+export async function pickColor(runtime: DrawRuntime, command: Command<'pick-color'>) {
   const { document, post, transactions } = runtime;
   const viewState = runtime.view;
   const frameState = runtime.frame;
@@ -552,7 +574,7 @@ export async function pickColor(runtime: RuntimeState, command: Command<'pick-co
 }
 
 /** Publishes a state snapshot before a dependent reply or secondary target submission. */
-export function status(runtime: RuntimeState) {
+export function status(runtime: StatusRuntime) {
   const { document, post, transactions } = runtime;
   const viewState = runtime.view;
   if (viewState.documentState.revision !== document.revision) {
@@ -597,7 +619,7 @@ export function status(runtime: RuntimeState) {
 }
 
 /** Coalesces telemetry emissions triggered within the same task so at most one snapshot goes out per turn. */
-function scheduleTelemetry(runtime: RuntimeState) {
+function scheduleTelemetry(runtime: TelemetryRuntime & Pick<RuntimeState, 'lifetime'>) {
   const { lifetime } = runtime;
   const viewState = runtime.view;
   if (!viewState.telemetry || viewState.telemetryPending) {
@@ -615,7 +637,7 @@ function scheduleTelemetry(runtime: RuntimeState) {
   });
 }
 
-function postTelemetry(runtime: RuntimeState) {
+function postTelemetry(runtime: TelemetryRuntime) {
   const { clock, document, post } = runtime;
   const viewState = runtime.view;
   const frameState = runtime.frame;

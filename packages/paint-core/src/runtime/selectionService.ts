@@ -12,7 +12,7 @@ import type { RuntimeInitialState } from './middleware';
 import { requireStore, type RuntimeState } from './runtimeState';
 
 /** Restores recorded selection controls before attaching the renderer. */
-export function restoreControls({ selection }: RuntimeState, controls: NonNullable<RuntimeInitialState['controls']>['selection']) {
+export function restoreControls({ selection }: Pick<RuntimeState, 'selection'>, controls: NonNullable<RuntimeInitialState['controls']>['selection']) {
   selection.selection = controls.selection;
   selection.clipboard = controls.clipboard;
   selection.selectionPreview = controls.selectionPreview;
@@ -20,14 +20,14 @@ export function restoreControls({ selection }: RuntimeState, controls: NonNullab
 }
 
 /** Applies the current selection and gesture preview to a newly started renderer. */
-export function attach(runtime: RuntimeState, renderer: PaintRenderer | undefined) {
+export function attach(runtime: Pick<RuntimeState, 'selection'>, renderer: PaintRenderer | undefined) {
   const selectionState = runtime.selection;
   renderer?.setSelection(selectionState.selection, selectionState.selectionAnimate);
   renderer?.previewSelection(selectionState.selectionPreview);
 }
 
 /** Updates transient selection controls at ingress and invalidates the selection frame. */
-export function setView(runtime: RuntimeState, command: Command<'selection-view'>) {
+export function setView(runtime: Pick<RuntimeState, 'clock' | 'emit' | 'frame' | 'selection'>, command: Command<'selection-view'>) {
   const selectionState = runtime.selection;
   selectionState.selectionAnimate = command.animate;
   selectionState.selectionPreview = command.preview;
@@ -37,7 +37,7 @@ export function setView(runtime: RuntimeState, command: Command<'selection-view'
 }
 
 /** Schedules the next outline frame only after a successful non-exact draw. */
-export function framePresented(runtime: RuntimeState, renderer: PaintRenderer | undefined, lost: boolean) {
+export function framePresented(runtime: Pick<RuntimeState, 'clock' | 'runClock' | 'selection'>, renderer: PaintRenderer | undefined, lost: boolean) {
   const { clock } = runtime;
   const selectionState = runtime.selection;
   stopAnimation(runtime);
@@ -47,14 +47,14 @@ export function framePresented(runtime: RuntimeState, renderer: PaintRenderer | 
 }
 
 /** Cancels the scheduled outline frame before a new selection or renderer takes over. */
-export function stopAnimation(runtime: RuntimeState) {
+export function stopAnimation(runtime: Pick<RuntimeState, 'clock' | 'selection'>) {
   const { clock } = runtime;
   const selectionState = runtime.selection;
   clock.clearTimeout(selectionState.selectionTimer);
 }
 
 /** Replaces the selection, outlines it and tells the editor. */
-export function changeSelection(runtime: RuntimeState, next: SelectionMask) {
+export function changeSelection(runtime: Pick<RuntimeState, 'emit' | 'frame' | 'post' | 'selection'>, next: SelectionMask) {
   const { post } = runtime;
   const selectionState = runtime.selection;
   selectionState.selection = next;
@@ -63,13 +63,19 @@ export function changeSelection(runtime: RuntimeState, next: SelectionMask) {
   runtime.emit({ frameDirty: true });
 }
 
+type SelectionEditRuntime = Pick<
+  RuntimeState,
+  | 'allocateId' | 'clock' | 'document' | 'emit' | 'frame' | 'post' | 'runClock' | 'save'
+  | 'selection' | 'transactions'
+>;
+
 /** Runs a clipboard or pixel selection command against its recorded document revision. */
-export function edit(runtime: RuntimeState, command: Command<'selection'>, requestId?: string, policy?: MutationPolicy) {
+export function edit(runtime: SelectionEditRuntime, command: Command<'selection'>, requestId?: string, policy?: MutationPolicy) {
   const { transactions } = runtime;
   return transactions.run('selection', (op) => editPixels(runtime, command, op, policy), requestId);
 }
 
-async function editPixels(runtime: RuntimeState, command: Command<'selection'>, op: EditTransaction, policy?: MutationPolicy) {
+async function editPixels(runtime: SelectionEditRuntime, command: Command<'selection'>, op: EditTransaction, policy?: MutationPolicy) {
   const { allocateId, clock, document, transactions } = runtime;
   const selectionState = runtime.selection;
   let next = selectionState.selection;
@@ -104,7 +110,7 @@ async function editPixels(runtime: RuntimeState, command: Command<'selection'>, 
       return;
     }
     // A layer made from the selection takes the active layer's own properties, not those it shows with.
-    const { tiles: _tiles, ...properties } = document.activeNode as Layer;
+    const properties = document.activeNode as Layer;
     const added =
       command.action === 'new-layer'
         ? { ...properties, id: allocateId(), name: `${properties.name} selection`, tiles: new Map() }

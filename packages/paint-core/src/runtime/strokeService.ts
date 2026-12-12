@@ -17,7 +17,7 @@ import { compileStrokeContact, snapshotStrokeBrush, type StrokeExecutionPlan } f
 import { markUnsaved } from './storageService';
 import { publishCommit } from './drawingState';
 import type { RuntimeInitialState } from './middleware';
-import { requireStore, type RuntimeState, type StrokeState } from './runtimeState';
+import type { RuntimeState, StrokeState } from './runtimeState';
 
 /** Optional inputs and observers at the contact and in-command presentation boundaries. */
 export type StrokeHooks = {
@@ -31,8 +31,10 @@ export type StrokeHooks = {
   idle?: Pick<RuntimeContext['clock'], 'setTimeout' | 'clearTimeout'> & { elapsed: (elapsed: number) => number };
 };
 
+type PaintProgressRuntime = Pick<RuntimeState, 'clock' | 'drawInline' | 'frame' | 'lifetime' | 'middleware' | 'stroke'>;
+
 /** One pointer segment may contain hundreds of dabs. Present between whole dabs without re-entering the queue. */
-export async function paintProgress(runtime: RuntimeState) {
+export async function paintProgress(runtime: PaintProgressRuntime) {
   const { lifetime } = runtime;
   const strokeState = runtime.stroke;
   if (strokeState.strokeSession && !strokeState.replacing && lifetime.active && !runtime.frame.lost && wantsProgress(runtime)) {
@@ -41,7 +43,7 @@ export async function paintProgress(runtime: RuntimeState) {
 }
 
 /** Restores recorded stroke controls and resources before the first contact. */
-export function restoreControls({ stroke }: RuntimeState, controls: NonNullable<RuntimeInitialState['controls']>['stroke'], cache: ReturnType<PaintModules['resources']>) {
+export function restoreControls({ stroke }: Pick<RuntimeState, 'stroke'>, controls: NonNullable<RuntimeInitialState['controls']>['stroke'], cache: ReturnType<PaintModules['resources']>) {
   stroke.liveTail = controls.liveTail;
   stroke.adaptiveQuality = controls.adaptiveQuality;
   for (const resource of controls.resources) {
@@ -50,17 +52,21 @@ export function restoreControls({ stroke }: RuntimeState, controls: NonNullable<
 }
 
 /** Selects whether subsequent contacts use the brush's LOD-based quality policy. */
-export function setAdaptiveQuality({ stroke }: RuntimeState, command: Command<'adaptive-quality'>) {
+export function setAdaptiveQuality({ stroke }: Pick<RuntimeState, 'stroke'>, command: Command<'adaptive-quality'>) {
   stroke.adaptiveQuality = command.enabled;
 }
 
+type ReplaceRuntime = SampleRuntime & Pick<RuntimeState, 'document' | 'emit' | 'failure' | 'save'>;
+
+type StrokeRuntime = ReplaceRuntime & Pick<RuntimeState, 'modules' | 'resources' | 'selection' | 'view'>;
+
 /** Opens a contact and presents its first packet before release or readback can run. */
-export function begin(runtime: RuntimeState, command: Command<'begin'>) {
+export function begin(runtime: StrokeRuntime, command: Command<'begin'>) {
   const { transactions } = runtime;
   return transactions.run('stroke', (op) => startStroke(runtime, command, op));
 }
 
-async function startStroke(runtime: RuntimeState, command: Command<'begin'>, op: EditTransaction) {
+async function startStroke(runtime: StrokeRuntime, command: Command<'begin'>, op: EditTransaction) {
   const { document, modules, transactions } = runtime;
   const strokeState = runtime.stroke;
   const hooks = runtime.middleware?.stroke;
@@ -133,8 +139,14 @@ async function startStroke(runtime: RuntimeState, command: Command<'begin'>, op:
   }
 }
 
+type SampleRuntime = Pick<
+  RuntimeState,
+  | 'clock' | 'drawInline' | 'enqueue' | 'frame' | 'lifetime' | 'middleware' | 'stroke'
+  | 'transactions'
+>;
+
 /** Paints a coalesced packet and presents its final preview before a queued release. */
-export async function samples(runtime: RuntimeState, command: Command<'samples'>) {
+export async function samples(runtime: SampleRuntime, command: Command<'samples'>) {
   const strokeState = runtime.stroke;
 
   if (command.predicted !== undefined) {
@@ -148,7 +160,7 @@ export async function samples(runtime: RuntimeState, command: Command<'samples'>
 }
 
 /** Replays replacement samples using the contact's pinned engine, target and resources. */
-export async function replace(runtime: RuntimeState, command: Command<'replace-stroke'>) {
+export async function replace(runtime: ReplaceRuntime, command: Command<'replace-stroke'>) {
   const { transactions } = runtime;
   const strokeState = runtime.stroke;
 
@@ -171,13 +183,17 @@ export async function replace(runtime: RuntimeState, command: Command<'replace-s
   }
 }
 
-function activateStroke(runtime: RuntimeState, op: EditTransaction) {
+type FinishRuntime = Pick<RuntimeState, 'clock' | 'document' | 'emit' | 'failure' | 'frame' | 'middleware' | 'stroke'>;
+
+type ActivationRuntime = FinishRuntime & Pick<RuntimeState, 'save' | 'transactions'>;
+
+function activateStroke(runtime: ActivationRuntime, op: EditTransaction) {
   const { transactions } = runtime;
   transactions.activate(op, { commit: (reason) => finishStroke(runtime, op, reason), rollback: (reason) => rollbackStroke(runtime, reason) });
 }
 
 /** Finishes the stroke and commits its immutable tiles before notifying the rest of the runtime. */
-async function finishStroke(runtime: RuntimeState, op: EditTransaction, reason: EditInterrupt) {
+async function finishStroke(runtime: FinishRuntime, op: EditTransaction, reason: EditInterrupt) {
   const { document, failure } = runtime;
   const strokeState = runtime.stroke;
   stopIdle(runtime);
@@ -216,8 +232,10 @@ async function finishStroke(runtime: RuntimeState, op: EditTransaction, reason: 
   publishCommit(runtime, captured);
 }
 
+type RollbackStrokeRuntime = Pick<RuntimeState, 'clock' | 'emit' | 'frame' | 'middleware' | 'save' | 'stroke'>;
+
 /** Releases the pinned session. Only an ordinary cancellation wakes saves and the renderer. */
-function rollbackStroke(runtime: RuntimeState, reason: EditInterrupt) {
+function rollbackStroke(runtime: RollbackStrokeRuntime, reason: EditInterrupt) {
   const strokeState = runtime.stroke;
   stopIdle(runtime);
   const abandoned = strokeState.strokeSession;
@@ -242,7 +260,7 @@ function rollbackStroke(runtime: RuntimeState, reason: EditInterrupt) {
   runtime.emit({ frameDirty: true, saveDue: runtime.save.saved ? undefined : true });
 }
 
-function releaseContact(runtime: RuntimeState) {
+function releaseContact(runtime: Pick<RuntimeState, 'stroke'>) {
   const strokeState = runtime.stroke;
   const contact = strokeState.strokeContact;
   strokeState.strokeContact = undefined;
@@ -250,7 +268,7 @@ function releaseContact(runtime: RuntimeState) {
 }
 
 /** Updates the live prediction without ending the current contact. */
-export async function setLiveTail(runtime: RuntimeState, command: Command<'live-tail'>) {
+export async function setLiveTail(runtime: Pick<RuntimeState, 'emit' | 'stroke' | 'transactions'>, command: Command<'live-tail'>) {
   const { transactions } = runtime;
   const strokeState = runtime.stroke;
   strokeState.liveTail = command.enabled;
@@ -264,7 +282,7 @@ export async function setLiveTail(runtime: RuntimeState, command: Command<'live-
 }
 
 /** Updates the decoded resource cache and replies with evictions and remaining capacity. */
-export async function brushResources(runtime: RuntimeState, command: Command<'brush-resources'>) {
+export async function brushResources(runtime: Pick<RuntimeState, 'post' | 'resources'>, command: Command<'brush-resources'>) {
   const { post } = runtime;
   const resources = runtime.resources;
   const result = await attempt(() => {
@@ -281,8 +299,10 @@ export async function brushResources(runtime: RuntimeState, command: Command<'br
   });
 }
 
+type BrushCommandRuntime = Pick<RuntimeState, 'document' | 'frame' | 'modules' | 'post' | 'resources' | 'transactions'>;
+
 /** Lets the selected engine update its tool state after any active interaction is settled. */
-export async function brushCommand(runtime: RuntimeState, command: Command<'brush-command'>) {
+export async function brushCommand(runtime: BrushCommandRuntime, command: Command<'brush-command'>) {
   const { document, modules, post, transactions } = runtime;
   const resources = runtime.resources;
   const result = await attempt(() => transactions.run('edit', async (op) => {
@@ -321,7 +341,7 @@ export async function brushCommand(runtime: RuntimeState, command: Command<'brus
 }
 
 /** Invalidates both the current idle timer and any idle work already queued. */
-export function stopIdle(runtime: RuntimeState) {
+export function stopIdle(runtime: Pick<RuntimeState, 'clock' | 'middleware' | 'stroke'>) {
   const strokeState = runtime.stroke;
   const idleClock = runtime.middleware?.stroke?.idle ?? runtime.clock;
   strokeState.idleGeneration++;
@@ -335,7 +355,7 @@ export function stopIdle(runtime: RuntimeState) {
  * `maskStrokeBrush`). Undefined when the target does not show or nothing can be painted; throws, changing nothing,
  * for a tool that cannot paint a mask (`maskStrokeRefusal`).
  */
-function strokeTarget(runtime: RuntimeState, brush: Brush, modifiers: Extract<PaintRuntimeCommand, { type: 'begin' }>['modifiers']) {
+function strokeTarget(runtime: Pick<RuntimeState, 'document' | 'modules' | 'view'>, brush: Brush, modifiers: Extract<PaintRuntimeCommand, { type: 'begin' }>['modifiers']) {
   const { document, modules } = runtime;
   const target = document.activeTarget;
   if (target.type === 'pixels') {
@@ -354,7 +374,7 @@ function strokeTarget(runtime: RuntimeState, brush: Brush, modifiers: Extract<Pa
   return { layer: maskPlane(mask) as Layer, brush: maskStrokeBrush(brush, mask, runtime.view.maskPaint === 'reveal' ? 255 : 0), target };
 }
 
-async function addSamples(runtime: RuntimeState, samples: Parameters<BrushSession['add']>[0]) {
+async function addSamples(runtime: SampleRuntime, samples: Parameters<BrushSession['add']>[0]) {
   const { clock, transactions } = runtime;
   const strokeState = runtime.stroke;
   stopIdle(runtime);
@@ -380,7 +400,7 @@ async function addSamples(runtime: RuntimeState, samples: Parameters<BrushSessio
   }
 }
 
-function wantsProgress(runtime: RuntimeState) {
+function wantsProgress(runtime: Pick<RuntimeState, 'clock' | 'frame' | 'middleware' | 'stroke'>) {
   const { clock } = runtime;
   const strokeState = runtime.stroke;
   const hooks = runtime.middleware?.stroke;
@@ -388,8 +408,10 @@ function wantsProgress(runtime: RuntimeState) {
   return hooks?.drawProgress?.(due) ?? due;
 }
 
+type ScheduleIdleRuntime = Pick<RuntimeState, 'clock' | 'enqueue' | 'frame' | 'lifetime' | 'middleware' | 'stroke'>;
+
 /** At most one idle operation is queued. Input/end invalidates even a timer already waiting in the GPU queue. */
-function scheduleIdle(runtime: RuntimeState, previousTime = runtime.clock.now()) {
+function scheduleIdle(runtime: ScheduleIdleRuntime, previousTime = runtime.clock.now()) {
   const { enqueue, lifetime } = runtime;
   const strokeState = runtime.stroke;
   const idleClock = runtime.middleware?.stroke?.idle ?? runtime.clock;
@@ -405,7 +427,7 @@ function scheduleIdle(runtime: RuntimeState, previousTime = runtime.clock.now())
 }
 
 /** Applies one idle update to the contact that scheduled it. */
-export async function idleStroke(runtime: RuntimeState, generation: number, previousTime: number) {
+export async function idleStroke(runtime: SampleRuntime, generation: number, previousTime: number) {
   const { clock, frame, middleware, stroke, transactions } = runtime;
   const session = stroke.strokeSession;
   if (!session?.idle || generation !== stroke.idleGeneration || frame.lost) {
@@ -437,7 +459,7 @@ export async function idleStroke(runtime: RuntimeState, generation: number, prev
  * bypassing smoothing; see the `replace-stroke` command. The prediction shown ahead of the old stroke goes with it.
  * Nothing is presented in between, so the old stroke does not flash away.
  */
-async function replaceStroke(runtime: RuntimeState, contact: NonNullable<StrokeState['strokeContact']>, samples: Parameters<BrushSession['add']>[0], op: EditTransaction) {
+async function replaceStroke(runtime: ReplaceRuntime, contact: NonNullable<StrokeState['strokeContact']>, samples: Parameters<BrushSession['add']>[0], op: EditTransaction) {
   const strokeState = runtime.stroke;
   const hooks = runtime.middleware?.stroke;
   strokeState.prediction = [];
