@@ -26,6 +26,34 @@ import { describe, expect, it } from 'vitest';
 describe('feature boundaries', () => {
   const edges = scanSources(sourceRoot);
 
+  it('keeps operator families independent of the full session and each other', () => {
+    const registry = 'features/operators/paintOperators.ts';
+    const families = new Set(edges.filter((edge) =>
+      edge.from === registry && edge.to.endsWith('Operators.ts')
+    ).map((edge) => edge.to));
+
+    expect(families.size).toBeGreaterThan(1);
+    expect(edges.filter(({ from, to }) =>
+      families.has(from) && (families.has(to) || to === registry || to === 'features/operators/index.ts')
+    )).toEqual([]);
+  });
+
+  it('keeps brush state, storage and conflict resolution independent of the live tool controller', () => {
+    const state = 'features/brush/brushToolState.ts';
+    const storage = 'features/brush/brushToolStorage.ts';
+    const merge = 'features/brush/brushMerge.ts';
+    const modules = new Set([state, storage, merge]);
+
+    expect(edges.filter(({ from, to }) => {
+      if (!modules.has(from)) {
+        return false;
+      }
+
+      return to === 'features/brush/createBrushTools.ts' || to === 'features/brush/index.ts' ||
+        (modules.has(to) && to !== state);
+    })).toEqual([]);
+  });
+
   it('imports other features only through their index.ts', () => {
     const deep = edges
       .filter(isForbiddenImport)
