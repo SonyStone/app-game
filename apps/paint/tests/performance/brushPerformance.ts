@@ -49,6 +49,9 @@ export async function measureBrushPerformance(
       drawMs: median(warm.map((run) => run.drawMs)),
       finishMs: median(warm.map((run) => run.finishMs)),
       firstFrameGapMs: median(warm.map((run) => run.firstFrameGapMs)),
+      firstFrameBrushMs: median(warm.map((run) => run.firstFrameBrushMs)),
+      firstFrameEncodeMs: median(warm.map((run) => run.firstFrameEncodeMs)),
+      firstFrameFenceMs: median(warm.map((run) => run.firstFrameFenceMs)),
       // Isolate CPU composition per frame from how many frames the progress budget requested.
       frameEncodeMs: median(warm.map((run) => run.frameRenderMs / run.frames)),
       p95FrameGapMs: median(warm.map((run) => run.p95FrameGapMs)),
