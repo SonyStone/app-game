@@ -314,7 +314,7 @@ export type PaintEvent =
       /** Execution order, resource names, and frame-correlated timings for the debug viewport. */
       renderGraph?: RenderGraphSnapshot;
       /** Bounded staging memory for asynchronous eviction snapshots, included in gpuBytes. */
-      readback?: { buffers: number; pending: number; bytes: number; batches: number; capacityWaits: number };
+      readback?: { buffers: number; pending: number; bytes: number; batches: number; capacityWaits: number; capacityWaitMs: number };
       residentTiles: number;
       renderMs: number;
       debugTiles?: string[];

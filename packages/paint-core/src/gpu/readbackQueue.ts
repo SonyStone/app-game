@@ -12,7 +12,8 @@ export function createReadbackQueue(device: GPUDevice, texturesPerBatch: number)
   let epoch = 0,
     disposed = false,
     batches = 0,
-    capacityWaits = 0;
+    capacityWaits = 0,
+    capacityWaitMs = 0;
   return {
     /** Waits only for capacity, never for the newly submitted copy. Full RGBA8 tiles are packed losslessly;
      * smaller square masks and non-RGBA8 textures (the r16float round-brush coverage) return tightly packed raw bytes. Rejects invalid requests or cancellation
@@ -36,35 +37,41 @@ export function createReadbackQueue(device: GPUDevice, texturesPerBatch: number)
       const owner = epoch;
       let slot: (typeof slots)[number] | undefined;
       for (;;) {
-        if (disposed || owner !== epoch) throw new Error('Eviction readback cancelled.');
-        slot = slots.find((candidate) => !candidate.busy);
-        if (slot) break;
+        if (disposed || owner !== epoch) {
+          throw new Error('Eviction readback cancelled.');
+        }
+
+        // Keep larger slots free for bursts. If neither fits, grow the larger free slot
+        // so a single large request does not inflate both buffers.
+        slot = slots.find((candidate) => !candidate.busy && candidate.buffer.size >= bytes)
+          ?? slots.findLast((candidate) => !candidate.busy);
+        if (slot) {
+          break;
+        }
+
         if (slots.length < 2) {
           slot = {
-            buffer: device.createBuffer({
-              label: 'paint-eviction-readback',
-              size: bytes,
-              usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ
-            }),
+            buffer: allocate(bytes),
             generation: 0,
             busy: false,
             settled: Promise.resolve({ ok: true, value: undefined })
           };
           slots.push(slot);
+          slots.sort(bySize);
           break;
         }
+
         capacityWaits++;
+        const start = performance.now();
         await Promise.race(slots.map((candidate) => candidate.settled));
+        capacityWaitMs += performance.now() - start;
       }
       const current = slot;
       const generation = ++current.generation;
       if (current.buffer.size < bytes) {
         current.buffer.destroy();
-        current.buffer = device.createBuffer({
-          label: 'paint-eviction-readback',
-          size: bytes,
-          usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ
-        });
+        current.buffer = allocate(bytes);
+        slots.sort(bySize);
       }
       current.busy = true;
       batches++;
@@ -125,7 +132,9 @@ export function createReadbackQueue(device: GPUDevice, texturesPerBatch: number)
       pending: slots.filter((slot) => slot.busy).length,
       bytes: slots.reduce((bytes, slot) => bytes + slot.buffer.size, 0),
       batches,
-      capacityWaits
+      capacityWaits,
+      /** Cumulative time waiting for a free slot, excluding the new copy’s own mapping. */
+      capacityWaitMs
     }),
     /** Rejects pending maps without leaving unhandled background rejections. */
     destroy() {
@@ -139,6 +148,18 @@ export function createReadbackQueue(device: GPUDevice, texturesPerBatch: number)
       slots.length = 0;
     }
   };
+
+  function allocate(size: number) {
+    return device.createBuffer({
+      label: 'paint-eviction-readback',
+      size,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ
+    });
+  }
+
+  function bySize(a: (typeof slots)[number], b: (typeof slots)[number]) {
+    return a.buffer.size - b.buffer.size;
+  }
 }
 
 /** Packs square copies into a staging buffer with WebGPU-aligned row strides and offsets. `pixelBytes` holds each
