@@ -13,34 +13,46 @@ export function createSessionWindows() {
     isOpen: (id: SessionWindowId) => store.read((s) => s[id]?.open) ?? false,
     /** The window's top-left corner, or its default place until it was moved. */
     position: (id: SessionWindowId) => store.read((s) => s[id]?.position) ?? defaultPosition(id),
-    open: (id: SessionWindowId) => update(id, { open: true }),
-    close: (id: SessionWindowId) => update(id, { open: false }),
-    toggle(id: SessionWindowId) {
-      store.transact((draft) => {
-        const current = draft[id];
-        if (current) {
-          current.open = !current.open;
-        } else {
-          draft[id] = { open: true };
-        }
+    open(id: SessionWindowId) {
+      update(id, (window) => {
+        window.open = true;
       });
-      settingsStore.write(entry, store.peek((s) => s));
     },
-    /** Moves the window; `done` once a drag ends, which remembers the place. */
-    move(id: SessionWindowId, position: { x: number; y: number }, done: boolean) {
-      update(id, { position: { x: position.x, y: position.y } }, done);
+    close(id: SessionWindowId) {
+      update(id, (window) => {
+        window.open = false;
+      });
+    },
+    toggle(id: SessionWindowId) {
+      update(id, (window) => {
+        window.open = !window.open;
+      });
+    },
+    /** Moves the window and remembers the final position when the drag ends. */
+    move(id: SessionWindowId, { x, y }: { x: number; y: number }, done: boolean) {
+      update(id, (window) => {
+        if (window.position) {
+          window.position.x = x;
+          window.position.y = y;
+        } else {
+          window.position = { x, y };
+        }
+      }, done);
     }
   };
 
-  function update(id: SessionWindowId, patch: Partial<WindowState>, save = true) {
+  function update(id: SessionWindowId, change: (window: WindowState) => void, save = true) {
     store.transact((draft) => {
       const current = draft[id];
       if (current) {
-        Object.assign(current, patch);
+        change(current);
       } else {
-        draft[id] = { open: false, ...patch };
+        const initial = { open: false };
+        change(initial);
+        draft[id] = initial;
       }
     });
+
     if (!save) {
       return;
     }
