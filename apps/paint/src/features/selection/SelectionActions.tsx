@@ -2,6 +2,7 @@ import type { Point, ViewSize } from '@app-game/paint-core/camera';
 import type { SelectionAction } from '@app-game/paint-core/protocol';
 import type { SelectionMode } from '@app-game/paint-core/selectionMask';
 import { createSignal, For, Show } from 'solid-js';
+import type { SelectionBarTool } from '../../shared/paintTools';
 import { FloatingBar, FloatingBarSeparator } from '../../shared/ui/FloatingBar';
 import { Flyout, FlyoutItem } from '../../shared/ui/Flyout';
 import { placeBeside } from '../../shared/ui/placeBeside';
@@ -49,8 +50,8 @@ export function SelectionActions(props: {
   wand: WandSettings;
   onWand: (patch: Partial<WandSettings>) => void;
   /** The tool working in the selection: drawing selections (`lasso`), the bucket fill or the gradient. */
-  tool: 'lasso' | 'fill' | 'gradient';
-  onTool: (tool: 'lasso' | 'fill' | 'gradient') => void;
+  tool: SelectionBarTool;
+  onTool: (tool: SelectionBarTool) => void;
   /** Fills the whole selection with the color, as one undo step. */
   onFillSelection: () => void;
 }) {

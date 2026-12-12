@@ -1,5 +1,6 @@
 import type { BrushResource } from '@app-game/abr-paint/resources';
 import { defaultBrush, type Brush } from '@app-game/paint-core/brush';
+import type { PaintTool } from '../../shared/paintTools';
 import { applyPreset, type BrushPreset } from '../brush-library';
 
 /** An accepted edit of a preset's document; see `setDocumentEdit`. `base` is the saved document it edits. */
@@ -11,7 +12,7 @@ export type DocumentEdit = {
 };
 
 /** Canvas tools. `brush` and `eraser` also name the round brush's own `tool`. */
-export type PaintTool = Brush['tool'] | 'lasso' | 'fill' | 'gradient' | 'local-undo';
+export type { PaintTool } from '../../shared/paintTools';
 
 /** Tools that paint with a brush preset. */
 export type BrushSlot = Brush['tool'];
@@ -36,7 +37,7 @@ export function sharedSizeOwner(slot: BrushSlot) {
   return 'tools.' + slot;
 }
 
-export const brushSlots: readonly BrushSlot[] = ['brush', 'eraser'];
+export { brushSlots } from '../../shared/paintTools';
 
 /** Presets of a fresh editor, and of a tool whose preset was deleted. */
 const defaultPresets: Record<BrushSlot, string> = {

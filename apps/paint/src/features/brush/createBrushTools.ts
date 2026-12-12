@@ -4,6 +4,7 @@ import type { Brush } from '@app-game/paint-core/brush';
 import type { Result } from 'neverthrow';
 import { createEffect, createMemo } from 'solid-js';
 import { createTransactionalStore } from '../../shared/createTransactionalStore';
+import { isBrushSlot } from '../../shared/paintTools';
 import type { PaintError } from '../../shared/errors';
 import {
   applyPreset,
@@ -219,7 +220,7 @@ export function createBrushTools(options: {
     /** Switches tools, keeping colors and restoring the chosen brush tool's own settings. */
     chooseTool(next: PaintTool) {
       const staged = current();
-      const slotted = next === 'brush' || next === 'eraser';
+      const slotted = isBrushSlot(next);
       setState(
         { ...staged, tool: next, slot: slotted ? next : staged.slot },
         { assigns: slotted ? ['tools.tool', 'tools.slot'] : ['tools.tool'] }

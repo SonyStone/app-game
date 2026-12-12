@@ -1,6 +1,7 @@
 import { defaultBrush, type Brush } from '@app-game/paint-core/brush';
 import { brushSchema, parseDocument } from '@app-game/paint-core/paintbrush/document';
 import { normalizeStrokeSettings } from '@app-game/paint-core/strokeSettings';
+import { isBrushSlot, paintTools } from '../../shared/paintTools';
 import {
   hostExtension,
   hostSettings,
@@ -15,7 +16,6 @@ import {
 import {
   type DocumentEdit,
   type RestoredTools,
-  type PaintTool,
   type BrushSlot,
   brushSlots,
   type ToolState,
@@ -216,12 +216,8 @@ function restoredState(
     }
   }
 
-  const tool =
-    brushSlots.includes(stored.tool as BrushSlot) ||
-    ['lasso', 'fill', 'gradient', 'local-undo'].includes(stored.tool as string)
-      ? (stored.tool as PaintTool)
-      : 'brush';
-  const slot = brushSlots.includes(stored.slot as BrushSlot) ? (stored.slot as BrushSlot) : 'brush';
+  const tool = paintTools.find((id) => id === stored.tool) ?? 'brush';
+  const slot = isBrushSlot(stored.slot) ? stored.slot : 'brush';
   const changes: ToolState['changes'] = Object.create(null);
   for (const [id, patch] of Object.entries(isRecord(stored.changes) ? stored.changes : {})) {
     if (isRecord(patch)) {

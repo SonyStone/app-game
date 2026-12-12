@@ -2,6 +2,7 @@ import { standardGremlinOperators } from '@app-game/paint-core/fuzz/standardOper
 import { documentOperations, type OperationSettlement } from '@app-game/paint-core/operations/document';
 import type { SelectionAction } from '@app-game/paint-core/protocol';
 import { z } from 'zod';
+import { paintTools, toggleTools, type SelectionBarTool, type ToggleTool } from '../../shared/paintTools';
 import type { createBrushTools, PaintTool } from '../brush';
 import type { PaintEngine } from '../engine';
 import type { createFill } from '../fill';
@@ -20,17 +21,17 @@ export type ToolOperatorContext = {
   fill: Pick<ReturnType<typeof createFill>, 'update'>;
   gradient: Pick<ReturnType<typeof createGradient>, 'fillSelection' | 'update'>;
   chooseTool: (next: PaintTool) => void;
-  toggleTool: (next: 'eraser' | 'lasso' | 'fill' | 'local-undo') => boolean;
-  selectionTool: () => 'lasso' | 'fill' | 'gradient' | undefined;
+  toggleTool: (next: ToggleTool) => boolean;
+  selectionTool: () => SelectionBarTool | undefined;
   engine: Pick<PaintEngine, 'canEdit'>;
   tools: Pick<ReturnType<typeof createBrushTools>, 'canClear' | 'setEraserMode'>;
 };
 
 /** Paint tool identifiers accepted by `tool.choose`. */
-export const paintToolSchema = z.enum(['brush', 'eraser', 'lasso', 'fill', 'gradient', 'local-undo']);
+export const paintToolSchema = z.enum(paintTools);
 
 /** Tools that toggle back to the previous brush slot. */
-export const toggleToolSchema = z.enum(['eraser', 'lasso', 'fill', 'local-undo']);
+export const toggleToolSchema = z.enum(toggleTools);
 
 /** Selection sub-tools accepted by `selection.setTool`. */
 export const selectionToolSchema = z.enum(['lasso', 'polygon', 'rectangle', 'ellipse', 'wand']);
