@@ -96,6 +96,8 @@ export async function verifyReadbackQueue(report: (message: string) => void) {
     check(Math.abs(alpha(changes, '0,0') - 77) <= 1, 'Revisit did not restore accumulated flow from pending readback');
     check(alpha(changes, '4,0') === 51, 'Later tiles were lost while staging was full');
     check(renderer.stats().readback.capacityWaits > 0, 'Capacity backpressure was not exercised');
+    const waitMs = renderer.stats().readback.capacityWaitMs;
+    check(Number.isFinite(waitMs) && waitMs >= 0, 'Invalid staging wait duration');
     report(
       'PASS: painting advances with two GPU maps stalled; the third copy waits within 768 KiB, and revisits preserve flow'
     );
@@ -238,6 +240,22 @@ async function verifyReadbackGrowth(device: GPUDevice) {
         throw new Error('Growing the staging buffer lost channel pixels');
       if (queue.stats().buffers !== 1 || queue.stats().bytes !== capacity * TILE_BYTES)
         throw new Error('Staging did not grow on demand or reuse its larger allocation');
+    }
+
+    // Alternate the order so a small copy cannot monopolize the only large slot.
+    const small = textures.slice(0, 1);
+    for (const requests of [[textures, small], [small, textures]]) {
+      const pair = await Promise.all(requests.map((sources) => queue.capture(sources)));
+      for (const job of pair) {
+        const result = await job.ready;
+        if (!result.ok) {
+          throw result.error;
+        }
+      }
+
+      if (queue.stats().bytes !== 5 * TILE_BYTES) {
+        throw new Error('Alternating one- and four-channel copies grew a second large staging buffer');
+      }
     }
   } finally {
     queue.destroy();

@@ -97,6 +97,8 @@ export async function verifySmudgePerformance(
     stamps: number;
     submissions: number;
     maxFrameGapMs: number;
+    p95FrameGapMs: number;
+    frames: number;
     gpuBytes: number;
     gpuBytesByOwner: Stats['gpuBytesByOwner'];
     readback: Stats['readback'];
@@ -237,7 +239,10 @@ export async function verifySmudgePerformance(
         );
       }
 
+      frameGaps.sort((a, b) => a - b);
       measurements.push({
+        frames: frameGaps.length,
+        p95FrameGapMs: frameGaps[Math.ceil(frameGaps.length * 0.95) - 1] ?? 0,
         drawMs: elapsed,
         finishMs,
         stamps,
