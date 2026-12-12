@@ -4,6 +4,7 @@ import { worldToScreen, type Camera, type Point, type ViewSize } from '@app-game
 import { supportsPaintSymmetry } from '@app-game/paint-core/symmetry';
 import { ok } from 'neverthrow';
 import { createEffect, flush, untrack, type Accessor } from 'solid-js';
+import { isBrushSlot, paintsSelection, type ToggleTool } from '../../shared/paintTools';
 import type { PaintError } from '../../shared/errors';
 import { createBrushAdjust, createMixerBrush, type createBrushTools, type PaintTool } from '../brush';
 import {
@@ -131,7 +132,7 @@ export function createSessionTools(options: {
   });
 
   createEffect(
-    () => (tool() === 'fill' || tool() === 'gradient') && !selection.selected() && !transform.active(),
+    () => paintsSelection(tool()) && !selection.selected() && !transform.active(),
     (unselected) => {
       if (unselected) {
         untrack(() => tools.chooseTool('lasso'));
@@ -175,7 +176,7 @@ export function createSessionTools(options: {
   /** The active tool when it works with the selection: the lasso, or the fill or gradient inside the selection. */
   function selectionTool() {
     const current = tool();
-    return current === 'lasso' || current === 'fill' || current === 'gradient' ? current : undefined;
+    return current === 'lasso' || paintsSelection(current) ? current : undefined;
   }
 
   /**
@@ -192,7 +193,7 @@ export function createSessionTools(options: {
       return;
     }
 
-    if ((next === 'fill' || next === 'gradient') && !selection.selected()) {
+    if (paintsSelection(next) && !selection.selected()) {
       return;
     }
 
@@ -252,13 +253,13 @@ export function createSessionTools(options: {
    * Toggles a tool back to the previous brush slot. Fill without a selection chooses the lasso and returns false,
    * allowing the caller to explain the required selection. Local undo also opens its settings window.
    */
-  function toggleTool(next: 'eraser' | 'lasso' | 'fill' | 'local-undo') {
+  function toggleTool(next: ToggleTool) {
     if (tool() === next) {
       chooseTool(next === 'eraser' ? 'brush' : tools.slot());
       return true;
     }
 
-    if (next === 'fill' && !selection.selected()) {
+    if (paintsSelection(next) && !selection.selected()) {
       chooseTool('lasso');
       return false;
     }
@@ -277,7 +278,7 @@ export function createSessionTools(options: {
    * other tools switch to the brush; a Mixer Brush preset also fills its reservoir with it.
    */
   function loadColor(color: string) {
-    if (tool() !== 'brush' && tool() !== 'fill' && tool() !== 'gradient') {
+    if (tool() !== 'brush' && !paintsSelection(tool())) {
       chooseTool('brush');
     }
 
@@ -334,7 +335,7 @@ export function createSessionTools(options: {
    * or Pencil presets. ABR erasers keep Alt for erasing to history, and the Mixer Brush for loading paint.
    */
   function paintsColor() {
-    if (tool() === 'fill' || tool() === 'gradient') {
+    if (paintsSelection(tool())) {
       return true;
     }
 
@@ -348,7 +349,7 @@ export function createSessionTools(options: {
 
   /** The active tool paints with a brush: the brush or the eraser. */
   function paintsWithBrush() {
-    return tool() === 'brush' || tool() === 'eraser';
+    return isBrushSlot(tool());
   }
 
   /** The local undo marks its area with the mask brush, which shows its own cursor. */

@@ -3,6 +3,7 @@ import { createDocument } from '@app-game/paint-core/document';
 import { ok } from 'neverthrow';
 import { createRoot, createSignal, flush } from 'solid-js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { paintTools, toggleTools } from '../../shared/paintTools';
 import { createBrushTools } from '../brush';
 import { createBrushLibrary } from '../brush-library';
 import { createSessionTools } from './createSessionTools';
@@ -98,6 +99,30 @@ function setup() {
 }
 
 describe('createSessionTools', () => {
+  it.each(paintTools)('selects %s with an active selection and keeps the correct brush slot', (tool) => {
+    const { tools, sessionTools, setSelected } = setup();
+    setSelected(true);
+    sessionTools.chooseTool('eraser');
+    flush();
+    sessionTools.chooseTool(tool);
+    flush();
+
+    expect(tools.tool()).toBe(tool);
+    expect(tools.slot()).toBe(tool === 'brush' ? 'brush' : 'eraser');
+  });
+
+  it.each(toggleTools)('returns from %s to the previous brush on the second toggle', (tool) => {
+    const { tools, sessionTools, setSelected } = setup();
+    setSelected(true);
+    flush();
+    expect(sessionTools.toggleTool(tool)).toBe(true);
+    flush();
+    expect(tools.tool()).toBe(tool);
+    expect(sessionTools.toggleTool(tool)).toBe(true);
+    flush();
+    expect(tools.tool()).toBe('brush');
+  });
+
   it('refuses fill/gradient without a selection and leaves them for lasso when the selection clears', () => {
     const { tools, sessionTools, setSelected } = setup();
 
