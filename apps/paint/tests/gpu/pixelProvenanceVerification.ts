@@ -22,6 +22,7 @@ export async function verifyPixelProvenance(report: (message: string) => void) {
   const other = rounding === 'nearest-even' ? 'toward-zero' : 'nearest-even';
   report(`This GPU rounds 16-bit float writes ${rounding === 'toward-zero' ? 'towards zero' : 'to nearest even'}`);
   for (const linear of [false, true]) {
+    await verifyTransparentOverlay(linear);
     for (const [name, { exact, build }] of Object.entries(stacks)) {
       const label = `${name}${linear ? ', smooth color' : ''}`;
       const doc = createDocument();
@@ -77,6 +78,25 @@ export async function verifyPixelProvenance(report: (message: string) => void) {
       report(
         `  inspectPixel equals the tile composite at ${probed} pixels${exact ? " and the renderer's composed byte at all of them" : ''}`
       );
+    }
+  }
+}
+
+/** Even where the pass draws a tile, fully transparent texels must preserve the underlying half-float colors. */
+async function verifyTransparentOverlay(linear: boolean) {
+  const doc = createDocument();
+  doc.setLinearBlending(linear);
+  addLayer(doc, null, 'Backdrop', [235, 220, 190], (x, y) => 160 + ((x ^ y) & 95), {});
+  addLayer(doc, null, 'Tint', [240, 120, 40], (x) => x, { opacity: 0.83 });
+  const before = await readComposed(doc, linear);
+
+  addLayer(doc, null, 'Overlay', [120, 160, 220], (x) => x % 2 * 255, { blend: 'overlay' });
+  const after = await readComposed(doc, linear);
+  for (let offset = 0; offset < before.length; offset += 8) {
+    for (let channel = 0; channel < 4; channel++) {
+      if (before[offset + channel] !== after[offset + channel]) {
+        throw new Error(`Transparent overlay changed byte ${offset + channel} (linear blending ${linear}).`);
+      }
     }
   }
 }

@@ -32,6 +32,15 @@ export const compositeFragment = tgpu.fragmentFn({ in: { position: d.builtin.pos
   if (compositeLayout.$.settings.y > 3.5) {
     return linearSourceOver(encodedBase, std.mul(encodedSource, compositeLayout.$.settings.x));
   }
+  // A transparent layer must leave even half-float rounding boundaries untouched.
+  if (encodedSource.a <= 0 || compositeLayout.$.settings.x <= 0) {
+    return encodedBase;
+  }
+
+  if (encodedBase.a <= 0) {
+    return std.mul(encodedSource, compositeLayout.$.settings.x);
+  }
+
   const linear = compositeLayout.$.settings.w > 0.5;
   const base = std.select(encodedBase, decodePremultiplied(encodedBase), linear);
   const source = std.select(encodedSource, decodePremultiplied(encodedSource), linear);
