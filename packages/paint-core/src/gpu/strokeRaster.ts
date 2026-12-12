@@ -92,7 +92,7 @@ export function createStrokeRaster(
           await options.beforeTile(key, commands);
         }
 
-        const tile = await residency.ensure(current.layer, key, commands);
+        const tile = residency.useResident(tileId(current.layer.id, key)) ?? await residency.ensure(current.layer, key, commands);
         const shared = residency.sharedScratch;
         const scratch = shared ? residency.samplingScratch(commands) : prepareStroke(root, tile);
         const first = touch(current.layer, key);

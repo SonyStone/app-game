@@ -60,8 +60,9 @@ export function createBrushSolverHost(deps: {
     }
 
     let tile;
-    if (residency.has(id)) {
-      tile = await residency.ensure(layer, key);
+    const resident = residency.useResident(id);
+    if (resident) {
+      tile = resident;
     } else if (comparisons.displayCache === false) {
       flush();
       tile = await residency.ensure(layer, key);

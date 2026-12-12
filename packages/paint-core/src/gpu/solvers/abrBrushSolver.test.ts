@@ -18,7 +18,8 @@ vi.mock('@app-game/abr-paint/gpu/abrStamps', () => ({
     endPaint() {},
     draw() {},
     composite() {},
-    rasterScale: () => 1,
+    rasterScale: () => 8,
+    paintBatchSize: () => 256,
     coveragePlan: () => abrCoveragePlan({ mask: true, dual: false, scale: 1, transient: false }),
     createTile: () => ({ coverage })
   })
@@ -31,6 +32,18 @@ it('submits an ordinary two-tile deposit once when evicting cached display textu
 
   expect(host.remove).toHaveBeenCalledTimes(2);
   expect(host.submit).toHaveBeenCalledOnce();
+});
+
+it('bounds large coarse masks while leaving small tips in their raster batch', async () => {
+  for (const size of [9, 222]) {
+    const progress = vi.fn<(work?: number) => Promise<void>>().mockResolvedValue(undefined);
+    const host = fixture(progress);
+    host.state.begin(host.layer, () => host.solver.prepare(host.layer, host.brush, { ...host.settings, size }));
+    const dabs = Array.from({ length: 145 }, () => ({ x: 128, y: 128, radius: size / 2, flow: 1 }));
+    await host.stroke.current!.solver.paint!(dabs);
+
+    expect(progress.mock.calls.map(([work]) => work)).toEqual(size === 9 ? [145] : [64, 64, 17]);
+  }
 });
 
 it('clears coverage when a restored tile has no saved channels and rejects partial readback', () => {
@@ -57,7 +70,7 @@ it('starts retouch only after host initialization succeeds', () => {
 });
 
 /** Runs the real stroke host and command batch against recorded GPU submissions. */
-function fixture() {
+function fixture(onPaintProgress?: (work?: number) => Promise<void>) {
   const submit = vi.fn();
   const root = {
     unwrap: (value: unknown) => value,
@@ -76,7 +89,7 @@ function fixture() {
   const stroke = createStrokeData();
   const deps = {
     stroke,
-    residency: { configure, ensure: async () => ({ scratch }) },
+    residency: { configure, useResident: () => undefined, ensure: async () => ({ scratch }) },
     displayCache: { remove },
     allowsTile: () => true,
     targets: { all: () => [], mark() {} },
@@ -89,7 +102,7 @@ function fixture() {
     ensureMipmaps() {},
     paintBounds: undefined,
     linearBlending: () => false,
-    onPaintProgress: undefined,
+    onPaintProgress,
     comparisons: {}
   });
   const solver = createAbrBrushSolver(root, { ...host, capture: vi.fn() });

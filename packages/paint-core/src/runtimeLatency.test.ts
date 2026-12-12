@@ -156,14 +156,14 @@ it('presents progress inside one expensive pointer segment without letting relea
   expect(progress).toBeTypeOf('function');
   expect(order.slice(0, 9)).toEqual([
     'dab-0',
+    'render',
     'dab-1',
-    'render',
     'dab-2',
-    'dab-3',
     'render',
+    'dab-3',
     'dab-4',
-    'dab-5',
-    'render'
+    'render',
+    'dab-5'
   ]);
   expect(order.indexOf('finish')).toBeGreaterThan(order.lastIndexOf('dab-5'));
 });

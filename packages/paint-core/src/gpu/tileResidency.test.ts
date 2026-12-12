@@ -18,6 +18,20 @@ vi.mock('./tileTextures', async original => ({
   replacePixels: vi.fn()
 }));
 
+it('refreshes resident pickups in eviction order without loading a missing tile', async () => {
+  const { layer, cache, commands } = await fullCache();
+  const oldest = tileId(layer.id, '0,0');
+  const missing = tileId(layer.id, '8,0');
+  expect(cache.useResident(missing)).toBeUndefined();
+  expect(cache.has(missing)).toBe(false);
+  expect(cache.useResident(oldest)).toBe(cache.get(oldest));
+
+  await cache.ensureDeposit(layer, [{ key: '8,0' }], commands);
+  expect(cache.has(oldest)).toBe(true);
+  expect(cache.has(tileId(layer.id, '1,0'))).toBe(false);
+  expect(capture.mock.calls.map(([textures]) => textures)).toEqual([[1]]);
+});
+
 it('retains later hits and groups transient snapshots within the staging limit', async () => {
   const { layer, stroke, cache, commands } = await fullCache();
   const first = cache.get(tileId(layer.id, '0,0'));

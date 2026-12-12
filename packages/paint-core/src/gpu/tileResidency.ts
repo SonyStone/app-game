@@ -60,15 +60,15 @@ export function createTileResidency(
   let settledSnapshots = 0;
 
   return {
+    useResident,
     /** Evicts least-recently-used tiles. Active mask readback occurs only when the cache is full.
      * `batch` is flushed before victims are recycled and receives transparent clears.
      * Members of an undrawn render batch in `pinned` are never evicted to make room.
      */
     async ensure(layer: Layer, key: string, batch?: ReturnType<typeof commandBatch>, pinned?: ReadonlySet<string>) {
       const id = tileId(layer.id, key);
-      let tile = cache.get(id);
+      let tile = useResident(id);
       if (tile) {
-        tile.used = ++frame;
         return tile;
       }
 
@@ -147,7 +147,7 @@ export function createTileResidency(
 
       const tiles = [];
       for (const { key } of destinations) {
-        tiles.push(await this.ensure(layer, key, batch));
+        tiles.push(useResident(tileId(layer.id, key)) ?? await this.ensure(layer, key, batch));
       }
 
       return tiles;
@@ -316,6 +316,16 @@ export function createTileResidency(
       spareTiles.length = samplingScratch.length = 0;
     }
   };
+
+  /** Refreshes LRU order without an async load on the per-dab pickup and deposit paths. */
+  function useResident(id: string) {
+    const tile = cache.get(id);
+    if (tile) {
+      tile.used = ++frame;
+    }
+
+    return tile;
+  }
 
   /** Resolves a committed tile reference through storage; raw arrays and absent tiles pass through. */
   async function readTile(pixels: TileData | undefined) {
