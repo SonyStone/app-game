@@ -1,4 +1,4 @@
-import { attempt, type Result } from '../asyncResult';
+import { attempt } from '../asyncResult';
 import { TILE_SIZE } from '../brush';
 import { packTileCopy } from '../tilePixels';
 
@@ -8,7 +8,7 @@ import { packTileCopy } from '../tilePixels';
  * Returned arrays own their memory and survive unmap/reuse.
  */
 export function createReadbackQueue(device: GPUDevice, texturesPerBatch: number) {
-  const slots: { buffer: GPUBuffer; generation: number; busy: boolean; settled: Promise<Result<unknown>> }[] = [];
+  const slots: { buffer: GPUBuffer; generation: number; busy: boolean; settled: Promise<void> }[] = [];
   let epoch = 0,
     disposed = false,
     batches = 0,
@@ -54,7 +54,7 @@ export function createReadbackQueue(device: GPUDevice, texturesPerBatch: number)
             buffer: allocate(bytes),
             generation: 0,
             busy: false,
-            settled: Promise.resolve({ ok: true, value: undefined })
+            settled: Promise.resolve()
           };
           slots.push(slot);
           slots.sort(bySize);
@@ -114,8 +114,8 @@ export function createReadbackQueue(device: GPUDevice, texturesPerBatch: number)
           }
         }
       });
-      // Capacity waits continue after either outcome; consumers must inspect the same result.
-      current.settled = ready;
+      // A reusable slot must not retain the last batch of pixels after the caller releases it.
+      current.settled = ready.then(() => undefined);
       return { ready };
     },
     /** Invalidates old results and releases mappings. Generation checks protect immediate slot reuse. */
