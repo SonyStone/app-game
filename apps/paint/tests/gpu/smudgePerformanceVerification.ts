@@ -4,6 +4,7 @@ import type { BrushAsset as Brush } from '@app-game/abr-brush/library';
 import { prepareAbrBrush } from '@app-game/abr-paint/preset';
 import { createBrushResources } from '@app-game/abr-paint/resources';
 import { initAbr, percent, pixels } from '@app-game/abr-parser';
+import { attempt, unwrapResult, type Result } from '@app-game/paint-core/asyncResult';
 import { defaultBrush } from '@app-game/paint-core/brush';
 import { abrBrush } from '@app-game/paint-core/composition/abrBrushEngine';
 import { createResourceSession } from '@app-game/paint-core/testing/composition/resourceSession';
@@ -39,6 +40,8 @@ export async function verifySmudgePerformance(
     compareViewMipmaps?: boolean;
     /** Compare completion-only display against progress frames inside one long pointer segment. */
     compareProgress?: boolean;
+    /** Match the editor's 16 ms cadence and previous-frame fence instead of draining every 8 ms. */
+    runtimeProgress?: boolean;
     /** Isolate per-dab submission batching at the same sampling, mipmap and display settings. */
     compareDabBatch?: boolean;
     /** Compare eight-dab batching against the one-submission-per-dab path. */
@@ -99,6 +102,8 @@ export async function verifySmudgePerformance(
     maxFrameGapMs: number;
     p95FrameGapMs: number;
     frames: number;
+    frameRenderMs: number;
+    frameWaitMs: number;
     gpuBytes: number;
     gpuBytesByOwner: Stats['gpuBytesByOwner'];
     readback: Stats['readback'];
@@ -122,19 +127,41 @@ export async function verifySmudgePerformance(
       options.compareReference ? [run - runs, run] : [run]
     ).flat();
     for (const run of schedule) {
-      let lastPresented = 0;
+      let lastProgress = 0;
+      let lastCompleted = 0;
+      let previous: Promise<Result<void>> | undefined;
+      let frameRenderMs = 0;
+      let frameWaitMs = 0;
       const frameGaps: number[] = [];
-      const presentProgress = async () => {
+      const presentProgress = async (final = false) => {
+        const renderStart = performance.now();
         await renderer!.render(
           document.layers,
           { x: 160 + distance / 2, y: 128, zoom: 512 / (distance + size * 3), angle: 0, mirrored: false },
           { width: 512, height: 256 },
           1
         );
-        await renderer!.submitted();
-        const now = performance.now();
-        frameGaps.push(now - lastPresented);
-        lastPresented = now;
+        const waitStart = performance.now();
+        frameRenderMs += waitStart - renderStart;
+        // Sample completion on the GPU fence, even when the CPU is already preparing the next frame.
+        const completion = attempt(async () => {
+          await renderer!.submitted();
+          const now = performance.now();
+          frameGaps.push(now - lastCompleted);
+          lastCompleted = now;
+        });
+        if (previous) {
+          unwrapResult(await previous);
+        }
+
+        if (options.runtimeProgress && !final) {
+          previous = completion;
+        } else {
+          unwrapResult(await completion);
+        }
+
+        lastProgress = performance.now();
+        frameWaitMs += lastProgress - waitStart;
       };
       renderer = await createPaintRendererForVerification(new OffscreenCanvas(512, 256), (message) => errors.push(message), {
         device: root.device,
@@ -156,7 +183,9 @@ export async function verifySmudgePerformance(
         onPaintProgress:
           options.compareProgress && run >= 0
             ? async () => {
-                if (performance.now() - lastPresented >= 8) await presentProgress();
+                if (performance.now() - lastProgress >= (options.runtimeProgress ? 16 : 8)) {
+                  await presentProgress();
+                }
               }
             : undefined
       });
@@ -200,7 +229,7 @@ export async function verifySmudgePerformance(
       submits = 0;
       stamps = 0;
       const start = performance.now();
-      lastPresented = start;
+      lastProgress = lastCompleted = start;
       for (let offset = 0; offset < points.length; offset += options.present ? 16 : points.length) {
         await session.add(points.slice(offset, offset + (options.present ? 16 : points.length)));
         if (options.present) {
@@ -214,7 +243,9 @@ export async function verifySmudgePerformance(
         }
       }
       await root.device.queue.onSubmittedWorkDone();
-      if (options.compareProgress) await presentProgress();
+      if (options.compareProgress) {
+        await presentProgress(true);
+      }
       const elapsed = performance.now() - start;
       if (options.compareProgress)
         report(
@@ -242,6 +273,8 @@ export async function verifySmudgePerformance(
       frameGaps.sort((a, b) => a - b);
       measurements.push({
         frames: frameGaps.length,
+        frameRenderMs,
+        frameWaitMs,
         p95FrameGapMs: frameGaps[Math.ceil(frameGaps.length * 0.95) - 1] ?? 0,
         drawMs: elapsed,
         finishMs,

@@ -45,7 +45,7 @@ export function createDisplayCache(
      */
     find,
     /** Reuses immutable snapshots; zooming in replaces a coarse entry before drawing it.
-     * Full-resolution entries start with mipLevelReady = 0; a minifying caller extends that valid prefix.
+     * Reduced entries include the current view's mip levels. Further minification extends them on demand.
      * beforeInvalidate runs before replacement/eviction; uploading a fresh texture does not invalidate readers.
      */
     get(
@@ -79,16 +79,26 @@ export function createDisplayCache(
         [TILE_SIZE, TILE_SIZE]
       );
       if (level > 0) {
-        if (generateMipmaps && format === 'rgba8unorm') generateMipmaps(upload, 0, 8);
-        else upload.generateMipmaps();
+        // Keep the trilinear neighbours in the shared reduction pass. Later zoom changes
+        // can extend the chain from the last copied level without reloading the tile.
+        const reduce = format === 'rgba8unorm' ? generateMipmaps : undefined;
+        const last = reduce ? Math.min(8, level + 2) : 8;
         const encoder = root.device.createCommandEncoder();
-        for (let mip = level; mip <= 8; mip++) {
+        if (reduce) {
+          reduce(upload, 0, last, encoder);
+        } else {
+          upload.generateMipmaps();
+        }
+
+        for (let mip = level; mip <= last; mip++) {
           encoder.copyTextureToTexture(
             { texture: root.unwrap(upload), mipLevel: mip },
             { texture: root.unwrap(entry.texture), mipLevel: mip - level },
             [TILE_SIZE >> mip, TILE_SIZE >> mip]
           );
         }
+
+        entry.mipLevelReady = last - level;
         root.device.queue.submit([encoder.finish()]);
       }
       entries.set(id, entry);
@@ -147,7 +157,7 @@ function createEntry(
     version,
     level,
     bytes: entryBytes(level, format),
-    mipLevelReady: level === 0 ? 0 : 8 - level
+    mipLevelReady: 0
   };
 }
 
