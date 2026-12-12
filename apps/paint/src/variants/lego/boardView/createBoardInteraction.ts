@@ -110,16 +110,15 @@ export function createBoardInteraction(options: BoardInteractionOptions) {
   });
 
   /** Whether the edit-mode hint has already been learned on this device. */
-  const [hinted, setHinted] = createSignal(settingsStore.read(editHintSeen));
-  createEffect(
-    () => !hinted() && selected().size > 0,
-    (learned) => {
+  const alreadyLearned = settingsStore.read(editHintSeen);
+  const hinted = createMemo<boolean>((previous) => alreadyLearned || previous || selected().size > 0);
+  if (!alreadyLearned) {
+    createEffect(hinted, (learned) => {
       if (learned) {
-        setHinted(true);
         settingsStore.write(editHintSeen, true);
       }
-    }
-  );
+    });
+  }
 
   /** Open spawn menu anchor and held pointer id; cleared when leaving edit mode or switching workspaces. */
   const [spawn, setSpawn] = createSignal<SpawnState | undefined>(() => {

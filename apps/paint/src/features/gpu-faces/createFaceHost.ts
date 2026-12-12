@@ -30,7 +30,8 @@ export function createFaceHost(options: {
   let layouts: ReadonlyMap<HTMLElement, FaceLayout> = new Map();
   let presentation: ReturnType<typeof createPresentation> | undefined;
 
-  const owner = getOwner();
+  // Reserve a child scope for resources mounted later by the mode effect.
+  const owner = createRoot(() => getOwner());
   const enabled = createMemo(() => options.mode() !== 'dom');
   createEffect(
     enabled,

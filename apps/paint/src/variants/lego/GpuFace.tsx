@@ -89,7 +89,8 @@ export function createFaceBoard(session: {
         : { stop: observeWorkerCanvas(canvas, receive) };
     }
   });
-  const owner = getOwner();
+  // Reserve a child scope for resources mounted later by the mode effect.
+  const owner = createRoot(() => getOwner());
   const faces = new Set<Anchor>();
   let schedule = () => {};
 
