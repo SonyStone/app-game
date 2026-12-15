@@ -641,6 +641,7 @@ async function assemblePaintRenderer(
         throw new Error('The renderer is disposed.');
       }
 
+      await stroke.current?.solver.flush?.(false);
       const view = targets.attach(target);
       await composer.render(view, layers, camera, size, dpr, exact);
     },

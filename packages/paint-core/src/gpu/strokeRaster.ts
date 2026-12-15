@@ -82,7 +82,8 @@ export function createStrokeRaster(
     try {
       // One dab touches every tile returned by its solver. A pre-culled deposit also needs no grouping.
       const grouped = marks.length > 1 && options.onlyTile === undefined ? groups(marks) : undefined;
-      const keys = grouped?.keys() ?? (options.onlyTile === undefined ? current.solver.tiles(marks[0]!) : [options.onlyTile]);
+      const rawKeys = grouped?.keys() ?? (options.onlyTile === undefined ? current.solver.tiles(marks[0]!) : [options.onlyTile]);
+      const keys = orderResidentFirst(rawKeys, current.layer.id);
       for (const key of keys) {
         if (!grouped && !allowsTile(key)) {
           continue;
@@ -134,6 +135,29 @@ export function createStrokeRaster(
         commands.flush();
       }
     }
+  }
+
+  /** Processes already-resident tiles before cold ones so footprints larger than the cache avoid 0%-hit thrashing. */
+  function orderResidentFirst(keys: Iterable<string>, layerId: string) {
+    if (typeof residency.has !== 'function') {
+      return keys;
+    }
+
+    const resident: string[] = [];
+    const cold: string[] = [];
+    for (const key of keys) {
+      if (residency.has(tileId(layerId, key))) {
+        resident.push(key);
+      } else {
+        cold.push(key);
+      }
+    }
+
+    if (!resident.length || !cold.length) {
+      return resident.length ? resident : cold;
+    }
+
+    return [...resident, ...cold];
   }
 
   /** Groups marks by writable tile in input order before any raster work. */

@@ -52,28 +52,37 @@ export function createAbrCoverage(device: GPUDevice, textures: Record<Channel, G
         restored.set(item.channel, { side: item.side, pixels });
       }
       const commands = batch ?? commandBatch(device);
+      const toClear: GPUTextureView[] = [];
       for (const channel of ['mask', 'paint', 'dual'] as const) {
         const value = restored.get(channel);
-        if (value) device.queue.writeTexture({ texture: textures[channel] }, value.pixels,
-          { bytesPerRow: value.side * 4 }, [value.side, value.side]);
-        else clear(commands, views[channel]);
+        if (value) {
+          device.queue.writeTexture({ texture: textures[channel] }, value.pixels,
+            { bytesPerRow: value.side * 4 }, [value.side, value.side]);
+        } else {
+          toClear.push(views[channel]);
+        }
       }
-      if (!batch) commands.flush();
+
+      clearViews(commands, toClear);
+      if (!batch) {
+        commands.flush();
+      }
     },
     /** Copies all accumulated channels to a disposable preview, or clears a preview starting on untouched pixels. */
     copyFrom(source: { textures: Readonly<Record<Channel, GPUTexture>> } | undefined, commands: ReturnType<typeof commandBatch>) {
-      for (const channel of ['mask', 'paint', 'dual'] as const) {
-        if (source) commands.encoder().copyTextureToTexture(
-          { texture: source.textures[channel] }, { texture: textures[channel] }, [TILE_SIZE, TILE_SIZE]
-        );
-        else clear(commands, views[channel]);
+      if (source) {
+        for (const channel of ['mask', 'paint', 'dual'] as const) {
+          commands.encoder().copyTextureToTexture(
+            { texture: source.textures[channel] }, { texture: textures[channel] }, [TILE_SIZE, TILE_SIZE]
+          );
+        }
+      } else {
+        clearViews(commands, [views.mask, views.paint, views.dual]);
       }
     },
     /** Starts fresh primary coverage. Preserve dual coverage while consecutive sampling dabs share a secondary mask. */
     clear(commands: ReturnType<typeof commandBatch>, resetDual = true) {
-      clear(commands, views.mask);
-      clear(commands, views.paint);
-      if (resetDual) clear(commands, views.dual);
+      clearViews(commands, resetDual ? [views.mask, views.paint, views.dual] : [views.mask, views.paint]);
     }
   };
 }
@@ -81,7 +90,14 @@ export function createAbrCoverage(device: GPUDevice, textures: Record<Channel, G
 /** Device-local coverage handle; its textures share the owning ABR tile's lifetime. */
 export type AbrCoverage = ReturnType<typeof createAbrCoverage>;
 
-function clear(commands: ReturnType<typeof commandBatch>, view: GPUTextureView) {
-  const pass = commands.encoder().beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }] });
+/** Clears one or more coverage attachments in a single render pass to avoid per-channel pass overhead. */
+function clearViews(commands: ReturnType<typeof commandBatch>, views: readonly GPUTextureView[]) {
+  if (!views.length) {
+    return;
+  }
+
+  const pass = commands.encoder().beginRenderPass({
+    colorAttachments: views.map((view) => ({ view, loadOp: 'clear' as const, storeOp: 'store' as const }))
+  });
   pass.end();
 }

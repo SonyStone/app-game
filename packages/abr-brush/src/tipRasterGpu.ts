@@ -1,9 +1,9 @@
 import { projectionBlockWords as block } from './tipProjectionBlocks';
-import { d, tgpu, type TgpuRoot } from 'typegpu';
+import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import type { createTipRasterPlan } from './tipRasterPlan';
 import { writeSampledTip, type sampledTipTransform } from './sampledTipRaster';
 import type { TipRasterSpan } from './tipRasterWriter';
-import type { TipLevel } from './tipSampling';
+import { tipSamplingLevel, type TipLevel } from './tipSampling';
 
 /** Uploads the verified tip pyramid once, preserving its byte-valued levels.
  * Prepared batches own immutable command buffers, so recording later batches
@@ -17,18 +17,32 @@ export function createTipRasterGpu(root: TgpuRoot, levels: readonly TipLevel[]) 
   const descriptors: d.v4u[] = [];
   const byteCount = levels.reduce((sum, level) => sum + level.width * level.height, 0);
   const packed = new Uint32Array(Math.max(1, Math.ceil(byteCount / 4)));
+  const packedBytes = littleEndian ? new Uint8Array(packed.buffer) : undefined;
   let offset = 0;
   for (const level of levels) {
+    const count = level.width * level.height;
     descriptors.push(d.vec4u(level.width, level.height, offset, 0));
-    for (let i = 0; i < level.width * level.height; i++, offset++)
-      packed[offset >> 2]! |= level.data[i]! << ((offset & 3) * 8);
+    if (packedBytes && level.data instanceof Uint8Array) {
+      packedBytes.set(level.data.subarray(0, count), offset);
+      offset += count;
+    } else {
+      for (let i = 0; i < count; i++, offset++) {
+        packed[offset >> 2]! |= level.data[i]! << ((offset & 3) * 8);
+      }
+    }
   }
+
   const pixels = root.createBuffer(d.arrayOf(d.u32, packed.length), packed).$usage('storage');
   const sizes = root.createBuffer(d.arrayOf(d.vec4u, descriptors.length), descriptors).$usage('storage');
+  const pyramidGroup = root.createBindGroup(tipPyramidLayout, { pixels, sizes });
   const available: ReturnType<typeof makeUpload>[] = [];
   let availableBytes = 0;
   let disposed = false;
   return {
+    /** Static read-only pyramid bindings for direct GPU affine tip sampling without row plans. */
+    pyramidGroup,
+    /** Number of uploaded pyramid levels. */
+    levelCount: levels.length,
     /** Packs small affine tips directly into reusable row buffers. Returns undefined for
      * overlapping/split row writes or perspective tips, which require the general planner.
      * Exterior bytes are zero coverage; this path is for mask consumers only.
@@ -376,6 +390,526 @@ function collectProjectionBlocks(plans: readonly ReturnType<typeof createTipRast
   for (const range of ranges.values()) { range.base = length; length += (range.end - range.first) * block.stride; }
   return { length: Math.max(1, length), ranges };
 }
+
+const littleEndian = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+
+/** Static read-only tip pyramid bindings for direct GPU affine sampling without CPU row plans. */
+export const tipPyramidLayout = tgpu.bindGroupLayout({
+  pixels: { storage: d.arrayOf(d.u32), access: 'readonly' },
+  sizes: { storage: d.arrayOf(d.vec4u), access: 'readonly' }
+});
+
+/** Compact per-stamp affine descriptor for direct GPU sampling against {@link tipPyramidLayout}. */
+export type PackedAffineTip = {
+  /** Integer document bounds `[left, top, right, bottom]` matching the polygon scan extents. */
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  /** Document integer origin used to keep GPU local offsets small at large coordinates. */
+  originX: number;
+  originY: number;
+  /** Inverse affine u-axis: `[uAtOrigin, du_dx, du_dy, 0]`. */
+  u0: number;
+  duDx: number;
+  duDy: number;
+  /** Inverse affine v-axis: `[vAtOrigin, dv_dx, dv_dy, 0]`. */
+  v0: number;
+  dvDx: number;
+  dvDy: number;
+  /** Left polygon edge segments relative to `(originX, originY)`: `(x0, dx0, x1AtSplit, dx1)`. */
+  l0x: number;
+  l0dx: number;
+  l1x: number;
+  l1dx: number;
+  /** Right polygon edge segments relative to `(originX, originY)`: `(x0, dx0, x1AtSplit, dx1)`. */
+  r0x: number;
+  r0dx: number;
+  r1x: number;
+  r1dx: number;
+  /** Row offset relative to `originY` where the left/right edge switches to its second segment. */
+  lSplit: number;
+  rSplit: number;
+  /** Packed bitfield: `level | (weight << 4) | (bias << 13) | (flags << 14)`. */
+  packedSampling: number;
+};
+
+/**
+ * Compiles one affine sampled tip into a compact inverse-affine + 4-edge span GPU descriptor without scanning rows.
+ * Walks the 4 quad edges identically to `writeTipPolygon` so rotated/extrapolated edge spans match the reference.
+ * Returns undefined for perspective-projected or degenerate quads, which require the general row planner.
+ */
+export function packAffineTip(
+  tip: ReturnType<typeof sampledTipTransform>,
+  levelCount: number,
+  secondary = false
+): PackedAffineTip | undefined {
+  const quad = tip.quad;
+  if (quad.length !== 4) {
+    return undefined;
+  }
+
+  for (let i = 0; i < 4; i++) {
+    if (quad[i]![4] !== undefined) {
+      return undefined;
+    }
+  }
+
+  const v0 = quad[0]!;
+  const v1 = quad[1]!;
+  const v2 = quad[2]!;
+  const v3 = quad[3]!;
+  const ex1 = v1[0] - v0[0];
+  const ey1 = v1[1] - v0[1];
+  const ex2 = v3[0] - v0[0];
+  const ey2 = v3[1] - v0[1];
+  const det = ex1 * ey2 - ey1 * ex2;
+  if (!Number.isFinite(det) || Math.abs(det) < 1e-6) {
+    return undefined;
+  }
+
+  // Confirm the four vertices form an affine parallelogram.
+  if (Math.abs(v2[0] - v1[0] - ex2) > 1e-2 || Math.abs(v2[1] - v1[1] - ey2) > 1e-2) {
+    return undefined;
+  }
+
+  const du1 = v1[2] - v0[2];
+  const dv1 = v1[3] - v0[3];
+  const du2 = v3[2] - v0[2];
+  const dv2 = v3[3] - v0[3];
+  const invDet = 1 / det;
+  const duDx = (ey2 * du1 - ey1 * du2) * invDet;
+  const duDy = (-ex2 * du1 + ex1 * du2) * invDet;
+  const dvDx = (ey2 * dv1 - ey1 * dv2) * invDet;
+  const dvDy = (-ex2 * dv1 + ex1 * dv2) * invDet;
+
+  const originX = tip.bounds.left;
+  const originY = tip.bounds.top;
+  const ox = originX - v0[0];
+  const oy = originY - v0[1];
+  const u0 = v0[2] + ox * duDx + oy * duDy;
+  const v0s = v0[3] + ox * dvDx + oy * dvDy;
+
+  const sampling = tipSamplingLevel(tip.scale, levelCount - 1);
+  const boundary = 65536 >> sampling.level;
+  const weight = sampling.blend
+    ? Math.max(0, Math.min(255, Math.trunc((boundary - sampling.fixed) * (255 / (boundary - (boundary >> 1))) + 0.5))) + 1
+    : 0;
+  const axisAligned = tip.axisAligned && Math.abs(duDy) < 1e-7 && Math.abs(dvDx) < 1e-7;
+  const nativeAxis =
+    axisAligned &&
+    !secondary &&
+    !sampling.blend &&
+    sampling.level === 0 &&
+    Math.round(duDx * 65536) === 65536 &&
+    Math.round(dvDy * 65536) === 65536;
+  const copy =
+    nativeAxis && (((Math.floor(u0 * 65536 + 0.5) | Math.floor(v0s * 65536 + 0.5)) & 65280) === 0);
+  const bias = nativeAxis && !copy ? 0 : 1;
+  const flags = Number(copy) | (Number(secondary) << 1) | (Number(axisAligned) << 2);
+  const packedSampling = (sampling.level & 15) | ((weight & 511) << 4) | ((bias & 1) << 13) | ((flags & 15) << 14);
+
+  let topVertex = 0;
+  let minimum = v0[1];
+  let maximum = minimum;
+  for (let i = 1; i < 4; i++) {
+    const y = quad[i]![1];
+    if (y < minimum) {
+      minimum = y;
+      topVertex = i;
+    }
+
+    if (y > maximum) {
+      maximum = y;
+    }
+  }
+
+  let l0x = 0;
+  let l0dx = 0;
+  let l1x = 0;
+  let l1dx = 0;
+  let lSplit = 0x3fffffff;
+  let r0x = 0;
+  let r0dx = 0;
+  let r1x = 0;
+  let r1dx = 0;
+  let rSplit = 0x3fffffff;
+  let lCount = 0;
+  let rCount = 0;
+  let rowStart = 0x7fffffff;
+  let rowEnd = -0x7fffffff;
+
+  if (minimum !== maximum) {
+    let row = Math.floor(minimum);
+    const thin = Math.floor(maximum + 0.5) === row;
+    let remaining = 4;
+    let previous = topVertex;
+    let next = topVertex;
+    let leftEnd = row - 1;
+    let rightEnd = row - 1;
+    let leftY = row - 1;
+    let rightY = row - 1;
+    let leftFromX = 0;
+    let leftFromY = 0;
+    let leftDx = 0;
+    let leftId = -1;
+    let rightFromX = 0;
+    let rightFromY = 0;
+    let rightDx = 0;
+    let rightId = -1;
+    let lastLeftId = -1;
+    let lastRightId = -1;
+
+    do {
+      if (leftEnd <= row) {
+        do {
+          const from = previous;
+          previous = (previous + 3) & 3;
+          const fromV = quad[from]!;
+          const toV = quad[previous]!;
+          const toY = toV[1];
+          if (toY <= fromV[1]) {
+            leftEnd--;
+          } else {
+            leftDx = (toV[0] - fromV[0]) / (toY - fromV[1]);
+            leftFromX = fromV[0];
+            leftFromY = fromV[1];
+            leftId = from;
+            leftEnd = thin ? Math.ceil(toY) : Math.floor(toY + 0.5);
+            leftY = toY;
+          }
+
+          remaining--;
+        } while (leftEnd <= row && remaining !== 0);
+      }
+
+      if (rightEnd <= row && remaining !== 0) {
+        do {
+          const from = next;
+          next = (next + 1) & 3;
+          const fromV = quad[from]!;
+          const toV = quad[next]!;
+          const toY = toV[1];
+          if (toY <= fromV[1]) {
+            rightEnd--;
+          } else {
+            rightDx = (toV[0] - fromV[0]) / (toY - fromV[1]);
+            rightFromX = fromV[0];
+            rightFromY = fromV[1];
+            rightId = from;
+            rightEnd = thin ? Math.ceil(toY) : Math.floor(toY + 0.5);
+            rightY = toY;
+          }
+
+          remaining--;
+        } while (rightEnd <= row && remaining !== 0);
+      }
+
+      let count = Math.min(leftEnd, rightEnd) - row;
+      if (remaining === 0 && !thin) {
+        const endY = Math.min(leftY, rightY);
+        if (Math.ceil(endY) !== Math.floor(endY + 0.5)) {
+          count = Math.max(count, 0) + 1;
+        }
+      }
+
+      count = Math.max(count, 0);
+      if (count > 0) {
+        if (row < rowStart) {
+          rowStart = row;
+        }
+
+        rowEnd = row + count;
+        if (leftId !== lastLeftId) {
+          if (lCount === 0) {
+            l0x = leftDx * (originY - leftFromY) + (leftFromX - originX);
+            l0dx = leftDx;
+            lCount = 1;
+          } else if (lCount === 1) {
+            lSplit = row - originY;
+            l1x = leftDx * (row - leftFromY) + (leftFromX - originX);
+            l1dx = leftDx;
+            lCount = 2;
+          } else {
+            return undefined;
+          }
+
+          lastLeftId = leftId;
+        }
+
+        if (rightId !== lastRightId) {
+          if (rCount === 0) {
+            r0x = rightDx * (originY - rightFromY) + (rightFromX - originX);
+            r0dx = rightDx;
+            rCount = 1;
+          } else if (rCount === 1) {
+            rSplit = row - originY;
+            r1x = rightDx * (row - rightFromY) + (rightFromX - originX);
+            r1dx = rightDx;
+            rCount = 2;
+          } else {
+            return undefined;
+          }
+
+          lastRightId = rightId;
+        }
+      }
+
+      if (remaining === 0) {
+        break;
+      }
+
+      row += count;
+    } while (row < tip.bounds.bottom);
+  }
+
+  if (lCount === 0 || rCount === 0) {
+    return {
+      left: 0,
+      top: 0,
+      right: 0,
+      bottom: 0,
+      originX,
+      originY,
+      u0,
+      duDx,
+      duDy,
+      v0: v0s,
+      dvDx,
+      dvDy,
+      l0x: 0,
+      l0dx: 0,
+      l1x: 0,
+      l1dx: 0,
+      r0x: 0,
+      r0dx: 0,
+      r1x: 0,
+      r1dx: 0,
+      lSplit: 0x3fffffff,
+      rSplit: 0x3fffffff,
+      packedSampling
+    };
+  }
+
+  if (lCount === 1) {
+    l1x = l0x;
+    l1dx = l0dx;
+  }
+
+  if (rCount === 1) {
+    r1x = r0x;
+    r1dx = r0dx;
+  }
+
+  const top = Math.max(tip.bounds.top, rowStart);
+  const bottom = Math.min(tip.bounds.bottom, rowEnd + Number(axisAligned && !secondary && !copy));
+  const left = axisAligned ? Math.max(tip.bounds.left, Math.floor(Math.min(l0x, r0x) + originX)) : tip.bounds.left;
+  const right = axisAligned
+    ? Math.min(tip.bounds.right + Number(secondary), Math.ceil(Math.max(l0x, r0x) + originX) + 1 + Number(secondary))
+    : secondary
+      ? tip.bounds.right
+      : Math.max(tip.bounds.left, tip.bounds.right - 1);
+
+  return {
+    left,
+    top,
+    right,
+    bottom,
+    originX,
+    originY,
+    u0,
+    duDx,
+    duDy,
+    v0: v0s,
+    dvDx,
+    dvDy,
+    l0x,
+    l0dx,
+    l1x,
+    l1dx,
+    r0x,
+    r0dx,
+    r1x,
+    r1dx,
+    lSplit,
+    rSplit,
+    packedSampling
+  };
+}
+
+/**
+ * Evaluates an affine sampled tip directly at document integer pixel `(docX, docY)` using exact 4-edge span clipping,
+ * fixed-point DDA row stepping, and 16.16 pyramid sampling against {@link tipPyramidLayout}, matching `tipPolygon` +
+ * `tipScan` without CPU row plans or GPU span scans.
+ */
+export const sampleAffineTipByte = tgpu.fn(
+  [d.i32, d.i32, d.i32, d.i32, d.vec4f, d.vec4f, d.vec4f, d.vec4f, d.vec4i],
+  d.u32
+)((docX, docY, originX, originY, uAxis, vAxis, edgeL, edgeR, sampling) => {
+  'use gpu';
+  const ix = docX - originX;
+  const iy = docY - originY;
+  const packed = d.u32(sampling.x);
+  const level = packed & d.u32(15);
+  const weight = d.i32((packed >> 4) & d.u32(511));
+  const bias = d.i32((packed >> 13) & d.u32(1));
+  const flags = (packed >> 14) & d.u32(15);
+  const isSecondary = (flags & d.u32(2)) !== d.u32(0);
+  const isAxis = (flags & d.u32(4)) !== d.u32(0);
+
+  let spanStart = sampling.w;
+  if (!isAxis) {
+    const useL1 = iy >= sampling.y;
+    const lyL = d.f32(std.select(iy, iy - sampling.y, useL1));
+    const xL = std.select(std.fma(edgeL.y, lyL, edgeL.x), std.fma(edgeL.w, lyL, edgeL.z), useL1);
+
+    const useR1 = iy >= sampling.z;
+    const lyR = d.f32(std.select(iy, iy - sampling.z, useR1));
+    const xR = std.select(std.fma(edgeR.y, lyR, edgeR.x), std.fma(edgeR.w, lyR, edgeR.z), useR1);
+
+    const xA = std.min(xL, xR);
+    const xB = std.max(xL, xR);
+    spanStart = std.max(d.i32(0), d.i32(std.clamp(std.floor(xA), d.f32(-1000000), d.f32(1000000))));
+    const spanEnd = d.i32(std.clamp(std.ceil(xB), d.f32(-1000000), d.f32(1000000)));
+    if (ix < spanStart || std.select(ix >= spanEnd, ix > spanEnd, isSecondary)) {
+      return d.u32(0);
+    }
+  }
+
+  const startLx = d.f32(spanStart);
+  const ly = d.f32(iy);
+  const col = ix - spanStart;
+  let px = d.i32(0);
+  let py = d.i32(0);
+  if (isAxis) {
+    const startU = std.fma(uAxis.y, startLx, uAxis.x);
+    px =
+      d.i32(std.clamp(std.floor(startU * 65536 + 0.5), d.f32(-2000000000), d.f32(2000000000))) +
+      col * d.i32(std.clamp(std.floor(uAxis.y * 65536 + 0.5), d.f32(-2000000000), d.f32(2000000000)));
+    py =
+      d.i32(std.clamp(std.floor(vAxis.x * 65536 + 0.5), d.f32(-2000000000), d.f32(2000000000))) +
+      iy * d.i32(std.clamp(std.floor(vAxis.z * 65536 + 0.5), d.f32(-2000000000), d.f32(2000000000)));
+  } else {
+    const startU = std.fma(uAxis.y, startLx, std.fma(uAxis.z, ly, uAxis.x));
+    const startV = std.fma(vAxis.y, startLx, std.fma(vAxis.z, ly, vAxis.x));
+    px =
+      d.i32(std.clamp(std.trunc(startU * 65536), d.f32(-2000000000), d.f32(2000000000))) +
+      col * d.i32(std.clamp(std.trunc(uAxis.y * 65536), d.f32(-2000000000), d.f32(2000000000)));
+    py =
+      d.i32(std.clamp(std.trunc(startV * 65536), d.f32(-2000000000), d.f32(2000000000))) +
+      col * d.i32(std.clamp(std.trunc(vAxis.y * 65536), d.f32(-2000000000), d.f32(2000000000)));
+  }
+
+  if ((flags & d.u32(1)) !== d.u32(0)) {
+    return d.u32(tipPyramidPixel(level, px >> 16, py >> 16));
+  }
+
+  let value = tipPyramidLevel(level, px, py, bias);
+  if (weight !== 0) {
+    const fineRow = py >> (level + 16);
+    if (!isSecondary && vAxis.y === 0 && (fineRow < -1 || fineRow >= d.i32(tipPyramidLayout.$.sizes[level]!.y))) {
+      return d.u32(0);
+    }
+
+    const coarse = tipPyramidLevel(level + 1, px, py, 1);
+    value += ((coarse - value) * weight) >> 8;
+  }
+
+  return d.u32(std.max(0, value));
+});
+
+const tipPyramidLevel = tgpu.fn([d.u32, d.i32, d.i32, d.i32], d.i32)((level, x, y, bias) => {
+  'use gpu';
+  const size = tipPyramidLayout.$.sizes[level]!;
+  const w = d.i32(size.x);
+  const h = d.i32(size.y);
+  const ix = x >> (level + 16);
+  const iy = y >> (level + 16);
+  if (ix < -1 || iy < -1 || ix >= w || iy >= h) {
+    return d.i32(0);
+  }
+
+  const fx = ((x >> (level + 8)) & 255) + bias;
+  const fy = ((y >> (level + 8)) & 255) + bias;
+  const base = size.z;
+  const widthU = size.x;
+
+  let a = d.i32(0);
+  let b = d.i32(0);
+  let c = d.i32(0);
+  let e = d.i32(0);
+
+  if (ix >= 0 && ix + 1 < w) {
+    // Interior fast path: load each horizontal pair from one u32 word whenever both bytes share a word.
+    const ux = d.u32(ix);
+    if (iy >= 0) {
+      const off0 = base + d.u32(iy) * widthU + ux;
+      const lane0 = off0 & d.u32(3);
+      const wordIdx0 = off0 >> d.u32(2);
+      const word0 = tipPyramidLayout.$.pixels[wordIdx0]!;
+      a = d.i32((word0 >> (lane0 * d.u32(8))) & d.u32(255));
+      if (lane0 !== d.u32(3)) {
+        b = d.i32((word0 >> ((lane0 + d.u32(1)) * d.u32(8))) & d.u32(255));
+      } else {
+        b = d.i32(tipPyramidLayout.$.pixels[wordIdx0 + d.u32(1)]! & d.u32(255));
+      }
+    }
+
+    if (iy + 1 < h) {
+      const off1 = base + d.u32(iy + 1) * widthU + ux;
+      const lane1 = off1 & d.u32(3);
+      const wordIdx1 = off1 >> d.u32(2);
+      const word1 = tipPyramidLayout.$.pixels[wordIdx1]!;
+      c = d.i32((word1 >> (lane1 * d.u32(8))) & d.u32(255));
+      if (lane1 !== d.u32(3)) {
+        e = d.i32((word1 >> ((lane1 + d.u32(1)) * d.u32(8))) & d.u32(255));
+      } else {
+        e = d.i32(tipPyramidLayout.$.pixels[wordIdx1 + d.u32(1)]! & d.u32(255));
+      }
+    }
+  } else {
+    if (iy >= 0) {
+      const row0 = base + d.u32(iy) * widthU;
+      if (ix >= 0) {
+        const offA = row0 + d.u32(ix);
+        a = d.i32((tipPyramidLayout.$.pixels[offA >> d.u32(2)]! >> ((offA & d.u32(3)) * d.u32(8))) & d.u32(255));
+      }
+
+      if (ix + 1 < w) {
+        const offB = row0 + d.u32(ix + 1);
+        b = d.i32((tipPyramidLayout.$.pixels[offB >> d.u32(2)]! >> ((offB & d.u32(3)) * d.u32(8))) & d.u32(255));
+      }
+    }
+
+    if (iy + 1 < h) {
+      const row1 = base + d.u32(iy + 1) * widthU;
+      if (ix >= 0) {
+        const offC = row1 + d.u32(ix);
+        c = d.i32((tipPyramidLayout.$.pixels[offC >> d.u32(2)]! >> ((offC & d.u32(3)) * d.u32(8))) & d.u32(255));
+      }
+
+      if (ix + 1 < w) {
+        const offE = row1 + d.u32(ix + 1);
+        e = d.i32((tipPyramidLayout.$.pixels[offE >> d.u32(2)]! >> ((offE & d.u32(3)) * d.u32(8))) & d.u32(255));
+      }
+    }
+  }
+
+  const top = a + (((b - a) * fx) >> 8);
+  const bottom = c + (((e - c) * fx) >> 8);
+  return top + (((bottom - top) * fy) >> 8);
+});
+
+const tipPyramidPixel = tgpu.fn([d.u32, d.i32, d.i32], d.i32)((level, x, y) => {
+  'use gpu';
+  const size = tipPyramidLayout.$.sizes[level]!;
+  if (x < 0 || y < 0 || x >= d.i32(size.x) || y >= d.i32(size.y)) {
+    return d.i32(0);
+  }
+
+  const offset = size.z + d.u32(y) * size.x + d.u32(x);
+  return d.i32((tipPyramidLayout.$.pixels[offset >> 2]! >> ((offset & 3) * 8)) & 255);
+});
 
 /** Packs the same fixed-point affine fields as the general span compiler. */
 function packAffineSpan(words: Uint32Array, at: number, start: number, count: number, source: TipRasterSpan, advance: number) {

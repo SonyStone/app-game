@@ -777,9 +777,9 @@ export function createAbrStrokeSampler(
         : v.tipKind === 'computedBrush'
           ? computedTipSpacing(size, Math.trunc(v.roundness), sizeFactor, percent)
           : stampSize * (v.spacingEnabled ? v.spacing / 100 : 0.01);
-    // the format's primary and secondary spacing loops both clamp the advance to
-    // one document pixel, including their subpixel-coordinate paths.
-    const detailed = Math.max(photoshopPlacement || secondary ? 1 : 0.25, advance);
+    // Photoshop clamps every brush tool's primary and secondary spacing advance to
+    // at least one document pixel, including subpixel-coordinate paths.
+    const detailed = Math.max(1, advance);
     // A widened step must still overlap along any travel direction, so it is limited by the thinnest side of this
     // step's stamps: a flat tip dragged sideways would otherwise leave gaps.
     let thinnest = stampSize;

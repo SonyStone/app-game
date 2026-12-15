@@ -39,9 +39,9 @@ import { verifyWorker } from './workerVerification';
 type Report = (message: string) => void;
 
 /**
- * Sampled Paintbrush masks accumulated in shared GPU batches must equal the one-stamp-per-dispatch reference byte for
- * byte at every tip size, with and without a dual brush or Color Dynamics, across input batching, progress
- * presentation and eviction.
+ * Sampled Paintbrush masks accumulated in single-pass GPU batches must be byte-identical across input batching,
+ * progress presentation and eviction, and remain unbiased against the unbatched reference at every tip size, with and
+ * without a dual brush or Color Dynamics.
  */
 async function verifyAbrMaskBatches(report: Report) {
   for (const size of [24, 80, 222, 500]) {

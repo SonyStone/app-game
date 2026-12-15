@@ -58,6 +58,10 @@ export type BrushSolverStroke = TileOperation & {
   start?(): void;
   /** Overrides ordinary tile painting for ordered pickup, progress reporting, or shared stamp uploads. */
   paint?(marks: readonly BrushMark[]): Promise<void>;
+  /** Materializes any deferred tile composites or persistent compute-atlas writes before render or commit. */
+  flush?(evict?: boolean): Promise<void>;
+  /** Materializes any deferred composite on one resident tile right before eviction readback. */
+  flushTile?(tile: PaintTile, key: string, commands: BrushCommands): void;
   /** Release gesture state on finish, cancellation or renderer disposal. */
   release?(committed: boolean): void;
 };
@@ -147,6 +151,10 @@ export type BrushSolverHost = {
    * bounds to limit repainting, or omit them if any pixel in the tile could have changed.
    */
   changed: StrokeRaster['changed'];
+  /** Restores unmasked selection pixels from `base` onto `tile` after a deferred composite. */
+  restoreClip(encoder: GPUCommandEncoder, tile: PaintTile, base: StrokeScratch['base'], key: string, bounds: PaintBounds): void;
+  /** Returns a currently resident tile without loading or altering LRU order. */
+  residentTile(layer: Layer, key: string): PaintTile | undefined;
   /** Whether a tile lies inside the paint bounds and the selection. */
   allowsTile(key: string): boolean;
   /**

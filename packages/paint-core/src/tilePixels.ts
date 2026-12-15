@@ -67,60 +67,133 @@ function encodeTile(pixels: Uint8Array): Uint8Array {
   // Record run lengths before allocating pixels. Readback often contains wholly
   // empty or dense tiles; neither needs a temporary 256 KiB encoding buffer.
   const runs: number[] = [];
-  let read = 0,
-    size = 4;
-  while (read < TILE_BYTES && runs.length < 1024) {
+  let read = 0;
+  let size = 1;
+  while (read < TILE_WORDS && runs.length < 1024) {
     const start = read;
-    const empty = source[read / 4] === 0;
-    read = scanRun(source, read / 4, empty) * 4;
-    const length = read - start;
-    size += 4 + (empty ? 0 : length);
-    if (size >= TILE_BYTES) return pixels;
-    runs.push(empty ? -length : length);
+    const empty = source[read] === 0;
+    read = scanRun(source, read, empty);
+    const words = read - start;
+    size += 1 + (empty ? 0 : words);
+    if (size >= TILE_WORDS) {
+      return pixels;
+    }
+
+    runs.push(empty ? -words : words);
   }
+
   // Stop collecting metadata for highly fragmented tiles. Encoding the rest
   // directly keeps their many tiny runs from growing an unbounded JS array.
-  const output = new Uint8Array(read === TILE_BYTES ? size : TILE_BYTES);
+  const output = new Uint8Array((read === TILE_WORDS ? size : TILE_WORDS) * 4);
+  if (LITTLE_ENDIAN) {
+    const out32 = new Uint32Array(output.buffer);
+    out32[0] = MAGIC;
+    read = 0;
+    let write = 1;
+    for (let i = 0; i < runs.length; i++) {
+      const run = runs[i]!;
+      const words = run < 0 ? -run : run;
+      out32[write++] = (words | (run < 0 ? 0x80000000 : 0)) >>> 0;
+      if (run > 0) {
+        copyWords(out32, write, source, read, words);
+        write += words;
+      }
+
+      read += words;
+    }
+
+    while (read < TILE_WORDS) {
+      const start = read;
+      const empty = source[read] === 0;
+      read = scanRun(source, read, empty);
+      const words = read - start;
+      if (write + 1 + (empty ? 0 : words) >= TILE_WORDS) {
+        return pixels;
+      }
+
+      out32[write++] = (words | (empty ? 0x80000000 : 0)) >>> 0;
+      if (!empty) {
+        copyWords(out32, write, source, start, words);
+        write += words;
+      }
+    }
+
+    const byteLength = write * 4;
+    return byteLength === output.length ? output : output.slice(0, byteLength);
+  }
+
   const target = new DataView(output.buffer);
   target.setUint32(0, MAGIC, true);
   read = 0;
   let write = 4;
   for (const run of runs) {
-    const length = Math.abs(run);
-    target.setUint32(write, (length / 4) | (run < 0 ? 0x80000000 : 0), true);
+    const words = Math.abs(run);
+    const length = words * 4;
+    target.setUint32(write, words | (run < 0 ? 0x80000000 : 0), true);
     write += 4;
     if (run > 0) {
-      output.set(pixels.subarray(read, read + length), write);
+      output.set(pixels.subarray(read * 4, (read + words) * 4), write);
       write += length;
     }
-    read += length;
+
+    read += words;
   }
-  while (read < TILE_BYTES) {
+
+  while (read < TILE_WORDS) {
     const start = read;
-    const empty = source[read / 4] === 0;
-    read = scanRun(source, read / 4, empty) * 4;
-    const length = read - start;
-    if (write + 4 + (empty ? 0 : length) >= TILE_BYTES) return pixels;
-    target.setUint32(write, (length / 4) | (empty ? 0x80000000 : 0), true);
+    const empty = source[read] === 0;
+    read = scanRun(source, read, empty);
+    const words = read - start;
+    const length = words * 4;
+    if (write + 4 + (empty ? 0 : length) >= TILE_BYTES) {
+      return pixels;
+    }
+
+    target.setUint32(write, words | (empty ? 0x80000000 : 0), true);
     write += 4;
     if (!empty) {
-      output.set(pixels.subarray(start, read), write);
+      output.set(pixels.subarray(start * 4, read * 4), write);
       write += length;
     }
   }
+
   return write === output.length ? output : output.slice(0, write);
 }
 
-/** Skips empty space eight pixels at a time; preserves the existing byte packet format. */
+/** Skips empty or nonempty runs; preserves the existing byte packet format. */
 function scanRun(source: Uint32Array, start: number, empty: boolean): number {
   let end = start;
+  const len = source.length;
   if (empty) {
-    while (end + 8 <= source.length &&
+    while (
+      end + 8 <= len &&
       (source[end]! | source[end + 1]! | source[end + 2]! | source[end + 3]! |
-       source[end + 4]! | source[end + 5]! | source[end + 6]! | source[end + 7]!) === 0) end += 8;
-    while (end < source.length && source[end] === 0) end++;
-  } else while (end < source.length && source[end] !== 0) end++;
+       source[end + 4]! | source[end + 5]! | source[end + 6]! | source[end + 7]!) === 0
+    ) {
+      end += 8;
+    }
+
+    while (end < len && source[end] === 0) {
+      end++;
+    }
+  } else {
+    while (end < len && source[end] !== 0) {
+      end++;
+    }
+  }
+
   return end;
+}
+
+/** Copies 32-bit pixels directly for short fragmented runs to avoid per-run subarray allocations. */
+function copyWords(dst: Uint32Array, dstOffset: number, src: Uint32Array, srcOffset: number, words: number) {
+  if (words <= 32) {
+    for (let i = 0; i < words; i++) {
+      dst[dstOffset + i] = src[srcOffset + i]!;
+    }
+  } else {
+    dst.set(src.subarray(srcOffset, srcOffset + words), dstOffset);
+  }
 }
 
 /** Recognizes the complete all-zero packet without decoding it. Raw pixels and unloaded
@@ -134,28 +207,87 @@ export function isEmptyPackedTile(pixels: TileData | undefined): boolean {
 
 /** Expands a tile to exact RGBA8 bytes. Rejects malformed packets before any out-of-bounds write. */
 export function unpackTile(pixels: TileData): Uint8Array<ArrayBuffer> {
-  if (!(pixels instanceof Uint8Array)) throw new Error('Load this tile from storage before decoding it.');
-  if (pixels.byteLength === TILE_BYTES) return pixels as Uint8Array<ArrayBuffer>;
-  if (pixels.byteLength < 8 || pixels.byteLength > TILE_BYTES || pixels.byteLength % 4)
+  if (!(pixels instanceof Uint8Array)) {
+    throw new Error('Load this tile from storage before decoding it.');
+  }
+
+  if (pixels.byteLength === TILE_BYTES) {
+    return pixels as Uint8Array<ArrayBuffer>;
+  }
+
+  if (pixels.byteLength < 8 || pixels.byteLength > TILE_BYTES || pixels.byteLength % 4) {
     throw new Error('Invalid packed tile length.');
+  }
+
+  if (LITTLE_ENDIAN && pixels.byteOffset % 4 === 0) {
+    const in32 = new Uint32Array(pixels.buffer, pixels.byteOffset, pixels.byteLength / 4);
+    if (in32[0] !== MAGIC) {
+      throw new Error('Invalid packed tile header.');
+    }
+
+    const output = new Uint8Array(TILE_BYTES);
+    const out32 = new Uint32Array(output.buffer);
+    let read = 1;
+    let write = 0;
+    const total = in32.length;
+    while (read < total) {
+      const packet = in32[read++]!;
+      const words = packet & 0x7fffffff;
+      if (!words || write + words > TILE_WORDS) {
+        throw new Error('Invalid packed tile run.');
+      }
+
+      if ((packet & 0x80000000) === 0) {
+        if (read + words > total) {
+          throw new Error('Truncated packed tile.');
+        }
+
+        copyWords(out32, write, in32, read, words);
+        read += words;
+      }
+
+      write += words;
+    }
+
+    if (write !== TILE_WORDS) {
+      throw new Error('Incomplete packed tile.');
+    }
+
+    return output;
+  }
+
   const source = new DataView(pixels.buffer, pixels.byteOffset, pixels.byteLength);
-  if (source.getUint32(0, true) !== MAGIC) throw new Error('Invalid packed tile header.');
+  if (source.getUint32(0, true) !== MAGIC) {
+    throw new Error('Invalid packed tile header.');
+  }
+
   const output = new Uint8Array(TILE_BYTES);
-  let read = 4,
-    write = 0;
+  let read = 4;
+  let write = 0;
   while (read < pixels.byteLength) {
     const packet = source.getUint32(read, true);
     read += 4;
     const length = (packet & 0x7fffffff) * 4;
-    if (!length || write + length > TILE_BYTES) throw new Error('Invalid packed tile run.');
+    if (!length || write + length > TILE_BYTES) {
+      throw new Error('Invalid packed tile run.');
+    }
+
     if (!(packet & 0x80000000)) {
-      if (read + length > pixels.byteLength) throw new Error('Truncated packed tile.');
+      if (read + length > pixels.byteLength) {
+        throw new Error('Truncated packed tile.');
+      }
+
       output.set(pixels.subarray(read, read + length), write);
       read += length;
     }
+
     write += length;
   }
-  if (write !== TILE_BYTES) throw new Error('Incomplete packed tile.');
+
+  if (write !== TILE_BYTES) {
+    throw new Error('Incomplete packed tile.');
+  }
+
   return output;
 }
 
@@ -222,6 +354,8 @@ export function pixelAt(pixels: TileData, index: number): [number, number, numbe
 
 /** Uncompressed bytes per 256×256 premultiplied RGBA8 tile. */
 export const TILE_BYTES = TILE_SIZE * TILE_SIZE * 4;
+const TILE_WORDS = TILE_SIZE * TILE_SIZE;
+const LITTLE_ENDIAN = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
 const MAGIC = 0x31544c50;
 
 /** Immutable packed pixels or an immutable version stored on disk. */

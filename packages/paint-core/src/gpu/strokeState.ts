@@ -100,6 +100,7 @@ export function createStrokeState(
       }
 
       setTail([]);
+      await stroke.solver.flush?.(true);
       await residency.awaitSnapshots([...data.tiles.values()].map((snapshot) => snapshot.pending));
 
       const outputs = await residency.readBack([...data.tiles.keys()].filter((id) => residency.has(id)));

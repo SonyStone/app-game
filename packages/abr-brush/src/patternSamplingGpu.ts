@@ -8,8 +8,16 @@ import type { planPatternSampling } from './patternSampling';
  * batches after submitting their last use, and the source after all its batches.
  */
 export function createPatternSamplingGpu(root: TgpuRoot, source: TipLevel) {
-  const packed = new Uint32Array(Math.max(1, Math.ceil(source.width * source.height / 4)));
-  for (let i = 0; i < source.width * source.height; i++) packed[i >> 2]! |= source.data[i]! << ((i & 3) * 8);
+  const count = source.width * source.height;
+  const packed = new Uint32Array(Math.max(1, Math.ceil(count / 4)));
+  if (littleEndian && source.data instanceof Uint8Array) {
+    new Uint8Array(packed.buffer).set(source.data.subarray(0, count));
+  } else {
+    for (let i = 0; i < count; i++) {
+      packed[i >> 2]! |= source.data[i]! << ((i & 3) * 8);
+    }
+  }
+
   const pixels = root.createBuffer(d.arrayOf(d.u32, packed.length), packed).$usage('storage');
   const size = root.createBuffer(d.vec2u, d.vec2u(source.width, source.height)).$usage('uniform');
   return {
@@ -39,6 +47,8 @@ export function createPatternSamplingGpu(root: TgpuRoot, source: TipLevel) {
     destroy() { pixels.destroy(); size.destroy(); }
   };
 }
+
+const littleEndian = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
 
 const PatternWindow = d.struct({ xStart: d.u32, yStart: d.u32, width: d.u32, height: d.u32, outputStart: d.u32 });
 
