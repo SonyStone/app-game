@@ -246,12 +246,6 @@ class MainActivity : Activity() {
                     response.mimeType = "application/wasm"
                 }
 
-                // Cross-origin isolation unlocks SharedArrayBuffer for the low-latency pen input ring offline.
-                val headers = response.responseHeaders?.toMutableMap() ?: mutableMapOf()
-                headers["Cross-Origin-Opener-Policy"] = "same-origin"
-                headers["Cross-Origin-Embedder-Policy"] = "require-corp"
-                headers["Cross-Origin-Resource-Policy"] = "same-origin"
-                response.responseHeaders = headers
                 return response
             }
 
