@@ -221,14 +221,14 @@ async function compareCell(
     for (let pass = 0; pass < (row.passes ?? 1); pass++) {
       const last = row.points.at(-1)!;
       const predicted = [{ ...last, x: last.x + 8, time: last.time + 8 }];
-      const processorBrush = variant === 'matched processor' ? { ...brush, engine: undefined } : brush;
-      // Preserve the historical processor-mismatch baseline. Production rows use the recipe below.
+      // The historical paint-round control used raw chords before ABR gained Studio curves.
+      // Select raw input explicitly so the matched processor and production rows still test the live recipe.
       const processor = row.mode
         ? withPrediction(
             studioBrushRecipe.processors[
               !resolvedBrush && variant === 'paint-round' && row.mode === 'studio'
-                ? 'abr'
-                : studioBrushRecipe.selectProcessor(processorBrush)
+                ? 'none'
+                : studioBrushRecipe.selectProcessor(brush)
             ](brush, 1),
             () => (row.prediction ? predicted : [])
           )
