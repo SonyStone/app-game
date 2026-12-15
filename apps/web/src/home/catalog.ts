@@ -45,6 +45,7 @@ import waveSineIcon from '@tabler/icons/outline/wave-sine.svg?url';
 import worldIcon from '@tabler/icons/outline/world.svg?url';
 import zoomScanIcon from '@tabler/icons/outline/zoom-scan.svg?url';
 import cardStackPreview from '../previews/card-stack.webp?url';
+import curvenetPreview from '../previews/curvenet.webp?url';
 import gpuTextPreview from '../previews/gpu-text.webp?url';
 import greasePencilPreview from '../previews/grease-pencil.webp?url';
 import nightDefensePreview from '../previews/night-defense.webp?url';
@@ -193,6 +194,13 @@ export const catalog: ProjectGroup[] = [
         sources: ['apps/night-defense'],
         icon: buildingCastleIcon,
         art: nightDefensePreview
+      },
+      {
+        href: '/curvenet',
+        name: 'Curvenet',
+        sources: ['apps/curvenet-demo'],
+        icon: vectorBezierIcon,
+        art: curvenetPreview
       },
       {
         href: '/spector',
