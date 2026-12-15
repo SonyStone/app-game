@@ -44,6 +44,17 @@ export function createBrushSolverHost(deps: {
       // Leave enough slots free that eviction cannot recycle a destination before copy-back is encoded.
       return Math.min(32, residency.residentLimit - residency.evictionSize + 1);
     },
+    directComputeCapacity() {
+      if (!residency.sharedScratch || deps.paintBounds || deps.clip.active()) {
+        return 0;
+      }
+
+      if (residency.residentLimit < 8) {
+        return 1;
+      }
+
+      return Math.min(32, residency.residentLimit - residency.evictionSize + 1);
+    },
     readTile: residency.readTile,
     sourceTile,
     linearBlending: deps.linearBlending,

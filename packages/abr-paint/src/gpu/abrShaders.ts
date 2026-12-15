@@ -77,8 +77,7 @@ export function createAbrPipelines(root: TgpuRoot) {
     }),
     /** Renders one stamp's coverage into the mask rasterizer's source view. */
     maskSource: root.createRenderPipeline({
-      attribs: abrStampLayout.attrib,
-      vertex,
+      vertex: maskSourceVertex,
       fragment: maskSourceFragment,
       targets: { format: 'rgba8unorm' }
     }),
@@ -116,7 +115,7 @@ export function createAbrPipelines(root: TgpuRoot) {
     }),
     /** Secondary tips read from complete row plans shared by every tile of a paint call. */
     sampledSecondary: root.createRenderPipeline({
-      attribs: { plan: planRowLayout.attrib },
+      attribs: planRowLayout.attrib,
       vertex: sampledSecondaryVertex,
       fragment: sampledSecondaryFragment,
       targets: { format: 'rgba8unorm', blend: affineSecondaryBlend }
@@ -192,6 +191,11 @@ export const Stamp = d.struct({ bounds: d.vec4f, transform: d.vec4f, dynamics: d
 /** Instance-rate vertex layout for ABR stamps. */
 export const abrStampLayout = tgpu.vertexLayout(d.arrayOf(Stamp), 'instance');
 
+/** Read-only storage binding for ABR stamps, used by batched computed-tip coverage and unbatched maskSource. */
+export const stampStorageLayout = tgpu.bindGroupLayout({
+  stamps: { storage: d.arrayOf(Stamp), access: 'readonly' }
+});
+
 /**
  * A stamp's traced tip parallelogram in tile pixels: `placement` is its center (xy) and the half edge along the
  * tip's u axis (zw); `axis` is the half edge along v (xy) and the tip texture coordinate at the first corner (zw);
@@ -203,10 +207,14 @@ export const TracedQuad = d.struct({ placement: d.vec4f, axis: d.vec4f, corners:
 export const tracedQuadLayout = tgpu.vertexLayout(d.arrayOf(TracedQuad), 'instance');
 
 /**
- * Instance-rate location of a stamp's complete row plan: x is its first uploaded row, yz the tile origin relative to
- * the plan's origin in document pixels, w the stamp's adaptive spacing ratio in 1/1024 units.
+ * Location and tile-clipped bounds of a sampled secondary stamp's complete row plan: `plan.x` is its first uploaded
+ * row, `plan.yz` the tile origin relative to the plan's origin in document pixels, `plan.w` the adaptive spacing
+ * ratio in 1/1024 units, and `rect` the clipped tile bounds `[left, top, right, bottom]`.
  */
-export const planRowLayout = tgpu.vertexLayout(d.arrayOf(d.vec4i), 'instance');
+export const PlanRow = d.struct({ plan: d.vec4i, rect: d.vec4i });
+
+/** Instance-rate vertex layout for instanced secondary row plans. */
+export const planRowLayout = tgpu.vertexLayout(d.arrayOf(PlanRow), 'instance');
 
 /** Tip, pattern and uniforms shared by stamp shaders. */
 export const stampLayout = tgpu.bindGroupLayout({
@@ -267,6 +275,50 @@ export function sampledMaskByte(x: number, row: number): number {
     stampEffects(d.f32(std.max(byte, 0)) / 255, position, p.sourceData), p.sourceData.x, p.color.w
   );
   return d.u32(std.round(std.clamp(coverage, 0, 1) * 255));
+}
+
+/** Samples a computed tip and stamp effects directly into batched mask scratch without per-dab render passes. */
+export function computedMaskByte(x: number, row: number): number {
+  'use gpu';
+  const p = maskParams.$();
+  const at = p.destinationOffset + row * p.destinationStride + x;
+  const px = d.f32(at % 256) + 0.5;
+  const py = d.f32(d.u32(at / 256)) + 0.5;
+  const stamp = stampStorageLayout.$.stamps[d.u32(p.planX)]!;
+  const coverage = computedTipCoverage(px, py, stamp.bounds, stamp.transform, p.sourceData, p.color.w);
+  return d.u32(std.round(std.clamp(coverage, 0, 1) * 255));
+}
+
+/** Evaluates a computed tip's rotated quad, isotropic mip LOD and stamp effects at pixel center `(px, py)`. */
+function computedTipCoverage(
+  px: number,
+  py: number,
+  bounds: d.v4f,
+  transform: d.v4f,
+  dynamics: d.v4f,
+  spacing: number
+): number {
+  'use gpu';
+  const dx = px - bounds.x;
+  const dy = py - bounds.y;
+  const localX = dx * transform.x + dy * transform.y;
+  const localY = -dx * transform.y + dy * transform.x;
+  const halfX = std.max(0.00001, bounds.z);
+  const halfY = std.max(0.00001, bounds.w);
+  const cornerX = localX / halfX;
+  const cornerY = localY / halfY;
+  const inside = std.abs(cornerX) <= 1 && std.abs(cornerY) <= 1;
+  const tipUv = d.vec2f(cornerX * transform.z * 0.5 + 0.5, cornerY * transform.w * 0.5 + 0.5);
+  const texSize = d.vec2f(std.textureDimensions(stampLayout.$.tip));
+  const scaleX = texSize.x / (2 * halfX);
+  const scaleY = texSize.y / (2 * halfY);
+  const ddxSq = scaleX * scaleX * transform.x * transform.x + scaleY * scaleY * transform.y * transform.y;
+  const ddySq = scaleX * scaleX * transform.y * transform.y + scaleY * scaleY * transform.x * transform.x;
+  const lod = std.max(0, 0.5 * std.log2(std.max(0.000001, std.max(ddxSq, ddySq))));
+  const sample = std.textureSampleLevel(stampLayout.$.tip, stampLayout.$.sampler, tipUv, lod).r;
+  const position = d.vec4f(px, py, 0, 1);
+  const tipped = std.select(0, stampEffects(sample, position, dynamics), inside);
+  return spacingCoverage(tipped, dynamics.x, spacing);
 }
 
 const sharedStamp = tgpu.slot(false);
@@ -359,12 +411,32 @@ const tracedFragment = tgpu.fragmentFn({
   };
 });
 
+const maskSourceVertex = tgpu.vertexFn({
+  in: { index: d.builtin.vertexIndex, instance: d.builtin.instanceIndex },
+  out: { position: d.builtin.position, instance: d.interpolate('flat', d.u32) }
+})((input) => {
+  'use gpu';
+  const x = d.f32((input.index << 1) & 2);
+  const y = d.f32(input.index & 2);
+  return { position: d.vec4f(x * 2 - 1, 1 - y * 2, 0, 1), instance: input.instance };
+});
+
 const maskSourceFragment = tgpu.fragmentFn({
-  in: { position: d.builtin.position, uv: d.vec2f, dynamics: d.vec4f, color: d.vec4f },
+  in: { position: d.builtin.position, instance: d.interpolate('flat', d.u32) },
   out: d.vec4f
 })((input) => {
   'use gpu';
-  return d.vec4f(shadeStamp(input.position, input.uv, input.dynamics, input.color).mask.r);
+  const stamp = stampStorageLayout.$.stamps[input.instance]!;
+  const coverage = computedTipCoverage(
+    input.position.x,
+    input.position.y,
+    stamp.bounds,
+    stamp.transform,
+    stamp.dynamics,
+    stamp.color.w
+  );
+  const quantized = d.f32(d.u32(std.round(std.clamp(coverage, 0, 1) * 255))) / 255;
+  return d.vec4f(quantized);
 });
 
 const sampledTipVertex = tgpu.vertexFn({
@@ -403,13 +475,18 @@ const sampledTipFragment = tgpu.fragmentFn({
 });
 
 const sampledSecondaryVertex = tgpu.vertexFn({
-  in: { index: d.builtin.vertexIndex, plan: d.vec4i },
+  in: { index: d.builtin.vertexIndex, plan: d.vec4i, rect: d.vec4i },
   out: { position: d.builtin.position, plan: d.interpolate('flat', d.vec4i) }
 })((input) => {
   'use gpu';
-  const x = d.f32((input.index << 1) & 2);
-  const y = d.f32(input.index & 2);
-  return { position: d.vec4f(x * 2 - 1, 1 - y * 2, 0, 1), plan: input.plan };
+  const corners = d.arrayOf(
+    d.vec2i,
+    6
+  )([d.vec2i(0, 0), d.vec2i(1, 0), d.vec2i(0, 1), d.vec2i(0, 1), d.vec2i(1, 0), d.vec2i(1, 1)]);
+  const corner = corners[input.index]!;
+  const px = d.f32(std.select(input.rect.x, input.rect.z, corner.x > 0));
+  const py = d.f32(std.select(input.rect.y, input.rect.w, corner.y > 0));
+  return { position: d.vec4f(px / 128 - 1, 1 - py / 128, 0, 1), plan: input.plan };
 });
 
 const sampledSecondaryFragment = tgpu.fragmentFn({

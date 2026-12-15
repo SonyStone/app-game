@@ -152,10 +152,14 @@ export function createAbrStroke<Layer, Change, Brush extends AbrBrushInput>({ se
       lastPainted = next;
       return next;
     });
-    // Preserve the same sampling/secondary-tip sequence regardless of worker input batching.
-    if (samplesCanvas) {
-      for (const point of points) await renderer.paint(sample([point]));
-    } else await renderer.paint(sample(points));
+    // Preserve secondary-tip/canvas interleaving regardless of worker input batching.
+    if (samplesCanvas && secondary) {
+      for (const point of points) {
+        await renderer.paint(sample([point]));
+      }
+    } else {
+      await renderer.paint(sample(points));
+    }
   };
   return {
     idle:

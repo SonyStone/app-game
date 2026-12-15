@@ -50,6 +50,11 @@ export function createMixerWells(root: TgpuRoot) {
   let front = 0,
     remaining = 0,
     savedRemaining = 0;
+  let loadedUniform: readonly [number, number, number, number] | undefined;
+  let reservoirUniform: readonly [number, number, number, number] | undefined;
+  let savedReservoirUniform: readonly [number, number, number, number] | undefined;
+  let pickupClear = true;
+  let savedPickupClear = true;
   let key: string | undefined,
     color = '#000000';
   let settings: { load: number; autoFill: boolean; autoClean: boolean } | undefined;
@@ -58,9 +63,11 @@ export function createMixerWells(root: TgpuRoot) {
   const fill = () => {
     remaining = settings!.load;
     copy(loadedPaint, reservoirs[front]!);
+    reservoirUniform = loadedUniform;
   };
   const foreground = () => {
     const rgb = previewColor(color);
+    loadedUniform = [rgb[0], rgb[1], rgb[2], 1];
     clear(loadedPaint, { r: rgb[0], g: rgb[1], b: rgb[2], a: 1 });
     fill();
   };
@@ -128,17 +135,24 @@ export function createMixerWells(root: TgpuRoot) {
       color = state.color;
       remaining = state.remaining;
       settings = { ...state.settings };
+      loadedUniform = undefined;
+      reservoirUniform = undefined;
+      pickupClear = false;
     },
     /** Manual commands set preset identity too, so the next begin cannot silently refill a cleaned brush. */
     command(action: 'load' | 'clean', nextKey: string, nextColor: string, next: NonNullable<typeof settings>) {
       if (active) throw new Error('Finish or cancel the Mixer Brush stroke first.');
       settings = loadSettings(next);
-      if (key !== nextKey || action === 'clean') clear(pickups[front]!);
+      if (key !== nextKey || action === 'clean') {
+        clear(pickups[front]!);
+        pickupClear = true;
+      }
       key = nextKey;
       color = nextColor;
       if (action === 'load') foreground();
       else {
         clear(reservoirs[front]!);
+        reservoirUniform = [0, 0, 0, 0];
         remaining = 0;
       }
     },
@@ -168,7 +182,11 @@ export function createMixerWells(root: TgpuRoot) {
         .draw(3);
       pass.end();
       root.device.queue.submit([encoder.finish()]);
-      if (key !== nextKey) clear(pickups[front]!);
+      if (key !== nextKey) {
+        clear(pickups[front]!);
+        pickupClear = true;
+      }
+      loadedUniform = undefined;
       key = nextKey;
       color = nextColor;
       settings = loadSettings(next);
@@ -185,9 +203,11 @@ export function createMixerWells(root: TgpuRoot) {
       const cleanBlender = settings.autoClean && !settings.autoFill;
       if (key !== nextKey) {
         clear(pickups[front]!);
+        pickupClear = true;
         color = nextColor;
         if (cleanBlender) {
           clear(reservoirs[front]!);
+          reservoirUniform = [0, 0, 0, 0];
           remaining = 0;
         } else {
           foreground();
@@ -200,10 +220,32 @@ export function createMixerWells(root: TgpuRoot) {
       }
       key = nextKey;
       savedRemaining = remaining;
+      savedReservoirUniform = reservoirUniform;
+      savedPickupClear = pickupClear;
       copy(reservoirs[front]!, savedReservoir);
       copy(pickups[front]!, savedPickup);
       active = true;
     },
+    /** Uniform premultiplied color when the reservoir is solid and pickup is empty; dry steps keep wells invariant. */
+    uniformDryColor: () => (pickupClear ? reservoirUniform : undefined),
+    /** Advances reservoir depletion for one compute-stepped dab without encoding render passes. */
+    advanceDose(
+      flow: number,
+      distanceInDiameters: number,
+      spacing: Parameters<typeof mixerDose>[3],
+      wet: number
+    ) {
+      if (!active) throw new Error('Begin the Mixer Brush stroke before sampling.');
+      const dose = mixerDose(remaining, flow, distanceInDiameters, spacing);
+      remaining = dose.remaining;
+      if (wet > 0) {
+        reservoirUniform = undefined;
+        pickupClear = false;
+      }
+      return dose;
+    },
+    /** Active 256×256 rgba16float reservoir and pickup textures for compute well sync. */
+    wellTextures: () => ({ reservoir: reservoirs[front]!, pickup: pickups[front]! }),
     /** Takes up canvas paint, exchanges colors between wells, and emits premultiplied brush paint for one dab.
      * A borrowed batch may span steps: the returned paint is valid until the next step's passes in that batch,
      * and the batch's owner must submit before begin, finish, cancel or any idle command.
@@ -257,6 +299,10 @@ export function createMixerWells(root: TgpuRoot) {
 
       front = back;
       remaining = dose.remaining;
+      if (wet > 0) {
+        reservoirUniform = undefined;
+        pickupClear = false;
+      }
       return { texture: output, region: patch.region, width: 256, height: 256 };
     },
     finish() {
@@ -264,7 +310,9 @@ export function createMixerWells(root: TgpuRoot) {
       active = false;
       if (settings!.autoClean) {
         clear(pickups[front]!);
+        pickupClear = true;
         clear(reservoirs[front]!);
+        reservoirUniform = [0, 0, 0, 0];
         remaining = 0;
       }
       if (settings!.autoFill) fill();
@@ -274,6 +322,8 @@ export function createMixerWells(root: TgpuRoot) {
       copy(savedReservoir, reservoirs[front]!);
       copy(savedPickup, pickups[front]!);
       remaining = savedRemaining;
+      reservoirUniform = savedReservoirUniform;
+      pickupClear = savedPickupClear;
       active = false;
     },
     /** Runtime diagnostics; the pigment model stores capacity independently from opacity. */

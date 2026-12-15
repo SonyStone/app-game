@@ -1,8 +1,8 @@
 {
   "note": "Synced copy of photoshop-formats; edit it there and run `pnpm sync:formats` (scripts/sync-formats.mjs).",
   "repository": "photoshop-formats",
-  "commit": "4ec36963e5e751b52f56f7ea849537217bdec85f",
-  "tree": "74f82806f729bb5add7ddedba91a9cf788b1335d",
+  "commit": "a52391fcb8e95c4a47009b226a1f2eb5f04051c9",
+  "tree": "5dab70f2464b1174c279d716f280712d00e70c5a",
   "files": {
     "README.md": "ecf5436724f54a9b3f9be1f051716729444eb94cbc96eca6355e129075f0eb1a",
     "package.json": "6dbf54ffc9d386fef15dcd87070193a3b7cc188d8642995d339d1c6782b75e00",
@@ -25,7 +25,7 @@
     "src/maskAccumulation.ts": "ee8daa252737aeb1f7ec6fcfc83c574d0d609193fd47505a92d34cf5126e7360",
     "src/maskAccumulationGpu.ts": "ffa61cb67866fb88197ed3334ec236895cf3e240a1a912afc71dab2d24f04780",
     "src/maskRaster.ts": "1a32339739985ef0300c5d3e6aa9ea4fb43aa303b6ab840b4ff5a2f8eb6323c9",
-    "src/maskRasterGpu.ts": "4c136f513565fd4f4b510b957b0deb1b3b92f1a7acd7401959d6046642976286",
+    "src/maskRasterGpu.ts": "235a0f2bf5642d0af71d9a60b38749de709a95f73112e73a523659b22b54350a",
     "src/maskRounding.ts": "9b2d322b49dd08bc5ec48075ba0ff571ae93e63f10f12492c40527a9f756970b",
     "src/mixer.test.ts": "6a66588d2425e41ad1b0a6ee9d37ba937592ebe4faa75895fd3e47ed4237a6a9",
     "src/mixer.ts": "e0d10820eb9749c90fa1f469994f3f22fee1f1a79ce864b96f3eba74425f7012",

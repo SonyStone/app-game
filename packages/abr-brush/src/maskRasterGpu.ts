@@ -176,14 +176,15 @@ export function createMaskRasterGpu(root: TgpuRoot, width: number, height: numbe
          * before any other batch.
          */
         recordBatch(encoder: GPUCommandEncoder, target: GPUTexture,
-          bind: (pipeline: NonNullable<typeof directPipeline>) => NonNullable<typeof directPipeline>) {
-          if (!directPipeline || !coverageGroup || !(batchGroup || colorBatchGroups)) throw new Error('This mask batch has no direct source sampler.');
+          bind: (pipeline: NonNullable<typeof directPipeline>) => NonNullable<typeof directPipeline>,
+          coveragePipeline: typeof directPipeline = directPipeline) {
+          if (!coveragePipeline || !coverageGroup || !(batchGroup || colorBatchGroups)) throw new Error('This mask batch has no direct source sampler.');
           if (!rects.length) return;
           encoder.copyTextureToBuffer({ texture: target },
             { buffer: root.unwrap(destination), bytesPerRow: width * 4 }, { width, height });
           chunks.forEach((chunk, index) => {
             encoder.copyBufferToBuffer(root.unwrap(ranges!), index * d.sizeOf(MaskChunkRange), root.unwrap(range!), 0, d.sizeOf(MaskChunkRange));
-            bind(directPipeline.with(coverageGroup)).with(encoder).dispatchWorkgroups(
+            bind(coveragePipeline.with(coverageGroup)).with(encoder).dispatchWorkgroups(
               Math.ceil(chunk.width / 8), Math.ceil(chunk.height / 8), chunk.count);
             const columns = Math.ceil((chunk.right - chunk.left) / 8), lines = Math.ceil((chunk.bottom - chunk.top) / 8);
             if (colorBatchGroups) {
