@@ -1,4 +1,4 @@
-import { For } from 'solid-js';
+import { For, Show } from 'solid-js';
 import panelStyles from '../../shared/ui/ToolPanel.module.css';
 import { gradientKinds, gradientPresets, gradientRepeats, type GradientSettings } from './createGradient';
 import gradientStyles from './Gradient.module.css';
@@ -12,6 +12,8 @@ export function GradientPanel(props: {
   settings: GradientSettings;
   /** The colors that `foreground` and `background` stops stand for now. */
   colors: { foreground: string; background: string };
+  /** Omits the bottom explanatory paragraph in compact popovers. */
+  compact?: boolean;
   onChange: (patch: Partial<GradientSettings>) => void;
 }) {
   return (
@@ -86,12 +88,14 @@ export function GradientPanel(props: {
           onInput={(event) => props.onChange({ opacity: event.currentTarget.valueAsNumber / 100 })}
         />
       </label>
-      <p class={panelStyles.panelNote}>
-        Drag on the canvas from where the gradient starts to where it ends; an angle gradient turns clockwise around the
-        start, a diamond has a corner at the end. Press the bar to add a color stop; drag a stop to move it. Smooth
-        color mixes in linear light, without the dark middle of Classic. The gradient covers the lasso selection, or
-        else the view.
-      </p>
+      <Show when={!props.compact}>
+        <p class={panelStyles.panelNote}>
+          Drag on the canvas from where the gradient starts to where it ends; an angle gradient turns clockwise around
+          the start, a diamond has a corner at the end. Press the bar to add a color stop; drag a stop to move it.
+          Smooth color mixes in linear light, without the dark middle of Classic. The gradient covers the lasso
+          selection, or else the view.
+        </p>
+      </Show>
     </section>
   );
 }

@@ -31,7 +31,7 @@ export function describePaintFeatures() {
     {
       id: 'canvas',
       provides: [
-        'camera', 'cursor', 'blockCursor', 'cursorSize', 'selection', 'transform', 'localUndo', 'input',
+        'camera', 'cursor', 'blockCursor', 'cursorSize', 'selection', 'selectionGuard', 'transform', 'localUndo', 'input',
         'canTouchHistory', 'touchHistory', 'chooseLocalUndo', 'toggleTransform', 'visibleArea', 'boundsCorners'
       ]
     },

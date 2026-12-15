@@ -432,7 +432,7 @@ it('imports a brush file and offers export only for the selected native preset',
   button()!.click();
   expect(spies.exportBrushFile).toHaveBeenCalledWith(native.id);
   const file = new File(['sample'], 'sample.paintbrush');
-  const input = document.querySelector<HTMLInputElement>('input[accept=".paintbrush"]')!;
+  const input = document.querySelector<HTMLInputElement>('input[accept=".paintbrush,.abr"]')!;
   Object.defineProperty(input,'files',{value:[file]});
   input.dispatchEvent(new Event('change',{bubbles:true}));
   expect(spies.importBrushFile).toHaveBeenCalledWith(file);

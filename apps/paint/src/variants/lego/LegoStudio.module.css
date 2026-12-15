@@ -80,11 +80,12 @@
   canvas:focus {
     outline: none;
   }
+}
 
-  button {
-    font: inherit;
-    color: inherit;
-  }
+/* Low-specificity button reset so single-class tile buttons inside dark plates keep their own ink color. */
+:where(.editor) button {
+  font: inherit;
+  color: inherit;
 }
 
 /*

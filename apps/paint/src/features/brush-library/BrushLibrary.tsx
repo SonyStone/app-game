@@ -54,6 +54,8 @@ export function BrushLibrary(props: {
   /** Brushes cannot be chosen now, for example during a preset upload. */
   disabled: boolean;
   onChoose: (id: string) => void;
+  /** Opens the brush settings studio for the active brush; omitted, no Settings button is shown in the header. */
+  onEditBrush?: () => void;
   /** Opens the ABR brush importer; omitted, the `+` button is hidden. */
   onImport?: () => void;
   onImportFile?: (file: File) => void;
@@ -104,11 +106,25 @@ export function BrushLibrary(props: {
   return (
     <>
       <PopoverHeader title={props.title}>
+        <Show when={props.onEditBrush}>
+          {(onEditBrush) => (
+            <button
+              type="button"
+              class={styles.headerTextButton}
+              aria-label="Brush settings"
+              title="Edit current brush"
+              disabled={props.disabled}
+              onClick={() => onEditBrush()()}
+            >
+              Settings
+            </button>
+          )}
+        </Show>
         <Show when={props.onImportFile}>
           <input
             hidden
             type="file"
-            accept=".paintbrush"
+            accept=".paintbrush,.abr"
             ref={(el) => {
               picker = el;
             }}
@@ -120,8 +136,15 @@ export function BrushLibrary(props: {
               }
             }}
           />
-          <button class={styles.headerTextButton} disabled={props.disabled} onClick={() => picker?.click()}>
-            Import .paintbrush
+          <button
+            type="button"
+            class={styles.headerTextButton}
+            aria-label="Import brushes"
+            title="Import .paintbrush or .abr brushes"
+            disabled={props.disabled}
+            onClick={() => picker?.click()}
+          >
+            Import
           </button>
         </Show>
         <Show

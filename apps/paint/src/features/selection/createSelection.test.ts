@@ -210,10 +210,61 @@ it('spans rectangles on whole pixels and ellipses inside the same box, whichever
   expect(Math.max(...ellipse.map(({ y }) => y))).toBeCloseTo(20);
 });
 
+it('treats stylus taps with small jitter (outside or inside) as deselect instead of creating tiny selections', async () => {
+  const { selection, settle } = setup(10);
+  const drawLoop = async (points: { x: number; y: number }[]) => {
+    selection.begin(points[0]!);
+    points.slice(1).forEach(selection.move);
+    selection.end();
+    await settle();
+  };
+
+  // A 4x4 px stylus jitter on an empty canvas must NOT create an invisible tiny selection.
+  await drawLoop([
+    { x: 100, y: 100 },
+    { x: 104, y: 101 },
+    { x: 103, y: 104 },
+    { x: 100, y: 103 }
+  ]);
+  expect(selection.selected()).toBe(false);
+
+  // An intentional 40x40 px lasso selects normally.
+  await drawLoop([
+    { x: 0, y: 0 },
+    { x: 40, y: 0 },
+    { x: 40, y: 40 },
+    { x: 0, y: 40 }
+  ]);
+  expect(selection.selected()).toBe(true);
+
+  // A 5x5 px stylus jitter tap outside the selection deselects cleanly instead of replacing with a 5px spot.
+  await drawLoop([
+    { x: 120, y: 120 },
+    { x: 125, y: 121 },
+    { x: 124, y: 125 },
+    { x: 120, y: 124 }
+  ]);
+  expect(selection.selected()).toBe(false);
+
+  // Re-select, then tap INSIDE the selection with 4 px stylus jitter -> deselects instead of micro-shifting.
+  await drawLoop([
+    { x: 0, y: 0 },
+    { x: 40, y: 0 },
+    { x: 40, y: 40 },
+    { x: 0, y: 40 }
+  ]);
+  expect(selection.selected()).toBe(true);
+  selection.begin({ x: 20, y: 20 });
+  selection.move({ x: 23, y: 22 });
+  selection.end();
+  await settle();
+  expect(selection.selected()).toBe(false);
+});
+
 const none = { shiftKey: false, altKey: false };
 
 /** A selection whose changes run the real selection edit on an empty layer, as the engine would. */
-function setup() {
+function setup(tapDistance = 0) {
   let mask: SelectionMask = emptySelection;
   const commands: SelectionCommand[] = [];
   let pending: Promise<unknown> = Promise.resolve();
@@ -250,6 +301,7 @@ function setup() {
     ready: () => true,
     area: () => ({ left: 0, top: 0, width: 64, height: 64 }),
     closeDistance: () => 4,
+    tapDistance: () => tapDistance,
     onError: (error) => {
       throw new Error(error.message);
     }

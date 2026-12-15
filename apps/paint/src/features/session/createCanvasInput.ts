@@ -15,7 +15,7 @@ import type { PaintEngine } from '../engine';
 import type { LocalUndo } from '../local-undo';
 import type { OperatorDispatcher, PaintOperatorSession } from '../operators';
 import type { createPressureCalibration } from '../pressure-calibration';
-import type { Selection } from '../selection';
+import type { Selection, createSelectionGuard } from '../selection';
 import type { Transform } from '../transform';
 import type { DeviceGuards } from './createDeviceGuards';
 import type { EditGate } from './createEditGate';
@@ -119,6 +119,7 @@ export function createCanvasInput(options: {
   tools: Pick<ReturnType<typeof createBrushTools>, 'brush' | 'eraser' | 'tool'>;
   engine: Pick<PaintEngine, 'canEdit'>;
   selection: Pick<Selection, 'begin' | 'move' | 'end' | 'cancel'>;
+  selectionGuard?: Pick<ReturnType<typeof createSelectionGuard>, 'observe'>;
   transform: Pick<Transform, 'canvasAction'>;
   localUndo: Pick<LocalUndo, 'canvasAction'>;
   toolset: Pick<
@@ -139,6 +140,7 @@ export function createCanvasInput(options: {
     tools,
     engine,
     selection,
+    selectionGuard,
     transform,
     localUndo,
     toolset,
@@ -167,6 +169,7 @@ export function createCanvasInput(options: {
           case 'begin':
           case 'samples':
           case 'end':
+            selectionGuard?.observe(command);
             editGate.edit(command);
         }
       },

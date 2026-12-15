@@ -130,11 +130,15 @@ export function canDropParts(board: Board, panel: Panel, carried: ReadonlySet<st
   return true;
 }
 
-/** `frame` moved the least it takes to lie inside `bounds`, as far as it fits. */
+/** `frame` moved the least it takes to lie inside `bounds` with a 4 px ring margin, as far as it fits. */
 function keptInView(frame: ReturnType<typeof panelFrame>, bounds: Rect) {
   const { rect, origin } = frame;
-  const shift = (start: number, length: number, min: number, room: number) =>
-    Math.max(min, Math.min(start, Math.max(min, min + room - length))) - start;
+  const shift = (start: number, length: number, min: number, room: number) => {
+    const margin = room >= length + ownedViewMargin * 2 ? ownedViewMargin : 0;
+    const low = min + margin;
+    const high = Math.max(low, min + room - margin - length);
+    return Math.max(low, Math.min(start, high)) - start;
+  };
   const x = shift(rect.left, rect.width, bounds.left, bounds.width);
   const y = shift(rect.top, rect.height, bounds.top, bounds.height);
   return {
@@ -142,6 +146,9 @@ function keptInView(frame: ReturnType<typeof panelFrame>, bounds: Rect) {
     rect: { ...rect, left: rect.left + x, top: rect.top + y }
   };
 }
+
+/** Keeps an owned panel's accent ring clear of the viewport edge, matching `besideRect`. */
+const ownedViewMargin = 4;
 
 /** Swatch `open` and the swatches whose panels it lies in, innermost first; empty when nothing is open or it is gone. */
 export function openChain(board: Board, open: string | undefined) {

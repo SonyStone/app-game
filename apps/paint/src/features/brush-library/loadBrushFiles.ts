@@ -10,3 +10,8 @@ export function loadAbrConversion() {
 export function loadPaintbrushFile() {
   return import('./paintbrushFile');
 }
+
+/** Loads unified `.paintbrush` / `.abr` file import on first use. */
+export function loadBrushFileImport() {
+  return import('./importBrushFile');
+}

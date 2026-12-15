@@ -1,8 +1,14 @@
+import { Show } from 'solid-js';
 import panelStyles from '../../shared/ui/ToolPanel.module.css';
 import type { FillSettings } from './createFill';
 
 /** Settings of the bucket fill. It fills with the current color, into the active layer. */
-export function FillPanel(props: { settings: FillSettings; onChange: (patch: Partial<FillSettings>) => void }) {
+export function FillPanel(props: {
+  settings: FillSettings;
+  /** Omits the bottom explanatory paragraph in compact popovers. */
+  compact?: boolean;
+  onChange: (patch: Partial<FillSettings>) => void;
+}) {
   return (
     <section>
       <label class={panelStyles.range}>
@@ -80,11 +86,13 @@ export function FillPanel(props: { settings: FillSettings; onChange: (patch: Par
           <option value="layer">Active layer</option>
         </select>
       </label>
-      <p class={panelStyles.panelNote}>
-        Fills the area of similar color around the click with the current color, into the active layer. Tolerance
-        decides how different a color may be; Expand grows the fill under line edges; Close gaps keeps it from leaking
-        through openings in the line art up to that wide. The fill stays inside the view.
-      </p>
+      <Show when={!props.compact}>
+        <p class={panelStyles.panelNote}>
+          Fills the area of similar color around the click with the current color, into the active layer. Tolerance
+          decides how different a color may be; Expand grows the fill under line edges; Close gaps keeps it from leaking
+          through openings in the line art up to that wide. The fill stays inside the view.
+        </p>
+      </Show>
     </section>
   );
 }

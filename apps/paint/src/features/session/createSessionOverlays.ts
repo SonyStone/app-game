@@ -5,7 +5,7 @@ import type { PaintError } from '../../shared/errors';
 import type { PaintTool } from '../brush';
 import type { PaintEngine } from '../engine';
 import { createLocalUndo } from '../local-undo';
-import { createSelection, createSelectionView } from '../selection';
+import { createSelection, createSelectionGuard, createSelectionView } from '../selection';
 import { createTransform } from '../transform';
 import { createModalFinishes } from './createEditGate';
 
@@ -36,8 +36,11 @@ export function createSessionOverlays(options: {
     area: options.visibleArea,
     // A press this close to a polygon's first corner on screen closes it.
     closeDistance: () => 10 / camera.camera().zoom,
+    // A stylus or pointer tap within 10 CSS px deselects cleanly instead of creating an invisible tiny selection.
+    tapDistance: () => 10 / camera.camera().zoom,
     onError: options.onError
   });
+  const selectionGuard = createSelectionGuard({ summary: selection.summary });
 
   // An open polygon's next edge follows the hovering pointer.
   createEffect(
@@ -79,7 +82,7 @@ export function createSessionOverlays(options: {
     onError: options.onError
   });
 
-  return { selection, transform, localUndo, canStartEdit, finishes, activeModals };
+  return { selection, selectionGuard, transform, localUndo, canStartEdit, finishes, activeModals };
 
   /** Reads the current policy inputs, including a Transform whose begin command has yet to settle. */
   function activeModals(): ReadonlySet<ActiveModal> {

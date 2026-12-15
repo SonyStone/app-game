@@ -39,6 +39,11 @@ export function createSelection(options: {
   area: () => { left: number; top: number; width: number; height: number };
   /** Document pixels within which a press closes a polygon at its first corner. */
   closeDistance: () => number;
+  /**
+   * Maximum travel in document pixels (e.g. `10 / zoom` = 10 CSS pixels) treated as a stylus/pointer tap rather than
+   * a selection drag. Taps never create tiny accidental selections and cleanly deselect an active selection in New mode.
+   */
+  tapDistance?: () => number;
   onError: (error: PaintError) => void;
 }) {
   const view = createTransactionalStore<{
@@ -67,7 +72,7 @@ export function createSelection(options: {
     | { kind: 'lasso'; mode: SelectionMode; points: Point[] }
     | { kind: 'rectangle' | 'ellipse'; mode: SelectionMode; start: Point }
     | { kind: 'polygon'; mode: SelectionMode; corners: Point[]; pointer: Point; pressedAt: number }
-    | { kind: 'move'; start: Point; offset: Point }
+    | { kind: 'move'; start: Point; offset: Point; maxTravel: number }
     | undefined;
 
   return {
@@ -138,7 +143,7 @@ export function createSelection(options: {
       }
 
       if (chosen === 'replace' && !keyMode(keys) && hitsSelection(summary, point)) {
-        gesture = { kind: 'move', start: point, offset: { x: 0, y: 0 } };
+        gesture = { kind: 'move', start: point, offset: { x: 0, y: 0 }, maxTravel: 0 };
         setPreview({ kind: 'offset', offset: { x: 0, y: 0 } });
       } else if (tool === 'polygon') {
         gesture = { kind: 'polygon', mode: chosen, corners: [point], pointer: point, pressedAt: performance.now() };
@@ -160,6 +165,16 @@ export function createSelection(options: {
       }
 
       if (gesture.kind === 'move') {
+        const travel = Math.hypot(point.x - gesture.start.x, point.y - gesture.start.y);
+        if (travel > gesture.maxTravel) {
+          gesture.maxTravel = travel;
+        }
+
+        const tapSlop = options.tapDistance?.() ?? 0;
+        if (gesture.maxTravel < tapSlop) {
+          return;
+        }
+
         gesture.offset = { x: Math.round(point.x - gesture.start.x), y: Math.round(point.y - gesture.start.y) };
         setPreview({ kind: 'offset', offset: gesture.offset });
         return;
@@ -207,7 +222,13 @@ export function createSelection(options: {
       const shape = view.peek((s) => s.preview);
       cancel();
       if (finished.kind === 'move') {
-        if (finished.offset.x || finished.offset.y) {
+        const tapSlop = options.tapDistance?.() ?? 0;
+        if (finished.maxTravel < tapSlop) {
+          // A tap inside the selection (including tiny stylus jitter) deselects rather than micro-shifting.
+          if (view.peek((s) => s.summary.selected)) {
+            change({ op: 'clear' });
+          }
+        } else if (finished.offset.x || finished.offset.y) {
           change({ op: 'translate', offset: finished.offset });
         }
 
@@ -292,11 +313,12 @@ export function createSelection(options: {
   }
 
   /**
-   * Applies a closed shape. One that encloses no pixel, such as a click, deselects when it would replace the
-   * selection, as a click with Photoshop's marquee does, and changes nothing otherwise.
+   * Applies a closed shape. One that encloses no pixel or stays within {@link options.tapDistance} (such as a stylus
+   * tap with small jitter) deselects when it would replace the selection, and changes nothing otherwise.
    */
   function apply(points: readonly Point[], chosen: SelectionMode, requestId?: string) {
-    if (enclosedArea(points) >= minimumArea) {
+    const tapSlop = options.tapDistance?.() ?? 0;
+    if (boundingSpan(points) >= tapSlop && enclosedArea(points) >= minimumArea) {
       return change({ op: 'shape', points: [...points], mode: chosen }, requestId);
     }
 
@@ -434,6 +456,37 @@ const doublePressMs = 400;
 
 /** Smallest outline area, in square document pixels, applied as a shape. */
 const minimumArea = 1;
+
+/** Larger side of the axis-aligned bounding box of `points`, in document pixels; 0 for empty arrays. */
+function boundingSpan(points: readonly Point[]) {
+  if (points.length === 0) {
+    return 0;
+  }
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const point of points) {
+    if (point.x < minX) {
+      minX = point.x;
+    }
+
+    if (point.x > maxX) {
+      maxX = point.x;
+    }
+
+    if (point.y < minY) {
+      minY = point.y;
+    }
+
+    if (point.y > maxY) {
+      maxY = point.y;
+    }
+  }
+
+  return Math.max(maxX - minX, maxY - minY);
+}
 
 /** Absolute area of the closed polygon through `points` (shoelace formula); 0 for fewer than three points. */
 function enclosedArea(points: readonly Point[]) {

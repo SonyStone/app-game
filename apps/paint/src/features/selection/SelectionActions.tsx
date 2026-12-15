@@ -1,6 +1,7 @@
 import type { Point, ViewSize } from '@app-game/paint-core/camera';
 import type { SelectionAction } from '@app-game/paint-core/protocol';
 import type { SelectionMode } from '@app-game/paint-core/selectionMask';
+import type { JSX } from '@solidjs/web';
 import { createSignal, For, Show } from 'solid-js';
 import type { SelectionBarTool } from '../../shared/paintTools';
 import { FloatingBar, FloatingBarSeparator } from '../../shared/ui/FloatingBar';
@@ -54,6 +55,8 @@ export function SelectionActions(props: {
   onTool: (tool: SelectionBarTool) => void;
   /** Fills the whole selection with the color, as one undo step. */
   onFillSelection: () => void;
+  /** Optional Fill or Gradient settings popover shown on the bar when the host has no dedicated tool side panel. */
+  toolOptions?: { label: string; render: () => JSX.Element };
 }) {
   const [radius, setRadius] = createSignal(8);
   const unavailable = () => props.disabled || props.busy;
@@ -161,6 +164,18 @@ export function SelectionActions(props: {
           >
             <SketchIcon name="gradient" size={20} />
           </button>
+          <Show when={props.toolOptions}>
+            {(options) => (
+              <Flyout
+                label={options().label}
+                title={options().label}
+                face={<SketchIcon name="sliders" size={20} />}
+                disabled={unavailable()}
+              >
+                {() => <div class={styles.optionsPane}>{options().render()}</div>}
+              </Flyout>
+            )}
+          </Show>
           <button
             aria-label="Transform selection"
             title="Transform the selected pixels · ⌘/Ctrl T"
@@ -318,8 +333,8 @@ function hint(busy: boolean, tool: SelectionTool) {
   }[tool];
 }
 
-/** Top of the hint bar, below the view controls. */
-const hintTop = 66;
+/** Top of the hint bar, below the top toolbar in both Classic and LEGO workspaces. */
+const hintTop = 72;
 
 /** Height of a bar, and the gap above the options row. */
 const barHeight = 48;

@@ -4,7 +4,7 @@ export * from './createBrushLibrary';
 export * from './createBrushStorage';
 export * from './createPresetUploads';
 export * from './createRecentPresets';
-export { loadAbrConversion, loadPaintbrushFile } from './loadBrushFiles';
+export { loadAbrConversion, loadBrushFileImport, loadPaintbrushFile } from './loadBrushFiles';
 export { maxBrushSize } from './maxBrushSize';
 
 // Preset documents: reading, patching and resolving a preset's native or ABR document.

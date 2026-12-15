@@ -2727,6 +2727,26 @@ it('offers the eraser mode in the Brushes popup while the eraser is the tool', (
   expect(wiring.session!.tools.brushTools.eraserMode()).toBe('clear');
 });
 
+it('shows SelectionActions in Lasso and returns directly to brush when tapping Brushes, then opens the library on the next tap', () => {
+  storeParts(['action:brushes']);
+  mount();
+  const session = wiring.session!;
+  const brushesButton = () => document.querySelector<HTMLButtonElement>('[data-part-kind="action:brushes"] button')!;
+  expect(document.querySelector('[role="toolbar"][aria-label="Selection actions"]')).toBeNull();
+  session.tools.chooseTool('lasso');
+  flush();
+  expect(session.tools.tool()).toBe('lasso');
+  expect(document.querySelector('[role="toolbar"][aria-label="Selection actions"]')).not.toBeNull();
+  brushesButton().click();
+  flush();
+  expect(session.tools.tool()).toBe('brush');
+  expect(document.querySelector('[role="toolbar"][aria-label="Selection actions"]')).toBeNull();
+  expect(document.querySelector('[aria-label="Brush sets"]')).toBeNull();
+  brushesButton().click();
+  flush();
+  expect(document.querySelector('[aria-label="Brush sets"]')).not.toBeNull();
+});
+
 it('tells how to keep a setting on the board until one has been put there from the studio', () => {
   storeParts(['action:brush-editor']);
   mount();
