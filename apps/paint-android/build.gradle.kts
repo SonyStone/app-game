@@ -26,6 +26,27 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
+    sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/paint-assets"))
+}
+
+val paintDistDir = layout.projectDirectory.dir("../paint/dist")
+val syncPaintWebAssets = tasks.register<Sync>("syncPaintWebAssets") {
+    doFirst {
+        val index = paintDistDir.file("index.html").asFile
+        check(index.isFile) {
+            "Missing ${index.path}. Run `pnpm --filter @app-game/paint build` before building the Android APK."
+        }
+    }
+    from(paintDistDir) {
+        // The APK already bundles every file locally; browser PWA service workers are unnecessary offline.
+        exclude("sw.js", "workbox-*.js", "manifest.webmanifest")
+    }
+    into(layout.buildDirectory.dir("generated/paint-assets"))
+}
+
+tasks.named("preBuild") {
+    dependsOn(syncPaintWebAssets)
 }
 
 kotlin {

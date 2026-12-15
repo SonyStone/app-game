@@ -189,11 +189,14 @@ class ShellBridge(private val webView: WebView, origins: Collection<String>) {
         /** The name of the injected object: `globalThis.paintShell`. */
         const val JS_OBJECT = "paintShell"
 
+        /** Virtual HTTPS origin served from APK assets by `WebViewAssetLoader`. */
+        const val BUNDLED_ORIGIN = "https://appassets.androidplatform.net"
+
         /**
-         * The deployed Paint origins. Kept explicit, not a wildcard over vercel.app: any Vercel site could otherwise call
-         * the native functions, which will include file access.
+         * The bundled and deployed Paint origins. Kept explicit, not a wildcard over vercel.app: any Vercel site could
+         * otherwise call the native functions, which include file access.
          */
-        val DEPLOYED_ORIGINS = listOf("https://app-game-one.vercel.app", "https://paint-xi-gilt.vercel.app")
+        val DEPLOYED_ORIGINS = listOf(BUNDLED_ORIGIN, "https://app-game-one.vercel.app", "https://paint-xi-gilt.vercel.app")
 
         /**
          * The origin of [url] if it is a local dev server (`localhost` or `127.0.0.1` through `adb reverse`), which

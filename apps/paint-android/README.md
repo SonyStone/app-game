@@ -1,8 +1,11 @@
 # Paint for Android
 
-An Android shell around the Paint web app: a fullscreen system WebView for drawing on tablets without the browser in
-the way.
+An offline standalone Android app bundling the Paint web build inside a fullscreen system WebView for drawing on
+tablets without the browser or an internet connection.
 
+- The production `apps/paint/dist` bundle is packaged into APK assets and served locally at
+  `https://appassets.androidplatform.net/index.html` via `WebViewAssetLoader` with COOP/COEP headers (enabling the
+  `SharedArrayBuffer` pen input ring offline).
 - System bars stay hidden (immersive sticky): an edge swipe first only shows them, so a stroke near the bottom edge
   does not go home.
 - Android's back gesture is kept off a 200 dp band of each side edge that follows the hovering pen (Android's limit
@@ -15,18 +18,17 @@ the way.
   chunks and land in Downloads/Paint.
 
 ```sh
-./gradlew assembleDebug
-adb install -r build/outputs/apk/debug/paint-android-debug.apk
+pnpm build:android
+adb install -r apps/paint-android/build/outputs/apk/debug/paint-android-debug.apk
 adb shell am start -n dev.appgame.paint/.MainActivity
-adb shell am start -n dev.appgame.paint/.MainActivity --es url https://app-game-one.vercel.app/paint/studio
 adb logcat -s PaintShell
 ```
 
-The app opens the URL from `--es url`, else the last one, else the production Lego page
-(`https://app-game-one.vercel.app/paint/lego`). Classic is `/paint/studio`; `/paint` opens LEGO and `/paint/variants` lists every variant. For a local
-dev server, `adb reverse tcp:PORT tcp:PORT` and pass `--es url http://localhost:PORT/paint/lego`; the bridge allows
-`localhost` and `127.0.0.1` on the port of each URL loaded this way. Pages can be inspected from `chrome://inspect`
-(or `adb forward tcp:9333 localabstract:webview_devtools_remote_$(adb shell pidof dev.appgame.paint)`).
+By default the app opens the bundled offline editor (`https://appassets.androidplatform.net/index.html`). Pass
+`--es url URL` to override for one launch — for a local dev server, `adb reverse tcp:PORT tcp:PORT` and pass
+`--es url http://localhost:PORT/`; the bridge allows `localhost` and `127.0.0.1` on the port of each URL loaded this
+way. Pages can be inspected from `chrome://inspect` (or
+`adb forward tcp:9333 localabstract:webview_devtools_remote_$(adb shell pidof dev.appgame.paint)`).
 
 The bridge contract is documented in `ShellBridge.kt` and, for the page, in Paint's
 `src/features/native-shell/shellClient.ts`. Adding a native function means one `bridge.command` in `MainActivity.kt`
