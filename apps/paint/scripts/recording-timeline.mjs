@@ -103,8 +103,8 @@ function printTimeline(events, initial) {
     if (event.kind === 'command' && event.command?.type === 'samples') {
       batches ??= { start: event.time, end: event.time, count: 0, samples: 0 };
       batches.end = event.time;
-      batches.count++;
-      batches.samples += count(event.command.samples);
+      batches.count += typeof event.command.batches === 'number' ? event.command.batches : 1;
+      batches.samples += typeof event.command.samples === 'number' ? event.command.samples : count(event.command.samples);
       continue;
     }
 

@@ -10,10 +10,17 @@ const recordingsDir = join(paintDir, 'recordings');
 
 const args = process.argv.slice(2);
 const noScreen = args.includes('--no-screen');
-const note = args.filter((a) => a !== '--no-screen').join(' ').trim();
+const serialIdx = args.indexOf('--serial');
+const explicitSerial = serialIdx !== -1 ? args[serialIdx + 1] : process.env.ANDROID_SERIAL;
+const note = args
+  .filter((a, i) => a !== '--no-screen' && (serialIdx === -1 || (i !== serialIdx && i !== serialIdx + 1)))
+  .join(' ')
+  .trim();
 
 const adb = resolveAdb();
-const callArgs = ['shell', 'content', 'call', '--uri', 'content://dev.appgame.paint.flight/', '--method', 'dump'];
+const serial = resolveSerial(adb, explicitSerial);
+const adbPrefix = serial ? ['-s', serial] : [];
+const callArgs = [...adbPrefix, 'shell', 'content', 'call', '--uri', 'content://dev.appgame.paint.flight/', '--method', 'dump'];
 if (note) {
   callArgs.push('--arg', shellQuote(note));
 }
@@ -30,7 +37,7 @@ mkdirSync(outDir, { recursive: true });
 
 const tarDump = spawnSync(
   adb,
-  ['exec-out', 'run-as', 'dev.appgame.paint', 'tar', '-C', `files/flight-dumps/${id}`, '-cf', '-', '.'],
+  [...adbPrefix, 'exec-out', 'run-as', 'dev.appgame.paint', 'tar', '-C', `files/flight-dumps/${id}`, '-cf', '-', '.'],
   { maxBuffer: 64 * 1024 * 1024 }
 );
 if (tarDump.status !== 0) {
@@ -43,7 +50,7 @@ if (untar.status !== 0) {
 }
 
 if (!noScreen) {
-  const shot = spawnSync(adb, ['exec-out', 'screencap', '-p'], { maxBuffer: 32 * 1024 * 1024 });
+  const shot = spawnSync(adb, [...adbPrefix, 'exec-out', 'screencap', '-p'], { maxBuffer: 32 * 1024 * 1024 });
   if (shot.status === 0 && shot.stdout.length > 0) {
     writeFileSync(join(outDir, 'device-screen.png'), shot.stdout);
   }
@@ -54,6 +61,30 @@ printSummary(outDir, jsStatus);
 function resolveAdb() {
   const candidate = join(homedir(), 'Library/Android/sdk/platform-tools/adb');
   return existsSync(candidate) ? candidate : 'adb';
+}
+
+function resolveSerial(adbPath, explicit) {
+  if (explicit) {
+    return explicit;
+  }
+
+  const output = execFileSync(adbPath, ['devices'], { encoding: 'utf8' });
+  const online = output
+    .split('\n')
+    .slice(1)
+    .map((line) => line.trim().split(/\s+/))
+    .filter((parts) => parts.length >= 2 && parts[1] === 'device')
+    .map((parts) => parts[0]);
+  if (online.length <= 1) {
+    return online[0];
+  }
+
+  const physical = online.filter((id) => !id.startsWith('emulator-'));
+  if (physical.length === 1) {
+    return physical[0];
+  }
+
+  throw new Error(`Multiple ADB devices attached (${online.join(', ')}). Pass --serial <id> or set ANDROID_SERIAL.`);
 }
 
 function shellQuote(value) {
@@ -111,22 +142,46 @@ function printSummary(dir, jsStatus) {
     );
   }
 
-  const jsPenEvents = (recording?.events ?? []).filter(
-    (e) => e.kind === 'pointer' && e.pointerType === 'pen' && e.type !== 'pointermove'
-  );
+  const jsPenEvents = [];
+  for (const e of recording?.events ?? []) {
+    if (e.kind !== 'pointer' || e.pointerType !== 'pen' || e.type === 'pointermove') {
+      continue;
+    }
+
+    if (e.type === 'pointerrawupdate' && e.coalesced?.length) {
+      for (const c of e.coalesced) {
+        jsPenEvents.push({ type: 'pointerrawupdate', time: c.time, coalesced: true });
+      }
+    } else {
+      jsPenEvents.push({ type: e.type, time: e.time, coalesced: false });
+    }
+  }
+
   const jsStats = lastPenStrokeStats(
     jsPenEvents,
     (e) => e.type === 'pointerdown',
     (e) => e.type === 'pointerrawupdate',
     (e) => e.type === 'pointerup' || e.type === 'pointercancel',
     (e) => e.time,
-    () => false
+    (e) => e.coalesced
   );
   if (jsStats) {
     console.log(
-      `  last pen stroke (WebView JS raw): samples=${jsStats.count} ` +
+      `  last pen stroke (WebView JS raw): samples=${jsStats.count} (coalesced=${jsStats.hist}) ` +
         `hz=${jsStats.hz} avgDt=${jsStats.avgDt}ms minDt=${jsStats.minDt}ms maxDt=${jsStats.maxDt}ms ` +
         `deliveryLagAvg=${flight?.pointerSummary?.avgDeliveryLagMs ?? '?'}ms max=${flight?.pointerSummary?.maxDeliveryLagMs ?? '?'}ms`
+    );
+  }
+
+  const frames = flight?.frames ?? [];
+  if (frames.length) {
+    const renders = frames.map((f) => f.renderMs).sort((a, b) => a - b);
+    const avgRender = (renders.reduce((a, b) => a + b, 0) / renders.length).toFixed(2);
+    const p95Render = renders[Math.floor(renders.length * 0.95)].toFixed(2);
+    const maxRender = renders.at(-1).toFixed(2);
+    const maxQueue = Math.max(...frames.map((f) => f.queueWaitMs)).toFixed(2);
+    console.log(
+      `  worker frames: count=${frames.length} renderMs(avg/p95/max)=${avgRender}/${p95Render}/${maxRender} maxQueueWait=${maxQueue}ms`
     );
   }
 

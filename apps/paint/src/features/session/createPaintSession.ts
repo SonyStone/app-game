@@ -61,10 +61,14 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
   const { library, tools } = createSessionBrushes(setError);
   const layerThumbnails = createLayerThumbnails();
   const trace = createSessionTrace(options.debugBridge);
+  const flightEnabled = paintDebugEnabled && !!options.debugBridge;
   const engine = createPaintEngine({
     settings: developer,
     onError: setError,
-    framesEnabled: () => developer.performanceMonitor() || (import.meta.env.DEV && !!trace && paintFrameBreadcrumbsEnabled()),
+    framesEnabled: () =>
+      developer.performanceMonitor() ||
+      flightEnabled ||
+      (import.meta.env.DEV && !!trace && paintFrameBreadcrumbsEnabled()),
     observers: [layerThumbnails.observer],
     debug: trace?.observer,
     storageName: options.storageName,
@@ -99,7 +103,7 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
     editor, canvas, engine, tools, camera, transform, localUndo, selection, developer,
     pressureCalibration, error, onError: setError, panel: () => options.panel?.(),
     flight: {
-      enabled: paintDebugEnabled && !!options.debugBridge,
+      enabled: flightEnabled,
       inspect: () => ({
         preset: tools.preset(),
         brush: tools.brush(),

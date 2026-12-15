@@ -54,6 +54,7 @@ class MainActivity : Activity() {
     private lateinit var hover: PenHoverForwarder
     private lateinit var exclusion: GestureExclusion
     private val flight = createFlightRecorder()
+    private val penHistory = PenHistoryUnroller()
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var backPending = false
     private var exitDialog: AlertDialog? = null
@@ -132,11 +133,11 @@ class MainActivity : Activity() {
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         flight.onTouch(event, webView)
-        if (event.isPen() && event.actionMasked == MotionEvent.ACTION_DOWN) {
+        if (event.hasPenPointer() && event.actionMasked == MotionEvent.ACTION_DOWN) {
             webView.requestUnbufferedDispatch(event)
         }
         hover.onTouch(event)
-        return super.dispatchTouchEvent(event)
+        return penHistory.dispatch(event) { super.dispatchTouchEvent(it) }
     }
 
     @Deprecated("Plain Activity has no Activity Result API")

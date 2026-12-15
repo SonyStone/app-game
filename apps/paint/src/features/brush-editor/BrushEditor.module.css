@@ -1032,6 +1032,8 @@
   box-shadow: var(--tile-shadow);
   color: var(--studio-tile-ink, inherit);
   font-size: var(--studio-text, 16px);
+  /* Non-scrollable floating bar over the pad: keep slight stylus drift during a tap from triggering pointercancel. */
+  touch-action: none;
 }
 
 .frame .studioActions .done {
