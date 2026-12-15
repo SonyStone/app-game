@@ -6,7 +6,7 @@ import useDrag from './use-drag';
 declare module '@solidjs/web' {
   namespace JSX {
     interface IntrinsicElements {
-      'resize-handle': ComponentProps<'div'> & { 'attr:which': string };
+      'resize-handle': ComponentProps<'div'> & { which: string };
     }
   }
 }
@@ -70,7 +70,7 @@ export default function PanelResizeHandle(props: { which: Which; onDrag?: (vec: 
   return (
     <resize-handle
       ref={(ref) => (element = ref)}
-      attr:which={props.which}
+      which={props.which}
       class={[
         comps[props.which],
         isDragging() ? 'isDragging' : '',
