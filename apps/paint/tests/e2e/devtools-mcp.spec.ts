@@ -1,6 +1,6 @@
 import type { RenderGraphSnapshot } from '@app-game/paint-core/testing/gpu/renderGraph';
 import { execFile, spawn } from 'node:child_process';
-import { stat } from 'node:fs/promises';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -10,6 +10,7 @@ import { paintDevtoolsSocketPath } from '../../src/features/debug/devtoolsPath';
 import type { PaintBreadcrumb } from '../../src/features/debug/paintBreadcrumbSchema';
 import type { PaintDebugApi, PaintDebugState } from '../../src/features/debug/paintDebug';
 import type { PaintTrace, PaintTraceError } from '../../src/features/debug/paintTrace';
+import type { InputRecording } from '../../src/features/recording/inputRecording';
 import type { LegoUiActionResult, LegoUiHitTestResult, LegoUiState } from '../../src/variants/lego/debug/legoDebug';
 import { expect, observePaintPage, test } from './support/fixtures';
 
@@ -18,6 +19,107 @@ const script = fileURLToPath(new URL('../../scripts/paint-devtools-mcp.mjs', imp
 type Session = { sessionId: string; url: string; title: string; visibility: string; executionMode: string; connectedAt: number; lastSeen: number };
 type Capture = { path: string; width: number; height: number; hash: string };
 type Trace = PaintTrace & { sessionId: string; breadcrumbs: PaintBreadcrumb[] };
+
+test.describe('MCP pen tools', () => {
+  test.use({ breadcrumbSink: false });
+
+  test('keeps raw packet timestamps, pressure and tilt when centering on the live canvas', async ({ paint, baseURL }, testInfo) => {
+    await paint.goto();
+    const mcp = await connectMcp(baseURL);
+    try {
+      const fixture = new URL('../fixtures/recordings/pen-mask/recording.json', import.meta.url);
+      const take: InputRecording = JSON.parse(await readFile(fixture, 'utf8'));
+      const [down, first, second, ...rest] = take.events.filter(event => event.kind === 'pointer');
+      if (!down || !first || !second) {
+        throw new Error('The pen fixture needs a down and two moves.');
+      }
+
+      take.events = [
+        down, { ...second, type: 'pointerrawupdate', coalesced: [{ ...first, tiltX: 12 }, second] }, second, ...rest
+      ];
+      const path = testInfo.outputPath('raw.json');
+      await writeFile(path, JSON.stringify(take));
+
+      const batch = await paint.page.evaluateHandle(() => {
+        const samples: { age: number; dx: number; tilt: number; pressure: number }[] = [];
+        const canvas = document.querySelector<HTMLCanvasElement>('canvas[aria-label^="Drawing canvas"]')!;
+        canvas.addEventListener('pointerrawupdate', packet => {
+          if (packet instanceof PointerEvent) {
+            for (const sample of packet.getCoalescedEvents()) {
+              samples.push({
+                age: packet.timeStamp - sample.timeStamp, dx: packet.clientX - sample.clientX,
+                tilt: sample.tiltX, pressure: sample.pressure
+              });
+            }
+          }
+        }, { once: true });
+        return samples;
+      });
+      expect(await mcp.call('paint_pen_replay', { source: { path } })).toMatchObject({
+        input: { rawUpdates: 1, coalescedSamples: 2 }, errors: []
+      });
+      expect(await batch.jsonValue()).toEqual([
+        { age: expect.closeTo(24), dx: 16, tilt: 12, pressure: expect.closeTo(0.38) },
+        { age: 0, dx: 0, tilt: 0, pressure: expect.closeTo(0.62) }
+      ]);
+    } finally {
+      await mcp.close();
+    }
+  });
+
+  for (const mode of ['worker', 'main'] as const) {
+    test(`replays, measures and compares the same stroke in ${mode}`, async ({ paint, baseURL }, testInfo) => {
+      await paint.goto(mode);
+      const mcp = await connectMcp(baseURL);
+      try {
+        const recordingId = 'fixture:pen-mask';
+        const library = await mcp.call<{ recordings: string[] }>('paint_pen_library');
+        expect(library.recordings).toContain(recordingId);
+        expect(await mcp.call('paint_pen_library', { recordingId })).toMatchObject({
+          strokes: [{ index: 1, events: 7, durationMs: 144 }]
+        });
+        const outputDir = testInfo.outputPath('pen');
+        const generated = await mcp.call<{ source: { path: string }; inputHash: string }>('paint_pen_generate', {
+          source: { recordingId }, shape: 'line', speed: 0.75, bend: 30, pressure: 0.8, outputDir
+        });
+        const { source, inputHash } = generated;
+        const baseline = await mcp.call<string>('paint_document_hash');
+        const result = await mcp.call<{
+          passed: boolean; failures: string[]; identicalHashes: boolean; capture: Capture;
+          runs: { documentHash: string; timing: { processedInputAgeMs: { p95: number } } }[];
+        }>('paint_brush_benchmark', { source, runs: 2, outputDir });
+
+        expect(result).toMatchObject({
+          passed: true, failures: [], identicalHashes: true, baselineHash: baseline, input: { inputHash, durationMs: 192 }
+        });
+        expect(result.runs).toHaveLength(2);
+        for (const run of result.runs) {
+          expect(run.timing.processedInputAgeMs.p95).toBeGreaterThanOrEqual(0);
+          expect(run.documentHash).not.toBe(baseline);
+        }
+        expect(await mcp.call('paint_document_hash')).toBe(baseline);
+        const expectedPath = result.capture.path;
+        const blank = await mcp.call<{
+          mismatchedPixels: number; geometry: { missingPixels: number; maxCenterShift: number | null };
+        }>('paint_stroke_compare', { expectedPath, outputDir });
+        expect(blank.mismatchedPixels).toBeGreaterThan(0);
+        expect(blank.geometry.missingPixels).toBeGreaterThan(0);
+        expect(blank.geometry.maxCenterShift).toBeNull();
+        expect(await mcp.call('paint_pen_replay', { source })).toMatchObject({
+          input: { inputHash }, documentHash: result.runs[0]!.documentHash, receipt: { kind: 'stroke', status: 'committed' },
+          timing: { label: mode }, errors: []
+        });
+        expect(await mcp.call('paint_stroke_compare', { expectedPath, outputDir })).toMatchObject({
+          mismatchedPixels: 0, geometry: { missingPixels: 0, extraPixels: 0, maxCenterShift: 0, maxWidthDelta: 0, gaps: 0 }
+        });
+
+        await paint.assertNoUnexpectedErrors();
+      } finally {
+        await mcp.close();
+      }
+    });
+  }
+});
 
 test('MCP server drives the live editor through the dev bridge', async ({ paint, baseURL }, testInfo) => {
   if (!baseURL) {

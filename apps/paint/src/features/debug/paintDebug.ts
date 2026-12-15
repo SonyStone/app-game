@@ -14,11 +14,13 @@ import type { EditReceipt, StateEvent, TelemetryEvent } from '@app-game/paint-co
 import type { PaintIntentTape } from '@app-game/paint-core/intentLog';
 import type { PaintIntentReplay } from '@app-game/paint-core/intentLog/replay';
 import { toBase64 } from '@app-game/paint-core/storage';
+import type { MonitorReport } from '@app-game/solid-gpu/performance/makePerformanceReports';
 import type { Result } from 'neverthrow';
 import { documentOperations } from '@app-game/paint-core/operations/document';
 import { createContext, createEffect, getOwner, onCleanup, runWithOwner, untrack } from 'solid-js';
 import { z } from 'zod';
 import { maxArtifactBytes } from '../../../scripts/paint-devtools/limits.mjs';
+import { isBrushSlot } from '../../shared/paintTools';
 import type { PaintError } from '../../shared/errors';
 import type { PaintTool } from '../brush';
 import type { ExecutionMode, PaintEngine } from '../engine';
@@ -27,8 +29,9 @@ import {
   concretePropertyAddressSchema, path, type ConcretePropertyAddress, type createPaintProperties, type PaintPropertyFilter,
   type PropertyIdentity
 } from '../properties';
-import type { InputRecording } from '../recording';
-import { dispatchRecording } from './dispatchRecording';
+import { makeStrokeMonitor } from '../performance';
+import type { InputRecording, RecordedPointer } from '../recording';
+import { dispatchPenStroke, dispatchRecording } from './dispatchRecording';
 import type { createPaintTrace, PaintTrace, PaintTraceError } from './paintTrace';
 
 /** Cloneable settlement shared by operator dispatch and debug property writes. */
@@ -76,6 +79,14 @@ export type PaintDebugApi = {
   synthStroke(stroke: PaintDebugStroke): Promise<void>;
   /** Replays input against the current drawing and returns the number of engine commands it posted. */
   replayRecording(recording: InputRecording): Promise<number>;
+  /** Paints a single timed pen contact on the current canvas and measures its frames while DevTools is attached. */
+  replayPenStroke(events: RecordedPointer[], placement: 'center' | 'original'): Promise<{
+    commands: number;
+    receipt: EditReceipt;
+    timing: MonitorReport;
+    errors: PaintTraceError[];
+    warnings: PaintTraceError[];
+  }>;
   /** Seals the current drawing and starts recording input. Include existing undo/redo history only when requested. */
   startIntents(options?: { history?: boolean; seed?: number }): Promise<void>;
   /** Ends recording at the current queue boundary and retains the tape for export. */
@@ -270,6 +281,40 @@ export function installPaintDebug(
       await dispatchRecording(canvas, recording, lifetime.signal);
       await waitSettled();
       return trace.watermark() - start;
+    },
+    async replayPenStroke(events, placement) {
+      const state = await waitSettled();
+      const canvas = untrack(session.canvas);
+      if (!canvas || !state.activePaintable || !isBrushSlot(state.tool)) {
+        throw new Error('Select a brush or eraser and a paintable layer before replaying a pen stroke.');
+      }
+
+      const start = trace.watermark();
+      const ending = trace.endCount();
+      const last = api.getLastReceipt()?.opId;
+      const monitor = makeStrokeMonitor(state.executionMode, state.canvas);
+      // The bridge requests engine frames for the lifetime of this call, even with the performance overlay closed.
+      const unsubscribe = engine.events.on('frame', monitor.record);
+      const startedAt = performance.now();
+      try {
+        await dispatchPenStroke(canvas, events, lifetime.signal, placement);
+        await waitSettled({ persisted: false });
+      } finally {
+        unsubscribe();
+      }
+
+      const receipt = api.getLastReceipt();
+      if (trace.endCount() !== ending + 1 || receipt?.kind !== 'stroke' || receipt.opId === last ||
+          receipt.status !== 'committed' || canvas !== untrack(session.canvas)) {
+        throw new Error('Expected exactly one committed pen stroke. Inspect paint_trace and the active tool.');
+      }
+
+      const { errors, warnings } = trace.read();
+      const duringStroke = (entry: PaintTraceError) => entry.lastTime >= startedAt;
+      return {
+        commands: trace.watermark() - start, receipt, timing: monitor.report(),
+        errors: errors.filter(duringStroke), warnings: warnings.filter(duringStroke)
+      };
     },
     async startIntents({ history, seed } = {}) {
       await waitSettled({ persisted: false });

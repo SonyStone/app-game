@@ -30,6 +30,7 @@ const devtoolsMethods = [
   'clearTrace',
   'synthStroke',
   'replayRecording',
+  'replayPenStroke',
   'replayIntents',
   'startIntents',
   'stopIntents',

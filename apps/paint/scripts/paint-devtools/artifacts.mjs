@@ -72,12 +72,14 @@ export async function captureScreenshot(args, invoke) {
   return { path, width: png.width, height: png.height, hash: createHash('sha256').update(png.bytes).digest('hex') };
 }
 
-/** Saves reference, actual, and diff PNGs together under a unique output directory. */
-export async function comparePngs(args, invoke) {
+/** Saves reference, actual and diff PNGs together. An optional analyzer can add metrics from the decoded pair. */
+export async function comparePngs(args, invoke, analyze) {
   const expected = await readBoundedFile(args.expectedPath);
   const expectedImage = readPng(expected);
   const actual = args.actualPath ? await readBoundedFile(args.actualPath) : (await capturePng(args, invoke)).bytes;
-  const { image, ...metrics } = diffImages(expectedImage, readPng(actual), args.threshold);
+  const actualImage = readPng(actual);
+  const { image, ...metrics } = diffImages(expectedImage, actualImage, args.threshold);
+  const details = analyze?.(expectedImage, actualImage);
   const outputDir = resolve(args.outputDir ?? defaultDir);
   await mkdir(outputDir, { recursive: true });
   const dir = await mkdtemp(join(outputDir, 'paint-diff-'));
@@ -89,7 +91,7 @@ export async function comparePngs(args, invoke) {
     writeFile(actualPath, actual),
     writeFile(diffPath, PNG.sync.write(image))
   ]);
-  return { expectedPath, actualPath, diffPath, ...metrics };
+  return { expectedPath, actualPath, diffPath, ...metrics, ...details };
 }
 
 /** Compares 8-bit RGBA images. Missing pixels are transparent and count as mismatches along changed image edges. */
@@ -203,7 +205,8 @@ function decodeBytes(data) {
   return Buffer.from(data, 'base64');
 }
 
-async function readBoundedFile(path) {
+/** Reads a local regular file within the artifact budget, rejecting concurrent size changes. */
+export async function readBoundedFile(path) {
   const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
     const stat = await file.stat();

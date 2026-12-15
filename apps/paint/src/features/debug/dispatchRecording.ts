@@ -6,10 +6,30 @@ export async function dispatchRecording(canvas: HTMLCanvasElement, recording: In
     throw new Error(`Unsupported Paint recording version ${recording.version}.`);
   }
 
+  await dispatchEvents(canvas, recording.events, signal);
+}
+
+/** Dispatches one pen contact directly to the canvas, including all raw and coalesced samples. */
+export async function dispatchPenStroke(
+  canvas: HTMLCanvasElement,
+  events: RecordedPointer[],
+  signal: AbortSignal,
+  placement: 'center' | 'original'
+) {
+  const offset = placement === 'center' ? centerOffset(canvas, events) : { x: 0, y: 0 };
+  await dispatchEvents(canvas, events, signal, offset);
+}
+
+async function dispatchEvents(
+  canvas: HTMLCanvasElement,
+  events: InputRecording['events'],
+  signal: AbortSignal,
+  penOffset?: { x: number; y: number }
+) {
   const captures = new Map<number, Element>();
   const contacts = new Map<number, Element>();
   const origin = performance.now();
-  for (const entry of recording.events) {
+  for (const entry of events) {
     // Viewport and visibility are browser conditions. Commands and state are observations.
     if (
       entry.kind === 'command' ||
@@ -47,6 +67,17 @@ export async function dispatchRecording(canvas: HTMLCanvasElement, recording: In
 
   function dispatchPointer(entry: RecordedPointer) {
     const { pointerId, type, coalesced } = entry;
+    const event = makePointer(entry);
+    if (coalesced) {
+      const samples = coalesced.map((sample) => makePointer({ ...entry, ...sample }));
+      Object.defineProperty(event, 'getCoalescedEvents', { value: () => samples });
+    }
+
+    if (penOffset) {
+      canvas.dispatchEvent(event);
+      return;
+    }
+
     const pointedAt = hit(entry);
     const previousCapture = captures.get(pointerId);
     const contact = contacts.get(pointerId);
@@ -61,12 +92,6 @@ export async function dispatchRecording(canvas: HTMLCanvasElement, recording: In
       captures.set(pointerId, target);
     } else if (type === 'lostpointercapture' || type === 'pointercancel') {
       captures.delete(pointerId);
-    }
-
-    const event = makePointer(entry);
-    if (coalesced) {
-      const samples = coalesced.map((sample) => makePointer({ ...entry, ...sample }));
-      Object.defineProperty(event, 'getCoalescedEvents', { value: () => samples });
     }
 
     const allowed = target.dispatchEvent(event);
@@ -93,12 +118,30 @@ export async function dispatchRecording(canvas: HTMLCanvasElement, recording: In
   }
 
   function makePointer(entry: RecordedPointer) {
-    return stamped(new PointerEvent(entry.type, { ...entry, ...eventOptions }), origin + entry.time);
+    return stamped(new PointerEvent(entry.type, {
+      ...entry, ...eventOptions,
+      clientX: entry.clientX + (penOffset?.x ?? 0),
+      clientY: entry.clientY + (penOffset?.y ?? 0)
+    }), origin + entry.time);
   }
 
   function hit({ clientX, clientY }: { clientX: number; clientY: number }) {
     return document.elementFromPoint(clientX, clientY) ?? canvas;
   }
+}
+
+function centerOffset(canvas: HTMLCanvasElement, events: RecordedPointer[]) {
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  for (const event of events) {
+    for (const p of [event, ...(event.coalesced ?? [])]) {
+      left = Math.min(left, p.clientX);
+      right = Math.max(right, p.clientX);
+      top = Math.min(top, p.clientY);
+      bottom = Math.max(bottom, p.clientY);
+    }
+  }
+  const rect = canvas.getBoundingClientRect();
+  return { x: rect.left + (rect.width - left - right) / 2, y: rect.top + (rect.height - top - bottom) / 2 };
 }
 
 function delay(ms: number, signal: AbortSignal) {

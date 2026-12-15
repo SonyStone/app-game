@@ -1,4 +1,7 @@
 import { z } from 'zod';
+import { generatePen, generateSchema, librarySchema, penLibrary } from './penLibrary.mjs';
+import { benchmarkBrush, benchmarkSchema, replayPen, replaySchema } from './penBenchmark.mjs';
+import { compareStrokes } from './strokeCompare.mjs';
 import { concretePropertyAddressSchema } from '../../src/features/properties/propertyAddress.mjs';
 import { captureScreenshot, comparePngs, exportPaintFile, exportPaintIntents, loadPaintFile, replayPaintInput } from './artifacts.mjs';
 import {
@@ -184,6 +187,37 @@ export const devtoolsTools = [
       stroke: stroke.describe('Stroke to synthesize. Defaults to a pen in canvas coordinates.')
     }),
     (args, invoke) => invoke('synthStroke', [args.stroke])
+  ),
+  localTool(
+    'paint_pen_library',
+    'Lists Paint recording IDs. Supply recordingId for one-based complete canvas pen strokes, timing, pressure, tilt and raw/coalesced counts. Works offline.',
+    librarySchema, penLibrary
+  ),
+  localTool(
+    'paint_pen_generate',
+    'Saves one pen-only recording in a new directory (temporary by default). Preserves sample batches and timing variation. Pass the returned source to paint_pen_replay or paint_brush_benchmark. Use a dense stroke for curves.',
+    generateSchema, generatePen
+  ),
+  tool(
+    'paint_pen_replay',
+    'Draws and autosaves one pen contact (up to 30 s) with the current brush. Ignores keyboard modifiers. Pass source {recordingId,index} or {path}. Returns a receipt, frame costs, input ages and committed hash.',
+    replaySchema, replayPen
+  ),
+  tool(
+    'paint_brush_benchmark',
+    'Use a disposable Paint tab. Repeats the same pen stroke with the current brush, undoing and verifying each run. Replaces redo history. Returns input ages to GPU completion, frame timings, budget failures, hash stability and a composed PNG.',
+    benchmarkSchema, benchmarkBrush
+  ),
+  tool(
+    'paint_stroke_compare',
+    'Compare aligned transparent stroke PNGs, or compare against the live composition. Returns an RGBA diff, lost/added ink, gaps, max width and center shifts in pixels across the longer axis.',
+    z.strictObject({
+      expectedPath: path.unwrap(),
+      actualPath: path.describe('Omit to capture the live transparent composition.'),
+      outputDir: path,
+      threshold: z.number().int().min(0).max(255).default(0).describe('Per-channel tolerance for the RGBA diff.'),
+      alphaThreshold: z.number().int().min(1).max(255).default(16).describe('Minimum alpha for a pixel to count as ink in geometry metrics.')
+    }), compareStrokes
   ),
   tool(
     'paint_inspect_pixel',

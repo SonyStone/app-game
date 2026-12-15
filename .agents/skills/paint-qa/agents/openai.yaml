@@ -1,0 +1,4 @@
+interface:
+  display_name: "Paint QA"
+  short_description: "Verify Paint UI, GPU output, pen input and brush timing"
+  default_prompt: "Use $paint-qa to verify this Paint change in the editor and report the results."

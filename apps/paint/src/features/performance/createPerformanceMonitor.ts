@@ -1,5 +1,6 @@
 import type { ViewSize } from '@app-game/paint-core/camera';
 import { makeFrameCostHistory } from '@app-game/solid-gpu/performance/makeFrameCostHistory';
+import { describeMonitor } from '@app-game/solid-gpu/performance/makePerformanceReports';
 import { makeTimer } from '@solid-primitives/timer';
 import { createEffect, createSignal, untrack, type Accessor } from 'solid-js';
 import type { FrameEvent } from '../engine';
@@ -15,18 +16,17 @@ import { paintPerformance } from './paintPerformance';
  * Disabling forgets recorded frames and removes the monitor from reports. Must be created within a Solid owner.
  */
 export function createPerformanceMonitor(options: {
-  /** Whether frames are recorded and reported; the engine sends frame events only while this is true. */
+  /** Whether frames are recorded and reported; other diagnostics may also request frames. */
   enabled: Accessor<boolean>;
   /** Names this monitor in reports, such as the execution mode. Read when a report is requested. */
   label: Accessor<string>;
   /** Drawing stage size in CSS pixels, reported with the device pixel ratio. */
   size: Accessor<ViewSize>;
 }) {
-  const history = makeFrameCostHistory(reportCapacity);
+  const history = makePaintFrameHistory(reportCapacity);
   /** Notifies `samples` readers; the history mutates its array in place. */
   const [changed, notifyChanged] = createSignal<void>(undefined, { equals: false });
   const [idle, setIdle] = createSignal(true);
-  let pendingInput: number | undefined;
   let clearSettle: (() => void) | undefined;
 
   createEffect(options.enabled, (enabled) => {
@@ -38,12 +38,7 @@ export function createPerformanceMonitor(options: {
       label: options.label,
       samples: () => history.samples,
       idle,
-      canvas: () => {
-        const { width, height } = options.size();
-        const dpr = devicePixelRatio;
-
-        return { width: Math.round(width * dpr), height: Math.round(height * dpr), dpr };
-      },
+      canvas: () => canvasSize(options.size()),
       reset
     });
 
@@ -66,12 +61,67 @@ export function createPerformanceMonitor(options: {
   };
 
   /** Records an engine frame event; ignored while disabled, such as a late event after disabling. */
-  function record(frame: Pick<FrameEvent, 'renderMs' | 'queueWaitMs' | 'oldestInputTime' | 'processedInputTime'>) {
+  function record(frame: Parameters<typeof history.record>[0]) {
     if (!untrack(options.enabled)) {
       return;
     }
 
+    history.record(frame);
+    setIdle(false);
+    notifyChanged();
+    clearSettle?.();
+    clearSettle = makeTimer(() => setIdle(true), settleMs, setTimeout);
+  }
+
+  /** Forgets recorded frames. */
+  function reset() {
+    clearSettle?.();
+    clearSettle = undefined;
+    history.reset();
+    setIdle(true);
+    notifyChanged();
+  }
+}
+
+/** Collect one timed contact without resetting the live panel or discarding its earliest frames at high pen rates. */
+export function makeStrokeMonitor(label: string, size: ViewSize) {
+  const history = makePaintFrameHistory(Infinity);
+  return {
+    record: history.record,
+    report: () => describeMonitor({
+      label: () => label,
+      samples: () => history.samples,
+      idle: () => performance.now() - history.lastArrival() >= settleMs,
+      canvas: () => canvasSize(size),
+      reset: history.reset
+    }, false)
+  };
+}
+
+function canvasSize({ width, height }: ViewSize) {
+  const dpr = devicePixelRatio;
+  return { width: Math.round(width * dpr), height: Math.round(height * dpr), dpr };
+}
+
+function makePaintFrameHistory(capacity: number) {
+  const history = makeFrameCostHistory(capacity);
+  let pendingInput: number | undefined;
+  let lastArrival = -Infinity;
+
+  return {
+    samples: history.samples,
+    lastArrival: () => lastArrival,
+    record,
+    reset() {
+      pendingInput = undefined;
+      lastArrival = -Infinity;
+      history.reset();
+    }
+  };
+
+  function record(frame: Pick<FrameEvent, 'renderMs' | 'queueWaitMs' | 'oldestInputTime' | 'processedInputTime'>) {
     const arrival = performance.now();
+    lastArrival = arrival;
     const timestamp = arrival - frame.renderMs - frame.queueWaitMs;
     const gap = timestamp - (history.samples.at(-1)?.timestamp ?? -Infinity);
     const sample = history.record({ timestamp, delta: gap > 0 && gap <= continuityMs ? gap : 0 }, frame.renderMs);
@@ -90,20 +140,6 @@ export function createPerformanceMonitor(options: {
     }
 
     sample.gpuMs = frame.queueWaitMs;
-    setIdle(false);
-    notifyChanged();
-    clearSettle?.();
-    clearSettle = makeTimer(() => setIdle(true), settleMs, setTimeout);
-  }
-
-  /** Forgets recorded frames. */
-  function reset() {
-    clearSettle?.();
-    clearSettle = undefined;
-    pendingInput = undefined;
-    history.reset();
-    setIdle(true);
-    notifyChanged();
   }
 }
 
