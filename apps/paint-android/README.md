@@ -4,8 +4,8 @@ An offline standalone Android app bundling the Paint web build inside a fullscre
 tablets without the browser or an internet connection.
 
 - The production `apps/paint/dist` bundle is packaged into APK assets and served locally at
-  `https://appassets.androidplatform.net/index.html` via `WebViewAssetLoader` with COOP/COEP headers (enabling the
-  `SharedArrayBuffer` pen input ring offline).
+  `https://appassets.androidplatform.net/index.html` via `WebViewAssetLoader` (HTTPS secure context, so WebGPU,
+  Web Workers, WASM, IndexedDB and `ShellBridge` all run offline).
 - System bars stay hidden (immersive sticky): an edge swipe first only shows them, so a stroke near the bottom edge
   does not go home.
 - Android's back gesture is kept off a 200 dp band of each side edge that follows the hovering pen (Android's limit
