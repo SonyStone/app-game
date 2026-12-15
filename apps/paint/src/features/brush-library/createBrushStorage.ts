@@ -138,6 +138,21 @@ export function createBrushStorage(options: {
         await releaseUnused(transaction, deleted);
       });
     },
+    /** Deletes many presets and all images no remaining preset uses, in one transaction. */
+    deletePresets(ids: readonly string[]) {
+      if (ids.length === 0) {
+        return;
+      }
+
+      void write(['presets', 'resources'], async (transaction) => {
+        const presets = transaction.objectStore('presets');
+        const deleted = await Promise.all(ids.map((id) => idbRequest<unknown>(presets.get(id))));
+        for (const id of ids) {
+          presets.delete(id);
+        }
+        await releaseUnusedMany(transaction, deleted);
+      });
+    },
     /** Resolves when the writes queued so far have finished, whether or not they succeeded. */
     async idle(): Promise<void> {
       await queue;
@@ -280,6 +295,21 @@ function isResource(value: unknown): value is BrushResource {
 
   const record = value as Record<string, unknown>;
   return typeof record.id === 'string' && ArrayBuffer.isView(record.pixels);
+}
+
+async function releaseUnusedMany(transaction: IDBTransaction, deleted: readonly unknown[]) {
+  const discarded = new Set(deleted.filter(isStoredPreset).flatMap(storedImages));
+  if (discarded.size === 0) {
+    return;
+  }
+
+  const remaining = await idbRequest<unknown[]>(transaction.objectStore('presets').getAll());
+  const used = new Set(remaining.filter(isStoredPreset).flatMap(storedImages));
+  for (const resource of discarded) {
+    if (!used.has(resource)) {
+      transaction.objectStore('resources').delete(resource);
+    }
+  }
 }
 
 async function releaseUnused(transaction: IDBTransaction, deleted: unknown, replacement?: StoredPreset) {

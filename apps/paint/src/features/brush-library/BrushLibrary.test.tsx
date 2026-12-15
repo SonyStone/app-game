@@ -36,7 +36,7 @@ afterEach(() => {
 const [soft] = builtInPresets;
 const one: BrushPreset = { id: 'one', name: 'Soft round 2', settings: defaultBrush(), resourceIds: [] };
 const two: BrushPreset = { id: 'two', name: 'Soft round 3', settings: defaultBrush(), resourceIds: [] };
-const imported: BrushPreset = { ...one, id: 'abr', name: 'Charcoal', source: 'set.abr#0' };
+const imported: BrushPreset = { ...one, id: 'abr', name: 'Charcoal', source: 'set.abr#0', groupPath: ['Set'] };
 
 it('offers Rename and Delete only on the own brush in use, never on a built-in one or without `own`', () => {
   const [preset, setPreset] = createSignal(soft!.id);
@@ -172,6 +172,75 @@ it('deletes with the next brush to use, shows Undo in place of the row, and leav
 
   press('Undo delete');
   expect(own.undo).toHaveBeenCalledWith(one.id);
+});
+
+it('renders imported packs as root groups with collapsible subgroup sections and two-tap group delete', () => {
+  const onDeleteGroup = vi.fn();
+  const pencil: BrushPreset = {
+    ...one,
+    id: 'p1',
+    name: '2B Pencil',
+    groupPath: ['Megapack', 'Drawing Box']
+  };
+  const pastel: BrushPreset = {
+    ...one,
+    id: 'p2',
+    name: 'NuPastel',
+    groupPath: ['Megapack', 'Pastels', 'Dry']
+  };
+  const [preset, setPreset] = createSignal(pastel.id);
+  mount(() => (
+    <BrushLibrary
+      title="Brushes"
+      sidebar
+      presets={[soft!, pencil, pastel]}
+      recent={[]}
+      preset={preset()}
+      disabled={false}
+      onChoose={setPreset}
+      onDeleteGroup={onDeleteGroup}
+    />
+  ));
+
+  // Root group appears in the left column instead of a flat Imported bucket.
+  expect(document.querySelector('[data-item="imported"]')).toBeNull();
+  const groupItem = document.querySelector<HTMLButtonElement>('[data-item="group:Megapack"]')!;
+  expect(groupItem.textContent).toContain('Megapack');
+  expect(groupItem.textContent).toContain('2');
+
+  // With multiple subgroups, only the subgroup holding the active preset starts expanded.
+  const sectionButtons = () => [...document.querySelectorAll<HTMLButtonElement>('[role="listbox"] button[aria-expanded]')];
+  expect(sectionButtons().map((node) => [node.textContent, node.getAttribute('aria-expanded')])).toEqual([
+    ['Drawing Box1', 'false'],
+    ['Pastels / Dry1', 'true']
+  ]);
+  expect(options().map((option) => option.textContent)).toEqual(['NuPastel']);
+
+  // Tapping the collapsed subgroup expands it without collapsing the open one.
+  sectionButtons()[0]!.click();
+  flush();
+  expect(options().map((option) => option.textContent)).toEqual(['2B Pencil', 'NuPastel']);
+
+  // Delete group requires two taps; cancelling returns to the first button and switching sets resets confirmation.
+  press('Delete group Megapack');
+  expect(onDeleteGroup).not.toHaveBeenCalled();
+  const cancel = [...document.querySelectorAll<HTMLButtonElement>('button')].find((node) => node.textContent === 'Cancel')!;
+  cancel.click();
+  flush();
+  expect(document.querySelector('button[aria-label="Confirm delete group Megapack"]')).toBeNull();
+
+  press('Delete group Megapack');
+  document.querySelector<HTMLButtonElement>('[data-item="basic"]')!.click();
+  flush();
+  expect(document.querySelector('button[aria-label="Delete group Megapack"]')).toBeNull();
+
+  groupItem.click();
+  flush();
+  expect(document.querySelector('button[aria-label="Confirm delete group Megapack"]')).toBeNull();
+
+  press('Delete group Megapack');
+  press('Confirm delete group Megapack');
+  expect(onDeleteGroup).toHaveBeenCalledWith('Megapack');
 });
 
 function ownActions() {

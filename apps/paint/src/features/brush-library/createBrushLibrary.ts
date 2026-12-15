@@ -23,7 +23,7 @@ import { linearCoveragePrefix, paintSampledCoverage } from './sampledCoverage';
 export function createBrushLibrary(options: {
   /** Persists user presets; omitted, presets last until the page closes. */
   storage?: Pick<BrushStorage, 'readPreset' | 'readPresets' | 'readResources' | 'putPreset' | 'deletePreset'> &
-    Partial<Pick<BrushStorage, 'putPresets'>>;
+    Partial<Pick<BrushStorage, 'putPresets' | 'deletePresets'>>;
   /** Bytes of stored images kept in memory after use. Default 64 MiB. */
   imageBudget?: number;
   onError?: (error: PaintError) => void;
@@ -204,6 +204,56 @@ export function createBrushLibrary(options: {
         for (const key of [...taken.existing.resourceIds, ...(taken.existing.assetIds ?? [])]) {
           if (!used.has(key)) {
             images.forget(key);
+          }
+        }
+      }
+    },
+    /** Deletes many user presets in one batch, ignoring built-in presets, and frees unreferenced images. */
+    removeMany(ids: readonly string[]) {
+      const builtIns = new Set(builtInPresets.map((preset) => preset.id));
+      const removable = ids.filter((id) => !builtIns.has(id));
+      if (removable.length === 0) {
+        return;
+      }
+
+      for (const id of removable) {
+        removed.add(id);
+        sampledOriginals.delete(id);
+      }
+
+      if (options.storage?.deletePresets) {
+        options.storage.deletePresets(removable);
+      } else {
+        for (const id of removable) {
+          options.storage?.deletePreset(id);
+        }
+      }
+
+      const taken = library.transact((draft) => {
+        const next: Record<string, StoredPreset> = Object.assign(Object.create(null), draft.known);
+        const discarded: StoredPreset[] = [];
+        for (const id of removable) {
+          const existing = ownPreset(next, id);
+          if (existing) {
+            discarded.push(existing);
+            delete next[id];
+          }
+        }
+
+        if (discarded.length === 0) {
+          return undefined;
+        }
+
+        draft.known = next;
+        return { discarded, next };
+      });
+      if (taken && !options.storage) {
+        const used = new Set(Object.values(taken.next).flatMap((p) => [...p.resourceIds, ...(p.assetIds ?? [])]));
+        for (const preset of taken.discarded) {
+          for (const key of [...preset.resourceIds, ...(preset.assetIds ?? [])]) {
+            if (!used.has(key)) {
+              images.forget(key);
+            }
           }
         }
       }

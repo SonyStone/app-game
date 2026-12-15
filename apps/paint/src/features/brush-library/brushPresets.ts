@@ -21,6 +21,8 @@ export type BrushPreset = {
   resourceIds: readonly string[];
   /** Identifies an imported original, such as an ABR brush; importing the same original again replaces the preset. */
   source?: string;
+  /** Folder path within the brush library: root group first, followed by any nested subgroup names. */
+  groupPath?: readonly string[];
   /** Legacy import retained for rollback and editing if conversion fails. */
   abrSource?: BrushAsset;
   /**

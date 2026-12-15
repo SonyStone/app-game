@@ -29,10 +29,10 @@
 
 /* The sets beside the brushes (`SettingsSplit`), a hairline between them. */
 .columns {
-  --settings-split-list: 150px;
+  --settings-split-list: 158px;
   --settings-split-line: 0.5px solid var(--brush-library-line, var(--pc-hairline));
 
-  height: var(--brush-library-height, min(440px, calc(100vh - var(--pc-bar-height) - 120px)));
+  height: var(--brush-library-height, min(460px, calc(100vh - var(--pc-bar-height) - 120px)));
   min-height: 200px;
   border-top: 0.5px solid var(--brush-library-line, var(--pc-hairline));
   color: var(--brush-library-ink, var(--pc-label));
@@ -52,24 +52,154 @@
   overscroll-behavior: contain;
 }
 
-/* The brushes under the way back to the sets, which shows only where the two are two screens. */
+/* The brushes under the way back to the sets and any root-group actions. */
 .brushPane {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   min-height: 0;
   background: var(--brush-library-pane, transparent);
 
   > :first-child {
+    flex: none;
     padding: 4px 12px 0 14px;
   }
 }
 
+/* Delete-group strip shown at the top of an imported root group. */
+.groupBar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 6px 8px 2px;
+}
+
+.deleteGroupButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: rgb(255 255 255 / 0.08);
+  color: var(--brush-library-quiet, var(--pc-secondary));
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background: rgb(239 68 68 / 0.18);
+    color: #fca5a5;
+  }
+
+  &:disabled {
+    opacity: 0.45;
+    cursor: progress;
+  }
+}
+
+.deleteGroupPrompt {
+  flex: 1;
+  overflow: hidden;
+  color: var(--brush-library-ink, var(--pc-label));
+  font-size: 12px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deleteGroupConfirmActions {
+  display: flex;
+  flex: none;
+  gap: 6px;
+}
+
+.groupCancelButton,
+.groupConfirmButton {
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+
+  &:disabled {
+    opacity: 0.45;
+    cursor: progress;
+  }
+}
+
+.groupCancelButton {
+  background: rgb(255 255 255 / 0.1);
+  color: var(--brush-library-ink, var(--pc-label));
+}
+
+.groupConfirmButton {
+  background: #dc2626;
+  color: #ffffff;
+}
+
 .brushes {
   display: flex;
-  grid-row: 2;
+  flex: 1;
   flex-direction: column;
-  gap: 2px;
+  gap: 6px;
   padding: 8px;
+}
+
+/* Collapsible ABR subgroup section inside a root group. */
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sectionHeader {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: rgb(255 255 255 / 0.06);
+  color: var(--brush-library-ink, var(--pc-label));
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    background: rgb(255 255 255 / 0.1);
+  }
+}
+
+.sectionLabel {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sectionCount {
+  flex: none;
+  color: var(--brush-library-quiet, var(--pc-secondary));
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.sectionList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 /* The sets as Procreate draws them: plain names with their counts, the chosen one on a blue pill. */
@@ -115,23 +245,33 @@
   }
 }
 
+/* Full-bleed stroke preview card: sample fills the tile edge to edge, name overlaid on a soft dark top scrim. */
 .brush {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  position: relative;
+  display: block;
+  overflow: hidden;
   width: 100%;
   margin: 0;
-  padding: 8px 12px 6px;
+  padding: 0;
   border: 0;
   border-radius: 8px;
-  background: none;
+  background: #333333;
   color: var(--brush-library-ink, var(--pc-label));
   font: inherit;
   text-align: left;
   cursor: pointer;
 
-  &[aria-selected='true'] {
-    background: var(--brush-library-chosen, var(--pc-blue));
+  &::after {
+    content: '';
+    position: absolute;
+    z-index: 2;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+  }
+
+  &[aria-selected='true']::after {
+    box-shadow: inset 0 0 0 2px var(--brush-library-chosen, var(--pc-blue));
   }
 
   &:disabled {
@@ -141,12 +281,6 @@
   .sidebar & {
     border-radius: var(--brush-library-row-radius, 9px);
   }
-
-  /* The stroke sample, its corners nested in the row's where the host gives them. */
-  > :last-child {
-    overflow: hidden;
-    border-radius: var(--brush-library-sample-radius, 0);
-  }
 }
 
 /* A brush whose name is being edited is its row's plain frame. */
@@ -154,11 +288,34 @@ div.brush {
   cursor: default;
 }
 
+.brushHeader {
+  position: absolute;
+  z-index: 1;
+  inset: 0 0 auto;
+  display: flex;
+  align-items: center;
+  padding: 5px 10px 14px;
+  background: linear-gradient(to bottom, rgb(16 18 22 / 0.8) 0%, rgb(16 18 22 / 0.36) 62%, transparent 100%);
+  pointer-events: none;
+
+  .brush[aria-selected='true'] & {
+    background: linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--brush-library-chosen, var(--pc-blue)) 50%, rgb(16 18 22 / 0.88)) 0%,
+      color-mix(in srgb, var(--brush-library-chosen, var(--pc-blue)) 18%, rgb(16 18 22 / 0.32)) 64%,
+      transparent 100%
+    );
+  }
+}
+
 .brushName {
+  display: block;
   overflow: hidden;
-  font-size: 13px;
-  font-weight: 500;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
   text-overflow: ellipsis;
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.75);
   white-space: nowrap;
 }
 
@@ -170,50 +327,39 @@ div.brush {
   font-weight: 500;
 }
 
-/* A brush's row: the brush, and for the user's own brush in use its Rename and Delete beside its sample. */
+/* A brush's row: full-bleed preview card, and for the user's own brush in use Rename and Delete at bottom right. */
 .row {
   position: relative;
-
-  /* The sample makes room for the actions; the name keeps the row's width. */
-  &[data-actions] > .brush > :last-child {
-    margin-right: calc(2 * var(--brush-library-action) + 1px + 6px);
-  }
 }
 
 .row,
 .deleted {
-  --brush-library-action: 36px;
+  --brush-library-action: 32px;
 }
 
-/* Rename and Delete, fused tiles as tall as the sample, at the row's bottom right; specific enough over a host's buttons. */
+/* Rename and Delete, compact fused tiles floating at the card's bottom right; specific enough over a host's buttons. */
 .row > .rowActions {
   position: absolute;
-  right: 12px;
+  z-index: 3;
+  right: 6px;
   bottom: 6px;
   display: flex;
   gap: 1px;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.45);
+  border-radius: var(--brush-library-sample-radius, 6px);
+  overflow: hidden;
 
   > button {
     display: grid;
     place-items: center;
     width: var(--brush-library-action);
-    height: 30px;
+    height: 28px;
     padding: 0;
     border: 0;
     border-radius: 0;
-    background: var(--brush-library-icon, rgb(255 255 255 / 0.9));
+    background: var(--brush-library-icon, rgb(255 255 255 / 0.92));
     color: var(--brush-library-icon-ink, #24262c);
     cursor: pointer;
-
-    &:first-child {
-      border-start-start-radius: var(--brush-library-sample-radius, 0);
-      border-end-start-radius: var(--brush-library-sample-radius, 0);
-    }
-
-    &:last-child {
-      border-start-end-radius: var(--brush-library-sample-radius, 0);
-      border-end-end-radius: var(--brush-library-sample-radius, 0);
-    }
 
     &:disabled {
       opacity: 0.45;
@@ -222,12 +368,19 @@ div.brush {
   }
 }
 
-/* The name being edited: the field, Cancel and Confirm fused, as tall as the sample. */
+/* The name being edited: overlaid across the top of the preview card as fused tiles. */
 .brush > .naming {
+  position: absolute;
+  z-index: 3;
+  top: 6px;
+  right: 6px;
+  left: 6px;
   display: flex;
   gap: 1px;
   min-width: 0;
-  margin-bottom: 2px;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.45);
+  border-radius: var(--brush-library-sample-radius, 6px);
+  overflow: hidden;
 
   > button {
     display: grid;
@@ -237,14 +390,9 @@ div.brush {
     padding: 0;
     border: 0;
     border-radius: 0;
-    background: var(--brush-library-icon, rgb(255 255 255 / 0.9));
+    background: var(--brush-library-icon, rgb(255 255 255 / 0.94));
     color: var(--brush-library-icon-ink, #24262c);
     cursor: pointer;
-
-    &:last-child {
-      border-start-end-radius: var(--brush-library-sample-radius, 0);
-      border-end-end-radius: var(--brush-library-sample-radius, 0);
-    }
 
     &:disabled {
       opacity: 0.45;
@@ -263,9 +411,7 @@ div.brush {
   height: 30px;
   padding: 0 10px;
   border: 0;
-  border-start-start-radius: var(--brush-library-sample-radius, 0);
-  border-end-start-radius: var(--brush-library-sample-radius, 0);
-  background: var(--brush-library-icon, rgb(255 255 255 / 0.9));
+  background: var(--brush-library-icon, rgb(255 255 255 / 0.94));
   color: var(--brush-library-icon-ink, #24262c);
   font: inherit;
   font-size: 13px;
@@ -277,14 +423,15 @@ div.brush {
 .deleted {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 8px 12px 6px;
+  gap: 4px;
+  padding: 10px 12px;
   border-radius: var(--brush-library-row-radius, 9px);
   background: rgb(255 255 255 / 0.06);
   color: var(--brush-library-quiet, var(--pc-secondary));
 
   > .brushName {
     text-decoration: line-through;
+    text-shadow: none;
   }
 }
 

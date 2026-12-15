@@ -85,7 +85,7 @@ export { sharedSizeOwner } from './brushToolState';
  */
 export function createBrushTools(options: {
   library: Pick<BrushLibrary, 'find' | 'load' | 'add' | 'addStored' | 'update' | 'remove'> &
-    Partial<Pick<BrushLibrary, 'assets'>>;
+    Partial<Pick<BrushLibrary, 'assets' | 'removeMany'>>;
   onError?: (message: string) => void;
   storage?: Pick<BrushStorage, 'readState' | 'writeState'>;
   /**
@@ -430,6 +430,34 @@ export function createBrushTools(options: {
       const staged = current();
       setState({ ...staged, changes: without(staged.changes, id) });
       writes.forget(id);
+    },
+    /** Deletes a batch of user presets (such as an imported root group) and cleans up active slot references. */
+    deletePresets(ids: readonly string[]) {
+      if (ids.length === 0) {
+        return;
+      }
+
+      for (const id of ids) {
+        editDocument(id, undefined, 'board', { whole: true });
+      }
+
+      if (options.library.removeMany) {
+        options.library.removeMany(ids);
+      } else {
+        for (const id of ids) {
+          options.library.remove(id);
+        }
+      }
+
+      for (const id of ids) {
+        abandonPreset(id);
+        writes.forget(id);
+      }
+
+      const removed = new Set(ids);
+      const staged = current();
+      const changes = Object.fromEntries(Object.entries(staged.changes).filter(([id]) => !removed.has(id)));
+      setState({ ...staged, changes });
     },
     abandonPreset,
     /** Shares one size per tool between its presets, or lets every preset keep its own size. */

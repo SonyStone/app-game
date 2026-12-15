@@ -602,7 +602,7 @@
   --brush-library-icon: var(--lego-tile);
   --brush-library-icon-ink: var(--lego-ink);
   --brush-library-disabled: rgb(255 255 255 / 0.35);
-  --brush-library-height: min(440px, calc(70vh - 64px));
+  --brush-library-height: min(480px, calc(75vh - 64px));
   --brush-library-row-radius: var(--settings-list-radius);
   --brush-library-icon-radius: var(--settings-list-icon-radius);
   /* The sample lies about as far inside its row as an icon inside its own. */
@@ -612,7 +612,7 @@
   container: brush-library / inline-size;
   display: flex;
   flex-direction: column;
-  width: min(470px, calc(100vw - 32px));
+  width: min(500px, calc(100vw - 32px));
   color: #ffffff;
 
   header {
