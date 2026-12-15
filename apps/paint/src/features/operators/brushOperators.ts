@@ -23,7 +23,7 @@ export type BrushOperatorContext = Pick<PaintPropertyOwners, 'brushSettings' | '
   tools: Pick<
     ReturnType<typeof createBrushTools>,
     'scaleSize' |
-    'resetPreset' | 'savePreset' | 'savePresetAs' | 'deletePreset' | 'abandonPreset' | 'setSharedSize'
+    'resetPreset' | 'savePreset' | 'savePresetAs' | 'deletePreset' | 'deletePresets' | 'abandonPreset' | 'setSharedSize'
   >;
   library: Pick<ReturnType<typeof createBrushLibrary>,
     'presets' | 'find' | 'update' | 'importPreset' | 'addImported' | 'assets' | 'resources'>;
@@ -181,6 +181,25 @@ export function createBrushOperators(): readonly AnyOperator<BrushOperatorContex
           case 'abandon': return s.tools.abandonPreset(params.id);
           case 'shared-size': return s.tools.setSharedSize(params.shared);
         }
+      }
+    }),
+    localOperator({
+      id: 'brush.deleteGroup',
+      label: 'Delete brush group',
+      category: 'brush',
+      description: 'Deletes every user brush belonging to root group `group`.',
+      params: z.object({ group: z.string().min(1) }),
+      run: (s, { group }) => {
+        const ids = s.library
+          .presets()
+          .filter((preset) => !preset.builtIn && preset.groupPath?.[0] === group)
+          .map((preset) => preset.id);
+        if (ids.length === 0) {
+          return { status: 'noop' as const, reason: `No brushes found in group “${group}”.` };
+        }
+
+        s.tools.deletePresets(ids);
+        return { deleted: ids.length };
       }
     }),
     localOperator({

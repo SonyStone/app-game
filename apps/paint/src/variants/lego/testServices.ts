@@ -171,6 +171,7 @@ export function createTestServices() {
       savePreset: vi.fn(),
       savePresetAs: vi.fn(),
       deletePreset: vi.fn(),
+      deletePresets: vi.fn(),
       abandonPreset: vi.fn(),
       setSharedSize: vi.fn(),
       swapColors: () => spies.swapColors(),

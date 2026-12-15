@@ -1,41 +1,41 @@
 import type { BrushResource } from '@app-game/abr-paint/resources';
 import type { JSX } from '@solidjs/web';
 import type { Result } from 'neverthrow';
-import { createEffect, createSignal, For, Show, untrack } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js';
 import { PopoverHeader } from '../../shared/ui/PopoverHeader';
 import { SettingsBack, SettingsList, SettingsSplit } from '../../shared/ui/SettingsList';
 import { SketchIcon, type SketchIconName } from '../../shared/ui/SketchIcon';
 import styles from './BrushLibrary.module.css';
 import type { BrushPreset } from './brushPresets';
-import { brushSets, setOf, type BrushSet } from './brushSets';
+import { brushSets, setOf, type BrushGroupSection, type BrushSet } from './brushSets';
 import { legacySampledId } from './nativeDocument';
 import { StrokePreview } from './StrokePreview';
 
 /**
- * Procreate's Brush Library: brush sets in a column on the left (a `SettingsList`), the chosen set's brushes on the
- * right as their names over sample strokes, the brush in use in blue, the two on one plate (`SettingsSplit`). Where a
- * host's container query makes the split narrow, the sets and a set's brushes are two screens, a tap on a set opening
- * its brushes under a way back. Choosing a brush applies it and keeps the
- * library open, as in Procreate; choosing a set only browses. The library opens on the set of the brush in use. `+`
- * imports ABR brushes.
+ * Procreate's Brush Library: root brush sets in a column on the left (a `SettingsList`), the chosen set's brushes on
+ * the right as full-bleed stroke preview cards with names overlaid on a soft top scrim, and any nested ABR subgroups as
+ * collapsible sections. Where a host's container query makes the split narrow, the sets and a set's brushes are two
+ * screens, a tap on a set opening its brushes under a way back. Choosing a brush applies it and keeps the library open;
+ * choosing a set only browses. The library opens on the set of the brush in use.
  *
  * Drawn in the Procreate variant's colors (its `--pc-*` properties) by default. A host restyles it through
  * `--brush-library-sets` (the sets column's ground), `--brush-library-pane` (the brushes' ground),
- * `--brush-library-chosen` (the brush in use, and the chosen set's pill in Procreate's look), `--brush-library-ink`,
- * `--brush-library-quiet`, `--brush-library-line` (the hairline between the columns), `--brush-library-icon` and
- * `--brush-library-icon-ink` (the sets' icon tiles in the sidebar look), `--brush-library-disabled` (header commands
- * while brushes cannot be chosen), `--brush-library-height` (the columns' height), and in the sidebar look
- * `--brush-library-row-radius` and `--brush-library-icon-radius` (the corners of a set's or brush's row and of a set's
- * icon tile); `--brush-library-sample-radius` rounds a brush's stroke sample, square by default.
+ * `--brush-library-chosen` (the active brush ring and chosen set pill), `--brush-library-ink`, `--brush-library-quiet`,
+ * `--brush-library-line` (the hairline between the columns), `--brush-library-icon` and `--brush-library-icon-ink`
+ * (the sets' icon tiles and action buttons in the sidebar look), `--brush-library-disabled` (header commands while
+ * brushes cannot be chosen), `--brush-library-height` (the columns' height), and in the sidebar look
+ * `--brush-library-row-radius` and `--brush-library-icon-radius`.
  *
- * With `modified`, a brush changed since it was saved carries a quiet "Modified" after its name.
+ * With `modified`, a brush changed since it was saved carries a quiet "Modified" badge after its name.
  *
- * With `own`, the brush in use, when it is one of the user's own (not built-in), shows Rename and Delete on its row,
- * beside its sample, drawn on `--brush-library-icon` tiles in `--brush-library-icon-ink`. Rename turns the name into a
- * text field with the name selected, Cancel and Confirm beside it: Enter confirms, Escape ends the renaming only, a
- * blank name cannot be confirmed. Delete takes the brush away at once, the brush in use moving to the next one listed
- * (or the one before), and its row becomes a strip that offers Undo until the deletion is final, a bar running out
- * the time left. Without `own` no brush offers either, as in Procreate's look.
+ * With `onDeleteGroup`, imported root groups (`kind === 'group'`) show a two-tap Delete group control above their
+ * brushes so an entire imported pack can be removed in one action.
+ *
+ * With `own`, the brush in use, when it is one of the user's own (not built-in), shows Rename and Delete at the bottom
+ * right of its preview card. Rename turns the card's top bar into an inline text field with the name selected, Cancel
+ * and Confirm beside it: Enter confirms, Escape ends the renaming only, a blank name cannot be confirmed. Delete takes
+ * the brush away at once, the brush in use moving to the next one listed (or the one before), and its row becomes a
+ * strip that offers Undo until the deletion is final. Without `own` no brush offers either, as in Procreate's look.
  */
 export function BrushLibrary(props: {
   title: string;
@@ -60,6 +60,8 @@ export function BrushLibrary(props: {
   onImport?: () => void;
   onImportFile?: (file: File) => void;
   onExportFile?: (id: string) => void;
+  /** Removes every preset in an imported root group; omitted, imported groups cannot be deleted as a whole. */
+  onDeleteGroup?: (group: string) => void;
   /** Rows above the sets, such as the eraser's mode. */
   children?: JSX.Element;
   /** Rows under the columns, such as Mixer Brush commands. */
@@ -81,17 +83,27 @@ export function BrushLibrary(props: {
   };
 }) {
   let picker: HTMLInputElement | undefined;
-  const sets = () => brushSets(props.presets, props.recent);
+  const sets = createMemo(() => brushSets(props.presets, props.recent));
   const [chosen, setChosen] = createSignal(() => setOf(sets(), props.preset));
   /** The chosen set, or once it is gone, as after deleting its last brush, the set of the brush in use. */
-  const shown = () =>
-    sets().find((set) => set.id === chosen()) ?? sets().find((set) => set.id === setOf(sets(), props.preset));
+  const shown = createMemo(
+    () => sets().find((set) => set.id === chosen()) ?? sets().find((set) => set.id === setOf(sets(), props.preset))
+  );
   /** The brush whose name is being edited; choosing another brush ends the renaming. */
   const [renaming, setRenaming] = createSignal<string | undefined>(() => {
     void props.preset;
     return undefined;
   });
+  /** Whether the active imported root group is awaiting the second tap to confirm deletion; resets on set switch. */
+  const [confirmingDeleteGroup, setConfirmingDeleteGroup] = createSignal(() => {
+    void shown()?.id;
+    return false;
+  });
+  /** Explicit open/collapsed overrides for subgroup sections, keyed by `${setId}\0${sectionLabel}`. */
+  const [sectionOpen, setSectionOpen] = createSignal<ReadonlyMap<string, boolean>>(new Map());
   const deleting = (id: string) => props.own?.deleting.get(id);
+  const stayingCount = (presets: readonly BrushPreset[]) =>
+    presets.filter((preset) => deleting(preset.id) === undefined).length;
   /**
    * The brush to use instead of `id` once it is deleted: the next one in the shown set that stays, else the one before.
    */
@@ -102,6 +114,133 @@ export function BrushLibrary(props: {
   };
   /** The screen shown where the sets and the brushes are two screens. */
   const [view, setView] = createSignal<'list' | 'detail'>('list');
+
+  const sectionKey = (setId: string, label: string) => `${setId}\0${label}`;
+
+  const isSectionOpen = (set: BrushSet, section: BrushGroupSection) => {
+    if (section.label === '') {
+      return true;
+    }
+
+    const override = sectionOpen().get(sectionKey(set.id, section.label));
+    if (override !== undefined) {
+      return override;
+    }
+
+    const named = set.sections.filter((candidate) => candidate.label !== '');
+    if (named.length <= 1) {
+      return true;
+    }
+
+    const activeSection = named.find((candidate) => candidate.presets.some((preset) => preset.id === props.preset));
+    return section.label === (activeSection ?? named[0])?.label;
+  };
+
+  const toggleSection = (set: BrushSet, section: BrushGroupSection) => {
+    const key = sectionKey(set.id, section.label);
+    const next = !isSectionOpen(set, section);
+    setSectionOpen((previous) => {
+      const updated = new Map(previous);
+      updated.set(key, next);
+      return updated;
+    });
+  };
+
+  const renderPreset = (preset: () => BrushPreset) => {
+    const sample = () => (
+      <StrokePreview
+        settings={preset().settings}
+        resources={
+          props.resources
+            ? async () => {
+                const result = await props.resources!(preset());
+                if (result.isErr()) {
+                  throw result.error;
+                }
+                return result.value;
+              }
+            : undefined
+        }
+        height={68}
+      />
+    );
+    const selected = () => preset().id === props.preset;
+    const editable = () => !!props.own && !preset().builtIn && selected();
+
+    return (
+      <Show
+        when={deleting(preset().id) === undefined}
+        fallback={
+          <DeletedBrush
+            name={preset().name}
+            expires={deleting(preset().id)!}
+            onUndo={() => props.own?.undo(preset().id)}
+          />
+        }
+      >
+        <div class={styles.row} data-actions={editable() && renaming() !== preset().id ? '' : undefined}>
+          <Show
+            when={editable() && renaming() === preset().id}
+            fallback={
+              <button
+                class={styles.brush}
+                role="option"
+                aria-selected={selected() ? 'true' : 'false'}
+                disabled={props.disabled}
+                onClick={() => props.onChoose(preset().id)}
+              >
+                {sample()}
+                <span class={styles.brushHeader}>
+                  <span class={styles.brushName}>
+                    {preset().name}
+                    <Show when={props.modified?.(preset().id)}>
+                      <span class={styles.modified} title="Changed, not saved">
+                        Modified
+                      </span>
+                    </Show>
+                  </span>
+                </span>
+              </button>
+            }
+          >
+            <div class={styles.brush} role="option" aria-selected="true" aria-label={preset().name}>
+              {sample()}
+              <BrushName
+                name={preset().name}
+                onConfirm={(name) => {
+                  setRenaming(undefined);
+                  props.own?.rename(preset().id, name);
+                }}
+                onCancel={() => setRenaming(undefined)}
+              />
+            </div>
+          </Show>
+          <Show when={editable() && renaming() !== preset().id}>
+            <div class={styles.rowActions} role="group" aria-label={`${preset().name} actions`}>
+              <button
+                type="button"
+                aria-label="Rename brush"
+                title="Rename"
+                disabled={props.disabled}
+                onClick={() => setRenaming(preset().id)}
+              >
+                <SketchIcon name="rename" size={16} />
+              </button>
+              <button
+                type="button"
+                aria-label="Delete brush"
+                title="Delete"
+                disabled={props.disabled}
+                onClick={() => props.own?.remove(preset().id, successor(preset().id))}
+              >
+                <SketchIcon name="trash" size={16} />
+              </button>
+            </div>
+          </Show>
+        </div>
+      </Show>
+    );
+  };
 
   return (
     <>
@@ -190,12 +329,12 @@ export function BrushLibrary(props: {
             items={sets().map((set) => ({
               id: set.id,
               label: set.name,
-              icon: setIcons[set.id],
-              trailing: String(set.presets.filter((preset) => deleting(preset.id) === undefined).length)
+              icon: setIcons[set.kind],
+              trailing: String(stayingCount(set.presets))
             }))}
             selected={shown()?.id}
             onSelect={(id) => {
-              setChosen(id as BrushSet['id']);
+              setChosen(id);
               setView('detail');
             }}
           />
@@ -203,95 +342,91 @@ export function BrushLibrary(props: {
       >
         <div class={styles.brushPane}>
           <SettingsBack label="Sets" title={shown()?.name ?? ''} onBack={() => setView('list')} />
+          <Show when={props.onDeleteGroup && shown()?.kind === 'group' ? shown() : undefined}>
+            {(group) => (
+              <div class={styles.groupBar} role="group" aria-label={`${group().name} group actions`}>
+                <Show
+                  when={confirmingDeleteGroup()}
+                  fallback={
+                    <button
+                      type="button"
+                      class={styles.deleteGroupButton}
+                      aria-label={`Delete group ${group().name}`}
+                      disabled={props.disabled}
+                      onClick={() => setConfirmingDeleteGroup(true)}
+                    >
+                      <SketchIcon name="trash" size={14} />
+                      Delete group
+                    </button>
+                  }
+                >
+                  <span class={styles.deleteGroupPrompt}>
+                    Delete {group().name} ({stayingCount(group().presets)})?
+                  </span>
+                  <div class={styles.deleteGroupConfirmActions}>
+                    <button
+                      type="button"
+                      class={styles.groupCancelButton}
+                      disabled={props.disabled}
+                      onClick={() => setConfirmingDeleteGroup(false)}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      class={styles.groupConfirmButton}
+                      aria-label={`Confirm delete group ${group().name}`}
+                      disabled={props.disabled}
+                      onClick={() => {
+                        setConfirmingDeleteGroup(false);
+                        props.onDeleteGroup?.(group().name);
+                      }}
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </Show>
+              </div>
+            )}
+          </Show>
           <div class={styles.brushes} role="listbox" aria-label={`${shown()?.name ?? ''} brushes`}>
-            <For each={shown()?.presets ?? []} keyed={(preset) => preset.id}>
-              {(preset) => {
-                const sample = () => (
-                  <StrokePreview
-                    settings={preset().settings}
-                    resources={
-                      props.resources
-                        ? async () => {
-                            const result = await props.resources!(preset());
-                            if (result.isErr()) {
-                              throw result.error;
-                            }
-                            return result.value;
-                          }
-                        : undefined
-                    }
-                    height={30}
-                  />
-                );
-                const selected = () => preset().id === props.preset;
-                const editable = () => !!props.own && !preset().builtIn && selected();
+            <For each={shown()?.sections ?? []} keyed={(section) => `${shown()?.id ?? ''}\0${section.label}`}>
+              {(section) => {
+                const open = () => {
+                  const activeSet = shown();
+                  return activeSet ? isSectionOpen(activeSet, section()) : true;
+                };
 
                 return (
                   <Show
-                    when={deleting(preset().id) === undefined}
+                    when={section().label !== ''}
                     fallback={
-                      <DeletedBrush
-                        name={preset().name}
-                        expires={deleting(preset().id)!}
-                        onUndo={() => props.own?.undo(preset().id)}
-                      />
+                      <For each={section().presets} keyed={(preset) => preset.id}>
+                        {renderPreset}
+                      </For>
                     }
                   >
-                    <div class={styles.row} data-actions={editable() && renaming() !== preset().id ? '' : undefined}>
-                      <Show
-                        when={editable() && renaming() === preset().id}
-                        fallback={
-                          <button
-                            class={styles.brush}
-                            role="option"
-                            aria-selected={selected() ? 'true' : 'false'}
-                            disabled={props.disabled}
-                            onClick={() => props.onChoose(preset().id)}
-                          >
-                            <span class={styles.brushName}>
-                              {preset().name}
-                              <Show when={props.modified?.(preset().id)}>
-                                <span class={styles.modified} title="Changed, not saved">
-                                  Modified
-                                </span>
-                              </Show>
-                            </span>
-                            {sample()}
-                          </button>
-                        }
+                    <div class={styles.section}>
+                      <button
+                        type="button"
+                        class={styles.sectionHeader}
+                        aria-expanded={open() ? 'true' : 'false'}
+                        onClick={() => {
+                          const activeSet = shown();
+                          if (activeSet) {
+                            toggleSection(activeSet, section());
+                          }
+                        }}
                       >
-                        <div class={styles.brush} role="option" aria-selected="true" aria-label={preset().name}>
-                          <BrushName
-                            name={preset().name}
-                            onConfirm={(name) => {
-                              setRenaming(undefined);
-                              props.own?.rename(preset().id, name);
-                            }}
-                            onCancel={() => setRenaming(undefined)}
-                          />
-                          {sample()}
-                        </div>
-                      </Show>
-                      <Show when={editable() && renaming() !== preset().id}>
-                        <div class={styles.rowActions} role="group" aria-label={`${preset().name} actions`}>
-                          <button
-                            type="button"
-                            aria-label="Rename brush"
-                            title="Rename"
-                            disabled={props.disabled}
-                            onClick={() => setRenaming(preset().id)}
-                          >
-                            <SketchIcon name="rename" size={18} />
-                          </button>
-                          <button
-                            type="button"
-                            aria-label="Delete brush"
-                            title="Delete"
-                            disabled={props.disabled}
-                            onClick={() => props.own?.remove(preset().id, successor(preset().id))}
-                          >
-                            <SketchIcon name="trash" size={18} />
-                          </button>
+                        <SketchIcon name={open() ? 'down' : 'right'} size={14} />
+                        <span class={styles.sectionLabel}>{section().label}</span>
+                        <span class={styles.sectionCount}>{stayingCount(section().presets)}</span>
+                      </button>
+                      <Show when={open()}>
+                        <div class={styles.sectionList}>
+                          <For each={section().presets} keyed={(preset) => preset.id}>
+                            {renderPreset}
+                          </For>
                         </div>
                       </Show>
                     </div>
@@ -384,9 +519,9 @@ function DeletedBrush(props: { name: string; expires: number; onUndo: () => void
 }
 
 /** The sets' icons, on their tiles in the sidebar look. */
-const setIcons: Record<BrushSet['id'], SketchIconName> = {
+const setIcons: Record<BrushSet['kind'], SketchIconName> = {
   recent: 'localUndo',
   basic: 'brush',
-  imported: 'folder',
+  group: 'folder',
   mine: 'pencil'
 };

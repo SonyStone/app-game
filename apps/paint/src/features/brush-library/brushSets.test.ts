@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BrushPreset } from './brushPresets';
-import { brushSets, setOf } from './brushSets';
+import { brushSets, rootGroupId, setOf } from './brushSets';
 
 const preset = (id: string, extra: Partial<BrushPreset> = {}): BrushPreset => ({
   id,
@@ -14,17 +14,27 @@ describe('brushSets', () => {
   const presets = [
     preset('round', { builtIn: true }),
     preset('eraser', { builtIn: true }),
-    preset('ink', { source: 'abr:1' }),
+    preset('kyle-root', { source: 'abr:Megapack.abr#0', groupPath: ['Megapack'] }),
+    preset('kyle-pencil', { source: 'abr:Megapack.abr#1', groupPath: ['Megapack', 'Drawing Box'] }),
+    preset('kyle-ink', { source: 'abr:Megapack.abr#2', groupPath: ['Megapack', 'Inkers', 'Fine'] }),
+    preset('kyle-pencil-2', { source: 'abr:Megapack.abr#3', groupPath: ['Megapack', 'Drawing Box'] }),
     preset('mine')
   ];
 
-  it('groups recent, built-in, imported and own brushes', () => {
+  it('groups recent, built-in, root groups with nested subgroup sections, and own brushes', () => {
     const sets = brushSets(presets, ['mine', 'gone', 'round']);
-    expect(sets.map((set) => [set.id, set.presets.map(({ id }) => id)])).toEqual([
-      ['recent', ['mine', 'round']],
-      ['basic', ['round', 'eraser']],
-      ['imported', ['ink']],
-      ['mine', ['mine']]
+    expect(sets.map((set) => [set.id, set.kind, set.name, set.presets.map(({ id }) => id)])).toEqual([
+      ['recent', 'recent', 'Recent', ['mine', 'round']],
+      ['basic', 'basic', 'Basic', ['round', 'eraser']],
+      [rootGroupId('Megapack'), 'group', 'Megapack', ['kyle-root', 'kyle-pencil', 'kyle-ink', 'kyle-pencil-2']],
+      ['mine', 'mine', 'My brushes', ['mine']]
+    ]);
+
+    const megapack = sets.find((set) => set.id === rootGroupId('Megapack'))!;
+    expect(megapack.sections.map((section) => [section.label, section.presets.map(({ id }) => id)])).toEqual([
+      ['', ['kyle-root']],
+      ['Drawing Box', ['kyle-pencil', 'kyle-pencil-2']],
+      ['Inkers / Fine', ['kyle-ink']]
     ]);
   });
 
@@ -33,9 +43,9 @@ describe('brushSets', () => {
     expect(brushSets([], []).map((set) => set.id)).toEqual(['basic']);
   });
 
-  it('opens on the set holding the preset, not on Recent', () => {
-    const sets = brushSets(presets, ['ink']);
-    expect(setOf(sets, 'ink')).toBe('imported');
+  it('opens on the root group holding the preset, not on Recent', () => {
+    const sets = brushSets(presets, ['kyle-ink']);
+    expect(setOf(sets, 'kyle-ink')).toBe(rootGroupId('Megapack'));
     expect(setOf(sets, 'unknown')).toBe('basic');
   });
 });

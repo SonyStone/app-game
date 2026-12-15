@@ -128,6 +128,9 @@ export const actionParts = [
           }),
           onImportFile: f.command((file: File) => s.operators.dispatch('brush.importFile', { file }, { source: 'part' })),
           onExportFile: f.command((id: string) => s.operators.dispatch('brush.exportFile', { id }, { source: 'part' })),
+          onDeleteGroup: f.command((group: string) =>
+            s.operators.dispatch('brush.deleteGroup', { group }, { source: 'part' })
+          ),
           onChoose: f.command((id: string) => s.operators.dispatch('brush.usePreset', { id }, { source: 'part' }))
         };
       },

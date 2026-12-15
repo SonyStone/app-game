@@ -21,7 +21,7 @@ try {
   await page.keyboard.press('Escape');
   await page.locator('[data-part-kind="action:brushes"] button').first().click();
   await page.locator('input[accept=".paintbrush,.abr"]').setInputFiles(sampleAbr);
-  await expect(page.getByRole('listbox', { name: 'Imported brushes' })).toBeVisible({ timeout: 10000 });
+  await expect(page.getByRole('listbox', { name: 'Basic_3 brushes' })).toBeVisible({ timeout: 10000 });
   await expect(page.locator('[role="alert"]')).toHaveCount(0);
   assert.equal(await page.evaluate(() => typeof window.__paintDebug), 'undefined');
   assert.deepEqual(errors, []);

@@ -1,4 +1,4 @@
-import { loadBrushLibrary } from '@app-game/abr-brush/library';
+import { loadBrushLibrary, type BrushLibrary as AbrFileLibrary } from '@app-game/abr-brush/library';
 import type { BrushResource } from '@app-game/abr-paint/resources';
 import { initAbr } from '@app-game/abr-parser';
 import { errorMessage } from '@app-game/solid-gpu/errors';
@@ -20,9 +20,8 @@ export type ImportBrushResult = {
 /**
  * Imports a `.paintbrush` archive or Photoshop `.abr` file into `library` in one step.
  *
- * `.abr` parsing and conversion load lazily so cold startup stays free of ABR WASM. Throws when a file contains no
- * importable brushes or fails validation; partial `.abr` files commit every valid brush and return the skipped ones in
- * `rejected`.
+ * This module loads lazily so cold startup stays free of ABR WASM. Throws when a file contains no importable brushes
+ * or fails validation; partial `.abr` files commit every valid brush and return the skipped ones in `rejected`.
  */
 export async function importBrushFile(
   file: File,
@@ -42,18 +41,22 @@ export async function importBrushFile(
   return { imported: importedIds.length, importedIds, rejected };
 }
 
-/** Parses raw `.abr` bytes, converts every supported brush into a Paint document and adds the batch atomically. */
+/**
+ * Parses raw `.abr` bytes, converts every supported brush into a Paint document with its folder `groupPath`, and adds
+ * the batch atomically.
+ */
 export async function importAbrBytes(
   bytes: Uint8Array,
   fileName: string,
   library: Pick<BrushLibrary, 'presets' | 'addImported'>
 ): Promise<ImportBrushResult> {
   await initAbr();
-  const { brushes } = loadBrushLibrary(bytes);
+  const { brushes, hierarchy } = loadBrushLibrary(bytes);
   if (brushes.length === 0) {
     throw new Error(`No brushes found in “${fileName}”.`);
   }
 
+  const groupPaths = resolveAbrGroupPaths(fileName, brushes.length, hierarchy);
   const accepted: { preset: BrushPreset; resources: readonly BrushResource[] }[] = [];
   const rejected: string[] = [];
 
@@ -64,7 +67,8 @@ export async function importAbrBytes(
         preset: {
           ...converted.preset,
           id: crypto.randomUUID(),
-          source: `abr:${fileName}#${index}`
+          source: `abr:${fileName}#${index}`,
+          groupPath: groupPaths[index]
         },
         resources: converted.resources
       });
@@ -84,4 +88,44 @@ export async function importAbrBytes(
     .map((preset) => preset.id)
     .filter((id) => !before.has(id));
   return { imported: importedIds.length, importedIds, rejected };
+}
+
+/**
+ * Resolves the `[rootGroup, ...subgroups]` path for every brush in an `.abr` file from its parsed `hierarchy`.
+ *
+ * The file name (without `.abr`) is always the root group, and every nested `group` in `hierarchy` becomes a subgroup
+ * under it in exact file order. Brushes outside any folder, or in flat `.abr` files without `hierarchy`, receive
+ * `[rootGroup]`.
+ */
+export function resolveAbrGroupPaths(
+  fileName: string,
+  brushCount: number,
+  hierarchy: AbrFileLibrary['hierarchy']
+): readonly (readonly string[])[] {
+  const root = rootGroupName(fileName);
+  const paths: (readonly string[])[] = [];
+  const stack: string[] = [];
+
+  for (const item of hierarchy) {
+    if (item.kind === 'group') {
+      const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim() : 'Group';
+      stack.push(name);
+    } else if (item.kind === 'groupEnd') {
+      stack.pop();
+    } else if (item.kind === 'preset' && paths.length < brushCount) {
+      paths.push([root, ...stack]);
+    }
+  }
+
+  while (paths.length < brushCount) {
+    paths.push([root]);
+  }
+
+  return paths;
+}
+
+/** Strips a trailing `.abr` extension to form the root group label for an imported brush pack. */
+function rootGroupName(fileName: string) {
+  const stripped = fileName.replace(/\.abr$/i, '').trim();
+  return stripped || 'Brushes';
 }
