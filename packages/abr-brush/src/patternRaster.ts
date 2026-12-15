@@ -1,10 +1,10 @@
 import { planPatternSampling, rasterizePattern, selectPatternLevel } from './patternSampling';
 import type { createPatternPyramid } from './patternPyramid';
 
-/** Rasterizes a document rectangle from Photoshop's four prepared pattern levels.
+/** Rasterizes a document rectangle from the format's four prepared pattern levels.
  * Scale is relative to level zero; tone and inversion follow this byte operation.
  * The returned pixels belong to the caller. Coordinates and origin are document
- * pixels, not normalized UVs or pixel centers. Nonpositive scales use Photoshop's
+ * pixels, not normalized UVs or pixel centers. Nonpositive scales use the format's
  * wrapper fallback of 0.01; nonfinite scales are rejected by the level selector.
  */
 export function rasterizePatternRegion(

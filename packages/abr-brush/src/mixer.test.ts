@@ -1,5 +1,6 @@
+import { d, tgpu } from 'typegpu';
 import { expect, it } from 'vitest';
-import { mixerDose } from './mixer';
+import { mixerDose, mixerPaint } from './mixer';
 
 it('doses a dab at adaptive spacing like the dabs it replaces', () => {
   // Ten dabs a fiftieth of a diameter apart, against one dab standing in for them a fifth of a diameter on.
@@ -28,4 +29,31 @@ it('shares travel between replaced dabs but counts scatter whole', () => {
 it('keeps its dose without adaptive spacing', () => {
   expect(mixerDose(0.5, 0.8, 0.3)).toEqual({ exchange: 0.3, available: 1, remaining: 0.5 - 0.8 * 0.3 * 0.05 });
   expect(mixerDose(0.001, 1, 2).available).toBeCloseTo(0.02, 10);
+});
+
+it('shifts wet mixer output to canvas pickup when the reservoir is empty, even at mix 0', () => {
+  const reservoir = d.vec4f(0.8, 0.2, 0.1, 1);
+  const pickup = d.vec4f(0.1, 0.4, 0.9, 0.8);
+
+  // Clean wet blender (e.g. Thumb Smudge 2: wet=1, mix=0, available=0) must paint canvas pickup, not zero.
+  const cleanWet = mixerPaint(d.vec4f(0, 0, 0, 0), pickup, 1, 0, 0);
+  expect([cleanWet.x, cleanWet.y, cleanWet.z, cleanWet.w]).toEqual([pickup.x, pickup.y, pickup.z, pickup.w]);
+
+  // Loaded wet brush preserves exact Mix ratio between reservoir and pickup.
+  const loadedWet = mixerPaint(reservoir, pickup, 1, 0.25, 1);
+  expect(loadedWet.x).toBeCloseTo(reservoir.x * 0.75 + pickup.x * 0.25, 6);
+  expect(loadedWet.w).toBeCloseTo(reservoir.w * 0.75 + pickup.w * 0.25, 6);
+
+  // Dry brush (wet=0) never uses canvas pickup and stops painting when depleted.
+  const dryEmpty = mixerPaint(reservoir, pickup, 0, 1, 0);
+  expect([dryEmpty.x, dryEmpty.y, dryEmpty.z, dryEmpty.w]).toEqual([0, 0, 0, 0]);
+  const dryLoaded = mixerPaint(reservoir, pickup, 0, 1, 1);
+  expect([dryLoaded.x, dryLoaded.y, dryLoaded.z, dryLoaded.w]).toEqual([reservoir.x, reservoir.y, reservoir.z, reservoir.w]);
+
+  // Compiles cleanly to WGSL through TypeGPU.
+  const shader = tgpu.fn([d.vec4f, d.vec4f, d.f32, d.f32, d.f32], d.vec4f)((r, p, w, m, a) => {
+    'use gpu';
+    return mixerPaint(r, p, w, m, a);
+  });
+  expect(tgpu.resolve([shader])).toContain('select(');
 });

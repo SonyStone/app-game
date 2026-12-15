@@ -312,7 +312,7 @@ it('keeps nested texture and dual-brush edits made while an upload is held', asy
   const asset: BrushAsset = {
     id: 'computed',
     name: 'Computed',
-    source: { format: 'photoshop-abr/v1', bytes: new Uint8Array() },
+    source: { format: 'abr-codec/v1', bytes: new Uint8Array() },
     resources: [pattern],
     preset: {
       kind: 'brush',

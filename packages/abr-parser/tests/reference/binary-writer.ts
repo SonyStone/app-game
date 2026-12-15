@@ -1,5 +1,5 @@
 /**
- * Binary Writer - Big-endian writer for Photoshop file formats
+ * Binary Writer - Big-endian writer for PSD/ABR file formats
  */
 
 export class BinaryWriter {
@@ -138,7 +138,7 @@ export class BinaryWriter {
   }
 
   /**
-   * Write a Photoshop TEXT value (Unicode string with null terminator)
+   * Write a PSD/ABR TEXT value (Unicode string with null terminator)
    * TEXT values include the null terminator in their length count
    */
   writeTextValue(str: string): void {
@@ -150,8 +150,8 @@ export class BinaryWriter {
   }
 
   /**
-   * Write a Photoshop descriptor class name (Unicode string)
-   * For empty class names, Photoshop uses length=1 with a single null char (0x0000)
+   * Write a PSD/ABR descriptor class name (Unicode string)
+   * For empty class names, PSD/ABR uses length=1 with a single null char (0x0000)
    */
   writeClassName(str: string): void {
     if (str.length === 0) {
@@ -164,7 +164,7 @@ export class BinaryWriter {
   }
 
   /**
-   * Write a Photoshop-style ID (4-byte or length-prefixed)
+   * Write a PSD/ABR-style ID (4-byte or length-prefixed)
    */
   writeId(id: string): void {
     if (id.length === 4) {

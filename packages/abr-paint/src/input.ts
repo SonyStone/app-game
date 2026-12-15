@@ -25,7 +25,7 @@ export type Dab = { x: number; y: number } & {
     /** The adaptive step that follows this stamp, in document pixels; set together with `spacingRatio`. */
     spacingStep?: number;
     /** Double-precision raster geometry in document coordinates.
-     * Secondary preset source-rectangle preparation is not yet Photoshop-verified.
+     * Secondary preset source-rectangle preparation is not yet PSD/ABR-verified.
      */
     sampledTip?: ReturnType<typeof sampledTipTransform>;
     /** Per-stamp Mixer Brush dynamics, independent of flow and opacity. */

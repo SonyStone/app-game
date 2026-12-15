@@ -34,7 +34,7 @@ export function documentFromSnapshot(state: Snapshot, bytes: Uint8Array): AbrDoc
     hierarchy,
     resources: state.resources.map(resourceFromWire),
     extensions,
-    source: { format: 'photoshop-abr/v1', bytes }
+    source: { format: 'abr-codec/v1', bytes }
   };
 }
 /** Stable positional addresses preserve order and distinguish duplicate preset IDs. */

@@ -82,7 +82,7 @@ export function createAbrPipelines(root: TgpuRoot) {
       fragment: maskSourceFragment,
       targets: { format: 'rgba8unorm' }
     }),
-    /** Current secondary tips are affine; Photoshop accumulates their byte coverage. */
+    /** Current secondary tips are affine; PSD/ABR accumulates their byte coverage. */
     secondary: root.createRenderPipeline({
       attribs: abrStampLayout.attrib,
       vertex,
@@ -344,7 +344,7 @@ const tracedVertex = tgpu.vertexFn({
   };
 });
 
-/** The traced quad carries Photoshop's one-pixel margin around the tip; outside the tip it deposits nothing. */
+/** The traced quad carries the format's one-pixel margin around the tip; outside the tip it deposits nothing. */
 const tracedFragment = tgpu.fragmentFn({
   in: { position: d.builtin.position, uv: d.vec2f, dynamics: d.vec4f, color: d.vec4f },
   out: { paint: d.vec4f, mask: d.vec4f }
@@ -461,7 +461,7 @@ function stampEffects(source: number, position: d.v4f, dynamics: d.v4f): number 
   'use gpu';
   const p = stampLayout.$.params;
   let coverage = source;
-  // Photoshop applies Noise to the rasterized tip, before texture.
+  // PSD/ABR applies Noise to the rasterized tip, before texture.
   if (p.flags[flagsLane.noise]! > 0) {
     const random = grain(position.x + p.origin[originLane.x]!, position.y + p.origin[originLane.y]!, dynamics.w);
     coverage = brushNoise(coverage, random);
@@ -526,7 +526,7 @@ function compositeUnlocked(position: d.v4f, paint: d.v4f, mask: d.v4f): d.v4f {
   const linear = p.origin[originLane.linearMixing]! > 0;
   const dualEnabled = p.flags[flagsLane.dual]! > 0;
   let alpha = d.f32(paint.a);
-  // Photoshop caps each dab's accumulation by its transfer opacity, so a stroke of equal dabs ends at the cap times
+  // PSD/ABR caps each dab's accumulation by its transfer opacity, so a stroke of equal dabs ends at the cap times
   // its accumulated coverage, before stroke-wide texture and Dual Brush. Approximate masks keep the largest cap.
   if (p.maskAccumulation === maskAccumulation.approximate) {
     alpha *= mask.a;
@@ -544,7 +544,7 @@ function compositeUnlocked(position: d.v4f, paint: d.v4f, mask: d.v4f): d.v4f {
   if (p.tone[toneLane.pencil]! > 0) {
     alpha = pencilCoverage(alpha);
   }
-  // Photoshop maps the completed mask through its Wet Edges table before stroke opacity, except for Dissolve.
+  // PSD/ABR maps the completed mask through its Wet Edges table before stroke opacity, except for Dissolve.
   if (p.extra[extraLane.wetEdges]! > 0 && blendMode !== dissolveMode) {
     alpha = wetEdgesCoverage(alpha);
   }

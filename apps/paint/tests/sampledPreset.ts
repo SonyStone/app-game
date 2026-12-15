@@ -12,6 +12,6 @@ export function sampledPreset() {
     preset: { kind: 'brush', sourceId: 'ink', tip: { kind: 'sampled' } },
     tipImage: { width: 1, height: 1, depth: 8, sourceDepth: 8, data: Uint8Array.of(255) },
     resources: [],
-    source: { format: 'photoshop-abr/v1', bytes: new Uint8Array() }
+    source: { format: 'abr-codec/v1', bytes: new Uint8Array() }
   });
 }

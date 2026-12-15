@@ -4,7 +4,7 @@ import type { createCanvasPickup } from './canvasPickup';
 
 /** Full-resolution one-pixel retouch filter. Leased outputs let adjacent tiles finish reading
  * their original halos before any result is applied. Strength/blend/brush coverage are applied
- * by the ABR compositor, independently of this kernel. Native Photoshop kernel parity is unverified.
+ * by the ABR compositor, independently of this kernel. Native PSD/ABR kernel parity is unverified.
  */
 export function createCanvasFilter(root: TgpuRoot) {
   const settings = root.createBuffer(d.vec4u).$usage('uniform');

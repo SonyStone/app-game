@@ -22,6 +22,5 @@ Paint registers the engine and preset processor through its JSX composition. Its
 
 Run the Paint and ABR Viewer tests and typechecks from the workspace. These cover application behavior, resource lifetime, batching, and deterministic replay. `scripts/auditExamples.ts` checks bundled presets against the settings schema.
 
-Complete Photoshop equivalence has not been established. Physical tips, Mixer Brush, and several filter behaviors remain approximations. Browser input support also limits pen axes.
+Complete PSD/ABR equivalence has not been established. Physical tips, Mixer Brush, and several filter behaviors remain approximations. Browser input support also limits pen axes.
 
-Photoshop captures, executable analysis, comparison suites, and the detailed compatibility record live in the private research repository `photoshop-analysis` (`integration/README.md`). The product has no runtime, build, or test dependency on that repository.

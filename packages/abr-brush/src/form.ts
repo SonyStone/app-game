@@ -35,7 +35,7 @@ export const brushFormSchema = z.object({
 /** Validated settings snapshot, also sent to the preview worker. */
 export type BrushFormValues = z.infer<typeof brushFormSchema>;
 
-/** Reads Photoshop descriptor fields without treating valid zero values as missing.
+/** Reads PSD/ABR descriptor fields without treating valid zero values as missing.
  * Pass the selected CMYK converter for profile-dependent saved colors.
  */
 export function brushToFormValues<T extends Pick<BrushWithPreview, 'preset' | 'name'>>(
@@ -88,7 +88,7 @@ export function formValuesToBrush(
   let settings: Record<string, unknown> = { ...brush.preset };
   const write = (path: string, value: unknown) => {
     settings = writePath(settings, path.split('.'), value);
-    // Tool presets also carry copies of brush dynamics. Photoshop must not restore
+    // Tool presets also carry copies of brush dynamics. PSD/ABR must not restore
     // stale copies after the user edits the corresponding Brush Settings control.
     const root = path.split('.')[0]!;
     if (

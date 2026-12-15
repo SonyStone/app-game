@@ -151,7 +151,7 @@ function createHost(toolOptions?: { kind: string } & Record<string, unknown>, pi
       tip: { kind: 'computed', diameter: pixels(16), spacing: percent(25), hardness: percent(100) }
     },
     resources: [],
-    source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+    source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
   });
   const cache = createBrushResources();
   preset.resources.forEach((resource) => cache.put(resource));

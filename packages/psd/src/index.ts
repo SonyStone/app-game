@@ -1,4 +1,4 @@
-// Layered Photoshop documents, read and written by the Rust/WASM codec built in photoshop-analysis/psd-wasm.
+// Layered PSD/ABR documents, read and written by the Rust/WASM codec built in psd-wasm.
 import type { PsdDocument } from './psd';
 
 export * from './editor';
@@ -16,10 +16,10 @@ export async function readPsd(bytes: ArrayBuffer | Uint8Array): Promise<PsdDocum
 }
 
 /**
- * Writes an 8-bit RGB document of `document.layers`, PackBits-compressed as Photoshop saves them, with `composite`,
+ * Writes an 8-bit RGB document of `document.layers`, PackBits-compressed as PSD/ABR saves them, with `composite`,
  * the straight RGBA flattened canvas shown by programs that read no layers. Canvases over 30000 pixels on a side
  * become PSB. Names are stored as Unicode and as Mac Roman. Throws when the canvas exceeds 300000 pixels on a side
- * or a pixel buffer does not match its size. Context selects complete Photoshop 26 first-save creation, with
+ * or a pixel buffer does not match its size. Context selects complete the reference format first-save creation, with
  * caller-owned identity, clocks, profile and layer metadata. Two-argument output uses the codec's identity-only
  * legacy mode, now with stable layer IDs beginning at 2 and the largest allocated ID in resource 1044.
  * Imported originals must use preservation/editor saves. Invalid operands throw PsdWriteError without mutation.
@@ -84,7 +84,7 @@ export type PsdMetadataQueries = ReturnType<Codec['readPsdMetadataQueries']>;
  * Browsers fetch the adjacent `.wasm` asset, Node reads it from disk. `input` overrides the module source.
  */
 export function loadPsd(input?: WasmInput): Promise<Codec> {
-  pending ??= import('../wasm/photoshop_psd_wasm.js')
+  pending ??= import('../wasm/psd_codec_wasm.js')
     .then(async (codec) => {
       await codec.default({ module_or_path: input ?? (await nodeModuleBytes()) });
       return codec;
@@ -97,7 +97,7 @@ export function loadPsd(input?: WasmInput): Promise<Codec> {
 }
 
 /** The generated bindings. */
-type Codec = typeof import('../wasm/photoshop_psd_wasm.js');
+type Codec = typeof import('../wasm/psd_codec_wasm.js');
 
 /** What the bindings accept as the WebAssembly module: a URL, a response, bytes or a compiled module. */
 type WasmInput = NonNullable<Parameters<Codec['default']>[0]>;
@@ -112,7 +112,7 @@ async function nodeModuleBytes(): Promise<Uint8Array | undefined> {
   }
 
   // Computed specifiers keep bundlers from emitting the asset twice or resolving a Node module for the browser.
-  const path = '../wasm/photoshop_psd_wasm_bg.wasm';
+  const path = '../wasm/psd_codec_wasm_bg.wasm';
   const fs = 'node:fs/promises';
   const { readFile } = (await import(/* @vite-ignore */ fs)) as { readFile: (url: URL) => Promise<Uint8Array> };
   return readFile(new URL(path, import.meta.url));

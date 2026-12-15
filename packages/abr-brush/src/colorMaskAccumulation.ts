@@ -3,7 +3,7 @@ import { maskRoundingOffset, scalePaintbrushMaskByte, type MaskRegion } from './
 import type { createMaskRoundingTable } from './maskRounding';
 
 /**
- * Photoshop's antialiased Paintbrush Color Dynamics mask and RGB stages for 8-bit documents.
+ * the format's antialiased Paintbrush Color Dynamics mask and RGB stages for 8-bit documents.
  * Color channels contain straight byte values, not premultiplied color. Source, ratio, alpha
  * and color planes must not overlap. Flow/dynamic opacity exclude final tool opacity.
  * Explicit address keys select the executable's allocation-dependent rounding phases.

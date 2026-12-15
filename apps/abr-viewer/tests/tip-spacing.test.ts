@@ -45,7 +45,7 @@ function settings(kind: 'sampledBrush' | 'computedBrush'): PreviewInput & { size
       tip: { kind: 'computed', diameter: pixels(64), spacing: percent(25) }
     },
     resources: [],
-    source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+    source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
   });
   Object.assign(values, {
     tipKind: kind,

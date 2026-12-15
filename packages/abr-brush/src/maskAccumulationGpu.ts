@@ -3,7 +3,7 @@ import { type accumulatePaintbrushMask, maskRoundingOffset, scalePaintbrushMaskB
 
 /**
  * Uniforms for one rectangle. Each u32 stores either one mask byte or a packed RGBA8 pixel.
- * Address keys describe Photoshop's source/destination allocations, independently of GPU storage offsets.
+ * Address keys describe the format's source/destination allocations, independently of GPU storage offsets.
  */
 export const MaskAccumulationParams = d.struct({
   sourceOffset: d.u32,
@@ -39,7 +39,7 @@ export const maskAccumulationLayout = tgpu.bindGroupLayout({
 });
 
 /**
- * Photoshop's no-Color-Dynamics accumulation on the GPU. Dispatch exactly one workgroup.
+ * the format's no-Color-Dynamics accumulation on the GPU. Dispatch exactly one workgroup.
  * Each invocation owns one row. A shared count pass preserves sparse-mask rounding order
  * across rows without GPU readback or atomic pixel blending. Maximum height is 256.
  */
@@ -190,7 +190,7 @@ export const maskBatchLayout = tgpu.bindGroupLayout({
 
 /**
  * Stage 1 of a chunk, one invocation per record row: stores beside each coverage byte the number of non-zero bytes
- * before it in its row (bits 8 and up), and the row's total in `rowInfo`. Photoshop's rounding cursors advance once
+ * before it in its row (bits 8 and up), and the row's total in `rowInfo`. the format's rounding cursors advance once
  * per non-zero source pixel, so later stages need these counts. Dispatch ceil(maxHeight / 64) by the record count.
  */
 const maskRowCountKernel = tgpu.computeFn({ workgroupSize: [64], in: { id: d.builtin.globalInvocationId } })(({ id }) => {

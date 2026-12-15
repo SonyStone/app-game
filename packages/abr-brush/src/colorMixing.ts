@@ -1,6 +1,6 @@
 import { d, std, tgpu } from 'typegpu';
 
-/** Working-space choice; independent of Photoshop's saved paint mode and ABR descriptors. */
+/** Working-space choice; independent of the format's saved paint mode and ABR descriptors. */
 export type ColorMixing = 'linear' | 'classic';
 
 /** Source-over in linear light; input/output remain premultiplied sRGB RGBA8-compatible values. */

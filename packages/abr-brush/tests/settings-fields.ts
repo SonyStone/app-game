@@ -138,7 +138,7 @@ export const settingGroups = {
     purity: number('Purity', 'purity', -100, 100, 0, '#Prc')
   },
   transfer: {
-    // Photoshop's prVr is flow; opVr is opacity. Keep both read and write paths
+    // the format's prVr is flow; opVr is opacity. Keep both read and write paths
     // aligned with the wire format, not inferred from a preset's appearance.
     opacityJitter: percent('Opacity Jitter', 'opVr.jitter'),
     opacityControl: control('Opacity Control', 'opVr.bVTy', 'size'),
@@ -176,7 +176,7 @@ export const settingGroups = {
   }
 };
 
-/** Feature switches use Photoshop's wire names, including nested Dual Brush and tool smoothing. */
+/** Feature switches use the format's wire names, including nested Dual Brush and tool smoothing. */
 export const featureFields = {
   useShapeDynamics: checkbox('Shape Dynamics', 'useTipDynamics'),
   useScattering: checkbox('Scattering', 'useScatter'),

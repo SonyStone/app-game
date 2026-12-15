@@ -74,7 +74,7 @@ export async function verifyMainThread(report: (message: string) => void) {
         tip: { kind: 'computed', diameter: pixels(32), spacing: percent(12.5), hardness: percent(100) }
       },
       resources: [],
-      source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+      source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
     });
     for (const resource of preset.resources) {
       const uploaded = await command(
@@ -144,7 +144,7 @@ export async function verifyMainThread(report: (message: string) => void) {
           tip: { kind: 'computed', diameter: pixels(64), spacing: percent(25), hardness: percent(100) }
         },
         resources: [],
-        source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+        source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
       });
       for (const resource of preset.resources) {
         const response = await command(
@@ -196,7 +196,7 @@ export async function verifyMainThread(report: (message: string) => void) {
         tip: { kind: 'computed', diameter: pixels(16), spacing: percent(10), hardness: percent(0) }
       },
       resources: [],
-      source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+      source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
     });
     for (const resource of preset.resources) {
       const response = await command(
@@ -241,7 +241,7 @@ export async function verifyMainThread(report: (message: string) => void) {
         tip: { kind: 'computed', diameter: pixels(16), spacing: percent(10), hardness: percent(0) }
       },
       resources: [],
-      source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+      source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
     });
     for (const resource of eraser.resources) {
       const response = await command(
@@ -356,7 +356,7 @@ export async function verifyMainThread(report: (message: string) => void) {
         tip: { kind: 'computed', diameter: pixels(16), spacing: percent(10), hardness: percent(100) }
       },
       resources: [],
-      source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+      source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
     });
     for (const resource of preset.resources) {
       const response = await command(
@@ -416,7 +416,7 @@ export async function verifyMainThread(report: (message: string) => void) {
         tip: { kind: 'computed', diameter: pixels(16), spacing: percent(10), hardness: percent(100) }
       },
       resources: [],
-      source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+      source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
     });
     for (const resource of preset.resources) {
       const response = await command(
@@ -467,7 +467,7 @@ export async function verifyMainThread(report: (message: string) => void) {
         tip: { kind: 'computed', diameter: pixels(16), spacing: percent(10), hardness: percent(100) }
       },
       resources: [],
-      source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+      source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
     });
     for (const resource of preset.resources) {
       const response = await command(
@@ -536,7 +536,7 @@ export async function verifyMainThread(report: (message: string) => void) {
         tip: { kind: 'computed', diameter: pixels(4), spacing: percent(10), hardness: percent(100) }
       },
       resources: [],
-      source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+      source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
     });
     for (const resource of preset.resources) {
       const response = await command(
@@ -601,7 +601,7 @@ export async function verifyMainThread(report: (message: string) => void) {
         tip: { kind: 'computed', diameter: pixels(32), spacing: percent(10), hardness: percent(100) }
       },
       resources: [],
-      source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+      source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
     });
     for (const resource of preset.resources) {
       const result = await command(

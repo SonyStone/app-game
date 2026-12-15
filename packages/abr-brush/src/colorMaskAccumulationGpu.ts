@@ -4,7 +4,7 @@ import { divideMaskBytes } from './effects';
 import { scalePaintbrushMaskByte } from './maskAccumulation';
 import { MaskChunkRange } from './maskAccumulationGpu';
 
-/** One clipped rectangle; color and rounding offsets refer to straight RGB byte planes in Photoshop. */
+/** One clipped rectangle; color and rounding offsets refer to straight RGB byte planes in PSD/ABR. */
 export const ColorMaskParams = d.struct({
   sourceOffset: d.u32, sourceStride: d.u32,
   destinationOffset: d.u32, destinationStride: d.u32,

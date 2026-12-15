@@ -1,6 +1,6 @@
 /**
- * Photoshop Descriptor Serializer
- * Serializes brush settings to Photoshop's binary descriptor format
+ * PSD/ABR Descriptor Serializer
+ * Serializes brush settings to the format's binary descriptor format
  */
 
 import { BinaryWriter } from './binary-writer';
@@ -18,7 +18,7 @@ export class DescriptorSerializer {
    */
   serializeDescriptor(desc: Record<string, DescriptorValue>, className: string = '', classId: string = 'null'): void {
     // Write Unicode class name string (length + UTF-16 chars)
-    // For empty class names, Photoshop uses length=1 with a null char
+    // For empty class names, PSD/ABR uses length=1 with a null char
     this.writer.writeClassName(className);
 
     // Write class ID (length-prefixed or 4-byte key)
@@ -71,7 +71,7 @@ export class DescriptorSerializer {
       case 'GlbO':
       case 'Objc':
         // Nested object - write class name and class ID, then items
-        // For empty class names, Photoshop uses length=1 with a null char
+        // For empty class names, PSD/ABR uses length=1 with a null char
         const className = value.className || '';
         this.writer.writeClassName(className);
         this.writer.writeId(value.classId);

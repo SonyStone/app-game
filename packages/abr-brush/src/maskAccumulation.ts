@@ -2,16 +2,16 @@ import { d } from 'typegpu';
 import type { createMaskRoundingTable } from './maskRounding';
 
 /**
- * Updates a destination rectangle using Photoshop's antialiased Paintbrush mask path
+ * Updates a destination rectangle using the format's antialiased Paintbrush mask path
  * without Color Dynamics. Source and destination must not overlap. Values are normalized
  * float32 flow/dynamic opacity, excluding global opacity. Address keys are explicit because
- * Photoshop includes pointer bits in rounding; browser allocation keys are not yet mapped.
+ * PSD/ABR includes pointer bits in rounding; browser allocation keys are not yet mapped.
  * The source stride is retained for the scaled scratch plane's address alignment.
  */
 export function accumulatePaintbrushMask(input: {
   source: MaskRegion;
   destination: MaskRegion;
-  /** Address of the first scaled source pixel in Photoshop's scratch plane. */
+  /** Address of the first scaled source pixel in the format's scratch plane. */
   scaledSourceAddress: number;
   /** Coordinates relative to the original source cache, before cropping to this rectangle. */
   row: number;
@@ -68,11 +68,11 @@ export type MaskRegion = {
   bytes: Uint8Array;
   offset: number;
   stride: number;
-  /** Low 32 address bits used by Photoshop's rounding hash and source alignment. */
+  /** Low 32 address bits used by the format's rounding hash and source alignment. */
   address: number;
 };
 
-/** Photoshop's address/rectangle rounding hash, with unsigned 32-bit overflow at each step. */
+/** the format's address/rectangle rounding hash, with unsigned 32-bit overflow at each step. */
 export function maskRoundingOffset(address: number, row: number, column: number, period: number): number {
   const step = (value: number) => ((Math.imul(value, 0x41c64e6d) + 0x3039) >>> 0) >>> 3;
   return step(address ^ step(row ^ step(column))) % period;
@@ -84,10 +84,10 @@ function strengthByte(value: number): number {
 }
 
 /**
- * Photoshop's 8-bit, antialiased Paintbrush accumulation without color dynamics.
+ * the format's 8-bit, antialiased Paintbrush accumulation without color dynamics.
  * Inputs and output are bytes. Opacity is the per-dab dynamic factor, excluding
  * global tool opacity. Existing coverage above that factor remains untouched.
- * Noise bytes belong to Photoshop's rounding table, not brush grain or jitter.
+ * Noise bytes belong to the format's rounding table, not brush grain or jitter.
  * This byte-only convenience function assumes exact byte-normalized controls. Use
  * accumulatePaintbrushMask for float dispatch, rectangle alignment and table consumption.
  */
@@ -112,7 +112,7 @@ export function accumulatePaintbrushMaskByte(
   return destination + scalePaintbrushMaskByte(coverage, opacity - destination, accumulationNoise);
 }
 
-/** Dithered byte multiplication from Photoshop's mask scaling/accumulation kernels. */
+/** Dithered byte multiplication from the format's mask scaling/accumulation kernels. */
 export function scalePaintbrushMaskByte(source: number, strength: number, noise: number): number {
   'use gpu';
   const product = d.u32(source) * d.u32(strength) * 257;

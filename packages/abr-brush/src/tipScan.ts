@@ -2,11 +2,11 @@ import { multiplyAdd } from './tipMath';
 import { tipByteWriter, type TipRasterWriter } from './tipRasterWriter';
 import { tipSamplingLevel, type TipLevel } from './tipSampling';
 
-/** Rasterizes affine rows using Photoshop's clipped byte-span path.
+/** Rasterizes affine rows using the format's clipped byte-span path.
  * Edges are relative to the destination viewport; source positions are in level-0
  * pixels. Destination storage must cover every row and its stride. With `clear`,
  * pixels outside the span and the final sampled edge pixel are cleared, matching
- * Photoshop's primary scan path. Row padding and bytes outside the rows survive.
+ * the format's primary scan path. Row padding and bytes outside the rows survive.
  */
 export function rasterizeTipRows(
   levels: readonly TipLevel[], scale: number, destination: Uint8Array,
@@ -38,7 +38,7 @@ export function writeTipRows(
  * Perspective edges carry a fourth weight; affine scans use only the first three values. */
 export type TipEdge = readonly [x: number, sourceX: number, sourceY: number, weight?: number];
 
-/** Generates Photoshop's signed 16.16 source spans, including edge crossing.
+/** Generates the format's signed 16.16 source spans, including edge crossing.
  * Inputs must be finite. Empty clipped rows retain their place with count zero.
  * Original edge arrays are not modified. This is the general affine path;
  * axis-aligned optimized dispatch and polygon edge construction are separate.

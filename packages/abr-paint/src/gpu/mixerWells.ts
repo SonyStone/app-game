@@ -9,7 +9,7 @@ import type { RendererToolState } from './toolState';
 /** Device-owned reservoir and pickup wells. Current paint survives strokes until load/clean or preset replacement.
  * Cancellation restores both wells and remaining paint. A step's consumers must be submitted, or encoded in the
  * step's own batch, before the next step.
- * Exchange/depletion rates are a brush-diameter-based approximation, not a measured Photoshop solvent model.
+ * Exchange/depletion rates are a brush-diameter-based approximation, not a measured PSD/ABR solvent model.
  */
 export function createMixerWells(root: TgpuRoot) {
   const pair = () => [texture(root), texture(root)] as const;
@@ -174,17 +174,29 @@ export function createMixerWells(root: TgpuRoot) {
       settings = loadSettings(next);
       fill();
     },
-    /** New preset/color loads fresh reservoir paint. Existing settings retain depleted paint across gestures. */
+    /**
+     * New preset/color loads fresh reservoir paint, unless the preset is a clean blender (`autoClean && !autoFill`),
+     * which always starts with an empty reservoir so stroke 1 does not deposit foreground paint. Existing presets with
+     * `autoFill: false` retain depleted paint across gestures.
+     */
     begin(nextKey: string, nextColor: string, next: NonNullable<typeof settings>) {
       if (active) throw new Error('Finish or cancel the Mixer Brush stroke first.');
       settings = loadSettings(next);
+      const cleanBlender = settings.autoClean && !settings.autoFill;
       if (key !== nextKey) {
         clear(pickups[front]!);
         color = nextColor;
-        foreground();
+        if (cleanBlender) {
+          clear(reservoirs[front]!);
+          remaining = 0;
+        } else {
+          foreground();
+        }
       } else if (color !== nextColor) {
         color = nextColor;
-        foreground();
+        if (!cleanBlender) {
+          foreground();
+        }
       }
       key = nextKey;
       savedRemaining = remaining;

@@ -47,7 +47,7 @@ afterEach(() => {
 const photoshopAsset: BrushAsset = {
   id: 'computed',
   name: 'Computed',
-  source: { format: 'photoshop-abr/v1', bytes: new Uint8Array() },
+  source: { format: 'abr-codec/v1', bytes: new Uint8Array() },
   resources: [],
   preset: { kind: 'brush', sourceId: 'one', tip: { kind: 'computed', diameter: pixels(30) } }
 };

@@ -78,7 +78,7 @@ export const TextureKeys = {
   textureBrightness: 'brightness',
   textureContrast: 'contrast',
   textureDepth: 'depth',
-  /** Photoshop's string-ID alias is textClickPoint, despite its brush meaning. */
+  /** the format's string-ID alias is textClickPoint, despite its brush meaning. */
   TxtC: 'textureEachTip',
   textureBlendMode: 'blendMode',
   minimumDepth: 'minimumDepth',
@@ -160,7 +160,7 @@ export const ControlTypeValues = {
 } as const;
 export type ControlTypeValue = keyof typeof ControlTypeValues;
 
-/** Photoshop blend-mode enum values, including texture Height mode. */
+/** PSD/ABR blend-mode enum values, including texture Height mode. */
 export const BlendModeValues = {
   /** Texture Height mode. */
   Hght: 'height',
@@ -201,7 +201,7 @@ export type BlendModeValue = keyof typeof BlendModeValues;
 // ============================================================================
 
 /**
- * Maps Photoshop unit type codes to human-readable names
+ * Maps PSD/ABR unit type codes to human-readable names
  */
 export const UnitTypes = {
   '#Pxl': 'pixels',

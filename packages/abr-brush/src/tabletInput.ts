@@ -1,7 +1,7 @@
 import type { BrushFormValues } from './form';
 
 /**
- * Photoshop's tracking-event to tablet conversion. Missing fields mean missing
+ * the format's tracking-event to tablet conversion. Missing fields mean missing
  * device capabilities; tilt requires both components. Tilt inputs are normalized
  * driver components, not degrees. Pose percentages follow the original float
  * arithmetic. Reflection affects device X before any pose replacement.

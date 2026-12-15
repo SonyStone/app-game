@@ -1,15 +1,14 @@
 /**
- * Photoshop's brush sliders move along straight segments between breakpoints rather than linearly, so small values
- * get most of the track. Recovered from Photoshop 2025 (26.0.0) in `photoshop-analysis`
- * (`evidence/2026-10-05-brush-sliders/REPORT.md`) and checked against its instructions. Positions run from 0 to 1.
+ * Brush sliders move along straight segments between breakpoints rather than linearly, so small values
+ * get most of the track. Positions run from 0 to 1.
  */
 
 /** A slider curve: positions from 0 to 1 and their values, in order. */
 export type SliderCurve = readonly (readonly [position: number, value: number])[];
 
 /**
- * Photoshop's brush Size slider: 102 px at 50.5% of the track, 200 px at 75%, 500 px at 90%, then `max`, 5000 px in
- * Photoshop. For another largest size Photoshop keeps the breakpoints and moves only the end, as this does; `max`
+ * the format's brush Size slider: 102 px at 50.5% of the track, 200 px at 75%, 500 px at 90%, then `max`, 5000 px in
+ * PSD/ABR. For another largest size PSD/ABR keeps the breakpoints and moves only the end, as this does; `max`
  * must be over 500 px.
  */
 export function brushSizeCurve(max: number): SliderCurve {
@@ -22,7 +21,7 @@ export function brushSizeCurve(max: number): SliderCurve {
   ];
 }
 
-/** Photoshop's brush Spacing slider, in percent of the tip: the Size curve to 500% at 90%, then 975% and 1000%. */
+/** the format's brush Spacing slider, in percent of the tip: the Size curve to 500% at 90%, then 975% and 1000%. */
 export const brushSpacingCurve: SliderCurve = [
   [0, 1],
   [0.505, 102],

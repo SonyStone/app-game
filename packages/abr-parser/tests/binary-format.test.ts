@@ -1,6 +1,6 @@
 /**
  * ABR Binary Format Tests
- * Tests for Photoshop compatibility, 8BIM block structure, descriptor format,
+ * Tests for PSD/ABR compatibility, 8BIM block structure, descriptor format,
  * TEXT string encoding, class names, and padding correctness.
  */
 

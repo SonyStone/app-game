@@ -57,7 +57,7 @@ export async function verifyHistoryErase(report: (message: string) => void) {
         tip: { kind: 'computed', diameter: pixels(32), spacing: percent(10), hardness: percent(100) }
       },
       resources: [],
-      source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+      source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
     });
     const resources = createBrushResources();
     preset.resources.forEach((resource) => resources.put(resource));

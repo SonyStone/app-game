@@ -1,11 +1,11 @@
 import { projectionBlockWords as block, type TipProjectionBlocks } from './tipProjectionBlocks';
 
-/** A Photoshop sampling level, with transparent one-pixel padding implicit here.
+/** A PSD/ABR sampling level, with transparent one-pixel padding implicit here.
  * Mip generation is a separate stage; callers supply the original level pixels.
  */
 export type TipLevel = { width: number; height: number; data: ArrayLike<number> };
 
-/** Selects Photoshop's fixed-point source sampler for an affine tip scale.
+/** Selects the format's fixed-point source sampler for an affine tip scale.
  * maxLevel is the last available level index, not the number of levels.
  */
 export function tipSamplingLevel(scale: number, maxLevel: number) {
@@ -21,7 +21,7 @@ export function tipSamplingLevel(scale: number, maxLevel: number) {
   return { level: level - Number(boundary !== fixed && level !== 0), fixed, blend };
 }
 
-/** Samples a clipped span using Photoshop's 16.16 coordinates and byte arithmetic.
+/** Samples a clipped span using the format's 16.16 coordinates and byte arithmetic.
  * Writes every requested pixel, including zeros; leaves other destination bytes
  * untouched. Inputs must fit signed 32-bit fixed-point coordinates/advances.
  * Axis dispatch may disable the copy shortcut or select zero-biased fractional

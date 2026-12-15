@@ -32,7 +32,7 @@ export function readPatternIndex(data: Uint8Array): PatternResource[] {
   return patterns;
 }
 
-/** Decodes grayscale/RGB patterns on demand using Photoshop's byte luminance rule.
+/** Decodes grayscale/RGB patterns on demand using the format's byte luminance rule.
  * Composites stored transparency over white before texture filtering or tone
  * adjustment. Unsupported color modes fail explicitly.
  */
@@ -71,7 +71,7 @@ export function decodePattern(pattern: PatternResource): BrushTipImage {
     pixels[i] =
       channels.length === 1
         ? first.data[i]!
-        // Photoshop's pattern constructor dispatches to the 14-bit byte kernel.
+        // the format's pattern constructor dispatches to the 14-bit byte kernel.
         : (channels[0]!.data[i]! * 0x1333 + channels[1]!.data[i]! * 0x25c3
           + channels[2]!.data[i]! * 0x070a + 0x2000) >> 14;
     if (alpha) {

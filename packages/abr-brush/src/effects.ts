@@ -47,7 +47,7 @@ export function blendModeId(mode: string) {
   ].indexOf(mode);
 }
 
-/** Coverage-space blend shared by CPU and TypeGPU. Height modes approximate Photoshop's undocumented transfer. */
+/** Coverage-space blend shared by CPU and TypeGPU. Height modes approximate the format's undocumented transfer. */
 export function blendCoverage(a: number, b: number, mode: number): number {
   'use gpu';
   let result = a * b;
@@ -68,9 +68,8 @@ export function blendCoverage(a: number, b: number, mode: number): number {
 }
 
 /**
- * Applies texture to normalized tip coverage. Height modes follow Photoshop 26.0's
- * 8-bit brush kernels, including byte depth and fixed-point rounding. See
- * the separate photoshop-analysis project for executable evidence and scope.
+ * Applies texture to normalized tip coverage. Height modes follow 8-bit brush
+ * kernels, including byte depth and fixed-point rounding.
  */
 export function textureCoverage(coverage: number, tone: number, mode: number, depth: number): number {
   'use gpu';
@@ -87,7 +86,7 @@ export function textureCoverage(coverage: number, tone: number, mode: number, de
 }
 
 /**
- * Photoshop's byte texture kernels for Multiply, Subtract, Overlay, Color Burn, Linear Burn and Hard Mix.
+ * the format's byte texture kernels for Multiply, Subtract, Overlay, Color Burn, Linear Burn and Hard Mix.
  * Depth scales the texture's contribution inside each formula rather than blending results, so Hard Mix at
  * low depth thresholds soft coverage (`4c - 765`) instead of leaving it soft.
  */
@@ -123,7 +122,7 @@ function byteTextureCoverage(coverage: number, tone: number, mode: number, depth
   return d.f32(std.clamp(result, 0, 255)) / 255;
 }
 
-/** Photoshop's Height/Linear Height operate on byte masks before stamp flow. */
+/** the format's Height/Linear Height operate on byte masks before stamp flow. */
 function heightTextureCoverage(coverage: number, tone: number, depth: number, linear: boolean): number {
   'use gpu';
   const mask = d.i32(std.floor(std.clamp(coverage, 0, 1) * 255 + 0.5));
@@ -141,8 +140,7 @@ function heightTextureCoverage(coverage: number, tone: number, depth: number, li
 }
 
 /**
- * Dual Brush mask coverage for the exposed modes, following Photoshop 26.0's
- * byte kernels. Executable evidence is kept in the separate photoshop-analysis project.
+ * Dual Brush mask coverage for the exposed modes using 8-bit byte kernels.
  */
 export function dualCoverage(primary: number, secondary: number, mode: number): number {
   'use gpu';
@@ -159,7 +157,7 @@ export function dualCoverage(primary: number, secondary: number, mode: number): 
     const denominator = 255 - d.f32(multiplyMaskBytes(s, 248));
     return divideMaskBytes(p, denominator) / 255;
   }
-  // Photoshop's Dual Brush descriptor remaps Height to Color Burn.
+  // the format's Dual Brush descriptor remaps Height to Color Burn.
   if (mode === 5 || mode === 9) {
     const denominator = 255 - d.f32(multiplyMaskBytes(255 - s, 248));
     return (255 - divideMaskBytes(255 - p, denominator)) / 255;
@@ -179,14 +177,14 @@ export function dualCoverage(primary: number, secondary: number, mode: number): 
   return d.f32(multiplyMaskBytes(p, s)) / 255;
 }
 
-/** Rounded byte product used by Photoshop's mask dispatch. Inputs are bytes. */
+/** Rounded byte product used by the format's mask dispatch. Inputs are bytes. */
 function multiplyMaskBytes(a: number, b: number): number {
   'use gpu';
   const product = d.i32(a * b + 128);
   return (product + (product >> 8)) >> 8;
 }
 
-/** Photoshop's division LUT has an all-zero numerator row, then rounded ratios. */
+/** the format's division LUT has an all-zero numerator row, then rounded ratios. */
 export function divideMaskBytes(numerator: number, denominator: number): number {
   'use gpu';
   if (numerator === 0) return 0;
@@ -200,7 +198,7 @@ export function divideMaskBytes(numerator: number, denominator: number): number 
   return d.f32(quotient);
 }
 
-/** Photoshop's 8-bit texture tone table, with inversion applied after the adjustment. */
+/** the format's 8-bit texture tone table, with inversion applied after the adjustment. */
 export function textureTone(sample: number, invert: number, brightness: number, contrast: number): number {
   'use gpu';
   const source = d.i32(std.floor(std.clamp(sample, 0, 1) * 255 + 0.5));
@@ -247,10 +245,10 @@ export function spacingCoverage(coverage: number, compensatedFlow: number, ratio
 }
 
 /**
- * Photoshop's RGB8 Wet Edges lookup for one completed stroke coverage value: a rising segment to 192 at half
+ * the format's RGB8 Wet Edges lookup for one completed stroke coverage value: a rising segment to 192 at half
  * coverage, then a parabola down to 150 at full coverage, so solid ink turns translucent and soft edges stay darker.
  * It is a per-pixel table, not a spatial edge filter. Apply once after texture, Dual Brush and the Pencil threshold,
- * before stroke opacity; Photoshop skips it for Dissolve. Coverage is normalized and quantized to a byte first.
+ * before stroke opacity; PSD/ABR skips it for Dissolve. Coverage is normalized and quantized to a byte first.
  */
 export function wetEdgesCoverage(coverage: number): number {
   'use gpu';
@@ -309,11 +307,11 @@ function mixGrainBitsReference(value: number): number {
 }
 
 /**
- * Photoshop's byte brush Noise for one rasterized tip coverage, applied before texture (0x104be114c, strength 170).
+ * the format's byte brush Noise for one rasterized tip coverage, applied before texture (0x104be114c, strength 170).
  * Empty and solid bytes stay unchanged; partial coverage moves two thirds of the way toward a random rescale
  * (`coverage · 2r` below one half, mirrored above), so the mean is preserved and only soft edges gain grain.
  * Coverage is a byte over 255 and the result is again an exact byte, computed in integers so fragment, compute and CPU
- * evaluations agree. `random` must be uniform in [0, 1); Photoshop draws its byte from a lookup table.
+ * evaluations agree. `random` must be uniform in [0, 1); PSD/ABR draws its byte from a lookup table.
  */
 export function brushNoise(coverage: number, random: number): number {
   'use gpu';
@@ -332,7 +330,7 @@ export function brushNoise(coverage: number, random: number): number {
   return std.select(source + magnitude, source - magnitude, perturbed < source) / 255;
 }
 
-/** Photoshop's rounded division of a byte product by 255: `(p + 128 + ((p + 128) >> 8)) >> 8`, exact in floats. */
+/** the format's rounded division of a byte product by 255: `(p + 128 + ((p + 128) >> 8)) >> 8`, exact in floats. */
 function roundedByteProduct(product: number): number {
   'use gpu';
   const biased = product + 128;

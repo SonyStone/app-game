@@ -1,6 +1,6 @@
 import type { TipLevel } from './tipSampling';
 
-/** Builds Photoshop's four 8-bit brush-pattern levels, each owning its pixels.
+/** Builds the format's four 8-bit brush-pattern levels, each owning its pixels.
  * The source must contain tightly packed bytes and positive integer dimensions.
  * Even dimensions halve; odd dimensions remain unchanged. The reduction wraps
  * the source and averages 2×2 pixels with one final integer rounding operation.

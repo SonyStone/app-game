@@ -1,5 +1,5 @@
-// Photoshop documents opened for viewing: structure, Photoshop-exact rendering and comparison with the merged image
-// Photoshop saved, by the viewer module built in photoshop-analysis/psd-wasm with its `viewer` feature. Paint's flat
+// PSD/ABR documents opened for viewing: structure, PSD/ABR-exact rendering and comparison with the merged image
+// PSD/ABR saved, by the viewer module built in psd-wasm with its `viewer` feature. Paint's flat
 // codec (`readPsd`, `writePsd` in ./index) stays in its own, much smaller module.
 import type {
   PsdAllocationError as AllocationError,
@@ -17,11 +17,11 @@ import type {
   PsdRegionRect as RegionRect,
   RenderedImage,
   PsdSavedPath as SavedPath
-} from '../wasm-viewer/photoshop_psd_viewer.js';
+} from '../wasm-viewer/psd_viewer_wasm.js';
 
 /**
  * Opens a PSD or PSB for viewing, loading the viewer module on first use. The document keeps the parsed file in
- * WebAssembly memory until {@link PsdViewerDocument.close}. Files that are not Photoshop documents, or whose header or
+ * WebAssembly memory until {@link PsdViewerDocument.close}. Files that are not PSD/ABR documents, or whose header or
  * outer sections are unusable, fail with `kind: 'invalid'`; damaged inner structures stay readable.
  * Admission defaults to 128 MiB per allocation and 2 GiB live. The 30,806×45,624 public PSB needs more than the
  * WASM32 default 64 MiB for compressed source storage even though its rendered output stays windowed. `budget`
@@ -48,16 +48,16 @@ export async function openPsd(
 }
 
 /**
- * Opens a PSD or PSB as Photoshop 26 opens it, loading the viewer module on first use. The strict reading of
- * {@link openPsd} is kept where it is Photoshop's document, and where Photoshop refuses a file the strict reader reads
+ * Opens a PSD or PSB as the reference format opens it, loading the viewer module on first use. The strict reading of
+ * {@link openPsd} is kept where it is the format's document, and where PSD/ABR refuses a file the strict reader reads
  * ({@link PsdOpening.photoshopRefuses}); the strict reader accepts damaged channel streams as they are, so both readings
- * are made and compared. Otherwise the document is Photoshop's interpretation: damaged channels decoded as Photoshop
+ * are made and compared. Otherwise the document is the format's interpretation: damaged channels decoded as PSD/ABR
  * decodes them, group markers and blend modes repaired, or the stored composite instead of the layers, as
  * {@link PsdViewerDocument.opening} reports.
  *
- * Photoshop's prompts are answered by `answers`. A prompt Photoshop shows that `answers` leaves unanswered fails with
- * `kind: 'needsAnswer'` and the prompt; open again with its answer. Files Photoshop refuses and the strict reader
- * cannot read, and Cancel answers, fail with `kind: 'refused'` and Photoshop's behavior as the message.
+ * the format's prompts are answered by `answers`. A prompt PSD/ABR shows that `answers` leaves unanswered fails with
+ * `kind: 'needsAnswer'` and the prompt; open again with its answer. Files PSD/ABR refuses and the strict reader
+ * cannot read, and Cancel answers, fail with `kind: 'refused'` and the format's behavior as the message.
  * Uses the same default admission budget as {@link openPsd}; recovery still decodes whole channels.
  */
 export async function openPsdLikePhotoshop(
@@ -102,12 +102,12 @@ type OpenOutcome =
   | { outcome: 'needsAnswer'; prompt: PsdOpenPrompt };
 
 /**
- * Answers to the prompts Photoshop shows while opening, each absent until its prompt was shown. `corruptLayers`
+ * Answers to the prompts PSD/ABR shows while opening, each absent until its prompt was shown. `corruptLayers`
  * answers "This file contains one or more layers which appear to be corrupt. Continue reading layers?": `ok` keeps
- * every layer with each damaged channel as Photoshop decodes it, `flatten` opens the stored composite instead of the
+ * every layer with each damaged channel as PSD/ABR decodes it, `flatten` opens the stored composite instead of the
  * layers, `cancel` opens nothing. `layerDataProblem` answers "There was a problem reading the layer data. Read the
  * composite data instead?", shown for more than 8,000 layers: `readComposite` opens the stored composite (inferred;
- * Photoshop was only seen to Cancel), `cancel` opens nothing.
+ * PSD/ABR was only seen to Cancel), `cancel` opens nothing.
  */
 export type PsdOpenAnswers = {
   corruptLayers?: 'ok' | 'flatten' | 'cancel';
@@ -115,8 +115,8 @@ export type PsdOpenAnswers = {
 };
 
 /**
- * A prompt Photoshop shows before opening a file: `id` is the {@link PsdOpenAnswers} key its answer goes under,
- * `message` its verbatim text, `buttons` its buttons in Photoshop's order, `default` marking Photoshop's default button
+ * A prompt PSD/ABR shows before opening a file: `id` is the {@link PsdOpenAnswers} key its answer goes under,
+ * `message` its verbatim text, `buttons` its buttons in the format's order, `default` marking the format's default button
  * where the evidence names one.
  */
 export type PsdOpenPrompt = {
@@ -129,29 +129,29 @@ export type PsdOpenPrompt = {
 
 /** How a document was read. Documents of {@link openPsd} are strict readings without alerts or repairs. */
 export type PsdOpening = {
-  /** `photoshop` when the document is Photoshop's interpretation, `strict` for the lossless reading. */
+  /** `psd` when the document is the format's interpretation, `strict` for the lossless reading. */
   reader: 'strict' | 'photoshop';
-  /** The prompts and alerts Photoshop shows while opening, in order, each with the label of the button answering it. */
+  /** The prompts and alerts PSD/ABR shows while opening, in order, each with the label of the button answering it. */
   alerts: PsdOpenAlert[];
-  /** What Photoshop's interpretation changed from the strict reading, in words. */
+  /** What the format's interpretation changed from the strict reading, in words. */
   repairs: string[];
   /** Why the strict reader could not read the file, when it could not. */
   strictError?: string;
   /**
-   * Photoshop's refusal of a file the strict reader reads, naming Photoshop's behavior; the document is then the strict
+   * the format's refusal of a file the strict reader reads, naming the format's behavior; the document is then the strict
    * reading.
    */
   photoshopRefuses?: string;
 };
 
-/** A prompt or alert Photoshop shows while opening, with its verbatim `message` and the `answer` button's label. */
+/** A prompt or alert PSD/ABR shows while opening, with its verbatim `message` and the `answer` button's label. */
 export type PsdOpenAlert = {
   kind: 'corruptLayers' | 'layerDataProblem' | 'unsupportedBlendMode' | 'groupsRepaired';
   message: string;
   answer: string;
 };
 
-/** The opening report of a strict reading Photoshop opens alike. */
+/** The opening report of a strict reading PSD/ABR opens alike. */
 function strictOpening(): PsdOpening {
   return { reader: 'strict', alerts: [], repairs: [] };
 }
@@ -198,8 +198,8 @@ export type PsdResult<T> = { ok: true; value: T } | { ok: false; error: PsdFailu
 /**
  * Why an operation failed: `unsupported` when the renderer meets a setting it does not reproduce exactly (the message
  * names it, for example `layer "Logo": a non-parallelogram smart-object quad`), `invalid` for unreadable input. Opening
- * as Photoshop does ({@link openPsdLikePhotoshop}) fails with `refused` when Photoshop does not open the file, the
- * message naming Photoshop's behavior, and with `needsAnswer` when Photoshop asks `prompt` first, the message being the
+ * as PSD/ABR does ({@link openPsdLikePhotoshop}) fails with `refused` when PSD/ABR does not open the file, the
+ * message naming the format's behavior, and with `needsAnswer` when PSD/ABR asks `prompt` first, the message being the
  * prompt's text. `budget` is a host policy refusal, with the resource, requested amount and limit preserved from WASM.
  * `allocation` means an audited buffer allocation failed, preserving its requested byte count.
  */
@@ -213,7 +213,7 @@ export type PsdFailure =
 export type PsdViewerDocument = {
   /** Header, resources, document-level blocks and the merged image's layout. */
   readonly info: PsdInfo;
-  /** How the file was read: strictly, or as Photoshop interprets it, with Photoshop's alerts and repairs. */
+  /** How the file was read: strictly, or as PSD/ABR interprets it, with the format's alerts and repairs. */
   readonly opening: PsdOpening;
   /** The layer tree, bottom to top as stored; group children are bottom to top as well. */
   readonly layers: readonly PsdLayerNode[];
@@ -225,8 +225,8 @@ export type PsdViewerDocument = {
    * text with `fonts` (none when omitted). Active faces also supply imported cache-mixing decisions with
    * `typeLayers: false`; an unknown active-name inventory must stay omitted. The render keeps its full-depth
    * composite for {@link difference} until disposed or the document closes.
-   * Targets Photoshop 26 with caller-supplied settings; historical authoring state is not reconstructed.
-   * A successful render can differ from the saved snapshot, even for Photoshop 26 files. Use {@link merged}
+   * Targets the reference format with caller-supplied settings; historical authoring state is not reconstructed.
+   * A successful render can differ from the saved snapshot, even for the reference format files. Use {@link merged}
    * for the stored pixels; an empty approximation list describes only this render policy.
    */
   render(
@@ -320,7 +320,7 @@ export type PsdViewerDocument = {
    */
   textSupport(index: number, fonts?: PsdFontLibrary): PsdResult<PsdTextSupport | null>;
   /**
-   * Photoshop's saved merged image as straight 8-bit RGBA, other color modes than RGB and Grayscale converted to sRGB
+   * the format's saved merged image as straight 8-bit RGBA, other color modes than RGB and Grayscale converted to sRGB
    * as renders are; `unsupported` when the file has none. Displays the stored snapshot without reconstructing layers
    * or validating historical text state. Decoding it does not certify an editable state or next-open composition.
    */
@@ -518,7 +518,7 @@ export async function openPsdSource(
 }
 
 /**
- * Photoshop's rendering preferences, which documents do not record. New options are added as optional fields, which
+ * the format's rendering preferences, which documents do not record. New options are added as optional fields, which
  * older viewer modules ignore.
  */
 export type PsdRenderSettings = {
@@ -533,11 +533,11 @@ export type PsdRenderSettings = {
   linearBlending: boolean;
   /** "Blend Text Colors Using Gamma", 1.45 by default; `null` when off. */
   textGamma: number | null;
-  /** Rasterize vector masks and supported shapes from their paths instead of Photoshop's cached rasters. */
+  /** Rasterize vector masks and supported shapes from their paths instead of the format's cached rasters. */
   vectorPaths: boolean;
   /**
    * Re-render smart objects from their contents with this "Image Interpolation" preference; `null` keeps the
-   * rasters Photoshop cached in the layers, which reproduces unchanged files.
+   * rasters PSD/ABR cached in the layers, which reproduces unchanged files.
    */
   smartObjects: PsdInterpolation | null;
   /**
@@ -557,8 +557,8 @@ export type PsdRenderSettings = {
   /** Opt into the reported clipped-outline fallback for eligible closed one-sided strokes. Default false. */
   approximateOneSidedStrokes?: boolean;
   /**
-   * Re-render type layers from their text with the render's fonts instead of the rasters Photoshop cached in them, for
-   * documents whose text was edited. Exact where the crate's research verifies Photoshop's text rendering; a type layer
+   * Re-render type layers from their text with the render's fonts instead of the rasters PSD/ABR cached in them, for
+   * documents whose text was edited. Exact where the crate's research verifies the format's text rendering; a type layer
    * it does not reproduce, or whose font is missing, fails the render naming the reason, or with `approximate`
    * composites its cached raster and is listed among the approximations. Off by default.
    */
@@ -571,9 +571,9 @@ export type PsdRenderSettings = {
   availableFonts?: readonly string[] | null;
   /**
    * A saved layer comp or animation frame ({@link PsdViewerDocument.states}) to render instead of the document as
-   * saved; visibility overrides apply over it. Exact within the frames and comps Photoshop 26's rules are verified for;
+   * saved; visibility overrides apply over it. Exact within the frames and comps the reference format rules are verified for;
    * outside them the render fails, or with `approximate` applies the same rules and lists them. The merged image
-   * Photoshop saved shows the document as saved, so it is the comparison only for that state. Absent or `null` renders
+   * PSD/ABR saved shows the document as saved, so it is the comparison only for that state. Absent or `null` renders
    * the document as saved.
    */
   state?: PsdStateChoice | null;
@@ -612,12 +612,12 @@ export type PsdStates = {
   errors: string[];
 };
 
-/** Photoshop's "Image Interpolation" preferences. */
+/** the format's "Image Interpolation" preferences. */
 export type PsdInterpolation =
   'nearestNeighbor' | 'bilinear' | 'bicubic' | 'bicubicSmoother' | 'bicubicSharper' | 'bicubicAutomatic';
 
 /**
- * Photoshop 26's defaults: gamma 1.0 blending off, text gamma 1.45 on, cached vector and smart-object rasters; exact
+ * the reference format defaults: gamma 1.0 blending off, text gamma 1.45 on, cached vector and smart-object rasters; exact
  * rendering only.
  */
 export const photoshopDefaultSettings: PsdRenderSettings = {
@@ -651,7 +651,7 @@ export type PsdFontLibrary = {
   /** The raster fonts added, sorted by PostScript name. */
   fonts(): PsdFontInfo[];
   /**
-   * Supplies Photoshop 26.0.0's `hyph_en_US.dic`, which hyphenated paragraph text needs; other dictionaries fail as
+   * Supplies the reference format `hyph_en_US.dic`, which hyphenated paragraph text needs; other dictionaries fail as
    * `unsupported`.
    */
   setHyphenationDictionary(bytes: Uint8Array | ArrayBuffer): PsdResult<void>;
@@ -783,7 +783,7 @@ export type PsdColorSamples =
 export type PsdColorRender = {
   width: number;
   height: number;
-  /** Native Photoshop color mode number; process samples are never implicitly sRGB. */
+  /** Native PSD/ABR color mode number; process samples are never implicitly sRGB. */
   mode: number;
   /** Process color channel count before alpha. Indexed stores an index plus alpha; its palette stays in colorModeData. */
   colorChannels: number;
@@ -860,12 +860,12 @@ export type PsdSavedProcessPlane = {
 };
 
 /**
- * A render compared with Photoshop's merged image. `pixels` is a heat map: matching pixels as a dimmed gray of the
+ * A render compared with the format's merged image. `pixels` is a heat map: matching pixels as a dimmed gray of the
  * render, differing ones from yellow (one unit) through red to magenta on a logarithmic scale.
  */
 export type PsdDifference = PsdImage & {
   /**
-   * What a difference counts: 8-bit levels, 16-bit wire levels or float32 units in the last place, as Photoshop stores
+   * What a difference counts: 8-bit levels, 16-bit wire levels or float32 units in the last place, as PSD/ABR stores
    * the merged image. CMYK and Lab composites made in their own channels count levels of those channels, compared
    * channel by channel with the merged image as stored (`CMYK level`, `16-bit Lab level`, …). `sRGB level` is for
    * approximate color modes, compared with the merged image converted to sRGB the same way, and `8-bit level` for
@@ -903,7 +903,7 @@ export type PsdPathSummary = {
   geometry: 'unavailable';
 };
 
-/** A rectangle as Photoshop stores it, bottom and right exclusive. */
+/** A rectangle as PSD/ABR stores it, bottom and right exclusive. */
 export type PsdRect = { top: number; left: number; bottom: number; right: number };
 
 /** Document-level facts. */
@@ -911,7 +911,7 @@ export type PsdInfo = {
   width: number;
   height: number;
   depth: number;
-  /** Photoshop's color mode number: Bitmap 0, Grayscale 1, Indexed 2, RGB 3, CMYK 4, Multichannel 7, Duotone 8, Lab 9. */
+  /** the format's color mode number: Bitmap 0, Grayscale 1, Indexed 2, RGB 3, CMYK 4, Multichannel 7, Duotone 8, Lab 9. */
   mode: number;
   modeName: string;
   /** Channels of the merged image, extra alpha channels included. */
@@ -949,10 +949,10 @@ export type PsdLayerNode = {
   index: number;
   name: string;
   kind: PsdLayerKind;
-  /** The bottom layer without transparency, Photoshop's Background. */
+  /** The bottom layer without transparency, the format's Background. */
   background: boolean;
   /**
-   * What feeds the pixels of a 3D or video layer. Neither is rendered: the layer shows the pixels Photoshop saved,
+   * What feeds the pixels of a 3D or video layer. Neither is rendered: the layer shows the pixels PSD/ABR saved,
    * for video its frame at the saved time.
    */
   pixelSource?: '3d' | 'video';
@@ -960,13 +960,13 @@ export type PsdLayerNode = {
   adjustment?: string;
   /** Blend mode name such as `multiply` or `passThrough`, or the stored key when unknown. */
   blendMode: string;
-  /** 0 to 255, as Photoshop 26 imports it and its Layers panel shows it (see `legacyOpacity`). */
+  /** 0 to 255, as the reference format imports it and its Layers panel shows it (see `legacyOpacity`). */
   opacity: number;
-  /** Fill opacity, 0 to 255, as Photoshop 26 imports it. */
+  /** Fill opacity, 0 to 255, as the reference format imports it. */
   fill: number;
-  /** "Transparency Shapes Layer", as Photoshop 26 imports it. */
+  /** "Transparency Shapes Layer", as the reference format imports it. */
   transparencyShapesLayer: boolean;
-  /** Set when Photoshop 26 imports the stored opacity as Fill; `null` when it imports the record as stored. */
+  /** Set when the reference format imports the stored opacity as Fill; `null` when it imports the record as stored. */
   legacyOpacity: PsdLegacyOpacity | null;
   /** As saved. */
   visible: boolean;
@@ -978,13 +978,13 @@ export type PsdLayerNode = {
   effects: PsdEffectSummary[] | null;
   /**
    * What the exact render refuses for this record, each with what the approximate render does instead, in words.
-   * Photoshop's effect noise table, the Angle gradient table and the Dot Gain 20% Gray curve are generated byte for byte,
+   * the format's effect noise table, the Angle gradient table and the Dot Gain 20% Gray curve are generated byte for byte,
    * so none of them is missing.
    */
   notes: string[];
   /** Raw tagged block keys in record order. */
   keys: string[];
-  /** Groups: whether the group is expanded in Photoshop's Layers panel. */
+  /** Groups: whether the group is expanded in the format's Layers panel. */
   open?: boolean;
   /** Groups: the index of the hidden group-end record. */
   end?: number;
@@ -994,13 +994,13 @@ export type PsdLayerNode = {
 
 /**
  * A legacy Color Dodge, Color Burn or Difference record (its reader infers it older than version 60, with full Fill
- * and no effects) whose stored opacity Photoshop 26 imports as Fill, at full opacity with "Transparency Shapes Layer"
+ * and no effects) whose stored opacity the reference format imports as Fill, at full opacity with "Transparency Shapes Layer"
  * off. The render follows this exactly: it is not an approximation.
  */
 export type PsdLegacyOpacity = {
   /** The opacity byte in the file, which becomes Fill. */
   storedOpacity: number;
-  /** The record version Photoshop's reader infers from the record's tagged blocks. */
+  /** The record version the format's reader infers from the record's tagged blocks. */
   inferredVersion: number;
 };
 
@@ -1020,7 +1020,7 @@ export type PsdLayerDetail = {
   properties: {
     blendMode: string;
     blendKey: string;
-    /** Opacity and Fill as Photoshop 26 imports them, with `legacyOpacity` as in `PsdLayerNode`. */
+    /** Opacity and Fill as the reference format imports them, with `legacyOpacity` as in `PsdLayerNode`. */
     opacity: number;
     fill: number;
     legacyOpacity: PsdLegacyOpacity | null;
@@ -1115,7 +1115,7 @@ export type PsdLayerPixels = {
   width: number;
   height: number;
   pixels: Uint8Array;
-  /** `id` -2 is the user mask (with a vector mask: Photoshop's cached product), -3 the real raster mask. */
+  /** `id` -2 is the user mask (with a vector mask: the format's cached product), -3 the real raster mask. */
   masks: {
     id: number;
     left: number;
@@ -1133,7 +1133,7 @@ export type PsdLayerPixels = {
  * Browsers fetch the adjacent `.wasm` asset, Node reads it from disk. `input` overrides the module source.
  */
 export function loadPsdViewer(input?: ViewerWasmInput): Promise<ViewerCodec> {
-  pending ??= import('../wasm-viewer/photoshop_psd_viewer.js')
+  pending ??= import('../wasm-viewer/psd_viewer_wasm.js')
     .then(async (codec) => {
       await codec.default({ module_or_path: input ?? (await nodeModuleBytes()) });
       return codec;
@@ -1146,7 +1146,7 @@ export function loadPsdViewer(input?: ViewerWasmInput): Promise<ViewerCodec> {
 }
 
 /** The generated bindings of the viewer module. */
-export type ViewerCodec = typeof import('../wasm-viewer/photoshop_psd_viewer.js');
+export type ViewerCodec = typeof import('../wasm-viewer/psd_viewer_wasm.js');
 
 /** What the bindings accept as the WebAssembly module: a URL, a response, bytes or a compiled module. */
 export type ViewerWasmInput = NonNullable<Parameters<ViewerCodec['default']>[0]>;
@@ -1450,7 +1450,7 @@ async function nodeModuleBytes(): Promise<Uint8Array | undefined> {
   }
 
   // Computed specifiers keep bundlers from emitting the asset twice or resolving a Node module for the browser.
-  const path = '../wasm-viewer/photoshop_psd_viewer_bg.wasm';
+  const path = '../wasm-viewer/psd_viewer_wasm_bg.wasm';
   const fs = 'node:fs/promises';
   const { readFile } = (await import(/* @vite-ignore */ fs)) as { readFile: (url: URL) => Promise<Uint8Array> };
   return readFile(new URL(path, import.meta.url));

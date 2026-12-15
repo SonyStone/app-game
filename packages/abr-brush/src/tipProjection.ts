@@ -1,9 +1,9 @@
 import { multiplyAdd as fma } from './tipMath';
 import type { TipVertex } from './tipPolygon';
 
-/** Projects a prepared primary tip through Photoshop's brush camera.
+/** Projects a prepared primary tip through the format's brush camera.
  * Vertices already include roundness, placement and UV flips. Angles are degrees;
- * tablet axes are Photoshop's normalized physical X/Y values, not browser degrees.
+ * tablet axes are the format's normalized physical X/Y values, not browser degrees.
  * A missing tablet follows the original null-device branch. The result requires
  * perspective sampling: divide the interpolated source coordinates by weight.
  * This is separate from the affine raster path and does not select its mip level.

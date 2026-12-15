@@ -16,7 +16,7 @@ it('native Pencil erasers ignore Flow and soft hardness while retaining opacity 
         tip: { kind: 'computed', diameter: pixels(32), spacing: percent(25), hardness: percent(0) }
       },
       resources: [],
-      source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+      source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
     });
     expect(preset.engine.settings.blendMode).toBe('Cler');
     expect(preset.engine.settings.values.tool).toMatchObject({ type: 'ErTl', eraserMode: 2, flow: 1 });
@@ -38,7 +38,7 @@ it('Pencil ignores dormant Flow and soft hardness without overwriting saved sett
         tip: { kind: 'computed', diameter: pixels(16), spacing: percent(25), hardness: percent(0) }
       },
       resources: [],
-      source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+      source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
     });
     expect(preset.engine.settings.values.tool).toMatchObject({ type: 'PcTl', flow: 1, autoErase: true });
     expect(preset.flow).toBe(1);
@@ -66,7 +66,7 @@ it('copies edited coverage and maps supported viewer settings without retaining 
       tip: { kind: 'sampled', diameter: pixels(64), spacing: percent(25), angle: degrees(90) }
     },
     resources: [],
-    source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() },
+    source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() },
     tipImage: { width: 2, height: 1, depth: 8, sourceDepth: 8, data: new Uint8Array([120, 255]) }
   };
   const snapshot = prepareAbrBrush(brush);
@@ -93,7 +93,7 @@ it('generates computed tips and rejects oversized sampled resources before uploa
     name: 'Round',
     preset: { kind: 'brush', sourceId: 'fixture', ...{}, tip: { kind: 'computed', spacing: percent(25) } },
     resources: [],
-    source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+    source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
   };
   expect(prepareAbrBrush(brush).resource.pixels.some((value) => value > 0)).toBe(true);
   expect(() =>
@@ -117,7 +117,7 @@ it('normalizes Mixer Brush aliases and keeps wet settings independent from ordin
         tip: { kind: 'computed', spacing: percent(25) }
       },
       resources: [],
-      source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+      source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
     });
     expect(preset.engine.settings.values.tool).toMatchObject({ type: 'MixB', wetness: 30, load: 15, mix: 75 });
     expect(preset.flow).toBe(0.2);
@@ -136,7 +136,7 @@ it('applies an ABR eraser with Clear compositing and the saved flow and opacity'
       tip: { kind: 'computed', spacing: percent(25) }
     },
     resources: [],
-    source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+    source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
   });
   expect(preset.engine.settings.blendMode).toBe('Cler');
   expect(preset.flow).toBe(0.35);
@@ -165,7 +165,7 @@ it('routes native filters with strength, mode, sampling and detail controls, wit
         tip: { kind: 'computed', spacing: percent(25) }
       },
       resources: [],
-      source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+      source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
     });
     expect(preset.engine.settings.values.tool).toMatchObject({
       type,
@@ -185,7 +185,7 @@ it('applies saved foreground and background colors without inventing a saved for
     name: 'Colors',
     preset: { kind: 'brush', sourceId: 'fixture', ...{}, tip: { kind: 'computed', spacing: percent(25) } },
     resources: [],
-    source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+    source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
   };
   expect(prepareAbrBrush(brush).color).toBeUndefined();
   expect(prepareAbrBrush(brush).backgroundColor).toBeUndefined();
@@ -213,7 +213,7 @@ it('routes native Smudge options and isolates Strength from the host paint flow/
       tip: { kind: 'computed', spacing: percent(25) }
     },
     resources: [],
-    source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+    source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
   });
   expect(preset.engine.settings.values.tool).toMatchObject({
     type: 'SmTl',
@@ -235,7 +235,7 @@ it('derives stable resource IDs from the preset and its pixels', () => {
       tip: { kind: 'computed', diameter: pixels(16), spacing: percent(25), hardness: percent(hardness) }
     },
     resources: [],
-    source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+    source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
   });
   const first = prepareAbrBrush(brush('round', 50));
   const again = prepareAbrBrush(brush('round', 50));

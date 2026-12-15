@@ -13,7 +13,7 @@ it('loads backends independently, shares concurrent initialization and retries f
   const document = js.parseAbr(bytes);
   expect(() => wasm.parseAbr(bytes)).toThrow(/initAbr/);
   await expect(wasm.initAbr(new Uint8Array())).rejects.toThrow();
-  const binary = readFileSync(new URL('../wasm/pkg/photoshop_abr_wasm_bg.wasm', import.meta.url));
+  const binary = readFileSync(new URL('../wasm/pkg/abr_codec_wasm_bg.wasm', import.meta.url));
   await Promise.all([wasm.initAbr(binary), wasm.initAbr(binary)]);
   expect(wasm.parseAbr(bytes)).toEqual(document);
   expect(wasm.writeAbr(structuredClone(document))).toEqual(new Uint8Array(bytes));

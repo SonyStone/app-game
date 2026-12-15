@@ -22,7 +22,7 @@ const imported = await convertAbr({
   name: 'Test',
   preset: { kind: 'brush', sourceId: 'one', tip: { kind: 'computed', diameter: pixels(30) } },
   resources: [],
-  source: { format: 'photoshop-abr/v1', bytes: new Uint8Array() }
+  source: { format: 'abr-codec/v1', bytes: new Uint8Array() }
 } satisfies BrushAsset);
 
 /** The imported preset's view, with Transfer on when `transfer`. */

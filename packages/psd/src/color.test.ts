@@ -162,7 +162,7 @@ function flatRgb(depth: 16 | 32, samples: number[]): Uint8Array {
   return bytes;
 }
 
-/** ICC test operands from photoshop-analysis 604bc7be66, psd-rs/src/data; never used as application defaults. */
+/** ICC test operands from psd-rs/src/data; never used as application defaults. */
 async function profile(name: 'srgb' | 'cmyk'): Promise<Uint8Array> {
   return readFile(new URL(`../test/${name}.icc`, import.meta.url));
 }

@@ -66,7 +66,7 @@ it('Charcoal Champ 3 preserves its controls and Photoshop’s pressure-dependent
     light = stamp(0.1);
   // Original 0x103e3ae08 reads pressure for the Pen Tilt size-control branch.
   // Full tilt geometry is separate; the old pressure-independent radius assertion
-  // described our previous sampler, not Photoshop's size evaluator.
+  // described our previous sampler, not the format's size evaluator.
   expect(light[8]).toBeCloseTo(strong[8]! * 0.1);
   for (const attribute of [2, 3]) expect(light[attribute]).toBeCloseTo(strong[attribute]! * 0.1);
   for (const attribute of [9, 10]) expect(light[attribute]).toBe(strong[attribute]);

@@ -40,7 +40,7 @@ export async function verifyPreviewBounds() {
           toolOptions: { kind: type, strength: 70 }
         },
         resources: [],
-        source: { format: 'photoshop-abr/v1', bytes: new Uint8Array() }
+        source: { format: 'abr-codec/v1', bytes: new Uint8Array() }
       });
       for (const resource of preset.resources) resources.put(resource);
       const scope = resources.open();

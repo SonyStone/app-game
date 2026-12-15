@@ -91,7 +91,7 @@ function fixture(): PreviewInput {
       tip: { kind: 'computed', diameter: pixels(64), spacing: percent(25) }
     },
     resources: [],
-    source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+    source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
   });
   values.useDualBrush = true;
   Object.assign(values.dualBrush, { diameter: 32, hardness: 50, angle: 14, roundness: 50, count: 1 });

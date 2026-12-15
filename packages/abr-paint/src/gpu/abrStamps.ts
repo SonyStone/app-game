@@ -50,7 +50,7 @@ export type AbrRasterSettings<Layer = unknown> = {
   /** Selected immutable document state; restoration interpolates premultiplied pixels by accumulated coverage. */
   historySource?: Layer;
   values: BrushFormValues;
-  /** Required for Photoshop coverage. Analytic round strokes have no tip texture. */
+  /** Required for PSD/ABR coverage. Analytic round strokes have no tip texture. */
   tip?: BrushResource;
   pattern?: BrushResource;
   dual?: BrushResource;

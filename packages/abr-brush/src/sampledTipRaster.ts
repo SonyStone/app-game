@@ -7,7 +7,7 @@ import { cropTipRasterPlan, planTipRasterWrites } from './tipRasterPlan';
 
 /** Prepares a sampled secondary tip for fixed-point rasterization.
  * Source dimensions are positive integers. Scale is the nominal sampled size;
- * angle includes secondary rotation and uses Photoshop's clockwise convention.
+ * angle includes secondary rotation and uses the format's clockwise convention.
  * Sampled secondary sources retain their aspect ratio and integer-centered bounds.
  */
 export function secondaryTipTransform(
@@ -29,7 +29,7 @@ export function secondaryTipTransform(
   return { quad, scale, axisAligned, bounds };
 }
 
-/** Photoshop's primary sampled-tip transform, including optional brush projection.
+/** the format's primary sampled-tip transform, including optional brush projection.
  * sourceBounds and center must already include the brush method's placement.
  * Roundness is the stored integer percentage; roundnessChange is an additive
  * fraction from dynamics. Flip inputs are already combined with stored flips.
@@ -41,7 +41,7 @@ export function sampledTipTransform(
   center: { x: number; y: number }, scale: number, angle: number,
   roundness: number, roundnessChange = 0, flipX = false, flipY = false,
   tilt?: {
-    /** Photoshop method input, clamped above 1; not browser tilt degrees. */
+    /** PSD/ABR method input, clamped above 1; not browser tilt degrees. */
     magnitude: number;
     /** Stored Tilt Scale percentage. Zero disables stretching. */
     amount: number;
@@ -57,7 +57,7 @@ export function sampledTipTransform(
     jitter: number;
     /** Evaluated angle control in degrees. */
     control: number;
-    /** Normalized device values; omission selects Photoshop's null-device path. */
+    /** Normalized device values; omission selects the format's null-device path. */
     tablet?: Parameters<typeof projectTipQuad>[4];
   }
 ) {
@@ -112,7 +112,7 @@ function wrapTipAngle(angle: number): number {
   return angle;
 }
 
-/** Photoshop's sampled-tip size getter for finite, nonnegative requested sizes.
+/** the format's sampled-tip size getter for finite, nonnegative requested sizes.
  * Quantizes the nominal size before dynamics and divides by the largest source dimension.
  * The sampled-tip class bounds its nominal diameter to 1..5000 document pixels.
  * Dynamics interpolate the prepared minimum and maximum scales using the original FMA.
@@ -127,7 +127,7 @@ export function sampledTipScale(size: number, sourceSize: number,
   return multiplyAdd(maximum - minimum, dynamics.value, minimum);
 }
 
-/** Applies Photoshop's render-only diameter floor after placement dynamics.
+/** Applies the format's render-only diameter floor after placement dynamics.
  * A positive tip covers at least 0.25 document pixels in the fractional brush
  * path, or 1 pixel otherwise. Zero scale still deposits nothing. Scatter and
  * spacing retain the unfloored scale returned by sampledTipScale.
@@ -184,7 +184,7 @@ export function planSampledTip(
   return planTipRasterWrites(width, height, (writer, target) => writeSampledTip(levels, transform, writer, { ...target, originX, originY, secondary }));
 }
 
-/** Plans complete stamps before tile cropping, preserving Photoshop's scan rounding.
+/** Plans complete stamps before tile cropping, preserving the format's scan rounding.
  * Keeps at most 128 stamps, 65,536 rows and 64 MiB of projection blocks,
  * except one oversized stamp so its next tile can reuse the same plan.
  * Tip objects are immutable cache keys. The cache owns row commands only,

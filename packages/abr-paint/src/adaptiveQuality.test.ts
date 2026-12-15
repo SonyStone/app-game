@@ -15,7 +15,7 @@ const values = () => ({
       tip: { kind: 'sampled', diameter: pixels(16), spacing: percent(1) }
     },
     resources: [],
-    source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+    source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
   }),
   tipKind: 'sampledBrush' as const
 });

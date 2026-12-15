@@ -78,7 +78,7 @@ async function loadAndStamp(options: {
       tip: { kind: 'computed', diameter: pixels(32), spacing: percent(25), hardness: percent(100) }
     },
     resources: [],
-    source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+    source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
   });
   const resources = createBrushResources();
   for (const resource of preset.resources) resources.put(resource);

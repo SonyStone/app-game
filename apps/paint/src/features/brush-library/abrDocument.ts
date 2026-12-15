@@ -267,7 +267,7 @@ export async function resolveAbr(document: BrushDocument, assets: ReadonlyMap<st
     preset: { ...preset, textureEnabled: false, dualBrush: { ...dualBrush, kind: 'dualBrush', enabled: false } },
     tipImage: sampled && { ...sampled, data: sampled.pixels, depth: 8, sourceDepth: 8 },
     resources: [],
-    source: { format: 'photoshop-abr/v1', bytes: new Uint8Array() }
+    source: { format: 'abr-codec/v1', bytes: new Uint8Array() }
   });
   const settings = prepared.engine.settings;
   const values = settings.values;
@@ -347,7 +347,7 @@ export function patchAbrValues(text: string, values: BrushFormValues) {
     name: doc.name,
     preset: { kind: 'brush', sourceId: doc.id, ...before },
     resources: [],
-    source: { format: 'photoshop-abr/v1', bytes: new Uint8Array() }
+    source: { format: 'abr-codec/v1', bytes: new Uint8Array() }
   };
   const after = formValuesToBrush(asset, values).preset;
   function set(path: string[], value: unknown) {

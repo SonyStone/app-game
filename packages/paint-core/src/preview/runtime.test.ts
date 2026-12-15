@@ -28,7 +28,7 @@ it('opens an ABR stabilizer preview with Paint’s stabilizer processor', async 
     name: 'Preview',
     preset: { kind: 'brush', sourceId: 'fixture', tip: { kind: 'computed' } },
     resources: [],
-    source: { format: 'photoshop-abr/v1', bytes: new Uint8Array() }
+    source: { format: 'abr-codec/v1', bytes: new Uint8Array() }
   });
   brush.engine = preset.engine;
   brush.stroke.mode = 'stabilizer';
@@ -86,7 +86,7 @@ it.each(['eraser', 'clear'] as const)(
       name: 'Preview',
       preset: { kind: 'brush', sourceId: 'fixture', tip: { kind: 'computed' } },
       resources: [],
-      source: { format: 'photoshop-abr/v1', bytes: new Uint8Array() }
+      source: { format: 'abr-codec/v1', bytes: new Uint8Array() }
     });
     if (kind === 'eraser') {
       brush.tool = 'eraser';

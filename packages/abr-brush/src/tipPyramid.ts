@@ -1,9 +1,9 @@
 import type { TipLevel } from './tipSampling';
 
-/** Builds the byte pyramid used by Photoshop's sampled-tip affine sampler.
+/** Builds the byte pyramid used by the format's sampled-tip affine sampler.
  * The source is a tightly packed byte image with positive dimensions < 32768.
  * Levels own their storage. Destination storage starts at zero, including cells
- * that Photoshop's builder leaves untouched. The filtering rules preserve that padding.
+ * that the format's builder leaves untouched. The filtering rules preserve that padding.
  */
 export function createTipPyramid(source: TipLevel): TipLevel[] {
   const levels: TipLevel[] = [{ ...source, data: Uint8Array.from(source.data) }];
@@ -29,7 +29,7 @@ export function createTipPyramid(source: TipLevel): TipLevel[] {
   return levels;
 }
 
-/** Photoshop's separable reduction kernel, rounded and clamped after each axis. */
+/** the format's separable reduction kernel, rounded and clamped after each axis. */
 function reduceLine(
   source: ArrayLike<number>, offset: number, stride: number, length: number,
   destination: Uint8Array, targetOffset: number, targetStride: number

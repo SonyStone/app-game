@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { composeAbr, initAbr, parseAbr, percent, writeAbr } from '../src/index';
 
-await initAbr(readFileSync(new URL('../wasm/pkg/photoshop_abr_wasm_bg.wasm', import.meta.url)));
+await initAbr(readFileSync(new URL('../wasm/pkg/abr_codec_wasm_bg.wasm', import.meta.url)));
 it('ships the shared readable API and preserves source through edits and composition', () => {
   const bytes = readFileSync(new URL('../files/Basic_3.abr', import.meta.url));
   const document = parseAbr(bytes);

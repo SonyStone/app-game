@@ -4,7 +4,7 @@ import type { prepareAbrBrush } from './preset';
 
 /** Writes one prepared ABR-engine preset as a versioned JSON manifest and decoded coverage bytes.
  * Only validated runtime fields are copied. Original ABR records are never serialized.
- * This preserves the current engine's inputs, not undocumented Photoshop behavior.
+ * This preserves the current engine's inputs, not undocumented PSD/ABR behavior.
  */
 export function encodeRuntimeBrush(preset: ReturnType<typeof prepareAbrBrush>): Uint8Array {
   let offset = 0;

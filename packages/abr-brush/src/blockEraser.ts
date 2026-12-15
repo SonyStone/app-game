@@ -1,7 +1,7 @@
 import { brushToFormValues, record, type BrushFormValues } from './form';
 import type { BrushTipImage } from './library';
 
-/** Fixed CSS-pixel square. Exact Photoshop CC footprint and pixel placement still need native calibration. */
+/** Fixed CSS-pixel square. Exact PSD/ABR CC footprint and pixel placement still need native calibration. */
 export const blockEraserSize = 16;
 
 /** Accepts decoded settings or a UI-side settings record without parsing the whole preset. */

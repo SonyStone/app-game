@@ -14,7 +14,7 @@ function input() {
       tip: { kind: 'computed', diameter: pixels(24), spacing: percent(8) }
     },
     resources: [],
-    source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+    source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
   });
   values.useShapeDynamics = true;
   values.shapeDynamics.sizeJitter = 30;

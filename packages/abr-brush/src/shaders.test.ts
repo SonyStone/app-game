@@ -32,7 +32,7 @@ describe('ABR shader compilation', () => {
     expect(wgsl).not.toContain('f32');
   });
   it('maps coverage through the Photoshop RGB8 Wet Edges table', () => {
-    // photoshop-analysis rust-reference/src/wet_edges.rs: ceil(3v / 2) up to 128, then 192 - trunc(42 (v - 128)² / 127²).
+    // Wet edges curve: ceil(3v / 2) up to 128, then 192 - trunc(42 (v - 128)² / 127²).
     const table = (value: number) =>
       value <= 128 ? Math.ceil((value * 3) / 2) : 192 - Math.trunc((42 / 16129) * (value - 128) ** 2);
     for (let value = 0; value <= 255; value++) {
@@ -95,7 +95,7 @@ describe('ABR shader compilation', () => {
 });
 
 describe('Photoshop brush texture and Noise kernels', () => {
-  // Bytes from the photoshop-analysis Rust reference, which matches original texture kernels exhaustively.
+  // Reference bytes for texture kernels.
   // Mode ids follow blendModeId: 0 Multiply, 1 Subtract, 3 Overlay, 5 Color Burn, 6 Linear Burn, 7 Hard Mix.
   it.each([
     [7, 8, 128, 200, 0],
@@ -114,7 +114,7 @@ describe('Photoshop brush texture and Noise kernels', () => {
   });
 
   it('matches the Photoshop Noise byte kernel for every coverage and noise byte', () => {
-    // photoshop-analysis rust-reference/src/brush_noise.rs `noisy_byte` at the sampled-tip strength 170.
+    // Reference `noisy_byte` at the sampled-tip strength 170.
     const rounded = (product: number) => (((product + 128 + ((product + 128) >> 8)) >> 8) & 255);
     const reference = (source: number, noise: number) => {
       if (source === 0 || source === 255) return source;

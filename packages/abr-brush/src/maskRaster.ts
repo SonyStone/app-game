@@ -52,9 +52,9 @@ export function maskRasterRects(data: ArrayLike<number>, offset: number, width: 
 }
 
 /**
- * Logical byte allocations replace process pointers in the browser. They preserve Photoshop's
+ * Logical byte allocations replace process pointers in the browser. They preserve the format's
  * alignment/hash algorithm and remain stable across input batches and disposable previews.
- * Their random phase is not claimed to match a particular Photoshop process allocation.
+ * Their random phase is not claimed to match a particular PSD/ABR process allocation.
  */
 export function maskRasterAddresses(rect: MaskRasterRect, surfaceWidth: number, period: number) {
   return {

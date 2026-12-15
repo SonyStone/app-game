@@ -7,7 +7,7 @@ import { adaptiveBrushQuality } from './adaptiveQuality';
 import { prepareAbrBrush } from './preset';
 import { decodeRuntimeBrush, encodeRuntimeBrush } from './runtimeBrush';
 
-// The suite that parses Adobe's full 465-preset Megapack (375 MB, pinned by SHA-256 and cached in
+// The suite that parses third-party full 465-preset Megapack (375 MB, pinned by SHA-256 and cached in
 // .tmp/adobe-brushes). Tests that need a few named presets use `@app-game/abr-brush/testing/adobeBrushes`.
 const megapack = loadBrushLibrary(await readAdobeBrushFixture('megapack.abr'));
 

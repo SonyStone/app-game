@@ -50,7 +50,7 @@ export async function convertStoredAbr<T extends BrushPreset>(record: T, images:
       },
       tipImage: tip,
       resources: [],
-      source: { format: 'photoshop-abr/v1', bytes: new Uint8Array() }
+      source: { format: 'abr-codec/v1', bytes: new Uint8Array() }
     },
     values
   );

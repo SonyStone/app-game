@@ -284,7 +284,7 @@ function sampleRecord({
   body.writeUInt8(rle ? 1 : 0);
   if (rle) body.writeUInt16BE(pixels.length);
   body.writeBytes(new Uint8Array(pixels));
-  // A single image channel tests dynamic channel tables (Photoshop commonly writes 56).
+  // A single image channel tests dynamic channel tables (PSD/ABR commonly writes 56).
   const w = new BinaryWriter();
   w.writeUInt8(36);
   w.writeString(id);

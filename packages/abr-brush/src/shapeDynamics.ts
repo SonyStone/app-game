@@ -3,9 +3,9 @@ import { multiplyAdd } from './tipMath';
 import { deviceControlValue, deviceControlInput, type ControlTablet } from './deviceControl';
 
 /**
- * Photoshop's primary size-control value before minimum-diameter interpolation.
+ * the format's primary size-control value before minimum-diameter interpolation.
  * Device input is normalized to 0..1. For size's Pen Tilt control, supply pen
- * pressure: Photoshop applies the tilt geometry separately. `minimum` is the
+ * pressure: PSD/ABR applies the tilt geometry separately. `minimum` is the
  * control minimum, not Minimum Diameter. Random uses dedicated channel 0.
  */
 export function primarySizeValue(
@@ -49,7 +49,7 @@ export function primaryRoundnessChange(base: number, minimum: number, control: n
 type Direction = { x: number; y: number };
 
 /**
- * Photoshop's primary-tip Initial Direction (5) and Direction (6) angle offset,
+ * the format's primary-tip Initial Direction (5) and Direction (6) angle offset,
  * in degrees. The stored brush-tip angle and per-stamp jitter are added later.
  * `base` is the method's canvas-angle adjustment; document-space callers use 0.
  * `mirrored` selects the reflected symmetry branch, not a tip's Flip X setting.
@@ -68,8 +68,8 @@ export function directionalTipAngle(
 }
 
 /**
- * Photoshop's primary Pen Tilt angle contribution, before tip angle and jitter.
- * `tilt` is normalized physical X/Y, not browser tilt degrees. Photoshop's
+ * the format's primary Pen Tilt angle contribution, before tip angle and jitter.
+ * `tilt` is normalized physical X/Y, not browser tilt degrees. the format's
  * TabletData stores these components in the reverse order, Y then X.
  * `base` is the canvas-angle adjustment. `mirrorAngle` is the reflected method's
  * angle adjustment, independent of the tip's Flip X/Y settings. Zero tilt keeps
@@ -103,7 +103,7 @@ export function deviceTipAngle(control: number, fade: number, minimum: number, s
   return Math.fround(wrapDegrees(Math.fround(Math.fround(base) + value)));
 }
 
-/** Preserve Photoshop's add/subtract wrapping, including its zero-vector result. */
+/** Preserve the format's add/subtract wrapping, including its zero-vector result. */
 function wrapDegrees(angle: number): number {
   while (angle < 0) angle += 360;
   while (angle >= 360) angle -= 360;

@@ -1,5 +1,5 @@
 /**
- * ABR (Photoshop Brush) File Writer
+ * ABR (PSD/ABR Brush) File Writer
  * Creates ABR files from brush data (v6.2 format)
  */
 
@@ -202,7 +202,7 @@ export class AbrWriter {
       sampleWriter.writeUInt8(36);
       sampleWriter.writeString(uuid, 36);
       sampleWriter.writeUInt8(0);
-      // Observed sample prefix followed by Adobe's Virtual Memory Array List.
+      // Observed sample prefix followed by third-party Virtual Memory Array List.
       sampleWriter.writeUInt8(1);
       sampleWriter.writeUInt16BE(0);
       sampleWriter.writeUInt32BE(3);
@@ -348,7 +348,7 @@ export class AbrWriter {
 
     for (const brush of file.brushes) {
       const brushDesc = this.createBrushDescriptor(brush, uuids.get(brush));
-      // Use 'brushPreset' as classId, empty className for Photoshop compatibility
+      // Use 'brushPreset' as classId, empty className for PSD/ABR compatibility
       brushList.push(makeDescriptor.obj(brush.presetClassId ?? 'brushPreset', brushDesc, brush.presetClassName ?? ''));
     }
 
@@ -431,7 +431,7 @@ export class AbrWriter {
     // Brush name
     desc['Nm  '] = makeDescriptor.text(brush.name);
 
-    // Brush definition - use proper class names for Photoshop compatibility
+    // Brush definition - use proper class names for PSD/ABR compatibility
     const brushClassName = brush.type === 'computed' ? 'computedBrush' : 'sampledBrush';
 
     // Start with the original Brsh structure if available to preserve property order

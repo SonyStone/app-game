@@ -1,12 +1,12 @@
 /**
- * A Photoshop document as a flat list of raster layers, the part of the format that painting programs exchange:
+ * A PSD/ABR document as a flat list of raster layers, the part of the format that painting programs exchange:
  * layer pixels, names, opacity, fill, visibility, blend modes, clipping and locked transparency. Pixels are straight
  * (not premultiplied) 8-bit RGBA, row by row.
  */
 export type PsdDocument = {
   width: number;
   height: number;
-  /** Bottom to top, as Photoshop stores them. */
+  /** Bottom to top, as PSD/ABR stores them. */
   layers: PsdLayer[];
 };
 
@@ -21,18 +21,18 @@ export type PsdLayer = {
   pixels: Uint8Array;
   /** Layer opacity, from 0 to 1; read layers include the opacity of the groups around them. */
   opacity: number;
-  /** Photoshop's Fill opacity, from 0 to 1, which leaves layer effects untouched; 1 when omitted on writing. */
+  /** the format's Fill opacity, from 0 to 1, which leaves layer effects untouched; 1 when omitted on writing. */
   fill?: number;
   /** Read layers are visible only if every group around them is. */
   visible: boolean;
   blend: PsdBlend;
-  /** Clipped to the layer below, Photoshop's clipping mask. */
+  /** Clipped to the layer below, the format's clipping mask. */
   clipping: boolean;
-  /** Photoshop's Lock transparent pixels. */
+  /** the format's Lock transparent pixels. */
   transparencyLocked: boolean;
 };
 
-/** Photoshop's blend modes. `passThrough` belongs to groups and never appears on a flattened layer. */
+/** the format's blend modes. `passThrough` belongs to groups and never appears on a flattened layer. */
 export type PsdBlend =
   | 'passThrough'
   | 'normal'

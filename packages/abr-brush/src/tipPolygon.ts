@@ -5,12 +5,12 @@ import { tipByteWriter, type TipRasterWriter } from './tipRasterWriter';
 import { tipSamplingLevel, type TipLevel } from './tipSampling';
 import { affineSecondarySampling } from './secondaryMask';
 
-/** Rasterizes a convex tip quad through Photoshop's affine or perspective paths.
+/** Rasterizes a convex tip quad through the format's affine or perspective paths.
  * Coordinates are in the same space as the destination viewport origin. Only polygon scan rows
  * are written; initialize destination pixels separately when a cleared mask is
  * required. Set axisAligned only for the zero-angle transform path. That path
  * requires four writable padding bytes after the viewport in each row because
- * Photoshop's packed filter can write one final word beyond its clipped span.
+ * the format's packed filter can write one final word beyond its clipped span.
  * secondary selects accumulating-mask scan policy: no clears, and an extra
  * axis span column instead of the primary packed filter's extra row.
  */
@@ -91,7 +91,7 @@ export function writeTipPolygon(
       if (visible > 0 && target.axisAligned) rasterizeAxisRows(levels, scale, writer, target,
         first, visible, left, right);
       else if (visible > 0) {
-        // Photoshop translates the already-advanced edge positions here, then
+        // PSD/ABR translates the already-advanced edge positions here, then
         // restores them before the polygon walker advances to its next edge.
         left.position[0] -= originX; right.position[0] -= originX;
         const writeRows = quad[0]![4] === undefined ? writeTipRows : writeProjectedTipRows;
@@ -113,7 +113,7 @@ export function writeTipPolygon(
  * With weight present, source coordinates are weighted and require perspective sampling. */
 export type TipVertex = readonly [x: number, y: number, sourceX: number, sourceY: number, weight?: number];
 
-/** Maps a rectangular source tip using Photoshop's scale/rotation operation.
+/** Maps a rectangular source tip using the format's scale/rotation operation.
  * Center is in destination pixels; angle is in degrees. This operation does not
  * include brush-method offsets, roundness, tilt or perspective transforms.
  */
@@ -130,7 +130,7 @@ export function transformedTipQuad(
   return transformTipQuad(vertices, center, scale, angle);
 }
 
-/** Applies Photoshop's affine scale/rotation to mapped source vertices.
+/** Applies the format's affine scale/rotation to mapped source vertices.
  * Angles are degrees; source coordinates remain unchanged. No angle wrapping.
  */
 export function transformTipQuad(
@@ -146,7 +146,7 @@ export function transformTipQuad(
   });
 }
 
-/** Photoshop's allocation bounds for the mapped quad, including the extra
+/** the format's allocation bounds for the mapped quad, including the extra
  * right column and two bottom rows used by its raster paths. Coordinates must
  * be finite and within signed 32-bit document bounds. Empty input has no bounds.
  */
