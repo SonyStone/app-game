@@ -19,9 +19,12 @@ import android.view.WindowManager
 import android.webkit.ConsoleMessage
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.window.OnBackInvokedDispatcher
+import androidx.webkit.WebViewAssetLoader
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -34,11 +37,16 @@ import org.json.JSONObject
  * `info` (the shell's version and capabilities) and `setGestureExclusion` (see [setGestureExclusion]); events: `hover`
  * (see [PenHoverForwarder]); requests to the page: `back` (see [onBack]).
  *
- * Opens the URL given with `--es url URL` (or as the intent's data), else the last one, else [DEFAULT_URL].
+ * Opens the bundled offline Paint build ([DEFAULT_URL]) by default, or the URL given with `--es url URL` (or as the
+ * intent's data) for local dev testing.
  */
 class MainActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
-    private val prefs by lazy { getSharedPreferences("shell", MODE_PRIVATE) }
+    private val assetLoader by lazy {
+        WebViewAssetLoader.Builder()
+            .addPathHandler("/", WebViewAssetLoader.AssetsPathHandler(this))
+            .build()
+    }
     private lateinit var webView: WebView
     private lateinit var bridge: ShellBridge
     private lateinit var hover: PenHoverForwarder
@@ -58,7 +66,7 @@ class MainActivity : Activity() {
         setContentView(webView)
         hideSystemBars()
 
-        val url = urlFrom(intent) ?: prefs.getString(LAST_URL, null) ?: DEFAULT_URL
+        val url = urlFrom(intent) ?: DEFAULT_URL
         bridge = ShellBridge(webView, ShellBridge.DEPLOYED_ORIGINS + listOfNotNull(ShellBridge.localOrigin(url)))
         exclusion = GestureExclusion(webView)
         hover = PenHoverForwarder(webView, bridge) { event -> exclusion.followPen(event.y) }
@@ -228,6 +236,25 @@ class MainActivity : Activity() {
             textZoom = 100
         }
         view.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                val response = assetLoader.shouldInterceptRequest(request.url) ?: return null
+                // Correct MIME for ES modules and WebAssembly when Android's asset helper returns a generic type.
+                val path = request.url.path.orEmpty()
+                if (path.endsWith(".js") || path.endsWith(".mjs")) {
+                    response.mimeType = "text/javascript"
+                } else if (path.endsWith(".wasm")) {
+                    response.mimeType = "application/wasm"
+                }
+
+                // Cross-origin isolation unlocks SharedArrayBuffer for the low-latency pen input ring offline.
+                val headers = response.responseHeaders?.toMutableMap() ?: mutableMapOf()
+                headers["Cross-Origin-Opener-Policy"] = "same-origin"
+                headers["Cross-Origin-Embedder-Policy"] = "require-corp"
+                headers["Cross-Origin-Resource-Policy"] = "same-origin"
+                response.responseHeaders = headers
+                return response
+            }
+
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 bridge.documentStarted()
             }
@@ -237,7 +264,6 @@ class MainActivity : Activity() {
     }
 
     private fun load(url: String) {
-        prefs.edit().putString(LAST_URL, url).apply()
         bridge.allowLocal(url)
         Log.i(TAG, "load $url")
         webView.loadUrl(url)
@@ -268,10 +294,9 @@ class MainActivity : Activity() {
 
     private companion object {
         const val TAG = "PaintShell"
-        const val LAST_URL = "lastUrl"
         const val FILE_REQUEST = 1
         const val BACK_TIMEOUT_MS = 500L
         const val EXIT_SAVE_MS = 1500L
-        const val DEFAULT_URL = "https://app-game-one.vercel.app/paint/lego"
+        const val DEFAULT_URL = "${ShellBridge.BUNDLED_ORIGIN}/index.html"
     }
 }

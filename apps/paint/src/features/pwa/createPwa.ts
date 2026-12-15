@@ -19,8 +19,13 @@ export function createPwa(register: typeof registerSW) {
   const [prompt, setPrompt] = createSignal<InstallPromptEvent | undefined>(undefined);
   const [installing, setInstalling] = createSignal(false);
   const [error, setError] = createSignal<InstallError>();
+  const bundledOffline = isBundledAndroidApp();
   const [status, setStatus] = createSignal(
-    import.meta.env.PROD ? 'Preparing offline access…' : 'Offline installation is available in the production build.'
+    bundledOffline
+      ? 'Ready to work offline.'
+      : import.meta.env.PROD
+        ? 'Preparing offline access…'
+        : 'Offline installation is available in the production build.'
   );
   const [registration, setRegistration] = createSignal<ServiceWorkerRegistration>();
   const visible = createPageVisibility();
@@ -52,7 +57,7 @@ export function createPwa(register: typeof registerSW) {
     }
   );
   onSettled(() => {
-    if (!import.meta.env.PROD) {
+    if (!import.meta.env.PROD || bundledOffline) {
       return;
     }
 
@@ -136,6 +141,11 @@ const updateCheckMs = 60 * 60 * 1000;
 /** Asks the server for a new service worker; a found update is reported through `onNeedRefresh`. Offline is fine. */
 function checkForUpdate(registration: ServiceWorkerRegistration) {
   registration.update().catch(() => {});
+}
+
+/** Whether the page is served locally from the Android APK via `WebViewAssetLoader`. */
+function isBundledAndroidApp() {
+  return typeof window !== 'undefined' && window.location.hostname === 'appassets.androidplatform.net';
 }
 
 /** iOS and iPadOS WebKit expose `navigator.standalone`: false in a browser tab, true in a Home Screen app. */
