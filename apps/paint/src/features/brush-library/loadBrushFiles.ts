@@ -1,4 +1,4 @@
-/** Returns the ABR preset conversion module. The brush-library index also imports it eagerly for coverageMap. */
+/** Loads the ABR preset conversion module on demand. */
 export function loadAbrConversion() {
   return import('./abrPresetDocument');
 }

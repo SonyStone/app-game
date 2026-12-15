@@ -10,7 +10,7 @@ export { maxBrushSize } from './maxBrushSize';
 // Preset documents: reading, patching and resolving a preset's native or ABR document.
 export { documentFormValues, patchAbrValues } from './abrDocument';
 export { hostExtension, hostSettings, syncAbrPreset } from './abrHost';
-export { coverageMap } from './abrPresetDocument';
+export { coverageMap } from './coverageMap';
 export {
   documentFamily,
   documentHost,

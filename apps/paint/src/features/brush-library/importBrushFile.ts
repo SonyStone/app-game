@@ -1,5 +1,8 @@
+import { loadBrushLibrary } from '@app-game/abr-brush/library';
 import type { BrushResource } from '@app-game/abr-paint/resources';
+import { initAbr } from '@app-game/abr-parser';
 import { errorMessage } from '@app-game/solid-gpu/errors';
+import { convertAbr } from './abrPresetDocument';
 import type { BrushPreset } from './brushPresets';
 import type { BrushLibrary } from './createBrushLibrary';
 import { importPaintbrush } from './paintbrushFile';
@@ -45,11 +48,6 @@ export async function importAbrBytes(
   fileName: string,
   library: Pick<BrushLibrary, 'presets' | 'addImported'>
 ): Promise<ImportBrushResult> {
-  const [{ initAbr }, { loadBrushLibrary }, { convertAbr }] = await Promise.all([
-    import('@app-game/abr-parser'),
-    import('@app-game/abr-brush/library'),
-    import('./abrPresetDocument')
-  ]);
   await initAbr();
   const { brushes } = loadBrushLibrary(bytes);
   if (brushes.length === 0) {

@@ -8,6 +8,7 @@ import { brushSchema, parseDocument } from '@app-game/paint-core/paintbrush/docu
 import { abrDocument } from './abrDocument';
 import { syncAbrPreset } from './abrHost';
 import type { BrushPreset } from './brushPresets';
+import { coverageMap } from './coverageMap';
 import { chooseRenderPath, nativePresetText } from './nativeDocument';
 import { resolveDocument } from './resolveDocument';
 
@@ -138,10 +139,7 @@ export async function resolveDraft(text: string, images: readonly BrushResource[
   return { engine: settings.engine, resources };
 }
 
-/** Reads coverage by digest for the ABR document resolver. */
-export function coverageMap(images: readonly BrushResource[]) {
-  return new Map(images.map((image) => [image.id, image]));
-}
+export { coverageMap } from './coverageMap';
 
 /** Converts legacy sampled coverage to an archive resource while retaining the preset's included host groups. */
 export async function convertSampled(preset: BrushPreset, images: readonly BrushResource[]) {
