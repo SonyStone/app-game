@@ -225,9 +225,9 @@ export function runAbrBrushCommand<Layer, Change, Brush extends AbrBrushInput>({
 /** Cloneable preset configuration. Decode before beginning GPU stroke state. */
 export const abrBrushSettings = z
   .object({
-    /** Defaults to Photoshop spacing. Paint distance integrates intervals in pressure-scaled diameters. */
+    /** Defaults to PSD/ABR spacing. Paint distance integrates intervals in pressure-scaled diameters. */
     placement: z.enum(['photoshop-v1', 'paint-distance-v1']).optional(),
-    /** Defaults to Photoshop coverage. Analytic round requires Paint distance and a compatible host and preset. */
+    /** Defaults to PSD/ABR coverage. Analytic round requires Paint distance and a compatible host and preset. */
     coverage: z.enum(['photoshop-v1', 'paint-round-v1']).optional(),
     tipId: z.string().min(1).max(512),
     patternId: z.string().min(1).max(512).optional(),
@@ -247,7 +247,7 @@ export const abrBrushSettings = z
 export type AbrBrushSettings = z.infer<typeof abrBrushSettings>;
 
 /**
- * Resolves the entire stroke before sampling. Unsupported presets keep Photoshop's footprint
+ * Resolves the entire stroke before sampling. Unsupported presets keep the format's footprint
  * for both real and predicted stamps. Circular tips are invariant under rotation and reflection.
  */
 export function resolveAbrCoverage(settings: AbrBrushSettings, restoreHistory = false) {

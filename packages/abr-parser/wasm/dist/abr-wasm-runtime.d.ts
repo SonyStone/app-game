@@ -1,4 +1,4 @@
-import { type InitInput } from "../pkg/photoshop_abr_wasm.js";
+import { type InitInput } from "../pkg/abr_codec_wasm.js";
 import type { Brush, ReadableObject } from "./model.js";
 import type { Pixels, Percent, Degrees } from "./brands.js";
 export { percent, degrees, pixels } from "./brands.js";
@@ -7,7 +7,7 @@ export type * from "./model.js";
 /** Portable source envelope; all original bytes survive structuredClone/postMessage.
  * Treat it as immutable. It contains the entire file, including unprojected fields. */
 export interface AbrSource {
-    readonly format: "photoshop-abr/v1";
+    readonly format: "abr-codec/v1";
     readonly bytes: Uint8Array;
 }
 /** Lightweight resource index. Pixels are decoded through readPlane only when needed. */

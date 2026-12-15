@@ -28,7 +28,7 @@ const { exportPaintbrush, importPaintbrush } = await loadPaintbrushFile();
 const asset: BrushAsset = {
   id: 'sample',
   name: 'Ink',
-  source: { format: 'photoshop-abr/v1', bytes: new Uint8Array() },
+  source: { format: 'abr-codec/v1', bytes: new Uint8Array() },
   resources: [],
   tipImage: { width: 2, height: 1, data: Uint8Array.of(100, 255), depth: 8, sourceDepth: 8 },
   preset: { kind: 'brush', sourceId: 'one', tip: { kind: 'sampled', diameter: pixels(30) } }

@@ -28,7 +28,7 @@ export async function verifyAbrBlock(report: (message: string) => void) {
       tip: { kind: 'sampled', diameter: pixels(512), spacing: percent(500) }
     },
     resources: [],
-    source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+    source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
   });
   for (const view of [
     { zoom: 1, angle: 0, mirrored: false },

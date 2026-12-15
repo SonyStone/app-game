@@ -1,10 +1,9 @@
 import type { BrushFormValues } from './form';
 
 /**
- * Photoshop's per-tip depth in [0, 1]. The caller supplies a normalized device
+ * the format's per-tip depth in [0, 1]. The caller supplies a normalized device
  * control without minimum-depth remapping, and a dedicated channel-5 random stream.
  * Step is the zero-based spacing event, shared by copies emitted at that event.
- * Executable evidence is maintained in the separate photoshop-analysis project.
  */
 export function textureDepth(
   texture: BrushFormValues['texture'],
@@ -59,7 +58,7 @@ function percentByte(percent: number) {
   return Math.max(0, Math.min(255, Math.trunc((Math.trunc(percent) * 255 + 50) / 100)));
 }
 
-/** Mirrors the system FixDiv used by Photoshop, for nonnegative Fade ratios. */
+/** Mirrors the system FixDiv used by PSD/ABR, for nonnegative Fade ratios. */
 function fixedDivide(numerator: number, denominator: number) {
   return Math.floor(numerator * 65536 / denominator + 0.5);
 }

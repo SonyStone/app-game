@@ -21,7 +21,7 @@ function input(): PreviewInput {
         tip: { kind: 'computed', diameter: pixels(40), spacing: percent(10), hardness: percent(100) }
       },
       resources: [],
-      source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+      source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
     }),
     width: 240,
     height: 64,

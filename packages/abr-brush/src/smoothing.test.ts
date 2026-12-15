@@ -85,7 +85,7 @@ function settings() {
     name: 'Smooth',
     preset: { kind: 'brush', sourceId: 'fixture', ...{}, tip: { kind: 'computed', spacing: percent(25) } },
     resources: [],
-    source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+    source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
   });
   values.useSmoothing = true;
   values.smoothing.amount = 100;

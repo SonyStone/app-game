@@ -66,7 +66,7 @@ function preset(name: string) {
     name,
     preset: { kind: 'brush', sourceId: name, tip: { kind: 'computed' } },
     resources: [],
-    source: { format: 'photoshop-abr/v1', bytes: new Uint8Array() }
+    source: { format: 'abr-codec/v1', bytes: new Uint8Array() }
   });
 }
 

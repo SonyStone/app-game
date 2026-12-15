@@ -1,6 +1,5 @@
-/** Photoshop's fixed mask-rounding table. Each caller receives an independent copy.
+/** the format's fixed mask-rounding table. Each caller receives an independent copy.
  * The wrap period is shorter than the allocation; its tail is read before row-boundary wrapping.
- * Executable provenance is maintained in the separate photoshop-analysis project.
  */
 export function createMaskRoundingTable(): { bytes: Uint8Array; period: number } {
   return { bytes: Uint8Array.from(atob(encoded), (value) => value.charCodeAt(0)), period: 0x2ff9 };

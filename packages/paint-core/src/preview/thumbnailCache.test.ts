@@ -21,7 +21,7 @@ test('cache keys survive resource reloading and invalidate for changed settings 
       name: 'Brush',
       preset: { kind: 'brush', sourceId: 'fixture', ...{}, tip: { kind: 'computed', diameter: pixels(20) } },
       resources: [],
-      source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+      source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
     }),
     width: 256,
     height: 100,

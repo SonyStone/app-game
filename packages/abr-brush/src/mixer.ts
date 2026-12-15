@@ -56,10 +56,16 @@ export function mixerReservoir(reservoir: d.v4f, pickup: d.v4f, controls: d.v4f)
   );
 }
 
-/** Wet zero always uses loaded paint; Mix otherwise selects the pickup/reservoir proportion. */
+/**
+ * Wet zero always uses loaded paint. When wet, Mix selects the pickup-vs-reservoir proportion while loaded paint is
+ * available; as the reservoir empties (or on a clean blender with `available === 0`), output shifts to canvas pickup
+ * instead of turning transparent.
+ */
 export function mixerPaint(reservoir: d.v4f, pickup: d.v4f, wet: number, mix: number, available: number) {
   'use gpu';
-  return std.mix(std.mul(reservoir, available), pickup, std.select(0, mix, wet > 0));
+  const loaded = std.mul(reservoir, available);
+  const wetPaint = std.mix(pickup, reservoir, (1 - mix) * available);
+  return std.select(loaded, wetPaint, wet > 0);
 }
 
 /** Deposits well output through coverage. Empty wells leave existing canvas pixels intact. */

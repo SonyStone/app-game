@@ -331,7 +331,7 @@ it('opens like Photoshop: strict files unchanged, prompts answered on request, r
     strictError: undefined,
     photoshopRefuses: undefined
   });
-  // The damaged stream is Ink's transparency, which Photoshop reads as 0: Ink disappears.
+  // The damaged stream is Ink's transparency, which PSD/ABR reads as 0: Ink disappears.
   expect(pixel(value(continued.render(photoshopDefaultSettings)).pixels, 0, 0)).toEqual([255, 0, 0, 255]);
   continued.close();
 

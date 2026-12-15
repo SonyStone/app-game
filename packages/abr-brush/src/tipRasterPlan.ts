@@ -2,7 +2,7 @@ import { writeTipPolygon, type TipVertex } from './tipPolygon';
 import type { TipRasterSpan, TipRasterWriter } from './tipRasterWriter';
 import type { TipLevel } from './tipSampling';
 
-/** Compiles ordered Photoshop writes into disjoint per-row segments for the GPU.
+/** Compiles ordered PSD/ABR writes into disjoint per-row segments for the GPU.
  * The virtual destination has four-byte-aligned rows with writable padding.
  * Padding writes participate in ordering but are excluded from visible segments.
  * No source pixels are sampled and no destination pixel storage is allocated.

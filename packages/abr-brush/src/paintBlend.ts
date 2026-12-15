@@ -34,7 +34,7 @@ export const paintModes = [
 ] as const;
 
 /** Standard separable/nonseparable color blending; alpha compositing belongs to the caller.
- * Reference: https://www.w3.org/TR/compositing-1/#blending . This does not model Photoshop's legacy color settings.
+ * Reference: https://www.w3.org/TR/compositing-1/#blending . This does not model the format's legacy color settings.
  */
 export function paintBlend(base: d.v3f, source: d.v3f, mode: number): d.v3f {
   'use gpu';

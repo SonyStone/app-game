@@ -492,8 +492,8 @@ it('File Info publicDomain writes a truthful application identity and preserves 
   }
 });
 
-/** Owned Photoshop 26 controls from E-structure/E-metadata and E-structure-3/E-type-carry.
- * Source-host controls are E-own-1/photoshop/native-00-d8-v1 and native-07-d8-v1 at batch 15. */
+/** Owned the reference format controls from E-structure/E-metadata and E-structure-3/E-type-carry.
+ * Source-host controls are E-own-1/psd/native-00-d8-v1 and native-07-d8-v1 at batch 15. */
 function fixture(name: string) {
   return readFile(new URL(`../test/editor/${name}.psd`, import.meta.url));
 }

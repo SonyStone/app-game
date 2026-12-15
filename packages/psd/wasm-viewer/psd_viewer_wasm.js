@@ -120,6 +120,45 @@ function getArrayU8FromWasm0(ptr, len) {
     return getUint8ArrayMemory0().subarray(ptr / 1, ptr / 1 + len);
 }
 /**
+ * Writes current engine values using the reference format binary32 decimals and canonical whitespace.
+ * Does not import a layout, resolve fonts or authorize an edited PSD/PSB save. The original bytes
+ * remain unchanged. Malformed packets and unsupported scalar/array encodings throw.
+ * @param {Uint8Array} bytes
+ * @returns {Uint8Array}
+ */
+export function writeTypeEngineValues26(bytes) {
+    const ptr0 = passArray8ToWasm0(bytes, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.writeTypeEngineValues26(ptr0, len0);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    var v2 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    return v2;
+}
+
+/**
+ * Converts modern horizontal cache origins through the native visual-origin addition before
+ * projecting schema 13/14. This converts stored coordinates, never shapes glyphs. Remaining
+ * import/layout dependencies still require comparison; no editor admission changes.
+ * @param {Uint8Array} bytes
+ * @param {TypeEngineFontVersion[]} fonts
+ * @returns {Uint8Array}
+ */
+export function projectTypeEngineGeometry26(bytes, fonts) {
+    const ptr0 = passArray8ToWasm0(bytes, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.projectTypeEngineGeometry26(ptr0, len0, fonts);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    var v2 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    return v2;
+}
+
+/**
  * Converts measured modern major-axis caches and segment indices into schema 7.
  * Vertical caches require zero major origins and retain source layout and glyph IDs. Metric-box
  * rotation uses binary32 arithmetic. Malformed packets, unsupported layouts or font contexts throw.
@@ -157,45 +196,6 @@ export function formatTypeEngineReal26(value) {
 }
 
 /**
- * Converts measured horizontal SelectionPoints and positioned origins into legacy pen and mark
- * arrays, including a supplied uniform shadow scale for strike descent. This imports source
- * caches. It does not shape text, reconstruct missing font context, or authorize edited saves.
- * @param {Uint8Array} bytes
- * @param {TypeEngineFontVersion[]} fonts
- * @returns {Uint8Array}
- */
-export function projectTypeEngineSelection26(bytes, fonts) {
-    const ptr0 = passArray8ToWasm0(bytes, wasm.__wbindgen_malloc);
-    const len0 = WASM_VECTOR_LEN;
-    const ret = wasm.projectTypeEngineSelection26(ptr0, len0, fonts);
-    if (ret[3]) {
-        throw takeFromExternrefTable0(ret[2]);
-    }
-    var v2 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
-    wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
-    return v2;
-}
-
-/**
- * Writes current engine values using Photoshop 26's binary32 decimals and canonical whitespace.
- * Does not import a layout, resolve fonts or authorize an edited PSD/PSB save. The original bytes
- * remain unchanged. Malformed packets and unsupported scalar/array encodings throw.
- * @param {Uint8Array} bytes
- * @returns {Uint8Array}
- */
-export function writeTypeEngineValues26(bytes) {
-    const ptr0 = passArray8ToWasm0(bytes, wasm.__wbindgen_malloc);
-    const len0 = WASM_VECTOR_LEN;
-    const ret = wasm.writeTypeEngineValues26(ptr0, len0);
-    if (ret[3]) {
-        throw takeFromExternrefTable0(ret[2]);
-    }
-    var v2 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
-    wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
-    return v2;
-}
-
-/**
  * Projects measured schema-13/14 horizontal cached engine data into save schema 7 for compatibility
  * comparison. This is a diagnostic candidate. It does not produce local TySh descriptors, validate
  * import/layout state, shape glyphs or authorize editor saves. Missing face-context entries retain
@@ -218,17 +218,17 @@ export function projectTypeEngineSave26(bytes, fonts) {
 }
 
 /**
- * Converts modern horizontal cache origins through the native visual-origin addition before
- * projecting schema 13/14. This converts stored coordinates, never shapes glyphs. Remaining
- * import/layout dependencies still require comparison; no editor admission changes.
+ * Converts measured horizontal SelectionPoints and positioned origins into legacy pen and mark
+ * arrays, including a supplied uniform shadow scale for strike descent. This imports source
+ * caches. It does not shape text, reconstruct missing font context, or authorize edited saves.
  * @param {Uint8Array} bytes
  * @param {TypeEngineFontVersion[]} fonts
  * @returns {Uint8Array}
  */
-export function projectTypeEngineGeometry26(bytes, fonts) {
+export function projectTypeEngineSelection26(bytes, fonts) {
     const ptr0 = passArray8ToWasm0(bytes, wasm.__wbindgen_malloc);
     const len0 = WASM_VECTOR_LEN;
-    const ret = wasm.projectTypeEngineGeometry26(ptr0, len0, fonts);
+    const ret = wasm.projectTypeEngineSelection26(ptr0, len0, fonts);
     if (ret[3]) {
         throw takeFromExternrefTable0(ret[2]);
     }
@@ -274,6 +274,48 @@ export function computeTypeManualBaselines26(bytes, face_index, size, leading, c
     }
     var v2 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
     wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+    return v2;
+}
+
+/**
+ * Computes local y-down ink from exact supplied font bytes and already positioned glyph IDs.
+ * Standard TrueType hinting only. Missing fonts, variable/CFF faces, nonfinite values and
+ * unsupported outline programs throw. Does not shape text or authorize a document save.
+ * @param {TypeGlyphFont26[]} fonts
+ * @param {TypePositionedGlyph26[]} glyphs
+ * @param {number} tx
+ * @param {number} ty
+ * @returns {Float32Array}
+ */
+export function computeTypeGlyphInk26(fonts, glyphs, tx, ty) {
+    const ret = wasm.computeTypeGlyphInk26(fonts, glyphs, tx, ty);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    var v1 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+    return v1;
+}
+
+/**
+ * Computes supplied-font ink and returns a complete diagnostic TySh candidate in explicit
+ * points units. Supply `unitsPerPixel = 72 / resolution`. Other import/layout properties remain
+ * source-dependent; a returned packet is not an editor admission certificate.
+ * @param {Uint8Array} bytes
+ * @param {TypeGlyphFont26[]} fonts
+ * @param {TypePositionedGlyph26[]} glyphs
+ * @param {number} units_per_pixel
+ * @returns {Uint8Array}
+ */
+export function writeTypeLayerGlyphs26(bytes, fonts, glyphs, units_per_pixel) {
+    const ptr0 = passArray8ToWasm0(bytes, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.writeTypeLayerGlyphs26(ptr0, len0, fonts, glyphs, units_per_pixel);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    var v2 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
     return v2;
 }
 
@@ -348,28 +390,6 @@ export function computeTypeHorizontalPens26(bytes, face_index, glyphs, size, adj
 }
 
 /**
- * Computes supplied-font ink and returns a complete diagnostic TySh candidate in explicit
- * points units. Supply `unitsPerPixel = 72 / resolution`. Other import/layout properties remain
- * source-dependent; a returned packet is not an editor admission certificate.
- * @param {Uint8Array} bytes
- * @param {TypeGlyphFont26[]} fonts
- * @param {TypePositionedGlyph26[]} glyphs
- * @param {number} units_per_pixel
- * @returns {Uint8Array}
- */
-export function writeTypeLayerGlyphs26(bytes, fonts, glyphs, units_per_pixel) {
-    const ptr0 = passArray8ToWasm0(bytes, wasm.__wbindgen_malloc);
-    const len0 = WASM_VECTOR_LEN;
-    const ret = wasm.writeTypeLayerGlyphs26(ptr0, len0, fonts, glyphs, units_per_pixel);
-    if (ret[3]) {
-        throw takeFromExternrefTable0(ret[2]);
-    }
-    var v2 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
-    wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
-    return v2;
-}
-
-/**
  * Reads native-normalized OS/2 metric words from explicit static TrueType bytes.
  * Returns typo ascent/descent/gap, cap and x-height, with absent fields represented as null.
  * @param {Uint8Array} bytes
@@ -384,26 +404,6 @@ export function readTypeFontMetrics26(bytes, face_index) {
         throw takeFromExternrefTable0(ret[1]);
     }
     return takeFromExternrefTable0(ret[0]);
-}
-
-/**
- * Computes local y-down ink from exact supplied font bytes and already positioned glyph IDs.
- * Standard TrueType hinting only. Missing fonts, variable/CFF faces, nonfinite values and
- * unsupported outline programs throw. Does not shape text or authorize a document save.
- * @param {TypeGlyphFont26[]} fonts
- * @param {TypePositionedGlyph26[]} glyphs
- * @param {number} tx
- * @param {number} ty
- * @returns {Float32Array}
- */
-export function computeTypeGlyphInk26(fonts, glyphs, tx, ty) {
-    const ret = wasm.computeTypeGlyphInk26(fonts, glyphs, tx, ty);
-    if (ret[3]) {
-        throw takeFromExternrefTable0(ret[2]);
-    }
-    var v1 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
-    wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
-    return v1;
 }
 
 /**
@@ -538,8 +538,8 @@ export class PsdDocumentHandle {
     }
     /**
      * Compares a render to the saved snapshot. A mismatch can reflect authoring-state differences; this is not
-     * a Photoshop 26 next-open oracle. Equality applies only to these pixels and does not authorize an edit.
-     * Compares `image`, a render of this document, with Photoshop's merged image as Photoshop stores it: our color
+     * a the reference format next-open oracle. Equality applies only to these pixels and does not authorize an edit.
+     * Compares `image`, a render of this document, with the format's merged image as PSD/ABR stores it: our color
      * matted against white where the merged image has an alpha plane, 8-bit documents in levels, 16-bit ones in wire
      * levels and 32-bit ones in float32 units in the last place. CMYK and Lab composites made in their channels
      * compare channel by channel at the document's depth (`CMYK level`, `16-bit Lab level`, …), approximate renders of
@@ -598,7 +598,7 @@ export class PsdDocumentHandle {
     /**
      * Everything known about layer record `index`: properties, mask, vector mask, effects with their settings,
      * adjustment settings, text, smart-object placement and contents, and the raw tagged blocks. The properties'
-     * opacity, Fill and `transparencyShapesLayer` are those Photoshop 26 imports, with `legacyOpacity` as in
+     * opacity, Fill and `transparencyShapesLayer` are those the reference format imports, with `legacyOpacity` as in
      * [`Self::layers`].
      * @param {number} index
      * @returns {any}
@@ -772,7 +772,7 @@ export class PsdDocumentHandle {
     /**
      * Decimates the file's saved merged image with bounded row scratch. Returns `PsdRegionPixels`
      * with `source: 'savedComposite'` and `exactToLayerRender: false`. This preview can be stale
-     * and may differ from Photoshop-26 recompositing. It ignores visibility/state edits and must
+     * and may differ from PSD/ABR-26 recompositing. It ignores visibility/state edits and must
      * be discarded after edits. Refuses an image marked as not real. `maxWorkPixels` limits
      * output pixels, default 16,777,216 when zero. `step` must be positive.
      * Optional third argument overrides 64 MiB allocation/512 MiB live budgets per call with
@@ -861,21 +861,21 @@ export class PsdDocumentHandle {
         return RenderedImage.__wrap(ret[0]);
     }
     /**
-     * Opens a PSD or PSB as Photoshop 26 does, keeping the strict reading of [`Self::open`] where it is Photoshop's
-     * document or Photoshop refuses a file the strict reader reads (see the `opening` module). `answers` holds the
-     * answers to Photoshop's prompts: `corruptLayers` (`ok`, `flatten` or `cancel`) and `layerDataProblem`
+     * Opens a PSD or PSB as the reference format does, keeping the strict reading of [`Self::open`] where it is the format's
+     * document or PSD/ABR refuses a file the strict reader reads (see the `opening` module). `answers` holds the
+     * answers to the format's prompts: `corruptLayers` (`ok`, `flatten` or `cancel`) and `layerDataProblem`
      * (`readComposite` or `cancel`), each absent until the prompt was shown. Returns one of
      *
      * - `{ outcome: 'opened', document, opening }`: `document` is a handle like [`Self::open`]'s; `opening` says
-     *   whether the document is Photoshop's interpretation (`reader`: `strict` or `photoshop`), the prompts and alerts
-     *   Photoshop shows with their answers (`alerts`: `kind`, `message`, `answer` as the button's label), what the
+     *   whether the document is the format's interpretation (`reader`: `strict` or `psd`), the prompts and alerts
+     *   PSD/ABR shows with their answers (`alerts`: `kind`, `message`, `answer` as the button's label), what the
      *   interpretation changed from the strict reading (`repairs`, in words), why the strict reader failed
-     *   (`strictError`) and Photoshop's refusal of a file the strict reader reads (`photoshopRefuses`);
-     * - `{ outcome: 'refused', message }`: Photoshop does not open the file (and the strict reader cannot), or a prompt
-     *   was answered Cancel; the message names Photoshop's behavior;
-     * - `{ outcome: 'needsAnswer', prompt }`: Photoshop asks before opening and `answers` holds no answer:
+     *   (`strictError`) and the format's refusal of a file the strict reader reads (`photoshopRefuses`);
+     * - `{ outcome: 'refused', message }`: PSD/ABR does not open the file (and the strict reader cannot), or a prompt
+     *   was answered Cancel; the message names the format's behavior;
+     * - `{ outcome: 'needsAnswer', prompt }`: PSD/ABR asks before opening and `answers` holds no answer:
      *   `prompt` has its `id` (the answers' key), its verbatim `message` and its `buttons` (`answer`, `label`,
-     *   `default` for Photoshop's default button), in Photoshop's order.
+     *   `default` for the format's default button), in the format's order.
      *
      * Throws a `TypeError` for answers that are not one of their prompt's.
      * @param {Uint8Array} bytes
@@ -967,7 +967,7 @@ export class PsdDocumentHandle {
     /**
      * The layer tree, bottom to top as stored: groups hold their children, also bottom to top. Each node carries
      * the summary a layers panel shows and `notes` on what the compositor leaves out or approximates. Its `opacity`,
-     * `fill` and `transparencyShapesLayer` are those Photoshop 26 imports, which its Layers panel shows and the
+     * `fill` and `transparencyShapesLayer` are those the reference format imports, which its Layers panel shows and the
      * compositor uses; `legacyOpacity` is `{ storedOpacity, inferredVersion }` for a legacy record whose stored opacity
      * it imports as Fill ([`legacy_opacity`]), `null` otherwise. Fails when group markers do not nest.
      * @returns {any}
@@ -981,8 +981,8 @@ export class PsdDocumentHandle {
     }
     /**
      * Displays the saved snapshot without reconstructing layers or validating historical text state. It may
-     * differ from `render()` and Photoshop 26 next-open composition. Decoding does not certify an editable state.
-     * Photoshop's saved merged image ("Maximize Compatibility") as straight 8-bit RGBA, unmatted from white where it
+     * differ from `render()` and the reference format next-open composition. Decoding does not certify an editable state.
+     * the format's saved merged image ("Maximize Compatibility") as straight 8-bit RGBA, unmatted from white where it
      * carries transparency and converted from 16 and 32 bits like the composite. Throws `PsdUnsupportedError` when
      * the file has none or its color mode is not rendered.
      * @returns {any}
@@ -995,8 +995,8 @@ export class PsdDocumentHandle {
         return takeFromExternrefTable0(ret[0]);
     }
     /**
-     * Reconstructs layers for the Photoshop 26 target with caller-supplied settings. Historical authoring state
-     * is not reconstructed, and a successful render can differ from the saved snapshot even when Photoshop 26
+     * Reconstructs layers for the the reference format target with caller-supplied settings. Historical authoring state
+     * is not reconstructed, and a successful render can differ from the saved snapshot even when the reference format
      * wrote it. Use `merged()` for saved pixels. Empty approximations describe this render policy only.
      * Legacy RGB16 reduction, Gray profile omission and 32-bit factory toning/dither limits
      * remain named even when process compositing succeeds exactly.
@@ -1126,7 +1126,7 @@ export class PsdFontLibrary {
         }
     }
     /**
-     * Supplies Photoshop 26.0.0's `hyph_en_US.dic`, which hyphenated paragraph text needs; the crate verifies its
+     * Supplies the reference format `hyph_en_US.dic`, which hyphenated paragraph text needs; the crate verifies its
      * SHA-256 and throws `PsdUnsupportedError` for other dictionaries.
      * @param {Uint8Array} bytes
      */
@@ -1376,7 +1376,7 @@ export class RenderedImage {
     }
     /**
      * The composite as straight 8-bit RGBA, row by row: a fresh copy each call. 16-bit samples convert with
-     * `R(q·255, 32768)`, 32-bit color with Photoshop's Exposure and Gamma toning at its defaults and alpha with
+     * `R(q·255, 32768)`, 32-bit color with the format's Exposure and Gamma toning at its defaults and alpha with
      * `⌊255a + ½⌋`; CMYK and Lab composites convert to sRGB through the approximate color management the
      * approximations name.
      * @returns {Uint8Array}
@@ -1702,7 +1702,7 @@ async function __wbg_init(module_or_path) {
     }
 
     if (typeof module_or_path === 'undefined') {
-        module_or_path = new URL('photoshop_psd_viewer_bg.wasm', import.meta.url);
+        module_or_path = new URL('psd_viewer_wasm_bg.wasm', import.meta.url);
     }
     const imports = __wbg_get_imports();
 

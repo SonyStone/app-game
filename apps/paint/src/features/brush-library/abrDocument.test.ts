@@ -138,7 +138,7 @@ function synthetic(kind: string, tool: string, variant = 0): BrushAsset {
   return {
     name: 'Fixture',
     id: 'source',
-    source: { format: 'photoshop-abr/v1', bytes: new Uint8Array() },
+    source: { format: 'abr-codec/v1', bytes: new Uint8Array() },
     resources: [],
     tipImage: { width: 2, height: 1, depth: 8, sourceDepth: 8, data: Uint8Array.of(47, 255) },
     preset: {
@@ -303,7 +303,7 @@ it.each([
   const source: BrushAsset = {
     id: 'reference',
     name: baseline.name,
-    source: { format: 'photoshop-abr/v1', bytes: new Uint8Array() },
+    source: { format: 'abr-codec/v1', bytes: new Uint8Array() },
     resources: [],
     preset: {
       kind: 'brush',

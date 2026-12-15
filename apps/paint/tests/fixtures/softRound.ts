@@ -14,7 +14,7 @@ export function softRoundCandidate(size = 32, erase = false, flow = 0.35) {
       tip: { kind: 'computed', diameter: pixels(size), hardness: percent(65), spacing: percent(12) }
     },
     resources: [],
-    source: { format: 'photoshop-abr/v1', bytes: new Uint8Array() }
+    source: { format: 'abr-codec/v1', bytes: new Uint8Array() }
   });
   const values = preset.engine.settings.values;
   values.useSmoothing = false;

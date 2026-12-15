@@ -42,7 +42,7 @@ test('Paintbrush transfer streams survive preview and input batching independent
     name: 'Transfer',
     preset: { kind: 'brush', sourceId: 'fixture', ...{}, tip: { kind: 'computed' } },
     resources: [],
-    source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+    source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
   });
   values.useTransfer = true;
   Object.assign(values.transfer, { flowControl: 2, opacityControl: 2, flowJitter: 100, opacityJitter: 100 });
@@ -75,7 +75,7 @@ test('Paintbrush keeps global opacity out of per-dab transfer and secondary mask
     name: 'Opacity',
     preset: { kind: 'brush', sourceId: 'fixture', ...{}, tip: { kind: 'computed' } },
     resources: [],
-    source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+    source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
   });
   values.useTransfer = true;
   Object.assign(values.transfer, { opacityControl: 2, opacityMinimum: 0 });

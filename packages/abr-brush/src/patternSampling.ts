@@ -1,6 +1,6 @@
 import type { TipLevel } from './tipSampling';
 
-/** Selects one of Photoshop's four pattern levels and its residual scale.
+/** Selects one of the format's four pattern levels and its residual scale.
  * Scale is a positive, finite multiplier relative to the supplied source level.
  * Brush textures start at level zero. Higher input levels describe an already
  * reduced source and are folded back into the four available levels.
@@ -31,7 +31,7 @@ export function selectPatternLevel(scale: number, level = 0) {
   return { level, scale };
 }
 
-/** Prepares Photoshop's pattern coordinates using double precision on the host.
+/** Prepares the format's pattern coordinates using double precision on the host.
  * The source must be the already-selected pattern level. Scale is the residual
  * scale for that level, not necessarily the preset's scale. Output coordinates
  * are integer document pixels. Origins are document-space pattern offsets.
@@ -74,7 +74,7 @@ export function rasterizePattern(
   }
 }
 
-/** ARM64 FRINTM floors both the source coordinate and its 8-bit fraction. */
+/** Floors both the source coordinate and its 8-bit fraction. */
 function patternAxis(start: number, count: number, origin: number, scale: number, size: number): Int32Array {
   const entries = new Int32Array(count * 2);
   for (let i = 0; i < count; i++) {

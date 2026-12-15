@@ -16,7 +16,7 @@ const { values } = parseArgs({
 if (!values.input || !values.brush || !values.output)
   throw new Error('Use --input FILE.abr --brush "Exact preset name" --output FILE.abrbrush');
 await initAbr(
-  await readFile(new URL('../../../packages/abr-parser/wasm/pkg/photoshop_abr_wasm_bg.wasm', import.meta.url))
+  await readFile(new URL('../../../packages/abr-parser/wasm/pkg/abr_codec_wasm_bg.wasm', import.meta.url))
 );
 const file = loadBrushLibrary(await readFile(values.input));
 if (file.errors.length) throw new Error(`ABR parsing failed: ${file.errors.join('; ')}`);

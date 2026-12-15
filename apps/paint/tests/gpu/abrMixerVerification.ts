@@ -112,7 +112,7 @@ async function renderMixerStroke(
       tip: { kind: 'computed', diameter: px(32), spacing: percent(12.5), hardness: percent(100) }
     },
     resources: [],
-    source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+    source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
   });
   const resources = createBrushResources();
   preset.resources.forEach((resource) => resources.put(resource));

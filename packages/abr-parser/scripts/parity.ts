@@ -6,7 +6,7 @@ import { loadAbr } from '../src/index';
 
 /** Compare independently implemented codecs on real files, including cross-backend writes. */
 const js = await loadAbr('js');
-const wasm = await loadAbr('wasm', readFileSync(new URL('../wasm/pkg/photoshop_abr_wasm_bg.wasm', import.meta.url)));
+const wasm = await loadAbr('wasm', readFileSync(new URL('../wasm/pkg/abr_codec_wasm_bg.wasm', import.meta.url)));
 const paths = process.argv.slice(2);
 const directory = resolve(import.meta.dirname, '../files');
 const files = paths.length

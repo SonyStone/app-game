@@ -1,5 +1,5 @@
 {
-  "source": "photoshop-analysis/abr-rs/tests/fixtures",
+  "source": "abr-rs/tests/fixtures",
   "schemaSourceSha256": "5b889acd2878a6b41d4235947de630f5ef49a4e83aeeeafad0865cd3e7b33b64",
   "files": {
     "containers/patterns1-desc-before-patt.abr": "e7aa5dddbcf1b804c4c4b83c701376a63ab6a68e7b6d563eced98a4cd06c1bbe",

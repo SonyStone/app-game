@@ -90,7 +90,7 @@ function roundSettings() {
       tip: { kind: 'computed', diameter: pixels(16), spacing: percent(25), hardness: percent(100) }
     },
     resources: [],
-    source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+    source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
   });
   return { values: preset.engine.settings.values, tip: preset.resource, size: 16, mixing: 'linear' } satisfies AbrRasterSettings<string>;
 }

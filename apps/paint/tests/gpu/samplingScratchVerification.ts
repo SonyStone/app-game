@@ -37,7 +37,7 @@ export async function verifySamplingScratch(report: (message: string) => void) {
             tip: { kind: 'sampled', diameter: pixels(64), spacing: percent(100) }
           },
           resources: [],
-          source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+          source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
         });
         if (stage !== 'paint') {
           values.tool.type = 'SmTl';

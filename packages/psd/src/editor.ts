@@ -3,7 +3,7 @@ import type {
   PsdEditorSession as EditorHandle,
   PsdReopenSaveOperands,
   PsdVisualUnionNote as VisualUnionNote
-} from '../wasm/photoshop_psd_wasm.js';
+} from '../wasm/psd_codec_wasm.js';
 import { loadPsd } from './index';
 
 /**
@@ -80,7 +80,7 @@ export interface PsdEditorSession {
    * Without writers, sources need measured profiles, native metadata, 72 ppi and unscaled opaque previews.
    * Prepared writers consume actual host resource, compositor, ICC, credential and initial-history operands.
    * v2-carried-type additionally requires text gamma and the complete active PostScript inventory. Untouched
-   * type records/caches/Txt2 stay byte-identical and compare against Photoshop's reopening of the source;
+   * type records/caches/Txt2 stay byte-identical and compare against the format's reopening of the source;
    * remaining observations keep v1's native edit/save reference. Type targets/ancestors and prior revisions refuse.
    * v3-carried-untouched carries independent complete layer records and channel streams byte-identically.
    * Edited subtrees, ancestors and clipping chains remain dependent. It requires writers, the full active-font
@@ -100,7 +100,7 @@ export interface PsdEditorSession {
    * route, strictExact status, rendered/carried/rewritten products and approximations. Only completeLayers
    * import is admitted. A successful carry-patch save does not certify the pending native visual audit.
    * Each accepted v5 product may be opened as a new source, not treated as a pending multi-command batch.
-   * This contract excludes Adobe JPEG entropy and container byte equivalence. No timestamps or save identities are generated.
+   * This contract excludes third-party JPEG entropy and container byte equivalence. No timestamps or save identities are generated.
    */
   editRasterTreeExact(
     batch: readonly PsdExactRasterTreeEdit[],
@@ -177,7 +177,7 @@ export type PsdReopenSaveContract = PsdReopenSaveContext['contract'];
 /**
  * Current-save basename, real ISO/local EXIF timestamps, crypto.randomUUID identities, honest agent and gamma-1
  * preference. The host supplies every value; the facade never reads a clock or generates save identities.
- * An honest agent is 1-255 printable ASCII bytes excluding <, > and &. It has no Photoshop default.
+ * An honest agent is 1-255 printable ASCII bytes excluding <, > and &. It has no PSD/ABR default.
  */
 export type PsdPhotoshop26SaveContext = PsdReopenSaveContext['save'];
 
@@ -204,7 +204,7 @@ export type PsdVisualSaveContext = BrowserSaveContext & { readonly contract: 'ph
 export type PsdVisualUnionNote = VisualUnionNote;
 
 /** Text blending choice, paired with colorPolicy. Null disables gamma; enabled values must be exact hundredths
- * from 1.00 through 3.00. Photoshop 26's factory value is 1.45. This does not certify font/layout eligibility.
+ * from 1.00 through 3.00. the reference format factory value is 1.45. This does not certify font/layout eligibility.
  */
 export type PsdSourceHostTypeRendering = NonNullable<PsdSourceHostSaveContext['typeRendering']>;
 
@@ -215,7 +215,7 @@ export type PsdSourceHostTypeRendering = NonNullable<PsdSourceHostSaveContext['t
  */
 export type PsdSourceHostColorPolicy = NonNullable<PsdSourceHostSaveContext['colorPolicy']>;
 
-/** Photoshop 26 factory choices. Pass both objects explicitly to opt into the qualified untagged route.
+/** the reference format factory choices. Pass both objects explicitly to opt into the qualified untagged route.
  * RGB blending gamma is independent and defaults to off via save.linearBlending = false.
  */
 export const photoshop26DefaultSaveChoices = {

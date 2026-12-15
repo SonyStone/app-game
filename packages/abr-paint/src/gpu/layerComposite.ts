@@ -6,7 +6,7 @@ import { decodePremultiplied, encodePremultiplied, linearSourceOver } from '@app
  * opacity, blend mode index, in `z` whether the layer is clipped: its alpha is then multiplied by the alpha of `clip`,
  * the clipping base layer's own pixels (without clipping, `clip` may be any texture), and in `w` whether the blend
  * happens in linear light: both colors are decoded from sRGB first and the result encoded again, for every mode, as
- * Photoshop's "Blend RGB colors using gamma 1.0". Mode 4 is the older source-over in linear light, kept for callers
+ * the format's "Blend RGB colors using gamma 1.0". Mode 4 is the older source-over in linear light, kept for callers
  * that pass it.
  */
 export const compositeLayout = tgpu.bindGroupLayout({

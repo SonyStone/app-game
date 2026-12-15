@@ -1,7 +1,7 @@
 import { z } from 'zod/v3';
 
 /**
- * MARK: ABR (Photoshop Brush) File Parser - Type Definitions
+ * MARK: ABR (PSD/ABR Brush) File Parser - Type Definitions
  */
 
 // ============================================================================
@@ -398,7 +398,7 @@ export type ExportResult = z.infer<typeof ZExportResult>;
 export type ResourceBlock = NonNullable<AbrFile['resourceBlocks']>[number];
 
 /**
- * Photoshop Descriptor value types
+ * PSD/ABR Descriptor value types
  */
 export type DescriptorValue =
   | { type: 'long'; value: number }

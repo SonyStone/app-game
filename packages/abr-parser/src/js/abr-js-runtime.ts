@@ -280,7 +280,7 @@ export function readSamplePlane(bytes: Uint8Array, sampleLayout: number): { id: 
 
 function sourceFile(source: AbrDocument['source']): Container {
   exactKeys(source, ['format', 'bytes']);
-  if (source.format !== 'photoshop-abr/v1' || !(source.bytes instanceof Uint8Array))
+  if (source.format !== 'abr-codec/v1' || !(source.bytes instanceof Uint8Array))
     throw new Error('Missing portable ABR source');
   return readContainer(source.bytes);
 }

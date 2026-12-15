@@ -37,15 +37,15 @@ export default defineConfig(({ command }) => ({
         // ABR and PSD runtimes are cached after their first use, preserving lazy loading.
         globPatterns: ['**/*.{js,css,html,svg,png,jpg,ico,woff2,wasm}'],
         globIgnores: [
-          '**/abr-js-runtime-*.js', '**/abr-wasm-runtime-*.js', '**/photoshop_abr_wasm_bg-*.wasm',
-          '**/photoshop_psd_wasm_bg-*.wasm', '**/photoshop_psd_viewer_bg-*.wasm'
+          '**/abr-js-runtime-*.js', '**/abr-wasm-runtime-*.js', '**/abr_codec_wasm_bg-*.wasm',
+          '**/psd_codec_wasm_bg-*.wasm', '**/psd_viewer_wasm_bg-*.wasm'
         ],
         runtimeCaching: [{
-          urlPattern: /\/(?:abr-(?:js|wasm)-runtime-[^/]+\.js|photoshop_abr_wasm_bg-[^/]+\.wasm)$/,
+          urlPattern: /\/(?:abr-(?:js|wasm)-runtime-[^/]+\.js|abr_codec_wasm_bg-[^/]+\.wasm)$/,
           handler: 'CacheFirst',
           options: { cacheName: 'abr-codecs', expiration: { maxEntries: 12 } }
         }, {
-          urlPattern: /\/photoshop_psd_(?:wasm|viewer)_bg-[^/]+\.wasm$/,
+          urlPattern: /\/psd_(?:codec|viewer)_wasm_bg-[^/]+\.wasm$/,
           handler: 'CacheFirst',
           options: { cacheName: 'psd-codecs', expiration: { maxEntries: 4 } }
         }],

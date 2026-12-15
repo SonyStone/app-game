@@ -53,7 +53,7 @@ The `/wasm` export is the binary asset, retained for existing imports. The JS im
 
 Readable keys (`tip.hardness`, `roundness`, `toolOptions.opacity`) and branded `Percent`, `Degrees`, `Pixels` types come from one researched catalog. Save the whole document, including `source`, for lossless writing. Unknown fields, original encodings, padding and opaque sections survive through extensions/source. `BigInt` and `Uint8Array` require structured storage; plain JSON is insufficient.
 
-The modern codec covers container majors 6–11, sample layouts 1/2, 22 descriptor value tags, VMAL planes and raw/PackBits images, including 1/8/16/32-bit normalization. Historical ABR 1/2 and Photoshop-equivalent brush rendering are outside this interface. CMYK/Lab pattern previews require profile conversion and are rejected by both decoders.
+The modern codec covers container majors 6–11, sample layouts 1/2, 22 descriptor value tags, VMAL planes and raw/PackBits images, including 1/8/16/32-bit normalization. Historical ABR 1/2 and PSD/ABR-equivalent brush rendering are outside this interface. CMYK/Lab pattern previews require profile conversion and are rejected by both decoders.
 
 `parseAbr` indexes resources without expanding pixels. Code loading and image decoding are separate decisions: use `readLibrary` for prepared primary masks, or `decodeResource` on demand. Vite emits separate JS and WASM runtime chunks. Paint's service worker caches these chunks after first use, excluding them from precaching.
 
@@ -73,4 +73,4 @@ Build `abr-wasm` (`python3 abr-wasm/scripts/build.py`) before syncing. The sync 
 
 `src/js/` is the independent modern codec. `tests/reference/` retains the old implementation only as a test oracle. Differential tests cover portable objects, cross-backend writes, authored fields, composition, images, budgets, corruptions and ownership. Browser tests verify actual lazy network loading and JS operation without a WASM request.
 
-Rust: [crate](../../abr-rs/README.md), [WASM API](../../abr-wasm/README.md). Target: Photoshop 26.
+Rust: [crate](../../abr-rs/README.md), [WASM API](../../abr-wasm/README.md). Target: the reference format.

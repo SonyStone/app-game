@@ -76,7 +76,7 @@ export async function verifySmudgePerformance(
         tip: { kind: 'sampled', diameter: pixels(50), spacing: percent(3) }
       },
       resources: [],
-      source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+      source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
     });
   if (!selected) {
     Object.assign(values.tool, { type: 'SmTl', strength: 90 });

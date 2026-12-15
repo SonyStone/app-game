@@ -9,7 +9,7 @@ function abrBrush(smoothingAmount: number, useSmoothing = true) {
     name: 'Animator Pencil',
     preset: { kind: 'brush', sourceId: 'fixture', tip: { kind: 'computed' } },
     resources: [],
-    source: { format: 'photoshop-abr/v1', bytes: new Uint8Array() }
+    source: { format: 'abr-codec/v1', bytes: new Uint8Array() }
   });
   const values = prepared.engine.settings.values;
   return {

@@ -49,7 +49,7 @@ async function render(type: 'SmTl' | 'BlTl', eachTip: boolean, optimized: boolea
       tip: { kind: 'computed', diameter: pixels(48), spacing: percent(25), hardness: percent(100) }
     },
     resources: [],
-    source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+    source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
   });
   Object.assign(values.tool, { type, strength: 90, fingerPainting: false });
   values.useTexture = true;

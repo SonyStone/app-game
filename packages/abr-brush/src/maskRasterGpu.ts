@@ -16,7 +16,7 @@ export function createSampledMaskPipelines(root: TgpuRoot, sample: (x: number, r
 }
 
 /**
- * Bridges per-dab RGBA8 source rendering to Photoshop mask accumulation in a persistent RGBA8 texture.
+ * Bridges per-dab RGBA8 source rendering to PSD/ABR mask accumulation in a persistent RGBA8 texture.
  * All copies and compute dispatches use the caller's encoder. No pixel data leaves the GPU.
  * Shared scratch can serve multiple destinations in command order; batches belong to their callers.
  * directSource optionally returns byte coverage at rectangle-local x/row. It reads record data through maskParams.

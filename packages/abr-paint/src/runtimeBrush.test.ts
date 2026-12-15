@@ -10,7 +10,7 @@ it('rejects truncated data, wrong versions, missing resources and incorrect dime
       name: 'Round',
       preset: { kind: 'brush', sourceId: 'fixture', tip: { kind: 'computed', spacing: percent(25) } },
       resources: [],
-      source: { format: 'photoshop-abr/v1', bytes: new Uint8Array() }
+      source: { format: 'abr-codec/v1', bytes: new Uint8Array() }
     })
   );
   expect(() => decodeRuntimeBrush(bytes.subarray(0, bytes.length - 1))).toThrow();
@@ -42,7 +42,7 @@ it('owns decoded bytes and uses collision-free resource IDs on repeated loads', 
       name: 'Round',
       preset: { kind: 'brush', sourceId: 'fixture', tip: { kind: 'computed', spacing: percent(25) } },
       resources: [],
-      source: { format: 'photoshop-abr/v1', bytes: new Uint8Array() }
+      source: { format: 'abr-codec/v1', bytes: new Uint8Array() }
     })
   );
   const a = decodeRuntimeBrush(bytes),

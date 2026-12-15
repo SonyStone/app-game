@@ -1,4 +1,4 @@
-import initWasm, { Archive, parse_document, write_document, read_library, compose_document, resolve_resources, decode_resource, create_computed, decode_sample, } from "../pkg/photoshop_abr_wasm.js";
+import initWasm, { Archive, parse_document, write_document, read_library, compose_document, resolve_resources, decode_resource, create_computed, decode_sample, } from "../pkg/abr_codec_wasm.js";
 export { percent, degrees, pixels } from "./brands.js";
 /** Initializes the WASM runtime once. With no argument, loads the adjacent .wasm URL.
  * Node callers can pass bytes from fs.readFile; workers initialize their own runtime. */

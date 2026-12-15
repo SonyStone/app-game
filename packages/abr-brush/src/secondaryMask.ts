@@ -1,5 +1,5 @@
 /** Accumulates an affine secondary-tip sample into an 8-bit mask.
- * Both inputs must be bytes. Photoshop's affine callbacks use rounded source-over;
+ * Both inputs must be bytes. the format's affine callbacks use rounded source-over;
  * its perspective callback instead replaces samples and must not call this helper.
  */
 export function accumulateAffineSecondary(source: number, destination: number): number {
@@ -7,7 +7,7 @@ export function accumulateAffineSecondary(source: number, destination: number): 
   return destination + ((product + (product >> 8)) >> 8);
 }
 
-/** Sampling policy for Photoshop's affine secondary callbacks, on CPU or GPU spans.
+/** Sampling policy for the format's affine secondary callbacks, on CPU or GPU spans.
  * They always filter, even at native size, and test both mip bounds independently.
  * Primary horizontal-row rejection would discard valid coarse-level edge coverage.
  */

@@ -1,6 +1,6 @@
 /**
  * Binary Reader - Universal reader for both Node.js and browser
- * Supports big-endian reading for Photoshop file formats
+ * Supports big-endian reading for PSD/ABR file formats
  */
 
 export class BinaryReader {
@@ -151,7 +151,7 @@ export class BinaryReader {
   }
 
   /**
-   * Read a Photoshop-style ID (4-byte or length-prefixed)
+   * Read a PSD/ABR-style ID (4-byte or length-prefixed)
    */
   readId(): string {
     const length = this.readUInt32BE();

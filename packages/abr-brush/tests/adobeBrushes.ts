@@ -10,7 +10,7 @@ import {
 import { loadBrushLibrary, type BrushAsset } from '../src/library';
 
 /**
- * Loads named presets from a pinned Adobe brush pack without parsing the whole pack on every run.
+ * Loads named presets from a pinned third-party brush pack without parsing the whole pack on every run.
  *
  * The first call parses the full pack once and caches a snapshot of just these presets under
  * `.tmp/adobe-brushes/presets/`, keyed by the pack's pinned SHA-256 and the names. Each snapshot keeps the preset

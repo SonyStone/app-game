@@ -1,8 +1,7 @@
 import type { BrushFormValues } from './form';
 
-/** Photoshop RGB Paintbrush Color Dynamics. Inputs/outputs use its 0..32768
+/** PSD/ABR RGB Paintbrush Color Dynamics. Inputs/outputs use its 0..32768
  * channel range; random callbacks are independent Park-Miller streams / 2^31.
- * Executable evidence is maintained in the separate photoshop-analysis project.
  */
 export function dabColor(
   foreground: readonly number[],
@@ -21,7 +20,7 @@ export function dabColor(
   return jitterColor(rgb, values, random);
 }
 
-/** Each channel advances only when Photoshop evaluates that nonzero jitter. */
+/** Each channel advances only when PSD/ABR evaluates that nonzero jitter. */
 export type ColorRandom = {
   foreground: () => number;
   hue: () => number;
@@ -42,7 +41,7 @@ export function colorControl(control: number, fade: number, deviceValue: number,
   return 255;
 }
 
-/** Signed, capped integer jitter followed by Photoshop's byte reflection. */
+/** Signed, capped integer jitter followed by the format's byte reflection. */
 export function foregroundAmount(base: number, jitter: number, random: () => number): number {
   const amplitude = jitter * 0.01 * base;
   if (amplitude <= 0) return base;
@@ -52,7 +51,7 @@ export function foregroundAmount(base: number, jitter: number, random: () => num
   return clampByte(value < 0 ? -value : value > 255 ? 510 - value : value);
 }
 
-/** Adjusts RGB through Photoshop's integer HSV conversion and reflected jitter. */
+/** Adjusts RGB through the format's integer HSV conversion and reflected jitter. */
 export function jitterColor(
   rgb: readonly number[],
   values: Pick<BrushFormValues['colorDynamics'], 'hueJitter' | 'saturationJitter' | 'brightnessJitter' | 'purity'>,
@@ -80,7 +79,7 @@ export function jitterColor(
   return [result[0]!, result[1]!, result[2]!];
 }
 
-/** Photoshop's purity LUT deliberately keeps its zero-saturation entry at zero. */
+/** the format's purity LUT deliberately keeps its zero-saturation entry at zero. */
 export function purityByte(saturation: number, purity: number): number {
   if (saturation === 0) return 0;
   const amount = Math.abs(purity) * 0.01;
@@ -101,7 +100,7 @@ function clampByte(value: number): number {
   return Math.max(0, Math.min(255, value));
 }
 
-/** Float random channel 9/10/11, with truncation after Photoshop's float32 operations. */
+/** Float random channel 9/10/11, with truncation after the format's float32 operations. */
 function floatJitter(amplitude: number, random: () => number): number {
   return Math.trunc(Math.fround(Math.fround(amplitude + amplitude) * Math.fround(Math.fround(random()) - 0.5)));
 }

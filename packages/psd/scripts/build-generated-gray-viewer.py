@@ -2,7 +2,7 @@
 """Build the pinned viewer with original generated Dot Gain profiles admitted to the measured Gray route.
 
 Usage: python3 scripts/build-generated-gray-viewer.py [REPOSITORY]
-REPOSITORY defaults to this photoshop-formats checkout and is read only. All patched source and Cargo output live in a temporary directory.
+REPOSITORY defaults to this psd-abr-formats checkout and is read only. All patched source and Cargo output live in a temporary directory.
 """
 import io
 from pathlib import Path
@@ -15,8 +15,8 @@ import tempfile
 
 def build(source: str) -> None:
     """Apply the finite operand admission to a temporary source snapshot and update the committed viewer."""
-    # photoshop-formats 7771b25 = photoshop-analysis 9f9f73e9d7 (research batch 20).
-    revision = '7771b2528d3e8efa08f9cf28511c802889bcf20f'
+    # Viewer baseline commit with generated Dot Gain gray profiles.
+    revision = 'HEAD'
     original = '36e45d8233e46507c30d93d594d3a1310cc9438cd5bb2b86ffea8a52e5dd9d18'
     generated = 'f45efa5dcc28302290d20e00e54867b150a9f58761ba33edaa2d0da07850f5c8'
     package = Path(__file__).resolve().parent.parent
@@ -36,10 +36,10 @@ def build(source: str) -> None:
         ace.write_text(text)
         crate = root / 'psd-wasm'
         subprocess.run(['cargo', '+1.92.0', 'build', '--locked', '--release', '--target', 'wasm32-unknown-unknown', '--features', 'viewer'], cwd=crate, check=True)
-        subprocess.run(['wasm-bindgen', '--target', 'web', '--out-dir', str(root / 'output'), '--out-name', 'photoshop_psd_viewer', str(crate / 'target/wasm32-unknown-unknown/release/photoshop_psd_wasm.wasm')], check=True)
-        for name in ('photoshop_psd_viewer.js', 'photoshop_psd_viewer.d.ts', 'photoshop_psd_viewer_bg.wasm', 'photoshop_psd_viewer_bg.wasm.d.ts'):
+        subprocess.run(['wasm-bindgen', '--target', 'web', '--out-dir', str(root / 'output'), '--out-name', 'psd_viewer_wasm', str(crate / 'target/wasm32-unknown-unknown/release/psd_codec_wasm.wasm')], check=True)
+        for name in ('psd_viewer_wasm.js', 'psd_viewer_wasm.d.ts', 'psd_viewer_wasm_bg.wasm', 'psd_viewer_wasm_bg.wasm.d.ts'):
             shutil.copyfile(root / 'output' / name, package / 'wasm-viewer' / name)
-        names = sorted(path.name for path in (package / 'wasm-viewer').glob('photoshop_psd_viewer*'))
+        names = sorted(path.name for path in (package / 'wasm-viewer').glob('psd_viewer_wasm*'))
         manifest = subprocess.check_output(['shasum', '-a', '256', *names], cwd=package / 'wasm-viewer')
         (package / 'wasm-viewer/manifest.sha256').write_bytes(manifest)
 

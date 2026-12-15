@@ -266,7 +266,7 @@ export const tipRasterLayout = tgpu.bindGroupLayout({
   blocks: { storage: d.arrayOf(d.i32), access: 'readonly' }
 });
 
-/** Returns a byte, or -1 when Photoshop's polygon writer leaves this pixel untouched.
+/** Returns a byte, or -1 when the format's polygon writer leaves this pixel untouched.
  * row is the batch-global row index; x is viewport-local. Uses no float filtering.
  */
 export const sampleTipPlanByte = tgpu.fn([d.u32, d.u32], d.i32)((x, row) => {

@@ -34,7 +34,7 @@ export function prepareComputedTip(
 
 /** Rasterizes a prepared ellipse at quarter-pixel phase. Returned bounds retain transparent pixels.
  * Explicit rounding context permits deterministic replay; default address zero is a stable product
- * phase, not a claim to reproduce Photoshop's allocation address. Throws above 64 million pixels.
+ * phase, not a claim to reproduce the format's allocation address. Throws above 64 million pixels.
  */
 export function rasterizeComputedTip(
   tip: ReturnType<typeof prepareComputedTip>,
@@ -142,7 +142,7 @@ export function rasterizeComputedTip(
 
 /**
  * Width of a round computed tip's raster divided by its nominal diameter, as rasterizeComputedTip bounds it.
- * Photoshop's soft tips extend beyond the nominal diameter (about 1.6x at hardness 0, near 1 when hard), so a
+ * the format's soft tips extend beyond the nominal diameter (about 1.6x at hardness 0, near 1 when hard), so a
  * primary computed tip generated at its native size is drawn this much larger than the brush diameter. Spacing and
  * scatter keep using the nominal diameter.
  */
@@ -195,7 +195,7 @@ export function computedSecondaryTip(
   return lastTip;
 }
 
-/** Numerical profile whose 1024 rounded entries agree with Photoshop's radial table. */
+/** Numerical profile whose 1024 rounded entries agree with the format's radial table. */
 export function computedRadialProfile(): Uint16Array {
   const exponent = Math.log(510),
     join = (1 + Math.sqrt(1 - 2 / exponent)) * 0.5;

@@ -50,7 +50,7 @@ export function adaptiveBrushQuality(
     // Classic retains its source filtering; its LOD spacing still reduces dense stroke work.
     pickupScale: lod > 0 && (values.tool.type === 'MixB' || (values.tool.type === 'SmTl' && mixing === 'linear'))
       ? quality.pickupScale : undefined,
-    // At LOD 0 every document pixel is visible, so strokes keep Photoshop's byte-exact mask path; only coarser
+    // At LOD 0 every document pixel is visible, so strokes keep the format's byte-exact mask path; only coarser
     // views trade it for approximate masks. Those stay one level finer than the view, so every view pixel averages
     // four mask pixels: per-pixel texture and grain would otherwise show as speckle at the zoom being painted at.
     // Small tips keep the exact path, which is cheap for them, or a finer mask: a tip needs enough mask pixels.

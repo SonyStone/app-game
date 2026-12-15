@@ -2,7 +2,7 @@ import { multiplyAdd } from './tipMath';
 import type { prepareTabletInput } from './tabletInput';
 
 /**
- * Photoshop's generic float device control before jitter. Low/high are the
+ * the format's generic float device control before jitter. Low/high are the
  * caller's range; minimum raises the low end by its integer percentage.
  * Fade counts spacing events. Direction and specialized Rotation control 7
  * are not evaluated by this routine and return high, as does Off.

@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import * as js from '../src/js/abr-js-runtime';
 import * as wasm from '../wasm/dist/index.js';
-await wasm.initAbr(readFileSync(new URL('../wasm/pkg/photoshop_abr_wasm_bg.wasm', import.meta.url)));
+await wasm.initAbr(readFileSync(new URL('../wasm/pkg/abr_codec_wasm_bg.wasm', import.meta.url)));
 const fixtures = resolve(import.meta.dirname, 'fixtures/researched');
 
 describe('interchangeable implementations', () => {

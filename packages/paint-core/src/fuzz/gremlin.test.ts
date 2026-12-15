@@ -1572,7 +1572,7 @@ function buildSampledAbrPreset() {
       data: Uint8Array.from([0, 128, 128, 0, 128, 255, 255, 128, 128, 255, 255, 128, 0, 128, 128, 0])
     },
     resources: [],
-    source: { format: 'photoshop-abr/v1', bytes: new Uint8Array() }
+    source: { format: 'abr-codec/v1', bytes: new Uint8Array() }
   });
 }
 

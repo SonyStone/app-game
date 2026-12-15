@@ -23,7 +23,7 @@ test('sampler preview restores captured dynamics state and does not change subse
     name: 'Repeatable',
     preset: { kind: 'brush', sourceId: 'fixture', ...{}, tip: { kind: 'computed' } },
     resources: [],
-    source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+    source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
   });
   values.tipKind = 'sampledBrush';
   values.useShapeDynamics = true;
@@ -49,7 +49,7 @@ test('requesting sampled geometry does not consume roundness jitter twice with p
     name: 'Projected',
     preset: { kind: 'brush', sourceId: 'fixture', ...{}, tip: { kind: 'computed' } },
     resources: [],
-    source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+    source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
   });
   values.tipKind = 'sampledBrush';
   values.useShapeDynamics = true;

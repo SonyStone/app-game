@@ -1,5 +1,5 @@
 /**
- * ABR (Photoshop Brush) File Parser
+ * ABR (PSD/ABR Brush) File Parser
  * Reads modern ABR containers 6, 9 and 10; subversions 1 and 2.
  *
  * Universal module - works in both Node.js and browser environments.

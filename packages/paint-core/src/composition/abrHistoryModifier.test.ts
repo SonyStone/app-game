@@ -21,7 +21,7 @@ it.each(['ErTl', 'PbTl', 'PcTl', 'SmTl', 'MixB', 'BlTl', 'ShTl'])(
         tip: { kind: 'computed', diameter: pixels(16), spacing: percent(10) }
       },
       resources: [],
-      source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+      source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
     });
     const saved = structuredClone(preset.engine.settings);
     const cache = createBrushResources();

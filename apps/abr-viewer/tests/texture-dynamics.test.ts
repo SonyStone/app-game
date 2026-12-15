@@ -9,7 +9,7 @@ function values() {
     name: 'Depth',
     preset: { kind: 'brush', sourceId: 'fixture', ...{}, tip: { kind: 'computed' } },
     resources: [],
-    source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+    source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
   });
   v.useTexture = true;
   Object.assign(v.texture, { eachTip: true, depth: 50, minimumDepth: 50, depthControl: 2, depthJitter: 0 });

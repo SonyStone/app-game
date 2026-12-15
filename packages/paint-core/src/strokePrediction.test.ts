@@ -68,7 +68,7 @@ describe('withPrediction', () => {
         tip: { kind: 'computed', diameter: pixels(16), spacing: percent(25), hardness: percent(100) }
       },
       resources: [],
-      source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+      source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
     });
     const preset = (useSmoothing: boolean) => {
       const values = prepared.engine.settings.values;

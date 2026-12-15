@@ -1,5 +1,5 @@
 /**
- * Photoshop Descriptor Parser
+ * PSD/ABR Descriptor Parser
  * Parses the binary descriptor format used in ABR files for brush settings
  */
 

@@ -17,7 +17,7 @@ const source: BrushAsset = {
   name: 'Test',
   preset: { kind: 'brush', sourceId: 'one', tip: { kind: 'computed', diameter: pixels(30) } },
   resources: [],
-  source: { format: 'photoshop-abr/v1', bytes: new Uint8Array() }
+  source: { format: 'abr-codec/v1', bytes: new Uint8Array() }
 };
 const imported = await convertAbr(source);
 

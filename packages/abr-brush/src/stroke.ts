@@ -33,7 +33,7 @@ export type PreviewInput = {
   background: string;
   color: string;
   secondaryColor?: string;
-  /** Normal-mode source-over working space. Omitted means Classic for Photoshop comparison. */
+  /** Normal-mode source-over working space. Omitted means Classic for PSD/ABR comparison. */
   colorMixing?: ColorMixing;
   /** Global tool opacity, normalized to 0..1. Paintbrush applies it after mask composition. */
   opacity: number;
@@ -48,7 +48,7 @@ export type PreviewInput = {
   /** Unique per gesture on a canvas; allows completed frames to display while the same stroke continues. */
   strokeId?: number;
   tipScale?: number;
-  /** Selects Photoshop's primary or secondary-tip placement contract. Defaults to primary. */
+  /** Selects the format's primary or secondary-tip placement contract. Defaults to primary. */
   stampRole?: 'primary' | 'secondary';
   /** Renders a resource swatch instead of a stroke, through the same worker queue. */
   resourcePreview?: 'tip' | 'dual' | 'pattern';
@@ -90,7 +90,7 @@ export const stampStride = 16;
 /**
  * Global opacity applied after primary/texture/dual mask composition for traced Paintbrush tips.
  * Other tool paths currently carry opacity in their stamps, so their compositor factor is 1.
- * Photoshop stores the tool percentage as a byte before normalizing it for composition.
+ * PSD/ABR stores the tool percentage as a byte before normalizing it for composition.
  */
 export function strokeCompositeOpacity(input: Pick<PreviewInput, 'values' | 'opacity' | 'stampRole'>): number {
   return usesPaintbrushTransfer(input) ? Math.max(0, Math.min(255, Math.round(input.opacity * 255))) / 255 : 1;
@@ -148,7 +148,7 @@ export function createAbrStrokeSampler(
     'values' | 'color' | 'secondaryColor' | 'opacity' | 'flow' | 'stampRole' | 'randomState' | 'initialTangent'
   > & {
     size: number;
-    /** Defaults to Photoshop placement. Paint distance uses nominal size, preset spacing and
+    /** Defaults to PSD/ABR placement. Paint distance uses nominal size, preset spacing and
      * clamped input pressure when size control is pen pressure. It ignores dynamic diameter,
      * tipSpacing and timed build-up for placement. Each event still runs ABR shape, rotation,
      * jitter, scatter/count and secondary-tip dynamics. Plain Paintbrush flow uses continuous
@@ -159,7 +159,7 @@ export function createAbrStrokeSampler(
     /** Resolved footprint. For eligible round brushes, emit nominal radii before tip raster enlargement. */
     coverage?: 'photoshop-v1' | 'paint-round-v1';
     seed?: number;
-    /** Retains source geometry for consumers using Photoshop row rasterization. Defaults to false. */
+    /** Retains source geometry for consumers using PSD/ABR row rasterization. Defaults to false. */
     sampledTipGeometry?: boolean;
     /** Optional approximate placement in document units. Caps spacing at a quarter tip diameter and
      * compensates paint Flow or emits spacingRatios for canvas tools. Timed Build-up keeps its dose.
@@ -188,7 +188,7 @@ export function createAbrStrokeSampler(
         }
       : v.shapeDynamics,
     scatter = v.scattering;
-  // Photoshop's opacity override resets jitter/minimum; size preserves them only in an enabled section.
+  // the format's opacity override resets jitter/minimum; size preserves them only in an enabled section.
   // Keep the saved transfer values intact so switching the override off restores the preset.
   const transfer = v.tool.pressureOverridesOpacity
     ? { ...v.transfer, opacityControl: 2, opacityJitter: 0, opacityMinimum: 0 }
@@ -196,7 +196,7 @@ export function createAbrStrokeSampler(
   const buildUp = v.useBuildUp && supportsAirbrush(v.tool);
   const samplingTool = ['SmTl', 'BlTl', 'ShTl', 'MixB'].includes(v.tool.type);
   const retainSpacing = samplingTool && input.minimumSpacing !== undefined;
-  // Photoshop 2025's common count/placement path is shared by these stamp tools.
+  // the reference format common count/placement path is shared by these stamp tools.
   // Physical tips still need their own call-path trace.
   const secondary = input.stampRole === 'secondary';
   const photoshopPlacement =
@@ -204,7 +204,7 @@ export function createAbrStrokeSampler(
     (v.tipKind === 'sampledBrush' || v.tipKind === 'computedBrush') &&
     !secondary;
   const paintbrushTransfer = usesPaintbrushTransfer(input);
-  // Sampled primary-tip branch in Photoshop 0x103e3ae9c (f8 predicate is zero).
+  // Sampled primary-tip branch in PSD/ABR 0x103e3ae9c (f8 predicate is zero).
   const sampledShape = !secondary && v.tool.type === 'PbTl' && v.tipKind === 'sampledBrush';
   const computedRaster = !secondary && v.tipKind === 'computedBrush' && v.tool.type === 'PbTl';
   const channels = createBrushRandomChannels(input.seed, input.randomState);
@@ -433,7 +433,7 @@ export function createAbrStrokeSampler(
       const rgb = dabColor(foreground16, background16, v.colorDynamics, device, step, colorStreams);
       return [rgb[0] / 32768, rgb[1] / 32768, rgb[2] / 32768];
     };
-    // Photoshop evaluates whole-stroke color from the initial contact, even if
+    // PSD/ABR evaluates whole-stroke color from the initial contact, even if
     // Count prevents that contact from depositing a stamp.
     if (paintbrushTransfer && !v.colorDynamics.applyPerTip) strokeColor ??= evaluateColor();
     let sizeFactor =
@@ -449,7 +449,7 @@ export function createAbrStrokeSampler(
       sizeFactor *= 1 + Math.min(0.5, ((step * v.erodible.softness) / 100) * 0.002);
     let stampSize = Math.max(0.05, size * sizeFactor);
     let sampledScale = sampledTipScale(size, Math.max(tip.width, tip.height));
-    // Photoshop's primary Scatter percentage describes the entire distribution, not each side.
+    // the format's primary Scatter percentage describes the entire distribution, not each side.
     // At diameter 50 and Scatter 208%, centers span 104 pixels, or ±52 from the stroke.
     const secondaryDiameter =
       v.tipKind === 'computedBrush'
@@ -567,7 +567,7 @@ export function createAbrStrokeSampler(
         }
       }
       let along: number, across: number;
-      // With no direction at contact, Photoshop scatters secondary marks radially,
+      // With no direction at contact, PSD/ABR scatters secondary marks radially,
       // including when Both Axes is disabled. Later marks follow the stroke normal.
       const radialScatter = scatter.bothAxes;
       if (secondary)
@@ -585,7 +585,7 @@ export function createAbrStrokeSampler(
       const renderedScale = sampledShape
         ? sampledTipRenderScale(sampledScale, Math.max(tip.width, tip.height))
         : sampledScale;
-      // Computed tips span Photoshop's enlarged raster; generatePreviewTip supplies that whole raster.
+      // Computed tips span the format's enlarged raster; generatePreviewTip supplies that whole raster.
       const renderedSize = sampledShape
         ? renderedScale * Math.max(tip.width, tip.height)
         : stampSize * (computedRaster ? computedTipScale(size, v.hardness) : 1);
@@ -629,7 +629,7 @@ export function createAbrStrokeSampler(
                 inputValue(transfer.opacityControl, transfer.opacityFade, transfer.opacityMinimum)
               : 1);
       const depth = textureDepth(v.texture, deviceControlInput(v.texture.depthControl, tablet), step, depthRandom);
-      // Per-tip color has no extra discarded stroke-start evaluation in Photoshop.
+      // Per-tip color has no extra discarded stroke-start evaluation in PSD/ABR.
       const color =
         v.useColorDynamics && v.colorDynamics.applyPerTip ? evaluateColor() : (strokeColor ??= evaluateColor());
       const aspect = tip.width / Math.max(tip.width, tip.height),
@@ -650,7 +650,7 @@ export function createAbrStrokeSampler(
         );
       }
       // Both-axis offsets are already in document coordinates. Only one-axis scatter
-      // follows the stroke normal in Photoshop's common placement routine.
+      // follows the stroke normal in the format's common placement routine.
       const scatterDirection = secondary || (photoshopPlacement && radialScatter) ? 0 : direction;
       const x = p.x + Math.cos(scatterDirection) * along - Math.sin(scatterDirection) * across;
       const y = p.y + Math.sin(scatterDirection) * along + Math.cos(scatterDirection) * across;
@@ -777,7 +777,7 @@ export function createAbrStrokeSampler(
         : v.tipKind === 'computedBrush'
           ? computedTipSpacing(size, Math.trunc(v.roundness), sizeFactor, percent)
           : stampSize * (v.spacingEnabled ? v.spacing / 100 : 0.01);
-    // Photoshop's primary and secondary spacing loops both clamp the advance to
+    // the format's primary and secondary spacing loops both clamp the advance to
     // one document pixel, including their subpixel-coordinate paths.
     const detailed = Math.max(photoshopPlacement || secondary ? 1 : 0.25, advance);
     // A widened step must still overlap along any travel direction, so it is limited by the thinnest side of this
@@ -818,7 +818,7 @@ export function createAbrStrokeSampler(
   }
 }
 
-/** Applies Photoshop's common stamp-count control before bounded, signed integer jitter. */
+/** Applies the format's common stamp-count control before bounded, signed integer jitter. */
 function scatterCount(count: number, control: number, jitter: number, random: () => number): number {
   const dynamicCount = Math.trunc(1 + (count - 1) * control);
   if (jitter <= 0 || dynamicCount <= 0) return Math.max(0, dynamicCount);
@@ -828,12 +828,12 @@ function scatterCount(count: number, control: number, jitter: number, random: ()
   return Math.max(0, dynamicCount + offset);
 }
 
-/** Photoshop's common placement routine uses a signed radius, concentrating marks near the center. */
+/** the format's common placement routine uses a signed radius, concentrating marks near the center. */
 function scatterOffset(amount: number, bothAxes: boolean, random: () => number, primary = false): [number, number] {
   if (amount <= 0) return [0, 0];
   const radius = (random() * 2 - 1) * amount;
   if (!bothAxes) return [0, primary ? -radius : radius];
-  // Photoshop 2025's recovered helper wraps 720/360, then calls sin/cos directly.
+  // the reference format recovered helper wraps 720/360, then calls sin/cos directly.
   // Preserve its radians input; converting this value from degrees changes the distribution.
   const angle = ((((random() - 0.5) * 720) % 360) + 360) % 360;
   return primary
@@ -903,7 +903,7 @@ export function previewColor(hex: string): [number, number, number] {
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 }
 
-/** Other tool dispatches still require a Photoshop trace; this is not a parity reference. */
+/** Other tool dispatches still require a PSD/ABR trace; this is not a parity reference. */
 function unverifiedToolColor(
   input: Pick<PreviewInput, 'values' | 'color' | 'secondaryColor'>,
   random: () => number,

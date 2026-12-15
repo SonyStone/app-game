@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Read and write layered Photoshop documents (.psd): 8-bit RGB raster layers.",
+  "description": "Read and write layered PSD/ABR documents (.psd): 8-bit RGB raster layers.",
   "exports": {
     ".": "./src/index.ts",
     "./*": "./src/*.ts"

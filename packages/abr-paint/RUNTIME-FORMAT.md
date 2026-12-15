@@ -1,7 +1,7 @@
 # ABR runtime distribution
 
 Version 1 describes the inputs of our ABR engine. It is not a universal brush format and does not
-certify full Photoshop equivalence. Parsing preserves some opaque source records whose drawing
+certify full PSD/ABR equivalence. Parsing preserves some opaque source records whose drawing
 semantics are not understood; the current engine also has documented approximations.
 
 `prepareAbrBrush(source)` is the common conversion used by Paint and the exporter.
@@ -10,7 +10,7 @@ selection with fresh resource IDs. No original ABR file or parser is needed by t
 
 The regression test converts all 465 Megapack presets and compares normalized settings and SHA-256
 hashes of every tip/pattern/dual coverage image. This detects conversion losses relative to our existing
-engine. It cannot detect a Photoshop feature our engine never implemented.
+engine. It cannot detect a PSD/ABR feature our engine never implemented.
 
 ## Layout
 
@@ -26,7 +26,7 @@ Limits are 1 MiB JSON, 48 MiB total coverage, three referenced images, 8192 pixe
 or truncated payloads. Bytes are copied on load; IDs change to avoid cache collisions.
 
 The normalized schema is the allowlist. `raw*`, `resourceBlocks`, `sourceSample`, sample dependencies
-and full Photoshop descriptors are not serialized. Unknown keys added to form values are stripped by
+and full PSD/ABR descriptors are not serialized. Unknown keys added to form values are stripped by
 schema parsing; the loader rejects unrecognized top-level runtime fields. Do not replace this with
 `JSON.stringify(sourceBrush)` or the editor's workspace persistence serializer.
 

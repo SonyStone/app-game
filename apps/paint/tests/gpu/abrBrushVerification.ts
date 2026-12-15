@@ -47,7 +47,7 @@ export async function verifyAbrBrush(
       tip: { kind: 'sampled', diameter: pixels(80), spacing: percent(15) }
     },
     resources: [],
-    source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+    source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
   });
   values.tipKind = tipKind;
   values.useShapeDynamics = true;
@@ -183,7 +183,7 @@ async function verifyPressureFade(report: (message: string) => void) {
       tip: { kind: 'computed', diameter: pixels(16), spacing: percent(10) }
     },
     resources: [],
-    source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+    source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
   });
   values.useTransfer = true;
   values.transfer.opacityControl = 2;

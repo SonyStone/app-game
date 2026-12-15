@@ -4,7 +4,7 @@ import { usesPencilCoverage } from './pencil';
 import { computedPrimaryTip } from './computedTip';
 import { generateComputedBrushTip } from './stroke';
 
-/** A deterministic 2D preview for physical tips; does not emulate Photoshop's proprietary bristle solver. */
+/** A deterministic 2D preview for physical tips; does not emulate the format's proprietary bristle solver. */
 export function generatePhysicalTip(values: BrushFormValues): BrushTipImage {
   const size = 128,
     data = new Uint8Array(size * size);

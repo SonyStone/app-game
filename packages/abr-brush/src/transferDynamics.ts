@@ -1,5 +1,5 @@
 /**
- * Photoshop's sampled Paintbrush flow/opacity factor before mask accumulation.
+ * the format's sampled Paintbrush flow/opacity factor before mask accumulation.
  * Base is the tool's flow for channel 7, or 1 for opacity channel 6. Device
  * control is normalized before minimum remapping; step counts spacing events.
  * Random returns a Park-Miller state divided by 2^31 and advances only when

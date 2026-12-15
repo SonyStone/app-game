@@ -63,7 +63,7 @@ export async function verifyAbrSmudge(report: (message: string) => void, adaptiv
         tip: { kind: 'computed', diameter: pixels(32), spacing: percent(12.5), hardness: percent(100) }
       },
       resources: [],
-      source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+      source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
     });
     if (dense) {
       preset.engine.settings.values.useShapeDynamics = true;

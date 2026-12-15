@@ -7,7 +7,7 @@ import { decodePattern, readPatternIndex } from '../../abr-parser/tests/referenc
 import { brushToFormValues, formValuesToBrush } from '../src/form';
 import { loadBrushLibrary } from '../src/library';
 import { brushToFormValues as reference } from './reference-form';
-await initAbr(readFileSync(new URL('../../abr-parser/wasm/pkg/photoshop_abr_wasm_bg.wasm', import.meta.url)));
+await initAbr(readFileSync(new URL('../../abr-parser/wasm/pkg/abr_codec_wasm_bg.wasm', import.meta.url)));
 const directory = new URL('../../../apps/abr-viewer/src/assets/examples/', import.meta.url);
 let count = 0,
   images = 0,

@@ -3,7 +3,7 @@ import { multiplyAdd as fma } from './tipMath';
 import type { writeTipRows } from './tipScan';
 import type { TipRasterWriter } from './tipRasterWriter';
 
-/** Emits Photoshop's perspective rows, including its final-edge clear.
+/** Emits the format's perspective rows, including its final-edge clear.
  * Weighted UVs and weight advance linearly along each edge. Span endpoints use floor/ceil.
  * Filtering uses the next scanline's
  * vertical derivative and an eight-pixel approximation along the current row.
@@ -76,7 +76,7 @@ function writeProjectedSpan(
     options: { allowCopy: false, perspective: { data, offset: 0 } } });
 }
 
-/** Photoshop's float log2 approximation, returned as a clamped 8.8 mip value. */
+/** the format's float log2 approximation, returned as a clamped 8.8 mip value. */
 function projectedMipLevel(dx: number, dy: number, vertical: number, maxLevel: number): number {
   const value = Math.fround((vertical * 65536 + fma(dx, dx, dy * dy)) * 7.62939453125e-6);
   // Magnified tips never need a coarser level. The original approximation

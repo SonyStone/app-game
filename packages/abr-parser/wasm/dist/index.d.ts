@@ -1,5 +1,5 @@
 import type * as Runtime from "./abr-wasm-runtime.js";
-import type { InitInput } from "../pkg/photoshop_abr_wasm.js";
+import type { InitInput } from "../pkg/abr_codec_wasm.js";
 export type * from "./abr-wasm-runtime.js";
 export { percent, degrees, pixels } from "./brands.js";
 /** Lazily loads the JS bridge and WASM. Parallel calls share initialization; failures can retry. */

@@ -6,8 +6,8 @@ set -e
 cd "$(dirname "$0")/.."
 source=../../psd-wasm/pkg-viewer
 mkdir -p wasm-viewer
-for file in photoshop_psd_viewer.js photoshop_psd_viewer.d.ts photoshop_psd_viewer_bg.wasm photoshop_psd_viewer_bg.wasm.d.ts; do
+for file in psd_viewer_wasm.js psd_viewer_wasm.d.ts psd_viewer_wasm_bg.wasm psd_viewer_wasm_bg.wasm.d.ts; do
   cp "$source/$file" wasm-viewer/
 done
-(cd wasm-viewer && shasum -a 256 photoshop_psd_viewer* > manifest.sha256)
+(cd wasm-viewer && shasum -a 256 psd_viewer_wasm* > manifest.sha256)
 cat wasm-viewer/manifest.sha256

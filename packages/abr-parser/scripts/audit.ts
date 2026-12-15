@@ -5,7 +5,7 @@ import { initAbr, parseAbr, writeAbr } from '../src/index';
 
 /** Audit exact round trips without changing source files. */
 async function main(): Promise<void> {
-  await initAbr(readFileSync(new URL('../wasm/pkg/photoshop_abr_wasm_bg.wasm', import.meta.url)));
+  await initAbr(readFileSync(new URL('../wasm/pkg/abr_codec_wasm_bg.wasm', import.meta.url)));
   const directory = resolve(import.meta.dirname, '../files');
   const paths = process.argv.slice(2);
   const files = paths.length

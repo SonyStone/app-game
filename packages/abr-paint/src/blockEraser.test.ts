@@ -21,7 +21,7 @@ it('Block preserves dormant preset data while applying a screen-sized square wit
       tip: { kind: 'sampled', diameter: pixels(512), spacing: percent(500) }
     },
     resources: [],
-    source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+    source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
   };
   const preset = prepareAbrBrush(source);
   expect(preset.resources).toHaveLength(1);
@@ -63,7 +63,7 @@ it('Block rejects an invalid view and compensates for rotation and mirror', () =
     name: 'Block',
     preset: { kind: 'brush', sourceId: 'fixture', ...{}, tip: { kind: 'computed', spacing: percent(25) } },
     resources: [],
-    source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+    source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
   });
   expect(blockEraserValues(values, { zoom: 1, angle: Math.PI / 6, mirrored: false }).angle).toBeCloseTo(-30);
   expect(blockEraserValues(values, { zoom: 1, angle: Math.PI / 6, mirrored: true }).angle).toBeCloseTo(30);

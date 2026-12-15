@@ -8,7 +8,7 @@ it('secondary marks follow the traced channel-12/14/19/20 arithmetic', () => {
   input.values.dualBrush.flip = true;
   Object.assign(input.values.scattering, { scatter: 100, bothAxes: true, count: 3 });
   const stroke = createAbrStrokeSampler(input, tip).add([point(0, 0)]);
-  // Independent modular-integer evaluation of Photoshop's recovered helpers,
+  // Independent modular-integer evaluation of the format's recovered helpers,
   // using this sampler's documented seed mapping, in document x/y order.
   // The original helper returns cos * radius for x, sin * radius for y.
   const expected = [
@@ -145,7 +145,7 @@ it('secondary settings do not inherit a physical primary tip or reinterpret Flip
     name: 'Test',
     preset: { kind: 'brush', sourceId: 'fixture', ...{}, tip: { kind: 'computed', spacing: percent(100) } },
     resources: [],
-    source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+    source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
   });
   values.tipKind = 'dBrush';
   values.dualBrush.flip = true;
@@ -172,7 +172,7 @@ function secondaryInput() {
     name: 'Test',
     preset: { kind: 'brush', sourceId: 'fixture', ...{}, tip: { kind: 'computed', spacing: percent(100) } },
     resources: [],
-    source: { format: 'photoshop-abr/v1' as const, bytes: new Uint8Array() }
+    source: { format: 'abr-codec/v1' as const, bytes: new Uint8Array() }
   });
   Object.assign(values.dualBrush, { diameter: 50, spacing: 100, count: 1, scatter: 0, flip: false, angle: 14 });
   const input = dualPreviewInput({

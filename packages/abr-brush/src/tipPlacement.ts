@@ -1,4 +1,4 @@
-/** Prepares the center and source rectangle passed by Photoshop's primary method.
+/** Prepares the center and source rectangle passed by the format's primary method.
  * point already includes scattering. sourceBounds is the method's prepared integer
  * rectangle, including its one-pixel expansion when fractional placement is enabled.
  * The two mode flags come from method state, not browser/device heuristics.

@@ -92,7 +92,7 @@ test('opens from app-game navigation, inspects brushes, and exports them', async
   const exported = testInfo.outputPath('exported.abr');
   await download.saveAs(exported);
   await initAbr(
-    readFileSync(new URL('../../../packages/abr-parser/wasm/pkg/photoshop_abr_wasm_bg.wasm', import.meta.url))
+    readFileSync(new URL('../../../packages/abr-parser/wasm/pkg/abr_codec_wasm_bg.wasm', import.meta.url))
   );
   const result = parseAbr(await readFile(exported));
   const original = parseAbr(await readFile(sample));
@@ -129,7 +129,7 @@ test('loads sampled tips through file drop and filters the brush list', async ({
 
 test.beforeAll(async () => {
   await initAbr(
-    readFileSync(new URL('../../../packages/abr-parser/wasm/pkg/photoshop_abr_wasm_bg.wasm', import.meta.url))
+    readFileSync(new URL('../../../packages/abr-parser/wasm/pkg/abr_codec_wasm_bg.wasm', import.meta.url))
   );
 });
 
