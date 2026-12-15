@@ -5,6 +5,9 @@ import type { BrushResource } from '@app-game/abr-paint/resources';
 import type { Brush } from '../brush';
 import type { PressureCurve } from '../pressureCurve';
 
+/** Sample gesture rendered for a brush thumbnail: full S-curve (`stroke`), compact single arc (`short`), or one centered imprint (`dab`). */
+export type PreviewVariant = 'stroke' | 'short' | 'dab';
+
 /** A tiny document. ABR form snapshots and decoded Paint presets use the same engine registry. */
 export type PreviewConfiguration = {
   /** Output width in backing pixels. */
@@ -18,6 +21,8 @@ export type PreviewConfiguration = {
   priority?: number;
   /** Persist only completed sample images, never intermediate gesture frames. */
   thumbnail?: boolean;
+  /** Sample path and size framing for non-interactive previews; defaults to `'stroke'`. */
+  variant?: PreviewVariant;
   /**
    * The pen's pressure curve, which maps the pressures of the sample path (`sample` jobs) as a calibrated pen's
    * strokes on the drawing are mapped; omitted, the path's pressures are used as they are.

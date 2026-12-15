@@ -49,4 +49,17 @@ test('cache keys survive resource reloading and invalidate for changed settings 
   expect(await keyFor({ ...input, width: 512 }, tip)).not.toBe(key);
   expect(await keyFor({ ...input, values: { ...input.values, diameter: 30 } }, tip)).not.toBe(key);
   expect(await keyFor(input, { ...tip, data: new Uint8Array(4) })).not.toBe(key);
+
+  const brushBase = {
+    kind: 'brush' as const,
+    brush: { size: 24, hardness: 0.5 },
+    width: 76,
+    height: 76,
+    dpr: 2,
+    background: '#ffffff'
+  };
+  const strokeKey = await thumbnailKey({ ...brushBase, variant: 'stroke' });
+  const shortKey = await thumbnailKey({ ...brushBase, variant: 'short' });
+  const dabKey = await thumbnailKey({ ...brushBase, variant: 'dab' });
+  expect(new Set([strokeKey, shortKey, dabKey]).size).toBe(3);
 });

@@ -1,6 +1,7 @@
 import type { BrushResource } from '@app-game/abr-paint/resources';
 import type { Brush } from '@app-game/paint-core/brush';
 import type { PressureCurve } from '@app-game/paint-core/pressureCurve';
+import type { PreviewVariant } from '@app-game/paint-core/preview/protocol';
 import { createEffect, createSignal, onSettled, Show, untrack, useContext } from 'solid-js';
 import { PreviewAttachment } from './previewAttachment';
 
@@ -8,6 +9,8 @@ import { PreviewAttachment } from './previewAttachment';
 export function StrokePreview(props: {
   settings: Partial<Brush>;
   height: number;
+  /** Sample gesture framing: full S-curve (`stroke`), compact single arc (`short`), or centered single imprint (`dab`). */
+  variant?: PreviewVariant;
   /** Fallback stroke color when the preset does not save its own. */
   color?: string;
   /** Sample background; defaults to the shared preview's dark grey. */
@@ -29,6 +32,7 @@ export function StrokePreview(props: {
     () => [
       JSON.stringify(props.settings),
       props.height,
+      props.variant,
       props.color,
       props.colorOverride,
       props.background,
@@ -76,6 +80,7 @@ export function StrokePreview(props: {
               height,
               dpr,
               background: props.background ?? '#333333',
+              ...(props.variant && { variant: props.variant }),
               ...(props.pressureCurve && { pressureCurve: props.pressureCurve }),
               thumbnail: true
             });

@@ -50,6 +50,8 @@
     "./paintbrush/document": "./src/paintbrush/document.ts",
     "./pressureCurve": "./src/pressureCurve.ts",
     "./preview/client": "./src/preview/client.ts",
+    "./preview/prepare": "./src/preview/prepare.ts",
+    "./preview/protocol": "./src/preview/protocol.ts",
     "./preview/thumbnailCache": "./src/preview/thumbnailCache.ts",
     "./protocol": "./src/protocol.ts",
     "./regionHistory": "./src/regionHistory.ts",

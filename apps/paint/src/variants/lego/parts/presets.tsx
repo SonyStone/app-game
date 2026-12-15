@@ -1,3 +1,4 @@
+import type { PreviewVariant } from '@app-game/paint-core/preview/protocol';
 import { createSignal, onSettled, Show } from 'solid-js';
 import { PresetStroke } from '../../../features/brush-library';
 import { path } from '../../../features/properties';
@@ -22,6 +23,25 @@ export const presetPart = definePart({
 });
 
 /**
+ * Picks the sample gesture that fits a preset tile's sample area cleanly:
+ * - `'dab'` for square/narrow boxes (1×1, 1×2, or the 1-cell sample beside a horizontal tile's name),
+ * - `'short'` for compact medium tiles (e.g. 2×1, 2×2 named),
+ * - `'stroke'` for wide strips (3×2 and wider).
+ */
+export function presetSampleVariant(width: number, height: number): PreviewVariant {
+  const aspect = width / Math.max(1, height);
+  if (aspect < 1.25 || width < 56) {
+    return 'dab';
+  }
+
+  if (aspect < 2.15 && width < 110) {
+    return 'short';
+  }
+
+  return 'stroke';
+}
+
+/**
  * Controlled library sample. Its renderer owns only cacheable preview resources and releases them on disposal. From
  * `largePreset` pixels high the sample fills the part over the brush's name; lower, a one-cell sample stands beside
  * it. The name shows where it fits whole; without it, a brush glyph marks the sample's corner. The sample draws the
@@ -40,6 +60,8 @@ function PresetPart(props: ReturnType<typeof presetNeeds>) {
       length(props.span.columns) - (large() ? 2 * presetNameInset : length(1) + presetNameGap + presetNameInset)
     );
   const height = () => length(props.span.rows) - (large() && named() ? 22 : 0);
+  const sampleWidth = () => (large() || !named() ? length(props.span.columns) : length(1));
+  const variant = () => presetSampleVariant(sampleWidth(), height());
 
   // The preview engine accepts hex colors only; read the CSS palette once after the tile is connected.
   onSettled(() => {
@@ -71,6 +93,7 @@ function PresetPart(props: ReturnType<typeof presetNeeds>) {
               <PresetStroke
                 preset={preset()}
                 resources={props.resources}
+                variant={variant()}
                 color={props.color}
                 height={height()}
                 background={props.active ? backgrounds()?.active : backgrounds()?.normal}
