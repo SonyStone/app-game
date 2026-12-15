@@ -35,6 +35,8 @@ export function createAbrBrushSolver(root: TgpuRoot, host: BrushSolverHost) {
   const spareHistoryTiles: ReturnType<typeof historyTexture>[] = [];
   const scratchTiles = new WeakMap<StrokeScratch, AbrTile>();
   let pickupWork = 1;
+  let activeLayer: Layer | undefined;
+  let activeSettings: AbrRasterSettings<Layer> | undefined;
   // Interactive renderers resolve the common pen paths once, before any document is touched.
   if (onPaintProgress) {
     abrStamps = createAbrStamps(root, comparisons.batchSampledMasks);
@@ -46,7 +48,32 @@ export function createAbrBrushSolver(root: TgpuRoot, host: BrushSolverHost) {
     {
       capture: captureRegion,
       deposit: (marks, sampled, key, batch) => deposit!(marks, sampled, key, batch),
-      tileKeys: (dab) => dabTiles(dab).filter(allowsTile)
+      tileKeys: (dab) => dabTiles(dab).filter(allowsTile),
+      compute: {
+        layer: () => activeLayer!,
+        settings: () => activeSettings,
+        primaryTip: () => abrStamps?.primaryTip(),
+        ensurePattern: (commands, tx, ty) => abrStamps?.ensurePattern(commands, tx, ty),
+        allowsTile,
+        directComputeCapacity: () => host.directComputeCapacity(),
+        readSourceTile: (layer, key, flush) => host.sourceTile(layer, key, false, flush, 0),
+        acquireTiles: async (layer, tiles, commands, upcoming) => {
+          const acquired =
+            tiles.length === 1
+              ? [await host.acquireTile(layer, tiles[0]!.key, commands)]
+              : await host.acquireDepositTiles(layer, tiles, commands, upcoming);
+          for (const { key } of tiles) {
+            host.touch(layer, key);
+          }
+
+          return tiles.map(({ key }, i) => ({
+            key,
+            texture: acquired[i]!.texture,
+            commit: (bounds) => host.changed(layer, key, acquired[i]!, commands, bounds)
+          }));
+        },
+        directEnabled: () => comparisons.directSmudge !== false
+      }
     },
     {
       batchSmudgePasses: comparisons.batchSmudgePasses,
@@ -88,7 +115,8 @@ export function createAbrBrushSolver(root: TgpuRoot, host: BrushSolverHost) {
     }
 
     const abr = (abrStamps ??= createAbrStamps(root, comparisons.batchSampledMasks));
-    abr.prepare({ ...settings, alphaLock: layer.alphaLock });
+    const preparedSettings: AbrRasterSettings<Layer> = { ...settings, alphaLock: layer.alphaLock };
+    abr.prepare(preparedSettings);
     const transient =
       !!(settings.smudge || settings.filter || settings.mixer) && !(settings.values.useDualBrush && settings.dual);
     const coverage = abr.coveragePlan(transient);
@@ -99,6 +127,8 @@ export function createAbrBrushSolver(root: TgpuRoot, host: BrushSolverHost) {
     return {
       transient,
       start() {
+        activeLayer = layer;
+        activeSettings = preparedSettings;
         // Large smudge pickups span multiple tiles. Cap their weight to avoid redrawing after every dab.
         pickupWork = settings.smudge ? Math.min(1.75, Math.max(1, settings.size / TILE_SIZE)) : 1;
         retouch.begin(settings, brush.color, transient && comparisons.sharedScratch !== false);
@@ -114,7 +144,7 @@ export function createAbrBrushSolver(root: TgpuRoot, host: BrushSolverHost) {
       restoreCoverage(scratch, pixels, commands) {
         tileFor(scratch).coverage.restore(pixels.length ? coverage.snapshot(pixels) : undefined, unpackTile, commands);
       },
-      async paint(dabs) {
+      async paint(dabs: readonly Dab[]) {
         if (retouch.active) {
           segment = dabs;
           cursor = 0;
@@ -137,7 +167,19 @@ export function createAbrBrushSolver(root: TgpuRoot, host: BrushSolverHost) {
         // Four large full-resolution batches exhaust even a fully recovered frame budget.
         const workLimit = scale > 1 ? batchSize : large ? 16 : 1;
 
-        for (let offset = 0; offset < dabs.length;) {
+        let offset = 0;
+        while (offset < dabs.length && dabs[offset]!.abr?.secondary) {
+          offset++;
+        }
+
+        if (offset > 0) {
+          // Leading secondary dabs only update hidden dual masks; batch them without emitting unchanged frames.
+          for (let sec = 0; sec < offset; sec += STAMP_CAPACITY) {
+            await paintStamps(dabs.slice(sec, Math.min(offset, sec + STAMP_CAPACITY)));
+          }
+        }
+
+        while (offset < dabs.length) {
           // Leave room for cold view uploads on contact. Keep subsequent groups large for throughput.
           const count = firstBatch && large && scale >= 4 ? Math.min(16, batchSize) : batchSize;
           const batch = dabs.slice(offset, offset + count);
@@ -154,6 +196,8 @@ export function createAbrBrushSolver(root: TgpuRoot, host: BrushSolverHost) {
           retouch.cancel();
         }
 
+        activeLayer = undefined;
+        activeSettings = undefined;
         deposit = undefined;
         spareHistoryTiles.push(...historyTiles.values());
         historyTiles.clear();

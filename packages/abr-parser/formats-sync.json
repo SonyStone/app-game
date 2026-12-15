@@ -1,7 +1,7 @@
 {
   "note": "Synced copy of photoshop-formats; edit it there and run `pnpm sync:formats` (scripts/sync-formats.mjs).",
   "repository": "photoshop-formats",
-  "commit": "4ec36963e5e751b52f56f7ea849537217bdec85f",
+  "commit": "a52391fcb8e95c4a47009b226a1f2eb5f04051c9",
   "tree": "1c26f2b2bb3391485ac9d930b5e1230fec6e6d21",
   "files": {
     ".gitignore": "048b9565522d3557323d23854967d34094b85bca3bd89236097ec0c58c2a2a40",

@@ -155,6 +155,11 @@ export type BrushSolverHost = {
    * cache).
    */
   directDepositCapacity(): number;
+  /**
+   * How many writable tiles a compute retouch chunk may copy back simultaneously (at least 1 when small caches allow
+   * single-tile copy-back; 0 when per-tile scratch, paint bounds or selection clipping disallow direct compute).
+   */
+  directComputeCapacity(): number;
   /** Resolves a stored tile reference through storage; raw pixels and absent tiles pass through. */
   readTile(pixels: TileData | undefined): Promise<Uint8Array | undefined>;
   /**

@@ -14,15 +14,33 @@ export async function verifyPatternRetouch(report: (message: string) => void) {
   let cases = 0;
   for (const type of ['SmTl', 'BlTl'] as const)
     for (const eachTip of [true, false]) {
-      const separate = await render(type, eachTip, false);
-      const batched = await render(type, eachTip, true);
-      if (!separate.size || separate.size !== batched.size) throw new Error('Pattern retouch changed its tile set.');
+      const separate = await render(type, eachTip, false, false);
+      const unbatched = await render(type, eachTip, true, false);
+      const batched = await render(type, eachTip, true, true);
+      if (!separate.size || separate.size !== unbatched.size || separate.size !== batched.size) {
+        throw new Error('Pattern retouch changed its tile set.');
+      }
+
       for (const [key, expected] of separate) {
+        const direct = unbatched.get(key);
         const actual = batched.get(key);
-        if (!actual || expected.some((byte, i) => byte !== actual[i]))
+        if (!direct || !actual) {
+          throw new Error(`Pattern ${type}, eachTip=${eachTip}, tile ${key} missing.`);
+        }
+
+        // Cross-kernel comparison against the multipass render reference permits one RGBA8 rounding step, matching
+        // abrSmudgeVerification; batching and eviction within the same kernel remain byte-exact.
+        if (expected.some((byte, i) => Math.abs(byte - actual[i]!) > 1)) {
           throw new Error(
-            `Pattern ${type}, eachTip=${eachTip}, tile ${key} changed with direct drawing/batching/eviction.`
+            `Pattern ${type}, eachTip=${eachTip}, tile ${key} differed from reference by more than 1/255.`
           );
+        }
+
+        if (direct.some((byte, i) => byte !== actual[i])) {
+          throw new Error(
+            `Pattern ${type}, eachTip=${eachTip}, tile ${key} changed with batching/eviction.`
+          );
+        }
       }
       cases++;
       report(`Pattern ${type}, eachTip=${eachTip}: direct drawing/batching/eviction preserved pixels.`);
@@ -30,7 +48,7 @@ export async function verifyPatternRetouch(report: (message: string) => void) {
   return { cases };
 }
 
-async function render(type: 'SmTl' | 'BlTl', eachTip: boolean, optimized: boolean) {
+async function render(type: 'SmTl' | 'BlTl', eachTip: boolean, direct: boolean, batched: boolean) {
   const document = createDocument();
   for (let tx = 0; tx < 2; tx++) {
     const pixels = new Uint8Array(256 * 256 * 4);
@@ -75,11 +93,11 @@ async function render(type: 'SmTl' | 'BlTl', eachTip: boolean, optimized: boolea
   });
   const errors: string[] = [];
   const renderer = await createPaintRendererForVerification(new OffscreenCanvas(512, 256), (error) => errors.push(error), {
-    cacheTiles: optimized ? 1 : 16,
-    directSmudge: optimized,
-    batchSmudgePasses: optimized,
-    batchSmudgeDabs: optimized,
-    sharedScratch: optimized
+    cacheTiles: batched ? 1 : 16,
+    directSmudge: direct,
+    batchSmudgePasses: direct,
+    batchSmudgeDabs: batched,
+    sharedScratch: direct
   });
   try {
     const stroke = createResourceSession(resources, (resources) =>
@@ -94,8 +112,8 @@ async function render(type: 'SmTl' | 'BlTl', eachTip: boolean, optimized: boolea
       })
     );
     const points = Array.from({ length: 18 }, (_, i) => ({ x: 120 + i * 16, y: 128, pressure: 1, time: i * 16 }));
-    for (let i = 0; i < points.length; i += optimized ? points.length : 1)
-      await stroke.add(points.slice(i, i + (optimized ? points.length : 1)));
+    for (let i = 0; i < points.length; i += batched ? points.length : 1)
+      await stroke.add(points.slice(i, i + (batched ? points.length : 1)));
     const changes = await stroke.finish();
     await renderer.submitted();
     if (errors.length) throw new Error(errors.join('\n'));

@@ -1,6 +1,7 @@
 import type { ColorMixing } from '@app-game/abr-brush/effects';
 import { blendModeId } from '@app-game/abr-brush/effects';
 import type { BrushFormValues } from '@app-game/abr-brush/form';
+import { createMaskCoveragePipeline } from '@app-game/abr-brush/maskAccumulationGpu';
 import { maskRasterRects, paintbrushMaskMode, type MaskRasterRect } from '@app-game/abr-brush/maskRaster';
 import { createMaskRasterGpu, createSampledMaskPipelines } from '@app-game/abr-brush/maskRasterGpu';
 import { paintModes } from '@app-game/abr-brush/paintBlend';
@@ -13,6 +14,8 @@ import type { BrushResource } from '../resources';
 import {
   abrStampLayout,
   compositeLayout,
+  computedMaskByte,
+  PlanRow,
   planRowLayout,
   TracedQuad,
   tracedQuadLayout,
@@ -30,6 +33,7 @@ import {
   sampledMaskByte,
   Stamp,
   stampLayout,
+  stampStorageLayout,
   textureLane,
   toneLane
 } from './abrShaders';
@@ -105,9 +109,15 @@ export function createAbrStamps(root: TgpuRoot, batchSampledMasks = true) {
   let nextDirectStamp = 0;
   const pipelines = createAbrPipelines(root);
   let maskPipelines: ReturnType<typeof createSampledMaskPipelines> | undefined;
+  let computedCoveragePipeline: ReturnType<typeof createMaskCoveragePipeline> | undefined;
   let maskRaster: ReturnType<typeof createMaskRasterGpu> | undefined;
   const sources = createAbrPresetSources(root);
   const textures = createAbrTextureCache(root);
+  /** Shared tile-coordinate LRU of rasterized texture patterns across all scratch tiles and compute retouch. */
+  const patternCache = new Map<string, PatternRegion>();
+  let patternCacheSource: symbol | undefined;
+  let patternCacheScale = 0;
+  let patternCacheBytes = 0;
   let pendingPlanBytes = 0;
   let pendingPatternBytes = 0;
   let pendingMaskBytes = 0;
@@ -198,15 +208,12 @@ export function createAbrStamps(root: TgpuRoot, batchSampledMasks = true) {
         }
 
         const bounds = dab.abr?.sampledTip?.bounds;
-        if (!bounds) {
-          return 32;
-        }
-
-        largestCoverage = Math.max(largestCoverage,
-          Math.ceil((bounds.right - bounds.left) / 4) * 4 * (bounds.bottom - bounds.top));
+        const width = bounds ? bounds.right - bounds.left : Math.max(1, Math.ceil(dab.radius * 2));
+        const height = bounds ? bounds.bottom - bounds.top : Math.max(1, Math.ceil(dab.radius * 2));
+        largestCoverage = Math.max(largestCoverage, Math.ceil(width / 4) * 4 * height);
       }
 
-      return Math.max(8, Math.min(sampledMaskBatchLimit, Math.floor(maskBatchCoverage / largestCoverage)));
+      return Math.max(32, Math.min(sampledMaskBatchLimit, Math.floor(maskBatchCoverage / largestCoverage)));
     },
     /** Prepares the sampled tips of one paint call once, so every tile it touches shares their upload.
      * Pair with endPaint after the last tile is encoded. Draws outside such a pair prepare their own tips.
@@ -255,6 +262,11 @@ export function createAbrStamps(root: TgpuRoot, batchSampledMasks = true) {
     createTile: (base: Texture, mask: Texture, capacity: number) => createAbrTile(root, base, mask, capacity),
     /** Prepare before opening a caller-owned render pass for direct drawing. */
     prepareTile,
+    /** Ensures the current preset's texture pattern for tile `(tx, ty)` is rasterized in the shared LRU cache. */
+    ensurePattern: (commands: ReturnType<typeof commandBatch>, tx: number, ty: number) =>
+      ensurePatternRegion(commands, tx, ty)?.region,
+    /** Current primary tip texture and sampler for compute retouch paths. */
+    primaryTip: () => (tip ? { texture: tip, sampler: pipelines.sampler } : undefined),
     /** One primary Smudge or Mixer stamp can composite directly unless its coverage needs a secondary mask. */
     canDrawDirect: () =>
       !!(settings?.smudge || settings?.mixer) && !settings.values.useWetEdges &&
@@ -348,13 +360,14 @@ export function createAbrStamps(root: TgpuRoot, batchSampledMasks = true) {
       pendingPatternBytes,
       pendingMaskBytes,
       bytes: directStamps.length * d.sizeOf(Stamp) + textures.bytes() + (maskRaster?.bytes ?? 0) + sources.bytes() +
-        sources.pooledBytes() + pendingPlanBytes + pendingPatternBytes + pendingMaskBytes
+        sources.pooledBytes() + patternCacheBytes + pendingPlanBytes + pendingPatternBytes + pendingMaskBytes
     }),
     destroy() {
       for (const slot of directStamps) {
         slot.buffer.destroy();
       }
 
+      clearPatternCache();
       maskRaster?.destroy();
       reset();
     }
@@ -362,6 +375,7 @@ export function createAbrStamps(root: TgpuRoot, batchSampledMasks = true) {
 
   /** Releases every preset source and texture and forgets the prepared preset. */
   function reset() {
+    clearPatternCache();
     sources.destroy();
     textures.destroy();
     settings = undefined;
@@ -484,36 +498,48 @@ export function createAbrStamps(root: TgpuRoot, batchSampledMasks = true) {
     }
 
     const plans = prepared?.plans;
+    let activeCount = 0;
     if (prepared) {
-      // Each instance reads its complete plan at the tile's offset; the buffer follows tile.stamps' lifetime.
-      if (planRowData.length < secondCount * 4) {
-        planRowData = new Int32Array(Math.max(secondCount * 4, planRowData.length * 2));
+      // Each instance draws only its clipped tile rectangle, sharing one instanced draw call.
+      if (planRowData.length < secondCount * 8) {
+        planRowData = new Int32Array(Math.max(secondCount * 8, planRowData.length * 2));
       }
 
-      tips!.forEach((tip, index) => {
+      for (let index = 0; index < secondCount; index++) {
+        const tip = tips![index]!;
+        const left = Math.max(0, tip.bounds.left - tx * 256);
+        const top = Math.max(0, tip.bounds.top - ty * 256);
+        const right = Math.min(256, tip.bounds.right - tx * 256);
+        const bottom = Math.min(256, tip.bounds.bottom - ty * 256);
+        if (right <= left || bottom <= top) {
+          continue;
+        }
+
         const row = prepared.rows.get(tip)!;
-        planRowData[index * 4] = row.firstRow;
-        planRowData[index * 4 + 1] = tx * 256 - row.x;
-        planRowData[index * 4 + 2] = ty * 256 - row.y;
-        planRowData[index * 4 + 3] = Math.round(ordered[index]!.abr!.data[15]! * 1024);
-      });
-      root.device.queue.writeBuffer(root.unwrap(tile.planRows), 0, planRowData, 0, secondCount * 4);
+        const at = activeCount * 8;
+        planRowData[at] = row.firstRow;
+        planRowData[at + 1] = tx * 256 - row.x;
+        planRowData[at + 2] = ty * 256 - row.y;
+        planRowData[at + 3] = Math.round(ordered[index]!.abr!.data[15]! * 1024);
+        planRowData[at + 4] = left;
+        planRowData[at + 5] = top;
+        planRowData[at + 6] = right;
+        planRowData[at + 7] = bottom;
+        activeCount++;
+      }
+
+      if (activeCount === 0) {
+        return;
+      }
+
+      root.device.queue.writeBuffer(root.unwrap(tile.planRows), 0, planRowData, 0, activeCount * 8);
     }
 
     const pass = commands.encoder().beginRenderPass({
       colorAttachments: [{ view: tile.dualView, loadOp: 'load', storeOp: 'store' }]
     });
     if (plans) {
-      tips!.forEach((tip, index) => {
-        const left = Math.max(0, tip.bounds.left - tx * 256), top = Math.max(0, tip.bounds.top - ty * 256);
-        const right = Math.min(256, tip.bounds.right - tx * 256), bottom = Math.min(256, tip.bounds.bottom - ty * 256);
-        if (right <= left || bottom <= top) {
-          return;
-        }
-
-        pass.setScissorRect(left, top, right - left, bottom - top);
-        pipelines.sampledSecondary.with(pass).with(plans.group).with(planRowLayout, tile.planRows).draw(3, 1, 0, index);
-      });
+      pipelines.sampledSecondary.with(pass).with(plans.group).with(planRowLayout, tile.planRows).draw(6, activeCount);
     } else {
       pipelines.secondary.with(pass).with(binding.secondary).with(abrStampLayout, tile.stamps).draw(6, secondCount);
     }
@@ -549,35 +575,51 @@ export function createAbrStamps(root: TgpuRoot, batchSampledMasks = true) {
       }
     }
 
-    // Sampled stamps of any size share coverage and accumulation dispatches. Their coverage is sampled from
-    // each stamp's complete row plan, addressed by the tile's offset, so no per-tile plan is built.
-    if (batchSampledMasks && geometry && source && recordRects.length <= tile.capacity) {
-      const tips = geometry.slice(secondCount) as SampledTip[];
-      let prepared = sharedTips;
-      if (!prepared || !tips.every((tip) => prepared!.rows.has(tip))) {
-        prepared = prepareTips(source, tips);
-        retainPlans(commands, prepared.plans);
+    // Both sampled and computed stamps share coverage and accumulation dispatches when batched.
+    if (batchSampledMasks && recordRects.length <= tile.capacity) {
+      if (geometry && source) {
+        const tips = geometry.slice(secondCount) as SampledTip[];
+        let prepared = sharedTips;
+        if (!prepared || !tips.every((tip) => prepared!.rows.has(tip))) {
+          prepared = prepareTips(source, tips);
+          retainPlans(commands, prepared.plans);
+        }
+
+        const { plans, rows } = prepared;
+        const batch = maskBatchFor(tile, commands, maskMode, true);
+        // The batch borrows recordRects until it is recorded below, within this draw.
+        batch.write(recordRects, recordIndices.map((index) => {
+          const row = rows.get(tips[index - secondCount]!)!;
+          return {
+            firstRow: row.firstRow,
+            x: tx * 256 - row.x,
+            y: ty * 256 - row.y,
+            data: stampData,
+            offset: index * 16 + 8
+          };
+        }));
+        batch.recordBatch(encoder, root.unwrap(tile.paint), (pipeline) =>
+          pipeline.with(binding.primary).with(plans.group));
+        return;
       }
 
-      const { plans, rows } = prepared;
-      const batch = maskBatchFor(tile, commands, maskMode, true);
-      // The batch borrows recordRects until it is recorded below, within this draw.
-      batch.write(recordRects, recordIndices.map((index) => {
-        const row = rows.get(tips[index - secondCount]!)!;
-        return {
-          firstRow: row.firstRow,
-          x: tx * 256 - row.x,
-          y: ty * 256 - row.y,
+      if (!geometry) {
+        const batch = maskBatchFor(tile, commands, maskMode, true);
+        computedCoveragePipeline ??= createMaskCoveragePipeline(root, computedMaskByte);
+        batch.write(recordRects, recordIndices.map((index) => ({
+          firstRow: 0,
+          x: index,
+          y: 0,
           data: stampData,
           offset: index * 16 + 8
-        };
-      }));
-      batch.recordBatch(encoder, root.unwrap(tile.paint), (pipeline) =>
-        pipeline.with(binding.primary).with(plans.group));
-      return;
+        })));
+        batch.recordBatch(encoder, root.unwrap(tile.paint), (pipeline) =>
+          pipeline.with(binding.primary).with(binding.stamps), computedCoveragePipeline);
+        return;
+      }
     }
 
-    // Computed tips and the unbatched reference accumulate one stamp per dispatch.
+    // Unbatched reference accumulates one stamp per dispatch.
     const plans = geometry && source
       ? source.gpu.prepare(geometry.map((tip) => tip ? source.planner.crop(tip, tx * 256, ty * 256, 256, 256) : emptyTilePlan))
       : undefined;
@@ -594,12 +636,12 @@ export function createAbrStamps(root: TgpuRoot, batchSampledMasks = true) {
       const pass = encoder.beginRenderPass({
         colorAttachments: [{ view: maskRaster!.sourceView, clearValue: [0, 0, 0, 0], loadOp: 'clear', storeOp: 'store' }]
       });
+      pass.setScissorRect(rect.x, rect.y, rect.width, rect.height);
       if (plans) {
-        pass.setScissorRect(rect.x, rect.y, rect.width, rect.height);
         pipelines.sampledTip.with(pass).with(binding.primary).with(plans.group).with(abrStampLayout, tile.stamps)
           .draw(3, 1, 0, index);
       } else {
-        pipelines.maskSource.with(pass).with(binding.primary).with(abrStampLayout, tile.stamps).draw(6, 1, 0, index);
+        pipelines.maskSource.with(pass).with(binding.primary).with(binding.stamps).draw(3, 1, 0, index);
       }
       pass.end();
       batch.record(encoder, record, root.unwrap(tile.paint));
@@ -753,58 +795,88 @@ export function createAbrStamps(root: TgpuRoot, batchSampledMasks = true) {
   }
 
   /**
-   * Makes the scratch tile's texture pattern cover tile (`tx`, `ty`). A shared scratch tile serves every tile a dab
-   * touches, so it keeps the patterns of the last `patternRegions` tiles and switches between them without
-   * re-rasterizing; the least recently used region is re-recorded for a new tile. Writes follow earlier readers in the
-   * same encoder; coordinate uploads remain immutable until submission.
+   * Points `tile.pattern` at the shared cached pattern region for tile (`tx`, `ty`), rasterizing it once across all
+   * scratch tiles and compute retouch consumers. Evicted entries are destroyed only after their commands submit.
    */
   function preparePattern(tile: AbrTile, commands: ReturnType<typeof commandBatch>, tx: number, ty: number) {
-    const pattern = sources.pattern;
-    const scale = settings!.values.texture.scale / 100;
-    const matches = (entry: NonNullable<AbrTile['pattern']>) =>
-      entry.source === pattern?.key && entry.tx === tx && entry.ty === ty && entry.scale === scale;
-    if (tile.pattern && matches(tile.pattern)) {
-      return;
-    }
-
-    if (!pattern) {
-      releasePatterns(tile, commands);
-      return;
-    }
-
-    const index = tile.patterns.findIndex(matches);
-    if (index >= 0) {
-      tile.pattern = tile.patterns.splice(index, 1)[0]!;
-      tile.patterns.push(tile.pattern);
-      return;
-    }
-
-    const reused = tile.patterns.length >= patternRegions ? tile.patterns.shift() : undefined;
-    const region = reused?.region ?? pattern.gpu.createRegion(256, 256);
-    const batch = pattern.gpu.record(commands.encoder(), region, scale, { x: tx * 256, y: ty * 256, width: 256, height: 256 });
-    commands.afterSubmit(() => batch.destroy());
-    tile.pattern = { region, source: pattern.key, tx, ty, scale };
-    tile.patterns.push(tile.pattern);
+    tile.pattern = ensurePatternRegion(commands, tx, ty);
   }
 
-  /** Destroys a scratch tile's pattern regions once the commands reading them have been submitted. */
-  function releasePatterns(tile: AbrTile, commands: ReturnType<typeof commandBatch>) {
-    const released = tile.patterns;
-    if (!released.length) {
+  /** Returns the shared cached pattern region for tile (`tx`, `ty`), or undefined when no pattern is active. */
+  function ensurePatternRegion(commands: ReturnType<typeof commandBatch>, tx: number, ty: number) {
+    const pattern = sources.pattern;
+    if (!pattern || !settings) {
+      if (patternCache.size) {
+        clearPatternCache(commands);
+      }
+
+      return undefined;
+    }
+
+    const scale = settings.values.texture.scale / 100;
+    if (patternCacheSource !== pattern.key || patternCacheScale !== scale) {
+      clearPatternCache(commands);
+      patternCacheSource = pattern.key;
+      patternCacheScale = scale;
+    }
+
+    const key = `${tx},${ty}`;
+    const existing = patternCache.get(key);
+    if (existing) {
+      patternCache.delete(key);
+      patternCache.set(key, existing);
+      return existing;
+    }
+
+    const region = pattern.gpu.createRegion(256, 256);
+    const batch = pattern.gpu.record(commands.encoder(), region, scale, { x: tx * 256, y: ty * 256, width: 256, height: 256 });
+    commands.afterSubmit(() => batch.destroy());
+    const entry: PatternRegion = { region, source: pattern.key, tx, ty, scale };
+    patternCache.set(key, entry);
+    patternCacheBytes += region.bytes;
+
+    while (patternCache.size > maxPatternRegions) {
+      const oldestKey = patternCache.keys().next().value!;
+      const oldest = patternCache.get(oldestKey)!;
+      patternCache.delete(oldestKey);
+      patternCacheBytes -= oldest.region.bytes;
+      retirePatternRegion(oldest.region, commands);
+    }
+
+    return entry;
+  }
+
+  /** Retires all shared pattern regions immediately or after `commands` submits. */
+  function clearPatternCache(commands?: ReturnType<typeof commandBatch>) {
+    if (!patternCache.size) {
+      patternCacheSource = undefined;
+      patternCacheScale = 0;
       return;
     }
 
-    tile.patterns = [];
-    tile.pattern = undefined;
-    for (const { region } of released) {
-      pendingPatternBytes += region.bytes;
-      commands.afterSubmit(() => {
-        region.destroy();
-        pendingPatternBytes -= region.bytes;
-      });
+    const entries = [...patternCache.values()];
+    patternCache.clear();
+    patternCacheBytes = 0;
+    patternCacheSource = undefined;
+    patternCacheScale = 0;
+    for (const { region } of entries) {
+      retirePatternRegion(region, commands);
+    }
+  }
+
+  /** Destroys a pattern region immediately or once pending readers in `commands` submit. */
+  function retirePatternRegion(region: PatternRegion['region'], commands?: ReturnType<typeof commandBatch>) {
+    if (!commands) {
+      region.destroy();
+      return;
     }
 
-    bindings.delete(tile);
+    commands.encoder();
+    pendingPatternBytes += region.bytes;
+    commands.afterSubmit(() => {
+      region.destroy();
+      pendingPatternBytes -= region.bytes;
+    });
   }
 
   function pickupBinding(tile: AbrTile, pickup: AbrPickup | undefined, centerX = 0, centerY = 0) {
@@ -885,7 +957,8 @@ export function createAbrStamps(root: TgpuRoot, batchSampledMasks = true) {
     return {
       pattern,
       ...groups,
-      patternGroups: new Map([[pattern, groups]]),
+      stamps: root.createBindGroup(stampStorageLayout, { stamps: tile.stamps }),
+      patternGroups: new WeakMap<CoverageTexture | PatternRegion['region']['texture'], ReturnType<typeof createPatternGroups>>([[pattern, groups]]),
       color: { x: 0, y: 0, z: 0 },
       originX: Number.NaN,
       originY: Number.NaN
@@ -954,28 +1027,25 @@ type PatternRegion = {
   scale: number;
 };
 
-/** Pattern regions a shared scratch tile keeps: a dab rarely spans more than a 2×2 block of tiles. */
-const patternRegions = 4;
+/** Maximum cached 256×256 pattern tiles shared across all scratch tiles (8 MiB). */
+const maxPatternRegions = 32;
 
 function createAbrTile(root: TgpuRoot, base: Texture, mask: Texture, capacity: number) {
   const paint = texture(root),
     dualMask = texture(root);
   const params = root.createBuffer(Params).$usage('uniform');
   const pickupParams = root.createBuffer(PickupParams).$usage('uniform');
-  const stamps = root.createBuffer(d.arrayOf(Stamp, capacity)).$usage('vertex');
-  const planRows = root.createBuffer(d.arrayOf(d.vec4i, capacity)).$usage('vertex');
+  const stamps = root.createBuffer(d.arrayOf(Stamp, capacity)).$usage('vertex', 'storage');
+  const planRows = root.createBuffer(d.arrayOf(PlanRow, capacity)).$usage('vertex');
   const quads = root.createBuffer(d.arrayOf(TracedQuad, capacity)).$usage('vertex');
   const coverage = createAbrCoverage(root.device, { mask: root.unwrap(mask), paint: root.unwrap(paint), dual: root.unwrap(dualMask) });
   const tile = {
     capacity,
     coverage,
     /** Additional ABR textures and instance data, excluding borrowed base/mask and small uniforms. */
-    bytes: (): number => 256 * 256 * 4 * 2 + capacity * 128 + (tile.maskBatch?.bytes ?? 0) +
-      tile.patterns.reduce((sum, entry) => sum + entry.region.bytes, 0),
-    /** The pattern region of the tile being drawn; one of `patterns`. */
+    bytes: (): number => 256 * 256 * 4 * 2 + capacity * 144 + (tile.maskBatch?.bytes ?? 0),
+    /** Borrowed shared pattern region for the tile currently being drawn. */
     pattern: undefined as PatternRegion | undefined,
-    /** Prepared pattern regions, least recently used first. */
-    patterns: [] as PatternRegion[],
     maskBatch: undefined as ReturnType<ReturnType<typeof createMaskRasterGpu>['createBatch']> | undefined,
     paint,
     dualMask,
@@ -991,8 +1061,6 @@ function createAbrTile(root: TgpuRoot, base: Texture, mask: Texture, capacity: n
     mask,
     destroy() {
       tile.maskBatch?.destroy();
-      for (const { region } of tile.patterns) region.destroy();
-      tile.patterns = [];
       tile.pattern = undefined;
       paint.destroy();
       dualMask.destroy();
@@ -1022,8 +1090,8 @@ const emptyTilePlan: Parameters<ReturnType<typeof createTipRasterGpu>['prepare']
 /** Limits serial mask accumulation even when a pointer packet contains thousands of stamps. */
 const sampledMaskBatchLimit = 512;
 
-/** Covered pixels per progress batch of batched masks: about 110 stamps of a 95 px tip, 20 of a 222 px tip. */
-const maskBatchCoverage = 1024 * 1024;
+/** Covered pixels per progress batch of batched masks: amortizes mask scratch copies on large tips. */
+const maskBatchCoverage = 2 * 1024 * 1024;
 
 /** Floats of one TracedQuad instance. */
 const tracedQuadFloats = d.sizeOf(TracedQuad) / 4;

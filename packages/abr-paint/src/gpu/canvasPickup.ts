@@ -50,7 +50,8 @@ export function createCanvasPickup<Layer extends PickupLayer>(
     fragment: compositeFragment,
     targets: { format: 'rgba8unorm' }
   });
-  let scratch: ReturnType<typeof createScratch> | undefined;
+  const scratchPool = new Map<string, ReturnType<typeof createScratch>>();
+  let scratchBytes = 0;
   let disposed = false,
     busy = false;
   return {
@@ -91,29 +92,23 @@ export function createCanvasPickup<Layer extends PickupLayer>(
         uploadedSampling = sampling;
       }
       try {
-        if (!scratch || scratch.width !== plan.width || scratch.height !== plan.height) {
-          options.commands?.flush();
-          scratch?.destroy();
-          scratch = createScratch(root, plan.width, plan.height);
-        }
-        const patch = scratch;
-        let result = patch.a,
-          output = patch.b;
+        const visible = options.allLayers ? layers.filter((layer) => layer.visible && layer.opacity > 0) : layers;
+        const direct = visible.length === 1 && (!options.allLayers || visible[0]!.opacity === 1);
+        const patch = acquireScratch(plan.width, plan.height, !direct, options.commands);
+        let result = patch.a;
+        let output = patch.b;
         // Current-layer pickup is already the final premultiplied image. It needs
         // neither a transparent base nor a full-screen identity composite per dab.
         // So is all-layer pickup of a single visible layer at full opacity: compositing it over the transparent base
         // returns its pixels in every blend mode.
-        const visible = options.allLayers ? layers.filter((layer) => layer.visible && layer.opacity > 0) : layers;
-        const direct = visible.length === 1 && (!options.allLayers || visible[0]!.opacity === 1);
         const commands = direct ? (options.commands ?? commandBatch(root.device)) : commandBatch(root.device);
         if (!direct) {
           // Layer compositing submits independently and must see earlier encoded dabs.
           options.commands?.flush();
-          clear(root, result);
+          clear(root, patch.aView);
         }
         for (const layer of visible) {
-          const target = direct ? result : patch.layer;
-          const targetView = root.unwrap(target).createView();
+          const targetView = direct ? patch.aView : patch.layerView!;
           const count = (plan.maxX - plan.minX + 1) * (plan.maxY - plan.minY + 1);
           const placements = count > 32 ? reservePlacements(region, plan) : undefined;
           const placedPipeline = placements ? tilePipeline.with(placementLayout, placements.buffer) : undefined;
@@ -213,18 +208,20 @@ export function createCanvasPickup<Layer extends PickupLayer>(
           );
           const compositeEncoder = root.device.createCommandEncoder();
           const compositePass = compositeEncoder.beginRenderPass({
-            colorAttachments: [{ view: root.unwrap(output).createView(), loadOp: 'clear', storeOp: 'store' }]
+            colorAttachments: [{ view: output === patch.a ? patch.aView : patch.bView!, loadOp: 'clear', storeOp: 'store' }]
           });
           composite
             .with(compositePass)
             .with(
               // Pickup composites layers without clipping; `clip` is unused.
-              root.createBindGroup(compositeLayout, { base: result, layer: patch.layer, clip: patch.layer, settings: layerParams })
+              root.createBindGroup(compositeLayout, { base: result, layer: patch.layer!, clip: patch.layer!, settings: layerParams })
             )
             .draw(3);
           compositePass.end();
           root.device.queue.submit([compositeEncoder.finish()]);
-          [result, output] = [output, result];
+          const previous = result;
+          result = output!;
+          output = previous;
         }
         return { texture: result, region: { ...region }, width: plan.width, height: plan.height };
       } finally {
@@ -233,15 +230,18 @@ export function createCanvasPickup<Layer extends PickupLayer>(
     },
     /** Persistent memory stays bounded independently of canvas area and document tile count. */
     bytes: () =>
-      (scratch ? scratch.width * scratch.height * 4 * 3 : 0) +
+      scratchBytes +
       slots.reduce((bytes, slot) => bytes + (slot ? slot.capacity * 16 : 0), 0) +
       smallSlots.reduce((bytes, slot) => bytes + (slot ? 16 : 0), 0),
     destroy() {
       if (disposed) return;
       disposed = true;
       for (const slot of slots) slot?.pending?.commands.flush();
-      scratch?.destroy();
-      scratch = undefined;
+      for (const entry of scratchPool.values()) {
+        entry.destroy();
+      }
+      scratchPool.clear();
+      scratchBytes = 0;
       mixing.destroy();
       for (const slot of slots) {
         slot?.buffer.destroy();
@@ -250,6 +250,47 @@ export function createCanvasPickup<Layer extends PickupLayer>(
       layerParams.destroy();
     }
   };
+
+  /** Reuses a size-keyed scratch pool so size-jittered strokes avoid per-dab flushes and texture churn. */
+  function acquireScratch(
+    width: number,
+    height: number,
+    needsComposite: boolean,
+    commands?: ReturnType<typeof commandBatch>
+  ) {
+    const key = `${width}x${height}`;
+    let entry = scratchPool.get(key);
+    if (entry) {
+      scratchPool.delete(key);
+      scratchPool.set(key, entry);
+      if (needsComposite) {
+        scratchBytes += entry.ensureComposite();
+      }
+    } else {
+      entry = createScratch(root, width, height, needsComposite);
+      scratchPool.set(key, entry);
+      scratchBytes += entry.bytes;
+    }
+
+    if (scratchPool.size > 1 && (scratchPool.size > maxScratchEntries || scratchBytes > maxScratchBytes)) {
+      commands?.flush();
+      for (const [evictKey, evicted] of scratchPool) {
+        if (evictKey === key) {
+          continue;
+        }
+
+        if (scratchPool.size <= maxScratchEntries && scratchBytes <= maxScratchBytes) {
+          break;
+        }
+
+        scratchPool.delete(evictKey);
+        scratchBytes -= evicted.bytes;
+        evicted.destroy();
+      }
+    }
+
+    return entry;
+  }
 
   /** Submit pending readers before recycling or growing a placement buffer. No open pass exists here. */
   function reservePlacements(region: PickupRegion, plan: ReturnType<typeof planCanvasPickup>) {
@@ -292,29 +333,68 @@ export function createCanvasPickup<Layer extends PickupLayer>(
   }
 }
 
-function createScratch(root: TgpuRoot, width: number, height: number) {
+const maxScratchEntries = 8;
+const maxScratchBytes = 16 * 1024 * 1024;
+
+function createScratch(root: TgpuRoot, width: number, height: number, withComposite: boolean) {
   const texture = () => root.createTexture({ size: [width, height], format: 'rgba8unorm' }).$usage('sampled', 'render');
-  const a = texture(),
-    b = texture(),
-    layer = texture();
-  return {
+  const a = texture();
+  const aView = root.unwrap(a).createView();
+  let b: ReturnType<typeof texture> | undefined;
+  let bView: GPUTextureView | undefined;
+  let layer: ReturnType<typeof texture> | undefined;
+  let layerView: GPUTextureView | undefined;
+  const planeBytes = width * height * 4;
+
+  const entry = {
     width,
     height,
+    bytes: planeBytes,
     a,
-    b,
-    layer,
+    aView,
+    get b() {
+      return b;
+    },
+    get bView() {
+      return bView;
+    },
+    get layer() {
+      return layer;
+    },
+    get layerView() {
+      return layerView;
+    },
+    ensureComposite() {
+      if (b && layer) {
+        return 0;
+      }
+
+      b = texture();
+      bView = root.unwrap(b).createView();
+      layer = texture();
+      layerView = root.unwrap(layer).createView();
+      const added = planeBytes * 2;
+      entry.bytes += added;
+      return added;
+    },
     destroy() {
       a.destroy();
-      b.destroy();
-      layer.destroy();
+      b?.destroy();
+      layer?.destroy();
     }
   };
+  if (withComposite) {
+    entry.ensureComposite();
+  }
+
+  return entry;
 }
-function clear(root: TgpuRoot, texture: ReturnType<typeof createScratch>['a']) {
+
+function clear(root: TgpuRoot, view: GPUTextureView) {
   const encoder = root.device.createCommandEncoder();
   encoder
     .beginRenderPass({
-      colorAttachments: [{ view: root.unwrap(texture).createView(), loadOp: 'clear', storeOp: 'store' }]
+      colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }]
     })
     .end();
   root.device.queue.submit([encoder.finish()]);
