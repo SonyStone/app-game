@@ -63,10 +63,22 @@ export const actionParts = [
     'brush',
     'Brushes',
     'brush',
-    () => ({}),
+    (s, f) => ({
+      get active() {
+        return s.tools.current() === 'brush';
+      },
+      onPress: f.command((anchor: Element) => {
+        const current = s.tools.current();
+        if (current !== 'brush' && current !== 'eraser') {
+          void s.operators.dispatch('tool.choose', { tool: 'brush' }, { source: 'part' });
+          return;
+        }
+
+        f.onPopup(anchor, { kind: 'part', partKind: f.kind });
+      })
+    }),
     {
       needs: (s, f) => {
-        const openAbr = f.command(() => s.operators.dispatch('studio.openAbrViewer', undefined, { source: 'part' }));
         return {
           /** The brushes as they draw now, so a sample follows the brush's unsaved edits. */
           get presets() {
@@ -110,9 +122,10 @@ export const actionParts = [
           get disabled() {
             return !s.document.ready();
           },
-          get onImport() {
-            return s.operators.canRun('studio.openAbrViewer') ? openAbr : undefined;
-          },
+          onEditBrush: f.command(() => {
+            f.onDone();
+            void s.operators.dispatch('studio.openBrushEditor', undefined, { source: 'part' });
+          }),
           onImportFile: f.command((file: File) => s.operators.dispatch('brush.importFile', { file }, { source: 'part' })),
           onExportFile: f.command((id: string) => s.operators.dispatch('brush.exportFile', { id }, { source: 'part' })),
           onChoose: f.command((id: string) => s.operators.dispatch('brush.usePreset', { id }, { source: 'part' }))

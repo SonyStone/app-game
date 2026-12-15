@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { downloadBlob } from '../../shared/downloadBlob';
 import type { PaintError } from '../../shared/errors';
 import type { BrushEdit, createBrushTools, PaintTool } from '../brush';
-import { loadPaintbrushFile, presetErases, presetGroups, type createBrushLibrary } from '../brush-library';
+import { loadBrushFileImport, loadPaintbrushFile, presetErases, presetGroups, type createBrushLibrary } from '../brush-library';
 import {
   brushSettingAvailable,
   brushSizeRejection,
@@ -26,7 +26,7 @@ export type BrushOperatorContext = Pick<PaintPropertyOwners, 'brushSettings' | '
     'resetPreset' | 'savePreset' | 'savePresetAs' | 'deletePreset' | 'abandonPreset' | 'setSharedSize'
   >;
   library: Pick<ReturnType<typeof createBrushLibrary>,
-    'find' | 'update' | 'importPreset' | 'addImported' | 'assets' | 'resources'>;
+    'presets' | 'find' | 'update' | 'importPreset' | 'addImported' | 'assets' | 'resources'>;
   /** Studio baselines are owned by the live editor. The catalogue preview has no editor session to restore. */
   brushCheckpoints?: {
     capture: () => string;
@@ -195,11 +195,16 @@ export function createBrushOperators(): readonly AnyOperator<BrushOperatorContex
       hostOnly: true,
       label: 'Import brush file',
       category: 'brush',
-      description: 'Imports brushes from a `.paintbrush` archive into the library.',
+      description: 'Imports brushes from a `.paintbrush` or `.abr` file into the library.',
       params: z.object({ file: z.instanceof(File) }),
       run: async (s, { file }) => {
-        const { importPaintbrush } = await loadPaintbrushFile();
-        const result = await importPaintbrush(new Uint8Array(await file.arrayBuffer()), s.library);
+        const { importBrushFile } = await loadBrushFileImport();
+        const result = await importBrushFile(file, s.library);
+        const first = result.importedIds[0];
+        if (first) {
+          await s.usePreset(first);
+        }
+
         if (result.imported === 0 && result.rejected.length) {
           throw new Error(result.rejected.join('\n'));
         }

@@ -176,7 +176,8 @@ it('commits an entire import to existing storage and can re-export after reopeni
       return createBrushLibrary({ storage });
     });
   const first = open();
-  const bytes = await exportPaintbrush(builtInPresets[1]!, []);
+  const eraser = builtInPresets.find((preset) => preset.id === 'builtin:eraser')!;
+  const bytes = await exportPaintbrush(eraser, []);
   await importPaintbrush(bytes, first);
   const id = first.presets().at(-1)!.id;
   const second = open();

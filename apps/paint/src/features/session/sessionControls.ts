@@ -193,7 +193,7 @@ export function brushStudioControls(editor: BrushSettingsEditor, checkpoints: Re
 
 /** Keeps preview mutation inside the dispatcher and routes host navigation through the same gate. */
 export function canvasControls(
-  camera: ReturnType<typeof createPaintCamera>, { selection, transform, localUndo }: SessionOverlays, operators: Dispatcher
+  camera: ReturnType<typeof createPaintCamera>, { selection, selectionGuard, transform, localUndo }: SessionOverlays, operators: Dispatcher
 ) {
   return {
     camera: {
@@ -203,6 +203,7 @@ export function canvasControls(
         operators.dispatch('camera.navigate', next, { source: 'session' })
     },
     selection: sessionView(selection, 'summary', 'selected', 'busy', 'isBusy', 'drawing', 'hasClipboard', 'tool', 'mode', 'wand'),
+    selectionGuard: sessionView(selectionGuard, 'notice', 'dismiss'),
     transform: sessionView(transform, 'active', 'bounds', 'box', 'settings'),
     /** The local undo tool's settings and session; see `createLocalUndo`. */
     localUndo: sessionView(localUndo, 'settings', 'gesture', 'shown', 'open', 'depth'),

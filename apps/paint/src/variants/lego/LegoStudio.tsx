@@ -1,3 +1,5 @@
+import { worldToScreen } from '@app-game/paint-core/camera';
+import { documentOperations } from '@app-game/paint-core/operations/document';
 import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createElementSize } from '@solid-primitives/resize-observer';
@@ -7,7 +9,10 @@ import { AbrViewerDialog } from '../../features/abr';
 import { BrushStudioDialog } from '../../features/brush';
 import type { BrushPreset } from '../../features/brush-library';
 import { PaintDebugHost } from '../../features/debug';
+import { FillPanel } from '../../features/fill';
+import { GradientPanel } from '../../features/gradient';
 import { path } from '../../features/properties';
+import { SelectionActions } from '../../features/selection';
 import {
   createPaintSession,
   PaintEditor,
@@ -320,6 +325,90 @@ export function LegoStudio(
             <PaintStage session={session} class={styles.workspace}>
               <StageGuides session={session} />
               <StageOverlays session={session} />
+              <Show when={session.tools.selectionTool() && !session.canvas.transform.active() && !editing()}>
+                <SelectionActions
+                  outline={session.canvas
+                    .boundsCorners(session.canvas.selection.summary().bounds)
+                    ?.map((point) => worldToScreen(point, session.canvas.camera.camera(), session.host.size()))}
+                  selected={session.canvas.selection.selected() && !session.canvas.selection.drawing()}
+                  size={session.host.size()}
+                  disabled={!session.document.ready() || session.canvas.selection.drawing()}
+                  busy={session.canvas.selection.busy()}
+                  hasClipboard={session.canvas.selection.hasClipboard()}
+                  onAction={(action) =>
+                    void session.commands.operators.dispatch(
+                      documentOperations.selectionPixels.id,
+                      { action },
+                      { source: 'session' }
+                    )
+                  }
+                  onTransform={() => void session.canvas.toggleTransform()}
+                  onDeselect={() =>
+                    void session.commands.operators.dispatch('selection.deselect', undefined, { source: 'session' })
+                  }
+                  onSelectAll={() =>
+                    void session.commands.operators.dispatch('selection.selectAll', undefined, { source: 'session' })
+                  }
+                  onInvert={() =>
+                    void session.commands.operators.dispatch('selection.invert', undefined, { source: 'session' })
+                  }
+                  onFeather={(radius) =>
+                    void session.commands.operators.dispatch('selection.feather', { radius }, { source: 'session' })
+                  }
+                  selectionTool={session.canvas.selection.tool()}
+                  onSelectionTool={(tool) =>
+                    void session.commands.operators.dispatch('selection.setTool', { tool }, { source: 'session' })
+                  }
+                  mode={session.canvas.selection.mode()}
+                  onMode={(mode) =>
+                    void session.commands.operators.dispatch('selection.setMode', { mode }, { source: 'session' })
+                  }
+                  wand={session.canvas.selection.wand()}
+                  onWand={(patch) =>
+                    void session.commands.operators.dispatch('selection.configureWand', patch, { source: 'session' })
+                  }
+                  tool={session.tools.selectionTool()!}
+                  onTool={(tool) => void session.tools.chooseTool(tool)}
+                  onFillSelection={() =>
+                    void session.commands.operators.dispatch('selection.fill', undefined, { source: 'session' })
+                  }
+                  toolOptions={
+                    session.tools.selectionTool() === 'fill'
+                      ? {
+                          label: 'Fill options',
+                          render: () => (
+                            <FillPanel
+                              compact
+                              settings={session.tools.fill.settings()}
+                              onChange={(patch) =>
+                                void session.commands.operators.dispatch('fill.configure', patch, { source: 'session' })
+                              }
+                            />
+                          )
+                        }
+                      : session.tools.selectionTool() === 'gradient'
+                        ? {
+                            label: 'Gradient options',
+                            render: () => (
+                              <GradientPanel
+                                compact
+                                settings={session.tools.gradient.settings()}
+                                colors={{
+                                  foreground: session.tools.current().color,
+                                  background: session.tools.current().backgroundColor ?? '#ffffff'
+                                }}
+                                onChange={(patch) =>
+                                  void session.commands.operators.dispatch('gradient.configure', patch, {
+                                    source: 'session'
+                                  })
+                                }
+                              />
+                            )
+                          }
+                        : undefined
+                  }
+                />
+              </Show>
             </PaintStage>
             <div
               ref={

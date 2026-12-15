@@ -144,19 +144,64 @@ export function presetErases(preset: Pick<BrushPreset, 'settings'>) {
 
 /** Presets that ship with Paint, before the user's own presets. */
 export const builtInPresets: readonly BrushPreset[] = [
-  readNativePreset({
-    id: 'builtin:soft-round',
-    name: 'Soft round',
-    settings: presetSettings(defaultBrush(), defaultPresetGroups),
-    resourceIds: [],
-    builtIn: true
+  starterPreset('builtin:soft-round', 'Soft round', {}),
+  starterPreset('builtin:hard-ink', 'Hard ink', {
+    size: 10,
+    hardness: 1,
+    spacing: 0.05,
+    flow: 1,
+    opacity: 1,
+    pressureSize: true,
+    pressureFlow: false,
+    stroke: { mode: 'stabilizer', normal: 0, smooth: 0, stabilizer: 10, catchUp: true }
   }),
-  readNativePreset({
-    id: 'builtin:eraser',
-    name: 'Eraser',
-    settings: presetSettings({ ...defaultBrush(), tool: 'eraser' }, defaultPresetGroups),
-    resourceIds: [],
-    builtIn: true
+  starterPreset('builtin:pencil', 'Pencil', {
+    size: 7,
+    hardness: 0.85,
+    spacing: 0.08,
+    flow: 0.45,
+    opacity: 0.85,
+    pressureSize: true,
+    pressureFlow: true
+  }),
+  starterPreset('builtin:marker', 'Marker', {
+    size: 28,
+    hardness: 0.95,
+    spacing: 0.06,
+    flow: 1,
+    opacity: 0.65,
+    pressureSize: false,
+    pressureFlow: false,
+    mixing: 'classic'
+  }),
+  starterPreset('builtin:soft-shader', 'Soft shader', {
+    size: 56,
+    hardness: 0.25,
+    spacing: 0.1,
+    flow: 0.22,
+    opacity: 1,
+    pressureSize: true,
+    pressureFlow: true
+  }),
+  starterPreset('builtin:airbrush', 'Airbrush', {
+    size: 88,
+    hardness: 0,
+    spacing: 0.08,
+    flow: 0.12,
+    opacity: 0.85,
+    pressureSize: false,
+    pressureFlow: true
+  }),
+  starterPreset('builtin:eraser', 'Eraser', { tool: 'eraser' }),
+  starterPreset('builtin:hard-eraser', 'Hard eraser', {
+    tool: 'eraser',
+    size: 24,
+    hardness: 1,
+    spacing: 0.06,
+    flow: 1,
+    opacity: 1,
+    pressureSize: false,
+    pressureFlow: false
   }),
   readNativePreset({
     id: 'builtin:ribbon',
@@ -172,6 +217,17 @@ export const builtInPresets: readonly BrushPreset[] = [
     builtIn: true
   })
 ];
+
+/** Builds a built-in native round preset over {@link defaultBrush} using {@link defaultPresetGroups}. */
+function starterPreset(id: string, name: string, overrides: Partial<Brush>): BrushPreset {
+  return readNativePreset({
+    id,
+    name,
+    settings: presetSettings({ ...defaultBrush(), ...overrides }, defaultPresetGroups),
+    resourceIds: [],
+    builtIn: true
+  });
+}
 
 /** Structural equality of brush setting values: primitives, arrays and plain objects such as stroke settings. */
 function sameValue(left: unknown, right: unknown): boolean {

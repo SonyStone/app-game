@@ -86,7 +86,7 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
   const overlays = createSessionOverlays({
     engine, camera, size, cursor, tool: tools.tool, visibleArea, onError: setError
   });
-  const { selection, transform, localUndo, canStartEdit, finishes, activeModals } = overlays;
+  const { selection, selectionGuard, transform, localUndo, canStartEdit, finishes, activeModals } = overlays;
   engine.events.on('selection', selection.receive);
 
   const colorWheel = createColorWheelSettings();
@@ -131,7 +131,7 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
   const { operators, properties } = commands;
   const { touchHistory, canTouchHistory } = createTouchHistory(engine, editGate, operators);
   const canvasInput = createCanvasInput({
-    camera, size, stage, tools, engine, selection, transform, localUndo, toolset, guards, developer,
+    camera, size, stage, tools, engine, selection, selectionGuard, transform, localUndo, toolset, guards, developer,
     pressureCalibration, editGate, touchHistory, setCursor
   });
 

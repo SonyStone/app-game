@@ -714,11 +714,17 @@
   display: flex;
   align-items: center;
   gap: 4px;
+  min-width: 0;
   color: var(--lego-quiet);
   font-size: 10px;
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
+
+  > span:first-child {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 }
 
 .widePropsBtn,
@@ -1186,17 +1192,18 @@
 
 /* 5. Icon action tiles + separated Delete with red ink on light tile */
 .actionsRow {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr)) 6px minmax(0, 1fr);
-  gap: var(--lego-gap);
+  display: flex;
   align-items: stretch;
+  gap: var(--lego-gap);
 }
 
 .actionSpacer {
+  flex: 0 0 6px;
   pointer-events: none;
 }
 
 .actionTile {
+  flex: 1 1 0;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1452,15 +1459,23 @@
 
 .openerBadge {
   position: absolute;
-  bottom: 3px;
-  left: 3px;
-  padding: 1px 4px;
+  right: 1px;
+  bottom: 1px;
+  left: 1px;
+  width: fit-content;
+  max-width: calc(100% - 2px);
+  margin-inline: auto;
+  padding: 1px 2px;
   border-radius: var(--lego-r-badge);
   background: rgb(28 30 36 / 0.85);
   color: #ffffff;
-  font-size: 9px;
+  font-size: 7px;
   font-weight: 700;
-  line-height: 1.2;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 
   &[data-mask] {
     background: #e04444;

@@ -41,9 +41,13 @@
   > button {
     flex: 1;
     min-height: 30px;
-    border: 1px solid var(--line);
+    padding: 0 6px;
+    border: 1px solid var(--line, rgb(0 0 0 / 0.16));
     border-radius: 6px;
+    background: var(--raised, #ffffff);
+    color: var(--ink, #24262c);
     font-size: 11px;
+    cursor: pointer;
   }
 }
 
@@ -51,7 +55,7 @@
 .bar {
   height: 24px;
   overflow: hidden;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line, rgb(0 0 0 / 0.16));
   border-radius: 6px;
   background: repeating-conic-gradient(#ddd 0 25%, #fff 0 50%) 0 0 / 10px 10px;
   cursor: copy;
@@ -64,27 +68,27 @@
 
 .markers {
   position: relative;
-  height: 18px;
-  margin: -4px 7px 0;
+  height: 24px;
+  margin: -2px 11px 0;
 }
 
 /* `.markers .marker` outranks the studio's reset of buttons. */
 .markers .marker {
   position: absolute;
   top: 0;
-  width: 14px;
-  height: 16px;
+  width: 22px;
+  height: 22px;
   transform: translateX(-50%);
-  border: 1.5px solid #2b3338;
-  border-radius: 3px 3px 7px 7px;
+  border: 2px solid #2b3338;
+  border-radius: 4px 4px 10px 10px;
   corner-shape: round;
   background: var(--stop);
   cursor: ew-resize;
   touch-action: none;
 
   &[aria-pressed='true'] {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 2px var(--accent);
+    border-color: var(--accent, #2779b5);
+    box-shadow: 0 0 0 2px var(--accent, #2779b5);
   }
 }
 
@@ -96,15 +100,18 @@
 
   select {
     min-height: 30px;
-    border: 1px solid var(--line);
+    padding: 0 6px;
+    border: 1px solid var(--line, rgb(0 0 0 / 0.16));
     border-radius: 6px;
+    background: var(--raised, #ffffff);
+    color: var(--ink, #24262c);
   }
 
   input[type='color'] {
     width: 30px;
     height: 30px;
     padding: 0;
-    border: 1px solid var(--line);
+    border: 1px solid var(--line, rgb(0 0 0 / 0.16));
     border-radius: 6px;
   }
 
@@ -113,10 +120,10 @@
     flex: 1 1 100%;
     order: 1;
     align-items: center;
-    gap: 4px;
+    gap: 6px;
     min-width: 0;
     font-size: 11px;
-    color: var(--muted);
+    color: var(--muted, #575b66);
 
     input {
       flex: 1;
@@ -125,10 +132,13 @@
   }
 
   > button {
-    padding: 0 8px !important;
+    padding: 0 10px !important;
     min-height: 30px;
-    border: 1px solid var(--line) !important;
+    border: 1px solid var(--line, rgb(0 0 0 / 0.16)) !important;
     border-radius: 6px;
+    background: var(--raised, #ffffff);
+    color: var(--ink, #24262c);
     font-size: 11px;
+    cursor: pointer;
   }
 }

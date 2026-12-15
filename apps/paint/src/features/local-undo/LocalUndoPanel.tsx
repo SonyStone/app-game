@@ -102,10 +102,7 @@ export function LocalUndoPanel(props: {
           Apply
         </button>
       </div>
-      <p class={styles.note}>
-        Returns pixels, not strokes: going back to a step also removes everything painted in the area after it. To
-        remove an old stroke and keep newer ones over it, the stroke would have to be redrawn without it (planned).
-      </p>
+      <p class={styles.note}>Restores pixels in the marked area to an earlier step.</p>
     </section>
   );
 }

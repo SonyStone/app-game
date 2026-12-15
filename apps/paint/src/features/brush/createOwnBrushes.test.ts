@@ -5,7 +5,7 @@ import { readArchive } from '@app-game/paint-core/paintbrush/archive';
 import 'fake-indexeddb/auto';
 import { createRoot, flush } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
-import { createBrushLibrary, createBrushStorage, createRecentPresets, loadPaintbrushFile } from '../brush-library';
+import { builtInPresets, createBrushLibrary, createBrushStorage, createRecentPresets, loadPaintbrushFile } from '../brush-library';
 import { createBrushTools } from './createBrushTools';
 import { createOwnBrushes } from './createOwnBrushes';
 
@@ -28,9 +28,7 @@ it('renames an own brush in place, keeping its id, place and images, and exports
   expect(renamed.resourceIds).toEqual([image.id]);
   expect((await library.resources(renamed))._unsafeUnwrap()).toEqual([image]);
   expect(library.presets().map((preset) => preset.id)).toEqual([
-    'builtin:soft-round',
-    'builtin:eraser',
-    'builtin:ribbon',
+    ...builtInPresets.map((preset) => preset.id),
     first.id,
     second.id
   ]);

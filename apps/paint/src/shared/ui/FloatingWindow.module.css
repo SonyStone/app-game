@@ -1,13 +1,13 @@
 /* A window over any variant's look: neutral dark grey, with its own font and colors. */
 .window {
-  --ink: #d6d6d6;
-  --muted: #8f8f8f;
-  --line: #3a3a3a;
-  --surface: #252525;
-  --raised: #2f2f2f;
-  --scrub-track: #1c1c1c;
-  --scrub-fill: #474747;
-  --scrub-focus: #8f8f8f;
+  --ink: #eef0f4;
+  --muted: #b0b4be;
+  --line: #494c56;
+  --surface: #25262c;
+  --raised: #32343c;
+  --scrub-track: #1b1c21;
+  --scrub-fill: #315a78;
+  --scrub-focus: #6cb4e4;
   position: fixed;
   z-index: 900;
   display: flex;

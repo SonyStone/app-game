@@ -26,10 +26,23 @@ it('chooses presets, marks changes, saves as new with chosen groups and confirms
     [...host.querySelectorAll('button')].find((candidate) => candidate.textContent?.trim().startsWith(name))!;
 
   const tiles = host.querySelectorAll('[aria-label="Brush presets"] button');
-  expect([...tiles].map((tile) => tile.textContent)).toEqual(['RoundSoft round', 'EraserEraser', 'RibbonRibbon ink', 'ABRInk']);
-  expect(tiles[3]!.getAttribute('aria-pressed')).toBe('true');
-  expect(tiles[3]!.querySelector('[aria-label="changed"]')).not.toBeNull();
-  (tiles[2] as HTMLButtonElement).click();
+  expect([...tiles].map((tile) => tile.textContent)).toEqual([
+    ...builtInPresets.map((preset) => {
+      const tag =
+        preset.settings.engine?.id === 'ribbon'
+          ? 'Ribbon'
+          : preset.settings.tool === 'eraser'
+            ? 'Eraser'
+            : 'Round';
+      return `${tag}${preset.name}`;
+    }),
+    'ABRInk'
+  ]);
+  const inkTile = tiles[builtInPresets.length]!;
+  expect(inkTile.getAttribute('aria-pressed')).toBe('true');
+  expect(inkTile.querySelector('[aria-label="changed"]')).not.toBeNull();
+  const ribbonIndex = builtInPresets.findIndex((preset) => preset.id === 'builtin:ribbon');
+  (tiles[ribbonIndex] as HTMLButtonElement).click();
   expect(actions.onSelect).toHaveBeenCalledWith('builtin:ribbon');
   (tiles[0] as HTMLButtonElement).click();
   expect(actions.onSelect).toHaveBeenCalledWith('builtin:soft-round');

@@ -52,5 +52,5 @@ export function HiddenLayerNotice(props: {
   );
 }
 
-/** Distance of the notice from the top of the canvas, below the view controls. */
-const noticeTop = 66;
+/** Distance of the notice from the top of the canvas, below the top toolbar. */
+const noticeTop = 72;

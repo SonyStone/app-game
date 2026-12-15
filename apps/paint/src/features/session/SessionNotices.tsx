@@ -3,6 +3,7 @@ import { createSignal, Show, untrack } from 'solid-js';
 import { FolderAccessNotice } from '../drawing-folder';
 import { FreshTabNotice } from '../fresh-tab';
 import { HiddenLayerNotice } from '../hidden-layer';
+import { OutsideSelectionNotice } from '../selection';
 import { MissingTilesNotice, StorageLockNotice } from '../storage-lock';
 import type { PaintSession } from './createPaintSession';
 import { ErrorNotice } from './ErrorNotice';
@@ -16,6 +17,7 @@ import { ErrorNotice } from './ErrorNotice';
 export function SessionNotices(props: { session: PaintSession }) {
   const session = untrack(() => props.session);
   const { engine, drawingFolder, hiddenLayer } = session.document;
+  const { selectionGuard } = session.canvas;
   const { freshTab, size, setError } = session.host;
   const { operators } = session.commands;
   /** The count of lost tiles the user last closed the notice at. */
@@ -45,6 +47,16 @@ export function SessionNotices(props: { session: PaintSession }) {
             onDismiss={hiddenLayer.dismiss}
           />
         )}
+      </Show>
+      <Show when={!hiddenLayer.notice() && selectionGuard.notice()}>
+        <OutsideSelectionNotice
+          size={size()}
+          onDeselect={() => {
+            void operators.dispatch('selection.deselect', undefined, { source: 'session' });
+            selectionGuard.dismiss();
+          }}
+          onDismiss={selectionGuard.dismiss}
+        />
       </Show>
       <Show when={engine.missingTiles() !== missingSeen() && engine.missingTiles()}>
         {(count) => <MissingTilesNotice count={count()} size={size()} onDismiss={() => setMissingSeen(count())} />}

@@ -1,7 +1,16 @@
 import { defaultBrush } from '@app-game/paint-core/brush';
 import { expect, it } from 'vitest';
 import { sampledPreset } from '../../../tests/sampledPreset';
-import { applyPreset, presetChanges, presetSettings, type BrushPreset } from './brushPresets';
+import { applyPreset, builtInPresets, presetChanges, presetErases, presetSettings, type BrushPreset } from './brushPresets';
+
+it('ships a starter pack of distinct brushes and erasers with Soft round first', () => {
+  expect(builtInPresets.length).toBeGreaterThanOrEqual(8);
+  expect(builtInPresets[0]!.id).toBe('builtin:soft-round');
+  expect(new Set(builtInPresets.map((preset) => preset.id)).size).toBe(builtInPresets.length);
+  expect(new Set(builtInPresets.map((preset) => preset.name)).size).toBe(builtInPresets.length);
+  expect(builtInPresets.filter((preset) => !presetErases(preset)).length).toBeGreaterThanOrEqual(6);
+  expect(builtInPresets.filter((preset) => presetErases(preset)).length).toBeGreaterThanOrEqual(2);
+});
 
 it('saves the chosen groups and always the tip', () => {
   const brush = { ...defaultBrush(), size: 80, color: '#ff0000', engine: sampledPreset().engine };

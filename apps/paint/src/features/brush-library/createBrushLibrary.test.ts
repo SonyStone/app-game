@@ -6,7 +6,7 @@ import { supportsPaintSymmetry } from '@app-game/paint-core/symmetry';
 import 'fake-indexeddb/auto';
 import { createMemo, createRoot, flush } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { BrushPreset } from './brushPresets';
+import { builtInPresets, type BrushPreset } from './brushPresets';
 import { createBrushLibrary } from './createBrushLibrary';
 import { createBrushStorage } from './createBrushStorage';
 import { legacySampledId } from './nativeDocument';
@@ -32,13 +32,8 @@ it('stores user presets and loads them lazily, one at a time or as a list, witho
   const replaced = await first.library.importPreset({ ...sample('Imported again'), source: 'abr:1' }, [image('abr')]);
   expect(replaced.id).toBe(imported.id);
   flush();
-  expect(first.library.presets().map(({ name }) => name)).toEqual([
-    'Soft round',
-    'Eraser',
-    'Ribbon ink',
-    'Fine ink',
-    'Imported again'
-  ]);
+  const builtInNames = builtInPresets.map(({ name }) => name);
+  expect(first.library.presets().map(({ name }) => name)).toEqual([...builtInNames, 'Fine ink', 'Imported again']);
   await first.storage.idle();
 
   const second = open(name);
@@ -46,16 +41,10 @@ it('stores user presets and loads them lazily, one at a time or as a list, witho
   expect(second.library.find(ink.id)).toBeUndefined();
   expect((await second.library.load(ink.id))?.name).toBe('Fine ink');
   flush();
-  expect(second.library.presets().map(({ name }) => name)).toEqual(['Soft round', 'Eraser', 'Ribbon ink', 'Fine ink']);
+  expect(second.library.presets().map(({ name }) => name)).toEqual([...builtInNames, 'Fine ink']);
   await second.library.loadAll();
   flush();
-  expect(second.library.presets().map(({ name }) => name)).toEqual([
-    'Soft round',
-    'Eraser',
-    'Ribbon ink',
-    'Fine ink',
-    'Imported again'
-  ]);
+  expect(second.library.presets().map(({ name }) => name)).toEqual([...builtInNames, 'Fine ink', 'Imported again']);
   expect(readResources).not.toHaveBeenCalled();
 
   const resources = (await second.library.resources(second.library.find(ink.id)!))._unsafeUnwrap();
