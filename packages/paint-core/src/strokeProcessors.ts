@@ -91,6 +91,7 @@ export function createStudioProcessor(brush: Brush, zoom = 1): StrokeProcessor {
     return points;
   };
   return {
+    canSplitContact: true,
     /** Preserves order and pressure regardless of pointer-event/frame batching. */
     add(samples: readonly Sample[]): Sample[] {
       if (finished) return [];
