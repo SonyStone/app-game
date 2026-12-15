@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -226,6 +227,10 @@ class MainActivity : Activity() {
 
     private fun createWebView(): WebView {
         val view = WebView(this)
+        // Deliver raw stylus HID packets immediately instead of buffering/resampling them to display VSync.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            view.requestUnbufferedDispatch(InputDevice.SOURCE_STYLUS)
+        }
         view.setBackgroundColor(Color.BLACK)
         view.settings.apply {
             javaScriptEnabled = true
