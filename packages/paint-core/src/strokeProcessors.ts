@@ -69,10 +69,15 @@ export function createReplacementProcessor(): StrokeProcessor {
   };
 }
 
-/** Midpoint quadratics with a two-CSS-pixel threshold and bounded geometric error. */
-export function createStudioProcessor(brush: Brush, zoom = 1): StrokeProcessor {
+/** Studio accepts prefiltered positions from the ABR smoother as well as raw input. */
+interface StudioProcessor extends StrokeProcessor {
+  /** Defaults to two CSS pixels. Pass zero to advance on every already filtered catch-up step. */
+  add(samples: readonly Sample[], minDistanceCssPx?: number): Sample[];
+}
+
+/** Midpoint quadratics with bounded geometric error and a movement threshold in screen space. */
+export function createStudioProcessor(brush: Brush, zoom = 1): StudioProcessor {
   const scale = Math.max(0.0001, zoom);
-  const threshold = 2 / scale;
   const tolerance = Math.min(0.15 / scale, Math.max(0.05, brush.size * 0.025));
   let control: Sample | undefined;
   let start: Sample | undefined;
@@ -93,14 +98,24 @@ export function createStudioProcessor(brush: Brush, zoom = 1): StrokeProcessor {
   return {
     canSplitContact: true,
     /** Preserves order and pressure regardless of pointer-event/frame batching. */
-    add(samples: readonly Sample[]): Sample[] {
-      if (finished) return [];
+    add(samples, minDistanceCssPx = 2) {
+      if (finished) {
+        return [];
+      }
+
+      const threshold = minDistanceCssPx / scale;
       const result: Sample[] = [];
       for (const sample of samples) {
-        if (![sample.x, sample.y, sample.pressure, sample.time].every(Number.isFinite)) continue;
+        if (![sample.x, sample.y, sample.pressure, sample.time].every(Number.isFinite)) {
+          continue;
+        }
+
         endpoint = sample;
-        if (!control || Math.hypot(sample.x - control.x, sample.y - control.y) >= threshold)
-          for (const point of append(sample)) result.push(point);
+        if (!control || Math.hypot(sample.x - control.x, sample.y - control.y) >= threshold) {
+          for (const point of append(sample)) {
+            result.push(point);
+          }
+        }
       }
       return result;
     },

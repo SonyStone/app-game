@@ -56,4 +56,32 @@ describe('createAbrProcessor curve fitting', () => {
     expect(processor.predict).toBeUndefined();
     expect(processor.canSplitContact).toBe(false);
   });
+
+  it.each([8, 16, 33])('keeps catching up through subpixel steps at %i ms per tick', (interval) => {
+    const brush = abrBrush(100);
+    const { smoothing } = brush.engine.settings.values;
+    smoothing.catchUp = true;
+    smoothing.catchUpAtEnd = false;
+    smoothing.pulledString = false;
+
+    const processor = createAbrProcessor(brush, 1);
+    const pen = { x: 116, y: 20, pressure: 0.8, tiltX: 25, time: 20 };
+    const points = processor.add([{ ...pen, x: 16, time: 1 }, pen]);
+
+    // Like the runtime, stop scheduling as soon as an idle tick returns no output.
+    for (let elapsed = interval; elapsed <= 1600; elapsed += interval) {
+      const step = processor.idle!(interval);
+      if (!step.length) {
+        break;
+      }
+
+      points.push(...step);
+    }
+
+    expect(points.at(-1)!.x).toBeCloseTo(pen.x, 1);
+    expect(processor.idle!(interval)).toEqual([]);
+    expect(processor.preview().at(-1)).toMatchObject({ x: pen.x, pressure: pen.pressure, tiltX: pen.tiltX });
+    expect(processor.finish().at(-1)?.x).toBe(pen.x);
+    expect(processor.finish()).toEqual([]);
+  });
 });

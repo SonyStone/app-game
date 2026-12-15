@@ -39,7 +39,8 @@ export const createAbrProcessor: StrokeProcessorFactory = (brush, zoom) => {
 
       return curve.preview();
     },
-    idle: smoother.idle ? (elapsedMs) => curve.add(smoother.idle!(elapsedMs)) : undefined,
+    // Every catch-up step must produce output. An empty tick stops the runtime's idle clock.
+    idle: smoother.idle ? (elapsedMs) => curve.add(smoother.idle!(elapsedMs), 0) : undefined,
     finish() {
       return [...curve.add(smoother.finish()), ...curve.finish()];
     }
