@@ -16,11 +16,13 @@ import {
   type BrushSolverStroke,
   type SolverTile
 } from '../brushSolver';
+import type { PaintBounds } from '../paintBounds';
 import {
   historyTexture,
   replacePixels,
   STAMP_CAPACITY,
   tileCoordinates,
+  type PaintTile,
   type StrokeScratch
 } from '../tileTextures';
 
@@ -120,6 +122,8 @@ export function createAbrBrushSolver(root: TgpuRoot, host: BrushSolverHost) {
     const transient =
       !!(settings.smudge || settings.filter || settings.mixer) && !(settings.values.useDualBrush && settings.dual);
     const coverage = abr.coveragePlan(transient);
+    const deferComposite = !transient && !settings.historySource;
+    const pendingComposites = new Map<string, PaintBounds>();
     let segment: readonly Dab[] = [];
     let cursor = 0;
     let firstBatch = true;
@@ -129,6 +133,7 @@ export function createAbrBrushSolver(root: TgpuRoot, host: BrushSolverHost) {
       start() {
         activeLayer = layer;
         activeSettings = preparedSettings;
+        pendingComposites.clear();
         // Large smudge pickups span multiple tiles. Cap their weight to avoid redrawing after every dab.
         pickupWork = settings.smudge ? Math.min(1.75, Math.max(1, settings.size / TILE_SIZE)) : 1;
         retouch.begin(settings, brush.color, transient && comparisons.sharedScratch !== false);
@@ -137,6 +142,8 @@ export function createAbrBrushSolver(root: TgpuRoot, host: BrushSolverHost) {
       tiles: dabTiles,
       bounds,
       draw: drawAccumulated,
+      flush: flushPending,
+      flushTile: flushSingleTile,
       copyCoverage(scratch, source, commands) {
         tileFor(scratch).coverage.copyFrom(source && tileFor(source).coverage, commands);
       },
@@ -164,19 +171,22 @@ export function createAbrBrushSolver(root: TgpuRoot, host: BrushSolverHost) {
         const scale = abr.rasterScale();
         const rasterBatch = abr.paintBatchSize(dabs);
         const batchSize = progressBatchSize(dabs, rasterBatch, scale, large);
-        // Four large full-resolution batches exhaust even a fully recovered frame budget.
-        const workLimit = scale > 1 ? batchSize : large ? 16 : 1;
+        // Single-pass compute batches run in milliseconds; keep work weight modest so time drives frame cadence.
+        const workLimit = scale > 1 ? batchSize : large ? 4 : 1;
 
         let offset = 0;
         while (offset < dabs.length && dabs[offset]!.abr?.secondary) {
           offset++;
         }
 
-        if (offset > 0) {
+        const firstCount = firstBatch && large && scale >= 4 ? Math.min(16, batchSize) : batchSize;
+        if (offset > 0 && (offset >= firstCount || offset === dabs.length)) {
           // Leading secondary dabs only update hidden dual masks; batch them without emitting unchanged frames.
           for (let sec = 0; sec < offset; sec += STAMP_CAPACITY) {
             await paintStamps(dabs.slice(sec, Math.min(offset, sec + STAMP_CAPACITY)));
           }
+        } else {
+          offset = 0;
         }
 
         while (offset < dabs.length) {
@@ -190,6 +200,7 @@ export function createAbrBrushSolver(root: TgpuRoot, host: BrushSolverHost) {
         }
       },
       release(committed) {
+        pendingComposites.clear();
         if (committed) {
           retouch.finish();
         } else {
@@ -229,9 +240,76 @@ export function createAbrBrushSolver(root: TgpuRoot, host: BrushSolverHost) {
         abr.draw(destination, tile.commands, dabs.slice(offset, offset + STAMP_CAPACITY), tile.tx, tile.ty);
       }
 
+      if (deferComposite && !tile.preview && !sampled) {
+        const key = `${tile.tx},${tile.ty}`;
+        const existing = pendingComposites.get(key);
+        pendingComposites.set(key, existing ? unionBounds(existing, tile.bounds) : tile.bounds);
+        return;
+      }
+
       const pass = openSolverPass(tile);
       abr.composite(destination, pass, sampled);
       pass.end();
+    }
+
+    /** Materializes any deferred tile composites and persistent compute-atlas writes before render or commit. */
+    async function flushPending(evict = false) {
+      if (retouch.active) {
+        await retouch.flush(evict);
+      }
+
+      if (!pendingComposites.size) {
+        return;
+      }
+
+      const commands = commandBatch(device);
+      let count = 0;
+      try {
+        for (const [key, area] of pendingComposites) {
+          const paintTile = host.residentTile(layer, key);
+          if (!paintTile?.scratch) {
+            continue;
+          }
+
+          compositePendingTile(paintTile, key, area, commands);
+          host.changed(layer, key, paintTile, undefined, area);
+          if (++count === 32) {
+            commands.flush();
+            count = 0;
+          }
+        }
+      } finally {
+        pendingComposites.clear();
+        commands.flush();
+      }
+    }
+
+    /** Materializes one tile's deferred composite right before LRU eviction readback. */
+    function flushSingleTile(paintTile: PaintTile, key: string, commands: BrushCommands) {
+      const area = pendingComposites.get(key);
+      if (!area || !paintTile.scratch) {
+        return;
+      }
+
+      pendingComposites.delete(key);
+      compositePendingTile(paintTile, key, area, commands);
+    }
+
+    function compositePendingTile(paintTile: PaintTile, key: string, area: PaintBounds, commands: BrushCommands) {
+      const [tx, ty] = tileCoordinates(key);
+      const destination = tileFor(paintTile.scratch!);
+      abr.prepareTile(destination, commands, tx, ty);
+      const pass = openSolverPass({
+        commands,
+        scratch: paintTile.scratch!,
+        target: paintTile.render,
+        bounds: area,
+        tx,
+        ty
+      });
+      abr.composite(destination, pass);
+      pass.end();
+      host.restoreClip(commands.encoder(), paintTile, paintTile.scratch!.base, key, area);
     }
 
     async function paintStamps(
@@ -444,3 +522,11 @@ function progressBatchSize(dabs: readonly Dab[], rasterBatch: number, scale: num
 
 /** Resident history-source tiles per stroke (4 MiB); larger brushes recycle the least recently used. */
 const HISTORY_TILES = 16;
+
+function unionBounds(a: PaintBounds, b: PaintBounds): PaintBounds {
+  const x = Math.min(a.x, b.x);
+  const y = Math.min(a.y, b.y);
+  const right = Math.max(a.x + a.width, b.x + b.width);
+  const bottom = Math.max(a.y + a.height, b.y + b.height);
+  return { x, y, width: right - x, height: bottom - y };
+}

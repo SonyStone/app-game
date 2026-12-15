@@ -44,6 +44,7 @@ import type { createCanvasPickup } from './canvasPickup';
 import type { commandBatch } from './commandBatch';
 import { abrCoveragePlan, createAbrCoverage } from './coverage';
 import type { createMixerWells } from './mixerWells';
+import { createPbTileCompute } from './pbTileCompute';
 
 export { abrStampLayout } from './abrShaders';
 
@@ -111,6 +112,9 @@ export function createAbrStamps(root: TgpuRoot, batchSampledMasks = true) {
   let maskPipelines: ReturnType<typeof createSampledMaskPipelines> | undefined;
   let computedCoveragePipeline: ReturnType<typeof createMaskCoveragePipeline> | undefined;
   let maskRaster: ReturnType<typeof createMaskRasterGpu> | undefined;
+  let pbCompute: ReturnType<typeof createPbTileCompute> | undefined;
+  let strokeStampSeq = 0;
+  let dabSeqs = new WeakMap<Dab, number>();
   const sources = createAbrPresetSources(root);
   const textures = createAbrTextureCache(root);
   /** Shared tile-coordinate LRU of rasterized texture patterns across all scratch tiles and compute retouch. */
@@ -144,9 +148,13 @@ export function createAbrStamps(root: TgpuRoot, batchSampledMasks = true) {
       root.unwrap(pipelines.tracedPrimary);
       root.unwrap(pipelines.composite);
       root.unwrap(sources.patternPipeline());
-      maskPipelines ??= createSampledMaskPipelines(root, sampledMaskByte);
-      for (const stage of Object.values(maskPipelines)) {
-        root.unwrap(stage);
+      if (batchSampledMasks) {
+        (pbCompute ??= createPbTileCompute(root)).warm();
+      } else {
+        maskPipelines ??= createSampledMaskPipelines(root, sampledMaskByte);
+        for (const stage of Object.values(maskPipelines)) {
+          root.unwrap(stage);
+        }
       }
     },
     /** Selects the preset for the next stroke. Budgets and device limits are validated before any
@@ -183,9 +191,13 @@ export function createAbrStamps(root: TgpuRoot, batchSampledMasks = true) {
         dual: !!value.dual,
         smudge: !!value.smudge,
         mixer: !!value.mixer,
-        tipSize: { width: value.tip.width, height: value.tip.height }
+        tipSize: { width: value.tip.width, height: value.tip.height },
+        tipLevels: Math.floor(Math.log2(Math.max(1, value.tip.width, value.tip.height))) + 1,
+        dualLevels: value.dual ? Math.floor(Math.log2(Math.max(1, value.dual.width, value.dual.height))) + 1 : 0
       };
       maskColor = { x: 0, y: 0, z: 0 };
+      strokeStampSeq = 0;
+      dabSeqs = new WeakMap();
       bindings = new WeakMap();
     },
     /** Document pixels per persistent mask pixel, fixed for the current stroke. */
@@ -200,20 +212,8 @@ export function createAbrStamps(root: TgpuRoot, batchSampledMasks = true) {
         return 32;
       }
 
-      // Batched masks cost GPU time in proportion to covered pixels, so the batch holds a pixel budget, not a count.
-      let largestCoverage = 1;
-      for (const dab of dabs) {
-        if (dab.abr?.secondary) {
-          continue;
-        }
-
-        const bounds = dab.abr?.sampledTip?.bounds;
-        const width = bounds ? bounds.right - bounds.left : Math.max(1, Math.ceil(dab.radius * 2));
-        const height = bounds ? bounds.bottom - bounds.top : Math.max(1, Math.ceil(dab.radius * 2));
-        largestCoverage = Math.max(largestCoverage, Math.ceil(width / 4) * 4 * height);
-      }
-
-      return Math.max(32, Math.min(sampledMaskBatchLimit, Math.floor(maskBatchCoverage / largestCoverage)));
+      // Single-pass tile compute holds paint in registers without intermediate scratch, so full batches fit at any size.
+      return sampledMaskBatchLimit;
     },
     /** Prepares the sampled tips of one paint call once, so every tile it touches shares their upload.
      * Pair with endPaint after the last tile is encoded. Draws outside such a pair prepare their own tips.
@@ -223,20 +223,46 @@ export function createAbrStamps(root: TgpuRoot, batchSampledMasks = true) {
         return;
       }
 
-      const secondary = sources.secondary;
-      const secondaryTips = secondary ? sampledTipsOf(dabs, true) : undefined;
-      if (secondaryTips?.length) {
-        sharedSecondaryTips = prepareSecondaryTips(secondary!, secondaryTips);
+      for (const dab of dabs) {
+        if (!dab.abr?.secondary && !dabSeqs.has(dab)) {
+          dabSeqs.set(dab, strokeStampSeq++);
+        }
       }
 
-      const source = sources.sampled;
-      if (!batchSampledMasks || !source || settings.tipLodBias !== undefined || !paintbrushMaskMode(settings.values)) {
+      const secondaryTips = sources.hasSecondary ? sampledTipsOf(dabs, true) : undefined;
+      if (secondaryTips?.length) {
+        const secondaryDabs = dabs.filter((dab) => dab.abr?.secondary);
+        const preparedAffine =
+          batchSampledMasks &&
+          (pbCompute ??= createPbTileCompute(root)).prepareSecondarySampled(secondaryDabs, settings.dualLevels);
+        if (!preparedAffine) {
+          sharedSecondaryTips = prepareSecondaryTips(sources.secondary!, secondaryTips);
+        }
+      }
+
+      if (!batchSampledMasks || settings.tipLodBias !== undefined || !paintbrushMaskMode(settings.values)) {
         return;
       }
 
-      const tips = sampledTipsOf(dabs, false);
-      if (tips?.length) {
-        sharedTips = prepareTips(source, tips);
+      const primaryDabs = dabs.filter((dab) => !dab.abr?.secondary);
+      if (!primaryDabs.length) {
+        return;
+      }
+
+      if (sources.hasSampled) {
+        const tips = sampledTipsOf(primaryDabs, false);
+        if (tips?.length) {
+          const preparedAffine = (pbCompute ??= createPbTileCompute(root)).preparePrimarySampled(
+            primaryDabs,
+            settings.tipLevels,
+            dabSeqs
+          );
+          if (!preparedAffine) {
+            sharedTips = prepareTips(sources.sampled!, tips);
+          }
+        }
+      } else {
+        (pbCompute ??= createPbTileCompute(root)).preparePrimaryComputed(primaryDabs, dabSeqs);
       }
     },
     /** Releases the tips shared since beginPaint once `commands`, which must hold every draw using them, is submitted. */
@@ -250,6 +276,7 @@ export function createAbrStamps(root: TgpuRoot, batchSampledMasks = true) {
 
       sharedTips = undefined;
       sharedSecondaryTips = undefined;
+      pbCompute?.clearPrepared();
     },
     /** Only persistent masks used by this preset need eviction snapshots. */
     coveragePlan: (transient: boolean) => abrCoveragePlan({
@@ -323,8 +350,17 @@ export function createAbrStamps(root: TgpuRoot, batchSampledMasks = true) {
         return;
       }
 
-      const secondCount = uploadStamps(tile, dabs, tx, ty);
+      const secondCount = orderDabs(dabs);
+      let stampsUploaded = false;
+      const ensureStamps = () => {
+        if (!stampsUploaded) {
+          uploadStamps(tile, tx, ty);
+          stampsUploaded = true;
+        }
+      };
+
       if (destination) {
+        ensureStamps();
         pipelines.direct
           .with(destination.pass)
           .with(binding.primary)
@@ -335,7 +371,7 @@ export function createAbrStamps(root: TgpuRoot, batchSampledMasks = true) {
       }
 
       if (secondCount) {
-        drawSecondary(tile, commands, binding, secondCount, tx, ty);
+        drawSecondary(tile, commands, binding, secondCount, tx, ty, ensureStamps);
       }
 
       if (ordered.length === secondCount) {
@@ -344,8 +380,9 @@ export function createAbrStamps(root: TgpuRoot, batchSampledMasks = true) {
 
       const maskMode = settings!.tipLodBias !== undefined ? maskAccumulation.stamp : paintbrushMaskMode(settings!.values);
       if (maskMode) {
-        drawMasked(tile, commands, binding, maskMode, secondCount, tx, ty);
+        drawMasked(tile, commands, binding, maskMode, secondCount, tx, ty, ensureStamps);
       } else {
+        ensureStamps();
         drawPrimary(tile, commands, binding, secondCount, tx, ty);
       }
     },
@@ -359,8 +396,9 @@ export function createAbrStamps(root: TgpuRoot, batchSampledMasks = true) {
       pendingTipPlanBytes: pendingPlanBytes,
       pendingPatternBytes,
       pendingMaskBytes,
-      bytes: directStamps.length * d.sizeOf(Stamp) + textures.bytes() + (maskRaster?.bytes ?? 0) + sources.bytes() +
-        sources.pooledBytes() + patternCacheBytes + pendingPlanBytes + pendingPatternBytes + pendingMaskBytes
+      bytes: directStamps.length * d.sizeOf(Stamp) + textures.bytes() + (maskRaster?.bytes ?? 0) +
+        (pbCompute?.bytes() ?? 0) + sources.bytes() + sources.pooledBytes() + patternCacheBytes +
+        pendingPlanBytes + pendingPatternBytes + pendingMaskBytes
     }),
     destroy() {
       for (const slot of directStamps) {
@@ -369,6 +407,8 @@ export function createAbrStamps(root: TgpuRoot, batchSampledMasks = true) {
 
       clearPatternCache();
       maskRaster?.destroy();
+      pbCompute?.destroy();
+      pbCompute = undefined;
       reset();
     }
   };
@@ -441,25 +481,31 @@ export function createAbrStamps(root: TgpuRoot, batchSampledMasks = true) {
     binding.originY = ty;
   }
 
-  /** Orders secondary dabs first into the shared scratch and uploads them tile-relative in one write.
-   * Separate vertex ranges never overwrite a buffer before its draws are submitted.
-   * Returns the number of leading secondary dabs.
-   */
-  function uploadStamps(tile: AbrTile, dabs: readonly Dab[], tx: number, ty: number) {
+  /** Orders secondary dabs first into the shared scratch. Returns the number of leading secondary dabs. */
+  function orderDabs(dabs: readonly Dab[]) {
     ordered.length = 0;
     for (const dab of dabs) {
-      if (dab.abr?.secondary) {
+      if (!dab.abr) {
+        throw new Error('ABR rasterizer requires ABR stamp attributes.');
+      }
+
+      if (dab.abr.secondary) {
         ordered.push(dab);
       }
     }
 
     const secondCount = ordered.length;
     for (const dab of dabs) {
-      if (!dab.abr?.secondary) {
+      if (!dab.abr!.secondary) {
         ordered.push(dab);
       }
     }
 
+    return secondCount;
+  }
+
+  /** Uploads `ordered` stamps tile-relative into `tile.stamps` for render-pass or legacy mask consumers. */
+  function uploadStamps(tile: AbrTile, tx: number, ty: number) {
     const floats = ordered.length * 16;
     if (stampData.length < floats) {
       stampData = new Float32Array(Math.max(floats, stampData.length * 2));
@@ -467,30 +513,44 @@ export function createAbrStamps(root: TgpuRoot, batchSampledMasks = true) {
 
     for (let i = 0; i < ordered.length; i++) {
       const dab = ordered[i]!;
-      if (!dab.abr) {
-        throw new Error('ABR rasterizer requires ABR stamp attributes.');
-      }
-
-      stampData.set(dab.abr.data, i * 16);
+      stampData.set(dab.abr!.data, i * 16);
       stampData[i * 16] = dab.x - tx * 256;
       stampData[i * 16 + 1] = dab.y - ty * 256;
     }
 
     root.device.queue.writeBuffer(root.unwrap(tile.stamps), 0, stampData, 0, floats);
-    return secondCount;
   }
 
-  /** Accumulates the leading secondary dabs into the tile's dual mask, row-planned when every tip is sampled. */
+  /** Accumulates the leading secondary dabs into the tile's dual mask, using single-pass affine compute when eligible. */
   function drawSecondary(
     tile: AbrTile,
     commands: ReturnType<typeof commandBatch>,
     binding: ReturnType<typeof createBindings>,
     secondCount: number,
     tx: number,
-    ty: number
+    ty: number,
+    ensureStamps: () => void
   ) {
+    const secondaryDabs = ordered.slice(0, secondCount);
+    if (batchSampledMasks && sources.hasSecondary && dual && secondaryDabs.every((dab) => dab.abr?.sampledTip)) {
+      const ran = (pbCompute ??= createPbTileCompute(root)).drawSecondary(
+        tile.dualMask,
+        commands,
+        secondaryDabs,
+        tx,
+        ty,
+        dual,
+        pipelines.sampler,
+        settings!.dualLevels
+      );
+      if (ran) {
+        return;
+      }
+    }
+
     const source = sources.secondary;
-    const tips = source ? sampledTipsOf(ordered.slice(0, secondCount), true) : undefined;
+
+    const tips = source ? sampledTipsOf(secondaryDabs, true) : undefined;
     let prepared = tips?.length === secondCount ? sharedSecondaryTips : undefined;
     if (tips?.length === secondCount && (!prepared || !tips.every((tip) => prepared!.rows.has(tip)))) {
       prepared = prepareSecondaryTips(source!, tips);
@@ -533,6 +593,8 @@ export function createAbrStamps(root: TgpuRoot, batchSampledMasks = true) {
       }
 
       root.device.queue.writeBuffer(root.unwrap(tile.planRows), 0, planRowData, 0, activeCount * 8);
+    } else {
+      ensureStamps();
     }
 
     const pass = commands.encoder().beginRenderPass({
@@ -546,7 +608,7 @@ export function createAbrStamps(root: TgpuRoot, batchSampledMasks = true) {
     pass.end();
   }
 
-  /** Accumulates primary dabs through the byte-exact mask rasterizer (fixed or straight color). */
+  /** Accumulates primary dabs through single-pass compute (or the unbatched/perspective reference rasterizer). */
   function drawMasked(
     tile: AbrTile,
     commands: ReturnType<typeof commandBatch>,
@@ -554,10 +616,39 @@ export function createAbrStamps(root: TgpuRoot, batchSampledMasks = true) {
     maskMode: 1 | 2,
     secondCount: number,
     tx: number,
-    ty: number
+    ty: number,
+    ensureStamps: () => void
   ) {
-    const encoder = commands.encoder();
+    if (batchSampledMasks) {
+      const primaryDabs = ordered.slice(secondCount);
+      const sampledAll = sources.hasSampled && primaryDabs.every((dab) => dab.abr?.sampledTip);
+      if (sampledAll || !sources.hasSampled) {
+        const ran = (pbCompute ??= createPbTileCompute(root)).drawPrimary(
+          tile.paint,
+          binding.primary,
+          commands,
+          primaryDabs,
+          maskMode,
+          tx,
+          ty,
+          sampledAll
+            ? {
+                levelCount: settings!.tipLevels
+              }
+            : undefined,
+          dabSeqs,
+          strokeStampSeq
+        );
+        if (ran) {
+          return;
+        }
+      }
+    }
+
     const source = sources.sampled;
+
+    ensureStamps();
+    const encoder = commands.encoder();
     const geometry = source && ordered.every((dab) => dab.abr?.secondary || dab.abr?.sampledTip)
       ? ordered.map((dab) => dab.abr?.secondary ? undefined : dab.abr?.sampledTip)
       : undefined;
@@ -985,6 +1076,8 @@ type PreparedSettings = Pick<AbrRasterSettings, 'values' | 'tipLodBias' | 'blend
   mixer: boolean;
   /** Pixel size of the primary tip, for mapping traced source coordinates to its texture. */
   tipSize: { width: number; height: number };
+  tipLevels: number;
+  dualLevels: number;
 };
 
 /** Tile-local mapping of a captured canvas patch; uniforms are consumed before the next write. */
@@ -1031,8 +1124,8 @@ type PatternRegion = {
 const maxPatternRegions = 32;
 
 function createAbrTile(root: TgpuRoot, base: Texture, mask: Texture, capacity: number) {
-  const paint = texture(root),
-    dualMask = texture(root);
+  const paint = storageTexture(root),
+    dualMask = storageTexture(root);
   const params = root.createBuffer(Params).$usage('uniform');
   const pickupParams = root.createBuffer(PickupParams).$usage('uniform');
   const stamps = root.createBuffer(d.arrayOf(Stamp, capacity)).$usage('vertex', 'storage');
@@ -1076,6 +1169,10 @@ function createAbrTile(root: TgpuRoot, base: Texture, mask: Texture, capacity: n
 
 function texture(root: TgpuRoot, side = 256) {
   return root.createTexture({ size: [side, side], format: 'rgba8unorm' }).$usage('sampled', 'render');
+}
+
+function storageTexture(root: TgpuRoot, side = 256) {
+  return root.createTexture({ size: [side, side], format: 'rgba8unorm' }).$usage('sampled', 'render', 'storage');
 }
 
 type Texture = ReturnType<typeof texture>;

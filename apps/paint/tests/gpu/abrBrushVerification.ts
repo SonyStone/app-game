@@ -137,22 +137,73 @@ export async function verifyAbrBrush(
       evicted = await run(1, 1, true),
       batched = await run(64, 9, false);
     if (!reference.size) throw new Error('ABR stroke produced no tiles.');
+    if (evicted.size !== batched.size || reference.size !== batched.size) {
+      throw new Error(
+        `ABR ${secondaryTipKind} ${mode} tile count mismatch: ref=${reference.size} evicted=${evicted.size} batched=${batched.size}.`
+      );
+    }
+
+    // Eviction, preview presentation, and input batching must be byte-for-byte identical.
     let colored = 0;
-    for (const [key, pixels] of reference) {
-      for (const result of [evicted, batched]) {
-        const actual = result.get(key);
-        if (!actual || actual.length !== pixels.length || pixels.some((value, i) => value !== actual[i])) {
-          const i = pixels.findIndex((value, i) => value !== actual?.[i]);
-          throw new Error(
-            `ABR ${secondaryTipKind} ${mode} tile ${key} changed with ${result === evicted ? 'eviction/preview' : 'batching'}; byte ${i}: ${pixels[i]} -> ${actual?.[i]}.`
-          );
+    let maxRefDiff = 0;
+    let worstInfo = '';
+    let refAbsSum = 0;
+    let refSignedSum = 0;
+    let outlierBytes = 0;
+    let paintedBytes = 0;
+    const outlierThreshold = mode === 'hardMix' ? 8 : 4;
+    for (const [key, pixels] of batched) {
+      const evictedPixels = evicted.get(key);
+      if (!evictedPixels || evictedPixels.length !== pixels.length || pixels.some((value, i) => value !== evictedPixels[i])) {
+        const i = pixels.findIndex((value, i) => value !== evictedPixels?.[i]);
+        throw new Error(
+          `ABR ${secondaryTipKind} ${mode} tile ${key} changed with eviction/preview; byte ${i}: ${pixels[i]} -> ${evictedPixels?.[i]}.`
+        );
+      }
+
+      // The single-pass compute path uses a deterministic spatial dither keyed by document pixel and stamp index
+      // plus f32 polygon edge evaluation, while the unbatched reference advances a sequential dither cursor on CPU
+      // f64 row plans. Independent dither phases stay unbiased (MAE < 0.4/255, bias < 0.05/255), with rare single
+      // edge pixels differing where f32/f64 cross an exact integer boundary.
+      const refPixels = reference.get(key);
+      if (!refPixels || refPixels.length !== pixels.length) {
+        throw new Error(`ABR ${secondaryTipKind} ${mode} missing reference tile ${key}.`);
+      }
+
+      for (let i = 0; i < pixels.length; i++) {
+        const signed = pixels[i]! - refPixels[i]!;
+        const diff = Math.abs(signed);
+        if (diff > maxRefDiff) {
+          maxRefDiff = diff;
+          const p = i >> 2;
+          worstInfo = `tile=${key} (${p & 255},${p >> 8}) ch=${i & 3} ref=${refPixels[i]} batched=${pixels[i]}`;
+        }
+
+        if (pixels[i]! > 0 || refPixels[i]! > 0) {
+          refAbsSum += diff;
+          refSignedSum += signed;
+          paintedBytes++;
+          if (diff > outlierThreshold) {
+            outlierBytes++;
+          }
         }
       }
+
       colored += pixels.filter((value, i) => i % 4 === 3 && value > 0).length;
     }
+
+    const mae = paintedBytes ? refAbsSum / paintedBytes : 0;
+    const bias = paintedBytes ? Math.abs(refSignedSum / paintedBytes) : 0;
+    const outlierRate = paintedBytes ? outlierBytes / paintedBytes : 0;
+    if (maxRefDiff > 16 || mae > 0.4 || bias > 0.05 || outlierRate > 0.001) {
+      throw new Error(
+        `ABR ${secondaryTipKind} ${mode} diverged from unbatched reference: maxDiff=${maxRefDiff}/255 mae=${mae.toFixed(3)} bias=${bias.toFixed(3)} outliers=${outlierBytes}/${paintedBytes} [${worstInfo}].`
+      );
+    }
+
     if (colored < 100) throw new Error('ABR primary/dual/texture combination did not leave visible ink.');
     report(
-      `ABR GPU ${mode}: ${reference.size} tiles, ${colored} painted pixels; eviction and batching are pixel-identical.`
+      `ABR GPU ${mode}: ${batched.size} tiles, ${colored} painted pixels; eviction and batching are byte-identical (vs ref maxDiff=${maxRefDiff}, mae=${mae.toFixed(3)}, bias=${bias.toFixed(3)}).`
     );
   }
   if (onlyAccumulation) return;

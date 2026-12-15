@@ -152,6 +152,30 @@ export function createRetouchCompute<Layer extends PickupLayer>(root: TgpuRoot, 
   let wellsLoaded = false;
   let activeWellSide = 256;
 
+  // Persistent stroke-lifetime atlas residency: tiles stay in GPU storage across chunks and input packets
+  // until flushed for presentation, fallback, eviction overflow, or stroke commit.
+  const residentSlots = new Map<string, ResidentAtlasSlot>();
+  let usedTileSlots = 0;
+  let usedPatternSlots = 0;
+  let lastPresentedAt = 0;
+  let presentedAny = false;
+  let pendingMixer:
+    | {
+        dabs: Dab[];
+        mixer: NonNullable<AbrRasterSettings<Layer>['mixer']>;
+        wells: ReturnType<typeof createMixerWells>;
+        state: { previous?: { x: number; y: number; step?: number } };
+      }
+    | undefined;
+  let pendingSmudge:
+    | {
+        dabs: Dab[];
+        smudge: NonNullable<AbrRasterSettings<Layer>['smudge']>;
+        foreground: string;
+        state: { previous?: { x: number; y: number; step?: number } };
+      }
+    | undefined;
+
   const gridData = new Int32Array(maxGridCells * 2);
   const dabUpload = new ArrayBuffer(maxDryChunkDabs * dabByteSize);
   const dabFloats = new Float32Array(dabUpload);
@@ -160,51 +184,24 @@ export function createRetouchCompute<Layer extends PickupLayer>(root: TgpuRoot, 
   const tileDabRefs = new Uint32Array(maxTileDabRefs);
 
   return {
-    /** Resets per-stroke carried smudge state and well residency flag. */
+    /** Resets per-stroke carried smudge state, well residency, and persistent tile atlas slots. */
     resetStroke() {
       smudgePrev = undefined;
       smudgeFront = 0;
       wellsLoaded = false;
       activeWellSide = 256;
+      residentSlots.clear();
+      usedTileSlots = 0;
+      usedPatternSlots = 0;
+      lastPresentedAt = 0;
+      presentedAny = false;
+      pendingMixer = undefined;
+      pendingSmudge = undefined;
     },
+    /** Copies any dirty atlas tiles back to writable document textures. Set `evict` to drop residency afterwards. */
+    flushDirtyTiles,
     /** Copies modified compute wells back into `mixerWells`'s persistent 256×256 rgba16float textures. */
-    syncWellsToTextures(wells: ReturnType<typeof createMixerWells>, commands?: ReturnType<typeof commandBatch>) {
-      if (!wellsLoaded || !wellReservoirBuffer || !wellPickupBuffer) {
-        wellsLoaded = false;
-        return;
-      }
-
-      const own = !commands;
-      const batch = commands ?? commandBatch(device);
-      const encoder = batch.encoder();
-      const textures = wells.wellTextures();
-      let srcReservoir = wellReservoirBuffer;
-      let srcPickup = wellPickupBuffer;
-      if (activeWellSide < 256) {
-        ensureFullWellBuffers();
-        encodeResampleWell(encoder, wellReservoirBuffer, wellFullReservoirBuffer!, activeWellSide, 256);
-        encodeResampleWell(encoder, wellPickupBuffer, wellFullPickupBuffer!, activeWellSide, 256);
-        srcReservoir = wellFullReservoirBuffer!;
-        srcPickup = wellFullPickupBuffer!;
-      }
-
-      encoder.copyBufferToTexture(
-        { buffer: root.unwrap(srcReservoir), bytesPerRow: 256 * 8 },
-        { texture: root.unwrap(textures.reservoir) },
-        [256, 256]
-      );
-      encoder.copyBufferToTexture(
-        { buffer: root.unwrap(srcPickup), bytesPerRow: 256 * 8 },
-        { texture: root.unwrap(textures.pickup) },
-        [256, 256]
-      );
-      if (own) {
-        batch.flush();
-      }
-
-      wellsLoaded = false;
-      activeWellSide = 256;
-    },
+    syncWellsToTextures,
     /** Runs a batch of primary Mixer dabs (using the dry solid fast path when eligible, else wet compute). */
     async paintMixer(
       dabs: readonly Dab[],
@@ -214,314 +211,51 @@ export function createRetouchCompute<Layer extends PickupLayer>(root: TgpuRoot, 
       batchDabs: boolean,
       onPaintProgress?: () => Promise<void>
     ): Promise<number> {
-      const settings = host.settings()!;
-      const tipInfo = host.primaryTip()!;
-      let index = 0;
-      let presentedAt = performance.now();
-      let ranAny = false;
+      if (!dabs.length) {
+        return 0;
+      }
 
-      while (index < dabs.length) {
-        const uniform = wells.uniformDryColor();
-        const firstWet = dabs[index]!.abr?.mixing?.wet ?? mixer.wet;
-        if (uniform !== undefined && firstWet <= 0) {
-          // Contiguous dry solid run: zero well updates, zero canvas pickup, tile-batched single pass!
-          const start = index;
-          const dryChunkLimit = batchDabs ? maxDryChunkDabs : 1;
-          const planned: PreparedDab[] = [];
-          const depositTileMap = new Map<string, TileEntry>();
-          let totalTileDabs = 0;
+      if (!batchDabs || hasOversizedDab(dabs, mixer.pickupScale)) {
+        await drainPendingDabs();
+        return runMixerDabs(dabs, mixer, wells, state, batchDabs, onPaintProgress);
+      }
 
-          while (index < dabs.length && planned.length < dryChunkLimit) {
-            const dab = dabs[index]!;
-            const wet = dab.abr?.mixing?.wet ?? mixer.wet;
-            if (wet > 0) {
-              break;
-            }
+      if (!pendingMixer) {
+        pendingMixer = { dabs: [], mixer, wells, state };
+      }
 
-            const radius = Math.max(1, dab.radius);
-            const first = !state.previous;
-            const prev = state.previous ?? { x: dab.x, y: dab.y, step: undefined };
-            const dist = first ? 0 : Math.hypot(dab.x - prev.x, dab.y - prev.y) / (radius * 2);
-            const spacingArg =
-              first || !dab.abr?.spacingRatio
-                ? undefined
-                : {
-                    ratio: dab.abr.spacingRatio,
-                    step: (dab.abr.spacingStep ?? 0) / (radius * 2),
-                    travelled: (prev.step ?? 0) / (radius * 2)
-                  };
+      pendingMixer.dabs.push(...dabs);
+      const isDry = wells.uniformDryColor() !== undefined && pendingMixer.dabs.every((dab) => (dab.abr?.mixing?.wet ?? mixer.wet) <= 0);
+      const chunkLimit = isDry ? maxDryChunkDabs : maxWetChunkDabs;
 
-            // Check tiles before committing dose so we never split mid-dab across tile budget.
-            const dabTilesList = collectDepositTiles(dab);
-            let addedTiles = 0;
-            for (const entry of dabTilesList) {
-              if (!depositTileMap.has(entry.key)) {
-                addedTiles++;
-              }
-            }
-
-            if (planned.length > 0 && (depositTileMap.size + addedTiles > maxAtlasTiles || totalTileDabs + dabTilesList.length > maxTileDabRefs)) {
-              break;
-            }
-
-            const dose = wells.advanceDose(dab.flow, dist, spacingArg, 0);
-            state.previous = { x: dab.x, y: dab.y, step: dab.abr?.spacingStep };
-            index++;
-
-            if (dose.available <= 0 || uniform[3] <= 0 || dabTilesList.length === 0) {
-              continue;
-            }
-
-            const dabIndex = planned.length;
-            const box = unionDabBox(dabTilesList);
-            planned.push({
-              dab,
-              radius,
-              region: { x: dab.x - radius, y: dab.y - radius, width: radius * 2, height: radius * 2 },
-              box,
-              clip: [0, 0, 1, 1],
-              wet: 0,
-              mix: 0,
-              exchange: dose.exchange,
-              available: dose.available,
-              solid: [uniform[0] * dose.available, uniform[1] * dose.available, uniform[2] * dose.available, uniform[3] * dose.available],
-              wellW: 256,
-              wellH: 256,
-              prevWellW: 256,
-              prevWellH: 256,
-              prevRegionW: radius * 2,
-              prevRegionH: radius * 2,
-              carryStrength: 0,
-              depositStrength: 1,
-              seed: [0, 0, 0, 0],
-              deposit: true
-            });
-
-            for (const t of dabTilesList) {
-              let existing = depositTileMap.get(t.key);
-              if (!existing) {
-                existing = {
-                  key: t.key,
-                  tx: t.tx,
-                  ty: t.ty,
-                  slot: depositTileMap.size,
-                  patternSlot: -1,
-                  writable: true,
-                  minX: t.bounds.x,
-                  minY: t.bounds.y,
-                  maxX: t.bounds.x + t.bounds.width,
-                  maxY: t.bounds.y + t.bounds.height,
-                  dabIndices: []
-                };
-                depositTileMap.set(t.key, existing);
-              } else {
-                existing.minX = Math.min(existing.minX, t.bounds.x);
-                existing.minY = Math.min(existing.minY, t.bounds.y);
-                existing.maxX = Math.max(existing.maxX, t.bounds.x + t.bounds.width);
-                existing.maxY = Math.max(existing.maxY, t.bounds.y + t.bounds.height);
-              }
-
-              existing.dabIndices.push(dabIndex);
-              totalTileDabs++;
-            }
-          }
-
-          if (planned.length > 0) {
-            await executeDryChunk(planned, [...depositTileMap.values()], settings, tipInfo);
-            ranAny = true;
-            if (onPaintProgress && (!batchDabs || performance.now() - presentedAt >= 8)) {
-              await onPaintProgress();
-              presentedAt = performance.now();
-            }
-          } else if (index === start) {
-            break;
-          }
-
-          continue;
+      while (pendingMixer && pendingMixer.dabs.length >= chunkLimit) {
+        const slice = pendingMixer.dabs.splice(0, chunkLimit);
+        if (!pendingMixer.dabs.length) {
+          pendingMixer = undefined;
         }
 
-        // Wet (or non-uniform loaded) Mixer chunk.
-        const wetChunkLimit = batchDabs ? maxWetChunkDabs : 1;
-        const planned: PreparedDab[] = [];
-        const allTiles = new Map<string, TileEntry>();
-        let minTx = Infinity;
-        let minTy = Infinity;
-        let maxTx = -Infinity;
-        let maxTy = -Infinity;
-
-        while (index < dabs.length && planned.length < wetChunkLimit) {
-          const dab = dabs[index]!;
-          const radius = Math.max(1, dab.radius);
-          const region = { x: dab.x - radius, y: dab.y - radius, width: radius * 2, height: radius * 2 };
-          if (mixer.pickupScale === undefined && (region.width > 1024 || region.height > 1024)) {
-            // Fall back to render-pass path for huge mipmapped pickups.
-            break;
-          }
-
-          const maxDim =
-            mixer.pickupScale !== undefined
-              ? Math.min(1024, Math.max(64, Math.ceil((Math.max(region.width, region.height) * mixer.pickupScale) / 64) * 64))
-              : 1024;
-          const plan = planCanvasPickup(region, maxDim);
-          const depTiles = collectDepositTiles(dab);
-
-          // Check atlas slot and grid bounds before accepting this dab into the chunk.
-          let nextMinTx = Math.min(minTx, plan.minX);
-          let nextMaxTx = Math.max(maxTx, plan.maxX);
-          let nextMinTy = Math.min(minTy, plan.minY);
-          let nextMaxTy = Math.max(maxTy, plan.maxY);
-          let added = 0;
-          const seen = new Set<string>();
-          for (let ty = plan.minY; ty <= plan.maxY; ty++) {
-            for (let tx = plan.minX; tx <= plan.maxX; tx++) {
-              const k = `${tx},${ty}`;
-              if (!allTiles.has(k) && !seen.has(k)) {
-                seen.add(k);
-                added++;
-              }
-            }
-          }
-
-          for (const t of depTiles) {
-            nextMinTx = Math.min(nextMinTx, t.tx);
-            nextMaxTx = Math.max(nextMaxTx, t.tx);
-            nextMinTy = Math.min(nextMinTy, t.ty);
-            nextMaxTy = Math.max(nextMaxTy, t.ty);
-            if (!allTiles.has(t.key) && !seen.has(t.key)) {
-              seen.add(t.key);
-              added++;
-            }
-          }
-
-          const gridCells = (nextMaxTx - nextMinTx + 1) * (nextMaxTy - nextMinTy + 1);
-          if (planned.length > 0 && (allTiles.size + added > maxAtlasTiles || gridCells > maxGridCells)) {
-            break;
-          }
-
-          if (allTiles.size + added > maxAtlasTiles || gridCells > maxGridCells) {
-            // Single dab exceeds compute atlas budget; let caller fall back.
-            break;
-          }
-
-          minTx = nextMinTx;
-          maxTx = nextMaxTx;
-          minTy = nextMinTy;
-          maxTy = nextMaxTy;
-
-          const first = !state.previous;
-          const prev = state.previous ?? { x: dab.x, y: dab.y, step: undefined };
-          const dist = first ? 0 : Math.hypot(dab.x - prev.x, dab.y - prev.y) / (radius * 2);
-          const spacingArg =
-            first || !dab.abr?.spacingRatio
-              ? undefined
-              : {
-                  ratio: dab.abr.spacingRatio,
-                  step: (dab.abr.spacingStep ?? 0) / (radius * 2),
-                  travelled: (prev.step ?? 0) / (radius * 2)
-                };
-          const wet = dab.abr?.mixing?.wet ?? mixer.wet;
-          const mix = dab.abr?.mixing?.mix ?? mixer.mix;
-          const dose = wells.advanceDose(dab.flow, dist, spacingArg, wet);
-          state.previous = { x: dab.x, y: dab.y, step: dab.abr?.spacingStep };
-          index++;
-
-          for (let ty = plan.minY; ty <= plan.maxY; ty++) {
-            for (let tx = plan.minX; tx <= plan.maxX; tx++) {
-              const key = `${tx},${ty}`;
-              if (!allTiles.has(key)) {
-                allTiles.set(key, {
-                  key,
-                  tx,
-                  ty,
-                  slot: -1,
-                  patternSlot: -1,
-                  writable: false,
-                  minX: TILE_SIZE,
-                  minY: TILE_SIZE,
-                  maxX: 0,
-                  maxY: 0,
-                  dabIndices: []
-                });
-              }
-            }
-          }
-
-          for (const t of depTiles) {
-            let entry = allTiles.get(t.key);
-            if (!entry) {
-              entry = {
-                key: t.key,
-                tx: t.tx,
-                ty: t.ty,
-                slot: -1,
-                patternSlot: -1,
-                writable: true,
-                minX: t.bounds.x,
-                minY: t.bounds.y,
-                maxX: t.bounds.x + t.bounds.width,
-                maxY: t.bounds.y + t.bounds.height,
-                dabIndices: []
-              };
-              allTiles.set(t.key, entry);
-            } else {
-              entry.writable = true;
-              entry.minX = Math.min(entry.minX, t.bounds.x);
-              entry.minY = Math.min(entry.minY, t.bounds.y);
-              entry.maxX = Math.max(entry.maxX, t.bounds.x + t.bounds.width);
-              entry.maxY = Math.max(entry.maxY, t.bounds.y + t.bounds.height);
-            }
-          }
-
-          planned.push({
-            dab,
-            radius,
-            region,
-            box: unionDabBox(depTiles),
-            clip: [0, 0, 1, 1],
-            wet,
-            mix: wet > 0 ? mix : 0,
-            exchange: dose.exchange,
-            available: dose.available,
-            solid: [0, 0, 0, 0],
-            wellW: 256,
-            wellH: 256,
-            prevWellW: 256,
-            prevWellH: 256,
-            prevRegionW: region.width,
-            prevRegionH: region.height,
-            carryStrength: 0,
-            depositStrength: 1,
-            seed: [0, 0, 0, 0],
-            deposit: depTiles.length > 0
-          });
+        const consumed = await runMixerDabs(slice, mixer, wells, state, true, undefined);
+        if (consumed < slice.length) {
+          // Rare fallback inside a chunk: flush remaining buffered dabs is impossible, drop compute.
+          pendingMixer = undefined;
+          return dabs.length;
         }
 
-        if (planned.length === 0) {
-          // Single dab exceeded compute atlas; sync wells to textures and let retouch.ts fall back for the remainder.
-          this.syncWellsToTextures(wells);
-          return index;
-        }
-
-        await executeWetMixerChunk(
-          planned,
-          [...allTiles.values()],
-          { minTx, minTy, width: maxTx - minTx + 1, height: maxTy - minTy + 1 },
-          settings,
-          tipInfo,
-          wells
-        );
-        ranAny = true;
-        if (onPaintProgress && (!batchDabs || performance.now() - presentedAt >= 8)) {
+        if (onPaintProgress && (!presentedAny || performance.now() - lastPresentedAt >= 8)) {
           await onPaintProgress();
-          presentedAt = performance.now();
+          presentedAny = true;
+          lastPresentedAt = performance.now();
         }
       }
 
-      if (ranAny && batchDabs && onPaintProgress) {
+      if (pendingMixer && pendingMixer.dabs.length > 0 && onPaintProgress && (!presentedAny || performance.now() - lastPresentedAt >= 8)) {
+        await drainPendingDabs();
         await onPaintProgress();
+        presentedAny = true;
+        lastPresentedAt = performance.now();
       }
 
-      return index;
+      return dabs.length;
     },
     /** Runs a batch of primary Smudge dabs in chunked compute passes. */
     async paintSmudge(
@@ -532,206 +266,47 @@ export function createRetouchCompute<Layer extends PickupLayer>(root: TgpuRoot, 
       batchDabs: boolean,
       onPaintProgress?: () => Promise<void>
     ): Promise<number> {
-      const settings = host.settings()!;
-      const tipInfo = host.primaryTip()!;
-      let index = 0;
-      let presentedAt = performance.now();
-      let ranAny = false;
+      if (!dabs.length) {
+        return 0;
+      }
 
-      while (index < dabs.length) {
-        const hadPrevious = smudgePrev !== undefined;
-        const chunkLimit = batchDabs ? maxWetChunkDabs : 1;
-        const planned: PreparedDab[] = [];
-        const allTiles = new Map<string, TileEntry>();
-        let minTx = Infinity;
-        let minTy = Infinity;
-        let maxTx = -Infinity;
-        let maxTy = -Infinity;
-        let maxChunkWellW = 0;
-        let maxChunkWellH = 0;
+      if (!batchDabs || hasOversizedDab(dabs, smudge.pickupScale)) {
+        await drainPendingDabs();
+        return runSmudgeDabs(dabs, smudge, foreground, state, batchDabs, onPaintProgress);
+      }
 
-        while (index < dabs.length && planned.length < chunkLimit) {
-          const dab = dabs[index]!;
-          const radius = Math.max(1, dab.radius);
-          const region = { x: dab.x - radius, y: dab.y - radius, width: radius * 2, height: radius * 2 };
-          if (smudge.pickupScale === undefined && (region.width > 1024 || region.height > 1024)) {
-            break;
-          }
+      if (!pendingSmudge) {
+        pendingSmudge = { dabs: [], smudge, foreground, state };
+      }
 
-          const maxDim =
-            smudge.pickupScale !== undefined
-              ? Math.min(1024, Math.max(64, Math.ceil((Math.max(region.width, region.height) * smudge.pickupScale) / 64) * 64))
-              : 1024;
-          const plan = planCanvasPickup(region, maxDim);
-          const first = !state.previous;
-          const shouldDeposit = !(first && !smudge.fingerPainting);
-          const depTiles = shouldDeposit ? collectDepositTiles(dab) : [];
-
-          let nextMinTx = Math.min(minTx, plan.minX);
-          let nextMaxTx = Math.max(maxTx, plan.maxX);
-          let nextMinTy = Math.min(minTy, plan.minY);
-          let nextMaxTy = Math.max(maxTy, plan.maxY);
-          let added = 0;
-          const seen = new Set<string>();
-          for (let ty = plan.minY; ty <= plan.maxY; ty++) {
-            for (let tx = plan.minX; tx <= plan.maxX; tx++) {
-              const k = `${tx},${ty}`;
-              if (!allTiles.has(k) && !seen.has(k)) {
-                seen.add(k);
-                added++;
-              }
-            }
-          }
-
-          for (const t of depTiles) {
-            nextMinTx = Math.min(nextMinTx, t.tx);
-            nextMaxTx = Math.max(nextMaxTx, t.tx);
-            nextMinTy = Math.min(nextMinTy, t.ty);
-            nextMaxTy = Math.max(nextMaxTy, t.ty);
-            if (!allTiles.has(t.key) && !seen.has(t.key)) {
-              seen.add(t.key);
-              added++;
-            }
-          }
-
-          const gridCells = (nextMaxTx - nextMinTx + 1) * (nextMaxTy - nextMinTy + 1);
-          if (planned.length > 0 && (allTiles.size + added > maxAtlasTiles || gridCells > maxGridCells)) {
-            break;
-          }
-
-          if (allTiles.size + added > maxAtlasTiles || gridCells > maxGridCells) {
-            break;
-          }
-
-          minTx = nextMinTx;
-          maxTx = nextMaxTx;
-          minTy = nextMinTy;
-          maxTy = nextMaxTy;
-          maxChunkWellW = Math.max(maxChunkWellW, plan.width);
-          maxChunkWellH = Math.max(maxChunkWellH, plan.height);
-
-          const fingerSeed: readonly [number, number, number] | undefined =
-            first && smudge.fingerPainting
-              ? dab.abr
-                ? [dab.abr.data[12]!, dab.abr.data[13]!, dab.abr.data[14]!]
-                : hexColor(foreground)
-              : undefined;
-
-          const validWidth = smudgePrev ? Math.min(1, smudgePrev.width / region.width) : 1;
-          const validHeight = smudgePrev ? Math.min(1, smudgePrev.height / region.height) : 1;
-          const clip: [number, number, number, number] = [
-            (1 - validWidth) / 2,
-            (1 - validHeight) / 2,
-            (1 + validWidth) / 2,
-            (1 + validHeight) / 2
-          ];
-          const carryStrength = smudgePrev || fingerSeed ? smudge.strength : 0;
-          const prevRegionW = smudgePrev?.width ?? region.width;
-          const prevRegionH = smudgePrev?.height ?? region.height;
-          const prevWellW = smudgePrev?.pixelsWide ?? plan.width;
-          const prevWellH = smudgePrev?.pixelsHigh ?? plan.height;
-
-          smudgePrev = { width: region.width, height: region.height, pixelsWide: plan.width, pixelsHigh: plan.height };
-          state.previous = { x: dab.x, y: dab.y, step: dab.abr?.spacingStep };
-          index++;
-
-          for (let ty = plan.minY; ty <= plan.maxY; ty++) {
-            for (let tx = plan.minX; tx <= plan.maxX; tx++) {
-              const key = `${tx},${ty}`;
-              if (!allTiles.has(key)) {
-                allTiles.set(key, {
-                  key,
-                  tx,
-                  ty,
-                  slot: -1,
-                  patternSlot: -1,
-                  writable: false,
-                  minX: TILE_SIZE,
-                  minY: TILE_SIZE,
-                  maxX: 0,
-                  maxY: 0,
-                  dabIndices: []
-                });
-              }
-            }
-          }
-
-          for (const t of depTiles) {
-            let entry = allTiles.get(t.key);
-            if (!entry) {
-              entry = {
-                key: t.key,
-                tx: t.tx,
-                ty: t.ty,
-                slot: -1,
-                patternSlot: -1,
-                writable: true,
-                minX: t.bounds.x,
-                minY: t.bounds.y,
-                maxX: t.bounds.x + t.bounds.width,
-                maxY: t.bounds.y + t.bounds.height,
-                dabIndices: []
-              };
-              allTiles.set(t.key, entry);
-            } else {
-              entry.writable = true;
-              entry.minX = Math.min(entry.minX, t.bounds.x);
-              entry.minY = Math.min(entry.minY, t.bounds.y);
-              entry.maxX = Math.max(entry.maxX, t.bounds.x + t.bounds.width);
-              entry.maxY = Math.max(entry.maxY, t.bounds.y + t.bounds.height);
-            }
-          }
-
-          planned.push({
-            dab,
-            radius,
-            region,
-            box: unionDabBox(depTiles),
-            clip,
-            wet: 0,
-            mix: 0,
-            exchange: 0,
-            available: 0,
-            solid: [0, 0, 0, 0],
-            wellW: plan.width,
-            wellH: plan.height,
-            prevWellW,
-            prevWellH,
-            prevRegionW,
-            prevRegionH,
-            carryStrength,
-            depositStrength: first && smudge.fingerPainting ? smudge.strength : 1,
-            seed: fingerSeed ? [fingerSeed[0], fingerSeed[1], fingerSeed[2], 1] : [0, 0, 0, 0],
-            deposit: shouldDeposit && depTiles.length > 0
-          });
+      pendingSmudge.dabs.push(...dabs);
+      while (pendingSmudge && pendingSmudge.dabs.length >= maxWetChunkDabs) {
+        const slice = pendingSmudge.dabs.splice(0, maxWetChunkDabs);
+        if (!pendingSmudge.dabs.length) {
+          pendingSmudge = undefined;
         }
 
-        if (planned.length === 0) {
-          return index;
+        const consumed = await runSmudgeDabs(slice, smudge, foreground, state, true, undefined);
+        if (consumed < slice.length) {
+          pendingSmudge = undefined;
+          return dabs.length;
         }
 
-        await executeSmudgeChunk(
-          planned,
-          [...allTiles.values()],
-          { minTx, minTy, width: maxTx - minTx + 1, height: maxTy - minTy + 1 },
-          maxChunkWellW,
-          maxChunkWellH,
-          hadPrevious,
-          settings,
-          tipInfo
-        );
-        ranAny = true;
-        if (onPaintProgress && (!batchDabs || performance.now() - presentedAt >= 8)) {
+        if (onPaintProgress && (!presentedAny || performance.now() - lastPresentedAt >= 8)) {
           await onPaintProgress();
-          presentedAt = performance.now();
+          presentedAny = true;
+          lastPresentedAt = performance.now();
         }
       }
 
-      if (ranAny && batchDabs && onPaintProgress) {
+      if (pendingSmudge && pendingSmudge.dabs.length > 0 && onPaintProgress && (!presentedAny || performance.now() - lastPresentedAt >= 8)) {
+        await drainPendingDabs();
         await onPaintProgress();
+        presentedAny = true;
+        lastPresentedAt = performance.now();
       }
 
-      return index;
+      return dabs.length;
     },
     /** Resident GPU memory owned by the compute retouch solver. */
     bytes() {
@@ -784,8 +359,561 @@ export function createRetouchCompute<Layer extends PickupLayer>(root: TgpuRoot, 
       atlasGroup = undefined;
       wellsLoaded = false;
       activeWellSide = 256;
+      residentSlots.clear();
+      usedTileSlots = 0;
+      usedPatternSlots = 0;
+      pendingMixer = undefined;
+      pendingSmudge = undefined;
     }
   };
+
+  function hasOversizedDab(dabs: readonly Dab[], pickupScale: number | undefined) {
+    for (const dab of dabs) {
+      const diameter = Math.max(1, dab.radius) * 2;
+      if (pickupScale === undefined && diameter > 1024) {
+        return true;
+      }
+
+      const spanTiles = Math.ceil(diameter / TILE_SIZE) + 2;
+      if (spanTiles * spanTiles > maxAtlasTiles) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  /** Executes any buffered Mixer or Smudge dabs before atlas flush, fallback, or presentation. */
+  async function drainPendingDabs() {
+    if (pendingMixer) {
+      const batch = pendingMixer;
+      pendingMixer = undefined;
+      if (batch.dabs.length) {
+        await runMixerDabs(batch.dabs, batch.mixer, batch.wells, batch.state, true, undefined);
+      }
+    }
+
+    if (pendingSmudge) {
+      const batch = pendingSmudge;
+      pendingSmudge = undefined;
+      if (batch.dabs.length) {
+        await runSmudgeDabs(batch.dabs, batch.smudge, batch.foreground, batch.state, true, undefined);
+      }
+    }
+  }
+
+  /** Executes a concrete slice of Mixer dabs across dry or wet compute chunks. */
+  async function runMixerDabs(
+    dabs: readonly Dab[],
+    mixer: NonNullable<AbrRasterSettings<Layer>['mixer']>,
+    wells: ReturnType<typeof createMixerWells>,
+    state: { previous?: { x: number; y: number; step?: number } },
+    batchDabs: boolean,
+    onPaintProgress?: () => Promise<void>
+  ): Promise<number> {
+    const settings = host.settings()!;
+    const tipInfo = host.primaryTip()!;
+    let index = 0;
+
+    while (index < dabs.length) {
+      const uniform = wells.uniformDryColor();
+      const firstWet = dabs[index]!.abr?.mixing?.wet ?? mixer.wet;
+      if (uniform !== undefined && firstWet <= 0) {
+        const start = index;
+        const dryChunkLimit = batchDabs ? maxDryChunkDabs : 1;
+        const planned: PreparedDab[] = [];
+        const depositTileMap = new Map<string, TileEntry>();
+        let totalTileDabs = 0;
+
+        while (index < dabs.length && planned.length < dryChunkLimit) {
+          const dab = dabs[index]!;
+          const wet = dab.abr?.mixing?.wet ?? mixer.wet;
+          if (wet > 0) {
+            break;
+          }
+
+          const radius = Math.max(1, dab.radius);
+          const first = !state.previous;
+          const prev = state.previous ?? { x: dab.x, y: dab.y, step: undefined };
+          const dist = first ? 0 : Math.hypot(dab.x - prev.x, dab.y - prev.y) / (radius * 2);
+          const spacingArg =
+            first || !dab.abr?.spacingRatio
+              ? undefined
+              : {
+                  ratio: dab.abr.spacingRatio,
+                  step: (dab.abr.spacingStep ?? 0) / (radius * 2),
+                  travelled: (prev.step ?? 0) / (radius * 2)
+                };
+
+          const dabTilesList = collectDepositTiles(dab);
+          let addedTiles = 0;
+          for (const entry of dabTilesList) {
+            if (!depositTileMap.has(entry.key)) {
+              addedTiles++;
+            }
+          }
+
+          if (planned.length > 0 && (depositTileMap.size + addedTiles > maxAtlasTiles || totalTileDabs + dabTilesList.length > maxTileDabRefs)) {
+            break;
+          }
+
+          const dose = wells.advanceDose(dab.flow, dist, spacingArg, 0);
+          state.previous = { x: dab.x, y: dab.y, step: dab.abr?.spacingStep };
+          index++;
+
+          if (dose.available <= 0 || uniform[3] <= 0 || dabTilesList.length === 0) {
+            continue;
+          }
+
+          const dabIndex = planned.length;
+          const box = unionDabBox(dabTilesList);
+          planned.push({
+            dab,
+            radius,
+            region: { x: dab.x - radius, y: dab.y - radius, width: radius * 2, height: radius * 2 },
+            box,
+            clip: [0, 0, 1, 1],
+            wet: 0,
+            mix: 0,
+            exchange: dose.exchange,
+            available: dose.available,
+            solid: [uniform[0] * dose.available, uniform[1] * dose.available, uniform[2] * dose.available, uniform[3] * dose.available],
+            wellW: 256,
+            wellH: 256,
+            prevWellW: 256,
+            prevWellH: 256,
+            prevRegionW: radius * 2,
+            prevRegionH: radius * 2,
+            carryStrength: 0,
+            depositStrength: 1,
+            seed: [0, 0, 0, 0],
+            deposit: true
+          });
+
+          for (const t of dabTilesList) {
+            let existing = depositTileMap.get(t.key);
+            if (!existing) {
+              existing = {
+                key: t.key,
+                tx: t.tx,
+                ty: t.ty,
+                slot: depositTileMap.size,
+                patternSlot: -1,
+                writable: true,
+                minX: t.bounds.x,
+                minY: t.bounds.y,
+                maxX: t.bounds.x + t.bounds.width,
+                maxY: t.bounds.y + t.bounds.height,
+                dabIndices: []
+              };
+              depositTileMap.set(t.key, existing);
+            } else {
+              existing.minX = Math.min(existing.minX, t.bounds.x);
+              existing.minY = Math.min(existing.minY, t.bounds.y);
+              existing.maxX = Math.max(existing.maxX, t.bounds.x + t.bounds.width);
+              existing.maxY = Math.max(existing.maxY, t.bounds.y + t.bounds.height);
+            }
+
+            existing.dabIndices.push(dabIndex);
+            totalTileDabs++;
+          }
+        }
+
+        if (planned.length > 0) {
+          await executeDryChunk(planned, [...depositTileMap.values()], settings, tipInfo);
+          if (onPaintProgress && (!batchDabs || !presentedAny || performance.now() - lastPresentedAt >= 8)) {
+            await onPaintProgress();
+            presentedAny = true;
+            lastPresentedAt = performance.now();
+          }
+        } else if (index === start) {
+          break;
+        }
+
+        continue;
+      }
+
+      const wetChunkLimit = batchDabs ? maxWetChunkDabs : 1;
+      const planned: PreparedDab[] = [];
+      const allTiles = new Map<string, TileEntry>();
+      let minTx = Infinity;
+      let minTy = Infinity;
+      let maxTx = -Infinity;
+      let maxTy = -Infinity;
+
+      while (index < dabs.length && planned.length < wetChunkLimit) {
+        const dab = dabs[index]!;
+        const radius = Math.max(1, dab.radius);
+        const region = { x: dab.x - radius, y: dab.y - radius, width: radius * 2, height: radius * 2 };
+        if (mixer.pickupScale === undefined && (region.width > 1024 || region.height > 1024)) {
+          break;
+        }
+
+        const maxDim =
+          mixer.pickupScale !== undefined
+            ? Math.min(1024, Math.max(64, Math.ceil((Math.max(region.width, region.height) * mixer.pickupScale) / 64) * 64))
+            : 1024;
+        const plan = planCanvasPickup(region, maxDim);
+        const depTiles = collectDepositTiles(dab);
+
+        let nextMinTx = Math.min(minTx, plan.minX);
+        let nextMaxTx = Math.max(maxTx, plan.maxX);
+        let nextMinTy = Math.min(minTy, plan.minY);
+        let nextMaxTy = Math.max(maxTy, plan.maxY);
+        let added = 0;
+        const seen = new Set<string>();
+        for (let ty = plan.minY; ty <= plan.maxY; ty++) {
+          for (let tx = plan.minX; tx <= plan.maxX; tx++) {
+            const k = `${tx},${ty}`;
+            if (!allTiles.has(k) && !seen.has(k)) {
+              seen.add(k);
+              added++;
+            }
+          }
+        }
+
+        for (const t of depTiles) {
+          nextMinTx = Math.min(nextMinTx, t.tx);
+          nextMaxTx = Math.max(nextMaxTx, t.tx);
+          nextMinTy = Math.min(nextMinTy, t.ty);
+          nextMaxTy = Math.max(nextMaxTy, t.ty);
+          if (!allTiles.has(t.key) && !seen.has(t.key)) {
+            seen.add(t.key);
+            added++;
+          }
+        }
+
+        const gridCells = (nextMaxTx - nextMinTx + 1) * (nextMaxTy - nextMinTy + 1);
+        if (planned.length > 0 && (allTiles.size + added > maxAtlasTiles || gridCells > maxGridCells)) {
+          break;
+        }
+
+        if (allTiles.size + added > maxAtlasTiles || gridCells > maxGridCells) {
+          break;
+        }
+
+        minTx = nextMinTx;
+        maxTx = nextMaxTx;
+        minTy = nextMinTy;
+        maxTy = nextMaxTy;
+
+        const first = !state.previous;
+        const prev = state.previous ?? { x: dab.x, y: dab.y, step: undefined };
+        const dist = first ? 0 : Math.hypot(dab.x - prev.x, dab.y - prev.y) / (radius * 2);
+        const spacingArg =
+          first || !dab.abr?.spacingRatio
+            ? undefined
+            : {
+                ratio: dab.abr.spacingRatio,
+                step: (dab.abr.spacingStep ?? 0) / (radius * 2),
+                travelled: (prev.step ?? 0) / (radius * 2)
+              };
+        const wet = dab.abr?.mixing?.wet ?? mixer.wet;
+        const mix = dab.abr?.mixing?.mix ?? mixer.mix;
+        const dose = wells.advanceDose(dab.flow, dist, spacingArg, wet);
+        state.previous = { x: dab.x, y: dab.y, step: dab.abr?.spacingStep };
+        index++;
+
+        for (let ty = plan.minY; ty <= plan.maxY; ty++) {
+          for (let tx = plan.minX; tx <= plan.maxX; tx++) {
+            const key = `${tx},${ty}`;
+            if (!allTiles.has(key)) {
+              allTiles.set(key, {
+                key,
+                tx,
+                ty,
+                slot: -1,
+                patternSlot: -1,
+                writable: false,
+                minX: TILE_SIZE,
+                minY: TILE_SIZE,
+                maxX: 0,
+                maxY: 0,
+                dabIndices: []
+              });
+            }
+          }
+        }
+
+        for (const t of depTiles) {
+          let entry = allTiles.get(t.key);
+          if (!entry) {
+            entry = {
+              key: t.key,
+              tx: t.tx,
+              ty: t.ty,
+              slot: -1,
+              patternSlot: -1,
+              writable: true,
+              minX: t.bounds.x,
+              minY: t.bounds.y,
+              maxX: t.bounds.x + t.bounds.width,
+              maxY: t.bounds.y + t.bounds.height,
+              dabIndices: []
+            };
+            allTiles.set(t.key, entry);
+          } else {
+            entry.writable = true;
+            entry.minX = Math.min(entry.minX, t.bounds.x);
+            entry.minY = Math.min(entry.minY, t.bounds.y);
+            entry.maxX = Math.max(entry.maxX, t.bounds.x + t.bounds.width);
+            entry.maxY = Math.max(entry.maxY, t.bounds.y + t.bounds.height);
+          }
+        }
+
+        planned.push({
+          dab,
+          radius,
+          region,
+          box: unionDabBox(depTiles),
+          clip: [0, 0, 1, 1],
+          wet,
+          mix: wet > 0 ? mix : 0,
+          exchange: dose.exchange,
+          available: dose.available,
+          solid: [0, 0, 0, 0],
+          wellW: 256,
+          wellH: 256,
+          prevWellW: 256,
+          prevWellH: 256,
+          prevRegionW: region.width,
+          prevRegionH: region.height,
+          carryStrength: 0,
+          depositStrength: 1,
+          seed: [0, 0, 0, 0],
+          deposit: depTiles.length > 0
+        });
+      }
+
+      if (planned.length === 0) {
+        await flushResidentDirtyTiles(true);
+        syncWellsToTextures(wells);
+        return index;
+      }
+
+      await executeWetMixerChunk(
+        planned,
+        [...allTiles.values()],
+        { minTx, minTy, width: maxTx - minTx + 1, height: maxTy - minTy + 1 },
+        settings,
+        tipInfo,
+        wells
+      );
+      if (onPaintProgress && (!batchDabs || !presentedAny || performance.now() - lastPresentedAt >= 8)) {
+        await onPaintProgress();
+        presentedAny = true;
+        lastPresentedAt = performance.now();
+      }
+    }
+
+    return index;
+  }
+
+  /** Executes a concrete slice of Smudge dabs across compute chunks. */
+  async function runSmudgeDabs(
+    dabs: readonly Dab[],
+    smudge: NonNullable<AbrRasterSettings<Layer>['smudge']>,
+    foreground: string,
+    state: { previous?: { x: number; y: number; step?: number } },
+    batchDabs: boolean,
+    onPaintProgress?: () => Promise<void>
+  ): Promise<number> {
+    const settings = host.settings()!;
+    const tipInfo = host.primaryTip()!;
+    let index = 0;
+
+    while (index < dabs.length) {
+      const hadPrevious = smudgePrev !== undefined;
+      const chunkLimit = batchDabs ? maxWetChunkDabs : 1;
+      const planned: PreparedDab[] = [];
+      const allTiles = new Map<string, TileEntry>();
+      let minTx = Infinity;
+      let minTy = Infinity;
+      let maxTx = -Infinity;
+      let maxTy = -Infinity;
+      let maxChunkWellW = 0;
+      let maxChunkWellH = 0;
+
+      while (index < dabs.length && planned.length < chunkLimit) {
+        const dab = dabs[index]!;
+        const radius = Math.max(1, dab.radius);
+        const region = { x: dab.x - radius, y: dab.y - radius, width: radius * 2, height: radius * 2 };
+        if (smudge.pickupScale === undefined && (region.width > 1024 || region.height > 1024)) {
+          break;
+        }
+
+        const maxDim =
+          smudge.pickupScale !== undefined
+            ? Math.min(1024, Math.max(64, Math.ceil((Math.max(region.width, region.height) * smudge.pickupScale) / 64) * 64))
+            : 1024;
+        const plan = planCanvasPickup(region, maxDim);
+        const first = !state.previous;
+        const shouldDeposit = !(first && !smudge.fingerPainting);
+        const depTiles = shouldDeposit ? collectDepositTiles(dab) : [];
+
+        let nextMinTx = Math.min(minTx, plan.minX);
+        let nextMaxTx = Math.max(maxTx, plan.maxX);
+        let nextMinTy = Math.min(minTy, plan.minY);
+        let nextMaxTy = Math.max(maxTy, plan.maxY);
+        let added = 0;
+        const seen = new Set<string>();
+        for (let ty = plan.minY; ty <= plan.maxY; ty++) {
+          for (let tx = plan.minX; tx <= plan.maxX; tx++) {
+            const k = `${tx},${ty}`;
+            if (!allTiles.has(k) && !seen.has(k)) {
+              seen.add(k);
+              added++;
+            }
+          }
+        }
+
+        for (const t of depTiles) {
+          nextMinTx = Math.min(nextMinTx, t.tx);
+          nextMaxTx = Math.max(nextMaxTx, t.tx);
+          nextMinTy = Math.min(nextMinTy, t.ty);
+          nextMaxTy = Math.max(nextMaxTy, t.ty);
+          if (!allTiles.has(t.key) && !seen.has(t.key)) {
+            seen.add(t.key);
+            added++;
+          }
+        }
+
+        const gridCells = (nextMaxTx - nextMinTx + 1) * (nextMaxTy - nextMinTy + 1);
+        if (planned.length > 0 && (allTiles.size + added > maxAtlasTiles || gridCells > maxGridCells)) {
+          break;
+        }
+
+        if (allTiles.size + added > maxAtlasTiles || gridCells > maxGridCells) {
+          break;
+        }
+
+        minTx = nextMinTx;
+        maxTx = nextMaxTx;
+        minTy = nextMinTy;
+        maxTy = nextMaxTy;
+        maxChunkWellW = Math.max(maxChunkWellW, plan.width);
+        maxChunkWellH = Math.max(maxChunkWellH, plan.height);
+
+        const fingerSeed: readonly [number, number, number] | undefined =
+          first && smudge.fingerPainting
+            ? dab.abr
+              ? [dab.abr.data[12]!, dab.abr.data[13]!, dab.abr.data[14]!]
+              : hexColor(foreground)
+            : undefined;
+
+        const validWidth = smudgePrev ? Math.min(1, smudgePrev.width / region.width) : 1;
+        const validHeight = smudgePrev ? Math.min(1, smudgePrev.height / region.height) : 1;
+        const clip: [number, number, number, number] = [
+          (1 - validWidth) / 2,
+          (1 - validHeight) / 2,
+          (1 + validWidth) / 2,
+          (1 + validHeight) / 2
+        ];
+        const carryStrength = smudgePrev || fingerSeed ? smudge.strength : 0;
+        const prevRegionW = smudgePrev?.width ?? region.width;
+        const prevRegionH = smudgePrev?.height ?? region.height;
+        const prevWellW = smudgePrev?.pixelsWide ?? plan.width;
+        const prevWellH = smudgePrev?.pixelsHigh ?? plan.height;
+
+        smudgePrev = { width: region.width, height: region.height, pixelsWide: plan.width, pixelsHigh: plan.height };
+        state.previous = { x: dab.x, y: dab.y, step: dab.abr?.spacingStep };
+        index++;
+
+        for (let ty = plan.minY; ty <= plan.maxY; ty++) {
+          for (let tx = plan.minX; tx <= plan.maxX; tx++) {
+            const key = `${tx},${ty}`;
+            if (!allTiles.has(key)) {
+              allTiles.set(key, {
+                key,
+                tx,
+                ty,
+                slot: -1,
+                patternSlot: -1,
+                writable: false,
+                minX: TILE_SIZE,
+                minY: TILE_SIZE,
+                maxX: 0,
+                maxY: 0,
+                dabIndices: []
+              });
+            }
+          }
+        }
+
+        for (const t of depTiles) {
+          let entry = allTiles.get(t.key);
+          if (!entry) {
+            entry = {
+              key: t.key,
+              tx: t.tx,
+              ty: t.ty,
+              slot: -1,
+              patternSlot: -1,
+              writable: true,
+              minX: t.bounds.x,
+              minY: t.bounds.y,
+              maxX: t.bounds.x + t.bounds.width,
+              maxY: t.bounds.y + t.bounds.height,
+              dabIndices: []
+            };
+            allTiles.set(t.key, entry);
+          } else {
+            entry.writable = true;
+            entry.minX = Math.min(entry.minX, t.bounds.x);
+            entry.minY = Math.min(entry.minY, t.bounds.y);
+            entry.maxX = Math.max(entry.maxX, t.bounds.x + t.bounds.width);
+            entry.maxY = Math.max(entry.maxY, t.bounds.y + t.bounds.height);
+          }
+        }
+
+        planned.push({
+          dab,
+          radius,
+          region,
+          box: unionDabBox(depTiles),
+          clip,
+          wet: 0,
+          mix: 0,
+          exchange: 0,
+          available: 0,
+          solid: [0, 0, 0, 0],
+          wellW: plan.width,
+          wellH: plan.height,
+          prevWellW,
+          prevWellH,
+          prevRegionW,
+          prevRegionH,
+          carryStrength,
+          depositStrength: first && smudge.fingerPainting ? smudge.strength : 1,
+          seed: fingerSeed ? [fingerSeed[0], fingerSeed[1], fingerSeed[2], 1] : [0, 0, 0, 0],
+          deposit: shouldDeposit && depTiles.length > 0
+        });
+      }
+
+      if (planned.length === 0) {
+        await flushResidentDirtyTiles(true);
+        return index;
+      }
+
+      await executeSmudgeChunk(
+        planned,
+        [...allTiles.values()],
+        { minTx, minTy, width: maxTx - minTx + 1, height: maxTy - minTy + 1 },
+        maxChunkWellW,
+        maxChunkWellH,
+        hadPrevious,
+        settings,
+        tipInfo
+      );
+      if (onPaintProgress && (!batchDabs || !presentedAny || performance.now() - lastPresentedAt >= 8)) {
+        await onPaintProgress();
+        presentedAny = true;
+        lastPresentedAt = performance.now();
+      }
+    }
+
+    return index;
+  }
 
   /** Executes one tile-batched dry Mixer chunk (zero well updates, one dispatch per touched tile). */
   async function executeDryChunk(
@@ -795,7 +923,7 @@ export function createRetouchCompute<Layer extends PickupLayer>(root: TgpuRoot, 
     tipInfo: { texture: TgpuTexture & SampledFlag; sampler: TgpuSampler }
   ) {
     const usePattern = !!(settings.values.useTexture && settings.pattern);
-    ensureAtlasCapacity(tiles.length, usePattern ? tiles.length : 0);
+    await prepareAtlasForChunk(tiles, usePattern);
     const commands = commandBatch(device);
     try {
       await loadTilesIntoAtlas(tiles, usePattern, commands);
@@ -856,7 +984,6 @@ export function createRetouchCompute<Layer extends PickupLayer>(root: TgpuRoot, 
       }
 
       pass.end();
-      await storeTilesFromAtlas(tiles, commands);
     } finally {
       commands.flush();
     }
@@ -873,8 +1000,7 @@ export function createRetouchCompute<Layer extends PickupLayer>(root: TgpuRoot, 
   ) {
     ensureWellBuffers();
     const usePattern = !!(settings.values.useTexture && settings.pattern);
-    const depositTiles = tiles.filter((entry) => entry.writable);
-    ensureAtlasCapacity(tiles.length, usePattern ? depositTiles.length : 0);
+    await prepareAtlasForChunk(tiles, usePattern);
 
     const commands = commandBatch(device);
     try {
@@ -954,7 +1080,6 @@ export function createRetouchCompute<Layer extends PickupLayer>(root: TgpuRoot, 
       }
 
       pass.end();
-      await storeTilesFromAtlas(depositTiles, commands);
     } finally {
       commands.flush();
     }
@@ -972,8 +1097,7 @@ export function createRetouchCompute<Layer extends PickupLayer>(root: TgpuRoot, 
     tipInfo: { texture: TgpuTexture & SampledFlag; sampler: TgpuSampler }
   ) {
     const usePattern = !!(settings.values.useTexture && settings.pattern);
-    const depositTiles = tiles.filter((entry) => entry.writable);
-    ensureAtlasCapacity(tiles.length, usePattern ? depositTiles.length : 0);
+    await prepareAtlasForChunk(tiles, usePattern);
 
     const commands = commandBatch(device);
     try {
@@ -1030,21 +1154,137 @@ export function createRetouchCompute<Layer extends PickupLayer>(root: TgpuRoot, 
       }
 
       pass.end();
-      await storeTilesFromAtlas(depositTiles, commands);
     } finally {
       commands.flush();
     }
   }
 
-  /** Copies source tiles and optional shared pattern tiles into the flat compute atlases. */
+  /** Ensures persistent atlas buffers can fit `tiles` without overwriting live dirty slots. */
+  async function prepareAtlasForChunk(tiles: readonly TileEntry[], usePattern: boolean) {
+    let addedTiles = 0;
+    let addedPatterns = 0;
+    for (const entry of tiles) {
+      const existing = residentSlots.get(entry.key);
+      if (!existing || (existing.slot < 0 && entry.writable)) {
+        addedTiles++;
+      }
+
+      if (usePattern && entry.writable && (!existing || existing.patternSlot < 0)) {
+        addedPatterns++;
+      }
+    }
+
+    const neededTiles = usedTileSlots + addedTiles;
+    const neededPatterns = usedPatternSlots + addedPatterns;
+    if (
+      residentSlots.size > 0 &&
+      (neededTiles > maxAtlasTiles ||
+        neededPatterns > maxAtlasTiles ||
+        neededTiles > tileAtlasCapacity ||
+        neededPatterns > patternAtlasCapacity)
+    ) {
+      await flushResidentDirtyTiles(true);
+      let freshPatterns = 0;
+      if (usePattern) {
+        for (const entry of tiles) {
+          if (entry.writable) {
+            freshPatterns++;
+          }
+        }
+      }
+
+      ensureAtlasCapacity(tiles.length, freshPatterns);
+      return;
+    }
+
+    ensureAtlasCapacity(neededTiles, neededPatterns);
+  }
+
+  /** Copies modified compute wells back into `mixerWells`'s persistent 256×256 rgba16float textures. */
+  function syncWellsToTextures(wells: ReturnType<typeof createMixerWells>, commands?: ReturnType<typeof commandBatch>) {
+    if (!wellsLoaded || !wellReservoirBuffer || !wellPickupBuffer) {
+      wellsLoaded = false;
+      return;
+    }
+
+    const own = !commands;
+    const batch = commands ?? commandBatch(device);
+    const encoder = batch.encoder();
+    const textures = wells.wellTextures();
+    let srcReservoir = wellReservoirBuffer;
+    let srcPickup = wellPickupBuffer;
+    if (activeWellSide < 256) {
+      ensureFullWellBuffers();
+      encodeResampleWell(encoder, wellReservoirBuffer, wellFullReservoirBuffer!, activeWellSide, 256);
+      encodeResampleWell(encoder, wellPickupBuffer, wellFullPickupBuffer!, activeWellSide, 256);
+      srcReservoir = wellFullReservoirBuffer!;
+      srcPickup = wellFullPickupBuffer!;
+    }
+
+    encoder.copyBufferToTexture(
+      { buffer: root.unwrap(srcReservoir), bytesPerRow: 256 * 8 },
+      { texture: root.unwrap(textures.reservoir) },
+      [256, 256]
+    );
+    encoder.copyBufferToTexture(
+      { buffer: root.unwrap(srcPickup), bytesPerRow: 256 * 8 },
+      { texture: root.unwrap(textures.pickup) },
+      [256, 256]
+    );
+    if (own) {
+      batch.flush();
+    }
+
+    wellsLoaded = false;
+    activeWellSide = 256;
+  }
+
+  /** Copies any modified resident atlas tiles back to writable document tiles after draining buffered dabs. */
+  async function flushDirtyTiles(evict = false) {
+    await drainPendingDabs();
+    await flushResidentDirtyTiles(evict);
+  }
+
+  /** Copies currently resident dirty atlas slots back to writable document tiles without draining pending dabs. */
+  async function flushResidentDirtyTiles(evict = false) {
+    const dirty: ResidentAtlasSlot[] = [];
+    for (const slot of residentSlots.values()) {
+      if (slot.dirty && slot.slot >= 0 && slot.maxX > slot.minX && slot.maxY > slot.minY) {
+        dirty.push(slot);
+      }
+    }
+
+    if (dirty.length) {
+      const commands = commandBatch(device);
+      try {
+        await storeTilesFromAtlas(dirty, commands);
+      } finally {
+        commands.flush();
+      }
+
+      for (const slot of dirty) {
+        slot.dirty = false;
+        slot.minX = TILE_SIZE;
+        slot.minY = TILE_SIZE;
+        slot.maxX = 0;
+        slot.maxY = 0;
+      }
+    }
+
+    if (evict) {
+      residentSlots.clear();
+      usedTileSlots = 0;
+      usedPatternSlots = 0;
+    }
+  }
+
+  /** Loads only newly touched source tiles and pattern tiles into the persistent compute atlases. */
   async function loadTilesIntoAtlas(
     tiles: readonly TileEntry[],
     usePattern: boolean,
     commands: ReturnType<typeof commandBatch>
   ) {
     const layer = host.layer();
-    let nextTileSlot = 0;
-    let nextPatternSlot = 0;
     const pendingSources = new Set<TgpuTexture>();
     const flush = (source?: TgpuTexture) => {
       if (source && !pendingSources.has(source)) {
@@ -1056,39 +1296,68 @@ export function createRetouchCompute<Layer extends PickupLayer>(root: TgpuRoot, 
     };
 
     for (const entry of tiles) {
-      const source = await host.readSourceTile(layer, entry.key, flush);
-      if (source) {
-        entry.slot = nextTileSlot++;
-        commands.encoder().copyTextureToBuffer(
-          { texture: root.unwrap(source) },
-          { buffer: root.unwrap(tileAtlasBuffer!), offset: entry.slot * tileBytes, bytesPerRow: TILE_SIZE * 4 },
-          [TILE_SIZE, TILE_SIZE]
-        );
-        pendingSources.add(source);
-      } else if (entry.writable) {
-        entry.slot = nextTileSlot++;
-        commands.encoder().clearBuffer(root.unwrap(tileAtlasBuffer!), entry.slot * tileBytes, tileBytes);
-      } else {
-        entry.slot = -1;
+      let resident = residentSlots.get(entry.key);
+      if (!resident) {
+        const source = await host.readSourceTile(layer, entry.key, flush);
+        let slot = -1;
+        if (source) {
+          slot = usedTileSlots++;
+          commands.encoder().copyTextureToBuffer(
+            { texture: root.unwrap(source) },
+            { buffer: root.unwrap(tileAtlasBuffer!), offset: slot * tileBytes, bytesPerRow: TILE_SIZE * 4 },
+            [TILE_SIZE, TILE_SIZE]
+          );
+          pendingSources.add(source);
+        } else if (entry.writable) {
+          slot = usedTileSlots++;
+          commands.encoder().clearBuffer(root.unwrap(tileAtlasBuffer!), slot * tileBytes, tileBytes);
+        }
+
+        resident = {
+          key: entry.key,
+          tx: entry.tx,
+          ty: entry.ty,
+          slot,
+          patternSlot: -1,
+          dirty: false,
+          minX: TILE_SIZE,
+          minY: TILE_SIZE,
+          maxX: 0,
+          maxY: 0
+        };
+        residentSlots.set(entry.key, resident);
+      } else if (resident.slot < 0 && entry.writable) {
+        resident.slot = usedTileSlots++;
+        commands.encoder().clearBuffer(root.unwrap(tileAtlasBuffer!), resident.slot * tileBytes, tileBytes);
       }
 
-      if (usePattern && entry.writable) {
+      if (usePattern && entry.writable && resident.patternSlot < 0) {
         const patternRegion = host.ensurePattern(commands, entry.tx, entry.ty);
         if (patternRegion) {
-          entry.patternSlot = nextPatternSlot++;
+          resident.patternSlot = usedPatternSlots++;
           commands.encoder().copyTextureToBuffer(
             { texture: root.unwrap(patternRegion.texture) },
-            { buffer: root.unwrap(patternAtlasBuffer), offset: entry.patternSlot * tileBytes, bytesPerRow: TILE_SIZE * 4 },
+            { buffer: root.unwrap(patternAtlasBuffer), offset: resident.patternSlot * tileBytes, bytesPerRow: TILE_SIZE * 4 },
             [TILE_SIZE, TILE_SIZE]
           );
         }
+      }
+
+      entry.slot = resident.slot;
+      entry.patternSlot = resident.patternSlot;
+      if (entry.writable) {
+        resident.dirty = true;
+        resident.minX = Math.min(resident.minX, entry.minX);
+        resident.minY = Math.min(resident.minY, entry.minY);
+        resident.maxX = Math.max(resident.maxX, entry.maxX);
+        resident.maxY = Math.max(resident.maxY, entry.maxY);
       }
     }
   }
 
   /** Copies modified atlas slots back to writable document tiles, respecting `directComputeCapacity()`. */
   async function storeTilesFromAtlas(
-    depositTiles: readonly TileEntry[],
+    depositTiles: readonly Pick<TileEntry, 'key' | 'slot' | 'minX' | 'minY' | 'maxX' | 'maxY'>[],
     commands: ReturnType<typeof commandBatch>
   ) {
     if (!depositTiles.length) {
@@ -1126,7 +1395,8 @@ export function createRetouchCompute<Layer extends PickupLayer>(root: TgpuRoot, 
   function ensureAtlasCapacity(neededTiles: number, neededPatterns: number) {
     let changed = !atlasGroup;
     if (neededTiles > tileAtlasCapacity) {
-      const next = Math.min(maxAtlasTiles, Math.max(4, nextPow2(neededTiles)));
+      // Allocate the full resident atlas on first use to avoid 4->8->16->32 resize evictions mid-stroke.
+      const next = maxAtlasTiles;
       tileAtlasBuffer?.destroy();
       tileAtlasBuffer = createAtlasBuffer(root, next);
       tileAtlasCapacity = next;
@@ -1134,7 +1404,7 @@ export function createRetouchCompute<Layer extends PickupLayer>(root: TgpuRoot, 
     }
 
     if (neededPatterns > patternAtlasCapacity) {
-      const next = Math.min(maxAtlasTiles, Math.max(4, nextPow2(neededPatterns)));
+      const next = maxAtlasTiles;
       patternAtlasBuffer.destroy();
       patternAtlasBuffer = createAtlasBuffer(root, next);
       patternAtlasCapacity = next;
@@ -1391,6 +1661,19 @@ export function createRetouchCompute<Layer extends PickupLayer>(root: TgpuRoot, 
   }
 }
 
+type ResidentAtlasSlot = {
+  key: string;
+  tx: number;
+  ty: number;
+  slot: number;
+  patternSlot: number;
+  dirty: boolean;
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+};
+
 type TileEntry = {
   key: string;
   tx: number;
@@ -1470,10 +1753,6 @@ function unionDabBox(
   }
 
   return { minX, minY, maxX, maxY };
-}
-
-function nextPow2(value: number) {
-  return 2 ** Math.ceil(Math.log2(Math.max(1, value)));
 }
 
 function hexColor(hex: string): [number, number, number] {
@@ -1834,11 +2113,18 @@ const mixerWellKernel = tgpu.computeFn({
   const oldReservoir = unpackF16Pixel(mixerStepLayout.$.reservoir[idx]!);
   const oldPickup = unpackF16Pixel(mixerStepLayout.$.pickup[idx]!);
   const dab = atlasLayout.$.dabs[indexLayout.$.index]!;
+  const controls = dab.toolA;
+  if (controls.x <= 0) {
+    // Dry non-uniform mixer: uptake is zero so canvas is never sampled and reservoir stays unchanged.
+    const retention = 1 - controls.w * controls.z;
+    mixerStepLayout.$.pickup[idx] = packF16Pixel(std.mul(oldPickup, retention));
+    return;
+  }
+
   const uv = d.vec2f((d.f32(gid.x) + 0.5) / wellSideF, (d.f32(gid.y) + 0.5) / wellSideF);
   const docX = dab.region.x + uv.x * dab.region.z;
   const docY = dab.region.y + uv.y * dab.region.w;
   const canvas = sampleTileAtlas(docX, docY, false);
-  const controls = dab.toolA;
   const nextPickup = mixerPickup(oldPickup, canvas, controls);
   const nextReservoir = mixerReservoir(oldReservoir, nextPickup, controls);
   mixerStepLayout.$.reservoir[idx] = packF16Pixel(nextReservoir);
@@ -1862,6 +2148,19 @@ const mixerDepositKernel = tgpu.computeFn({
     return;
   }
 
+  // Reject pixels outside the rotated tip quad before loading tileGrid or computing mip LOD.
+  const dx = d.f32(docPx) + 0.5 - dab.bounds.x;
+  const dy = d.f32(docPy) + 0.5 - dab.bounds.y;
+  const localX = dx * dab.transform.x + dy * dab.transform.y;
+  const localY = -dx * dab.transform.y + dy * dab.transform.x;
+  const halfX = std.max(0.00001, dab.bounds.z);
+  const halfY = std.max(0.00001, dab.bounds.w);
+  const cornerX = localX / halfX;
+  const cornerY = localY / halfY;
+  if (std.abs(cornerX) > 1 || std.abs(cornerY) > 1) {
+    return;
+  }
+
   const tx = d.i32(std.floor(d.f32(docPx) / 256));
   const ty = d.i32(std.floor(d.f32(docPy) / 256));
   const gx = tx - p.grid.x;
@@ -1875,10 +2174,12 @@ const mixerDepositKernel = tgpu.computeFn({
     return;
   }
 
-  const sample = computeTipSample(docPx, docPy, dab.bounds, dab.transform, texSize);
-  if (sample.inside <= 0) {
-    return;
-  }
+  const uv = d.vec2f(cornerX * dab.transform.z * 0.5 + 0.5, cornerY * dab.transform.w * 0.5 + 0.5);
+  const scaleX = texSize.x / (2 * halfX);
+  const scaleY = texSize.y / (2 * halfY);
+  const ddxSq = scaleX * scaleX * dab.transform.x * dab.transform.x + scaleY * scaleY * dab.transform.y * dab.transform.y;
+  const ddySq = scaleX * scaleX * dab.transform.y * dab.transform.y + scaleY * scaleY * dab.transform.x * dab.transform.x;
+  const lod = std.max(d.f32(0), 0.5 * std.log2(std.max(0.000001, std.max(ddxSq, ddySq))));
 
   const lx = docPx - tx * 256;
   const ly = docPy - ty * 256;
@@ -1890,7 +2191,11 @@ const mixerDepositKernel = tgpu.computeFn({
     patternSample = d.f32(word & d.u32(255)) / 255;
   }
 
-  const rawTip = std.textureSampleLevel(mixerStepLayout.$.tip, mixerStepLayout.$.sampler, sample.uv, sample.lod).r;
+  const rawTip = std.textureSampleLevel(mixerStepLayout.$.tip, mixerStepLayout.$.sampler, uv, lod).r;
+  if (rawTip <= 0) {
+    return;
+  }
+
   const evaluated = evaluateDeposit(rawTip, tx, ty, lx, ly, patternSample, dab.dynamics, dab.color);
   if (evaluated.alpha <= 0) {
     return;
@@ -1919,13 +2224,21 @@ const mixerDepositKernel = tgpu.computeFn({
   const i01 = d.u32(y1 * wellSide + x0);
   const i11 = d.u32(y1 * wellSide + x1);
 
-  const res = std.mix(
-    std.mix(unpackF16Pixel(mixerStepLayout.$.reservoir[i00]!), unpackF16Pixel(mixerStepLayout.$.reservoir[i10]!), fx),
-    std.mix(unpackF16Pixel(mixerStepLayout.$.reservoir[i01]!), unpackF16Pixel(mixerStepLayout.$.reservoir[i11]!), fx),
-    fy
-  );
+  const wet = dab.toolA.x;
+  const mix = dab.toolA.y;
+  const available = dab.toolB.x;
+  const needReservoir = wet <= 0 || (available > 0 && mix < 1);
+  let res = d.vec4f(0);
+  if (needReservoir) {
+    res = std.mix(
+      std.mix(unpackF16Pixel(mixerStepLayout.$.reservoir[i00]!), unpackF16Pixel(mixerStepLayout.$.reservoir[i10]!), fx),
+      std.mix(unpackF16Pixel(mixerStepLayout.$.reservoir[i01]!), unpackF16Pixel(mixerStepLayout.$.reservoir[i11]!), fx),
+      fy
+    );
+  }
+
   let pkp = d.vec4f(0);
-  if (dab.toolA.x > 0) {
+  if (wet > 0) {
     pkp = std.mix(
       std.mix(unpackF16Pixel(mixerStepLayout.$.pickup[i00]!), unpackF16Pixel(mixerStepLayout.$.pickup[i10]!), fx),
       std.mix(unpackF16Pixel(mixerStepLayout.$.pickup[i01]!), unpackF16Pixel(mixerStepLayout.$.pickup[i11]!), fx),
@@ -1933,7 +2246,7 @@ const mixerDepositKernel = tgpu.computeFn({
     );
   }
 
-  const picked = mixerPaint(res, pkp, dab.toolA.x, dab.toolA.y, dab.toolB.x);
+  const picked = mixerPaint(res, pkp, wet, mix, available);
   const atlasIdx = d.u32(cell.x) * d.u32(65536) + pixelOffset;
   const base = std.unpack4x8unorm(atlasLayout.$.tileAtlas[atlasIdx]!);
   let result = mixerComposite(base, picked, evaluated.alpha);
@@ -2013,6 +2326,19 @@ const smudgeDepositKernel = tgpu.computeFn({
     return;
   }
 
+  // Reject pixels outside the rotated tip quad before loading tileGrid or computing mip LOD.
+  const dx = d.f32(docPx) + 0.5 - dab.bounds.x;
+  const dy = d.f32(docPy) + 0.5 - dab.bounds.y;
+  const localX = dx * dab.transform.x + dy * dab.transform.y;
+  const localY = -dx * dab.transform.y + dy * dab.transform.x;
+  const halfX = std.max(0.00001, dab.bounds.z);
+  const halfY = std.max(0.00001, dab.bounds.w);
+  const cornerX = localX / halfX;
+  const cornerY = localY / halfY;
+  if (std.abs(cornerX) > 1 || std.abs(cornerY) > 1) {
+    return;
+  }
+
   const p = atlasLayout.$.params;
   const tx = d.i32(std.floor(d.f32(docPx) / 256));
   const ty = d.i32(std.floor(d.f32(docPy) / 256));
@@ -2028,10 +2354,12 @@ const smudgeDepositKernel = tgpu.computeFn({
   }
 
   const texSize = d.vec2f(std.textureDimensions(smudgeDepositLayout.$.tip));
-  const sample = computeTipSample(docPx, docPy, dab.bounds, dab.transform, texSize);
-  if (sample.inside <= 0) {
-    return;
-  }
+  const uv = d.vec2f(cornerX * dab.transform.z * 0.5 + 0.5, cornerY * dab.transform.w * 0.5 + 0.5);
+  const scaleX = texSize.x / (2 * halfX);
+  const scaleY = texSize.y / (2 * halfY);
+  const ddxSq = scaleX * scaleX * dab.transform.x * dab.transform.x + scaleY * scaleY * dab.transform.y * dab.transform.y;
+  const ddySq = scaleX * scaleX * dab.transform.y * dab.transform.y + scaleY * scaleY * dab.transform.x * dab.transform.x;
+  const lod = std.max(d.f32(0), 0.5 * std.log2(std.max(0.000001, std.max(ddxSq, ddySq))));
 
   const lx = docPx - tx * 256;
   const ly = docPy - ty * 256;
@@ -2043,7 +2371,11 @@ const smudgeDepositKernel = tgpu.computeFn({
     patternSample = d.f32(word & d.u32(255)) / 255;
   }
 
-  const rawTip = std.textureSampleLevel(smudgeDepositLayout.$.tip, smudgeDepositLayout.$.sampler, sample.uv, sample.lod).r;
+  const rawTip = std.textureSampleLevel(smudgeDepositLayout.$.tip, smudgeDepositLayout.$.sampler, uv, lod).r;
+  if (rawTip <= 0) {
+    return;
+  }
+
   const evaluated = evaluateDeposit(rawTip, tx, ty, lx, ly, patternSample, dab.dynamics, dab.color);
   if (evaluated.alpha <= 0) {
     return;

@@ -17,6 +17,8 @@ export function createAbrPresetSources(root: TgpuRoot, budget = abrBrushBudget) 
   let pattern: PatternSource | undefined;
   let sampled: TipSource | undefined;
   let secondary: TipSource | undefined;
+  let pendingSampled: PlannedTipSource | undefined;
+  let pendingSecondary: PlannedTipSource | undefined;
 
   return {
     patternPipeline,
@@ -24,20 +26,47 @@ export function createAbrPresetSources(root: TgpuRoot, budget = abrBrushBudget) 
     get pattern() {
       return pattern;
     },
-    /** Primary sampled-tip row planner for ordinary sampled Paintbrush strokes. */
+    /** Primary sampled-tip row planner, built lazily only for perspective tips or the unbatched reference. */
     get sampled() {
+      if (!sampled && pendingSampled) {
+        sampled = createTipSource(root, pendingSampled, false);
+        pendingSampled = undefined;
+      }
+
       return sampled;
     },
-    /** Secondary (dual) tip row planner. */
+    /** Secondary (dual) tip row planner, built lazily only for perspective tips or the unbatched reference. */
     get secondary() {
+      if (!secondary && pendingSecondary) {
+        secondary = createTipSource(root, pendingSecondary, true);
+        pendingSecondary = undefined;
+      }
+
       return secondary;
     },
+    /** Whether the current preset is eligible for sampled-tip row rasterization without eagerly building pyramids. */
+    get hasSampled() {
+      return !!(sampled || pendingSampled);
+    },
+    /** Whether the current preset has a secondary tip without eagerly building pyramids. */
+    get hasSecondary() {
+      return !!(secondary || pendingSecondary);
+    },
     /** Decides which sources to keep or build and checks every budget, including the textures
-     * that will be uploaded for required. Builds CPU pyramids only; throws without changing state.
+     * that will be uploaded for required. Validates budgets without allocating GPU storage.
      */
     plan: (value: AbrRasterSettings, required: readonly BrushResource[]) =>
-      planPresetSources({ pattern, sampled, secondary }, value, required, budget),
-    /** Destroys sources the plan does not keep, then allocates planned ones.
+      planPresetSources(
+        {
+          pattern,
+          sampled: sampled ?? pendingSampled,
+          secondary: secondary ?? pendingSecondary
+        },
+        value,
+        required,
+        budget
+      ),
+    /** Destroys sources the plan does not keep, then allocates pattern sources and defers tip pyramids until fallback.
      * On an allocation failure destroys every source and rethrows, leaving an empty state.
      */
     apply(plan: SourcePlan) {
@@ -49,11 +78,13 @@ export function createAbrPresetSources(root: TgpuRoot, budget = abrBrushBudget) 
       if (!plan.sampled.keep) {
         sampled?.gpu.destroy();
         sampled = undefined;
+        pendingSampled = undefined;
       }
 
       if (!plan.secondary.keep) {
         secondary?.gpu.destroy();
         secondary = undefined;
+        pendingSecondary = undefined;
       }
 
       try {
@@ -67,11 +98,11 @@ export function createAbrPresetSources(root: TgpuRoot, budget = abrBrushBudget) 
         }
 
         if (plan.sampled.create) {
-          sampled = createTipSource(root, plan.sampled.create, false);
+          pendingSampled = plan.sampled.create;
         }
 
         if (plan.secondary.create) {
-          secondary = createTipSource(root, plan.secondary.create, true);
+          pendingSecondary = plan.secondary.create;
         }
       } catch (error) {
         destroyAll();
@@ -94,6 +125,8 @@ export function createAbrPresetSources(root: TgpuRoot, budget = abrBrushBudget) 
     pattern = undefined;
     sampled = undefined;
     secondary = undefined;
+    pendingSampled = undefined;
+    pendingSecondary = undefined;
   }
 }
 
@@ -101,7 +134,7 @@ export function createAbrPresetSources(root: TgpuRoot, budget = abrBrushBudget) 
 export type SourcePlan = ReturnType<typeof planPresetSources>;
 
 function planPresetSources(
-  current: { pattern?: PatternSource; sampled?: TipSource; secondary?: TipSource },
+  current: { pattern?: PatternSource; sampled?: { id: string; bytes: number }; secondary?: { id: string; bytes: number } },
   value: AbrRasterSettings,
   required: readonly BrushResource[],
   budget: number
@@ -173,15 +206,39 @@ function patternSourceBytes(resource: BrushResource) {
   return bytes;
 }
 
+type PlannedTipSource = ReturnType<typeof planTipSource>;
+
 function planTipSource(resource: BrushResource) {
-  const levels = createTipPyramid({ width: resource.width, height: resource.height, data: resource.pixels });
-  return { id: resource.id, levels, bytes: levels.reduce((sum, level) => sum + level.width * level.height + 16, 0) };
+  return { id: resource.id, resource, bytes: tipPyramidBytes(resource.width, resource.height) };
 }
 
-function createTipSource(root: TgpuRoot, plan: ReturnType<typeof planTipSource>, secondary: boolean) {
+/** Exact byte count of `createTipPyramid` levels without allocating or downsampling pixels up front. */
+function tipPyramidBytes(width: number, height: number) {
+  let w = width;
+  let h = height;
+  let bytes = w * h + 16;
+  let extent = Math.max(w, h) * 65536;
+  while (extent > 0x10000) {
+    extent >>= 1;
+    w = Math.max(1, (w + 1) >> 1);
+    h = Math.max(1, (h + 1) >> 1);
+    bytes += w * h + 16;
+  }
+
+  return bytes;
+}
+
+function createTipSource(root: TgpuRoot, plan: PlannedTipSource, secondary: boolean) {
+  const levels = createTipPyramid({
+    width: plan.resource.width,
+    height: plan.resource.height,
+    data: plan.resource.pixels
+  });
   return {
-    ...plan,
-    gpu: createTipRasterGpu(root, plan.levels),
-    planner: createSampledTipTilePlanner(plan.levels, secondary)
+    id: plan.id,
+    levels,
+    bytes: levels.reduce((sum, level) => sum + level.width * level.height + 16, 0),
+    gpu: createTipRasterGpu(root, levels),
+    planner: createSampledTipTilePlanner(levels, secondary)
   };
 }

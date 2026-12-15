@@ -65,7 +65,7 @@ export function createAbrRetouch<Layer extends PickupLayer>(
   let retouchLinear = false;
   let sharedScratch = false;
   let color = '#000000';
-  let previousSmudge: { x: number; y: number; step?: number } | undefined;
+  const smudgeState: { previous?: { x: number; y: number; step?: number } } = {};
   let smudgeSecondary: Dab[] = [];
   let canvasFilter: ReturnType<typeof createCanvasFilter> | undefined;
   let mixerWells: ReturnType<typeof createMixerWells> | undefined;
@@ -84,7 +84,7 @@ export function createAbrRetouch<Layer extends PickupLayer>(
       retouchLinear = settings?.mixing === 'linear';
       sharedScratch = shared;
       color = foreground;
-      previousSmudge = undefined;
+      smudgeState.previous = undefined;
       smudgeSecondary = [];
       smudgePickup?.reset();
       compute?.resetStroke();
@@ -102,19 +102,26 @@ export function createAbrRetouch<Layer extends PickupLayer>(
     async paint(dabs: readonly Dab[]) {
       if (!smudge && !mixer && !filter) return;
       if (smudge?.strength === 0 || filter?.strength === 0) return;
-      if (useCompute && compute && !smudgeSecondary.length && dabs.every((dab) => !dab.abr?.secondary)) {
-        const state = { previous: previousSmudge };
-        const batchDabs = options.batchSmudgeDabs !== false;
-        const consumed = mixer
-          ? await compute.paintMixer(dabs, mixer, mixerWells!, state, batchDabs, options.onPaintProgress)
-          : await compute.paintSmudge(dabs, smudge!, color, state, batchDabs, options.onPaintProgress);
-        previousSmudge = state.previous;
-        if (consumed >= dabs.length) {
-          return;
-        }
+      if (useCompute && compute) {
+        if (!smudgeSecondary.length && dabs.every((dab) => !dab.abr?.secondary)) {
+          const batchDabs = options.batchSmudgeDabs !== false;
+          const consumed = mixer
+            ? await compute.paintMixer(dabs, mixer, mixerWells!, smudgeState, batchDabs, options.onPaintProgress)
+            : await compute.paintSmudge(dabs, smudge!, color, smudgeState, batchDabs, options.onPaintProgress);
+          if (consumed >= dabs.length) {
+            return;
+          }
 
-        useCompute = false;
-        dabs = dabs.slice(consumed);
+          useCompute = false;
+          dabs = dabs.slice(consumed);
+        } else {
+          await compute.flushDirtyTiles(true);
+          if (mixer) {
+            compute.syncWellsToTextures(mixerWells!);
+          }
+
+          useCompute = false;
+        }
       }
 
       smudgeSecondary.push(...dabs.filter((dab) => dab.abr?.secondary));
@@ -133,9 +140,9 @@ export function createAbrRetouch<Layer extends PickupLayer>(
             if (options.onPaintProgress) await options.onPaintProgress();
             continue;
           }
-          const first = !previousSmudge;
-          const previous = previousSmudge ?? { x: dab.x, y: dab.y, step: undefined };
-          previousSmudge = { x: dab.x, y: dab.y, step: dab.abr?.spacingStep };
+          const first = !smudgeState.previous;
+          const previous = smudgeState.previous ?? { x: dab.x, y: dab.y, step: undefined };
+          smudgeState.previous = { x: dab.x, y: dab.y, step: dab.abr?.spacingStep };
           const radius = Math.max(1, dab.radius);
           const center = dab;
           const region = { x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2 };
@@ -239,6 +246,12 @@ export function createAbrRetouch<Layer extends PickupLayer>(
       }
       if (shared && options.onPaintProgress) await options.onPaintProgress();
     },
+    /** Flushes any dirty compute-atlas tiles back to writable document textures before presentation or commit. */
+    async flush(evict = false) {
+      if (useCompute && compute) {
+        await compute.flushDirtyTiles(evict);
+      }
+    },
     /** Commits reservoir consumption only after the host successfully commits its stroke.
      * Always releases the gesture's settings and borrowed host layers, even if the reservoir update throws.
      */
@@ -316,7 +329,7 @@ export function createAbrRetouch<Layer extends PickupLayer>(
     smudgePickup?.reset();
     compute?.resetStroke();
     useCompute = false;
-    previousSmudge = undefined;
+    smudgeState.previous = undefined;
     smudgeSecondary = [];
     smudge = undefined;
     filter = undefined;

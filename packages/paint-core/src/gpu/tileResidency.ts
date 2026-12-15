@@ -347,13 +347,25 @@ export function createTileResidency(
     count = evictionSize,
     reuse?: ReadonlySet<string>
   ) {
-    // Submit every command referencing victims before readback or recycling their resources.
-    batch?.flush();
     // Amortize readback synchronization over a small LRU batch as the stroke grows.
     const victims = evictionVictims(cache, count, pinned, reuse);
     // A tile loaded only for pickup still matches its saved snapshot. Reading it
     // back again makes large smudge footprints thrash the CPU/GPU boundary.
     const active = victims.filter(([id, tile]) => stroke.tiles.has(id) && tile.strokeDirty);
+    if (active.length && stroke.current?.solver.flushTile) {
+      const flushCommands = batch ?? commandBatch(device);
+      for (const [id, tile] of active) {
+        const key = id.slice(stroke.current.layer.id.length + 1);
+        stroke.current.solver.flushTile(tile, key, flushCommands);
+      }
+
+      if (!batch) {
+        flushCommands.flush();
+      }
+    }
+
+    // Submit every command referencing victims before readback or recycling their resources.
+    batch?.flush();
     if (active.length) {
       const solver = stroke.current!.solver;
       const snapshots = active.map(([id]) => ({ id, snapshot: stroke.tiles.get(id)! }));

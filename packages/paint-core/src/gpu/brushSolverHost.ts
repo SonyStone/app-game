@@ -35,6 +35,8 @@ export function createBrushSolverHost(deps: {
     acquireDepositTiles: (layer, destinations, commands, upcoming) => residency.ensureDeposit(layer, destinations, commands, upcoming),
     touch: raster.touch,
     changed: raster.changed,
+    restoreClip: (encoder, tile, base, key, bounds) => deps.clip.restore(encoder, tile, base, key, bounds),
+    residentTile: (layer, key) => residency.get(tileId(layer.id, key)),
     allowsTile: deps.allowsTile,
     directDepositCapacity() {
       if (!residency.sharedScratch || deps.paintBounds || deps.clip.active() || residency.residentLimit < 8) {
