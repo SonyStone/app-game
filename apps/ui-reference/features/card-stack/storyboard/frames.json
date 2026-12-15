@@ -1,0 +1,117 @@
+{
+  "frames": [
+    {
+      "caption": "Five folders, back to front; each tab peeks out above the folder in front of it. 05 is open.",
+      "image": "01.png",
+      "atMs": 0
+    },
+    {
+      "caption": "A press on the dark tab 02: the three folders in front of it start to fall, front one first.",
+      "image": "02.png",
+      "atMs": 1238,
+      "after": {
+        "action": "click tab #2",
+        "ms": 252
+      }
+    },
+    {
+      "caption": "They accelerate; 02 and 01 slide down to their new rows, uncovering 02’s sheet.",
+      "image": "03.png",
+      "atMs": 1390,
+      "after": {
+        "action": "click tab #2",
+        "ms": 404
+      }
+    },
+    {
+      "caption": "05 is gone; 04 and 03 follow it out of the bottom, and 02 is almost in its row.",
+      "image": "04.png",
+      "atMs": 1541,
+      "after": {
+        "action": "click tab #2",
+        "ms": 555
+      }
+    },
+    {
+      "caption": "All three are off screen: only now do they move to the back, hidden until each starts to rise behind 01.",
+      "image": "05.png",
+      "atMs": 1842,
+      "after": {
+        "action": "click tab #2",
+        "ms": 856
+      }
+    },
+    {
+      "caption": "They rise in the order they left, each a little later and slower than the one before.",
+      "image": "06.png",
+      "atMs": 1993,
+      "after": {
+        "action": "click tab #2",
+        "ms": 1007
+      }
+    },
+    {
+      "caption": "The ease-out curve brakes them into their rows at the back.",
+      "image": "07.png",
+      "atMs": 2144,
+      "after": {
+        "action": "click tab #2",
+        "ms": 1158
+      }
+    },
+    {
+      "caption": "02 is open; the three rose again behind it, in the same order.",
+      "image": "08.png",
+      "atMs": 2495,
+      "after": {
+        "action": "click tab #2",
+        "ms": 1509
+      }
+    },
+    {
+      "caption": "Dragging a tab up gathers the deck as the finger goes: the rows close up and the tabs spread sideways.",
+      "image": "09.png",
+      "atMs": 3405,
+      "after": {
+        "action": "press on tab #2",
+        "ms": 501
+      }
+    },
+    {
+      "caption": "Gathered: one row of tabs, as in a browser; 02 stays open.",
+      "image": "10.png",
+      "atMs": 4688,
+      "after": {
+        "action": "release over tab #2",
+        "ms": 801
+      }
+    },
+    {
+      "caption": "Pulling a tab down unfolds the deck again and spreads it while the finger holds.",
+      "image": "11.png",
+      "atMs": 6478,
+      "after": {
+        "action": "press on tab #2",
+        "ms": 1403
+      }
+    },
+    {
+      "caption": "On release the folders chase their rows back at a capped speed.",
+      "image": "12.png",
+      "atMs": 6561,
+      "after": {
+        "action": "release over tab #2",
+        "ms": 82
+      }
+    },
+    {
+      "caption": "Dragging a tab sideways sorts the tabs; the neighbours make room and every folder keeps its depth.",
+      "image": "13.png",
+      "atMs": 10493,
+      "after": {
+        "action": "drag to tab #5",
+        "ms": 1002
+      }
+    }
+  ]
+}

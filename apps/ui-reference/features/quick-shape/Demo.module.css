@@ -1,0 +1,80 @@
+.root {
+  width: 100%;
+  height: 100%;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: #f4f4f4;
+  color: #666;
+  font: 12px system-ui;
+}
+.root header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  border-bottom: 1px solid #ddd;
+}
+.root button {
+  margin-left: auto;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  background: #fafafa;
+  color: #555;
+  padding: 3px 8px;
+  cursor: pointer;
+}
+.root canvas {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  touch-action: none;
+}
+.pad:focus-visible {
+  outline: 2px solid #888;
+  outline-offset: -3px;
+}
+.hint {
+  position: absolute;
+  top: 52px;
+  left: 0;
+  right: 0;
+  text-align: center;
+  pointer-events: none;
+  font-size: 11px;
+}
+.root footer {
+  text-align: center;
+  font-size: 11px;
+  line-height: 16px;
+  pointer-events: none;
+}
+@container (max-height: 360px) {
+  .root {
+  }
+  .root header {
+    font-size: 11px;
+    padding: 0 8px;
+  }
+  .hint {
+    top: 37px;
+    font-size: 10px;
+  }
+  .root footer {
+    font-size: 10px;
+    line-height: 14px;
+  }
+}
+
+.paint {
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.pad {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  touch-action: none;
+}

@@ -1500,6 +1500,82 @@ importers:
         specifier: 'catalog:'
         version: 6.1.1(typescript@6.0.3)(vite@8.0.13(@types/node@25.8.0)(esbuild@0.28.0)(jiti@2.7.0)(sass@1.99.0)(terser@5.51.2)(tsx@4.22.4))
 
+  apps/ui-reference:
+    dependencies:
+      '@app-game/app-router':
+        specifier: workspace:*
+        version: link:../../packages/app-router
+      '@app-game/card-stack':
+        specifier: workspace:*
+        version: link:../../packages/card-stack
+      '@app-game/navigation-puck':
+        specifier: workspace:*
+        version: link:../../packages/navigation-puck
+      '@app-game/pressure-calibration':
+        specifier: workspace:*
+        version: link:../../packages/pressure-calibration
+      '@app-game/solid-gpu':
+        specifier: workspace:*
+        version: link:../../packages/solid-gpu
+      '@app-game/solid-view-cube':
+        specifier: workspace:*
+        version: link:../../packages/solid-view-cube
+      '@app-game/solid-virtual':
+        specifier: workspace:*
+        version: link:../../packages/solid-virtual
+      '@solid-primitives/event-listener':
+        specifier: 'catalog:'
+        version: 3.0.0(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)
+      '@solid-primitives/intersection-observer':
+        specifier: 'catalog:'
+        version: 3.0.0(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)
+      '@solid-primitives/resize-observer':
+        specifier: 'catalog:'
+        version: 4.1.0(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)
+      '@solidjs/router':
+        specifier: 'catalog:'
+        version: 2.0.1(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)
+      '@solidjs/web':
+        specifier: 'catalog:'
+        version: 2.0.5(solid-js@2.0.5)
+      neverthrow:
+        specifier: 'catalog:'
+        version: 8.2.0
+      solid-dnd:
+        specifier: workspace:*
+        version: link:../../packages/solid-dnd
+      solid-dock:
+        specifier: workspace:*
+        version: link:../../packages/solid-dock
+      solid-js:
+        specifier: 'catalog:'
+        version: 2.0.5
+      solid-nest:
+        specifier: workspace:*
+        version: link:../../packages/solid-nest
+      typegpu:
+        specifier: ^0.11.4
+        version: 0.11.4
+    devDependencies:
+      '@app-game/vite-plugin-markdown':
+        specifier: workspace:*
+        version: link:../../packages/vite-plugin-markdown
+      '@playwright/test':
+        specifier: 'catalog:'
+        version: 1.60.0
+      '@webgpu/types':
+        specifier: ^0.1.70
+        version: 0.1.70
+      jsdom:
+        specifier: 'catalog:'
+        version: 29.1.1
+      vite-plugin-solid:
+        specifier: 'catalog:'
+        version: '@solidjs/vite-plugin@3.0.1(@babel/core@7.29.0)(@solidjs/web@2.0.5(solid-js@2.0.5))(@testing-library/jest-dom@6.9.1)(solid-js@2.0.5)(vite@8.0.13(@types/node@25.8.0)(esbuild@0.28.0)(jiti@2.7.0)(sass@1.99.0)(terser@5.51.2)(tsx@4.22.4))'
+      vitest:
+        specifier: 'catalog:'
+        version: 4.1.6(@types/node@25.8.0)(@vitest/ui@4.1.6)(happy-dom@20.9.0)(jsdom@29.1.1)(vite@8.0.13(@types/node@25.8.0)(esbuild@0.28.0)(jiti@2.7.0)(sass@1.99.0)(terser@5.51.2)(tsx@4.22.4))
+
   apps/web:
     dependencies:
       '@app-game/abr-brush':
@@ -1610,6 +1686,9 @@ importers:
       '@app-game/ui-components-examples':
         specifier: workspace:*
         version: link:../../packages/ui-components-examples
+      '@app-game/ui-reference':
+        specifier: workspace:*
+        version: link:../ui-reference
       '@app-game/wasm-rust-pages':
         specifier: workspace:*
         version: link:../../packages/wasm-rust-pages

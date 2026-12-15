@@ -1,0 +1,106 @@
+.root {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #f7f7f7;
+  color: #444;
+  font: 12px system-ui;
+}
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 16px;
+  font-weight: 600;
+}
+.header button {
+  background: #eee;
+  color: #444;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  padding: 4px 8px;
+  font: inherit;
+}
+.hint {
+  padding: 0 16px 10px;
+  font-size: 11px;
+  color: #666;
+}
+.viewport {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border-block: 1px solid #ccc;
+  position: relative;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+}
+.content {
+  position: relative;
+  min-height: 100%;
+  padding-left: 32px;
+}
+.gutter {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 32px;
+  background: #eee;
+  border-right: 1px dashed #ccc;
+}
+.row {
+  width: 100%;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  background: #fafafa;
+  color: #555;
+  border: 0;
+  border-bottom: 1px solid #e2e2e2;
+  text-align: left;
+  font: inherit;
+}
+.row[aria-pressed='true'] {
+  background: #d7d7d7;
+  color: #222;
+  box-shadow: inset 3px 0 #777;
+}
+.row:focus-visible,
+.viewport:focus-visible {
+  outline: 2px solid #555;
+  outline-offset: -2px;
+}
+.icon {
+  width: 14px;
+  height: 14px;
+  border: 1px solid #999;
+  background: #e5e5e5;
+}
+.marquee {
+  position: absolute;
+  pointer-events: none;
+  border: 1px solid #555;
+  background: #5552;
+  box-sizing: border-box;
+}
+.footer {
+  padding: 10px 16px;
+  font-size: 11px;
+}
+@container (max-height: 360px) {
+  .header {
+    padding: 6px 10px;
+  }
+  .hint {
+    padding: 0 10px 6px;
+    font-size: 9px;
+  }
+  .footer {
+    padding: 6px 10px;
+    font-size: 9px;
+  }
+}

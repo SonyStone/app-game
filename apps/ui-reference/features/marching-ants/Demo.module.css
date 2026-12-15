@@ -1,0 +1,35 @@
+.root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #d7d3cb;
+}
+.picture {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse at 75% 24%, #e8ded0 0%, #e8ded000 50%),
+    linear-gradient(135deg, #dfdcd5 0% 40%, #696c68 40% 67%, #b6b5ac 67%);
+}
+.canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+  touch-action: none;
+}
+.canvas:focus-visible {
+  outline: 2px solid #315e7a;
+  outline-offset: -3px;
+}
+.root p {
+  position: absolute;
+  bottom: 0;
+  margin: 0;
+  padding: 8px;
+  background: #eee;
+  font: 11px system-ui;
+  pointer-events: none;
+}

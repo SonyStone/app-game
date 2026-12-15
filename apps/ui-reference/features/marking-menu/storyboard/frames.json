@@ -1,0 +1,54 @@
+{
+  "frames": [
+    {
+      "caption": "Hold anywhere to reveal commands around the press.",
+      "image": "01.png",
+      "atMs": 0
+    },
+    {
+      "caption": "The ring opens. The center and its 8 px buffer select nothing.",
+      "image": "02.png",
+      "atMs": 1144,
+      "after": {
+        "action": "press on the point (0.50, 0.50) of the stage",
+        "ms": 500
+      }
+    },
+    {
+      "caption": "Release in the center leaves the commands open for a tap.",
+      "image": "03.png",
+      "atMs": 1346,
+      "after": {
+        "action": "release over the point (0.50, 0.50) of the stage",
+        "ms": 201
+      }
+    },
+    {
+      "caption": "Tap Brush to run it and close the ring.",
+      "image": "04.png",
+      "atMs": 2170,
+      "after": {
+        "action": "click item",
+        "ms": 301
+      }
+    },
+    {
+      "caption": "Flick east. Erase stays highlighted even beyond its button.",
+      "image": "05.png",
+      "atMs": 3264,
+      "after": {
+        "action": "press on the point (0.50, 0.50) of the stage",
+        "ms": 684
+      }
+    },
+    {
+      "caption": "Release runs Erase. The same directions work without aiming at a button.",
+      "image": "06.png",
+      "atMs": 3567,
+      "after": {
+        "action": "release over the point (0.96, 0.50) of the stage",
+        "ms": 302
+      }
+    }
+  ]
+}

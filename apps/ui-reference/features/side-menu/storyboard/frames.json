@@ -1,0 +1,54 @@
+{
+  "frames": [
+    {
+      "caption": "Closed: the page fills the screen; a plus button waits in the corner.",
+      "image": "01.png",
+      "atMs": 0
+    },
+    {
+      "caption": "The page starts to shrink and draw back; the plus starts turning into a cross.",
+      "image": "02.png",
+      "atMs": 1004,
+      "after": {
+        "action": "click trigger",
+        "ms": 81
+      }
+    },
+    {
+      "caption": "Half way: the card has its margins; the menu is uncovered.",
+      "image": "03.png",
+      "atMs": 1125,
+      "after": {
+        "action": "click trigger",
+        "ms": 202
+      }
+    },
+    {
+      "caption": "Entries rise one after another.",
+      "image": "04.png",
+      "atMs": 1276,
+      "after": {
+        "action": "click trigger",
+        "ms": 353
+      }
+    },
+    {
+      "caption": "Open. The plus became a close button.",
+      "image": "05.png",
+      "atMs": 1778,
+      "after": {
+        "action": "click trigger",
+        "ms": 855
+      }
+    },
+    {
+      "caption": "A press on the card, Escape or the close button brings the page back.",
+      "image": "06.png",
+      "atMs": 4463,
+      "after": {
+        "action": "click back",
+        "ms": 700
+      }
+    }
+  ]
+}

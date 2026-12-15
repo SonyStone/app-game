@@ -1,0 +1,54 @@
+{
+  "frames": [
+    {
+      "caption": "Hidden: the blue token is outside both warm-coloured watchers’ view cones.",
+      "image": "01.png",
+      "atMs": 0
+    },
+    {
+      "caption": "Inside the first cone: its eye gains opacity and the strongest-suspicion bar rises.",
+      "image": "02.png",
+      "atMs": 1989,
+      "after": {
+        "action": "press on player",
+        "ms": 1115
+      }
+    },
+    {
+      "caption": "Spotted: the eye turns red and the viewport rim fades in over 150 ms.",
+      "image": "03.png",
+      "atMs": 3291,
+      "after": {
+        "action": "release over scene",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "Camera panned: the eye remains positioned above its watcher in screen pixels.",
+      "image": "04.png",
+      "atMs": 4240,
+      "after": {
+        "action": "click camera",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "Outside both cones: detection stops, the rim clears and suspicion decays.",
+      "image": "05.png",
+      "atMs": 5419,
+      "after": {
+        "action": "touch drag to scene",
+        "ms": 251
+      }
+    },
+    {
+      "caption": "Hidden again: the bar empties and watcher eyes disappear.",
+      "image": "06.png",
+      "atMs": 7321,
+      "after": {
+        "action": "touch drag to scene",
+        "ms": 2153
+      }
+    }
+  ]
+}

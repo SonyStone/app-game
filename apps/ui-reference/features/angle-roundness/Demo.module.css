@@ -1,0 +1,140 @@
+.root {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  color: #626262;
+  font: 12px system-ui;
+}
+.panel {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+}
+.control {
+  position: relative;
+  width: 160px;
+  height: 160px;
+  min-width: 160px;
+  min-height: 160px;
+  touch-action: none;
+  user-select: none;
+}
+.control svg {
+  width: 160px;
+  height: 160px;
+  fill: none;
+  stroke: #777;
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+.control .guide {
+  stroke: #ccc;
+  stroke-dasharray: 3 4;
+  stroke-width: 1;
+}
+.handle {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  transform: translate(-50%, -50%);
+  border: 0;
+  background: transparent;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  cursor: grab;
+  touch-action: none;
+  border-radius: 50%;
+}
+.handle i {
+  width: 7px;
+  height: 7px;
+  background: #777;
+  border: 1px solid #555;
+  border-radius: 50%;
+  pointer-events: none;
+}
+.arrow i {
+  width: 8px;
+  height: 8px;
+  border-radius: 1px;
+}
+.handle:hover {
+  background: #8882;
+}
+.handle:focus-visible {
+  outline: 2px solid #555;
+  outline-offset: 1px;
+}
+.handle:active {
+  cursor: grabbing;
+}
+.values {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 104px;
+}
+.values span {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.values output {
+  font-variant-numeric: tabular-nums;
+  color: #333;
+}
+.preview {
+  display: grid;
+  place-items: center;
+  height: 72px;
+  border: 1px solid #ddd;
+  background: #f4f4f4;
+}
+.hint {
+  margin: 0;
+  text-align: center;
+  line-height: 1.6;
+  font-size: 11px;
+}
+@container (max-width: 330px) {
+  .panel {
+    gap: 2px;
+  }
+  .values {
+    width: 70px;
+    font-size: 10px;
+    gap: 7px;
+  }
+  .values span {
+    flex-direction: column;
+    gap: 0;
+  }
+  .preview {
+    height: 50px;
+  }
+}
+@container (max-height: 280px) {
+  .root {
+    gap: 4px;
+  }
+  .hint {
+    font-size: 10px;
+  }
+}
+
+.paint {
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.preview {
+  height: 180px;
+  width: 100%;
+}

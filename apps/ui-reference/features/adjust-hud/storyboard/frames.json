@@ -1,0 +1,54 @@
+{
+  "frames": [
+    {
+      "caption": "Hover shows the current brush outline.",
+      "image": "01.png",
+      "atMs": 693
+    },
+    {
+      "caption": "Ctrl+Alt contact fixes the anchor at 32 px and 65%.",
+      "image": "02.png",
+      "atMs": 694,
+      "after": {
+        "action": "press on canvas",
+        "ms": 1
+      }
+    },
+    {
+      "caption": "Dragging right grows size exponentially; the HUD stays at the anchor.",
+      "image": "03.png",
+      "atMs": 1354,
+      "after": {
+        "action": "press on canvas",
+        "ms": 661
+      }
+    },
+    {
+      "caption": "Moving up increases opacity while the larger size is retained.",
+      "image": "04.png",
+      "atMs": 2018,
+      "after": {
+        "action": "press on canvas",
+        "ms": 1325
+      }
+    },
+    {
+      "caption": "Returning to the anchor restores 32 px and 65%, even after clamping.",
+      "image": "05.png",
+      "atMs": 2831,
+      "after": {
+        "action": "press on canvas",
+        "ms": 2138
+      }
+    },
+    {
+      "caption": "Release hides the HUD. Sliders remain available without modifier keys.",
+      "image": "06.png",
+      "atMs": 3082,
+      "after": {
+        "action": "release over canvas",
+        "ms": 251
+      }
+    }
+  ]
+}

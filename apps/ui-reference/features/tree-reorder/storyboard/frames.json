@@ -1,0 +1,36 @@
+{
+  "frames": [
+    {
+      "caption": "Artwork (A) is expanded; Archive (R) is collapsed.",
+      "image": "01.png",
+      "atMs": 251
+    },
+    {
+      "caption": "A line above Artwork (A) means insert Paper (P) as a sibling.",
+      "image": "02.png",
+      "atMs": 1619,
+      "after": {
+        "action": "press on row-paper",
+        "ms": 718
+      }
+    },
+    {
+      "caption": "The outline around Archive (R) means put Paper (P) inside the collapsed group.",
+      "image": "03.png",
+      "atMs": 3053,
+      "after": {
+        "action": "press on row-paper",
+        "ms": 684
+      }
+    },
+    {
+      "caption": "Expanding Archive reveals Paper in its new parent.",
+      "image": "04.png",
+      "atMs": 4572,
+      "after": {
+        "action": "click disclosure #2",
+        "ms": 251
+      }
+    }
+  ]
+}

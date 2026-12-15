@@ -1,0 +1,153 @@
+.root {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 24px;
+  color: #414141;
+  font:
+    12px system-ui,
+    sans-serif;
+}
+.player {
+  width: min(100%, 480px);
+  min-width: 0;
+}
+.video {
+  position: relative;
+  height: clamp(110px, 45cqh, 300px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background: #dedede;
+  border: 1px solid #bbb;
+  border-radius: 5px;
+}
+.video strong {
+  font: 500 clamp(18px, 4cqw, 32px) monospace;
+}
+.video > span {
+  font-size: 11px;
+}
+.controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 14px;
+}
+.controls button {
+  min-width: 60px;
+  min-height: 32px;
+  border: 1px solid #aaa;
+  border-radius: 4px;
+  background: #eee;
+  color: inherit;
+  cursor: pointer;
+}
+.track {
+  position: relative;
+  height: 44px;
+  margin: 8px 14px 0;
+  touch-action: none;
+  cursor: ew-resize;
+}
+.track:focus-visible,
+.controls button:focus-visible {
+  outline: 2px solid #555;
+  outline-offset: 3px;
+}
+.rail,
+.buffer {
+  position: absolute;
+  top: 18px;
+  height: 8px;
+  border-radius: 2px;
+}
+.rail {
+  inset-inline: 0;
+  background: #e2e2e2;
+  border: 1px solid #bbb;
+}
+.buffer {
+  background: #aaa;
+  pointer-events: none;
+}
+.playhead {
+  position: absolute;
+  width: 28px;
+  height: 44px;
+  top: 0;
+  transform: translateX(-50%);
+  transition: none;
+}
+.playhead i {
+  display: block;
+  width: 2px;
+  height: 32px;
+  margin: 5px auto;
+  background: #333;
+}
+.playhead::after {
+  content: '';
+  position: absolute;
+  left: 8px;
+  top: 5px;
+  width: 12px;
+  height: 9px;
+  background: #444;
+  clip-path: polygon(0 0, 100% 0, 100% 45%, 50% 100%, 0 45%);
+}
+.ruler {
+  display: flex;
+  justify-content: space-between;
+  margin: -2px 14px 0;
+  font: 10px monospace;
+  color: #777;
+}
+.player p {
+  text-align: center;
+  line-height: 1.6;
+  color: #777;
+  margin: 12px 0 0;
+}
+@container (max-height: 360px) {
+  .root {
+    padding: 12px;
+  }
+  .video {
+    position: relative;
+    gap: 5px;
+    height: 140px;
+  }
+  .video strong {
+    font-size: 18px;
+  }
+  .controls {
+    margin-top: 8px;
+  }
+  .track {
+    margin-top: 1px;
+  }
+  .player p {
+    margin-top: 6px;
+    font-size: 10px;
+  }
+}
+
+.subject {
+  position: absolute;
+  top: 50%;
+  width: 36px;
+  height: 36px;
+  border: 2px solid #777;
+  border-radius: 7px;
+  background: #aaa;
+}
+.video strong,
+.video > span {
+  position: relative;
+  z-index: 1;
+  background: #dededeee;
+}

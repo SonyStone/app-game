@@ -1,0 +1,54 @@
+{
+  "frames": [
+    {
+      "caption": "The editor exposes commands through a launcher button.",
+      "image": "01.png",
+      "atMs": 0
+    },
+    {
+      "caption": "Opening shows every command, with the first selected.",
+      "image": "02.png",
+      "atMs": 1123,
+      "after": {
+        "action": "click trigger",
+        "ms": 183
+      }
+    },
+    {
+      "caption": "The query lay ranks layer commands and highlights the matched letters.",
+      "image": "03.png",
+      "atMs": 1999,
+      "after": {
+        "action": "type “lay”",
+        "ms": 153
+      }
+    },
+    {
+      "caption": "Arrow Down chooses the next matching action.",
+      "image": "04.png",
+      "atMs": 2473,
+      "after": {
+        "action": "press ArrowDown",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "Enter runs the selected action, closes the palette.",
+      "image": "05.png",
+      "atMs": 2739,
+      "after": {
+        "action": "press Enter",
+        "ms": 183
+      }
+    },
+    {
+      "caption": "Escape dismisses a fresh palette without running another command.",
+      "image": "06.png",
+      "atMs": 3717,
+      "after": {
+        "action": "press Escape",
+        "ms": 0
+      }
+    }
+  ]
+}

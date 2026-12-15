@@ -1,0 +1,52 @@
+.root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 220px;
+  overflow: hidden;
+  background: #ededed;
+  color: #555;
+  font:
+    12px system-ui,
+    sans-serif;
+}
+.scene,
+.canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.cube {
+  position: absolute;
+  top: 12px;
+  right: 18px;
+}
+.cube button:focus-visible {
+  outline: 2px solid #333;
+  outline-offset: 2px;
+}
+.footer {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px;
+  background: #ededede6;
+  border-top: 1px solid #d3d3d3;
+  font-size: 11px;
+}
+.footer > :first-child {
+  text-transform: capitalize;
+}
+@container (max-height: 360px) {
+  .cube {
+    top: 4px;
+    right: 6px;
+  }
+  .footer {
+    padding: 7px;
+    font-size: 9px;
+  }
+}

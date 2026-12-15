@@ -1,0 +1,43 @@
+{
+  "frames": [
+    {
+      "caption": "Cold: the first hint is still waiting for its 400 ms dwell.",
+      "image": "01.png",
+      "atMs": 680
+    },
+    {
+      "caption": "The first hint opens and warms the whole toolbar.",
+      "image": "02.png",
+      "atMs": 1103
+    },
+    {
+      "caption": "Slide to Eraser: the warm hint opens immediately.",
+      "image": "03.png",
+      "atMs": 1247
+    },
+    {
+      "caption": "Select shares the same warm group.",
+      "image": "04.png",
+      "atMs": 1390
+    },
+    {
+      "caption": "After 300 ms away, Layers has to wait again.",
+      "image": "05.png",
+      "atMs": 2036
+    },
+    {
+      "caption": "The cold delay completes and Layers appears.",
+      "image": "06.png",
+      "atMs": 2458
+    },
+    {
+      "caption": "Press: the hint hides even if a pen never reports leaving.",
+      "image": "07.png",
+      "atMs": 2458,
+      "after": {
+        "action": "press on layers",
+        "ms": 0
+      }
+    }
+  ]
+}

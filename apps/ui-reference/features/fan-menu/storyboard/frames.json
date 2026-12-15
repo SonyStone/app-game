@@ -1,0 +1,54 @@
+{
+  "frames": [
+    {
+      "caption": "A floating disc rests halfway down the left edge.",
+      "image": "01.png",
+      "atMs": 0
+    },
+    {
+      "caption": "Tap: four commands fan into the open half of the surface.",
+      "image": "02.png",
+      "atMs": 1351,
+      "after": {
+        "action": "click pebble",
+        "ms": 243
+      }
+    },
+    {
+      "caption": "Drag before the hold threshold to carry the disc into a corner.",
+      "image": "03.png",
+      "atMs": 2962,
+      "after": {
+        "action": "drag to surface",
+        "ms": 1
+      }
+    },
+    {
+      "caption": "The corner narrows the visible arc; the ring grows to fit all four commands.",
+      "image": "04.png",
+      "atMs": 3704,
+      "after": {
+        "action": "click pebble",
+        "ms": 241
+      }
+    },
+    {
+      "caption": "Hold still: the next slide adjusts a value instead of moving the disc.",
+      "image": "05.png",
+      "atMs": 5042,
+      "after": {
+        "action": "press on pebble",
+        "ms": 453
+      }
+    },
+    {
+      "caption": "Slide horizontally: opacity changes, with the disc staying in its corner.",
+      "image": "06.png",
+      "atMs": 5647,
+      "after": {
+        "action": "press on pebble",
+        "ms": 1058
+      }
+    }
+  ]
+}

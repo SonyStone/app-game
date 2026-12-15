@@ -1,0 +1,80 @@
+.root {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #e3e3e3;
+  color: #444;
+  font: 12px system-ui;
+  overflow: hidden;
+}
+.root header {
+  padding: 8px 12px;
+  display: flex;
+  justify-content: flex-end;
+}
+.root button {
+  background: #eee;
+  color: inherit;
+  border: 1px solid #aaa;
+  border-radius: 3px;
+  padding: 3px 8px;
+}
+.scene {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background:
+    radial-gradient(ellipse at 75% 24%, #e8ded0 0%, #e8ded000 50%),
+    linear-gradient(135deg, #dfdcd5 0% 40%, #696c68 40% 67%, #b6b5ac 67%);
+}
+.canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+  touch-action: none;
+}
+.canvas:focus-visible {
+  outline: 2px solid #555;
+  outline-offset: -3px;
+}
+.draft,
+.rubber,
+.closing,
+.completed {
+  stroke: #254e66;
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+  fill: none;
+}
+.previewFill {
+  fill: #537fa840;
+  stroke: none;
+  pointer-events: none;
+}
+.completed {
+  fill: #548bb54d;
+}
+.closing {
+  stroke-dasharray: 5px 3px;
+}
+.corner {
+  vector-effect: non-scaling-stroke;
+  fill: #f6f4ef;
+  stroke: #254e66;
+  stroke-width: 1.5px;
+}
+.root footer {
+  min-height: 44px;
+  padding: 7px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  border-top: 1px solid #bbb;
+}
+.root footer span {
+  font-size: 10px;
+  color: #666;
+}

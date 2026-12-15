@@ -1,0 +1,54 @@
+{
+  "frames": [
+    {
+      "caption": "A shared canvas accepts navigation and touch shortcuts.",
+      "image": "01.png",
+      "atMs": 0
+    },
+    {
+      "caption": "Two fingers undo once; the starting view is restored.",
+      "image": "02.png",
+      "atMs": 95,
+      "after": {
+        "action": "2-finger tap on canvas",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "Three fingers redo once, even though they lift separately.",
+      "image": "03.png",
+      "atMs": 690,
+      "after": {
+        "action": "3-finger tap on canvas",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "One finger stays still while the hold ring fills.",
+      "image": "04.png",
+      "atMs": 752,
+      "after": {
+        "action": "touch down on canvas",
+        "ms": 61
+      }
+    },
+    {
+      "caption": "The completed hold locks navigation until every finger lifts.",
+      "image": "05.png",
+      "atMs": 1354,
+      "after": {
+        "action": "touch down on canvas",
+        "ms": 663
+      }
+    },
+    {
+      "caption": "A pinch changes the view without incrementing either history counter.",
+      "image": "06.png",
+      "atMs": 2235,
+      "after": {
+        "action": "two-finger spread on canvas",
+        "ms": 1
+      }
+    }
+  ]
+}

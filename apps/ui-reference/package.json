@@ -1,0 +1,42 @@
+{
+  "name": "@app-game/ui-reference",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "pnpm --dir ../.. exec tsc --project apps/ui-reference/tsconfig.json --noEmit",
+    "storyboards": "node ./scripts/storyboards.mjs"
+  },
+  "dependencies": {
+    "@app-game/app-router": "workspace:*",
+    "@app-game/card-stack": "workspace:*",
+    "@app-game/navigation-puck": "workspace:*",
+    "@app-game/pressure-calibration": "workspace:*",
+    "@app-game/solid-gpu": "workspace:*",
+    "@app-game/solid-view-cube": "workspace:*",
+    "@app-game/solid-virtual": "workspace:*",
+    "@solid-primitives/event-listener": "catalog:",
+    "@solid-primitives/intersection-observer": "catalog:",
+    "@solid-primitives/resize-observer": "catalog:",
+    "@solidjs/router": "catalog:",
+    "@solidjs/web": "catalog:",
+    "neverthrow": "catalog:",
+    "solid-dnd": "workspace:*",
+    "solid-dock": "workspace:*",
+    "solid-js": "catalog:",
+    "solid-nest": "workspace:*",
+    "typegpu": "^0.11.4"
+  },
+  "devDependencies": {
+    "@app-game/vite-plugin-markdown": "workspace:*",
+    "@playwright/test": "catalog:",
+    "@webgpu/types": "^0.1.70",
+    "jsdom": "catalog:",
+    "vite-plugin-solid": "catalog:",
+    "vitest": "catalog:"
+  },
+  "exports": {
+    "./routes": "./src/routes.tsx"
+  }
+}

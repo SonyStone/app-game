@@ -1,0 +1,109 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  color: #444;
+  background: #dedede;
+  padding: 16px;
+  gap: 8px;
+}
+.canvas {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  background: #e9e9e9;
+  border: 1px solid #c5c5c5;
+  border-radius: 8px;
+}
+.canvas path {
+  fill: none;
+  stroke: #737373;
+  stroke-width: 9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.controls {
+  flex: none;
+}
+.toolbar {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+.toolbar button {
+  padding: 7px 8px;
+  border: 1px solid #aaa;
+  border-radius: 5px;
+  background: #f2f2f2;
+  font: inherit;
+  font-size: 12px;
+  color: inherit;
+}
+.toolbar button:disabled {
+  opacity: 0.4;
+}
+.toolbar output {
+  margin-left: auto;
+  white-space: nowrap;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.track {
+  height: 44px;
+  padding: 0 18px;
+  display: flex;
+  align-items: center;
+  touch-action: none;
+  cursor: ew-resize;
+}
+.rail {
+  height: 2px;
+  width: 100%;
+  background: #999;
+  position: relative;
+}
+.rail i {
+  position: absolute;
+  width: 2px;
+  height: 12px;
+  top: -5px;
+  background: #999;
+  transform: translateX(-50%);
+}
+.thumb {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 22px;
+  height: 28px;
+  border-radius: 5px;
+  background: #555;
+  border: 2px solid #eee;
+  cursor: ew-resize;
+  transition: none;
+  touch-action: none;
+}
+.thumb:focus-visible,
+.toolbar button:focus-visible {
+  outline: 2px solid #222;
+  outline-offset: 3px;
+}
+.hint {
+  margin: 7px 0 0;
+  font-size: 10px;
+  color: #666;
+}
+@container (max-height: 360px) {
+  .root {
+    padding: 10px;
+    gap: 6px;
+  }
+  .toolbar button {
+    padding: 6px;
+    font-size: 11px;
+  }
+  .hint {
+    font-size: 9px;
+  }
+}

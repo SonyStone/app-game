@@ -1,0 +1,54 @@
+{
+  "frames": [
+    {
+      "caption": "Nine files. Plain presses replace the selection.",
+      "image": "01.png",
+      "atMs": 0
+    },
+    {
+      "caption": "Shift-click selects the rectangle A, B, D, E from anchor A.",
+      "image": "02.png",
+      "atMs": 1815,
+      "after": {
+        "action": "click file-E",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "The far corner moves to H; anchor A stays fixed.",
+      "image": "03.png",
+      "atMs": 2378,
+      "after": {
+        "action": "click file-H",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "Select mode adds I independently, like Cmd/Ctrl-click.",
+      "image": "04.png",
+      "atMs": 3119,
+      "after": {
+        "action": "touch tap file-I",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "Dragging A carries its captured group: one ghost and +4 more.",
+      "image": "05.png",
+      "atMs": 5368,
+      "after": {
+        "action": "press on file-A",
+        "ms": 1198
+      }
+    },
+    {
+      "caption": "Five files land in Folder. The remaining four stay in the grid.",
+      "image": "06.png",
+      "atMs": 5620,
+      "after": {
+        "action": "release over folder",
+        "ms": 251
+      }
+    }
+  ]
+}

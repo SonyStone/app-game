@@ -1,4 +1,4 @@
-import { createSignal, onCleanup } from 'solid-js';
+import { createSignal } from 'solid-js';
 
 export type GapStateOptions = Parameters<typeof createGapState>[0];
 export type GapState = ReturnType<typeof createGapState>;
@@ -27,8 +27,6 @@ export function createGapState(_options?: {}) {
   const [element, setElement] = createSignal<HTMLElement | undefined>(undefined);
   const [height, setHeight] = createSignal(0);
   const [width, setWidth] = createSignal(0);
-
-  onCleanup(() => setElement(undefined));
 
   function setRef(nextElement: HTMLElement): void {
     setElement(nextElement);

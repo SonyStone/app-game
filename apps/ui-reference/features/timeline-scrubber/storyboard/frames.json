@@ -1,0 +1,54 @@
+{
+  "frames": [
+    {
+      "caption": "Paused video with three separate buffered ranges.",
+      "image": "01.png",
+      "atMs": 0
+    },
+    {
+      "caption": "Playback advances the frame and playhead.",
+      "image": "02.png",
+      "atMs": 1474,
+      "after": {
+        "action": "click play",
+        "ms": 502
+      }
+    },
+    {
+      "caption": "Dragging pauses playback and seeks to frame 86.",
+      "image": "03.png",
+      "atMs": 2592,
+      "after": {
+        "action": "press on playhead",
+        "ms": 666
+      }
+    },
+    {
+      "caption": "Release resumes the previously playing video.",
+      "image": "04.png",
+      "atMs": 2893,
+      "after": {
+        "action": "release over track",
+        "ms": 301
+      }
+    },
+    {
+      "caption": "A track press jumps to frame 43, including across buffer gaps.",
+      "image": "05.png",
+      "atMs": 4390,
+      "after": {
+        "action": "click track",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "Two right-arrow presses advance exactly two frames while paused.",
+      "image": "06.png",
+      "atMs": 4552,
+      "after": {
+        "action": "press ArrowRight",
+        "ms": 0
+      }
+    }
+  ]
+}

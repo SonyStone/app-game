@@ -1,0 +1,45 @@
+{
+  "frames": [
+    {
+      "caption": "Start with a linear pressure response.",
+      "image": "01.png",
+      "atMs": 0
+    },
+    {
+      "caption": "Raise the midpoint: half pressure now gives a fuller stroke.",
+      "image": "02.png",
+      "atMs": 2146,
+      "after": {
+        "action": "drag to graph",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "Draw with the pen, pressing harder: the live dot follows the edited curve.",
+      "image": "03.png",
+      "atMs": 3301,
+      "after": {
+        "action": "pen down on test-strip",
+        "ms": 1155
+      }
+    },
+    {
+      "caption": "The histogram records measured pressure; the test stroke keeps its mapped thickness.",
+      "image": "04.png",
+      "atMs": 3302,
+      "after": {
+        "action": "release over test-strip",
+        "ms": 1
+      }
+    },
+    {
+      "caption": "Drag an inner point off the graph and release to remove it.",
+      "image": "05.png",
+      "atMs": 5017,
+      "after": {
+        "action": "drag to graph",
+        "ms": 0
+      }
+    }
+  ]
+}

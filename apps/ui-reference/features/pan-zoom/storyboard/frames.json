@@ -1,0 +1,45 @@
+{
+  "frames": [
+    {
+      "caption": "Fit shows the whole document artwork.",
+      "image": "01.png",
+      "atMs": 0
+    },
+    {
+      "caption": "Drag the hand tool: the artwork and text move together.",
+      "image": "02.png",
+      "atMs": 1721,
+      "after": {
+        "action": "drag to viewport",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "Wheel zoom enlarges the document around the cursor anchor.",
+      "image": "03.png",
+      "atMs": 2425,
+      "after": {
+        "action": "wheel up over viewport",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "Two fingers spread, twist and pan around their moving midpoint.",
+      "image": "04.png",
+      "atMs": 4503,
+      "after": {
+        "action": "two-finger spread on viewport",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "Lift both fingers: the view stops immediately, with no inertia.",
+      "image": "05.png",
+      "atMs": 4854,
+      "after": {
+        "action": "two-finger spread on viewport",
+        "ms": 351
+      }
+    }
+  ]
+}

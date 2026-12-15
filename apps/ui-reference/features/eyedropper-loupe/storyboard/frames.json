@@ -1,0 +1,54 @@
+{
+  "frames": [
+    {
+      "caption": "Pen hover previews red above the unchanged current colour.",
+      "image": "01.png",
+      "atMs": 827
+    },
+    {
+      "caption": "Drag onto the blue edge. The hole magnifies its pixels around the sample square.",
+      "image": "02.png",
+      "atMs": 1661,
+      "after": {
+        "action": "pen down on canvas",
+        "ms": 833
+      }
+    },
+    {
+      "caption": "Release commits blue to the current-colour swatch.",
+      "image": "03.png",
+      "atMs": 1913,
+      "after": {
+        "action": "release over canvas",
+        "ms": 252
+      }
+    },
+    {
+      "caption": "A finger samples with the ring above the contact.",
+      "image": "04.png",
+      "atMs": 2165,
+      "after": {
+        "action": "touch down on canvas",
+        "ms": 251
+      }
+    },
+    {
+      "caption": "Near the top edge the ring flips beside the finger.",
+      "image": "05.png",
+      "atMs": 3096,
+      "after": {
+        "action": "touch down on canvas",
+        "ms": 1182
+      }
+    },
+    {
+      "caption": "Lift to pick the ochre pixel. The ring disappears.",
+      "image": "06.png",
+      "atMs": 3447,
+      "after": {
+        "action": "release over canvas",
+        "ms": 350
+      }
+    }
+  ]
+}

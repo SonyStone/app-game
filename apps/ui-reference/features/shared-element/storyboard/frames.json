@@ -1,0 +1,54 @@
+{
+  "frames": [
+    {
+      "caption": "Four folder tiles wait in the grid.",
+      "image": "01.png",
+      "atMs": 0
+    },
+    {
+      "caption": "The selected tile grows; the grid fades behind it.",
+      "image": "02.png",
+      "atMs": 1051,
+      "after": {
+        "action": "click tile",
+        "ms": 82
+      }
+    },
+    {
+      "caption": "The folder panel fills the view with its new contents.",
+      "image": "03.png",
+      "atMs": 1553,
+      "after": {
+        "action": "click tile",
+        "ms": 584
+      }
+    },
+    {
+      "caption": "Close reverses the morph toward the original tile.",
+      "image": "04.png",
+      "atMs": 2583,
+      "after": {
+        "action": "click close",
+        "ms": 82
+      }
+    },
+    {
+      "caption": "The same grid returns, with focus on the source tile.",
+      "image": "05.png",
+      "atMs": 3084,
+      "after": {
+        "action": "click close",
+        "ms": 583
+      }
+    },
+    {
+      "caption": "A touch opens Archive from its own tile in the opposite corner.",
+      "image": "06.png",
+      "atMs": 3729,
+      "after": {
+        "action": "touch tap tile #4",
+        "ms": 551
+      }
+    }
+  ]
+}

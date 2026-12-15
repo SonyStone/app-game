@@ -1,0 +1,165 @@
+.root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  padding: 12px;
+  color: #d4d4d4;
+  background: #202020;
+  font:
+    12px ui-monospace,
+    monospace;
+  overflow: hidden;
+}
+.root header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.root button,
+.root input,
+.root select {
+  border: 1px solid #666;
+  border-radius: 3px;
+  color: inherit;
+  background: #303030;
+  font: inherit;
+  min-width: 0;
+  height: 23px;
+}
+.root button {
+  cursor: pointer;
+}
+.root header button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.root header i {
+  width: 26px;
+  height: 14px;
+  border: 1px solid #aaa;
+}
+.backdrop {
+  display: grid;
+  gap: 24px;
+  padding: 24px 4px;
+  color: #999;
+}
+.popup {
+  position: absolute;
+  top: 44px;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(270px, calc(100% - 24px));
+  max-height: 370px;
+  background: #292929;
+  border: 1px solid #777;
+  box-shadow: 0 6px 18px #0005;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-radius: 5px;
+}
+.square {
+  flex: 1;
+  min-height: 30px;
+  position: relative;
+  touch-action: none;
+  cursor: crosshair;
+}
+.marker {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border: 2px solid white;
+  box-shadow: 0 0 0 1px #222;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.track {
+  position: relative;
+  height: 16px;
+  min-height: 12px;
+  touch-action: none;
+  cursor: ew-resize;
+}
+.track i {
+  position: absolute;
+  height: calc(100% + 4px);
+  width: 4px;
+  top: -2px;
+  border: 1px solid white;
+  box-shadow: 0 0 0 1px #222;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.channels {
+  display: grid;
+  gap: 4px;
+}
+.channels label {
+  display: grid;
+  grid-template-columns: auto 1fr 42px;
+  gap: 7px;
+  align-items: center;
+}
+.channels input {
+  width: 100%;
+  height: 22px;
+  padding: 1px 3px;
+  appearance: textfield;
+}
+.channels input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.exact {
+  display: flex;
+  gap: 6px;
+}
+.exact button {
+  flex: none;
+  width: 23px;
+}
+.exact input {
+  flex: 1;
+  width: 100%;
+  padding: 0 4px;
+}
+.popup small {
+  font-size: 9px;
+  white-space: nowrap;
+  color: #bbb;
+}
+.root :focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+@container (max-height: 360px) {
+  .root {
+    padding: 6px;
+    font-size: 10px;
+  }
+  .popup {
+    top: 34px;
+    bottom: 6px;
+    padding: 7px;
+    gap: 5px;
+  }
+  .channels {
+    gap: 3px;
+  }
+  .channels input {
+    height: 18px;
+  }
+  .root button,
+  .root select,
+  .exact input {
+    height: 20px;
+  }
+  .popup small {
+    font-size: 8px;
+  }
+}

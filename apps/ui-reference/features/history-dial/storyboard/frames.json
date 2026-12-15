@@ -1,0 +1,54 @@
+{
+  "frames": [
+    {
+      "caption": "Six edits made; circle the pebble to travel through history.",
+      "image": "01.png",
+      "atMs": 0
+    },
+    {
+      "caption": "Counter-clockwise crosses three undo notches.",
+      "image": "02.png",
+      "atMs": 455,
+      "after": {
+        "action": "touch down on dial",
+        "ms": 454
+      }
+    },
+    {
+      "caption": "Past the beginning: state zero stays selected and excess turn is forgotten.",
+      "image": "03.png",
+      "atMs": 1348,
+      "after": {
+        "action": "touch down on dial",
+        "ms": 1347
+      }
+    },
+    {
+      "caption": "Reverse clockwise: redo begins within a notch, without unwinding the excess.",
+      "image": "04.png",
+      "atMs": 1791,
+      "after": {
+        "action": "touch down on dial",
+        "ms": 1790
+      }
+    },
+    {
+      "caption": "Past the newest state: the dial clamps at eight.",
+      "image": "05.png",
+      "atMs": 3135,
+      "after": {
+        "action": "touch down on dial",
+        "ms": 3134
+      }
+    },
+    {
+      "caption": "Release hides the ring and keeps the selected state.",
+      "image": "06.png",
+      "atMs": 3136,
+      "after": {
+        "action": "release over dial",
+        "ms": 0
+      }
+    }
+  ]
+}

@@ -31,14 +31,19 @@ export function createFreeDrag(options: {
   });
 
   function reset() {
+    letGo();
+    setDragging(false);
+    setPosition({ x: 0, y: 0 });
+  }
+
+  /** Ends the gesture without touching signals, so disposal never writes reactive state. */
+  function letGo() {
     untrack(stop);
     pending = undefined;
     const previous = pointer;
     pointer = undefined;
     if (previous?.captured && previous.element.hasPointerCapture(previous.id))
       previous.element.releasePointerCapture(previous.id);
-    setDragging(false);
-    setPosition({ x: 0, y: 0 });
   }
 
   function finish(cancelled: boolean, x = pending?.x ?? position().x, y = pending?.y ?? position().y) {
@@ -110,6 +115,6 @@ export function createFreeDrag(options: {
     { capture: true }
   );
   createEffect(options.target, () => untrack(() => finish(true)));
-  onCleanup(reset);
+  onCleanup(letGo);
   return { position, dragging, startTarget: () => pointer?.origin ?? null };
 }

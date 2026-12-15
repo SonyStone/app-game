@@ -1,0 +1,830 @@
+.page {
+  --ink: #1d1d1d;
+  --muted: #76766f;
+  --line: #e4e4e1;
+  --ground: #f6f6f4;
+
+  box-sizing: border-box;
+  height: 100%;
+  min-height: 100vh;
+  overflow-y: auto;
+  padding: 28px clamp(14px, 3vw, 40px) 64px;
+  background: var(--ground);
+  color: var(--ink);
+  font:
+    14px/1.5 system-ui,
+    -apple-system,
+    sans-serif;
+}
+
+.page *,
+.page *::before,
+.page *::after {
+  box-sizing: border-box;
+}
+
+.masthead {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+  max-width: 860px;
+  margin: 12px auto 28px;
+  text-align: center;
+}
+
+.title {
+  margin: 0;
+  font-size: clamp(26px, 4vw, 38px);
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+
+.lede {
+  max-width: 64ch;
+  margin: 0;
+  color: var(--muted);
+}
+
+/* Search: chips and the input share one box, as the input's own continuation. */
+.search {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  width: 100%;
+  min-height: 48px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background: #fff;
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 0.04),
+    0 8px 24px rgb(0 0 0 / 0.05);
+  text-align: left;
+}
+
+.search:focus-within {
+  border-color: #c9c9c4;
+}
+
+.searchInput {
+  flex: 1;
+  min-width: 12ch;
+  height: 32px;
+  padding: 0 6px;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 15px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  border-radius: 15px;
+  background: #ececea;
+  font-size: 13px;
+}
+
+.chip[data-kind='text'] {
+  background: #fff4d6;
+}
+
+.chip[data-negated] {
+  background: #fde4e1;
+}
+
+.chip[data-negated] .chipLabel {
+  text-decoration: line-through;
+}
+
+.chipLabel,
+.chipRemove {
+  height: 100%;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.chipLabel {
+  padding: 0 4px 0 12px;
+}
+
+.chipRemove {
+  padding: 0 10px 0 4px;
+  color: var(--muted);
+}
+
+.cloud {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: center;
+}
+
+.cloudToggle {
+  display: none;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #fff;
+  color: var(--ink);
+  font:
+    500 12px/1 system-ui,
+    sans-serif;
+  cursor: pointer;
+}
+
+/* A phone keeps the cloud folded: it would push the grid a screen down. */
+@media (width < 640px) {
+  .cloudToggle {
+    display: block;
+  }
+
+  .cloud:not([data-open]) {
+    display: none;
+  }
+
+  .lede {
+    font-size: 13px;
+  }
+}
+
+.cloudGroup {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  justify-content: center;
+}
+
+.tag {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: #fff;
+  color: var(--ink);
+  font:
+    12px/1 system-ui,
+    sans-serif;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tag small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.tag:hover {
+  border-color: #c9c9c4;
+}
+
+/* Namespaces get a tint each, as boorus colour artists, characters and ratings. */
+.tag[data-namespace='input'] {
+  background: #eef4ff;
+}
+
+.tag[data-namespace='gesture'] {
+  background: #f1fbef;
+}
+
+.tag[data-namespace='motion'] {
+  background: #fbf1fb;
+}
+
+.tag[data-namespace='origin'] {
+  background: #fff7e8;
+}
+
+.empty {
+  margin: 48px auto;
+  color: var(--muted);
+  text-align: center;
+}
+
+.gridBar {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  max-width: 1840px;
+  margin: 0 auto 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* Two columns even on a phone, as on a booru; the details unfold over the rows below, so the page needs room for the last row's. */
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(calc(50% - 6px), 240px), 1fr));
+  gap: 12px;
+  max-width: 1840px;
+  margin: 0 auto;
+  padding: 0 0 160px;
+  list-style: none;
+}
+
+/* The tile keeps the preview's shape in the grid; the card inside it grows over its neighbours when it opens. */
+.tile {
+  position: relative;
+  z-index: 0;
+  aspect-ratio: 1;
+}
+
+.tileCard {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 0 0 1px var(--line);
+  transition: box-shadow 160ms ease;
+}
+
+.tilePreview {
+  position: relative;
+  overflow: hidden;
+  border-radius: 12px;
+  aspect-ratio: 1;
+}
+
+.tilePreview .tileStage {
+  position: absolute;
+  inset: 0;
+}
+
+.tileCover {
+  position: absolute;
+  inset: 0;
+  z-index: 200;
+  border-radius: inherit;
+}
+
+.tileCover:focus-visible {
+  outline: none;
+}
+
+/* The details stay out of the layout until the tile opens: pointed at (where the pointer can hover), focused, or tapped once. */
+.tileDetails {
+  display: none;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--line);
+  transition: opacity 160ms ease;
+}
+
+.tile:focus-within,
+.tile[data-selected] {
+  z-index: 1;
+}
+
+.tile:focus-within .tileCard,
+.tile[data-selected] .tileCard {
+  box-shadow:
+    0 0 0 2px var(--ink),
+    0 18px 40px rgb(0 0 0 / 0.18);
+}
+
+.tile:focus-within .tileDetails,
+.tile[data-selected] .tileDetails {
+  display: flex;
+}
+
+@media (hover: hover) {
+  .tile:hover {
+    z-index: 1;
+  }
+
+  .tile:hover .tileCard {
+    box-shadow:
+      0 0 0 2px var(--ink),
+      0 18px 40px rgb(0 0 0 / 0.18);
+  }
+
+  .tile:hover .tileDetails {
+    display: flex;
+  }
+}
+
+@starting-style {
+  .tileDetails {
+    opacity: 0;
+  }
+}
+
+.tileTitle {
+  color: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.25;
+  text-decoration: none;
+}
+
+.tileSummary,
+.tileAliases {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.tileSummary {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+
+.tileAliases {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--muted);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.tileTags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* The feature page. */
+.crumbs {
+  max-width: 1180px;
+  margin: 0 auto 8px;
+  font-size: 13px;
+}
+
+.crumbs a {
+  color: var(--muted);
+}
+
+.featureHead {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 1180px;
+  margin: 0 auto 22px;
+}
+
+.aliases {
+  margin: 0;
+  color: var(--muted);
+}
+
+.aliases b {
+  color: var(--ink);
+  font-weight: 550;
+}
+
+.agentBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.agentBar code {
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: #ececea;
+  font-size: 12px;
+}
+
+.button {
+  height: 30px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 15px;
+  background: var(--ink);
+  color: #fff;
+  font:
+    500 13px/1 system-ui,
+    sans-serif;
+  cursor: pointer;
+}
+
+.columns,
+.page > section {
+  max-width: 1180px;
+  margin: 0 auto 32px;
+}
+
+/* The demo with the anatomy beside it; the anatomy drops below on narrow screens. */
+.demoRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 24px;
+  align-items: start;
+}
+
+/* The demo stays in view beside a long anatomy, so the part a reader points at is always on screen. */
+.demoRow > .demo {
+  position: sticky;
+  top: 16px;
+}
+
+@media (width < 900px) {
+  .demoRow {
+    grid-template-columns: 1fr;
+  }
+
+  .demoRow > .demo {
+    position: static;
+  }
+}
+
+.demoActions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.anatomy .sectionTitle {
+  margin-top: 4px;
+}
+
+.parts {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: part;
+}
+
+.parts li {
+  display: grid;
+  grid-template-columns: 22px 1fr;
+  column-gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+  counter-increment: part;
+  cursor: default;
+}
+
+.parts li::before {
+  display: grid;
+  grid-row: span 3;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--ink);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  content: counter(part);
+}
+
+.parts li[data-pointed] {
+  background: #ececea;
+}
+
+.parts code {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.parts span {
+  grid-column: 2;
+  color: #4a4a45;
+}
+
+.parts i {
+  grid-column: 2;
+  color: var(--muted);
+}
+
+/* Numbers drawn over the demo's parts; they follow the parts and never take a press. */
+.callouts {
+  position: absolute;
+  inset: 0;
+  z-index: 150;
+  pointer-events: none;
+}
+
+.callout {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 6px;
+}
+
+.callout[data-pointed] {
+  outline: 2px solid #ff5a36;
+  outline-offset: 1px;
+  background: rgb(255 90 54 / 0.08);
+}
+
+.callout b {
+  position: absolute;
+  top: -8px;
+  left: -8px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: #ff5a36;
+  color: #fff;
+  font:
+    700 11px/1 system-ui,
+    sans-serif;
+}
+
+.ghostButton {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  background: #fff;
+  color: var(--ink);
+  font:
+    500 13px/1 system-ui,
+    sans-serif;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.ghostButton[aria-pressed='true'] {
+  border-color: var(--ink);
+  background: #ececea;
+}
+
+.button:disabled,
+.ghostButton:not([href]):is(a) {
+  opacity: 0.5;
+  cursor: progress;
+}
+
+.tableScroll {
+  overflow-x: auto;
+}
+
+.motion {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.motion th {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.motion td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+
+.motion code {
+  font-size: 12px;
+}
+
+.easing {
+  display: inline-flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.easing svg {
+  flex: none;
+  overflow: visible;
+}
+
+.easing path {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 0.09;
+}
+
+.easing span {
+  display: flex;
+  flex-direction: column;
+}
+
+.easing code {
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.demoStage {
+  height: min(64vh, 620px);
+  min-height: 320px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: #fff;
+}
+
+.variants {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 10px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.variants button[aria-pressed='true'] {
+  color: var(--ink);
+  border-color: currentColor;
+}
+
+.demoBar {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.sectionTitle {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.storyboard {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: frame;
+}
+
+.storyboard li {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  counter-increment: frame;
+}
+
+.storyboard small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.storyboard li span::before {
+  margin-right: 6px;
+  color: var(--muted);
+  content: counter(frame) '.';
+}
+
+.storyboard img {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 36px;
+}
+
+@media (width < 900px) {
+  .columns {
+    grid-template-columns: 1fr;
+  }
+}
+
+.article {
+  max-width: 72ch;
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.article h1 {
+  display: none;
+}
+
+.article h2 {
+  margin: 28px 0 8px;
+  font-size: 19px;
+}
+
+.article code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #ececea;
+  font-size: 0.88em;
+}
+
+.article li {
+  margin: 4px 0;
+}
+
+.facts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.facts h2 {
+  margin-top: 18px;
+}
+
+.misnomers,
+.related {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.misnomers li {
+  color: #4a4a45;
+  font-style: italic;
+}
+
+.related li {
+  display: flex;
+  flex-direction: column;
+}
+
+.related span {
+  color: var(--muted);
+}
+
+.related code {
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.source {
+  margin-bottom: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.source summary {
+  padding: 10px 14px;
+  cursor: pointer;
+}
+
+.source pre {
+  max-height: 70vh;
+  margin: 0;
+  overflow: auto;
+  padding: 14px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* The storyboard capture: a fixed-size stage alone on the page. */
+.capture {
+  display: inline-block;
+}
+
+.captureStage {
+  width: 640px;
+  height: 420px;
+  background: #fff;
+}

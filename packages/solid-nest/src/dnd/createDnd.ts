@@ -99,12 +99,21 @@ export function createDnd<K, T>(
       return;
     }
 
+    stop();
+    setDragState(undefined);
+    setDropTarget(undefined);
+  };
+
+  /** Drops the gesture's timers and listeners without touching signals, so disposal may call it. */
+  const stop = () => {
+    if (!gesture) {
+      return;
+    }
+
     clearTimeout(gesture.timer);
     cancelAnimationFrame(gesture.frame);
     gesture.listeners.abort();
     gesture = undefined;
-    setDragState(undefined);
-    setDropTarget(undefined);
   };
 
   const onPointerMove = (ev: PointerEvent) => {
@@ -207,7 +216,8 @@ export function createDnd<K, T>(
     );
   };
 
-  onCleanup(end);
+  // Solid 2 halts reactivity when a signal is written while its owner is disposed, so cleanup only stops the gesture.
+  onCleanup(stop);
 
   const dragPosition = createMemo(() => {
     const state = dragState();

@@ -1,0 +1,36 @@
+{
+  "frames": [
+    {
+      "caption": "Native textarea above a highlighted copy; line numbers stay in the gutter.",
+      "image": "01.png",
+      "atMs": 0
+    },
+    {
+      "caption": "Typing adds a line: keywords and numbers receive grey highlighting.",
+      "image": "02.png",
+      "atMs": 1775,
+      "after": {
+        "action": "type “\nconst n = 42;”",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "Scroll right: the long line and its mirror move together; the gutter stays put.",
+      "image": "03.png",
+      "atMs": 2136,
+      "after": {
+        "action": "wheel down over input",
+        "ms": 151
+      }
+    },
+    {
+      "caption": "Scroll down: highlighted text and line numbers share the same vertical offset.",
+      "image": "04.png",
+      "atMs": 2497,
+      "after": {
+        "action": "wheel down over input",
+        "ms": 151
+      }
+    }
+  ]
+}

@@ -1,0 +1,89 @@
+.stage {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  container-type: size;
+}
+
+/* A gallery tile shows the feature itself; how-to lines and readouts are for the feature page. */
+.stage[data-preview] :global([data-hint]) {
+  display: none !important;
+}
+
+.failed {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  margin: 0;
+  padding: 16px;
+  color: #6b6b6b;
+  font:
+    12px/1.4 system-ui,
+    sans-serif;
+  text-align: center;
+}
+
+.pointer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 100;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.pointer[data-hidden] {
+  display: none;
+}
+
+.arrow {
+  fill: #fff;
+  stroke: #111;
+  stroke-width: 1.3;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 1px 1.5px rgb(0 0 0 / 0.3));
+  transform-origin: 0 0;
+  transition: transform 90ms ease-out;
+}
+
+.pointer[data-pressed] .arrow {
+  transform: scale(0.86);
+}
+
+.finger {
+  fill: rgb(17 17 17 / 0.12);
+  stroke: rgb(17 17 17 / 0.35);
+  stroke-width: 1.5;
+  transition:
+    fill 90ms ease-out,
+    r 90ms ease-out;
+}
+
+.pointer[data-pressed] .finger {
+  fill: rgb(17 17 17 / 0.28);
+  r: 11px;
+}
+
+.keys {
+  font:
+    600 11px/1 system-ui,
+    sans-serif;
+  fill: #111;
+  stroke: #fff;
+  stroke-width: 3px;
+  paint-order: stroke;
+}
+
+.nibRing {
+  fill: none;
+  stroke: rgb(17 17 17 / 0.3);
+  stroke-width: 1.5;
+}
+
+.nib {
+  fill: #111;
+}
+
+.pointer[data-pressed] .nibRing {
+  stroke: rgb(17 17 17 / 0.6);
+}

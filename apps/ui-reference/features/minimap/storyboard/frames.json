@@ -1,0 +1,49 @@
+{
+  "frames": [
+    {
+      "caption": "The overview fits the whole document. The rotated quad marks the viewport.",
+      "image": "01.png",
+      "atMs": 506,
+      "after": {
+        "action": "click overview",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "Dragging the marker pans the document while preserving the grab offset.",
+      "image": "02.png",
+      "atMs": 2071,
+      "after": {
+        "action": "drag to overview",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "A background click jumps to the lower left; the marker clips at the edge.",
+      "image": "03.png",
+      "atMs": 2583,
+      "after": {
+        "action": "click overview",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "With rotation off, the marker aligns with the document axes.",
+      "image": "04.png",
+      "atMs": 3704,
+      "after": {
+        "action": "click rotation",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "The camera returns to the middle with its rotated viewport intact.",
+      "image": "05.png",
+      "atMs": 5328,
+      "after": {
+        "action": "click overview",
+        "ms": 1
+      }
+    }
+  ]
+}

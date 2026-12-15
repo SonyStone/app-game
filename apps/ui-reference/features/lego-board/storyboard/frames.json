@@ -1,0 +1,135 @@
+{
+  "frames": [
+    {
+      "caption": "Live: the parts just work; no grid, studs or handles.",
+      "image": "01.png",
+      "atMs": 0
+    },
+    {
+      "caption": "Edit: the page starts to shrink, the studs fade in and the box of parts rises.",
+      "image": "02.png",
+      "atMs": 1006,
+      "after": {
+        "action": "click edit",
+        "ms": 82
+      }
+    },
+    {
+      "caption": "Half way: the page is becoming a card above the box.",
+      "image": "03.png",
+      "atMs": 1127,
+      "after": {
+        "action": "click edit",
+        "ms": 203
+      }
+    },
+    {
+      "caption": "Edit: studs mark the cells, and the page shrinks to make room for the box of parts.",
+      "image": "04.png",
+      "atMs": 1580,
+      "after": {
+        "action": "click edit",
+        "ms": 656
+      }
+    },
+    {
+      "caption": "D, lifted, crosses onto E: E starts to slide right, and a dashed outline shows where D will land.",
+      "image": "05.png",
+      "atMs": 3290,
+      "after": {
+        "action": "press on part-d",
+        "ms": 716
+      }
+    },
+    {
+      "caption": "E shoves G along on the same curve.",
+      "image": "06.png",
+      "atMs": 3393,
+      "after": {
+        "action": "press on part-d",
+        "ms": 819
+      }
+    },
+    {
+      "caption": "Held: the row has made room; D stays under the pointer, off the grid.",
+      "image": "07.png",
+      "atMs": 3644,
+      "after": {
+        "action": "press on part-d",
+        "ms": 1070
+      }
+    },
+    {
+      "caption": "Released: D glides from under the pointer onto its landing spot.",
+      "image": "08.png",
+      "atMs": 3725,
+      "after": {
+        "action": "release over board",
+        "ms": 81
+      }
+    },
+    {
+      "caption": "Dropped: D sits on its cell, selected, with its corner handle.",
+      "image": "09.png",
+      "atMs": 3978,
+      "after": {
+        "action": "release over board",
+        "ms": 334
+      }
+    },
+    {
+      "caption": "The handle crosses a cell edge: D widens to 2×1 and gets a label at once; E and G start to move.",
+      "image": "10.png",
+      "atMs": 5039,
+      "after": {
+        "action": "press on handle",
+        "ms": 667
+      }
+    },
+    {
+      "caption": "E and G settle one cell to the right.",
+      "image": "11.png",
+      "atMs": 5141,
+      "after": {
+        "action": "press on handle",
+        "ms": 769
+      }
+    },
+    {
+      "caption": "At 2×1 the part shows a label; it grows only in whole cells.",
+      "image": "12.png",
+      "atMs": 5545,
+      "after": {
+        "action": "release over board",
+        "ms": 152
+      }
+    },
+    {
+      "caption": "At 2×2 it shows a chart, as a home-screen widget shows more when it is larger.",
+      "image": "13.png",
+      "atMs": 7361,
+      "after": {
+        "action": "drag to board",
+        "ms": 452
+      }
+    },
+    {
+      "caption": "Done: the handle goes, the studs fade and the page grows back.",
+      "image": "14.png",
+      "atMs": 8432,
+      "after": {
+        "action": "click edit",
+        "ms": 82
+      }
+    },
+    {
+      "caption": "Done: studs, handle and box go; the parts keep their new places.",
+      "image": "15.png",
+      "atMs": 9054,
+      "after": {
+        "action": "click edit",
+        "ms": 704
+      }
+    }
+  ]
+}

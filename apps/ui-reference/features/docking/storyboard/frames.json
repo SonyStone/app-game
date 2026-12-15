@@ -1,0 +1,81 @@
+{
+  "frames": [
+    {
+      "caption": "Three groups tile the workspace: Layers and Brushes share a tab strip, Canvas sits over Timeline.",
+      "image": "01.png",
+      "atMs": 0
+    },
+    {
+      "caption": "Dragging the Brushes tab: the ghost follows the pointer; over the middle of Canvas the preview covers all of it.",
+      "image": "02.png",
+      "atMs": 2312,
+      "after": {
+        "action": "press on tab-brushes",
+        "ms": 1302
+      }
+    },
+    {
+      "caption": "In the right edge band the preview moves over the half Brushes would take.",
+      "image": "03.png",
+      "atMs": 3075,
+      "after": {
+        "action": "press on tab-brushes",
+        "ms": 2065
+      }
+    },
+    {
+      "caption": "Released, mid-flight: Canvas narrows while the Brushes window travels from where its tab was.",
+      "image": "04.png",
+      "atMs": 3471,
+      "after": {
+        "action": "release over panel-canvas",
+        "ms": 91
+      }
+    },
+    {
+      "caption": "Docked: Canvas split and Brushes sits beside it, moved, not rebuilt.",
+      "image": "05.png",
+      "atMs": 3973,
+      "after": {
+        "action": "release over panel-canvas",
+        "ms": 593
+      }
+    },
+    {
+      "caption": "The sash between groups resizes them: Timeline grows, the row above shrinks.",
+      "image": "06.png",
+      "atMs": 5736,
+      "after": {
+        "action": "press on sash-horizontal",
+        "ms": 1036
+      }
+    },
+    {
+      "caption": "Over a tab strip the preview is a thin line where the tab would go.",
+      "image": "07.png",
+      "atMs": 7899,
+      "after": {
+        "action": "press on tab-timeline",
+        "ms": 1400
+      }
+    },
+    {
+      "caption": "Over the middle of a group the preview fills it: the tab will join that group.",
+      "image": "08.png",
+      "atMs": 8711,
+      "after": {
+        "action": "press on tab-timeline",
+        "ms": 2212
+      }
+    },
+    {
+      "caption": "Timeline is now a tab beside Layers; its empty group closed and Canvas took the height.",
+      "image": "09.png",
+      "atMs": 9715,
+      "after": {
+        "action": "release over panel-layers",
+        "ms": 700
+      }
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "frames": [
+    {
+      "caption": "At the centre, all three depth planes rest on their starting positions.",
+      "image": "01.png",
+      "atMs": 1192
+    },
+    {
+      "caption": "Move to the upper right: the near plane slides farther down and left.",
+      "image": "02.png",
+      "atMs": 2497
+    },
+    {
+      "caption": "Cross to the lower left: every plane reverses, keeping the same depth ratio.",
+      "image": "03.png",
+      "atMs": 3956
+    },
+    {
+      "caption": "Move horizontally: vertical displacement stays steady while the planes slide left.",
+      "image": "04.png",
+      "atMs": 5260
+    },
+    {
+      "caption": "Leave the frame: hover-only input eases all planes back to centre.",
+      "image": "05.png",
+      "atMs": 6444
+    }
+  ]
+}

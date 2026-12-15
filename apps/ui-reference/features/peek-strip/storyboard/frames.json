@@ -1,0 +1,54 @@
+{
+  "frames": [
+    {
+      "caption": "Twelve recent colours, with the committed colour above.",
+      "image": "01.png",
+      "atMs": 0
+    },
+    {
+      "caption": "Press: an enlarged swatch appears above the finger.",
+      "image": "02.png",
+      "atMs": 254,
+      "after": {
+        "action": "touch down on strip",
+        "ms": 251
+      }
+    },
+    {
+      "caption": "Slide: the swatch previews each segment; Current stays unchanged.",
+      "image": "03.png",
+      "atMs": 1256,
+      "after": {
+        "action": "touch down on strip",
+        "ms": 1253
+      }
+    },
+    {
+      "caption": "Lift inside: pick the colour and move it to the front of history.",
+      "image": "04.png",
+      "atMs": 1509,
+      "after": {
+        "action": "release over strip",
+        "ms": 251
+      }
+    },
+    {
+      "caption": "Slide off: the preview disappears before release.",
+      "image": "05.png",
+      "atMs": 2476,
+      "after": {
+        "action": "touch down on strip",
+        "ms": 965
+      }
+    },
+    {
+      "caption": "Lift outside: cancel and retain the committed colour.",
+      "image": "06.png",
+      "atMs": 2728,
+      "after": {
+        "action": "release over cancel-zone",
+        "ms": 252
+      }
+    }
+  ]
+}

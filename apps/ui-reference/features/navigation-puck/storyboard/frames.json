@@ -1,0 +1,54 @@
+{
+  "frames": [
+    {
+      "caption": "The illustrated document sits in the viewport. Right click summons navigation.",
+      "image": "01.png",
+      "atMs": 0
+    },
+    {
+      "caption": "The centre pans, the lower segment zooms and the outer ring rotates.",
+      "image": "02.png",
+      "atMs": 959,
+      "after": {
+        "action": "right-click surface",
+        "ms": 202
+      }
+    },
+    {
+      "caption": "Dragging the centre translates the document. One operation closes the puck.",
+      "image": "03.png",
+      "atMs": 2325,
+      "after": {
+        "action": "drag to surface",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "Dragging the lower segment upward enlarges the document around the viewport centre.",
+      "image": "04.png",
+      "atMs": 4176,
+      "after": {
+        "action": "pen drag to surface",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "The puck hides during rotation. Shift snaps the accumulated angle to 15° steps.",
+      "image": "05.png",
+      "atMs": 5837,
+      "after": {
+        "action": "pen down on rotate",
+        "ms": 716
+      }
+    },
+    {
+      "caption": "Release keeps the transformed view and returns to the canvas.",
+      "image": "06.png",
+      "atMs": 6089,
+      "after": {
+        "action": "release over surface",
+        "ms": 252
+      }
+    }
+  ]
+}

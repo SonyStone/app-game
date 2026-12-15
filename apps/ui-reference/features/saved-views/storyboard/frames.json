@@ -1,0 +1,63 @@
+{
+  "frames": [
+    {
+      "caption": "Three detail bookmarks sit below the document overview.",
+      "image": "01.png",
+      "atMs": 0
+    },
+    {
+      "caption": "Save view adds the current camera as a fourth document thumbnail.",
+      "image": "02.png",
+      "atMs": 930,
+      "after": {
+        "action": "click save",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "View 1 is the departure camera for a flight across the document.",
+      "image": "03.png",
+      "atMs": 6156,
+      "after": {
+        "action": "click view-1",
+        "ms": 4102
+      }
+    },
+    {
+      "caption": "The camera pulls back while flying toward the third detail.",
+      "image": "04.png",
+      "atMs": 7550,
+      "after": {
+        "action": "click view-3",
+        "ms": 652
+      }
+    },
+    {
+      "caption": "The flight settles exactly on view 3.",
+      "image": "05.png",
+      "atMs": 11152,
+      "after": {
+        "action": "click view-3",
+        "ms": 4254
+      }
+    },
+    {
+      "caption": "Dragging past 4 px scrubs to a fractional camera between views 1 and 2.",
+      "image": "06.png",
+      "atMs": 12901,
+      "after": {
+        "action": "press on view-1",
+        "ms": 1117
+      }
+    },
+    {
+      "caption": "Release keeps the interpolated camera and does not activate a thumbnail.",
+      "image": "07.png",
+      "atMs": 13153,
+      "after": {
+        "action": "release over view-2",
+        "ms": 251
+      }
+    }
+  ]
+}

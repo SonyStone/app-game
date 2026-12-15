@@ -40,6 +40,7 @@
     "@app-game/twgl-examples": "workspace:*",
     "@app-game/typegpu-examples": "workspace:*",
     "@app-game/ui-components-examples": "workspace:*",
+    "@app-game/ui-reference": "workspace:*",
     "@app-game/wasm-rust-pages": "workspace:*",
     "@app-game/web-audio": "workspace:*",
     "@app-game/webgl": "workspace:*",

@@ -1,0 +1,115 @@
+/* The skin only: colours, the tab's shape and the page inside. Transforms, animations and the scroll geometry belong
+   to the card-stack package's own module classes, which stay on the same elements. */
+
+.root {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  justify-content: center;
+  overflow: hidden;
+  background: var(--wire-ground);
+}
+
+/* About the original screen's proportions: as wide as the box, but no wider than 1.3 times its height. Geometry is
+   in cqw of this element, which the package makes an inline-size container. */
+.deck {
+  --screen-height: 100cqh;
+  --stack-top: 3cqw;
+  --ledge: 1.2cqw;
+  flex: none;
+  width: min(100cqw, 130cqh);
+  overflow: hidden;
+  box-shadow: 0 0 0 1px var(--wire-line);
+  font-family: system-ui, sans-serif;
+}
+
+/* One silhouette per folder, tab and sheet together: a hairline along the top and a soft shade cast upward on the
+   folder behind. */
+.card {
+  filter: drop-shadow(0 -1px 0 rgb(0 0 0 / 0.1)) drop-shadow(0 -0.6cqw 1cqw rgb(0 0 0 / 0.05));
+}
+
+.trigger {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--wire-ink);
+  font: inherit;
+}
+
+.trigger:focus-visible {
+  outline: none;
+}
+
+.trigger:focus-visible .badge {
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+}
+
+/* The folder tab: a rounded top-left corner and a slanted shoulder on the right, in the folder's grey. */
+.tab {
+  position: absolute;
+  inset: 0 3.5cqw -1px 0;
+  display: flex;
+  gap: 1.2cqw;
+  align-items: center;
+  padding-left: 1.2cqw;
+  border-radius: 1.4cqw 0 0 0;
+  background: var(--tabs-surface);
+}
+
+.tab::after {
+  position: absolute;
+  top: 0;
+  right: -3.5cqw;
+  bottom: 0;
+  width: 7cqw;
+  border-radius: 0 1.4cqw 0 0;
+  background: var(--tabs-surface);
+  transform: skewX(32deg);
+  transform-origin: 0 100%;
+  content: '';
+}
+
+.badge {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 3.8cqw;
+  height: 3.8cqw;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 0.06);
+  font-size: 1.5cqw;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+}
+
+.tabLabel {
+  flex: none;
+  height: 1.1cqw;
+  border-radius: 0.6cqw;
+  background: rgb(0 0 0 / 0.16);
+}
+
+.panel {
+  border-radius: 1.6cqw 1.6cqw 0 0;
+  color: var(--wire-ink);
+}
+
+.content {
+  font-size: 1.7cqw;
+}
+
+/* The dark folder: light marks on the dark grey. */
+.dark .trigger {
+  color: #f4f4f2;
+}
+
+.dark .badge {
+  background: rgb(255 255 255 / 0.14);
+}
+
+.dark .tabLabel,
+.dark .content span {
+  background: rgb(255 255 255 / 0.16);
+}

@@ -1,0 +1,40 @@
+{
+  "frames": [
+    {
+      "caption": "Start with a circular tip, angle 0° and roundness 100%.",
+      "image": "01.png",
+      "atMs": 1213,
+      "after": {
+        "action": "press End",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "Rotate the arrow to 45°. The ellipse and impression rotate together.",
+      "image": "02.png",
+      "atMs": 2540,
+      "after": {
+        "action": "release over gizmo",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "Pull the handle diagonally inward along the rotated minor axis.",
+      "image": "03.png",
+      "atMs": 3684,
+      "after": {
+        "action": "press on roundness-bottom",
+        "ms": 718
+      }
+    },
+    {
+      "caption": "The flattened tip stays at 45°. Roundness uses projected distance, not screen Y.",
+      "image": "04.png",
+      "atMs": 4394,
+      "after": {
+        "action": "release over gizmo",
+        "ms": 0
+      }
+    }
+  ]
+}
