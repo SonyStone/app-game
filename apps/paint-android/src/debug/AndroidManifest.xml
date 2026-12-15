@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Debug-only flight-recorder dump endpoint; call() enforces SHELL_UID / ROOT_UID. -->
+        <provider
+            android:name=".FlightRecorderProvider"
+            android:authorities="dev.appgame.paint.flight"
+            android:exported="true" />
+    </application>
+</manifest>

@@ -22,7 +22,8 @@
     "watch": "rsw watch",
     "rsw": "rsw",
     "build": "pnpm --filter @app-game/web build",
-    "build:android": "pnpm --filter @app-game/paint build && apps/paint-android/gradlew -p apps/paint-android assembleDebug",
+    "build:android": "VITE_PAINT_DEBUG=1 pnpm --filter @app-game/paint build && apps/paint-android/gradlew -p apps/paint-android assembleDebug",
+    "paint:pull-flight": "node apps/paint/scripts/pull-tablet-flight.mjs",
     "serve": "pnpm --filter @app-game/web preview",
     "build:web": "pnpm --filter @app-game/web build",
     "test:web": "pnpm --filter @app-game/web test"

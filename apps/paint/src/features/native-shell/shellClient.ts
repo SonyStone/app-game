@@ -111,6 +111,8 @@ export type NativeHover = {
 export type PageMethods = {
   /** The back button or gesture; `handled` when the page closed something, else the shell offers to exit. */
   back: { params: Record<string, never>; result: { handled: boolean } };
+  /** Debug flight-recorder dump requested by the Android shell; returns `{ recording, flight }`. */
+  flightDump: { params: { note?: string }; result: { recording: unknown; flight: unknown } };
 };
 
 /** A failed shell call: `code` is the shell's (`unknown-method`, `failed`) or `invalid-response`. */

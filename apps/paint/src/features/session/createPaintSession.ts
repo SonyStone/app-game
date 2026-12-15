@@ -97,11 +97,34 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
   const penPressure = createPenPressureProbe();
   const guards = createDeviceGuards({
     editor, canvas, engine, tools, camera, transform, localUndo, selection, developer,
-    pressureCalibration, error, onError: setError, panel: () => options.panel?.()
+    pressureCalibration, error, onError: setError, panel: () => options.panel?.(),
+    flight: {
+      enabled: paintDebugEnabled && !!options.debugBridge,
+      inspect: () => ({
+        preset: tools.preset(),
+        brush: tools.brush(),
+        trace: trace?.read(),
+        shell: guards.nativeShell.info()
+      })
+    }
   });
+  if (guards.flightRecorder.enabled) {
+    engine.events.on('frame', guards.flightRecorder.recordFrame);
+    if (guards.nativeShell.client) {
+      onCleanup(
+        guards.nativeShell.client.handle('flightDump', ({ note }) => guards.flightRecorder.snapshot(note))
+      );
+    }
+  }
   const editGate = createEditGate({
     engine, selection, transform: { cancel: transform.cancelAndWait }, localUndo: { cancel: localUndo.cancelAndWait },
-    active: activeModals, finishes, recorder: guards.recorder
+    active: activeModals, finishes,
+    recorder: {
+      command: (sent) => {
+        guards.recorder.command(sent);
+        guards.flightRecorder.command(sent);
+      }
+    }
   });
 
   const toolset = createSessionTools({
@@ -291,7 +314,7 @@ function createSessionBrushes(onError: (error: PaintError) => void) {
 
 function createSessionTrace(enabled: boolean | undefined) {
   const trace = paintDebugEnabled && enabled ? createPaintTrace(500, import.meta.env.DEV) : undefined;
-  if (import.meta.env.DEV && trace) {
+  if (trace) {
     onCleanup(capturePaintErrors(window, trace.recordPageError));
   }
   return trace;
