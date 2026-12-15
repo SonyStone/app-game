@@ -14,6 +14,7 @@ import android.os.Looper
 import android.util.Log
 import android.view.InputDevice
 import android.view.MotionEvent
+import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
@@ -52,13 +53,14 @@ class MainActivity : Activity() {
     private lateinit var bridge: ShellBridge
     private lateinit var hover: PenHoverForwarder
     private lateinit var exclusion: GestureExclusion
+    private val flight = createFlightRecorder()
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var backPending = false
     private var exitDialog: AlertDialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        WebView.setWebContentsDebuggingEnabled(true)
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.attributes.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         window.setDecorFitsSystemWindows(false)
@@ -69,6 +71,7 @@ class MainActivity : Activity() {
 
         val url = urlFrom(intent) ?: DEFAULT_URL
         bridge = ShellBridge(webView, ShellBridge.DEPLOYED_ORIGINS + listOfNotNull(ShellBridge.localOrigin(url)))
+        flight.attach(this, bridge)
         exclusion = GestureExclusion(webView)
         hover = PenHoverForwarder(webView, bridge) { event -> exclusion.followPen(event.y) }
         registerCommands()
@@ -88,6 +91,7 @@ class MainActivity : Activity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        flight.onLifecycle(if (hasFocus) "focus" else "blur")
         // A dialog, the shade or another app may have brought the bars back.
         if (hasFocus) {
             hideSystemBars()
@@ -96,15 +100,18 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        flight.onLifecycle("resume")
         webView.onResume()
     }
 
     override fun onPause() {
+        flight.onLifecycle("pause")
         webView.onPause()
         super.onPause()
     }
 
     override fun onDestroy() {
+        flight.detach(this)
         exitDialog?.dismiss()
         webView.destroy()
         super.onDestroy()
@@ -118,11 +125,16 @@ class MainActivity : Activity() {
 
     /** Every pen hover event of the window passes here before the WebView gets it. */
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        flight.onGenericMotion(event, webView)
         hover.onGenericMotion(event)
         return super.dispatchGenericMotionEvent(event)
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        flight.onTouch(event, webView)
+        if (event.isPen() && event.actionMasked == MotionEvent.ACTION_DOWN) {
+            webView.requestUnbufferedDispatch(event)
+        }
         hover.onTouch(event)
         return super.dispatchTouchEvent(event)
     }
@@ -227,10 +239,17 @@ class MainActivity : Activity() {
 
     private fun createWebView(): WebView {
         val view = WebView(this)
-        // Deliver raw stylus HID packets immediately instead of buffering/resampling them to display VSync.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            view.requestUnbufferedDispatch(InputDevice.SOURCE_STYLUS)
-        }
+        // Must be requested after attach (View.mAttachInfo is null before setContentView) so Android does not buffer
+        // or resample stylus HID packets to display VSync.
+        view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(attached: View) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    attached.requestUnbufferedDispatch(InputDevice.SOURCE_STYLUS)
+                }
+            }
+
+            override fun onViewDetachedFromWindow(detached: View) = Unit
+        })
         view.setBackgroundColor(Color.BLACK)
         view.settings.apply {
             javaScriptEnabled = true
@@ -286,6 +305,7 @@ class MainActivity : Activity() {
         }
 
         override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+            flight.onConsole(message)
             Log.d(TAG, "console ${message.messageLevel()}: ${message.message()} (${message.sourceId()}:${message.lineNumber()})")
             return true
         }

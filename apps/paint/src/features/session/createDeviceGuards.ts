@@ -16,7 +16,7 @@ import { createNativeShell } from '../native-shell';
 import { createPalmRejection, createPalmRejectionSettings } from '../palm-rejection';
 import { createPenHover } from '../pen-hover';
 import type { createPressureCalibration } from '../pressure-calibration';
-import { createInputRecorder } from '../recording';
+import { createFlightRecorder, createInputRecorder } from '../recording';
 import type { Selection } from '../selection';
 import type { Transform } from '../transform';
 import { createFullscreenToggle } from './createFullscreenToggle';
@@ -52,6 +52,11 @@ export function createDeviceGuards(options: {
   error: Accessor<PaintError | undefined>;
   onError: (error: PaintError) => void;
   panel?: () => string | undefined;
+  /** Enables the always-on debug flight recorder (`paintDebugEnabled`). */
+  flight?: {
+    enabled: boolean;
+    inspect?: () => Record<string, unknown>;
+  };
 }) {
   const { engine, tools, camera, transform, localUndo, selection, developer, pressureCalibration } = options;
 
@@ -68,32 +73,39 @@ export function createDeviceGuards(options: {
   const penHover = createPenHover({ trustRemembered: !arrivedByMove() });
   const nativeShell = createNativeShell();
 
+  const observeState = () => ({
+    ready: engine.ready(),
+    tool: tools.tool(),
+    brush: {
+      preset: tools.preset(),
+      size: tools.brush().size,
+      opacity: tools.brush().opacity,
+      color: tools.brush().color
+    },
+    panel: options.panel?.(),
+    camera: camera.camera(),
+    transforming: transform.active(),
+    selection: { selected: selection.selected(), busy: selection.busy(), drawing: selection.drawing() },
+    document: {
+      layers: engine.state().layers.length,
+      activeId: engine.state().activeId,
+      canUndo: engine.state().canUndo,
+      canRedo: engine.state().canRedo
+    },
+    error: options.error()?.message,
+    palmRejection: palmSettings.settings(),
+    penHovers: penHover.hovers() ?? null
+  });
+
   // Before palm rejection so recordings keep ignored touches, and after palmSettings/penHover so observe reads them cleanly.
   const recorder = createInputRecorder({
     exportFile: engine.exportFile,
-    observe: () => ({
-      ready: engine.ready(),
-      tool: tools.tool(),
-      brush: {
-        preset: tools.preset(),
-        size: tools.brush().size,
-        opacity: tools.brush().opacity,
-        color: tools.brush().color
-      },
-      panel: options.panel?.(),
-      camera: camera.camera(),
-      transforming: transform.active(),
-      selection: { selected: selection.selected(), busy: selection.busy(), drawing: selection.drawing() },
-      document: {
-        layers: engine.state().layers.length,
-        activeId: engine.state().activeId,
-        canUndo: engine.state().canUndo,
-        canRedo: engine.state().canRedo
-      },
-      error: options.error()?.message,
-      palmRejection: palmSettings.settings(),
-      penHovers: penHover.hovers() ?? null
-    })
+    observe: observeState
+  });
+  const flightRecorder = createFlightRecorder({
+    enabled: options.flight?.enabled ?? false,
+    observe: observeState,
+    inspect: options.flight?.inspect
   });
 
   /** The view when each touch still down landed, in landing order, for `palm.onRetract`. */
@@ -165,6 +177,7 @@ export function createDeviceGuards(options: {
     penHover,
     nativeShell,
     recorder,
+    flightRecorder,
     palm,
     freshTab,
     inkTrail,
