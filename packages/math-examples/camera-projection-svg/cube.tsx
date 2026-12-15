@@ -47,7 +47,7 @@ export const Cube = (props: { worldSpaceToScreenSpace: (point: Vec4Tuple) => Vec
                     y1={item()[id()][1]}
                     x2={item()[indexs[i + 1]][0]}
                     y2={item()[indexs[i + 1]][1]}
-                    attr:data-z={vertex()[id()][2]}
+                    data-z={vertex()[id()][2]}
                     stroke="black"
                     stroke-width={0.01}
                   />

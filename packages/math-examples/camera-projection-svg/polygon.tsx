@@ -19,5 +19,5 @@ export const Polygon = (
     return points.join(' ');
   });
 
-  return <polygon points={points()} attr:data-z={props.vertexs[props.indexs[0]][2]} {...props} />;
+  return <polygon points={points()} data-z={props.vertexs[props.indexs[0]][2]} {...props} />;
 };
