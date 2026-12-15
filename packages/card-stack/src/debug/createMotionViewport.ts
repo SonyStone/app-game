@@ -62,7 +62,8 @@ export function createMotionViewport(target: Accessor<HTMLElement | undefined>, 
   });
   createEventListener(() => target()?.ownerDocument.defaultView ?? undefined, 'blur', cancel);
   createEffect(target, () => { cancel(); return cancel; });
-  onCleanup(cancel);
+  // Solid 2 halts reactivity when a signal is written while its owner is disposed, so cleanup only lets go.
+  onCleanup(letGo);
 
   return { camera, dragging, zoom, reset };
 
@@ -113,11 +114,16 @@ export function createMotionViewport(target: Accessor<HTMLElement | undefined>, 
   }
 
   function cancel() {
+    letGo();
+    setDragging(false);
+  }
+
+  /** Forgets every pointer and releases its capture, without touching signals. */
+  function letGo() {
     const active = [...pointers.entries()];
     pointers.clear();
     for (const [id, pointer] of active) {
       if (pointer.element.hasPointerCapture(id)) pointer.element.releasePointerCapture(id);
     }
-    setDragging(false);
   }
 }

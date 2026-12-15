@@ -1,0 +1,54 @@
+{
+  "frames": [
+    {
+      "caption": "Move: screen-sized axes and plane handles surround the selected box.",
+      "image": "01.png",
+      "atMs": 0
+    },
+    {
+      "caption": "The X arrow moves the box along one frozen axis.",
+      "image": "02.png",
+      "atMs": 1454,
+      "after": {
+        "action": "release over x-axis-end",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "The Z ring turns the box about its pivot.",
+      "image": "03.png",
+      "atMs": 4235,
+      "after": {
+        "action": "release over viewport",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "The virtual trackball changes the full 3D orientation.",
+      "image": "04.png",
+      "atMs": 5602,
+      "after": {
+        "action": "release over trackball",
+        "ms": 1
+      }
+    },
+    {
+      "caption": "An axis scale handle stretches one dimension.",
+      "image": "05.png",
+      "atMs": 8304,
+      "after": {
+        "action": "release over x-scale-end",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "The center scales every dimension by the same factor.",
+      "image": "06.png",
+      "atMs": 9689,
+      "after": {
+        "action": "release over uniform-scale",
+        "ms": 0
+      }
+    }
+  ]
+}

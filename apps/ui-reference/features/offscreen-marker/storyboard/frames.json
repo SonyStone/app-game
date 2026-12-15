@@ -1,0 +1,45 @@
+{
+  "frames": [
+    {
+      "caption": "On the light grid, the diamond is beyond the right edge, the circle is visible and the star points down-left.",
+      "image": "01.png",
+      "atMs": 0
+    },
+    {
+      "caption": "The map moves left and down. The diamond slides down the right edge, still pointing outward.",
+      "image": "02.png",
+      "atMs": 1118,
+      "after": {
+        "action": "press on map",
+        "ms": 617
+      }
+    },
+    {
+      "caption": "The diamond enters the view. Its arrow disappears and the light mark sits on the target.",
+      "image": "03.png",
+      "atMs": 2024,
+      "after": {
+        "action": "release over map",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "Pan back: The diamond becomes an edge indicator again, and the circle returns to view.",
+      "image": "04.png",
+      "atMs": 4084,
+      "after": {
+        "action": "drag to map",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "Near expiry, all objective markers fade over their last 800 ms.",
+      "image": "05.png",
+      "atMs": 5581,
+      "after": {
+        "action": "click expire",
+        "ms": 801
+      }
+    }
+  ]
+}

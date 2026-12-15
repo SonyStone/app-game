@@ -1,0 +1,54 @@
+{
+  "frames": [
+    {
+      "caption": "Two numeric fields, each with a saved value.",
+      "image": "01.png",
+      "atMs": 0
+    },
+    {
+      "caption": "Press the number to reveal the precision ladder.",
+      "image": "02.png",
+      "atMs": 634,
+      "after": {
+        "action": "press on position",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "Move up to 10, then slide right for coarse changes.",
+      "image": "03.png",
+      "atMs": 1708,
+      "after": {
+        "action": "press on position",
+        "ms": 1074
+      }
+    },
+    {
+      "caption": "Move down to 0.1 and slide for fine changes; earlier changes keep their precision.",
+      "image": "04.png",
+      "atMs": 2836,
+      "after": {
+        "action": "press on position",
+        "ms": 2202
+      }
+    },
+    {
+      "caption": "Release keeps the result and updates Saved once.",
+      "image": "05.png",
+      "atMs": 2836,
+      "after": {
+        "action": "release over step-3",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "Escape cancels the second gesture and restores its initial scale.",
+      "image": "06.png",
+      "atMs": 3978,
+      "after": {
+        "action": "release over step-2",
+        "ms": 0
+      }
+    }
+  ]
+}

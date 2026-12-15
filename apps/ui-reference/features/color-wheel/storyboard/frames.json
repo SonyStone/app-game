@@ -1,0 +1,54 @@
+{
+  "frames": [
+    {
+      "caption": "HSV: the hue corner points toward the ring hue.",
+      "image": "01.png",
+      "atMs": 202
+    },
+    {
+      "caption": "Turn the ring: the triangle rotates with hue.",
+      "image": "02.png",
+      "atMs": 1982,
+      "after": {
+        "action": "drag to wheel",
+        "ms": 102
+      }
+    },
+    {
+      "caption": "Pick inside the triangle to set saturation and value.",
+      "image": "03.png",
+      "atMs": 2704,
+      "after": {
+        "action": "click wheel",
+        "ms": 152
+      }
+    },
+    {
+      "caption": "The OKLCH disk dims colours outside the polygon mask.",
+      "image": "04.png",
+      "atMs": 3611,
+      "after": {
+        "action": "click disk-mode",
+        "ms": 202
+      }
+    },
+    {
+      "caption": "Drag a mask corner to reshape the allowed palette.",
+      "image": "05.png",
+      "atMs": 5125,
+      "after": {
+        "action": "drag to wheel",
+        "ms": 151
+      }
+    },
+    {
+      "caption": "Pick outside: the dashed request stays outside, the selection clamps to the nearest edge.",
+      "image": "06.png",
+      "atMs": 5927,
+      "after": {
+        "action": "click wheel",
+        "ms": 252
+      }
+    }
+  ]
+}

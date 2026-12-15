@@ -1,0 +1,45 @@
+{
+  "frames": [
+    {
+      "caption": "The empty left gutter starts a box; rows remain clickable.",
+      "image": "01.png",
+      "atMs": 0
+    },
+    {
+      "caption": "The rectangle selects every model row it crosses.",
+      "image": "02.png",
+      "atMs": 1683,
+      "after": {
+        "action": "press on viewport",
+        "ms": 666
+      }
+    },
+    {
+      "caption": "Shift adds more rows to the selection held at press time.",
+      "image": "03.png",
+      "atMs": 3311,
+      "after": {
+        "action": "press on viewport",
+        "ms": 616
+      }
+    },
+    {
+      "caption": "Cmd toggles the crossed rows against the original selection.",
+      "image": "04.png",
+      "atMs": 4940,
+      "after": {
+        "action": "press on viewport",
+        "ms": 615
+      }
+    },
+    {
+      "caption": "Holding near the bottom scrolls, extending selection into later rows.",
+      "image": "05.png",
+      "atMs": 7271,
+      "after": {
+        "action": "press on viewport",
+        "ms": 1367
+      }
+    }
+  ]
+}

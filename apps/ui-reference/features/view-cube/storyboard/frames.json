@@ -1,0 +1,63 @@
+{
+  "frames": [
+    {
+      "caption": "The saved three-quarter camera includes its screen-up vector.",
+      "image": "01.png",
+      "atMs": 0
+    },
+    {
+      "caption": "Click Front for a straight-on view. The scene and cube agree.",
+      "image": "02.png",
+      "atMs": 1037,
+      "after": {
+        "action": "click face",
+        "ms": 251
+      }
+    },
+    {
+      "caption": "Click the Top Front edge to see two sides.",
+      "image": "03.png",
+      "atMs": 1784,
+      "after": {
+        "action": "click edge",
+        "ms": 251
+      }
+    },
+    {
+      "caption": "Click the Top Front Right corner to see three sides.",
+      "image": "04.png",
+      "atMs": 2532,
+      "after": {
+        "action": "click corner",
+        "ms": 252
+      }
+    },
+    {
+      "caption": "Drag the cube to orbit. Release near a preset to snap within 8°.",
+      "image": "05.png",
+      "atMs": 3992,
+      "after": {
+        "action": "drag to cube",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "The roll arrow turns the image 90° while retaining the viewing direction.",
+      "image": "06.png",
+      "atMs": 4490,
+      "after": {
+        "action": "click roll",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "Home returns both model and cube to the saved frame.",
+      "image": "07.png",
+      "atMs": 5072,
+      "after": {
+        "action": "click home",
+        "ms": 0
+      }
+    }
+  ]
+}

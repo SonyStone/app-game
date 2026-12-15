@@ -8,10 +8,12 @@ import { threeRoutes } from '@app-game/three-examples';
 import { twglRoutes } from '@app-game/twgl-examples/routes';
 import { typegpuRoutes } from '@app-game/typegpu-examples/routes';
 import { uiComponentsRoutes } from '@app-game/ui-components-examples/routes';
+import { uiReferenceRoutes } from '@app-game/ui-reference/routes';
 import { wasmRustRoutes } from '@app-game/wasm-rust-pages/routes';
 import { webglExamplesRoute } from '@app-game/webgl-examples/routes';
 import { webgpuRoutes } from '@app-game/webgpu-examples/routes';
 import binaryTreeIcon from '@tabler/icons/outline/binary-tree.svg?url';
+import book2Icon from '@tabler/icons/outline/book-2.svg?url';
 import brandRustIcon from '@tabler/icons/outline/brand-rust.svg?url';
 import brandThreejsIcon from '@tabler/icons/outline/brand-threejs.svg?url';
 import brushIcon from '@tabler/icons/outline/brush.svg?url';
@@ -242,6 +244,12 @@ export const catalog: ProjectGroup[] = [
         sources: ['packages/ui-components-examples', 'packages/ui-components'],
         icon: componentsIcon,
         folder: uiComponentsRoutes
+      },
+      {
+        href: String(uiReferenceRoutes.path),
+        name: 'UI Reference',
+        sources: ['apps/ui-reference'],
+        icon: book2Icon
       }
     ]
   },

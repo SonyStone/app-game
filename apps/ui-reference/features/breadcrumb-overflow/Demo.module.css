@@ -1,0 +1,146 @@
+.root {
+  width: 100%;
+  height: 100%;
+  padding: 18px;
+  box-sizing: border-box;
+  color: #555;
+  background: #eee;
+  font:
+    12px system-ui,
+    sans-serif;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 18px;
+}
+.root header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.root button {
+  font: inherit;
+  color: inherit;
+  background: #fafafa;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  padding: 5px 6px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.root button:focus-visible {
+  outline: 2px solid #666;
+  outline-offset: 2px;
+}
+.box {
+  position: relative;
+  box-sizing: border-box;
+  background: #fff;
+  border: 1px solid #bbb;
+  padding: 10px;
+  min-width: 0;
+}
+.box nav {
+  min-width: 0;
+}
+.trail {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0;
+  margin: 0 0 12px;
+  list-style: none;
+}
+.trail > li {
+  position: relative;
+  flex: 0 0 auto;
+}
+.trail > li + li::before {
+  content: '/';
+  position: absolute;
+  left: -10px;
+  top: 6px;
+  color: #aaa;
+}
+.overflow {
+  z-index: 2;
+}
+.menu {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  width: 112px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: #fff;
+  border: 1px solid #aaa;
+  border-radius: 5px;
+  box-shadow: 0 4px 10px #0002;
+  animation: enter 150ms ease-out;
+}
+.menu button {
+  text-align: left;
+  border-color: transparent;
+}
+.menu button:hover,
+.menu button:focus {
+  background: #ddd;
+}
+.root .handle {
+  position: absolute;
+  right: -9px;
+  top: 65px;
+  width: 22px;
+  height: 32px;
+  padding: 0;
+  touch-action: none;
+  cursor: ew-resize;
+}
+.root p {
+  margin: 0;
+  line-height: 1.7;
+  color: #777;
+}
+.measurements {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
+  display: flex;
+  width: max-content;
+  gap: 0;
+}
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(-10%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .menu {
+    animation: none;
+  }
+}
+@container (max-height: 360px) {
+  .root {
+    padding: 14px;
+    gap: 12px;
+    font-size: 11px;
+  }
+  .box {
+    padding: 8px;
+  }
+  .root header button {
+    padding: 4px;
+  }
+}
+.root[data-direction='end'] .menu {
+  left: auto;
+  right: 0;
+}

@@ -1,0 +1,130 @@
+.root {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: #444;
+  background: #eee;
+  font: 12px system-ui;
+}
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 10px;
+}
+.toolbar button {
+  font: inherit;
+  padding: 5px 8px;
+  border: 1px solid #aaa;
+  background: #fafafa;
+  border-radius: 4px;
+  color: inherit;
+}
+.viewport {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  background: #bcbcbc;
+}
+.crosshair {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  color: #666;
+  pointer-events: none;
+}
+.navigator {
+  position: absolute;
+  bottom: 12px;
+  right: 12px;
+  padding: 6px;
+  background: #f2f2f2;
+  border: 1px solid #888;
+  box-shadow: 0 2px 8px #0002;
+}
+.overview {
+  display: block;
+  width: 120px;
+  height: 90px;
+  padding: 0;
+  border: 0;
+  background: #ddd;
+  cursor: crosshair;
+  touch-action: none;
+}
+.overview svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+.marker {
+  fill: #4443;
+  stroke: #444;
+  stroke-width: 1.5;
+  cursor: grab;
+}
+.overview:focus-visible,
+.toolbar button:focus-visible {
+  outline: 2px solid #444;
+  outline-offset: 3px;
+}
+.hint {
+  margin: 0;
+  padding: 8px;
+  font-size: 11px;
+}
+@container (max-height: 360px) {
+  .toolbar {
+    padding: 6px;
+    font-size: 10px;
+  }
+  .toolbar button {
+    padding: 4px;
+  }
+  .navigator {
+    bottom: 8px;
+    right: 8px;
+    padding: 4px;
+  }
+  .hint {
+    font-size: 9px;
+    padding: 6px;
+  }
+}
+
+.scene,
+.gpu {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.overview {
+  position: relative;
+}
+.overview svg {
+  position: absolute;
+  inset: 0;
+}
+.marker {
+  fill: #ff8c1a33;
+  stroke: #ff8c1a;
+}
+.toolbar {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 1;
+  padding: 0;
+}
+.root {
+  position: relative;
+}

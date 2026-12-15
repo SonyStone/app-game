@@ -1,0 +1,45 @@
+{
+  "frames": [
+    {
+      "caption": "3,240 logical rows, with only a small window mounted. Module 001 is open.",
+      "image": "01.png",
+      "atMs": 301
+    },
+    {
+      "caption": "Scroll past the taller files. The rendered count stays small.",
+      "image": "02.png",
+      "atMs": 1512,
+      "after": {
+        "action": "wheel down over viewport",
+        "ms": 402
+      }
+    },
+    {
+      "caption": "Collapse Module 001: its children leave the logical layout.",
+      "image": "03.png",
+      "atMs": 3504,
+      "after": {
+        "action": "click disclosure",
+        "ms": 302
+      }
+    },
+    {
+      "caption": "Expand Module 002: its files enter the window, without mounting thousands of rows.",
+      "image": "04.png",
+      "atMs": 4358,
+      "after": {
+        "action": "click disclosure #2",
+        "ms": 352
+      }
+    },
+    {
+      "caption": "Shift-click extends a stable-ID selection across adjacent files.",
+      "image": "05.png",
+      "atMs": 6098,
+      "after": {
+        "action": "click row #4",
+        "ms": 402
+      }
+    }
+  ]
+}

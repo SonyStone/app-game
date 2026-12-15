@@ -1,0 +1,54 @@
+{
+  "frames": [
+    {
+      "caption": "Peek: the grabber and header remain above the bottom edge.",
+      "image": "01.png",
+      "atMs": 0
+    },
+    {
+      "caption": "Half: a slow release picks the nearest detent.",
+      "image": "02.png",
+      "atMs": 1522,
+      "after": {
+        "action": "touch drag to the point (0.50, 0.48) of the stage",
+        "ms": 404
+      }
+    },
+    {
+      "caption": "Full: the sheet leaves a small gap at the top.",
+      "image": "03.png",
+      "atMs": 2895,
+      "after": {
+        "action": "touch drag to the point (0.50, 0.06) of the stage",
+        "ms": 402
+      }
+    },
+    {
+      "caption": "At full height, upward content drags scroll the list.",
+      "image": "04.png",
+      "atMs": 3819,
+      "after": {
+        "action": "touch drag to the point (0.50, 0.28) of the stage",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "Dragging back down consumes the list scroll first.",
+      "image": "05.png",
+      "atMs": 4835,
+      "after": {
+        "action": "touch drag to the point (0.50, 0.48) of the stage",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "The header lowers the sheet to peek again.",
+      "image": "06.png",
+      "atMs": 6313,
+      "after": {
+        "action": "touch drag to the point (0.50, 0.93) of the stage",
+        "ms": 401
+      }
+    }
+  ]
+}

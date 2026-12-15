@@ -1,0 +1,54 @@
+{
+  "frames": [
+    {
+      "caption": "Four rows in their original order. Each row is a drag target.",
+      "image": "01.png",
+      "atMs": 0
+    },
+    {
+      "caption": "Alpha floats under the pointer; the dashed gap marks the end of the list.",
+      "image": "02.png",
+      "atMs": 2149,
+      "after": {
+        "action": "press on item-Alpha",
+        "ms": 1467
+      }
+    },
+    {
+      "caption": "Released: Alpha is last and the new order is committed.",
+      "image": "03.png",
+      "atMs": 2504,
+      "after": {
+        "action": "release over collection",
+        "ms": 351
+      }
+    },
+    {
+      "caption": "Grid mode wraps the same order into two columns.",
+      "image": "04.png",
+      "atMs": 3599,
+      "after": {
+        "action": "click grid-mode",
+        "ms": 251
+      }
+    },
+    {
+      "caption": "Dragging into the left half of the first cell opens a gap before Bravo.",
+      "image": "05.png",
+      "atMs": 5851,
+      "after": {
+        "action": "press on item-Alpha",
+        "ms": 1367
+      }
+    },
+    {
+      "caption": "Released: Alpha leads the grid.",
+      "image": "06.png",
+      "atMs": 6203,
+      "after": {
+        "action": "release over item-Bravo",
+        "ms": 352
+      }
+    }
+  ]
+}

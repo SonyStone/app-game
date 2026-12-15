@@ -1,0 +1,58 @@
+{
+  "frames": [
+    {
+      "caption": "Inspector: size, bounded opacity and wrapping angle.",
+      "image": "01.png",
+      "atMs": 684,
+      "after": {
+        "action": "click hint",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "Scrub size: the log value grows while Saved stays unchanged.",
+      "image": "02.png",
+      "atMs": 2002,
+      "after": {
+        "action": "press on size",
+        "ms": 767
+      }
+    },
+    {
+      "caption": "Release saves the whole drag once.",
+      "image": "03.png",
+      "atMs": 2230,
+      "after": {
+        "action": "release over size",
+        "ms": 201
+      }
+    },
+    {
+      "caption": "Farther above the field, horizontal movement makes smaller changes.",
+      "image": "04.png",
+      "atMs": 3951,
+      "after": {
+        "action": "press on opacity",
+        "ms": 1283
+      }
+    },
+    {
+      "caption": "Angle passes 360 and wraps around to zero.",
+      "image": "05.png",
+      "atMs": 5772,
+      "after": {
+        "action": "drag to angle",
+        "ms": 1
+      }
+    },
+    {
+      "caption": "A pen tap requests exact text entry. In the live demo it focuses and selects the number.",
+      "image": "06.png",
+      "atMs": 6169,
+      "after": {
+        "action": "pen tap size",
+        "ms": 204
+      }
+    }
+  ]
+}

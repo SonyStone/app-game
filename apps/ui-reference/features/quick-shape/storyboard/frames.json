@@ -1,0 +1,54 @@
+{
+  "frames": [
+    {
+      "caption": "Draw with the pen, then pause without lifting.",
+      "image": "01.png",
+      "atMs": 0
+    },
+    {
+      "caption": "The loose line is still freehand. Keep the pen down.",
+      "image": "02.png",
+      "atMs": 791,
+      "after": {
+        "action": "pen down on the point (0.18, 0.60) of the stage",
+        "ms": 789
+      }
+    },
+    {
+      "caption": "After 500 ms at rest, the stroke becomes a straight line.",
+      "image": "03.png",
+      "atMs": 1443,
+      "after": {
+        "action": "pen down on the point (0.18, 0.60) of the stage",
+        "ms": 1441
+      }
+    },
+    {
+      "caption": "Continue holding and move to rotate and scale about the start.",
+      "image": "04.png",
+      "atMs": 1701,
+      "after": {
+        "action": "pen down on the point (0.18, 0.60) of the stage",
+        "ms": 1699
+      }
+    },
+    {
+      "caption": "Close a wobbly loop and stop moving, still pressing.",
+      "image": "05.png",
+      "atMs": 3311,
+      "after": {
+        "action": "pen down on the point (0.72, 0.53) of the stage",
+        "ms": 1357
+      }
+    },
+    {
+      "caption": "The loop becomes an ellipse. Shift or another finger makes a circle.",
+      "image": "06.png",
+      "atMs": 3962,
+      "after": {
+        "action": "pen down on the point (0.72, 0.53) of the stage",
+        "ms": 2008
+      }
+    }
+  ]
+}

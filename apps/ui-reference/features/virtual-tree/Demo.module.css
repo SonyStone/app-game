@@ -1,0 +1,87 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 12px;
+  box-sizing: border-box;
+  color: #444;
+  background: #fafafa;
+  font: 12px/1.3 system-ui;
+}
+.root header {
+  display: flex;
+  gap: 3px;
+  padding: 6px 0;
+  white-space: nowrap;
+}
+.hint,
+.root footer {
+  color: #777;
+  font-size: 10px;
+  padding: 5px 0;
+}
+.viewport {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  border: 1px solid #ccc;
+  background: #fff;
+  touch-action: pan-y;
+}
+.space {
+  position: relative;
+}
+.row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  border-bottom: 1px solid #eee;
+  cursor: default;
+  user-select: none;
+}
+.row[aria-selected='true'] {
+  background: #ddd;
+}
+.row:focus-visible {
+  outline: 1px solid #555;
+  outline-offset: -2px;
+}
+.chevron {
+  flex: 0 0 28px;
+  align-self: stretch;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.label small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 8px;
+  font-size: 10px;
+  color: #888;
+}
+@container (max-height: 360px) {
+  .root {
+    padding: 6px;
+  }
+  .hint,
+  .root footer {
+    padding: 3px 0;
+  }
+}

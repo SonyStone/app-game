@@ -1,0 +1,137 @@
+.root {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  color: #444;
+  font:
+    12px system-ui,
+    sans-serif;
+}
+.map {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background-color: #e9e9e9;
+  background-image: linear-gradient(#d6d6d6 1px, transparent 1px), linear-gradient(90deg, #d6d6d6 1px, transparent 1px);
+  background-size: 40px 40px;
+  touch-action: none;
+  cursor: grab;
+  outline-offset: -3px;
+}
+.map:active {
+  cursor: grabbing;
+}
+.map:focus-visible {
+  outline: 2px solid #555;
+}
+.overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.target {
+  position: absolute;
+  width: 36px;
+  height: 36px;
+  border: 1px dashed #888;
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+.marker {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1.5px solid #555;
+  border-radius: 50%;
+  background: #fafafa;
+  font-weight: 650;
+  transform: translate(-50%, -50%);
+}
+.marker[data-edge='true'] {
+  background: #555;
+  color: #fff;
+}
+.arrow {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 22px;
+  color: #444;
+}
+.hint {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  pointer-events: none;
+  color: #666;
+  background: #e9e9e9dd;
+  padding: 3px 7px;
+  border-radius: 4px;
+}
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px;
+  background: #f5f5f5;
+}
+.controls > span {
+  margin-right: auto;
+}
+@container (max-height: 360px) {
+  .controls {
+    padding: 5px;
+    gap: 4px;
+    font-size: 10px;
+  }
+  .controls > span {
+    font-size: 9px;
+  }
+  .hint {
+    font-size: 10px;
+  }
+}
+
+.gpu {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.controls {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 0;
+  background: none;
+}
+.root {
+  position: relative;
+}
+.controls button {
+  background: #fafafa;
+  border: 1px solid #777;
+  border-radius: 4px;
+  padding: 5px 9px;
+  cursor: pointer;
+}
+
+.marker[data-edge='true'] {
+  background: #e5edf3;
+  color: #262a2c;
+  border-color: #262a2c;
+}
+.arrow {
+  color: #394b59;
+}
+.target {
+  border-color: #6d7c88;
+}

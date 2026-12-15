@@ -1,0 +1,54 @@
+{
+  "frames": [
+    {
+      "caption": "The card prefers below the anchor, with a centered arrow.",
+      "image": "01.png",
+      "atMs": 0
+    },
+    {
+      "caption": "At the top edge, below still fits.",
+      "image": "02.png",
+      "atMs": 1664,
+      "after": {
+        "action": "drag to viewport",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "At the left edge, the card shifts inward and the arrow stops before the corner.",
+      "image": "03.png",
+      "atMs": 3028,
+      "after": {
+        "action": "drag to viewport",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "At the right edge, the arrow slides toward the other rounded corner.",
+      "image": "04.png",
+      "atMs": 4393,
+      "after": {
+        "action": "drag to viewport",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "At the bottom edge, the card flips above the anchor.",
+      "image": "05.png",
+      "atMs": 5759,
+      "after": {
+        "action": "drag to viewport",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "In the bottom-left corner, flipping, shifting and arrow clamping work together.",
+      "image": "06.png",
+      "atMs": 7119,
+      "after": {
+        "action": "drag to viewport",
+        "ms": 0
+      }
+    }
+  ]
+}

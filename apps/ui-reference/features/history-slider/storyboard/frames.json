@@ -1,0 +1,54 @@
+{
+  "frames": [
+    {
+      "caption": "Six strokes, before the first undo.",
+      "image": "01.png",
+      "atMs": 0
+    },
+    {
+      "caption": "Undo removes one stroke and reveals History.",
+      "image": "02.png",
+      "atMs": 1076,
+      "after": {
+        "action": "click undo",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "History opens a track with seven state notches.",
+      "image": "03.png",
+      "atMs": 1588,
+      "after": {
+        "action": "click history",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "Scrub left to the empty starting canvas.",
+      "image": "04.png",
+      "atMs": 3756,
+      "after": {
+        "action": "drag to track",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "Scrub right to restore all six strokes.",
+      "image": "05.png",
+      "atMs": 5416,
+      "after": {
+        "action": "drag to track",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "Left arrow undoes exactly one notch.",
+      "image": "06.png",
+      "atMs": 5886,
+      "after": {
+        "action": "press ArrowLeft",
+        "ms": 0
+      }
+    }
+  ]
+}

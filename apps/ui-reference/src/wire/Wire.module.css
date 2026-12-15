@@ -1,0 +1,140 @@
+/* The wireframe palette. Demos read these variables instead of their own colours. */
+:root {
+  --wire-paper: #fff;
+  --wire-ground: #f4f4f2;
+  --wire-fill: #ececea;
+  --wire-bar: #e2e2df;
+  --wire-line: #e4e4e1;
+  --wire-ink: #1d1d1d;
+  --wire-muted: #8b8b87;
+  --wire-radius: 10px;
+  --wire-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 6px 18px rgb(0 0 0 / 0.07);
+}
+
+.window {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--wire-line);
+  border-radius: var(--wire-radius);
+  background: var(--wire-paper);
+  box-shadow: var(--wire-shadow);
+}
+
+.titleBar {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--wire-line);
+}
+
+.titleBar i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--wire-bar);
+}
+
+.address {
+  width: 30%;
+  height: 6px;
+  margin: 0 auto;
+  border-radius: 3px;
+  background: var(--wire-ground);
+}
+
+.windowBody {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6em;
+  padding: 1.2em;
+}
+
+.bar {
+  display: block;
+  flex: none;
+  height: 0.5em;
+  border-radius: 0.25em;
+  background: var(--wire-bar);
+}
+
+.heading {
+  width: 38%;
+  height: 0.75em;
+  margin-bottom: 0.25em;
+  background: #d6d6d2;
+}
+
+.cards {
+  display: flex;
+  gap: 0.7em;
+  margin-top: 0.7em;
+}
+
+.cards:empty {
+  display: none;
+}
+
+.card {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.4em;
+  justify-content: flex-end;
+  min-height: 4em;
+  padding: 0.7em;
+  border-radius: 0.7em;
+  background: var(--wire-ground);
+}
+
+/* A dark pill, the kit's one emphasised control. */
+.button {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 11px;
+  background: var(--wire-ink);
+  color: #fff;
+  font:
+    500 10px/1 system-ui,
+    sans-serif;
+  cursor: pointer;
+}
+
+/* A light pill on the paper. */
+.chip {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  height: 22px;
+  padding: 0 10px;
+  border: 1px solid var(--wire-line);
+  border-radius: 11px;
+  background: var(--wire-paper);
+  color: var(--wire-ink);
+  font:
+    500 10px/1 system-ui,
+    sans-serif;
+  box-shadow: var(--wire-shadow);
+  cursor: pointer;
+}
+
+.text {
+  color: var(--wire-ink);
+  font:
+    500 11px/1.3 system-ui,
+    sans-serif;
+}

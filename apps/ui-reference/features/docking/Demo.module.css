@@ -1,0 +1,291 @@
+/* The dock fills the stage; its padding frames the layout and --dock-gap is where the sashes go. */
+.root {
+  --dock-gap: 0.5em;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  padding: 0.6em;
+  background: var(--wire-ground);
+  font:
+    500 clamp(9px, 2.3cqh, 13px) / 1 system-ui,
+    sans-serif;
+  color: var(--wire-ink);
+}
+
+/* A group's window. Positioned by solid-dock over its box in the invisible layout layer. */
+.group {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--wire-line);
+  border-radius: 0.6em;
+  background: var(--wire-paper);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+}
+
+.group[data-dragging] {
+  opacity: 0.5;
+}
+
+.header {
+  display: flex;
+  flex: none;
+  gap: 0.3em;
+  align-items: center;
+  height: 2.3em;
+  padding: 0 0.3em;
+  border-bottom: 1px solid var(--wire-line);
+}
+
+.tabs {
+  display: flex;
+  flex: 1;
+  gap: 0.2em;
+  align-items: center;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.tab {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 1.7em;
+  padding: 0 0.6em;
+  border-radius: 0.45em;
+  color: var(--wire-muted);
+  white-space: nowrap;
+  cursor: default;
+  user-select: none;
+  outline: none;
+}
+
+.tab[aria-selected='true'] {
+  background: var(--wire-fill);
+  color: var(--wire-ink);
+}
+
+.tab:focus-visible {
+  box-shadow: 0 0 0 1.5px var(--wire-ink);
+}
+
+.tab[data-dragging] {
+  opacity: 0.35;
+}
+
+/* Six dots: the handle that drags the whole group. */
+.grip {
+  flex: none;
+  width: 0.7em;
+  height: 1.1em;
+  margin-right: 0.3em;
+  background: radial-gradient(circle, var(--wire-muted) 0.09em, transparent 0.11em) 0 0 / 0.35em 0.37em;
+  opacity: 0.6;
+  cursor: grab;
+}
+
+.content {
+  flex: 1;
+  min-height: 0;
+}
+
+/* The panel layer over a window's content slot; it moves between windows without remounting. */
+.panel {
+  overflow: hidden;
+  border-radius: 0 0 0.5em 0.5em;
+  background: var(--wire-paper);
+}
+
+.sash {
+  outline: none;
+}
+
+/* A wider hit area than the gap. */
+.sash::before {
+  position: absolute;
+  inset: -0.3em;
+  content: '';
+}
+
+.sash[data-orientation='vertical'] {
+  cursor: col-resize;
+}
+
+.sash[data-orientation='horizontal'] {
+  cursor: row-resize;
+}
+
+/* The grabber in the middle of the sash. */
+.sash::after {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 0.25em;
+  height: 2.2em;
+  border-radius: 0.2em;
+  background: #cfcfcb;
+  transform: translate(-50%, -50%);
+  content: '';
+  transition: background-color 120ms ease;
+}
+
+.sash[data-orientation='horizontal']::after {
+  width: 2.2em;
+  height: 0.25em;
+}
+
+.sash[data-dragging]::after,
+.sash:hover::after,
+.sash:focus-visible::after {
+  background: var(--wire-ink);
+}
+
+/* Where the dragged tab would land: half a group beside an edge, the whole group in its centre, a line in a strip. */
+.dropPreview {
+  box-sizing: border-box;
+  border: 1.5px dashed var(--wire-ink);
+  border-radius: 0.5em;
+  background: rgb(29 29 29 / 0.08);
+  transition:
+    transform 120ms ease-out,
+    width 120ms ease-out,
+    height 120ms ease-out;
+}
+
+.ghost {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1001;
+  display: flex;
+  align-items: center;
+  height: 1.8em;
+  padding: 0 0.7em;
+  border: 1px solid var(--wire-line);
+  border-radius: 0.45em;
+  background: var(--wire-paper);
+  box-shadow: var(--wire-shadow);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Panel placeholders. */
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2em;
+  padding: 0.5em;
+}
+
+.row {
+  display: flex;
+  gap: 0.6em;
+  align-items: center;
+  height: 2.2em;
+  padding: 0 0.4em;
+  border-radius: 0.4em;
+}
+
+.row[data-selected] {
+  background: var(--wire-fill);
+}
+
+.thumb {
+  flex: none;
+  width: 1.6em;
+  height: 1.2em;
+  border-radius: 0.2em;
+  background: var(--wire-bar);
+}
+
+.brushes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(2.4em, 1fr));
+  gap: 0.3em;
+  padding: 0.6em;
+}
+
+.brush {
+  display: grid;
+  place-items: center;
+  height: 2.4em;
+  border-radius: 0.4em;
+  background: var(--wire-ground);
+}
+
+.brush i {
+  border-radius: 50%;
+  background: #cfcfcb;
+}
+
+.pasteboard {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 0.8em;
+  background: var(--wire-fill);
+}
+
+.sheet {
+  width: 100%;
+  height: 100%;
+}
+
+.sheet rect {
+  fill: var(--wire-paper);
+}
+
+.sheet path {
+  fill: none;
+  stroke: #cfcfcb;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+}
+
+.timeline {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4em;
+  padding: 0.5em 0.6em;
+}
+
+.ruler {
+  flex: none;
+  height: 0.4em;
+  border-radius: 0.2em;
+  background: var(--wire-ground);
+}
+
+.frames {
+  display: flex;
+  gap: 0.25em;
+  height: 1.8em;
+  overflow: hidden;
+}
+
+.frames i {
+  flex: none;
+  width: 1.5em;
+  border-radius: 0.25em;
+  background: var(--wire-ground);
+}
+
+.frames i[data-key] {
+  background: var(--wire-bar);
+}
+
+.playhead {
+  position: absolute;
+  top: 0.3em;
+  bottom: 0.3em;
+  left: 6.5em;
+  width: 1.5px;
+  background: var(--wire-muted);
+}

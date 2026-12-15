@@ -1,0 +1,54 @@
+{
+  "frames": [
+    {
+      "caption": "Layer rows hide their trailing actions.",
+      "image": "01.png",
+      "atMs": 0
+    },
+    {
+      "caption": "A short swipe snaps closed, even when performed quickly.",
+      "image": "02.png",
+      "atMs": 979,
+      "after": {
+        "action": "touch drag to row",
+        "ms": 252
+      }
+    },
+    {
+      "caption": "The foreground follows the finger, uncovering Lock and Delete.",
+      "image": "03.png",
+      "atMs": 1637,
+      "after": {
+        "action": "touch down on row",
+        "ms": 657
+      }
+    },
+    {
+      "caption": "Past half the 112px action width, release leaves the row open.",
+      "image": "04.png",
+      "atMs": 1890,
+      "after": {
+        "action": "release over row",
+        "ms": 252
+      }
+    },
+    {
+      "caption": "Opening the second row closes the first.",
+      "image": "05.png",
+      "atMs": 3072,
+      "after": {
+        "action": "touch drag to row #2",
+        "ms": 253
+      }
+    },
+    {
+      "caption": "A vertical drag scrolls the list instead of revealing actions.",
+      "image": "06.png",
+      "atMs": 4137,
+      "after": {
+        "action": "touch drag to list",
+        "ms": 0
+      }
+    }
+  ]
+}

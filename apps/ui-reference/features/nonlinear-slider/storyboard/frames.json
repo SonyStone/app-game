@@ -1,0 +1,49 @@
+{
+  "frames": [
+    {
+      "caption": "Both sliders start at 1 px and cover the same 1–5000 px range.",
+      "image": "01.png",
+      "atMs": 816,
+      "after": {
+        "action": "click reset",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "A short drag on the linear track already produces a large brush.",
+      "image": "02.png",
+      "atMs": 2898,
+      "after": {
+        "action": "drag to linear",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "The same distance on the nonlinear track gives a much smaller brush.",
+      "image": "03.png",
+      "atMs": 4630,
+      "after": {
+        "action": "drag to nonlinear",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "Half the nonlinear track reaches about 100 px, leaving room for fine adjustment.",
+      "image": "04.png",
+      "atMs": 6090,
+      "after": {
+        "action": "drag to nonlinear",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "The final segment covers the large sizes up to 5000 px.",
+      "image": "05.png",
+      "atMs": 7653,
+      "after": {
+        "action": "drag to nonlinear",
+        "ms": 0
+      }
+    }
+  ]
+}

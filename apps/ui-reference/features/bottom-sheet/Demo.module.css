@@ -1,0 +1,121 @@
+.root {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: #e6e6e6;
+  container-type: size;
+  font-size: clamp(10px, 2.5cqh, 14px);
+}
+.phone {
+  position: relative;
+  height: 94%;
+  width: min(88%, 42cqh);
+  min-width: 150px;
+  overflow: hidden;
+  border: 2px solid #aaa;
+  border-radius: 22px;
+  background: #f5f5f5;
+}
+.background {
+  position: absolute;
+  inset: 0;
+}
+.map {
+  height: 50%;
+  margin: 0 10%;
+  position: relative;
+  background: repeating-linear-gradient(35deg, #e8e8e8 0 22px, #f7f7f7 23px 26px);
+}
+.map i {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  background: #aaa;
+  border: 3px solid white;
+  border-radius: 50%;
+  left: 30%;
+  top: 25%;
+}
+.map i:nth-child(2) {
+  left: 65%;
+  top: 50%;
+}
+.map i:nth-child(3) {
+  left: 40%;
+  top: 70%;
+}
+.sheet {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid #aaa;
+  border-radius: 18px 18px 0 0;
+  background: #fafafa;
+  box-shadow: 0 -4px 15px #00000012;
+  transition: height 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.sheet[data-dragging] {
+  transition: none;
+}
+.header {
+  flex: none;
+  touch-action: none;
+  cursor: ns-resize;
+  user-select: none;
+}
+.grabber {
+  height: 30px;
+  display: grid;
+  place-items: center;
+  outline-offset: -4px;
+}
+.grabber span {
+  width: 32px;
+  height: 4px;
+  border-radius: 4px;
+  background: #999;
+}
+.title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 14px 12px;
+  color: #666;
+  font-size: 0.85em;
+}
+.content {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  touch-action: none;
+  user-select: none;
+  padding: 0 12px;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 64px;
+  border-top: 1px solid #ddd;
+}
+.row > div {
+  display: grid;
+  gap: 8px;
+  color: #666;
+}
+.thumb {
+  width: 36px;
+  height: 36px;
+  border-radius: 5px;
+  background: #ddd;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sheet {
+    transition-duration: 0ms;
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "frames": [
+    {
+      "caption": "Small, wide, live and folder tiles share one cell grid.",
+      "image": "01.png",
+      "atMs": 0
+    },
+    {
+      "caption": "A corner press tilts the tile toward the pressed corner.",
+      "image": "02.png",
+      "atMs": 1051,
+      "after": {
+        "action": "press on corner-tile",
+        "ms": 161
+      }
+    },
+    {
+      "caption": "A centre press sinks the tile without rotation.",
+      "image": "03.png",
+      "atMs": 2069,
+      "after": {
+        "action": "press on live-tile",
+        "ms": 162
+      }
+    },
+    {
+      "caption": "The folder face shows four miniature pages under frosted label and count placeholders.",
+      "image": "04.png",
+      "atMs": 2611,
+      "after": {
+        "action": "release over live-tile",
+        "ms": 542
+      }
+    },
+    {
+      "caption": "The live preview has advanced on its own 5–9 second clock.",
+      "image": "05.png",
+      "atMs": 11814,
+      "after": {
+        "action": "release over live-tile",
+        "ms": 9745
+      }
+    }
+  ]
+}

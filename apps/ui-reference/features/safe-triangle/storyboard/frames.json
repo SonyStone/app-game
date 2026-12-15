@@ -1,0 +1,29 @@
+{
+  "frames": [
+    {
+      "caption": "Status opens; the blue triangle follows the pointer.",
+      "image": "01.png",
+      "atMs": 328
+    },
+    {
+      "caption": "Crossing People diagonally: the green triangle holds Status open.",
+      "image": "02.png",
+      "atMs": 585
+    },
+    {
+      "caption": "Arriving in Status clears the guard; the submenu is reachable.",
+      "image": "03.png",
+      "atMs": 793
+    },
+    {
+      "caption": "Pause over People inside the triangle: Status is still protected.",
+      "image": "04.png",
+      "atMs": 1387
+    },
+    {
+      "caption": "After 400 ms of rest, People takes over without another pointer move.",
+      "image": "05.png",
+      "atMs": 1839
+    }
+  ]
+}

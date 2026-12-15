@@ -1,0 +1,54 @@
+{
+  "frames": [
+    {
+      "caption": "The number button and preview dot start at the saved size.",
+      "image": "01.png",
+      "atMs": 0
+    },
+    {
+      "caption": "Press and slide: the dot previews 32 while Saved stays unchanged.",
+      "image": "02.png",
+      "atMs": 678,
+      "after": {
+        "action": "pen down on value",
+        "ms": 676
+      }
+    },
+    {
+      "caption": "Lift inside the grid to commit 32.",
+      "image": "03.png",
+      "atMs": 880,
+      "after": {
+        "action": "release over preset #11",
+        "ms": 202
+      }
+    },
+    {
+      "caption": "A tap keeps the popup open for a second tap.",
+      "image": "04.png",
+      "atMs": 972,
+      "after": {
+        "action": "pen tap value",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "Between 32 and 40, geometric interpolation previews 36.",
+      "image": "05.png",
+      "atMs": 1931,
+      "after": {
+        "action": "pen down on value",
+        "ms": 662
+      }
+    },
+    {
+      "caption": "Lift off the grid to restore the saved size of 50.",
+      "image": "06.png",
+      "atMs": 2637,
+      "after": {
+        "action": "release over workspace",
+        "ms": 202
+      }
+    }
+  ]
+}

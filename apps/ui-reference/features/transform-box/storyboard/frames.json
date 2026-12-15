@@ -1,0 +1,58 @@
+{
+  "frames": [
+    {
+      "caption": "Select a shape to reveal its bounding box and rotation knob.",
+      "image": "01.png",
+      "atMs": 544,
+      "after": {
+        "action": "click shape #2",
+        "ms": 1
+      }
+    },
+    {
+      "caption": "Drag the bottom-right corner: the opposite corner stays fixed.",
+      "image": "02.png",
+      "atMs": 2086,
+      "after": {
+        "action": "press on handle-se",
+        "ms": 383
+      }
+    },
+    {
+      "caption": "Release commits the entire resize once.",
+      "image": "03.png",
+      "atMs": 2188,
+      "after": {
+        "action": "release over canvas",
+        "ms": 102
+      }
+    },
+    {
+      "caption": "Hold Shift while turning the knob to snap rotation in 15° steps.",
+      "image": "04.png",
+      "atMs": 3945,
+      "after": {
+        "action": "drag to canvas",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "Another resize is only a preview until release.",
+      "image": "05.png",
+      "atMs": 5039,
+      "after": {
+        "action": "press on handle-se",
+        "ms": 433
+      }
+    },
+    {
+      "caption": "Escape restores the snapshot.",
+      "image": "06.png",
+      "atMs": 5123,
+      "after": {
+        "action": "release over canvas",
+        "ms": 0
+      }
+    }
+  ]
+}

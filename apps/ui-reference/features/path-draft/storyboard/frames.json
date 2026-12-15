@@ -1,0 +1,49 @@
+{
+  "frames": [
+    {
+      "caption": "The pointer previews both moving edges and a faint filled triangle.",
+      "image": "01-27c9ca0a.png",
+      "atMs": 2562,
+      "after": {
+        "action": "click canvas",
+        "ms": 588
+      }
+    },
+    {
+      "caption": "The closing edge returns from the pointer to the first corner.",
+      "image": "02-1bdf7bae.png",
+      "atMs": 4609,
+      "after": {
+        "action": "click canvas",
+        "ms": 522
+      }
+    },
+    {
+      "caption": "Closing creates a selection: black and white ants cross light and dark image regions.",
+      "image": "03-3adb4ccc.png",
+      "atMs": 5197,
+      "after": {
+        "action": "click first-corner",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "Delete removes the latest draft corner without changing the existing selection.",
+      "image": "04-42c3f4a4.png",
+      "atMs": 7550,
+      "after": {
+        "action": "press Delete",
+        "ms": 1
+      }
+    },
+    {
+      "caption": "Escape cancels the new draft; the selection remains.",
+      "image": "05-8c64e6ef.png",
+      "atMs": 7630,
+      "after": {
+        "action": "press Escape",
+        "ms": 0
+      }
+    }
+  ]
+}

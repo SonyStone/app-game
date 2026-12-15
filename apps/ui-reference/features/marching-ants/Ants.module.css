@@ -1,0 +1,40 @@
+.ants {
+  pointer-events: none;
+}
+.ants path {
+  fill: none;
+  stroke-width: 1.5px;
+  stroke-dasharray: 4px 4px;
+  vector-effect: non-scaling-stroke;
+  animation: march 800ms linear infinite;
+  animation-play-state: inherit;
+}
+.dark {
+  stroke: #171717;
+}
+.ants .light {
+  stroke: #fff;
+  stroke-dashoffset: 4px;
+  animation-name: marchLight;
+}
+@keyframes march {
+  from {
+    stroke-dashoffset: 0px;
+  }
+  to {
+    stroke-dashoffset: -8px;
+  }
+}
+@keyframes marchLight {
+  from {
+    stroke-dashoffset: 4px;
+  }
+  to {
+    stroke-dashoffset: -4px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ants path {
+    animation-play-state: paused;
+  }
+}

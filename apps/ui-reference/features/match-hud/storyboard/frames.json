@@ -1,0 +1,47 @@
+{
+  "frames": [
+    {
+      "caption": "Locked: the centre counts down before capture opens",
+      "image": "01.png",
+      "atMs": 0
+    },
+    {
+      "caption": "Capturing: the ring fills and two members occupy the point",
+      "image": "02.png",
+      "atMs": 3003
+    },
+    {
+      "caption": "Death: your outlined pip inverts, and a kill appears at the bottom",
+      "image": "03.png",
+      "atMs": 6005
+    },
+    {
+      "caption": "Respawn: your pip fills again; contested replaces the occupant count",
+      "image": "04.png",
+      "atMs": 11007
+    },
+    {
+      "caption": "Ownership: Team A fills its clock; the second kill is newest at the bottom",
+      "image": "05.png",
+      "atMs": 16009
+    },
+    {
+      "caption": "Paused: the changed value and default notch share one slider range",
+      "image": "06.png",
+      "atMs": 17097,
+      "after": {
+        "action": "click pause",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "Finished: the result sheet replaces live match status",
+      "image": "07.png",
+      "atMs": 26104,
+      "after": {
+        "action": "click pause",
+        "ms": 8503
+      }
+    }
+  ]
+}

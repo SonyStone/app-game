@@ -1,0 +1,54 @@
+{
+  "frames": [
+    {
+      "caption": "Tool groups have a corner mark; ordinary tools do not.",
+      "image": "01.png",
+      "atMs": 0
+    },
+    {
+      "caption": "Press opens the tool group immediately.",
+      "image": "02.png",
+      "atMs": 224,
+      "after": {
+        "action": "touch down on trigger",
+        "ms": 222
+      }
+    },
+    {
+      "caption": "Slide to Brush while still holding.",
+      "image": "03.png",
+      "atMs": 668,
+      "after": {
+        "action": "touch down on trigger",
+        "ms": 666
+      }
+    },
+    {
+      "caption": "Lift commits Brush and closes the menu.",
+      "image": "04.png",
+      "atMs": 871,
+      "after": {
+        "action": "release over item #2",
+        "ms": 203
+      }
+    },
+    {
+      "caption": "A tap leaves the menu open for a separate choice.",
+      "image": "05.png",
+      "atMs": 1166,
+      "after": {
+        "action": "touch tap trigger",
+        "ms": 202
+      }
+    },
+    {
+      "caption": "Near the bottom edge, the menu flips upward inside the stage.",
+      "image": "06.png",
+      "atMs": 1554,
+      "after": {
+        "action": "touch tap bottom-trigger",
+        "ms": 202
+      }
+    }
+  ]
+}

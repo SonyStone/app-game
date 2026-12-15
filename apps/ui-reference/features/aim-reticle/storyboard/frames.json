@@ -1,0 +1,60 @@
+{
+  "frames": [
+    {
+      "caption": "Miss: the sight follows the mouse over the light grid; the line begins at the blue token.",
+      "image": "01.png",
+      "atMs": 850
+    },
+    {
+      "caption": "Hit: the red forecast stops on the target.",
+      "image": "02.png",
+      "atMs": 1858
+    },
+    {
+      "caption": "Glance: a shallow impact turns the sight orange.",
+      "image": "03.png",
+      "atMs": 2565
+    },
+    {
+      "caption": "Blocked: a perpendicular tick marks the first wall.",
+      "image": "04.png",
+      "atMs": 3570
+    },
+    {
+      "caption": "Hold: the charge ring fills clockwise around the sight.",
+      "image": "05.png",
+      "atMs": 4121,
+      "after": {
+        "action": "press on playfield",
+        "ms": 551
+      }
+    },
+    {
+      "caption": "Fully charged: the ring completes after one second.",
+      "image": "06.png",
+      "atMs": 4673,
+      "after": {
+        "action": "press on playfield",
+        "ms": 1103
+      }
+    },
+    {
+      "caption": "Beyond reach: the sight and the remaining line fade.",
+      "image": "07.png",
+      "atMs": 5715,
+      "after": {
+        "action": "release over playfield",
+        "ms": 1042
+      }
+    },
+    {
+      "caption": "Menu open: the forecast disappears and the normal cursor returns.",
+      "image": "08.png",
+      "atMs": 6941,
+      "after": {
+        "action": "click menu-toggle",
+        "ms": 723
+      }
+    }
+  ]
+}

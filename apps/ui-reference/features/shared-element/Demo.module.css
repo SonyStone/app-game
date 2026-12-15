@@ -1,0 +1,100 @@
+.root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #e8e8e8;
+  color: #484848;
+  font:
+    12px system-ui,
+    sans-serif;
+}
+
+.grid {
+  position: absolute;
+  inset: 12%;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.tile {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: stretch;
+  justify-content: center;
+  padding: 12%;
+  background: #d3d3d3;
+  border: 1px solid #b6b6b6;
+  border-radius: 8px;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.miniatures {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+  min-height: 0;
+  flex: 1;
+  max-height: 100px;
+}
+
+.miniatures i {
+  background: #ededed;
+  border: 1px solid #bfbfbf;
+  border-radius: 2px;
+}
+
+.panel {
+  position: absolute;
+  inset: 8%;
+  border-radius: 8px;
+  background: #d3d3d3;
+  box-shadow: inset 0 0 0 1px #b6b6b6;
+  transform-origin: top left;
+  visibility: hidden;
+  overflow: hidden;
+}
+
+.panel[data-visible] {
+  visibility: visible;
+}
+
+.header {
+  height: 42px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px;
+  border-bottom: 1px solid #b6b6b6;
+}
+
+.close {
+  width: 30px;
+  height: 30px;
+  border: 1px solid #aaa;
+  border-radius: 50%;
+  background: #e9e9e9;
+  color: inherit;
+  font:
+    20px system-ui,
+    sans-serif;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.content {
+  padding: 8%;
+}
+
+.tile:focus-visible,
+.close:focus-visible {
+  outline: 2px solid #555;
+  outline-offset: 3px;
+}

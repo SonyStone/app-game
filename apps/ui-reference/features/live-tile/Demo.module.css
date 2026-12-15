@@ -1,0 +1,153 @@
+.root {
+  display: grid;
+  place-content: center;
+  gap: 14px;
+  width: 100%;
+  height: 100%;
+  padding: 20px;
+  box-sizing: border-box;
+}
+
+.grid {
+  --cell: min(17cqw, 17cqh, 100px);
+  display: grid;
+  grid-template-columns: repeat(4, var(--cell));
+  grid-auto-rows: var(--cell);
+  gap: calc(var(--cell) / 7);
+}
+
+.tile {
+  position: relative;
+  overflow: hidden;
+  min-width: 0;
+  padding: 0;
+  border: 1px solid #969696;
+  border-radius: 0;
+  background: #d2d2d2;
+  color: #333;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.tile[data-pressed='true'] {
+  transition-duration: 90ms;
+}
+
+.tile:focus-visible {
+  outline: 2px solid #444;
+  outline-offset: 2px;
+}
+
+.small {
+  grid-column: span 1;
+}
+.wide {
+  grid-column: span 2;
+}
+.large {
+  grid-column: span 2;
+  grid-row: span 2;
+}
+.glyph {
+  position: absolute;
+  width: 25%;
+  height: 25%;
+  top: 26%;
+  left: 37%;
+  border: 2px solid #888;
+}
+.label {
+  position: absolute;
+  bottom: 6px;
+  left: 7px;
+  display: flex;
+  gap: 10px;
+  font: 11px system-ui;
+}
+.folder {
+  position: absolute;
+  inset: 5px;
+  display: grid;
+  grid-template: 1fr 1fr / 1fr 1fr;
+  gap: 4px;
+}
+.folder > span {
+  display: grid;
+  place-items: center;
+  background: #b7b7b7;
+  border: 1px solid #999;
+}
+.frosted {
+  padding: 4px 6px;
+  background: #eeeeeeac;
+  backdrop-filter: blur(12px);
+}
+.slides,
+.slide {
+  position: absolute;
+  inset: 0;
+}
+.slide {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  background: #c4c4c4;
+  transform: translateY(100%);
+}
+.shape {
+  display: block;
+  width: 30px;
+  height: 30px;
+  border: 2px solid #888;
+  background: #aaa;
+}
+.current {
+  transform: none;
+}
+.arriving {
+  animation: slideIn 900ms cubic-bezier(0.1, 0.9, 0.2, 1);
+}
+.leaving {
+  transform: translateY(-100%);
+  animation: slideOut 900ms cubic-bezier(0.1, 0.9, 0.2, 1);
+}
+.hint {
+  color: #777;
+  font: 11px system-ui;
+  text-align: center;
+}
+@keyframes slideIn {
+  from {
+    transform: translateY(100%);
+  }
+}
+@keyframes slideOut {
+  from {
+    transform: none;
+  }
+}
+@container (max-height: 360px) {
+  .root {
+    padding: 10px;
+    gap: 8px;
+  }
+  .label {
+    font-size: 10px;
+    bottom: 4px;
+    left: 4px;
+  }
+  .shape {
+    width: 22px;
+    height: 22px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tile {
+    transition: none;
+  }
+  .slide {
+    animation: none;
+  }
+}

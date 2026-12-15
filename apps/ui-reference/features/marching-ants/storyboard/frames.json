@@ -1,0 +1,49 @@
+{
+  "frames": [
+    {
+      "caption": "A rectangle selects image pixels; complementary dashes stay legible across light and dark.",
+      "image": "01-1a445e94.png",
+      "atMs": 2151,
+      "after": {
+        "action": "drag to canvas",
+        "ms": 1
+      }
+    },
+    {
+      "caption": "Shift adds an ellipse. Only the union boundary remains, with no internal seam.",
+      "image": "02-919964c4.png",
+      "atMs": 3948,
+      "after": {
+        "action": "drag to canvas",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "Alt subtracts an ellipse, creating a separate animated inner ring.",
+      "image": "03-2cf20630.png",
+      "atMs": 5966,
+      "after": {
+        "action": "drag to canvas",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "Another addition creates a disconnected island with its own ring.",
+      "image": "04-572be08a.png",
+      "atMs": 7701,
+      "after": {
+        "action": "drag to canvas",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "The picture and selection enlarge; dash length and marching speed stay in screen pixels.",
+      "image": "05-1d049ff9.png",
+      "atMs": 8533,
+      "after": {
+        "action": "wheel up over canvas",
+        "ms": 0
+      }
+    }
+  ]
+}

@@ -1,0 +1,127 @@
+.window {
+  width: 100%;
+  height: 100%;
+  background: #ededed;
+}
+.demo {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 16px;
+  height: 100%;
+  padding: 20px;
+  color: #555;
+  font: 12px system-ui;
+  box-sizing: border-box;
+}
+.demo header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.demo button {
+  border: 1px solid #ccc;
+  background: #f5f5f5;
+  color: inherit;
+  border-radius: 4px;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+.columns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+.control {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  text-align: center;
+}
+.preview {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: clamp(50px, 25cqh, 150px);
+  border: 1px solid #ddd;
+  background: #fafafa;
+  overflow: hidden;
+}
+.dot {
+  display: block;
+  max-width: 100%;
+  border-radius: 50%;
+  background: #777;
+}
+.preview small {
+  position: absolute;
+  bottom: 4px;
+  right: 4px;
+  color: #999;
+  font-size: 9px;
+}
+.number {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+}
+.number input {
+  width: 72px;
+  min-width: 0;
+  border: 1px solid #ccc;
+  border-radius: 3px;
+  padding: 3px;
+  background: #fff;
+  color: #444;
+  font: inherit;
+}
+.range {
+  width: 100%;
+  margin: 0;
+  height: 24px;
+  accent-color: #777;
+  cursor: pointer;
+}
+.range:focus-visible,
+.number input:focus-visible,
+.demo button:focus-visible {
+  outline: 2px solid #555;
+  outline-offset: 2px;
+}
+.ends {
+  display: flex;
+  justify-content: space-between;
+  color: #888;
+  font-size: 10px;
+}
+.demo p {
+  margin: 0;
+  color: #777;
+  text-align: center;
+  font-size: 11px;
+}
+@container (max-height: 360px) {
+  .demo {
+    padding: 8px;
+    gap: 6px;
+    font-size: 10px;
+  }
+  .columns {
+    gap: 8px;
+  }
+  .control {
+    gap: 3px;
+  }
+  .preview {
+    height: clamp(72px, 46cqh, 150px);
+  }
+  .number input {
+    width: 60px;
+  }
+  .demo p {
+    font-size: 9px;
+  }
+}

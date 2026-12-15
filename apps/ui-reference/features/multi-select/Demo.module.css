@@ -1,0 +1,141 @@
+.root {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+  min-height: 240px;
+  padding: 12px;
+  box-sizing: border-box;
+  overflow: hidden;
+  background: #ededed;
+  color: #444;
+  font:
+    12px system-ui,
+    sans-serif;
+}
+.root button {
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  border: 1px solid #bbb;
+  border-radius: 6px;
+  background: #fafafa;
+  min-height: 44px;
+}
+.root button:focus-visible {
+  outline: 2px solid #333;
+  outline-offset: 2px;
+}
+.toolbar {
+  display: flex;
+  gap: 6px;
+}
+.toolbar button {
+  flex: 1;
+}
+.root button[aria-pressed='true'] {
+  background: #ccc;
+  border-color: #555;
+  box-shadow: inset 0 0 0 1px #555;
+}
+.grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(3, minmax(44px, 1fr));
+  gap: 6px;
+  overflow: auto;
+}
+.tile {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  touch-action: none;
+  user-select: none;
+}
+.tile[data-anchor]::after {
+  content: '';
+  position: absolute;
+  left: 5px;
+  bottom: 5px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #444;
+}
+.tile[data-dragged] {
+  opacity: 0.35;
+}
+.paper {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  width: 22px;
+  height: 28px;
+  background: #ddd;
+  border: 1px solid #999;
+  padding-left: 3px;
+}
+.folder {
+  flex: none;
+  border-style: dashed !important;
+}
+.folder[data-over] {
+  background: #c7c7c7;
+  border-color: #444;
+}
+.folder span {
+  margin-left: 8px;
+}
+.status {
+  margin: 0;
+  font-size: 10px;
+  text-align: center;
+}
+.ghost {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  padding: 8px 12px;
+  border: 1px solid #666;
+  border-radius: 5px;
+  background: #ddd;
+  box-shadow:
+    4px 4px 0 #aaa,
+    7px 7px 0 #bbb;
+  pointer-events: none;
+}
+.ghost span {
+  display: block;
+  font-size: 10px;
+}
+
+/* A gallery tile is about 240 px square: smaller controls keep all three rows of files in view. */
+@container (max-height: 360px) {
+  .root {
+    gap: 4px;
+    padding: 8px;
+    min-height: 0;
+  }
+
+  .root button {
+    min-height: 30px;
+  }
+
+  .grid {
+    grid-template-rows: repeat(3, minmax(28px, 1fr));
+    gap: 4px;
+  }
+
+  .paper {
+    width: 14px;
+    height: 18px;
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "frames": [
+    {
+      "caption": "The trail uses the available width; any hidden ancestors sit behind the ellipsis.",
+      "image": "01.png",
+      "atMs": 402
+    },
+    {
+      "caption": "Dragging the edge inward leaves the local destination visible.",
+      "image": "02.png",
+      "atMs": 1948,
+      "after": {
+        "action": "release over box",
+        "ms": 253
+      }
+    },
+    {
+      "caption": "The ellipsis opens an ordered menu of the hidden ancestors.",
+      "image": "03.png",
+      "atMs": 2935,
+      "after": {
+        "action": "click overflow",
+        "ms": 181
+      }
+    },
+    {
+      "caption": "Escape closes the menu and returns focus to its trigger.",
+      "image": "04.png",
+      "atMs": 3591,
+      "after": {
+        "action": "press Escape",
+        "ms": 181
+      }
+    },
+    {
+      "caption": "Widening the box restores the crumbs that fit.",
+      "image": "05.png",
+      "atMs": 5203,
+      "after": {
+        "action": "release over the point (0.94, 0.50) of the stage",
+        "ms": 253
+      }
+    }
+  ]
+}

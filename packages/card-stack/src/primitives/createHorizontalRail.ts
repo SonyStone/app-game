@@ -59,13 +59,19 @@ export function createHorizontalRail(options: {
   }
 
   function release(momentum = false) {
+    const previous = letGo();
+    setDirect(false);
+    if (momentum && previous?.moved)
+      setOffset((value) => clamp(value + units(Math.max(-90, Math.min(90, previous.velocity * 100)))));
+  }
+
+  /** Drops the pointer and its capture without touching signals, so disposal never writes reactive state. */
+  function letGo() {
     const previous = pointer;
     pointer = undefined;
     if (previous?.moved && previous.element.hasPointerCapture(previous.id))
       previous.element.releasePointerCapture(previous.id);
-    setDirect(false);
-    if (momentum && previous?.moved)
-      setOffset((value) => clamp(value + units(Math.max(-90, Math.min(90, previous.velocity * 100)))));
+    return previous;
   }
 
   createPointerListeners({
@@ -162,6 +168,6 @@ export function createHorizontalRail(options: {
   createEffect(options.max, () => {
     setOffset((value) => untrack(() => clamp(value)));
   });
-  onCleanup(release);
+  onCleanup(letGo);
   return { offset, direct, scrollTo, reveal, scrollBy: (amount: number) => scrollTo(offset() + amount) };
 }

@@ -1,0 +1,54 @@
+{
+  "frames": [
+    {
+      "caption": "A swatch opens a colour editing session.",
+      "image": "01.png",
+      "atMs": 0
+    },
+    {
+      "caption": "The popup stays inside its tile, with linked fields and the opening swatch.",
+      "image": "02.png",
+      "atMs": 1181,
+      "after": {
+        "action": "click trigger",
+        "ms": 251
+      }
+    },
+    {
+      "caption": "Drag right and up to increase saturation and value. Saved stays unchanged.",
+      "image": "03.png",
+      "atMs": 3178,
+      "after": {
+        "action": "drag to square",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "The hue strip changes the colour while preserving the square position.",
+      "image": "04.png",
+      "atMs": 4965,
+      "after": {
+        "action": "drag to hue",
+        "ms": 1
+      }
+    },
+    {
+      "caption": "The opening swatch restores the original colour. Escape also restores it and closes.",
+      "image": "05.png",
+      "atMs": 5694,
+      "after": {
+        "action": "click original",
+        "ms": 0
+      }
+    },
+    {
+      "caption": "Apply closes and commits the session once.",
+      "image": "06.png",
+      "atMs": 6420,
+      "after": {
+        "action": "click apply",
+        "ms": 0
+      }
+    }
+  ]
+}
