@@ -5,6 +5,7 @@ import { defaultBrush } from '../brush';
 import type { PaintRenderer } from '../composition/contracts';
 import { studioBrushRecipe } from '../composition/studioBrushRecipe';
 import { applyPressureCurve } from '../pressureCurve';
+import { preparePreview, previewBrushSize } from './prepare';
 import { createPreviewRuntime, samplePath } from './runtime';
 
 afterEach(() => {
@@ -149,4 +150,50 @@ it('maps the sample path through the pen pressure curve', () => {
   expect(mapped.map((point) => point.pressure)).toEqual(raw.map((point) => applyPressureCurve(curve, point.pressure)));
   expect(mapped.some((point, index) => point.pressure !== raw[index]!.pressure)).toBe(true);
   expect(samplePath({})).toEqual(raw);
+});
+
+it('builds distinct sample paths for dab and short variants', () => {
+  const dab = samplePath({ variant: 'dab' });
+  expect(dab).toHaveLength(1);
+  expect(dab[0]).toMatchObject({ x: 0.5, y: 0.5, pressure: 1 });
+
+  const short = samplePath({ variant: 'short' });
+  expect(short.length).toBeGreaterThan(10);
+  expect(short.length).toBeLessThan(syntheticPath().length);
+  expect(short[0]!.x).toBeCloseTo(0.18);
+  expect(short.at(-1)!.x).toBeCloseTo(0.82);
+  expect(short[Math.floor(short.length / 2)]!.pressure).toBeCloseTo(1);
+});
+
+it('fits sample brush sizes inside compact dab and short previews while preserving interactive size', () => {
+  const big = { ...defaultBrush(), size: 90 };
+  const dab = preparePreview(
+    { kind: 'brush', brush: big, width: 76, height: 76, dpr: 2, background: '#ffffff', variant: 'dab' },
+    false
+  );
+  expect(dab.brush.size).toBe(previewBrushSize(big, 38, 'dab', 38));
+  expect(dab.brush.size).toBeGreaterThan(16);
+  expect(dab.brush.size).toBeLessThanOrEqual(38 * 0.74);
+
+  const short = preparePreview(
+    { kind: 'brush', brush: big, width: 156, height: 76, dpr: 2, background: '#ffffff', variant: 'short' },
+    false
+  );
+  expect(short.brush.size).toBe(previewBrushSize(big, 38, 'short', 78));
+  expect(short.brush.size).toBeLessThanOrEqual(38 * 0.7);
+
+  const interactive = preparePreview(
+    { kind: 'brush', brush: big, width: 76, height: 76, dpr: 2, background: '#ffffff', variant: 'dab' },
+    true
+  );
+  expect(interactive.brush.size).toBe(90);
+
+  // Low-flow airbrushes stay visible on a single dab while remaining lighter than opaque brushes.
+  const airbrush = { ...defaultBrush(), size: 88, hardness: 0, flow: 0.12, spacing: 0.08 };
+  const airDab = preparePreview(
+    { kind: 'brush', brush: airbrush, width: 76, height: 76, dpr: 2, background: '#ffffff', variant: 'dab' },
+    false
+  );
+  expect(airDab.brush.flow).toBeGreaterThan(0.3);
+  expect(airDab.brush.flow).toBeLessThan(0.6);
 });

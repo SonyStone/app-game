@@ -22,7 +22,7 @@ export async function thumbnailKey(configuration: PreviewConfiguration) {
     return value;
   });
   const digests = await Promise.all(buffers.map(hashBytes));
-  return hashBytes(new TextEncoder().encode(JSON.stringify(['paint-engine-v1', json, digests])));
+  return hashBytes(new TextEncoder().encode(JSON.stringify(['paint-engine-v2', json, digests])));
 }
 
 /** Cached PNGs own no GPU resources. Storage failure only disables persistence, never drawing. */

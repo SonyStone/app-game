@@ -1,9 +1,11 @@
-import type { AbrBrushSettings } from '@app-game/abr-paint/engine';
 import type { Brush } from '@app-game/paint-core/brush';
 import type { PressureCurve } from '@app-game/paint-core/pressureCurve';
+import { previewBrushSize } from '@app-game/paint-core/preview/prepare';
 import { createMemo } from 'solid-js';
-import { sampleStrokeThickness, StrokePreview } from '../brush-library';
+import { StrokePreview } from '../brush-library';
 import styles from './BrushEditor.module.css';
+
+export { previewBrushSize };
 
 /**
  * The brush editor's stroke preview, for its `preview` slot: Paint's real stroke of `brush` along the shared sample
@@ -28,7 +30,7 @@ export function BrushStrokePreview(props: {
   return (
     <div>
       <StrokePreview
-        settings={{ ...props.brush, size: size() }}
+        settings={props.brush}
         height={props.height}
         background={props.background}
         resources={props.resources}
@@ -40,26 +42,6 @@ export function BrushStrokePreview(props: {
     </div>
   );
 }
-
-/**
- * The size, in whole pixels, at which a preview `height` pixels high draws `brush`: its own size while the stroke
- * fits, and otherwise the brush lists' geometric sample size ({@link sampleStrokeThickness}), so that larger brushes
- * still draw larger. Either is capped so that the stroke, swinging along the sample path and spread by the brush's
- * scattering, stays inside the area, but never below {@link readableShare} of the height (or the brush's own size,
- * when smaller): under heavy scattering a few tips may then fall outside, rather than every tip shrinking to dust.
- */
-export function previewBrushSize(brush: Brush, height: number) {
-  const room = (height * fitShare) / (1 + scatterSpread(brush));
-  const readable = Math.min(brush.size, Math.round(height * readableShare));
-  return Math.max(
-    1,
-    readable,
-    Math.min(Math.round(Math.min(brush.size, sampleStrokeThickness(brush.size, height))), Math.floor(room))
-  );
-}
-
-/** The share of the preview's height below which a scattered brush's tips are no longer told apart. */
-const readableShare = 0.12;
 
 /**
  * The paper a preview of a brush in `color` draws on: white, as a new drawing's, unless `color` is so light that it
@@ -90,20 +72,4 @@ function luminance(hex: string) {
 /** WCAG contrast ratio of two luminances. */
 function contrast(a: number, b: number) {
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
-}
-
-/**
- * The share of the preview's height a stroke may take. The sample path swings 12% of the height to either side of the
- * middle, which leaves 76% for the stroke's width; a little stays clear.
- */
-const fitShare = 0.7;
-
-/** How far an ABR brush's scattering spreads its tips, as a multiple of its size; 0 for other brushes. */
-function scatterSpread(brush: Brush) {
-  if (brush.engine?.id !== 'abr') {
-    return 0;
-  }
-
-  const values = (brush.engine.settings as Partial<AbrBrushSettings>).values;
-  return values?.useScattering ? values.scattering.scatter / 100 : 0;
 }

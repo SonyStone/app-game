@@ -560,6 +560,43 @@ it('samples LEGO presets in the current brush color on their normal and active t
   );
 });
 
+it('chooses dab, short, and stroke preview variants by LEGO preset tile shape', async () => {
+  const { services } = owned(createTestServices);
+  const preset = builtInPresets[0]!;
+  services.presets.all = () => [preset];
+  const [span, setSpan] = createSignal({ columns: 1, rows: 1 });
+  mount(() => (
+    <LegoServicesContext value={services}>
+      <PartFrame kind={`preset:${preset.id}`} span={span()} />
+    </LegoServicesContext>
+  ));
+  intersectAll(true);
+  await vi.waitFor(() =>
+    expect(rendering.updates).toHaveBeenLastCalledWith(expect.objectContaining({ variant: 'dab' }))
+  );
+
+  // 2x1 nameless compact pill gets a single-arc short stroke.
+  setSpan({ columns: 2, rows: 1 });
+  flush();
+  await vi.waitFor(() =>
+    expect(rendering.updates).toHaveBeenLastCalledWith(expect.objectContaining({ variant: 'short' }))
+  );
+
+  // 4x1 named horizontal tile uses a 1-cell square sample beside the name -> dab.
+  setSpan({ columns: 4, rows: 1 });
+  flush();
+  await vi.waitFor(() =>
+    expect(rendering.updates).toHaveBeenLastCalledWith(expect.objectContaining({ variant: 'dab' }))
+  );
+
+  // 3x2 default wide tile gets the full S-curve stroke.
+  setSpan({ columns: 3, rows: 2 });
+  flush();
+  await vi.waitFor(() =>
+    expect(rendering.updates).toHaveBeenLastCalledWith(expect.objectContaining({ variant: 'stroke' }))
+  );
+});
+
 /** Finds every fake capability, including nested commands added after this test was written. */
 function collectMocks(value: unknown): MockInstance[] {
   if (vi.isMockFunction(value)) {

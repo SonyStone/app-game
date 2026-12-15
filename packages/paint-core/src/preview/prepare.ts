@@ -3,9 +3,10 @@ import { usesPencilCoverage } from '@app-game/abr-brush/pencil';
 import { generatePreviewTip } from '@app-game/abr-brush/physical-tip';
 import { decodePreviewResources } from '@app-game/abr-brush/resources';
 import { previewStrokeSize } from '@app-game/abr-brush/stroke';
+import type { AbrBrushSettings } from '@app-game/abr-paint/engine';
 import type { BrushResource } from '@app-game/abr-paint/resources';
-import { defaultBrush } from '../brush';
-import type { PreviewConfiguration } from './protocol';
+import { defaultBrush, type Brush } from '../brush';
+import type { PreviewConfiguration, PreviewVariant } from './protocol';
 import { previewBytesKey } from './resourceCache';
 
 /** Captures the same independent Flow/Opacity and preset routing used by prepareAbrBrush in Paint. */
@@ -15,7 +16,19 @@ export function preparePreview(
   decode = decodePreviewResources
 ) {
   if (configuration.kind === 'brush') {
-    return { brush: { ...defaultBrush(), ...configuration.brush }, resources: configuration.resources ?? [] };
+    const brush = { ...defaultBrush(), ...configuration.brush };
+    if (!interactive) {
+      const cssWidth = configuration.width / configuration.dpr;
+      const cssHeight = configuration.height / configuration.dpr;
+      const variant = configuration.variant ?? 'stroke';
+      brush.size = previewBrushSize(brush, cssHeight, variant, cssWidth);
+      if (variant === 'dab' && brush.flow < 1) {
+        const layers = Math.min(4, 1 / Math.max(0.1, brush.spacing));
+        brush.flow = 1 - (1 - brush.flow) ** layers;
+      }
+    }
+
+    return { brush, resources: configuration.resources ?? [] };
   }
 
   const { input } = configuration;
@@ -62,4 +75,54 @@ export function preparePreview(
     }
   };
   return { brush, resources: [primary, ...(pattern ? [pattern] : []), ...(dual ? [dual] : [])] };
+}
+
+/**
+ * The size, in whole document pixels, at which a sample preview draws `brush` for `variant`:
+ * - `'stroke'` / `'short'`: keeps the brush's own size while it fits, otherwise maps geometrically so larger brushes
+ *   still draw larger without overflowing the strip or shrinking scattered tips to dust.
+ * - `'dab'`: centers one tip imprint inside the box's shorter side with generous breathing room around soft edges.
+ */
+export function previewBrushSize(
+  brush: Brush,
+  height: number,
+  variant: PreviewVariant = 'stroke',
+  width = height
+): number {
+  const spread = scatterSpread(brush);
+  if (variant === 'dab') {
+    const minSide = Math.max(1, Math.min(width, height));
+    const room = (minSide * dabFitShare) / (1 + spread);
+    const readable = Math.min(brush.size, Math.round(minSide * dabReadableShare));
+    const geometric = (0.18 + Math.log2(1 + brush.size) * 0.075) * minSide;
+    return Math.max(1, readable, Math.min(Math.round(Math.min(minSide * dabFitShare, geometric)), Math.floor(room)));
+  }
+
+  const span = Math.max(1, variant === 'short' ? Math.min(height, width * 0.65) : height);
+  const sampleThickness = Math.min(span * fitShare, 1.2 + Math.log2(1 + brush.size) * span * 0.08);
+  const room = (span * fitShare) / (1 + spread);
+  const readable = Math.min(brush.size, Math.round(span * readableShare));
+  return Math.max(
+    1,
+    readable,
+    Math.min(Math.round(Math.min(brush.size, sampleThickness)), Math.floor(room))
+  );
+}
+
+/** Share of the strip's height a stroke may take (the S-curve swings 12% each way, leaving 76% clear). */
+const fitShare = 0.7;
+/** Share of a square dab tile's shorter side a single centered imprint may occupy. */
+const dabFitShare = 0.74;
+/** Floor share below which a scattered brush's tips become unreadable dust. */
+const readableShare = 0.12;
+const dabReadableShare = 0.24;
+
+/** How far an ABR brush's scattering spreads its tips, as a multiple of its size; 0 for other brushes. */
+function scatterSpread(brush: Brush): number {
+  if (brush.engine?.id !== 'abr') {
+    return 0;
+  }
+
+  const values = (brush.engine.settings as Partial<AbrBrushSettings>).values;
+  return values?.useScattering ? values.scattering.scatter / 100 : 0;
 }

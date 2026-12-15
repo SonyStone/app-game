@@ -104,7 +104,10 @@ export function createPreviewRuntime(rendererFactory = createPaintRenderer) {
           if (!engine) {
             throw new Error(`Preview engine ${brush.engine?.id} is not registered.`);
           }
-          const processor = studioBrushRecipe.processors[studioBrushRecipe.selectProcessor(brush)](brush, 1);
+          const processor =
+            configuration.variant === 'dab'
+              ? studioBrushRecipe.processors.none()
+              : studioBrushRecipe.processors[studioBrushRecipe.selectProcessor(brush)](brush, 1);
           session = createResourceSession(cache, (resources) =>
             engine({
               brush,
@@ -190,15 +193,41 @@ export function createPreviewRuntime(rendererFactory = createPaintRenderer) {
 
 const engines: PaintModules['engines'] = studioBrushRecipe.engines;
 
-/** The shared sample path, its pressures mapped through the configuration's pen pressure curve, if any. */
-export function samplePath(configuration: Pick<PreviewConfiguration, 'pressureCurve'>): PreviewPoint[] {
-  const path = syntheticPath();
+/** The sample path for `variant` (`stroke`, `short`, or `dab`), mapped through `pressureCurve` when supplied. */
+export function samplePath(configuration: Pick<PreviewConfiguration, 'pressureCurve' | 'variant'>): PreviewPoint[] {
+  const path =
+    configuration.variant === 'dab'
+      ? dabSamplePath()
+      : configuration.variant === 'short'
+        ? shortSamplePath()
+        : syntheticPath();
   if (!configuration.pressureCurve) {
     return path;
   }
 
   const map = pressureMapping(configuration.pressureCurve);
   return path.map((point) => ({ ...point, pressure: map(point.pressure) }));
+}
+
+/** One centered full-pressure contact for square compact brush tiles. */
+function dabSamplePath(): PreviewPoint[] {
+  return [{ x: 0.5, y: 0.5, pressure: 1, tiltX: 0, tiltY: 0, rotation: 0, time: 0 }];
+}
+
+/** Single graceful curved arc with smooth pressure swell for compact medium-width tiles. */
+function shortSamplePath(): PreviewPoint[] {
+  return Array.from({ length: 97 }, (_, index) => {
+    const t = index / 96;
+    return {
+      x: 0.18 + 0.64 * t,
+      y: 0.5 + Math.sin((t - 0.5) * Math.PI) * 0.14,
+      pressure: Math.sin(t * Math.PI) ** 0.65,
+      tiltX: (t - 0.5) * 40,
+      tiltY: 22.5,
+      rotation: t * 180,
+      time: t * 500
+    };
+  });
 }
 
 function toSamples(points: readonly PreviewPoint[], configuration: PreviewConfiguration): Sample[] {
