@@ -48,7 +48,7 @@ export function toolControls(
     library: sessionView(library, 'presets', 'find', 'load', 'loadAll', 'resources', 'assets'),
     brushTools: sessionView(tools,
       'brush', 'tool', 'slot', 'preset', 'selection', 'changes', 'rememberedChanges', 'asDrawn', 'modified',
-      'editedResources', 'sharedSize', 'eraserMode', 'erasesWithBrush', 'canClear'
+      'editedResources', 'sharedSize', 'paintsClear', 'canClear'
     ),
     /** Observations of the current brush document, including pending studio edits. */
     settings: sessionView(brushSettings, 'view', 'latest', 'editError', 'resources'),

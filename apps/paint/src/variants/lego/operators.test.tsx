@@ -414,7 +414,6 @@ it('maps every LEGO action/layer part kind and every Paint shortcut to registere
       'brush.usePreset',
       'brush.importFile',
       'brush.exportFile',
-      'tool.setEraserMode',
       'studio.openAbrViewer'
     ],
     'action:symmetry': ['symmetry.toggle', 'symmetry.setMode'],

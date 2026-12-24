@@ -11,7 +11,7 @@ import { createPreviewOperators, type PreviewOperatorContext } from './previewOp
 import { createSessionOperators, type SessionOperatorContext } from './sessionOperators';
 import { createToolOperators, type ToolOperatorContext } from './toolOperators';
 
-export { paintToolSchema, toggleToolSchema, selectionToolSchema, eraserModeSchema } from './toolOperators';
+export { paintToolSchema, toggleToolSchema, selectionToolSchema } from './toolOperators';
 export { sessionWindowSchema, faceModeSchema } from './preferenceOperators';
 export { pressureCurveSchema } from '../properties';
 

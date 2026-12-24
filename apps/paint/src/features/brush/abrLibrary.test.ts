@@ -282,12 +282,11 @@ it('restores an unsaved generated mask, copies it and reopens it under the same 
   expect((await third.library.resources(saved!))._unsafeUnwrap().map((r) => r.id)).toEqual([id]);
 });
 
-it('exports a clear-mode eraser copy with editable Clear tool options', async () => {
+it('exports a copy of a painting preset used by the eraser with editable Clear tool options', async () => {
   const s = open(crypto.randomUUID());
   const item = await convertAbr(asset);
   const source = await s.library.importPreset({ ...item.preset, source: 'abr:ink' }, item.resources);
-  s.tools.selectPreset(source.id, 'brush');
-  s.tools.chooseTool('eraser');
+  s.tools.selectPreset(source.id, 'eraser');
   const copy = s.tools.savePresetAs('Ink eraser');
   expect(copy.settings.engine?.settings).toMatchObject({ blendMode: 'Cler', values: { tool: { mode: 'Cler' } } });
   const other = open(crypto.randomUUID());

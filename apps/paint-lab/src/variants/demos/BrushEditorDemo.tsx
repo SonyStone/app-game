@@ -165,11 +165,6 @@ export function BrushEditorDemo(props: PaintVariantProps) {
                 setAbrMounted(true);
                 setAbrOpen(true);
               }}
-              eraser={
-                tools.tool() === 'eraser'
-                  ? { mode: tools.eraserMode(), canClear: tools.canClear(), onModeChange: (mode) => session.commands.operators.dispatch('tool.setEraserMode', { mode }) }
-                  : undefined
-              }
             />
           </div>
         </Show>

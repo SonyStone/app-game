@@ -17,9 +17,6 @@ export type { PaintTool } from '../../shared/paintTools';
 /** Tools that paint with a brush preset. */
 export type BrushSlot = Brush['tool'];
 
-/** How the eraser erases: with the brush, through its engine's Clear, or with its own preset. */
-export type EraserMode = 'clear' | 'preset';
-
 /** The tool state at one moment, opaque to callers but for the presets each brush tool uses. */
 export type ToolSnapshot = { readonly slots: Readonly<Record<BrushSlot, { readonly preset: string }>> };
 
@@ -49,7 +46,7 @@ const defaultPresets: Record<BrushSlot, string> = {
 export const toolFields = [
   'tools.tool',
   'tools.slot',
-  'tools.eraserMode',
+  'tools.clear',
   'tools.sharedSize',
   'tools.color',
   'tools.backgroundColor',
@@ -72,7 +69,7 @@ export function changedToolFields(before: ToolState, after: ToolState): ToolFiel
       return state.colors[key];
     }
 
-    return state[key as 'tool' | 'slot' | 'eraserMode' | 'sharedSize'];
+    return state[key as 'tool' | 'slot' | 'clear' | 'sharedSize'];
   };
   return toolFields.filter((field) => value(before, field) !== value(after, field));
 }
@@ -100,7 +97,8 @@ export type ToolState = {
       legacyBrush?: Record<string, unknown>;
     }
   >;
-  eraserMode: EraserMode;
+  /** The brush paints with the clear color: it erases with its own tip, size and dynamics. Not kept across reloads. */
+  clear: boolean;
   /** Settings changed on the fly, by preset id. */
   changes: Record<string, Partial<Brush>>;
   colors: { color: string; backgroundColor: string };
@@ -117,7 +115,7 @@ export function initialState(): ToolState {
       brush: { preset: defaultPresets.brush, brush },
       eraser: { preset: defaultPresets.eraser, brush: { ...brush, tool: 'eraser' } }
     },
-    eraserMode: 'clear',
+    clear: false,
     changes: {},
     colors: { color: brush.color, backgroundColor: brush.backgroundColor },
     sharedSize: false

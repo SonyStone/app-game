@@ -37,7 +37,6 @@ import {
   type DocumentEdit,
   type PaintTool,
   type BrushSlot,
-  type EraserMode,
   type ToolSnapshot,
   type BrushSelection,
   type FieldOwner,
@@ -54,16 +53,16 @@ import {
 } from './brushToolState';
 import { validEdit, storedBrushTools, readBrushTools, resolveStoredDraft } from './brushToolStorage';
 
-export type { PaintTool, BrushSlot, EraserMode, ToolSnapshot, BrushSelection, FieldOwner } from './brushToolState';
+export type { PaintTool, BrushSlot, ToolSnapshot, BrushSelection, FieldOwner } from './brushToolState';
 export { sharedSizeOwner } from './brushToolState';
 
 /**
  * Owns the active tool and the brush settings captured by the next stroke. The brush and the eraser each use a preset
  * from the library and keep their own brush, restored when the tool is chosen again; colors are shared.
  *
- * The eraser either erases with the brush, through `clear` (its `clear` mode), keeping only its own size, or erases
- * with its own preset (its `preset` mode). A brush that cannot erase, such as a Mixer Brush, falls back on the
- * eraser's preset.
+ * The eraser is a tool of its own: it always erases with its own preset and size. To erase with the brush in use, the
+ * brush paints with the clear color (`setClear`), as with Clip Studio's transparent color: its tip, size and dynamics
+ * stay, and choosing any color ends it. A brush that cannot erase, such as a Mixer Brush, ignores it.
  *
  * Settings changed on the fly are remembered per preset: choosing a preset again restores them, until the preset is
  * reset or saved. While sizes are shared, presets do not change the size: each tool keeps its own.
@@ -112,6 +111,8 @@ export function createBrushTools(options: {
   /** The tool state as staged, this event's commands included; not reactive. */
   const current = () => store.peek((s) => s.tools);
   const brush = createMemo(() => toolBrush(state(), state().slot));
+  const canClear = createMemo(() => clears(state()));
+  const paintsClear = createMemo(() => state().tool === 'brush' && state().clear && canClear());
   const writes = createBrushFieldWrites();
   /**
    * Each preset's changes but its size, as `asDrawn` shows them; unchanged while only sizes or colors change, so the
@@ -149,8 +150,8 @@ export function createBrushTools(options: {
     tool: () => state().tool,
     /** The brush tool whose settings the next stroke uses: the active tool, or the last brush tool under another. */
     slot: () => state().slot,
-    /** The preset the active brush tool paints with; the brush's preset while the eraser erases with the brush. */
-    preset: () => state().slots[presetSlot(state())].preset,
+    /** The preset the active brush tool paints with. */
+    preset: () => selectedPreset(state()),
     /**
      * `preset` with its selection generation, which grows by one whenever `preset` changes, so that a preset left and
      * chosen again, even within one turn, is told from one never left. Reactive; see `currentSelection`.
@@ -200,15 +201,10 @@ export function createBrushTools(options: {
     },
     /** Presets do not change the size; each tool keeps its own size instead. */
     sharedSize: () => state().sharedSize,
-    /** Whether the eraser erases with the brush (`clear`) or uses its own preset (`preset`). */
-    eraserMode: () => state().eraserMode,
-    /**
-     * Whether the eraser's strokes erase with the brush's preset now: its `clear` mode with a brush that can erase. The
-     * studio then edits the brush's preset, which `preset` names.
-     */
-    erasesWithBrush: () => erasesWithBrush(state()),
-    /** The current brush can erase; otherwise the eraser uses its own preset even in `clear` mode. */
-    canClear: () => clear(toolBrush(state(), 'brush')) !== undefined,
+    /** Whether the brush paints with the clear color now, erasing with its own tip. */
+    paintsClear,
+    /** The brush can erase, so it can paint with the clear color. */
+    canClear,
     loaded,
     /** Presets chosen for the brush and the eraser, for uploading their images to a new engine. */
     presets(): BrushPreset[] {
@@ -235,9 +231,8 @@ export function createBrushTools(options: {
     updateBrush,
     /**
      * Who owns the field `path` of the brush the next stroke uses, as staged: the slot whose brush holds it and the id
-     * the write ledger records it under, the slot's preset. The eraser erasing with the brush owns its size, the
-     * brush's preset every other field. While sizes are shared, a slot's size is the slot's own, recorded under
-     * {@link sharedSizeOwner}.
+     * the write ledger records it under, the slot's preset. While sizes are shared, a slot's size is the slot's own,
+     * recorded under {@link sharedSizeOwner}.
      */
     owner: (path: BrushFieldPath) => ownerOf(current(), path),
     /**
@@ -275,13 +270,12 @@ export function createBrushTools(options: {
     /** The images of the preset `id`'s accepted document edit, if any. */
     editedResources: (id: string) => documentEdit(id)?.resources,
     /**
-     * Makes `slot` use the preset with `id`, restoring its remembered changes, and activates that tool. Choosing a
-     * preset for the eraser switches it to its `preset` mode. The preset's images must already be resident in the
-     * engine. Unknown ids are ignored.
+     * Makes `slot` use the preset with `id`, restoring its remembered changes, and activates that tool. The preset's images
+     * must already be resident in the engine. Unknown ids are ignored.
      *
      * With `dispatched`, the version of an asynchronous choice (`writes.dispatch`) whose result lands now, the choice is
-     * merged field by field instead: the slot takes the preset only while no later write chose another, and the tool,
-     * the slot and the eraser mode change only where nothing was written since, so a tool chosen meanwhile stays.
+     * merged field by field instead: the slot takes the preset only while no later write chose another, and the tool
+     * and the slot change only where nothing was written since, so a tool chosen meanwhile stays.
      */
     selectPreset(id: string, slot: BrushSlot, dispatched?: BrushVersion) {
       const preset = options.library.find(id);
@@ -304,7 +298,6 @@ export function createBrushTools(options: {
         `tools.${slot}.preset`,
         'tools.tool',
         'tools.slot',
-        ...(slot === 'eraser' ? (['tools.eraserMode'] as const) : []),
         ...(colored ? (['tools.color', 'tools.backgroundColor'] as const) : [])
       ];
       const taken = new Set(dispatched ? writes.merge('', assigns, dispatched) : assigns);
@@ -318,7 +311,6 @@ export function createBrushTools(options: {
           ...staged,
           tool: take('tools.tool', staged.tool, slot),
           slot: take('tools.slot', staged.slot, slot),
-          eraserMode: take('tools.eraserMode', staged.eraserMode, slot === 'eraser' ? 'preset' : staged.eraserMode),
           colors: {
             color: take('tools.color', staged.colors.color, colors.color),
             backgroundColor: take('tools.backgroundColor', staged.colors.backgroundColor, colors.backgroundColor)
@@ -328,9 +320,9 @@ export function createBrushTools(options: {
         dispatched ? { merged: true } : { assigns }
       );
     },
-    /** Erases with the brush, or with the eraser's own preset. */
-    setEraserMode(mode: EraserMode) {
-      setState({ ...current(), eraserMode: mode }, { assigns: ['tools.eraserMode'] });
+    /** Paints with the clear color, erasing with the brush, or with the brush's color again. */
+    setClear(on: boolean) {
+      setState({ ...current(), clear: on }, { assigns: ['tools.clear'] });
     },
     /**
      * Discards the changes of `id`; tools using it return to its saved settings, keeping shared sizes. Resetting the
@@ -357,7 +349,7 @@ export function createBrushTools(options: {
     /** Saves the active brush's changes into its preset. Built-in presets cannot be overwritten; use `savePresetAs`. */
     savePreset() {
       const staged = current();
-      const preset = options.library.find(staged.slots[presetSlot(staged)].preset);
+      const preset = options.library.find(selectedPreset(staged));
       if (!preset || preset.builtIn) {
         return;
       }
@@ -376,7 +368,7 @@ export function createBrushTools(options: {
     },
     /**
      * Saves the active tool's brush as a new preset carrying `groups` (the `tip` group always) and selects it for that
-     * tool; an eraser erasing with the brush is saved as an erasing preset and switches to its `preset` mode. The new
+     * tool. The clear color is no part of it: a brush painting clear is saved as the painting brush it is. The new
      * preset references the current preset's images. Returns the new preset. The library writes it in the background.
      */
     savePresetAs(name: string, groups: readonly PresetGroup[] = defaultPresetGroups): BrushPreset {
@@ -389,7 +381,7 @@ export function createBrushTools(options: {
      * with the library's `storage` error. The source preset keeps its changes and document edit; see `restoreChanges`.
      *
      * The selection is an asynchronous result of `dispatched`, the version taken before storage writes (default: when
-     * called): the slot takes the copy, and the eraser its `preset` mode, only where nothing was written since.
+     * called): the slot takes the copy only where nothing was written since.
      */
     async savePresetAsStored(
       name: string,
@@ -468,14 +460,18 @@ export function createBrushTools(options: {
     swapColors() {
       const staged = current();
       setState(
-        { ...staged, colors: { color: staged.colors.backgroundColor, backgroundColor: staged.colors.color } },
-        { assigns: ['tools.color', 'tools.backgroundColor'] }
+        {
+          ...staged,
+          clear: false,
+          colors: { color: staged.colors.backgroundColor, backgroundColor: staged.colors.color }
+        },
+        { assigns: ['tools.clear', 'tools.color', 'tools.backgroundColor'] }
       );
     },
     resetColors() {
       setState(
-        { ...current(), colors: { color: '#000000', backgroundColor: '#ffffff' } },
-        { assigns: ['tools.color', 'tools.backgroundColor'] }
+        { ...current(), clear: false, colors: { color: '#000000', backgroundColor: '#ffffff' } },
+        { assigns: ['tools.clear', 'tools.color', 'tools.backgroundColor'] }
       );
     },
     /** Scales the brush size, limited to 1–512 px, or 1–5000 px for ABR presets. */
@@ -501,13 +497,13 @@ export function createBrushTools(options: {
    */
   function copyOfActive(name: string, groups: readonly PresetGroup[]) {
     const staged = current();
-    const saved = currentBrush();
-    const source = options.library.find(staged.slots[presetSlot(staged)].preset);
+    const saved = toolBrush({ ...staged, clear: false }, staged.slot);
+    const source = options.library.find(selectedPreset(staged));
     const edit = source && documentEdit(source.id);
     const settings = presetSettings(saved, groups);
     // A round brush's document edit carries its Photoshop groups, switched on or dormant, into the copy.
     let document = edit?.abrDocument ?? (saved.engine?.id === 'abr' ? source?.abrDocument : undefined);
-    // Clear-mode erasing overrides the runtime blend without changing the source preset.
+    // Erasing with a painting preset overrides the runtime blend without changing the preset.
     // A standalone copy needs the same mode in its editable Photoshop tool options.
     if (document && settings.engine?.id === 'abr') {
       const abr = settings.engine.settings as AbrBrushSettings;
@@ -539,10 +535,7 @@ export function createBrushTools(options: {
    * `dispatched`, the version of the save, the choice is merged field by field as `selectPreset` merges one.
    */
   function selectCopy(copy: ReturnType<typeof copyOfActive>, added: BrushPreset, dispatched?: BrushVersion) {
-    const assigns: ToolField[] = [
-      `tools.${copy.slot}.preset`,
-      ...(copy.slot === 'eraser' ? (['tools.eraserMode'] as const) : [])
-    ];
+    const assigns: ToolField[] = [`tools.${copy.slot}.preset`];
     const taken = new Set(dispatched ? writes.merge('', assigns, dispatched) : assigns);
     if (!taken.has(`tools.${copy.slot}.preset`)) {
       return added;
@@ -552,7 +545,6 @@ export function createBrushTools(options: {
     setState(
       {
         ...staged,
-        eraserMode: taken.has('tools.eraserMode') ? 'preset' : staged.eraserMode,
         slots: {
           ...staged.slots,
           [copy.slot]: { preset: added.id, brush: { ...copy.brush, engine: added.settings.engine } }
@@ -654,7 +646,7 @@ export function createBrushTools(options: {
 
   /** The preset the active brush tool paints with in `current`; see `preset`. */
   function selectedPreset(current: ToolState) {
-    return current.slots[presetSlot(current)].preset;
+    return current.slots[current.slot].preset;
   }
 
   /**
@@ -781,30 +773,22 @@ export function createBrushTools(options: {
   }
 
   /**
-   * Settings of a brush tool with the current colors. The eraser in `clear` mode erases with the brush at its own
-   * size, unless the brush cannot erase; otherwise it erases with its own preset through `clear` too, so that any
-   * preset chosen for it erases. A preset that cannot erase becomes a round eraser of its size.
+   * Settings of a brush tool with the current colors. The eraser erases with its own preset through `clear`, so that
+   * any preset chosen for it erases; one that cannot erase becomes a round eraser of its size. The brush painting with
+   * the clear color erases the same way, unless it cannot.
    */
   function toolBrush(current: ToolState, slot: BrushSlot): Brush {
-    const painting = { ...current.slots.brush.brush, ...current.colors };
+    const own = { ...current.slots[slot].brush, ...current.colors };
     if (slot === 'brush') {
-      return painting;
+      return (current.clear ? clear(own) : undefined) ?? own;
     }
 
-    const cleared = erasesWithBrush(current)
-      ? clear({ ...painting, size: current.slots.eraser.brush.size })
-      : undefined;
-    const own = { ...current.slots.eraser.brush, ...current.colors };
-    return cleared ?? clear(own) ?? { ...own, engine: undefined, tool: 'eraser' };
+    return clear(own) ?? { ...own, engine: undefined, tool: 'eraser' };
   }
 
-  function erasesWithBrush(current: ToolState) {
-    return current.eraserMode === 'clear' && clear({ ...current.slots.brush.brush, ...current.colors }) !== undefined;
-  }
-
-  /** The slot whose preset the active tool paints with: the brush's while the eraser erases with the brush. */
-  function presetSlot(current: ToolState): BrushSlot {
-    return current.slot === 'eraser' && erasesWithBrush(current) ? 'brush' : current.slot;
+  /** Whether the brush of `current` can erase. */
+  function clears(current: ToolState) {
+    return clear({ ...current.slots.brush.brush, ...current.colors }) !== undefined;
   }
 
   /**
@@ -824,10 +808,9 @@ export function createBrushTools(options: {
   }
 
   /**
-   * Merges changed settings into the active brush, remembering them as changes of its preset. While the eraser erases
-   * with the brush, a size change resizes the eraser and other changes edit the brush: each field goes to the slot that
-   * owns it (`ownerOf`), or, with `into`, every field to that slot, as a pending write made under an owner in that slot
-   * is published.
+   * Merges changed settings into the active brush, remembering them as changes of its preset, or, with `into`, into the
+   * brush of that slot, as a pending write made under an owner in that slot is published. A foreground color ends
+   * painting with the clear one.
    *
    * Every field `patch` sets but the stroke's members is recorded as written by `writer` (default `board`) even where
    * it keeps its value, so a size set back to the brush's own overrides a size the studio is still uploading. The
@@ -853,43 +836,21 @@ export function createBrushTools(options: {
     const staged = current();
     let tools: ToolState = {
       ...staged,
+      clear: color === undefined && staged.clear,
       colors: { color: color ?? staged.colors.color, backgroundColor: backgroundColor ?? staged.colors.backgroundColor }
     };
-    const slotOf = (path: BrushFieldPath) => into ?? ownerOf(staged, path).slot;
-    const { size, ...rest } = settings;
-    const parts = new Map<BrushSlot, Partial<Brush>>([[into ?? presetSlot(staged), rest]]);
-    if (size !== undefined) {
-      parts.set(slotOf('size'), { ...parts.get(slotOf('size')), size });
-    }
-
-    const written: Partial<Record<BrushSlot, BrushFieldPath[]>> = {};
-    const held: Partial<Record<BrushSlot, BrushFieldPath[]>> = {};
-    for (const path of published) {
-      (held[slotOf(path)] ??= []).push(path);
-    }
-
-    for (const path of brushFieldPaths) {
-      const named = (!path.startsWith('stroke.') && path in settings) || assigns.includes(path);
-      if (named && !published.includes(path)) {
-        (written[slotOf(path)] ??= []).push(path);
-      }
-    }
-
-    for (const [slot, part] of parts) {
-      const brush = { ...tools.slots[slot].brush, ...part };
-      // The eraser erasing with the brush keeps only its size: its preset is not what it draws with.
-      tools =
-        slot === 'eraser' && erasesWithBrush(tools)
-          ? { ...tools, slots: { ...tools.slots, eraser: { ...tools.slots.eraser, brush } } }
-          : remember(tools, slot, brush);
-    }
-
+    const slot = into ?? staged.slot;
+    const written = brushFieldPaths.filter(
+      (path) =>
+        ((!path.startsWith('stroke.') && path in settings) || assigns.includes(path)) && !published.includes(path)
+    );
+    tools = remember(tools, slot, { ...tools.slots[slot].brush, ...settings });
     setState(tools, {
-      written,
-      published: held,
+      written: { [slot]: written },
+      published: { [slot]: published },
       writer,
       assigns: [
-        ...(color === undefined ? [] : (['tools.color'] as const)),
+        ...(color === undefined ? [] : (['tools.color', 'tools.clear'] as const)),
         ...(backgroundColor === undefined ? [] : (['tools.backgroundColor'] as const))
       ]
     });
@@ -897,9 +858,7 @@ export function createBrushTools(options: {
 
   /** Who owns the field `path` of `current`'s brush; see the tools' `owner`. */
   function ownerOf(current: ToolState, path: BrushFieldPath): FieldOwner {
-    const slot =
-      path === 'size' && current.slot === 'eraser' && erasesWithBrush(current) ? 'eraser' : presetSlot(current);
-    return { slot, preset: ledgerId(current, slot, path) };
+    return { slot: current.slot, preset: ledgerId(current, current.slot, path) };
   }
 
   /** The id the ledger records the field `path` of `slot`'s brush under in `current`; see {@link FieldOwner}. */

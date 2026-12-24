@@ -144,10 +144,6 @@
   cursor: pointer;
 }
 
-.eraserMode {
-  border-top: 0.5px solid var(--pc-hairline);
-}
-
 .failed {
   position: absolute;
   top: calc(var(--pc-bar-height) + 16px);

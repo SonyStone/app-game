@@ -149,6 +149,7 @@ export function createCatalogueFixture() {
     viewOptions: { update: () => {} },
     library: catalogueLibrary,
     chooseTool: tools.chooseTool,
+    setClear: (on = !tools.paintsClear()) => tools.setClear(on),
     chooseLocalUndo: () => {},
     toggleTransform: async () => undefined,
     choosePreset: async (id: string, slot: 'brush' | 'eraser' = 'brush') => {

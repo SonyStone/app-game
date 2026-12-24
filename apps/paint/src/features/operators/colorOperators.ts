@@ -15,7 +15,8 @@ export type ColorOperatorContext = {
   recentColors: Pick<ReturnType<typeof createRecentColors>, 'remember'>;
   loadColor: (color: string) => void;
   setColor: (color: string) => void;
-  tools: Pick<ReturnType<typeof createBrushTools>, 'swapColors' | 'resetColors'> &
+  setClear: (on?: boolean) => void;
+  tools: Pick<ReturnType<typeof createBrushTools>, 'swapColors' | 'resetColors' | 'canClear'> &
     Pick<PaintPropertyOwners['tools'], 'updateBrush'>;
 };
 
@@ -83,6 +84,15 @@ export function createColorOperators(): readonly AnyOperator<ColorOperatorContex
       description: 'Loads a color into the brush (and Mixer Brush reservoir when active).',
       params: z.object({ color: z.string().min(1) }),
       run: (s, { color }) => s.loadColor(color)
+    }),
+    localOperator({
+      id: 'color.setClear',
+      label: 'Clear color',
+      category: 'color',
+      description: 'Paints with the clear color, erasing with the brush in use, or with its color again. Toggles by default.',
+      params: z.object({ on: z.boolean().optional() }).optional(),
+      when: (s) => s.tools.canClear(),
+      run: (s, params) => s.setClear(params?.on)
     }),
     localOperator({
       id: 'color.swap',

@@ -117,7 +117,7 @@ export type WorkspaceControls = Pick<Workspaces, 'list' | 'active' | 'boardOf' |
  * Photoshop's options bar has them (the brush library, Brush settings, then size and opacity as numbers that a drag
  * scrubs, as Photoshop's fields are) with undo and redo; the view's
  * zoom, rotation and full screen at the bottom left, where Photoshop shows the zoom; and on the right edge, docked, the
- * color (fore/back, hex and a picker) over the layers in their wide tree look, which take every row left. The right
+ * color (fore/back, the clear color, hex and a picker) over the layers in their wide tree look, which take every row left. The right
  * column is six cells wide, so the tree has its 160 px from a 24 px cell up. Free panels lie at fractions of the view's
  * corners, so they keep their corners as the view turns; the top strip has room between the docked columns of an
  * upright 909 px tablet at a 44 px cell.
@@ -165,7 +165,8 @@ export const photoshopBoard: Board = {
       dock: 'right',
       parts: [
         part('ps-colors', 'color:pair', 0, 0, 2),
-        part('ps-hex', 'color:hex', 2, 0, 4),
+        part('ps-clear', 'color:clear', 2, 0),
+        part('ps-hex', 'color:hex', 3, 0, 3),
         part('ps-picker', 'color:wheel', 0, 1, 6, 6),
         part('ps-layers', 'layers:strip', 0, 7, 6, 8)
       ]

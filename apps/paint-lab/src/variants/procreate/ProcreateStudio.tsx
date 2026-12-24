@@ -457,7 +457,7 @@ export function ProcreateStudio(props: PaintVariantProps) {
                       resources={(preset) => drawnResources(library, tools.editedResources, preset)}
                       modified={tools.modified}
                       recent={[tools.preset(), ...recentPresets.recent(7)]}
-                      preset={open.id === 'eraser' && tools.eraserMode() === 'clear' ? '' : tools.preset()}
+                      preset={tools.preset()}
                       disabled={!ready() || uploads.busy()}
                       onChoose={(id) => void choosePreset(id, open.id === 'eraser' ? 'eraser' : 'brush')}
                       onImport={openAbrViewer}
@@ -493,18 +493,6 @@ export function ProcreateStudio(props: PaintVariantProps) {
                         </Show>
                       }
                     >
-                      <Show when={open.id === 'eraser'}>
-                        <button
-                          class={[menu.row, styles.eraserMode]}
-                          role="switch"
-                          aria-checked={tools.eraserMode() === 'clear' && tools.canClear() ? 'true' : 'false'}
-                          disabled={!tools.canClear()}
-                          onClick={() => session.commands.operators.dispatch('tool.setEraserMode', { mode: tools.eraserMode() === 'clear' ? 'preset' : 'clear' })}
-                        >
-                          <span class={menu.label}>Erase with the current brush</span>
-                          <span class={menu.switch} />
-                        </button>
-                      </Show>
                     </BrushLibrary>
                   </Match>
                   <Match when={open.id === 'layers'}>

@@ -201,12 +201,12 @@ function presetNeeds(services: LegoServices, frame: PartBinding) {
     get span() {
       return frame.span;
     },
-    /** The tool in use paints with this preset: the brush, or the eraser erasing with its own preset. */
+    /** The tool in use paints or erases with this preset. */
     get active() {
       const tool = services.tools.current();
       return (
         services.tools.preset() === id() &&
-        (tool === 'brush' || (tool === 'eraser' && !services.tools.erasesWithBrush()))
+        (tool === 'brush' || tool === 'eraser')
       );
     },
     get themeKey() {

@@ -4,7 +4,6 @@ import { defaultPresetGroups, type BrushPreset, type PresetGroup } from '../brus
 import { BrushAdvancedControls, BrushDailyControls } from './BrushPanel';
 import panelStyles from '../../shared/ui/ToolPanel.module.css';
 import styles from './BrushPanel.module.css';
-import type { EraserMode } from './createBrushTools';
 
 /**
  * Brush panel prototype: the preset library as a grid, actions on the current preset, everyday settings and the
@@ -34,52 +33,11 @@ export function BrushLibraryPanel(props: {
   onSharedSizeChange: (shared: boolean) => void;
   /** Opens the ABR viewer to import or edit ABR brushes; omitted in builds without ABR. */
   onOpenAbr?: () => void;
-  /** Present while the eraser is the active tool. */
-  eraser?: {
-    mode: EraserMode;
-    /** The brush can erase; otherwise the eraser uses its own preset in either mode. */
-    canClear: boolean;
-    onModeChange: (mode: EraserMode) => void;
-  };
 }) {
   const current = () => props.presets.find((preset) => preset.id === props.preset);
 
   return (
     <>
-      <Show when={props.eraser}>
-        {(eraser) => (
-          <section>
-            <fieldset class={styles.eraserMode}>
-              <legend>Erase with</legend>
-              <label class={panelStyles.check}>
-                <input
-                  type="radio"
-                  name="eraser-mode"
-                  checked={eraser().mode === 'clear'}
-                  onChange={() => eraser().onModeChange('clear')}
-                />
-                The brush (Clear mode)
-              </label>
-              <label class={panelStyles.check}>
-                <input
-                  type="radio"
-                  name="eraser-mode"
-                  checked={eraser().mode === 'preset'}
-                  onChange={() => eraser().onModeChange('preset')}
-                />
-                Its own eraser brush
-              </label>
-            </fieldset>
-            <p class={panelStyles.panelNote}>
-              {eraser().mode === 'clear' && eraser().canClear
-                ? 'Choosing a brush below gives the eraser its own brush.'
-                : eraser().mode === 'clear'
-                  ? 'This brush cannot erase, so the eraser uses its own brush.'
-                  : 'The eraser erases with the shape of the brush chosen below.'}
-            </p>
-          </section>
-        )}
-      </Show>
       <section>
         <div class={styles.presetGrid} role="group" aria-label="Brush presets">
           <For each={props.presets}>

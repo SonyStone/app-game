@@ -85,14 +85,8 @@ export function BrushStudioDialog(props: {
   const [padSurface, setPadSurface] = createSignal<HTMLElement>();
   penPressure.watch(padSurface);
   const preset = createMemo(() => tools.preset());
-  /**
-   * What the studio edits, as its title: the preset's name, or while the eraser erases with the brush, the eraser
-   * and the brush preset it uses, whose settings the edits change.
-   */
-  const title = createMemo(() => {
-    const name = library.find(preset())?.name;
-    return tools.slot() === 'eraser' && tools.erasesWithBrush() ? `Eraser · uses ${name ?? 'the brush'}` : name;
-  });
+  /** What the studio edits, as its title: the preset's name. */
+  const title = createMemo(() => library.find(preset())?.name);
   // The new brush's suggested name must not repeat the name of a user brush not yet listed.
   void library.loadAll();
   const newName = createMemo(() =>

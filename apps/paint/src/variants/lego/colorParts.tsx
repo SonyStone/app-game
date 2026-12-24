@@ -94,21 +94,30 @@ export function WheelPart(props: PickerProps & { look: string; span: Span }) {
  * The brush color as a swatch, with its hex where the hex fits. A tap opens the swatch's own panel (`onOpen`), which
  * the user fills with parts like any other.
  */
-export function SwatchPart(props: { span: Span; color: string; open?: boolean; onOpen: (anchor: Element) => void }) {
+export function SwatchPart(props: {
+  span: Span;
+  color: string;
+  /** The brush paints with the clear color; the swatch shows it in place of `color`. */
+  clear?: boolean;
+  open?: boolean;
+  onOpen: (anchor: Element) => void;
+}) {
   const grid = useGrid();
   const color = () => props.color;
 
   return (
     <button
       type="button"
-      class={styles.color}
-      style={{ position: 'relative', background: color(), color: luminance(color()) > 0.4 ? '#1c1c1e' : '#ffffff' }}
-      aria-label={`Color ${color()}`}
+      class={[styles.color, props.clear && styles.clearColor]}
+      style={{ position: 'relative', background: props.clear ? undefined : color(), color: luminance(color()) > 0.4 ? '#1c1c1e' : '#ffffff' }}
+      aria-label={props.clear ? 'Clear color' : `Color ${color()}`}
       aria-expanded={props.open ? 'true' : 'false'}
       onClick={(event) => props.onOpen(event.currentTarget)}
     >
-      <GpuFace recipe="studio.swatch" data={color()} inset="calc(100% - 7px) 4px 3px" />
-      <Show when={fits(color(), hexStyle, grid.length(props.span.columns) - 2 * swatchInset)}>
+      <Show when={!props.clear}>
+        <GpuFace recipe="studio.swatch" data={color()} inset="calc(100% - 7px) 4px 3px" />
+      </Show>
+      <Show when={!props.clear && fits(color(), hexStyle, grid.length(props.span.columns) - 2 * swatchInset)}>
         <span class={styles.name}>{color()}</span>
       </Show>
     </button>
@@ -124,7 +133,13 @@ const swatchInset = 8;
  * part, side by side once `pairSideBySide` pixels wide, each named where both names fit their halves. Tapping the
  * background color swaps the two.
  */
-export function PairPart(props: { span: Span; colors: { foreground: string; background: string }; swap: () => void }) {
+export function PairPart(props: {
+  span: Span;
+  colors: { foreground: string; background: string };
+  /** The brush paints with the clear color, shown in place of the foreground. */
+  clear?: boolean;
+  swap: () => void;
+}) {
   const grid = useGrid();
   const background = () => props.colors.background;
   const width = () => grid.length(props.span.columns);
@@ -136,12 +151,12 @@ export function PairPart(props: { span: Span; colors: { foreground: string; back
   return (
     <div class={[styles.pair, width() >= pairSideBySide && styles.pairWide]}>
       <span
-        class={styles.pairForeground}
-        style={{ background: props.colors.foreground }}
+        class={[styles.pairForeground, props.clear && styles.clearColor]}
+        style={{ background: props.clear ? undefined : props.colors.foreground }}
         role="img"
-        aria-label="Foreground color"
+        aria-label={props.clear ? 'Foreground color: clear' : 'Foreground color'}
       >
-        <Show when={named()}>
+        <Show when={named() && !props.clear}>
           <span style={{ color: luminance(props.colors.foreground) > 0.4 ? '#1c1c1e' : '#ffffff' }}>Foreground</span>
         </Show>
       </span>
@@ -158,6 +173,25 @@ export function PairPart(props: { span: Span; colors: { foreground: string; back
         </Show>
       </button>
     </div>
+  );
+}
+
+/**
+ * The clear color: a tap paints with it, so that the brush in use erases with its own tip, size and pressure, and a tap
+ * again, or choosing any color, goes back to painting.
+ */
+export function ClearPart(props: { on: boolean; disabled: boolean; toggle: () => void }) {
+  return (
+    <button
+      type="button"
+      data-pen-button
+      class={[styles.clearSwatch, styles.clearColor]}
+      aria-label="Clear color"
+      aria-pressed={props.on ? 'true' : 'false'}
+      title={props.disabled ? 'This brush cannot erase' : 'Clear color: erase with the current brush · C'}
+      disabled={props.disabled}
+      onClick={props.toggle}
+    />
   );
 }
 

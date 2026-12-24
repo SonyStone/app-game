@@ -151,14 +151,25 @@ describe('createSessionTools', () => {
     flush();
     expect(tools.tool()).toBe('brush');
     expect(tools.preset()).toBe('builtin:hard-ink');
-    expect(tools.eraserMode()).toBe('clear');
 
     sessionTools.chooseTool('eraser');
     flush();
     await sessionTools.usePreset('builtin:soft-round');
     flush();
     expect(tools.tool()).toBe('eraser');
-    expect(tools.eraserMode()).toBe('preset');
+    expect(tools.preset()).toBe('builtin:soft-round');
+  });
+
+  it('turns to the brush to paint with the clear color, and back to its color', () => {
+    const { tools, sessionTools } = setup();
+    sessionTools.chooseTool('eraser');
+    flush();
+    sessionTools.setClear();
+    flush();
+    expect([tools.tool(), tools.paintsClear()]).toEqual(['brush', true]);
+    sessionTools.setClear();
+    flush();
+    expect([tools.tool(), tools.paintsClear()]).toEqual(['brush', false]);
   });
 
   it('refuses fill/gradient without a selection and leaves them for lasso when the selection clears', () => {

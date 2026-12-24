@@ -90,7 +90,7 @@ export function createTestServices() {
     resetColors: vi.fn(),
     updateBrush: vi.fn((patch: Partial<Brush>) => setBrush((current) => ({ ...current, ...patch }))),
     toggleTool: vi.fn(() => true),
-    setEraserMode: vi.fn(),
+    setClear: vi.fn(),
     undo: vi.fn(),
     redo: vi.fn(),
     symmetryToggle: vi.fn(),
@@ -189,8 +189,7 @@ export function createTestServices() {
       setSharedSize: vi.fn(),
       swapColors: () => spies.swapColors(),
       resetColors: () => spies.resetColors(),
-      canClear: () => true,
-      setEraserMode: (mode: 'clear' | 'preset') => spies.setEraserMode(mode)
+      canClear: ready
     },
     engine: { state: engineState, canEdit: ready },
     selection: {
@@ -286,6 +285,7 @@ export function createTestServices() {
     },
     loadColor: (color: string) => spies.setColor(color),
     setColor: (color: string) => spies.setColor(color),
+    setClear: (on?: boolean) => spies.setClear(on),
     toggleTool: () => spies.toggleTool(),
     operate,
     selectionAction: async () => ({ status: 'noop', reason: 'No pixels selected.' }),
@@ -342,9 +342,8 @@ export function createTestServices() {
         colorWheel: createColorWheelSettings(),
         brushTools: {
           preset: () => '',
-          eraserMode: () => 'clear',
-          canClear: () => true,
-          erasesWithBrush: () => false,
+          canClear: ready,
+          paintsClear: off,
           editedResources: () => undefined,
           asDrawn: (preset) => preset,
           modified: () => false

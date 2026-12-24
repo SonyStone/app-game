@@ -3,7 +3,7 @@ import { documentOperations, type OperationSettlement } from '@app-game/paint-co
 import type { SelectionAction } from '@app-game/paint-core/protocol';
 import { z } from 'zod';
 import { paintTools, toggleTools, type SelectionBarTool, type ToggleTool } from '../../shared/paintTools';
-import type { createBrushTools, PaintTool } from '../brush';
+import type { PaintTool } from '../brush';
 import type { PaintEngine } from '../engine';
 import type { createFill } from '../fill';
 import type { createGradient } from '../gradient';
@@ -24,7 +24,6 @@ export type ToolOperatorContext = {
   toggleTool: (next: ToggleTool) => boolean;
   selectionTool: () => SelectionBarTool | undefined;
   engine: Pick<PaintEngine, 'canEdit'>;
-  tools: Pick<ReturnType<typeof createBrushTools>, 'canClear' | 'setEraserMode'>;
 };
 
 /** Paint tool identifiers accepted by `tool.choose`. */
@@ -35,9 +34,6 @@ export const toggleToolSchema = z.enum(toggleTools);
 
 /** Selection sub-tools accepted by `selection.setTool`. */
 export const selectionToolSchema = z.enum(['lasso', 'polygon', 'rectangle', 'ellipse', 'wand']);
-
-/** Eraser mode values accepted by `tool.setEraserMode`. */
-export const eraserModeSchema = z.enum(['clear', 'preset']);
 
 /** Defines the tool commands in registry order. */
 export function createToolOperators(): readonly AnyOperator<ToolOperatorContext>[] {
@@ -73,15 +69,6 @@ export function createToolOperators(): readonly AnyOperator<ToolOperatorContext>
         s.selection.setTool('wand');
         s.chooseTool('lasso');
       }
-    }),
-    localOperator({
-      id: 'tool.setEraserMode',
-      label: 'Set eraser mode',
-      category: 'tool',
-      description: 'Erases with the current brush (`clear`) or with the eraser’s own preset (`preset`).',
-      params: z.object({ mode: eraserModeSchema }),
-      when: (s) => s.tools.canClear(),
-      run: (s, { mode }) => s.tools.setEraserMode(mode)
     }),
 
     // Selection

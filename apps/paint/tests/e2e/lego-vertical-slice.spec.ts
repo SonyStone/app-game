@@ -150,7 +150,7 @@ test('LEGO board exposes live and edit-mode ARIA structure', async ({ paint }) =
   `);
   await expect(board.getByRole('button', { name: 'Resize' })).toHaveCount(0);
   await expect(board.locator('[data-panel="ps-tools"]').getByRole('button')).toHaveCount(6);
-  await expect(board.locator('[data-panel="ps-panels"]').getByRole('button')).toHaveCount(4);
+  await expect(board.locator('[data-panel="ps-panels"]').getByRole('button')).toHaveCount(5);
 
   await editBar.getByRole('button', { name: 'Done', exact: true }).click();
   await expect(editBar).toHaveCount(0);

@@ -570,7 +570,7 @@ export function InfiniteStudio(props: PaintVariantProps) {
                       presets={session.tools.library.presets()}
                       resources={session.tools.library.resources}
                       recent={session.tools.recentPresets.recent(12)}
-                      preset={open.id === 'eraser' && tools.eraserMode() === 'clear' ? '' : tools.preset()}
+                      preset={tools.preset()}
                       disabled={!ready() || session.tools.uploads.busy()}
                       favorites={favorites.favorites()}
                       onFavorite={favorites.toggle}

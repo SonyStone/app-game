@@ -57,7 +57,6 @@ it('keeps separate brush and eraser settings while sharing colors', async () => 
   flush();
   expect(tools.brush()).toMatchObject({ size: 2500, color: '#ff0000', engine: { id: 'abr' } });
 
-  tools.setEraserMode('preset');
   tools.chooseTool('eraser');
   flush();
   expect(tools.brush()).toMatchObject({ tool: 'eraser', color: '#ff0000' });
@@ -77,47 +76,74 @@ it('keeps separate brush and eraser settings while sharing colors', async () => 
   expect(tools.brush()).toMatchObject({ size: 2500, engine: { id: 'abr' } });
 });
 
-it('erases with the brush at the eraser size, or with its own preset when the brush cannot erase', async () => {
+it('erases with the eraser’s own preset and size whatever the brush is', async () => {
   const clear = (brush: Brush) => (brush.engine?.id === 'mixer' ? undefined : clearRoundBrush(brush));
   const { tools, library } = await setup(undefined, clear);
-  expect(tools.eraserMode()).toBe('clear');
   tools.updateBrush({ hardness: 0.9 });
   tools.chooseTool('eraser');
-  tools.updateBrush({ size: 12 });
-  // While erasing with the brush, other settings edit the brush itself.
-  tools.updateBrush({ opacity: 0.5 });
+  tools.updateBrush({ size: 12, opacity: 0.5 });
   flush();
-  expect(tools.brush()).toMatchObject({ tool: 'eraser', size: 12, hardness: 0.9, opacity: 0.5 });
-  expect(tools.preset()).toBe('builtin:soft-round');
+  expect(tools.preset()).toBe('builtin:eraser');
+  expect(tools.brush()).toMatchObject({ tool: 'eraser', size: 12, opacity: 0.5 });
+  expect(tools.brush().hardness).not.toBe(0.9);
   tools.chooseTool('brush');
   flush();
-  expect(tools.brush()).toMatchObject({ tool: 'brush', size: defaultBrush().size, opacity: 0.5 });
-  expect(tools.eraser()).toMatchObject({ tool: 'eraser', size: 12, hardness: 0.9 });
-
-  const mixer = library.add({ name: 'Mixer', settings: { engine: { id: 'mixer', settings: {} } }, resourceIds: [] });
-  tools.selectPreset(mixer.id, 'brush');
-  flush();
-  expect(tools.canClear()).toBe(false);
-  expect(tools.eraser()).toMatchObject({ tool: 'eraser', hardness: defaultBrush().hardness });
-  expect(tools.eraser().engine).toBeUndefined();
-
-  // Choosing a preset for the eraser switches it to its own preset.
-  const hard = library.add(roundPreset('Hard eraser', 20, 'eraser'));
-  tools.selectPreset(hard.id, 'eraser');
-  flush();
-  expect(tools.eraserMode()).toBe('preset');
-  expect(tools.preset()).toBe(hard.id);
-  expect(tools.brush()).toMatchObject({ tool: 'eraser', size: 20, hardness: 0.8 });
+  expect(tools.brush()).toMatchObject({ tool: 'brush', size: defaultBrush().size, opacity: 1, hardness: 0.9 });
 
   // A painting preset chosen for the eraser erases with its shape; one that cannot erase becomes a round eraser.
   const pencil = library.add(roundPreset('Pencil', 6));
   tools.selectPreset(pencil.id, 'eraser');
   flush();
   expect(tools.brush()).toMatchObject({ tool: 'eraser', size: 6, hardness: 0.8 });
+  const mixer = library.add({ name: 'Mixer', settings: { engine: { id: 'mixer', settings: {} } }, resourceIds: [] });
   tools.selectPreset(mixer.id, 'eraser');
   flush();
   expect(tools.brush().tool).toBe('eraser');
   expect(tools.brush().engine).toBeUndefined();
+});
+
+it('paints with the clear color as the brush it is, until a color is chosen', async () => {
+  const clear = (brush: Brush) => (brush.engine?.id === 'mixer' ? undefined : clearRoundBrush(brush));
+  const { tools, library } = await setup(undefined, clear);
+  tools.updateBrush({ size: 40, hardness: 0.9, color: '#ff0000' });
+  tools.setClear(true);
+  flush();
+  expect(tools.paintsClear()).toBe(true);
+  expect(tools.tool()).toBe('brush');
+  expect(tools.brush()).toMatchObject({ tool: 'eraser', size: 40, hardness: 0.9, color: '#ff0000' });
+  // Settings change the brush, and a copy of it paints.
+  tools.updateBrush({ size: 30 });
+  const copy = tools.savePresetAs('Copy');
+  flush();
+  expect(copy.settings.tool).not.toBe('eraser');
+  expect(tools.paintsClear()).toBe(true);
+
+  // Another tool does not show the clear color, and the brush has it back.
+  tools.chooseTool('lasso');
+  flush();
+  expect(tools.paintsClear()).toBe(false);
+  tools.chooseTool('brush');
+  flush();
+  expect(tools.paintsClear()).toBe(true);
+
+  tools.updateBrush({ color: '#ff0000' });
+  flush();
+  expect(tools.paintsClear()).toBe(false);
+  expect(tools.brush()).toMatchObject({ tool: 'brush', size: 30, color: '#ff0000' });
+
+  tools.setClear(true);
+  tools.swapColors();
+  flush();
+  expect(tools.paintsClear()).toBe(false);
+
+  // A brush that cannot erase goes on painting.
+  const mixer = library.add({ name: 'Mixer', settings: { engine: { id: 'mixer', settings: {} } }, resourceIds: [] });
+  tools.selectPreset(mixer.id, 'brush');
+  tools.setClear(true);
+  flush();
+  expect(tools.canClear()).toBe(false);
+  expect(tools.paintsClear()).toBe(false);
+  expect(tools.brush().engine?.id).toBe('mixer');
 });
 
 it('swaps and resets colors, and limits sizes per engine', async () => {
@@ -174,12 +200,11 @@ it('remembers changes per preset until they are reset or saved', async () => {
   expect(saved.settings).toMatchObject({ size: 99, color: '#00ff00' });
   expect(saved.settings).not.toHaveProperty('opacity');
 
-  // An eraser erasing with the brush is saved as an erasing preset of its own.
+  // The eraser's brush is saved as an erasing preset.
   tools.chooseTool('eraser');
   const eraser = tools.savePresetAs('Soft eraser');
   flush();
   expect(eraser.settings.tool).toBe('eraser');
-  expect(tools.eraserMode()).toBe('preset');
   expect(tools.preset()).toBe(eraser.id);
 
   tools.chooseTool('brush');
@@ -269,18 +294,12 @@ it('shows a preset as it draws now, edits not yet saved included, and marks it m
   expect(saved.settings).toMatchObject({ hardness: 0.2 });
 });
 
-it('erases with the eraser tool when an erasing preset is chosen, and tells whether it erases with the brush', async () => {
-  const { tools } = await setup();
-  expect(tools.erasesWithBrush()).toBe(true);
+it('tells whether a preset erases', () => {
   expect(presetErases({ settings: { tool: 'eraser' } })).toBe(true);
   expect(presetErases({ settings: { tool: 'brush' } })).toBe(false);
   const abr = (type: string) => ({ settings: { engine: { id: 'abr', settings: { values: { tool: { type } } } } } });
   expect(presetErases(abr('ErTl'))).toBe(true);
   expect(presetErases(abr('PbTl'))).toBe(false);
-  tools.selectPreset('builtin:eraser', 'eraser');
-  flush();
-  expect(tools.eraserMode()).toBe('preset');
-  expect(tools.erasesWithBrush()).toBe(false);
 });
 
 it('keeps each tool size across presets while sizes are shared', async () => {
@@ -355,7 +374,6 @@ it('merges the stored state field by field with the writes made before it lands'
   const name = crypto.randomUUID();
   const first = await setup(name);
   first.tools.updateBrush({ size: 40, opacity: 0.5, color: '#ff00ff' });
-  first.tools.setEraserMode('preset');
   flush();
   await first.storage.idle();
 
@@ -364,12 +382,11 @@ it('merges the stored state field by field with the writes made before it lands'
     const storage = createBrushStorage({ name, onError: vi.fn() });
     return createBrushTools({ library: createBrushLibrary({ storage }), storage });
   });
-  // Written during boot: the size, and the background color. The stored opacity, color and eraser mode still land.
+  // Written during boot: the size, and the background color. The stored opacity and color still land.
   early.updateBrush({ size: 3, backgroundColor: '#00ff00' });
   await early.loaded;
   flush();
   expect(early.brush()).toMatchObject({ size: 3, opacity: 0.5, color: '#ff00ff', backgroundColor: '#00ff00' });
-  expect(early.eraserMode()).toBe('preset');
   expect(early.changes('builtin:soft-round')).toMatchObject({ size: 3, opacity: 0.5 });
   expect(early.writes.last('builtin:soft-round', 'opacity')).toMatchObject({ writer: 'restore' });
   expect(early.writes.last('builtin:soft-round', 'size')).toMatchObject({ writer: 'board' });

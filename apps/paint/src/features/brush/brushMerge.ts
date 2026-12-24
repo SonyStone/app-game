@@ -78,7 +78,6 @@ export function mergeRestoredTools(
     ...staged,
     tool: take('tools.tool', staged.tool, restored.tool),
     slot: take('tools.slot', staged.slot, restored.slot),
-    eraserMode: take('tools.eraserMode', staged.eraserMode, restored.eraserMode),
     sharedSize: take('tools.sharedSize', staged.sharedSize, restored.sharedSize),
     colors: {
       color: take('tools.color', staged.colors.color, restored.colors.color),

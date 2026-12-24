@@ -178,13 +178,9 @@ export function createLegoServices(
     tools: {
       current: tool,
       preset,
-      /**
-       * The eraser's mode: erasing with the current brush (`clear`) or with its own preset (`preset`); see
-       * `createBrushTools`. `canClear` tells whether the brush can erase at all, and `erasesWithBrush` whether it does.
-       */
-      eraserMode: brushTools.eraserMode,
+      /** The brush paints with the clear color, erasing with its own tip; `canClear` tells whether it can. */
+      paintsClear: brushTools.paintsClear,
       canClear: brushTools.canClear,
-      erasesWithBrush: brushTools.erasesWithBrush,
       quickShape: createMemo(() => session.tools.quickShape.settings().enabled),
       transforming: session.canvas.transform.active,
       /** Live pen pressure telemetry beside the `pen.pressureCurve` property. */
@@ -228,7 +224,7 @@ export type LegoSession = {
   tools: Pick<PaintSession['tools'], 'tool' | 'usePreset' | 'recentColors' | 'coolorus' | 'colorWheel'> & {
     brushTools: Pick<
       PaintSession['tools']['brushTools'],
-      'preset' | 'eraserMode' | 'canClear' | 'erasesWithBrush' | 'editedResources' | 'asDrawn' | 'modified'
+      'preset' | 'canClear' | 'paintsClear' | 'editedResources' | 'asDrawn' | 'modified'
     >;
     library: Pick<PaintSession['tools']['library'], 'presets' | 'resources' | 'find'>;
     quickShape: Pick<PaintSession['tools']['quickShape'], 'settings'>;

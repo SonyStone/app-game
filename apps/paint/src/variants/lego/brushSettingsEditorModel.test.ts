@@ -827,16 +827,14 @@ type ReferenceField = ModelField | 'scatter' | 'tool' | 'active';
 
 /**
  * The tools of one page as the reference holds them, apart from the tools themselves. Each preset has its own brush,
- * the saved one until written, which the brush tool paints with while it uses the preset (`active`); the eraser erases
- * with that brush at its own size (`eraserSize`, the eraser preset's field); each preset has the scatter of its
- * accepted document, absent for a round or ribbon document. `stamps` holds each field's latest write by owner: a
- * preset, or {@link toolsOwner}.
+ * the saved one until written, which the brush tool paints with while it uses the preset (`active`); the eraser stays
+ * on its own preset. Each preset has the scatter of its accepted document, absent for a round or ribbon document.
+ * `stamps` holds each field's latest write by owner: a preset, or {@link toolsOwner}.
  */
 type ReferencePage = {
   tool: 'brush' | 'eraser';
   active: string;
   values: Map<string, Brush>;
-  eraserSize: number;
   accepted: Map<string, number | undefined>;
   stamps: Map<string, Map<ReferenceField, number>>;
 };
@@ -844,14 +842,13 @@ type ReferencePage = {
 /**
  * The reference the tools and the editor are checked against, written independently of them: a plain last-writer-wins
  * map. Every write, the board's, an edit's or a command's, takes the next stamp for each field it names under the field's
- * owner: the size of the eraser, which erases with the brush, is the eraser preset's; every other field is the preset's
- * the brush tool uses. A command writes every field it assigns, kept values included: choosing a preset writes the tool
+ * owner, the preset of the active tool. A command writes every field it assigns, kept values included: choosing a preset writes the tool
  * and the brush tool's preset; resetting a preset writes all of its fields.
  *
  * The pending edits of a selection are one map from owner and field to the value, stamp and edit of its write; the
  * latest edit publishes each pending field still its field's latest write into its owner. A failed edit takes away the
  * pending fields it wrote itself; the rest are published again by a retry of their own, which owns them all. A selection
- * is a preset and a generation, which every choice of a preset, reset and reload starts anew.
+ * is a preset and a generation, which every choice of a preset or of the other tool, reset and reload starts anew.
  *
  * A reload merges the stored page with the page the user wrote while it loaded, field by field: each field the boot page
  * wrote keeps its value there, every other takes the stored one, an inactive preset's fields included.
@@ -871,7 +868,7 @@ function createReference(saved: (id: string) => Brush, page: ReferencePage) {
     },
     /** The scatter of the active preset's accepted document. */
     accepted(): number | undefined {
-      return reference.page.accepted.get(reference.page.active);
+      return reference.page.accepted.get(selected(reference.page));
     },
     /** Whether `write` is still its field's latest write. */
     holds(write: PendingWrite): boolean {
@@ -988,13 +985,17 @@ function createReference(saved: (id: string) => Brush, page: ReferencePage) {
 
       target.values.delete(preset);
       target.accepted.set(preset, undefined);
-      if (target === reference.page && preset === target.active) {
+      if (target === reference.page && preset === selected(target)) {
         reference.generation++;
       }
     },
-    /** Activates the brush or the eraser, the selection staying: both paint with the brush tool's preset. */
+    /** Activates the brush or the eraser with its own preset: a new selection. */
     chooseTool(tool: 'brush' | 'eraser', target = reference.page): void {
+      const before = selected(target);
       write(target, [['tool', tool]]);
+      if (target === reference.page && selected(target) !== before) {
+        reference.generation++;
+      }
     },
     /**
      * Accepts the active preset's document again with the scatter `value`: a write of the scatter now, when it changes
@@ -1012,12 +1013,11 @@ function createReference(saved: (id: string) => Brush, page: ReferencePage) {
       }
     },
     /** A page as a reload starts it: the brush tool on soft round, the saved brushes, no document edit, nothing written. */
-    boot(eraserSize: number): ReferencePage {
+    boot(): ReferencePage {
       return {
         tool: 'brush',
         active: softRound,
         values: new Map(),
-        eraserSize,
         accepted: new Map(),
         stamps: new Map()
       };
@@ -1030,11 +1030,10 @@ function createReference(saved: (id: string) => Brush, page: ReferencePage) {
         tool: wrote(toolsOwner, 'tool') ? boot.tool : stored.tool,
         active: wrote(toolsOwner, 'active') ? boot.active : stored.active,
         values: new Map(),
-        eraserSize: wrote(eraserPreset, 'size') ? boot.eraserSize : stored.eraserSize,
         accepted: new Map(),
         stamps: boot.stamps
       };
-      for (const preset of [softRound, ribbon]) {
+      for (const preset of [softRound, ribbon, eraserPreset]) {
         const brush = structuredClone(presetBrush(stored, preset));
         for (const field of modelFields) {
           if (wrote(preset, field)) {
@@ -1082,14 +1081,13 @@ function createReference(saved: (id: string) => Brush, page: ReferencePage) {
         write(reference.page, [['scatter', checkpoint.accepted]]);
       }
     },
-    /** The tools as a preview remembers them: the tool, the active preset, every preset's brush, the eraser's size. */
+    /** The tools as a preview remembers them: the tool, the brush tool's preset and every preset's brush. */
     snapshot(): ReferenceSnapshot {
       const page = reference.page;
       return structuredClone({
         tool: page.tool,
         active: page.active,
-        values: page.values,
-        eraserSize: page.eraserSize
+        values: page.values
       });
     },
     /**
@@ -1099,20 +1097,19 @@ function createReference(saved: (id: string) => Brush, page: ReferencePage) {
     restore(snapshot: ReferenceSnapshot): void {
       const page = reference.page;
       const fields: [string, ReferenceField, unknown][] = [];
+      if (selected(page) !== selected(snapshot)) {
+        reference.generation++;
+      }
+
       if (page.tool !== snapshot.tool) {
         fields.push([toolsOwner, 'tool', snapshot.tool]);
       }
 
       if (page.active !== snapshot.active) {
         fields.push([toolsOwner, 'active', snapshot.active]);
-        reference.generation++;
       }
 
-      if (page.eraserSize !== snapshot.eraserSize) {
-        fields.push([eraserPreset, 'size', snapshot.eraserSize]);
-      }
-
-      for (const preset of [softRound, ribbon]) {
+      for (const preset of [softRound, ribbon, eraserPreset]) {
         const after = snapshot.values.get(preset) ?? saved(preset);
         for (const field of differing(presetBrush(page, preset), after)) {
           fields.push([preset, field, read(after, field)]);
@@ -1135,23 +1132,14 @@ function createReference(saved: (id: string) => Brush, page: ReferencePage) {
     return target.values.get(preset) ?? saved(preset);
   }
 
-  /** The brush `target`'s tools draw with: the active preset's, at the eraser's size while the eraser is active. */
+  /** The brush `target`'s active tool draws with. */
   function shown(target: ReferencePage): Brush {
-    const brush = structuredClone(presetBrush(target, target.active));
-    if (target.tool === 'eraser') {
-      brush.size = target.eraserSize;
-    }
-
-    return brush;
+    return structuredClone(presetBrush(target, selected(target)));
   }
 
   /** Whose field `field` of the brush shown on `target` is; see the reference's model. */
   function ownerOf(target: ReferencePage, field: ReferenceField) {
-    if (field === 'tool' || field === 'active') {
-      return toolsOwner;
-    }
-
-    return field === 'size' && target.tool === 'eraser' ? eraserPreset : target.active;
+    return field === 'tool' || field === 'active' ? toolsOwner : selected(target);
   }
 
   function stampsOf(target: ReferencePage, owner: string) {
@@ -1184,8 +1172,6 @@ function createReference(saved: (id: string) => Brush, page: ReferencePage) {
       target.tool = value as ReferencePage['tool'];
     } else if (field === 'active') {
       target.active = value as string;
-    } else if (owner === eraserPreset) {
-      target.eraserSize = value as number;
     } else if (field === 'scatter') {
       target.accepted.set(owner, value as number | undefined);
     } else {
@@ -1194,6 +1180,11 @@ function createReference(saved: (id: string) => Brush, page: ReferencePage) {
       target.values.set(owner, brush);
     }
   }
+}
+
+/** The preset of the page's active tool. */
+function selected({ tool, active }: Pick<ReferencePage, 'tool' | 'active'>) {
+  return tool === 'eraser' ? eraserPreset : active;
 }
 
 /** The reference's state and actions; see `createReference`. Named, since the reference refers to itself. */
@@ -1216,7 +1207,7 @@ type Reference = {
   reset(preset: string, target?: ReferencePage): void;
   chooseTool(tool: 'brush' | 'eraser', target?: ReferencePage): void;
   accept(value: number): void;
-  boot(eraserSize: number): ReferencePage;
+  boot(): ReferencePage;
   reload(boot: ReferencePage): void;
   keep(): boolean;
   revert(): void;
@@ -1225,7 +1216,7 @@ type Reference = {
 };
 
 /** The tools as the reference's preview remembers them; see the reference's `snapshot`. */
-type ReferenceSnapshot = Pick<ReferencePage, 'tool' | 'active' | 'values' | 'eraserSize'>;
+type ReferenceSnapshot = Pick<ReferencePage, 'tool' | 'active' | 'values'>;
 
 /** The pending edits of a selection in the reference; see `createReference`. */
 type ReferencePending = {
@@ -1281,14 +1272,14 @@ function generator(seed: number) {
 }
 
 /**
- * What `start` should leave, worked out from the library and the document schema, not the tools: the scatter of soft
- * round's document with its scattering switched on, and the eraser's size in a fresh editor.
+ * The scatter `start` should leave, worked out from the library and the document schema, not the tools: that of soft
+ * round's document with its scattering switched on.
  */
 function startFixture(s: Scope) {
   const brush = savedBrush(s, softRound);
   const round = brushView(roundDocumentText(s.library.find(softRound), brush), brush);
   const scattered = brushView(getBrushSetting('abr-scattering-useScattering')!.write(round, true as never), brush);
-  return { scatter: scattered.values.scattering.scatter, eraserSize: defaultBrush().size };
+  return { scatter: scattered.values.scattering.scatter };
 }
 
 /** A preset's saved settings as a whole brush, read from the library, not the tools. */
@@ -1413,17 +1404,15 @@ it(`matches a reference of last writer wins per field over ${runs} seeded runs o
     queue(s);
     const saved = (id: string) => savedBrush(s, id);
     // The run starts from the fixture `start` makes, worked out apart from the tools: soft round as saved with its
-    // scattering switched on, the eraser at a fresh editor's size.
+    // scattering switched on.
     const fixture = startFixture(s);
     const reference = createReference(saved, {
       tool: 'brush',
       active: softRound,
       values: new Map(),
-      eraserSize: fixture.eraserSize,
       accepted: new Map([[softRound, fixture.scatter]]),
       stamps: new Map()
     });
-    const bootEraserSize = fixture.eraserSize;
     let checkpoint = s.editor.checkpoint();
     reference.keep();
     const edits: ReferenceEdit[] = [];
@@ -1451,11 +1440,11 @@ it(`matches a reference of last writer wins per field over ${runs} seeded runs o
 
         operatorErrors += s.operatorErrors.mock.calls.length;
         const actions = bootActions(random);
-        stats.reloadsOnRibbon! += reference.page.active === ribbon ? 1 : 0;
+        stats.reloadsOnRibbon! += selected(reference.page) === ribbon ? 1 : 0;
         stats.reloadsWithDraft! += [...reference.page.accepted.values()].some((scatter) => scatter !== undefined)
           ? 1
           : 0;
-        const boot = reference.boot(bootEraserSize);
+        const boot = reference.boot();
         const studio: Promise<unknown>[] = [];
         s = await reload(s, (booting) => {
           for (const action of actions) {
@@ -1475,8 +1464,8 @@ it(`matches a reference of last writer wins per field over ${runs} seeded runs o
               reference.select(action.preset, boot);
               stats.bootSelects!++;
             } else if (action.kind === 'reset') {
-              booting.tools.resetPreset(boot.active);
-              reference.reset(boot.active, boot);
+              booting.tools.resetPreset(selected(boot));
+              reference.reset(selected(boot), boot);
               stats.bootResets!++;
             } else if (action.kind === 'eraser') {
               booting.tools.chooseTool('eraser');
@@ -1516,9 +1505,10 @@ it(`matches a reference of last writer wins per field over ${runs} seeded runs o
 
       const madeThisTurn: ReferenceEdit[] = [];
       const settledThisTurn: { edit: ReferenceEdit; ok: boolean }[] = [];
-      if (!drain && reference.accepted() !== undefined && random.next() < 0.15) {
+      const acceptOdds = uploads.some((upload) => !upload.done) ? 0.5 : 0.15;
+      if (!drain && reference.accepted() !== undefined && random.next() < acceptOdds) {
         // The active preset's document accepted again, whole, by another caller of the tools: first in its turn, since
-        // resolving it takes turns of its own.
+        // resolving it takes turns of its own. More often under a held upload, which then uploads again.
         const value = random.int(0, 300);
         const accept = await prepareAccept(s, value);
         trace.push(`accept a document with scatter ${value}`);
@@ -1574,7 +1564,7 @@ it(`matches a reference of last writer wins per field over ${runs} seeded runs o
             value = value === current ? (value === range[0] ? value + 1 : value - 1) : value;
             const edit: ReferenceEdit = { label: `#${edits.length} ${field} ${value}` };
             edits.push(edit);
-            trace.push(`edit ${edit.label} on ${reference.page.active} with the ${reference.page.tool}`);
+            trace.push(`edit ${edit.label} on ${selected(reference.page)}`);
             stats.editorWrites!++;
             stats.eraserEdits! += reference.page.tool === 'eraser' ? 1 : 0;
             const result =
@@ -1648,10 +1638,11 @@ it(`matches a reference of last writer wins per field over ${runs} seeded runs o
           s.tools.selectPreset(back, 'brush');
           reference.select(back);
         } else if (roll < 0.79) {
-          trace.push(`reset ${reference.page.active}`);
+          const preset = selected(reference.page);
+          trace.push(`reset ${preset}`);
           stats.resets!++;
-          s.tools.resetPreset(reference.page.active);
-          reference.reset(reference.page.active);
+          s.tools.resetPreset(preset);
+          reference.reset(preset);
         } else if (roll < 0.87) {
           const tool = reference.page.tool === 'brush' ? 'eraser' : 'brush';
           trace.push(`choose the ${tool}`);
@@ -1784,20 +1775,19 @@ it(`matches a reference of last writer wins per field over ${runs} seeded runs o
 
     /**
      * The tools against the reference, field by field: the active tool and preset, the brush, the view, the drawn and
-     * shown documents, the eraser's size, and every other preset's remembered brush and accepted document.
+     * shown documents, and every other preset's remembered brush and accepted document.
      */
     function checkFields(context: string) {
       const page = reference.page;
-      expect([s.tools.tool(), s.tools.preset()], `${context}\ntool and preset`).toEqual([page.tool, page.active]);
+      expect([s.tools.tool(), s.tools.preset()], `${context}\ntool and preset`).toEqual([page.tool, selected(page)]);
       checkBrush(s.tools.brush(), reference.brush(), `${context}\nbrush`);
       checkShown(s.editor.view()!, `${context}\nview`);
       expect(scatterOf(s.tools.brush()), `${context}\ndrawn scatter`).toBe(reference.accepted());
-      expect(s.tools.eraser().size, `${context}\neraser size`).toBe(page.eraserSize);
-      if (page.active === ribbon) {
+      if (selected(page) === ribbon) {
         expect(s.tools.brush().engine?.id, context).toBe('ribbon');
       }
 
-      for (const preset of [softRound, ribbon].filter((id) => id !== page.active)) {
+      for (const preset of [softRound, ribbon, eraserPreset].filter((id) => id !== selected(page))) {
         const remembered = { ...saved(preset), ...s.tools.rememberedChanges(preset) };
         checkBrush(remembered, page.values.get(preset) ?? saved(preset), `${context}\n${preset} remembered`);
         expect(

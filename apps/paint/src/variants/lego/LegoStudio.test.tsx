@@ -598,29 +598,24 @@ it.each([
   ]);
 });
 
-it('scales the eraser slot through the bracket shortcut without moving brush opacity into that slot', () => {
+it('scales the eraser through the bracket shortcut without touching the brush', () => {
   mount();
   const session = wiring.session!;
+  const brush = session.tools.current();
   session.tools.chooseTool('eraser');
-  session.commands.operators.dispatch('tool.setEraserMode', { mode: 'clear' });
   flush();
   const events: OperatorDispatchEvent[] = [];
   session.commands.operators.observe((event) => events.push(event));
   session.commands.operators.dispatch('brush.setSize', { size: 500 }, { source: 'debug' });
   session.commands.operators.dispatch('brush.setOpacity', { opacity: 0.41 }, { source: 'debug' });
   flush();
-  expect(session.tools.brushTools.erasesWithBrush()).toBe(true);
-  expect(session.tools.current()).toMatchObject({ size: 500, opacity: 0.41 });
+  expect(session.tools.current()).toMatchObject({ tool: 'eraser', size: 500, opacity: 0.41 });
   pressShortcut(']', { code: 'BracketRight' });
   expect(session.tools.current().size).toBe(512);
   expect(events.at(-1)).toMatchObject({ id: 'brush.scaleSize', params: { factor: 1.25 }, source: 'shortcut' });
-  session.commands.operators.dispatch('tool.setEraserMode', { mode: 'preset' });
-  flush();
-  expect(session.tools.current().opacity).not.toBe(0.41);
   session.tools.chooseTool('brush');
   flush();
-  expect(session.tools.current().size).not.toBe(512);
-  expect(session.tools.current().opacity).toBe(0.41);
+  expect(session.tools.current()).toMatchObject({ tool: 'brush', size: brush.size, opacity: brush.opacity });
 });
 
 it('uses the same camera commands for readout presses, zoom shortcuts and debug dispatches', () => {
@@ -2669,18 +2664,6 @@ it('redraws a brush tile with the brush as edited in the studio, marked modified
   expect(tile().getAttribute('aria-label')).toBe('Soft round, modified');
 });
 
-it('titles the studio by the eraser and the brush it uses while the eraser erases with the brush', () => {
-  storeParts(['action:brush-editor']);
-  mount();
-  wiring.session!.tools.chooseTool('eraser');
-  flush();
-  expect(openStudio().querySelector('h1')!.textContent).toBe('Eraser · uses Soft round');
-  click('Done');
-  wiring.session!.tools.chooseTool('brush');
-  flush();
-  expect(openStudio().querySelector('h1')!.textContent).toBe('Soft round');
-});
-
 it('switches to the eraser for the Eraser brush chosen on the brush tool, rather than make the brush erase', () => {
   mount();
   const { session } = wiring;
@@ -2694,29 +2677,22 @@ it('switches to the eraser for the Eraser brush chosen on the brush tool, rather
   expect(session!.tools.brushTools.preset()).toBe('builtin:soft-round');
 });
 
-it('offers the eraser mode in the Brushes popup while the eraser is the tool', () => {
-  storeParts(['action:brushes']);
+it('paints with the clear color from its part or C, and shows it in place of the color', () => {
+  storeParts(['color:clear', 'color:swatch', 'action:eraser']);
   mount();
-  const open = () => {
-    document.querySelector<HTMLButtonElement>('[data-part-kind="action:brushes"] button')!.click();
-    flush();
-  };
-  const toggle = () => document.querySelector<HTMLButtonElement>('[role="switch"]');
-  open();
-  expect(document.querySelector('[aria-label="Brush sets"]')).not.toBeNull();
-  expect(toggle()).toBeNull();
-  wiring.session!.tools.chooseTool('eraser');
+  const { tools } = wiring.session!;
+  const clear = () => document.querySelector<HTMLButtonElement>('[data-part-kind="color:clear"] button')!;
+  const swatch = () => document.querySelector<HTMLButtonElement>('[data-part-kind="color:swatch"] button')!;
+  expect(swatch().getAttribute('aria-label')).toMatch(/^Color #/);
+  clear().click();
   flush();
-  open();
-  expect(toggle()!.textContent).toBe('Erase with the current brush');
-  expect(toggle()!.getAttribute('aria-checked')).toBe('true');
-  toggle()!.click();
-  flush();
-  expect(wiring.session!.tools.brushTools.eraserMode()).toBe('preset');
-  expect(toggle()!.getAttribute('aria-checked')).toBe('false');
-  toggle()!.click();
-  flush();
-  expect(wiring.session!.tools.brushTools.eraserMode()).toBe('clear');
+  expect(clear().getAttribute('aria-pressed')).toBe('true');
+  expect(swatch().getAttribute('aria-label')).toBe('Clear color');
+  expect([tools.tool(), tools.current().tool]).toEqual(['brush', 'eraser']);
+
+  pressShortcut('c', { code: 'KeyC' });
+  expect(clear().getAttribute('aria-pressed')).toBe('false');
+  expect(tools.current().tool).toBe('brush');
 });
 
 it('shows SelectionActions in Lasso and returns directly to brush when tapping Brushes, then opens the library on the next tap', () => {

@@ -483,15 +483,21 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
       par: 1,
       origin
     });
-    // The brush on the Eraser's tile tells that it erases with the brush in use.
-    await expect(part('eraser').getByRole('button')).toHaveAttribute('title', /current brush/);
-    await t.click('Eraser', 'tap', part('eraser').getByRole('button'));
+    // Erasing with the brush in use is painting with the clear color, which lies where the colors do.
+    const chooseClear = async (label: string) => {
+      if (workspace === 'procreate') {
+        await t.click('Color', 'menu', part('color').getByRole('button'));
+      }
+
+      await t.click(label, 'tap', page.getByRole('button', { name: 'Clear color', exact: true }).last());
+    };
+    await chooseClear('Clear color');
     await t.canvasGesture([
       { x: origin.x - 40, y: origin.y },
       { x: origin.x + 40, y: origin.y }
     ]);
     await waitSettled(page);
-    await t.click('Back to brush', 'tap', part('eraser').getByRole('button'));
+    await chooseClear('Back to the color');
     results.push(t.finish());
   }
 

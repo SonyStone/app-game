@@ -142,6 +142,8 @@ export const paintKeymap: readonly ShortcutBinding[] = [
   { match: ({ plain, key }) => plain && key === 'w', operator: 'tool.chooseWand' },
   { match: ({ plain, event, key }) => plain && !event.repeat && key === 'x', operator: 'color.swap' },
   { match: ({ plain, key }) => plain && key === 'd', operator: 'color.reset' },
+  // As Clip Studio's transparent color.
+  { match: ({ plain, event, key }) => plain && !event.repeat && key === 'c', operator: 'color.setClear' },
   { match: ({ event }) => event.key === 'Escape', operator: 'session.cancel' },
   { match: ({ plain, key }) => plain && key === '[', operator: 'brush.scaleSize', params: { factor: 0.8 } },
   { match: ({ plain, key }) => plain && key === ']', operator: 'brush.scaleSize', params: { factor: 1.25 } }

@@ -785,7 +785,7 @@ function isEmpty(value: unknown) {
  * current brush, the preset library, and the pen's pressure calibration and probe.
  */
 export type BrushStudioSession = {
-  tools: Pick<ReturnType<typeof createBrushTools>, 'preset' | 'slot' | 'erasesWithBrush' | 'selection'>;
+  tools: Pick<ReturnType<typeof createBrushTools>, 'preset' | 'selection'>;
   brush: ReturnType<typeof createBrushTools>['brush'];
   library: Pick<BrushLibrary, 'find' | 'loadAll' | 'presets' | 'resources'>;
   pressureCalibration: ReturnType<typeof createPressureCalibration>;

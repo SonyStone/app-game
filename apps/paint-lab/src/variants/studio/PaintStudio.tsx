@@ -437,15 +437,6 @@ export function PaintStudio(props: {
                     sharedSize={tools.sharedSize()}
                     onSharedSizeChange={(shared) => session.commands.operators.dispatch('brush.managePreset', { action: 'shared-size', shared })}
                     onOpenAbr={openAbrViewer}
-                    eraser={
-                      tool() === 'eraser'
-                        ? {
-                            mode: tools.eraserMode(),
-                            canClear: tools.canClear(),
-                            onModeChange: (mode) => session.commands.operators.dispatch('tool.setEraserMode', { mode })
-                          }
-                        : undefined
-                    }
                   />
                   <QuickShapeSettings settings={session.tools.quickShape.settings()} onChange={(patch) => session.commands.operators.dispatch('quickShape.configure', patch)} />
                 </Match>

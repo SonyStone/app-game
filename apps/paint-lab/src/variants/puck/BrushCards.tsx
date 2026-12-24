@@ -311,17 +311,6 @@ function BrushSettings(props: { session: PaintSession; onPreview: (kind: 'size' 
 
   return (
     <>
-      <Show when={props.session.tools.tool() === 'eraser'}>
-        <Segmented
-          label="Erase with"
-          options={[
-            { value: 'clear', label: 'The brush', title: 'Erase with the brush’s own tip (Clear mode)' },
-            { value: 'preset', label: 'Its own preset', title: 'Erase with the eraser’s own preset' }
-          ]}
-          value={tools.eraserMode()}
-          onChange={(mode) => props.session.commands.operators.dispatch('tool.setEraserMode', { mode })}
-        />
-      </Show>
       <PillScrubber
         setting={sizeSetting(maxBrushSize(brush()))}
         value={brush().size}

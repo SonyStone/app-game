@@ -1,5 +1,5 @@
 import type { PaintSymmetry } from '@app-game/paint-core/symmetry';
-import { For, merge, omit, Show } from 'solid-js';
+import { For, merge, Show } from 'solid-js';
 import { BrushLibraryView } from '../../../features/brush-library';
 import { dispatchPropertyWrite } from '../../../features/operators';
 import { path, symmetryModeSchema } from '../../../features/properties';
@@ -91,24 +91,6 @@ export const actionParts = [
           },
           resources: s.presets.resources,
           modified: s.presets.modified,
-          eraser: {
-            get shown() {
-              return s.tools.current() === 'eraser';
-            },
-            get on() {
-              return s.tools.erasesWithBrush();
-            },
-            get disabled() {
-              return !s.operators.canRun('tool.setEraserMode', { mode: 'clear' });
-            },
-            toggle: f.command(() =>
-              s.operators.dispatch(
-                'tool.setEraserMode',
-                { mode: s.tools.eraserMode() === 'clear' ? 'preset' : 'clear' },
-                { source: 'part' }
-              )
-            )
-          },
           own: {
             get deleting() {
               return s.presets.own.deleting();
@@ -133,9 +115,8 @@ export const actionParts = [
             keep: f.command(s.workspace.keepPopup),
             done: f.onDone
           },
-          /** No brush is marked while the eraser erases with the brush: the eraser then has no preset of its own. */
           get preset() {
-            return s.tools.current() === 'eraser' && s.tools.erasesWithBrush() ? '' : s.tools.preset();
+            return s.tools.preset();
           },
           get disabled() {
             return !s.document.ready();
@@ -172,18 +153,11 @@ export const actionParts = [
             : undefined
         };
       },
-      View: (props) => {
-        const library = omit(props, 'eraser');
-        return (
-          <section class={styles.brushesCard} data-companion={props.companion?.on ? '' : undefined}>
-            <BrushLibraryView title="Brushes" sidebar {...library}>
-              <Show when={props.eraser.shown}>
-                <EraserMode on={props.eraser.on} disabled={props.eraser.disabled} onToggle={props.eraser.toggle} />
-              </Show>
-            </BrushLibraryView>
-          </section>
-        );
-      }
+      View: (props) => (
+        <section class={styles.brushesCard} data-companion={props.companion?.on ? '' : undefined}>
+          <BrushLibraryView title="Brushes" sidebar {...props} />
+        </section>
+      )
     },
     { columns: 3, rows: 1 }
   ),
@@ -290,14 +264,7 @@ export const actionParts = [
   action('pressure', 'pen', 'Pressure calibration', 'pressure', (s, f) => ({
     onPress: f.command(() => s.operators.dispatch('studio.openPen', undefined, { source: 'part' }))
   })),
-  tool('eraser', 'Eraser', 'erase', { columns: 3, rows: 1 }, 'tools', (services) => ({
-    get mark() {
-      return services.tools.erasesWithBrush() ? ('brush' as const) : undefined;
-    },
-    get hint() {
-      return services.tools.erasesWithBrush() ? 'Eraser: erases with the current brush' : 'Eraser: erases with its own brush';
-    }
-  })),
+  tool('eraser', 'Eraser', 'erase', { columns: 3, rows: 1 }),
   tool('lasso', 'Lasso', 'lasso'),
   tool('fill', 'Fill', 'fill'),
   action('transform', 'tools', 'Transform', 'move', (s, f) => ({
@@ -329,27 +296,6 @@ export const actionParts = [
 ];
 
 /**
- * The eraser's mode in the Brushes popup while the eraser is the tool: a switch "Erase with the current brush", on
- * while the eraser erases with the brush's preset, off while it erases with its own. Choosing a brush in the popup for
- * the eraser turns it off; this turns it back on. Disabled while the brush cannot erase, as a Mixer Brush.
- */
-function EraserMode(props: { on: boolean; disabled: boolean; onToggle: () => void }) {
-  return (
-    <button
-      type="button"
-      class={styles.eraserMode}
-      role="switch"
-      aria-checked={props.on ? 'true' : 'false'}
-      disabled={props.disabled}
-      onClick={() => props.onToggle()}
-    >
-      <span>Erase with the current brush</span>
-      <span class={styles.eraserSwitch} aria-hidden="true" />
-    </button>
-  );
-}
-
-/**
  * Controlled action look. Its callback owns command policy; the view only sizes and labels the button. Beside the
  * icon it names the action (or its status) when the name fits the room the button leaves it, the short name (or
  * `statusShort`) when only that fits, and nothing otherwise.
@@ -366,10 +312,6 @@ export function ActionPart(props: {
   status?: string;
   /** A shorter status, shown when `status` does not fit. */
   statusShort?: string;
-  /** A small glyph in the corner that tells the action's mode. */
-  mark?: SketchIconName;
-  /** The tooltip where the label alone does not tell what a press does. */
-  hint?: string;
 }) {
   const grid = useGrid();
   const name = () =>
@@ -387,7 +329,7 @@ export function ActionPart(props: {
       data-active={props.active ? '' : undefined}
       disabled={props.disabled}
       aria-pressed={props.active === undefined ? undefined : props.active ? 'true' : 'false'}
-      title={props.hint ?? (props.status ? `${props.label}: ${props.status}` : props.label)}
+      title={props.status ? `${props.label}: ${props.status}` : props.label}
       aria-label={props.label}
       onClick={(event) => props.onPress(event.currentTarget)}
     >
@@ -396,13 +338,6 @@ export function ActionPart(props: {
         size={Math.min(40, 20 + (Math.min(props.span.columns, props.span.rows) - 1) * 10)}
       />
       <Show when={name()}>{(shown) => <span class={styles.name}>{shown()}</span>}</Show>
-      <Show when={props.mark}>
-        {(mark) => (
-          <span class={styles.actionMark} aria-hidden="true">
-            <SketchIcon name={mark()} size={12} />
-          </span>
-        )}
-      </Show>
     </button>
   );
 }
@@ -524,24 +459,20 @@ function ReadoutPart(props: {
   );
 }
 
-/**
- * A part that selects the tool `id` while active; `group` sets which neighbours it fuses with (default `tools`), and
- * `state` adds what the button shows of the tool's mode.
- */
+/** A part that selects the tool `id` while active; `group` sets which neighbours it fuses with (default `tools`). */
 function tool(
   id: 'eraser' | 'lasso' | 'fill' | 'local-undo',
   label: string,
   icon: SketchIconName,
   defaultSpan?: Span,
-  group: PartGroup = 'tools',
-  state: (services: LegoServices) => Pick<Parameters<typeof ActionPart>[0], 'mark' | 'hint'> = () => ({})
+  group: PartGroup = 'tools'
 ) {
   return action(
     id,
     group,
     label,
     icon,
-    (services, frame) => merge(state(services), {
+    (services, frame) => ({
       get active() {
         return services.tools.current() === id;
       },

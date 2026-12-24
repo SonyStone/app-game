@@ -9,6 +9,7 @@ import {
   HistoryPart,
   MaskPart,
   PairPart,
+  ClearPart,
   PalettePart,
   SwatchPart,
   wheelLooks,
@@ -33,6 +34,9 @@ export const colorParts = [
       return {
         get color() {
           return color.read();
+        },
+        get clear() {
+          return s.tools.paintsClear();
         },
         get span() {
           return f.span;
@@ -104,6 +108,9 @@ export const colorParts = [
         get colors() {
           return colors();
         },
+        get clear() {
+          return s.tools.paintsClear();
+        },
         get span() {
           return f.span;
         },
@@ -111,6 +118,24 @@ export const colorParts = [
       };
     },
     View: PairPart
+  }),
+  definePart({
+    kind: 'color:clear',
+    family: 'color',
+    group: 'colors',
+    section: 'Color',
+    label: 'Clear color',
+    defaultSpan: { columns: 1, rows: 1 },
+    needs: (s, f) => ({
+      get on() {
+        return s.tools.paintsClear();
+      },
+      get disabled() {
+        return !s.tools.canClear();
+      },
+      toggle: f.command(() => s.operators.dispatch('color.setClear', undefined, { source: 'part' }))
+    }),
+    View: ClearPart
   }),
   definePart({
     kind: 'color:hex',

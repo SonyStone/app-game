@@ -727,8 +727,8 @@ async function resetEditorState(
       const defaultSize = initial.sizesByPreset[initial.brushId] ?? initial.sizesByPreset[presetIds.round] ?? 16;
       await debug.dispatch('tool.choose', { tool: 'eraser' });
       await debug.dispatch('brush.setSize', { size: defaultSize });
-      await debug.dispatch('tool.setEraserMode', { mode: 'clear' });
       await debug.dispatch('tool.choose', { tool: 'brush' });
+      await debug.dispatch('color.setClear', { on: false });
       await debug.dispatch('brush.choosePreset', { id: initial.brushId });
       await debug.dispatch('brush.setSize', { size: defaultSize });
       await debug.dispatch('brush.setOpacity', { opacity: 1 });
@@ -1075,17 +1075,16 @@ async function createBrowserGremlinTarget(
         }
 
         if (tool === 'eraser') {
-          const modeOutcome = await debug.dispatch('tool.setEraserMode', { mode: 'clear' });
+          const modeOutcome = await debug.dispatch('color.setClear', { on: true });
           if (modeOutcome.status !== 'committed') {
             return {
               applied: false as const,
-              skippedReason: `Engine "${engineId}" does not support clear-mode erasing (${modeOutcome.status}).`
+              skippedReason: `Engine "${engineId}" cannot paint with the clear color (${modeOutcome.status}).`
             };
           }
-
-          await debug.dispatch('tool.choose', { tool: 'eraser' });
-        } else if (debug.getState().tool !== 'brush') {
+        } else {
           await debug.dispatch('tool.choose', { tool: 'brush' });
+          await debug.dispatch('color.setClear', { on: false });
         }
 
         await debug.waitSettled({ persisted: false });

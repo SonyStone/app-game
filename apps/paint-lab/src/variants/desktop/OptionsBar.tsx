@@ -236,16 +236,6 @@ function BrushOptions(props: { session: PaintSession; onPresets: (anchor: HTMLEl
         disabled={!quickShape.settings().enabled}
         onChange={(delay) => props.session.commands.operators.dispatch('quickShape.configure', { delay })}
       />
-      <Show when={session.tools.tool() === 'eraser'}>
-        <Divider />
-        <Toggle
-          label="Erase with brush"
-          title="The eraser erases with the brush's tip instead of its own preset"
-          on={tools.eraserMode() === 'clear' && tools.canClear()}
-          disabled={!tools.canClear()}
-          onToggle={() => props.session.commands.operators.dispatch('tool.setEraserMode', { mode: tools.eraserMode() === 'clear' ? 'preset' : 'clear' })}
-        />
-      </Show>
       <Show when={session.tools.tool() === 'brush' && mixer.available()}>
         <Divider />
         <Group label="Mixer Brush" caption="Mixer">

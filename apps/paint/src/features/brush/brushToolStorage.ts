@@ -232,7 +232,7 @@ function restoredState(
     tool,
     slot,
     slots,
-    eraserMode: stored.eraserMode === 'preset' ? 'preset' : 'clear',
+    clear: false,
     changes,
     colors: {
       color: typeof stored.colors.color === 'string' ? stored.colors.color : fallback.colors.color,
