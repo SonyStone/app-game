@@ -47,6 +47,14 @@ export const paintKeymap: readonly ShortcutBinding[] = [
     requireEnabled: true
   },
   {
+    // Without a selection tool, unless text is selected on the page, the whole picture.
+    match: ({ modifier, event, key }) =>
+      modifier && !event.shiftKey && !event.altKey && key === 'c' && window.getSelection()?.isCollapsed !== false,
+    operator: 'file.copyPicture',
+    preventDefault: true,
+    requireEnabled: true
+  },
+  {
     match: ({ modifier, key }) => modifier && key === 'x',
     operator: 'selection.cut',
     preventDefault: true,

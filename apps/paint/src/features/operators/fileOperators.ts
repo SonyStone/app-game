@@ -7,6 +7,8 @@ import { defineDocumentOperator, defineLocalOperator, type OperationHost, type A
 export type FileOperatorContext = OperationHost & {
   drawingFolder: Pick<DrawingFolderControl, 'supported' | 'save' | 'open' | 'unlink' | 'allow'>;
   placeImage: (file: File, requestId: string) => Promise<OperationSettlement>;
+  /** Copies the visible canvas to the system clipboard; absent where the browser cannot take a picture. */
+  copyPicture?: () => Promise<void>;
   /** Connection controls exist only when the operator registry belongs to an open drawing. */
   drawingConnection?: {
     canSwitchWorker: () => boolean;
@@ -35,6 +37,15 @@ export function createFileOperators(): readonly AnyOperator<FileOperatorContext>
     documentOperator({
       ...documentOperations.png,
       run: (s, params, requestId) => s.operate({ id: documentOperations.png.id, params }, requestId)
+    }),
+    localOperator({
+      id: 'file.copyPicture',
+      modal: 'safe',
+      label: 'Copy picture',
+      category: 'file',
+      description: 'Copies the visible canvas to the system clipboard as a PNG image.',
+      when: (s) => s.copyPicture !== undefined,
+      run: (s) => s.copyPicture?.()
     }),
     documentOperator({
       ...documentOperations.psd,

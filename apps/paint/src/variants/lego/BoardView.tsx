@@ -151,6 +151,7 @@ export function BoardView(props: {
     props.ref?.({
       lift: interaction.liftExternalPart,
       place: interaction.placeExternalPart,
+      putAway: interaction.putAwayKind,
       carrying: () => interaction.lifted()?.carried === true,
       ...(paintDebugEnabled && interaction.debug
         ? {
@@ -494,6 +495,8 @@ export type BoardControls = {
    * covers no other panel (see `freeSpot`), as the keyboard's way to do what `lift` does by dragging.
    */
   place: (kind: string, span?: Span) => void;
+  /** Takes every part of `kind` off the board, with the panels only it opened. */
+  putAway: (kind: string) => void;
   /** Whether a lifted part is being carried, having moved off where it was pressed; reactive. */
   carrying: () => boolean;
   /** Dev-only live board inspection accessors and reducer dispatch; omitted in production builds. */

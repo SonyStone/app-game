@@ -35,8 +35,8 @@ export function FileMenu(
 
 /**
  * The file commands as menu rows, shared by the File part's menu and the File section of Parts & Options: open a
- * drawing (`.paint` or Photoshop), place an image as a new layer, save the drawing, and export the visible canvas as
- * PNG or every layer as PSD. Saved and exported files are browser downloads, or land in Downloads/Paint in the Android
+ * drawing (`.paint` or Photoshop), place an image as a new layer, save the drawing, export the visible canvas as PNG
+ * or copy it to the clipboard, and export every layer as PSD. Saved and exported files are browser downloads, or land in Downloads/Paint in the Android
  * app. Each command waits for the engine (`ready`); `onDone` runs once one ran or a file was picked. `children` are the
  * host's own rows after the commands, and the host's `FileApplicationControls`, when given, come last. Lay it inside a
  * `SettingsRows` of role `menu`.
@@ -96,6 +96,11 @@ export function FileCommands(props: { commands: FileCommandSet; onDone: () => vo
         disabled={!ready()}
         onSelect={() => run(() => props.commands.png())}
       />
+      <Show when={props.commands.copy}>
+        {(copy) => (
+          <Item icon="copy" label="Copy picture" detail="Clipboard" disabled={!ready()} onSelect={() => run(copy())} />
+        )}
+      </Show>
       <Item
         icon="layers"
         label="Export layers"
@@ -125,6 +130,8 @@ export type FileCommandSet = {
   download: () => unknown;
   png: () => unknown;
   psd: () => unknown;
+  /** Copies the picture to the system clipboard; absent where the browser cannot. */
+  copy?: () => unknown;
   place: (file: File) => unknown;
 };
 

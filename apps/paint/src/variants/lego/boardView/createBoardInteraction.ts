@@ -680,6 +680,14 @@ export function createBoardInteraction(options: BoardInteractionOptions) {
     liftExternalPart: (e: PointerEvent, kind: string, span: Span = { columns: 1, rows: 1 }) =>
       lift(e, cargo(kind, span)),
     placeExternalPart: (kind: string, span: Span = { columns: 1, rows: 1 }) => place(cargo(kind, span)),
+    putAwayKind: (kind: string) =>
+      putAwayParts(
+        new Set(
+          options.board
+            .latest()
+            .panels.flatMap((p) => p.parts.filter((t) => currentKind(t.kind) === kind).map((t) => t.id))
+        )
+      ),
     closeSpawnMenu: () => setSpawn(undefined),
     ...(paintDebugEnabled
       ? {

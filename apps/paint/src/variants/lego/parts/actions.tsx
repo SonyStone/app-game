@@ -49,6 +49,11 @@ export const actionParts = [
         download: f.command(() => s.operators.dispatch('file.download', undefined, { source: 'part' })),
         png: f.command(() => s.operators.dispatch('file.exportPng', undefined, { source: 'part' })),
         psd: f.command(() => s.operators.dispatch('file.exportPsd', undefined, { source: 'part' })),
+        get copy() {
+          return s.operators.canRun('file.copyPicture')
+            ? f.command(() => s.operators.dispatch('file.copyPicture', undefined, { source: 'part' }))
+            : undefined;
+        },
         place: f.command((file: File) => s.operators.dispatch('file.placeImage', { file }, { source: 'part' })),
         editLayout: f.command(() => s.operators.dispatch('studio.editLayout', undefined, { source: 'part' })),
         options: f.command(() => s.operators.dispatch('studio.openOptions', undefined, { source: 'part' })),
@@ -115,6 +120,19 @@ export const actionParts = [
           get recent() {
             return s.presets.recent();
           },
+          favorites: {
+            get ids() {
+              return s.presets.favorites.ids();
+            },
+            toggle: f.command(s.presets.favorites.toggle)
+          },
+          companion: s.workspace.keepPopup && {
+            get on() {
+              return s.workspace.popupKept?.() ?? false;
+            },
+            keep: f.command(s.workspace.keepPopup),
+            done: f.onDone
+          },
           /** No brush is marked while the eraser erases with the brush: the eraser then has no preset of its own. */
           get preset() {
             return s.tools.current() === 'eraser' && s.tools.erasesWithBrush() ? '' : s.tools.preset();
@@ -146,7 +164,9 @@ export const actionParts = [
                   }
 
                   s.workspace.placePart?.(kind);
-                  f.onDone();
+                  if (!s.workspace.popupKept?.()) {
+                    f.onDone();
+                  }
                 })
               }
             : undefined
@@ -155,7 +175,7 @@ export const actionParts = [
       View: (props) => {
         const library = omit(props, 'eraser');
         return (
-          <section class={styles.brushesCard}>
+          <section class={styles.brushesCard} data-companion={props.companion?.on ? '' : undefined}>
             <BrushLibraryView title="Brushes" sidebar {...library}>
               <Show when={props.eraser.shown}>
                 <EraserMode on={props.eraser.on} disabled={props.eraser.disabled} onToggle={props.eraser.toggle} />
@@ -270,7 +290,14 @@ export const actionParts = [
   action('pressure', 'pen', 'Pressure calibration', 'pressure', (s, f) => ({
     onPress: f.command(() => s.operators.dispatch('studio.openPen', undefined, { source: 'part' }))
   })),
-  tool('eraser', 'Eraser', 'erase', { columns: 3, rows: 1 }),
+  tool('eraser', 'Eraser', 'erase', { columns: 3, rows: 1 }, 'tools', (services) => ({
+    get mark() {
+      return services.tools.erasesWithBrush() ? ('brush' as const) : undefined;
+    },
+    get hint() {
+      return services.tools.erasesWithBrush() ? 'Eraser: erases with the current brush' : 'Eraser: erases with its own brush';
+    }
+  })),
   tool('lasso', 'Lasso', 'lasso'),
   tool('fill', 'Fill', 'fill'),
   action('transform', 'tools', 'Transform', 'move', (s, f) => ({
@@ -339,6 +366,10 @@ export function ActionPart(props: {
   status?: string;
   /** A shorter status, shown when `status` does not fit. */
   statusShort?: string;
+  /** A small glyph in the corner that tells the action's mode. */
+  mark?: SketchIconName;
+  /** The tooltip where the label alone does not tell what a press does. */
+  hint?: string;
 }) {
   const grid = useGrid();
   const name = () =>
@@ -356,7 +387,7 @@ export function ActionPart(props: {
       data-active={props.active ? '' : undefined}
       disabled={props.disabled}
       aria-pressed={props.active === undefined ? undefined : props.active ? 'true' : 'false'}
-      title={props.status ? `${props.label}: ${props.status}` : props.label}
+      title={props.hint ?? (props.status ? `${props.label}: ${props.status}` : props.label)}
       aria-label={props.label}
       onClick={(event) => props.onPress(event.currentTarget)}
     >
@@ -365,6 +396,13 @@ export function ActionPart(props: {
         size={Math.min(40, 20 + (Math.min(props.span.columns, props.span.rows) - 1) * 10)}
       />
       <Show when={name()}>{(shown) => <span class={styles.name}>{shown()}</span>}</Show>
+      <Show when={props.mark}>
+        {(mark) => (
+          <span class={styles.actionMark} aria-hidden="true">
+            <SketchIcon name={mark()} size={12} />
+          </span>
+        )}
+      </Show>
     </button>
   );
 }
@@ -486,20 +524,24 @@ function ReadoutPart(props: {
   );
 }
 
-/** A part that selects the tool `id` while active; `group` sets which neighbours it fuses with (default `tools`). */
+/**
+ * A part that selects the tool `id` while active; `group` sets which neighbours it fuses with (default `tools`), and
+ * `state` adds what the button shows of the tool's mode.
+ */
 function tool(
   id: 'eraser' | 'lasso' | 'fill' | 'local-undo',
   label: string,
   icon: SketchIconName,
   defaultSpan?: Span,
-  group: PartGroup = 'tools'
+  group: PartGroup = 'tools',
+  state: (services: LegoServices) => Pick<Parameters<typeof ActionPart>[0], 'mark' | 'hint'> = () => ({})
 ) {
   return action(
     id,
     group,
     label,
     icon,
-    (services, frame) => ({
+    (services, frame) => merge(state(services), {
       get active() {
         return services.tools.current() === id;
       },

@@ -1138,7 +1138,7 @@ it("lifts a part of the setting by its studio row's grip onto the board, out of 
   expect(landed.closest<HTMLElement>('[data-part]')!.style.height).toBe('28px');
   expect(landed.querySelector('[role="slider"]')!.textContent).toMatch(/^Flow\d+%$/);
   expect(document.querySelector('[aria-label="Edit layout"]')).toBeNull();
-  expect(dialog.querySelector('[aria-label="Put Flow on the board (already on the board)"]')).not.toBeNull();
+  expect(dialog.querySelector('[aria-label="Put Flow on the board"][aria-pressed="true"]')).not.toBeNull();
   expect(dialog.querySelector('[aria-label="Put Opacity on the board"]')).not.toBeNull();
 });
 
@@ -1286,23 +1286,39 @@ it("edits the pen's curve in the studio's Pen page and on the board as one, and 
   expect(calibration.curve().points[1]!.y).toBe(0.7);
   expect(board().querySelector('[data-point="1"]')!.getAttribute('aria-label')).toContain('brush 70%');
 
-  // The page's grip knows the curve is on the board, and puts another there at six by six with 28 px cells.
+  // The page's grip knows the curve is on the board: it takes it away, and puts it back where it was.
   const grip = dialog.querySelector<HTMLElement>(
-    '[aria-label="Put Pen pressure on the board (already on the board)"]'
+    '[aria-label="Put Pen pressure on the board"][aria-pressed="true"]'
   )!;
-  grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-  flush();
-  const placed = [...document.querySelectorAll<HTMLElement>('[data-panel] [data-part-kind="value:pen-pressure-curve"]')]
-    .map((element) => element.closest<HTMLElement>('[data-part]')!)
-    .filter((part) => part.closest('[data-panel]')!.getAttribute('data-panel') !== 'test-panel');
-  expect(placed).toHaveLength(1);
-  expect([placed[0]!.style.width, placed[0]!.style.height]).toEqual(['188px', '188px']);
+  const enter = () => {
+    grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    flush();
+  };
+  enter();
+  expect(board()).toBeUndefined();
+  enter();
+  expect(points(board())).toBe(3);
 
   // Cancel puts the pen back as it was when the studio opened: uncalibrated.
   click('Cancel');
   expect(document.querySelector('dialog[aria-label="Brush studio"]')).toBeNull();
   expect(calibration.calibration()).toBeUndefined();
   expect(points(board())).toBe(2);
+});
+
+it("puts the pen's curve on the board at six by six with 28 px cells", () => {
+  storeParts(['action:brush-editor', 'action:pressure']);
+  mount(28);
+  document.querySelector<HTMLElement>('[data-part-kind="action:pressure"] button')!.click();
+  flush();
+  document
+    .querySelector<HTMLElement>('[aria-label="Put Pen pressure on the board"]')!
+    .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  flush();
+  const placed = document
+    .querySelector('[data-panel] [data-part-kind="value:pen-pressure-curve"]')!
+    .closest<HTMLElement>('[data-part]')!;
+  expect([placed.style.width, placed.style.height]).toEqual(['188px', '188px']);
 });
 
 it("keeps the pen's curve on Done, and Cancel returns to the curve the studio opened with", () => {
@@ -1683,8 +1699,29 @@ it("Enter on a studio row's grip puts the part on the board without dragging", (
   expect(placed).not.toBeNull();
   expect(placed!.closest<HTMLElement>('[data-part]')!.style.width).toBe('156px');
   expect(placed!.closest('[data-panel]')!.getAttribute('data-panel')).not.toBe('test-panel');
-  expect(dialog.querySelector('[aria-label="Put Flow on the board (already on the board)"]')).not.toBeNull();
+  expect(dialog.querySelector('[aria-label="Put Flow on the board"][aria-pressed="true"]')).not.toBeNull();
   expect(document.querySelector('dialog[aria-label="Brush studio"]')).toBe(dialog);
+});
+
+it("takes a part off the board by its studio pin and puts it back where it was", () => {
+  storeParts(['action:brush-editor', 'value:opacity']);
+  mount(28);
+  const dialog = openStudio();
+  const part = () => document.querySelector<HTMLElement>('[data-panel="test-panel"] [data-part-kind="value:opacity"]');
+  const place = part()!.closest<HTMLElement>('[data-part]')!.style.cssText;
+  const grip = dialog.querySelector<HTMLElement>('[aria-label="Put Opacity on the board"]')!;
+  const tap = () => {
+    pointer(grip, 'pointerdown', 20, 200);
+    pointer(grip, 'pointerup', 22, 201);
+    grip.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 22, clientY: 201 }));
+    flush();
+  };
+  expect(grip.getAttribute('aria-pressed')).toBe('true');
+  tap();
+  expect(part()).toBeNull();
+  expect(grip.getAttribute('aria-pressed')).toBe('false');
+  tap();
+  expect(part()!.closest<HTMLElement>('[data-part]')!.style.cssText).toBe(place);
 });
 
 it("marks the chosen category on the sidebar's sliding pill, with no sidebar style to choose", () => {
@@ -2707,11 +2744,11 @@ it('tells how to keep a setting on the board until one has been put there from t
   mount();
   let dialog = openStudio();
   const hint = () => dialog.querySelector('[data-pin-hint]');
-  expect(hint()!.textContent).toBe('Drag  to keep a setting on the board');
+  expect(hint()!.textContent).toBe('Tap or drag  to keep a setting on the board');
   expect(hint()!.querySelector('svg')).not.toBeNull();
   const grip = dialog.querySelector<HTMLElement>('[aria-label="Put Flow on the board"]')!;
   expect(grip.querySelector('svg')).not.toBeNull();
-  expect(grip.title).toBe('Drag to keep Flow on the board');
+  expect(grip.title).toBe('Tap or drag to keep Flow on the board');
   grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
   flush();
   expect(hint()).toBeNull();

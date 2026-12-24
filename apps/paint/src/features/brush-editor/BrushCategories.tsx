@@ -11,11 +11,11 @@ import { StrokeCorrectionDemo } from './StrokeCorrectionDemo';
 /**
  * The categories a brush editor offers for `props.brush` and the one it shows: the registry's categories
  * (`brushCategories`) that apply to the brush, and the chosen one, or the first while the brush has no chosen one, as
- * after another brush replaced it. Shared by the side panel (`BrushEditor`) and the full-screen `BrushStudio`.
+ * after another brush replaced it. `startCategory` is the one chosen at first. Shared by the side panel (`BrushEditor`) and the full-screen `BrushStudio`.
  */
-export function createCategoryChoice(props: { brush: BrushView }) {
+export function createCategoryChoice(props: { brush: BrushView; startCategory?: string }) {
   const categories = createMemo(() => brushCategories.filter((category) => category.applies(props.brush)));
-  const [chosenId, setChosenId] = createSignal(brushCategories[0]!.id);
+  const [chosenId, setChosenId] = createSignal(untrack(() => props.startCategory) ?? brushCategories[0]!.id);
   const chosen = createMemo(() => categories().find((category) => category.id === chosenId()) ?? categories()[0]!);
 
   return {

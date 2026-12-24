@@ -27,6 +27,7 @@ import { boundsCorners, createDocumentFeatures, visibleAreaOf } from './createDo
 import { createEditGate } from './createEditGate';
 import { createSessionCommands } from './createSessionCommands';
 import { createSessionOverlays } from './createSessionOverlays';
+import { createPictureCopy } from './createPictureCopy';
 import { createSessionTools } from './createSessionTools';
 import { brushStudioControls, canvasControls, createBrushCheckpoints, documentControls, toolControls } from './sessionControls';
 import { createSessionWindows } from './createSessionWindows';
@@ -143,6 +144,7 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
     context: {
       ...editGate, ...toolset, ...documentFeatures, engine, ready: engine.ready, tool: tools.tool, tools, camera,
       brushSettings, brushCheckpoints, fullscreen: guards.fullscreen, selection, transform, localUndo, recentColors, windows,
+      copyPicture: createPictureCopy(engine),
       drawingConnection: {
         canSwitchWorker: () => !toolset.uploads.isBusy() && !engine.isCommandBusy(),
         setWorkerEnabled,

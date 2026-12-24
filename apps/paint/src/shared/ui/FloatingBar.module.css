@@ -69,6 +69,8 @@
   justify-content: center;
   gap: 4px;
   width: fit-content;
+  /* Room for a short message and its close button in one row. */
+  min-width: min(240px, 100%);
   max-width: min(560px, 100%);
   padding: 6px;
   line-height: 1.45;

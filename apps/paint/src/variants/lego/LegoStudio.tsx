@@ -24,7 +24,7 @@ import {
 } from '../../features/session';
 import { NoticeBar } from '../../shared/ui/FloatingBar';
 import { SketchIcon } from '../../shared/ui/SketchIcon';
-import { besideRect, findPart, type Rect, type Span } from './board';
+import { besideRect, findPart, type Board, type Rect, type Span } from './board';
 import { BoardView, type BoardControls } from './BoardView';
 import type { InitialGrid } from './createBoard';
 import { installLegoDebugSurface } from './debug/legoDebug';
@@ -222,6 +222,25 @@ export function LegoStudio(
   const onBoard = (kind: string) =>
     board.board().panels.some((panel) => panel.parts.some((part) => currentKind(part.kind) === kind));
 
+  /** The brush studio's category used last, which it opens on again: a setting is often tuned more than once. */
+  let studioCategory: string | undefined;
+  /** The board around the last toggle that took a part away, for the next one to undo it. */
+  let tookAway: { kind: string; before: Board; after: Board } | undefined;
+  /**
+   * Puts a new part of `kind` on the board, or takes the parts of that kind off it. Toggled right back, a part returns
+   * to the very place it had.
+   */
+  const togglePart = (kind: string, span: Span) => {
+    const before = board.latest();
+    if (onBoard(kind)) {
+      boardControls()?.putAway(kind);
+      tookAway = { kind, before, after: board.latest() };
+    } else if (tookAway?.kind === kind && tookAway.after === before) {
+      board.set(tookAway.before);
+    } else {
+      boardControls()?.place(kind, span);
+    }
+  };
   const services = createLegoServices(
     session,
     () => send({ type: 'openBrushStudio' }),
@@ -242,7 +261,9 @@ export function LegoStudio(
       exitEdit: () => send({ type: 'exitEdit' }),
       workspaces: workspaceControls,
       onBoard,
-      placePart: (kind, span) => boardControls()?.place(kind, span ?? partDefaultSpan(kind))
+      placePart: (kind, span) => boardControls()?.place(kind, span ?? partDefaultSpan(kind)),
+      popupKept: () => popup()?.kept === true,
+      keepPopup: () => send({ type: 'keepPopup' })
     }
   );
   /** A setting's part as it leaves the studio: a slider with room for its full name and value. */
@@ -264,8 +285,20 @@ export function LegoStudio(
     download: () => services.operators.dispatch('file.download', undefined, { source: 'menu' }),
     png: () => services.operators.dispatch('file.exportPng', undefined, { source: 'menu' }),
     psd: () => services.operators.dispatch('file.exportPsd', undefined, { source: 'menu' }),
+    get copy() {
+      return services.operators.canRun('file.copyPicture')
+        ? () => services.operators.dispatch('file.copyPicture', undefined, { source: 'menu' })
+        : undefined;
+    },
     place: (file) => services.operators.dispatch('file.placeImage', { file }, { source: 'menu' })
   };
+
+  // A copy shows nothing of its own, whether the menu or the keyboard asked for it.
+  services.operators.observe(({ id, outcome }) => {
+    if (id === 'file.copyPicture' && outcome.status === 'committed') {
+      send({ type: 'showPopup', popup: { popup: { kind: 'note', text: 'Picture copied.' }, rect: new DOMRect() } });
+    }
+  });
 
   /** Escape and the Android back gesture close the topmost dialog first, keeping its changes, as Done does. */
   const closePanel = () => send({ type: 'closeTopmost' });
@@ -277,7 +310,7 @@ export function LegoStudio(
   });
 
   // A press anywhere but in the popup or on the control that opened it closes the popup; the press goes on to draw or to
-  // press a part. The opener is exempt because pressing it again asks for the same popup, so it must not close it first.
+  // press a part. A popup kept beside the drawing stays. The opener is exempt because pressing it again asks for the same popup, so it must not close it first.
   createEventListener(
     window,
     'pointerdown',
@@ -286,7 +319,7 @@ export function LegoStudio(
       const inside = (container: Node | undefined) =>
         event.target instanceof Node && !!container?.contains(event.target);
       const open = uiStore.peek((s) => s.ui.popup);
-      if (open && !inside(element) && !inside(open.opener)) {
+      if (open && !open.kept && !inside(element) && !inside(open.opener)) {
         send({ type: 'closePopup' });
       }
     },
@@ -734,9 +767,9 @@ export function LegoStudio(
                                   learnPin();
                                   boardControls()?.lift(event, kind, liftedSpan(kind));
                                 }}
-                                onPlace={() => {
+                                onToggle={() => {
                                   learnPin();
-                                  boardControls()?.place(kind, liftedSpan(kind));
+                                  togglePart(kind, liftedSpan(kind));
                                 }}
                               />
                             );
@@ -744,7 +777,7 @@ export function LegoStudio(
                           paneHint={
                             <Show when={!pinHinted()}>
                               <p class={styles.studioPinHint} data-pin-hint>
-                                Drag <SketchIcon name="pin" size={16} /> to keep a setting on the board
+                                Tap or drag <SketchIcon name="pin" size={16} /> to keep a setting on the board
                               </p>
                             </Show>
                           }
@@ -757,10 +790,14 @@ export function LegoStudio(
                               tall
                               onBoard={onBoard(penPressureKind)}
                               onLift={(event) => boardControls()?.lift(event, penPressureKind, pressureCurveSpan)}
-                              onPlace={() => boardControls()?.place(penPressureKind, pressureCurveSpan)}
+                              onToggle={() => togglePart(penPressureKind, pressureCurveSpan)}
                             />
                           }
                           startOnPen={open().startOnPen}
+                          startCategory={studioCategory}
+                          onCategory={(id) => {
+                            studioCategory = id;
+                          }}
                           measuring={open().measuring}
                           onMeasuring={(measuring) => send({ type: 'setMeasuring', measuring })}
                           onClose={() => send({ type: 'closeBrushStudio' })}

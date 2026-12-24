@@ -1,6 +1,6 @@
 import { createContext, createMemo, createSignal } from 'solid-js';
 import { createOwnBrushes } from '../../features/brush';
-import { type BrushPreset, drawnResources } from '../../features/brush-library';
+import { type BrushPreset, createFavoritePresets, drawnResources } from '../../features/brush-library';
 import { hexToHsv, hexToWheel, type Hsv, hsvToHex, wheelToHex, type WheelColor } from '../../features/color';
 import { dispatchPropertyWrite } from '../../features/operators';
 import { path } from '../../features/properties';
@@ -53,6 +53,10 @@ export function createLegoServices(
     onBoard?: (kind: string) => boolean;
     /** Places a new part of `kind` (and optional `span`, defaulting to its catalog span) on a free spot on the board. */
     placePart?: (kind: string, span?: Span) => void;
+    /** Whether the open popup stays beside the drawing; reactive. */
+    popupKept?: () => boolean;
+    /** Keeps the open popup beside the drawing until it is closed. */
+    keepPopup?: () => void;
   } = {
     cell: deviceCell,
     setCell: () => {},
@@ -114,6 +118,7 @@ export function createLegoServices(
     },
     choose: session.tools.usePreset
   });
+  const favorites = createFavoritePresets();
   const thumbnails = session.document.layerThumbnails;
 
   return {
@@ -153,6 +158,8 @@ export function createLegoServices(
       /** Whether preset `id` differs from its saved state; reactive. */
       modified: brushTools.modified,
       recent: () => [preset(), ...session.tools.recentPresets.recent(7)],
+      /** The user's starred brushes. */
+      favorites,
       /** Renaming and undoable deleting of the user's own brushes; see `createOwnBrushes`. */
       own
     },
@@ -196,7 +203,9 @@ export function createLegoServices(
       corners: options.corners ?? (() => defaultCorners),
       workspaces: options.workspaces,
       onBoard: options.onBoard,
-      placePart: options.placePart
+      placePart: options.placePart,
+      popupKept: options.popupKept,
+      keepPopup: options.keepPopup
     }
   };
 }

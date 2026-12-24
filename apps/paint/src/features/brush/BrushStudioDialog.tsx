@@ -56,6 +56,9 @@ export function BrushStudioDialog(props: {
   penPane?: JSX.Element;
   /** Whether the dialog opens on the pen's page; read once, when mounted. */
   startOnPen?: boolean;
+  /** The category the studio opens on and the report of each one opened; see `BrushStudio`. */
+  startCategory?: string;
+  onCategory?: (id: string) => void;
   /**
    * Whether the pen's page runs the calibration steps; the dialog keeps this itself without it. A host whose own page
    * starts measuring passes it with `onMeasuring`.
@@ -180,6 +183,8 @@ export function BrushStudioDialog(props: {
             preview={<SessionStrokePreview session={session} editor={editor} height={96} />}
             penStatus={penPressureStatus(pressureCalibration.calibration()?.curve)}
             startOnPen={props.startOnPen}
+            startCategory={props.startCategory}
+            onCategory={props.onCategory}
             penPane={
               <>
                 {props.penPane ?? (

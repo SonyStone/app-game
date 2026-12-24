@@ -74,6 +74,10 @@ export function BrushStudio(props: {
   penPane?: JSX.Element;
   /** Whether the studio opens on the pen's page rather than the first category; read once, when mounted. */
   startOnPen?: boolean;
+  /** The id of the category the studio opens on, such as the one last used; the first by default. */
+  startCategory?: string;
+  /** Called with the id of each category the user opens. */
+  onCategory?: (id: string) => void;
   /** The stroke preview under the title, made by the caller, which owns the painting it needs. */
   preview?: JSX.Element;
   /** The area to draw on with the edited brush, such as a `DrawingPad`; it fills the pad's part of the studio. */
@@ -112,6 +116,7 @@ export function BrushStudio(props: {
                 brush={props.brush}
                 onChoose={(category) => {
                   choose(category);
+                  props.onCategory?.(category.id);
                   setPenShown(false);
                   setView('detail');
                 }}
