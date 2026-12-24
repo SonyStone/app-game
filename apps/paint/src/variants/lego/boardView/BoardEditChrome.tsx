@@ -10,8 +10,11 @@ export function LayoutEditorBar(props: {
   selected: boolean;
   looks: boolean;
   kept: boolean;
+  /** Whether the pen menu's plate is out to be edited. */
+  penMenu: boolean;
   onDrag: (e: PointerEvent) => void;
   onOpenParts: () => void;
+  onPenMenu: () => void;
   onDuplicate: () => void;
   onKeep: () => void;
   onLooks: () => void;
@@ -38,6 +41,9 @@ export function LayoutEditorBar(props: {
       <button type="button" class={styles.editBarParts} onClick={props.onOpenParts}>
         <SketchIcon name="plus" size={16} />
         Parts
+      </button>
+      <button type="button" aria-pressed={props.penMenu ? 'true' : 'false'} onClick={props.onPenMenu}>
+        Pen menu
       </button>
       <span class={styles.barDivider} />
       <button type="button" disabled={!props.selected} onClick={props.onDuplicate}>

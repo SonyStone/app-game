@@ -23,6 +23,12 @@ const symmetryLooks: readonly LookSpec[] = [
   { id: 'modes', label: 'Modes', min: { width: 88, height: 56 } }
 ];
 
+/**
+ * Actions pressed several times in a row, or adjusted while they show their state: the pen menu stays for them.
+ * Declared before the definitions, which read it as they are made.
+ */
+const repeatedActions: ReadonlySet<string> = new Set(['undo', 'redo', 'quickshape', 'mixing']);
+
 /** Single-command definitions. Each binding reads only the capability needed by its button. */
 export const actionParts = [
   action(
@@ -214,6 +220,15 @@ export const actionParts = [
     }),
     View: FolderButtonPart
   }),
+  action('zen', 'view', 'Zen mode', 'zen', (s, f) => ({
+    get active() {
+      return s.workspace.zen();
+    },
+    get disabled() {
+      return !s.operators.canRun('studio.toggleZen');
+    },
+    onPress: f.command(() => s.operators.dispatch('studio.toggleZen', undefined, { source: 'part' }))
+  })),
   action('fullscreen', 'view', 'Full screen', 'fullscreen', (s, f) => {
     const fullscreen = s.properties.bind(path.view.fullscreen);
     return {
@@ -376,6 +391,7 @@ function action<N extends object, P extends object = N>(
     label,
     icon,
     defaultSpan,
+    endsMenu: !repeatedActions.has(id),
     popup,
     needs: (services, frame) =>
       merge(

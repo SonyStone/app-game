@@ -613,7 +613,8 @@ const presetPlates = Object.fromEntries(
 /**
  * The Workspaces section: a card per workspace with its board in miniature, its name and whether it is the active one
  * or holds the user's edits; a tap on a card switches to it. Under them, Edit layout for the active workspace and
- * Reset workspace, which brings back its original board (`onReset` resets the active board).
+ * Reset workspace, which brings back its original board (`onReset` resets the active board), and Reset pen menu once the
+ * user changed it.
  */
 function WorkspacesSection(props: { workspaces: WorkspaceControls; onEditLayout?: () => void; onReset: () => void }) {
   const activeName = () =>
@@ -668,6 +669,17 @@ function WorkspacesSection(props: { workspaces: WorkspaceControls; onEditLayout?
           <SketchIcon name="reset" size={18} />
           <span>Reset workspace</span>
         </button>
+        <Show when={props.workspaces.penMenu?.edited()}>
+          <button
+            type="button"
+            class={dialogStyles.actionSecondary}
+            title="Bring back the original pen menu, the same in every workspace"
+            onClick={() => props.workspaces.penMenu?.reset()}
+          >
+            <SketchIcon name="reset" size={18} />
+            <span>Reset pen menu</span>
+          </button>
+        </Show>
       </div>
     </div>
   );

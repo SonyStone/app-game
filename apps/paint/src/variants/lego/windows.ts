@@ -11,30 +11,43 @@ import {
   type Board,
   type Panel,
   type PanelFrame,
+  type Point,
   type StretchResolver,
   type View
 } from './board';
 import { fitParts } from './fitParts';
 import { boardTiles, capacity } from './layout';
+import { penStand } from './penMenu';
 
 /** A visible board surface paired with its computed pixel frame. */
 export type VisiblePanelEntry = { panel: Panel; frame: PanelFrame };
 
-/** Paint order is board, floating plates, then open folders from outermost to innermost. */
+/**
+ * Paint order is board, floating plates, the pen menu, then open folders from outermost to innermost. The pen
+ * menu shows while `penMenu` is given: around that point, in board pixels, or as a floating plate in its own place while
+ * the layout is edited.
+ */
 export function visiblePanels(
   pitch: number,
   board: Board,
   open: string | undefined,
   editing: boolean,
   view: View,
-  stretch: StretchResolver = () => undefined
+  stretch: StretchResolver = () => undefined,
+  penMenu?: Point
 ) {
   const entries: VisiblePanelEntry[] = boardTiles(board, pitch, view, stretch);
 
   for (const panel of board.panels) {
-    if (panel.floating && !panel.owner) {
+    if (panel.floating && !panel.owner && (!panel.pen || (editing && penMenu))) {
       entries.push(container(panel, pitch, view, editing, entries));
     }
+  }
+
+  const menu = !editing && penMenu && board.panels.find((panel) => panel.pen);
+
+  if (menu) {
+    entries.push(calledMenu(menu, pitch, view, penMenu));
   }
 
   for (const owner of [...openChain(board, open)].reverse()) {
@@ -60,6 +73,37 @@ export function visiblePanels(
   return entries;
 }
 
+/** What of `entries` stays while the board is hidden: the pen menu with the folders its parts opened. */
+export function penMenuEntries(entries: readonly VisiblePanelEntry[]) {
+  const kept: VisiblePanelEntry[] = [];
+
+  for (const entry of entries) {
+    const { owner, pen } = entry.panel;
+
+    if (pen || (owner !== undefined && kept.some(({ frame }) => frame.tiles.has(owner)))) {
+      kept.push(entry);
+    }
+  }
+
+  return kept;
+}
+
+/** Frame the pen menu without a grip, its gap over `at` (see `penStand`), or as near as the whole menu fits the view. */
+function calledMenu(stored: Panel, pitch: number, view: View, at: Point): VisiblePanelEntry {
+  const parts = fitParts(fromOrigin(stored.parts), capacity(view.width, pitch), capacity(view.height, pitch));
+  const plate = { ...stored, parts, floating: undefined };
+  const { rect } = frameAt(pitch, plate, { x: 0, y: 0 });
+  const stand = penStand(parts);
+
+  return {
+    panel: { ...stored, parts },
+    frame: frameAt(pitch, plate, {
+      x: clamp(at.x - stand.x * pitch + rect.left, view.width - rect.width) - rect.left,
+      y: clamp(at.y - stand.y * pitch + rect.top, view.height - rect.height) - rect.top
+    })
+  };
+}
+
 /**
  * Frame a movable floating plate or owned folder as a fitted local grid. Stored parts are copied and fitted for the
  * current viewport without mutating the board record.
@@ -76,7 +120,11 @@ export function container(
   const rows = capacity(view.height - 2 * margin - (stored.floating ? floatingGripHeight : 0), pitch);
   const parts = fitParts(fromOrigin(stored.parts), columns, rows);
   const panel = { ...stored, parts };
-  const anchor = panel.owner && entries.find((e) => e.frame.tiles.has(panel.owner!))?.frame.tiles.get(panel.owner);
+  const host = panel.owner === undefined ? undefined : entries.find((e) => e.frame.tiles.has(panel.owner!));
+  const tile = panel.owner === undefined ? undefined : host?.frame.tiles.get(panel.owner);
+  // A folder of the pen menu opens beside the whole menu, so that it covers none of it.
+  const anchor =
+    tile && host?.panel.pen ? { ...tile, left: host.frame.rect.left, width: host.frame.rect.width } : tile;
 
   if (!anchor) {
     return { panel, frame: panelFrame(pitch, panel, view, editing) };

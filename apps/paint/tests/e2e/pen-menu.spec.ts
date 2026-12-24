@@ -1,0 +1,131 @@
+import { expect, test } from './support/fixtures';
+
+const at = { x: 560, y: 360 };
+
+test('the pen menu comes to the pointer, keeps for adjustments, ends with a choice, and lets the drawing through', async ({ paint }) => {
+  await paint.goto();
+  const { page } = paint;
+  const menu = page.locator('[data-pen-menu]');
+  const state = () => page.evaluate(() => window.__paintDebug!.getState());
+
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.click(at.x, at.y, { button: 'right' });
+  await expect(menu).toBeVisible();
+  // The pen stands in the gap: nothing of the menu lies under it.
+  expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.tagName, at)).toBe('CANVAS');
+
+  await menu.getByRole('button', { name: 'Eraser', exact: true }).click();
+  await expect(menu).toHaveCount(0);
+  await expect.poll(async () => (await state()).tool).toBe('eraser');
+  await page.keyboard.press('b');
+
+  // A stroke through the open menu's gap closes it and paints.
+  await page.keyboard.press('q');
+  await expect(menu).toBeVisible();
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  await page.mouse.move(at.x + 80, at.y + 30, { steps: 6 });
+  await page.mouse.up();
+  await expect(menu).toHaveCount(0);
+  await expect.poll(async () => (await state()).canUndo).toBe(true);
+
+  // The pen that leaves the menu puts it away; a slip past its edge does not.
+  await page.keyboard.press('q');
+  const box = (await menu.boundingBox())!;
+  await page.mouse.move(box.x + box.width - 10, box.y + 60);
+  await page.mouse.move(box.x + box.width + 20, box.y + 60);
+  await expect(menu).toBeVisible();
+  await page.mouse.move(box.x + box.width + 80, box.y + 60);
+  await expect(menu).toHaveCount(0);
+
+  // Undo leaves the menu for the next one.
+  await page.keyboard.press('q');
+  await menu.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(menu).toBeVisible();
+  await expect.poll(async () => (await state()).canUndo).toBe(false);
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+});
+
+test('a drag with the right button chooses in one stroke', async ({ paint }) => {
+  await paint.goto();
+  const { page } = paint;
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down({ button: 'right' });
+  const eraser = (await page.locator('[data-pen-menu] [data-part="pen-eraser"]').boundingBox())!;
+  await page.mouse.move(eraser.x + eraser.width / 2, eraser.y + eraser.height / 2, { steps: 5 });
+  await expect(page.locator('[data-pointed]')).toHaveCount(1);
+  await page.mouse.up({ button: 'right' });
+  await expect(page.locator('[data-pen-menu]')).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => window.__paintDebug!.getState().tool)).toBe('eraser');
+});
+
+test('Zen mode hides the board, works from the pen menu, and gives the board back', async ({ paint }) => {
+  await paint.goto();
+  const { page } = paint;
+  const board = page.locator('[data-panel]');
+  const anchor = page.getByRole('button', { name: 'Pen menu', exact: true });
+
+  await page.mouse.move(at.x, at.y);
+  await page.keyboard.press('Tab');
+  await expect(board).toHaveCount(0);
+  await anchor.click();
+  await expect(page.locator('[data-pen-menu]')).toBeVisible();
+
+  // A slider moves without closing the menu, and the color opens beside it.
+  const size = page.locator('[data-part="pen-size"]').getByRole('slider');
+  const before = await size.getAttribute('aria-valuenow');
+  const box = (await size.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 3, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 1.5, box.y + box.height / 2, { steps: 4 });
+  await page.mouse.up();
+  await expect(size).not.toHaveAttribute('aria-valuenow', before!);
+  await page.locator('[data-part="pen-color"]').getByRole('button').click();
+  await expect(page.locator('[data-panel="pen-color-panel"]')).toBeVisible();
+
+  // Escape cancels what is open and never brings the board back; Tab does.
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(board).toHaveCount(0);
+  await page.keyboard.press('Tab');
+  await expect(page.locator('[data-panel="ps-tools"]')).toBeVisible();
+  await expect(anchor).toHaveCount(0);
+});
+
+test('Edit layout shows the pen menu as a plate whose parts can leave it but which stays', async ({ paint }) => {
+  await paint.goto();
+  const { page } = paint;
+  await page.getByRole('button', { name: 'Options', exact: true }).click();
+  await page.getByRole('button', { name: 'Edit layout', exact: true }).click();
+  const plate = page.locator('[data-panel="pen-menu"]');
+  await expect(plate).toHaveCount(0);
+  await page.getByRole('toolbar', { name: 'Edit layout' }).getByRole('button', { name: 'Pen menu' }).click();
+  await expect(plate).toContainText('Pen menu');
+
+  await plate.locator('[data-part="pen-file"]').click({ force: true });
+  await page.getByRole('toolbar', { name: 'Edit layout' }).getByRole('button', { name: /Put away/ }).click();
+  await expect(plate.locator('[data-part="pen-file"]')).toHaveCount(0);
+  await page.getByRole('toolbar', { name: 'Edit layout' }).getByRole('button', { name: 'Done', exact: true }).click();
+  await expect(plate).toHaveCount(0);
+
+  await page.mouse.click(at.x, at.y, { button: 'right' });
+  await expect(plate).toBeVisible();
+  await expect(plate.locator('[data-part="pen-file"]')).toHaveCount(0);
+});
+
+test('Space held pans with the main button', async ({ paint }) => {
+  await paint.goto();
+  const { page } = paint;
+  const camera = () => page.evaluate(() => JSON.stringify(window.__paintDebug!.getState().camera));
+  const before = await camera();
+  await page.mouse.move(at.x, at.y);
+  await page.keyboard.down('Space');
+  await page.mouse.down();
+  await page.mouse.move(at.x + 60, at.y + 40, { steps: 4 });
+  await page.mouse.up();
+  await page.keyboard.up('Space');
+  expect(await camera()).not.toBe(before);
+  expect(await page.evaluate(() => window.__paintDebug!.getState().canUndo)).toBe(false);
+});

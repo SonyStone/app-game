@@ -98,6 +98,7 @@ export function attachInput(
      * hold's drag rather than the engine; for example to hide an ink trail, which would otherwise follow the pen.
      */
     withheld?: (event: PointerEvent) => void;
+    /** Takes the right button, a pen's side button, Space and V. Without it a held Space pans with the main button. */
     puck?: ReturnType<typeof createNavigationPuck>;
     /** Chooses from controls around the puck with right-drags, such as a radial menu; see `PuckPicker`. */
     puckPicker?: PuckPicker;
@@ -172,6 +173,41 @@ export function attachInput(
     ...(options.puckPicker ? { pick: options.puckPicker } : {}),
     ...(options.puckSurface ? { surface: options.puckSurface } : {})
   });
+  /** Space is held, so that the main button pans; only without a puck, which has the key otherwise. */
+  let hand = false;
+  let cursorBefore = '';
+  const holdHand = (on: boolean) => {
+    if (on === hand) return;
+    hand = on;
+    if (on) cursorBefore = canvas.style.cursor;
+    canvas.style.cursor = on ? 'grab' : cursorBefore;
+  };
+  if (!options.puck) {
+    window.addEventListener(
+      'keydown',
+      (event) => {
+        const chord = event.ctrlKey || event.metaKey || event.altKey;
+        if (event.code !== 'Space' || chord || editable(event.target) || keyboardFocused(event.target)) {
+          return;
+        }
+
+        // Else the button pressed last would take it as a click.
+        event.preventDefault();
+        holdHand(true);
+      },
+      { signal }
+    );
+    window.addEventListener(
+      'keyup',
+      (event) => {
+        if (event.code === 'Space' && hand) {
+          event.preventDefault();
+          holdHand(false);
+        }
+      },
+      { signal }
+    );
+  }
   const local = (event: { clientX: number; clientY: number }, rect = canvas.getBoundingClientRect()): Point => {
     return { x: event.clientX - rect.left, y: event.clientY - rect.top };
   };
@@ -345,6 +381,12 @@ export function attachInput(
       if (!options.ready()) return;
       const point = local(event);
       canvas.focus({ preventScroll: true });
+      if (hand && !gesture && !touches.size && event.button === 0 && event.pointerType !== 'touch') {
+        capture(event);
+        gesture = { kind: 'pan', id: event.pointerId, previous: point };
+        event.preventDefault();
+        return;
+      }
       if (!gesture && !touches.size && event.button === 0 && options.adjust?.enabled(event)) {
         capture(event);
         gesture = { kind: 'adjust', id: event.pointerId };
@@ -644,6 +686,7 @@ export function attachInput(
       touches.clear();
       resetTouch();
       endTouchSession();
+      holdHand(false);
       canvas.style.cursor = '';
     },
     { signal }
@@ -706,6 +749,11 @@ export function editable(target: EventTarget | null): boolean {
     target instanceof HTMLElement &&
     (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
   );
+}
+
+/** Whether the keyboard moved the focus to `target`, a control its keys belong to; the canvas has no use for them. */
+export function keyboardFocused(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && target.tagName !== 'CANVAS' && target.matches(':focus-visible');
 }
 
 /** Raw/coalesced events retain stylus axes without routing high-frequency samples through signals. */

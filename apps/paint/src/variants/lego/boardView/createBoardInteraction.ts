@@ -22,13 +22,15 @@ import { kitOf, unpackKit, type createKits, type Kit } from '../kits';
 import { boundsOf, safeArea } from '../layout';
 import { currentKind, kindLabel, partDefaultSpan, partDefinition, partLooks, partStretch } from '../parts';
 import type { CatalogTarget } from '../PartsTray';
-import { openChain, visiblePanels, type VisiblePanelEntry } from '../windows';
+import { withoutPenMenu } from '../penMenu';
+import { openChain, penMenuEntries, visiblePanels, type VisiblePanelEntry } from '../windows';
 import type { BoardStore, WorkspaceControls } from '../workspaces';
 import {
   bandRect,
   bandSelection,
   clampEditBar,
   computeGrabOffset,
+  distanceTo,
   hit,
   insideRect,
   overlap,
@@ -62,6 +64,13 @@ export type BoardInteractionOptions = {
   catalog: () => CatalogTarget | undefined;
   openPanel: () => string | undefined;
   onOpenPanel: (owner: string | undefined) => void;
+
+  /** Where the pen menu is open, in board pixels, and closing it. */
+  penMenu?: () => Point | undefined;
+  onClosePenMenu?: () => void;
+
+  /** Whether the board is hidden while it is used; a part carried in from elsewhere shows it. */
+  zen?: () => boolean;
   onCloseCatalog: () => void;
 };
 
@@ -87,20 +96,22 @@ export function createBoardInteraction(options: BoardInteractionOptions) {
   }
 
   const shown = options.board.board;
-  const visible = createMemo(() =>
+  /** Every panel in its place, those Zen mode hides included, so that a part lands clear of them. */
+  const laidOut = createMemo(() =>
     visiblePanels(
       grid.pitch(),
       shown(),
       options.openPanel(),
       options.editing(),
       options.session.host.size(),
-      partStretch
+      partStretch,
+      options.penMenu?.()
     )
   );
   const chain = createMemo(() => openChain(shown(), options.openPanel()));
   const scene = (): Scene => ({
     board: options.board.latest(),
-    entries: visible(),
+    entries: laidOut(),
     view: view(),
     pitch: grid.pitch(),
     editing: options.editing()
@@ -116,6 +127,9 @@ export function createBoardInteraction(options: BoardInteractionOptions) {
   });
   const [drag, setDrag] = createSignal<Gesture>();
   const previewDrag = createMemo(() => (drag()?.carried ? drag() : undefined));
+  const visible = createMemo(() =>
+    options.zen?.() && !options.editing() && !previewDrag() ? penMenuEntries(laidOut()) : laidOut()
+  );
   const band = createMemo(() => {
     const d = previewDrag();
     return d?.type === 'select' ? bandRect(d.start, d.point) : undefined;
@@ -228,7 +242,7 @@ export function createBoardInteraction(options: BoardInteractionOptions) {
   const boardSafeArea = createMemo(() => safeArea(grid.pitch(), shown(), options.session.host.size(), partStretch));
 
   function isPointOverDiscard(point: Point, active = previewDrag()) {
-    if (active?.type !== 'part' && !(active?.type === 'panel' && options.editing() && active.entry.panel.floating)) {
+    if (active?.type !== 'part' && !(active?.type === 'panel' && options.editing() && active.entry.panel.floating && !active.entry.panel.pen)) {
       return false;
     }
 
@@ -451,7 +465,7 @@ export function createBoardInteraction(options: BoardInteractionOptions) {
     { capture: true }
   );
   // In live mode, pressing the open canvas (or anything outside the owned panel, its opening chain and any nested
-  // popover marked `data-keeps-panel`) dismisses the owned panel without consuming the press so painting starts at once.
+  // popover marked `data-keeps-panel`) dismisses the owned panel and the pen menu without consuming the press so painting starts at once.
   createEventListener(
     window,
     'pointerdown',
@@ -467,8 +481,40 @@ export function createBoardInteraction(options: BoardInteractionOptions) {
       ) {
         options.onOpenPanel(undefined);
       }
+
+      if (options.penMenu?.() && !options.editing() && !target?.closest('[data-pen-menu], [data-owned], [data-keeps-panel]')) {
+        options.onClosePenMenu?.();
+      }
     },
     { capture: true }
+  );
+  // The pen menu goes when the pen that was over it leaves it, as over the drawing it covers what is drawn next. A
+  // pressed pen, as one that drags a slider past its end, and a popup opened from the menu keep it.
+  let entered = false;
+  createEffect(
+    () => options.penMenu?.(),
+    () => {
+      entered = false;
+    }
+  );
+  createEventListener(
+    window,
+    'pointermove',
+    (e) => {
+      if (options.editing() || !options.penMenu?.() || e.pointerType === 'touch' || e.buttons !== 0) {
+        return;
+      }
+
+      const point = local(e);
+      const away = Math.min(...penMenuEntries(laidOut()).map(({ frame }) => distanceTo(point, frame.rect)));
+      const over = e.target instanceof Element && e.target.closest('[data-keeps-panel]');
+      entered ||= away === 0;
+
+      if (entered && !over && away > leaveDistance) {
+        options.onClosePenMenu?.();
+      }
+    },
+    { capture: true, passive: true }
   );
   createEffect(
     () => [workspace(), grid.pitch(), options.session.host.size().width, options.session.host.size().height].join('/'),
@@ -598,7 +644,7 @@ export function createBoardInteraction(options: BoardInteractionOptions) {
 
   function freeSpot(span: Span) {
     const { width, height } = grid.room(span);
-    const occupied = visible().flatMap((e) => e.frame.regions);
+    const occupied = laidOut().flatMap((e) => e.frame.regions);
     const v = view();
 
     for (let top = grid.pitch(); top + height < v.height; top += grid.pitch()) {
@@ -654,7 +700,7 @@ export function createBoardInteraction(options: BoardInteractionOptions) {
     duplicateSelected,
     keepSelected,
     putAwaySelected: () => putAwayParts(new Set(selected())),
-    onBoardKinds: createMemo(() => new Set(shown().panels.flatMap((p) => p.parts.map((t) => currentKind(t.kind))))),
+    onBoardKinds: createMemo(() => new Set(withoutPenMenu(shown()).panels.flatMap((p) => p.parts.map((t) => currentKind(t.kind))))),
     surfaceProps: {
       ref: setSurface,
       onPointerDown: press,
@@ -683,8 +729,7 @@ export function createBoardInteraction(options: BoardInteractionOptions) {
     putAwayKind: (kind: string) =>
       putAwayParts(
         new Set(
-          options.board
-            .latest()
+          withoutPenMenu(options.board.latest())
             .panels.flatMap((p) => p.parts.filter((t) => currentKind(t.kind) === kind).map((t) => t.id))
         )
       ),
@@ -724,6 +769,9 @@ export function createBoardInteraction(options: BoardInteractionOptions) {
       : {})
   };
 }
+
+/** How far from the pen menu, in CSS pixels, the pen has left it: past a slip over its edge. */
+const leaveDistance = 40;
 
 /** Whether the edit mode's hint was learned on this device. */
 const editHintSeen = textSetting(

@@ -25,6 +25,8 @@ export type LegoHostActions = {
   openCatalog: (target: CatalogTarget) => void;
   editLayout: () => void;
   exitEdit: () => void;
+  toggleZen?: () => void;
+  togglePenMenu?: () => void;
   setCell: (cell: number) => void;
   setLuminance?: (luminance: number) => void;
   setAccent?: (accent: LegoAccent) => void;
@@ -85,6 +87,24 @@ function defineLegoOperators<Context>(actions: () => LegoHostActions): readonly 
       category: 'studio',
       description: 'Exits LEGO board layout edit mode.',
       run: () => actions().exitEdit()
+    }),
+    defineOperator<Context>({
+      id: 'studio.toggleZen',
+      scope: 'view',
+      label: 'Zen mode',
+      category: 'studio',
+      description: 'Hides the board and leaves the drawing with the pen menu, or shows the board again.',
+      when: () => actions().toggleZen !== undefined,
+      run: () => actions().toggleZen?.()
+    }),
+    defineOperator<Context>({
+      id: 'studio.togglePenMenu',
+      scope: 'view',
+      label: 'Pen menu',
+      category: 'studio',
+      description: 'Calls the pen menu to where the pen last was over the drawing, or puts it away.',
+      when: () => actions().togglePenMenu !== undefined,
+      run: () => actions().togglePenMenu?.()
     }),
     defineOperator<Context, z.ZodOptional<z.ZodObject<{ measure: z.ZodOptional<z.ZodBoolean> }>>>({
       id: 'studio.openPen',

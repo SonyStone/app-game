@@ -348,6 +348,8 @@ function commandPart(command: LayerCommand) {
     group: layerCommandGroup(command),
     section: 'Layers',
     label: labels[command],
+    // The pen draws on the layer it added; the other commands are often given one after another.
+    endsMenu: command === 'add',
     needs: (s, f) => ({
       get control() {
         return layerCommand(command, s.document.state(), s.document.ready());

@@ -6,6 +6,7 @@ import { findPart, type Board, type Panel } from './board';
 import { defaultBoard } from './createBoard';
 import { createGrid } from './grid';
 import { partDefinition, partStretch } from './parts';
+import { penMenuBoard, withoutPenMenu } from './penMenu';
 import { visiblePanels } from './windows';
 import { choiceKey, createWorkspaces, photoshopBoard, procreateBoard, workspaceKey, workspaceList } from './workspaces';
 
@@ -28,7 +29,7 @@ describe('storage', () => {
     const workspaces = make(() => true);
 
     expect(workspaces.active()).toBe('custom');
-    expect(plain(workspaces.board.board())).toEqual(someBoard);
+    expect(plain(withoutPenMenu(workspaces.board.board()))).toEqual(someBoard);
     expect(localStorage.getItem(boardStorageName)).toBe(stored);
     expect(JSON.parse(localStorage.getItem(choiceStorageName)!)).toEqual({ version: 1, active: 'custom' });
 
@@ -45,7 +46,7 @@ describe('storage', () => {
     ({ coarse, first }) => {
       const workspaces = make(() => coarse);
       expect(workspaces.active()).toBe(first);
-      expect(workspaces.board.board()).toBe(first === 'procreate' ? procreateBoard : photoshopBoard);
+      expect(withoutPenMenu(workspaces.board.board())).toEqual(first === 'procreate' ? procreateBoard : photoshopBoard);
       expect(JSON.parse(localStorage.getItem(choiceStorageName)!)).toEqual({ version: 1, active: first });
 
       // A board stored later does not turn the device into an existing user's.
@@ -58,16 +59,16 @@ describe('storage', () => {
     const workspaces = make(() => false);
     const photoshop = withPanel(photoshopBoard, 'mine');
     workspaces.board.set(photoshop);
-    expect(workspaces.board.latest()).toBe(photoshop);
+    expect(withoutPenMenu(workspaces.board.latest())).toEqual(photoshop);
     workspaces.switchTo('procreate');
-    expect(workspaces.board.latest()).toBe(procreateBoard);
+    expect(withoutPenMenu(workspaces.board.latest())).toEqual(procreateBoard);
     flush();
-    expect(workspaces.board.board()).toBe(procreateBoard);
+    expect(withoutPenMenu(workspaces.board.board())).toEqual(procreateBoard);
     const procreate = withPanel(procreateBoard, 'other');
     workspaces.board.set(procreate);
     workspaces.switchTo('photoshop');
     flush();
-    expect(workspaces.board.board()).toEqual(photoshop);
+    expect(withoutPenMenu(workspaces.board.board())).toEqual(photoshop);
     expect(workspaces.boardOf('procreate')).toEqual(procreate);
     expect(workspaces.boardOf('custom')).toBe(defaultBoard);
     expect(workspaces.edited('photoshop')).toBe(true);
@@ -80,6 +81,37 @@ describe('storage', () => {
     expect(plain(reloaded.boardOf('procreate'))).toEqual(procreate);
   });
 
+  it('shares one pen menu between the workspaces and stores only the side an edit changed', () => {
+    const workspaces = make(() => false);
+    const whole = workspaces.board.latest();
+    const moved = whole.panels.map((panel) => (panel.pen ? { ...panel, parts: panel.parts.slice(1) } : panel));
+    workspaces.board.set({ ...whole, panels: moved });
+    flush();
+    expect(workspaces.edited('photoshop')).toBe(false);
+    expect(workspaces.penMenu.edited()).toBe(true);
+
+    // A swatch carried from the menu to the board takes the panel it opens along.
+    const swatch = penMenuBoard.panels[0]!.parts.find((part) => part.id === 'pen-color')!;
+    const menuLess = workspaces.board.latest().panels.map((panel) =>
+      panel.pen ? { ...panel, parts: panel.parts.filter((part) => part !== swatch) } : panel
+    );
+    workspaces.board.set({ panels: [{ id: 'taken', at: { x: 0, y: 0 }, parts: [swatch] }, ...menuLess] });
+    flush();
+    expect(workspaces.boardOf('photoshop').panels.some((panel) => panel.owner === 'pen-color')).toBe(true);
+
+    workspaces.switchTo('procreate');
+    flush();
+    const menu = workspaces.board.board().panels.filter((panel) => panel.pen);
+    expect(menu).toHaveLength(1);
+    expect(menu[0]!.parts.map((part) => part.id)).not.toContain('pen-color');
+    expect(workspaces.board.board().panels.some((panel) => panel.owner === 'pen-color')).toBe(false);
+
+    workspaces.penMenu.reset();
+    flush();
+    expect(workspaces.board.latest().panels.filter((panel) => panel.pen)).toEqual([penMenuBoard.panels[0]]);
+    expect(workspaces.edited('photoshop')).toBe(true);
+  });
+
   it('resets a built-in to its original by forgetting its edits, and Custom to the default board', () => {
     localStorage.setItem(boardStorageName, JSON.stringify({ version: 5, board: someBoard }));
     const workspaces = make(() => false);
@@ -89,7 +121,7 @@ describe('storage', () => {
 
     workspaces.reset('procreate');
     flush();
-    expect(workspaces.board.board()).toBe(procreateBoard);
+    expect(withoutPenMenu(workspaces.board.board())).toEqual(procreateBoard);
     expect(workspaces.edited('procreate')).toBe(false);
     expect(localStorage.getItem(settingsStorageName(workspaceKey('procreate')))).toBeNull();
 
@@ -143,7 +175,7 @@ describe('storage', () => {
     refused.switchTo('procreate');
     flush();
     expect(refused.active()).toBe('procreate');
-    expect(refused.board.board()).toBe(procreateBoard);
+    expect(withoutPenMenu(refused.board.board())).toEqual(procreateBoard);
     expect(notice).toHaveBeenCalledTimes(1);
   });
 });

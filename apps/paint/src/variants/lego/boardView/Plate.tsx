@@ -58,7 +58,7 @@ export function Plate(props: {
   return (
     <svg class={styles.plateContour} aria-hidden="true" data-plate-contour="">
       <path
-        fill={props.entries[0]?.panel.owner ? 'var(--lego-modal)' : 'var(--lego-plate)'}
+        fill={props.entries[0]?.panel.owner || (props.live && props.entries[0]?.panel.pen) ? 'var(--lego-modal)' : 'var(--lego-plate)'}
         fill-rule="evenodd"
         d={path()}
         transform={bounds() ? 'translate(' + -bounds()!.left + ' ' + -bounds()!.top + ')' : undefined}

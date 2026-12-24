@@ -125,6 +125,7 @@ export const colorParts = [
     group: 'colors',
     section: 'Color',
     label: 'Clear color',
+    endsMenu: true,
     defaultSpan: { columns: 1, rows: 1 },
     needs: (s, f) => ({
       get on() {

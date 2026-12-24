@@ -49,6 +49,9 @@ export type Panel = {
   /** A movable plate with a top grip. `at` stores its top-left; empty plates survive unless `removeWhenEmpty` is set. */
   floating?: true;
 
+  /** The pen menu, a floating plate only while the layout is edited; see `penMenu.ts`. */
+  pen?: true;
+
   /** Remove this plate when its last part leaves; absent preserves empty floating plates. */
   removeWhenEmpty?: true;
 

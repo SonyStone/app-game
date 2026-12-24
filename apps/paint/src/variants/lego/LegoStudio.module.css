@@ -1046,6 +1046,64 @@ a.editButton {
   background: var(--lego-accent-soft);
 }
 
+/* Names the pen menu's plate where it is edited: elsewhere it shows only when called. */
+.penMenuName {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  translate: -50% 0;
+  padding: 3px 10px;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--lego-plate);
+  color: var(--lego-plate-ink);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* The item a held side button would choose on release. */
+.board [data-pointed] {
+  outline: 2px solid var(--lego-accent);
+  outline-offset: -2px;
+}
+
+/* All Zen mode leaves on the drawing: a button at the free hand's edge that calls the pen menu. */
+.penAnchor {
+  position: absolute;
+  top: 62%;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: var(--lego-hit-size);
+  height: calc(var(--lego-hit-size) + 8px);
+  padding: 0 0 8px;
+  border: 0;
+  background: var(--lego-plate);
+  color: var(--lego-plate-ink);
+  cursor: pointer;
+  pointer-events: auto;
+
+  &[data-side='left'] {
+    left: 0;
+    border-radius: 0 var(--lego-r-plate) var(--lego-r-plate) 0;
+  }
+
+  &[data-side='right'] {
+    right: 0;
+    border-radius: var(--lego-r-plate) 0 0 var(--lego-r-plate);
+  }
+}
+
+.penAnchorColor {
+  position: absolute;
+  bottom: 8px;
+  width: 20px;
+  height: 5px;
+  border-radius: 2px;
+}
+
 .emptyPanel {
   position: absolute;
   inset: 0;
@@ -1385,7 +1443,7 @@ a.editButton {
   touch-action: none;
   white-space: nowrap;
   cursor: grab;
-  width: min(540px, calc(100% - 16px));
+  width: min(630px, calc(100% - 16px));
   max-width: calc(100% - 16px);
   flex-wrap: wrap;
   padding: 6px 8px;
@@ -1417,6 +1475,9 @@ a.editButton {
     }
     &:not(:disabled, :last-child):hover {
       background: var(--lego-hover);
+    }
+    &[aria-pressed='true'] {
+      background: var(--lego-accent-soft);
     }
   }
 }

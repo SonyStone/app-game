@@ -1,9 +1,10 @@
+import type { Point } from './board';
 import type { Popup } from './parts/definition';
 import type { CatalogTarget } from './PartsTray';
 
 /**
  * The LEGO studio's UI state after `event`: which layout mode the board is in, which modal dialogs are open in
- * browser top-layer order, the open swatch panel and popup, and whether the ABR viewer's lazy content stays mounted.
+ * browser top-layer order, the open swatch panel and popup, the pen menu, Zen mode, and whether the ABR viewer's lazy content stays mounted.
  * Pure: returns `state` itself when the event changes nothing, so a caller can tell a handled event by identity.
  *
  * Rules:
@@ -18,7 +19,12 @@ import type { CatalogTarget } from './PartsTray';
  * - Options and the ABR viewer close the popup as they open.
  * - A workspace switch closes the popup and the swatch panel, keeping edit mode and Parts & Options.
  * - Entering or leaving edit mode closes the popup, the swatch panel and Parts & Options.
- * - `closeTopmost` (Escape and Back) closes the topmost modal, else the popup, else the swatch panel, else edit mode.
+ * - The pen menu opens with nothing else over the board but a kept popup, and closes with a change of edit mode, a
+ *   workspace switch and, while the board is used, any modal opening. Editing from Zen mode starts with its plate out.
+ * - Zen mode hides the board, so it closes what is open over it, and leaves edit mode; edit mode shows the board and
+ *   gives the drawing back to Zen mode when it ends.
+ * - `closeTopmost` (Escape and Back) closes the topmost modal, else the popup, else the swatch panel, else the pen menu,
+ *   else edit mode. It never ends Zen mode: Escape is pressed to cancel work on the drawing.
  */
 export function reduceLegoUi(state: LegoUi, event: LegoUiEvent): LegoUi {
   switch (event.type) {
@@ -73,7 +79,7 @@ export function reduceLegoUi(state: LegoUi, event: LegoUiEvent): LegoUi {
       return setLayout(state, 'live');
 
     case 'switchWorkspace':
-      return withoutPanel(withoutPopup(state));
+      return withoutPenMenu(withoutPanel(withoutPopup(state)));
 
     case 'showPopup':
       return samePopup(state.popup, event.popup) ? state : { ...state, popup: event.popup };
@@ -91,6 +97,17 @@ export function reduceLegoUi(state: LegoUi, event: LegoUiEvent): LegoUi {
 
       return { ...(event.owner !== undefined && state.popup?.kept ? withoutPopup(state) : state), openPanel: event.owner };
 
+    case 'togglePenMenu':
+      return state.penMenu
+        ? withoutPenMenu(withoutPanel(state))
+        : { ...withoutPanel(state.popup?.kept ? state : withoutPopup(state)), penMenu: event.at };
+
+    case 'closePenMenu':
+      return withoutPenMenu(state);
+
+    case 'toggleZen':
+      return { ...withoutPenMenu(setLayout(state, 'live')), zen: !state.zen };
+
     case 'closeTopmost':
       return closeTopmost(state);
   }
@@ -104,6 +121,10 @@ export type LegoUi = {
   modals: readonly LegoModal[];
   /** The swatch part whose panel is open. */
   openPanel: string | undefined;
+  /** Where the pen menu was called, in board pixels, while it is open; in edit mode it lies in its own place. */
+  penMenu: Point | undefined;
+  /** Zen mode: the board is hidden and only the pen menu shows, where it is called. */
+  zen: boolean;
   /** The popup over the board and the rectangle of the part it opened from. */
   popup: LegoPopup | undefined;
   /** Whether the ABR viewer's lazy content is mounted, open or kept closed after its first open. */
@@ -163,6 +184,10 @@ export type LegoUiEvent =
   /** Closes the popup, as Done, an outside press or its region boundary does. */
   | { type: 'closePopup' }
   | { type: 'setOpenPanel'; owner: string | undefined }
+  /** Calls the pen menu to `at`, in board pixels, or puts the open one away. */
+  | { type: 'togglePenMenu'; at: Point }
+  | { type: 'closePenMenu' }
+  | { type: 'toggleZen' }
   /** Escape or Back: closes the topmost thing open, or nothing. */
   | { type: 'closeTopmost' };
 
@@ -171,6 +196,8 @@ export const initialLegoUi: LegoUi = {
   layout: 'live',
   modals: [],
   openPanel: undefined,
+  penMenu: undefined,
+  zen: false,
   popup: undefined,
   abrMounted: false
 };
@@ -187,7 +214,7 @@ export function openLegoModal<Kind extends LegoModalName>(
 function openModal(state: LegoUi, modal: LegoModal): LegoUi {
   const index = state.modals.findIndex((open) => open.kind === modal.kind);
   if (index === -1) {
-    return { ...state, modals: [...state.modals, modal] };
+    return { ...(state.layout === 'live' ? withoutPenMenu(state) : state), modals: [...state.modals, modal] };
   }
 
   if (sameModal(state.modals[index]!, modal)) {
@@ -236,10 +263,18 @@ function withoutPanel(state: LegoUi): LegoUi {
   return state.openPanel === undefined ? state : { ...state, openPanel: undefined };
 }
 
-/** Edit transitions close the popup, the swatch panel and Parts & Options. */
+function withoutPenMenu(state: LegoUi): LegoUi {
+  return state.penMenu === undefined ? state : { ...state, penMenu: undefined };
+}
+
+/** Edit transitions close the popup, the swatch panel and Parts & Options, and the pen menu unless Zen mode shows it. */
 function setLayout(state: LegoUi, layout: LegoUi['layout']): LegoUi {
   const cleared = closeModal(withoutPanel(withoutPopup(state)), 'catalog');
-  return cleared.layout === layout ? cleared : { ...cleared, layout };
+  if (cleared.layout === layout) {
+    return cleared;
+  }
+
+  return { ...cleared, layout, penMenu: layout === 'editing' && state.zen ? { x: 0, y: 0 } : undefined };
 }
 
 function closeTopmost(state: LegoUi): LegoUi {
@@ -254,6 +289,10 @@ function closeTopmost(state: LegoUi): LegoUi {
 
   if (state.openPanel !== undefined) {
     return withoutPanel(state);
+  }
+
+  if (state.penMenu) {
+    return withoutPenMenu(state);
   }
 
   if (state.layout === 'editing') {

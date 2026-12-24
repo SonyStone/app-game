@@ -48,6 +48,10 @@ export function createLegoServices(
     openCatalog?: (target: CatalogTarget) => void;
     editLayout?: () => void;
     exitEdit?: () => void;
+    /** Whether the board is hidden for Zen mode; reactive. */
+    zen?: () => boolean;
+    toggleZen?: () => void;
+    togglePenMenu?: () => void;
     workspaces?: WorkspaceControls;
     /** Whether a part of `kind` already lies on the current board; reactive. */
     onBoard?: (kind: string) => boolean;
@@ -83,6 +87,8 @@ export function createLegoServices(
       openCatalog: options.openCatalog ?? (() => {}),
       editLayout: options.editLayout ?? (() => {}),
       exitEdit: options.exitEdit ?? (() => {}),
+      toggleZen: options.toggleZen,
+      togglePenMenu: options.togglePenMenu,
       setCell: options.setCell,
       setLuminance: options.setLuminance,
       setAccent: options.setAccent,
@@ -197,6 +203,7 @@ export function createLegoServices(
       luminance: options.luminance ?? (() => defaultLuminance),
       accent: options.accent ?? (() => defaultAccent),
       corners: options.corners ?? (() => defaultCorners),
+      zen: options.zen ?? (() => false),
       workspaces: options.workspaces,
       onBoard: options.onBoard,
       placePart: options.placePart,

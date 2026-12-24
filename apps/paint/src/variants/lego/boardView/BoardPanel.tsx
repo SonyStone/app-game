@@ -25,6 +25,8 @@ export function BoardPanel(props: {
   onFloatingGripDrag: (e: PointerEvent, entry: VisiblePanelEntry) => void;
   onSelectPart: (id: string) => boolean;
   onToggleOpen: (id: string) => void;
+  /** A part of the pen menu that ends it was used; see `definePart`'s `endsMenu`. */
+  onEndMenu?: () => void;
   onPopup: (anchor: Element, popup: Popup, control?: Element | null) => void;
   presets: () => BrushPreset[];
 }) {
@@ -32,6 +34,8 @@ export function BoardPanel(props: {
   const panel = () => props.entry.panel;
   const frame = () => props.entry.frame;
   const relative = (r: Rect) => rectStyle({ ...r, left: r.left - frame().rect.left, top: r.top - frame().rect.top });
+  /** The pen menu as it is called, not its plate in Edit layout. */
+  const called = () => !!panel().pen && !props.editing;
   let panelElement: HTMLDivElement | undefined;
 
   if (paintDebugEnabled) {
@@ -49,7 +53,7 @@ export function BoardPanel(props: {
         width: frame().rect.width,
         height: frame().rect.height
       }),
-      zTier: () => (panel().owner ? 5 : panel().floating ? 2 : 0),
+      zTier: () => (panel().owner || called() ? 5 : panel().floating ? 2 : 0),
       meta: () => {
         const current = panel();
 
@@ -75,14 +79,15 @@ export function BoardPanel(props: {
             }
           : undefined
       }
-      class={[styles.panel, panel().owner !== undefined && styles.owned]}
+      class={[styles.panel, (panel().owner !== undefined || called()) && styles.owned]}
       role="group"
       aria-label={panelLabel(panel())}
       data-panel={panel().id}
       data-has-cutouts={!props.editing && panel().parts.some((p) => hasCutout(p, grid)) ? '' : undefined}
-      data-floating={panel().floating ? '' : undefined}
+      data-floating={panel().floating && !called() ? '' : undefined}
       data-empty={!panel().parts.length ? '' : undefined}
       data-owned={panel().owner ? '' : undefined}
+      data-pen-menu={called() ? '' : undefined}
       data-lifted={props.lifted ? '' : undefined}
       style={rectStyle(frame().rect)}
     >
@@ -91,6 +96,9 @@ export function BoardPanel(props: {
       </Show>
       <Show when={frame().grip}>
         {(grip) => <FloatingGrip style={relative(grip())} onDrag={(e) => props.onFloatingGripDrag(e, props.entry)} />}
+      </Show>
+      <Show when={props.editing && panel().pen}>
+        <span class={styles.penMenuName}>Pen menu</span>
       </Show>
       <Show when={props.editing && !panel().parts.length}>
         <span class={styles.emptyPanel}>Drop parts here</span>
@@ -202,6 +210,11 @@ export function BoardPanel(props: {
               data-open={props.chain.has(part().id) ? '' : undefined}
               data-selected={isSelected() ? '' : undefined}
               style={relative(rect())}
+              onClick={(event) => {
+                if (called() && partDefinition(part().kind)?.endsMenu && event.target.closest('button')) {
+                  props.onEndMenu?.();
+                }
+              }}
             >
               <PartFrame
                 class={styles.content}
@@ -223,5 +236,5 @@ export function BoardPanel(props: {
 }
 
 function panelLabel(panel: Panel) {
-  return panel.owner ? 'Folder panel' : panel.floating ? 'Floating panel' : 'Tool panel';
+  return panel.pen ? 'Pen menu' : panel.owner ? 'Folder panel' : panel.floating ? 'Floating panel' : 'Tool panel';
 }

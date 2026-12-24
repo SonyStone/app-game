@@ -9,6 +9,7 @@ import { AbrViewerDialog } from '../../features/abr';
 import { BrushStudioDialog } from '../../features/brush';
 import { isViewMeasured } from '../../features/camera';
 import type { BrushPreset } from '../../features/brush-library';
+import { createSideButtonMenu } from '../../features/canvas';
 import { PaintDebugHost } from '../../features/debug';
 import { FillPanel } from '../../features/fill';
 import { GradientPanel } from '../../features/gradient';
@@ -47,6 +48,8 @@ import { LookChooser } from './LookChooser';
 import { chooseLook } from './looks';
 import { createLegoOptions, deviceCell } from './options';
 import { PartFrame } from './PartFrame';
+import { PenMenuAnchor } from './PenMenuAnchor';
+import { withoutPenMenu } from './penMenu';
 import { currentKind, kindLabel, partDefaultSpan, partDefinition, partStretch } from './parts';
 import { brushSettingKind, brushSettingPath } from './parts/brushChannels';
 import type { Popup } from './parts/definition';
@@ -57,7 +60,7 @@ import { StudioSettingRow } from './StudioSettingRow';
 import { resolveLegoTheme } from './theme';
 import { createWorkspaces, type WorkspaceControls } from './workspaces';
 import { createTransactionalStore } from '../../shared/createTransactionalStore';
-import { pinHintSeen, settingsStore } from '../../shared/settings/settingsStore';
+import { pinHintSeen, settingsStore, zenHintSeen } from '../../shared/settings/settingsStore';
 
 /**
  * The Paint interface, a UI built like printed LEGO tiles: panels lie freely on the drawing at 1:1 scale, each a plate
@@ -75,6 +78,10 @@ import { pinHintSeen, settingsStore } from '../../shared/settings/settingsStore'
  * throughout; a draggable Edit bar placed on a free spot opens the modal Parts catalog (`PartsTray`) and finishes
  * editing (see `BoardView`). The boards and the active workspace are kept per device; the grid's cell is one for all
  * workspaces.
+ *
+ * The pen menu (`penMenu.ts`) is one more panel of the board, called to the pen by its side button, the right mouse
+ * button or Q. Zen mode (Tab) hides the board and leaves the drawing with the pen menu and one small button that calls
+ * it; a Back brings the board back.
  *
  * The "Brush settings" part opens the brush studio over everything, in the board's plates and tiles: each number
  * setting there is its value part itself, and the Pen page the pen pressure curve's part (`StudioSettingRow`); a
@@ -190,6 +197,16 @@ export function LegoStudio(
   // The popup is placed by its measured size, so the faces in it move once it is measured.
   createEffect(() => [popupSize.width, popupSize.height], () => faceBoard.invalidate());
 
+  const zen = createMemo(() => ui().zen);
+  /** Zen mode on or off; the first time on this device, a note tells the ways back. */
+  function toggleZen() {
+    send({ type: 'toggleZen' });
+    if (latestUi().zen && !settingsStore.read(zenHintSeen)) {
+      settingsStore.write(zenHintSeen, true);
+      send({ type: 'showPopup', popup: { popup: { kind: 'note', text: zenHint }, rect: new DOMRect() } });
+    }
+  }
+
   /** Whether the user has put a setting on the board from the studio once, which retires the studio's pin hint. */
   const [pinHinted, setPinHinted] = createSignal(readPinHinted());
   const learnPin = () => {
@@ -210,6 +227,7 @@ export function LegoStudio(
     boardOf: workspaces.boardOf,
     edited: workspaces.edited,
     reset: workspaces.reset,
+    penMenu: workspaces.penMenu,
     view: session.host.size,
     stretch: partStretch,
     switchTo(id) {
@@ -218,9 +236,9 @@ export function LegoStudio(
     }
   };
 
-  /** Whether a part of `kind` lies on the board. */
+  /** Whether a part of `kind` lies on the board; the pen menu's own parts do not count. */
   const onBoard = (kind: string) =>
-    board.board().panels.some((panel) => panel.parts.some((part) => currentKind(part.kind) === kind));
+    withoutPenMenu(board.board()).panels.some((panel) => panel.parts.some((part) => currentKind(part.kind) === kind));
 
   /** The brush studio's category used last, which it opens on again: a setting is often tuned more than once. */
   let studioCategory: string | undefined;
@@ -259,6 +277,9 @@ export function LegoStudio(
       openCatalog: (target) => send({ type: 'openCatalog', target }),
       editLayout: () => send({ type: 'enterEdit' }),
       exitEdit: () => send({ type: 'exitEdit' }),
+      zen,
+      toggleZen,
+      togglePenMenu: () => sideButton.toggle(),
       workspaces: workspaceControls,
       onBoard,
       placePart: (kind, span) => boardControls()?.place(kind, span ?? partDefaultSpan(kind)),
@@ -266,6 +287,17 @@ export function LegoStudio(
       keepPopup: () => send({ type: 'keepPopup' })
     }
   );
+  /** The pen menu on the side button, the right mouse button, Q and Zen mode's own button. */
+  const sideButton = createSideButtonMenu({
+    surface: session.host.stage,
+    menu: () => (latestUi().penMenu ? uiElement?.querySelector('[data-pen-menu]') : undefined),
+    toggle(at) {
+      if (latestUi().layout === 'live') {
+        const origin = session.host.stage()?.getBoundingClientRect();
+        send({ type: 'togglePenMenu', at: { x: at.x - (origin?.left ?? 0), y: at.y - (origin?.top ?? 0) } });
+      }
+    }
+  });
   /** A setting's part as it leaves the studio: a slider with room for its full name and value. */
   const liftedSpan = (kind: string) => namedSliderSpan(kind, services, grid.minimumSpan) ?? studioPartSpan;
   const kits = createKits(reportSavingError);
@@ -304,8 +336,9 @@ export function LegoStudio(
   const closePanel = () => send({ type: 'closeTopmost' });
 
   session.commands.createShortcuts({
-    // A Back with nothing to close opens Parts & Options, which leads to Edit layout: the way in on an empty board.
-    openMenu: () => send({ type: 'openCatalog', target: 'interface' }),
+    // A Back with nothing to close brings the board back from Zen mode, and else opens Parts & Options, which leads to
+    // Edit layout: the way in on an empty board.
+    openMenu: () => send(latestUi().zen ? { type: 'toggleZen' } : { type: 'openCatalog', target: 'interface' }),
     closePanel
   });
 
@@ -330,7 +363,9 @@ export function LegoStudio(
   void session.tools.library.loadAll();
 
   /** Keep toolbars and notices clear of the occupied side columns. */
-  const canvasArea = createMemo(() => safeArea(grid.pitch(), board.board(), session.host.size(), partStretch));
+  const canvasArea = createMemo(() =>
+    safeArea(grid.pitch(), zen() && !editing() ? { panels: [] } : board.board(), session.host.size(), partStretch)
+  );
   const [noticeStack, setNoticeStack] = createSignal<HTMLElement>();
   const notices = createElementSize(noticeStack);
   const actionArea = createMemo(() => {
@@ -392,7 +427,7 @@ export function LegoStudio(
                 : {})
             }}
           >
-            <PaintStage session={session} class={styles.workspace}>
+            <PaintStage session={session} input={{ puck: false }} class={styles.workspace}>
               <StageGuides session={session} />
               <StageOverlays session={session} actionArea={actionArea()} />
               <Show when={session.tools.selectionTool() && !session.canvas.transform.active() && !editing()}>
@@ -481,13 +516,9 @@ export function LegoStudio(
               </Show>
             </PaintStage>
             <div
-              ref={
-                paintDebugEnabled
-                  ? (element) => {
-                      uiElement = element;
-                    }
-                  : undefined
-              }
+              ref={(element) => {
+                uiElement = element;
+              }}
               class={styles.ui}
             >
                 <RegionBoundary
@@ -527,6 +558,10 @@ export function LegoStudio(
                       }
                       openPanel={openPanel()}
                       onOpenPanel={(owner) => send({ type: 'setOpenPanel', owner })}
+                      penMenu={ui().penMenu}
+                      onClosePenMenu={() => send({ type: 'closePenMenu' })}
+                      onEditPenMenu={() => send({ type: 'togglePenMenu', at: { x: 0, y: 0 } })}
+                      zen={zen()}
                       onPopup={(anchor, next, control = anchor) => {
                         // Only a part's own control asks for the same popup again; a note's control may do something
                         // else, and a looks popup's anchor is the whole part, which a press starts dragging.
@@ -537,6 +572,16 @@ export function LegoStudio(
                     />
                   </FileApplicationControls>
                 </RegionBoundary>
+                <Show when={zen() && !editing()}>
+                  <PenMenuAnchor
+                    side={session.host.palmSettings.settings().hand === 'left' ? 'right' : 'left'}
+                    icon={toolIcon(session.tools.tool())}
+                    color={session.tools.current().color}
+                    clear={session.tools.brushTools.paintsClear()}
+                    open={ui().penMenu !== undefined}
+                    onToggle={() => services.operators.dispatch('studio.togglePenMenu', undefined, { source: 'part' })}
+                  />
+                </Show>
                 {paintDebugEnabled && (
                   <Show when={catalog()}>
                     {(target) => {
@@ -833,6 +878,14 @@ export function LegoStudio(
     renderStudio()
   );
 }
+
+/** The icon of the part that chooses `tool`, a brush for the brush. */
+function toolIcon(tool: string) {
+  return partDefinition(`action:${tool}`)?.icon ?? 'brush';
+}
+
+const zenHint =
+  "Zen mode. The pen's side button, the right mouse button, Q or the button at the edge opens the menu; Tab brings the board back.";
 
 /** Names the popup in the semantic tree. The File menu has its own overlay ID. */
 function popupOverlay(open: Popup | undefined): 'fileMenu' | 'popup' {

@@ -421,6 +421,7 @@ const panelSchema = z.looseObject({
     })
     .optional(),
   floating: z.literal(true).optional(),
+  pen: z.literal(true).optional(),
   removeWhenEmpty: z.literal(true).optional(),
   offset: z.looseObject({ column: z.number().int(), row: z.number().int() }).optional(),
   bench: z.literal(true).optional()

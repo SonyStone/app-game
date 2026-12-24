@@ -112,6 +112,7 @@ test('LEGO board exposes live and edit-mode ARIA structure', async ({ paint }) =
   await expect(editBar).toMatchAriaSnapshot(`
     - toolbar "Edit layout":
       - button "Parts"
+      - button "Pen menu"
       - button "Duplicate" [disabled]
       - button "Keep as kit" [disabled]
       - button "Put away" [disabled]
@@ -142,6 +143,7 @@ test('LEGO board exposes live and edit-mode ARIA structure', async ({ paint }) =
   await expect(editBar).toMatchAriaSnapshot(`
     - toolbar "Edit layout":
       - button "Parts"
+      - button "Pen menu"
       - button "Duplicate"
       - button "Keep as kit"
       - button "Look"

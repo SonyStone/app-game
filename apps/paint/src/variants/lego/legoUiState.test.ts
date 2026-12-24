@@ -247,3 +247,36 @@ describe('reduceLegoUi', () => {
     expect(openLegoModal(state, 'abrViewer')).toBeUndefined();
   });
 });
+
+it('calls the pen menu over a clear board and puts it away with edit mode, a modal, a workspace switch or a second call', () => {
+  const at = { x: 10, y: 20 };
+  const called = reduceLegoUi({ ...initialLegoUi, openPanel: 'color' }, { type: 'togglePenMenu', at });
+  expect(called).toMatchObject({ penMenu: at, openPanel: undefined });
+  // A folder opened from the menu closes before it.
+  const folder = reduceLegoUi(called, { type: 'setOpenPanel', owner: 'pen-color' });
+  expect(reduceLegoUi(folder, { type: 'closeTopmost' })).toMatchObject({ penMenu: at, openPanel: undefined });
+
+  const closing: LegoUiEvent[] = [
+    { type: 'togglePenMenu', at },
+    { type: 'closePenMenu' },
+    { type: 'closeTopmost' },
+    { type: 'enterEdit' },
+    { type: 'switchWorkspace' },
+    { type: 'openBrushStudio' },
+    { type: 'toggleZen' }
+  ];
+  for (const event of closing) {
+    expect(reduceLegoUi(called, event).penMenu, event.type).toBeUndefined();
+  }
+});
+
+it('keeps Zen mode through Escape and edit mode, and leaves edit mode for it', () => {
+  const zen = reduceLegoUi(initialLegoUi, { type: 'toggleZen' });
+  expect(zen.zen).toBe(true);
+  expect(reduceLegoUi(zen, { type: 'closeTopmost' })).toBe(zen);
+
+  const editing = reduceLegoUi(zen, { type: 'enterEdit' });
+  expect(reduceLegoUi(editing, { type: 'exitEdit' })).toEqual(zen);
+  expect(reduceLegoUi({ ...editing, zen: false }, { type: 'toggleZen' })).toMatchObject({ layout: 'live', zen: true });
+  expect(reduceLegoUi(zen, { type: 'toggleZen' })).toEqual(initialLegoUi);
+});

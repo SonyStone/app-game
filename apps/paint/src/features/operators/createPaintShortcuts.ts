@@ -1,5 +1,5 @@
 import { documentOperations } from '@app-game/paint-core/operations/document';
-import { editable } from '@app-game/paint-core/input';
+import { editable, keyboardFocused } from '@app-game/paint-core/input';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { untrack } from 'solid-js';
 import type { OperatorDispatcher } from './createOperatorRegistry';
@@ -142,6 +142,19 @@ export const paintKeymap: readonly ShortcutBinding[] = [
   { match: ({ plain, key }) => plain && key === 'w', operator: 'tool.chooseWand' },
   { match: ({ plain, event, key }) => plain && !event.repeat && key === 'x', operator: 'color.swap' },
   { match: ({ plain, key }) => plain && key === 'd', operator: 'color.reset' },
+  {
+    // As in Photoshop, unless the keyboard is moving through the controls; Shift+Tab starts that from the drawing.
+    match: ({ plain, event, key }) =>
+      plain && !event.shiftKey && !event.repeat && key === 'tab' && !keyboardFocused(event.target),
+    operator: 'studio.toggleZen',
+    preventDefault: true,
+    requireEnabled: true
+  },
+  {
+    match: ({ plain, event, key }) => plain && !event.repeat && key === 'q',
+    operator: 'studio.togglePenMenu',
+    requireEnabled: true
+  },
   // As Clip Studio's transparent color.
   { match: ({ plain, event, key }) => plain && !event.repeat && key === 'c', operator: 'color.setClear' },
   { match: ({ event }) => event.key === 'Escape', operator: 'session.cancel' },

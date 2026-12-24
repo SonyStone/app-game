@@ -47,6 +47,13 @@ export function BoardView(props: {
   /** The swatch whose panel is open; the panels of the swatches it lies in show too. */
   openPanel: string | undefined;
   onOpenPanel: (owner: string | undefined) => void;
+  /** Where the pen menu is open, in board pixels. */
+  penMenu?: Point;
+  onClosePenMenu?: () => void;
+  /** Shows or hides the pen menu's plate while the layout is edited. */
+  onEditPenMenu?: () => void;
+  /** Hides the board while it is used; the pen menu still shows. */
+  zen?: boolean;
   /** Positions a popup at anchor. Only its opening control is exempt from outside-press dismissal. */
   onPopup: (anchor: Element, popup: Popup, control?: Element | null) => void;
   /** Receives the board's commands for other surfaces once it is made, and `undefined` when it is disposed. */
@@ -61,6 +68,9 @@ export function BoardView(props: {
     catalog: () => props.catalog,
     openPanel: () => props.openPanel,
     onOpenPanel: (owner) => props.onOpenPanel(owner),
+    penMenu: () => props.penMenu,
+    onClosePenMenu: () => props.onClosePenMenu?.(),
+    zen: () => props.zen ?? false,
     onCloseCatalog: () => props.onCloseCatalog()
   });
 
@@ -178,7 +188,7 @@ export function BoardView(props: {
   });
   const discardDrag = () => {
     const d = ghost();
-    return d?.type === 'part' || (d?.type === 'panel' && props.editing && d.entry.panel.floating) ? d : undefined;
+    return d?.type === 'part' || (d?.type === 'panel' && props.editing && d.entry.panel.floating && !d.entry.panel.pen) ? d : undefined;
   };
   return (
     <>
@@ -217,6 +227,7 @@ export function BoardView(props: {
               onFloatingGripDrag={interaction.startFloatingPanelDrag}
               onSelectPart={interaction.selectPart}
               onToggleOpen={interaction.togglePanel}
+              onEndMenu={() => props.onClosePenMenu?.()}
               onPopup={props.onPopup}
               presets={props.session.tools.library.presets}
             />
@@ -334,6 +345,8 @@ export function BoardView(props: {
               onLooks={openLooksPopup}
               onPutAway={interaction.putAwaySelected}
               onOpenParts={() => props.onOpenCatalog('parts')}
+              penMenu={props.penMenu !== undefined}
+              onPenMenu={() => props.onEditPenMenu?.()}
               onDone={() => props.onExitEdit()}
             />
           );

@@ -41,6 +41,13 @@ export function rectStyle(rect: Rect) {
   return { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` };
 }
 
+/** How far `point` lies from `rect`, 0 inside it. */
+export function distanceTo(point: Point, rect: Rect): number {
+  const x = Math.max(rect.left - point.x, 0, point.x - rect.left - rect.width);
+  const y = Math.max(rect.top - point.y, 0, point.y - rect.top - rect.height);
+  return Math.hypot(x, y);
+}
+
 /** Whether `point` lies inside a non-empty `rect`. */
 export function insideRect(point: Point, rect: Rect | undefined): boolean {
   if (!rect || rect.width <= 0 || rect.height <= 0) {

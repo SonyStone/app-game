@@ -18,6 +18,7 @@ export const presetPart = definePart({
   label: 'Brush',
   icon: 'brush',
   defaultSpan: { columns: 3, rows: 2 },
+  endsMenu: true,
   needs: presetNeeds,
   View: PresetPart
 });

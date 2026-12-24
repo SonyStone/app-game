@@ -45,7 +45,8 @@ export const settingsKeys = {
     tileLookTrial: 'workspace.tileLookTrial',
     editHintSeen: 'workspace.editHintSeen',
     editBar: 'workspace.editBar',
-    pinHintSeen: 'workspace.pinHintSeen'
+    pinHintSeen: 'workspace.pinHintSeen',
+    zenHintSeen: 'workspace.zenHintSeen'
   }
 } as const satisfies { [N in SettingsNamespace]: Record<string, `${N}.${string}`> };
 
@@ -499,6 +500,14 @@ function storageNames(storage: Storage | undefined): string[] | undefined {
     return undefined;
   }
 }
+
+/** Zen mode told its ways back on this device. */
+export const zenHintSeen = textSetting(
+  workspace.zenHintSeen,
+  false,
+  (raw) => raw === '1',
+  (seen) => (seen ? '1' : '0')
+);
 
 /** The Studio's pin hint has been retired on this device. */
 export const pinHintSeen = textSetting(
