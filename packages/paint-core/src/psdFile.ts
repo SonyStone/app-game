@@ -1,3 +1,4 @@
+import { blendModes } from '@app-game/paint-gpu/blendModes';
 import {
   decoratePsdLayers,
   psdAdjustmentTable,
@@ -12,7 +13,6 @@ import {
   type PsdNodeMask
 } from '@app-game/psd';
 import { openPsd, type PsdBudgetOptions, type PsdViewerDocument } from '@app-game/psd/viewer';
-import { blendModes } from '@app-game/paint-gpu/blendModes';
 import { TILE_SIZE } from './brush';
 import type { Camera, ViewSize } from './camera';
 import type { ColorTable } from './colorTable';
@@ -26,8 +26,8 @@ import {
   type PsdSource
 } from './document';
 import { imageTiles } from './imageTiles';
-import type { DocumentRect } from './layersInView';
 import { coverageTile, effectiveCoverage, MASK_TILE_PIXELS, maskCoverage, type LayerMask } from './layerMask';
+import type { DocumentRect } from './layersInView';
 import { composeStack, quantized, tileSources } from './layerStack';
 import { layerTree, MAX_FOLDERS, parentKey, shownLayers } from './layerTree';
 import { packTile, TILE_BYTES, unpackTile, type TileData } from './tilePixels';
@@ -135,13 +135,25 @@ export async function writePsdFile(
 
   const composite = allocatePixels(canvas);
   const document = { width: canvas.width, height: canvas.height, layers: psdLayers };
-  if (!(ordinary && (await compositeOrdinary(document, composite, retainedBytes + composite.byteLength, linearBlending, context)))) {
+  if (
+    !(
+      ordinary &&
+      (await compositeOrdinary(document, composite, retainedBytes + composite.byteLength, linearBlending, context))
+    )
+  ) {
     await composeCanvas(composite, canvas, options.compose ?? cpuComposer(nodes, read, linearBlending));
   }
 
   const sourceBytes = source && !ordinary ? await joinSource(source, read) : undefined;
-  const sameCanvas = !!source && canvas.left === 0 && canvas.top === 0 && canvas.width === source.width && canvas.height === source.height;
-  const decorate = ordinary ? undefined : (file: Uint8Array) => decoratePsdLayers(file, decorations, sourceBytes, sameCanvas);
+  const sameCanvas =
+    !!source &&
+    canvas.left === 0 &&
+    canvas.top === 0 &&
+    canvas.width === source.width &&
+    canvas.height === source.height;
+  const decorate = ordinary
+    ? undefined
+    : (file: Uint8Array) => decoratePsdLayers(file, decorations, sourceBytes, sameCanvas);
 
   // Split at the viewer's default 128 MiB allocation boundary, before a dense 8K write can exhaust WASM32.
   if (composite.byteLength >= 128 * 1024 * 1024) {
@@ -179,7 +191,15 @@ export function psdRecords(nodes: readonly DocumentNode[]): { node: DocumentNode
 
 /** A folder's own record of the flat document, or its end marker: neither has pixels. */
 function folderRecord(folder: LayerGroup, end: boolean): PsdLayer {
-  const empty = { left: 0, top: 0, width: 0, height: 0, pixels: new Uint8Array(), clipping: false, transparencyLocked: false };
+  const empty = {
+    left: 0,
+    top: 0,
+    width: 0,
+    height: 0,
+    pixels: new Uint8Array(),
+    clipping: false,
+    transparencyLocked: false
+  };
   if (end) {
     return { ...empty, name: '</Layer group>', opacity: 1, visible: true, blend: 'normal' };
   }
@@ -206,9 +226,7 @@ async function decoration(
   read: (data: TileData) => Promise<Uint8Array>
 ): Promise<PsdLayerDecoration> {
   return {
-    ...(node.kind === 'group'
-      ? { section: 'openFolder' as const, passThrough: node.blend === 'pass-through' }
-      : {}),
+    ...(node.kind === 'group' ? { section: 'openFolder' as const, passThrough: node.blend === 'pass-through' } : {}),
     clipsApart: !!node.clipsApart,
     alphaFills: !!node.alphaFills,
     ...(node.mask ? { mask: await psdMask(node.mask, canvas, read) } : {}),
@@ -232,7 +250,12 @@ async function psdMask(
 
   const stored = mask.outside === 0 || mask.outside === 255;
   const drawn = tileBounds(tiles, (tile, index) => tile[index] !== mask.outside);
-  const rect = (stored ? drawn : unionBounds(canvas, drawn)) ?? { left: canvas.left, top: canvas.top, width: 0, height: 0 };
+  const rect = (stored ? drawn : unionBounds(canvas, drawn)) ?? {
+    left: canvas.left,
+    top: canvas.top,
+    width: 0,
+    height: 0
+  };
   const pixels = new Uint8Array(rect.width * rect.height).fill(effectiveCoverage(mask.outside, mask.inverted));
   copyTiles(tiles, rect, (tile, from, to) => {
     pixels[to] = effectiveCoverage(tile[from]!, mask.inverted);
@@ -279,7 +302,9 @@ function cpuComposer(nodes: readonly DocumentNode[], read: (data: TileData) => P
       const { read: pixels, readMask } = tileSources(key, load);
       const [x, y] = key.split(',').map(Number) as [number, number];
       const origin = { x: x * TILE_SIZE, y: y * TILE_SIZE };
-      const image = await composeStack(layers, TILE_SIZE * TILE_SIZE, pixels, linear, undefined, readMask, undefined, { origin });
+      const image = await composeStack(layers, TILE_SIZE * TILE_SIZE, pixels, linear, undefined, readMask, undefined, {
+        origin
+      });
       const tile = quantized(image);
       copyTiles(new Map([[key, tile]]), rect, (_tile, from, to) => {
         out.set(tile.subarray(from * 4, from * 4 + 4), to * 4);
@@ -341,6 +366,7 @@ export async function readPsdFile(
   features: Record<string, unknown>;
   linearBlending: boolean;
   psdSource?: PsdSource;
+  psdOpened: PsdOpened;
 }> {
   const psd = await readPsdLayers(await file.arrayBuffer());
   const count = psd.nodes.filter(({ group }) => !group).length;
@@ -374,7 +400,11 @@ export async function readPsdFile(
       ...(mask ? { mask } : {})
     };
     if (source.group) {
-      nodes.push({ ...common, kind: 'group', blend: source.blend === 'passThrough' ? 'pass-through' : paintBlend(source.blend) });
+      nodes.push({
+        ...common,
+        kind: 'group',
+        blend: source.blend === 'passThrough' ? 'pass-through' : paintBlend(source.blend)
+      });
       continue;
     }
 
@@ -397,7 +427,7 @@ export async function readPsdFile(
   }
 
   const layers = nodes.filter((node): node is Layer => node.kind !== 'group');
-  const { width, height, source } = psd;
+  const { width, height, depth, mode, source } = psd;
   const zoom = Math.max(0.05, Math.min(1, (0.9 * view.width) / width, (0.9 * view.height) / height));
   return {
     nodes,
@@ -408,9 +438,37 @@ export async function readPsdFile(
     features: { frames: { frames: [{ id: 'canvas', name: 'Canvas', left: 0, top: 0, width, height }] } },
     // Photoshop blends in encoded sRGB unless its color settings say otherwise, which the file does not record.
     linearBlending: false,
+    psdOpened: {
+      ...(depth > 8 ? { depth } : {}),
+      ...(mode === 3 ? {} : { mode: colorModes[mode] ?? 'another color mode' }),
+      notShown: nodes.filter(({ psd }) => psd?.effects || psd?.hidden).length,
+      flattened: source ? 0 : psd.nodes.filter(({ content, effects }) => content !== 'pixels' || effects.length).length
+    },
     ...(source ? { psdSource: { width, height, length: source.length, pieces: await cutSource(source, capture) } } : {})
   };
 }
+
+/** What opening a Photoshop document changed or left out, to tell the user. */
+export type PsdOpened = {
+  /** Bits per channel of the file when they were more than the drawing's 8. */
+  depth?: number;
+  /** The file's color mode when it was not RGB. */
+  mode?: string;
+  /** Layers and folders with effects or settings the canvas does not show; a saved PSD keeps them. */
+  notShown: number;
+  /** Text, adjustments and other special layers that are plain pixels now, for color modes that cannot keep them. */
+  flattened: number;
+};
+
+const colorModes: Record<number, string> = {
+  0: 'Bitmap',
+  1: 'Grayscale',
+  2: 'Indexed Color',
+  4: 'CMYK',
+  7: 'Multichannel',
+  8: 'Duotone',
+  9: 'Lab'
+};
 
 /** The mask of a node of the file as a mask of the drawing. */
 async function readMask(
@@ -450,7 +508,9 @@ async function readTable(source: Uint8Array, record: number): Promise<ColorTable
 }
 
 /** The table of an adjustment that leaves every color as it is. */
-const noChange: ColorTable = { ramp: Uint8Array.from({ length: 256 * 4 }, (_, index) => (index % 4 === 3 ? 255 : index >> 2)) };
+const noChange: ColorTable = {
+  ramp: Uint8Array.from({ length: 256 * 4 }, (_, index) => (index % 4 === 3 ? 255 : index >> 2))
+};
 
 /** What a node of the file is beyond a painted layer; nothing for a file without a source to put it back from. */
 function psdOrigin(node: PsdLayerNode, unknownAdjustment: boolean): PsdOrigin | undefined {
@@ -459,7 +519,9 @@ function psdOrigin(node: PsdLayerNode, unknownAdjustment: boolean): PsdOrigin | 
   }
 
   const kebab = (name: string) => name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
-  const hidden = [...node.hidden.map(kebab), ...(unknownAdjustment ? ['adjustment'] : [])] as NonNullable<PsdOrigin['hidden']>;
+  const hidden = [...node.hidden.map(kebab), ...(unknownAdjustment ? ['adjustment'] : [])] as NonNullable<
+    PsdOrigin['hidden']
+  >;
   return {
     record: node.record,
     ...(node.content === 'pixels' ? {} : { content: kebab(node.content) as PsdOrigin['content'] }),
@@ -487,7 +549,9 @@ export class PsdExportCompositeError extends Error {
  * Fills `composite` with Photoshop's own composite of a flat `document`. Returns false where the codec cannot make it
  * exactly, leaving `composite` empty.
  */
-async function compositeOrdinary(...[document, composite, ...rest]: Parameters<typeof renderComposite>): Promise<boolean> {
+async function compositeOrdinary(
+  ...[document, composite, ...rest]: Parameters<typeof renderComposite>
+): Promise<boolean> {
   try {
     await renderComposite(document, composite, ...rest);
     return true;
@@ -516,9 +580,8 @@ async function renderComposite(
   const { width, height, layers } = document;
   for (let top = 0; top < height; top += compositeTileSize) {
     const rows = Math.min(compositeTileSize, height - top);
-    const band = rows === height
-      ? document
-      : { width, height: rows, layers: layers.map(layer => layerRows(layer, top, rows)) };
+    const band =
+      rows === height ? document : { width, height: rows, layers: layers.map((layer) => layerRows(layer, top, rows)) };
     const target = composite.subarray(top * width * 4, (top + rows) * width * 4);
     const file = await writePsd(band, target, context);
     const budget = compositeBudget(file.byteLength, retainedBytes, width);
@@ -613,8 +676,12 @@ function copyCompositeTile(
   }
 
   if (
-    tile.left !== rectangle.left || tile.top !== rectangle.top || tile.width !== rectangle.width ||
-    tile.height !== rectangle.height || tile.step !== 1 || tile.pixels.length !== tile.width * tile.height * 4
+    tile.left !== rectangle.left ||
+    tile.top !== rectangle.top ||
+    tile.width !== rectangle.width ||
+    tile.height !== rectangle.height ||
+    tile.step !== 1 ||
+    tile.pixels.length !== tile.width * tile.height * 4
   ) {
     throw new PsdExportCompositeError('Dimensions', 'The PSD composite tile does not match the requested rectangle.');
   }
@@ -647,7 +714,10 @@ function alphaBounds(tiles: Map<string, Uint8Array>): DocumentRect | undefined {
 }
 
 /** The smallest rectangle around the pixels of `tiles`, keyed `"x,y"`, that `counts` accepts by tile and index. */
-function tileBounds(tiles: Map<string, Uint8Array>, counts: (tile: Uint8Array, index: number) => boolean): DocumentRect | undefined {
+function tileBounds(
+  tiles: Map<string, Uint8Array>,
+  counts: (tile: Uint8Array, index: number) => boolean
+): DocumentRect | undefined {
   let left = Infinity,
     top = Infinity,
     right = -Infinity,

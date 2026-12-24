@@ -186,7 +186,7 @@ it('preserves literal IDs, the request order and precedence of a live layer call
       expect(properties.prepareWrite('layer[id].opacity', 0.4).status).toBe('dispatch');
       const idDescriptors = properties.describe().filter((descriptor) => descriptor.key.startsWith('layer[id].'));
       expect(idDescriptors).toEqual(properties.describe({ layerId: 'id' }));
-      expect(idDescriptors).toHaveLength(6);
+      expect(idDescriptors).toHaveLength(7);
       setState({ nodes: [] });
       flush();
 
@@ -379,6 +379,7 @@ it('describes the session properties, brush settings and keyed templates in stab
         'layer[id].name',
         'layer[id].visible',
         'layer[id].opacity',
+        'layer[id].fill',
         'layer[id].blend',
         'layer[id].alphaLock',
         'layer[id].clipping'
@@ -730,7 +731,7 @@ it('tells a write that changes nothing from one the target refuses, with the rea
         code: 'disabled',
         reason: 'Pass Through is a folder blend mode.'
       });
-      expect(properties.prepareWrite(`layer[${id}].blend`, 'dissolve')).toMatchObject({ status: 'refused', code: 'invalid-params' });
+      expect(properties.prepareWrite(`layer[${id}].blend`, 'glow')).toMatchObject({ status: 'refused', code: 'invalid-params' });
       expect(properties.prepareWrite('brush.size', 0.01)).toMatchObject({ status: 'refused', code: 'invalid-params' });
       expect(properties.prepareWrite('brush.size', 1e7)).toMatchObject({
         status: 'refused',

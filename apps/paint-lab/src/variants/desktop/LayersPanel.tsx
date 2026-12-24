@@ -1,7 +1,7 @@
 import type { BlendMode, LayerAction, RasterInfo } from '@app-game/paint-core/document';
 import { flatLayerMove, siblingBelow, type TreeNode } from '@app-game/paint-core/layerTree';
+import { blendModeCatalog, pressHandlers, SketchIcon } from '@app-game/paint/kit';
 import { createSignal, For, Show } from 'solid-js';
-import { pressHandlers, SketchIcon } from '@app-game/paint/kit';
 import { Choice, IconButton, ScrubField } from './controls';
 import styles from './panels.module.css';
 
@@ -300,4 +300,10 @@ const blendModes: readonly { value: BlendMode; label: string }[] = [
   { value: 'overlay', label: 'Overlay' }
 ];
 
-const blendShort: Record<BlendMode, string> = { normal: '', multiply: 'Mult', screen: 'Scrn', overlay: 'Ovrl' };
+const blendShort = {
+  ...Object.fromEntries(blendModeCatalog.map(({ id, short }) => [id, short])),
+  normal: '',
+  multiply: 'Mult',
+  screen: 'Scrn',
+  overlay: 'Ovrl'
+} as Record<BlendMode, string>;

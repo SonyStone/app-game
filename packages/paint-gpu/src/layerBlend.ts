@@ -258,7 +258,10 @@ const blendChannel = tgpu.fn(
   return b + (blended - b) * fill;
 });
 
-const burn = tgpu.fn([d.f32, d.f32], d.f32)((b, s) => {
+const burn = tgpu.fn(
+  [d.f32, d.f32],
+  d.f32
+)((b, s) => {
   'use gpu';
   if (s <= 0) {
     return std.select(d.f32(0), d.f32(1), b >= 1);
@@ -267,7 +270,10 @@ const burn = tgpu.fn([d.f32, d.f32], d.f32)((b, s) => {
   return 1 - std.min((1 - b) / s, 1);
 });
 
-const dodge = tgpu.fn([d.f32, d.f32], d.f32)((b, s) => {
+const dodge = tgpu.fn(
+  [d.f32, d.f32],
+  d.f32
+)((b, s) => {
   'use gpu';
   if (s >= 1) {
     return std.select(d.f32(0), d.f32(1), b > 0);
@@ -276,7 +282,10 @@ const dodge = tgpu.fn([d.f32, d.f32], d.f32)((b, s) => {
   return std.min(b / (1 - s), 1);
 });
 
-const divide = tgpu.fn([d.f32, d.f32], d.f32)((b, s) => {
+const divide = tgpu.fn(
+  [d.f32, d.f32],
+  d.f32
+)((b, s) => {
   'use gpu';
   if (s <= 0) {
     return std.select(d.f32(0), d.f32(1), b > 0);
@@ -285,12 +294,18 @@ const divide = tgpu.fn([d.f32, d.f32], d.f32)((b, s) => {
   return std.min(b / s, 1);
 });
 
-const hardLight = tgpu.fn([d.f32, d.f32], d.f32)((b, s) => {
+const hardLight = tgpu.fn(
+  [d.f32, d.f32],
+  d.f32
+)((b, s) => {
   'use gpu';
   return std.select(1 - 2 * (1 - b) * (1 - s), 2 * b * s, s <= 0.5);
 });
 
-const softLight = tgpu.fn([d.f32, d.f32], d.f32)((b, s) => {
+const softLight = tgpu.fn(
+  [d.f32, d.f32],
+  d.f32
+)((b, s) => {
   'use gpu';
   if (s < 0.5) {
     return b - (1 - 2 * s) * b * (1 - b);
@@ -330,17 +345,26 @@ const wholeColor = tgpu.fn(
   return withLuminance(b, sl);
 });
 
-const luminance = tgpu.fn([d.vec3f], d.f32)((color) => {
+const luminance = tgpu.fn(
+  [d.vec3f],
+  d.f32
+)((color) => {
   'use gpu';
   return std.dot(color, d.vec3f(0.3, 0.59, 0.11));
 });
 
-const chroma = tgpu.fn([d.vec3f], d.f32)((color) => {
+const chroma = tgpu.fn(
+  [d.vec3f],
+  d.f32
+)((color) => {
   'use gpu';
   return std.max(color.x, std.max(color.y, color.z)) - std.min(color.x, std.min(color.y, color.z));
 });
 
-const withSaturation = tgpu.fn([d.vec3f, d.f32], d.vec3f)((color, saturation) => {
+const withSaturation = tgpu.fn(
+  [d.vec3f, d.f32],
+  d.vec3f
+)((color, saturation) => {
   'use gpu';
   const low = std.min(color.x, std.min(color.y, color.z));
   const range = chroma(color);
@@ -351,7 +375,10 @@ const withSaturation = tgpu.fn([d.vec3f, d.f32], d.vec3f)((color, saturation) =>
   return std.mul(std.sub(color, d.vec3f(low)), saturation / range);
 });
 
-const withLuminance = tgpu.fn([d.vec3f, d.f32], d.vec3f)((color, target) => {
+const withLuminance = tgpu.fn(
+  [d.vec3f, d.f32],
+  d.vec3f
+)((color, target) => {
   'use gpu';
   let shifted = std.add(color, d.vec3f(target - luminance(color)));
   const low = std.min(shifted.x, std.min(shifted.y, shifted.z));

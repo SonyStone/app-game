@@ -1,6 +1,6 @@
 import type { BlendMode, LayerAction } from '@app-game/paint-core/document';
+import { blendModeCatalog, type DocumentState, PopoverHeader, SketchIcon } from '@app-game/paint/kit';
 import { createSignal, For, Show } from 'solid-js';
-import { type DocumentState, PopoverHeader, SketchIcon } from '@app-game/paint/kit';
 import { ProcreateIcon } from './icons';
 import styles from './LayersPopover.module.css';
 import menu from './menu.module.css';
@@ -262,12 +262,14 @@ function canMergeDown(state: DocumentState, fromBottom: number) {
 
 const blendModes: readonly BlendMode[] = ['normal', 'multiply', 'screen', 'overlay'];
 
-const blendNames: Record<BlendMode, string> = {
-  normal: 'Normal',
-  multiply: 'Multiply',
-  screen: 'Screen',
-  overlay: 'Overlay'
-};
+const blendNames = Object.fromEntries(blendModeCatalog.map(({ id, label }) => [id, label])) as Record<
+  BlendMode,
+  string
+>;
 
 /** The letter Procreate shows for a blend mode on the layer's row. */
-const blendLetters: Record<BlendMode, string> = { normal: 'N', multiply: 'M', screen: 'S', overlay: 'O' };
+const blendLetters = {
+  ...Object.fromEntries(blendModeCatalog.map(({ id, short }) => [id, short])),
+  screen: 'S',
+  overlay: 'O'
+} as Record<BlendMode, string>;

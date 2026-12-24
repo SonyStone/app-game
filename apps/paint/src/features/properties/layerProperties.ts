@@ -7,7 +7,7 @@ import type { LayerPropertyField } from './propertyAddress.mjs';
 import { bindProperty, propertyNumberBounds, type PropertyDefinition, type PropertyScope, type PropertyValue } from './defineProperty';
 
 /**
- * The layer properties keyed by layer: `layer[id].name`, `.visible`, `.opacity`, `.blend`, `.alphaLock` and
+ * The layer properties keyed by layer: `layer[id].name`, `.visible`, `.opacity`, `.fill`, `.blend`, `.alphaLock` and
  * `.clipping`. Each handle captures its layer ID when it is created, so an edit that began on one layer stays on it
  * if the selection moves. Writes are `layer.action` updates, one document undo step each.
  *
@@ -26,6 +26,7 @@ export function createLayerProperties(owners: LayerPropertyOwners) {
       const name = once(() => bindProperty(definitions.name, owners, target));
       const visible = once(() => bindProperty(definitions.visible, owners, target));
       const opacity = once(() => bindProperty(definitions.opacity, owners, target));
+      const fill = once(() => bindProperty(definitions.fill, owners, target));
       const blend = once(() => bindProperty(definitions.blend, owners, target));
       const alphaLock = once(() => bindProperty(definitions.alphaLock, owners, target));
       const clipping = once(() => bindProperty(definitions.clipping, owners, target));
@@ -39,6 +40,9 @@ export function createLayerProperties(owners: LayerPropertyOwners) {
         },
         get opacity() {
           return opacity();
+        },
+        get fill() {
+          return fill();
         },
         get blend() {
           return blend();
@@ -132,6 +136,21 @@ export const layerPropertyDefinitions = {
     commit: 'on-release',
     ui: { label: 'Opacity', unit: '%', format: opacityFormat, ...propertyNumberBounds(layerOpacitySchema, opacityFormat) }
   } satisfies LayerPropertyDefinition<'opacity', typeof layerOpacitySchema>,
+  fill: {
+    address: { kind: 'layer', layerId: null, field: 'fill' },
+    schema: layerOpacitySchema,
+    read: (s, target) => nodeOf(s, target)?.fill ?? 1,
+    available: (s, target) => !!nodeOf(s, target),
+    unavailableReason: ({ layerId }) => `Layer ${layerId} does not exist.`,
+    write: {
+      operation: propertyOperations.layer,
+      params: ({ layerId }, fill) => update(layerId, { fill })
+    },
+    persistence: 'document',
+    undo: 'document-step',
+    commit: 'on-release',
+    ui: { label: 'Fill', unit: '%', format: opacityFormat, ...propertyNumberBounds(layerOpacitySchema, opacityFormat) }
+  } satisfies LayerPropertyDefinition<'fill', typeof layerOpacitySchema>,
   blend: {
     address: { kind: 'layer', layerId: null, field: 'blend' },
     schema: layerBlendSchema,

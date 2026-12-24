@@ -11,6 +11,7 @@ import { dispatchPropertyWrite } from '../../../features/operators';
 import { path } from '../../../features/properties';
 import { SketchIcon } from '../../../shared/ui/SketchIcon';
 import styles from '../LayerParts.module.css';
+import { createDocumentExtension } from '../layers/documentExtension';
 import { createDocumentLayers } from '../layers/documentLayers';
 import { LayerOpenerPart } from '../layers/LayerOpenerPart';
 import { LayersStripPart } from '../layers/LayersStripPart';
@@ -51,18 +52,22 @@ export const layerParts = [
     defaultSpan: { columns: 2, rows: 8 },
     stretch: 'rows',
     looks: { looks: stripLooks, auto: (room) => (lookFits(stripLooks[1]!, room) ? 'wide' : 'strip') },
-    needs: (s, f) => ({
-      model: documentLayersModel(s, f),
-      get wide() {
-        return f.look === 'wide';
-      },
-      get interactive() {
-        return f.mode === 'live';
-      },
-      get acquireThumbnails() {
-        return f.mode !== 'preview';
-      }
-    }),
+    needs: (s, f) => {
+      const model = documentLayersModel(s, f);
+      return {
+        model,
+        extension: createDocumentExtension(s.document.state, model),
+        get wide() {
+          return f.look === 'wide';
+        },
+        get interactive() {
+          return f.mode === 'live';
+        },
+        get acquireThumbnails() {
+          return f.mode !== 'preview';
+        }
+      };
+    },
     View: LayersStripPart
   }),
   definePart({
@@ -151,7 +156,12 @@ export const layerParts = [
               typeof action.patch.name === 'string' &&
               Object.keys(action.patch).length === 1
             ) {
-              dispatchPropertyWrite(s.operators, s.properties.bind(path.layer(action.id).name), action.patch.name, 'part');
+              dispatchPropertyWrite(
+                s.operators,
+                s.properties.bind(path.layer(action.id).name),
+                action.patch.name,
+                'part'
+              );
             } else {
               s.operators.dispatch('layer.action', action, { source: 'part' });
             }
@@ -183,7 +193,9 @@ export const layerParts = [
     defaultSpan: { columns: 3, rows: 1 },
     needs: (s, f) => {
       // A folder shows its layers as they are: it shows Normal here and takes no blend mode.
-      const active = createMemo(() => s.document.state().layers.find((layer) => layer.id === s.document.state().activeId));
+      const active = createMemo(() =>
+        s.document.state().layers.find((layer) => layer.id === s.document.state().activeId)
+      );
       const mode = createMemo(() => active()?.blend ?? 'normal');
       const linear = createMemo(() => s.document.state().linearBlending);
       return {

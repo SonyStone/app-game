@@ -5,13 +5,7 @@ import { SketchIcon, type SketchIconName } from '../../../shared/ui/SketchIcon';
 import { besideRect } from '../board';
 import { createPressFollower } from './createPressFollower';
 import type { LayersStripExtension } from './layersExtension';
-import {
-  blendModeGroups,
-  blendModeInfo,
-  type LayerField,
-  type LayerNode,
-  type LayersModel
-} from './layersModel';
+import { blendModeGroups, blendModeInfo, type LayerField, type LayerNode, type LayersModel } from './layersModel';
 import styles from './LayersStrip.module.css';
 
 /** The popover's own pages, `main`, `blending` and `mask`, or the ID of a page the host plugs in. */
@@ -38,6 +32,8 @@ export function LayerPropertiesPopover(props: {
   onClose: () => void;
 }) {
   const [page, setPage] = createSignal<PopoverPage>('main');
+  /** Whether the Blending page lists every mode rather than the common ones and the layer's own. */
+  const [everyMode, setEveryMode] = createSignal(false);
   const [editingName, setEditingName] = createSignal(false);
   const [element, setElement] = createSignal<HTMLDivElement>();
   const [place, setPlace] = createSignal<{ x: number; y: number }>({ x: 16, y: 16 });
@@ -51,17 +47,18 @@ export function LayerPropertiesPopover(props: {
   const layerId = createMemo(() => props.layer.id);
   const fields = createMemo(() => props.model.properties(layerId()));
 
-  // Reset inline name editing and invalid mask subpage when selection switches to another layer.
-  createEffect(
-    layerId,
-    () => {
-      nameDraft = false;
-      setEditingName(false);
-      if (untrack(() => page() === 'mask' && !props.layer.mask)) {
-        setPage('main');
-      }
+  // Reset inline name editing and a subpage the layer does not have when selection switches to another layer.
+  createEffect(layerId, () => {
+    nameDraft = false;
+    setEditingName(false);
+    const gone = untrack(() => {
+      const current = page();
+      return current === 'mask' ? !props.layer.mask : current !== 'main' && current !== 'blending' && !openPage();
+    });
+    if (gone) {
+      setPage('main');
     }
-  );
+  });
 
   // Re-position beside the active anchor tile whenever the popover mounts or follows selection.
   createEffect(
@@ -173,9 +170,15 @@ export function LayerPropertiesPopover(props: {
   const isActiveMask = () => model().activeId() === layer().id && model().masks?.target() === 'mask';
   const availableModes = () =>
     capabilities().blendModes.filter((mode) => (layer().type === 'group' ? true : !mode.groupOnly));
-  const hasLock = (kind: string) => capabilities().locks.includes(kind);
+  const shownModes = () => {
+    const modes = availableModes();
+    return everyMode() || !modes.some((mode) => mode.common)
+      ? modes
+      : modes.filter((mode) => mode.common || mode.id === fields().blend.read());
+  };
+  const hasLock = (kind: string) => capabilities().locks.includes(kind) && !layer().noPixels;
   const hasQuickToggles = () => hasLock('alpha') || capabilities().clipping || !!model().masks;
-  const pages = () => props.extension?.pages ?? [];
+  const pages = () => (props.extension?.pages ?? []).filter((entry) => entry.offered?.(layer()) ?? true);
   const hasNavigation = () => pages().length > 0;
   const openPage = () => pages().find((candidate) => candidate.id === page());
 
@@ -221,7 +224,7 @@ export function LayerPropertiesPopover(props: {
           <div class={styles.nameCard}>
             <div class={styles.nameThumb}>
               <Show when={layer().type !== 'group'} fallback={<SketchIcon name="folder" size={16} />}>
-                <Show when={layer().thumb} fallback={<SketchIcon name="paper" size={16} />}>
+                <Show when={layer().thumb} fallback={<SketchIcon name={layer().icon ?? 'paper'} size={16} />}>
                   {(src) => <img src={src()} alt="" />}
                 </Show>
               </Show>
@@ -257,7 +260,10 @@ export function LayerPropertiesPopover(props: {
             type="button"
             class={styles.tileRowBtn}
             aria-label="Open blend modes"
-            onClick={() => setPage('blending')}
+            onClick={() => {
+              setEveryMode(false);
+              setPage('blending');
+            }}
           >
             <span class={styles.tileRowLead}>
               <SketchIcon name="gradient" size={16} />
@@ -438,12 +444,18 @@ export function LayerPropertiesPopover(props: {
               choose: (id) => fields().blend.set(id)
             })}
 
-            <For each={blendModeGroups(availableModes())}>
+            <For
+              each={
+                everyMode() || !shownModes().some((mode) => mode.common) ? blendModeGroups(shownModes()) : ['Common']
+              }
+            >
               {(groupName) => {
-                const entries = () => availableModes().filter((mode) => mode.group === groupName);
+                const entries = () => shownModes().filter((mode) => groupName === 'Common' || mode.group === groupName);
                 return (
                   <Show when={entries().length > 0}>
-                    <p class={styles.sectionLabel}>{groupName}</p>
+                    <Show when={groupName !== 'Common'}>
+                      <p class={styles.sectionLabel}>{groupName}</p>
+                    </Show>
                     <For each={entries()}>
                       {(mode) => (
                         <LayerBlendRow
@@ -460,6 +472,11 @@ export function LayerPropertiesPopover(props: {
                 );
               }}
             </For>
+            <Show when={shownModes().length < availableModes().length}>
+              <button type="button" class={styles.blendMore} onClick={() => setEveryMode(true)}>
+                All modes
+              </button>
+            </Show>
           </div>
 
           <div class={styles.verticalSliders}>

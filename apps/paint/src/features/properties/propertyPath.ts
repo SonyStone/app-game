@@ -70,9 +70,10 @@ export const path = {
   pen: { pressureCurve: scalar(paintPropertyDefinitions.pressureCurve) },
   /** Captures the layer ID so a change in selection cannot retarget an open control. */
   layer(layerId: string) {
-    const { name, visible, opacity, blend, alphaLock, clipping } = layerPropertyDefinitions;
+    const { name, visible, opacity, fill, blend, alphaLock, clipping } = layerPropertyDefinitions;
     return {
       name: layer(name, layerId), visible: layer(visible, layerId), opacity: layer(opacity, layerId),
+      fill: layer(fill, layerId),
       blend: layer(blend, layerId), alphaLock: layer(alphaLock, layerId), clipping: layer(clipping, layerId)
     };
   }

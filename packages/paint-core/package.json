@@ -7,7 +7,7 @@
     ".": "./src/composition/index.ts",
     "./asyncResult": "./src/asyncResult.ts",
     "./blendModes": "./src/blendModes.ts",
-    "./colorTable": "./src/colorTable.ts",
+    "./testing/colorTable": "./src/colorTable.ts",
     "./brush": "./src/brush.ts",
     "./camera": "./src/camera.ts",
     "./colorSample": "./src/colorSample.ts",

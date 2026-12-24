@@ -1,0 +1,125 @@
+import { fillShapesBlend } from '@app-game/paint-core/blendModes';
+import { createMemo, For, Show, untrack } from 'solid-js';
+import type { LegoServices } from '../LegoServices';
+import { LegoSlider } from './LayerPropertiesPopover';
+import type { LayersStripExtension } from './layersExtension';
+import type { LayersModel } from './layersModel';
+import styles from './LayersStrip.module.css';
+
+/**
+ * What the drawing's layers show beyond the shared strip, only on the layers that have it:
+ *
+ * - Fill beside Opacity, where it does something Opacity does not: in the modes that take it inside the blend, on a
+ *   layer with Photoshop effects, which Fill leaves alone, and where it was lowered already;
+ * - one small badge on a layer that is more than pixels in the Photoshop document it came from, and one popover row
+ *   that opens the details, in place of a control for every such setting.
+ */
+export function createDocumentExtension(
+  state: LegoServices['document']['state'],
+  model: Pick<LayersModel, 'properties'>
+): LayersStripExtension {
+  const origins = createMemo(() => new Map(state().nodes.map((node) => [node.id, node.psd])));
+  const nodes = createMemo(() => new Map(state().nodes.map((node) => [node.id, node])));
+
+  return {
+    badges: (layer) => (
+      <Show when={badge(origins().get(layer().id))}>
+        {(mark) => (
+          <span class={styles.originBadge} title={mark().title}>
+            {mark().text}
+          </span>
+        )}
+      </Show>
+    ),
+
+    blendingSliders(layer) {
+      const id = createMemo(() => layer().id);
+      const fill = createMemo(() => untrack(() => model.properties)(id()).fill);
+      const useful = () => {
+        const node = nodes().get(id());
+        return !!node && (fillShapesBlend(node.blend) || (node.fill ?? 1) < 1 || !!node.psd?.effects?.length);
+      };
+      return (
+        <Show when={useful() && fill()}>
+          {(field) => <LegoSlider label="Fill" value={field().read()} vertical onChange={field().set} />}
+        </Show>
+      );
+    },
+
+    pages: [
+      {
+        id: 'photoshop',
+        title: 'Photoshop',
+        icon: 'layers',
+        offered: (layer) => !!badge(origins().get(layer.id)),
+        summary: (layer) => badge(origins().get(layer().id))?.title,
+        body: (layer) => {
+          const origin = () => origins().get(layer().id);
+          return (
+            <div class={styles.originPage}>
+              <Show when={contents[origin()?.content ?? 'none']}>{(text) => <p>{text()}</p>}</Show>
+              <Show when={notShown(origin()).length}>
+                <p>The canvas does not show these yet. A saved PSD keeps them:</p>
+                <ul>
+                  <For each={notShown(origin())}>{(name) => <li>{name}</li>}</For>
+                </ul>
+              </Show>
+            </div>
+          );
+        }
+      }
+    ]
+  };
+}
+
+type Origin = LegoServices['document']['state'] extends () => { nodes: readonly (infer Node)[] }
+  ? Node extends { psd?: infer Psd }
+    ? Psd
+    : never
+  : never;
+
+/** The badge of a layer that came from Photoshop as more than pixels, and what it stands for; nothing on others. */
+function badge(origin: Origin | undefined): { text: string; title: string } | undefined {
+  const missing = notShown(origin);
+  const kind = origin?.content && kinds[origin.content];
+  if (!kind && !missing.length) {
+    return undefined;
+  }
+
+  const name = origin?.label ?? kind?.title;
+  return {
+    text: kind?.text ?? 'fx',
+    title: [name, missing.length ? `${missing.length} not shown` : undefined].filter(Boolean).join(', ')
+  };
+}
+
+/** The settings of a layer that only a saved PSD has, by name. */
+function notShown(origin: Origin | undefined): string[] {
+  return [...(origin?.effects ?? []), ...(origin?.hidden ?? []).map((setting) => settings[setting])];
+}
+
+const kinds = {
+  text: { text: 'T', title: 'Text' },
+  'smart-object': { text: 'SO', title: 'Smart object' },
+  shape: { text: 'Sh', title: 'Shape' },
+  fill: { text: 'Fl', title: 'Fill layer' },
+  adjustment: { text: 'Adj', title: 'Adjustment' }
+} as const;
+
+const settings = {
+  'blend-if': 'Blend If',
+  knockout: 'Knockout',
+  channels: 'Channel restrictions',
+  artboard: 'Artboard',
+  'clipped-folder': 'Clipping of the folder',
+  'blend-mode': 'Its blend mode',
+  adjustment: 'This adjustment'
+} as const;
+
+const contents: Partial<Record<string, string>> = {
+  text: 'Text, as Photoshop last drew it. It stays editable in a saved PSD until you paint on it here.',
+  'smart-object': 'A smart object, as Photoshop last drew it. It stays one in a saved PSD until you paint on it here.',
+  shape: 'A vector shape, as Photoshop last drew it. It stays one in a saved PSD until you paint on it here.',
+  fill: 'A fill layer. It stays one in a saved PSD until you paint on it here.',
+  adjustment: 'Recolors the layers below. Paint on its mask to choose where; its settings are edited in Photoshop.'
+};

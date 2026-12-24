@@ -9,7 +9,7 @@ import type { ColorSample, PickedColor } from '@app-game/paint-core/colorSample'
 import type { DebugProbe } from '@app-game/paint-core/debugProtocol';
 import type { DocumentRect } from '@app-game/paint-core/layersInView';
 import type { LiveListing, LiveTileBytes } from '@app-game/paint-core/liveDrawing';
-import type { ObserverCommand, ObserverEvent, PaintConnectionEvent, PaintEvent, TelemetryEvent } from '@app-game/paint-core/protocol';
+import type { ObserverCommand, ObserverEvent, PaintConnectionEvent, PaintEvent, PsdOpened, TelemetryEvent } from '@app-game/paint-core/protocol';
 import { err, ok, type Result } from 'neverthrow';
 import { createEffect, untrack, type Accessor } from 'solid-js';
 import { brushError, engineError, type PaintError } from '../../shared/errors';
@@ -363,6 +363,8 @@ export type RestoredView = {
   camera: Camera;
   /** Document feature data by feature ID; read one with its feature's `read`, such as `symmetryFeature.read`. */
   features: Readonly<Record<string, unknown>>;
+  /** What a just opened Photoshop document lost on the way; see `PsdOpened`. */
+  psdOpened?: PsdOpened;
 };
 
 /** Extracts the success payload type of a protocol reply event. */

@@ -1,0 +1,1 @@
+export { PsdOpenedNotice } from './PsdOpenedNotice';

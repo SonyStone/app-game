@@ -68,3 +68,33 @@ it('samples all layers through their masks, as the display shows them', async ()
   doc.changeLayer({ type: 'update-mask', id: top, patch: { enabled: false } });
   expect((await sampleArea(context(doc), area, 'all')).get('0,0')).toEqual(plain);
 });
+
+it('samples all layers through an adjustment, which has no pixels of its own', async () => {
+  const doc = createDocument();
+  const pixels = new Uint8Array(TILE_BYTES).fill(255);
+  doc.commit([{ layerId: doc.activeId, key: '0,0', before: undefined, after: pixels }]);
+  const ramp = Uint8Array.from({ length: 1024 }, (_, index) => (index % 4 === 3 ? 255 : 255 - (index >> 2)));
+  const invert = {
+    id: 'invert',
+    name: 'Invert',
+    visible: true,
+    opacity: 1,
+    blend: 'normal' as const,
+    adjustment: { ramp },
+    tiles: new Map()
+  };
+  doc.replace([...doc.nodes, invert], doc.activeId, false);
+  const tiles = await sampleArea(
+    {
+      layers: doc.layers,
+      active: doc.activeLayer,
+      mask: undefined,
+      readTile: async (data) => data as Uint8Array,
+      readCoverage: coverageReader((data) => data as Uint8Array),
+      linearBlending: false
+    },
+    { left: 0, top: 0, width: 1, height: 1 },
+    'all'
+  );
+  expect([...tiles.get('0,0')!.subarray(0, 4)]).toEqual([0, 0, 0, 255]);
+});

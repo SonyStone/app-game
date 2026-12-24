@@ -855,7 +855,7 @@ export function LayersStripPart(props: {
                           when={thumb()}
                           fallback={
                             <span class={styles.thumbEmpty} aria-hidden="true">
-                              <SketchIcon name="paper" size={20} />
+                              <SketchIcon name={node().icon ?? 'paper'} size={20} />
                             </span>
                           }
                         >
@@ -1042,7 +1042,7 @@ export function LayersStripPart(props: {
                     }}
                   >
                     <Show when={node().type !== 'group'} fallback={<SketchIcon name="folder" size={16} />}>
-                      <Show when={node().thumb} fallback={<SketchIcon name="paper" size={16} />}>
+                      <Show when={node().thumb} fallback={<SketchIcon name={node().icon ?? 'paper'} size={16} />}>
                         {(src) => <img src={src()} alt="" draggable={false} />}
                       </Show>
                     </Show>

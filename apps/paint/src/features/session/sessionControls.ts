@@ -94,7 +94,7 @@ export function documentControls(engine: PaintEngine, features: ReturnType<typeo
   return {
     engine: sessionView(engine,
       'session', 'mode', 'switching', 'state', 'saveState', 'metrics', 'paging', 'subscribeTelemetry',
-      'maskView', 'debugTiles', 'storageLock', 'missingTiles', 'commandBusy'
+      'maskView', 'debugTiles', 'storageLock', 'missingTiles', 'restored', 'commandBusy'
     ),
     /** Mounts one canvas for the engine instance selected by the stage. */
     connectCanvas: engine.connect,

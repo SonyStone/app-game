@@ -1,6 +1,6 @@
 import { editedLayer, type DocumentEditContext } from '@app-game/paint-core/composition/documentEdit';
 import type { Layer } from '@app-game/paint-core/document';
-import { mergeTilePixels } from '@app-game/paint-core/layerMerge';
+import { mergeTilePixels, tileOrigin } from '@app-game/paint-core/layerMerge';
 import { composeStack, quantized } from '@app-game/paint-core/layerStack';
 import { isFlatStack, shownMask } from '@app-game/paint-core/layerTree';
 import { TILE_BYTES } from '@app-game/paint-core/tilePixels';
@@ -53,7 +53,7 @@ export function reachesLimit(mask: Uint8Array, area: FillArea, view: ViewArea): 
 /**
  * Unpacked tiles of the area: the active layer's (`layer`), or the visible layers composited bottom to top as
  * displayed (`all`), with clipped layers clipped to their base, in linear light when the document blends so. A stack
- * with folders that composite on their own, or with masks, is composited by `composeStack`, as the display does, and
+ * with folders that composite on their own, masks, adjustments or grain is composited by `composeStack`, as the display does, and
  * rounded to 8 bits once at the end. The active layer's pixels are its own, without its mask.
  */
 export async function sampleArea(
@@ -68,7 +68,11 @@ export async function sampleArea(
   };
   // The active layer's pixels need a layer: a folder has none of its own.
   const active = source === 'layer' ? editedLayer(context) : undefined;
-  const flat = isFlatStack(context.layers) && !context.layers.some((layer) => shownMask(layer));
+  const flat =
+    isFlatStack(context.layers) &&
+    !context.layers.some(
+      (layer) => shownMask(layer) || layer.adjustment || layer.alphaFills || layer.blend === 'dissolve'
+    );
 
   for (const key of areaTiles(area)) {
     if (active) {
@@ -88,7 +92,9 @@ export async function sampleArea(
           (layer) => read(layer, key),
           context.linearBlending,
           undefined,
-          (mask) => context.readCoverage(mask, key)
+          (mask) => context.readCoverage(mask, key),
+          undefined,
+          { origin: tileOrigin(key) }
         )
       );
       if (composite.some((value, index) => index % 4 === 3 && value > 0)) {
@@ -120,7 +126,8 @@ export async function sampleArea(
           layer.blend,
           layer.opacity,
           clipped ? { base: base!.pixels } : undefined,
-          context.linearBlending
+          context.linearBlending,
+          { fill: layer.fill }
         );
       }
     }

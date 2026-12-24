@@ -147,7 +147,7 @@ export function createEngineEvents(
           lifecycle.ready();
           break;
         case 'restored':
-          setRestored({ camera: event.camera, features: event.features ?? {} });
+          setRestored({ camera: event.camera, features: event.features ?? {}, psdOpened: event.psdOpened });
           setFeatures(event.features ?? {});
           break;
         case 'state':

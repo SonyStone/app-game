@@ -200,7 +200,7 @@ test('MCP server drives the live editor through the dev bridge', async ({ paint,
     });
     const templates = properties.filter(({ key }) => key.startsWith('layer[id].'));
     expect(templates).toMatchObject(
-      ['name', 'visible', 'opacity', 'blend', 'alphaLock', 'clipping'].map((name) => ({
+      ['name', 'visible', 'opacity', 'fill', 'blend', 'alphaLock', 'clipping'].map((name) => ({
         key: `layer[id].${name}`,
         scope: { kind: 'layerId' },
         writeOperator: 'layer.action'
@@ -303,7 +303,7 @@ test('MCP lists the introspected operators and round-trips live properties throu
     const list = (filter: NonNullable<Parameters<PaintDebugApi['listProperties']>[0]>) =>
       mcp.call<ReturnType<PaintDebugApi['listProperties']>>('paint_properties', filter);
     const layer = await list({ layerId });
-    expect(layer).toHaveLength(6);
+    expect(layer).toHaveLength(7);
     expect(layer).toEqual(expect.arrayContaining([expect.objectContaining({ key, path, value: 1, writeOperator: 'layer.action' })]));
     expect(await list({ layerId, keys: ['brush.size', key] })).toEqual([layer.find((entry) => entry.key === key)]);
 

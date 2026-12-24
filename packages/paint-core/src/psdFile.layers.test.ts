@@ -31,7 +31,8 @@ describe('Photoshop documents as drawings', () => {
       await writePsdFile(drawing.nodes, read, undefined, false, undefined, { source: drawing.psdSource })
     );
     const reopened = await readPsdFile(new Blob([saved]), view);
-    const facts = (nodes: ReturnType<typeof outline>) => (drawing.psdSource ? nodes : nodes.map((node) => ({ ...node, psd: undefined })));
+    const facts = (nodes: ReturnType<typeof outline>) =>
+      drawing.psdSource ? nodes : nodes.map((node) => ({ ...node, psd: undefined }));
     expect(facts(outline(reopened))).toEqual(facts(outline(drawing)));
     if (drawing.psdSource && !name.includes('16')) {
       // Translucent colors are stored premultiplied, which can move them by a level.
@@ -39,38 +40,51 @@ describe('Photoshop documents as drawings', () => {
     }
   });
 
-  it.each(['pass-through-groups.psd', 'groups.psd', 'masks.psd', 'adjustment-stack.psd', 'flat-rgb8.psd', 'layer-comps.psd'])(
-    '%s shows on the canvas as Photoshop shows it',
-    async (name) => {
-      const drawing = await open(name);
-      const { width, height } = drawing.psdSource!;
-      const expected = await rendered(samples[name]!);
-      const layers = shownLayers(drawing.nodes);
-      let beyond = 0;
-      for (let ty = 0; ty * 256 < height; ty++) {
-        for (let tx = 0; tx * 256 < width; tx++) {
-          const { read: pixels, readMask } = tileSources(`${tx},${ty}`, read);
-          const tile = quantized(await composeStack(layers, TILE_BYTES / 4, pixels, false, undefined, readMask));
-          for (let y = 0; y < Math.min(256, height - ty * 256); y++) {
-            for (let x = 0; x < Math.min(256, width - tx * 256); x++) {
-              const at = ((ty * 256 + y) * width + tx * 256 + x) * 4;
-              const alpha = expected[at + 3]!;
-              for (let channel = 0; channel < 4; channel++) {
-                const value = channel === 3 ? alpha : (expected[at + channel]! * alpha) / 255;
-                beyond += Number(Math.abs(tile[(y * 256 + x) * 4 + channel]! - value) > 3);
-              }
+  it.each([
+    'pass-through-groups.psd',
+    'groups.psd',
+    'masks.psd',
+    'adjustment-stack.psd',
+    'flat-rgb8.psd',
+    'layer-comps.psd'
+  ])('%s shows on the canvas as Photoshop shows it', async (name) => {
+    const drawing = await open(name);
+    const { width, height } = drawing.psdSource!;
+    const expected = await rendered(samples[name]!);
+    const layers = shownLayers(drawing.nodes);
+    let beyond = 0;
+    for (let ty = 0; ty * 256 < height; ty++) {
+      for (let tx = 0; tx * 256 < width; tx++) {
+        const { read: pixels, readMask } = tileSources(`${tx},${ty}`, read);
+        const tile = quantized(await composeStack(layers, TILE_BYTES / 4, pixels, false, undefined, readMask));
+        for (let y = 0; y < Math.min(256, height - ty * 256); y++) {
+          for (let x = 0; x < Math.min(256, width - tx * 256); x++) {
+            const at = ((ty * 256 + y) * width + tx * 256 + x) * 4;
+            const alpha = expected[at + 3]!;
+            for (let channel = 0; channel < 4; channel++) {
+              const value = channel === 3 ? alpha : (expected[at + channel]! * alpha) / 255;
+              beyond += Number(Math.abs(tile[(y * 256 + x) * 4 + channel]! - value) > 3);
             }
           }
         }
       }
-
-      expect(beyond / (width * height * 4)).toBeLessThan(0.01);
     }
-  );
+
+    expect(beyond / (width * height * 4)).toBeLessThan(0.01);
+  });
 
   it('keeps the Photoshop document inside a Paint file', async () => {
     const drawing = await open('type-with-layer-styles.psd');
-    const saved = snapshotDocument(drawing.nodes, drawing.activeId, defaultCamera(), {}, false, undefined, false, drawing.psdSource);
+    const saved = snapshotDocument(
+      drawing.nodes,
+      drawing.activeId,
+      defaultCamera(),
+      {},
+      false,
+      undefined,
+      false,
+      drawing.psdSource
+    );
     const reopened = await readPaintFile(await writePaintFile(saved, read));
     expect(saved.version).toBe(7);
     expect(reopened.psdSource).toEqual(drawing.psdSource);
@@ -137,7 +151,14 @@ async function rendered(bytes: Uint8Array): Promise<Uint8Array> {
   const { width, height } = opened.value.info;
   const result = opened.value.renderRegion(
     { left: 0, top: 0, width, height },
-    { linearBlending: false, approximate: true, textGamma: 1.45, vectorPaths: false, typeLayers: false, smartObjects: null }
+    {
+      linearBlending: false,
+      approximate: true,
+      textGamma: 1.45,
+      vectorPaths: false,
+      typeLayers: false,
+      smartObjects: null
+    }
   );
   if (!result.ok) {
     throw new Error(result.error.message);

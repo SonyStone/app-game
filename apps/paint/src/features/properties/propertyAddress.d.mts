@@ -12,7 +12,7 @@ export type PropertyAddress = ConcretePropertyAddress |
 
 /** Fields shared by live layer addresses and unbound layer templates. */
 export const layerPropertyFieldSchema: z.ZodEnum<{
-  name: 'name'; visible: 'visible'; opacity: 'opacity'; blend: 'blend'; alphaLock: 'alphaLock'; clipping: 'clipping';
+  name: 'name'; visible: 'visible'; opacity: 'opacity'; fill: 'fill'; blend: 'blend'; alphaLock: 'alphaLock'; clipping: 'clipping';
 }>;
 /** The concrete addresses accepted by the editor and the MCP server. */
 export const concretePropertyAddressSchema: z.ZodDiscriminatedUnion<[

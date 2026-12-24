@@ -24,6 +24,7 @@ it('describes the session properties and the keyed templates without owners, DOM
     'layer[id].name',
     'layer[id].visible',
     'layer[id].opacity',
+    'layer[id].fill',
     'layer[id].blend',
     'layer[id].alphaLock',
     'layer[id].clipping'

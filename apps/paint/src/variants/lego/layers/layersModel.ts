@@ -1,4 +1,6 @@
 import type { Accessor } from 'solid-js';
+import type { SketchIconName } from '../../../shared/ui/SketchIcon';
+import { blendModeCatalog } from '../../../features/layers';
 
 /**
  * What the layers strip (`LayersStripPart`), its properties popover and the Layers button show and edit: a stack of
@@ -153,6 +155,10 @@ export type LayerNode = {
   locks?: Readonly<Record<string, boolean | undefined>>;
   /** The layer's picture as an image URL; undefined while there is none, as before the engine has made one. */
   thumb: string | undefined;
+  /** Shown while there is no `thumb`, for a layer that has no picture of its own; a sheet of paper by default. */
+  icon?: SketchIconName;
+  /** The layer has no pixels to lock, as an adjustment. */
+  noPixels?: boolean;
   mask?: LayerMask;
   children?: readonly LayerNode[];
 };
@@ -173,6 +179,8 @@ export type LayerProperties = {
   visible: LayerField<boolean>;
   /** In percent, `0..100`, as `LayerNode.opacity`. */
   opacity: LayerField<number>;
+  /** Fill in percent, `0..100`; present when the model keeps it. */
+  fill?: LayerField<number>;
   blend: LayerField<string>;
   /** The lock on transparent pixels. */
   alphaLock: LayerField<boolean>;
@@ -188,17 +196,16 @@ export type BlendModeInfo = {
   label: string;
   short: string;
   group: string;
+  /** Offered first; a model that marks some modes so has the rest behind a button. */
+  common?: true;
   /** Offered to folders only, as Pass Through is. */
   groupOnly?: true;
 };
 
-/** The blend modes of the drawing's engine: Pass Through for folders, and the four raster layers take. */
+/** The blend modes of the drawing's engine: Pass Through for folders, and those raster layers take too. */
 export const layerBlendModes: readonly BlendModeInfo[] = [
-  { id: 'pass-through', label: 'Pass Through', short: 'PT', group: 'Normal', groupOnly: true },
-  { id: 'normal', label: 'Normal', short: 'N', group: 'Normal' },
-  { id: 'multiply', label: 'Multiply', short: 'M', group: 'Darken' },
-  { id: 'screen', label: 'Screen', short: 'Sc', group: 'Lighten' },
-  { id: 'overlay', label: 'Overlay', short: 'Ov', group: 'Contrast' }
+  { id: 'pass-through', label: 'Pass Through', short: 'PT', group: 'Normal', common: true, groupOnly: true },
+  ...blendModeCatalog
 ];
 
 /** Looks up display info for blend mode `id` among a model's `modes`; an ID they lack shows as itself. */

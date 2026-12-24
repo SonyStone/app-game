@@ -173,3 +173,13 @@
   background: var(--layers-surface, #fff);
   box-shadow: var(--layers-menu-shadow, 0 6px 20px #0002);
 }
+
+.blendMore {
+  min-height: 36px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--layers-muted, var(--muted));
+  font: inherit;
+  font-weight: 600;
+}

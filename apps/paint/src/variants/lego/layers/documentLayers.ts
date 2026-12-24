@@ -20,16 +20,17 @@ import {
  * are the registry's `layer[id].*` handles (`layerProperties.bind(path.layer(id).*)`), which encode each edit and drop
  * the empty ones.
  *
- * The engine keeps a tree of raster layers and folders. Raster layers have name, visibility, opacity, four blend
- * modes, alpha lock and clipping; folders have name, visibility, opacity and the same blend modes or Pass Through,
+ * The engine keeps a tree of raster layers and folders. Raster layers have name, visibility, opacity, Fill, all
+ * blend modes, alpha lock and clipping; folders have name, visibility, opacity and the same blend modes or Pass Through,
  * and can be the clipping base of the layers right above them, but cannot be clipped, locked or merged
  * (`groups.blendOnly`). So this model offers groups (enter a folder in the narrow strip, expand it in the wide tree,
  * add, group, ungroup, drag into and out of folders, drop a layer clipped onto a layer or folder), and multi-selection
  * for grouping and deleting several layers, each one engine action and one undo step. Raster layers and folders take
  * a mask each (`masks`): adding one, switching the paint target between a node's pixels and its mask, enabling,
  * linking, inverting, applying (rasters only) and deleting it are one engine action and one undo step each; Reveal and
- * Hide and the red overlay are view settings of the engine (`view`). It offers no adjustment layers, fill, Blend If,
- * colour tags, Reference, other locks, Paper, favourite blend modes or clearing, and no Solo: the engine has no action that shows one layer
+ * Hide and the red overlay are view settings of the engine (`view`). Adjustment layers of an opened
+ * Photoshop document have a mask, clipping and blending but no pixels. What a layer brought from Photoshop beyond that
+ * is `documentExtension`'s. It offers no Blend If, colour tags, Reference, other locks, Paper, favourite blend modes or clearing, and no Solo: the engine has no action that shows one layer
  * alone, so hiding the others would take one undo step each.
  *
  * `send` is the part's guarded command (`frame.command(layers.action)`), so previews never edit. Thumbnails are read
@@ -226,9 +227,9 @@ export function createDocumentLayers(options: {
       invert: (id) => withMask(id, (mask) => ({ type: 'update-mask', id, patch: { inverted: !mask.inverted } })),
       toggleLinked: (id) => withMask(id, (mask) => ({ type: 'update-mask', id, patch: { linked: !mask.linked } })),
       remove: (id) => withMask(id, () => ({ type: 'delete-mask', id })),
-      canApply: (id) => find(id)?.kind === 'raster' && !!find(id)!.mask,
+      canApply: (id) => hasPixels(find(id)) && !!find(id)!.mask,
       apply(id) {
-        if (find(id)?.kind === 'raster') {
+        if (hasPixels(find(id))) {
           withMask(id, () => ({ type: 'apply-mask', id }));
         }
       },
@@ -305,6 +306,11 @@ type DocumentNode = ReturnType<LegoServices['document']['state']>['nodes'][numbe
 type DocumentLayer = Extract<DocumentNode, { kind: 'raster' }>;
 type DocumentFolder = Extract<DocumentNode, { kind: 'group' }>;
 
+/** Whether `node` is a layer that holds pixels, rather than a folder or an adjustment. */
+function hasPixels(node: DocumentNode | undefined) {
+  return node?.kind === 'raster' && node.psd?.content !== 'adjustment';
+}
+
 /**
  * The engine's nodes, in canonical order, as the layers UI's tree: top first in every folder, a folder's children
  * under it. `thumb` gives a raster layer's thumbnail by its id and a mask's by the mask's id; folders have none of
@@ -371,7 +377,8 @@ function layerNode(layer: DocumentLayer, thumb: (id: string) => string | undefin
     opacity: Math.round(layer.opacity * 100),
     clipping: !!layer.clipping,
     locks: { alpha: !!layer.alphaLock },
-    thumb: thumb(layer.id),
+    thumb: layer.psd?.content === 'adjustment' ? undefined : thumb(layer.id),
+    ...(layer.psd?.content === 'adjustment' ? { icon: 'sliders' as const, noPixels: true } : {}),
     ...maskNode(layer, thumb)
   };
 }
@@ -416,6 +423,7 @@ function canMergeDown(nodes: readonly DocumentNode[], id: string, shows: (id: st
   return (
     node?.kind === 'raster' &&
     below?.kind === 'raster' &&
+    below.psd?.content !== 'adjustment' &&
     below.parentId === node.parentId &&
     shows(node.id) &&
     shows(below.id)

@@ -49,6 +49,7 @@
   },
   "devDependencies": {
     "@app-game/paint-gpu": "workspace:*",
+    "@app-game/psd": "workspace:*",
     "@playwright/test": "catalog:",
     "@testing-library/jest-dom": "catalog:",
     "@types/node": "catalog:",

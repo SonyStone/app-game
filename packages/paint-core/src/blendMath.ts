@@ -1,4 +1,10 @@
-import { dissolveIndex, dissolveNoise, dissolveStages, fillShapesBlend, type BlendMode } from '@app-game/paint-gpu/blendModes';
+import {
+  dissolveIndex,
+  dissolveNoise,
+  dissolveStages,
+  fillShapesBlend,
+  type BlendMode
+} from '@app-game/paint-gpu/blendModes';
 
 /**
  * Composites premultiplied `source`, its alpha scaled by `coverage`, 0–1, onto premultiplied `base`, in place, as
@@ -118,7 +124,10 @@ function settles(value: number, x: number, y: number, stage: readonly [number, n
 }
 
 /** One channel of source `s` over opaque backdrop `b`, 0–1, with the Fill of the modes that take it inside the blend. */
-const channelBlends: Record<Exclude<BlendMode, keyof typeof wholeColor>, (b: number, s: number, fill: number) => number> = {
+const channelBlends: Record<
+  Exclude<BlendMode, keyof typeof wholeColor>,
+  (b: number, s: number, fill: number) => number
+> = {
   normal: (_b, s) => s,
   dissolve: (_b, s) => s,
   multiply: (b, s) => b * s,

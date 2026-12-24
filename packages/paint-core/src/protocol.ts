@@ -1,3 +1,4 @@
+import type { PsdOpened } from './psdFile';
 import type { DocumentOperation, OperationCommand, OperationReply, OperationSettlement } from './operations/documentOperations';
 import type { RendererToolState } from '@app-game/abr-paint/gpu/toolState';
 import type { BrushResource, createBrushResources } from '@app-game/abr-paint/resources';
@@ -379,8 +380,11 @@ export type PaintEvent =
    * See `lockStorage`.
    */
   | { type: 'storage-lock'; state: 'busy' | 'lost' }
-  /** A document was imported; UI state derived from its camera and feature data resets to them. */
-  | { type: 'restored'; camera: Camera; features?: Record<string, unknown> }
+  /**
+   * A document was imported; UI state derived from its camera and feature data resets to them. `psdOpened` tells what a
+   * Photoshop document lost on the way.
+   */
+  | { type: 'restored'; camera: Camera; features?: Record<string, unknown>; psdOpened?: PsdOpened }
   /**
    * `code` classifies renderer failures, for example `validation` versus a `lost` device. `background` marks a failure
    * of autosave or storage cleanup rather than of a command, so a stroke or checkpoint in progress is unaffected.
@@ -421,3 +425,5 @@ export type { ProtocolInputStream, ProtocolOutputStream } from './protocol/strea
 export type { EditMilestone, MilestoneEvent, PaintConnectionEvent, ProtocolEvent, ProtocolReply } from './protocol/event';
 export type { PaintInputEnvelope, PaintOutputEnvelope } from './protocol/envelope';
 export { decodePaintInput, decodePaintOutput, encodePaintInput, encodePaintOutput, encodeRecordedPaintInput } from './protocol/envelope';
+
+export type { PsdOpened } from './psdFile';

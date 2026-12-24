@@ -5,6 +5,7 @@ import { FolderAccessNotice } from '../drawing-folder';
 import { FreshTabNotice } from '../fresh-tab';
 import { HiddenLayerNotice } from '../hidden-layer';
 import { OutsideSelectionNotice } from '../selection';
+import { PsdOpenedNotice } from '../psd';
 import { MissingTilesNotice, StorageLockNotice } from '../storage-lock';
 import type { PaintSession } from './createPaintSession';
 import { ErrorNotice } from './ErrorNotice';
@@ -12,7 +13,7 @@ import styles from './SessionNotices.module.css';
 
 /**
  * Notices every variant must show, because the drawing cannot be used or saved correctly without the user's answer:
- * drawing folder access, painting on a hidden layer, lost tiles, the pen hover lost in this tab, the drawing open in
+ * drawing folder access, painting on a hidden layer, lost tiles, what opening a Photoshop document changed, the pen hover lost in this tab, the drawing open in
  * another tab, and failures.
  * Place it over the canvas, inside the variant's UI layer.
  */
@@ -32,6 +33,13 @@ export function SessionNotices(props: {
   const { operators } = session.commands;
   /** The count of lost tiles the user last closed the notice at. */
   const [missingSeen, setMissingSeen] = createSignal(0);
+
+  /** The opened document whose notice the user closed. */
+  const [psdSeen, setPsdSeen] = createSignal<object>();
+  const psdOpened = () => {
+    const opened = engine.restored()?.psdOpened;
+    return opened !== psdSeen() ? opened : undefined;
+  };
 
   return (
     <>
@@ -64,6 +72,7 @@ export function SessionNotices(props: {
             <HiddenLayerNotice
               name={notice().name}
               folder={notice().folder}
+              adjustment={notice().adjustment}
               hiddenFolder={notice().hiddenFolder?.name}
               onShow={() => {
                 const id = notice().hiddenFolder?.id ?? notice().id;
@@ -85,6 +94,9 @@ export function SessionNotices(props: {
         </Show>
         <Show when={engine.missingTiles() !== missingSeen() && engine.missingTiles()}>
           {(count) => <MissingTilesNotice count={count()} onDismiss={() => setMissingSeen(count())} />}
+        </Show>
+        <Show when={psdOpened()}>
+          {(opened) => <PsdOpenedNotice opened={opened()} onDismiss={() => setPsdSeen(opened())} />}
         </Show>
         <Show when={freshTab.offered()}>
           <FreshTabNotice

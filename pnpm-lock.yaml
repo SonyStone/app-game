@@ -1157,6 +1157,9 @@ importers:
       '@app-game/paint-gpu':
         specifier: workspace:*
         version: link:../../packages/paint-gpu
+      '@app-game/psd':
+        specifier: workspace:*
+        version: link:../../packages/psd
       '@playwright/test':
         specifier: 'catalog:'
         version: 1.60.0

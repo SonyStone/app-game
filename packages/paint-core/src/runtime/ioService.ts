@@ -4,7 +4,7 @@ import type { PaintRenderer } from '../composition/contracts';
 import type { Layer } from '../document';
 import type { DocumentRect } from '../layersInView';
 import { readPaintFile, writePaintFile } from '../paintFile';
-import { isPsdFile, psdRecords, readPsdFile, writePsdFile } from '../psdFile';
+import { isPsdFile, psdRecords, readPsdFile, writePsdFile, type PsdOpened } from '../psdFile';
 import { emptySelection } from '../selectionMask';
 import { decodeDocument, type restoreDocument } from '../storage';
 import type { Command } from './context';
@@ -243,7 +243,11 @@ function requireFolder(runtime: Pick<RuntimeState, 'save'>) {
 }
 
 /** Installs a fully staged drawing and publishes its commit before preparing renderer-derived data. */
-async function replaceDrawing(runtime: ReplaceRuntime, next: ReturnType<typeof restoreDocument>, op: EditTransaction) {
+async function replaceDrawing(
+  runtime: ReplaceRuntime,
+  next: ReturnType<typeof restoreDocument> & { psdOpened?: PsdOpened },
+  op: EditTransaction
+) {
   const { document, emit, frame, post, transactions, view } = runtime;
   await transactions.interrupt('replace-drawing');
   changeSelection(runtime, emptySelection);
@@ -255,7 +259,7 @@ async function replaceDrawing(runtime: ReplaceRuntime, next: ReturnType<typeof r
   publishCommit(runtime);
   frame.renderer?.reset();
   await frame.renderer?.prepareOverview(document.layers);
-  post({ type: 'restored', camera: view.camera, features: reportedFeatures(runtime) });
+  post({ type: 'restored', camera: view.camera, features: reportedFeatures(runtime), psdOpened: next.psdOpened });
 }
 
 /** Renders a document rectangle at 100% into its own target and encodes it as a PNG. */

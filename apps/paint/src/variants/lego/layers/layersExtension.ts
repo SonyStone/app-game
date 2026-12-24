@@ -78,6 +78,8 @@ export type LayerPropertiesPage = {
   /** The row's label and the page's title; the row's accessible name is `Open <title>`. */
   title: string;
   icon: SketchIconName;
+  /** Whether the page is offered for a layer; for every one by default. */
+  offered?: (layer: LayerNode) => boolean;
   /** The row's trailing state, such as `Off` or a colour dot, for the layer the popover follows. */
   summary: (layer: Accessor<LayerNode>) => JSX.Element;
   /** The page below its header, for the layer the popover follows. */

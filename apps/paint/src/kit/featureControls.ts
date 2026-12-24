@@ -12,6 +12,7 @@ export {
   type GradientSettings
 } from '../features/gradient';
 export {
+  blendModeCatalog,
   BlendModePicker,
   HistorySourceControl,
   LayerList,

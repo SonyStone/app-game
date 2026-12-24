@@ -125,7 +125,7 @@ describe('LayersStripPart', () => {
     expect(popover.querySelector('[role="slider"][aria-label="Fill"]')).toBeNull();
 
     const options = [...popover.querySelectorAll<HTMLButtonElement>('[role="option"]')];
-    expect(options).toHaveLength(4);
+    expect(options).toHaveLength(8);
     expect(options.map((button) => button.textContent)).not.toContainEqual(expect.stringContaining('Pass Through'));
     options.find((btn) => btn.textContent?.includes('Overlay'))!.click();
     flush();

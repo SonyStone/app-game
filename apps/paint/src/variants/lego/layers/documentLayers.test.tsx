@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
+import { blendModes } from '@app-game/paint-core/blendModes';
 import type { LayerAction } from '@app-game/paint-core/document';
 import { render } from '@solidjs/web';
 import { createMemo, createRoot, createSignal, flush } from 'solid-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MaskView } from '../../../features/engine';
+import { blendModeCatalog } from '../../../features/layers';
 import { createLayerProperties } from '../../../features/properties';
 import { fourLayers, seededDocument } from '../../../shared/seededLayers';
 import { LegoServicesContext } from '../LegoServices';
@@ -68,13 +70,8 @@ describe('createDocumentLayers', () => {
   it('offers only what the engine keeps', () => {
     const { model } = owned(() => seeded());
 
-    expect(model.capabilities.blendModes.map((mode) => mode.id)).toEqual([
-      'pass-through',
-      'normal',
-      'multiply',
-      'screen',
-      'overlay'
-    ]);
+    expect(model.capabilities.blendModes.map((mode) => mode.id)).toEqual(['pass-through', ...blendModeCatalog.map(({ id }) => id)]);
+    expect(blendModeCatalog.map(({ id }) => id).toSorted()).toEqual([...blendModes].toSorted());
     expect(model.capabilities).toMatchObject({
       locks: ['alpha'],
       clipping: true,
@@ -125,7 +122,7 @@ describe('createDocumentLayers', () => {
     ink.name.set('Lines');
     ink.name.set('   ');
     // Modes the engine has no blend for, and Pass Through on a raster layer, change nothing.
-    ink.blend.set('color-dodge');
+    ink.blend.set('glow');
     ink.blend.set('pass-through');
     expect(action).not.toHaveBeenCalled();
     expect([ink.visible.read(), ink.opacity.read(), ink.blend.read(), ink.name.read()]).toEqual([
@@ -305,12 +302,18 @@ describe('layers:strip over the drawing', () => {
     popover.querySelector<HTMLButtonElement>('[aria-label="Open blend modes"]')!.click();
     flush();
     const options = [...popover.querySelectorAll<HTMLButtonElement>('[role="option"]')];
-    expect(options.map((option) => option.textContent)).toEqual(['NormalN', 'MultiplyM', 'ScreenSc', 'OverlayOv']);
+    // The common modes first; the rest wait behind a button.
+    const common = ['NormalN', 'MultiplyM', 'ScreenSc', 'Color DodgeCD', 'Linear Dodge (Add)Add', 'OverlayOv', 'Soft LightSL', 'ColorCo'];
+    expect(options.map((option) => option.textContent)).toEqual(common);
     expect(popover.querySelector('[role="slider"][aria-label="Fill"]')).toBeNull();
     expect(popover.querySelector('[aria-label^="Favorite"]')).toBeNull();
     options[2]!.click();
     flush();
     expect(layers.action).toHaveBeenLastCalledWith({ type: 'update', id: ids.ink, patch: { blend: 'screen' } });
+
+    [...popover.querySelectorAll('button')].find((button) => button.textContent === 'All modes')!.click();
+    flush();
+    expect(popover.querySelectorAll('[role="option"]')).toHaveLength(blendModes.length);
   });
 
   it('commits a rename once, on Enter', () => {
@@ -485,7 +488,7 @@ describe('folders on the drawing', () => {
     group.alphaLock.set(true);
     group.blend.set('pass-through');
     group.opacity.set(100);
-    group.blend.set('color-dodge');
+    group.blend.set('glow');
     expect(layers.action).not.toHaveBeenCalled();
     // Commands come from separate events, each after the state of the one before.
     for (const command of [
@@ -864,13 +867,7 @@ describe('blending folders on the drawing', () => {
     popover.querySelector<HTMLButtonElement>('[aria-label="Open blend modes"]')!.click();
     flush();
     const options = [...popover.querySelectorAll<HTMLButtonElement>('[role="option"]')];
-    expect(options.map((option) => option.textContent)).toEqual([
-      'Pass ThroughPT',
-      'NormalN',
-      'MultiplyM',
-      'ScreenSc',
-      'OverlayOv'
-    ]);
+    expect(options.slice(0, 3).map((option) => option.textContent)).toEqual(['Pass ThroughPT', 'NormalN', 'MultiplyM']);
     expect(options[0]!.getAttribute('aria-selected')).toBe('true');
     options[2]!.click();
     flush();

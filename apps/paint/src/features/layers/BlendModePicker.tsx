@@ -3,12 +3,13 @@ import type { BlendMode } from '@app-game/paint-core/document';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createEffect, createSignal, For, Show } from 'solid-js';
 import { SettingsRow, SettingsRows } from '../../shared/ui/SettingsList';
+import { blendModeCatalog } from './blendModeCatalog';
 import { blendPreview } from './blendPreview';
 import styles from './LayerControls.module.css';
 
 /**
  * The layer blend mode as a dropdown, as in Photoshop's Layers panel: the button shows the current mode and opens a
- * list of the modes, each with what it does to two overlapping circles, rendered with the same composite as the
+ * list of the common modes, and of all of them on demand, each with what it does to two overlapping circles, rendered with the same composite as the
  * canvas, so that a mode can be chosen by its look rather than its name. The list is a plain Settings list
  * (`SettingsRows`): one row per mode with its circles on the row's tile, the current mode on a pill with its tile
  * ringed in the pill's ink; a host colors it through the list's `--settings-list-*` properties on `blendList`. It
@@ -27,7 +28,11 @@ export function BlendModePicker(props: {
   const [open, setOpen] = createSignal(false);
   let menu!: HTMLDivElement;
   let trigger!: HTMLButtonElement;
-  const current = () => modes.find((mode) => mode.id === props.mode) ?? modes[0];
+  /** Whether the menu lists every mode rather than the common ones and the current one. */
+  const [everything, setEverything] = createSignal(false);
+  const current = () => blendModeCatalog.find((mode) => mode.id === props.mode) ?? blendModeCatalog[0]!;
+  const offered = () =>
+    everything() ? blendModeCatalog : blendModeCatalog.filter((mode) => mode.common || mode.id === props.mode);
   const choose = (mode: BlendMode) => {
     setOpen(false);
     trigger.focus();
@@ -53,20 +58,24 @@ export function BlendModePicker(props: {
     { capture: true, passive: true }
   );
 
-  createEffect(open, (isOpen) => {
-    if (!isOpen) {
-      return;
-    }
+  // Listing every mode makes the menu taller, so it is placed again.
+  createEffect(
+    () => ({ isOpen: open(), everything: everything() }),
+    ({ isOpen }) => {
+      if (!isOpen) {
+        return;
+      }
 
-    menu.showPopover();
-    const anchor = trigger.getBoundingClientRect();
-    const { width, height } = menu.getBoundingClientRect();
-    menu.style.left = `${Math.max(8, Math.min(anchor.left, window.innerWidth - width - 8))}px`;
-    menu.style.top = `${
-      anchor.bottom + height + 4 <= window.innerHeight - 8 ? anchor.bottom + 4 : Math.max(8, anchor.top - height - 4)
-    }px`;
-    menu.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
-  });
+      menu.showPopover();
+      const anchor = trigger.getBoundingClientRect();
+      const { width, height } = menu.getBoundingClientRect();
+      menu.style.left = `${Math.max(8, Math.min(anchor.left, window.innerWidth - width - 8))}px`;
+      menu.style.top = `${
+        anchor.bottom + height + 4 <= window.innerHeight - 8 ? anchor.bottom + 4 : Math.max(8, anchor.top - height - 4)
+      }px`;
+      menu.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+    }
+  );
 
   return (
     <div class={props.classes?.blendPicker ?? styles.blendPicker}>
@@ -77,7 +86,10 @@ export function BlendModePicker(props: {
         aria-haspopup="listbox"
         aria-expanded={open() ? 'true' : 'false'}
         title={current().description}
-        onClick={() => setOpen(!open())}
+        onClick={() => {
+          setEverything(false);
+          setOpen(!open());
+        }}
       >
         <Preview mode={current().id} linear={props.linear} />
         <Show when={!props.compact}>
@@ -107,12 +119,12 @@ export function BlendModePicker(props: {
           }}
         >
           <SettingsRows role="listbox" label="Layer blend modes">
-            <For each={modes}>
+            <For each={offered()}>
               {(mode) => (
                 <SettingsRow
                   id={mode.id}
                   role="option"
-                  label={mode.name}
+                  label={mode.label}
                   title={mode.description}
                   selected={props.mode === mode.id}
                   tile={<Preview mode={mode.id} linear={props.linear} />}
@@ -121,6 +133,11 @@ export function BlendModePicker(props: {
               )}
             </For>
           </SettingsRows>
+          <Show when={!everything()}>
+            <button type="button" class={styles.blendMore} onClick={() => setEverything(true)}>
+              All {blendModeCatalog.length} modes
+            </button>
+          </Show>
         </div>
       </Show>
     </div>
@@ -146,39 +163,7 @@ function Preview(props: { mode: BlendMode; linear: boolean }) {
   return <canvas ref={canvas} width={TILE_SIZE} height={TILE_SIZE} aria-hidden="true" />;
 }
 
-/** Modes in menu order, with a short label for the button, a one-line summary and a tooltip sentence. */
 /** The name the picker's button shows for `mode`. */
 export function blendModeLabel(mode: BlendMode) {
-  return (modes.find((candidate) => candidate.id === mode) ?? modes[0]!).label;
+  return blendModeCatalog.find((candidate) => candidate.id === mode)?.label ?? mode;
 }
-
-const modes = [
-  {
-    id: 'normal',
-    label: 'Normal',
-    name: 'Normal',
-    summary: 'Classic blend of encoded colors',
-    description: 'Normal: the classic blend of encoded colors'
-  },
-  {
-    id: 'multiply',
-    label: 'Multiply',
-    name: 'Multiply',
-    summary: 'Darkens, like layered ink',
-    description: 'Multiply: darkens, like layered transparent ink'
-  },
-  {
-    id: 'screen',
-    label: 'Screen',
-    name: 'Screen',
-    summary: 'Lightens, like projected light',
-    description: 'Screen: lightens, like projected light'
-  },
-  {
-    id: 'overlay',
-    label: 'Overlay',
-    name: 'Overlay',
-    summary: 'Raises contrast',
-    description: 'Overlay: raises contrast, darkening darks and lightening lights'
-  }
-] as const satisfies readonly { id: BlendMode; label: string; name: string; summary: string; description: string }[];

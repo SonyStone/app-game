@@ -1,7 +1,7 @@
 import type { BlendMode, LayerAction, RasterInfo } from '@app-game/paint-core/document';
 import { flatLayerMove, siblingBelow, type TreeNode } from '@app-game/paint-core/layerTree';
+import { blendModeCatalog, pressHandlers, SketchIcon } from '@app-game/paint/kit';
 import { createSignal, For, Show, untrack } from 'solid-js';
-import { SketchIcon, pressHandlers } from '@app-game/paint/kit';
 import css from './cluster.module.css';
 import { PillScrubber, SwitchRow, TapButton } from './controls';
 import styles from './LayersCard.module.css';
@@ -425,20 +425,17 @@ const actionsWidth = 3 * 62;
 
 const blendModes: readonly BlendMode[] = ['normal', 'multiply', 'screen', 'overlay'];
 
-const blendLabels: Record<BlendMode, string> = {
-  normal: 'Normal',
-  multiply: 'Multiply',
-  screen: 'Screen',
-  overlay: 'Overlay'
-};
+const blendLabels = Object.fromEntries(blendModeCatalog.map(({ id, label }) => [id, label])) as Record<
+  BlendMode,
+  string
+>;
 
 /** Blend modes as Procreate abbreviates them on its layer cards. */
-const blendLetters: Record<BlendMode, string> = {
-  normal: 'N',
-  multiply: 'M',
+const blendLetters = {
+  ...Object.fromEntries(blendModeCatalog.map(({ id, short }) => [id, short])),
   screen: 'S',
   overlay: 'O'
-};
+} as Record<BlendMode, string>;
 
 /** A layer's opacity as a setting, for the blend sheet's scrubber. */
 const layerOpacity = percentSetting('Opacity');

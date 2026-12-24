@@ -38,7 +38,11 @@ it('lists the modes as Settings rows, the current one selected, and chooses one 
     ['Normal', 'false'],
     ['Multiply', 'true'],
     ['Screen', 'false'],
-    ['Overlay', 'false']
+    ['Color Dodge', 'false'],
+    ['Linear Dodge (Add)', 'false'],
+    ['Overlay', 'false'],
+    ['Soft Light', 'false'],
+    ['Color', 'false']
   ]);
   // Each mode's circles fill its row's tile; what the mode does is its tooltip.
   expect(options.every((option) => option.querySelector('[data-picture] > canvas'))).toBe(true);
@@ -50,12 +54,13 @@ it('lists the modes as Settings rows, the current one selected, and chooses one 
   press('ArrowDown');
   expect(document.activeElement).toBe(options[2]);
   press('End');
-  expect(document.activeElement).toBe(options[3]);
+  expect(document.activeElement).toBe(options.at(-1));
 
-  options[3]!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, isPrimary: true, pointerType: 'pen' }));
+  const overlay = options.find((option) => option.textContent === 'Overlay')!;
+  overlay.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, isPrimary: true, pointerType: 'pen' }));
   flush();
-  expect(options[3]!.hasAttribute('data-pressed')).toBe(true);
-  options[3]!.click();
+  expect(overlay.hasAttribute('data-pressed')).toBe(true);
+  overlay.click();
   flush();
   expect(change).toHaveBeenCalledWith('overlay');
   expect(host.querySelector('[role="listbox"]')).toBeNull();
@@ -67,4 +72,19 @@ it('lists the modes as Settings rows, the current one selected, and chooses one 
   host.querySelector<HTMLButtonElement>('[role="option"][aria-selected="true"]')!.click();
   flush();
   expect(change).toHaveBeenCalledOnce();
+});
+
+it('lists every mode on demand, and the current one even when it is not common', () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  dispose = render(() => <BlendModePicker mode="linear-burn" linear={false} onChange={() => undefined} />, host);
+  flush();
+  host.querySelector<HTMLButtonElement>('[aria-label="Layer blend mode"]')!.click();
+  flush();
+  const names = () => [...host.querySelectorAll('[role="option"]')].map((option) => option.textContent);
+  expect(names()).toContain('Linear Burn');
+  expect(names()).not.toContain('Hue');
+  [...host.querySelectorAll('button')].find((button) => button.textContent?.startsWith('All'))!.click();
+  flush();
+  expect(names()).toHaveLength(27);
 });
