@@ -1,11 +1,9 @@
-import type { ViewSize } from '@app-game/paint-core/camera';
 import { Match, Show, Switch } from 'solid-js';
-import { FloatingBar, floatingBarPrimary } from '../../shared/ui/FloatingBar';
+import { floatingBarPrimary, NoticeBar } from '../../shared/ui/FloatingBar';
 import { SketchIcon } from '../../shared/ui/SketchIcon';
-import styles from './HiddenLayerNotice.module.css';
 
 /**
- * A notice at the top of the canvas that the active layer cannot be painted on, with a button to show what hides it,
+ * A notice over the canvas that the active layer cannot be painted on, with a button to show what hides it,
  * and one to close the notice: the layer is hidden, or `hiddenFolder` is, or the active node is a `folder`, which
  * offers no button to show.
  */
@@ -16,15 +14,11 @@ export function HiddenLayerNotice(props: {
   folder?: boolean;
   /** The name of the hidden folder the layer is in. */
   hiddenFolder?: string;
-  size: ViewSize;
   onShow: () => void;
   onDismiss: () => void;
 }) {
   return (
-    <FloatingBar
-      placement={{ left: props.size.width / 2, top: noticeTop }}
-      label={props.folder ? 'Folder selected' : 'Hidden layer'}
-    >
+    <NoticeBar label={props.folder ? 'Folder selected' : 'Hidden layer'}>
       <span>
         <SketchIcon name={props.folder ? 'layers' : 'hidden'} size={18} />
       </span>
@@ -41,16 +35,13 @@ export function HiddenLayerNotice(props: {
         </Match>
       </Switch>
       <Show when={!props.folder}>
-        <button class={`${floatingBarPrimary} ${styles.text}`} onClick={() => props.onShow()}>
+        <button class={floatingBarPrimary} onClick={() => props.onShow()}>
           {props.hiddenFolder ? 'Show folder' : 'Show layer'}
         </button>
       </Show>
       <button aria-label="Close" onClick={() => props.onDismiss()}>
         <SketchIcon name="close" size={20} />
       </button>
-    </FloatingBar>
+    </NoticeBar>
   );
 }
-
-/** Distance of the notice from the top of the canvas, below the top toolbar. */
-const noticeTop = 72;

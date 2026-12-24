@@ -41,7 +41,9 @@ export function DeveloperDialog(props: {
 
   return (
     <dialog
-      ref={dialog}
+      ref={(element) => {
+        dialog = element;
+      }}
       class={styles.developer}
       aria-labelledby="paint-developer-title"
       onClose={() => props.close()}
@@ -123,6 +125,13 @@ export function DeveloperDialog(props: {
               : 'Draws in a background thread so the page stays responsive. Turn off only to debug; switching resets undo.'
           }
           status
+        />
+        <Switch
+          id="paint-developer-pointer"
+          checked={props.settings.pointerDebug()}
+          onChange={props.settings.setPointerDebug}
+          label="Pointer and hover"
+          description="Blue ring for hover, orange centre for contact, including over buttons."
         />
         <Switch
           id="paint-developer-wireframe"

@@ -46,6 +46,8 @@ export function Flyout(props: {
 
     if (!isOpen()) {
       menu.showPopover();
+      // A pen can land on an item before the browser delivers the queued toggle event.
+      place();
     }
   };
   const close = () => {
@@ -129,7 +131,7 @@ export function Flyout(props: {
         popovertarget={id}
         disabled={props.disabled}
         onPointerDown={(event) => {
-          if (event.pointerType === 'mouse' && event.button !== 0) {
+          if (event.button !== 0) {
             return;
           }
 
@@ -218,6 +220,7 @@ export function FlyoutItem(props: {
 }) {
   return (
     <button
+      data-pen-button
       class={styles.item}
       role={props.checked === undefined ? 'menuitem' : 'menuitemradio'}
       aria-checked={props.checked === undefined ? undefined : props.checked ? 'true' : 'false'}

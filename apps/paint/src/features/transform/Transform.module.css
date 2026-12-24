@@ -68,24 +68,28 @@
 }
 
 .numbers {
+  composes: surface from '../../shared/ui/FloatingSurface.module.css';
+  --scrub-width: 74px;
+  max-width: calc(var(--bar-available-width, 100%) - 16px);
   position: absolute;
   transform: translateX(-50%);
   display: flex;
   gap: 6px;
   padding: 6px 8px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: #f8f8f8f5;
-  box-shadow: 0 2px 10px rgb(0 0 0 / 8%);
   pointer-events: auto;
 }
 
 .field {
   display: flex;
   align-items: center;
+  min-width: 0;
   gap: 3px;
   font-size: 11px;
-  color: var(--muted);
+  color: var(--ink);
+
+  > * {
+    min-width: 0;
+  }
 }
 
 .pivot {

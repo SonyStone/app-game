@@ -1,10 +1,11 @@
 import type { ViewSize } from '@app-game/paint-core/camera';
-import { FloatingBar, floatingBarPrimary } from '../../shared/ui/FloatingBar';
+import { Show } from 'solid-js';
+import { floatingBarPrimary, NoticeBar } from '../../shared/ui/FloatingBar';
 import { SketchIcon } from '../../shared/ui/SketchIcon';
 import styles from './FreshTab.module.css';
 
 /**
- * A small pill at the top of the canvas once Chrome stops seeing the pen above the screen: a picture of the pen over
+ * A small pill once Chrome stops seeing the pen above the screen: a picture of the pen over
  * the screen, crossed out, and one button that fixes it by continuing in a new tab, with a close button. Testers did
  * not read a sentence, so the words are two; the full story is the button's tooltip. `blocked` says Chrome refused
  * to open the tab by itself, so a tap is needed. It lies on the free hand's side, a quarter of the view in from that
@@ -12,20 +13,19 @@ import styles from './FreshTab.module.css';
  * `createFreshTab`.
  */
 export function FreshTabNotice(props: {
-  size: ViewSize;
+  /** Supply the viewport for standalone placement. Omit inside the session notice stack. */
+  size?: ViewSize;
   /** The hand holding the pen, as palm rejection knows it; the notice goes to the other side. */
   hand: 'left' | 'right';
   blocked: boolean;
   onMove: () => void;
   onDismiss: () => void;
 }) {
-  const left = () => props.size.width * (props.hand === 'left' ? 0.75 : 0.25);
-
-  return (
-    <FloatingBar placement={{ left: left(), top: noticeTop }} label="Pen hover lost">
+  const notice = (
+    <NoticeBar label="Pen hover lost" side={props.hand === 'left' ? 'right' : 'left'}>
       <PenHoverLostIcon />
       <button
-        class={`${floatingBarPrimary} ${styles.text}`}
+        class={floatingBarPrimary}
         title={
           props.blocked
             ? 'Chrome did not open the new tab by itself: tap to continue in a new tab.'
@@ -38,7 +38,17 @@ export function FreshTabNotice(props: {
       <button aria-label="Close" onClick={() => props.onDismiss()}>
         <SketchIcon name="close" size={20} />
       </button>
-    </FloatingBar>
+    </NoticeBar>
+  );
+
+  return (
+    <Show when={props.size} fallback={notice}>
+      {(size) => (
+        <div class={styles.standalone} style={{ width: `${size().width}px` }}>
+          {notice}
+        </div>
+      )}
+    </Show>
   );
 }
 
@@ -60,6 +70,3 @@ function PenHoverLostIcon() {
     </svg>
   );
 }
-
-/** Distance of the notice from the top of the canvas, below the view controls. */
-const noticeTop = 66;

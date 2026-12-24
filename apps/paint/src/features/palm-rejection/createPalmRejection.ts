@@ -182,6 +182,8 @@ export function createPalmRejection(options: {
     (event) => {
       if (
         lifted &&
+        // Only older browsers lack the pointer type and need the position-only fallback.
+        (!('pointerType' in event) || !event.pointerType || event.pointerType === 'touch') &&
         performance.now() - lifted.time < clickWindowMs &&
         Math.hypot(event.clientX - lifted.x, event.clientY - lifted.y) < clickSlop
       ) {

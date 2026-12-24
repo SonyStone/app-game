@@ -66,6 +66,19 @@ it('ignores a touch on the pen hand side while the pen is near, until it lifts',
   expect(seen).toEqual(['pen pointermove']);
 });
 
+it('keeps a pen click near a rejected palm lift while suppressing the touch click', () => {
+  create();
+  pointer('pointermove', 'pen', 500);
+  pointer('pointerdown', 'touch', 300, 1);
+  pointer('pointerup', 'touch', 300, 1);
+  pointer('pointerdown', 'pen', 302, 2);
+  pointer('pointerup', 'pen', 302, 2);
+  pointer('click', 'pen', 302, 2);
+  pointer('click', 'touch', 300, 1);
+
+  expect(seen).toEqual(['pen pointermove', 'pen pointerdown', 'pen pointerup', 'pen click']);
+});
+
 it('passes touches on the free hand side, within the tolerance, and after the pen lingers out', () => {
   create();
   pointer('pointermove', 'pen', 500);

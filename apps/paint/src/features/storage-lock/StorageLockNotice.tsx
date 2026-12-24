@@ -1,5 +1,4 @@
-import type { ViewSize } from '@app-game/paint-core/camera';
-import { FloatingBar } from '../../shared/ui/FloatingBar';
+import { floatingBarPrimary, NoticeBar } from '../../shared/ui/FloatingBar';
 import { SketchIcon } from '../../shared/ui/SketchIcon';
 import styles from './StorageLockNotice.module.css';
 
@@ -12,13 +11,15 @@ import styles from './StorageLockNotice.module.css';
 export function StorageLockNotice(props: { state: 'busy' | 'lost' | 'moved'; onTakeOver: () => void }) {
   return (
     <div class={styles.cover}>
-      <div class={styles.card} role="alertdialog" aria-labelledby="storage-lock-title">
-        <strong id="storage-lock-title">{texts[props.state].title}</strong>
-        <p>{texts[props.state].text}</p>
-        <button class={styles.primary} onClick={() => props.onTakeOver()}>
+      <NoticeBar role="alertdialog" label={texts[props.state].title}>
+        <div class={styles.message}>
+          <strong>{texts[props.state].title}</strong>
+          <p>{texts[props.state].text}</p>
+        </div>
+        <button class={floatingBarPrimary} onClick={() => props.onTakeOver()}>
           Draw here
         </button>
-      </div>
+      </NoticeBar>
     </div>
   );
 }
@@ -40,12 +41,12 @@ const texts = {
 };
 
 /**
- * A notice at the top of the canvas that `count` tiles of the drawing could not be read from storage and show as
+ * A notice over the canvas that `count` tiles of the drawing could not be read from storage and show as
  * empty, with a button to close it.
  */
-export function MissingTilesNotice(props: { count: number; size: ViewSize; onDismiss: () => void }) {
+export function MissingTilesNotice(props: { count: number; onDismiss: () => void }) {
   return (
-    <FloatingBar placement={{ left: props.size.width / 2, top: noticeTop }} label="Missing tiles">
+    <NoticeBar label="Missing tiles">
       <span role="status">
         {props.count === 1 ? 'A piece' : `${props.count} pieces`} of this drawing could not be read and{' '}
         {props.count === 1 ? 'shows' : 'show'} as empty. This happens when a drawing is open in two tabs.
@@ -53,9 +54,6 @@ export function MissingTilesNotice(props: { count: number; size: ViewSize; onDis
       <button aria-label="Close" onClick={() => props.onDismiss()}>
         <SketchIcon name="close" size={20} />
       </button>
-    </FloatingBar>
+    </NoticeBar>
   );
 }
-
-/** Distance of the notice from the top of the canvas, below the view controls and the selection hint. */
-const noticeTop = 118;

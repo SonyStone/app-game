@@ -8,7 +8,7 @@ import type { Point, ViewSize } from '@app-game/paint-core/camera';
  */
 export function placeBeside(
   points: readonly Point[],
-  size: ViewSize,
+  size: ViewSize & { left?: number },
   bar: { width: number; height: number },
   gap = 16
 ): { left: number; top: number } {
@@ -24,7 +24,11 @@ export function placeBeside(
         : Math.max(8, size.height - bar.height - bottomControls);
   const center = (Math.min(...xs) + Math.max(...xs)) / 2;
   const half = Math.min(bar.width / 2, size.width / 2);
-  return { left: Math.max(half, Math.min(size.width - half, center)), top: Math.min(top, size.height - bar.height) };
+  const left = size.left ?? 0;
+  return {
+    left: Math.max(left + half, Math.min(left + size.width - half, center)),
+    top: Math.max(0, Math.min(top, size.height - bar.height))
+  };
 }
 
 /** Height kept clear at the top of the view for the zoom and view controls. */

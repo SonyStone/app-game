@@ -15,6 +15,7 @@ import { jsonSetting, settingsKeys, settingsStore, textSetting } from '../../sha
  */
 export function createDeveloperSettings() {
   const [faceMode, setFaceMode] = createSignal<FaceMode>(settingsStore.read(faceModeSetting));
+  const [pointerDebug, setPointerDebug] = createSignal(false);
   const [debug, setDebug] = createSignal(false);
   const [liveTail, setLiveTail] = createSignal(true);
   const [adaptiveQuality, setAdaptiveQuality] = createSignal(true);
@@ -40,6 +41,9 @@ export function createDeveloperSettings() {
       setFaceMode(value);
       settingsStore.write(faceModeSetting, value);
     },
+    /** Show contact and hover locations over both the board and its controls until reload. */
+    pointerDebug,
+    setPointerDebug,
     /** Canvas wireframe with tile, page and cache statistics, and the palm rejection zone with ignored touches. */
     debug,
     setDebug,

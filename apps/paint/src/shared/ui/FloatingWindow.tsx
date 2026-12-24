@@ -6,7 +6,7 @@ import { SketchIcon } from './SketchIcon';
 import { clamp } from '../numbers';
 
 /**
- * A window floating over the editor in its own look, neutral grey: a title bar and a close button over the content.
+ * A window floating over the editor in its current theme, with a title bar and a close button over the content.
  * Dragging the title bar with the pen, the mouse or a finger moves the window; it stays where the title bar can be
  * reached again, however the page resizes. The window keeps no position of its own: `onMove` receives each new one,
  * and `done` once the drag ends, for remembering it.
@@ -73,7 +73,7 @@ export function FloatingWindow(props: {
     >
       <header class={styles.title} {...titleHandlers}>
         <h2>{props.title}</h2>
-        <button aria-label={`Close ${props.title}`} title="Close" onClick={() => props.onClose()}>
+        <button data-pen-button aria-label={`Close ${props.title}`} title="Close" onClick={() => props.onClose()}>
           <SketchIcon name="close" size={18} />
         </button>
       </header>

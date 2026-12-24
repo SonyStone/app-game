@@ -1,31 +1,12 @@
-/* A window over any variant's look: neutral dark grey, with its own font and colors. */
 .window {
-  --ink: #eef0f4;
-  --muted: #b0b4be;
-  --line: #494c56;
-  --surface: #25262c;
-  --raised: #32343c;
-  --scrub-track: #1b1c21;
-  --scrub-fill: #315a78;
-  --scrub-focus: #6cb4e4;
+  composes: surface from './FloatingSurface.module.css';
   position: fixed;
   z-index: 900;
   display: flex;
   flex-direction: column;
   max-height: calc(100dvh - 16px);
-  border: 1px solid #000000a0;
-  border-radius: 10px;
-  background: var(--surface);
-  box-shadow:
-    0 2px 6px #00000033,
-    0 12px 32px #00000059;
-  color: var(--ink);
-  color-scheme: dark;
-  font:
-    13px/1.4 system-ui,
-    -apple-system,
-    'Segoe UI',
-    sans-serif;
+  font: inherit;
+  line-height: 1.4;
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
   user-select: none;

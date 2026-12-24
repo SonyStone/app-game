@@ -2,7 +2,7 @@ import type { Point, ViewSize } from '@app-game/paint-core/camera';
 import { createSignal, For, onCleanup, Show } from 'solid-js';
 import { placeBeside } from '../../shared/ui/placeBeside';
 import styles from './Transform.module.css';
-import { TransformActions } from './TransformActions';
+import { barHeight, optionsGap, TransformActions } from './TransformActions';
 import { TransformNumbers } from './TransformNumbers';
 import type { BoxState, TransformSettings } from './createTransform';
 import {
@@ -34,8 +34,8 @@ export function TransformOverlay(props: {
   bounds: TransformBounds;
   box: BoxState;
   settings: TransformSettings;
-  /** Size of the overlay, which covers the canvas, in CSS pixels. */
-  size: ViewSize;
+  /** Available area for the actions in canvas CSS pixels. */
+  size: ViewSize & { left?: number };
   /** Document point to CSS pixels of the overlay. */
   toScreen: (point: Point) => Point;
   /** CSS pixels of the overlay to a document point. */
@@ -118,25 +118,22 @@ export function TransformOverlay(props: {
       bounds: outline.map(props.toScreen)
     };
   };
-  /** Where the exact values go: below the actions and their options row, or above them near the bottom of the view. */
-  const numbersAt = () => {
-    const actions = actionsAt();
-    const options = props.box.corners !== undefined || props.box.warp !== undefined;
-    const below = actions.top + actionsSize.height + 6 + (options ? actionsSize.height + 6 : 0);
-    return {
-      left: actions.left,
-      top: below + numbersHeight <= props.size.height ? below : actions.top - numbersHeight - 6
-    };
-  };
-  /** Where the actions go: next to the box and its rotation handle. */
+  /** Place the open rows as one group so the last row clears the notices too. */
+  const toolbarHeight = () =>
+    barHeight + (props.box.corners || props.box.warp ? barHeight + optionsGap : 0);
   const actionsAt = () => {
+    const group = { width: 480, height: toolbarHeight() + (numbers() ? numbersHeight + optionsGap : 0) };
     const warped = warpScreen();
     if (warped) {
-      return placeBeside(warped.bounds, props.size, actionsSize);
+      return placeBeside(warped.bounds, props.size, group);
     }
 
     const { corners, rotation } = screen();
-    return placeBeside([...corners, rotation], props.size, actionsSize);
+    return placeBeside([...corners, rotation], props.size, group);
+  };
+  const numbersAt = () => {
+    const actions = actionsAt();
+    return { left: actions.left, top: actions.top + toolbarHeight() + optionsGap };
   };
   const local = (event: PointerEvent) => {
     const rect = svg.getBoundingClientRect();
@@ -338,6 +335,3 @@ function isAnchor(index: number, side: number) {
 
 /** Approximate height of the exact values, for placing them. */
 const numbersHeight = 44;
-
-/** Approximate size of the actions, for placing them. */
-const actionsSize = { width: 480, height: 48 };

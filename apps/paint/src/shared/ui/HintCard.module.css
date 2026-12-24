@@ -1,15 +1,12 @@
 /* Placed by its `style`. */
 .hint {
+  composes: surface from './FloatingSurface.module.css';
   position: absolute;
   z-index: 30;
   width: 210px;
   display: grid;
   gap: 6px;
   padding: 8px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: #fbfbfaf7;
-  box-shadow: 0 4px 16px #0002;
   pointer-events: none;
 }
 

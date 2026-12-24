@@ -1,0 +1,17 @@
+/* Keep embedded fields and labels on the same palette as the floating controls around them. */
+.surface {
+  --ink: var(--bar-ink, #24262c);
+  --muted: var(--bar-muted, #575b66);
+  --line: var(--bar-line, rgb(0 0 0 / 14%));
+  --surface: var(--bar-bg, #f8f8f8);
+  --raised: var(--lego-tile, #fff);
+  --scrub-track: var(--lego-well, #fff);
+  --scrub-fill: var(--lego-slider-fill, #d9ebf5);
+  --scrub-focus: var(--bar-primary, #2779b5);
+
+  border: 0;
+  border-radius: var(--lego-r-plate, 10px);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--bar-shadow, 0 2px 10px rgb(0 0 0 / 10%));
+}

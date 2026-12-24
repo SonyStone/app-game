@@ -212,6 +212,7 @@ export function createCatalogueFixture() {
 /** Developer switches at their defaults, kept in memory. */
 function inMemoryDeveloperSettings(): PaintOperatorSession['developer'] {
   const [faceMode, setFaceMode] = createSignal<ReturnType<PaintOperatorSession['developer']['faceMode']>>('dom');
+  const [pointerDebug, setPointerDebug] = createSignal(false);
   const [debug, setDebug] = createSignal(false);
   const [liveTail, setLiveTail] = createSignal(true);
   const [adaptiveQuality, setAdaptiveQuality] = createSignal(true);
@@ -224,6 +225,8 @@ function inMemoryDeveloperSettings(): PaintOperatorSession['developer'] {
   return {
     faceMode,
     setFaceMode,
+    pointerDebug,
+    setPointerDebug,
     debug,
     setDebug,
     liveTail,

@@ -25,7 +25,7 @@ export function LocalUndoPanel(props: {
 
   return (
     <section class={styles.panel}>
-      <div class={styles.segments} role="group" aria-label="Mark the area with">
+      <div data-pen-buttons class={styles.segments} role="group" aria-label="Mark the area with">
         <For each={modes}>
           {(mode) => (
             <button
@@ -39,7 +39,7 @@ export function LocalUndoPanel(props: {
         </For>
       </div>
       <Show when={marks()}>
-        <div class={styles.segments} role="group" aria-label="New marks">
+        <div data-pen-buttons class={styles.segments} role="group" aria-label="New marks">
           <For each={areas}>
             {(area) => (
               <button
@@ -94,7 +94,7 @@ export function LocalUndoPanel(props: {
       <p class={styles.status} role="status">
         {status(props.settings.mode, props.open, props.shown)}
       </p>
-      <div class={styles.actions}>
+      <div data-pen-buttons class={styles.actions}>
         <button disabled={!props.open} onClick={() => props.onCancel()} title="Cancel · Escape">
           Cancel
         </button>

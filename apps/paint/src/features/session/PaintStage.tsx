@@ -4,6 +4,7 @@ import { Show, untrack } from 'solid-js';
 import { BrushAdjustHud } from '../brush';
 import { BrushCursor, CanvasDebug, PaintCanvas } from '../canvas';
 import { ColorPickerLoupe } from '../color';
+import { PointerIndicator } from '../developer';
 import { FrameGuides } from '../frames';
 import { GradientPreview } from '../gradient';
 import { LocalUndoOverlay } from '../local-undo';
@@ -35,6 +36,9 @@ export function PaintEditor(props: {
   return (
     <div ref={props.session.host.setEditor} class={`${styles.editor} ${props.class ?? ''}`} style={props.style}>
       {props.children}
+      <Show when={props.session.host.developer.pointerDebug()}>
+        <PointerIndicator />
+      </Show>
       <Show when={props.windows ?? true}>
         <SessionWindows session={props.session} />
       </Show>
@@ -114,6 +118,8 @@ export function StageGuides(props: { session: PaintSession }) {
  * Brush pick hint and the name of the shape a held stroke became.
  */
 export function StageOverlays(props: {
+  /** Canvas space available for transform actions, excluding docks and notices. */
+  actionArea?: { left: number; width: number; height: number };
   session: PaintSession;
   /** Shows the brush cursor where the pointer hovers; true by default. A variant hides it while a press would not draw. */
   cursor?: boolean;
@@ -145,7 +151,7 @@ export function StageOverlays(props: {
             bounds={bounds()}
             box={transform.box()}
             settings={transform.settings()}
-            size={size()}
+            size={props.actionArea ?? size()}
             toScreen={toScreen}
             toDocument={toDocument}
             onChange={(box) => dispatch('transform.editPreview', { action: 'box', box })}
@@ -222,9 +228,9 @@ export function StageDiagnostics(props: { session: PaintSession }) {
 
   return (
     <>
-      <Show when={developer.debug()}>
-        {(_enabled) => {
-          engine.subscribeTelemetry();
+      <Show when={developer.debug() && engine}>
+        {(activeEngine) => {
+          activeEngine().subscribeTelemetry();
           return (
             <>
               <PalmRejectionDebug palm={palm} />

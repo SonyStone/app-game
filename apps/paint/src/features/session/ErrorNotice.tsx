@@ -1,6 +1,6 @@
 import { Show } from 'solid-js';
 import { isRestartable, isRestorable, type PaintError } from '../../shared/errors';
-import styles from './ErrorNotice.module.css';
+import { floatingBarPrimary, NoticeBar } from '../../shared/ui/FloatingBar';
 
 /**
  * Alert for the latest failure. A paused renderer offers "Restore renderer"; a stopped engine offers "Restart engine",
@@ -31,16 +31,18 @@ export function ErrorNotice(props: {
   };
 
   return (
-    <div class={styles.error} role="alert">
-      <strong>{title()}</strong>
-      <p>{props.error.message}</p>
+    <NoticeBar label={title()} role="alert">
+      <span>
+        <strong>{title()}</strong>
+        {props.error.message}
+      </span>
       <Show when={isRestorable(props.error)}>
-        <button onClick={() => props.onRestore()}>Restore renderer</button>
+        <button class={floatingBarPrimary} onClick={() => props.onRestore()}>Restore renderer</button>
       </Show>
       <Show when={isRestartable(props.error)}>
-        <button onClick={() => props.onRestart()}>Restart engine</button>
+        <button class={floatingBarPrimary} onClick={() => props.onRestart()}>Restart engine</button>
       </Show>
       <button onClick={() => props.onDismiss()}>Dismiss</button>
-    </div>
+    </NoticeBar>
   );
 }

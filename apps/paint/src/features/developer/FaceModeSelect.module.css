@@ -21,15 +21,27 @@
 }
 
 .root[data-tone='dark'] {
-  --fm-surface: rgb(255 255 255 / 0.08);
-  --fm-surface-hover: rgb(255 255 255 / 0.13);
-  --fm-surface-active: rgb(61 126 255 / 0.22);
-  --fm-menu-bg: #26282e;
-  --fm-border: rgb(255 255 255 / 0.14);
-  --fm-ink: #ffffff;
-  --fm-muted: rgb(255 255 255 / 0.64);
-  --fm-badge-bg: rgb(255 255 255 / 0.12);
-  --fm-badge-ink: rgb(255 255 255 / 0.85);
+  --fm-surface: var(--lego-well, rgb(255 255 255 / 0.08));
+  --fm-surface-hover: var(--lego-hover, rgb(255 255 255 / 0.13));
+  --fm-surface-active: var(--lego-accent-soft, rgb(61 126 255 / 0.22));
+  --fm-menu-bg: var(--lego-modal, #26282e);
+  --fm-border: var(--lego-divider, rgb(255 255 255 / 0.14));
+  --fm-ink: var(--lego-ink, #ffffff);
+  --fm-muted: var(--lego-quiet, rgb(255 255 255 / 0.64));
+  --fm-badge-bg: var(--lego-plate-raise, rgb(255 255 255 / 0.12));
+  --fm-badge-ink: var(--lego-ink, rgb(255 255 255 / 0.85));
+}
+
+.root[data-tone='light'] {
+  --fm-surface: var(--lego-well, #ffffff);
+  --fm-surface-hover: var(--lego-hover, #f3f1ec);
+  --fm-surface-active: var(--lego-accent-soft, rgb(61 126 255 / 0.12));
+  --fm-menu-bg: var(--lego-modal, #ffffff);
+  --fm-border: var(--lego-divider, rgb(23 35 45 / 0.16));
+  --fm-ink: var(--lego-ink, #1f242b);
+  --fm-muted: var(--lego-quiet, rgb(31 36 43 / 0.66));
+  --fm-badge-bg: var(--lego-plate-raise, rgb(31 36 43 / 0.08));
+  --fm-badge-ink: var(--lego-ink, rgb(31 36 43 / 0.78));
 }
 
 .header {

@@ -36,6 +36,7 @@ it.each([true, false])('shows raw support (%s), switches controls and handles Es
       }
     }
   });
+  const [pointerDebug, setPointerDebug] = createSignal(false);
   const [debug, setDebug] = createSignal(false);
   const [adaptiveQuality, setAdaptiveQuality] = createSignal(false);
   const [liveTail, setLiveTail] = createSignal(true);
@@ -48,6 +49,8 @@ it.each([true, false])('shows raw support (%s), switches controls and handles Es
   const close = vi.fn();
   const onWorkerEnabledChange = vi.fn();
   const settings = {
+    pointerDebug,
+    setPointerDebug,
     debug,
     setDebug,
     adaptiveQuality,
@@ -91,13 +94,14 @@ it.each([true, false])('shows raw support (%s), switches controls and handles Es
   flush();
   expect(dialog.textContent).toContain(supported ? 'Receiving pen events' : 'Unavailable · using pointermove');
   const inputs = [...dialog.querySelectorAll('input')];
-  const [predict, ink, warm, tail, cursor, quality, worker, wireframe, monitor] = inputs;
+  const [predict, ink, warm, tail, cursor, quality, worker, pointer, wireframe, monitor] = inputs;
   // Every switch is described by its own line.
   for (const input of inputs) {
     const note = document.getElementById(input.getAttribute('aria-describedby')!);
     expect(note?.textContent?.length).toBeGreaterThan(20);
   }
   expect(predict!.closest('fieldset')!.textContent).toContain('remembered on this device');
+  pointer!.click();
   wireframe!.click();
   tail!.click();
   predict!.click();
@@ -114,6 +118,7 @@ it.each([true, false])('shows raw support (%s), switches controls and handles Es
   expect(worker!.checked).toBe(true);
   expect(dialog.textContent).toContain('switching resets undo');
   flush();
+  expect(pointerDebug()).toBe(true);
   expect(debug()).toBe(true);
   expect(liveTail()).toBe(false);
   expect(showPenCursor()).toBe(true);

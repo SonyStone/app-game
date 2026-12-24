@@ -3,6 +3,7 @@ import type { Accessor } from 'solid-js';
 import type { PaintError } from '../../shared/errors';
 import { createContextMenuBlock } from '../../shared/ui/createContextMenuBlock';
 import { createPageGestureGuard } from '../../shared/ui/createPageGestureGuard';
+import { createPenButtonCapture } from '../../shared/ui/createPenButtonCapture';
 import { createPointerTypeAttribute } from '../../shared/ui/createPointerTypeAttribute';
 import type { createBrushTools } from '../brush';
 import type { createPaintCamera } from '../camera';
@@ -62,6 +63,7 @@ export function createDeviceGuards(options: {
 
   const fullscreen = createFullscreenToggle(options.editor, options.onError);
   createPointerTypeAttribute(options.editor);
+  createPenButtonCapture(options.editor);
   createContextMenuBlock();
 
   /** What a Back gesture kept by the page invokes, registered by `createShortcuts`. */

@@ -29,8 +29,8 @@
   font-size: 11px;
 }
 
-/* Over the canvas, at the top center, out of the way of the pen; its own colors, since every variant shows it. */
 .hint {
+  composes: surface from '../../shared/ui/FloatingSurface.module.css';
   position: absolute;
   top: max(64px, env(safe-area-inset-top));
   left: 50%;
@@ -39,20 +39,14 @@
   gap: 10px;
   align-items: baseline;
   padding: 6px 12px;
-  border: 1px solid #0000001a;
-  border-radius: 999px;
-  corner-shape: round;
-  background: #fbfbfaf2;
-  color: #1f1f1f;
-  box-shadow: 0 2px 10px #0002;
   font-size: 12px;
   pointer-events: none;
 
   span {
-    color: #6b6b6b;
+    color: var(--muted);
   }
 
   span[data-snapping='true'] {
-    color: #2b7bb0;
+    color: var(--bar-active-ink, #175c85);
   }
 }

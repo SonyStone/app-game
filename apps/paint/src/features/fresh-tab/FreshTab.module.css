@@ -1,15 +1,17 @@
-/* Outranks the `FloatingBar` icon button size. */
-[role='toolbar'] > button.text:is(button) {
-  width: auto;
-  padding: 0 12px;
-  font-size: 13px;
+.standalone {
+  position: absolute;
+  top: 66px;
+  left: 0;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
 }
 
 /* The notice's picture of the pen hover lost. */
 .icon {
   flex: none;
   margin: 0 4px;
-  color: #444;
+  color: currentColor;
 }
 
 /* Laid out as the other Drawing menu sections. */

@@ -43,13 +43,14 @@ export function TransformActions(props: {
     Object.keys(actionHints).map((id) => [id, hints.on(id as keyof typeof actionHints)])
   ) as { [id in keyof typeof actionHints]: ReturnType<typeof hints.on> };
   const hasOptions = () => props.distorted || props.warped;
+  const extraRows = () => Number(hasOptions()) + Number(props.numbers);
   /** The hint goes above the bars, or below them near the top of the view. */
   const hintStyle = (element: HTMLElement) => ({
-    left: `${element.offsetLeft + element.offsetWidth / 2}px`,
+    left: `clamp(105px, ${element.offsetLeft + element.offsetWidth / 2}px, 100% - 105px)`,
     transform: 'translateX(-50%)',
     ...(props.placement.top > hintRoom
       ? { bottom: 'calc(100% + 8px)' }
-      : { top: `calc(100% + ${hasOptions() ? optionsGap + barHeight + 8 : 8}px)` })
+      : { top: `calc(100% + ${8 + extraRows() * (optionsGap + barHeight)}px)` })
   });
 
   return (
@@ -159,10 +160,10 @@ export function TransformActions(props: {
 
 /** Height of a `FloatingBar` of icon buttons, and the gap to the options row below it. */
 export const barHeight = 48;
-const optionsGap = 6;
+export const optionsGap = 6;
 
 /** Space a hint needs above the bars; nearer the top of the view it goes below them. */
-const hintRoom = 170;
+const hintRoom = 205;
 
 /** Patches per side the warp grid offers. */
 const warpGrids = Array.from({ length: maxWarpCells }, (_, index) => index + 1);
