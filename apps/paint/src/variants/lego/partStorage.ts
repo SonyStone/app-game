@@ -32,7 +32,9 @@ export const storedPart = z.unknown().transform((record): Part => {
   const fields = record !== null && typeof record === 'object' ? record : {};
   const cell = cellSchema.safeParse('cell' in fields ? fields.cell : undefined);
   const span = spanSchema.safeParse('span' in fields ? fields.span : undefined);
+  const placement = placementSchema.safeParse('placement' in fields ? fields.placement : undefined);
   const layout = {
+    ...(placement.success && { placement: placement.data }),
     id: 'id' in fields && typeof fields.id === 'string' ? fields.id : newId('missing'),
     kind: 'kind' in fields && typeof fields.kind === 'string' ? fields.kind : 'unknown',
     cell: cell.success ? cell.data : { column: 0, row: 0 },
@@ -408,6 +410,16 @@ const panelSchema = z.looseObject({
   parts: z.array(storedPart),
   owner: z.string().optional(),
   dock: z.enum(['left', 'right']).optional(),
+  dockY: z.number().optional(),
+  attachment: z
+    .looseObject({
+      target: z.string(),
+      side: z.enum(['left', 'right', 'top', 'bottom']),
+      along: z.number().min(0).max(1),
+      sourcePart: z.string().optional(),
+      targetPart: z.string().optional()
+    })
+    .optional(),
   floating: z.literal(true).optional(),
   removeWhenEmpty: z.literal(true).optional(),
   offset: z.looseObject({ column: z.number().int(), row: z.number().int() }).optional(),
@@ -418,18 +430,32 @@ function finiteOr(value: unknown, fallback: number) {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
-const cellSchema = z.object({ column: z.number().int(), row: z.number().int() });
-const spanSchema = z.object({ columns: z.number().int().min(1), rows: z.number().int().min(1) });
+const cellSchema = z.looseObject({ column: z.number().int(), row: z.number().int() });
+const spanSchema = z.looseObject({ columns: z.number().int().min(1), rows: z.number().int().min(1) });
+const placementSchema = z.union([
+  z.looseObject({
+    corner: z.enum(['TL', 'TR', 'BL', 'BR']),
+    column: z.number().int().nonnegative(),
+    row: z.number().int().nonnegative()
+  }),
+  z.looseObject({
+    at: z.looseObject({ x: z.number(), y: z.number() }),
+    column: z.number().int().optional(),
+    row: z.number().int().optional()
+  })
+]);
 const partSchema = z.looseObject({
   id: z.string(),
   kind: z.string(),
   cell: cellSchema,
   span: spanSchema,
+  placement: placementSchema.optional(),
+  cardSpan: spanSchema.transform(clampSpan).optional().catch(undefined),
   looks: z.record(z.string(), z.string()).optional().catch(undefined)
 });
 
 function clampSpan(span: Part['span']) {
-  return { columns: Math.min(maxSpan, span.columns), rows: Math.min(maxSpan, span.rows) };
+  return { ...span, columns: Math.min(maxSpan, span.columns), rows: Math.min(maxSpan, span.rows) };
 }
 
 /** Keeps opaque records intact while carrying deliberate identity and layout edits across reloads. */
@@ -461,6 +487,9 @@ function preserveRecord(_key: string, value: unknown): unknown {
 
   return {
     ...record,
+    ...(part.placement !== undefined || ('placement' in record && placementSchema.safeParse(record.placement).success)
+      ? { placement: part.placement }
+      : {}),
     ...(('id' in record && typeof record.id === 'string') || part.id !== stored.initial?.id ? { id: part.id } : {}),
     ...(('cell' in record && cellSchema.safeParse(record.cell).success) ||
     part.cell.column !== stored.initial?.cell.column ||

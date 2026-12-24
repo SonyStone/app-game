@@ -2,9 +2,9 @@
   max-width: 300px;
   margin-top: 8px;
   padding-top: 8px;
-  border-top: 1px solid rgb(255 255 255 / 0.2);
-  --muted: rgb(255 255 255 / 0.65);
-  --line: rgb(255 255 255 / 0.2);
+  border-top: 1px solid var(--lego-divider);
+  --muted: var(--lego-quiet);
+  --line: var(--lego-divider);
 
   button {
     width: 100%;

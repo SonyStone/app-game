@@ -1,28 +1,68 @@
 .editor {
   --lego-pitch: calc(var(--lego-cell) + var(--lego-gap));
-  /* The Zen color disc reads these. */
-  --zen-surface: #ffffff;
-  --zen-line: rgb(0 0 0 / 0.12);
-  --lego-plate: rgb(36 38 44 / 0.92);
-  --lego-tile: #f4f2ee;
-  --lego-preset-active: #dde7ff;
-  --lego-ink: #24262c;
-  --lego-quiet: #7c7f88;
-  --lego-accent: #3d7eff;
-  /* The empty part of a value's slider or knob. */
-  --lego-track: #dad7d0;
-  /* The hairline between a Settings-style sidebar and its detail on one dark plate. */
+  /* Quiet UI defaults (Dark L=15, Blue accent); LegoStudio overrides these dynamically via resolveLegoTheme(). */
+  --lego-plate: #25262a;
+  --lego-well: #191a1d;
+  --lego-modal: #2e2f34;
+  --lego-edit-tile: #3a3b41;
+  --lego-tile: #3a3b41;
+  --lego-dialog-ground: #18191d;
+  --lego-preset-bg: #25262a;
+  --lego-preset-active: #2a3957;
+  --lego-ink: #eceef2;
+  --lego-quiet: rgb(236 238 242 / 0.62);
+  --lego-accent: #2f6ee8;
+  --lego-accent-on: #ffffff;
+  --lego-accent-soft: rgb(47 110 232 / 0.22);
+  --lego-accent-ink: #8cb8ff;
+  --lego-hover: rgb(255 255 255 / 0.08);
+  --lego-pressed: rgb(255 255 255 / 0.15);
+  /* The empty part of a value's slider or knob inside modals and studio rows. */
+  --lego-track: #191a1d;
+  /* The hairline between a Settings-style sidebar and its detail on one modal plate. */
   --lego-divider: rgb(255 255 255 / 0.1);
-  --lego-shadow: 0 1px 2px rgb(0 0 0 / 0.18), 0 8px 24px rgb(0 0 0 / 0.16);
-  /* The dark of the controls over the drawing, such as Edit, which stays dark in every tile look. */
-  --lego-chrome: rgb(36 38 44 / 0.92);
-  /* What lies on a plate between its tiles: the empty plate's note, studs, an unlit part's name and hairline. */
-  --lego-plate-ink: #ffffff;
-  --lego-plate-quiet: rgb(255 255 255 / 0.62);
-  --lego-plate-line: rgb(255 255 255 / 0.2);
+  /* Modal-only elevation shadow; workspace panels stay shadowless. */
+  --lego-shadow: 0 2px 6px rgb(0 0 0 / 0.28), 0 12px 28px rgb(0 0 0 / 0.34);
+  /* Floating chrome controls over the drawing (toasts, Exit link). */
+  --lego-chrome: var(--lego-modal);
+  /* Foreground, hairlines, drawn directly on a plate. */
+  --lego-plate-ink: var(--lego-ink);
+  --lego-plate-quiet: var(--lego-quiet);
+  --lego-plate-line: rgb(255 255 255 / 0.24);
   --lego-plate-raise: rgb(255 255 255 / 0.1);
-  --lego-stud: rgb(255 255 255 / 0.22);
-  --lego-stud-rim: rgb(255 255 255 / 0.07);
+  /* Neutral mid-gray layer thumbnail checkerboard so both black ink and bright strokes stay legible. */
+  --lego-checker-a: #747478;
+  --lego-checker-b: #8e8e92;
+  /* Procreate-style translucent canvas cutouts for sliders and scrubbable value controls. */
+  --lego-cutout: rgb(22 23 27 / 0.6);
+  --lego-cutout-blur: blur(12px) saturate(1.15);
+  --lego-cutout-fill: color-mix(in srgb, var(--lego-accent) 50%, transparent);
+  --lego-slider-fill: color-mix(in srgb, var(--lego-accent) 36%, var(--lego-track));
+  --lego-cutout-ink: #ffffff;
+  --lego-cutout-quiet: rgb(255 255 255 / 0.76);
+  --lego-cutout-shadow: 0 1px 2px rgb(0 0 0 / 0.45);
+  --lego-cutout-chip: rgb(255 255 255 / 0.16);
+  --lego-chip-bg: rgb(255 255 255 / 0.14);
+  --lego-chip-hover: rgb(255 255 255 / 0.22);
+  --lego-danger: #f06464;
+  --lego-done-ink: #7fd18b;
+  --lego-brush-card: #2a2b30;
+  /* Embedded color disc reads these; always opaque and neutral so canvas colors never bias color picking. */
+  --zen-surface: var(--lego-well);
+  --zen-line: transparent;
+  --zen-shadow: none;
+  --oklch-outside: rgb(25 26 29 / 0.78);
+  /* Embedded floating selection toolbar and flyout tokens. */
+  --bar-bg: var(--lego-modal);
+  --bar-ink: var(--lego-ink);
+  --bar-muted: var(--lego-quiet);
+  --bar-line: var(--lego-divider);
+  --bar-hover: var(--lego-hover);
+  --bar-active: var(--lego-accent-soft);
+  --bar-active-ink: var(--lego-accent-ink);
+  --bar-primary: var(--lego-accent);
+  --bar-primary-ink: var(--lego-accent-on);
+  --bar-shadow: var(--lego-shadow);
 
   /*
    * Corners, all from one number: a plate's radius, 18 px at a 44 px cell and the same share of every other (LegoStudio
@@ -101,7 +141,7 @@
 
 /*
  * What fills a tile edge to edge takes its corners, so a ring drawn on it (the chosen brush's, a lit action's) or a
- * fill reaching its corner follows the tile's outline, square at a fused seam; the tile's `overflow: hidden` clips
+ * fill reaching its corner follows the tile's outline, and the tile's `overflow: hidden` clips
  * the rest.
  */
 :where(.content, .partFrame, .partFrame > *, .valueState > *) {
@@ -120,6 +160,7 @@
 }
 
 .board {
+  --board-highlight: #2584ff;
   position: absolute;
   inset: 0;
   z-index: 0;
@@ -131,69 +172,62 @@
   }
 }
 
-/* A panel: a dark plate the parts lie on. In edit mode its studs show between and under the parts. */
 .panel {
   position: absolute;
-  border-radius: var(--lego-r-plate);
-  background: var(--lego-plate);
-  box-shadow: var(--lego-shadow);
+  pointer-events: none;
+  touch-action: none;
+}
+.panel > .part {
   pointer-events: auto;
-  touch-action: none;
 }
-
-/* The panel being carried lies over every other, floating plates too, whatever their order on the board. */
-.panel[data-moving] {
-  z-index: 3;
+.board[data-editing] .panel > .part {
+  pointer-events: none;
 }
-
-.panel[data-dock-preview] {
-  outline: 2px dashed var(--lego-accent);
-  outline-offset: -2px;
-}
-
-.panel[data-join-target] {
-  outline: 2px solid var(--lego-accent);
-  outline-offset: 2px;
-}
-
-/* While a part is carried, from the box or from the brush studio, the plates show their studs to drop it on. */
-.board[data-editing] .panel,
-.board[data-carrying] .panel {
-  touch-action: none;
-  cursor: grab;
-  background-color: var(--lego-plate);
-  background-image: radial-gradient(circle, var(--lego-stud) 0 9px, var(--lego-stud-rim) 10px, transparent 11px);
-  background-size: var(--lego-pitch) var(--lego-pitch);
-  /* Stud centers on the cells' centers: the cell (0, 0) corner plus half a cell, less half the 48 px tile. */
-  background-position: calc(var(--stud-x) - 2px) calc(var(--stud-y) - 2px);
-  outline: 1.5px dashed var(--lego-plate-line);
-  outline-offset: 3px;
-}
-
-/* A panel's cell (0, 0), its parts' origin: a point, so presses between parts reach the panel. */
-.cells {
+.plateContour {
   position: absolute;
-  width: 0;
-  height: 0;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
 }
-
-/* A part: a flat tile on the studs, its print filling it edge to edge. */
+.plateContour * {
+  pointer-events: none;
+}
+/* A part: dissolved into its plate in normal drawing mode; materialized in Edit Mode or frosted over a cutout hole. */
 .part {
   position: absolute;
   border-radius: var(--lego-r-tile);
   overflow: hidden;
-  background: var(--lego-tile);
-  transition:
-    left 120ms ease-out,
-    top 120ms ease-out,
-    width 120ms ease-out,
-    height 120ms ease-out;
+  background: transparent;
+}
+
+/* Translucent frosted canvas cutout for sliders, knobs, scrubbable values, and Zoom/Rotation wells. */
+.part[data-cutout] {
+  background: var(--lego-cutout);
+  backdrop-filter: var(--lego-cutout-blur);
+  -webkit-backdrop-filter: var(--lego-cutout-blur);
+  color: var(--lego-cutout-ink);
+}
+
+/* In Edit Mode or while carrying, every part materializes with a distinct subtle tonal lift so footprints read clearly. */
+.board[data-editing] .part,
+.board[data-carrying] .part {
+  background: var(--lego-edit-tile);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  color: var(--lego-ink);
+
+  .action,
+  .preset {
+    background: transparent;
+  }
 }
 
 .board[data-editing] .part {
   cursor: grab;
   touch-action: none;
-  box-shadow: 0 2px 0 rgb(0 0 0 / 0.25);
+  box-shadow: none;
 
   &:focus-visible {
     outline: 2px solid var(--lego-accent);
@@ -201,33 +235,39 @@
   }
 }
 
-/*
- * Until the stage is measured, the board's layout is a placeholder: hidden, and no first frame to slide from. On its
- * first measured frame parts take their places at once; transitions return from the next frame (see `BoardView`).
- */
+/* A resize updates the plates, controls and hit regions in the same frame. */
 .board[data-view='unmeasured'] {
   visibility: hidden;
 }
 
-.board[data-view] .part {
-  transition: none;
+.panel[data-lifted] {
+  visibility: hidden;
 }
 
-/* Where the lifted part will land. */
 .part[data-lifted] {
-  background: var(--lego-plate-raise);
-  outline: 2px dashed var(--lego-plate-quiet);
-  outline-offset: -2px;
+  opacity: 0.42;
 }
-
+.landing {
+  position: absolute;
+  z-index: 951;
+  pointer-events: none;
+  border-radius: var(--lego-r-tile);
+  box-shadow:
+    0 0 0 2px #2584ff,
+    0 0 0 3px rgb(255 255 255 / 75%);
+  background: rgb(37 132 255 / 12%);
+}
 /* The lifted part following the pointer. */
 .ghost {
-  /* Over the box too. */
-  z-index: 960;
+  position: absolute;
+  z-index: 950;
   transition: none;
   cursor: grabbing;
-  scale: 1.06;
-  box-shadow: 0 12px 30px rgb(0 0 0 / 0.35);
+  left: 0;
+  top: 0;
+  opacity: 0.78;
+  will-change: transform;
+  filter: drop-shadow(0 12px 15px rgb(0 0 0 / 0.35));
   pointer-events: none;
 }
 
@@ -235,10 +275,6 @@
   opacity: 0.45;
 }
 
-/*
- * A part's frame (`PartFrame`'s `class`) filling its tile's padding box, so a fused part's print reaches over the seam
- * padding too.
- */
 .content {
   position: absolute;
   inset: 0;
@@ -250,33 +286,32 @@
   }
 }
 
-/* The resize handle in a part's bottom-right corner. */
-/*
- * The resize handle of the one selected part, centered on its bottom-right corner in the panel's cells: a knob drawn
- * small, pressed by a finger-sized area around it that reaches past a small part.
- */
 .corner {
   position: absolute;
-  z-index: 3;
-  width: var(--lego-hit-size);
-  height: var(--lego-hit-size);
-  margin: calc(var(--lego-hit-size) / -2) 0 0 calc(var(--lego-hit-size) / -2);
+  display: grid;
+  place-items: center;
   cursor: nwse-resize;
-  touch-action: none;
   pointer-events: auto;
-
+  &[data-resize-axis='x'] {
+    cursor: ew-resize;
+  }
+  &[data-resize-axis='y'] {
+    cursor: ns-resize;
+  }
+  &[data-resize-axis='nesw'] {
+    cursor: nesw-resize;
+  }
   &::after {
     content: '';
-    position: absolute;
-    inset: 12px;
-    border: 3px solid #ffffff;
+    width: 14px;
+    height: 14px;
+    border: 3px solid white;
     border-radius: 50%;
     corner-shape: round;
-    background: var(--lego-accent);
-    box-shadow: 0 1px 4px rgb(0 0 0 / 0.4);
+    background: var(--board-highlight);
+    box-shadow: 0 1px 4px #0006;
   }
 }
-
 .unknown {
   display: grid;
   place-items: center;
@@ -299,9 +334,14 @@
   gap: 4px;
   padding: 0;
   border: 0;
-  background: none;
+  background: var(--lego-control-bg, transparent);
+  color: var(--lego-ink);
   text-align: left;
   cursor: pointer;
+
+  &:hover:not([data-active], [data-pointer='touch'] *, [data-hover-stale] *) {
+    background: var(--lego-hover);
+  }
 
   .name {
     padding-right: 8px;
@@ -321,15 +361,16 @@
 
 .preset[data-active] {
   background: var(--lego-preset-active);
+  color: var(--lego-accent-ink);
 
   &::after {
-    content: '';
     position: absolute;
-    z-index: 1;
     inset: 0;
+    z-index: 1;
     border-radius: inherit;
-    box-shadow: inset 0 0 0 2px var(--lego-accent);
+    box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--lego-accent) 45%, transparent);
     pointer-events: none;
+    content: '';
   }
 }
 
@@ -338,7 +379,7 @@
   overflow: hidden;
 }
 
-/* A brush changed since it was saved: an accent dot, ringed in the tile's color, in the top right corner. */
+/* A brush changed since it was saved: an accent dot, ringed in the plate's color, in the top right corner. */
 .presetModified {
   position: absolute;
   z-index: 2;
@@ -349,11 +390,11 @@
   border-radius: 50%;
   corner-shape: round;
   background: var(--lego-accent);
-  box-shadow: 0 0 0 2px var(--lego-tile);
+  box-shadow: 0 0 0 2px var(--lego-plate);
   pointer-events: none;
 }
 
-/* The brush glyph on a sample shown without its name (see `BrushMark`), on a badge of the tile's color. */
+/* The brush glyph on a sample shown without its name (see `BrushMark`), on a badge matching the surface. */
 .presetMark {
   position: absolute;
   right: 2px;
@@ -363,9 +404,14 @@
   width: 14px;
   height: 14px;
   border-radius: var(--lego-r-badge);
-  background: var(--lego-tile);
+  background: var(--lego-preset-bg, var(--lego-plate));
   color: var(--lego-ink);
   pointer-events: none;
+
+  .preset[data-active] & {
+    background: var(--lego-preset-active);
+    color: var(--lego-accent-ink);
+  }
 }
 
 /* Values */
@@ -378,7 +424,26 @@
   touch-action: none;
   font-weight: 600;
   font-size: 12px;
-  background: conic-gradient(var(--lego-accent) var(--fraction), var(--lego-track) 0);
+  background: transparent;
+
+  /* Conic progress ring masked hollow in the center so translucent cutouts reveal the canvas inside the knob. */
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    padding: var(--face-ring, 2.5px);
+    border-radius: inherit;
+    background: conic-gradient(var(--lego-accent) var(--fraction), var(--lego-plate-raise) 0);
+    -webkit-mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    pointer-events: none;
+  }
 
   .knobFace {
     display: grid;
@@ -387,9 +452,8 @@
     height: min(32px, calc(var(--lego-cell) - 4px));
     border-radius: 50%;
     corner-shape: round;
-    background: var(--swatch, var(--lego-tile));
-    color: var(--swatch-ink, var(--lego-ink));
-    box-shadow: 0 0 0 2px var(--lego-tile);
+    background: var(--swatch, transparent);
+    color: var(--swatch-ink, inherit);
   }
 
   /*
@@ -404,8 +468,8 @@
     width: calc(100% - 2 * var(--face-ring));
     height: calc(100% - 2 * var(--face-ring));
     border-radius: var(--lego-r-inner);
-    background: var(--swatch, var(--lego-tile));
-    color: var(--swatch-ink, var(--lego-ink));
+    background: var(--swatch, transparent);
+    color: var(--swatch-ink, inherit);
 
     .faceName {
       line-height: 7px;
@@ -414,6 +478,15 @@
     .faceNumber {
       line-height: 9px;
     }
+  }
+}
+
+.part[data-cutout] .knob {
+  color: var(--lego-cutout-ink);
+  text-shadow: var(--lego-cutout-shadow);
+
+  .faceName {
+    color: var(--swatch-ink, var(--lego-cutout-quiet));
   }
 }
 
@@ -429,7 +502,7 @@
 
 /*
  * The full name and value of a one-cell value beside it while a pen hovers over it or it is pressed, in the top layer
- * (see `NameTag`): a small dark label like Edit's, never taking a press.
+ * (see `NameTag`): a floating pill using the modal surface and drop shadow, never taking a press.
  */
 .nameTag {
   position: fixed;
@@ -440,9 +513,9 @@
   border: 0;
   border-radius: 999px;
   corner-shape: round;
-  background: rgb(36 38 44 / 0.94);
+  background: var(--lego-modal);
   box-shadow: var(--lego-shadow);
-  color: #ffffff;
+  color: var(--lego-ink);
   font:
     600 12px/16px -apple-system,
     BlinkMacSystemFont,
@@ -471,19 +544,31 @@
   top: 0;
   bottom: 0;
   width: var(--fraction);
-  background: var(--lego-accent);
+  background: var(--lego-slider-fill);
+}
+
+.part[data-cutout] .slider {
+  background: transparent;
+
+  .fill {
+    background: var(--lego-cutout-fill);
+  }
 }
 
 .thumb {
   position: absolute;
-  top: 3px;
-  bottom: 3px;
-  left: clamp(3px, calc(var(--fraction) - 3px), calc(100% - 9px));
-  width: 6px;
-  border-radius: min(3px, var(--lego-r-inner));
+  top: 4px;
+  bottom: 4px;
+  left: clamp(3px, calc(var(--fraction) - 2px), calc(100% - 7px));
+  width: 4px;
+  border-radius: min(2px, var(--lego-r-inner));
   corner-shape: round;
-  background: #ffffff;
-  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.3);
+  background: var(--lego-accent);
+}
+
+.part[data-cutout] .thumb {
+  background: var(--lego-cutout-ink);
+  opacity: 0.9;
 }
 
 .vertical {
@@ -495,12 +580,12 @@
   }
 
   .thumb {
-    left: 3px;
-    right: 3px;
+    left: 4px;
+    right: 4px;
     top: auto;
-    bottom: clamp(3px, calc(var(--fraction) - 3px), calc(100% - 9px));
+    bottom: clamp(3px, calc(var(--fraction) - 2px), calc(100% - 7px));
     width: auto;
-    height: 6px;
+    height: 4px;
   }
 
   .sliderLabel {
@@ -529,10 +614,20 @@
   color: var(--lego-ink);
 
   span {
-    padding: 1px 5px;
+    padding: 1px 4px;
     border-radius: var(--lego-r-badge);
-    background: rgb(255 255 255 / 0.72);
+    background: transparent;
   }
+}
+
+.part[data-cutout] .sliderLabel {
+  color: var(--lego-cutout-ink);
+  text-shadow: var(--lego-cutout-shadow);
+}
+
+.colored .sliderLabel span {
+  background: color-mix(in srgb, var(--lego-plate) 76%, transparent);
+  color: var(--lego-ink);
 }
 
 /* Actions */
@@ -544,8 +639,16 @@
   gap: 6px;
   padding: 0 4px;
   border: 0;
-  background: none;
+  background: var(--lego-control-bg, transparent);
+  color: var(--lego-ink);
   cursor: pointer;
+  transition:
+    background 100ms ease-out,
+    color 100ms ease-out;
+
+  &:hover:not(:disabled, [data-active], [data-pointer='touch'] *, [data-hover-stale] *) {
+    background: var(--lego-hover);
+  }
 
   .name {
     font-size: 11px;
@@ -559,13 +662,31 @@
 }
 
 .action:disabled {
-  color: var(--lego-quiet);
-  opacity: 0.5;
+  color: var(--lego-ink);
+  opacity: 0.42;
+  cursor: default;
+}
+
+.part[data-cutout] .action {
+  background: transparent;
+  color: var(--lego-cutout-ink);
+  text-shadow: var(--lego-cutout-shadow);
+
+  &:disabled {
+    color: var(--lego-cutout-quiet);
+    opacity: 0.82;
+  }
 }
 
 .action[data-active] {
-  background: #dde7ff;
-  box-shadow: inset 0 0 0 2px var(--lego-accent);
+  background: var(--lego-accent-soft);
+  color: var(--lego-accent-ink);
+}
+
+.action:active:not(:disabled),
+.preset:active {
+  background: var(--lego-pressed);
+  transition: none;
 }
 
 /* Color */
@@ -575,6 +696,7 @@
   place-items: end start;
   padding: 6px 8px;
   border: 0;
+  box-shadow: inset 0 0 0 1px var(--lego-swatch-ring, rgb(0 0 0 / 0.16));
   cursor: pointer;
   font-family: ui-monospace, monospace;
 }
@@ -587,25 +709,31 @@
   z-index: 950;
   padding: 8px;
   border-radius: var(--lego-r-plate);
-  background: rgb(36 38 44);
+  background: var(--lego-modal);
+  color: var(--lego-ink);
   box-shadow: var(--lego-shadow);
 }
 
 /*
- * The brush library in a popup, in LEGO's colors: its title and file commands, then the sets as a Settings-style
- * sidebar beside the brushes, all on the popup's plate, as in the brush studio. Narrower than 400 px, the sets and a
- * set's brushes are two screens.
+ * The brush library in a popup, in LEGO's Quiet UI tokens: its title and file commands, then the sets as a Settings-style
+ * sidebar beside the brushes, all on the popup's modal plate. Narrower than 400 px, the sets and a set's brushes are
+ * two screens.
  */
 .brushesCard {
   --brush-library-sets: transparent;
   --brush-library-pane: transparent;
   --brush-library-chosen: var(--lego-accent);
-  --brush-library-ink: #ffffff;
-  --brush-library-quiet: rgb(255 255 255 / 0.62);
+  --brush-library-ink: var(--lego-ink);
+  --brush-library-quiet: var(--lego-quiet);
   --brush-library-line: var(--lego-divider);
-  --brush-library-icon: var(--lego-tile);
+  --brush-library-icon: var(--lego-well);
   --brush-library-icon-ink: var(--lego-ink);
-  --brush-library-disabled: rgb(255 255 255 / 0.35);
+  --brush-library-hover: var(--lego-hover);
+  --brush-library-pressed: var(--lego-pressed);
+  --brush-library-selected-ink: var(--lego-accent-on);
+  --brush-library-selected-quiet: color-mix(in srgb, var(--lego-accent-on) 78%, transparent);
+  --brush-library-disabled: color-mix(in srgb, var(--lego-ink) 35%, transparent);
+  --brush-library-card: var(--lego-brush-card);
   --brush-library-height: min(480px, calc(75vh - 64px));
   --brush-library-row-radius: var(--settings-list-radius);
   --brush-library-icon-radius: var(--settings-list-icon-radius);
@@ -617,7 +745,7 @@
   display: flex;
   flex-direction: column;
   width: min(500px, calc(100vw - 32px));
-  color: #ffffff;
+  color: var(--lego-ink);
 
   header {
     min-height: var(--lego-pitch);
@@ -636,15 +764,16 @@
   padding: 0 8px 0 12px;
   border: 0;
   border-radius: var(--settings-list-radius, var(--lego-r-tile));
-  background: rgb(255 255 255 / 0.07);
-  color: #ffffff;
+  background: var(--lego-plate-raise);
+  color: var(--lego-ink);
   font: inherit;
   font-weight: 600;
   text-align: left;
   cursor: pointer;
 
   &:disabled {
-    color: rgb(255 255 255 / 0.35);
+    color: var(--lego-quiet);
+    opacity: 0.45;
     cursor: default;
   }
 }
@@ -656,7 +785,7 @@
   height: 24px;
   border-radius: 999px;
   corner-shape: round;
-  background: rgb(255 255 255 / 0.25);
+  background: var(--lego-plate-line);
   transition: background 160ms;
 
   &::after {
@@ -668,7 +797,7 @@
     height: 20px;
     border-radius: 50%;
     corner-shape: round;
-    background: #ffffff;
+    background: var(--lego-accent-on);
     transition: translate 160ms;
   }
 
@@ -698,18 +827,19 @@
 }
 
 /*
- * The rows of LEGO's plain lists and menus, such as the file commands, in the colors of the brush studio's sidebar:
- * white type, light icon tiles, the chosen row on an accent pill, a pressed one on a quiet pill.
+ * The rows of LEGO's plain lists and menus, such as the file commands: theme-driven ink, quiet icon wells,
+ * accent-filled chosen row, and tonal hover/pressed lift.
  */
 .settingsRows {
-  --settings-list-ink: #ffffff;
-  --settings-list-quiet: rgb(255 255 255 / 0.62);
-  --settings-list-icon: var(--lego-tile);
+  --settings-list-ink: var(--lego-ink);
+  --settings-list-quiet: var(--lego-quiet);
+  --settings-list-icon: var(--lego-well);
   --settings-list-icon-ink: var(--lego-ink);
-  --settings-list-hover: rgb(255 255 255 / 0.07);
-  --settings-list-pressed: rgb(255 255 255 / 0.14);
+  --settings-list-hover: var(--lego-hover);
+  --settings-list-pressed: var(--lego-pressed);
   --settings-list-selected: var(--lego-accent);
-  --settings-list-selected-ink: #ffffff;
+  --settings-list-selected-ink: var(--lego-accent-on);
+  --settings-list-selected-quiet: color-mix(in srgb, var(--lego-accent-on) 78%, transparent);
   --settings-list-focus: var(--lego-accent);
   --settings-list-inset: 0;
 }
@@ -732,8 +862,8 @@
 }
 
 /*
- * A workspace's board in miniature (`WorkspacePreview`): the board's paper and plates, its tiles a quiet grey, so that
- * the plates read as blocks at a tenth of their size rather than as outlines round white tiles.
+ * A workspace's board in miniature (`WorkspacePreview`): the board's paper and plates, its tiles lifted from the plate
+ * so layout structure reads cleanly across Black, Dark, Gray, and Light.
  */
 .workspacePreview {
   display: block;
@@ -750,15 +880,7 @@
 }
 
 .workspaceTile {
-  fill: #b9bcc4;
-}
-
-/* A short note on how to use a part, such as the fill without a selection. */
-.note {
-  max-width: 260px;
-  margin: 4px;
-  color: #ffffff;
-  font-weight: 600;
+  fill: var(--lego-edit-tile);
 }
 
 /* A pressure curve's graph opened from its small picture: as large as the part lifted from the studio. */
@@ -769,7 +891,7 @@
   height: calc(6 * var(--lego-pitch) - var(--lego-gap));
   border-radius: var(--lego-r-popup-tile);
   overflow: hidden;
-  background: var(--lego-tile);
+  background: var(--lego-well);
   color: var(--lego-ink);
 }
 
@@ -783,7 +905,7 @@
   overflow: hidden;
 }
 
-/* Top-right chrome buttons (Exit, Fullscreen, trial switch) */
+/* Top-right chrome buttons (Exit, Fullscreen) */
 
 .editButton {
   padding: 8px 16px;
@@ -791,7 +913,7 @@
   border-radius: 999px;
   corner-shape: round;
   background: var(--lego-chrome);
-  color: #ffffff !important;
+  color: var(--lego-ink) !important;
   font-weight: 600;
   text-decoration: none;
   box-shadow: var(--lego-shadow);
@@ -816,7 +938,8 @@ a.editButton {
   padding: 8px 8px 8px 16px;
   border-radius: 999px;
   corner-shape: round;
-  background: var(--lego-tile);
+  background: var(--lego-modal);
+  color: var(--lego-ink);
   box-shadow: var(--lego-shadow);
   pointer-events: auto;
   translate: -50% 0;
@@ -826,7 +949,6 @@ a.editButton {
   }
 }
 
-/* A round button holding an icon, such as full screen. */
 /* Looks */
 
 /* A picker scaled into its part, centered whatever its scale. */
@@ -843,30 +965,30 @@ a.editButton {
   }
 }
 
-/* The light card the library's light pickers stand on, in a part or a popup. */
+/* Opaque neutral color picker mat so canvas colors behind the panel never distort color picking. */
 .pickerSurface {
   padding: 10px;
   border-radius: var(--lego-r-tile);
-  background: var(--lego-tile);
+  background: var(--lego-well);
 }
 
 /*
  * The looks of a part, chosen by their live miniatures: a grid of pictures, not a list, set in the Settings rows'
  * type, radii and marks: the heading as a group's, each choice on the rows' pill when hovered, pressed or chosen,
- * and the chosen one's picture ringed in the accent as a chosen row's tile.
+ * and the chosen one's picture ringed in the accent.
  */
 .chooser {
   display: grid;
   gap: 8px;
   max-width: calc(4 * 112px + 3 * 8px);
-  color: #ffffff;
+  color: var(--lego-ink);
 
   h3 {
     margin: 4px 2px 0;
     font-size: 11px;
     font-weight: 600;
     letter-spacing: 0.02em;
-    color: rgb(255 255 255 / 0.62);
+    color: var(--lego-quiet);
   }
 }
 
@@ -885,7 +1007,7 @@ a.editButton {
   border: 0;
   border-radius: var(--lego-r-popup-tile);
   background: transparent;
-  color: #ffffff !important;
+  color: var(--lego-ink) !important;
   cursor: pointer;
   touch-action: manipulation;
   transition: transform 160ms ease-out;
@@ -893,7 +1015,7 @@ a.editButton {
 
   @media (hover: hover) {
     &:hover:not([data-selected], :disabled) {
-      background: rgb(255 255 255 / 0.07);
+      background: var(--lego-hover);
     }
   }
 
@@ -902,7 +1024,7 @@ a.editButton {
     transition-duration: 60ms;
 
     &:not([data-selected]) {
-      background: rgb(255 255 255 / 0.14);
+      background: var(--lego-pressed);
     }
   }
 
@@ -917,7 +1039,8 @@ a.editButton {
 }
 
 .choice[data-selected] {
-  background: rgb(255 255 255 / 0.12);
+  background: var(--lego-accent-soft);
+  color: var(--lego-accent-ink) !important;
 
   .preview {
     border-radius: var(--lego-r-popup-tile);
@@ -938,7 +1061,7 @@ a.editButton {
 
 .choiceNote {
   font-size: 11px;
-  color: rgb(255 255 255 / 0.62);
+  color: var(--lego-quiet);
 }
 
 /* A choice's live miniature. */
@@ -958,20 +1081,19 @@ a.editButton {
   border-radius: var(--lego-r-tile);
   overflow: hidden;
   background: var(--lego-tile);
+  color: var(--lego-ink);
 }
 
-/* A swatch's own panel, lying beside it over the others. */
+/* A swatch or layers opener's floating popover panel: modal shadow only, no border. */
 .owned {
   z-index: 5;
-  box-shadow:
-    0 0 0 1.5px var(--lego-accent),
-    var(--lego-shadow);
+  border-radius: var(--lego-r-plate);
+  box-shadow: var(--lego-shadow);
 }
 
-/* The swatch whose panel is open. */
+/* The opener whose panel is currently open: soft accent fill, no border. */
 .part[data-open] {
-  outline: 2px solid var(--lego-accent);
-  outline-offset: 1px;
+  background: var(--lego-accent-soft);
 }
 
 .emptyPanel {
@@ -987,17 +1109,6 @@ a.editButton {
 }
 
 /* A kit being carried: its parts on a plate of their own. */
-.ghostBlock {
-  position: absolute;
-  border-radius: var(--lego-r-plate);
-  background: var(--lego-plate);
-  outline: 6px solid var(--lego-plate);
-
-  > .part {
-    transition: none;
-  }
-}
-
 .kitRemove {
   position: absolute;
   top: 1px;
@@ -1029,7 +1140,7 @@ a.editButton {
     border-radius: var(--lego-r-card-key);
     font-size: 11px;
     font-weight: 600;
-    box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.15);
+    box-shadow: inset 0 0 0 1px var(--lego-swatch-ring, rgb(0 0 0 / 0.16));
   }
 
   /* The background is a button, which the editor sets in its own type; its name is set as the foreground's. */
@@ -1085,13 +1196,19 @@ a.editButton {
     width: 100%;
     min-width: 0;
     height: 100%;
-    padding: 0 3px;
-    border: 1px solid #d6d3cc;
+    padding: 0 6px;
+    border: 0;
     border-radius: var(--lego-r-inner);
-    background: #ffffff;
+    background: var(--lego-well);
+    color: var(--lego-ink);
     font:
       600 12px ui-monospace,
       monospace;
+
+    &:focus {
+      outline: 2px solid var(--lego-accent);
+      outline-offset: -2px;
+    }
   }
 }
 
@@ -1100,7 +1217,6 @@ a.editButton {
  * code shows for typing.
  */
 .hex[data-pictured] input:not(:focus) {
-  border-color: rgb(0 0 0 / 0.18);
   background: var(--hex-color);
   color: transparent;
 }
@@ -1133,12 +1249,12 @@ a.editButton {
   padding: 0;
   border: 0;
   border-radius: var(--lego-r-badge);
-  box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 0.3);
+  box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 0.25);
   cursor: pointer;
 
   &[data-current] {
     box-shadow:
-      0 0 0 1.5px var(--lego-tile),
+      0 0 0 1.5px var(--lego-plate),
       0 0 0 3px var(--lego-ink);
   }
 }
@@ -1152,7 +1268,7 @@ a.editButton {
 .slot {
   display: grid;
   place-items: center;
-  border: 1px dashed rgb(0 0 0 / 0.25);
+  border: 1px dashed var(--lego-plate-line);
   box-shadow: none;
   color: var(--lego-quiet);
   cursor: default;
@@ -1189,9 +1305,10 @@ a.editButton {
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 4px;
+  padding: 0 4px;
   --scrub-width: 100%;
   --scrub-height: 100%;
+  --scrub-unit-padding: 2px;
   --scrub-fill: transparent;
   --scrub-track: transparent;
   --scrub-focus: var(--lego-accent);
@@ -1205,7 +1322,7 @@ a.editButton {
   }
 
   &[data-compact] {
-    padding: 2px;
+    padding: 0 2px;
     font-size: 11px;
 
     input {
@@ -1217,6 +1334,7 @@ a.editButton {
   > :last-child {
     flex: 1;
     min-width: 0;
+    border: 0;
   }
 
   .numberDash {
@@ -1259,79 +1377,105 @@ a.editButton {
   color: var(--lego-quiet);
 }
 
-/* The drawing under the board while editing: it takes no strokes, and a long press there opens the spawn menu. */
-.bare {
-  position: absolute;
-  inset: 0;
-  pointer-events: auto;
-  touch-action: none;
+.part[data-cutout] .number {
+  --ink: var(--lego-cutout-ink);
+  --muted: var(--lego-cutout-quiet);
+  text-shadow: var(--lego-cutout-shadow);
+
+  .numberCaption,
+  .faceName {
+    color: var(--lego-cutout-quiet);
+  }
 }
 
-/*
- * The floating draggable Edit bar (`[ ⠿  ＋ Parts  Done ]`): placed on a free spot when entering edit mode so it
- * covers no existing panel, and movable anywhere by its grip.
- */
+/* The drawing under the board while editing: it takes no strokes, and a long press there opens the spawn menu. */
+.editSurface {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  &:focus-visible {
+    outline: 2px solid var(--board-highlight);
+    outline-offset: -2px;
+  }
+}
 .editBar {
   position: absolute;
   z-index: 930;
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 4px;
   border-radius: var(--lego-r-plate);
-  background: rgb(36 38 44 / 0.96);
-  color: #ffffff;
+  background: var(--lego-modal);
+  color: var(--lego-ink);
   box-shadow: var(--lego-shadow);
   touch-action: none;
   white-space: nowrap;
-}
-
-.editBarGrip,
-.editBarParts,
-.editBarDone {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: var(--lego-hit-size);
-  border: 0;
-  border-radius: var(--lego-r-bar-button);
-  color: #ffffff;
-  font: inherit;
-  font-weight: 600;
-  touch-action: none;
-}
-
-.editBarGrip {
-  width: 32px;
-  padding: 0;
-  background: none;
-  color: rgb(255 255 255 / 0.65);
   cursor: grab;
-
-  &:hover {
-    background: rgb(255 255 255 / 0.1);
-    color: #ffffff;
-  }
-
+  width: min(540px, calc(100% - 16px));
+  max-width: calc(100% - 16px);
+  flex-wrap: wrap;
+  padding: 6px 8px;
+  justify-content: center;
   &:active {
     cursor: grabbing;
   }
+  button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 0 10px;
+    min-height: var(--lego-hit-size);
+    border: 0;
+    border-radius: var(--lego-r-bar-button);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    touch-action: none;
+    &:disabled {
+      opacity: 0.42;
+      cursor: default;
+    }
+    &:not(.editBarDone, .editBarParts) {
+      flex-grow: 1;
+      background: transparent;
+      color: var(--lego-ink);
+    }
+    &:not(:disabled, :last-child):hover {
+      background: var(--lego-hover);
+    }
+  }
 }
-
+.barDivider {
+  width: 1px;
+  height: 22px;
+  margin: 0 3px;
+  background: var(--lego-divider);
+}
+.editBarGrip {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  color: var(--lego-quiet);
+  align-self: stretch;
+}
 .editBarParts {
   padding: 0 12px;
-  background: rgb(255 255 255 / 0.12);
+  background: var(--lego-plate-raise);
   cursor: pointer;
 
   &:hover {
-    background: rgb(255 255 255 / 0.2);
+    background: var(--lego-pressed);
   }
 }
 
 .editBarDone {
   padding: 0 14px;
   background: var(--lego-accent);
+  color: var(--lego-accent-on);
   cursor: pointer;
 }
 
@@ -1347,10 +1491,10 @@ a.editButton {
   min-height: var(--lego-hit-size);
   padding: 0 18px;
   translate: -50% 0;
-  border: 1.5px solid rgb(230 70 60 / 0.85);
+  border: 0;
   border-radius: 999px;
   corner-shape: round;
-  background: rgb(180 42 36 / 0.92);
+  background: rgb(188 44 38 / 0.94);
   color: #ffffff;
   font-weight: 600;
   white-space: nowrap;
@@ -1370,8 +1514,8 @@ a.editButton {
   padding: 1px 6px;
   border-radius: 999px;
   corner-shape: round;
-  background: rgb(61 126 255 / 0.22);
-  color: rgb(156 196 255);
+  background: var(--lego-accent-soft);
+  color: var(--lego-accent-ink);
   font-size: 10px;
   font-weight: 600;
   line-height: 1.4;
@@ -1406,91 +1550,56 @@ a.editButton {
   padding: 1px 4px;
   border: 1px solid var(--lego-accent);
   border-radius: var(--lego-r-inner);
-  background: rgb(255 255 255 / 0.1);
-  color: #ffffff;
+  background: var(--lego-well);
+  color: var(--lego-ink);
   font-size: 11px;
   text-align: center;
 }
 
-/* A part selected on the board. */
-.part[data-selected] {
-  outline: 2px solid var(--lego-accent);
-  outline-offset: 1px;
-}
-
-/* The band dragged across the board, and the outline around the parts it selected. */
-.band,
-.selection {
+/* Selection crosses paper, ink and dark tiles. Keep both edges legible even with a neutral UI accent. */
+.board[data-editing] .part[data-selected]::after {
+  content: '';
   position: absolute;
+  inset: 0;
   z-index: 2;
-  border-radius: var(--lego-r-plate);
   pointer-events: none;
+  border-radius: inherit;
+  border: 2px solid #fff;
+  box-shadow: inset 0 0 0 2px var(--board-highlight);
 }
 
 .band {
-  border: 1.5px solid var(--lego-accent);
-  background: rgb(61 126 255 / 0.12);
+  position: absolute;
+  box-sizing: border-box;
+  pointer-events: none;
 }
-
-/* Around the selected tiles, 4 px out (BoardView's selectionPadding): their corner and that distance. */
-.selection {
-  border: 2px dashed var(--lego-accent);
-  border-radius: var(--lego-r-outline);
+.band {
+  box-shadow:
+    0 0 0 1px #102441,
+    inset 0 0 0 1px #fff;
+  border: 2px solid var(--board-highlight);
+  border-radius: var(--lego-r-badge);
+  background: rgb(37 132 255 / 16%);
 }
 
 /* How to start editing, at the bottom of the board until something is first selected. */
 .editHint {
   position: absolute;
-  bottom: 16px;
+  bottom: calc(var(--lego-pitch) + 24px);
+  max-width: calc(100% - 32px);
+  text-align: center;
   left: 50%;
   margin: 0;
   padding: 10px 16px;
   translate: -50% 0;
   border-radius: 999px;
   corner-shape: round;
-  background: rgb(36 38 44 / 0.9);
-  color: #ffffff;
-  font-weight: 600;
-  white-space: nowrap;
-  pointer-events: none;
-}
-
-/* What can be done with the selected parts, floating over their outline; see `SelectionBar`. */
-.selectionBar {
-  position: absolute;
-  z-index: 6;
-  display: flex;
-  gap: 2px;
-  padding: 4px;
-  border-radius: var(--lego-r-plate);
-  background: rgb(36 38 44);
+  background: var(--lego-modal);
+  color: var(--lego-ink);
   box-shadow: var(--lego-shadow);
-  pointer-events: auto;
-  touch-action: none;
-  white-space: nowrap;
-
-  button {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-height: var(--lego-hit-size);
-    padding: 0 12px;
-    border: 0;
-    border-radius: var(--lego-r-bar-button);
-    background: none;
-    color: #ffffff;
-    font: inherit;
-    font-weight: 600;
-    cursor: pointer;
-  }
-
-  button:hover {
-    background: rgb(255 255 255 / 0.1);
-  }
-
-  button[data-done] {
-    color: #7fd18b;
-  }
+  font-weight: 600;
+  width: max-content;
+  pointer-events: none;
 }
 
 .looksGlyph {
@@ -1500,7 +1609,7 @@ a.editButton {
 
 .spawnCard h4 {
   margin: 0 0 8px;
-  color: rgb(255 255 255 / 0.62);
+  color: var(--lego-quiet);
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.02em;
@@ -1521,19 +1630,15 @@ a.editButton {
   min-width: 60px;
   padding: 10px 8px 8px;
   border-radius: var(--lego-r-plate);
-  background: rgb(255 255 255 / 0.04);
-  border: 1px solid rgb(255 255 255 / 0.06);
-  transition:
-    background 120ms,
-    border-color 120ms;
+  background: var(--lego-well);
+  transition: background 120ms;
 
   &:hover {
-    background: rgb(255 255 255 / 0.08);
-    border-color: rgb(255 255 255 / 0.14);
+    background: color-mix(in srgb, var(--lego-ink) 6%, var(--lego-well));
   }
 
   &[data-on-board] {
-    border-color: rgb(61 126 255 / 0.38);
+    background: var(--lego-accent-soft);
   }
 
   &[data-compact] {
@@ -1579,8 +1684,8 @@ a.editButton {
   padding: 1px 6px;
   border-radius: 999px;
   corner-shape: round;
-  background: rgb(255 255 255 / 0.1);
-  color: rgb(255 255 255 / 0.68);
+  background: var(--lego-plate-raise);
+  color: var(--lego-quiet);
   font-size: 10px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -1590,7 +1695,7 @@ a.editButton {
 .trayCaption {
   max-width: 100%;
   overflow: hidden;
-  color: rgb(255 255 255 / 0.88);
+  color: var(--lego-ink);
   font-size: 11px;
   line-height: 1.25;
   text-align: center;
@@ -1635,7 +1740,7 @@ a.editButton {
   border-radius: 50%;
   corner-shape: round;
   background: var(--lego-accent);
-  box-shadow: 0 0 0 6px rgb(61 126 255 / 0.25);
+  box-shadow: 0 0 0 6px var(--lego-accent-soft);
   animation: spawn-pop 160ms ease-out both;
 }
 
@@ -1650,8 +1755,8 @@ a.editButton {
   border: 0;
   border-radius: 999px;
   corner-shape: round;
-  background: rgb(24 25 29 / 0.97);
-  color: #ffffff !important;
+  background: var(--lego-modal);
+  color: var(--lego-ink) !important;
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
@@ -1662,6 +1767,7 @@ a.editButton {
 
   &[aria-pressed='true'] {
     background: var(--lego-accent);
+    color: var(--lego-accent-on) !important;
   }
 
   &:active {
@@ -1680,14 +1786,14 @@ a.editButton {
   }
 }
 
-/* The chosen family's parts, on a popup's plate. */
+/* The chosen family's parts, on a popup's modal plate. */
 .spawnCard {
   position: absolute;
   max-width: 340px;
   padding: 10px 12px 12px;
   border-radius: var(--lego-r-plate);
-  background: rgb(36 38 44);
-  color: #ffffff;
+  background: var(--lego-modal);
+  color: var(--lego-ink);
   box-shadow: var(--lego-shadow);
 }
 
@@ -1737,10 +1843,17 @@ a.editButton {
   grid-template-columns: minmax(0, 1fr) !important;
   align-content: center;
   padding: 4px;
+  --muted: var(--lego-quiet);
+  --ink: var(--lego-ink);
+  --line: transparent;
 
   select {
     min-height: 0;
     height: calc(var(--lego-cell) - 8px);
+    border: 0;
+    border-radius: var(--lego-r-inner);
+    background: var(--lego-well);
+    color: var(--lego-ink);
   }
 
   label > span {
@@ -1794,7 +1907,7 @@ a.editButton {
 
 .guideDot {
   fill: currentColor;
-  stroke: var(--lego-tile);
+  stroke: var(--lego-plate);
   stroke-width: 1.2;
 }
 
@@ -1863,9 +1976,9 @@ a.editButton {
     width: calc(100% - 8px);
     min-width: 0;
     margin: 0 4px;
-    border: 1px solid var(--lego-quiet);
+    border: 0;
     border-radius: var(--lego-r-inner);
-    background: var(--lego-tile);
+    background: var(--lego-well);
     color: var(--lego-ink);
     font: inherit;
     font-size: 11px;
@@ -1889,13 +2002,15 @@ a.editButton {
   left: calc(50% - 12px);
   width: 24px;
   height: 4px;
-  background: radial-gradient(circle, var(--lego-plate-ink) 1px, transparent 1.5px) 0 0 / 6px 4px;
-  opacity: 0.2;
+  background: var(--lego-plate-ink);
+  border-radius: 2px;
+  corner-shape: round;
+  opacity: 0.25;
 }
 
 .panel[data-floating] {
   z-index: 2;
-  box-shadow: var(--lego-shadow);
+  box-shadow: none;
 }
 
 .valueState {
@@ -1926,17 +2041,22 @@ a.editButton {
   flex-shrink: 0;
 }
 /*
- * A value that does not apply now: an unlit tile, a quiet raise of the plate, its name and dash quiet, with no
- * track, fill or thumb. Clearly off, without the murk of a faded, greyed control; a fill rather than a hairline, so a
- * fused group keeps one outline and its seams.
+ * A value that does not apply now: an unlit well, its name and dash quiet, with no track, fill or thumb. Clearly off,
+ * without the murk of a faded, greyed control; opaque on cutout slots so inactive settings never look live.
  */
-.part:has(.valueState[data-inactive]),
+.part[data-cutout]:has(.valueState[data-inactive]) {
+  background: var(--lego-well);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.part:not([data-cutout]):has(.valueState[data-inactive]),
 .studioTile:has(.valueState[data-inactive]) {
   background: var(--lego-plate-raise);
 }
 
 .valueState[data-inactive] {
-  color: color-mix(in srgb, var(--lego-plate-ink) 50%, transparent);
+  color: color-mix(in srgb, var(--lego-ink) 46%, transparent);
 
   .knob::before {
     display: none;
@@ -1963,28 +2083,29 @@ a.editButton {
 
   .sliderLabel {
     color: inherit;
+    text-shadow: none;
 
     span,
     .valueChip {
       background: none;
       box-shadow: none;
+      color: inherit;
     }
   }
 }
 
 /*
- * The value chip at a slider's end: a raised key, so it reads as something to tap, with a hit area reaching the
- * slider's full height and past its sides for a pen.
+ * The value chip at a slider's end: a quiet tappable badge, with a hit area reaching the slider's full height and past
+ * its sides for a pen.
  */
 .sliderLabel .valueChip {
   position: relative;
   min-width: 30px;
   padding: 3px 8px;
   border-radius: var(--lego-r-badge);
-  background: #ffffff;
-  box-shadow:
-    0 1px 2px rgb(0 0 0 / 0.24),
-    0 0 1px rgb(0 0 0 / 0.2);
+  background: var(--lego-chip-bg);
+  color: var(--lego-ink);
+  box-shadow: none;
   font-variant-numeric: tabular-nums;
   text-align: center;
   pointer-events: auto;
@@ -1995,6 +2116,15 @@ a.editButton {
     inset: -12px -8px;
     content: '';
   }
+
+  &:hover {
+    background: var(--lego-chip-hover);
+  }
+}
+
+.part[data-cutout] .sliderLabel .valueChip {
+  background: var(--lego-cutout-chip);
+  color: var(--lego-cutout-ink);
 }
 
 .slider[data-entry] .valueChip {
@@ -2014,7 +2144,7 @@ a.editButton {
   width: 1px;
   height: 7px;
   margin-left: -0.5px;
-  background: rgb(0 0 0 / 0.3);
+  background: color-mix(in srgb, var(--lego-ink) 32%, transparent);
 
   .vertical & {
     bottom: auto;
@@ -2030,33 +2160,37 @@ a.editButton {
   top: 0;
   right: 0;
   bottom: 0;
-  border-left: 2px solid rgb(36 38 44 / 0.45);
-  background: repeating-linear-gradient(135deg, rgb(0 0 0 / 0.07) 0 3px, transparent 3px 7px);
+  border-left: 2px solid color-mix(in srgb, var(--lego-ink) 36%, transparent);
+  background: repeating-linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--lego-ink) 8%, transparent) 0 3px,
+    transparent 3px 7px
+  );
 
   .vertical & {
     top: 0;
     left: 0;
-    border-top: 2px solid rgb(36 38 44 / 0.45);
+    border-top: 2px solid color-mix(in srgb, var(--lego-ink) 36%, transparent);
     border-left: 0;
   }
 }
 
 /*
- * Number entry over everything: a dark card as the board's popups, in the browser's top layer. The popover's own
+ * Number entry over everything: a modal card as the board's popups, in the browser's top layer. The popover's own
  * styles (centered, framed) give way to the card's.
  */
 .entryCard {
   position: fixed;
   inset: auto;
-  z-index: 960;
+  z-index: 950;
   margin: 0;
   padding: 10px;
   overflow: visible;
   border: 0;
   border-radius: var(--lego-r-plate);
-  background: rgb(36 38 44);
+  background: var(--lego-modal);
   box-shadow: var(--lego-shadow);
-  color: #ffffff;
+  color: var(--lego-ink);
   font:
     13px/1.3 -apple-system,
     BlinkMacSystemFont,
@@ -2083,14 +2217,14 @@ a.editButton {
     -webkit-tap-highlight-color: transparent;
   }
 
-  /* Inside the key, so that it never crosses a fused neighbour; white on the accent's own keys. */
+  /* Inside the key, so that it never crosses a fused neighbour; on-accent ink on accent keys. */
   button:focus-visible {
     outline: 2px solid var(--lego-accent);
     outline-offset: -2px;
   }
 
   button:focus-visible:is([data-ok], [aria-selected='true']) {
-    outline-color: #ffffff;
+    outline-color: var(--lego-accent-on);
   }
 
   button:active {
@@ -2109,7 +2243,7 @@ a.editButton {
   justify-content: space-between;
   gap: 12px;
   padding: 0 2px;
-  color: rgb(255 255 255 / 0.62);
+  color: var(--lego-quiet);
   font-size: 12px;
   font-weight: 600;
 
@@ -2134,20 +2268,22 @@ a.editButton {
   height: var(--lego-pitch);
   padding: 0 12px;
   border-radius: var(--lego-r-card-key);
-  background: rgb(255 255 255 / 0.08);
+  background: var(--lego-well);
+  color: var(--lego-ink);
   font-size: 28px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: var(--lego-pitch);
 
   small {
-    color: rgb(255 255 255 / 0.62);
+    color: var(--lego-quiet);
     font-size: 15px;
   }
 
   &[data-fresh] span {
     border-radius: var(--lego-r-card-mark);
-    background: color-mix(in srgb, var(--lego-accent) 45%, transparent);
+    background: var(--lego-accent-soft);
+    color: var(--lego-accent-ink);
     padding: 0 3px;
   }
 }
@@ -2175,8 +2311,8 @@ a.editButton {
   .entryCard & [data-key^='nudge'] {
     display: grid;
     place-items: center;
-    background: rgb(255 255 255 / 0.16);
-    color: #ffffff;
+    background: var(--lego-plate-raise);
+    color: var(--lego-ink);
   }
 }
 
@@ -2202,13 +2338,13 @@ a.editButton {
   }
 
   .entryCard & button:first-child {
-    background: rgb(255 255 255 / 0.16);
-    color: #ffffff;
+    background: var(--lego-plate-raise);
+    color: var(--lego-ink);
   }
 
   .entryCard & [data-ok] {
     background: var(--lego-accent);
-    color: #ffffff;
+    color: var(--lego-accent-on);
   }
 
   .entryCard & [data-ok]:disabled {
@@ -2235,44 +2371,46 @@ a.editButton {
 
   .entryCard & button[aria-selected='true'] {
     background: var(--lego-accent);
-    color: #ffffff;
+    color: var(--lego-accent-on);
   }
 
   &[data-zone] {
     padding-top: 8px;
-    border-top: 1px solid rgb(255 255 255 / 0.16);
+    border-top: 1px solid var(--lego-divider);
   }
 
   .entryCard &[data-zone] button:not([aria-selected='true']) {
-    background: repeating-linear-gradient(135deg, rgb(0 0 0 / 0.07) 0 3px, transparent 3px 7px), var(--lego-tile);
+    background:
+      repeating-linear-gradient(135deg, color-mix(in srgb, var(--lego-ink) 8%, transparent) 0 3px, transparent 3px 7px),
+      var(--lego-tile);
   }
 }
 
 /*
- * The brush studio over the whole screen, built as the board is: its columns are plates lying on paper as the
- * drawing's, its controls tiles on them with the board's radii, gaps and type, and the chosen ones lit as a pressed
- * action. The drawing pad keeps its own paper. See `BrushStudio` for the properties it reads.
+ * The brush studio over the whole screen, driven by LEGO's Quiet UI luminance and accent tokens across Black, Dark,
+ * Gray, and Light. The drawing pad keeps its own paper. See `BrushStudio` for the properties it reads.
  */
 .brushStudio {
   --surface: var(--lego-tile);
   --ink: var(--lego-ink);
   --muted: var(--lego-quiet);
   --accent: var(--lego-accent);
-  --line: color-mix(in srgb, var(--lego-ink) 14%, transparent);
-  --studio-ground: #faf8f5;
+  --line: var(--lego-divider);
+  --studio-ground: var(--lego-dialog-ground);
   --studio-gap: 8px;
-  --studio-column: var(--lego-plate);
-  --studio-column-ink: #ffffff;
-  --studio-column-quiet: rgb(255 255 255 / 0.62);
+  --studio-column: var(--lego-modal);
+  --studio-column-ink: var(--lego-ink);
+  --studio-column-quiet: var(--lego-quiet);
   --studio-column-radius: var(--lego-r-plate);
   --studio-divider: var(--lego-divider);
-  --studio-icon: var(--lego-tile);
+  --studio-icon: var(--lego-well);
   --studio-icon-ink: var(--lego-ink);
-  --studio-hover: rgb(255 255 255 / 0.07);
-  --studio-pressed: rgb(255 255 255 / 0.14);
+  --studio-hover: var(--lego-hover);
+  --studio-pressed: var(--lego-pressed);
   --studio-selected: var(--lego-accent);
-  --studio-selected-ink: #ffffff;
-  --studio-plate: var(--lego-plate);
+  --studio-selected-ink: var(--lego-accent-on);
+  --studio-selected-quiet: color-mix(in srgb, var(--lego-accent-on) 78%, transparent);
+  --studio-plate: var(--lego-modal);
   --studio-tile: var(--lego-tile);
   --studio-tile-ink: var(--lego-ink);
   --studio-tile-radius: var(--lego-r-tile);
@@ -2281,15 +2419,16 @@ a.editButton {
   --studio-menu-radius: var(--lego-r-plate);
   --studio-menu-item-radius: var(--lego-r-bar-button);
   --studio-tile-shadow: none;
-  --studio-chosen: var(--lego-preset-active);
-  --studio-chosen-ink: var(--lego-ink);
-  --studio-chosen-ring: var(--lego-accent);
+  --studio-chosen: var(--lego-accent-soft);
+  --studio-chosen-ink: var(--lego-accent-ink);
+  --studio-chosen-ring: transparent;
   --studio-row-gap: 4px;
   /* Groups of controls fuse as parts do on a board: a 1 px seam inside a group, a wider gap between groups. */
   --studio-seam: 1px;
   --studio-slider-seam: 1px;
   --studio-group-gap: 12px;
   --studio-disabled: var(--lego-plate-raise);
+  --studio-disabled-ink: color-mix(in srgb, var(--lego-ink) 45%, transparent);
   --studio-row: var(--lego-cell);
   --studio-text: 13px;
   --studio-small: 11px;
@@ -2420,6 +2559,7 @@ a.editButton {
   min-width: 0;
   min-height: 0;
   height: 100%;
+  background: var(--lego-well);
 }
 
 .curveHead {
@@ -2447,7 +2587,7 @@ a.editButton {
   padding: 0;
   border: 0;
   border-radius: var(--lego-r-card-key);
-  background: rgb(0 0 0 / 0.06);
+  background: var(--lego-plate-raise);
   color: var(--lego-ink);
   touch-action: manipulation;
 
@@ -2459,16 +2599,16 @@ a.editButton {
 .curveEditor.curveEditor {
   --ink: var(--lego-ink);
   --muted: var(--lego-quiet);
-  --surface: var(--lego-tile);
+  --surface: var(--lego-well);
   --accent: var(--lego-accent);
   --line: transparent;
   --curve-point: 9px;
   --curve-point-fill: var(--lego-accent);
-  --curve-point-ink: #ffffff;
+  --curve-point-ink: var(--lego-accent-on);
   --curve-reach: 28px;
   --curve-marker: 8px;
   --curve-marker-fill: #e5484d;
-  --curve-bar: color-mix(in srgb, var(--lego-accent) 24%, var(--lego-tile));
+  --curve-bar: var(--lego-accent-soft);
   --curve-text: 13px;
 
   grid-row: -2;
@@ -2517,91 +2657,6 @@ a.editButton {
 }
 
 /*
- * Parts fuse with their group's neighbours (`data-joins`, see `fusion.ts`). Across a fused side the fill reaches over
- * the 4 px gap to a 1 px seam: 2 px from the part before the seam, 1 px from the part after it, so the seam lies on
- * whole pixels. Padding grows the tile without moving its cells, and the corners at the seam are square; the outer
- * corners of the block keep the tile radius, and a selection's outline follows this outline.
- */
-.part[data-joins] {
-  box-sizing: content-box;
-}
-
-.part[data-joins~='top'] {
-  margin-top: -1px;
-  padding-top: 1px;
-  border-top-left-radius: 0;
-  border-top-right-radius: 0;
-}
-
-.part[data-joins~='right'] {
-  padding-right: 2px;
-  border-top-right-radius: 0;
-  border-bottom-right-radius: 0;
-}
-
-.part[data-joins~='bottom'] {
-  padding-bottom: 2px;
-  border-bottom-left-radius: 0;
-  border-bottom-right-radius: 0;
-}
-
-.part[data-joins~='left'] {
-  margin-left: -1px;
-  padding-left: 1px;
-  border-top-left-radius: 0;
-  border-bottom-left-radius: 0;
-}
-
-/*
- * A plate pushed against the screen's edge is concentric with it (`panelEdges`): the edge runs straight on, so the
- * plate's corners on that side are square, and so are those of the parts lying along that side, nested in it.
- */
-.panel[data-edges~='top'],
-.part[data-edges~='top'] {
-  border-top-left-radius: 0;
-  border-top-right-radius: 0;
-}
-
-.panel[data-edges~='right'],
-.part[data-edges~='right'] {
-  border-top-right-radius: 0;
-  border-bottom-right-radius: 0;
-}
-
-.panel[data-edges~='bottom'],
-.part[data-edges~='bottom'] {
-  border-bottom-left-radius: 0;
-  border-bottom-right-radius: 0;
-}
-
-.panel[data-edges~='left'],
-.part[data-edges~='left'] {
-  border-top-left-radius: 0;
-  border-bottom-left-radius: 0;
-}
-
-/* The outline around one selected part takes its square corners on the sides it fuses along. */
-.selection[data-joins~='top'] {
-  border-top-left-radius: 0;
-  border-top-right-radius: 0;
-}
-
-.selection[data-joins~='right'] {
-  border-top-right-radius: 0;
-  border-bottom-right-radius: 0;
-}
-
-.selection[data-joins~='bottom'] {
-  border-bottom-left-radius: 0;
-  border-bottom-right-radius: 0;
-}
-
-.selection[data-joins~='left'] {
-  border-top-left-radius: 0;
-  border-bottom-left-radius: 0;
-}
-
-/*
  * Squircle corners, the user's choice over arcs and full rounding (2026-11-19). Where the browser draws them (Chrome
  * and Edge 139 and later), every corner becomes one through the shared rule, and every radius grows by 1.84: a
  * squircle, `superellipse(2)`, cuts its corner's diagonal at 0.159 of its radius where an arc cuts it at 0.293, so
@@ -2621,27 +2676,24 @@ a.editButton {
  */
 @media (prefers-contrast: more) {
   .editor {
-    --lego-shadow: 0 0 0 1px #000000, 0 4px 12px rgb(0 0 0 / 0.3);
+    --lego-shadow: 0 0 0 1px var(--lego-ink), 0 4px 12px rgb(0 0 0 / 0.3);
   }
 
   .part,
   .studioTile,
   .trayTile,
   .previewTile {
-    box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.75);
+    box-shadow: inset 0 0 0 1px var(--lego-plate-line);
   }
 
   .board[data-editing] .part {
-    box-shadow:
-      inset 0 0 0 1px rgb(0 0 0 / 0.75),
-      0 2px 0 rgb(0 0 0 / 0.25);
+    box-shadow: inset 0 0 0 1px var(--lego-ink);
   }
 
   .popup,
   .entryCard,
-  .selectionBar,
   .editBar,
   .spawnCard {
-    outline: 1px solid #ffffff;
+    outline: 1px solid var(--lego-ink);
   }
 }

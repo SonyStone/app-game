@@ -53,12 +53,13 @@ it('keeps reference cell and pitch literals out of editor geometry', () => {
     const source = readFileSync(here + name, 'utf8')
       .replace(/\/\*[\s\S]*?\*\//g, '')
       .replace(/\/\/[^\n]*/g, '');
-    // RGB channels, the reference declaration, pressure-graph sampling and the rooms in CSS pixels that looks need,
-    // whatever the cell, are independent of the grid's cells.
+    // RGB channels, the reference declaration, UI brightness range, pressure-graph sampling and the rooms in CSS pixels
+    // that looks need, whatever the cell, are independent of the grid's cells.
     const code = source
       .replace(/rgba?\([^)]*\)/g, '')
       .replace(/\{ width: \d+, height: \d+ \}/g, '')
       .replace('const referenceCell = 44;', '')
+      .replace('export const luminanceRange = { min: 0, max: 92, step: 1 } as const;', '')
       .replace('width: 236, Picker: Triangle', '')
       .replace('const pictureSamples = 48;', '');
     // Captions follow their text, not the cell size (see `textFit.ts`).

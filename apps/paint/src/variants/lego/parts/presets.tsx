@@ -1,5 +1,5 @@
 import type { PreviewVariant } from '@app-game/paint-core/preview/protocol';
-import { createSignal, onSettled, Show } from 'solid-js';
+import { createEffect, createSignal, onSettled, Show } from 'solid-js';
 import { PresetStroke } from '../../../features/brush-library';
 import { path } from '../../../features/properties';
 import { SketchIcon } from '../../../shared/ui/SketchIcon';
@@ -50,7 +50,7 @@ export function presetSampleVariant(width: number, height: number): PreviewVaria
 function PresetPart(props: ReturnType<typeof presetNeeds>) {
   const { length } = useGrid();
   let tile!: HTMLButtonElement;
-  const [backgrounds, setBackgrounds] = createSignal<{ normal: string; active: string }>();
+  const [palette, setPalette] = createSignal<{ normal: string; active: string; ink: string }>();
   const large = () => length(props.span.rows) >= largePreset;
   const named = () =>
     props.preset !== undefined &&
@@ -63,18 +63,32 @@ function PresetPart(props: ReturnType<typeof presetNeeds>) {
   const sampleWidth = () => (large() || !named() ? length(props.span.columns) : length(1));
   const variant = () => presetSampleVariant(sampleWidth(), height());
 
-  // The preview engine accepts hex colors only; read the CSS palette once after the tile is connected.
-  onSettled(() => {
-    const palette = getComputedStyle(tile);
-    setBackgrounds({
-      normal: palette.getPropertyValue('--lego-tile').trim(),
-      active: palette.getPropertyValue('--lego-preset-active').trim()
-    });
-  });
+  // The preview engine accepts hex colors only; read the CSS palette after mount and whenever theme options change.
+  const readPalette = () => {
+    if (!tile) {
+      return;
+    }
+
+    const computed = getComputedStyle(tile);
+    const normal = computed.getPropertyValue('--lego-preset-bg').trim() || computed.getPropertyValue('--lego-tile').trim();
+    const active = computed.getPropertyValue('--lego-preset-active').trim();
+    const ink = computed.getPropertyValue('--lego-ink').trim();
+    setPalette((current) =>
+      current && current.normal === normal && current.active === active && current.ink === ink
+        ? current
+        : { normal, active, ink }
+    );
+  };
+  onSettled(readPalette);
+  createEffect(() => [props.themeKey], readPalette);
+
+  const sampleBackground = () => (props.active ? palette()?.active : palette()?.normal);
+  const sampleColor = () => readableStrokeColor(props.color, sampleBackground(), palette()?.ink);
 
   return (
     <button
       ref={tile}
+      data-pen-button
       type="button"
       class={[styles.preset, large() && styles.large]}
       data-active={props.active ? '' : undefined}
@@ -94,9 +108,9 @@ function PresetPart(props: ReturnType<typeof presetNeeds>) {
                 preset={preset()}
                 resources={props.resources}
                 variant={variant()}
-                color={props.color}
+                color={sampleColor()}
                 height={height()}
-                background={props.active ? backgrounds()?.active : backgrounds()?.normal}
+                background={sampleBackground()}
                 overrideColor
               />
             </span>
@@ -123,6 +137,43 @@ function BrushMark() {
       <SketchIcon name="brush" size={12} />
     </span>
   );
+}
+
+/**
+ * Keeps the brush dab/stroke visible when the chosen paint color blends into the tile background (for instance a black
+ * brush on a dark or OLED plate, or white paint on a light plate) by falling back to the theme's primary ink.
+ */
+function readableStrokeColor(color: string, background: string | undefined, fallbackInk: string | undefined) {
+  if (!background || !fallbackInk) {
+    return color;
+  }
+
+  const fgLum = hexRelativeLuminance(color);
+  const bgLum = hexRelativeLuminance(background);
+  if (fgLum === undefined || bgLum === undefined) {
+    return color;
+  }
+
+  const [hi, lo] = fgLum >= bgLum ? [fgLum, bgLum] : [bgLum, fgLum];
+  if ((hi + 0.05) / (lo + 0.05) < 2.2) {
+    return fallbackInk;
+  }
+
+  return color;
+}
+
+function hexRelativeLuminance(hex: string) {
+  const match = /^#([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!match) {
+    return undefined;
+  }
+
+  const raw = match[1]!;
+  const channels = [0, 2, 4].map((offset) => {
+    const normalized = Number.parseInt(raw.slice(offset, offset + 2), 16) / 255;
+    return normalized <= 0.04045 ? normalized / 12.92 : ((normalized + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * channels[0]! + 0.7152 * channels[1]! + 0.0722 * channels[2]!;
 }
 
 /** The height in CSS pixels from which a preset stacks its sample over its name. */
@@ -157,6 +208,9 @@ function presetNeeds(services: LegoServices, frame: PartBinding) {
         services.tools.preset() === id() &&
         (tool === 'brush' || (tool === 'eraser' && !services.tools.erasesWithBrush()))
       );
+    },
+    get themeKey() {
+      return `${services.workspace.luminance()}:${services.workspace.accent()}`;
     },
     resources: services.presets.resources,
     choose: frame.command(() => services.operators.dispatch('brush.choosePreset', { id: id() }, { source: 'part' }))

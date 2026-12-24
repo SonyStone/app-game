@@ -1,17 +1,16 @@
 // @vitest-environment jsdom
-import { settingsKeys, settingsStorageName, settingsVersionKey } from '../../shared/settings/settingsStore';
-import { cellGap, referenceCell } from './grid';
-import { layersKit } from './layersKit';
 import { createRoot, flush } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
-import { maxSpan, partData, pinPanels, placePart, pruneOwned, putPanel, removePart, type Part } from './board';
+import { settingsKeys, settingsStorageName, settingsVersionKey } from '../../shared/settings/settingsStore';
+import { maxSpan, partData, placePart, pruneOwned, putPanel, removePart, type Part } from './board';
+import { without } from './boardView/boardInteraction';
 import { createBoard, defaultBoard } from './createBoard';
 import { createKits, unpackKit } from './kits';
+import { layersKit } from './layersKit';
+import { visiblePanels } from './windows';
 
 const boardStorageName = settingsStorageName(settingsKeys.workspace.board);
 const kitsStorageName = settingsStorageName(settingsKeys.workspace.kits);
-
-const pitch = referenceCell + cellGap;
 
 const disposers: (() => void)[] = [];
 afterEach(() => {
@@ -22,6 +21,34 @@ afterEach(() => {
   flush();
   localStorage.clear();
   vi.restoreAllMocks();
+});
+
+it.each([1, 2, 3, 4, 5])('retains opaque data when editing a version %i workspace and renaming its kit', (version) => {
+  const parts = [{ ...part('action:future'), extra: ['opaque'] }, part('action:redo')];
+  const panel = { ...boardOf(parts).panels[0]!, dock: 'left', panelExtra: 27 };
+  const board = { boardExtra: true, panels: [panel] };
+  const kit = { id: 'saved', name: 'Kit', parts, owned: [], kitExtra: 42 };
+  localStorage.setItem(boardStorageName, JSON.stringify({ version, board, future: 'board' }));
+  localStorage.setItem(kitsStorageName, JSON.stringify({ version, kits: [kit], future: 'kits' }));
+  const loaded = owned(createBoard);
+  const current = loaded.latest();
+  const view = { width: 1646, height: 1029 };
+  const entries = visiblePanels(36, current, undefined, true, view);
+  loaded.set(without({ board: current, entries, view, pitch: 36, editing: true }, new Set(['action:redo'])));
+  owned(createKits).rename('saved', 'Edited');
+
+  const placement = { corner: 'TL', column: 0, row: 0 };
+  expect(JSON.parse(localStorage.getItem(boardStorageName)!)).toMatchObject({
+    version: 5,
+    future: 'board',
+    board: { boardExtra: true, panels: [{ panelExtra: 27, parts: [{ ...parts[0], placement }] }] }
+  });
+  expect(owned(createBoard).latest().panels[0]!.parts[0]!.placement).toEqual(placement);
+  expect(JSON.parse(localStorage.getItem(kitsStorageName)!)).toMatchObject({
+    version: 5,
+    future: 'kits',
+    kits: [{ ...kit, name: 'Edited' }]
+  });
 });
 
 it('loads unknown kinds in boards and kits and keeps their data on save', () => {
@@ -169,7 +196,7 @@ it('retains envelope, board, panel, kit and owned-panel fields through edits', (
   const current = board.latest().panels[0]!;
   const moved = { ...current.parts[0]!, cell: { column: 3, row: 4 } };
   const next = putPanel(board.latest(), { ...current, parts: placePart(current.parts, moved) });
-  board.set(pinPanels(pitch, next, new Map([['panel', { x: 50, y: 50 }]]), { width: 100, height: 100 }));
+  board.set(putPanel(next, { ...next.panels[0]!, at: { x: 0.5, y: 0.5 } }));
   kits.rename('saved', 'Renamed');
   expect(JSON.parse(localStorage.getItem(boardStorageName)!)).toEqual({
     version: 5,
@@ -767,4 +794,71 @@ it.each([
   expect(notice).toHaveBeenCalledTimes(1);
   expect(notice.mock.calls[0]![0]).toContain(label);
   expect(notice.mock.calls[0]![0]).toContain(`${key}.broken-4242`);
+});
+
+it.each(['left', 'right'] as const)(
+  'recovers opposite anchors of an old %s dock without rewriting storage on load',
+  (dock) => {
+    const top = part('action:undo');
+    const card = {
+      ...part('preset:ink'),
+      cell: { column: dock === 'left' ? 0 : -3, row: 26 },
+      span: { columns: 4, rows: 2 }
+    };
+    const original = JSON.stringify({
+      version: 5,
+      board: { panels: [{ id: 'rail', at: { x: 0, y: 0 }, dock, dockY: 1, parts: [top, card] }] }
+    });
+    localStorage.setItem(boardStorageName, original);
+    const initialGrid = () => ({ pitch: 36, view: { width: 1029, height: 1646 }, stretch: () => undefined });
+    const editor = owned(() => createBoard(undefined, { initialGrid }));
+    const restored = editor.latest();
+    expect(restored.panels).toMatchObject([
+      { id: 'rail', dock, dockY: 0, parts: [top] },
+      { dock, dockY: 1, parts: [{ id: card.id, cell: { column: 0, row: 0 }, span: card.span }] }
+    ]);
+    expect(localStorage.getItem(boardStorageName)).toBe(original);
+    editor.set(restored);
+    const reloaded = owned(() => createBoard(undefined, { initialGrid }));
+    expect(structuredClone(reloaded.latest())).toEqual(structuredClone(restored));
+  }
+);
+
+it('round-trips free placements with cell offsets and clears stale readable placement on invalid parts moved to a plate', () => {
+  const groupAnchor = { x: 0.35, y: 0.25 };
+  const initialBoard = {
+    panels: [
+      {
+        id: 'free-group',
+        at: groupAnchor,
+        parts: [
+          { ...part('action:undo'), id: 'u', placement: { at: groupAnchor } },
+          { ...part('action:redo'), id: 'r', placement: { at: groupAnchor, column: -1, row: 2 } }
+        ]
+      },
+      {
+        id: 'invalid-host',
+        at: { x: 0, y: 0 },
+        parts: [
+          { id: 'bad-readable', kind: 'action:future', span: 'future', placement: { corner: 'TL', column: 0, row: 0 } },
+          { id: 'bad-future', kind: 'action:future', span: 'future', placement: { futureAnchor: true } }
+        ]
+      }
+    ]
+  };
+  localStorage.setItem(boardStorageName, JSON.stringify({ version: 5, board: initialBoard }));
+  const loaded = owned(createBoard);
+  const freeParts = loaded.latest().panels[0]!.parts;
+  expect(freeParts[0]!.placement).toEqual({ at: groupAnchor });
+  expect(freeParts[1]!.placement).toEqual({ at: groupAnchor, column: -1, row: 2 });
+
+  // Move both invalid parts into a floating plate (clearing their in-memory placement).
+  const invalidParts = loaded.latest().panels[1]!.parts.map((p) => ({ ...p, placement: undefined }));
+  loaded.set({
+    panels: [loaded.latest().panels[0]!, { id: 'plate', floating: true, at: { x: 0.4, y: 0.4 }, parts: invalidParts }]
+  });
+  const saved = JSON.parse(localStorage.getItem(boardStorageName)!);
+  expect(saved.board.panels[0].parts[1].placement).toEqual({ at: groupAnchor, column: -1, row: 2 });
+  expect(saved.board.panels[1].parts[0].placement).toBeUndefined();
+  expect(saved.board.panels[1].parts[1].placement).toEqual({ futureAnchor: true });
 });

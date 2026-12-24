@@ -1,45 +1,63 @@
 import { cellGap, panelPadding } from './grid';
 export { cellGap, panelPadding } from './grid';
-/**
- * The LEGO board: panels lie freely on the drawing, each one a grid of studs, and parts sit on a panel's studs like
- * printed tiles. A part covers any whole number of cells; it never overlaps another part, so placing or growing one
- * pushes the parts in its way aside, and a panel is exactly as large as the parts on it. Only popups float over parts.
- *
- * Everything here is pure: the view calls these functions with the board as it was when a drag started, so the
- * result follows the pointer and moving back restores what was there.
- */
 
-/** A board: the panels lying on the drawing, in paint order. */
+/** Panel records retain v1–5 identities and metadata. Only folders and floating plates contain a local grid. */
 export type Board = { panels: Panel[] };
-
-/** Screen edge a panel can dock to, stretching its `stretch: 'rows'` parts to full view height. */
-export type DockSide = 'left' | 'right';
-
-/** Resolves whether parts of `kind` stretch along rows when docked or clamp vertically on screen rotation. */
 export type StretchResolver = (kind: string) => 'rows' | undefined;
+export type View = { width: number; height: number };
+export type Rect = View & { left: number; top: number };
 
 /**
- * A panel lying on the drawing. `at` places its cell (0, 0) as fractions of the view's width and height, so the
- * layout keeps its proportions when the view resizes or turns. Floating panels use their plate's top-left instead.
- * Negative cell indices let a panel grow toward the top and left without moving its parts on screen.
+ * Inward grid distances leave the viewport remainder between opposite anchors. Free placements store a viewport
+ * fraction origin (`at`) plus optional whole-cell offsets so multi-tile groups stay rigid across resizes.
  */
+export type Placement = ({ corner: 'TL' | 'TR' | 'BL' | 'BR' } & Cell) | ({ at: Point } & Partial<Cell>);
+
+/** Build a free placement from a shared viewport-fraction anchor and optional whole-cell offsets. */
+export function freePlacement(at: Point, column = 0, row = 0): Placement {
+  return {
+    at,
+    ...(column !== 0 ? { column } : {}),
+    ...(row !== 0 ? { row } : {})
+  };
+}
+
+/** The optional legacy alignment fields are read only by the v1–5 adapter. */
 export type Panel = {
   id: string;
   at: Point;
   parts: Part[];
+
   /** The swatch whose transient folder this is. Floating panels are always free panels. */
   owner?: string;
-  /** Screen edge this panel is docked to; its stored `Part.span` stays intact while rendered height adapts to the view. */
-  dock?: DockSide;
+
+  /** Legacy input only. New placements are stored on each tile. */
+  dock?: 'left' | 'right';
+
+  /** View fraction of the docked grid origin. 0 and 1 pin the outer top and bottom edges respectively. */
+  dockY?: number;
+
+  /** The neighbour's edge to follow and the fraction along it. `at` remains the fallback if the neighbour disappears. */
+  attachment?: {
+    target: string;
+    side: 'left' | 'right' | 'top' | 'bottom';
+    along: number;
+    sourcePart?: string;
+    targetPart?: string;
+  };
+
   /** A movable plate with a top grip. `at` stores its top-left; empty plates survive unless `removeWhenEmpty` is set. */
   floating?: true;
+
   /** Remove this plate when its last part leaves; absent preserves empty floating plates. */
   removeWhenEmpty?: true;
+
   /**
    * Where an owned panel lies from its part: its cell (0, 0) this many cells from the part's top-left cell, which may
-   * put it over the part. Without it the panel lies beside the part where there is room (see `ownedFrame`).
+   * put it over the part. Without it the panel lies beside the part where there is room.
    */
   offset?: Cell;
+
   /**
    * The stored record of a panel some of whose fields could not be read, with those fields replaced by safe ones
    * (`initial`). Saving writes the record back with the user's changes, so unread fields survive.
@@ -55,12 +73,19 @@ export const panelData = Symbol('stored panel data');
  * several looks keeps the ones the user chose per size (see `looks.ts`).
  */
 export type Part = {
+  /** Absent for local grids and unconverted legacy records. */
+  placement?: Placement;
   id: string;
   kind: string;
   cell: Cell;
   span: Span;
+
+  /** Restore a wide brush card when its compact toolbar icon is dragged back out. */
+  cardSpan?: Span;
+
   /** Look ids by `spanKey` of the size they were chosen at. */
   looks?: Record<string, string>;
+
   /** Original persisted data, retained across moves and copies, including fields this version cannot read. */
   [partData]?: { record: unknown; invalid: boolean; initial?: Pick<Part, 'id' | 'cell' | 'span'> };
 };
@@ -84,7 +109,8 @@ export function viewFraction(point: Point, view: { width: number; height: number
 
 /** The largest span of a part in either direction. */
 export const maxSpan = 36;
-/** Height of the grip strip, outside the stud cells. */
+
+/** Height of the grip strip, outside the tile grid. */
 export const floatingGripHeight = 8;
 
 /**
@@ -105,9 +131,13 @@ export function placePart(
   moving: Part,
   way: (part: Part, moving: Part) => Direction = shorterWay
 ) {
-  const placed = new Map(parts.map((part) => [part.id, part]));
-  placed.set(moving.id, moving);
-  const queue: { id: string; direction?: Direction }[] = [{ id: moving.id }];
+  return pushNeighbours(parts, [moving], way);
+}
+
+function pushNeighbours(parts: readonly Part[], moving: Part[], way: (part: Part, moving: Part) => Direction) {
+  const placed = new Map([...parts, ...moving].map((part) => [part.id, part]));
+  const fixed = new Set(moving.map((part) => part.id));
+  const queue: { id: string; direction?: Direction }[] = moving.map(({ id }) => ({ id }));
 
   // Pushes only move away from their pusher, so the queue drains; the guard only stops a malformed board.
   for (let guard = 0; queue.length > 0 && guard < 10_000; guard++) {
@@ -115,7 +145,7 @@ export function placePart(
     const pusher = placed.get(id)!;
 
     for (const other of [...placed.values()]) {
-      if (other.id === pusher.id || other.id === moving.id || !overlaps(other, pusher)) {
+      if (other.id === pusher.id || fixed.has(other.id) || !overlaps(other, pusher)) {
         continue;
       }
 
@@ -135,6 +165,7 @@ export function placePart(
  */
 export function resizePart(parts: readonly Part[], id: string, span: Span) {
   const part = parts.find((candidate) => candidate.id === id);
+
   if (!part) {
     return [...parts];
   }
@@ -163,6 +194,7 @@ export function partsBounds(parts: readonly Part[]) {
   const row = Math.min(...parts.map((part) => part.cell.row));
   const right = Math.max(...parts.map((part) => part.cell.column + part.span.columns));
   const bottom = Math.max(...parts.map((part) => part.cell.row + part.span.rows));
+
   return { column, row, columns: right - column, rows: bottom - row };
 }
 
@@ -175,246 +207,93 @@ export function fromOrigin(parts: readonly Part[]) {
   }));
 }
 
-/**
- * Gap in CSS pixels kept between docked edge sidebars and free panels inside `safeArea`: none, so a panel lies against
- * a docked sidebar as it lies against the screen edge.
- */
-export const dockGap = 0;
+/** Display geometry in board-local CSS pixels. Tile rectangles include any final partial stretch row. */
+export type PanelFrame = { origin: Point; rect: Rect; regions: Rect[]; tiles: Map<string, Rect>; grip?: Rect };
 
-/**
- * Derived render layout for `panel` in `view`, without mutating stored `Part.span`:
- * - When `panel.dock` is set, every `stretch: 'rows'` part fills the full available row count for `view.height`.
- * - When undocked, any `stretch: 'rows'` part taller than `view.height` is clamped to fit so portrait→landscape
- *   rotation never clips the panel's top or bottom off screen.
- */
-export function dockedLayout(
-  pitch: number,
-  panel: Panel,
-  view: { width: number; height: number },
-  stretch: StretchResolver = defaultStretch
-): Panel {
-  if (panel.parts.length === 0) {
-    return panel;
-  }
-
-  const handle = panel.floating ? floatingGripHeight : 0;
-  const fitRows = Math.max(1, Math.floor((view.height - panelPadding * 2 - handle + cellGap) / pitch));
-  const bounds = partsBounds(panel.parts);
-  let changed = false;
-
-  const parts = panel.parts.map((part) => {
-    if (stretch(part.kind) !== 'rows') {
-      return part;
-    }
-
-    const otherRows = Math.max(0, bounds.rows - part.span.rows);
-    const maxFit = Math.max(1, fitRows - otherRows);
-    const nextRows = panel.dock ? maxFit : Math.min(part.span.rows, maxFit);
-    if (nextRows === part.span.rows) {
-      return part;
-    }
-
-    changed = true;
-    return { ...part, span: { ...part.span, rows: nextRows } };
-  });
-
-  return changed ? { ...panel, parts } : panel;
-}
-
-/**
- * Computed edge frames and derived layouts for all docked panels in `board`, stacked inward from `'left'` and
- * `'right'` in board order.
- */
-export function dockedFrames(
-  pitch: number,
-  board: Board,
-  view: { width: number; height: number },
-  editing = true,
-  stretch: StretchResolver = defaultStretch
-) {
-  const result = new Map<string, { panel: Panel; frame: { origin: Point; rect: Rect } }>();
-  let leftInset = 0;
-  let rightInset = 0;
-
-  for (const panel of board.panels) {
-    if (panel.owner !== undefined || panel.dock === undefined) {
-      continue;
-    }
-
-    const layout = dockedLayout(pitch, panel, view, stretch);
-    const measured = frameAt(pitch, layout, { x: 0, y: 0 }, editing).rect;
-    const width = measured.width;
-    const height = view.height;
-    const left = panel.dock === 'left' ? leftInset : Math.max(0, view.width - rightInset - width);
-    const top = 0;
-    const origin = { x: left - measured.left, y: top - measured.top };
-    result.set(panel.id, { panel: layout, frame: { origin, rect: { left, top, width, height } } });
-
-    if (panel.dock === 'left') {
-      leftInset += width + dockGap;
-    } else {
-      rightInset += width + dockGap;
-    }
-  }
-
-  return result;
-}
-
-/**
- * Viewport rectangle remaining after docked left/right sidebars (plus `dockGap` clearance). Non-docked panels,
- * popups, owned panels, `freeSpot`, and floating bars lay out inside this area without altering stored `at`.
- */
-export function safeArea(
-  pitch: number,
-  board: Board,
-  view: { width: number; height: number },
-  editing = true,
-  stretch: StretchResolver = defaultStretch
-): Rect {
-  let leftInset = 0;
-  let rightInset = 0;
-
-  for (const panel of board.panels) {
-    if (panel.owner !== undefined || panel.dock === undefined) {
-      continue;
-    }
-
-    const layout = dockedLayout(pitch, panel, view, stretch);
-    const width = frameAt(pitch, layout, { x: 0, y: 0 }, editing).rect.width;
-    if (panel.dock === 'left') {
-      leftInset += width + dockGap;
-    } else {
-      rightInset += width + dockGap;
-    }
-  }
-
-  return {
-    left: leftInset,
-    top: 0,
-    width: Math.max(0, view.width - leftInset - rightInset),
-    height: view.height
-  };
-}
-
-/** Whether docking `panelId` to `side` still leaves at least `6 * pitch` CSS pixels in `safeArea`. */
-export function canDock(
-  pitch: number,
-  board: Board,
-  panelId: string,
-  side: DockSide,
-  view: { width: number; height: number },
-  stretch: StretchResolver = defaultStretch
-) {
-  const preview: Board = {
-    ...board,
-    panels: board.panels.map((panel) => (panel.id === panelId ? { ...panel, dock: side } : panel))
-  };
-  return safeArea(pitch, preview, view, true, stretch).width >= 6 * pitch;
-}
-
-/**
- * Where `panel` lies in a view of `view` size, in CSS pixels: `origin` is the top-left of its cell (0, 0) and `rect`
- * its whole box with the padding. A panel partly outside `area` (defaulting to the full view) is shifted back in, so a
- * turned, smaller, or docked-sidebar view never hides parts; its stored `at` is kept. `editing` defaults to true and
- * reserves an empty floating plate's drop area.
- */
-export function panelFrame(
-  pitch: number,
-  panel: Panel,
-  view: { width: number; height: number },
-  editing = true,
-  area?: Rect,
-  stretch: StretchResolver = defaultStretch
-) {
-  const layout = dockedLayout(pitch, panel, view, stretch);
-  const bounds = area ?? { left: 0, top: 0, width: view.width, height: view.height };
-  const { rect } = frameAt(pitch, layout, { x: 0, y: 0 }, editing);
-  const { width, height } = rect;
-  const wanted = {
-    x: panel.at.x * view.width + (panel.floating ? 0 : rect.left),
-    y: panel.at.y * view.height + (panel.floating ? 0 : rect.top)
-  };
-  const maxLeft = Math.max(bounds.left, bounds.left + bounds.width - width);
-  const maxTop = Math.max(bounds.top, bounds.top + bounds.height - height);
-  const left = Math.max(bounds.left, Math.min(wanted.x, maxLeft));
-  const top = Math.max(bounds.top, Math.min(wanted.y, maxTop));
-  const origin = { x: left - rect.left, y: top - rect.top };
-
-  return { origin, rect: { left, top, width, height } };
-}
-
-/**
- * Where `panel` lies when its cell (0, 0) starts at `origin`, as `panelFrame` gives it but not shifted into the view:
- * a panel being edited stays where it was as it grows or shrinks, so the cells under the pointer keep still.
- * Empty floating plates reserve a drop area by default; pass `false` for their Live strip alone.
- */
-export function frameAt(pitch: number, panel: Panel, origin: Point, editing = true) {
+/** Frame a local grid. The grip follows the longest continuous run on the first occupied row. */
+export function frameAt(pitch: number, panel: Panel, origin: Point, editing = true): PanelFrame {
   const bounds = partsBounds(panel.parts);
   const handle = panel.floating ? floatingGripHeight : 0;
+  const empty = !panel.parts.length;
   const rect = {
     left: origin.x + bounds.column * pitch - panelPadding,
     top: origin.y + bounds.row * pitch - panelPadding - handle,
-    width: (panel.floating && panel.parts.length === 0 ? 3 : bounds.columns) * pitch - cellGap + panelPadding * 2,
-    height:
-      panel.floating && panel.parts.length === 0 && !editing
-        ? panelPadding + handle
-        : bounds.rows * pitch - cellGap + handle + panelPadding * 2
+    width: (empty ? 3 : bounds.columns) * pitch + rim,
+    height: empty && handle && !editing ? handle + panelPadding : bounds.rows * pitch + rim + handle
   };
-
-  return { origin, rect };
-}
-
-/**
- * `board` with each free panel in `origins` kept where its cell (0, 0) starts there, in a view of `view` size; a
- * panel then partly off screen is shifted back in as `panelFrame` shows it.
- */
-export function pinPanels(
-  pitch: number,
-  board: Board,
-  origins: ReadonlyMap<string, Point>,
-  view: { width: number; height: number }
-) {
-  return {
-    ...board,
-    panels: board.panels.map((panel) => {
-      const origin = origins.get(panel.id);
-      if (!origin || panel.owner !== undefined) {
-        return panel;
+  const tiles = new Map(
+    panel.parts.map(({ id, cell, span }) => [
+      id,
+      {
+        left: origin.x + cell.column * pitch,
+        top: origin.y + cell.row * pitch,
+        width: span.columns * pitch - cellGap,
+        height: span.rows * pitch - cellGap
       }
+    ])
+  );
+  const regions = [...tiles.values()].map(padded);
 
-      const rect = frameAt(pitch, panel, origin).rect;
-      return {
-        ...panel,
-        at: viewFraction(
-          { x: panel.floating ? rect.left : origin.x, y: panel.floating ? rect.top : origin.y },
-          view,
-          panel.at
-        )
-      };
-    })
+  if (empty) {
+    regions.push(rect);
+  }
+
+  if (!handle) {
+    return { origin, rect, tiles, regions };
+  }
+
+  const runs: Rect[] = [];
+
+  for (const box of regions.filter((r) => Math.abs(r.top - rect.top - handle) < 0.01).sort((a, b) => a.left - b.left)) {
+    const last = runs.at(-1);
+
+    if (last && box.left <= last.left + last.width) {
+      last.width = Math.max(last.width, box.left + box.width - last.left);
+    } else {
+      runs.push({ ...box });
+    }
+  }
+
+  const top = runs.sort((a, b) => b.width - a.width)[0] ?? rect;
+  const grip = { left: top.left, top: rect.top, width: top.width, height: handle + panelPadding };
+
+  if (!empty) {
+    regions.push({ ...grip, height: grip.height + panelPadding });
+  }
+
+  return { origin, rect, tiles, regions, grip };
+}
+
+/** Position a floating plate by its top left, or recover the cell origin for old stored records. */
+export function panelFrame(pitch: number, panel: Panel, view: View, editing = true) {
+  const { rect } = frameAt(pitch, panel, { x: 0, y: 0 }, editing);
+  const axis = (at: number, start: number, size: number, extent: number) =>
+    clamp(at * extent + (panel.floating ? 0 : start), extent - size) - start;
+  return frameAt(
+    pitch,
+    panel,
+    { x: axis(panel.at.x, rect.left, rect.width, view.width), y: axis(panel.at.y, rect.top, rect.height, view.height) },
+    editing
+  );
+}
+
+/** Grow a tile to its plate footprint. Adjacent cells share their padding. */
+export function padded(r: Rect): Rect {
+  return {
+    left: r.left - panelPadding,
+    top: r.top - panelPadding,
+    width: r.width + 2 * panelPadding,
+    height: r.height + 2 * panelPadding
   };
 }
 
-/**
- * Where a panel owned by a part at `anchor` lies, as `panelFrame` gives it: beside the part (see `besideRect`), inside
- * `area` (or full `view`).
- */
-export function ownedFrame(
-  pitch: number,
-  panel: Panel,
-  anchor: Rect,
-  view: { width: number; height: number },
-  area?: Rect
-) {
-  const { rect } = frameAt(pitch, panel, { x: 0, y: 0 });
-  const size = { width: rect.width, height: rect.height };
-  const { x: left, y: top } = besideRect(anchor, size, view, area);
-  const origin = { x: left - rect.left, y: top - rect.top };
+/** Extra plate width or height beyond `cells * pitch` (padding on both sides minus one trailing cell gap). */
+export const rim = 2 * panelPadding - cellGap;
 
-  return { origin, rect: { left, top, ...size } };
+/** Clamp `value` into `[0, limit]`, pinning to `0` when `limit` is negative. */
+export function clamp(value: number, limit: number) {
+  return Math.max(0, Math.min(value, limit));
 }
-
-export type Rect = { left: number; top: number; width: number; height: number };
 
 /**
  * Where a box of `size` goes beside `anchor`: to its right, else its left, else below or above it, and always inside
@@ -453,50 +332,6 @@ export function besideRect(
     : { x, y: clampY(anchor.top - gap - size.height) };
 }
 
-/**
- * Where a new panel holding one part of `span` can lie in `safeArea` without touching the board's other panels: the
- * first place, row by row from the top left in steps of half a cell, whose plate keeps `margin` CSS pixels clear of
- * every free panel's plate and of `safeArea`'s edges. Owned panels are left out, as they come and go. Returns the
- * panel's `at`, as fractions of the view; the safe area's top left corner when no place is free.
- */
-export function freeSpot(
-  pitch: number,
-  board: Board,
-  view: { width: number; height: number },
-  span: Span,
-  margin = 16,
-  stretch: StretchResolver = defaultStretch
-): Point {
-  const width = span.columns * pitch - cellGap + panelPadding * 2;
-  const height = span.rows * pitch - cellGap + panelPadding * 2;
-  const area = safeArea(pitch, board, view, false, stretch);
-  const docked = dockedFrames(pitch, board, view, false, stretch);
-  const taken = board.panels
-    .filter((panel) => panel.owner === undefined)
-    .map((panel) => docked.get(panel.id)?.frame.rect ?? panelFrame(pitch, panel, view, false, area, stretch).rect);
-  const at = (left: number, top: number) =>
-    viewFraction({ x: left + panelPadding, y: top + panelPadding }, view, { x: 0, y: 0 });
-
-  const maxTop = area.top + area.height - height - margin;
-  const maxLeft = area.left + area.width - width - margin;
-  for (let top = area.top + margin; top <= maxTop; top += pitch / 2) {
-    for (let left = area.left + margin; left <= maxLeft; left += pitch / 2) {
-      const clear = taken.every(
-        (rect) =>
-          left + width + margin <= rect.left ||
-          rect.left + rect.width + margin <= left ||
-          top + height + margin <= rect.top ||
-          rect.top + rect.height + margin <= top
-      );
-      if (clear) {
-        return at(left, top);
-      }
-    }
-  }
-
-  return at(area.left + margin, area.top + margin);
-}
-
 /** The cell whose top-left corner is nearest to `point`, on a grid whose cell (0, 0) starts at `origin`. */
 export function nearestCell(pitch: number, origin: Point, point: Point): Cell {
   return { column: Math.round((point.x - origin.x) / pitch), row: Math.round((point.y - origin.y) / pitch) };
@@ -529,57 +364,13 @@ export function putPanel(board: Board, next: Panel): Board {
   return next.parts.length > 0 || next.floating ? { ...board, panels: [...board.panels, next] } : board;
 }
 
-/**
- * Puts `block`, parts laid out together such as a kit's, among `parts` with the block's top-left at `cell`. The parts
- * in its way are pushed aside as by one part covering the block's bounds, so the block keeps its layout.
- */
+/** Move a rigid group to a cell. Only occupied tiles push their neighbours. */
 export function placeBlock(parts: readonly Part[], block: readonly Part[], cell: Cell) {
-  const bounds = partsBounds(block);
-  const standIn = { id: 'block-stand-in', kind: 'block', cell, span: { columns: bounds.columns, rows: bounds.rows } };
-
-  return placePart(parts, standIn).flatMap((part) =>
-    part.id !== standIn.id
-      ? [part]
-      : block.map((inBlock) => ({
-          ...inBlock,
-          cell: {
-            column: cell.column + inBlock.cell.column - bounds.column,
-            row: cell.row + inBlock.cell.row - bounds.row
-          }
-        }))
-  );
-}
-
-/**
- * Makes room on a docked panel for a part or block of `span` dropped at `cell`. A docked panel's stretched part fills
- * every row the view has, so a drop always lands on it: rather than push it out of the view, the stretched part gives
- * up the dropped rows, at its top when the drop is over its upper half and at its bottom otherwise. Returns the parts
- * with the stretched part shortened and the cell the drop takes; both unchanged when the drop touches no stretched
- * part or that part has no rows to give.
- */
-export function dockedRoom(
-  parts: readonly Part[],
-  cell: Cell,
-  span: Span,
-  stretch: StretchResolver = defaultStretch
-): { parts: Part[]; cell: Cell } {
-  const dropped = { id: '', kind: '', cell, span };
-  const host = parts.find((part) => stretch(part.kind) === 'rows' && overlaps(part, dropped));
-  const rows = host ? Math.min(span.rows, host.span.rows - 1) : 0;
-  if (!host || rows < span.rows) {
-    return { parts: [...parts], cell };
-  }
-
-  const atTop = cell.row + span.rows / 2 < host.cell.row + host.span.rows / 2;
-  const shortened = {
-    ...host,
-    cell: atTop ? { ...host.cell, row: host.cell.row + rows } : host.cell,
-    span: { ...host.span, rows: host.span.rows - rows }
-  };
-  return {
-    parts: parts.map((part) => (part.id === host.id ? shortened : part)),
-    cell: { ...cell, row: atTop ? host.cell.row : host.cell.row + shortened.span.rows }
-  };
+  const moving = fromOrigin(block).map((part) => ({
+    ...part,
+    cell: { column: cell.column + part.cell.column, row: cell.row + part.cell.row }
+  }));
+  return pushNeighbours(parts, moving, shorterWay);
 }
 
 /** The panel part `owner` opens, if it has one. */
@@ -590,9 +381,11 @@ export function ownedPanel(board: Board, owner: string) {
 /** `board` without the panels of parts no longer on it, nor the panels of parts on those. */
 export function pruneOwned(board: Board): Board {
   let current = board;
+
   for (;;) {
     const parts = new Set(current.panels.flatMap((panel) => panel.parts.map((part) => part.id)));
     const kept = current.panels.filter((panel) => panel.owner === undefined || parts.has(panel.owner));
+
     if (kept.length === current.panels.length) {
       return current;
     }
@@ -618,6 +411,7 @@ export function removePart(board: Board, id: string): Board {
 export function findPart(board: Board, id: string) {
   for (const panel of board.panels) {
     const part = panel.parts.find((candidate) => candidate.id === id);
+
     if (part) {
       return { panel, part };
     }
@@ -635,7 +429,8 @@ function bandsMeet(start: number, length: number, otherStart: number, otherLengt
   return start < otherStart + otherLength && otherStart < start + length;
 }
 
-function overlaps(a: Part, b: Part) {
+/** True when two parts claim at least one common cell. */
+export function overlaps(a: Part, b: Part) {
   return (
     a.cell.column < b.cell.column + b.span.columns &&
     b.cell.column < a.cell.column + a.span.columns &&
@@ -665,8 +460,13 @@ function clampSpan(value: number) {
   return Math.max(1, Math.min(maxSpan, Math.round(value)));
 }
 
-/**
- * What stretches for a pure caller that passes no resolver: nothing. Which parts stretch is the part registry's to say
- * (`partStretch`), so every view of the board passes it, and no list here can drift from it.
- */
-const defaultStretch: StretchResolver = () => undefined;
+/** Count inward from a chosen viewport corner, clamping an overshoot to the wall. */
+export function cornerAt(rect: Rect, pitch: number, view: View, right: boolean, bottom: boolean): Placement {
+  const cells = (n: number) => Math.max(0, Math.round((n - panelPadding) / pitch));
+
+  return {
+    corner: bottom ? (right ? 'BR' : 'BL') : right ? 'TR' : 'TL',
+    column: cells(right ? view.width - rect.left - rect.width : rect.left),
+    row: cells(bottom ? view.height - rect.top - rect.height : rect.top)
+  };
+}

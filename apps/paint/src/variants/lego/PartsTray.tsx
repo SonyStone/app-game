@@ -1,5 +1,5 @@
 import { FaceBoardContext } from './GpuFace';
-import { FaceModeSelect } from '../../features/developer';
+import { FaceModeSelect, type DeveloperSettings } from '../../features/developer';
 import { editable } from '@app-game/paint-core/input';
 import { createElementSize } from '@solid-primitives/resize-observer';
 import { createEffect, createMemo, createSignal, For, Show, untrack, useContext } from 'solid-js';
@@ -15,16 +15,17 @@ import {
 import { SketchIcon, type SketchIconName } from '../../shared/ui/SketchIcon';
 import { partData, partsBounds, type Part, type Span } from './board';
 import { FileCommands, type FileCommandSet } from './FileMenu';
-import { joinsAttribute, partJoins } from './fusion';
 import { useGrid } from './grid';
 import { type createKits, type Kit } from './kits';
-import type { LegoServices } from './LegoServices';
+import { LegoServicesContext, type LegoServices } from './LegoServices';
 import styles from './LegoStudio.module.css';
+import { accentOptions, cornerOptions, luminancePresets } from './options';
 import { PartFrame } from './PartFrame';
-import { boxSections, kindLabel, lookOf, partDefaultSpan, partGroup } from './parts';
-import { gridSizeKind } from './parts/options';
+import { boxSections, kindLabel, lookOf, partDefaultSpan } from './parts';
+import { gridSizeKind, uiBrightnessKind } from './parts/options';
 import { opaqueData } from './partStorage';
 import dialogStyles from './PartsTray.module.css';
+import { resolveLegoTheme } from './theme';
 import { WorkspacePreview } from './WorkspacePreview';
 import type { WorkspaceControls } from './workspaces';
 
@@ -52,6 +53,8 @@ export type CatalogTarget = 'interface' | 'parts';
  */
 export function PartsTray(props: {
   open: boolean;
+  /** Session-wide input indicator, also available when the board is being edited. */
+  pointerSettings?: Pick<DeveloperSettings, 'pointerDebug' | 'setPointerDebug'>;
   /** Which section opens when `open` turns true: `interface` (from Options) or last `parts` category (from ＋ Parts). */
   initial?: CatalogTarget;
   /** Whether the dialog moves out of the way while a lifted part or kit is carried over the 1:1 board. */
@@ -75,6 +78,7 @@ export function PartsTray(props: {
   workspaces?: WorkspaceControls;
 }) {
   const faceBoard = useContext(FaceBoardContext);
+  const services = useContext(LegoServicesContext);
   const [lastPartCategory, setLastPartCategory] = createSignal('Tools');
   const [categoryId, setCategoryId] = createSignal(() => {
     if (!props.open) {
@@ -353,26 +357,58 @@ export function PartsTray(props: {
                         }
                       >
                         <div class={dialogStyles.interface}>
-                          <div class={[styles.studioTile, dialogStyles.setting]}>
-                            <PartFrame kind={gridSizeKind} span={settingSpan} look="slider" />
+                          <Show when={services}>
+                            {(studio) => <AppearanceSection services={studio()} />}
+                          </Show>
+                          <div class={dialogStyles.controlGroup}>
+                            <h3 class={dialogStyles.groupHeading}>Grid</h3>
+                            <div class={[styles.studioTile, dialogStyles.setting]}>
+                              <PartFrame kind={gridSizeKind} span={settingSpan} look="slider" />
+                            </div>
+                            <GridSample />
                           </div>
-                          <GridSample />
+                          <Show when={props.pointerSettings}>
+                            {(settings) => (
+                              <div class={dialogStyles.controlGroup}>
+                                <h3 class={dialogStyles.groupHeading}>Debug</h3>
+                                <label class={dialogStyles.pointerToggle}>
+                                  <input
+                                    type="checkbox"
+                                    checked={settings().pointerDebug()}
+                                    onChange={(event) => settings().setPointerDebug(event.currentTarget.checked)}
+                                  />
+                                  <span>Pointer and hover</span>
+                                  <span aria-hidden="true" class={dialogStyles.pointerLegend}>Blue hover · Orange press</span>
+                                </label>
+                              </div>
+                            )}
+                          </Show>
                           <Show when={faceBoard}>
-                            {(board) => <>
-                              <FaceModeSelect settings={board().settings} tone="dark" />
-                              <label>
-                                <input
-                                  type="checkbox"
-                                  checked={board().workerEnabled()}
-                                  disabled={board().switching()}
-                                  onChange={(event) => {
-                                    const enabled = event.currentTarget.checked;
-                                    event.currentTarget.checked = board().workerEnabled();
-                                    board().setWorkerEnabled(enabled);
-                                  }}
-                                /> Drawing worker
-                              </label>
-                            </>}
+                            {(board) => (
+                              <>
+                                <FaceModeSelect
+                                  settings={board().settings}
+                                  tone={
+                                    services && resolveLegoTheme(services.workspace.luminance(), services.workspace.accent()).isLight
+                                      ? 'light'
+                                      : 'dark'
+                                  }
+                                />
+                                <label class={dialogStyles.workerToggle}>
+                                  <input
+                                    type="checkbox"
+                                    checked={board().workerEnabled()}
+                                    disabled={board().switching()}
+                                    onChange={(event) => {
+                                      const enabled = event.currentTarget.checked;
+                                      event.currentTarget.checked = board().workerEnabled();
+                                      board().setWorkerEnabled(enabled);
+                                    }}
+                                  />
+                                  <span>Drawing worker</span>
+                                </label>
+                              </>
+                            )}
                           </Show>
                           <div class={dialogStyles.interfaceActions}>
                             <Show when={props.onEditLayout}>
@@ -458,6 +494,121 @@ const sidebarGroups = [
   { id: 'settings', label: 'Settings' },
   { id: 'parts', label: 'Parts' }
 ] as const;
+
+/**
+ * The Appearance controls in Interface: simple brightness presets (`Black`, `Dark`, `Gray`, `Light`), the continuous
+ * UI brightness slider, accent color selector, and corner style switch.
+ */
+function AppearanceSection(props: { services: LegoServices }) {
+  const luminance = () => props.services.workspace.luminance();
+  const accent = () => props.services.workspace.accent();
+  const corners = () => props.services.workspace.corners();
+
+  return (
+    <>
+      <div class={dialogStyles.controlGroup}>
+        <h3 class={dialogStyles.groupHeading}>Appearance</h3>
+        <div class={dialogStyles.segmented} role="group" aria-label="UI brightness presets">
+          <For each={luminancePresets}>
+            {(preset) => {
+              const active = () => luminance() === preset.value;
+              return (
+                <button
+                  type="button"
+                  class={dialogStyles.segmentButton}
+                  aria-pressed={active() ? 'true' : 'false'}
+                  data-active={active() ? '' : undefined}
+                  data-preset={preset.id}
+                  onClick={() => {
+                    void props.services.operators.dispatch(
+                      'studio.setLuminance',
+                      { luminance: preset.value },
+                      { source: 'menu' }
+                    );
+                  }}
+                >
+                  <span
+                    class={dialogStyles.presetDot}
+                    style={{ background: presetPlates[preset.id] }}
+                    aria-hidden="true"
+                  />
+                  <span>{preset.label}</span>
+                </button>
+              );
+            }}
+          </For>
+        </div>
+        <div class={[styles.studioTile, dialogStyles.setting]}>
+          <PartFrame kind={uiBrightnessKind} span={settingSpan} look="slider" />
+        </div>
+      </div>
+
+      <div class={dialogStyles.controlGroup}>
+        <h3 class={dialogStyles.groupHeading}>Accent</h3>
+        <div class={dialogStyles.accentRow} role="group" aria-label="Accent color">
+          <For each={accentOptions}>
+            {(option) => {
+              const active = () => accent() === option.id;
+              return (
+                <button
+                  type="button"
+                  class={dialogStyles.accentChip}
+                  aria-pressed={active() ? 'true' : 'false'}
+                  data-active={active() ? '' : undefined}
+                  data-accent={option.id}
+                  onClick={() => {
+                    void props.services.operators.dispatch(
+                      'studio.setAccent',
+                      { accent: option.id },
+                      { source: 'menu' }
+                    );
+                  }}
+                >
+                  <span class={dialogStyles.accentDot} style={{ background: option.swatch }} aria-hidden="true" />
+                  <span>{option.label}</span>
+                </button>
+              );
+            }}
+          </For>
+        </div>
+      </div>
+
+      <div class={dialogStyles.controlGroup}>
+        <h3 class={dialogStyles.groupHeading}>Corners</h3>
+        <div class={dialogStyles.segmented} role="group" aria-label="Corner style">
+          <For each={cornerOptions}>
+            {(option) => {
+              const active = () => corners() === option.id;
+              return (
+                <button
+                  type="button"
+                  class={dialogStyles.segmentButton}
+                  aria-pressed={active() ? 'true' : 'false'}
+                  data-active={active() ? '' : undefined}
+                  data-corners={option.id}
+                  onClick={() => {
+                    void props.services.operators.dispatch(
+                      'studio.setCorners',
+                      { corners: option.id },
+                      { source: 'menu' }
+                    );
+                  }}
+                >
+                  <span>{option.label}</span>
+                </button>
+              );
+            }}
+          </For>
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** Resolved plate hex for each brightness preset dot, derived from `resolveLegoTheme`. */
+const presetPlates = Object.fromEntries(
+  luminancePresets.map((preset) => [preset.id, resolveLegoTheme(preset.value, 'blue').plate])
+) as Record<(typeof luminancePresets)[number]['id'], string>;
 
 /**
  * The Workspaces section: a card per workspace with its board in miniature, its name and whether it is the active one
@@ -763,14 +914,12 @@ function KitName(props: { name: string; onRename: (name: string) => void }) {
 export function BlockView(props: { parts: readonly Part[]; immediate?: boolean }) {
   const grid = useGrid();
   const bounds = () => partsBounds(props.parts);
-  const joins = createMemo(() => partJoins(props.parts, partGroup));
 
   return (
     <For each={props.parts} keyed={(part) => part.id}>
       {(part) => (
         <div
           class={styles.part}
-          data-joins={joinsAttribute(joins().get(part().id))}
           style={{
             left: `${(part().cell.column - bounds().column) * grid.pitch()}px`,
             top: `${(part().cell.row - bounds().row) * grid.pitch()}px`,

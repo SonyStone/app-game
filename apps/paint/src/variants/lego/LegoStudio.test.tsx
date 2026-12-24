@@ -5,7 +5,7 @@ import { defaultPaintSymmetry } from '@app-game/paint-core/symmetry';
 import { render } from '@solidjs/web';
 import { IDBFactory } from 'fake-indexeddb';
 import 'fake-indexeddb/auto';
-import { err, ok } from 'neverthrow';
+import { ok } from 'neverthrow';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -750,16 +750,16 @@ it('switching workspaces closes the popup and drops the selection, staying in ed
   enterEdit();
   const part = document.querySelector<HTMLElement>('[data-part="test-1"]')!;
   part.getBoundingClientRect = () => new DOMRect(12, 12, 92, 44);
-  pointer(part, 'pointerdown', 25, 25);
-  pointer(window, 'pointerup', 25, 25);
-  expect(document.querySelector('[aria-label="Selected parts"]')).not.toBeNull();
+  pointer(editSurface(), 'pointerdown', 25, 25);
+  pointer(editSurface(), 'pointerup', 25, 25);
+  expect(document.querySelector('[data-selected][data-part]')).not.toBeNull();
   // Mid-drag too: a press that has not ended is dropped with the board it began on.
-  pointer(part, 'pointerdown', 25, 25);
+  pointer(editSurface(), 'pointerdown', 25, 25);
   wiring.services!.workspace.workspaces!.switchTo('procreate');
   flush();
   pointer(window, 'pointermove', 300, 300);
   pointer(window, 'pointerup', 300, 300);
-  expect(document.querySelector('[aria-label="Selected parts"]')).toBeNull();
+  expect(document.querySelector('[data-selected][data-part]')).toBeNull();
   expect(button('Done')).toBeDefined();
   expect(document.querySelector('[data-part="pc-menu"]')).not.toBeNull();
   expect(JSON.parse(localStorage.getItem(boardStorageName)!).board.panels[0].parts).toHaveLength(2);
@@ -773,8 +773,8 @@ it('keeps a board part mounted through an edit tap', () => {
   const mounted = wiring.partMounts;
   const part = document.querySelector<HTMLElement>('[data-part="test-0"]')!;
   part.getBoundingClientRect = () => new DOMRect(12, 12, 92, 44);
-  pointer(part, 'pointerdown', 25, 25);
-  pointer(window, 'pointerup', 25, 25);
+  pointer(editSurface(), 'pointerdown', 25, 25);
+  pointer(editSurface(), 'pointerup', 25, 25);
   expect(wiring.partMounts).toBe(mounted);
   expect(document.querySelector('[data-part="test-0"]')).toBe(part);
 });
@@ -1869,6 +1869,72 @@ it("lets the user's stored grid size win over the host's cell", () => {
   expect(editorStyle('--lego-cell')).toBe('44px');
 });
 
+it('switches UI brightness presets, continuous brightness, accent, and corners from Interface and persists them', () => {
+  storeParts(['action:options', 'value:size', 'action:zoom']);
+  mount();
+
+  // Default Dark graphite theme, panel cutout active for slider + zoom readout.
+  expect(editorStyle('--lego-plate')).not.toBe('#000000');
+  const panel = document.querySelector<HTMLElement>('[data-panel]')!;
+  expect(panel.hasAttribute('data-has-cutouts')).toBe(true);
+  expect(document.querySelector('[data-part-kind="value:size"]')!.parentElement!.hasAttribute('data-cutout')).toBe(true);
+  expect(document.querySelector('[data-part-kind="action:zoom"]')!.parentElement!.hasAttribute('data-cutout')).toBe(true);
+  expect(document.querySelector('[data-part-kind="action:options"]')!.parentElement!.hasAttribute('data-cutout')).toBe(false);
+
+  const sheet = openOptions();
+  const blackPreset = sheet.querySelector<HTMLButtonElement>('button[data-preset="black"]')!;
+  const lightPreset = sheet.querySelector<HTMLButtonElement>('button[data-preset="light"]')!;
+  const violetAccent = sheet.querySelector<HTMLButtonElement>('button[data-accent="violet"]')!;
+  const roundCorners = sheet.querySelector<HTMLButtonElement>('button[data-corners="round"]')!;
+
+  blackPreset.click();
+  flush();
+  expect(blackPreset.getAttribute('aria-pressed')).toBe('true');
+  expect(editorStyle('--lego-plate')).toBe('#000000');
+  expect(editorStyle('--lego-well')).not.toBe('#000000');
+  expect(editorStyle('--lego-edit-tile')).not.toBe('#000000');
+
+  lightPreset.click();
+  flush();
+  expect(lightPreset.getAttribute('aria-pressed')).toBe('true');
+  expect(editorStyle('--lego-ink')).toBe('#1c1d22');
+
+  violetAccent.click();
+  flush();
+  expect(violetAccent.getAttribute('aria-pressed')).toBe('true');
+  expect(editorStyle('--lego-accent')).toBe('#633ee0');
+
+  roundCorners.click();
+  flush();
+  expect(roundCorners.getAttribute('aria-pressed')).toBe('true');
+  expect(editorStyle('--lego-corner-shape')).toBe('round');
+  expect(editorStyle('--lego-corner-scale')).toBe('1');
+
+  const brightnessSetting = sheet.querySelector<HTMLElement>('[data-part-kind="value:ui-brightness"]')!;
+  typeValue(brightnessSetting, '0');
+  expect(editorStyle('--lego-plate')).toBe('#000000');
+  expect(JSON.parse(localStorage.getItem(optionsStorageName)!)).toEqual({
+    luminance: 0,
+    accent: 'violet',
+    corners: 'round'
+  });
+
+  // Entering Edit Mode removes panel cutouts so every part materializes cleanly on the plate.
+  [...sheet.querySelectorAll('button')].find((el) => el.textContent?.trim() === 'Edit layout')!.click();
+  flush();
+  expect(document.querySelector<HTMLElement>('[data-panel]')!.hasAttribute('data-has-cutouts')).toBe(false);
+
+  // Persisted choices restore on remount.
+  dispose?.();
+  dispose = undefined;
+  flush();
+  document.body.replaceChildren();
+  mount();
+  expect(editorStyle('--lego-plate')).toBe('#000000');
+  expect(editorStyle('--lego-corner-shape')).toBe('round');
+  expect(editorStyle('--lego-accent')).toBe('#714ef0');
+});
+
 it("makes the unified dialog's sections two screens on narrow views, opening under a way back", () => {
   storeParts(['action:options']);
   mount();
@@ -2013,7 +2079,7 @@ function storeParts(kinds: string[]) {
         panels: [
           {
             id: 'test-panel',
-            at: { x: 12, y: 12 },
+            at: { x: 0.01, y: 0.01 },
             parts: kinds.map((kind, index) => ({
               id: `test-${index}`,
               kind,
@@ -2188,10 +2254,10 @@ it('places the floating Edit bar on a freeSpot clear of panels and lets its grip
   expect(separated).toBe(true);
 
   // Dragging by the grip moves the Edit bar freely.
-  const grip = bar.querySelector<HTMLButtonElement>('[aria-label="Move edit bar"]')!;
+  const grip=bar;
   pointer(grip, 'pointerdown', 100, 100);
-  pointer(window, 'pointermove', 260, 220);
-  pointer(window, 'pointerup', 260, 220);
+  pointer(editSurface(), 'pointermove', 260, 220);
+  pointer(editSurface(), 'pointerup', 260, 220);
   expect(parseFloat(bar.style.left)).toBe(barLeft + 160);
   expect(parseFloat(bar.style.top)).toBe(barTop + 120);
 });
@@ -2218,10 +2284,10 @@ it('opens the Sidebar Parts catalog, moves away on drag, places onto the 1:1 boa
   const redoTile = dialog.querySelector<HTMLElement>('[title="Redo"]')!;
   pointer(redoTile, 'pointerdown', 120, 220);
   expect(dialog.hasAttribute('data-away')).toBe(false);
-  pointer(window, 'pointermove', 500, 420);
+  pointer(editSurface(), 'pointermove', 500, 420);
   expect(dialog.hasAttribute('data-away')).toBe(true);
   expect(document.body.textContent).toContain('Drop to cancel');
-  pointer(window, 'pointerup', 500, 420);
+  pointer(editSurface(), 'pointerup', 500, 420);
 
   expect(document.querySelector('dialog[aria-label="Parts and Options"]')).toBeNull();
   expect(document.querySelector('[data-panel] [data-part-kind="action:redo"]')).not.toBeNull();
@@ -2231,9 +2297,9 @@ it('opens the Sidebar Parts catalog, moves away on drag, places onto the 1:1 boa
   const reopened = openParts();
   const eraserTile = reopened.querySelector<HTMLElement>('[title="Eraser"]')!;
   pointer(eraserTile, 'pointerdown', 120, 220);
-  pointer(window, 'pointermove', 480, 28);
+  pointer(editSurface(), 'pointermove', 480, 28);
   expect(reopened.hasAttribute('data-away')).toBe(true);
-  pointer(window, 'pointerup', 480, 28);
+  pointer(editSurface(), 'pointerup', 480, 28);
   expect(document.querySelector('dialog[aria-label="Parts and Options"]')).toBe(reopened);
   expect(reopened.hasAttribute('data-away')).toBe(false);
   expect(document.querySelector('[data-panel] [data-part-kind="action:eraser"]')).toBeNull();
@@ -2248,10 +2314,11 @@ it('opens the Sidebar Parts catalog, moves away on drag, places onto the 1:1 boa
   const placedRedo = document
     .querySelector<HTMLElement>('[data-panel] [data-part-kind="action:redo"]')!
     .closest<HTMLElement>('[data-part]')!;
-  pointer(placedRedo, 'pointerdown', 500, 420);
-  pointer(window, 'pointermove', 480, 28);
+  expect(placedRedo).toBeTruthy();
+  pointer(editSurface(), 'pointerdown', 500, 420);
+  pointer(editSurface(), 'pointermove', 480, 28);
   expect(document.body.textContent).toContain('Drop to put away');
-  pointer(window, 'pointerup', 480, 28);
+  pointer(editSurface(), 'pointerup', 480, 28);
   expect(document.querySelector('[data-panel] [data-part-kind="action:redo"]')).toBeNull();
 
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
@@ -2459,121 +2526,9 @@ it('does not trigger board Edit Mode when holding still on a layer tile inside l
   }
 });
 
-it('carries a tall single-part panel past another panel without exploding it, docks at screen edge, and merges only after 550ms dwell', () => {
-  vi.useFakeTimers();
-  try {
-    const initialBoard = {
-      panels: [
-        {
-          id: 'tall-layers',
-          at: { x: 0.08, y: 0.05 },
-          parts: [{ id: 'strip', kind: 'layers:strip', cell: { column: 0, row: 0 }, span: { columns: 3, rows: 32 } }]
-        },
-        {
-          id: 'target-tools',
-          at: { x: 0.45, y: 0.35 },
-          parts: [{ id: 'undo', kind: 'action:undo', cell: { column: 0, row: 0 }, span: { columns: 4, rows: 2 } }]
-        }
-      ]
-    };
-    localStorage.setItem(boardStorageName, JSON.stringify({ version: 5, board: initialBoard }));
-    mount(28);
-    enterEdit();
-
-    const stripPart = document.querySelector<HTMLElement>('[data-part="strip"]')!;
-    const targetPanelBefore = document.querySelector<HTMLElement>('[data-panel="target-tools"]')!;
-    const widthBefore = parseFloat(targetPanelBefore.style.width);
-    const heightBefore = parseFloat(targetPanelBefore.style.height);
-
-    // 1) Sweep the tall 3×32 strip straight across target-tools (around 490, 290) to the right edge (1010, 290).
-    pointer(stripPart, 'pointerdown', 100, 100);
-    pointer(window, 'pointermove', 490, 290);
-    // Target is highlighted for dwell, NOT exploded.
-    expect(document.querySelector('[data-panel="target-tools"]')?.hasAttribute('data-join-target')).toBe(true);
-    expect(parseFloat(document.querySelector<HTMLElement>('[data-panel="target-tools"]')!.style.width)).toBe(
-      widthBefore
-    );
-    expect(parseFloat(document.querySelector<HTMLElement>('[data-panel="target-tools"]')!.style.height)).toBe(
-      heightBefore
-    );
-
-    // Continue right edge without dwelling -> docks cleanly at right edge; target-tools untouched!
-    pointer(window, 'pointermove', 1000, 290);
-    expect(document.querySelector('[data-panel="tall-layers"]')?.getAttribute('data-dock')).toBe('right');
-    pointer(window, 'pointerup', 1000, 290);
-
-    const savedAfterDock = JSON.parse(localStorage.getItem(boardStorageName)!).board;
-    expect(savedAfterDock.panels).toHaveLength(2);
-    expect(savedAfterDock.panels.find((p: { id: string }) => p.id === 'tall-layers').dock).toBe('right');
-    expect(savedAfterDock.panels.find((p: { id: string }) => p.id === 'target-tools').parts).toHaveLength(1);
-
-    // 2) Undock via SelectionBar Undock button -> returns original span and undocked state.
-    const dockedStrip = document.querySelector<HTMLElement>('[data-part="strip"]')!;
-    pointer(dockedStrip, 'pointerdown', 960, 120);
-    pointer(window, 'pointerup', 960, 120);
-    click('Undock');
-    const savedAfterUndock = JSON.parse(localStorage.getItem(boardStorageName)!).board;
-    const undockedPanel = savedAfterUndock.panels.find((p: { id: string }) => p.id === 'tall-layers');
-    expect(undockedPanel.dock).toBeUndefined();
-    expect(undockedPanel.parts[0].span).toEqual({ columns: 3, rows: 32 });
-
-    // 3) Deliberate 600ms dwell over target-tools merges the strip into target-tools.
-    const undockedStrip = document.querySelector<HTMLElement>('[data-part="strip"]')!;
-    pointer(undockedStrip, 'pointerdown', 100, 100);
-    pointer(window, 'pointermove', 490, 290);
-    vi.advanceTimersByTime(600);
-    flush();
-    pointer(window, 'pointerup', 490, 290);
-
-    const savedAfterMerge = JSON.parse(localStorage.getItem(boardStorageName)!).board;
-    expect(savedAfterMerge.panels).toHaveLength(1);
-    expect(savedAfterMerge.panels[0].parts).toHaveLength(2);
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
-it('takes a docked panel off its edge when its resize corner is dragged up, and keeps its bar clear of the Edit bar', () => {
-  const docked = {
-    panels: [
-      {
-        id: 'tall-layers',
-        at: { x: 0, y: 0 },
-        dock: 'left',
-        parts: [{ id: 'strip', kind: 'layers:strip', cell: { column: 0, row: 0 }, span: { columns: 3, rows: 32 } }]
-      }
-    ]
-  };
-  localStorage.setItem(boardStorageName, JSON.stringify({ version: 5, board: docked }));
-  mount(28);
-  enterEdit();
-
-  const strip = document.querySelector<HTMLElement>('[data-part="strip"]')!;
-  pointer(strip, 'pointerdown', 40, 120);
-  pointer(window, 'pointerup', 40, 120);
-
-  const bar = document.querySelector<HTMLElement>('[aria-label="Selected parts"]')!;
-  const editBar = document.querySelector<HTMLElement>('[aria-label="Edit layout"]')!;
-  expect(parseFloat(bar.style.top)).toBeGreaterThan(parseFloat(editBar.style.top));
-
-  // The handle sits on the corner the docked part shows, inside the view, not where its stored 32 rows would end.
-  const corner = document.querySelector<HTMLElement>('[aria-label="Resize"]')!;
-  const pitch = 28 + 4;
-  expect(parseFloat(corner.style.top)).toBe(parseFloat(strip.style.height));
-  expect(parseFloat(corner.style.top)).toBeLessThan(32 * pitch - 4);
-  pointer(corner, 'pointerdown', 90, 700);
-  pointer(window, 'pointermove', 90, 700 - pitch * 6);
-  expect(document.querySelector('[data-panel="tall-layers"]')?.hasAttribute('data-dock')).toBe(false);
-  pointer(window, 'pointerup', 90, 700 - pitch * 6);
-
-  const saved = JSON.parse(localStorage.getItem(boardStorageName)!).board.panels[0];
-  expect(saved.dock).toBeUndefined();
-  expect(saved.parts[0].span.columns).toBe(3);
-  expect(saved.parts[0].span.rows).toBeLessThan(32);
-  const panel = document.querySelector<HTMLElement>('[data-panel="tall-layers"]')!;
-  expect(parseFloat(panel.style.left)).toBe(0);
-  expect(parseFloat(panel.style.top)).toBe(0);
-});
+function editSurface(){
+ return document.querySelector<HTMLElement>('[data-edit-surface]')!;
+}
 
 /** Each part's text on the board, by its id. */
 function boardText() {
@@ -2863,17 +2818,17 @@ it("keeps the pen's carried part when a finger presses another part mid-drag", (
     target.dispatchEvent(event);
     flush();
   };
-  by(carried, 'pointerdown', 1, 'pen', 20, 20);
+  by(editSurface(), 'pointerdown', 1, 'pen', 20, 20);
   // Below the parts, left of the finger, so the default left-hand palm rejection lets the finger through.
-  by(window, 'pointermove', 1, 'pen', 10, 400);
+  by(editSurface(), 'pointermove', 1, 'pen', 10, 400);
   // The board shows the panel without the carried part now, the touched part in a new element.
   const touchedNow = document.querySelector<HTMLElement>('[data-part="test-1"]')!;
   touchedNow.getBoundingClientRect = () => new DOMRect(12, 12, 44, 28);
-  by(touchedNow, 'pointerdown', 2, 'touch', 20, 20);
-  by(window, 'pointermove', 2, 'touch', 600, 300);
-  by(window, 'pointerup', 2, 'touch', 600, 300);
-  by(window, 'pointermove', 1, 'pen', 500, 500);
-  by(window, 'pointerup', 1, 'pen', 500, 500);
+  by(editSurface(), 'pointerdown', 2, 'touch', 20, 20);
+  by(editSurface(), 'pointermove', 2, 'touch', 600, 300);
+  by(editSurface(), 'pointerup', 2, 'touch', 600, 300);
+  by(editSurface(), 'pointermove', 1, 'pen', 500, 500);
+  by(editSurface(), 'pointerup', 1, 'pen', 500, 500);
   const panels: { id: string; parts: { id: string }[] }[] = JSON.parse(localStorage.getItem(boardStorageName)!).board
     .panels;
   const home = (id: string) => panels.find((panel) => panel.parts.some((part) => part.id === id))?.id;

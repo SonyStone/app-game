@@ -1,805 +1,636 @@
-import { describe, expect, it } from 'vitest';
-import { findPart, safeArea, type Board, type Panel, type Part, type Rect } from '../board';
+import { expect, it } from 'vitest';
+import { findPart, type Board, type Panel, type Part, type Placement, type Rect } from '../board';
+import { defaultBoard } from '../createBoard';
+import { fillRows, safeArea, snap } from '../layout';
+import { partStretch } from '../parts';
 import { visiblePanels } from '../windows';
-import {
-  activeSelection,
-  carriedPartIds,
-  isPartCarried,
-  joinDelay,
-  joinHoverTarget,
-  reduceBoardInteraction,
-  reorderDelay,
-  shownBoard,
-  type BoardInteractionContext,
-  type BoardInteractionEffect,
-  type BoardInteractionEvent,
-  type BoardInteractionState,
-  type PartPolicy
-} from './boardInteraction';
+import { photoshopBoard } from '../workspaces';
+import { grabBlock, landing, selectedBlock, without, type Scene } from './boardInteraction';
 
-const pitch = 32;
-const cell = 28;
-const view = { left: 0, top: 0, width: 1024, height: 768 };
-const discardRect: Rect = { left: 400, top: 14, width: 220, height: 44 };
-
-function makePart(id: string, kind: string, column = 0, row = 0, columns = 1, rows = 1): Part {
-  return { id, kind, cell: { column, row }, span: { columns, rows } };
-}
-
-function makePanel(id: string, x: number, y: number, parts: Part[], extra?: Partial<Panel>): Panel {
-  return { id, at: { x, y }, parts, ...extra };
-}
-
-function makeContext(board: Board, overrides: Partial<BoardInteractionContext> = {}): BoardInteractionContext {
-  const stretch = overrides.policy?.stretch;
+function scene(board: Board = photoshopBoard, view = { width: 1280, height: 720 }): Scene {
   return {
     board,
-    editing: true,
-    catalogOpen: false,
-    openPanel: undefined,
+    entries: visiblePanels(36, board, undefined, true, view, partStretch),
+    pitch: 36,
     view,
-    pitch,
-    cell,
-    discardRect,
-    safeArea: safeArea(pitch, board, view, overrides.editing ?? true, stretch),
-    editBarSize: { width: 210, height: 56 },
-    ...overrides
+    editing: true
   };
 }
 
-/** An idle state, with `selected` parts and other fields as given. */
-function idle(overrides: Partial<BoardInteractionState> = {}): BoardInteractionState {
-  return {
-    drag: undefined,
-    pending: undefined,
-    press: undefined,
-    selected: new Set<string>(),
-    spawn: undefined,
-    editBarPos: undefined,
-    editBarDrag: undefined,
-    ...overrides
+function tile(state: Scene, id: string) {
+  return state.entries.find((e) => e.frame.tiles.has(id))!.frame.tiles.get(id)!;
+}
+
+function carry(state: Scene, ids: string[], x: number, y: number) {
+  const block = selectedBlock(state, new Set(ids));
+  return landing({
+    ...block,
+    type: 'part',
+    scene: state,
+    pointer: 1,
+    start: block.origin,
+    point: { x, y },
+    carried: true,
+    grab: { x: 0, y: 0 },
+    panels: []
+  })!;
+}
+
+it('keeps the scene frozen across a wheel collision, canvas flight and return to the edge', () => {
+  const initial = scene();
+  const before = structuredClone(initial);
+  const wheel = tile(initial, 'ps-picker');
+  const strip = tile(initial, 'ps-layers');
+
+  for (const [x, y] of [
+    [1062, 186],
+    [960, 223],
+    [490, 212],
+    [1062, 258]
+  ] as const) {
+    const proposal = carry(initial, ['ps-layers'], x, y);
+    expect(initial).toEqual(before);
+    const next = scene(proposal.commit());
+    expect(tile(next, 'ps-picker')).toEqual(wheel);
+    expect(tile(next, 'ps-layers')).toEqual(proposal.slots[0]);
+    expect(proposal.slots[0]?.height).toBe(x === 1062 ? strip.height : 284);
+  }
+});
+
+it('keeps opposite corners flush through rotation and pitch changes', () => {
+  const placements: Placement[] = ['TL', 'TR', 'BL', 'BR'].map((corner) => ({
+    corner: corner as 'TL' | 'TR' | 'BL' | 'BR',
+    row: 0,
+    column: 0
+  }));
+  const panel: Panel = {
+    id: 'p',
+    at: { x: 0, y: 0 },
+    parts: placements.map((placement, i) => ({
+      id: String(i),
+      kind: 'action:undo',
+      cell: { column: i, row: 0 },
+      span: { columns: 2, rows: 1 },
+      placement
+    }))
   };
-}
 
-function step(state: BoardInteractionState, event: BoardInteractionEvent, ctx: BoardInteractionContext) {
-  return reduceBoardInteraction(state, event, ctx);
-}
+  for (const pitch of [32, 36, 48, 56]) {
+    for (const view of [
+      { width: 1646, height: 1029 },
+      { width: 1029, height: 1646 }
+    ]) {
+      const boxes = visiblePanels(pitch, { panels: [panel] }, undefined, false, view)[0]!.frame.regions;
 
-function committedBoard(effects: BoardInteractionEffect[]): Board | undefined {
-  const effect = effects.find(
-    (candidate): candidate is Extract<BoardInteractionEffect, { type: 'commit-board' }> =>
-      candidate.type === 'commit-board'
+      for (const [i, b] of boxes.entries()) {
+        expect(i % 2 ? b.left + b.width : b.left).toBe(i % 2 ? view.width : 0);
+        expect(i >= 2 ? b.top + b.height : b.top).toBe(i >= 2 ? view.height : 0);
+      }
+    }
+  }
+});
+
+it('snaps to a free neighbour grid and keeps fractional origins in open space', () => {
+  const view = { width: 1000, height: 800 };
+  const other: Rect = { left: 124.5, top: 178.75, width: 68, height: 32 };
+  expect(snap({ ...other, left: 202, top: 184 }, [other], 36, view)).toEqual({
+    at: { x: 196.5 / 1000, y: 178.75 / 800 }
+  });
+  expect(snap({ ...other, left: 436.5, top: 358.25 }, [other], 36, view)).toEqual({
+    at: { x: 0.4365, y: 358.25 / 800 }
+  });
+});
+
+it('drops a group as a block and preserves the untouched workspace', () => {
+  const state = scene();
+  const preview = carry(state, ['ps-undo', 'ps-redo'], 430, 350);
+  const next = scene(preview.commit());
+  expect(tile(next, 'ps-undo')).toEqual(preview.slots[0]);
+  expect(tile(next, 'ps-redo')).toEqual(preview.slots[1]);
+  expect(tile(next, 'ps-redo').left - tile(next, 'ps-undo').left).toBe(36);
+  expect(tile(state, 'ps-undo').top).toBe(6);
+});
+
+it('resizing produces a new record without duplicating the original group id', () => {
+  const state = scene();
+  const entry = state.entries.find((e) => e.panel.id === 'ps-tools')!;
+  const part = entry.panel.parts[0]!;
+  const preview = landing({
+    type: 'resize',
+    pointer: 1,
+    start: { x: 0, y: 0 },
+    point: { x: 72, y: 0 },
+    carried: true,
+    scene: state,
+    entry,
+    part
+  })!;
+  const next = scene(preview.commit());
+  expect(tile(state, part.id).width).toBe(32);
+  expect(tile(next, part.id)).toEqual(preview.slots[0]);
+  expect(tile(next, part.id).width).toBe(104);
+  expect(new Set(next.entries.map((e) => e.panel.id)).size).toBe(next.entries.length);
+});
+
+it('keeps a free multi-tile block rigid across viewport rotation and clamping', () => {
+  const landscape = { width: 1280, height: 633 };
+  const portrait = { width: 700, height: 1000 };
+  const initial = scene(photoshopBoard, landscape);
+  const groupIds = [
+    'ps-move',
+    'ps-lasso',
+    'ps-brush',
+    'ps-eraser',
+    'ps-fill',
+    'ps-history',
+    'ps-menu',
+    'ps-brushes',
+    'ps-brush-settings',
+    'ps-size',
+    'ps-opacity'
+  ];
+  const committed = carry(initial, groupIds, 420, 220).commit();
+  const inLandscape = scene(committed, landscape);
+  const inPortrait = scene(committed, portrait);
+  const restored = scene(committed, landscape);
+  const anchorL = tile(inLandscape, 'ps-menu');
+  const anchorP = tile(inPortrait, 'ps-menu');
+
+  for (const id of groupIds) {
+    const l = tile(inLandscape, id);
+    const p = tile(inPortrait, id);
+    const r = tile(restored, id);
+    expect(p.left - anchorP.left, `${id} x-step`).toBeCloseTo(l.left - anchorL.left, 5);
+    expect(p.top - anchorP.top, `${id} y-step`).toBeCloseTo(l.top - anchorL.top, 5);
+    expect(r.left, `${id} restored left`).toBeCloseTo(l.left, 5);
+    expect(r.top, `${id} restored top`).toBeCloseTo(l.top, 5);
+  }
+});
+
+it('keeps a tile snapped to a free neighbour glued across rotation', () => {
+  const landscape = { width: 1280, height: 633 };
+  const portrait = { width: 700, height: 1000 };
+  const first = carry(scene(photoshopBoard, landscape), ['ps-undo'], 420, 260).commit();
+  const undoRect = tile(scene(first, landscape), 'ps-undo');
+  const second = carry(scene(first, landscape), ['ps-redo'], undoRect.left + 38, undoRect.top + 1).commit();
+  const inLandscape = scene(second, landscape);
+  const inPortrait = scene(second, portrait);
+
+  expect(tile(inLandscape, 'ps-redo').left - tile(inLandscape, 'ps-undo').left).toBeCloseTo(36, 5);
+  expect(tile(inPortrait, 'ps-redo').left - tile(inPortrait, 'ps-undo').left).toBeCloseTo(36, 5);
+  expect(tile(inPortrait, 'ps-redo').top - tile(inPortrait, 'ps-undo').top).toBeCloseTo(0, 5);
+});
+
+it('keeps legacy free panels from defaultBoard rigid after materialization and rotation', () => {
+  const landscape = { width: 1646, height: 1029 };
+  const portrait = { width: 1029, height: 1646 };
+  const initial = scene(defaultBoard, landscape);
+  // Materialize legacy placements by editing another panel (colors), leaving tools untouched.
+  const materialized = without(initial, new Set(['brightness']));
+  const inLandscape = scene(materialized, landscape);
+  const inPortrait = scene(materialized, portrait);
+  const softL = tile(inLandscape, 'soft');
+  const softP = tile(inPortrait, 'soft');
+
+  for (const id of ['undo', 'redo', 'brushes', 'size-knob', 'eraser', 'lasso', 'transform']) {
+    const l = tile(inLandscape, id);
+    const p = tile(inPortrait, id);
+    expect(p.left - softP.left, `${id} x-step`).toBeCloseTo(l.left - softL.left, 5);
+    expect(p.top - softP.top, `${id} y-step`).toBeCloseTo(l.top - softL.top, 5);
+  }
+});
+
+it('preserves unsqueezed floating plate parts when dropping or resizing in a narrow viewport', () => {
+  const widePart: Part = { id: 'wide', kind: 'value:size', cell: { column: 0, row: 0 }, span: { columns: 6, rows: 1 } };
+  const smallPart: Part = { id: 'small', kind: 'action:undo', cell: { column: 6, row: 0 }, span: { columns: 1, rows: 1 } };
+  const extraPart: Part = {
+    id: 'extra',
+    kind: 'action:redo',
+    cell: { column: 0, row: 0 },
+    span: { columns: 1, rows: 1 },
+    placement: { corner: 'BL', column: 0, row: 0 }
+  };
+  const board: Board = {
+    panels: [
+      { id: 'board-p', at: { x: 0, y: 1 }, parts: [extraPart] },
+      { id: 'float', floating: true, at: { x: 0.05, y: 0.1 }, parts: [widePart, smallPart] }
+    ]
+  };
+  const narrow = { width: 200, height: 600 };
+  const wide = { width: 1280, height: 720 };
+  const narrowScene = scene(board, narrow);
+  const plateEntry = narrowScene.entries.find((e) => e.panel.id === 'float')!;
+  // Confirm container squeezed the 7-column plate to fit 200px width.
+  expect(plateEntry.panel.parts.find((p) => p.id === 'wide')!.span.columns).toBeLessThan(6);
+
+  // Drop extraPart into the squeezed floating plate.
+  const dropResult = carry(narrowScene, ['extra'], plateEntry.frame.origin.x + 10, plateEntry.frame.origin.y + 40).commit();
+  expect(findPart(dropResult, 'wide')?.part.span).toEqual({ columns: 6, rows: 1 });
+  expect(findPart(dropResult, 'small')?.part.cell).toEqual({ column: 6, row: 0 });
+  expect(tile(scene(dropResult, wide), 'wide').width).toBe(6 * 36 - 4);
+
+  // Resize smallPart inside the squeezed floating plate.
+  const resizeSmall = landing({
+    type: 'resize',
+    pointer: 1,
+    start: { x: 0, y: 0 },
+    point: { x: 36, y: 0 },
+    carried: true,
+    scene: narrowScene,
+    entry: plateEntry,
+    part: plateEntry.panel.parts.find((p) => p.id === 'small')!
+  })!.commit();
+  expect(findPart(resizeSmall, 'wide')?.part.span).toEqual({ columns: 6, rows: 1 });
+  expect(findPart(resizeSmall, 'small')?.part.span).toEqual({ columns: 2, rows: 1 });
+  expect(findPart(resizeSmall, 'small')?.part.cell).toEqual({ column: 6, row: 0 });
+});
+
+it('targets floating plates by landing footprint even when pointer is outside the plate halo', () => {
+  const board: Board = {
+    panels: [
+      {
+        id: 'board-p',
+        at: { x: 0, y: 0 },
+        parts: [
+          {
+            id: 'flow',
+            kind: 'value:flow',
+            cell: { column: 0, row: 0 },
+            span: { columns: 1, rows: 2 },
+            placement: { corner: 'TL', column: 0, row: 0 }
+          }
+        ]
+      },
+      {
+        id: 'float',
+        floating: true,
+        at: { x: 0.3, y: 0.3 },
+        parts: [{ id: 'a', kind: 'action:undo', cell: { column: 0, row: 0 }, span: { columns: 1, rows: 1 } }]
+      }
+    ]
+  };
+  const state = scene(board);
+  const floatEntry = state.entries.find((e) => e.panel.id === 'float')!;
+  const tileA = floatEntry.frame.tiles.get('a')!;
+  const block = selectedBlock(state, new Set(['flow']));
+  // Hold the 1x2 tile near its bottom-left (grab.y = 66) so its top edge overlaps the floating plate's next row
+  // while the pointer sits far below the plate's old pitch/2 halo.
+  const desiredOrigin = { x: tileA.left, y: tileA.top + 36 };
+  const grab = { x: 4, y: 66 };
+  const dropPoint = { x: desiredOrigin.x + grab.x, y: desiredOrigin.y + grab.y };
+  const result = landing({
+    ...block,
+    type: 'part',
+    scene: state,
+    pointer: 1,
+    start: block.origin,
+    point: dropPoint,
+    carried: true,
+    grab,
+    panels: []
+  })!;
+
+  expect(result.panelId).toBe('float');
+  const committed = result.commit();
+  expect(findPart(committed, 'flow')?.panel.id).toBe('float');
+
+  // Clear separation (padded contours touch without intersecting) stays on the board.
+  const clearOrigin = { x: tileA.left, y: tileA.top + 32 + 12 };
+  const clearResult = landing({
+    ...block,
+    type: 'part',
+    scene: state,
+    pointer: 1,
+    start: block.origin,
+    point: { x: clearOrigin.x + grab.x, y: clearOrigin.y + grab.y },
+    carried: true,
+    grab,
+    panels: []
+  })!;
+  expect(clearResult.panelId).not.toBe('float');
+});
+
+it('persists displaced tile placements on commit so moving the blocker away does not snap them back', () => {
+  const initial = scene();
+  const brushBefore = tile(initial, 'ps-brush');
+  // Drop Undo right on Brush (column 0, row 2 on the left wall).
+  const pushedBoard = carry(initial, ['ps-undo'], brushBefore.left, brushBefore.top).commit();
+  const afterPush = scene(pushedBoard);
+  const brushAfterPush = tile(afterPush, 'ps-brush');
+  const historyAfterPush = tile(afterPush, 'ps-history');
+
+  expect(brushAfterPush.top).toBe(brushBefore.top + 36);
+  expect(findPart(pushedBoard, 'ps-brush')?.part.placement).toEqual({ corner: 'TL', column: 0, row: 3 });
+  expect(findPart(pushedBoard, 'ps-history')?.part.placement).toEqual({ corner: 'TL', column: 0, row: 6 });
+
+  // Move Undo away to open canvas; the pushed tools must stay at their new positions.
+  const clearedBoard = carry(afterPush, ['ps-undo'], 500, 300).commit();
+  const afterClear = scene(clearedBoard);
+  expect(tile(afterClear, 'ps-brush').top).toBe(brushAfterPush.top);
+  expect(tile(afterClear, 'ps-history').top).toBe(historyAfterPush.top);
+});
+
+it('stacks two overlapping legacy docked panels on the same side inward horizontally while keeping split docks on the wall', () => {
+  const view = { width: 1280, height: 720 };
+  const twoRightDocks: Board = {
+    panels: [
+      {
+        id: 'dock-a',
+        dock: 'right',
+        at: { x: 1, y: 0 },
+        parts: [{ id: 'a', kind: 'action:undo', cell: { column: 0, row: 0 }, span: { columns: 2, rows: 2 } }]
+      },
+      {
+        id: 'dock-b',
+        dock: 'right',
+        at: { x: 1, y: 0 },
+        parts: [{ id: 'b', kind: 'action:redo', cell: { column: 0, row: 0 }, span: { columns: 2, rows: 2 } }]
+      }
+    ]
+  };
+  const stacked = scene(twoRightDocks, view);
+  const a = tile(stacked, 'a');
+  const b = tile(stacked, 'b');
+  expect(a.top).toBe(6);
+  expect(b.top).toBe(6);
+  expect(a.left + a.width).toBe(view.width - 6);
+  expect(a.left - (b.left + b.width)).toBe(4);
+
+  // Split docks at dockY 0 and dockY 1 do not overlap vertically and stay flush on the same wall.
+  const splitLeft: Board = {
+    panels: [
+      {
+        id: 'top-dock',
+        dock: 'left',
+        dockY: 0,
+        at: { x: 0, y: 0 },
+        parts: [{ id: 'top', kind: 'action:undo', cell: { column: 0, row: 0 }, span: { columns: 1, rows: 1 } }]
+      },
+      {
+        id: 'bottom-dock',
+        dock: 'left',
+        dockY: 1,
+        at: { x: 0, y: 1 },
+        parts: [{ id: 'bottom', kind: 'action:redo', cell: { column: 0, row: 0 }, span: { columns: 1, rows: 1 } }]
+      }
+    ]
+  };
+  const split = scene(splitLeft, view);
+  expect(tile(split, 'top').left).toBe(6);
+  expect(tile(split, 'bottom').left).toBe(6);
+  expect(tile(split, 'bottom').top + tile(split, 'bottom').height).toBe(view.height - 6);
+});
+
+it('handles floating-point drift in side-wall stretching and safeArea', () => {
+  const view = { width: 300, height: 600 };
+  const drifting: Rect = { left: 6 + 1e-13, top: 42, width: 32, height: 32 };
+  expect(fillRows(drifting, [], view).height).toBeCloseTo(600 - 6 - 42, 5);
+
+  const board: Board = {
+    panels: [
+      {
+        id: 'p',
+        at: { x: 0, y: 0 },
+        parts: [
+          {
+            id: 'side',
+            kind: 'action:undo',
+            cell: { column: 0, row: 0 },
+            span: { columns: 1, rows: 4 },
+            placement: { at: { x: (6 + 1e-13) / view.width, y: 6 / view.height } }
+          }
+        ]
+      }
+    ]
+  };
+  expect(safeArea(36, board, view, partStretch).left).toBeCloseTo(44, 5);
+});
+
+it('cascades a 2-column vertical wall toolbar downward without flinging displaced tiles sideways into the canvas', () => {
+  const view = { width: 1280, height: 800 };
+  const make = (id: string, row: number): Part => ({
+    id,
+    kind: 'action:undo',
+    cell: { column: 0, row: 0 },
+    span: { columns: 2, rows: 1 },
+    placement: { corner: 'TL', column: 0, row }
+  });
+  // Intentionally scramble panel storage order (as happens after multiple prior drags) and drop a new 2-col tile on row 1.
+  const board: Board = {
+    panels: [
+      { id: 'p5', at: { x: 0, y: 0 }, parts: [make('t5', 5)] },
+      { id: 'p3', at: { x: 0, y: 0 }, parts: [make('t3', 3)] },
+      { id: 'p4', at: { x: 0, y: 0 }, parts: [make('t4', 4)] },
+      { id: 'p1', at: { x: 0, y: 0 }, parts: [make('t1', 1)] },
+      { id: 'p0', at: { x: 0, y: 0 }, parts: [make('t0', 0)] },
+      { id: 'p2', at: { x: 0, y: 0 }, parts: [make('t2', 2)] },
+      {
+        id: 'loose',
+        at: { x: 0.4, y: 0.4 },
+        parts: [
+          {
+            id: 'incoming',
+            kind: 'action:eraser',
+            cell: { column: 0, row: 0 },
+            span: { columns: 2, rows: 1 },
+            placement: { at: { x: 0.4, y: 0.4 } }
+          }
+        ]
+      }
+    ]
+  };
+  const initial = scene(board, view);
+  const t1 = tile(initial, 't1');
+  const next = scene(carry(initial, ['incoming'], t1.left, t1.top).commit(), view);
+
+  // Every single tile must stay flush on the left wall (left = 6) and shift cleanly down in order.
+  for (const id of ['t0', 'incoming', 't1', 't2', 't3', 't4', 't5']) {
+    expect(tile(next, id).left, `${id} stayed on left wall`).toBe(6);
+  }
+
+  expect(['t0', 'incoming', 't1', 't2', 't3', 't4', 't5'].map((id) => tile(next, id).top)).toEqual([
+    6, 42, 78, 114, 150, 186, 222
+  ]);
+});
+
+it('keeps right-wall layers flush when resizing width and preserves its stored natural height', () => {
+  const view = { width: 1280, height: 720 };
+  const initial = scene(photoshopBoard, view);
+  const entry = initial.entries.find((e) => e.frame.tiles.has('ps-layers'))!;
+  const part = entry.panel.parts.find((p) => p.id === 'ps-layers')!;
+
+  // Narrow from 6 columns to 5 columns using the inner left-edge handle (dirX = -1, dirY = 0, dragging right +36px).
+  const narrowed = landing({
+    type: 'resize',
+    pointer: 1,
+    start: { x: 0, y: 0 },
+    point: { x: 36, y: -120 },
+    carried: true,
+    scene: initial,
+    entry,
+    part,
+    dirX: -1,
+    dirY: 0
+  })!;
+  const committed = narrowed.commit();
+  const afterResize = scene(committed, view);
+  const layersTile = tile(afterResize, 'ps-layers');
+
+  expect(layersTile.width).toBe(5 * 36 - 4);
+  expect(layersTile.left + layersTile.width).toBe(view.width - 6);
+  expect(findPart(committed, 'ps-layers')?.part.span).toEqual({ columns: 5, rows: 8 });
+
+  // Dragging Layers into open canvas restores its stored 8-row natural height, never the stretched height.
+  const floating = scene(carry(afterResize, ['ps-layers'], 450, 200).commit(), view);
+  expect(tile(floating, 'ps-layers').height).toBe(8 * 36 - 4);
+  expect(tile(floating, 'ps-layers').width).toBe(5 * 36 - 4);
+});
+
+it('maps grabs on a stretched layers strip proportionally onto its natural-size ghost', () => {
+  const initial = scene(photoshopBoard, { width: 1280, height: 900 });
+  const block = selectedBlock(initial, new Set(['ps-layers']));
+  const middle = { x: block.origin.x + block.rect.width / 2, y: block.origin.y + block.rect.height / 2 };
+  const grab = grabBlock(block, middle, 36);
+  expect(grab.y).toBeCloseTo((8 * 36 - 4) / 2, 1);
+});
+
+it('anchors opposite edges when resizing free and TL tiles inward from near the right or bottom edge', () => {
+  const view = { width: 1280, height: 720 };
+  const board: Board = {
+    panels: [
+      {
+        id: 'free-near-br',
+        at: { x: 0.9, y: 0.85 },
+        parts: [
+          {
+            id: 'free-tile',
+            kind: 'preset:builtin:soft-round',
+            cell: { column: 0, row: 0 },
+            span: { columns: 2, rows: 1 },
+            placement: { at: { x: 1170 / view.width, y: 640 / view.height } }
+          }
+        ]
+      },
+      {
+        id: 'tl-near-br',
+        at: { x: 0, y: 0 },
+        parts: [
+          {
+            id: 'tl-tile',
+            kind: 'action:undo',
+            cell: { column: 0, row: 0 },
+            span: { columns: 2, rows: 1 },
+            placement: { corner: 'TL', column: 30, row: 18 }
+          }
+        ]
+      }
+    ]
+  };
+  const initial = scene(board, view);
+
+  // Grow free tile left by 2 columns and up by 1 row using its inner top-left handle (dirX = -1, dirY = -1).
+  const freeEntry = initial.entries.find((e) => e.frame.tiles.has('free-tile'))!;
+  const freeBefore = tile(initial, 'free-tile');
+  const grownFree = scene(
+    landing({
+      type: 'resize',
+      pointer: 1,
+      start: { x: 0, y: 0 },
+      point: { x: -72, y: -36 },
+      carried: true,
+      scene: initial,
+      entry: freeEntry,
+      part: freeEntry.panel.parts[0]!,
+      dirX: -1,
+      dirY: -1
+    })!.commit(),
+    view
   );
-  return effect?.board;
-}
+  const freeAfter = tile(grownFree, 'free-tile');
+  expect(freeAfter.width).toBe(4 * 36 - 4);
+  expect(freeAfter.height).toBe(2 * 36 - 4);
+  expect(freeAfter.left + freeAfter.width).toBeCloseTo(freeBefore.left + freeBefore.width, 4);
+  expect(freeAfter.top + freeAfter.height).toBeCloseTo(freeBefore.top + freeBefore.height, 4);
 
-describe('boardInteraction state machine', () => {
-  it('lifts a board part to a new panel and restores the original board on Escape mid-drag', () => {
-    const board: Board = {
-      panels: [
-        makePanel('p1', 0.1, 0.1, [makePart('a', 'action:undo', 0, 0, 1, 1), makePart('b', 'action:redo', 1, 0, 1, 1)])
-      ]
-    };
-    const ctx = makeContext(board);
-    let state = idle();
+  // Grow TL-anchored tile near bottom-right edge inward: right and bottom edges stay anchored.
+  const tlEntry = initial.entries.find((e) => e.frame.tiles.has('tl-tile'))!;
+  const tlBefore = tile(initial, 'tl-tile');
+  const grownTl = scene(
+    landing({
+      type: 'resize',
+      pointer: 1,
+      start: { x: 0, y: 0 },
+      point: { x: -36, y: -36 },
+      carried: true,
+      scene: initial,
+      entry: tlEntry,
+      part: tlEntry.panel.parts[0]!,
+      dirX: -1,
+      dirY: -1
+    })!.commit(),
+    view
+  );
+  const tlAfter = tile(grownTl, 'tl-tile');
+  expect(tlAfter.width).toBe(3 * 36 - 4);
+  expect(tlAfter.height).toBe(2 * 36 - 4);
+  expect(tlAfter.left + tlAfter.width).toBeCloseTo(tlBefore.left + tlBefore.width, 4);
+  expect(tlAfter.top + tlAfter.height).toBeCloseTo(tlBefore.top + tlBefore.height, 4);
+});
 
-    // Start dragging part 'a' off multi-part panel p1.
-    const start = step(
-      state,
+it('anchors right and bottom edges when resizing a floating plate part via its inner top-left handle', () => {
+  const view = { width: 1280, height: 720 };
+  const board: Board = {
+    panels: [
       {
-        type: 'press-part',
-        pointer: 1,
-        point: { x: 110, y: 85 },
-        panel: board.panels[0]!,
-        part: board.panels[0]!.parts[0]!,
-        origin: { x: 102, y: 76 },
-        elementRect: { left: 102, top: 76, width: 28, height: 28 }
-      },
-      ctx
-    );
-    state = start.state;
-    expect(start.handled).toBe(true);
-    expect(state.drag?.type).toBe('part');
-    expect(isPartCarried(state.drag, 'a')).toBe(false);
-
-    // Move away into open board space -> becomes carried and previews a new panel.
-    const moved = step(state, { type: 'pointer-move', pointer: 1, point: { x: 520, y: 420 } }, ctx);
-    state = moved.state;
-    expect(isPartCarried(state.drag, 'a')).toBe(true);
-    expect(carriedPartIds(state.drag)).toBe('a');
-    const preview = shownBoard(board, state.drag, ctx);
-    expect(preview.panels).toHaveLength(2);
-
-    // Escape mid-drag cancels the drag and restores the original board with no commit.
-    const escaped = step(state, { type: 'escape' }, ctx);
-    expect(escaped.handled).toBe(true);
-    expect(escaped.state.drag).toBeUndefined();
-    expect(committedBoard(escaped.effects)).toBeUndefined();
-    expect(shownBoard(board, escaped.state.drag, ctx)).toBe(board);
-
-    // Escape while idle is not consumed so outer dialogs/edit mode handle it.
-    const idleEscape = step(escaped.state, { type: 'escape' }, ctx);
-    expect(idleEscape.handled).toBe(false);
-  });
-
-  it('removes a dragged board part or panel when dropped over the discard zone', () => {
-    const board: Board = {
-      panels: [
-        makePanel('p1', 0.1, 0.1, [makePart('a', 'action:undo', 0, 0, 1, 1), makePart('b', 'action:redo', 1, 0, 1, 1)]),
-        makePanel('p2', 0.5, 0.4, [makePart('c', 'action:fill', 0, 0, 1, 1)])
-      ]
-    };
-    const ctx = makeContext(board);
-
-    // 1) Drop part 'a' on discard capsule -> removes only 'a'.
-    let state = step(
-      idle(),
-      {
-        type: 'press-part',
-        pointer: 1,
-        point: { x: 110, y: 85 },
-        panel: board.panels[0]!,
-        part: board.panels[0]!.parts[0]!,
-        origin: { x: 102, y: 76 },
-        elementRect: { left: 102, top: 76, width: 28, height: 28 }
-      },
-      ctx
-    ).state;
-    state = step(state, { type: 'pointer-move', pointer: 1, point: { x: 480, y: 30 } }, ctx).state;
-    const droppedPart = step(state, { type: 'pointer-up', pointer: 1, point: { x: 480, y: 30 } }, ctx);
-    const afterPartDiscard = committedBoard(droppedPart.effects)!;
-    expect(findPart(afterPartDiscard, 'a')).toBeUndefined();
-    expect(findPart(afterPartDiscard, 'b')).toBeDefined();
-
-    // 2) Drop single-part panel 'p2' on discard capsule -> removes entire panel 'p2'.
-    const entries = visiblePanels(pitch, board, undefined, true, view);
-    const p2Entry = entries.find((entry) => entry.panel.id === 'p2')!;
-    let panelState = step(
-      idle(),
-      {
-        type: 'press-part',
-        pointer: 2,
-        point: { x: p2Entry.frame.origin.x + 10, y: p2Entry.frame.origin.y + 10 },
-        panel: p2Entry.panel,
-        part: p2Entry.panel.parts[0]!,
-        origin: p2Entry.frame.origin,
-        elementRect: { left: p2Entry.frame.origin.x, top: p2Entry.frame.origin.y, width: 28, height: 28 }
-      },
-      ctx
-    ).state;
-    panelState = step(panelState, { type: 'pointer-move', pointer: 2, point: { x: 480, y: 30 } }, ctx).state;
-    const droppedPanel = step(panelState, { type: 'pointer-up', pointer: 2, point: { x: 480, y: 30 } }, ctx);
-    const afterPanelDiscard = committedBoard(droppedPanel.effects)!;
-    expect(afterPanelDiscard.panels.find((panel) => panel.id === 'p2')).toBeUndefined();
-    expect(droppedPanel.state.selected.size).toBe(0);
-  });
-
-  it('clamps resize to 1x1 minimum and undocks a docked row-stretching panel when dragged up', () => {
-    const stretchPolicy: PartPolicy = {
-      stretch: (kind) => (kind === 'layers:strip' ? 'rows' : undefined)
-    };
-    const board: Board = {
-      panels: [
-        makePanel('free', 0.2, 0.2, [makePart('box', 'action:undo', 0, 0, 2, 2)]),
-        makePanel('docked', 0, 0, [makePart('strip', 'layers:strip', 0, 0, 3, 20)], { dock: 'left' })
-      ]
-    };
-    const ctx = makeContext(board, { policy: stretchPolicy });
-
-    // 1) Shrinking way past zero clamps to 1x1.
-    let state = step(
-      idle(),
-      {
-        type: 'start-resize',
-        pointer: 1,
-        point: { x: 300, y: 300 },
-        panel: 'free',
-        id: 'box',
-        span: { columns: 2, rows: 2 }
-      },
-      ctx
-    ).state;
-    state = step(state, { type: 'pointer-move', pointer: 1, point: { x: 50, y: 50 } }, ctx).state;
-    const resized = step(state, { type: 'pointer-up', pointer: 1, point: { x: 50, y: 50 } }, ctx);
-    expect(findPart(committedBoard(resized.effects)!, 'box')?.part.span).toEqual({ columns: 1, rows: 1 });
-
-    // 2) Docked row-stretchable part dragged horizontally keeps dock and stored rows.
-    let dockState = step(
-      idle(),
-      {
-        type: 'start-resize',
-        pointer: 2,
-        point: { x: 100, y: 700 },
-        panel: 'docked',
-        id: 'strip',
-        span: { columns: 3, rows: 20 }
-      },
-      ctx
-    ).state;
-    dockState = step(dockState, { type: 'pointer-move', pointer: 2, point: { x: 100 + pitch, y: 700 } }, ctx).state;
-    const widenPreview = shownBoard(board, dockState.drag, ctx);
-    expect(widenPreview.panels.find((panel) => panel.id === 'docked')?.dock).toBe('left');
-    expect(findPart(widenPreview, 'strip')?.part.span).toEqual({ columns: 4, rows: 20 });
-
-    // 3) Dragging corner up undocks the panel at the dragged row count.
-    dockState = step(dockState, { type: 'pointer-move', pointer: 2, point: { x: 100, y: 700 - pitch * 5 } }, ctx).state;
-    const undockPreview = shownBoard(board, dockState.drag, ctx);
-    expect(undockPreview.panels.find((panel) => panel.id === 'docked')?.dock).toBeUndefined();
-    expect(findPart(undockPreview, 'strip')?.part.span).toEqual({ columns: 3, rows: 15 });
-  });
-
-  it('docks a panel dragged to screen edge, undocks via toggle-dock, and merges only after joinDelay dwell', () => {
-    const stretchPolicy: PartPolicy = {
-      stretch: (kind) => (kind === 'layers:strip' ? 'rows' : undefined)
-    };
-    const board: Board = {
-      panels: [
-        makePanel('tall', 0.08, 0.05, [makePart('strip', 'layers:strip', 0, 0, 3, 12)]),
-        makePanel('target', 0.45, 0.35, [makePart('undo', 'action:undo', 0, 0, 4, 2)])
-      ]
-    };
-    const ctx = makeContext(board, { policy: stretchPolicy });
-    const entries = visiblePanels(pitch, board, undefined, true, view, undefined, stretchPolicy.stretch);
-    const tallEntry = entries.find((entry) => entry.panel.id === 'tall')!;
-    const targetEntry = entries.find((entry) => entry.panel.id === 'target')!;
-
-    // Start dragging tall panel over target panel.
-    let state = step(
-      idle(),
-      {
-        type: 'start-panel-drag',
-        pointer: 1,
-        point: { x: tallEntry.frame.origin.x + 12, y: tallEntry.frame.origin.y + 12 },
-        panel: tallEntry.panel,
-        origin: tallEntry.frame.origin,
-        tappedPartId: 'strip'
-      },
-      ctx
-    ).state;
-
-    const overTarget = {
-      x: targetEntry.frame.rect.left + targetEntry.frame.rect.width / 2,
-      y: targetEntry.frame.rect.top + targetEntry.frame.rect.height / 2
-    };
-    const hovered = step(state, { type: 'pointer-move', pointer: 1, point: overTarget }, ctx);
-    state = hovered.state;
-    expect(joinHoverTarget(state.drag)).toBe('target');
-    expect(state.pending).toMatchObject({ key: 'panel-join:target', delayMs: joinDelay });
-    // Target is NOT yet exploded before dwell elapses.
-    expect(shownBoard(board, state.drag, ctx).panels).toHaveLength(2);
-
-    // Move onward to right edge without dwelling -> cancels dwell and previews right dock.
-    const edgeMove = step(state, { type: 'pointer-move', pointer: 1, point: { x: 1000, y: 290 } }, ctx);
-    state = edgeMove.state;
-    expect(state.pending).toBeUndefined();
-    expect(state.drag?.type === 'panel' && state.drag.dockPreview).toBe('right');
-
-    const docked = step(state, { type: 'pointer-up', pointer: 1, point: { x: 1000, y: 290 } }, ctx);
-    const dockedBoard = committedBoard(docked.effects)!;
-    expect(dockedBoard.panels.find((panel) => panel.id === 'tall')?.dock).toBe('right');
-
-    // Toggle-dock undocks the docked panel.
-    const undocked = step(
-      idle(),
-      { type: 'toggle-dock', panelId: 'tall' },
-      makeContext(dockedBoard, { policy: stretchPolicy })
-    );
-    const undockedBoard = committedBoard(undocked.effects)!;
-    expect(undockedBoard.panels.find((panel) => panel.id === 'tall')?.dock).toBeUndefined();
-
-    // Deliberate dwell over target merges after dwell-timeout fires.
-    let mergeState = step(
-      idle(),
-      {
-        type: 'start-panel-drag',
-        pointer: 2,
-        point: { x: tallEntry.frame.origin.x + 12, y: tallEntry.frame.origin.y + 12 },
-        panel: tallEntry.panel,
-        origin: tallEntry.frame.origin
-      },
-      ctx
-    ).state;
-    mergeState = step(mergeState, { type: 'pointer-move', pointer: 2, point: overTarget }, ctx).state;
-    mergeState = step(mergeState, { type: 'dwell-timeout', key: 'panel-join:target' }, ctx).state;
-    expect(shownBoard(board, mergeState.drag, ctx).panels).toHaveLength(1);
-    const merged = step(mergeState, { type: 'pointer-up', pointer: 2, point: overTarget }, ctx);
-    expect(committedBoard(merged.effects)!.panels).toHaveLength(1);
-    expect(committedBoard(merged.effects)!.panels[0]!.parts).toHaveLength(2);
-  });
-
-  it('delays intra-panel part reordering by reorderDelay before pushing sibling parts aside', () => {
-    const board: Board = {
-      panels: [
-        makePanel('p1', 0.2, 0.2, [makePart('a', 'action:undo', 0, 0, 1, 1), makePart('b', 'action:redo', 1, 0, 1, 1)])
-      ]
-    };
-    const ctx = makeContext(board);
-    const entries = visiblePanels(pitch, board, undefined, true, view);
-    const origin = entries[0]!.frame.origin;
-
-    let state = step(
-      idle(),
-      {
-        type: 'press-part',
-        pointer: 1,
-        point: { x: origin.x + 10, y: origin.y + 10 },
-        panel: board.panels[0]!,
-        part: board.panels[0]!.parts[0]!,
-        origin,
-        elementRect: { left: origin.x, top: origin.y, width: 28, height: 28 }
-      },
-      ctx
-    ).state;
-
-    // Move directly over sibling part 'b' -> waits reorderDelay without moving 'b' yet.
-    const overB = { x: origin.x + pitch + 10, y: origin.y + 10 };
-    const moved = step(state, { type: 'pointer-move', pointer: 1, point: overB }, ctx);
-    state = moved.state;
-    expect(state.pending).toMatchObject({ delayMs: reorderDelay });
-    expect(findPart(shownBoard(board, state.drag, ctx), 'b')?.part.cell).toEqual({ column: 1, row: 0 });
-
-    // Resting on the same spot keeps the running wait rather than restarting it.
-    const rested = step(state, { type: 'pointer-move', pointer: 1, point: { x: overB.x + 1, y: overB.y } }, ctx);
-    expect(rested.state.pending).toBe(state.pending);
-
-    // Once reorderDelay fires, settled catches up and pushes 'b'.
-    const settled = step(state, { type: 'dwell-timeout', key: state.pending!.key }, ctx);
-    expect(findPart(shownBoard(board, settled.state.drag, ctx), 'b')?.part.cell).not.toEqual({ column: 1, row: 0 });
-  });
-
-  it('supports band multi-select, selecting a tapped part alone, and clearing selection on bare tap', () => {
-    const board: Board = {
-      panels: [
-        makePanel('p1', 0.1, 0.1, [
-          makePart('a', 'action:undo', 0, 0, 1, 1),
-          makePart('b', 'action:redo', 1, 0, 1, 1),
-          makePart('c', 'action:fill', 2, 0, 1, 1)
-        ])
-      ]
-    };
-    const ctx = makeContext(board);
-    const entries = visiblePanels(pitch, board, undefined, true, view);
-    const origin = entries[0]!.frame.origin;
-
-    // Band drag covering 'a' and 'b'.
-    let state = step(
-      idle(),
-      { type: 'press-board', pointer: 1, button: 0, point: { x: origin.x - 10, y: origin.y - 10 } },
-      ctx
-    ).state;
-    expect(state.drag?.type).toBe('select');
-    state = step(
-      state,
-      { type: 'pointer-move', pointer: 1, point: { x: origin.x + pitch + 20, y: origin.y + 20 } },
-      ctx
-    ).state;
-    expect([...activeSelection(state.selected, state.drag, entries, pitch)]).toEqual(['a', 'b']);
-
-    state = step(
-      state,
-      { type: 'pointer-up', pointer: 1, point: { x: origin.x + pitch + 20, y: origin.y + 20 } },
-      ctx
-    ).state;
-    expect([...state.selected]).toEqual(['a', 'b']);
-
-    // A tap on unselected 'c' selects it alone.
-    const onC = { x: origin.x + pitch * 2 + 10, y: origin.y + 10 };
-    state = step(
-      state,
-      {
-        type: 'press-part',
-        pointer: 3,
-        point: onC,
-        panel: board.panels[0]!,
-        part: board.panels[0]!.parts[2]!,
-        origin,
-        elementRect: { left: origin.x + pitch * 2, top: origin.y, width: 28, height: 28 }
-      },
-      ctx
-    ).state;
-    state = step(state, { type: 'pointer-up', pointer: 3, point: onC }, ctx).state;
-    expect([...state.selected]).toEqual(['c']);
-
-    // Tap on bare drawing clears selection and closes open swatch panel.
-    state = step(state, { type: 'press-board', pointer: 2, button: 0, point: { x: 800, y: 600 } }, ctx).state;
-    const tapUp = step(state, { type: 'pointer-up', pointer: 2, point: { x: 801, y: 601 } }, ctx);
-    expect(tapUp.state.selected.size).toBe(0);
-    expect(tapUp.effects).toContainEqual({ type: 'open-panel', owner: undefined });
-  });
-
-  it('opens spawn menu on long press or context menu, and drops tapped spawn part at spawnAt', () => {
-    const board: Board = { panels: [] };
-    const ctx = makeContext(board);
-
-    // Press bare board -> arms long press.
-    const pressed = step(idle(), { type: 'press-board', pointer: 1, button: 0, point: { x: 300, y: 240 } }, ctx);
-    expect(pressed.state.press).toEqual({ pointer: 1, start: { x: 300, y: 240 } });
-
-    // Moving >= tapDistance cancels long press.
-    const moved = step(pressed.state, { type: 'pointer-move', pointer: 1, point: { x: 320, y: 240 } }, ctx);
-    expect(moved.state.press).toBeUndefined();
-
-    // Stationary hold opens spawn menu and drops the band drag.
-    const timedOut = step(pressed.state, { type: 'long-press-timeout', pointer: 1 }, ctx);
-    expect(timedOut.state.drag).toBeUndefined();
-    expect(timedOut.state.spawn).toEqual({ at: { x: 300, y: 240 }, held: 1 });
-
-    // Tapping a part in the spawn menu places it at spawnAt and closes the menu.
-    const lifted = step(
-      timedOut.state,
-      {
-        type: 'start-new-part',
-        pointer: 2,
-        point: { x: 360, y: 280 },
-        kind: 'action:undo',
-        elementRect: { left: 340, top: 260, width: 40, height: 40 },
-        spawnAt: { x: 300, y: 240 }
-      },
-      ctx
-    );
-    const tapped = step(lifted.state, { type: 'pointer-up', pointer: 2, point: { x: 361, y: 281 } }, ctx);
-    expect(tapped.state.spawn).toBeUndefined();
-    const placed = committedBoard(tapped.effects)!;
-    expect(placed.panels).toHaveLength(1);
-    expect(placed.panels[0]!.parts[0]!.kind).toBe('action:undo');
-
-    // Context menu key opens spawn menu directly and cancels any held press/drag.
-    const rightClicked = step(pressed.state, { type: 'open-spawn-menu', point: { x: 400, y: 300 } }, ctx);
-    expect(rightClicked.state.drag).toBeUndefined();
-    expect(rightClicked.state.spawn).toEqual({ at: { x: 400, y: 300 }, held: 1 });
-  });
-
-  it('drags, clamps, persists, and cancels the floating Edit bar', () => {
-    const board: Board = { panels: [] };
-    const ctx = makeContext(board);
-    let state = idle({ editBarPos: { x: 256, y: 192 } });
-
-    // Drag edit bar toward top-left -> clamps inside safeArea with 8px margin.
-    state = step(state, { type: 'start-edit-bar-drag', pointer: 1, button: 0, point: { x: 300, y: 200 } }, ctx).state;
-    state = step(state, { type: 'pointer-move', pointer: 1, point: { x: -500, y: -500 } }, ctx).state;
-    expect(state.editBarPos).toEqual({ x: 8, y: 8 });
-
-    // Escape mid-bar-drag restores origin without saving.
-    const cancelled = step(state, { type: 'escape' }, ctx);
-    expect(cancelled.handled).toBe(true);
-    expect(cancelled.state.editBarPos).toEqual({ x: 256, y: 192 });
-    expect(cancelled.effects).toEqual([]);
-
-    // Drag and release saves normalized fraction.
-    state = step(
-      cancelled.state,
-      { type: 'start-edit-bar-drag', pointer: 2, button: 0, point: { x: 300, y: 200 } },
-      ctx
-    ).state;
-    state = step(state, { type: 'pointer-move', pointer: 2, point: { x: 460, y: 320 } }, ctx).state;
-    const finished = step(state, { type: 'pointer-up', pointer: 2, point: { x: 460, y: 320 } }, ctx);
-    expect(finished.state.editBarPos).toEqual({ x: 416, y: 312 });
-    expect(finished.effects).toContainEqual({
-      type: 'save-edit-bar-pos',
-      fraction: { x: 416 / view.width, y: 312 / view.height }
-    });
-  });
-
-  it('lifts parts from external surfaces (studio ref) outside edit mode, supporting cancel on discard or drop on board', () => {
-    const board: Board = { panels: [] };
-    const ctx = makeContext(board, { editing: false, catalogOpen: false });
-
-    // Lift flow setting from Brush Studio -> drop over discard cancels cleanly.
-    let state = step(
-      idle(),
-      {
-        type: 'start-new-part',
-        pointer: 1,
-        point: { x: 20, y: 200 },
-        kind: 'value:brush:flow',
-        span: { columns: 4, rows: 1 },
-        elementRect: { left: 10, top: 180, width: 40, height: 40 }
-      },
-      ctx
-    ).state;
-    state = step(state, { type: 'pointer-move', pointer: 1, point: { x: 480, y: 28 } }, ctx).state;
-    const discarded = step(state, { type: 'pointer-up', pointer: 1, point: { x: 480, y: 28 } }, ctx);
-    expect(committedBoard(discarded.effects)).toBeUndefined();
-    expect(discarded.effects).not.toContainEqual({ type: 'close-catalog' });
-
-    // Lift again -> drop on board commits new panel with the lifted part and closes catalog.
-    state = step(
-      idle(),
-      {
-        type: 'start-new-part',
-        pointer: 2,
-        point: { x: 20, y: 200 },
-        kind: 'value:brush:flow',
-        span: { columns: 4, rows: 1 },
-        elementRect: { left: 10, top: 180, width: 40, height: 40 }
-      },
-      ctx
-    ).state;
-    state = step(state, { type: 'pointer-move', pointer: 2, point: { x: 500, y: 400 } }, ctx).state;
-    const dropped = step(state, { type: 'pointer-up', pointer: 2, point: { x: 500, y: 400 } }, ctx);
-    expect(dropped.effects).toContainEqual({ type: 'close-catalog' });
-    const next = committedBoard(dropped.effects)!;
-    expect(next.panels).toHaveLength(1);
-    expect(next.panels[0]!.parts[0]).toMatchObject({ kind: 'value:brush:flow', span: { columns: 4, rows: 1 } });
-  });
-
-  it('reopens the swatch panel a carried swatch closed when Escape cancels the drag', () => {
-    const board: Board = {
-      panels: [
-        makePanel('main', 0.1, 0.1, [
-          makePart('swatch-1', 'color:swatch', 0, 0, 1, 1),
-          makePart('b', 'action:redo', 1, 0, 1, 1)
-        ]),
-        makePanel('owned-1', 0, 0, [makePart('hex-1', 'color:hex', 0, 0, 2, 1)], { owner: 'swatch-1' })
-      ]
-    };
-    const open = makeContext(board, { openPanel: 'swatch-1' });
-    const origin = visiblePanels(pitch, board, 'swatch-1', true, view).find((entry) => entry.panel.id === 'main')!.frame
-      .origin;
-
-    let state = step(
-      idle(),
-      {
-        type: 'press-part',
-        pointer: 1,
-        point: { x: origin.x + 10, y: origin.y + 10 },
-        panel: board.panels[0]!,
-        part: board.panels[0]!.parts[0]!,
-        origin,
-        elementRect: { left: origin.x, top: origin.y, width: 28, height: 28 }
-      },
-      open
-    ).state;
-    const carried = step(state, { type: 'pointer-move', pointer: 1, point: { x: 600, y: 450 } }, open);
-    expect(carried.effects).toContainEqual({ type: 'open-panel', owner: undefined });
-    state = carried.state;
-
-    const escaped = step(state, { type: 'escape' }, makeContext(board, { openPanel: undefined }));
-    expect(escaped.handled).toBe(true);
-    expect(escaped.state.drag).toBeUndefined();
-    expect(escaped.effects).toEqual([{ type: 'open-panel', owner: 'swatch-1' }]);
-  });
-
-  it('leaves a panel someone else changed during the drag alone on Escape', () => {
-    const board: Board = {
-      panels: [
-        makePanel('main', 0, 0, [makePart('a', 'action:undo', 0, 0, 1, 1), makePart('b', 'action:redo', 1, 0, 1, 1)]),
-        makePanel('owned-1', 2, 0, [makePart('hex-1', 'color:hex', 0, 0, 2, 1)], { owner: 'swatch-1' })
-      ]
-    };
-    const open = makeContext(board, { openPanel: 'swatch-1' });
-    const origin = visiblePanels(pitch, board, 'swatch-1', true, view).find((entry) => entry.panel.id === 'main')!.frame
-      .origin;
-
-    let state = step(
-      idle(),
-      {
-        type: 'press-part',
-        pointer: 1,
-        point: { x: origin.x + 10, y: origin.y + 10 },
-        panel: board.panels[0]!,
-        part: board.panels[0]!.parts[0]!,
-        origin,
-        elementRect: { left: origin.x, top: origin.y, width: 28, height: 28 }
-      },
-      open
-    ).state;
-    const carried = step(state, { type: 'pointer-move', pointer: 1, point: { x: 600, y: 450 } }, open);
-    expect(carried.effects).not.toContainEqual(expect.objectContaining({ type: 'open-panel' }));
-    state = carried.state;
-
-    const escaped = step(state, { type: 'escape' }, makeContext(board, { openPanel: undefined }));
-    expect(escaped.state.drag).toBeUndefined();
-    expect(escaped.effects).toEqual([]);
-  });
-
-  it('closes the spawn menu a part came from when Escape cancels its drag', () => {
-    const ctx = makeContext({ panels: [] });
-    const at = { x: 300, y: 240 };
-    let state = step(
-      idle({ spawn: { at } }),
-      {
-        type: 'start-new-part',
-        pointer: 2,
-        point: { x: 360, y: 280 },
-        kind: 'action:undo',
-        elementRect: { left: 340, top: 260, width: 40, height: 40 },
-        spawnAt: at
-      },
-      ctx
-    ).state;
-    state = step(state, { type: 'pointer-move', pointer: 2, point: { x: 600, y: 450 } }, ctx).state;
-
-    const escaped = step(state, { type: 'escape' }, ctx);
-    expect(escaped.state.drag).toBeUndefined();
-    expect(escaped.state.spawn).toBeUndefined();
-    expect(escaped.effects).toEqual([]);
-  });
-
-  it('ignores a second pointer attempting to hijack an active drag', () => {
-    const board: Board = {
-      panels: [
-        makePanel('p1', 0.1, 0.1, [makePart('a', 'action:undo', 0, 0, 1, 1), makePart('b', 'action:redo', 1, 0, 1, 1)])
-      ]
-    };
-    const ctx = makeContext(board);
-
-    let state = step(
-      idle(),
-      {
-        type: 'press-part',
-        pointer: 1,
-        point: { x: 110, y: 85 },
-        panel: board.panels[0]!,
-        part: board.panels[0]!.parts[0]!,
-        origin: { x: 102, y: 76 },
-        elementRect: { left: 102, top: 76, width: 28, height: 28 }
-      },
-      ctx
-    ).state;
-    state = step(state, { type: 'pointer-move', pointer: 1, point: { x: 10, y: 400 } }, ctx).state;
-
-    // Second pointer tries to start dragging 'b' -> rejected.
-    const hijack = step(
-      state,
-      {
-        type: 'press-part',
-        pointer: 2,
-        point: { x: 140, y: 85 },
-        panel: board.panels[0]!,
-        part: board.panels[0]!.parts[1]!,
-        origin: { x: 102, y: 76 },
-        elementRect: { left: 134, top: 76, width: 28, height: 28 }
-      },
-      ctx
-    );
-    expect(hijack.handled).toBe(false);
-    expect(hijack.state.drag?.pointer).toBe(1);
-    expect(hijack.state.drag?.type === 'part' && hijack.state.drag.id).toBe('a');
-  });
-
-  it('drags an owned swatch panel by its rim to update its cell offset and restores board on pointer-cancel', () => {
-    const board: Board = {
-      panels: [
-        makePanel('main', 0.1, 0.1, [makePart('swatch-1', 'color:swatch', 0, 0, 2, 2)]),
-        makePanel('owned-1', 0, 0, [makePart('hex-1', 'color:hex', 0, 0, 2, 1)], { owner: 'swatch-1' })
-      ]
-    };
-    const ctx = makeContext(board, { openPanel: 'swatch-1' });
-    const entries = visiblePanels(pitch, board, 'swatch-1', true, view);
-    const ownedEntry = entries.find((entry) => entry.panel.id === 'owned-1')!;
-
-    let state = step(
-      idle(),
-      {
-        type: 'press-panel-rim',
-        pointer: 1,
-        button: 0,
-        point: { x: ownedEntry.frame.origin.x + 2, y: ownedEntry.frame.origin.y + 2 },
-        panel: ownedEntry.panel,
-        origin: ownedEntry.frame.origin
-      },
-      ctx
-    ).state;
-    expect(state.drag?.type).toBe('panel');
-    expect(state.drag?.type === 'panel' && state.drag.owned).toBeDefined();
-
-    state = step(
-      state,
-      {
-        type: 'pointer-move',
-        pointer: 1,
-        point: { x: ownedEntry.frame.origin.x + 2 + pitch * 3, y: ownedEntry.frame.origin.y + 2 + pitch }
-      },
-      ctx
-    ).state;
-
-    // pointer-cancel aborts the drag without committing.
-    const cancelled = step(state, { type: 'pointer-cancel', pointer: 1 }, ctx);
-    expect(cancelled.state.drag).toBeUndefined();
-    expect(committedBoard(cancelled.effects)).toBeUndefined();
-
-    // Dragging and releasing commits the updated cell offset on the owned panel.
-    const dropped = step(
-      state,
-      {
-        type: 'pointer-up',
-        pointer: 1,
-        point: { x: ownedEntry.frame.origin.x + 2 + pitch * 3, y: ownedEntry.frame.origin.y + 2 + pitch }
-      },
-      ctx
-    );
-    const updatedOwned = committedBoard(dropped.effects)!.panels.find((panel) => panel.id === 'owned-1')!;
-    expect(updatedOwned.offset).toBeDefined();
-  });
-
-  it('requires joinDelay dwell for a foreign part to expand another panel and resets dwell on drift', () => {
-    const board: Board = {
-      panels: [
-        makePanel('source', 0.1, 0.1, [
-          makePart('a', 'action:undo', 0, 0, 1, 1),
-          makePart('b', 'action:redo', 1, 0, 1, 1)
-        ]),
-        makePanel('foreign', 0.5, 0.3, [makePart('c', 'action:fill', 0, 0, 1, 1)])
-      ]
-    };
-    const ctx = makeContext(board);
-    const entries = visiblePanels(pitch, board, undefined, true, view);
-    const sourceOrigin = entries.find((entry) => entry.panel.id === 'source')!.frame.origin;
-    const foreignEntry = entries.find((entry) => entry.panel.id === 'foreign')!;
-
-    let state = step(
-      idle(),
-      {
-        type: 'press-part',
-        pointer: 1,
-        point: { x: sourceOrigin.x + 10, y: sourceOrigin.y + 10 },
-        panel: board.panels[0]!,
-        part: board.panels[0]!.parts[0]!,
-        origin: sourceOrigin,
-        elementRect: { left: sourceOrigin.x, top: sourceOrigin.y, width: 28, height: 28 }
-      },
-      ctx
-    ).state;
-
-    // Move onto foreign panel -> waits on a part-join dwell and highlights foreign panel without merging yet.
-    const hover1 = { x: foreignEntry.frame.rect.left + 8, y: foreignEntry.frame.rect.top + 8 };
-    const firstMove = step(state, { type: 'pointer-move', pointer: 1, point: hover1 }, ctx);
-    state = firstMove.state;
-    expect(joinHoverTarget(state.drag)).toBe('foreign');
-    expect(state.pending).toMatchObject({ key: 'part-join:foreign', delayMs: joinDelay });
-
-    // Drifting >= 0.5 * pitch restarts the dwell: a new wait from the new point.
-    const hover2 = { x: hover1.x + pitch * 0.6, y: hover1.y };
-    const drifted = step(state, { type: 'pointer-move', pointer: 1, point: hover2 }, ctx);
-    state = drifted.state;
-    expect(state.pending).not.toBe(firstMove.state.pending);
-    expect(state.pending).toMatchObject({ key: 'part-join:foreign', origin: hover2 });
-
-    // Firing dwell-timeout unlocks the foreign panel join and commits on drop.
-    state = step(state, { type: 'dwell-timeout', key: 'part-join:foreign' }, ctx).state;
-    const dropped = step(state, { type: 'pointer-up', pointer: 1, point: hover2 }, ctx);
-    const committed = committedBoard(dropped.effects)!;
-    expect(committed.panels.find((panel) => panel.id === 'foreign')!.parts.map((part) => part.id)).toContain('a');
-  });
-
-  it('carries a multi-part selection block across panels and lands it as one panel', () => {
-    const board: Board = {
-      panels: [
-        makePanel('p1', 0.1, 0.1, [
-          makePart('a', 'action:undo', 0, 0, 1, 1),
-          makePart('b', 'action:redo', 1, 0, 1, 1),
-          makePart('c', 'action:fill', 2, 0, 1, 1)
-        ])
-      ]
-    };
-    const ctx = makeContext(board);
-    const entries = visiblePanels(pitch, board, undefined, true, view);
-    const origin = entries[0]!.frame.origin;
-
-    // Select subset {'a', 'b'} and press 'a' to carry the selection block.
-    let state = step(
-      idle({ selected: new Set(['a', 'b']) }),
-      {
-        type: 'press-part',
-        pointer: 1,
-        point: { x: origin.x + 10, y: origin.y + 10 },
-        panel: board.panels[0]!,
-        part: board.panels[0]!.parts[0]!,
-        origin,
-        elementRect: { left: origin.x, top: origin.y, width: 28, height: 28 }
-      },
-      ctx
-    ).state;
-    expect(state.drag?.type).toBe('part');
-    expect(state.drag?.type === 'part' && state.drag.block?.parts.map((part) => part.id)).toEqual(['a', 'b']);
-
-    // Move to open space and drop -> creates a new panel with both parts while 'c' stays in 'p1'.
-    state = step(state, { type: 'pointer-move', pointer: 1, point: { x: 600, y: 450 } }, ctx).state;
-    const dropped = step(state, { type: 'pointer-up', pointer: 1, point: { x: 600, y: 450 } }, ctx);
-    const committed = committedBoard(dropped.effects)!;
-    expect(committed.panels).toHaveLength(2);
-    expect(committed.panels.find((panel) => panel.id === 'p1')!.parts.map((part) => part.id)).toEqual(['c']);
-    expect([...dropped.state.selected]).toEqual(['a', 'b']);
-  });
+        id: 'float-br',
+        floating: true,
+        at: { x: 1150 / view.width, y: 620 / view.height },
+        parts: [{ id: 'float-tile', kind: 'preset:builtin:soft-round', cell: { column: 0, row: 0 }, span: { columns: 2, rows: 1 } }]
+      }
+    ]
+  };
+  const initial = scene(board, view);
+  const entry = initial.entries[0]!;
+  const before = tile(initial, 'float-tile');
+
+  const grown = scene(
+    landing({
+      type: 'resize',
+      pointer: 1,
+      start: { x: 0, y: 0 },
+      point: { x: -72, y: -36 },
+      carried: true,
+      scene: initial,
+      entry,
+      part: entry.panel.parts[0]!,
+      dirX: -1,
+      dirY: -1
+    })!.commit(),
+    view
+  );
+  const afterGrow = tile(grown, 'float-tile');
+  expect(afterGrow.width).toBe(4 * 36 - 4);
+  expect(afterGrow.height).toBe(2 * 36 - 4);
+  expect(afterGrow.left + afterGrow.width).toBeCloseTo(before.left + before.width, 4);
+  expect(afterGrow.top + afterGrow.height).toBeCloseTo(before.top + before.height, 4);
+
+  // Shrinking back via the same top-left handle (dragging right +36px) also keeps right edge anchored.
+  const shrunk = scene(
+    landing({
+      type: 'resize',
+      pointer: 1,
+      start: { x: 0, y: 0 },
+      point: { x: 36, y: 0 },
+      carried: true,
+      scene: grown,
+      entry: grown.entries[0]!,
+      part: grown.entries[0]!.panel.parts[0]!,
+      dirX: -1,
+      dirY: -1
+    })!.commit(),
+    view
+  );
+  const afterShrink = tile(shrunk, 'float-tile');
+  expect(afterShrink.width).toBe(3 * 36 - 4);
+  expect(afterShrink.left + afterShrink.width).toBeCloseTo(before.left + before.width, 4);
 });

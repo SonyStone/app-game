@@ -1,8 +1,8 @@
 import { flush } from 'solid-js';
 import { findPart, maxSpan, type Cell, type Part, type Point, type Span } from '../board';
 import { partDefaultSpan, partDefinition } from '../parts';
-import { partRect, type VisiblePanelEntry } from './boardGeometry';
-import { tapDistance, type BoardInteractionEvent, type PanelDrag, type PartDrag } from './boardInteraction';
+import type { VisiblePanelEntry } from '../windows';
+import { selectedBlock, type Cargo } from './boardInteraction';
 import type { createBoardInteraction } from './createBoardInteraction';
 
 type Bridge = NonNullable<ReturnType<typeof createBoardInteraction>['debug']>;
@@ -22,10 +22,7 @@ export type BoardGestureResult = { ok: true; createdPanelId?: string; createdPar
 type SpawnTarget = { panelId?: string; cell?: Cell; span?: Span };
 type MoveTarget = SpawnTarget & { cell: Cell };
 
-/**
- * Drives the mounted board through its pointer reducer and SelectionBar put-away command. Each dispatch flushes
- * before reading the next preview. Import from the dev-only driver so these gestures stay out of production.
- */
+/** Translate debug actions into the same immutable drop proposals as pointer release. */
 export function createBoardDebugGestures(bridge: Bridge) {
   return { select, move, resize, spawn, remove };
 
@@ -48,8 +45,8 @@ export function createBoardDebugGestures(bridge: Bridge) {
       }
 
       if (typeof ids === 'string') {
-        const { point, drag } = pressPart(source);
-        return drag ? release(point) : fail('precondition_failed', `The board refused the tap on "${id}".`);
+        flush(() => bridge.selectPart(id));
+        return { ok: true };
       }
     }
 
@@ -131,25 +128,32 @@ export function createBoardDebugGestures(bridge: Bridge) {
       return source;
     }
 
-    if (bridge.sizable()?.part.id !== id) {
+    const sizable = bridge.sizable();
+    if (sizable?.part.id !== id) {
       return fail('precondition_failed', `Select "${id}" alone in edit mode to show its resize handle.`);
     }
 
-    const start = source.part.span;
-    const pressed = dispatch({
-      type: 'start-resize',
-      pointer,
-      point: { x: 0, y: 0 },
-      panel: source.entry.panel.id,
-      id,
-      span: start
-    });
-    if (!pressed.handled) {
-      return fail('precondition_failed', `The board refused the resize of "${id}".`);
-    }
-
+    const { dirX, dirY } = sizable.handle;
     const pitch = bridge.grid.pitch();
-    return release({ x: (span.columns - start.columns) * pitch, y: (span.rows - start.rows) * pitch });
+    const point = {
+      x: (span.columns - source.part.span.columns) * pitch * (dirX || 1),
+      y: (span.rows - source.part.span.rows) * pitch * (dirY || 1)
+    };
+    flush(() =>
+      bridge.dispatch({
+        type: 'resize',
+        scene: bridge.scene(),
+        pointer: 0,
+        start: { x: 0, y: 0 },
+        point,
+        carried: true,
+        entry: source.entry,
+        part: source.part,
+        dirX,
+        dirY
+      })
+    );
+    return { ok: true };
   }
 
   /** Drops a catalog tile in live or edit mode, onto a panel or onto a new plate clear of join targets. */
@@ -178,58 +182,19 @@ export function createBoardDebugGestures(bridge: Bridge) {
     }
 
     const span = target.span ?? partDefaultSpan(kind);
-    const view = bridge.view();
-    const entry = panel?.entry;
-    const cell = target.cell ?? { column: 0, row: 0 };
-    const corner = entry ? cellCorner(entry.frame.origin, cell) : freePanelCorner(span);
-    const halfCell = bridge.grid.cell() / 2;
-    const offset = tapDistance + 24;
-    const point = {
-      x: corner.x + halfCell + (corner.x + halfCell - offset >= view.left ? -offset : offset),
-      y: corner.y + halfCell
+
+    const cargo = bridge.cargo(kind, span);
+    const targetCell = target.cell ?? { column: 0, row: 0 };
+    const result = send(cargo, panel?.entry, targetCell);
+    if (!result.ok) {
+      return result;
+    }
+    const id = cargo.parts[0]?.id;
+    return {
+      ok: true,
+      createdPanelId: (id && findPart(bridge.shown(), id)?.panel.id) || cargo.panelId,
+      ...(id && { createdPartId: id })
     };
-
-    const started = dispatch({
-      type: 'start-new-part',
-      pointer,
-      point,
-      kind,
-      span,
-      elementRect: { left: point.x - halfCell, top: point.y - halfCell, ...bridge.grid.room(span) }
-    });
-    const drag = started.state.drag;
-    if (!started.handled || drag?.type !== 'part') {
-      return fail('precondition_failed', `The board refused to lift "${kind}".`);
-    }
-
-    let drop = entry ? targetPoint(drag, entry, cell) : { x: corner.x + drag.grab.x, y: corner.y + drag.grab.y };
-    movePointer(drop, Boolean(entry));
-
-    const panelId = entry?.panel.id ?? drag.newPanel;
-    const reached = () =>
-      kind === 'floating'
-        ? !entry && bridge.shown().panels.some((candidate) => candidate.id === panelId && candidate.floating)
-        : findPart(bridge.shown(), drag.id)?.panel.id === panelId;
-
-    if (!entry && !reached()) {
-      // The discard capsule can cover a free cell. Try the safe area's interior before releasing.
-      const area = bridge.boardSafeArea();
-      drop = { x: view.left + area.left + area.width / 2, y: view.top + Math.max(area.top + 88, area.height / 2) };
-      movePointer(drop, false);
-    }
-
-    if (!reached()) {
-      return cancel(`Cannot drop "${kind}" on panel "${panelId}" at (${cell.column}, ${cell.row}).`);
-    }
-
-    const released = release(drop);
-    if (!released.ok) {
-      return released;
-    }
-
-    return kind === 'floating'
-      ? { ok: true, createdPanelId: panelId }
-      : { ok: true, createdPanelId: panelId, createdPartId: drag.id };
   }
 
   /** Puts away visible parts together. A missing or hidden ID rejects the entire command. */
@@ -302,79 +267,45 @@ export function createBoardDebugGestures(bridge: Bridge) {
     return entry ? { ok: true, entry } : fail('precondition_failed', `Panel "${id}" is not currently visible.`);
   }
 
-  /** Presses inside the first cell even when the part spans several cells or stretches in a dock. */
-  function pressPart({ entry, part }: VisiblePart) {
-    const view = bridge.view();
-    const origin = entry.frame.origin;
-    const elementRect = partRect(bridge.grid.pitch(), part, { x: view.left + origin.x, y: view.top + origin.y });
-    const half = bridge.grid.cell() / 2;
-    const point = { x: elementRect.left + half, y: elementRect.top + half };
-    const pressed = dispatch({ type: 'press-part', pointer, point, panel: entry.panel, part, origin, elementRect });
-    return { point, drag: pressed.handled ? pressed.state.drag : undefined };
+  function dragPart(source: VisiblePart, target: VisiblePanelEntry, cell: Cell) {
+    const block = selectedBlock(bridge.scene(), new Set([source.part.id]));
+    return send({ ...block, pressed: source.part.id, grab: { x: 0, y: 0 }, panels: [] }, target, cell);
   }
-
-  function dragPart(source: VisiblePart, target: VisiblePanelEntry, cell: Cell): BoardGestureResult {
-    const { drag, point } = pressPart(source);
-    if (!drag || (drag.type !== 'part' && drag.type !== 'panel')) {
-      return fail('precondition_failed', `The board refused to move "${source.part.id}".`);
-    }
-
-    const drop = targetPoint(drag, target, cell);
-    if (Math.hypot(drop.x - point.x, drop.y - point.y) < tapDistance) {
-      return cancel('The destination is within tap distance of the press.');
-    }
-
-    const active = movePointer(drop, true);
-    const panelId = target.panel.id;
-    const reached =
-      active?.type === 'panel'
-        ? active.joined?.targetId === panelId && panelId !== source.entry.panel.id
-        : active?.type === 'part' && findPart(bridge.shown(), source.part.id)?.panel.id === panelId;
-    if (!reached) {
-      return cancel(`Cannot drop "${source.part.id}" on panel "${panelId}" at (${cell.column}, ${cell.row}).`);
-    }
-
-    return release(drop);
-  }
-
-  function targetPoint(drag: PartDrag | PanelDrag, target: VisiblePanelEntry, cell: Cell) {
-    const corner = cellCorner(drag.pinned.get(target.panel.id) ?? target.frame.origin, cell);
-    return { x: corner.x + drag.grab.x, y: corner.y + drag.grab.y };
-  }
-
-  function cellCorner(origin: Point, cell: Cell) {
-    const view = bridge.view();
+  function send(cargo: Cargo, target: VisiblePanelEntry | undefined, cell: Cell): BoardGestureResult {
     const pitch = bridge.grid.pitch();
-    return { x: view.left + origin.x + cell.column * pitch, y: view.top + origin.y + cell.row * pitch };
-  }
-
-  function freePanelCorner(span: Span) {
-    const at = bridge.freePanelSpot(span);
-    const view = bridge.view();
-    return { x: view.left + at.x * view.width, y: view.top + at.y * view.height };
-  }
-
-  /** Runs a join or reorder only when the real pointer move armed its dwell timer. */
-  function movePointer(point: Point, dwell: boolean) {
-    const { state } = dispatch({ type: 'pointer-move', pointer, point });
-    return dwell && state.pending ? dispatch({ type: 'dwell-timeout', key: state.pending.key }).state.drag : state.drag;
-  }
-
-  function release(point: Point): BoardGestureResult {
-    const released = dispatch({ type: 'pointer-up', pointer, point });
-    return released.handled ? { ok: true } : cancel('The board refused the pointer release.');
-  }
-
-  function cancel(message: string) {
-    dispatch({ type: 'escape' });
-    return fail('precondition_failed', message);
-  }
-
-  function dispatch(event: BoardInteractionEvent) {
-    return flush(() => bridge.dispatch(event));
+    const origin = target?.frame.origin;
+    const at: Point = origin
+      ? { x: origin.x + cell.column * pitch, y: origin.y + cell.row * pitch }
+      : bridge.freeSpot(cargo.span);
+    const grab = { x: bridge.grid.cell() / 2, y: bridge.grid.cell() / 2 };
+    const point = { x: at.x + grab.x, y: at.y + grab.y };
+    if (
+      target &&
+      !target.frame.regions.some(
+        (r) =>
+          point.x >= r.left - pitch &&
+          point.x <= r.left + r.width + pitch &&
+          point.y >= r.top - pitch &&
+          point.y <= r.top + r.height + pitch
+      )
+    ) {
+      return fail('precondition_failed', 'Cell lies beyond the visible grid.');
+    }
+    const committed = flush(() =>
+      bridge.dispatch({
+        ...cargo,
+        type: 'part',
+        scene: bridge.scene(),
+        pointer: 0,
+        start: point,
+        point,
+        carried: true,
+        grab
+      })
+    );
+    return committed ? { ok: true } : fail('precondition_failed', 'Invalid drop target.');
   }
 }
-
 
 function normalizeIds(input: string | readonly string[]): { ok: true; ids: Set<string> } | GestureFailure {
   const ids = typeof input === 'string' ? [input] : input;
@@ -425,6 +356,3 @@ function unknownPart(id: string) {
 function fail(code: GestureFailure['error']['code'], message: string): GestureFailure {
   return { ok: false, error: { code, message } };
 }
-
-/** Dedicated pointer ID for the synchronous driver gesture. */
-const pointer = 2_147_483_646;

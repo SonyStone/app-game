@@ -35,13 +35,13 @@
 }
 
 .outside {
-  fill: #faf8f4c4;
+  fill: var(--oklch-outside, #faf8f4c4);
   pointer-events: none;
 }
 
 .mask {
   fill: none;
-  stroke: #2b3338;
+  stroke: var(--lego-ink, #2b3338);
   stroke-width: 0.012;
   pointer-events: none;
 }

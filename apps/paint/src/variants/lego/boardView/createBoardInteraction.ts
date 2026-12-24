@@ -1,69 +1,54 @@
 import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createElementSize } from '@solid-primitives/resize-observer';
+import { makeTimer } from '@solid-primitives/timer';
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js';
 import type { PaintSession } from '../../../features/session';
 import { jsonSetting, settingsKeys, settingsStore, textSetting } from '../../../shared/settings/settingsStore';
 import {
   findPart,
-  freeSpot,
   newId,
   panelPadding,
   partData,
-  putPanel,
-  safeArea,
-  type Board,
-  type Panel,
-  type Part,
+  partsBounds,
+  pruneOwned,
+  viewFraction,
   type Point,
-  type Rect,
   type Span
 } from '../board';
-import { joinsAttribute, partJoins } from '../fusion';
 import { useGrid } from '../grid';
 import { nameKit } from '../kitNames';
-import { type createKits, type Kit } from '../kits';
-import { currentKind, kindLabel, partDefaultSpan, partDefinition, partGroup, partLooks, partStretch } from '../parts';
+import { kitOf, unpackKit, type createKits, type Kit } from '../kits';
+import { boundsOf, safeArea } from '../layout';
+import { currentKind, kindLabel, partDefaultSpan, partDefinition, partLooks, partStretch } from '../parts';
 import type { CatalogTarget } from '../PartsTray';
-import { openChain, visiblePanels } from '../windows';
+import { openChain, visiblePanels, type VisiblePanelEntry } from '../windows';
 import type { BoardStore, WorkspaceControls } from '../workspaces';
 import {
-  computeInitialEditBarSpot,
-  defaultEditBarHeight,
-  defaultEditBarWidth,
-  dockActionForPanel,
-  duplicateSelectedBoard,
-  editBarViewRect,
-  putAwaySelectedBoard,
-  selectedWholePanel,
-  selectionBlock,
-  selectionRect,
-  type BoardViewMetrics
+  bandRect,
+  bandSelection,
+  clampEditBar,
+  computeGrabOffset,
+  hit,
+  insideRect,
+  overlap,
+  resizeHandle
 } from './boardGeometry';
 import {
-  activeBandRect,
-  activeSelection,
-  carriedPartIds,
-  isOverDiscard,
-  isPartCarried,
-  joinHoverTarget,
-  longPressDelay,
-  pinnedOrigins,
-  reduceBoardInteraction,
-  shownBoard,
-  type BoardInteractionContext,
-  type BoardInteractionEffect,
-  type BoardInteractionEvent,
-  type BoardInteractionResult,
-  type BoardInteractionState,
-  type Drag,
-  type PartPolicy,
-  type SpawnState
+  grabBlock,
+  landing,
+  selectedBlock,
+  tapDistance,
+  without,
+  type Cargo,
+  type Gesture,
+  type Scene
 } from './boardInteraction';
 
 /** Reactive inputs for `createBoardInteraction`, reading live props via accessors. */
 export type BoardInteractionOptions = {
   board: BoardStore;
+
   /** A switch of the active workspace drops the drag, the selection, the spawn menu and every running wait. */
   workspaces: () => WorkspaceControls | undefined;
   kits: ReturnType<typeof createKits>;
@@ -71,6 +56,7 @@ export type BoardInteractionOptions = {
     host: Pick<PaintSession['host'], 'size'>;
     tools: Pick<PaintSession['tools'], 'library' | 'current'>;
   };
+
   /** Leaving edit mode clears the selection, the spawn menu and the Edit bar. */
   editing: () => boolean;
   catalog: () => CatalogTarget | undefined;
@@ -79,682 +65,656 @@ export type BoardInteractionOptions = {
   onCloseCatalog: () => void;
 };
 
-/**
- * Connects the pure `boardInteraction` reducer to Solid signals, window listeners, timers, and the persisted board UI
- * preferences, and derives what `BoardView` renders. Window listeners stay idle unless a drag, Edit bar drag or long
- * press is under way, so canvas strokes cost nothing here. Escape during a drag cancels it and is not passed on.
- */
+/** Own the single active pointer. Only a release, keyboard command or toolbar action writes the board. */
 export function createBoardInteraction(options: BoardInteractionOptions) {
   const grid = useGrid();
   const [layer, setLayer] = createSignal<HTMLElement>();
+  const [surface, setSurface] = createSignal<HTMLElement>();
   const [discardZone, setDiscardZone] = createSignal<HTMLElement>();
   const [editBar, setEditBar] = createSignal<HTMLElement>();
-  const editBarMeasured = createElementSize(editBar);
+  const measured = createElementSize(editBar);
 
-  /** The active drag; dropped on a workspace switch because the board it began on is no longer shown. */
-  const [drag, setDrag] = createSignal<Drag | undefined>(() => {
-    void options.workspaces()?.active();
-    return undefined;
-  });
+  function view() {
+    const rect = layer()?.getBoundingClientRect();
 
-  /** Kit id flashed briefly after saving or matching a kept kit. */
-  const [flashKit, setFlashKit] = createSignal<string>();
-  let flashTimer: ReturnType<typeof setTimeout> | undefined;
-  onCleanup(() => clearTimeout(flashTimer));
-
-  /** Selected part ids, cleared when leaving edit mode or switching workspaces. */
-  const [selected, setSelected] = createSignal<ReadonlySet<string>>(() => {
-    void options.editing();
-    void options.workspaces()?.active();
-    return new Set<string>();
-  });
-
-  /** Whether the edit-mode hint has already been learned on this device. */
-  const alreadyLearned = settingsStore.read(editHintSeen);
-  const hinted = createMemo<boolean>((previous) => alreadyLearned || previous || selected().size > 0);
-  if (!alreadyLearned) {
-    createEffect(hinted, (learned) => {
-      if (learned) {
-        settingsStore.write(editHintSeen, true);
-      }
-    });
+    return { ...options.session.host.size(), left: rect?.left ?? 0, top: rect?.top ?? 0 };
   }
 
-  /** Open spawn menu anchor and held pointer id; cleared when leaving edit mode or switching workspaces. */
-  const [spawn, setSpawn] = createSignal<SpawnState | undefined>(() => {
-    void options.editing();
-    void options.workspaces()?.active();
-    return undefined;
-  });
-
-  /** The view's size, always 1:1 with the drawing, and where the board lies on the page. */
-  const view = (): BoardViewMetrics => {
-    const { width, height } = options.session.host.size();
-    const rect = layer()?.getBoundingClientRect();
-    return { left: rect?.left ?? 0, top: rect?.top ?? 0, width, height };
-  };
-
-  /** Where the layer containing the ghost, Edit bar, and menus starts on the page. */
-  const overlay = (): Point => {
+  function overlay() {
     const rect = layer()?.parentElement?.getBoundingClientRect();
+
     return { x: rect?.left ?? 0, y: rect?.top ?? 0 };
-  };
+  }
 
-  const editBarSize = () => ({
-    width: editBarMeasured.width || defaultEditBarWidth,
-    height: editBarMeasured.height || defaultEditBarHeight
-  });
-
-  /** Position of the floating Edit bar in overlay pixels while editing. */
-  const [editBarPos, setEditBarPos] = createSignal<Point | undefined>(() =>
-    options.editing()
-      ? untrack(() =>
-          computeInitialEditBarSpot(
-            grid.pitch(),
-            options.board.latest(),
-            view(),
-            editBarSize(),
-            settingsStore.read(editBarPosition),
-            grid.minimumSpan,
-            partStretch
-          )
-        )
-      : undefined
-  );
-
-  const discardRect = (): Rect | undefined => {
-    const rect = discardZone()?.getBoundingClientRect();
-    if (!rect || rect.width <= 0 || rect.height <= 0) {
-      return undefined;
-    }
-
-    return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
-  };
-
-  /** The reducer's view of the board, each input computed only if a transition reads it. */
-  const context = (): BoardInteractionContext =>
-    lazily<BoardInteractionContext>({
-      board: () => options.board.latest(),
-      editing: () => options.editing(),
-      catalogOpen: () => options.catalog() !== undefined,
-      openPanel: () => options.openPanel(),
-      view,
-      pitch: () => grid.pitch(),
-      cell: () => grid.cell(),
-      discardRect,
-      safeArea: (): Rect => untrack(boardSafeArea),
-      editBarSize,
-      policy: () => partPolicy
-    });
-
-  const shown = createMemo((): Board => {
-    const current = drag();
-    return current ? shownBoard(options.board.board(), current, context()) : options.board.board();
-  });
-
+  const shown = options.board.board;
   const visible = createMemo(() =>
     visiblePanels(
       grid.pitch(),
       shown(),
       options.openPanel(),
       options.editing(),
-      view(),
-      pinnedOrigins(drag()),
+      options.session.host.size(),
       partStretch
     )
   );
-
-  const boardSafeArea = createMemo(() => safeArea(grid.pitch(), shown(), view(), options.editing(), partStretch));
-
-  const lifted = () => {
-    const current = drag();
-    return current?.type === 'part' ? current : undefined;
-  };
-
-  const selection = createMemo<ReadonlySet<string>>(() => activeSelection(selected(), drag(), visible(), grid.pitch()));
-
-  const sizable = () => {
-    const ids = selection();
-    if (!options.editing() || activeBandRect(drag()) || lifted() || ids.size !== 1) {
-      return undefined;
-    }
-
-    return findPart(shown(), [...ids][0]!);
-  };
-
-  const chain = () => openChain(options.board.board(), options.openPanel());
-  const wholeSelected = () => selectedWholePanel(options.board.board(), selection());
-
-  // The waits of the reducer's state, timed here: a new `pending` or `press` starts a timer, `undefined` stops it.
-  let pending: BoardInteractionState['pending'];
-  let dwellTimer: ReturnType<typeof setTimeout> | undefined;
-  let press: BoardInteractionState['press'];
-  let longPressTimer: ReturnType<typeof setTimeout> | undefined;
-  let editBarDrag: BoardInteractionState['editBarDrag'];
-
-  const stopDwell = () => {
-    clearTimeout(dwellTimer);
-    pending = undefined;
-  };
-
-  const stopLongPress = () => {
-    clearTimeout(longPressTimer);
-    press = undefined;
-  };
-
-  onCleanup(() => {
-    stopDwell();
-    stopLongPress();
+  const chain = createMemo(() => openChain(shown(), options.openPanel()));
+  const scene = (): Scene => ({
+    board: options.board.latest(),
+    entries: visible(),
+    view: view(),
+    pitch: grid.pitch(),
+    editing: options.editing()
   });
-
-  createEffect(
-    () => options.workspaces()?.active(),
-    () => {
-      stopDwell();
-      stopLongPress();
-      editBarDrag = undefined;
-    }
-  );
-
-  createEffect(
-    () => options.editing(),
-    (isEditing) => {
-      if (!isEditing) {
-        stopLongPress();
-        editBarDrag = undefined;
-      }
-    }
-  );
-
-  const dispatch = (event: BoardInteractionEvent): BoardInteractionResult => {
-    const prev: BoardInteractionState = {
-      drag: untrack(drag),
-      pending,
-      press,
-      selected: untrack(selected),
-      spawn: untrack(spawn),
-      editBarPos: untrack(editBarPos),
-      editBarDrag
-    };
-    const outcome = reduceBoardInteraction(prev, event, context());
-    const next = outcome.state;
-
-    if (next.pending !== prev.pending) {
-      clearTimeout(dwellTimer);
-      const wait = next.pending;
-      if (wait) {
-        dwellTimer = setTimeout(() => dispatch({ type: 'dwell-timeout', key: wait.key }), wait.delayMs);
-      }
-    }
-
-    if (next.press !== prev.press) {
-      clearTimeout(longPressTimer);
-      const held = next.press;
-      if (held) {
-        longPressTimer = setTimeout(
-          () => dispatch({ type: 'long-press-timeout', pointer: held.pointer }),
-          longPressDelay
-        );
-      }
-    }
-
-    pending = next.pending;
-    press = next.press;
-    editBarDrag = next.editBarDrag;
-
-    if (next.drag !== prev.drag) {
-      setDrag(next.drag);
-    }
-
-    if (next.selected !== prev.selected) {
-      setSelected(next.selected);
-    }
-
-    if (next.spawn !== prev.spawn) {
-      setSpawn(next.spawn);
-    }
-
-    if (next.editBarPos !== prev.editBarPos) {
-      setEditBarPos(next.editBarPos);
-    }
-
-    for (const effect of outcome.effects) {
-      runEffect(effect);
-    }
-
-    return outcome;
-  };
-
-  const runEffect = (effect: BoardInteractionEffect) => {
-    switch (effect.type) {
-      case 'commit-board':
-        options.board.set(effect.board);
-        break;
-
-      case 'open-panel':
-        options.onOpenPanel(effect.owner);
-        break;
-
-      case 'toggle-panel':
-        togglePanel(effect.partId);
-        break;
-
-      case 'close-catalog':
-        options.onCloseCatalog();
-        break;
-
-      case 'save-edit-bar-pos':
-        settingsStore.write(editBarPosition, effect.fraction);
-        break;
-    }
-  };
-
-  // Closes open swatch panels on outside press.
-  createEventListener(
-    window,
-    'pointerdown',
-    (event) => {
-      const target = event.target instanceof Element ? event.target : undefined;
-      const part = target?.closest<HTMLElement>('[data-part]')?.dataset.part;
-      if (options.openPanel() && !target?.closest('[data-owned]') && !(part && chain().has(part))) {
-        if (!options.editing() || !target?.closest('[data-keeps-panel]')) {
-          options.onOpenPanel(undefined);
-        }
-      }
-    },
-    { capture: true }
-  );
-
-  /** Whether `event` belongs to a long press, Edit bar drag or drag under way; the rest return at once. */
-  const followed = (event: PointerEvent) => press || editBarDrag || untrack(drag)?.pointer === event.pointerId;
-  const pointAt = (event: MouseEvent): Point => ({ x: event.clientX, y: event.clientY });
-
-  for (const type of ['pointermove', 'pointerup'] as const) {
-    createEventListener(
-      window,
-      type,
-      (event) => {
-        if (followed(event)) {
-          dispatch({
-            type: type === 'pointermove' ? 'pointer-move' : 'pointer-up',
-            pointer: event.pointerId,
-            point: pointAt(event)
-          });
-        }
-      },
-      { capture: true }
-    );
-  }
-
-  createEventListener(
-    window,
-    'pointercancel',
-    (event) => {
-      if (followed(event)) {
-        dispatch({ type: 'pointer-cancel', pointer: event.pointerId });
-      }
-    },
-    { capture: true }
-  );
-
-  createEventListener(
-    window,
-    'keydown',
-    (event) => {
-      if (event.key !== 'Escape' || (!untrack(drag) && !editBarDrag)) {
-        return;
-      }
-
-      if (dispatch({ type: 'escape' }).handled) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-      }
-    },
-    { capture: true }
-  );
-
-  /** Toggles the swatch folder chain with its ancestor folders. */
-  function togglePanel(id: string) {
-    if (!chain().has(id)) {
-      options.onOpenPanel(id);
+  const workspace = createMemo(() => [options.editing(), options.workspaces()?.active()].join('/'));
+  const [selected, setSelected] = createSignal<ReadonlySet<string>>(() => {
+    void workspace();
+    return new Set<string>();
+  });
+  const [spawn, setSpawn] = createSignal<{ at: Point; held?: number } | undefined>(() => {
+    void workspace();
+    return undefined;
+  });
+  const [drag, setDrag] = createSignal<Gesture>();
+  const previewDrag = createMemo(() => (drag()?.carried ? drag() : undefined));
+  const band = createMemo(() => {
+    const d = previewDrag();
+    return d?.type === 'select' ? bandRect(d.start, d.point) : undefined;
+  });
+  const selection = createMemo(() => (band() ? bandSelection(visible(), band()!) : selected()));
+  const sizable = createMemo(() => {
+    if (!options.editing() || previewDrag() || selection().size !== 1) {
       return;
     }
 
-    options.onOpenPanel(findPart(options.board.board(), id)?.panel.owner);
+    const id = [...selection()][0]!;
+    const entry = visible().find((e) => e.frame.tiles.has(id));
+    const part = entry?.panel.parts.find((p) => p.id === id);
+
+    if (entry && part) {
+      const tile = entry.frame.tiles.get(id)!;
+      const v = view();
+      const stretched =
+        !entry.panel.owner &&
+        !entry.panel.floating &&
+        partStretch(part.kind) === 'rows' &&
+        (Math.abs(tile.left - panelPadding) < 0.01 ||
+          Math.abs(tile.left + tile.width - (v.width - panelPadding)) < 0.01);
+
+      return { entry, part, handle: resizeHandle(tile, grid.pitch(), v, stretched) };
+    }
+  });
+  const canChooseLooks = () => {
+    const part = sizable()?.part;
+    return !!part && !part[partData]?.invalid && partLooks(part.kind) !== undefined;
+  };
+  const lifted = createMemo(() => {
+    const d = previewDrag();
+    return d?.type === 'part' ? d : undefined;
+  });
+  const isCarried = (id: string) => !!lifted()?.parts.some((p) => p.id === id);
+  const isPanelCarried = (id: string) => {
+    const d = previewDrag();
+    return d?.type === 'panel' && d.entry.panel.id === id;
+  };
+  const slots = createMemo(() => {
+    const d = previewDrag();
+    return d && !isPointOverDiscard(d.point, d) ? landing(d)?.slots : undefined;
+  });
+  const [flashKit, setFlashKit] = createSignal<string>();
+  let clearFlash = () => {};
+  let clearHold = () => {};
+  const learned = settingsStore.read(editHintSeen);
+  const hinted = createMemo<boolean>((prev) => learned || prev || selected().size > 0);
+
+  if (!learned) {
+    createEffect(hinted, (value) => {
+      if (value) {
+        settingsStore.write(editHintSeen, true);
+      }
+    });
   }
 
-  /** Dispatches a press `event`, keeping the browser's default away from presses that start something. */
-  function dispatchPress(event: PointerEvent, input: BoardInteractionEvent) {
-    if (dispatch(input).handled) {
-      event.preventDefault();
+  const editBarSize = () => ({ width: measured.width || 520, height: measured.height || 56 });
+  const [barAt, setBarAt] = createSignal(settingsStore.read(editBarPosition));
+  const barDrag = createMemo(() => {
+    const active = drag();
+    return active?.type === 'bar' ? active : undefined;
+  });
+  const autoBarY = createMemo(() => {
+    void workspace();
+    const viewport = view();
+    const size = untrack(editBarSize);
+    const x = Math.max(8, (viewport.width - size.width) / 2);
+    const occupied = untrack(visible)
+      .filter((e) => !e.panel.owner)
+      .flatMap((e) => e.frame.regions);
+    let y = 10;
+
+    while (y + size.height < viewport.height) {
+      const obstacle = occupied.find((r) => overlap(r, { left: x, top: y, ...size }) > 0);
+
+      if (!obstacle) {
+        break;
+      }
+
+      y = obstacle.top + obstacle.height + 10;
+    }
+
+    return y + size.height < viewport.height ? y : 10;
+  });
+  const editBarPos = createMemo(() => {
+    const size = editBarSize();
+    const viewport = view();
+    const d = barDrag();
+
+    if (d) {
+      return clampEditBar(
+        { x: d.origin.x + d.point.x - d.start.x, y: d.origin.y + d.point.y - d.start.y },
+        size,
+        viewport
+      );
+    }
+
+    const at = barAt();
+
+    if (at) {
+      return clampEditBar({ x: at.x * viewport.width, y: at.y * viewport.height }, size, viewport);
+    }
+
+    const x = Math.max(8, (viewport.width - size.width) / 2);
+
+    return clampEditBar({ x, y: autoBarY() }, size, viewport);
+  });
+  const boardSafeArea = createMemo(() => safeArea(grid.pitch(), shown(), options.session.host.size(), partStretch));
+
+  function isPointOverDiscard(point: Point, active = previewDrag()) {
+    if (active?.type !== 'part' && !(active?.type === 'panel' && options.editing() && active.entry.panel.floating)) {
+      return false;
+    }
+
+    const rect = discardZone()?.getBoundingClientRect();
+    const v = view();
+    return insideRect({ x: point.x + v.left, y: point.y + v.top }, rect);
+  }
+
+  function local(e: MouseEvent) {
+    const v = view();
+
+    return { x: e.clientX - v.left, y: e.clientY - v.top };
+  }
+
+  function begin(e: PointerEvent, gesture: Gesture) {
+    if (drag() || e.button !== 0) {
+      return;
+    }
+    e.preventDefault();
+    setDrag(gesture);
+
+    if (e.isTrusted && options.editing()) {
+      surface()?.setPointerCapture(e.pointerId);
+    }
+
+    if (gesture.type === 'select') {
+      clearHold = makeTimer(
+        () => {
+          if (drag()?.pointer === gesture.pointer && !drag()?.carried) {
+            setDrag(undefined);
+            setSpawn({ at: { x: e.clientX, y: e.clientY }, held: e.pointerId });
+          }
+        },
+        420,
+        setTimeout
+      );
     }
   }
 
-  /** The pressed element's page rect, where a lifted part is held from. */
-  const pressedRect = (event: PointerEvent): Rect => {
-    const { left, top, width, height } = (event.currentTarget as Element).getBoundingClientRect();
-    return { left, top, width, height };
-  };
+  function press(e: PointerEvent) {
+    const base = start(e);
+    const handle = sizable();
 
-  function startNewPart(event: PointerEvent, kind: string, spawnAt?: Point, span?: Span, literal?: boolean) {
-    const lift = {
-      pointer: event.pointerId,
-      point: pointAt(event),
-      kind,
-      span,
-      spawnAt,
-      elementRect: pressedRect(event),
-      literal
-    };
-    dispatchPress(event, { type: 'start-new-part', ...lift });
+    if (handle && insideRect(base.point, handle.handle)) {
+      begin(e, {
+        ...base,
+        entry: handle.entry,
+        part: handle.part,
+        dirX: handle.handle.dirX,
+        dirY: handle.handle.dirY,
+        type: 'resize'
+      });
+      return;
+    }
+
+    const target = hit(base.scene.entries, base.point);
+
+    if (target?.part) {
+      const pressed = target.part.id;
+      const ids = selected().has(pressed) ? selected() : new Set([pressed]);
+      const block = selectedBlock(base.scene, ids);
+      begin(e, {
+        ...base,
+        ...block,
+        type: 'part',
+        pressed,
+        grab: grabBlock(block, base.point, grid.pitch()),
+        panels: []
+      });
+    } else if (target) {
+      begin(e, { ...base, type: 'panel', entry: target.entry });
+    } else {
+      begin(e, { ...base, type: 'select' });
+    }
   }
 
-  /**
-   * Finds room for a new plate `margin` px from other panels and the safe area. Keyboard placement keeps master's 16 px;
-   * the debug spawn passes {@link joinClearance} so its synthesized drag misses nearby panels' join targets.
-   */
-  function freePanelSpot(span: Span, margin = 16) {
-    return freeSpot(grid.pitch(), options.board.latest(), view(), span, margin, partStretch);
+  function start(e: PointerEvent) {
+    const point = local(e);
+
+    return { point, start: point, pointer: e.pointerId, scene: scene(), carried: false };
   }
 
-  /** Clearance around a spawned plate that keeps a drag onto it outside nearby panels' join targets. */
-  function joinClearance() {
-    return Math.max(16, Math.ceil(grid.pitch() / 2) + panelPadding + 2);
+  function follow(e: PointerEvent) {
+    const d = drag();
+
+    if (!d || d.pointer !== e.pointerId) {
+      return;
+    }
+
+    if (e.type === 'pointercancel' || e.type === 'lostpointercapture') {
+      cancel();
+      return;
+    }
+
+    if (e.type === 'pointermove' && e.pointerType === 'pen' && e.buttons === 0 && e.pressure === 0) {
+      return;
+    }
+
+    const point = local(e);
+    const carried = d.carried || Math.hypot(point.x - d.start.x, point.y - d.start.y) >= tapDistance;
+
+    if (carried) {
+      clearHold();
+    }
+
+    if (e.type === 'pointermove') {
+      setDrag({ ...d, point, carried });
+      return;
+    }
+
+    const highlighted = d.type === 'select' && d.carried ? selection() : undefined;
+    const overDiscard = carried && d.type !== 'resize' && isPointOverDiscard(point, d);
+    cancel();
+
+    if (d.type === 'select') {
+      // A stylus release may carry a stale hover coordinate. Commit the last highlighted set verbatim.
+      setSelected(
+        highlighted ?? (carried ? bandSelection(d.scene.entries, bandRect(d.start, point)) : new Set<string>())
+      );
+
+      if (!carried) {
+        options.onOpenPanel(undefined);
+      }
+
+      return;
+    }
+
+    if (d.type === 'bar') {
+      const pos = clampEditBar(
+        { x: d.origin.x + point.x - d.start.x, y: d.origin.y + point.y - d.start.y },
+        editBarSize(),
+        view()
+      );
+      const at = viewFraction(pos, view(), { x: 0, y: 0 });
+      setBarAt(at);
+      settingsStore.write(editBarPosition, at);
+
+      return;
+    }
+
+    if (!carried) {
+      if (d.type === 'part' && d.pressed) {
+        selectPart(d.pressed);
+      } else if (d.type === 'part' && d.spawnAt) {
+        drop({ ...d, point: { x: d.spawnAt.x - view().left, y: d.spawnAt.y - view().top } });
+      }
+
+      return;
+    }
+
+    // A round trip back to the original press must not migrate storage or reorder collisions.
+    if ((d.type !== 'part' || !d.fromBox) && Math.hypot(point.x - d.start.x, point.y - d.start.y) < tapDistance) {
+      return;
+    }
+
+    if (overDiscard) {
+      if (d.type === 'panel' && d.entry.panel.floating && options.editing()) {
+        const board = d.scene.board;
+        options.board.set(pruneOwned({ ...board, panels: board.panels.filter((p) => p.id !== d.entry.panel.id) }));
+        setSelected(new Set<string>());
+      } else if (d.type === 'part' && !d.fromBox) {
+        putAwayParts(new Set(d.parts.map((p) => p.id)));
+      }
+
+      return;
+    }
+
+    drop({ ...d, point });
   }
 
-  /** Puts away the given parts and their owned panels, retaining only surviving selections and open folders. */
-  function putAwayParts(ids: ReadonlySet<string>) {
-    const next = putAwaySelectedBoard(options.board.latest(), ids);
-    const open = options.openPanel();
+  function cancel() {
+    clearHold();
+    setDrag(undefined);
+  }
+
+  function drop(d: Gesture) {
+    const result = landing(d);
+
+    if (!result) {
+      return false;
+    }
+    options.board.set(result.commit());
+
+    if (d.type === 'part') {
+      if (d.spawnAt) {
+        setSpawn(undefined);
+      } else if (d.fromBox && options.catalog() !== undefined) {
+        options.onCloseCatalog();
+      }
+
+      if (!d.pressed || !selected().has(d.pressed)) {
+        setSelected(new Set<string>());
+      }
+    }
+
+    return true;
+  }
+
+  // Outside edit mode the original grip, tray or studio owns pointer capture.
+  createEventListener(
+    window,
+    ['pointermove', 'pointerup', 'pointercancel'],
+    (e) => {
+      if (!options.editing()) {
+        follow(e);
+      }
+    },
+    { capture: true }
+  );
+  createEventListener(
+    window,
+    'keydown',
+    (e) => {
+      if (e.key === 'Escape' && drag()) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        cancel();
+      }
+    },
+    { capture: true }
+  );
+  // In live mode, pressing the open canvas (or anything outside the owned panel, its opening chain and any nested
+  // popover marked `data-keeps-panel`) dismisses the owned panel without consuming the press so painting starts at once.
+  createEventListener(
+    window,
+    'pointerdown',
+    (e) => {
+      const target = e.target instanceof Element ? e.target : undefined;
+      const id = target?.closest<HTMLElement>('[data-part]')?.dataset.part;
+
+      if (
+        options.openPanel() &&
+        !options.editing() &&
+        !target?.closest('[data-owned], [data-keeps-panel]') &&
+        !(id && chain().has(id))
+      ) {
+        options.onOpenPanel(undefined);
+      }
+    },
+    { capture: true }
+  );
+  createEffect(
+    () => [workspace(), grid.pitch(), options.session.host.size().width, options.session.host.size().height].join('/'),
+    cancel
+  );
+  onCleanup(() => {
+    clearHold();
+    clearFlash();
+  });
+
+  function togglePanel(id: string) {
+    options.onOpenPanel(chain().has(id) ? findPart(shown(), id)?.panel.owner : id);
+  }
+
+  function selectPart(id: string) {
+    const part = findPart(shown(), id)?.part;
+
+    if (!options.editing() || !part) {
+      return false;
+    }
+    setSelected(new Set([id]));
+
+    if (partDefinition(part.kind)?.owned) {
+      togglePanel(id);
+    }
+
+    return true;
+  }
+
+  function keyboard(e: KeyboardEvent) {
+    const ids = visible().flatMap((e) => e.panel.parts.map((p) => p.id));
+
+    if (!ids.length) {
+      return;
+    }
+
+    const at = ids.indexOf([...selected()][0] ?? '');
+
+    if (e.key === 'Enter' || e.key === ' ') {
+      selectPart(ids[Math.max(0, at)]!);
+    } else if (e.key.startsWith('Arrow')) {
+      const direction = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1;
+      const id = ids[(Math.max(at, 0) + direction + ids.length) % ids.length]!;
+      setSelected(new Set([at < 0 ? ids[0]! : id]));
+    } else {
+      return;
+    }
+    e.preventDefault();
+  }
+
+  function putAwayParts(ids: Set<string>) {
+    const next = pruneOwned(without(scene(), ids));
     options.board.set(next);
-    setSelected(new Set([...untrack(selected)].filter((id) => findPart(next, id))));
+    setSelected(new Set([...selected()].filter((id) => findPart(next, id))));
+    const owner = options.openPanel();
 
-    if (open !== undefined && !findPart(next, open)) {
+    if (owner && !findPart(next, owner)) {
       options.onOpenPanel(undefined);
     }
   }
 
   function keepSelected() {
-    const block = selectionBlock(untrack(visible), untrack(selected), grid.pitch());
-    if (!block) {
+    if (!selected().size) {
       return;
     }
 
+    const block = selectedBlock(scene(), selected());
     const board = options.board.latest();
-    const currentSelected = untrack(selected);
-    const host = board.panels.find(
-      (panel) =>
-        panel.parts.length > 0 &&
-        panel.parts.every((part) => currentSelected.has(part.id)) &&
-        block.parts.every((part) => panel.parts.some((other) => other.id === part.id))
-    );
-    const panelToKeep: Panel = { ...host, id: 'kept', at: { x: 0, y: 0 }, parts: block.parts };
-    const saveNew = () => {
-      const label = (kind: string) => kindLabel(kind, options.session.tools.library.presets());
-      const name = nameKit(panelToKeep.parts, { label, color: options.session.tools.current().color });
-      return options.kits.save(board, panelToKeep, options.kits.uniqueName(name));
-    };
-    const kit = options.kits.findSame(panelToKeep.parts, panelToKeep.floating) ?? saveNew();
-    clearTimeout(flashTimer);
-    setFlashKit(kit?.id);
-    flashTimer = setTimeout(() => setFlashKit(undefined), flashTime);
+    const floating = board.panels.find(
+      (p) => p.floating && p.parts.length === selected().size && p.parts.every((t) => selected().has(t.id))
+    )?.floating;
+    const label = (kind: string) => kindLabel(kind, options.session.tools.library.presets());
+    const name = nameKit(block.parts, { label, color: options.session.tools.current().color });
+    const kit =
+      options.kits.findSame(block.parts, floating) ??
+      options.kits.save(
+        board,
+        { id: 'kept', at: { x: 0, y: 0 }, parts: block.parts, floating },
+        options.kits.uniqueName(name)
+      );
+    clearFlash();
+    setFlashKit(kit.id);
+    clearFlash = makeTimer(() => setFlashKit(undefined), 1400, setTimeout);
   }
 
-  const panelDrag = () => {
-    const current = drag();
-    return current?.type === 'panel' ? current : undefined;
-  };
-  const band = () => activeBandRect(drag());
-  const boardSelectionRect = () => (lifted() ? undefined : selectionRect(visible(), selection(), grid.pitch()));
-  const dockAction = () => dockActionForPanel(options.board.board(), wholeSelected(), view(), grid.pitch(), partStretch);
-  const canChooseLooks = () => {
-    const found = sizable();
-    return found !== undefined && !found.part[partData]?.invalid && partLooks(found.part.kind) !== undefined;
-  };
-  const isCarried = (id: string) => isPartCarried(drag(), id);
+  function duplicateSelected() {
+    if (!selected().size) {
+      return;
+    }
+
+    const block = selectedBlock(scene(), selected());
+    const copy = unpackKit(kitOf(shown(), { id: 'copy', at: block.origin, parts: block.parts }, ''));
+    place({ ...copy, span: block.span, panelId: newId('panel'), grab: { x: 0, y: 0 } });
+    setSelected(new Set(copy.parts.map((p) => p.id)));
+  }
+
+  function cargo(kind: string, span = partDefaultSpan(kind)): Cargo {
+    const id = newId('part');
+    const defaults = partDefinition(kind)?.owned;
+    const panels = defaults?.parts.length
+      ? [{ id: newId('panel'), at: { x: 0, y: 0 }, owner: id, parts: unpackKit({ ...defaults, owned: [] }).parts }]
+      : [];
+
+    return {
+      parts: kind === 'floating' ? [] : [{ id, kind, span, cell: { column: 0, row: 0 } }],
+      floating: kind === 'floating' ? true : undefined,
+      panels,
+      span,
+      grab: { x: 0, y: 0 },
+      panelId: newId('panel'),
+      fromBox: true
+    };
+  }
+
+  function lift(e: PointerEvent, c: Cargo, spawnAt?: Point) {
+    const rect = (e.currentTarget as Element).getBoundingClientRect();
+    const grab = computeGrabOffset(
+      { x: e.clientX, y: e.clientY },
+      rect,
+      c.span,
+      grid.cell(),
+      grid.pitch(),
+      !!spawnAt || c.parts.length !== 1
+    );
+    begin(e, { ...start(e), ...c, grab, spawnAt, type: 'part', fromBox: true });
+  }
+
+  function freeSpot(span: Span) {
+    const { width, height } = grid.room(span);
+    const occupied = visible().flatMap((e) => e.frame.regions);
+    const v = view();
+
+    for (let top = grid.pitch(); top + height < v.height; top += grid.pitch()) {
+      for (let left = grid.pitch(); left + width < v.width; left += grid.pitch()) {
+        if (occupied.every((r) => !overlap(r, { left, top, width, height }))) {
+          return { x: left, y: top };
+        }
+      }
+    }
+
+    return { x: v.width / 2, y: v.height / 2 };
+  }
+
+  function place(c: Cargo) {
+    const point = freeSpot(c.span);
+    drop({ ...c, type: 'part', scene: scene(), pointer: 0, start: point, point, carried: true });
+  }
+
+  function openSpawn(point: Point) {
+    if (!options.editing()) {
+      return false;
+    }
+    cancel();
+    setSpawn({ at: point });
+    return true;
+  }
 
   return {
-    /** Ref for the board layer, whose page position `view` reads. */
     setLayer,
-    /** Ref for the discard capsule, over which a drop puts parts away. */
-    setDiscardZone,
-    /** Ref for the floating Edit bar, whose measured size keeps it inside the view. */
     setEditBar,
-    /** The active drag of a part, panel, resize handle or selection band. */
-    drag,
-    /** The active part drag, if a part or block is lifted. */
-    lifted,
-    /** The active panel drag, if a panel is moved. */
-    panelDrag,
-    /** The panels shown with the active drag's preview, where they show. */
-    visible,
-    /** The board area panels leave free, which the selection bar keeps to. */
-    boardSafeArea,
-    /** The kinds of the parts on the board, which the catalog marks. */
-    onBoardKinds: createMemo(
-      () => new Set(options.board.board().panels.flatMap((panel) => panel.parts.map((part) => currentKind(part.kind))))
-    ),
-    /** The selection band in view pixels while one is dragged. */
-    band,
-    /** The selected parts, including those a dragged band touches. */
+    setDiscardZone,
     selection,
-    /** The one selected part and its panel, which shows resize handles, while nothing is dragged. */
+    visible,
     sizable,
-    /** The `data-joins` value of the sizable part, for the rounded corners it shares with its neighbours. */
-    sizableJoins: () => {
-      const found = sizable();
-      return found && joinsAttribute(partJoins(found.panel.parts, partGroup).get(found.part.id));
-    },
-    /** The outline around the selection in view pixels, hidden while a part is lifted. */
-    boardSelectionRect,
-    /** The swatches whose panels are open: the open one and the folders it lies in. */
     chain,
-    /** The panel a drag waits to merge into. */
-    joinHoverId: () => joinHoverTarget(drag()),
-    /** The carried part ids, newline-joined, changing only when a carry starts or ends. */
-    carriedIds: createMemo(() => carriedPartIds(drag())),
-    /** Whether the edit-mode hint was learned on this device. */
-    hinted,
-    /** The open spawn menu. */
-    spawn,
-    /** The Edit bar's position in overlay pixels while editing. */
-    editBarPos,
-    /** The Edit bar's rect in board-local pixels while visible, so `SelectionBar` avoids overlapping it. */
-    editBarRect: (): Rect | undefined => {
-      const pos = editBarPos();
-      if (!pos || !options.editing() || options.catalog() !== undefined) {
-        return undefined;
-      }
-
-      return editBarViewRect(pos, editBarSize(), overlay(), view());
-    },
-    /** The kit lit for a moment after the selection was kept as, or matched, it. */
-    flashKit,
-    /** Whether the selection bar offers to dock or undock the wholly selected panel. */
-    dockAction,
-    /** Whether the sizable part has looks to choose from. */
-    canChooseLooks,
-    /** The view's size and where the board lies on the page. */
     view,
-    /** Where the overlay layer holding the ghost, Edit bar and menus starts on the page. */
     overlay,
-    /** Whether part `id` is carried and shows only as its landing slot. */
+    previewDrag,
+    lifted,
+    slots,
+    band,
+    editBarPos,
+    editBarSize,
+    spawn,
+    flashKit,
+    hinted,
     isCarried,
-    /** Whether a drop at page `point` would land on the discard capsule. */
-    isPointOverDiscard: (point: Point) =>
-      isOverDiscard(point, drag(), options.editing(), options.catalog() !== undefined, discardRect()),
-    /** Opens or closes swatch `id`'s panel with the folders it lies in. */
+    isPanelCarried,
+    isPointOverDiscard,
+    canChooseLooks,
     togglePanel,
-    /** Press on the bare drawing: a band, a selection carry, or a long press for the spawn menu. */
-    pressBoard: (event: PointerEvent) =>
-      dispatchPress(event, {
-        type: 'press-board',
-        pointer: event.pointerId,
-        button: event.button,
-        point: pointAt(event)
-      }),
-    /** Press on a panel's free cells while editing: moves the panel, or waits for the spawn menu. */
-    pressPanelRim: (event: PointerEvent, panel: Panel, origin: Point) => {
-      if (options.editing() && event.target === event.currentTarget) {
-        const rim = { pointer: event.pointerId, button: event.button, point: pointAt(event), panel, origin };
-        dispatchPress(event, { type: 'press-panel-rim', ...rim });
-      }
-    },
-    /** Press on a floating panel's grip, which moves it in or out of edit mode. */
-    startFloatingPanelDrag: (event: PointerEvent, panel: Panel, origin: Point) =>
-      dispatchPress(event, {
-        type: 'start-panel-drag',
-        pointer: event.pointerId,
-        point: pointAt(event),
-        panel,
-        origin
-      }),
-    /** Press on a part while editing: lifts it, its plate, or the selection it belongs to. */
-    pressPart: (event: PointerEvent, panel: Panel, part: Part, origin: Point) => {
-      if (options.editing()) {
-        const at = { pointer: event.pointerId, point: pointAt(event), panel, part, origin };
-        dispatchPress(event, { type: 'press-part', ...at, elementRect: pressedRect(event) });
-      }
-    },
-    /** Selects a part while editing (and toggles its swatch folder, if any), matching a pointer tap. */
-    selectPart: (partId: string) => {
-      return dispatch({ type: 'select-part', partId }).handled;
-    },
-    /** Press on the sizable part's corner handle. */
-    startResize: (event: PointerEvent, panel: string, id: string, span: Span) => {
-      event.stopPropagation();
-      dispatchPress(event, { type: 'start-resize', pointer: event.pointerId, point: pointAt(event), panel, id, span });
-    },
-    /** Lifts a new part of `kind` from a catalog tile, or from the spawn menu opened at `spawnAt`. */
-    startNewPart: (event: PointerEvent, kind: string, spawnAt?: Point) => startNewPart(event, kind, spawnAt),
-    /** Lifts a copy of `kit` from the catalog, or from the spawn menu opened at `spawnAt`. */
-    startKitDrag: (event: PointerEvent, kit: Kit, spawnAt?: Point) => {
-      const lift = { pointer: event.pointerId, point: pointAt(event), kit, spawnAt, elementRect: pressedRect(event) };
-      dispatchPress(event, { type: 'start-kit-drag', ...lift });
-    },
-    /** `BoardControls.lift`: lifts a new part of `kind` and `span` (one cell by default) from another surface. */
-    liftExternalPart: (event: PointerEvent, kind: string, span: Span = { columns: 1, rows: 1 }) =>
-      startNewPart(event, kind, undefined, span, true),
-    /** `BoardControls.place`: puts a new part on a plate of its own where it covers no other panel. */
-    placeExternalPart: (kind: string, span: Span = { columns: 1, rows: 1 }) => {
-      const board = options.board.latest();
-      options.board.set(
-        putPanel(board, {
-          id: newId('panel'),
-          at: freePanelSpot(span),
-          parts: [{ id: newId('part'), kind, cell: { column: 0, row: 0 }, span }]
-        })
-      );
-    },
-    /** Opens the spawn menu at a right click, or at a touch's long press when the browser reports it first. */
-    openSpawnFromMenuKey: (event: MouseEvent) => {
-      event.preventDefault();
-      dispatch({ type: 'open-spawn-menu', point: pointAt(event) });
-    },
-    /** Closes the spawn menu. */
-    closeSpawnMenu: () => {
-      dispatch({ type: 'close-spawn-menu' });
-    },
-    /** Press on the Edit bar's grip, which drags the bar. */
-    dragEditBar: (event: PointerEvent) => {
-      if (event.button !== 0 || !untrack(editBarPos)) {
-        return;
-      }
-
-      event.stopPropagation();
-      event.preventDefault();
-      try {
-        (event.currentTarget as Element).setPointerCapture(event.pointerId);
-      } catch {
-        // Unsupported in jsdom; window listeners still follow the pointer.
-      }
-
-      dispatch({ type: 'start-edit-bar-drag', pointer: event.pointerId, button: event.button, point: pointAt(event) });
-    },
-    /** Takes the selected parts off the board. */
-    putAwaySelected: () => putAwayParts(untrack(selected)),
-    /** Copies the selection beside itself and selects the copy. */
-    duplicateSelected: () => {
-      const block = selectionBlock(untrack(visible), untrack(selected), grid.pitch());
-      if (block) {
-        const next = duplicateSelectedBoard(options.board.latest(), block, view(), grid.pitch());
-        options.board.set(next.board);
-        setSelected(next.selectedIds);
-      }
-    },
-    /** Keeps the selection as a kit, or lights the kit it already matches. */
+    selectPart,
+    duplicateSelected,
     keepSelected,
-    /** Docks or undocks the wholly selected panel. */
-    toggleDockSelected: () => {
-      const host = wholeSelected();
-      if (host) {
-        dispatch({ type: 'toggle-dock', panelId: host.id });
+    putAwaySelected: () => putAwayParts(new Set(selected())),
+    onBoardKinds: createMemo(() => new Set(shown().panels.flatMap((p) => p.parts.map((t) => currentKind(t.kind))))),
+    surfaceProps: {
+      ref: setSurface,
+      onPointerDown: press,
+      onPointerMove: follow,
+      onPointerUp: follow,
+      onPointerCancel: follow,
+      onLostPointerCapture: follow,
+      onKeyDown: keyboard,
+      onContextMenu: (e: MouseEvent) => {
+        e.preventDefault();
+
+        if (!spawn()) {
+          openSpawn({ x: e.clientX, y: e.clientY });
+        }
       }
     },
-    /** Dev-only live board inspection accessors and reducer dispatch; omitted in production builds. */
+    dragEditBar: (e: PointerEvent) => begin(e, { ...start(e), type: 'bar', origin: editBarPos() }),
+    startFloatingPanelDrag: (e: PointerEvent, entry: VisiblePanelEntry) =>
+      begin(e, { ...start(e), type: 'panel', entry }),
+    startNewPart: (e: PointerEvent, kind: string, at?: Point) => lift(e, cargo(kind), at),
+    startKitDrag: (e: PointerEvent, kit: Kit, at?: Point) =>
+      lift(e, { ...unpackKit(kit), span: partsBounds(kit.parts), grab: { x: 0, y: 0 }, panelId: newId('panel') }, at),
+    liftExternalPart: (e: PointerEvent, kind: string, span: Span = { columns: 1, rows: 1 }) =>
+      lift(e, cargo(kind, span)),
+    placeExternalPart: (kind: string, span: Span = { columns: 1, rows: 1 }) => place(cargo(kind, span)),
+    closeSpawnMenu: () => setSpawn(undefined),
     ...(paintDebugEnabled
       ? {
           debug: {
             editing: options.editing,
             grid,
-            /** Room for a spawned plate, clear of nearby panels' join targets. */
-            freePanelSpot: (span: Span) => freePanelSpot(span, joinClearance()),
-            putAwayParts,
-            shown,
-            visible,
-            view,
-            overlay,
-            selection,
-            boardSelectionRect,
-            sizable,
-            spawn,
-            editBarPos,
-            editBarSize,
-            boardSafeArea,
-            drag,
-            isBusy: () => untrack(drag) !== undefined || press !== undefined || editBarDrag !== undefined,
-            isCarried,
-            canChooseLooks,
-            dockAction,
-            flashKit,
-            band,
             layer,
-            editBar,
-            discardZone,
-            dispatch,
-            setSelected
+            overlay,
+            view,
+            visible,
+            shown,
+            selection,
+            sizable,
+            boardSafeArea,
+            isCarried,
+            editBarSize,
+            openSpawn,
+            boardSelectionRect: () => {
+              const boxes = visible().flatMap((e) =>
+                [...e.frame.tiles].filter(([id]) => selection().has(id)).map(([, r]) => r)
+              );
+              return boxes.length ? boundsOf(boxes) : undefined;
+            },
+            isBusy: () => !!untrack(drag),
+            setSelected,
+            selectPart,
+            putAwayParts,
+            dispatch: drop,
+            scene,
+            cargo,
+            freeSpot
           }
         }
       : {})
   };
-}
-
-/** The part registry's metadata as the reducer reads it: docked stretch, default spans and swatch panels. */
-const partPolicy: PartPolicy = {
-  stretch: partStretch,
-  defaultSpan: partDefaultSpan,
-  ownedDefaults: (kind) => partDefinition(kind)?.owned
-};
-
-/**
- * An object whose properties run their getters on first read and keep the value, so one transition makes each layout
- * read at most once and skips those it does not need.
- */
-function lazily<T extends object>(getters: { [Key in keyof T]-?: () => T[Key] }): T {
-  const object = {} as T;
-  for (const key of Object.keys(getters) as (keyof T)[]) {
-    Object.defineProperty(object, key, {
-      configurable: true,
-      enumerable: true,
-      get: () => {
-        const value = getters[key]();
-        Object.defineProperty(object, key, { value, enumerable: true });
-        return value;
-      }
-    });
-  }
-
-  return object;
 }
 
 /** Whether the edit mode's hint was learned on this device. */
@@ -772,6 +732,7 @@ const editHintSeen = textSetting(
 const editBarPosition = jsonSetting<Point | undefined>(settingsKeys.workspace.editBar, undefined, (stored) => {
   if (stored && typeof stored === 'object' && 'x' in stored && 'y' in stored) {
     const { x, y } = stored;
+
     if (typeof x === 'number' && typeof y === 'number' && Number.isFinite(x) && Number.isFinite(y)) {
       return { x, y };
     }
@@ -779,6 +740,3 @@ const editBarPosition = jsonSetting<Point | undefined>(settingsKeys.workspace.ed
 
   return undefined;
 });
-
-/** Milliseconds a kit just kept, or matched, stays lit. */
-const flashTime = 1400;

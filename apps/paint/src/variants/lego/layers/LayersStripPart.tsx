@@ -569,7 +569,7 @@ export function LayersStripPart(props: {
                     }
                   }}
                 >
-                  <SketchIcon name="plus" size={14} />
+                  <SketchIcon name="plus" size={16} />
                 </button>
                 <Show when={props.model.groups}>
                   {(groups) => (
@@ -585,7 +585,7 @@ export function LayersStripPart(props: {
                         }
                       }}
                     >
-                      <SketchIcon name="folder" size={14} />
+                      <SketchIcon name="folder" size={16} />
                     </button>
                   )}
                 </Show>
@@ -1063,7 +1063,7 @@ export function LayersStripPart(props: {
                         }
                       }}
                     >
-                      <SketchIcon name="more" size={14} />
+                      <SketchIcon name="more" size={16} />
                     </button>
                   </Show>
 
@@ -1076,7 +1076,7 @@ export function LayersStripPart(props: {
                     onPointerUp={onEyePointerUp}
                     onClick={(event) => onEyeClick(event, node(), visibility)}
                   >
-                    <SketchIcon name={visible() ? 'eye' : 'hidden'} size={14} />
+                    <SketchIcon name={visible() ? 'eye' : 'hidden'} size={16} />
                   </button>
 
                   <Show when={dropZone() === 'clip'}>

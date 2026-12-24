@@ -168,7 +168,7 @@ describe('built-in boards', () => {
 
       for (const [index, a] of panel.parts.entries()) {
         for (const b of panel.parts.slice(index + 1)) {
-          expect(apart(a, b), `${a.id} and ${b.id}`).toBe(true);
+          expect(apart(a, b), `${a} and ${b}`).toBe(true);
         }
       }
     }
@@ -192,10 +192,10 @@ describe('built-in boards', () => {
   );
 
   it.each(cases)(
-    '$name lies inside a $view.width×$view.height view at a $cell px cell, no panel over another',
+    '$name lies inside a $view.width×$view.height view at a $cell px cell, no overlapping tiles',
     ({ board, view, cell }) => {
       const pitch = createGrid(() => cell).pitch();
-      const shown = visiblePanels(pitch, board, undefined, false, view, undefined, partStretch);
+      const shown = visiblePanels(pitch, board, undefined, false, view, partStretch);
       expect(shown.map(({ panel }) => panel.id).sort()).toEqual(
         board.panels
           .filter((panel) => panel.owner === undefined)
@@ -206,7 +206,7 @@ describe('built-in boards', () => {
 
       // Each panel a part opens fits too, over the board as popovers are.
       for (const owner of board.panels.flatMap((panel) => (panel.owner ? [panel.owner] : []))) {
-        const opened = visiblePanels(pitch, board, owner, false, view, undefined, partStretch);
+        const opened = visiblePanels(pitch, board, owner, false, view, partStretch);
         const panel = opened.find((entry) => entry.panel.owner === owner);
         expect(panel, owner).toBeDefined();
         expectInside([panel!], view, false);
@@ -217,7 +217,7 @@ describe('built-in boards', () => {
   it('docks the Photoshop-like layers in their wide tree look, stretched to the view', () => {
     const pitch = createGrid(() => 28).pitch();
     const view = { width: 1646, height: 909 };
-    const shown = visiblePanels(pitch, photoshopBoard, undefined, false, view, undefined, partStretch);
+    const shown = visiblePanels(pitch, photoshopBoard, undefined, false, view, partStretch);
     const panels = shown.find(({ panel }) => panel.id === 'ps-panels')!;
     const layers = panels.panel.parts.find((part) => part.kind === 'layers:strip')!;
     expect(createGrid(() => 28).length(layers.span.columns)).toBeGreaterThanOrEqual(160);
@@ -283,14 +283,15 @@ function expectInside(
     return;
   }
 
-  for (const [index, { panel: a, frame: one }] of shown.entries()) {
-    for (const { panel: b, frame: other } of shown.slice(index + 1)) {
+  const tiles=shown.flatMap(({frame})=>[...frame.tiles]);
+  for (const [index,[a,one]] of tiles.entries()) {
+    for (const [b,other] of tiles.slice(index + 1)) {
       const clear =
-        one.rect.left + one.rect.width <= other.rect.left ||
-        other.rect.left + other.rect.width <= one.rect.left ||
-        one.rect.top + one.rect.height <= other.rect.top ||
-        other.rect.top + other.rect.height <= one.rect.top;
-      expect(clear, `${a.id} and ${b.id}`).toBe(true);
+        one.left + one.width <= other.left ||
+        other.left + other.width <= one.left ||
+        one.top + one.height <= other.top ||
+        other.top + other.height <= one.top;
+      expect(clear, `${a} and ${b}`).toBe(true);
     }
   }
 }

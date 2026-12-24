@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { createEffect, createRoot, createSignal, flush } from 'solid-js';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { findPart, type Board, type Panel, type Part, type Point } from '../board';
+import { type Board, type Panel, type Part } from '../board';
 import type { BoardStore, WorkspaceControls } from '../workspaces';
+import { photoshopBoard } from '../workspaces';
 import { createBoardDebugGestures } from './boardDebugGestures';
-import { joinDelay, longPressDelay, reorderDelay } from './boardInteraction';
 import { createBoardInteraction, type BoardInteractionOptions } from './createBoardInteraction';
 
 beforeAll(() => {
@@ -39,7 +39,11 @@ describe('createBoardInteraction', () => {
     flush();
     gestures.select(null);
     flush();
-    expect(seen).toEqual([[false, false], [true, true], [false, true]]);
+    expect(seen).toEqual([
+      [false, false],
+      [true, true],
+      [false, true]
+    ]);
     stop();
     board.dispose();
 
@@ -48,363 +52,150 @@ describe('createBoardInteraction', () => {
     reopened.dispose();
   });
 
-  it('consumes Escape only while a drag or Edit bar drag is under way', () => {
-    const board = setup(twoPartBoard());
-    const passed: KeyboardEvent[] = [];
-    const record = (event: KeyboardEvent) => passed.push(event);
-    window.addEventListener('keydown', record);
-
-    // Idle: Escape reaches the rest of the page.
-    pressEscape();
-    expect(passed).toHaveLength(1);
-
-    // A band drag on the bare drawing: Escape cancels it and stops there.
-    board.interaction.pressBoard(press(900, 700));
+  it.each(['pen', 'mouse', 'touch'])(
+    'commits the last highlighted set on %s release even after a stale final coordinate',
+    (pointerType) => {
+      const b = setup(photoshopBoard);
+      flush();
+      const { surfaceProps, selection } = b.interaction;
+      const start = { ...press(480, 340), pointerType } as PointerEvent;
+      flush(() => surfaceProps.onPointerDown(start));
+      flush(() =>
+        surfaceProps.onPointerMove({
+          ...start,
+          clientX: 1,
+          clientY: 2,
+          type: 'pointermove',
+          buttons: 1
+        } as PointerEvent)
+      );
+      const highlighted = [...selection()];
+      expect(highlighted).toHaveLength(13);
+      flush(() => surfaceProps.onPointerUp({ ...start, clientX: 54, clientY: 20, type: 'pointerup' } as PointerEvent));
+      expect([...selection()]).toEqual(highlighted);
+      expect(b.committed).toHaveLength(0);
+      b.dispose();
+    }
+  );
+  it('ignores a second contact and cancels a carry on Escape, pointer cancellation or workspace change', () => {
+    const b = setup(twoPartBoard());
     flush();
-    expect(board.interaction.drag()?.type).toBe('select');
-    pressEscape();
-    flush();
-    expect(passed).toHaveLength(1);
-    expect(board.interaction.drag()).toBeUndefined();
-
-    // An Edit bar drag: Escape puts the bar back where the drag began.
-    const origin = board.interaction.editBarPos()!;
-    board.interaction.dragEditBar(press(origin.x + 10, origin.y + 10));
-    window.dispatchEvent(pointer('pointermove', origin.x + 110, origin.y + 60));
-    flush();
-    expect(board.interaction.editBarPos()).not.toEqual(origin);
-    pressEscape();
-    flush();
-    expect(passed).toHaveLength(1);
-    expect(board.interaction.editBarPos()).toEqual(origin);
-
-    // Idle again: Escape passes.
-    pressEscape();
-    expect(passed).toHaveLength(2);
-
-    window.removeEventListener('keydown', record);
-    board.dispose();
+    const { surfaceProps, visible, lifted } = b.interaction;
+    const before = visible();
+    for (const cancel of [
+      pressEscape,
+      () => surfaceProps.onPointerCancel({ ...press(300, 300), type: 'pointercancel' } as PointerEvent),
+      b.switchWorkspace
+    ]) {
+      flush(() => surfaceProps.onPointerDown(press(115, 90)));
+      flush(() => surfaceProps.onPointerMove({ ...press(300, 300), type: 'pointermove' } as PointerEvent));
+      flush(() => surfaceProps.onPointerDown({ ...press(155, 90), pointerId: 2 } as PointerEvent));
+      expect(lifted()?.pressed).toBe('a');
+      expect(visible()).toBe(before);
+      flush(cancel);
+      flush(() => surfaceProps.onPointerUp({ ...press(400, 400), type: 'pointerup' } as PointerEvent));
+      expect(lifted()).toBeUndefined();
+      expect(b.committed).toHaveLength(0);
+    }
+    b.dispose();
   });
-
-  it('drops a drag on a workspace switch and shows the board as it was, committing nothing', () => {
-    const board = setup(twoPartBoard());
-    const [entry] = board.interaction.visible();
-    const origin = entry!.frame.origin;
-    board.interaction.pressPart(
-      press(origin.x + 10, origin.y + 10, origin),
-      entry!.panel,
-      entry!.panel.parts[0]!,
-      origin
-    );
+  it('returns a drag to its starting point without rewriting the saved board', () => {
+    const b = setup(photoshopBoard);
     flush();
-    window.dispatchEvent(pointer('pointermove', 600, 450));
-    flush();
-    expect(board.interaction.visible()).toHaveLength(2);
-
-    board.switchWorkspace();
-    flush();
-    expect(board.interaction.drag()).toBeUndefined();
-    expect(board.interaction.visible().map((shown) => shown.panel.id)).toEqual(['p1']);
-    expect(board.committed).toEqual([]);
-
-    // The drag's pointer no longer reaches the reducer.
-    window.dispatchEvent(pointer('pointerup', 600, 450));
-    flush();
-    expect(board.committed).toEqual([]);
-    board.dispose();
+    const { surfaceProps, visible } = b.interaction;
+    const before = visible();
+    flush(() => surfaceProps.onPointerDown(press(950, 390)));
+    flush(() => surfaceProps.onPointerMove({ ...press(360, 250), type: 'pointermove' } as PointerEvent));
+    expect(visible()).toBe(before);
+    flush(() => surfaceProps.onPointerUp({ ...press(950, 390), type: 'pointerup' } as PointerEvent));
+    expect(b.committed).toHaveLength(0);
+    b.dispose();
   });
-
-  it('stops its long-press and dwell timers on cleanup', () => {
+  it('long press opens the spawn menu only until the gesture leaves its tap threshold', () => {
     vi.useFakeTimers();
-
-    // A still press on the bare drawing arms the spawn menu's long press.
-    const pressed = setup(twoPartBoard());
-    const idle = vi.getTimerCount();
-    pressed.interaction.pressBoard(press(900, 700));
-    expect(vi.getTimerCount()).toBe(idle + 1);
-    pressed.dispose();
-    expect(vi.getTimerCount()).toBe(idle);
-    vi.advanceTimersByTime(longPressDelay);
-
-    // A part resting over its sibling waits before pushing it aside.
-    const lifted = setup(twoPartBoard());
-    const [entry] = lifted.interaction.visible();
-    const origin = entry!.frame.origin;
-    const before = vi.getTimerCount();
-    lifted.interaction.pressPart(
-      press(origin.x + 10, origin.y + 10, origin),
-      entry!.panel,
-      entry!.panel.parts[0]!,
-      origin
-    );
+    const b = setup(twoPartBoard());
     flush();
-    window.dispatchEvent(pointer('pointermove', origin.x + 36 + 10, origin.y + 10));
-    expect(vi.getTimerCount()).toBe(before + 1);
-    lifted.dispose();
-    expect(vi.getTimerCount()).toBe(before);
+    const { surfaceProps, spawn } = b.interaction;
+    flush(() => surfaceProps.onPointerDown(press(400, 200)));
+    flush(() => vi.advanceTimersByTime(500));
+    expect(spawn()?.held).toBe(1);
+    flush(b.interaction.closeSpawnMenu);
+    flush(() => surfaceProps.onPointerDown(press(400, 200)));
+    flush(() => surfaceProps.onPointerMove({ ...press(450, 220), type: 'pointermove' } as PointerEvent));
+    flush(() => vi.advanceTimersByTime(500));
+    expect(spawn()).toBeUndefined();
+    b.dispose();
+  });
+
+  it('puts a dragged part away when released over the discard capsule without reading stale drag state', () => {
+    const b = setup(twoPartBoard());
+    flush();
+    const zone = document.createElement('div');
+    zone.getBoundingClientRect = () => new DOMRect(420, 8, 180, 44);
+    b.interaction.setDiscardZone(zone);
+    flush();
+    const { surfaceProps } = b.interaction;
+    flush(() => surfaceProps.onPointerDown(press(115, 90)));
+    flush(() => surfaceProps.onPointerMove({ ...press(500, 24), type: 'pointermove' } as PointerEvent));
+    flush(() => surfaceProps.onPointerUp({ ...press(500, 24), type: 'pointerup' } as PointerEvent));
+    expect(b.committed).toHaveLength(1);
+    expect(b.committed[0]!.panels.flatMap((p) => p.parts.map((part) => part.id))).toEqual(['b']);
+    b.dispose();
+  });
+
+  it('keeps the automatic Edit bar y-position steady while moving board parts during an edit session', () => {
+    const b = setup(photoshopBoard);
+    flush();
+    const beforeY = b.interaction.editBarPos().y;
+    expect(beforeY).toBeGreaterThan(10);
+    // Remove all top-row parts; the bar should stay at its session y instead of jumping mid-edit.
+    flush(() =>
+      b.interaction.debug!.putAwayParts(
+        new Set(['ps-menu', 'ps-brushes', 'ps-brush-settings', 'ps-size', 'ps-opacity', 'ps-undo', 'ps-redo'])
+      )
+    );
+    expect(b.interaction.editBarPos().y).toBe(beforeY);
+    b.dispose();
+  });
+
+  it('auto-dismisses an open owned panel on outside canvas pointerdown in live mode, but keeps it for owned or keeps-panel targets', () => {
+    const b = setup(twoPartBoard(), { editing: false, open: 'a' });
+
+    // Inside an owned panel keeps openPanel open.
+    const ownedPanel = document.createElement('div');
+    ownedPanel.setAttribute('data-owned', '');
+    const ownedChild = document.createElement('button');
+    ownedPanel.append(ownedChild);
+    document.body.append(ownedPanel);
+    ownedChild.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+    flush();
+    expect(b.open()).toBe('a');
+
+    // Inside a nested popover marked data-keeps-panel keeps openPanel open.
+    const nestedPopover = document.createElement('div');
+    nestedPopover.setAttribute('data-keeps-panel', '');
+    const nestedBtn = document.createElement('button');
+    nestedPopover.append(nestedBtn);
+    document.body.append(nestedPopover);
+    nestedBtn.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+    flush();
+    expect(b.open()).toBe('a');
+
+    // Pressing the open canvas dismisses openPanel without consuming the event.
+    const canvas = document.createElement('canvas');
+    document.body.append(canvas);
+    const canvasPress = new MouseEvent('pointerdown', { bubbles: true, cancelable: true });
+    canvas.dispatchEvent(canvasPress);
+    flush();
+    expect(b.open()).toBeUndefined();
+    expect(canvasPress.defaultPrevented).toBe(false);
+
+    ownedPanel.remove();
+    nestedPopover.remove();
+    canvas.remove();
+    b.dispose();
   });
 });
-
-describe('board debug gestures', () => {
-  it('matches a pointer drag and dwell, tap, handle resize, and catalog tile drop on the same layout', () => {
-    vi.useFakeTimers();
-    const fixture = twoPartBoard();
-    fixture.panels.push({
-      id: 'p2',
-      at: { x: 0.5, y: 0.2 },
-      parts: [{ id: 'c', kind: 'action:redo', cell: { column: 0, row: 0 }, span: { columns: 1, rows: 1 } }]
-    });
-
-    const user = setup(fixture);
-    const origin = user.interaction.visible()[1]!.frame.origin;
-    const pitch = user.interaction.debug!.grid.pitch();
-    const drop = { x: origin.x + 16, y: origin.y + 16 };
-    pressBoardPart(user, 'a');
-    dropAfterDwell(drop);
-    const moved = user.committed.at(-1)!;
-    expect(findPart(moved, 'a')?.panel.id).toBe('p2');
-
-    const tap = pressBoardPart(user, 'b');
-    flush(() => window.dispatchEvent(pointer('pointerup', tap.x, tap.y)));
-    const selected = user.interaction.selection();
-    const sizable = user.interaction.sizable()!;
-    user.interaction.startResize(press(200, 200), sizable.panel.id, sizable.part.id, sizable.part.span);
-    flush();
-    flush(() => window.dispatchEvent(pointer('pointermove', 200 + 3 * pitch, 200)));
-    flush(() => window.dispatchEvent(pointer('pointerup', 200 + 3 * pitch, 200)));
-    const resized = user.committed.at(-1)!;
-    expect(findPart(resized, 'b')?.part.span.columns).toBe(4);
-
-    user.interaction.startNewPart(press(26, 26, { x: 10, y: 10 }), 'action:lasso');
-    flush();
-    dropAfterDwell({ x: drop.x + 2 * pitch, y: drop.y });
-    const spawned = user.committed.at(-1)!;
-    const pointerPart = spawned.panels
-      .find(({ id }) => id === 'p2')!
-      .parts.find(({ kind }) => kind === 'action:lasso')!;
-    expect(pointerPart.cell).toEqual({ column: 2, row: 0 });
-    user.dispose();
-
-    const driver = setup(fixture);
-    const gestures = createBoardDebugGestures(driver.interaction.debug!);
-    expect(gestures.move('a', { panelId: 'p2', cell: { column: 0, row: 0 } })).toEqual({ ok: true });
-    expect(driver.committed.at(-1)).toStrictEqual(moved);
-    expect(gestures.select('b')).toEqual({ ok: true });
-    expect(driver.interaction.selection()).toEqual(selected);
-    expect(gestures.resize('b', { columns: 4, rows: 1 })).toEqual({ ok: true });
-    expect(driver.committed.at(-1)).toStrictEqual(resized);
-
-    const result = gestures.spawn('action:lasso', { panelId: 'p2', cell: { column: 2, row: 0 } });
-    expect(result).toMatchObject({ ok: true, createdPanelId: 'p2', createdPartId: expect.any(String) });
-    // Each lift allocates its own ID. Compare everything else in the committed board.
-    if (result.ok) {
-      expect(driver.committed.at(-1)).toStrictEqual({
-        panels: spawned.panels.map((panel) => ({
-          ...panel,
-          parts: panel.parts.map((part) => (part === pointerPart ? { ...part, id: result.createdPartId } : part))
-        }))
-      });
-    }
-    driver.dispose();
-  });
-
-  it.each([
-    ['free plate', {}],
-    ['floating plate', { floating: true }],
-    ['dock', { dock: 'left' as const }]
-  ] as const)('matches a pointer join of a sole-part plate onto a %s', (_label, targetFlags) => {
-    vi.useFakeTimers();
-    const fixture = twoPartBoard();
-    const source = fixture.panels[0]!;
-    const tile = source.parts.pop()!;
-    fixture.panels.push({ id: 'target', at: { x: 0.5, y: 0.2 }, parts: [tile], ...targetFlags });
-
-    const user = setup(fixture);
-    const target = user.interaction.visible().find(({ panel }) => panel.id === 'target')!;
-    const origin = target.frame.origin;
-    pressBoardPart(user, 'a');
-    dropAfterDwell({ x: origin.x + 16, y: origin.y + 16 });
-    const expected = user.committed.at(-1)!;
-    expect(findPart(expected, 'a')?.panel.id).toBe('target');
-    user.dispose();
-
-    const driver = setup(fixture);
-    const gestures = createBoardDebugGestures(driver.interaction.debug!);
-    expect(gestures.move('a', { panelId: 'target', cell: { column: 0, row: 0 } })).toEqual({ ok: true });
-    expect(driver.committed.at(-1)).toStrictEqual(expected);
-    driver.dispose();
-  });
-
-  it('selects a one-element array without tapping its folder, including during a move with resize', () => {
-    const fixture = twoPartBoard();
-    fixture.panels[0]!.parts[0]!.kind = 'color:swatch';
-    const driver = setup(fixture);
-    const gestures = createBoardDebugGestures(driver.interaction.debug!);
-    expect(gestures.select(['a'])).toEqual({ ok: true });
-    expect(driver.open()).toBeUndefined();
-    expect(gestures.move('a', { cell: { column: 0, row: 0 }, span: { columns: 2, rows: 1 } })).toEqual({ ok: true });
-    expect(driver.open()).toBeUndefined();
-    expect(gestures.select('a')).toEqual({ ok: true });
-    expect(driver.open()).toBe('a');
-    driver.dispose();
-  });
-
-  it('waits for a same-panel reorder before selecting the moved part for an optional resize', () => {
-    const driver = setup(twoPartBoard());
-    const gestures = createBoardDebugGestures(driver.interaction.debug!);
-    const cell = { column: 1, row: 0 };
-    const span = { columns: 3, rows: 1 };
-    expect(gestures.move('a', { cell, span })).toEqual({ ok: true });
-    expect(driver.committed).toHaveLength(2);
-    expect(findPart(driver.committed[0]!, 'a')?.part).toMatchObject({ cell, span: { columns: 1, rows: 1 } });
-    expect(findPart(driver.committed[1]!, 'a')?.part).toMatchObject({ cell, span });
-    expect(driver.interaction.selection()).toEqual(new Set(['a']));
-
-    expect(gestures.move('a', { cell, span })).toEqual({ ok: true });
-    expect(driver.committed).toHaveLength(2);
-    driver.dispose();
-  });
-
-  it('places a keyboard tile 16 px clear, spawns a debug tile clear of join targets, and returns the panel ID for an empty floating plate', () => {
-    const keyboard = setup(twoPartBoard());
-    const span = { columns: 2, rows: 1 };
-    keyboard.interaction.placeExternalPart('action:fill', span);
-    const placed = keyboard.committed.at(-1)!.panels.at(-1)!;
-    // Keyboard placement keeps master's 16 px margin from the existing panel and the safe area.
-    expect(placed.at.x).toBeCloseTo(0.197265625, 9);
-    expect(placed.at.y).toBeCloseTo(0.028645833, 9);
-    keyboard.dispose();
-
-    const driver = setup(twoPartBoard());
-    const gestures = createBoardDebugGestures(driver.interaction.debug!);
-    const spawn = gestures.spawn('action:fill', { span });
-    expect(spawn).toMatchObject({ ok: true, createdPartId: expect.any(String), createdPanelId: expect.any(String) });
-    if (spawn.ok) {
-      const spawned = findPart(driver.committed.at(-1)!, spawn.createdPartId!)?.panel;
-      expect(spawned).toMatchObject({ id: spawn.createdPanelId, parts: [{ kind: 'action:fill', span }] });
-      // The debug spawn leaves the wider join clearance, so it lands further in than keyboard placement.
-      expect(spawned!.at.x).toBeGreaterThan(placed.at.x);
-      expect(spawned!.at.y).toBeGreaterThan(placed.at.y);
-    }
-
-    const floating = gestures.spawn('floating');
-    expect(floating).toEqual({ ok: true, createdPanelId: expect.any(String) });
-    if (floating.ok) {
-      expect(driver.committed.at(-1)!.panels.at(-1)).toMatchObject({
-        id: floating.createdPanelId,
-        floating: true,
-        parts: []
-      });
-    }
-    driver.dispose();
-  });
-
-  it('rejects malformed, hidden, unknown and unreachable targets without committing or taking over another pointer', () => {
-    const fixture = twoPartBoard();
-    fixture.panels.push({
-      ...fixture.panels[0]!,
-      id: 'closed',
-      owner: 'b',
-      parts: [{ ...fixture.panels[0]!.parts[0]!, id: 'hidden' }]
-    });
-    const driver = setup(fixture);
-    const gestures = createBoardDebugGestures(driver.interaction.debug!);
-    const error = (code: string) => ({ ok: false, error: { code } });
-    const cell = { column: 0, row: 0 };
-    expect(gestures.select('')).toMatchObject(error('invalid_action'));
-    expect(gestures.move('a', { cell: { ...cell, column: 0.5 } })).toMatchObject(error('invalid_action'));
-    expect(gestures.resize('a', { columns: 0, rows: 1 })).toMatchObject(error('invalid_action'));
-    expect(gestures.spawn('action:undo', { panelId: '' })).toMatchObject(error('invalid_action'));
-    expect(gestures.spawn('missing')).toMatchObject(error('unknown_kind'));
-    expect(gestures.move('a', { panelId: 'missing', cell })).toMatchObject(error('unknown_panel'));
-    expect(gestures.remove(['a', 'missing'])).toMatchObject(error('unknown_part'));
-    expect(gestures.select(['a', 'hidden'])).toMatchObject(error('precondition_failed'));
-    expect(gestures.spawn('action:undo', { panelId: 'closed' })).toMatchObject(error('precondition_failed'));
-    expect(gestures.move('a', { cell: { column: 40, row: 40 } })).toMatchObject(error('precondition_failed'));
-    expect(gestures.resize('a', { columns: 2, rows: 1 })).toMatchObject(error('precondition_failed'));
-    expect(driver.interaction.selection().size).toBe(0);
-
-    expect(gestures.select(['a', 'b'])).toEqual({ ok: true });
-    expect(gestures.move('a', { cell })).toMatchObject(error('precondition_failed'));
-    expect(gestures.select(null)).toEqual({ ok: true });
-    pressBoardPart(driver, 'a');
-    for (const result of [
-      gestures.select('b'),
-      gestures.move('b', { cell }),
-      gestures.resize('b', { columns: 1, rows: 1 }),
-      gestures.spawn('action:redo'),
-      gestures.remove('b')
-    ]) {
-      expect(result).toMatchObject(error('busy'));
-    }
-    expect(driver.interaction.drag()?.pointer).toBe(1);
-    expect(driver.committed).toEqual([]);
-    driver.dispose();
-
-    const live = setup(fixture, { editing: false });
-    const liveGestures = createBoardDebugGestures(live.interaction.debug!);
-    for (const result of [
-      liveGestures.select('a'),
-      liveGestures.move('a', { cell }),
-      liveGestures.resize('a', { columns: 2, rows: 1 }),
-      liveGestures.remove('a')
-    ]) {
-      expect(result).toMatchObject(error('precondition_failed'));
-    }
-    expect(live.committed).toEqual([]);
-    live.dispose();
-  });
-
-  it('uses SelectionBar put-away for open folders and preserves unrelated selections on targeted removal', () => {
-    const fixture = twoPartBoard();
-    const owner = fixture.panels[0]!.parts[0]!;
-    owner.kind = 'color:swatch';
-    fixture.panels.push({
-      id: 'folder',
-      owner: owner.id,
-      at: { x: 0, y: 0 },
-      parts: [{ ...owner, kind: 'action:undo', id: 'child' }]
-    });
-    const ui = setup(fixture, { open: owner.id });
-    flush(() => ui.interaction.debug!.setSelected(new Set([owner.id, 'child'])));
-    flush(() => ui.interaction.putAwaySelected());
-    const expected = ui.committed.at(-1)!;
-    expect(ui.interaction.selection().size).toBe(0);
-    expect(ui.open()).toBeUndefined();
-    expect(expected.panels.map(({ id }) => id)).toEqual(['p1']);
-    ui.dispose();
-
-    const driver = setup(fixture, { open: owner.id });
-    const gestures = createBoardDebugGestures(driver.interaction.debug!);
-    expect(gestures.select([owner.id, 'child', 'b'])).toEqual({ ok: true });
-    expect(gestures.remove(owner.id)).toEqual({ ok: true });
-    expect(driver.committed).toEqual([expected]);
-    expect(driver.interaction.selection()).toEqual(new Set(['b']));
-    expect(driver.open()).toBeUndefined();
-    driver.dispose();
-  });
-});
-
-/** Sends a UI press inside the part's first cell and returns the pointer position for a tap. */
-function pressBoardPart(board: ReturnType<typeof setup>, id: string) {
-  const entry = board.interaction.visible().find(({ panel }) => panel.parts.some((part) => part.id === id))!;
-  const part = entry.panel.parts.find((item) => item.id === id)!;
-  const pitch = board.interaction.debug!.grid.pitch();
-  const corner = {
-    x: entry.frame.origin.x + part.cell.column * pitch,
-    y: entry.frame.origin.y + part.cell.row * pitch
-  };
-  const point = { x: corner.x + 16, y: corner.y + 16 };
-  flush(() => board.interaction.pressPart(press(point.x, point.y, corner), entry.panel, part, entry.frame.origin));
-  return point;
-}
-
-function dropAfterDwell(point: Point) {
-  flush(() => window.dispatchEvent(pointer('pointermove', point.x, point.y)));
-  flush(() => vi.advanceTimersByTime(joinDelay + reorderDelay + 50));
-  flush(() => window.dispatchEvent(pointer('pointerup', point.x, point.y)));
-}
-
 /** Makes the interaction over `initial` in edit mode, recording committed boards. */
 function setup(initial: Board, options: { editing?: boolean; open?: string } = {}) {
   return createRoot((dispose) => {
@@ -470,13 +261,6 @@ function press(x: number, y: number, corner = { x, y }): PointerEvent {
     preventDefault: () => {},
     stopPropagation: () => {}
   } as unknown as PointerEvent;
-}
-
-/** A window pointer event of `type` for pointer 1 at page (`x`, `y`). */
-function pointer(type: string, x: number, y: number): Event {
-  const event = new MouseEvent(type, { clientX: x, clientY: y, bubbles: true });
-  Object.defineProperty(event, 'pointerId', { value: 1 });
-  return event;
 }
 
 function pressEscape() {

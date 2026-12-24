@@ -6,10 +6,12 @@
   border-radius: 50%;
   corner-shape: round;
   background: var(--zen-surface);
-  box-shadow:
+  box-shadow: var(
+    --zen-shadow,
     0 0 0 8px var(--zen-surface),
     0 0 0 8.5px var(--zen-line),
-    0 12px 32px rgb(0 0 0 / 0.14);
+    0 12px 32px rgb(0 0 0 / 0.14)
+  );
   cursor: crosshair;
   touch-action: none;
 }

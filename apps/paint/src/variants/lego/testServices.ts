@@ -28,6 +28,13 @@ import { engineError } from '../../shared/errors';
 import type { FileCommandSet } from './FileMenu';
 import { defaultCell } from './grid';
 import { createLegoServices } from './LegoServices';
+import {
+  defaultAccent,
+  defaultCorners,
+  defaultLuminance,
+  type LegoAccent,
+  type LegoCorners
+} from './options';
 
 /** Spy file commands for mounting `PartsTray` or `BoardView` without a session; `ready` follows `ready`. */
 export function createTestFileCommands(ready: () => boolean = () => true) {
@@ -58,6 +65,9 @@ export function createTestServices() {
   const errors = vi.fn();
   const [penCurve, setPenCurve] = createSignal<PressureCurve>();
   const [gridCell, setGridCell] = createSignal(defaultCell);
+  const [luminance, setLuminanceSignal] = createSignal(defaultLuminance);
+  const [accent, setAccentSignal] = createSignal<LegoAccent>(defaultAccent);
+  const [corners, setCornersSignal] = createSignal<LegoCorners>(defaultCorners);
   const [view, setView] = createSignal({ zoom: 1, angle: 0, mirrored: false });
   const [symmetryMode, setSymmetryModeSignal] = createSignal<PaintSymmetry['mode']>('off');
   const [canUndo, setCanUndo] = createSignal(true);
@@ -94,6 +104,9 @@ export function createTestServices() {
     editLayout: vi.fn(),
     exitEdit: vi.fn(),
     setCell: vi.fn((cell: number) => setGridCell(cell)),
+    setLuminance: vi.fn((value: number) => setLuminanceSignal(value)),
+    setAccent: vi.fn((value: LegoAccent) => setAccentSignal(value)),
+    setCorners: vi.fn((value: LegoCorners) => setCornersSignal(value)),
     saveCurve: vi.fn((curve: PressureCurve) => setPenCurve(isIdentityPressureCurve(curve) ? undefined : curve)),
     resetCurve: vi.fn(() => setPenCurve(undefined)),
     importBrushFile: vi.fn<(file: File) => Promise<void>>().mockResolvedValue(undefined),
@@ -353,6 +366,12 @@ export function createTestServices() {
     {
       cell: gridCell,
       setCell: (cell) => spies.setCell(cell),
+      luminance,
+      setLuminance: (value) => spies.setLuminance(value),
+      accent,
+      setAccent: (value) => spies.setAccent(value),
+      corners,
+      setCorners: (value) => spies.setCorners(value),
       open: () => spies.openOptions(),
       openCatalog: (target) => spies.openCatalog(target),
       editLayout: () => spies.editLayout(),

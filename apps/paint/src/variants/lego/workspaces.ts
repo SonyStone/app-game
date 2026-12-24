@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { createTransactionalStore } from '../../shared/createTransactionalStore';
 import { decodeSetting, jsonSetting, settingsKeys, settingsStore, workspaceBoardKey } from '../../shared/settings/settingsStore';
 import type { Board, Panel, Part, StretchResolver } from './board';
-import { createBoard, defaultBoard } from './createBoard';
+import { createBoard, defaultBoard, type InitialGrid } from './createBoard';
 import { swatchPanelParts } from './swatchPanelParts';
 
 /**
@@ -17,15 +17,21 @@ import { swatchPanelParts } from './swatchPanelParts';
 export function createWorkspaces(
   onSavingError?: (message: string) => void,
   /** Whether the device's primary pointer is coarse, which picks a new user's first workspace. */
-  coarse: () => boolean = coarsePointer
+  coarse: () => boolean = coarsePointer,
+  initialGrid?: () => InitialGrid | undefined
 ) {
   const choice = readChoice(coarse);
   const boards = Object.fromEntries(
     workspaceList.map((workspace) => [
       workspace.id,
       workspace.id === 'custom'
-        ? createBoard(onSavingError)
-        : createBoard(onSavingError, { key: workspaceKey(workspace.id), original: workspace.board, builtIn: true })
+        ? createBoard(onSavingError, { initialGrid })
+        : createBoard(onSavingError, {
+            key: workspaceKey(workspace.id),
+            original: workspace.board,
+            builtIn: true,
+            initialGrid
+          })
     ])
   ) as Record<WorkspaceId, ReturnType<typeof createBoard>>;
   const store = createTransactionalStore<{ active: WorkspaceId }>({ active: choice.active });

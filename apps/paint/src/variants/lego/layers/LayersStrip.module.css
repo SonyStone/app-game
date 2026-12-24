@@ -15,7 +15,7 @@
   min-height: 0;
   overflow: hidden;
   container-type: inline-size;
-  background: var(--lego-tile);
+  background: transparent;
   color: var(--lego-ink);
   user-select: none;
   -webkit-user-select: none;
@@ -30,11 +30,10 @@
 .header {
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   min-width: 0;
   max-width: 100%;
   padding: 4px;
-  border-bottom: 1px solid color-mix(in srgb, var(--lego-quiet) 22%, transparent);
 }
 
 .headerBtn {
@@ -44,11 +43,11 @@
   justify-content: center;
   gap: 3px;
   min-width: 0;
-  height: 28px;
+  height: var(--lego-pitch, 38px);
   padding: 0 4px;
   border: 0;
   border-radius: var(--lego-r-inner);
-  background: color-mix(in srgb, var(--lego-ink) 6%, var(--lego-tile));
+  background: var(--lego-well);
   color: var(--lego-ink);
   font-size: 11px;
   font-weight: 600;
@@ -56,7 +55,7 @@
   touch-action: manipulation;
 
   &:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--lego-ink) 12%, var(--lego-tile));
+    background: color-mix(in srgb, var(--lego-ink) 10%, var(--lego-well));
   }
 
   &:disabled {
@@ -73,8 +72,7 @@
   min-width: 0;
   max-width: 100%;
   padding: 4px;
-  border-bottom: 1px solid color-mix(in srgb, #e04444 26%, transparent);
-  background: color-mix(in srgb, #e04444 12%, var(--lego-tile));
+  background: color-mix(in srgb, #e04444 16%, transparent);
   color: var(--lego-ink);
 }
 
@@ -85,11 +83,11 @@
   justify-content: center;
   gap: 4px;
   min-width: 0;
-  height: 28px;
+  height: var(--lego-pitch, 38px);
   padding: 0 4px;
   border: 0;
   border-radius: var(--lego-r-inner);
-  background: var(--lego-tile);
+  background: var(--lego-well);
   color: var(--lego-ink);
   font-size: 11px;
   font-weight: 600;
@@ -97,12 +95,12 @@
   touch-action: manipulation;
 
   &:hover {
-    background: color-mix(in srgb, var(--lego-ink) 8%, var(--lego-tile));
+    background: var(--lego-hover);
   }
 
   &[aria-pressed='true'] {
-    background: var(--lego-ink);
-    color: #ffffff;
+    background: var(--lego-accent-soft);
+    color: var(--lego-accent-ink);
   }
 
   &[data-ruby][aria-pressed='true'] {
@@ -151,7 +149,7 @@
   max-width: 100%;
   padding: 4px;
   background: var(--lego-accent);
-  color: #ffffff;
+  color: var(--lego-accent-on);
   font-size: 10px;
   font-weight: 700;
 }
@@ -167,14 +165,14 @@
   padding: 0 5px;
   border: 0;
   border-radius: var(--lego-r-badge);
-  background: rgb(0 0 0 / 0.22);
-  color: #ffffff;
+  background: color-mix(in srgb, var(--lego-accent-on) 18%, transparent);
+  color: var(--lego-accent-on);
   font-size: 10px;
   font-weight: 600;
   cursor: pointer;
 
   &:hover:not(:disabled) {
-    background: rgb(0 0 0 / 0.36);
+    background: color-mix(in srgb, var(--lego-accent-on) 28%, transparent);
   }
 
   &:disabled {
@@ -193,9 +191,8 @@
   min-height: 26px;
   padding: 3px 6px;
   border: 0;
-  border-bottom: 1px solid color-mix(in srgb, var(--lego-quiet) 22%, transparent);
-  background: color-mix(in srgb, var(--lego-accent) 12%, var(--lego-tile));
-  color: var(--lego-accent);
+  background: var(--lego-accent-soft);
+  color: var(--lego-accent-ink);
   font-size: 11px;
   font-weight: 700;
   text-align: left;
@@ -204,7 +201,7 @@
 
   &[data-drop-hover] {
     background: var(--lego-accent);
-    color: #ffffff;
+    color: var(--lego-accent-on);
   }
 }
 
@@ -243,7 +240,7 @@
   max-width: 100%;
   padding: 3px;
   border-radius: var(--lego-r-tile);
-  background: color-mix(in srgb, var(--lego-ink) 4%, var(--lego-tile));
+  background: transparent;
   cursor: pointer;
   touch-action: pan-y;
   transition:
@@ -252,22 +249,20 @@
     box-shadow 120ms;
 
   &:hover {
-    background: color-mix(in srgb, var(--lego-ink) 8%, var(--lego-tile));
+    background: var(--lego-hover);
   }
 
   &[data-active] {
-    background: color-mix(in srgb, var(--lego-accent) 16%, var(--lego-tile));
-    box-shadow: inset 0 0 0 2px var(--lego-accent);
+    background: var(--lego-accent-soft);
+    color: var(--lego-accent-ink);
   }
 
   &[data-mask-active] {
-    background: color-mix(in srgb, #e04444 14%, var(--lego-tile));
-    box-shadow: inset 0 0 0 2px #e04444;
+    background: color-mix(in srgb, #e04444 18%, transparent);
   }
 
   &[data-selected] {
-    background: color-mix(in srgb, var(--lego-accent) 24%, var(--lego-tile));
-    box-shadow: inset 0 0 0 2px var(--lego-accent);
+    background: var(--lego-accent-soft);
   }
 
   &[data-pinch] {
@@ -285,24 +280,22 @@
   }
 
   &[data-open] {
-    box-shadow: inset 0 0 0 2px var(--lego-accent);
+    background: var(--lego-accent-soft);
   }
 
   &[data-armed] {
     z-index: 5;
     transform: scale(1.03);
-    box-shadow:
-      0 3px 10px rgb(0 0 0 / 0.16),
-      inset 0 0 0 2px var(--lego-accent);
+    background: var(--lego-accent-soft);
+    box-shadow: 0 3px 10px rgb(0 0 0 / 0.16);
   }
 
   &[data-dragging] {
     z-index: 6;
     transform: scale(1.04);
-    box-shadow:
-      0 6px 16px rgb(0 0 0 / 0.22),
-      inset 0 0 0 2px var(--lego-accent);
-    opacity: 0.94;
+    background: var(--lego-modal);
+    box-shadow: var(--lego-shadow);
+    opacity: 0.96;
     touch-action: none;
   }
 
@@ -315,8 +308,7 @@
   }
 
   &[data-drop='into'] {
-    background: color-mix(in srgb, var(--lego-accent) 24%, var(--lego-tile));
-    box-shadow: inset 0 0 0 2px var(--lego-accent);
+    background: var(--lego-accent-soft);
   }
 
   &[data-drop='clip'] {
@@ -364,9 +356,7 @@
   aspect-ratio: 1 / 1;
   border-radius: var(--lego-r-inner);
   overflow: hidden;
-  background: repeating-conic-gradient(color-mix(in srgb, var(--lego-quiet) 22%, var(--lego-tile)) 0 25%, #ffffff 0 50%)
-    0 / 8px 8px;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lego-quiet) 22%, transparent);
+  background: repeating-conic-gradient(var(--lego-checker-a) 0 25%, var(--lego-checker-b) 0 50%) 0 / 8px 8px;
 }
 
 .thumbImg {
@@ -393,7 +383,7 @@
   inset: 0;
   display: grid;
   place-items: center;
-  background: color-mix(in srgb, var(--lego-ink) 6%, var(--lego-tile));
+  background: var(--lego-well);
   color: var(--lego-ink);
 }
 
@@ -536,14 +526,13 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   width: 100%;
   min-width: 0;
-  min-height: 42px;
-  padding: 4px 6px;
+  min-height: var(--lego-hit-size, 42px);
+  padding: 4px 4px 4px 6px;
   border-radius: var(--lego-r-tile);
-  background: var(--lego-tile);
-  border-bottom: 1px solid color-mix(in srgb, var(--lego-quiet) 16%, transparent);
+  background: transparent;
   cursor: pointer;
   touch-action: pan-y;
   transition:
@@ -552,22 +541,27 @@
     box-shadow 120ms;
 
   &:hover {
-    background: color-mix(in srgb, var(--lego-ink) 5%, var(--lego-tile));
+    background: var(--lego-hover);
   }
 
   &[data-active] {
-    background: color-mix(in srgb, var(--lego-accent) 16%, var(--lego-tile));
-    box-shadow: inset 0 0 0 2px var(--lego-accent);
+    background: var(--lego-accent-soft);
+
+    .wideName {
+      color: var(--lego-accent-ink);
+    }
   }
 
   &[data-mask-active] {
-    background: color-mix(in srgb, #e04444 14%, var(--lego-tile));
-    box-shadow: inset 0 0 0 2px #e04444;
+    background: color-mix(in srgb, #e04444 18%, transparent);
   }
 
   &[data-selected] {
-    background: color-mix(in srgb, var(--lego-accent) 24%, var(--lego-tile));
-    box-shadow: inset 0 0 0 2px var(--lego-accent);
+    background: var(--lego-accent-soft);
+
+    .wideName {
+      color: var(--lego-accent-ink);
+    }
   }
 
   &[data-pinch] {
@@ -580,24 +574,22 @@
   }
 
   &[data-open] {
-    box-shadow: inset 0 0 0 2px var(--lego-accent);
+    background: var(--lego-accent-soft);
   }
 
   &[data-armed] {
     z-index: 5;
     transform: scale(1.03);
-    box-shadow:
-      0 3px 10px rgb(0 0 0 / 0.16),
-      inset 0 0 0 2px var(--lego-accent);
+    background: var(--lego-accent-soft);
+    box-shadow: 0 3px 10px rgb(0 0 0 / 0.16);
   }
 
   &[data-dragging] {
     z-index: 6;
     transform: scale(1.04);
-    box-shadow:
-      0 6px 16px rgb(0 0 0 / 0.22),
-      inset 0 0 0 2px var(--lego-accent);
-    opacity: 0.94;
+    background: var(--lego-modal);
+    box-shadow: var(--lego-shadow);
+    opacity: 0.96;
     touch-action: none;
   }
 
@@ -610,8 +602,7 @@
   }
 
   &[data-drop='into'] {
-    background: color-mix(in srgb, var(--lego-accent) 24%, var(--lego-tile));
-    box-shadow: inset 0 0 0 2px var(--lego-accent);
+    background: var(--lego-accent-soft);
   }
 
   &[data-drop='clip'] {
@@ -657,11 +648,10 @@
   width: 32px;
   height: 32px;
   padding: 0;
-  border: 1.5px solid color-mix(in srgb, var(--lego-quiet) 26%, transparent);
+  border: 1.5px solid transparent;
   border-radius: var(--lego-r-inner);
   overflow: hidden;
-  background: repeating-conic-gradient(color-mix(in srgb, var(--lego-quiet) 22%, var(--lego-tile)) 0 25%, #ffffff 0 50%)
-    0 / 8px 8px;
+  background: repeating-conic-gradient(var(--lego-checker-a) 0 25%, var(--lego-checker-b) 0 50%) 0 / 8px 8px;
   color: var(--lego-ink);
   cursor: pointer;
 
@@ -732,24 +722,32 @@
   flex: none;
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: var(--lego-pitch, 38px);
+  height: var(--lego-pitch, 38px);
   padding: 0;
   border: 0;
-  border-radius: var(--lego-r-badge);
+  border-radius: var(--lego-r-inner);
   background: transparent;
   color: var(--lego-quiet);
   cursor: pointer;
 
   &:hover {
-    background: color-mix(in srgb, var(--lego-ink) 8%, transparent);
+    background: var(--lego-hover);
     color: var(--lego-ink);
   }
 
   &[data-marked],
   &[data-open] {
-    background: var(--lego-accent);
-    color: #ffffff;
+    background: var(--lego-accent-soft);
+    color: var(--lego-accent-ink);
+  }
+}
+
+@container (max-width: 185px) {
+  .widePropsBtn,
+  .wideEyeBtn {
+    width: 32px;
+    height: 32px;
   }
 }
 
@@ -845,8 +843,8 @@
   gap: 6px;
   padding: 6px 8px;
   border-radius: var(--lego-r-inner);
-  background: var(--lego-chrome);
-  color: #ffffff;
+  background: var(--lego-modal);
+  color: var(--lego-ink);
   font-size: 11px;
   font-weight: 600;
   box-shadow: var(--lego-shadow);
@@ -856,14 +854,14 @@
     border: 0;
     border-radius: var(--lego-r-badge);
     background: var(--lego-accent);
-    color: #ffffff;
+    color: var(--lego-accent-on);
     font-size: 10px;
     font-weight: 700;
     cursor: pointer;
   }
 }
 
-/* Native LEGO Paint Layer Properties & Paper popover: dark .popup plate + light --lego-tile tiles */
+/* Native LEGO Paint Layer Properties popover: floating modal plate with Quiet UI control tiles */
 .popover {
   position: fixed;
   inset: auto;
@@ -876,8 +874,8 @@
   padding: 8px;
   border: 0;
   border-radius: var(--lego-r-plate);
-  background: rgb(36 38 44);
-  color: var(--lego-plate-ink);
+  background: var(--lego-modal);
+  color: var(--lego-ink);
   box-shadow: var(--lego-shadow);
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -914,30 +912,30 @@
   border: 0;
   border-radius: var(--lego-r-popup-tile);
   background: var(--lego-plate-raise);
-  color: var(--lego-plate-ink);
+  color: var(--lego-ink);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
 
   &:hover {
-    background: rgb(255 255 255 / 0.16);
+    background: var(--lego-pressed);
   }
 
   &[aria-pressed='true'] {
     background: var(--lego-accent);
-    color: #ffffff;
+    color: var(--lego-accent-on);
   }
 }
 
 .popTitle {
   flex: 1;
   margin: 0;
-  color: var(--lego-plate-ink);
+  color: var(--lego-ink);
   font-size: 13px;
   font-weight: 700;
 }
 
-/* 1. Light header card: 1x1 thumb + 5x1 inline rename */
+/* 1. Header card: 1x1 thumb + 5x1 inline rename */
 .nameCard {
   display: flex;
   align-items: center;
@@ -957,9 +955,7 @@
   height: 30px;
   border-radius: var(--lego-r-inner);
   overflow: hidden;
-  background: repeating-conic-gradient(color-mix(in srgb, var(--lego-quiet) 22%, var(--lego-tile)) 0 25%, #ffffff 0 50%)
-    0 / 8px 8px;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lego-quiet) 22%, transparent);
+  background: repeating-conic-gradient(var(--lego-checker-a) 0 25%, var(--lego-checker-b) 0 50%) 0 / 8px 8px;
 
   img {
     display: block;
@@ -988,7 +984,7 @@
   cursor: pointer;
 
   &:hover {
-    background: color-mix(in srgb, var(--lego-ink) 6%, transparent);
+    background: var(--lego-hover);
   }
 
   svg {
@@ -1011,21 +1007,21 @@
   padding: 0 6px;
   border: 1.5px solid var(--lego-accent);
   border-radius: var(--lego-r-inner);
-  background: #ffffff;
+  background: var(--lego-well);
   color: var(--lego-ink);
   font: inherit;
   font-weight: 600;
   outline: none;
 }
 
-/* 2. Blend mode light tile */
+/* 2. Blend mode row tile */
 .tileRowBtn {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   width: 100%;
-  min-height: 34px;
+  min-height: var(--lego-pitch, 38px);
   padding: 0 10px;
   border: 0;
   border-radius: var(--lego-r-popup-tile);
@@ -1056,7 +1052,7 @@
 .legoSlider {
   position: relative;
   width: 100%;
-  height: 34px;
+  height: var(--lego-pitch, 38px);
   border-radius: var(--lego-r-popup-tile);
   overflow: hidden;
   background: var(--lego-track);
@@ -1071,20 +1067,19 @@
   bottom: 0;
   left: 0;
   width: var(--fraction);
-  background: var(--lego-accent);
+  background: var(--lego-slider-fill);
   pointer-events: none;
 }
 
 .legoSliderThumb {
   position: absolute;
-  top: 3px;
-  bottom: 3px;
-  left: clamp(3px, calc(var(--fraction) - 3px), calc(100% - 9px));
-  width: 6px;
-  border-radius: min(3px, var(--lego-r-inner));
+  top: 4px;
+  bottom: 4px;
+  left: clamp(3px, calc(var(--fraction) - 2px), calc(100% - 7px));
+  width: 4px;
+  border-radius: min(2px, var(--lego-r-inner));
   corner-shape: round;
-  background: #ffffff;
-  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.3);
+  background: var(--lego-accent);
   pointer-events: none;
 }
 
@@ -1104,12 +1099,13 @@
   > span {
     padding: 1px 5px;
     border-radius: var(--lego-r-badge);
-    background: rgb(255 255 255 / 0.78);
+    background: transparent;
   }
 }
 
 .legoSliderChip {
   font-variant-numeric: tabular-nums;
+  background: var(--lego-chip-bg) !important;
 }
 
 .legoSliderVertical {
@@ -1129,11 +1125,11 @@
 
   .legoSliderThumb {
     top: auto;
-    right: 3px;
-    left: 3px;
-    bottom: clamp(3px, calc(var(--fraction) - 3px), calc(100% - 9px));
+    right: 4px;
+    left: 4px;
+    bottom: clamp(3px, calc(var(--fraction) - 2px), calc(100% - 7px));
     width: auto;
-    height: 6px;
+    height: 4px;
   }
 
   .legoSliderLabel {
@@ -1145,14 +1141,14 @@
   }
 }
 
-/* 4. Fused light toggle segments (square inner seams, rounded outer corners) */
+/* 4. Fused toggle segments (square inner seams, rounded outer corners) */
 .fusedRow {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 1px;
   border-radius: var(--lego-r-popup-tile);
   overflow: hidden;
-  background: color-mix(in srgb, var(--lego-quiet) 25%, transparent);
+  background: var(--lego-divider);
 }
 
 .fusedRowTwo {
@@ -1161,7 +1157,7 @@
   gap: 1px;
   border-radius: var(--lego-r-popup-tile);
   overflow: hidden;
-  background: color-mix(in srgb, var(--lego-quiet) 25%, transparent);
+  background: var(--lego-divider);
 }
 
 .fusedBtn {
@@ -1169,7 +1165,7 @@
   align-items: center;
   justify-content: center;
   gap: 4px;
-  min-height: 34px;
+  min-height: var(--lego-pitch, 38px);
   padding: 0 6px;
   border: 0;
   border-radius: 0;
@@ -1184,13 +1180,12 @@
   }
 
   &[aria-pressed='true'] {
-    background: var(--lego-preset-active);
-    color: var(--lego-accent);
-    box-shadow: inset 0 0 0 2px var(--lego-accent);
+    background: var(--lego-accent-soft);
+    color: var(--lego-accent-ink);
   }
 }
 
-/* 5. Icon action tiles + separated Delete with red ink on light tile */
+/* 5. Icon action tiles + separated Delete */
 .actionsRow {
   display: flex;
   align-items: stretch;
@@ -1230,7 +1225,7 @@
   }
 
   &[data-danger] {
-    color: #c93636;
+    color: var(--lego-danger);
   }
 
   &:disabled {
@@ -1239,7 +1234,7 @@
   }
 }
 
-/* 6. Bottom navigation rows in native LEGO SettingsRows style on the dark plate */
+/* 6. Bottom navigation rows in native LEGO SettingsRows style on the modal plate */
 .navList {
   display: grid;
   gap: 2px;
@@ -1258,14 +1253,14 @@
   border: 0;
   border-radius: var(--lego-r-popup-tile);
   background: transparent;
-  color: var(--lego-plate-ink);
+  color: var(--lego-ink);
   font-size: 12px;
   font-weight: 500;
   text-align: left;
   cursor: pointer;
 
   &:hover {
-    background: rgb(255 255 255 / 0.08);
+    background: var(--lego-hover);
   }
 }
 
@@ -1276,7 +1271,7 @@
   width: 22px;
   height: 22px;
   border-radius: var(--lego-r-badge);
-  background: var(--lego-tile);
+  background: var(--lego-well);
   color: var(--lego-ink);
 }
 
@@ -1289,30 +1284,30 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  color: var(--lego-plate-quiet);
+  color: var(--lego-quiet);
   font-size: 11px;
 }
 
 .navChevron {
-  color: var(--lego-plate-quiet);
+  color: var(--lego-quiet);
   font-size: 13px;
 }
 
 .popMuted {
-  color: var(--lego-plate-quiet);
+  color: var(--lego-quiet);
   font-weight: 500;
 }
 
 .sectionLabel {
   margin: 6px 6px 2px;
-  color: var(--lego-plate-quiet);
+  color: var(--lego-quiet);
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 
-/* Subpages: Light toggle tiles */
+/* Subpages: Toggle tiles */
 .lightToggleGrid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1338,13 +1333,12 @@
   }
 
   &[aria-pressed='true'] {
-    background: var(--lego-preset-active);
-    color: var(--lego-accent);
-    box-shadow: inset 0 0 0 2px var(--lego-accent);
+    background: var(--lego-accent-soft);
+    color: var(--lego-accent-ink);
   }
 
   &[data-danger] {
-    color: #c93636;
+    color: var(--lego-danger);
   }
 }
 
@@ -1388,22 +1382,22 @@
   border: 0;
   border-radius: var(--lego-r-popup-tile);
   background: transparent;
-  color: var(--lego-plate-ink);
+  color: var(--lego-ink);
   font-size: 12px;
   text-align: left;
   cursor: pointer;
 
   &:hover {
-    background: rgb(255 255 255 / 0.08);
+    background: var(--lego-hover);
   }
 
   &[aria-selected='true'] {
     background: var(--lego-accent);
-    color: #ffffff;
+    color: var(--lego-accent-on);
     font-weight: 700;
 
     .popMuted {
-      color: rgb(255 255 255 / 0.82);
+      color: color-mix(in srgb, var(--lego-accent-on) 78%, transparent);
     }
   }
 }
@@ -1417,9 +1411,13 @@
   height: 100%;
   padding: 4px;
   border: 0;
-  background: var(--lego-tile);
+  background: transparent;
   color: var(--lego-ink);
   cursor: pointer;
+
+  &:hover {
+    background: var(--lego-hover);
+  }
 
   &[data-mask] {
     box-shadow: inset 0 0 0 2px #e04444;
@@ -1432,8 +1430,7 @@
   height: 100%;
   border-radius: var(--lego-r-inner);
   overflow: hidden;
-  background: repeating-conic-gradient(color-mix(in srgb, var(--lego-quiet) 22%, var(--lego-tile)) 0 25%, #ffffff 0 50%)
-    0 / 8px 8px;
+  background: repeating-conic-gradient(var(--lego-checker-a) 0 25%, var(--lego-checker-b) 0 50%) 0 / 8px 8px;
 
   img {
     display: block;
@@ -1491,14 +1488,18 @@
   height: 100%;
   padding: 0 6px;
   border: 0;
-  background: var(--lego-tile);
+  background: transparent;
   color: var(--lego-ink);
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
 
+  &:hover:not([data-open]) {
+    background: var(--lego-hover);
+  }
+
   &[data-open] {
-    background: var(--lego-preset-active);
-    box-shadow: inset 0 0 0 2px var(--lego-accent);
+    background: var(--lego-accent-soft);
+    color: var(--lego-accent-ink);
   }
 }

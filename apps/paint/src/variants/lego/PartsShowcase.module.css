@@ -8,13 +8,15 @@
   inset: 0;
   overflow: auto;
   padding: 24px;
+  background: var(--lego-dialog-ground);
+  color: var(--lego-ink);
 
   header {
     position: sticky;
     top: -24px;
     z-index: 1;
     padding: 12px;
-    background: #faf8f4f5;
+    background: var(--lego-modal);
   }
 
   header label {
@@ -42,7 +44,7 @@
   figcaption {
     max-width: 180px;
     margin-bottom: 8px;
-    color: #555;
+    color: var(--lego-quiet);
     font-size: 11px;
   }
 }
@@ -52,6 +54,6 @@
   padding: 0;
   overflow: hidden;
   border-radius: var(--lego-r-tile);
-  background: var(--lego-tile);
-  box-shadow: 0 1px 3px #0003;
+  background: var(--lego-plate);
+  box-shadow: none;
 }

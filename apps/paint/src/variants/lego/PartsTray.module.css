@@ -1,7 +1,8 @@
 /*
- * The unified Options & Parts modal dialog over the whole viewport: one plate lying on paper, holding the sidebar
- * (title with Done, search, then the Settings and Parts groups) beside the chosen section (`SettingsSplit`). While a part or kit is carried off onto the 1:1 board
- * (`data-away`), the dialog fades and slides out on the GPU without blocking pointer events.
+ * The unified Options & Parts modal dialog over the whole viewport: one plate lying on a quiet dialog ground, holding
+ * the sidebar (title with Done, search, then the Settings and Parts groups) beside the chosen section
+ * (`SettingsSplit`). While a part or kit is carried off onto the 1:1 board (`data-away`), the dialog fades and slides
+ * out on the GPU without blocking pointer events.
  */
 .dialog {
   position: fixed;
@@ -13,7 +14,9 @@
   margin: 0;
   padding: 0;
   border: 0;
-  background: #faf8f5;
+  background: var(--lego-dialog-ground);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
   color: var(--lego-ink);
   transition:
     opacity 160ms ease-out,
@@ -55,15 +58,15 @@
   min-width: 0;
   min-height: var(--lego-hit-size);
   padding: 0 12px;
-  border: 1px solid rgb(255 255 255 / 0.12);
+  border: 0;
   border-radius: var(--lego-r-tile);
-  background: rgb(255 255 255 / 0.08);
-  color: rgb(255 255 255 / 0.62);
+  background: var(--lego-well);
+  color: var(--lego-quiet);
 
   &:focus-within {
-    border-color: var(--lego-accent);
-    background: rgb(255 255 255 / 0.12);
-    color: #ffffff;
+    outline: 2px solid var(--lego-accent);
+    outline-offset: -2px;
+    color: var(--lego-ink);
   }
 }
 
@@ -72,13 +75,13 @@
   min-width: 0;
   border: 0;
   background: none;
-  color: #ffffff;
+  color: var(--lego-ink);
   font: inherit;
   font-size: 13px;
   outline: none;
 
   &::placeholder {
-    color: rgb(255 255 255 / 0.48);
+    color: var(--lego-quiet);
   }
 
   &::-webkit-search-cancel-button {
@@ -96,12 +99,12 @@
   border: 0;
   border-radius: 999px;
   corner-shape: round;
-  background: rgb(255 255 255 / 0.14);
-  color: #ffffff;
+  background: var(--lego-chip-bg);
+  color: var(--lego-ink);
   cursor: pointer;
 
   &:hover {
-    background: rgb(255 255 255 / 0.24);
+    background: var(--lego-chip-hover);
   }
 }
 
@@ -113,13 +116,13 @@
   border: 0;
   border-radius: var(--lego-r-tile);
   background: var(--lego-accent);
-  color: #ffffff;
+  color: var(--lego-accent-on);
   font-weight: 600;
   cursor: pointer;
   touch-action: manipulation;
 }
 
-/* The one plate under the sidebar and the chosen section. */
+/* The one modal sheet under the sidebar and the chosen section. */
 .sheet {
   --settings-split-list: minmax(200px, 30%);
   --settings-split-line: var(--lego-divider);
@@ -129,8 +132,9 @@
   min-height: 0;
   overflow: hidden;
   border-radius: var(--lego-r-plate);
-  background: var(--lego-plate);
-  color: #ffffff;
+  background: var(--lego-modal);
+  box-shadow: var(--lego-shadow);
+  color: var(--lego-ink);
 }
 
 @container lego-parts (width < 560px) {
@@ -173,14 +177,15 @@
 }
 
 .list {
-  --settings-list-ink: #ffffff;
-  --settings-list-quiet: rgb(255 255 255 / 0.62);
-  --settings-list-icon: var(--lego-tile);
+  --settings-list-ink: var(--lego-ink);
+  --settings-list-quiet: var(--lego-quiet);
+  --settings-list-icon: var(--lego-well);
   --settings-list-icon-ink: var(--lego-ink);
-  --settings-list-hover: rgb(255 255 255 / 0.07);
-  --settings-list-pressed: rgb(255 255 255 / 0.14);
+  --settings-list-hover: var(--lego-hover);
+  --settings-list-pressed: var(--lego-pressed);
   --settings-list-selected: var(--lego-accent);
-  --settings-list-selected-ink: #ffffff;
+  --settings-list-selected-ink: var(--lego-accent-on);
+  --settings-list-selected-quiet: color-mix(in srgb, var(--lego-accent-on) 78%, transparent);
   --settings-list-focus: var(--lego-accent);
   --settings-list-inset: 8px;
 
@@ -200,7 +205,7 @@
   padding: 14px 16px 24px;
   overflow: auto;
   overscroll-behavior: contain;
-  color: #ffffff;
+  color: var(--lego-ink);
   touch-action: pan-y;
 }
 
@@ -216,11 +221,114 @@
   }
 }
 
-/* Interface settings: grid size slider, live sample, Edit layout and Reset board. */
+/* Interface settings: appearance theme controls, grid size slider, live sample, Edit layout and Reset board. */
 .interface {
   display: grid;
   grid-template-columns: minmax(0, 600px);
-  gap: 12px;
+  gap: 16px;
+}
+
+.controlGroup {
+  display: grid;
+  gap: 8px;
+}
+
+.segmented {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 3px;
+  padding: 3px;
+  border-radius: var(--lego-r-tile);
+  background: var(--lego-well);
+}
+
+.segmentButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: calc(var(--lego-hit-size) - 6px);
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--lego-r-inner);
+  background: transparent;
+  color: var(--lego-quiet);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+
+  &:hover {
+    background: var(--lego-hover);
+    color: var(--lego-ink);
+  }
+
+  &[data-active] {
+    background: var(--lego-accent-soft);
+    color: var(--lego-accent-ink);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--lego-accent);
+    outline-offset: -2px;
+  }
+}
+
+.presetDot {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  corner-shape: round;
+  box-shadow: inset 0 0 0 1px rgb(128 128 128 / 0.35);
+}
+
+.accentRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.accentChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: calc(var(--lego-hit-size) - 6px);
+  padding: 0 12px 0 9px;
+  border: 0;
+  border-radius: var(--lego-r-tile);
+  background: var(--lego-well);
+  color: var(--lego-quiet);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+
+  &:hover {
+    background: var(--lego-tile);
+    color: var(--lego-ink);
+  }
+
+  &[data-active] {
+    background: var(--lego-accent-soft);
+    color: var(--lego-accent-ink);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--lego-accent);
+    outline-offset: -2px;
+  }
+}
+
+.accentDot {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  corner-shape: round;
 }
 
 .setting {
@@ -241,12 +349,51 @@
   padding: 6px;
   border-radius: var(--lego-r-plate);
   background: var(--lego-plate);
-  box-shadow: var(--lego-shadow);
+  box-shadow: none;
 }
 
 .sampleParts {
   position: relative;
   color: var(--lego-ink);
+}
+
+.pointerToggle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--lego-hit-size);
+  padding: 0 12px;
+  background: var(--lego-tile);
+  color: var(--lego-ink);
+  border-radius: var(--lego-r-tile);
+  cursor: pointer;
+
+  input {
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    accent-color: var(--lego-accent);
+  }
+}
+
+.pointerLegend {
+  margin-left: auto;
+  color: var(--lego-quiet);
+  font-size: 12px;
+}
+
+.workerToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--lego-ink);
+  font-size: 13px;
+  cursor: pointer;
+
+  input {
+    accent-color: var(--lego-accent);
+  }
 }
 
 .interfaceActions {
@@ -283,21 +430,21 @@
   }
 }
 
-/* The editor's `button { color: inherit }` outranks `.actionTile` alone and would leave its label white on its tile. */
+/* The editor's `button { color: inherit }` outranks `.actionTile` alone and would lose its tile ink. */
 .interfaceActions > .actionTile {
   color: var(--lego-ink);
 }
 
 .actionSecondary {
-  background: rgb(255 255 255 / 0.12);
-  color: #ffffff;
+  background: var(--lego-well);
+  color: var(--lego-ink);
 
   &:hover {
-    background: rgb(255 255 255 / 0.18);
+    background: var(--lego-tile);
   }
 }
 
-/* Workspaces: a card per workspace, its board in miniature over its name, the active one ringed in the accent. */
+/* Workspaces: a card per workspace, its board in miniature over its name, the active one tinted in the accent. */
 .workspaces {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
@@ -309,22 +456,24 @@
   gap: 6px;
   justify-items: start;
   padding: 8px 8px 10px;
-  border: 2px solid transparent;
+  border: 0;
   border-radius: var(--lego-r-plate);
-  background: rgb(255 255 255 / 0.06);
-  color: #ffffff;
+  background: var(--lego-well);
+  color: var(--lego-ink);
   font: inherit;
   text-align: start;
   cursor: pointer;
   touch-action: manipulation;
 
   &:hover {
-    background: rgb(255 255 255 / 0.1);
+    background: var(--lego-tile);
   }
 
   &[data-active] {
-    border-color: var(--lego-accent);
-    background: rgb(61 126 255 / 0.16);
+    background: var(--lego-accent-soft);
+    color: var(--lego-accent-ink);
+    outline: 2px solid var(--lego-accent);
+    outline-offset: -2px;
   }
 
   &:focus-visible {
@@ -348,7 +497,7 @@
 }
 
 .workspaceMeta {
-  color: rgb(255 255 255 / 0.62);
+  color: var(--lego-quiet);
   font-size: 11px;
   font-weight: 600;
 }
@@ -374,7 +523,7 @@
 
 .groupHeading {
   margin: 0;
-  color: rgb(255 255 255 / 0.62);
+  color: var(--lego-quiet);
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.02em;
@@ -382,7 +531,7 @@
 
 .empty {
   margin: 0;
-  color: rgb(255 255 255 / 0.58);
+  color: var(--lego-quiet);
   font-size: 13px;
 }
 

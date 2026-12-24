@@ -131,7 +131,25 @@ export const actionParts = [
           onDeleteGroup: f.command((group: string) =>
             s.operators.dispatch('brush.deleteGroup', { group }, { source: 'part' })
           ),
-          onChoose: f.command((id: string) => s.operators.dispatch('brush.usePreset', { id }, { source: 'part' }))
+          onChoose: f.command((id: string) => s.operators.dispatch('brush.usePreset', { id }, { source: 'part' })),
+          pinToBoard: s.workspace.placePart
+            ? {
+                isPinned: (id: string) => s.workspace.onBoard?.(`preset:${id}`) ?? false,
+                pin: f.command((id: string, anchor: Element) => {
+                  const kind = `preset:${id}`;
+                  if (s.workspace.onBoard?.(kind)) {
+                    const name = s.presets.listed().find((preset) => preset.id === id)?.name ?? 'Brush';
+                    const existing = document.querySelector<HTMLElement>(`[data-part-kind="${CSS.escape(kind)}"] button`);
+                    existing?.focus({ preventScroll: true });
+                    f.onPopup(anchor, { kind: 'note', text: `${name} is already on the board.` });
+                    return;
+                  }
+
+                  s.workspace.placePart?.(kind);
+                  f.onDone();
+                })
+              }
+            : undefined
         };
       },
       View: (props) => {
@@ -333,6 +351,7 @@ export function ActionPart(props: {
   return (
     <button
       type="button"
+      data-pen-button
       class={styles.action}
       data-active={props.active ? '' : undefined}
       disabled={props.disabled}
@@ -452,6 +471,7 @@ function ReadoutPart(props: {
   return (
     <button
       type="button"
+      data-pen-button
       class={styles.action}
       disabled={props.disabled}
       title={`Reset ${props.label.toLowerCase()}`}
@@ -495,7 +515,7 @@ function tool(
   );
 }
 
-const fillNote = 'Fill paints inside a selection: circle an area with the lasso, then tap Fill and tap inside it.';
+const fillNote = 'Fill paints inside a selection. Select an area, then choose Fill and tap inside it.';
 
 /** Compact toggle with a mode label; the larger look also chooses the symmetry axes. */
 function SymmetryPart(props: {

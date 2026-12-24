@@ -9,7 +9,7 @@ import { PaintDebugHost } from '../../../features/debug';
 import type { EngineCommand, EngineHandlers } from '../../../features/engine';
 import { settingsKeys, settingsStorageName } from '../../../shared/settings/settingsStore';
 import type { Board } from '../board';
-import { joinDelay, reorderDelay } from '../boardView/boardInteraction';
+
 import { createBoardInteraction, type BoardInteractionOptions } from '../boardView/createBoardInteraction';
 import { LegoStudio } from '../LegoStudio';
 import type { LegoDebugApi, LegoUiAction, LegoUiState } from './legoDebug';
@@ -156,7 +156,7 @@ function normalizeBoardGeometry(state: LegoUiState) {
   return state.panels
     .map((panel) => ({
       floating: panel.floating,
-      dock: panel.dock ?? null,
+      pinned:panel.pinned,
       visible: panel.visible,
       parts: state.parts
         .filter((part) => part.panelId === panel.id)
@@ -288,7 +288,7 @@ describe('getUiState snapshot after real interactions', () => {
     expect(['worker', 'main']).toContain(state.executionMode);
 
     const dockedTools = state.panels.find((panel) => panel.id === 'ps-tools');
-    expect(dockedTools).toMatchObject({ dock: 'left', pinned: true, visible: true, floating: false });
+    expect(dockedTools).toMatchObject({ pinned: true, visible: true, floating: false });
 
     const sizePart = state.parts.find((part) => part.id === 'ps-size');
     expect(sizePart).toMatchObject({
@@ -299,7 +299,7 @@ describe('getUiState snapshot after real interactions', () => {
       visible: true,
       selected: false
     });
-    expect(sizePart?.rect?.width).toBe(3 * 36 - 4 + 2);
+    expect(sizePart?.rect?.width).toBe(3 * 36 - 4);
     expect(sizePart?.rect?.height).toBe(32);
   });
 
@@ -359,13 +359,12 @@ describe('getUiState snapshot after real interactions', () => {
     }
     expect(await invoke('board', 'openPanel')).toMatchObject({ ok: true, state: { selection: { openPanelOwner: null } } });
 
-    const outer = document.querySelector<HTMLElement>('[data-part="outer"]')!;
     const rect = api.getUiState().parts.find(({ id }) => id === 'outer')!.rect!;
-    sendPointer(outer, 'pointerdown', rect.left + 5, rect.top + 5);
-    sendPointer(window, 'pointermove', rect.left + 300, rect.top + 300);
+    sendPointer(editSurface(), 'pointerdown', rect.left + 5, rect.top + 5);
+    sendPointer(editSurface(), 'pointermove', rect.left + 300, rect.top + 300);
     expect(await invoke('board', 'openPanel', 'outer')).toMatchObject(refused);
     expect(api.getUiState().selection.openPanelOwner).toBeNull();
-    sendPointer(window, 'pointercancel', rect.left + 300, rect.top + 300);
+    sendPointer(editSurface(), 'pointercancel', rect.left + 300, rect.top + 300);
   });
 
   it('tracks real user interactions: swatch folder visibility, file menu, catalog, edit mode, selection, and focus', () => {
@@ -764,9 +763,8 @@ describe('Regression tests for findings 1–6 (user-reachability invariants)', (
 
     // Finding 2 & 3b: start a real pointer drag on `p-undo` (pointer 1) and keep it carried.
     const undoRect = api.getUiState().parts.find((part) => part.id === 'p-undo')!.rect!;
-    const undoEl = document.querySelector<HTMLElement>('[data-part="p-undo"]')!;
-    sendPointer(undoEl, 'pointerdown', undoRect.left + 10, undoRect.top + 10, 1);
-    sendPointer(window, 'pointermove', undoRect.left + 300, undoRect.top + 300, 1);
+    sendPointer(editSurface(), 'pointerdown', undoRect.left + 10, undoRect.top + 10, 1);
+    sendPointer(editSurface(), 'pointermove', undoRect.left + 300, undoRect.top + 300, 1);
 
     // Every board-mutating / selection / resize action must return `busy` while pointer 1 owns the board.
     const busyActions: LegoUiAction[] = [
@@ -785,7 +783,7 @@ describe('Regression tests for findings 1–6 (user-reachability invariants)', (
     }
 
     // Releasing the real drag commits `p-undo` cleanly; `p-redo` is still intact.
-    sendPointer(window, 'pointerup', undoRect.left + 300, undoRect.top + 300, 1);
+    sendPointer(editSurface(), 'pointerup', undoRect.left + 300, undoRect.top + 300, 1);
     expect(api.getUiState().parts.some((part) => part.id === 'p-redo')).toBe(true);
     expect(api.getUiState().parts.find((part) => part.id === 'p-size')?.cell.columns).toBe(1);
   });
@@ -931,7 +929,7 @@ describe('Regression tests for findings 1–6 (user-reachability invariants)', (
 });
 
 describe('Full user-gesture equivalence for move, resize, spawn, and overlays (Finding 9)', () => {
-  it('matches real pointer gestures for move (with dwell), resize, spawn onto panel, and overlays on identical fixtures', async () => {
+  it('matches real pointer gestures for move, resize, spawn onto panel, and overlays on identical fixtures', async () => {
     const fixture: Board = {
       panels: [
         {
@@ -954,7 +952,7 @@ describe('Full user-gesture equivalence for move, resize, spawn, and overlays (F
       ]
     };
 
-    // --- Run 1: Real user pointer gestures (with real dwell timers) ---
+    // --- Run 1: Real user pointer gestures ---
     vi.useFakeTimers();
     storeCustomBoard(fixture);
     const userMount = mountStudio();
@@ -968,7 +966,7 @@ describe('Full user-gesture equivalence for move, resize, spawn, and overlays (F
       .click();
     flush();
 
-    // 1. Move `u-undo` from `p1` (1,0) onto `p2` (0,0) via pointerdown + pointermove + join dwell + pointerup.
+    // 1. Move `u-undo` from `p1` (1,0) onto `p2` (0,0) via pointerdown + pointermove + pointerup.
     const undoRect = userApi.getUiState().parts.find((part) => part.id === 'u-undo')!.rect!;
     const p2Origin = userApi.getUiState().panels.find((panel) => panel.id === 'p2')!.origin!;
     const undoEl = document.querySelector<HTMLElement>('[data-part="u-undo"]')!;
@@ -977,23 +975,25 @@ describe('Full user-gesture equivalence for move, resize, spawn, and overlays (F
     );
     const grabX = 16;
     const grabY = 16;
-    sendPointer(undoEl, 'pointerdown', undoRect.left + grabX, undoRect.top + grabY, 1);
-    sendPointer(window, 'pointermove', p2Origin.x + grabX, p2Origin.y + grabY, 1);
-    vi.advanceTimersByTime(joinDelay + reorderDelay + 50);
+    sendPointer(editSurface(), 'pointerdown', undoRect.left + grabX, undoRect.top + grabY, 1);
+    sendPointer(editSurface(), 'pointermove', p2Origin.x + grabX, p2Origin.y + grabY, 1);
+
     flush();
-    sendPointer(window, 'pointerup', p2Origin.x + grabX, p2Origin.y + grabY, 1);
+    sendPointer(editSurface(), 'pointerup', p2Origin.x + grabX, p2Origin.y + grabY, 1);
     const userAfterMove = normalizeBoardGeometry(userApi.getUiState());
 
     // 2. Select `u-size` via tap and resize it from 1x1 to 4x1 via its corner resize handle.
     const sizeRect = userApi.getUiState().parts.find((part) => part.id === 'u-size')!.rect!;
-    const sizeEl = document.querySelector<HTMLElement>('[data-part="u-size"]')!;
-    sendPointer(sizeEl, 'pointerdown', sizeRect.left + 10, sizeRect.top + 10, 1);
-    sendPointer(window, 'pointerup', sizeRect.left + 10, sizeRect.top + 10, 1);
+    sendPointer(editSurface(), 'pointerdown', sizeRect.left + 10, sizeRect.top + 10, 1);
+    sendPointer(editSurface(), 'pointerup', sizeRect.left + 10, sizeRect.top + 10, 1);
     const resizeHandle = document.querySelector<HTMLElement>('[aria-label="Resize"]')!;
     const pitch = userApi.getUiState().board.pitch;
-    sendPointer(resizeHandle, 'pointerdown', 100, 100, 1);
-    sendPointer(window, 'pointermove', 100 + 3 * pitch, 100, 1);
-    sendPointer(window, 'pointerup', 100 + 3 * pitch, 100, 1);
+    const x=sizeRect.left+sizeRect.width;
+    const y=sizeRect.top+sizeRect.height;
+    expect(resizeHandle).toBeTruthy();
+    sendPointer(editSurface(), 'pointerdown', x,y, 1);
+    sendPointer(editSurface(), 'pointermove', x+3*pitch,y, 1);
+    sendPointer(editSurface(), 'pointerup', x+3*pitch,y, 1);
     const userAfterResize = normalizeBoardGeometry(userApi.getUiState());
 
     // 3. Open Parts catalog and drag an `Eraser` (`action:eraser`) tile onto `p2` cell (2, 0).
@@ -1007,10 +1007,10 @@ describe('Full user-gesture equivalence for move, resize, spawn, and overlays (F
     vi.spyOn(eraserTile, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 10, 3 * pitch - 4, 32));
     const p2OriginAfterResize = userApi.getUiState().panels.find((panel) => panel.id === 'p2')!.origin!;
     sendPointer(eraserTile, 'pointerdown', 10 + grabX, 10 + grabY, 1);
-    sendPointer(window, 'pointermove', p2OriginAfterResize.x + 2 * pitch + grabX, p2OriginAfterResize.y + grabY, 1);
-    vi.advanceTimersByTime(joinDelay + reorderDelay + 50);
+    sendPointer(editSurface(), 'pointermove', p2OriginAfterResize.x + 2 * pitch + grabX, p2OriginAfterResize.y + grabY, 1);
+
     flush();
-    sendPointer(window, 'pointerup', p2OriginAfterResize.x + 2 * pitch + grabX, p2OriginAfterResize.y + grabY, 1);
+    sendPointer(editSurface(), 'pointerup', p2OriginAfterResize.x + 2 * pitch + grabX, p2OriginAfterResize.y + grabY, 1);
     const userAfterSpawn = normalizeBoardGeometry(userApi.getUiState());
 
     userMount.dispose();
@@ -1159,3 +1159,5 @@ describe('untracked reads and STRICT_READ_UNTRACKED safety', () => {
     expect(warnings).toEqual([]);
   });
 });
+
+function editSurface(){return document.querySelector<HTMLElement>('[data-edit-surface]')!;}

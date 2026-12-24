@@ -85,9 +85,7 @@ test('LEGO board exposes live and edit-mode ARIA structure', async ({ paint }) =
 
   const board = page.getByRole('region', { name: 'Tool board' });
   await expect(board).toBeVisible();
-  await expect(board.getByRole('group', { name: 'Left docked panel' })).toHaveCount(1);
-  await expect(board.getByRole('group', { name: 'Right docked panel' })).toHaveCount(1);
-  await expect(board.getByRole('group', { name: 'Tool panel' })).toHaveCount(2);
+  await expect(board.getByRole('group', { name: 'Tool panel' })).toHaveCount(4);
 
   const toolPanel = board
     .getByRole('group', { name: 'Tool panel' })
@@ -111,17 +109,26 @@ test('LEGO board exposes live and edit-mode ARIA structure', async ({ paint }) =
 
   const editBar = page.getByRole('toolbar', { name: 'Edit layout' });
   await expect(editBar).toBeVisible();
+  await expect(editBar).toMatchAriaSnapshot(`
+    - toolbar "Edit layout":
+      - button "Parts"
+      - button "Duplicate" [disabled]
+      - button "Keep as kit" [disabled]
+      - button "Put away" [disabled]
+      - button "Done"
+  `);
+
+  const editSurface = board.getByRole('group', { name: 'Edit board tiles' });
+  await editSurface.focus();
+  await page.keyboard.press('Enter');
+  await expect(board.locator('[data-part][aria-pressed="true"]')).toHaveCount(1);
 
   const editToolPanel = board
     .getByRole('group', { name: 'Tool panel' })
     .filter({ has: page.getByRole('button', { name: 'Size' }) });
+  const sizeBox = (await editToolPanel.getByRole('button', { name: 'Size' }).boundingBox())!;
+  await page.mouse.click(sizeBox.x + sizeBox.width / 2, sizeBox.y + sizeBox.height / 2);
 
-  const opacityPart = editToolPanel.getByRole('button', { name: 'Opacity' });
-  await opacityPart.focus();
-  await page.keyboard.press('Enter');
-  await expect(opacityPart).toHaveAttribute('aria-pressed', 'true');
-
-  await editToolPanel.getByRole('button', { name: 'Size' }).click();
   await expect(editToolPanel).toMatchAriaSnapshot(`
     - group "Tool panel":
       - button "Options"
@@ -132,16 +139,18 @@ test('LEGO board exposes live and edit-mode ARIA structure', async ({ paint }) =
       - button "Undo"
       - button "Redo"
   `);
-  await expect(board.getByRole('toolbar', { name: 'Selected parts' })).toMatchAriaSnapshot(`
-    - toolbar "Selected parts":
-      - button "Put away"
+  await expect(editBar).toMatchAriaSnapshot(`
+    - toolbar "Edit layout":
+      - button "Parts"
       - button "Duplicate"
       - button "Keep as kit"
       - button "Look"
+      - button "Put away"
+      - button "Done"
   `);
   await expect(board.getByRole('button', { name: 'Resize' })).toHaveCount(0);
-  await expect(board.getByRole('group', { name: 'Left docked panel' }).getByRole('button')).toHaveCount(6);
-  await expect(board.getByRole('group', { name: 'Right docked panel' }).getByRole('button')).toHaveCount(4);
+  await expect(board.locator('[data-panel="ps-tools"]').getByRole('button')).toHaveCount(6);
+  await expect(board.locator('[data-panel="ps-panels"]').getByRole('button')).toHaveCount(4);
 
   await editBar.getByRole('button', { name: 'Done', exact: true }).click();
   await expect(editBar).toHaveCount(0);

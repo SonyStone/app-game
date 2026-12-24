@@ -1,42 +1,24 @@
-/*
- * The grip is the top of its plate, not a shape of its own: the plate grows by `floatingGripHeight` above its parts,
- * and this strip over that band and the plate's padding draws only its dots, so the plate's one outline, its top
- * corners at the plate radius, holds both. Pressed, the dots light up.
- */
 .grip {
   position: absolute;
-  inset: 0 0 auto;
   z-index: 1;
-  height: 14px;
   cursor: grab;
+  pointer-events: auto;
   touch-action: none;
+  display: grid;
+  place-items: center;
 }
-
-/*
- * The press area reaches 14 px above the plate, so with the 14 px band it is 28 px tall across the plate's whole
- * width, as tall as a cell of the default size, and never covers the first row of parts. It draws nothing.
- */
-.grip::before {
-  content: '';
-  position: absolute;
-  inset: -14px 0 0;
-}
-
 .grip:active {
   cursor: grabbing;
 }
-
 .grip > span {
-  position: absolute;
-  top: 5px;
-  left: calc(50% - 15px);
-  width: 30px;
+  width: min(30px, 55%);
   height: 4px;
-  background: radial-gradient(circle, var(--lego-plate-ink, #ffffff) 1px, transparent 1.5px) 0 0 / 6px 4px;
-  opacity: 0.3;
+  border-radius: 2px;
+  corner-shape: round;
+  background: var(--lego-plate-ink);
+  opacity: 0.45;
   pointer-events: none;
 }
-
 .grip:active > span {
-  opacity: 0.7;
+  opacity: 0.8;
 }

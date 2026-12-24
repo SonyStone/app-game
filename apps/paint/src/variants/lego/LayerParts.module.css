@@ -10,7 +10,7 @@
   margin: 0;
   border: 0;
   color: var(--lego-ink);
-  background: var(--lego-tile);
+  background: transparent;
   font: inherit;
 }
 
@@ -21,6 +21,10 @@
   gap: 6px;
   padding: 4px;
   cursor: pointer;
+
+  &:hover:not(:disabled, [aria-pressed='true']) {
+    background: var(--lego-hover);
+  }
 
   span {
     overflow: hidden;
@@ -35,8 +39,8 @@
   }
 
   &[aria-pressed='true'] {
-    color: var(--lego-accent);
-    box-shadow: inset 0 0 0 2px var(--lego-accent);
+    background: var(--lego-accent-soft);
+    color: var(--lego-accent-ink);
   }
 
   &:disabled {
@@ -47,6 +51,7 @@
 
 .name {
   padding: 0 8px;
+  background: var(--lego-well);
   text-overflow: ellipsis;
 }
 
@@ -66,16 +71,16 @@
   display: flex;
   align-items: stretch;
   min-height: var(--lego-cell);
-  border-bottom: 1px solid color-mix(in srgb, var(--lego-quiet) 20%, transparent);
 
   &.selected {
-    background: color-mix(in srgb, var(--lego-accent) 16%, var(--lego-tile));
+    background: var(--lego-accent-soft);
+    color: var(--lego-accent-ink);
   }
 
   &.dragging {
     position: relative;
     z-index: 1;
-    background: var(--lego-tile);
+    background: var(--lego-modal);
   }
 
   &.dropTarget {
@@ -127,7 +132,7 @@
   width: 26px;
   height: 26px;
   object-fit: contain;
-  background: repeating-conic-gradient(var(--lego-quiet) 0 25%, var(--lego-tile) 0 50%) 0 / 8px 8px;
+  background: repeating-conic-gradient(var(--lego-checker-a) 0 25%, var(--lego-checker-b) 0 50%) 0 / 8px 8px;
 }
 
 .layerGrip {
@@ -168,9 +173,13 @@
   gap: 6px;
   border: 0;
   padding: 4px;
-  background: var(--lego-tile);
+  background: transparent;
   color: var(--lego-ink);
   font: inherit;
+
+  &:hover {
+    background: var(--lego-hover);
+  }
 
   canvas {
     width: 24px;
@@ -191,21 +200,20 @@
 }
 
 /*
- * The modes' list on a popup's plate, as LEGO's other lists: white rows, the current mode on an accent pill as the
- * brush studio's chosen category. Two classes' weight, over the panel's own card.
+ * The modes' list on a popup's modal plate, matching LEGO's Quiet UI lists across Black, Dark, Gray, and Light.
  */
 [popover].blendList {
-  --layers-surface: rgb(36 38 44);
-  --layers-ink: #ffffff;
-  --layers-muted: rgb(255 255 255 / 0.62);
+  --layers-surface: var(--lego-modal);
+  --layers-ink: var(--lego-ink);
+  --layers-muted: var(--lego-quiet);
   --layers-accent: var(--lego-accent);
   --layers-line: transparent;
   --layers-menu-selected: var(--lego-accent);
   --layers-menu-shadow: var(--lego-shadow);
-  --settings-list-selected-ink: #ffffff;
-  --settings-list-selected-quiet: rgb(255 255 255 / 0.8);
-  --settings-list-hover: rgb(255 255 255 / 0.07);
-  --settings-list-pressed: rgb(255 255 255 / 0.14);
+  --settings-list-selected-ink: var(--lego-accent-on);
+  --settings-list-selected-quiet: color-mix(in srgb, var(--lego-accent-on) 78%, transparent);
+  --settings-list-hover: var(--lego-hover);
+  --settings-list-pressed: var(--lego-pressed);
   --settings-list-text: 13px;
 
   padding: 8px;
@@ -293,5 +301,5 @@
   height: calc(7 * var(--lego-pitch) - var(--lego-gap));
   border-radius: var(--lego-r-popup-tile);
   overflow: hidden;
-  background: var(--lego-tile);
+  background: var(--lego-well);
 }

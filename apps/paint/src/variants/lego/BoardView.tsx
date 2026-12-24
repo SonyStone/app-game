@@ -1,16 +1,17 @@
 import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
-import { createEffect, createSignal, For, onSettled, Show, useContext } from 'solid-js';
+import { createEffect, createMemo, For, onSettled, Show, useContext } from 'solid-js';
 import { isViewMeasured } from '../../features/camera';
 import type { PaintSession } from '../../features/session';
 import { findPart, ownedPanel, partData, type Point, type Span } from './board';
-import { BoardSelectionOverlay, DiscardCapsule, EditBar } from './boardView/BoardEditChrome';
-import { insideRect } from './boardView/boardGeometry';
+import { DiscardCapsule, LayoutEditorBar } from './boardView/BoardEditChrome';
+import { insideRect, rectStyle, resizeAxis } from './boardView/boardGeometry';
 import { BoardPanel } from './boardView/BoardPanel';
 import { createBoardInteraction } from './boardView/createBoardInteraction';
 import { DragGhost } from './boardView/DragGhost';
+import { Plate } from './boardView/Plate';
 import { registerSemanticNode, semanticBoardId, semanticOverlayId } from './debug/semanticTree';
-import { FaceBoardContext } from './GpuFace';
 import type { FileCommandSet } from './FileMenu';
+import { FaceBoardContext } from './GpuFace';
 import type { createKits } from './kits';
 import styles from './LegoStudio.module.css';
 import { partDefinition } from './parts';
@@ -22,31 +23,14 @@ import type { BoardStore, WorkspaceControls } from './workspaces';
 
 type BoardOperatorResult = ReturnType<PaintSession['commands']['operators']['dispatch']> | void;
 
-/**
- * The board over the drawing, always at 1:1 scale: its panels, and in edit mode the studs, the floating draggable
- * Edit bar, the modal Parts catalog, and the drags that arrange them. While editing, the drawing takes no strokes.
- *
- * Edit mode is entered from outside (File → Edit layout, or Parts & Options → Interface → Edit layout); a press on a
- * live panel or part never enters it. While editing, a compact `[ ⠿  ＋ Parts  Done ]` bar is placed via `freeSpot` so
- * it covers no existing panel and can be dragged freely by its grip.
- *
- * Opening `Parts` shows the Sidebar catalog (`PartsTray`): dragging a part or kit out slides the catalog away via
- * `data-away` to reveal the live 1:1 board with studs, and dropping it onto the board closes the catalog (cancelling
- * or dropping on the top discard capsule brings the catalog back). Dragging an existing board part onto the top red
- * "Drop to put away" capsule removes it from the board; `SelectionBar` also puts selections away, duplicates them,
- * keeps them as kits, or chooses looks.
- *
- * A long press on the bare drawing or a panel's free cells (or a right click) opens `SpawnMenu` there; a part tapped
- * in it lands at the press. Other surfaces (such as the brush studio) lift new parts onto the board through `ref`'s
- * `lift`, in edit mode or not.
- */
+/** Full-size board and its edit surface, catalog and menus. Widgets keep their identity through a drag. */
 export function BoardView(props: {
   board: BoardStore;
   /** The workspaces whose active board `board` is; a switch drops what is being dragged, the selection and menus. */
   workspaces?: WorkspaceControls;
   kits: ReturnType<typeof createKits>;
   session: {
-    host: Pick<PaintSession['host'], 'size'>;
+    host: Pick<PaintSession['host'], 'size'> & Partial<Pick<PaintSession['host'], 'developer'>>;
     tools: Pick<PaintSession['tools'], 'library' | 'current'>;
   };
   editing: boolean;
@@ -83,34 +67,16 @@ export function BoardView(props: {
   // GPU faces lay out from anchor rects; moving panels, drag previews and the Edit bar change no anchor size.
   const faceBoard = useContext(FaceBoardContext);
   createEffect(
-    () => [interaction.visible(), interaction.drag(), interaction.editBarPos(), interaction.selection()],
+    () => [interaction.visible(), interaction.selection()],
     () => {
       faceBoard?.invalidate();
     }
   );
 
-  // Laid out from the unmeasured stage, docked parts take placeholder sizes: the board stays hidden then, and its
-  // parts slide and resize with transitions only from the frame after its first measured one, which so shows them
-  // where they belong instead of growing into place (see `data-view` in LegoStudio.module.css).
   const measured = () => isViewMeasured(props.session.host.size());
-  const [settled, setSettled] = createSignal(false);
-  createEffect(measured, (ready) => {
-    if (!ready) {
-      setSettled(false);
-      return;
-    }
 
-    // The first frame is styled with transitions off; the second turns them on with nothing left to animate.
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => setSettled(true));
-    });
-    return () => cancelAnimationFrame(frame);
-  });
-  const viewState = () => (!measured() ? 'unmeasured' : settled() ? undefined : 'settling');
-
+  const normal = createMemo(() => interaction.visible().filter((e) => !e.panel.owner && !e.panel.floating));
   let boardLayerElement: HTMLDivElement | undefined;
-  let selectionBarElement: HTMLElement | undefined;
-
   const openLooksPopup = () => {
     const id = interaction.sizable()?.part.id;
     const scope = paintDebugEnabled ? interaction.debug?.layer() : undefined;
@@ -147,9 +113,10 @@ export function BoardView(props: {
           props.editing &&
           !!interaction.debug &&
           !interaction.debug.isBusy() &&
-          Number.isFinite(point?.x) && Number.isFinite(point?.y) &&
+          Number.isFinite(point?.x) &&
+          Number.isFinite(point?.y) &&
           insideRect(point, interaction.view()) &&
-          interaction.debug.dispatch({ type: 'open-spawn-menu', point }).handled === true,
+          interaction.debug.openSpawn(point),
         enterEdit: () => props.onEnterEdit(),
         exitEdit: () => props.onExitEdit(),
         openCatalog: (target: CatalogTarget = 'parts') => props.onOpenCatalog(target),
@@ -163,7 +130,9 @@ export function BoardView(props: {
             const visibleBoard = { panels: interaction.visible().map(({ panel }) => panel) };
             const found = findPart(visibleBoard, owner);
             if (
-              !found || found.part[partData]?.invalid || !partDefinition(found.part.kind)?.owned ||
+              !found ||
+              found.part[partData]?.invalid ||
+              !partDefinition(found.part.kind)?.owned ||
               (!props.editing && !ownedPanel(props.board.latest(), owner))
             ) {
               return false;
@@ -196,20 +165,20 @@ export function BoardView(props: {
     return () => props.ref?.(undefined);
   });
 
+  const previewOffset = createMemo(() => {
+    const view = interaction.view();
+    const overlay = interaction.overlay();
+
+    return { x: view.left - overlay.x, y: view.top - overlay.y };
+  });
+  const ghost = createMemo(() => {
+    const d = interaction.previewDrag();
+    return d?.type === 'panel' || d?.type === 'part' ? d : undefined;
+  });
   const discardDrag = () => {
-    const lifted = interaction.lifted();
-    if ((props.editing || props.catalog !== undefined || lifted?.fromBox) && lifted?.carried) {
-      return lifted;
-    }
-
-    const moving = interaction.panelDrag();
-    if (props.editing && moving?.carried && !moving.owned) {
-      return moving;
-    }
-
-    return undefined;
+    const d = ghost();
+    return d?.type === 'part' || (d?.type === 'panel' && props.editing && d.entry.panel.floating) ? d : undefined;
   };
-
   return (
     <>
       <div
@@ -224,109 +193,79 @@ export function BoardView(props: {
         class={styles.board}
         role="region"
         aria-label="Tool board"
-        data-view={viewState()}
+        data-view={measured() ? undefined : 'unmeasured'}
         data-editing={props.editing ? '' : undefined}
         data-carrying={interaction.lifted()?.carried ? '' : undefined}
       >
-        <Show when={props.editing}>
-          <div
-            class={styles.bare}
-            onPointerDown={interaction.pressBoard}
-            onContextMenu={interaction.openSpawnFromMenuKey}
-          />
-        </Show>
-
+        <Plate
+          entries={normal()}
+          view={props.session.host.size()}
+          live={!props.editing}
+          isCarried={interaction.isCarried}
+        />
         <For each={interaction.visible()} keyed={(entry) => entry.panel.id}>
           {(entry) => (
             <BoardPanel
               entry={entry()}
               editing={props.editing}
               view={interaction.view()}
-              panelDrag={interaction.panelDrag()}
-              joinHoverId={interaction.joinHoverId()}
-              carriedIds={interaction.carriedIds()}
+              lifted={interaction.isPanelCarried(entry().panel.id)}
               isCarried={interaction.isCarried}
               selection={interaction.selection()}
               chain={interaction.chain()}
-              sizable={interaction.sizable()}
-              onPanelPointerDown={interaction.pressPanelRim}
-              onPanelContextMenu={interaction.openSpawnFromMenuKey}
               onFloatingGripDrag={interaction.startFloatingPanelDrag}
-              onPartPointerDown={interaction.pressPart}
               onSelectPart={interaction.selectPart}
-              onResizePointerDown={interaction.startResize}
               onToggleOpen={interaction.togglePanel}
               onPopup={props.onPopup}
               presets={props.session.tools.library.presets}
             />
           )}
         </For>
-
         <Show when={props.editing}>
-          <BoardSelectionOverlay
-            showHint={!interaction.hinted() && !interaction.drag() && props.catalog === undefined}
-            band={interaction.band()}
-            selectionRect={interaction.boardSelectionRect()}
-            showBar={!interaction.drag()}
-            safeArea={interaction.boardSafeArea()}
-            avoid={interaction.editBarRect()}
-            sizableJoins={interaction.sizableJoins()}
-            looks={interaction.canChooseLooks()}
-            dock={interaction.dockAction()}
-            kept={interaction.flashKit() !== undefined}
-            onPutAway={interaction.putAwaySelected}
-            onDuplicate={interaction.duplicateSelected}
-            onKeep={interaction.keepSelected}
-            onToggleDock={interaction.toggleDockSelected}
-            onLooks={openLooksPopup}
-            selectionBarRef={
-              paintDebugEnabled
-                ? (element) => {
-                    selectionBarElement = element;
-                  }
-                : undefined
-            }
-          />
-        </Show>
-
-        {paintDebugEnabled && (
-          <Show
-            when={
-              props.editing && !interaction.band() && Boolean(interaction.boardSelectionRect()) && !interaction.drag()
-            }
+          <div
+            class={styles.editSurface}
+            data-edit-surface=""
+            role="group"
+            aria-label="Edit board tiles"
+            tabindex={0}
+            aria-owns={interaction
+              .visible()
+              .flatMap(({ panel }) => panel.parts.map(({ id }) => 'lego-tile-' + id))
+              .join(' ')}
+            aria-activedescendant={interaction.sizable() ? 'lego-tile-' + interaction.sizable()!.part.id : undefined}
+            {...interaction.surfaceProps}
           >
-            {(_shown) => {
-              registerSemanticNode({
-                id: semanticOverlayId('selectionBar'),
-                nodeKind: 'overlay',
-                role: 'toolbar',
-                name: () => 'Selected parts',
-                element: () => selectionBarElement,
-                zTier: () => 6,
-                meta: () => ({
-                  overlay: 'selectionBar',
-                  kind: 'bar',
-                  selectedIds: [...interaction.selection()],
-                  looks: interaction.canChooseLooks(),
-                  dock: interaction.dockAction() ?? null,
-                  kept: interaction.flashKit() !== undefined
-                }),
-                ready: () => selectionBarElement !== undefined,
-                actions: {
-                  openLooks: openLooksPopup,
-                  putAway: interaction.putAwaySelected,
-                  duplicate: interaction.duplicateSelected,
-                  keep: interaction.keepSelected,
-                  toggleDock: interaction.toggleDockSelected
-                }
-              });
-              return null;
-            }}
-          </Show>
-        )}
+            <Show when={!interaction.hinted() && !interaction.previewDrag() && props.catalog === undefined}>
+              <p class={styles.editHint} role="status">
+                Tap a part to select it · drag to move · long press for quick menu
+              </p>
+            </Show>
+            <Show when={interaction.band()}>
+              {(r) => <div data-selection-band="" class={styles.band} style={rectStyle(r())} />}
+            </Show>
+            <Show when={interaction.sizable()}>
+              {(s) => (
+                <span
+                  class={styles.corner}
+                  aria-label="Resize"
+                  data-resize-axis={resizeAxis(s().handle)}
+                  style={rectStyle(s().handle)}
+                />
+              )}
+            </Show>
+          </div>
+        </Show>
       </div>
-
-      <Show when={props.editing && props.catalog === undefined && !interaction.drag() && interaction.editBarPos()}>
+      <For each={interaction.slots()} keyed={false}>
+        {(slot) => (
+          <div
+            class={styles.landing}
+            data-landing-slot=""
+            style={rectStyle({ ...slot(), left: slot().left + previewOffset().x, top: slot().top + previewOffset().y })}
+          />
+        )}
+      </For>
+      <Show when={props.editing && props.catalog === undefined && !ghost() && interaction.editBarPos()}>
         {(pos) => {
           let editBarElement: HTMLElement | undefined;
           if (paintDebugEnabled) {
@@ -341,7 +280,12 @@ export function BoardView(props: {
                 const currentPos = pos();
                 const size = interaction.debug?.editBarSize();
                 return size
-                  ? { left: origin.x + currentPos.x, top: origin.y + currentPos.y, width: size.width, height: size.height }
+                  ? {
+                      left: origin.x + currentPos.x,
+                      top: origin.y + currentPos.y,
+                      width: size.width,
+                      height: size.height
+                    }
                   : null;
               },
               zTier: () => 930,
@@ -350,11 +294,18 @@ export function BoardView(props: {
                 return {
                   overlay: 'editBar',
                   kind: 'bar',
+                  selectedIds: [...interaction.selection()],
+                  looks: interaction.canChooseLooks(),
+                  kept: !!interaction.flashKit(),
                   pos: { x: currentPos.x, y: currentPos.y }
                 };
               },
               ready: () => editBarElement !== undefined,
               actions: {
+                openLooks: openLooksPopup,
+                putAway: interaction.putAwaySelected,
+                duplicate: interaction.duplicateSelected,
+                keep: interaction.keepSelected,
                 openParts: () => props.onOpenCatalog('parts'),
                 onDone: () => props.onExitEdit(),
                 close: () => props.onExitEdit()
@@ -370,10 +321,17 @@ export function BoardView(props: {
             : interaction.setEditBar;
 
           return (
-            <EditBar
+            <LayoutEditorBar
               ref={setEditBarRef}
               pos={pos()}
-              onGripPointerDown={interaction.dragEditBar}
+              onDrag={interaction.dragEditBar}
+              selected={interaction.selection().size > 0}
+              kept={!!interaction.flashKit()}
+              looks={interaction.canChooseLooks()}
+              onDuplicate={interaction.duplicateSelected}
+              onKeep={interaction.keepSelected}
+              onLooks={openLooksPopup}
+              onPutAway={interaction.putAwaySelected}
               onOpenParts={() => props.onOpenCatalog('parts')}
               onDone={() => props.onExitEdit()}
             />
@@ -386,7 +344,7 @@ export function BoardView(props: {
           let discardElement: HTMLElement | undefined;
           const fromBox = () => {
             const active = current();
-            return active.type === 'part' && active.fromBox;
+            return active.type === 'part' && !!active.fromBox;
           };
           if (paintDebugEnabled) {
             registerSemanticNode({
@@ -424,11 +382,11 @@ export function BoardView(props: {
         }}
       </Show>
 
-      <Show when={interaction.lifted()?.carried && interaction.lifted()}>
+      <Show when={ghost()}>
         {(current) => (
           <DragGhost
             drag={current()}
-            overlay={interaction.overlay()}
+            offset={previewOffset()}
             overDiscard={interaction.isPointOverDiscard(current().point)}
           />
         )}
@@ -440,6 +398,7 @@ export function BoardView(props: {
         onClose={() => props.onCloseCatalog()}
       >
         <PartsTray
+          pointerSettings={props.session.host.developer}
           open={props.catalog !== undefined}
           initial={props.catalog}
           away={interaction.lifted()?.carried === true}
@@ -543,7 +502,7 @@ export type BoardControls = {
 
 /** Dev-only live accessors into `createBoardInteraction`, reading existing state without duplicating signals. */
 export type BoardDebugBridge = NonNullable<ReturnType<typeof createBoardInteraction>['debug']> & {
-  /** Opens the Look chooser popup for the single selected look-capable part, matching `SelectionBar`'s Look button. */
+  /** Opens the Look chooser popup for the single selected look-capable part, matching the layout bar's Look button. */
   openLooksPopup: () => boolean;
 };
 

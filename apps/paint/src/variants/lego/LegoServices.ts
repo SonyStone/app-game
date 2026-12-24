@@ -6,7 +6,15 @@ import { dispatchPropertyWrite } from '../../features/operators';
 import { path } from '../../features/properties';
 import type { PaintSession } from '../../features/session';
 import { createLegoOperators } from './legoOperators';
-import { deviceCell } from './options';
+import type { Span } from './board';
+import {
+  defaultAccent,
+  defaultCorners,
+  defaultLuminance,
+  deviceCell,
+  type LegoAccent,
+  type LegoCorners
+} from './options';
 import type { CatalogTarget } from './PartsTray';
 import type { WorkspaceControls } from './workspaces';
 
@@ -30,14 +38,30 @@ export function createLegoServices(
   options: {
     cell: () => number;
     setCell: (cell: number) => void;
+    luminance?: () => number;
+    setLuminance?: (luminance: number) => void;
+    accent?: () => LegoAccent;
+    setAccent?: (accent: LegoAccent) => void;
+    corners?: () => LegoCorners;
+    setCorners?: (corners: LegoCorners) => void;
     open: () => void;
     openCatalog?: (target: CatalogTarget) => void;
     editLayout?: () => void;
     exitEdit?: () => void;
     workspaces?: WorkspaceControls;
+    /** Whether a part of `kind` already lies on the current board; reactive. */
+    onBoard?: (kind: string) => boolean;
+    /** Places a new part of `kind` (and optional `span`, defaulting to its catalog span) on a free spot on the board. */
+    placePart?: (kind: string, span?: Span) => void;
   } = {
     cell: deviceCell,
     setCell: () => {},
+    luminance: () => defaultLuminance,
+    setLuminance: () => {},
+    accent: () => defaultAccent,
+    setAccent: () => {},
+    corners: () => defaultCorners,
+    setCorners: () => {},
     open: () => {},
     openCatalog: () => {},
     editLayout: () => {},
@@ -56,6 +80,9 @@ export function createLegoServices(
       editLayout: options.editLayout ?? (() => {}),
       exitEdit: options.exitEdit ?? (() => {}),
       setCell: options.setCell,
+      setLuminance: options.setLuminance,
+      setAccent: options.setAccent,
+      setCorners: options.setCorners,
       workspaces: options.workspaces
     })
   );
@@ -160,11 +187,16 @@ export function createLegoServices(
         measured: session.host.penPressure.measured
       }
     },
-    /** Floating window state, grid cell size, and board workspace controls. */
+    /** Floating window state, grid cell size, interface appearance, and board workspace controls. */
     workspace: {
       isWindowOpen: session.host.windows.isOpen,
       cell: options.cell,
-      workspaces: options.workspaces
+      luminance: options.luminance ?? (() => defaultLuminance),
+      accent: options.accent ?? (() => defaultAccent),
+      corners: options.corners ?? (() => defaultCorners),
+      workspaces: options.workspaces,
+      onBoard: options.onBoard,
+      placePart: options.placePart
     }
   };
 }

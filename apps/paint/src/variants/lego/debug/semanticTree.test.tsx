@@ -140,25 +140,25 @@ describe('SemanticTree registry', () => {
     document.body.append(host);
 
     let firstDispose!: () => void;
-    let secondDispose!: () => void;
+
 
     disposers.push(
       render(
         () => (
           <SemanticTreeContext value={tree}>
             <Show when={shown()}>
-              {(_visible) => {
+              {(visible) => {
                 let element: HTMLDivElement | undefined;
                 registerSemanticNode({
                   id: semanticOverlayId('sample'),
                   nodeKind: 'overlay',
                   role: 'dialog',
                   name: () => 'Sample overlay',
-                  element: () => element,
+                  element: () => visible()?element:undefined,
                   meta: () => ({ overlay: 'sample' }),
                   actions: {}
                 });
-                return <div ref={element}>sample</div>;
+                return <div ref={(el)=>{element=el;}}>sample</div>;
               }}
             </Show>
           </SemanticTreeContext>
@@ -210,19 +210,19 @@ describe('SemanticTree registry', () => {
       meta: () => ({ version: 3 }),
       actions: {}
     });
-    secondDispose = unregisterSecond;
+
 
     firstDispose();
     unregisterFirst();
     expect(tree.byId('part:dup')?.name()).toBe('New');
 
-    secondDispose();
+    unregisterSecond();
     expect(tree.byId('part:dup')).toBeUndefined();
   });
 
   it('resolves DOM elements via WeakMap after late ref attachment, replacement, ancestor lookup, and cleanup', () => {
     const tree = createSemanticTree();
-    let panelEl: HTMLDivElement | undefined;
+
     let partEl: HTMLDivElement | undefined;
 
     const unregisterPanel = tree.register({
@@ -247,7 +247,7 @@ describe('SemanticTree registry', () => {
     });
 
     // Attach DOM elements AFTER registration (matching Solid JSX setup order).
-    panelEl = document.createElement('div');
+    const panelEl = document.createElement('div');
     partEl = document.createElement('div');
     const nestedButton = document.createElement('button');
     partEl.append(nestedButton);
@@ -529,12 +529,12 @@ describe('LEGO studio semantic nodes, ARIA semantics, and studio operators', () 
     const mainPanelNode = tree.byId(semanticPanelId('main-panel'))!;
     const floatPanelNode = tree.byId(semanticPanelId('float-panel'))!;
     expect(mainPanelNode.parentId).toBe(semanticBoardId);
-    expect(mainPanelNode.name()).toBe('Left docked panel');
+    expect(mainPanelNode.name()).toBe('Tool panel');
     expect(mainPanelNode.zTier?.()).toBe(0);
     expect(floatPanelNode.name()).toBe('Floating panel');
     expect(floatPanelNode.zTier?.()).toBe(2);
     expect((mainPanelNode.element() as HTMLElement).getAttribute('role')).toBe('group');
-    expect((mainPanelNode.element() as HTMLElement).getAttribute('aria-label')).toBe('Left docked panel');
+    expect((mainPanelNode.element() as HTMLElement).getAttribute('aria-label')).toBe('Tool panel');
     expect(tree.byId(semanticPanelId('swatch-folder'))).toBeUndefined();
     expect(tree.byId(semanticPartId('p-hidden-hex'))).toBeUndefined();
 
@@ -665,44 +665,32 @@ describe('LEGO studio semantic nodes, ARIA semantics, and studio operators', () 
 
     expect(sizePartNode.role).toBe('button');
     expect(sizeWrapper.getAttribute('role')).toBe('button');
-    expect(sizeWrapper.getAttribute('tabindex')).toBe('0');
+    expect(sizeWrapper.hasAttribute('tabindex')).toBe(false);
     expect(sizeWrapper.getAttribute('aria-label')).toBe('Size');
     expect(sizeWrapper.getAttribute('aria-pressed')).toBe('false');
     const sizePartFrame = sizeWrapper.querySelector('[data-part-kind]')!;
     expect(sizePartFrame.hasAttribute('inert')).toBe(true);
     expect(sizePartFrame.getAttribute('aria-hidden')).toBe('true');
 
-    // Keyboard activation (Enter / Space) and synthetic AT click select edit-mode parts honestly.
-    const opacityWrapper = tree.byId(semanticPartId('p-opacity'))!.element() as HTMLElement;
-    opacityWrapper.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    const surface=document.querySelector<HTMLElement>('[data-edit-surface]')!;
+    surface.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));
     flush();
-    expect(opacityWrapper.getAttribute('aria-pressed')).toBe('true');
-    expect(sizeWrapper.getAttribute('aria-pressed')).toBe('false');
-
-    sizeWrapper.click();
+    expect(surface.getAttribute('aria-activedescendant')).toBe('lego-tile-p-file');
+    surface.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));
     flush();
     expect(sizeWrapper.getAttribute('aria-pressed')).toBe('true');
-    expect(opacityWrapper.getAttribute('aria-pressed')).toBe('false');
-
-    // Pointer tap also keeps selecting size part -> selectionBar + non-button Resize handle appear.
-    sizeWrapper.getBoundingClientRect = () => new DOMRect(40, 12, 180, 44);
-    pointer(sizeWrapper, 'pointerdown', 60, 24);
-    pointer(window, 'pointerup', 60, 24);
+    sizeWrapper.click();
     flush();
-
+    pointer(surface,'pointerdown',60,24);
+    pointer(surface,'pointerup',60,24);
+    flush();
     expect(sizeWrapper.getAttribute('aria-pressed')).toBe('true');
     const resizeHandle = document.querySelector<HTMLElement>('[aria-label="Resize"]')!;
     expect(resizeHandle.getAttribute('role')).toBeNull();
 
-    const selectionBarNode = tree.byId(semanticOverlayId('selectionBar'))!;
-    expect(selectionBarNode.role).toBe('toolbar');
-    expect(selectionBarNode.name()).toBe('Selected parts');
-    expect(selectionBarNode.zTier?.()).toBe(6);
-    expect(selectionBarNode.ready?.()).toBe(true);
-    expect(selectionBarNode.meta()).toMatchObject({ selectedIds: ['p-size'], looks: true });
-
+    expect(editBarNode.meta()).toMatchObject({selectedIds:['p-size'],looks:true});
     // Real openLooks handler opens the Looks popup overlay.
-    expect((selectionBarNode.actions.openLooks as () => boolean)()).toBe(true);
+    expect((editBarNode.actions.openLooks as () => boolean)()).toBe(true);
     flush();
     const looksPopupNode = tree.byId(semanticOverlayId('popup'))!;
     expect(looksPopupNode.role).toBe('dialog');
@@ -714,7 +702,7 @@ describe('LEGO studio semantic nodes, ARIA semantics, and studio operators', () 
     expect(tree.byId(semanticOverlayId('popup'))).toBeUndefined();
 
     // Open spawnMenu via contextmenu on bare board -> dialog ARIA + real close handler.
-    const bare = boardEl.firstElementChild as HTMLElement;
+    const bare = surface;
     bare.dispatchEvent(new MouseEvent('contextmenu', { clientX: 400, clientY: 300, bubbles: true, cancelable: true }));
     flush();
     const spawnNode = tree.byId(semanticOverlayId('spawnMenu'))!;
@@ -729,8 +717,8 @@ describe('LEGO studio semantic nodes, ARIA semantics, and studio operators', () 
     expect(tree.byId(semanticOverlayId('spawnMenu'))).toBeUndefined();
 
     // Start dragging a part past tap distance -> discardCapsule registers and unregisters on escape.
-    pointer(sizeWrapper, 'pointerdown', 60, 24);
-    pointer(window, 'pointermove', 260, 240);
+    pointer(surface, 'pointerdown', 60, 24);
+    pointer(surface, 'pointermove', 260, 240);
     flush();
     const discardNode = tree.byId(semanticOverlayId('discardCapsule'))!;
     expect(discardNode.role).toBe('status');

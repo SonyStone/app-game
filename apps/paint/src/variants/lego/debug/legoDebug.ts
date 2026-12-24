@@ -7,9 +7,7 @@ import {
   findPart,
   panelPadding,
   partsBounds,
-  safeArea,
   type Cell,
-  type DockSide,
   type Point,
   type Rect,
   type Span
@@ -17,9 +15,9 @@ import {
 import type { BoardControls } from '../BoardView';
 import { createBoardDebugGestures, type BoardGestureResult } from '../boardView/boardDebugGestures';
 import { insideRect } from '../boardView/boardGeometry';
-import { pinnedOrigins } from '../boardView/boardInteraction';
 import { plateRadius, type createGrid } from '../grid';
 import type { createKits } from '../kits';
+import { safeArea } from '../layout';
 import type { LegoUi } from '../legoUiState';
 import { kindLabel, lookOf, partDefinition, partStretch } from '../parts';
 import type { CatalogTarget } from '../PartsTray';
@@ -120,8 +118,8 @@ export type LegoUiCellRect = Cell & Span;
 
 type PanelFlags = {
   floating: boolean;
-  dock?: DockSide;
-  /** True for a docked panel or one whose origin stays fixed during a drag. */
+
+  /** Whether this record contains a corner-anchored tile. */
   pinned: boolean;
   /** Whether the current board layout includes this panel and its parts. */
   visible: boolean;
@@ -155,7 +153,6 @@ export type LegoUiPart = PanelFlags & {
 
 /** Overlay names reported in the studio snapshot. */
 export type LegoUiOverlayType =
-  | 'selectionBar'
   | 'editBar'
   | 'discardCapsule'
   | 'spawnMenu'
@@ -182,7 +179,7 @@ export type LegoUiHitTestResult =
 
 /** Targets accepted by openOverlay and closeOverlay, including folders and layout edit mode. */
 export type LegoUiOverlayName =
-  Exclude<LegoUiOverlayType, 'selectionBar' | 'editBar' | 'discardCapsule'> | 'swatchPanel' | 'editLayout';
+  Exclude<LegoUiOverlayType, 'editBar' | 'discardCapsule'> | 'swatchPanel' | 'editLayout';
 /** UI commands. Invoke accepts positional arguments for an operation listed on a mounted node. */
 export type LegoUiAction =
   | { type: 'invoke'; nodeId: string; op: string; args?: readonly unknown[] }
@@ -227,16 +224,16 @@ function buildUiState(host: LegoDebugHost) {
   const viewport = debug?.view() ?? { left: 0, top: 0, ...host.session.host.size() };
   const editing = host.ui().layout === 'editing';
   const pitch = grid.pitch();
-  const area = debug?.boardSafeArea() ?? safeArea(pitch, board, viewport, editing, partStretch);
+  const area = debug?.boardSafeArea() ?? safeArea(pitch, board, viewport, partStretch);
   const toClient = (rect: Rect): Rect => ({ ...rect, left: viewport.left + rect.left, top: viewport.top + rect.top });
   const selectionRect = debug?.boardSelectionRect();
   const selected = debug?.selection();
-  const pinned = pinnedOrigins(debug?.drag());
+
   const faceMode = host.session.host.developer.faceMode();
   const presets = host.session.tools.library.presets();
   const panels: LegoUiPanel[] = [];
   const parts: LegoUiPart[] = [];
-  // The visible layout includes stretched docks, temporary folders and drag previews. Closed folders live on the board.
+  // The visible layout includes stretched tiles and temporary folders. Closed folders live on the board.
   const visible = new Map(debug?.visible().map(({ panel }) => [panel.id, panel]));
   for (const panel of [...visible.values(), ...board.panels.filter(({ id }) => !visible.has(id))]) {
     const node = tree.byId(semanticPanelId(panel.id));
@@ -244,9 +241,9 @@ function buildUiState(host: LegoDebugHost) {
     const flags = {
       floating: !!panel.floating,
       visible: visible.has(panel.id),
-      pinned: !!panel.dock || !!pinned?.has(panel.id),
+      pinned: panel.parts.some(p=>p.placement && 'corner' in p.placement),
       ...(panel.owner !== undefined && { owner: panel.owner }),
-      ...(panel.dock && { dock: panel.dock }),
+
       ...(kit && { kit })
     };
     const bounds = partsBounds(panel.parts);
@@ -603,7 +600,7 @@ async function executeAction(host: LegoDebugHost, action: LegoUiAction): Promise
     if (debug?.sizable()?.part.id !== partId) {
       return fail('precondition_failed', 'Select the part alone to choose its look.');
     }
-    return invoke(overlay('selectionBar'), 'openLooks', [], ready);
+    return invoke(overlay('editBar'), 'openLooks', [], ready);
   }
 
   function close(name?: LegoUiOverlayName): Outcome | Promise<Outcome> {

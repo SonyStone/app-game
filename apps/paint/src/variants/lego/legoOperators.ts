@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { defineOperator, describeOperator, type AnyOperator } from '../../features/operators';
+import type { LegoAccent, LegoCorners } from './options';
 import type { CatalogTarget } from './PartsTray';
 import type { WorkspaceControls, WorkspaceId } from './workspaces';
 
@@ -8,6 +9,12 @@ export const workspaceIdSchema = z.enum(['photoshop', 'procreate', 'custom']);
 
 /** Catalog section schema matching `CatalogTarget`. */
 export const catalogTargetSchema = z.enum(['interface', 'parts']);
+
+/** Accent identifier schema matching `accentOptions`. */
+export const legoAccentSchema = z.enum(['neutral', 'blue', 'teal', 'orange', 'violet']);
+
+/** Corner style schema matching `cornerOptions`. */
+export const legoCornersSchema = z.enum(['squircle', 'round']);
 
 /** Host callbacks supplied by `LegoStudio` (or a test/catalogue host) for LEGO-only operators. */
 export type LegoHostActions = {
@@ -19,6 +26,9 @@ export type LegoHostActions = {
   editLayout: () => void;
   exitEdit: () => void;
   setCell: (cell: number) => void;
+  setLuminance?: (luminance: number) => void;
+  setAccent?: (accent: LegoAccent) => void;
+  setCorners?: (corners: LegoCorners) => void;
   workspaces?: Pick<WorkspaceControls, 'switchTo'>;
 };
 
@@ -100,6 +110,36 @@ function defineLegoOperators<Context>(actions: () => LegoHostActions): readonly 
       description: 'Sets the LEGO grid cell size in CSS pixels.',
       params: z.object({ cell: z.number().positive() }),
       run: (_ctx, { cell }) => actions().setCell(cell)
+    }),
+    defineOperator<Context, z.ZodObject<{ luminance: z.ZodNumber }>>({
+      id: 'studio.setLuminance',
+      scope: 'view',
+      label: 'Set UI brightness',
+      category: 'studio',
+      description: 'Sets the LEGO interface luminance (0 for OLED black up to the light range limit).',
+      params: z.object({ luminance: z.number().min(0).max(100) }),
+      when: () => actions().setLuminance !== undefined,
+      run: (_ctx, { luminance }) => actions().setLuminance?.(luminance)
+    }),
+    defineOperator<Context, z.ZodObject<{ accent: typeof legoAccentSchema }>>({
+      id: 'studio.setAccent',
+      scope: 'view',
+      label: 'Set UI accent',
+      category: 'studio',
+      description: 'Sets the LEGO interface accent color.',
+      params: z.object({ accent: legoAccentSchema }),
+      when: () => actions().setAccent !== undefined,
+      run: (_ctx, { accent }) => actions().setAccent?.(accent)
+    }),
+    defineOperator<Context, z.ZodObject<{ corners: typeof legoCornersSchema }>>({
+      id: 'studio.setCorners',
+      scope: 'view',
+      label: 'Set corner style',
+      category: 'studio',
+      description: 'Sets the LEGO interface corner geometry (squircle or round).',
+      params: z.object({ corners: legoCornersSchema }),
+      when: () => actions().setCorners !== undefined,
+      run: (_ctx, { corners }) => actions().setCorners?.(corners)
     }),
     defineOperator<Context, z.ZodObject<{ id: typeof workspaceIdSchema }>>({
       id: 'workspace.switch',

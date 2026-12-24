@@ -248,7 +248,7 @@ function observeFaceLayout(faces: ReadonlySet<Anchor>, layout: (visible: Readonl
 
 /** Measures each plate and chrome element once, including elements that are transparent to pointer hit-testing. */
 function measureBoard(board: HTMLElement) {
-  const stack = new Map<Element, { order: number; zIndex: number; bounds: DOMRect }>();
+  const stack = new Map<Element, { order: number; zIndex: number; surfaces: DOMRect[] }>();
   for (const element of board.children) {
     if (element.matches(boardUnderlaySelector)) {
       continue;
@@ -256,10 +256,11 @@ function measureBoard(board: HTMLElement) {
 
     const style = getComputedStyle(element);
     if (style.visibility !== 'hidden' && style.opacity !== '0') {
+      const regions = element.matches(plateSelector) ? [...element.querySelectorAll('[data-panel-region]')] : [];
       stack.set(element, {
         order: stack.size,
         zIndex: Number(style.zIndex) || 0,
-        bounds: element.getBoundingClientRect()
+        surfaces: (regions.length ? regions : [element]).map((surface) => surface.getBoundingClientRect())
       });
     }
   }
@@ -279,10 +280,12 @@ function isCovered(stack: ReturnType<typeof measureBoard>['stack'], anchor: HTML
     return false;
   }
 
-  for (const { order, zIndex, bounds } of stack.values()) {
+  for (const { order, zIndex, surfaces } of stack.values()) {
     const above = zIndex > layer.zIndex || (zIndex === layer.zIndex && order > layer.order);
-    if (above && bounds.width > 0 && bounds.height > 0 &&
-        bounds.left < rect.right && bounds.right > rect.left && bounds.top < rect.bottom && bounds.bottom > rect.top) {
+    if (above && surfaces.some((bounds) =>
+      bounds.width > 0 && bounds.height > 0 &&
+      bounds.left < rect.right && bounds.right > rect.left && bounds.top < rect.bottom && bounds.bottom > rect.top
+    )) {
       return true;
     }
   }
@@ -292,4 +295,4 @@ function isCovered(stack: ReturnType<typeof measureBoard>['stack'], anchor: HTML
 
 const boardSelector = `.${styles.board}`;
 const plateSelector = `.${styles.panel}`;
-const boardUnderlaySelector = `.${styles.bare}, canvas[data-gpu-faces='overlay']`;
+const boardUnderlaySelector = `.${styles.bare}, .${styles.plateContour}, canvas[data-gpu-faces='overlay']`;

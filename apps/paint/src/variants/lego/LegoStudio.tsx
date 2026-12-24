@@ -7,6 +7,7 @@ import type { JSX } from '@solidjs/web';
 import { createEffect, createMemo, createSignal, Match, onCleanup, Show, Switch, useContext } from 'solid-js';
 import { AbrViewerDialog } from '../../features/abr';
 import { BrushStudioDialog } from '../../features/brush';
+import { isViewMeasured } from '../../features/camera';
 import type { BrushPreset } from '../../features/brush-library';
 import { PaintDebugHost } from '../../features/debug';
 import { FillPanel } from '../../features/fill';
@@ -21,9 +22,11 @@ import {
   StageGuides,
   StageOverlays
 } from '../../features/session';
+import { NoticeBar } from '../../shared/ui/FloatingBar';
 import { SketchIcon } from '../../shared/ui/SketchIcon';
-import { besideRect, findPart, safeArea, type Rect, type Span } from './board';
+import { besideRect, findPart, type Rect, type Span } from './board';
 import { BoardView, type BoardControls } from './BoardView';
+import type { InitialGrid } from './createBoard';
 import { installLegoDebugSurface } from './debug/legoDebug';
 import {
   createSemanticTree,
@@ -36,6 +39,7 @@ import { FileApplicationControls, type FileCommandSet } from './FileMenu';
 import { createFaceBoard, FaceBoardContext } from './GpuFace';
 import { cellGap, createGrid, GridContext, plateRadius, referenceCell } from './grid';
 import { createKits } from './kits';
+import { safeArea } from './layout';
 import { initialLegoUi, openLegoModal, reduceLegoUi, type LegoModalName, type LegoUi, type LegoUiEvent } from './legoUiState';
 import { createLegoServices, LegoServicesContext } from './LegoServices';
 import styles from './LegoStudio.module.css';
@@ -43,13 +47,14 @@ import { LookChooser } from './LookChooser';
 import { chooseLook } from './looks';
 import { createLegoOptions, deviceCell } from './options';
 import { PartFrame } from './PartFrame';
-import { currentKind, kindLabel, partDefinition, partStretch } from './parts';
+import { currentKind, kindLabel, partDefaultSpan, partDefinition, partStretch } from './parts';
 import { brushSettingKind, brushSettingPath } from './parts/brushChannels';
 import type { Popup } from './parts/definition';
 import { penPressureKind, pressureCurveSpan } from './parts/pressureCurve';
 import { namedSliderSpan } from './parts/values';
 import { RegionBoundary } from './RegionBoundary';
 import { StudioSettingRow } from './StudioSettingRow';
+import { resolveLegoTheme } from './theme';
 import { createWorkspaces, type WorkspaceControls } from './workspaces';
 import { createTransactionalStore } from '../../shared/createTransactionalStore';
 import { pinHintSeen, settingsStore } from '../../shared/settings/settingsStore';
@@ -145,13 +150,23 @@ export function LegoStudio(
   const [boardControls, setBoardControls] = createSignal<BoardControls | undefined>(undefined);
   const reportSavingError = (message: string) =>
     session.host.setError((current) => current ?? { kind: 'lego', code: 'storage', message });
-  /** The workspaces on this device; the board shown and edited is the active one's. */
-  const workspaces = createWorkspaces(reportSavingError);
-  const board = workspaces.board;
   /** The editor's options on this device, read before the first layout. */
   const options = createLegoOptions();
+  /** Resolved Quiet UI surface, ink, accent, and translucent cutout palette. */
+  const theme = createMemo(() => resolveLegoTheme(options.luminance(), options.accent()));
   /** The cell: the user's choice, else the host's, else the device's default. */
   const grid = createGrid(() => options.cell() ?? validCell(props.cellSize) ?? deviceCell());
+
+  const initialGrid = createMemo<InitialGrid | undefined>((previous) => {
+    if (previous) {
+      return previous;
+    }
+
+    const view = session.host.size();
+    return isViewMeasured(view) ? { pitch: grid.pitch(), view, stretch: partStretch } : undefined;
+  });
+  const workspaces = createWorkspaces(reportSavingError, undefined, initialGrid);
+  const board = workspaces.board;
 
   /**
    * Applies a UI transition and reports whether it changed anything. Every UI event and `__paintLegoDebug.act` comes
@@ -203,6 +218,10 @@ export function LegoStudio(
     }
   };
 
+  /** Whether a part of `kind` lies on the board. */
+  const onBoard = (kind: string) =>
+    board.board().panels.some((panel) => panel.parts.some((part) => currentKind(part.kind) === kind));
+
   const services = createLegoServices(
     session,
     () => send({ type: 'openBrushStudio' }),
@@ -211,18 +230,23 @@ export function LegoStudio(
     {
       cell: grid.cell,
       setCell: options.setCell,
+      luminance: options.luminance,
+      setLuminance: options.setLuminance,
+      accent: options.accent,
+      setAccent: options.setAccent,
+      corners: options.corners,
+      setCorners: options.setCorners,
       open: () => send({ type: 'openOptions' }),
       openCatalog: (target) => send({ type: 'openCatalog', target }),
       editLayout: () => send({ type: 'enterEdit' }),
       exitEdit: () => send({ type: 'exitEdit' }),
-      workspaces: workspaceControls
+      workspaces: workspaceControls,
+      onBoard,
+      placePart: (kind, span) => boardControls()?.place(kind, span ?? partDefaultSpan(kind))
     }
   );
   /** A setting's part as it leaves the studio: a slider with room for its full name and value. */
   const liftedSpan = (kind: string) => namedSliderSpan(kind, services, grid.minimumSpan) ?? studioPartSpan;
-  /** Whether a part of `kind` lies on the board. */
-  const onBoard = (kind: string) =>
-    board.board().panels.some((panel) => panel.parts.some((part) => currentKind(part.kind) === kind));
   const kits = createKits(reportSavingError);
   /** Workspace cards in Parts & Options switch through the same operator as the board part. */
   const sheetWorkspaces: WorkspaceControls = {
@@ -272,16 +296,24 @@ export function LegoStudio(
   // The library lists the user's presets for the board and the catalog.
   void session.tools.library.loadAll();
 
-  /** The width the panels docked to the right edge take, which the Exit link stands clear of. */
-  const rightInset = () => {
-    const size = session.host.size();
-    const area = safeArea(grid.pitch(), board.board(), size, editing(), partStretch);
-    return Math.max(0, size.width - area.left - area.width);
+  /** Keep toolbars and notices clear of the occupied side columns. */
+  const canvasArea = createMemo(() => safeArea(grid.pitch(), board.board(), session.host.size(), partStretch));
+  const [noticeStack, setNoticeStack] = createSignal<HTMLElement>();
+  const notices = createElementSize(noticeStack);
+  const actionArea = createMemo(() => {
+    const area = canvasArea();
+    return { ...area, height: Math.max(0, area.height - (notices.height ?? 0)) };
+  });
+  const rightInset = () => Math.max(0, session.host.size().width - canvasArea().left - canvasArea().width);
+
+  const note = () => {
+    const open = popup()?.popup;
+    return open?.kind === 'note' ? open.text : undefined;
   };
 
   const popupPlace = () => {
     const open = popup();
-    if (!open) {
+    if (!open || open.popup.kind === 'note') {
       return undefined;
     }
 
@@ -291,7 +323,7 @@ export function LegoStudio(
       open.rect,
       { width: popupSize.width ?? 0, height: popupSize.height ?? 0 },
       size,
-      safeArea(grid.pitch(), board.board(), size, editing(), partStretch)
+      canvasArea()
     );
   };
 
@@ -316,22 +348,27 @@ export function LegoStudio(
             session={session}
             class={styles.editor}
             style={{
+              ...theme().vars,
+              '--bar-available-width': `${canvasArea().width}px`,
               '--lego-cell': `${grid.cell()}px`,
               '--lego-gap': `${cellGap}px`,
               '--lego-hit-size': `${referenceCell}px`,
-              '--lego-radius': `${plateRadius(grid.cell())}px`
+              '--lego-radius': `${plateRadius(grid.cell())}px`,
+              ...(options.corners() === 'round'
+                ? { '--lego-corner-shape': 'round', '--lego-corner-scale': '1' }
+                : {})
             }}
           >
             <PaintStage session={session} class={styles.workspace}>
               <StageGuides session={session} />
-              <StageOverlays session={session} />
+              <StageOverlays session={session} actionArea={actionArea()} />
               <Show when={session.tools.selectionTool() && !session.canvas.transform.active() && !editing()}>
                 <SelectionActions
                   outline={session.canvas
                     .boundsCorners(session.canvas.selection.summary().bounds)
                     ?.map((point) => worldToScreen(point, session.canvas.camera.camera(), session.host.size()))}
                   selected={session.canvas.selection.selected() && !session.canvas.selection.drawing()}
-                  size={session.host.size()}
+                  size={actionArea()}
                   disabled={!session.document.ready() || session.canvas.selection.drawing()}
                   busy={session.canvas.selection.busy()}
                   hasClipboard={session.canvas.selection.hasClipboard()}
@@ -469,7 +506,7 @@ export function LegoStudio(
                 </RegionBoundary>
                 {paintDebugEnabled && (
                   <Show when={catalog()}>
-                    {(_target) => {
+                    {(target) => {
                       registerSemanticNode({
                         id: semanticOverlayId('catalog'),
                         nodeKind: 'overlay',
@@ -481,7 +518,7 @@ export function LegoStudio(
                         meta: () => ({
                           overlay: 'catalog',
                           kind: 'modal',
-                          target: openLegoModal(latestUi(), 'catalog')?.target ?? 'parts',
+                          target: openLegoModal(latestUi(), 'catalog')?.target ?? target(),
                           away: boardControls()?.carrying() === true
                         }),
                         ready: () => {
@@ -542,20 +579,13 @@ export function LegoStudio(
                               </FileApplicationControls>
                             )}
                           </Match>
-                          <Match when={popup()?.popup.kind === 'note' && popup()!.popup}>
-                            {(open) => (
-                              <PartFrame kind="Note">
-                                <p class={styles.note}>{(open() as Extract<Popup, { kind: 'note' }>).text}</p>
-                              </PartFrame>
-                            )}
-                          </Match>
                         </Switch>
                       </div>
                     )}
                   </Show>
                 </RegionBoundary>
                 {paintDebugEnabled && (
-                  <Show when={popup() && popupPlace() ? popupOverlay(popup()?.popup) : undefined} keyed>
+                  <Show when={popup() ? popupOverlay(popup()?.popup) : undefined} keyed>
                     {(overlayName) => {
                       registerSemanticNode({
                         id: semanticOverlayId(overlayName),
@@ -576,7 +606,7 @@ export function LegoStudio(
                           const origin = boardControls()?.debug?.overlay() ?? { x: 0, y: 0 };
                           return { left: origin.x + place.x, top: origin.y + place.y, width, height };
                         },
-                        zTier: () => 950,
+                        zTier: () => latestUi().popup?.popup.kind === 'note' ? 80 : 950,
                         meta: () => popupMeta(overlayName, latestUi().popup?.popup),
                         ready: () => popupElement() !== undefined,
                         actions: {
@@ -609,7 +639,7 @@ export function LegoStudio(
                 </Show>
                 {paintDebugEnabled && (
                   <Show when={abrOpen()}>
-                    {(_open) => {
+                    {(open) => {
                       registerSemanticNode({
                         id: semanticOverlayId('abrViewer'),
                         nodeKind: 'overlay',
@@ -625,7 +655,7 @@ export function LegoStudio(
                         }),
                         ready: () => {
                           if (
-                            !openLegoModal(latestUi(), 'abrViewer') ||
+                            !open() ||
                             uiElement?.querySelector('[aria-label="The brush file viewer failed"]')
                           ) {
                             return true;
@@ -740,7 +770,18 @@ export function LegoStudio(
                   }}
                 </Show>
                 <RegionBoundary name="The notices">
-                  <SessionNotices session={session} />
+                  <SessionNotices session={session} area={canvasArea()} ref={setNoticeStack}>
+                    <Show when={note()}>
+                      {(text) => (
+                        <NoticeBar ref={setPopupElement} label="Note" role="dialog">
+                          <span role="status">{text()}</span>
+                          <button aria-label="Close note" onClick={() => send({ type: 'closePopup' })}>
+                            <SketchIcon name="close" size={20} />
+                          </button>
+                        </NoticeBar>
+                      )}
+                    </Show>
+                  </SessionNotices>
                 </RegionBoundary>
               </div>
             </PaintEditor>

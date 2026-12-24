@@ -55,15 +55,15 @@
     gap: 4px;
     min-height: 32px;
     padding: 0 10px;
-    border: 1px solid var(--line, #dedede);
+    border: 1px solid var(--lego-divider, var(--line, #dedede));
     border-radius: 6px;
     background: transparent;
     color: inherit;
 
     &[aria-pressed='true'] {
-      border-color: #71b3d8;
-      background: #e6f3fa;
-      color: #237aab;
+      border-color: var(--lego-accent, #71b3d8);
+      background: var(--lego-accent-soft, #e6f3fa);
+      color: var(--lego-accent-ink, #237aab);
     }
   }
 }

@@ -457,6 +457,41 @@ it("wires LEGO's library to the services' own brushes and lists brushes being de
   expect(services.presets.own.rename).toHaveBeenCalledWith(two.id, 'Wet ink');
 });
 
+it('pins the active brush directly to the board from the Brushes popup and notifies when already placed', () => {
+  const [soft, hard] = builtInPresets;
+  const [placed, setPlaced] = createSignal<ReadonlySet<string>>(new Set([`preset:${soft!.id}`]));
+  const [active, setActive] = createSignal(hard!.id);
+  const onDone = vi.fn();
+  const onPopup = vi.fn();
+  const placePart = vi.fn((kind: string) => setPlaced((prev) => new Set([...prev, kind])));
+  const { services } = owned(createTestServices);
+  services.tools.preset = active;
+  services.presets.all = () => [soft!, hard!];
+  services.presets.listed = services.presets.all;
+  services.workspace.onBoard = (kind) => placed().has(kind);
+  services.workspace.placePart = placePart;
+
+  mount(() => (
+    <LegoServicesContext value={services}>
+      <PartFrame kind="action:brushes" popup onDone={onDone} onPopup={onPopup} />
+    </LegoServicesContext>
+  ));
+
+  pressButton('Pin to board');
+  expect(placePart).toHaveBeenCalledWith(`preset:${hard!.id}`);
+  expect(onDone).toHaveBeenCalledTimes(1);
+
+  // Clicking again on an already-placed brush notifies without adding a duplicate.
+  setActive(soft!.id);
+  flush();
+  pressButton('Pinned to board');
+  expect(placePart).toHaveBeenCalledTimes(1);
+  expect(onPopup).toHaveBeenCalledWith(expect.any(Element), {
+    kind: 'note',
+    text: `${soft!.name} is already on the board.`
+  });
+});
+
 /** Clicks the button labelled `label`. */
 function pressButton(label: string) {
   document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click();

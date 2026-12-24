@@ -1,8 +1,17 @@
-import { createSignal } from 'solid-js';
+import { createMemo, createSignal } from 'solid-js';
 import { z } from 'zod';
 import { createTransactionalStore } from '../../shared/createTransactionalStore';
 import { settingsKeys } from '../../shared/settings/settingsStore';
-import { pruneOwned, type Board } from './board';
+import {
+  cellGap,
+  fromOrigin,
+  panelPadding,
+  partsBounds,
+  pruneOwned,
+  type Board,
+  type Panel,
+  type StretchResolver
+} from './board';
 import { createPartStorage, migrateParts, migrateWindows, storedPanel } from './partStorage';
 import { swatchPanelParts } from './swatchPanelParts';
 
@@ -21,12 +30,24 @@ export function createBoard(
   {
     key = settingsKeys.workspace.board,
     original = defaultBoard,
-    builtIn = false
-  }: { key?: string; original?: Board; builtIn?: boolean } = {}
+    builtIn = false,
+    initialGrid
+  }: { key?: string; original?: Board; builtIn?: boolean; initialGrid?: () => InitialGrid | undefined } = {}
 ) {
   // Drags build on the last write, so several in one event compose.
   const storage = createPartStorage(key, 'board', original, read, onSavingError);
-  const store = createTransactionalStore<{ board: Board }>({ board: storage.initial }, { shallow: true });
+  // Measure legacy grids once, without writing a migration or changing anchors on resize.
+  const restored = createMemo(() => {
+    const grid = initialGrid?.();
+    const board = storage.initial;
+    if (!grid || !storage.present()) {
+      return board;
+    }
+
+    const panels = board.panels.flatMap((panel) => splitDock(panel, grid));
+    return panels.length === board.panels.length ? board : { ...board, panels };
+  });
+  const store = createTransactionalStore<{ board?: Board }>({}, { shallow: true });
   const [edited, setEdited] = createSignal(storage.present());
   const setBoard = (next: Board) =>
     store.transact((draft) => {
@@ -40,9 +61,9 @@ export function createBoard(
 
   return {
     /** The board as published; reactive. */
-    board: () => store.state.board,
+    board: () => store.state.board ?? restored(),
     /** The board as last set, also within the event that set it; the published one in tracking scopes. */
-    latest: () => store.read((s) => s.board),
+    latest: () => store.read((s) => s.board) ?? restored(),
     /** Replaces the board and stores it. */
     set,
     /** Puts `original` back: stored for the user's own board, the stored edits removed for a built-in's. */
@@ -61,6 +82,60 @@ export function createBoard(
   };
 }
 
+/** First measured grid, used only to recover a stored dock spanning both edges. */
+export type InitialGrid = { pitch: number; view: { width: number; height: number }; stretch: StretchResolver };
+
+/**
+ * Older side toolbars placed drops anywhere along the screen in one grid. Only split
+ * a dock spanning the complete grid, across an empty row, with both runs on the dock
+ * edge. Check both orientations because the device may have rotated since the save.
+ */
+function splitDock(panel: Panel, { pitch, view, stretch }: InitialGrid) {
+  if (!panel.dock || panel.owner || panel.floating || panel.parts.some((part) => stretch(part.kind))) {
+    return [panel];
+  }
+
+  const bounds = partsBounds(panel.parts);
+  if (
+    ![view.height, view.width].some(
+      (length) => Math.floor((length - 2 * panelPadding + cellGap) / pitch) === bounds.rows
+    )
+  ) {
+    return [panel];
+  }
+
+  // Walk up from the last occupied row to the first gap, keeping multi-row tiles intact.
+  let start = bounds.row + bounds.rows;
+  for (const part of [...panel.parts].sort((a, b) => b.cell.row + b.span.rows - a.cell.row - a.span.rows)) {
+    if (part.cell.row + part.span.rows < start) {
+      break;
+    }
+
+    start = Math.min(start, part.cell.row);
+  }
+
+  const top = panel.parts.filter((part) => part.cell.row < start);
+  const bottom = panel.parts.filter((part) => part.cell.row >= start);
+  const touchesSide = (part: Panel['parts'][number]) =>
+    panel.dock === 'left'
+      ? part.cell.column === bounds.column
+      : part.cell.column + part.span.columns === bounds.column + bounds.columns;
+  if (!top.some(touchesSide) || !bottom.some(touchesSide)) {
+    return [panel];
+  }
+
+  return [
+    { ...panel, dockY: 0, parts: top },
+    {
+      id: `${panel.id}-bottom-${bottom[0]!.id}`,
+      dock: panel.dock,
+      dockY: 1,
+      at: { x: panel.dock === 'left' ? 0 : 1, y: 1 },
+      parts: fromOrigin(bottom)
+    }
+  ];
+}
+
 const boardSchema = z.looseObject({ panels: z.array(storedPanel) });
 
 /** Loads every panel and part independently, drops legacy workbench panels and appends panels from shared migrations. */
@@ -69,7 +144,7 @@ function read(data: unknown, version: number): Board {
   const added: Board['panels'] = [];
   const panels = board.panels
     .filter((panel) => !panel.bench)
-    .map(({ bench: _bench, ...panel }) => {
+    .map((panel) => {
       const result = migrateParts(panel.parts, version);
       added.push(...result.owned.map((entry) => ({ ...entry, id: `${entry.owner}-panel`, at: { x: 0, y: 0 } })));
       return { ...panel, ...(panel.id === 'brush-pins' ? { removeWhenEmpty: true as const } : {}), parts: result.parts };
