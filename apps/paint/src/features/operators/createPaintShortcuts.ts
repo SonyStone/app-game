@@ -70,6 +70,24 @@ export const paintKeymap: readonly ShortcutBinding[] = [
     preventDefault: true
   },
   { match: ({ modifier, key }) => modifier && key === 't', operator: 'transform.toggle', preventDefault: true },
+  // As in Photoshop: the selection into a layer of its own, copied or with Shift moved, and without one the whole layer.
+  {
+    match: ({ modifier, event, key }) => modifier && !event.altKey && !event.repeat && !event.shiftKey && key === 'j',
+    operator: 'selection.copyToLayer',
+    preventDefault: true,
+    requireEnabled: true
+  },
+  {
+    match: ({ modifier, event, key }) => modifier && !event.altKey && !event.repeat && event.shiftKey && key === 'j',
+    operator: 'selection.moveToLayer',
+    preventDefault: true,
+    requireEnabled: true
+  },
+  {
+    match: ({ modifier, event, key }) => modifier && !event.altKey && !event.repeat && !event.shiftKey && key === 'j',
+    operator: 'layer.duplicate',
+    preventDefault: true
+  },
   { match: ({ event }) => event.key === 'Enter', operator: 'session.confirm' },
   {
     match: ({ key }) => key === 'delete' || key === 'backspace',

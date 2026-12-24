@@ -195,6 +195,7 @@ export function createTestServices() {
     engine: { state: engineState, canEdit: ready },
     selection: {
       drawing: off,
+      selected: off,
       selectAll: vi.fn(),
       clear: vi.fn(),
       invert: vi.fn(),

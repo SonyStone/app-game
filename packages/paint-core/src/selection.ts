@@ -22,6 +22,16 @@ export type SelectionStorage = {
  * intact. Throws when the selection holds no pixels of the layer.
  */
 export async function captureSelection(layer: Layer, mask: SelectionMask, storage: SelectionStorage, clock = systemClock) {
+  const selected = await selectedPixels(layer, mask, storage, clock);
+  if (!selected) {
+    throw new Error('The selection contains no pixels on the active layer.');
+  }
+
+  return selected;
+}
+
+/** Like {@link captureSelection}, but `undefined` when the selection holds no pixels of `layer`. */
+export async function selectedPixels(layer: Layer, mask: SelectionMask, storage: SelectionStorage, clock = systemClock) {
   const candidates = [...layer.tiles]
     .filter(([key]) => mask.outside === 255 || mask.tiles.has(key))
     .sort(([a], [b]) => {
@@ -61,8 +71,7 @@ export async function captureSelection(layer: Layer, mask: SelectionMask, storag
     await yieldWork();
   }
 
-  if (!tiles.size) throw new Error('The selection contains no pixels on the active layer.');
-  return { mask, tiles } satisfies SelectionPixels;
+  return tiles.size ? ({ mask, tiles } satisfies SelectionPixels) : undefined;
 }
 
 /** Prepares a cut, paste, or move one destination tile at a time, including overlapping moves.

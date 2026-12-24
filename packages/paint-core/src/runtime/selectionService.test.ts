@@ -67,6 +67,38 @@ it('retains copied tile versions when clearing the mask and reports the clipboar
   }
 });
 
+it('copies into a new layer from the sheet below once the active layer has nothing selected', async () => {
+  const { runtime, document, dispose } = await start();
+  try {
+    const sheetId = document.activeId;
+    const sheet = new Uint8Array(TILE_BYTES).fill(255);
+    document.commit([{ layerId: sheetId, key: '0,0', before: undefined, after: sheet }]);
+    const lift = (left: number) => {
+      selection.changeSelection(runtime, areaSelection({ left, top: 0, width: 1, height: 1 }, Uint8Array.of(255)));
+      return selection.edit(runtime, {
+        type: 'selection', action: 'copy-layer', layerId: document.activeId, layerRevision: document.layerRevision
+      });
+    };
+
+    await lift(0);
+    const kept = document.layers[0]!.tiles.get('0,0');
+    const first = document.activeId;
+    expect(first).not.toBe(sheetId);
+    await lift(5);
+    expect(document.nodes.map(({ id }) => id)).toEqual([sheetId, first, document.activeId]);
+    expect(document.layers.map(({ tiles }) => tiles.size)).toEqual([1, 1, 1]);
+    expect(document.layers[0]!.tiles.get('0,0')).toEqual(kept);
+
+    // Commands that change pixels never reach past the active layer.
+    selection.changeSelection(runtime, areaSelection({ left: 9, top: 0, width: 1, height: 1 }, Uint8Array.of(255)));
+    await expect(selection.edit(runtime, {
+      type: 'selection', action: 'delete', layerId: document.activeId, layerRevision: document.layerRevision
+    })).rejects.toThrow('no pixels on the active layer');
+  } finally {
+    await dispose();
+  }
+});
+
 it('accepts the selection after a feature edit and rejects it after a layer edit', async () => {
   const { runtime, document, receipt, dispose } = await start();
   try {

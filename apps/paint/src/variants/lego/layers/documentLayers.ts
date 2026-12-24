@@ -150,6 +150,7 @@ export function createDocumentLayers(options: {
     select,
     properties: (id) => bindLayerProperties(layerProperties, id, send),
     addLayer: () => send({ type: 'add', place: newPlace() }),
+    addShade: () => send({ type: 'add', place: newPlace(), patch: { clipping: true, blend: 'multiply' } }),
     duplicate: (id) => send({ type: 'duplicate', id }),
     canDelete: (id) => leavesLayer([id]),
     delete(id) {

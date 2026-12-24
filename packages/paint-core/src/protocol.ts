@@ -408,11 +408,12 @@ export type SelectionEvent = Extract<PaintEvent, { type: 'selection' }>;
 export type CheckpointedEvent = Extract<PaintEvent, { type: 'checkpointed' }>;
 
 /**
- * Pixel edits of the selection: copy, cut, paste, delete, move by an offset, or move into a new layer. The clipboard
- * is private to this editor session; paste writes into the active layer at the copied coordinates and selects what
- * was copied.
+ * Pixel edits of the selection: copy, cut, paste, delete, move by an offset, or move (`new-layer`) or copy
+ * (`copy-layer`) into a new layer. The clipboard is private to this editor session; paste writes into the active layer
+ * at the copied coordinates and selects what was copied. The two that only read, `copy` and `copy-layer`, take the
+ * topmost visible layer with pixels in the selection when the active layer has none there.
  */
-export type SelectionAction = 'copy' | 'cut' | 'paste' | 'delete' | 'move' | 'new-layer';
+export type SelectionAction = 'copy' | 'cut' | 'paste' | 'delete' | 'move' | 'new-layer' | 'copy-layer';
 
 export type { ProtocolCommand } from './protocol/command';
 export type { ProtocolQuery } from './protocol/query';

@@ -30,7 +30,13 @@ export const layerActionSchema = z.union([
       inverted: z.boolean().optional()
     })
   }),
-  z.object({ type: z.enum(['add', 'add-group']), place: layerPlaceSchema.optional() }),
+  z.object({
+    type: z.literal('add'),
+    place: layerPlaceSchema.optional(),
+    /** Blending the new layer starts with, so that adding it stays one undo step. */
+    patch: z.strictObject({ clipping: z.boolean().optional(), blend: layerBlendSchema.optional() }).optional()
+  }),
+  z.object({ type: z.literal('add-group'), place: layerPlaceSchema.optional() }),
   z.object({ type: z.literal('group'), ids: z.array(layerId).readonly() }),
   layerPlaceSchema.extend({ type: z.literal('relocate'), id: layerId, clipping: z.boolean().optional() }),
   z.object({ type: z.literal('move'), id: layerId, direction: z.literal([-1, 1]) }),

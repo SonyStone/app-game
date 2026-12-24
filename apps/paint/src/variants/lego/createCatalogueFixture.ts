@@ -95,6 +95,7 @@ export function createCatalogueFixture() {
     engine: { state: engineState, canEdit: ready },
     selection: {
       drawing: off,
+      selected: off,
       selectAll: async () => ok(undefined),
       clear: async () => ok(undefined),
       invert: async () => ok(undefined),

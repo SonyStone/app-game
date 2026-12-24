@@ -736,7 +736,8 @@ const selectionNames: Record<Extract<Intent, { type: 'selection' }>['action'], s
   paste: 'Paste',
   delete: 'Delete the selected paint',
   move: 'Move the selection',
-  'new-layer': 'Selection to a new layer'
+  'new-layer': 'Selection to a new layer',
+  'copy-layer': 'Copy the selection to a new layer'
 };
 
 const symmetryWords: Record<string, PaintSymmetry['mode']> = {

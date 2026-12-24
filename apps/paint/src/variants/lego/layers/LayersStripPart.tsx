@@ -24,6 +24,7 @@ import styles from './LayersStrip.module.css';
  *   side by side with the layer thumbnail.
  *
  * Tap selects; a second tap, `⋯`, a 480 ms hold, right-click or the pen's side button opens the properties popover.
+ * The header adds a layer, a shade layer or a group, and in the wide look deletes the active layer.
  * Drag reorders (pen and mouse after 10 px, touch after a 220 ms hold). Where `model` offers them: right swipe for
  * multi-select, left swipe for the mask, two-finger pinch across tiles to group with a toast, drop into groups (auto-enter on 500 ms hover, auto-exit on `‹ Back` 450 ms hover) and clip drops. A
  * gesture or control whose feature `model` does not offer is absent. Structural commands wait for `model.ready()`.
@@ -571,6 +572,24 @@ export function LayersStripPart(props: {
                 >
                   <SketchIcon name="plus" size={16} />
                 </button>
+                <Show when={props.model.addShade}>
+                  {(addShade) => (
+                    <button
+                      type="button"
+                      class={styles.headerBtn}
+                      aria-label="New shade layer"
+                      title="New shade layer: Multiply, clipped to this layer"
+                      disabled={!props.model.ready()}
+                      onClick={() => {
+                        if (structural()) {
+                          addShade()();
+                        }
+                      }}
+                    >
+                      <SketchIcon name="clip" size={16} />
+                    </button>
+                  )}
+                </Show>
                 <Show when={props.model.groups}>
                   {(groups) => (
                     <button
@@ -588,6 +607,22 @@ export function LayersStripPart(props: {
                       <SketchIcon name="folder" size={16} />
                     </button>
                   )}
+                </Show>
+                <Show when={props.wide}>
+                  <button
+                    type="button"
+                    class={styles.headerBtn}
+                    aria-label="Delete layer"
+                    title="Delete the active layer"
+                    disabled={!props.model.ready() || !props.model.canDelete(props.model.activeId())}
+                    onClick={() => {
+                      if (structural()) {
+                        props.model.delete(props.model.activeId());
+                      }
+                    }}
+                  >
+                    <SketchIcon name="trash" size={16} />
+                  </button>
                 </Show>
               </div>
             }
@@ -1040,7 +1075,8 @@ export function LayersStripPart(props: {
                       <span class={styles.wideName}>{node().name}</span>
                     </div>
                     <span class={styles.wideSub}>
-                      {blendModeInfo(props.model.capabilities.blendModes, node().blend).label} · {node().opacity}%
+                      {blendModeInfo(props.model.capabilities.blendModes, node().blend).label}
+                      {node().opacity < 100 ? ` · ${node().opacity}%` : ''}
                       {props.extension?.badges?.(node)}
                       <Show when={hasAnyLock(node())}>
                         <SketchIcon name="lock" size={10} />

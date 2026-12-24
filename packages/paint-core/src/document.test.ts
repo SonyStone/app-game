@@ -247,6 +247,14 @@ describe('portable document', () => {
   });
 });
 
+it('adds a layer with its blending in one undo step', () => {
+  const doc = createDocument();
+  doc.changeLayer({ type: 'add', patch: { clipping: true, blend: 'multiply' } });
+  expect(doc.activeNode).toMatchObject({ clipping: true, blend: 'multiply' });
+  doc.undo();
+  expect(doc.nodes).toHaveLength(1);
+});
+
 it('records alpha lock as an undoable layer property that survives saving and loading', () => {
   const document = createDocument();
   const id = document.active.id;

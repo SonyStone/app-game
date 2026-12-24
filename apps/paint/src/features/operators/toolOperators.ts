@@ -15,7 +15,7 @@ import { defineDocumentOperator, defineLocalOperator, type AnyOperator } from '.
 export type ToolOperatorContext = {
   selection: Pick<
     ReturnType<typeof createSelection>,
-    'drawing' | 'selectAll' | 'clear' | 'invert' | 'finish' | 'cancel' | 'setTool' | 'setMode' | 'feather' | 'updateWand'
+    'drawing' | 'selected' | 'selectAll' | 'clear' | 'invert' | 'finish' | 'cancel' | 'setTool' | 'setMode' | 'feather' | 'updateWand'
   >;
   selectionAction: (action: SelectionAction, requestId: string) => Promise<OperationSettlement>;
   fill: Pick<ReturnType<typeof createFill>, 'update'>;
@@ -166,6 +166,28 @@ export function createToolOperators(): readonly AnyOperator<ToolOperatorContext>
       description: 'Clears selected pixels from the active layer.',
       when: (s) => s.selectionTool() !== undefined,
       run: (s, _params, requestId) => s.selectionAction('delete', requestId)
+    }),
+    documentOperator({
+      id: 'selection.copyToLayer',
+      gremlin: { weight: 2, selection: 'paintable' },
+      scope: 'document',
+      modal: 'selection',
+      label: 'Copy to new layer',
+      category: 'selection',
+      description: 'Copies selected pixels into a new layer, from the layer below when the active one has none there.',
+      when: (s) => s.selection.selected(),
+      run: (s, _params, requestId) => s.selectionAction('copy-layer', requestId)
+    }),
+    documentOperator({
+      id: 'selection.moveToLayer',
+      gremlin: { weight: 2, selection: 'paintable' },
+      scope: 'document',
+      modal: 'selection',
+      label: 'Move to new layer',
+      category: 'selection',
+      description: 'Moves selected pixels of the active layer into a new layer.',
+      when: (s) => s.selection.selected(),
+      run: (s, _params, requestId) => s.selectionAction('new-layer', requestId)
     }),
     documentOperator({
       ...documentOperations.selectionPixels,

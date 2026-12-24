@@ -1,7 +1,7 @@
 import type { MutationPolicy } from './mutationPolicy';
 import type { PaintRenderer } from '../composition/contracts';
 import type { Layer } from '../document';
-import { captureSelection, editSelection } from '../selection';
+import { captureSelection, editSelection, selectedPixels, type SelectionStorage } from '../selection';
 import { emptySelection, summarizeSelection, translateSelection, type SelectionMask } from '../selectionMask';
 import type { Command } from './context';
 import { paintTarget } from './paintTarget';
@@ -93,13 +93,18 @@ async function editPixels(runtime: SelectionEditRuntime, command: Command<'selec
     if (document.activeId !== command.layerId || stale) {
       throw new Error('The layer changed. Select the pixels again.');
     }
-    const target = paintTarget(document);
-    if (!target.visible) {
+    const active = paintTarget(document);
+    if (!active.visible) {
       throw new Error('Show the active layer before editing its pixels.');
     }
     const pixels = { read: requireStore(runtime).read, write: (pixels: Uint8Array) => stage(runtime, pixels) };
-    const selected =
-      command.action === 'paste' ? selectionState.clipboard : await captureSelection(target, selectionState.selection, pixels, clock);
+    const copies = command.action === 'copy' || command.action === 'copy-layer';
+    const { layer: target, selected } =
+      command.action === 'paste'
+        ? { layer: active, selected: selectionState.clipboard }
+        : copies
+          ? await copiedPixels(document, active, selectionState.selection, pixels, clock)
+          : { layer: active, selected: await captureSelection(active, selectionState.selection, pixels, clock) };
     if (!selected) {
       throw new Error('Copy or cut a selection before pasting.');
     }
@@ -109,13 +114,13 @@ async function editPixels(runtime: SelectionEditRuntime, command: Command<'selec
       op.skip();
       return;
     }
-    // A layer made from the selection takes the active layer's own properties, not those it shows with.
-    const properties = document.activeNode as Layer;
+    // A layer made from the selection takes its source's own properties, not those it shows with.
+    const properties = document.nodes.find((node) => node.id === target.id) as Layer;
     const added =
-      command.action === 'new-layer'
+      command.action === 'new-layer' || command.action === 'copy-layer'
         ? { ...properties, id: allocateId(), name: `${properties.name} selection`, tiles: new Map() }
         : undefined;
-    const removing = command.action !== 'paste';
+    const removing = command.action !== 'paste' && command.action !== 'copy-layer';
     const destination =
       command.action === 'cut' || command.action === 'delete' ? undefined : (added ?? target);
     const changes = await editSelection({
@@ -157,4 +162,27 @@ async function editPixels(runtime: SelectionEditRuntime, command: Command<'selec
     scheduleCollect(runtime);
     changeSelection(runtime, next);
   }
+}
+
+/**
+ * The pixels a copy reads and their layer: the active one, or where it has none in the selection the topmost visible
+ * layer that has. After an element is lifted into a new layer, the next lasso can then take another from the same
+ * sheet at once.
+ */
+async function copiedPixels(
+  document: RuntimeState['document'],
+  active: Layer,
+  mask: SelectionMask,
+  storage: SelectionStorage,
+  clock: RuntimeState['clock']
+) {
+  const others = document.layers.filter((layer) => layer.visible && layer.id !== active.id).reverse();
+  for (const layer of [active, ...others]) {
+    const selected = await selectedPixels(layer, mask, storage, clock);
+    if (selected) {
+      return { layer, selected };
+    }
+  }
+
+  throw new Error('The selection contains no pixels.');
 }

@@ -18,7 +18,7 @@ import { maxFeatherRadius } from './selectionEdit';
  * selection tool (lasso, polygon, rectangle, ellipse, magic wand) and how a new selection combines (new, add, subtract,
  * intersect), each showing the current choice; Edit (copy, cut, paste, move to a new layer, fill with the color) and
  * Modify (invert, feather by a dragged radius, select all). The fill and gradient tools, which work only inside a
- * selection, transform, delete and deselect stay directly on the bar. Without a selection, a hint at the top of the
+ * selection, transform, copy to a new layer, delete and deselect stay directly on the bar. Without a selection, a hint at the top of the
  * canvas with the tool and mode menus, Select All and Paste. The magic wand's settings show in a row below. Keyboard
  * shortcuts run the same commands.
  */
@@ -188,6 +188,14 @@ export function SelectionActions(props: {
           </button>
           <FloatingBarSeparator />
           <button
+            aria-label="Copy to new layer"
+            title="Copy the selected pixels to a new layer · ⌘/Ctrl J"
+            disabled={unavailable()}
+            onClick={() => props.onAction('copy-layer')}
+          >
+            <SketchIcon name="newLayer" size={20} />
+          </button>
+          <button
             aria-label="Delete"
             title="Delete selected pixels · Del"
             disabled={unavailable()}
@@ -351,7 +359,7 @@ const barHeight = 48;
 const optionsGap = 6;
 
 /** Approximate size of the bar and the wand's options row below it, for placing them. */
-const barSize = { width: 480, height: barHeight * 2 + optionsGap };
+const barSize = { width: 520, height: barHeight * 2 + optionsGap };
 
 /** The selection tools, in menu order. */
 const toolChoices: readonly { tool: SelectionTool; label: string; shortcut?: string; icon: SketchIconName }[] = [
@@ -380,6 +388,6 @@ const editItems: readonly {
   { action: 'copy', label: 'Copy', shortcut: '⌘C', icon: 'copy' },
   { action: 'cut', label: 'Cut', shortcut: '⌘X', icon: 'cut' },
   { action: 'paste', label: 'Paste', shortcut: '⌘V', icon: 'paste' },
-  { action: 'new-layer', label: 'Move to new layer', icon: 'newLayer' },
+  { action: 'new-layer', label: 'Move to new layer', shortcut: '⌘⇧J', icon: 'newLayer' },
   { action: 'fill', label: 'Fill selection', icon: 'fillSelection' }
 ];

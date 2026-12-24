@@ -86,7 +86,7 @@ export const documentOperations = {
     modal: 'selection',
     scope: 'document',
     params: z.object({
-      action: z.enum(['copy', 'cut', 'paste', 'delete', 'new-layer', 'move'])
+      action: z.enum(['copy', 'cut', 'paste', 'delete', 'new-layer', 'copy-layer', 'move'])
     })
   },
   import: {

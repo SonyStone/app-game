@@ -498,6 +498,10 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID(), 
             action.type === 'add'
               ? newLayer(allocateId(), `Layer ${rasters(nodes).length + 1}`)
               : newGroup(allocateId(), `Group ${folders(nodes).length + 1}`);
+          if (action.type === 'add' && action.patch) {
+            checkPatch(created, action.patch);
+            Object.assign(created, action.patch);
+          }
           checkCapacity(nodes, created.kind === 'group' ? 0 : 1, created.kind === 'group' ? 1 : 0);
           const tree = editLayerTree(nodes);
           tree.insert(created, action.place ?? { parentId: null, side: 'above' });

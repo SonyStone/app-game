@@ -24,6 +24,7 @@ function mount(
     closePanel: vi.fn(panelOpen),
     chooseTool: vi.fn(),
     selectionAction: vi.fn(),
+    duplicate: vi.fn(),
     deselect: vi.fn(),
     selectAll: vi.fn(),
     invertSelection: vi.fn(),
@@ -67,6 +68,19 @@ function mount(
       when: selectionActive,
       run: () => actions.selectionAction('paste')
     }),
+    defineOperator({
+      id: 'selection.copyToLayer',
+      label: 'Copy to new layer',
+      when: selectionActive,
+      run: () => actions.selectionAction('copy-layer')
+    }),
+    defineOperator({
+      id: 'selection.moveToLayer',
+      label: 'Move to new layer',
+      when: selectionActive,
+      run: () => actions.selectionAction('new-layer')
+    }),
+    defineOperator({ id: 'layer.duplicate', label: 'Duplicate', run: () => actions.duplicate() }),
     defineOperator({
       id: 'selection.delete',
       label: 'Delete',
@@ -253,6 +267,21 @@ it('preserves preventDefault parity for selection shortcuts and disabled undo/re
   for (const key of ['y', 's', 'd', 'a', 't', '=', '-']) {
     expect(press(key, { ctrlKey: true })).toBe(false);
   }
+});
+
+it('puts the selection on a new layer with J, or the whole layer without one', () => {
+  const [selected, setSelected] = createSignal(true);
+  const { actions } = mount(() => false, { selectionActive: selected });
+  press('j', { metaKey: true });
+  press('j', { metaKey: true, shiftKey: true });
+  expect(actions.selectionAction.mock.calls).toEqual([['copy-layer'], ['new-layer']]);
+  expect(actions.duplicate).not.toHaveBeenCalled();
+
+  setSelected(false);
+  flush();
+  press('j', { metaKey: true });
+  expect(actions.selectionAction).toHaveBeenCalledTimes(2);
+  expect(actions.duplicate).toHaveBeenCalledOnce();
 });
 
 it('checks local modal admission and settles a controller that reports no change', () => {
