@@ -36,6 +36,9 @@ import { StrokePreview } from './StrokePreview';
  * and Confirm beside it: Enter confirms, Escape ends the renaming only, a blank name cannot be confirmed. Delete takes
  * the brush away at once, the brush in use moving to the next one listed (or the one before), and its row becomes a
  * strip that offers Undo until the deletion is final. Without `own` no brush offers either, as in Procreate's look.
+ *
+ * With `pinToBoard`, the brush in use (built-in or user-owned) shows a Pin to board button in its action bar so it can
+ * be placed directly on the host board without entering layout edit mode.
  */
 export function BrushLibrary(props: {
   title: string;
@@ -80,6 +83,14 @@ export function BrushLibrary(props: {
     /** Deletes brush `id` undoably; `next` is the brush to use instead when `id` is in use. */
     remove: (id: string, next?: string) => void;
     undo: (id: string) => void;
+  };
+  /**
+   * Direct board-pinning for the active brush; omitted, no Pin button is shown. `isPinned` reports whether the brush
+   * already lies on the current board, and `pin` places it (or focuses/notifies when already placed).
+   */
+  pinToBoard?: {
+    isPinned: (id: string) => boolean;
+    pin: (id: string, anchor: Element) => void;
   };
 }) {
   let picker: HTMLInputElement | undefined;
@@ -166,6 +177,8 @@ export function BrushLibrary(props: {
     );
     const selected = () => preset().id === props.preset;
     const editable = () => !!props.own && !preset().builtIn && selected();
+    const pinnable = () => !!props.pinToBoard && selected();
+    const showActions = () => (editable() || pinnable()) && renaming() !== preset().id;
 
     return (
       <Show
@@ -178,7 +191,7 @@ export function BrushLibrary(props: {
           />
         }
       >
-        <div class={styles.row} data-actions={editable() && renaming() !== preset().id ? '' : undefined}>
+        <div class={styles.row} data-actions={showActions() ? '' : undefined}>
           <Show
             when={editable() && renaming() === preset().id}
             fallback={
@@ -215,26 +228,52 @@ export function BrushLibrary(props: {
               />
             </div>
           </Show>
-          <Show when={editable() && renaming() !== preset().id}>
+          <Show when={showActions()}>
             <div class={styles.rowActions} role="group" aria-label={`${preset().name} actions`}>
-              <button
-                type="button"
-                aria-label="Rename brush"
-                title="Rename"
-                disabled={props.disabled}
-                onClick={() => setRenaming(preset().id)}
-              >
-                <SketchIcon name="rename" size={16} />
-              </button>
-              <button
-                type="button"
-                aria-label="Delete brush"
-                title="Delete"
-                disabled={props.disabled}
-                onClick={() => props.own?.remove(preset().id, successor(preset().id))}
-              >
-                <SketchIcon name="trash" size={16} />
-              </button>
+              <Show when={props.pinToBoard}>
+                {(pin) => {
+                  const pinned = () => pin().isPinned(preset().id);
+                  return (
+                    <button
+                      type="button"
+                      class={styles.pinAction}
+                      data-pinned={pinned() ? '' : undefined}
+                      aria-label={pinned() ? 'Pinned to board' : 'Pin to board'}
+                      aria-pressed={pinned() ? 'true' : 'false'}
+                      title={
+                        pinned()
+                          ? `${preset().name} is already on the board`
+                          : `Pin ${preset().name} to the board`
+                      }
+                      disabled={props.disabled}
+                      onClick={(event) => pin().pin(preset().id, event.currentTarget)}
+                    >
+                      <SketchIcon name="pin" size={16} />
+                      <span>{pinned() ? 'On board' : 'Pin'}</span>
+                    </button>
+                  );
+                }}
+              </Show>
+              <Show when={editable()}>
+                <button
+                  type="button"
+                  aria-label="Rename brush"
+                  title="Rename"
+                  disabled={props.disabled}
+                  onClick={() => setRenaming(preset().id)}
+                >
+                  <SketchIcon name="rename" size={16} />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Delete brush"
+                  title="Delete"
+                  disabled={props.disabled}
+                  onClick={() => props.own?.remove(preset().id, successor(preset().id))}
+                >
+                  <SketchIcon name="trash" size={16} />
+                </button>
+              </Show>
             </div>
           </Show>
         </div>

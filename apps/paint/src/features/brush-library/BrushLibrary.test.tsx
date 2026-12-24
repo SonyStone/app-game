@@ -243,6 +243,47 @@ it('renders imported packs as root groups with collapsible subgroup sections and
   expect(onDeleteGroup).toHaveBeenCalledWith('Megapack');
 });
 
+it('shows Pin to board on the selected built-in or own brush when pinToBoard is provided', () => {
+  const [preset, setPreset] = createSignal(soft!.id);
+  const [pinned, setPinned] = createSignal<ReadonlySet<string>>(new Set());
+  const pin = vi.fn((id: string) => setPinned((prev) => new Set([...prev, id])));
+
+  mount(() => (
+    <BrushLibrary
+      title="Brushes"
+      sidebar
+      presets={[soft!, one]}
+      recent={[]}
+      preset={preset()}
+      disabled={false}
+      onChoose={setPreset}
+      own={ownActions()}
+      pinToBoard={{
+        isPinned: (id) => pinned().has(id),
+        pin
+      }}
+    />
+  ));
+
+  // Built-in active brush gets Pin to board without Rename/Delete.
+  expect(actions()).toEqual([`${soft!.name} actions`]);
+  expect(document.querySelector('[aria-label="Rename brush"]')).toBeNull();
+  const pinBtn = button('Pin to board');
+  expect(pinBtn.getAttribute('aria-pressed')).toBe('false');
+  pinBtn.click();
+  flush();
+  expect(pin).toHaveBeenCalledWith(soft!.id, pinBtn);
+  expect(button('Pinned to board').getAttribute('aria-pressed')).toBe('true');
+
+  // Switching to an own brush keeps Pin to board alongside Rename and Delete.
+  setPreset(one.id);
+  flush();
+  expect(actions()).toEqual(['Soft round 2 actions']);
+  expect(button('Pin to board').getAttribute('aria-pressed')).toBe('false');
+  expect(button('Rename brush')).not.toBeNull();
+  expect(button('Delete brush')).not.toBeNull();
+});
+
 function ownActions() {
   return { deleting: new Map<string, number>(), rename: vi.fn(), remove: vi.fn(), undo: vi.fn() };
 }

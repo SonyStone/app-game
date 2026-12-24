@@ -16,19 +16,19 @@ import { maxFeatherRadius } from './selectionEdit';
 /**
  * Selection commands as one icon bar next to the selection. Menus hold the choices and rarely used commands: the
  * selection tool (lasso, polygon, rectangle, ellipse, magic wand) and how a new selection combines (new, add, subtract,
- * intersect), each showing the current choice; Edit (copy, cut, paste, move to a new layer, delete, fill with the
- * color) and Modify (invert, feather by a dragged radius, select all). The fill and gradient tools, which work only
- * inside a selection, transform and deselect stay on the bar. Without a selection, a hint at the top of the canvas with
- * the tool and mode menus, Select All and Paste. The magic wand's settings show in a row below. Keyboard shortcuts run
- * the same commands.
+ * intersect), each showing the current choice; Edit (copy, cut, paste, move to a new layer, fill with the color) and
+ * Modify (invert, feather by a dragged radius, select all). The fill and gradient tools, which work only inside a
+ * selection, transform, delete and deselect stay directly on the bar. Without a selection, a hint at the top of the
+ * canvas with the tool and mode menus, Select All and Paste. The magic wand's settings show in a row below. Keyboard
+ * shortcuts run the same commands.
  */
 export function SelectionActions(props: {
   /** Corners of the selection's bounds in CSS pixels of the canvas; none for an inverted selection or none at all. */
   outline: readonly Point[] | undefined;
   /** Whether anything is selected. */
   selected: boolean;
-  /** Size of the canvas in CSS pixels. */
-  size: ViewSize;
+  /** Available area in canvas CSS pixels, excluding docked panels and notices. */
+  size: ViewSize & { left?: number };
   /** Commands are unavailable, for example before the engine is ready or during a selection gesture. */
   disabled: boolean;
   /** A selection change or pixel command is applying. */
@@ -61,7 +61,9 @@ export function SelectionActions(props: {
   const [radius, setRadius] = createSignal(8);
   const unavailable = () => props.disabled || props.busy;
   const placement = () =>
-    props.outline ? placeBeside(props.outline, props.size, barSize) : { left: props.size.width / 2, top: hintTop };
+    props.outline
+      ? placeBeside(props.outline, props.size, barSize)
+      : { left: (props.size.left ?? 0) + props.size.width / 2, top: hintTop };
   const current = () => toolChoices.find((item) => item.tool === props.selectionTool)!;
   const currentMode = () => modeChoices.find((item) => item.mode === props.mode)!;
   const paste = () => (
@@ -185,9 +187,17 @@ export function SelectionActions(props: {
             <SketchIcon name="move" size={20} />
           </button>
           <FloatingBarSeparator />
+          <button
+            aria-label="Delete"
+            title="Delete selected pixels · Del"
+            disabled={unavailable()}
+            onClick={() => props.onAction('delete')}
+          >
+            <SketchIcon name="trash" size={20} />
+          </button>
           <Flyout
             label="Edit selected pixels"
-            title="Copy, cut, paste, move to a new layer, delete or fill the selected pixels"
+            title="Copy, cut, paste, move to a new layer or fill the selected pixels"
             face={<SketchIcon name="copy" size={20} />}
             disabled={unavailable()}
           >
@@ -341,7 +351,7 @@ const barHeight = 48;
 const optionsGap = 6;
 
 /** Approximate size of the bar and the wand's options row below it, for placing them. */
-const barSize = { width: 440, height: barHeight * 2 + optionsGap };
+const barSize = { width: 480, height: barHeight * 2 + optionsGap };
 
 /** The selection tools, in menu order. */
 const toolChoices: readonly { tool: SelectionTool; label: string; shortcut?: string; icon: SketchIconName }[] = [
@@ -371,6 +381,5 @@ const editItems: readonly {
   { action: 'cut', label: 'Cut', shortcut: '⌘X', icon: 'cut' },
   { action: 'paste', label: 'Paste', shortcut: '⌘V', icon: 'paste' },
   { action: 'new-layer', label: 'Move to new layer', icon: 'newLayer' },
-  { action: 'delete', label: 'Delete', shortcut: 'Del', icon: 'trash' },
   { action: 'fill', label: 'Fill selection', icon: 'fillSelection' }
 ];

@@ -83,7 +83,7 @@
   padding: 0 10px;
   border: 0;
   border-radius: 7px;
-  background: rgb(255 255 255 / 0.08);
+  background: var(--brush-library-hover, rgb(255 255 255 / 0.08));
   color: var(--brush-library-quiet, var(--pc-secondary));
   font: inherit;
   font-size: 12px;
@@ -135,7 +135,7 @@
 }
 
 .groupCancelButton {
-  background: rgb(255 255 255 / 0.1);
+  background: var(--brush-library-hover, rgb(255 255 255 / 0.1));
   color: var(--brush-library-ink, var(--pc-label));
 }
 
@@ -168,7 +168,7 @@
   padding: 4px 8px;
   border: 0;
   border-radius: 7px;
-  background: rgb(255 255 255 / 0.06);
+  background: var(--brush-library-hover, rgb(255 255 255 / 0.06));
   color: var(--brush-library-ink, var(--pc-label));
   font: inherit;
   font-size: 12px;
@@ -177,7 +177,7 @@
   cursor: pointer;
 
   &:hover {
-    background: rgb(255 255 255 / 0.1);
+    background: var(--brush-library-pressed, rgb(255 255 255 / 0.1));
   }
 }
 
@@ -224,9 +224,10 @@
   padding-block: 8px;
   background: var(--brush-library-sets, rgb(0 0 0 / 0.14));
 
-  /* The sidebar look: each set on its icon tile, the chosen one on an accent pill in white. */
+  /* The sidebar look: each set on its icon tile, the chosen one on an accent pill. */
   .sidebar > & {
-    --settings-list-selected-ink: #ffffff;
+    --settings-list-selected-ink: var(--brush-library-selected-ink, #ffffff);
+    --settings-list-selected-quiet: var(--brush-library-selected-quiet, rgb(255 255 255 / 0.8));
     --settings-list-icon: var(--brush-library-icon, rgb(255 255 255 / 0.9));
     --settings-list-icon-ink: var(--brush-library-icon-ink, #24262c);
     --settings-list-icon-size: 26px;
@@ -234,8 +235,8 @@
     --settings-list-row-start: 7px;
     --settings-list-radius: var(--brush-library-row-radius, 9px);
     --settings-list-icon-radius: var(--brush-library-icon-radius, 7px);
-    --settings-list-hover: rgb(255 255 255 / 0.07);
-    --settings-list-pressed: rgb(255 255 255 / 0.14);
+    --settings-list-hover: var(--brush-library-hover, rgb(255 255 255 / 0.07));
+    --settings-list-pressed: var(--brush-library-pressed, rgb(255 255 255 / 0.14));
     --settings-list-inset: 6px;
     --settings-list-text: 13px;
     --settings-list-small: 11px;
@@ -255,8 +256,8 @@
   padding: 0;
   border: 0;
   border-radius: 8px;
-  background: #333333;
-  color: var(--brush-library-ink, var(--pc-label));
+  background: var(--brush-library-card, #333333);
+  color: #ffffff;
   font: inherit;
   text-align: left;
   cursor: pointer;
@@ -334,10 +335,10 @@ div.brush {
 
 .row,
 .deleted {
-  --brush-library-action: 32px;
+  --brush-library-action: 36px;
 }
 
-/* Rename and Delete, compact fused tiles floating at the card's bottom right; specific enough over a host's buttons. */
+/* Pin, Rename and Delete: compact fused tiles floating at the card's bottom right; specific enough over a host's buttons. */
 .row > .rowActions {
   position: absolute;
   z-index: 3;
@@ -352,8 +353,8 @@ div.brush {
   > button {
     display: grid;
     place-items: center;
-    width: var(--brush-library-action);
-    height: 28px;
+    min-width: var(--brush-library-action);
+    height: 36px;
     padding: 0;
     border: 0;
     border-radius: 0;
@@ -364,6 +365,22 @@ div.brush {
     &:disabled {
       opacity: 0.45;
       cursor: progress;
+    }
+  }
+
+  > .pinAction {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 0 10px;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+
+    &[data-pinned] {
+      color: var(--brush-library-chosen, var(--pc-blue));
     }
   }
 }
@@ -426,7 +443,7 @@ div.brush {
   gap: 4px;
   padding: 10px 12px;
   border-radius: var(--brush-library-row-radius, 9px);
-  background: rgb(255 255 255 / 0.06);
+  background: var(--brush-library-hover, rgb(255 255 255 / 0.06));
   color: var(--brush-library-quiet, var(--pc-secondary));
 
   > .brushName {
