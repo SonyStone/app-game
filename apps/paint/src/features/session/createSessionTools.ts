@@ -44,7 +44,7 @@ export function createSessionTools(options: {
   size: Accessor<ViewSize>;
   cursor: Accessor<Point | undefined>;
   visibleArea: () => { left: number; top: number; width: number; height: number };
-  selection: Pick<Selection, 'isBusy' | 'selected' | 'tool' | 'setTool' | 'cancel'>;
+  selection: Pick<Selection, 'busy' | 'isBusy' | 'selected' | 'tool' | 'setTool' | 'cancel'>;
   transform: Pick<Transform, 'active' | 'start' | 'end'>;
   localUndo: { settings: () => ReturnType<LocalUndo['settings']> };
   windows: Pick<ReturnType<typeof createSessionWindows>, 'open'>;
@@ -140,6 +140,19 @@ export function createSessionTools(options: {
     }
   );
 
+  /** The tool chosen while a selection edit ran, which no tool switch may interrupt. */
+  let requestedTool: PaintTool | undefined;
+
+  createEffect(selection.busy, (busy) => {
+    if (busy || requestedTool === undefined) {
+      return;
+    }
+
+    const next = requestedTool;
+    requestedTool = undefined;
+    untrack(() => chooseTool(next));
+  });
+
   return {
     uploads,
     mixer,
@@ -182,14 +195,19 @@ export function createSessionTools(options: {
   /**
    * Switches tools, applying a transform in progress. The selection stays, so brushes, the fill and the gradient work
    * inside it; a lasso gesture in progress is cancelled. The fill and the gradient work only inside a selection, so
-   * without one they are refused.
+   * without one they are refused. A tool chosen while a selection edit runs takes over once the edit settles.
    */
   function chooseTool(next: PaintTool) {
     if (transform.active()) {
       void transform.end();
     }
 
-    if (selection.isBusy() || next === tool()) {
+    if (selection.isBusy()) {
+      requestedTool = next;
+      return;
+    }
+
+    if (next === tool()) {
       return;
     }
 

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createDocument } from '@app-game/paint-core/document';
 import { ok } from 'neverthrow';
-import { createRoot, createSignal, flush } from 'solid-js';
+import { createRoot, createSignal, flush, untrack } from 'solid-js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { paintTools, toggleTools } from '../../shared/paintTools';
 import { createBrushTools } from '../brush';
@@ -17,6 +17,7 @@ afterEach(() => {
 
 function setup() {
   const [selected, setSelected] = createSignal(false);
+  const [busy, setBusy] = createSignal(false);
   const [transformActive, setTransformActive] = createSignal(false);
   const [selectionTool, setSelectionTool] = createSignal<'lasso' | 'polygon' | 'rectangle' | 'ellipse' | 'wand'>(
     'lasso'
@@ -57,7 +58,8 @@ function setup() {
       cursor: () => undefined,
       visibleArea: () => ({ left: 0, top: 0, width: 800, height: 600 }),
       selection: {
-        isBusy: () => false,
+        busy,
+        isBusy: () => untrack(busy),
         selected,
         tool: selectionTool,
         setTool: (next) => {
@@ -90,6 +92,7 @@ function setup() {
     tools,
     sessionTools,
     setSelected,
+    setBusy,
     setTransformActive,
     cancelSelection,
     startTransform,
@@ -119,6 +122,22 @@ describe('createSessionTools', () => {
     flush();
     expect(tools.tool()).toBe(tool);
     expect(sessionTools.toggleTool(tool)).toBe(true);
+    flush();
+    expect(tools.tool()).toBe('brush');
+  });
+
+  it('switches to the tool chosen last during a selection edit once the edit settles', () => {
+    const { tools, sessionTools, setBusy } = setup();
+    sessionTools.chooseTool('lasso');
+    flush();
+    setBusy(true);
+    flush();
+    sessionTools.chooseTool('eraser');
+    sessionTools.chooseTool('brush');
+    flush();
+    expect(tools.tool()).toBe('lasso');
+
+    setBusy(false);
     flush();
     expect(tools.tool()).toBe('brush');
   });
