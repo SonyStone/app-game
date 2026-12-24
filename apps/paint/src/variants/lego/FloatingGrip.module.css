@@ -7,6 +7,12 @@
   display: grid;
   place-items: center;
 }
+/* The press area reaches 14 px above the plate: with the strip, 28 px for a finger, clear of the first row of parts. */
+.grip::before {
+  content: '';
+  position: absolute;
+  inset: -14px 0 0;
+}
 .grip:active {
   cursor: grabbing;
 }

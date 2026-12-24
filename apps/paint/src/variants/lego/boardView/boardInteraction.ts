@@ -1,8 +1,10 @@
 import {
+  besideRect,
   cellGap,
   clamp,
   cornerAt,
   findPart,
+  frameAt,
   freePlacement,
   fromOrigin,
   nearestCell,
@@ -21,6 +23,7 @@ import {
   type Part,
   type Placement,
   type Point,
+  type Rect,
   type Span,
   type View
 } from '../board';
@@ -289,7 +292,7 @@ function boardLanding(scene: Scene, parts: Part[], origin: Point, panelId: strin
     slots,
     panelId,
     commit() {
-      const base = without(scene, ids, extra);
+      const base = without(scene, ids, platesBeside(scene, extra, boundsOf(slots)));
       const record = scene.board.panels.find((p) => p.id === panelId);
       const next = plainRecord({
         ...record,
@@ -302,6 +305,18 @@ function boardLanding(scene: Scene, parts: Part[], origin: Point, panelId: strin
       return settleBoard(pruneOwned({ ...base, panels: [next, ...base.panels] }), pitch, view, next.id);
     }
   };
+}
+
+/** The floating plates a kit brings, laid beside the tiles it placed instead of over them; its folders stay as they are. */
+function platesBeside({ pitch, view }: Scene, panels: Panel[], placed: Rect) {
+  return panels.map((panel) => {
+    if (!panel.floating || panel.owner) {
+      return panel;
+    }
+
+    const { rect } = frameAt(pitch, panel, { x: 0, y: 0 });
+    return { ...panel, at: viewFraction(besideRect(padded(placed), rect, view), view, panel.at) };
+  });
 }
 
 /** Keep the edge opposite the dragged resize handle anchored for both corner and free placements. */
