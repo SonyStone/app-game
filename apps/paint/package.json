@@ -14,6 +14,7 @@
     "mcp:devtools": "node scripts/paint-devtools-mcp.mjs",
     "paint:session": "node scripts/paint-session.mjs",
     "test:e2e": "node scripts/browser/e2e.mjs",
+    "ux:audit": "node scripts/browser/e2e.mjs tests/e2e/ux-scenarios.spec.ts",
     "test:browser": "node tests/browser/verifications.browser.mjs",
     "test:performance": "node --test scripts/compare-brush-performance.test.mjs",
     "bench:brushes": "node scripts/brush-performance.mjs",
