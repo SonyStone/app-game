@@ -284,6 +284,38 @@ it('shows Pin to board on the selected built-in or own brush when pinToBoard is 
   expect(button('Delete brush')).not.toBeNull();
 });
 
+it('stars the brush in use and stays open with only Done in its header', () => {
+  const [ids, setIds] = createSignal<readonly string[]>([]);
+  const [on, setOn] = createSignal(false);
+  const done = vi.fn();
+  mount(() => (
+    <BrushLibrary
+      title="Brushes"
+      sidebar
+      presets={[soft!, one]}
+      recent={[]}
+      preset={soft!.id}
+      disabled={false}
+      onChoose={vi.fn()}
+      onEditBrush={vi.fn()}
+      favorites={{ ids: ids(), toggle: (id) => setIds([id]) }}
+      companion={{ on: on(), keep: () => setOn(true), done }}
+    />
+  ));
+  button('Favorite').click();
+  flush();
+  expect(button('Favorite').getAttribute('aria-pressed')).toBe('true');
+  expect(document.querySelector('[aria-label="Brush sets"]')!.textContent).toContain('Favorites');
+
+  const header = () => [...document.querySelectorAll('header button')].map((element) => element.textContent);
+  expect(header()).toEqual(['Keep open', 'Settings']);
+  document.querySelector<HTMLButtonElement>('header button')!.click();
+  flush();
+  expect(header()).toEqual(['Done']);
+  document.querySelector<HTMLButtonElement>('header button')!.click();
+  expect(done).toHaveBeenCalledOnce();
+});
+
 function ownActions() {
   return { deleting: new Map<string, number>(), rename: vi.fn(), remove: vi.fn(), undo: vi.fn() };
 }

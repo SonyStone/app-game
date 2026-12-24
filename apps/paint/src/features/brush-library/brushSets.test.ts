@@ -21,6 +21,13 @@ describe('brushSets', () => {
     preset('mine')
   ];
 
+  it('puts starred brushes first without making Favorites the home of the brush in use', () => {
+    const sets = brushSets(presets, ['round'], ['mine', 'gone', 'round']);
+    expect(sets[0]).toMatchObject({ id: 'favorites', name: 'Favorites' });
+    expect(sets[0]!.presets.map(({ id }) => id)).toEqual(['mine', 'round']);
+    expect(setOf(sets, 'round')).toBe('basic');
+  });
+
   it('groups recent, built-in, root groups with nested subgroup sections, and own brushes', () => {
     const sets = brushSets(presets, ['mine', 'gone', 'round']);
     expect(sets.map((set) => [set.id, set.kind, set.name, set.presets.map(({ id }) => id)])).toEqual([

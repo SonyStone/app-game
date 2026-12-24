@@ -14,6 +14,7 @@ import type { CatalogTarget } from './PartsTray';
  *   boundary's Close) unmounts it.
  * - Showing the popup that is open, with the same payload over the same rectangle, changes nothing, however the
  *   caller built the event's objects.
+ * - A kept popup (`keepPopup`) stays while the canvas is drawn on, until Done, Escape, another popup or a swatch panel.
  * - Options and the ABR viewer close the popup as they open.
  * - A workspace switch closes the popup and the swatch panel, keeping edit mode and Parts & Options.
  * - Entering or leaving edit mode closes the popup, the swatch panel and Parts & Options.
@@ -77,11 +78,18 @@ export function reduceLegoUi(state: LegoUi, event: LegoUiEvent): LegoUi {
     case 'showPopup':
       return samePopup(state.popup, event.popup) ? state : { ...state, popup: event.popup };
 
+    case 'keepPopup':
+      return state.popup && !state.popup.kept ? { ...state, popup: { ...state.popup, kept: true } } : state;
+
     case 'closePopup':
       return withoutPopup(state);
 
     case 'setOpenPanel':
-      return state.openPanel === event.owner ? state : { ...state, openPanel: event.owner };
+      if (state.openPanel === event.owner) {
+        return state;
+      }
+
+      return { ...(event.owner !== undefined && state.popup?.kept ? withoutPopup(state) : state), openPanel: event.owner };
 
     case 'closeTopmost':
       return closeTopmost(state);
@@ -124,6 +132,8 @@ export type LegoPopup = {
    * opened without a control, such as by the debug host.
    */
   opener?: Element;
+  /** Stays open while the user draws or uses the board, as a companion of the drawing. */
+  kept?: boolean;
 };
 
 /** What can happen to the LEGO studio's UI; see `reduceLegoUi`. */
@@ -148,6 +158,8 @@ export type LegoUiEvent =
   /** The active workspace is about to change. */
   | { type: 'switchWorkspace' }
   | { type: 'showPopup'; popup: LegoPopup }
+  /** Keeps the open popup beside the drawing: an outside press no longer closes it. */
+  | { type: 'keepPopup' }
   /** Closes the popup, as Done, an outside press or its region boundary does. */
   | { type: 'closePopup' }
   | { type: 'setOpenPanel'; owner: string | undefined }

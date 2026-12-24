@@ -136,6 +136,12 @@ describe('reduceLegoUi', () => {
       events: [{ type: 'closePopup' }],
       to: ui({ openPanel: 'swatch' })
     },
+    {
+      rule: 'a kept popup gives way to a swatch panel',
+      from: ui({ popup }),
+      events: [{ type: 'keepPopup' }, { type: 'setOpenPanel', owner: 'swatch' }],
+      to: ui({ openPanel: 'swatch' })
+    },
     // Workspace switch and edit transitions.
     {
       rule: 'a workspace switch clears popup and swatch panel and keeps edit mode and the catalog',

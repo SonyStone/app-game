@@ -12,10 +12,10 @@ export type BrushGroupSection = {
 
 /** One root set of the Brush Library's left column. */
 export type BrushSet = {
-  /** Stable identifier: `'recent'`, `'basic'`, `'mine'`, or `'group:<rootName>'`. */
+  /** Stable identifier: `'favorites'`, `'recent'`, `'basic'`, `'mine'`, or `'group:<rootName>'`. */
   id: string;
   /** Structural kind of the set; `'group'` sets represent imported brush packs and may be deleted as a whole. */
-  kind: 'recent' | 'basic' | 'mine' | 'group';
+  kind: 'favorites' | 'recent' | 'basic' | 'mine' | 'group';
   /** Display name shown in the left column and back header. */
   name: string;
   /** All presets in this set (flattened across sections), used for counts and active-set lookup. */
@@ -30,11 +30,15 @@ export function rootGroupId(name: string) {
 }
 
 /**
- * The Brush Library's root sets in left-column order: recently used brushes, built-in brushes, each distinct root
+ * The Brush Library's root sets in left-column order: the brushes the user starred, recently used brushes, built-in brushes, each distinct root
  * group (`groupPath[0]`) in order of appearance with its nested subgroups as sections, and finally the user's own
  * ungrouped brushes (`My brushes`). Empty sets are omitted except `Basic`.
  */
-export function brushSets(presets: readonly BrushPreset[], recent: readonly string[]): BrushSet[] {
+export function brushSets(
+  presets: readonly BrushPreset[],
+  recent: readonly string[],
+  favorites: readonly string[] = []
+): BrushSet[] {
   const byId = new Map(presets.map((preset) => [preset.id, preset]));
   const recentPresets = recent.flatMap((id) => byId.get(id) ?? []);
   const builtIn = presets.filter((preset) => preset.builtIn);
@@ -60,6 +64,11 @@ export function brushSets(presets: readonly BrushPreset[], recent: readonly stri
   }
 
   const sets: BrushSet[] = [];
+  const starred = favorites.flatMap((id) => byId.get(id) ?? []);
+  if (starred.length > 0) {
+    sets.push(flatSet('favorites', 'favorites', 'Favorites', starred));
+  }
+
   if (recentPresets.length > 0) {
     sets.push(flatSet('recent', 'recent', 'Recent', recentPresets));
   }
@@ -83,9 +92,9 @@ export function brushSets(presets: readonly BrushPreset[], recent: readonly stri
   return sets;
 }
 
-/** The root set to show first: the non-Recent set holding `preset`, or `Basic`. */
+/** The root set to show first: the set `preset` belongs to, rather than Favorites or Recent, or `Basic`. */
 export function setOf(sets: readonly BrushSet[], preset: string): string {
-  const holding = sets.find((set) => set.id !== 'recent' && set.presets.some((candidate) => candidate.id === preset));
+  const holding = sets.find((set) => set.kind !== 'favorites' && set.kind !== 'recent' && set.presets.some((candidate) => candidate.id === preset));
   return holding?.id ?? 'basic';
 }
 

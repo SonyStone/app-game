@@ -23,6 +23,7 @@ export const settingsKeys = {
     colorPicker: 'prefs.colorPicker',
     recentColors: 'prefs.recentColors',
     recentPresets: 'prefs.recentPresets',
+    favoritePresets: 'prefs.favoritePresets',
     fill: 'prefs.fill',
     gradient: 'prefs.gradient',
     localUndo: 'prefs.localUndo',

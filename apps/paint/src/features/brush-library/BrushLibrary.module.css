@@ -368,6 +368,14 @@ div.brush {
     }
   }
 
+  > .starAction[aria-pressed='true'] {
+    color: var(--brush-library-chosen, var(--pc-blue));
+
+    svg {
+      fill: currentColor;
+    }
+  }
+
   > .pinAction {
     display: inline-flex;
     align-items: center;
@@ -382,6 +390,17 @@ div.brush {
     &[data-pinned] {
       color: var(--brush-library-chosen, var(--pc-blue));
     }
+  }
+}
+
+/* The star after a favorite's name. */
+.starred {
+  display: inline-grid;
+  margin-left: 4px;
+  vertical-align: -1px;
+
+  svg {
+    fill: currentColor;
   }
 }
 

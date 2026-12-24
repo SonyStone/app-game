@@ -38,13 +38,19 @@ import { StrokePreview } from './StrokePreview';
  * strip that offers Undo until the deletion is final. Without `own` no brush offers either, as in Procreate's look.
  *
  * With `pinToBoard`, the brush in use (built-in or user-owned) shows a Pin to board button in its action bar so it can
- * be placed directly on the host board without entering layout edit mode.
+ * be placed directly on the host board without entering layout edit mode. With `favorites` it shows a star beside it,
+ * and the starred brushes head the sets. With `companion` the library can stay open beside the drawing, to try one brush
+ * after another: it then shows one column, a set's brushes or the sets, under a header with only Done.
  */
 export function BrushLibrary(props: {
   title: string;
   presets: readonly BrushPreset[];
   /** Resolves imported preset textures before their sample is rendered. */
   resources?: (preset: BrushPreset) => Promise<Result<BrushResource[], unknown>>;
+  /** The starred presets and their switch; omitted, no star is shown. */
+  favorites?: { ids: readonly string[]; toggle: (id: string) => void };
+  /** Keeping the library open while drawing: whether it is kept, and its controls; omitted, it is not offered. */
+  companion?: { on: boolean; keep: () => void; done: () => void };
   /** Recently used presets, newest first, for the Recent set. */
   recent: readonly string[];
   /** The preset the tool paints with. */
@@ -94,7 +100,7 @@ export function BrushLibrary(props: {
   };
 }) {
   let picker: HTMLInputElement | undefined;
-  const sets = createMemo(() => brushSets(props.presets, props.recent));
+  const sets = createMemo(() => brushSets(props.presets, props.recent, props.favorites?.ids));
   const [chosen, setChosen] = createSignal(() => setOf(sets(), props.preset));
   /** The chosen set, or once it is gone, as after deleting its last brush, the set of the brush in use. */
   const shown = createMemo(
@@ -178,7 +184,8 @@ export function BrushLibrary(props: {
     const selected = () => preset().id === props.preset;
     const editable = () => !!props.own && !preset().builtIn && selected();
     const pinnable = () => !!props.pinToBoard && selected();
-    const showActions = () => (editable() || pinnable()) && renaming() !== preset().id;
+    const starred = () => !!props.favorites?.ids.includes(preset().id);
+    const showActions = () => (editable() || pinnable() || (!!props.favorites && selected())) && renaming() !== preset().id;
 
     return (
       <Show
@@ -206,6 +213,11 @@ export function BrushLibrary(props: {
                 <span class={styles.brushHeader}>
                   <span class={styles.brushName}>
                     {preset().name}
+                    <Show when={starred()}>
+                      <span class={styles.starred} title="Favorite">
+                        <SketchIcon name="star" size={12} />
+                      </span>
+                    </Show>
                     <Show when={props.modified?.(preset().id)}>
                       <span class={styles.modified} title="Changed, not saved">
                         Modified
@@ -230,6 +242,20 @@ export function BrushLibrary(props: {
           </Show>
           <Show when={showActions()}>
             <div class={styles.rowActions} role="group" aria-label={`${preset().name} actions`}>
+              <Show when={props.favorites}>
+                {(favorites) => (
+                  <button
+                    type="button"
+                    class={styles.starAction}
+                    aria-label="Favorite"
+                    aria-pressed={starred() ? 'true' : 'false'}
+                    title={starred() ? 'Remove from favorites' : 'Add to favorites'}
+                    onClick={() => favorites().toggle(preset().id)}
+                  >
+                    <SketchIcon name="star" size={16} />
+                  </button>
+                )}
+              </Show>
               <Show when={props.pinToBoard}>
                 {(pin) => {
                   const pinned = () => pin().isPinned(preset().id);
@@ -284,7 +310,26 @@ export function BrushLibrary(props: {
   return (
     <>
       <PopoverHeader title={props.title}>
-        <Show when={props.onEditBrush}>
+        <Show when={props.companion}>
+          {(companion) => (
+            <button
+              type="button"
+              class={styles.headerTextButton}
+              title={companion().on ? 'Close the brushes' : 'Keep the brushes open while you draw'}
+              onClick={() => {
+                if (companion().on) {
+                  companion().done();
+                } else {
+                  setView('detail');
+                  companion().keep();
+                }
+              }}
+            >
+              {companion().on ? 'Done' : 'Keep open'}
+            </button>
+          )}
+        </Show>
+        <Show when={!props.companion?.on && props.onEditBrush}>
           {(onEditBrush) => (
             <button
               type="button"
@@ -298,7 +343,7 @@ export function BrushLibrary(props: {
             </button>
           )}
         </Show>
-        <Show when={props.onImportFile}>
+        <Show when={!props.companion?.on && props.onImportFile}>
           <input
             hidden
             type="file"
@@ -327,6 +372,7 @@ export function BrushLibrary(props: {
         </Show>
         <Show
           when={
+            !props.companion?.on &&
             props.onExportFile &&
             props.presets.some(
               (p) =>
@@ -559,6 +605,7 @@ function DeletedBrush(props: { name: string; expires: number; onUndo: () => void
 
 /** The sets' icons, on their tiles in the sidebar look. */
 const setIcons: Record<BrushSet['kind'], SketchIconName> = {
+  favorites: 'star',
   recent: 'localUndo',
   basic: 'brush',
   group: 'folder',
