@@ -129,6 +129,14 @@ it('replays forwarded hover as pen pointer events that hover consumers see', () 
   shell.send(hover('move', 300, 60));
   expect(seen.slice(4)).toEqual(['pointerout pen 0 300,60', 'pointerleave pen 0 300,60']);
 
+  // A side button held in the air reads as in Chromium: the pen's first one is the right button.
+  let buttons: number | undefined;
+  under.addEventListener('pointermove', (event) => {
+    ({ buttons } = event as PointerEvent);
+  });
+  shell.send(hover('move', 300, 60, androidStylusPrimary));
+  expect(buttons).toBe(2);
+
   shell.send(hover('exit', 300, 60));
   flush();
   expect(palm.zone()).toBeUndefined();
@@ -166,7 +174,10 @@ function fakeShell() {
   };
 }
 
-function hover(phase: NativeHover['phase'], x: number, y: number) {
+/** `MotionEvent.BUTTON_STYLUS_PRIMARY`. */
+const androidStylusPrimary = 32;
+
+function hover(phase: NativeHover['phase'], x: number, y: number, buttons = 0) {
   const data: NativeHover = {
     phase,
     x,
@@ -175,7 +186,7 @@ function hover(phase: NativeHover['phase'], x: number, y: number) {
     orientation: 0,
     distance: 0,
     eraser: false,
-    buttons: 0,
+    buttons,
     time: 0,
     sentAt: 0
   };

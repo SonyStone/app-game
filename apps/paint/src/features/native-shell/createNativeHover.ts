@@ -8,7 +8,7 @@ import type { NativeHover, NativeShellClient } from './shellClient';
  * a WebView stops sending pen `pointermove`s without buttons, while Android keeps delivering hover to the shell.
  *
  * Each sample becomes what Chrome dispatches for a hovering pen at that point: `pointerover`/`pointerenter` and
- * `pointerout`/`pointerleave` as the element under it changes, a `pointermove` without buttons, and on `exit`
+ * `pointerout`/`pointerleave` as the element under it changes, a `pointermove` with the side buttons held, and on `exit`
  * `pointerout` without a related target and `pointerleave` up to the document element. So every hover consumer
  * (`createPenHover`, `createPalmRejection`, the brush cursor) works unchanged. The events are untrusted and carry no
  * pressure; their `pointerId` is the pen's last one seen touching down.
@@ -28,7 +28,7 @@ export function createNativeHover(client: Pick<NativeShellClient, 'on'>) {
     window,
     ['pointerover', 'pointermove'],
     (event) => {
-      if (event.isTrusted && event.pointerType === 'pen' && event.buttons === 0) {
+      if (event.isTrusted && event.pointerType === 'pen' && event.pressure === 0) {
         domHoverAt = performance.now();
       }
     },
@@ -129,7 +129,7 @@ function pointerInit(sample: NativeHover, pointerId: number): PointerEventInit {
     screenX: sample.x,
     screenY: sample.y,
     button: -1,
-    buttons: 0,
+    buttons: sideButtons(sample.buttons),
     pressure: 0,
     width: 1,
     height: 1,
@@ -137,6 +137,15 @@ function pointerInit(sample: NativeHover, pointerId: number): PointerEventInit {
     tiltY
   };
 }
+
+/** Android's pen side buttons as a pointer event's `buttons`: the first as the right button, the second as the middle. */
+function sideButtons(state: number) {
+  return (state & androidStylusPrimary ? 2 : 0) | (state & androidStylusSecondary ? 4 : 0);
+}
+
+/** `MotionEvent.BUTTON_STYLUS_PRIMARY` and `BUTTON_STYLUS_SECONDARY`. */
+const androidStylusPrimary = 32;
+const androidStylusSecondary = 64;
 
 /**
  * Android's pen tilt (radians from the normal) and orientation (radians, 0 pointing up, -π/2 right) as the pointer

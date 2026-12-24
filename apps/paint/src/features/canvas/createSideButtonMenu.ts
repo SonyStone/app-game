@@ -21,11 +21,11 @@ export function createSideButtonMenu(options: {
   /** Where a pen or a mouse last was over the drawing. A finger that pans is no place to work at. */
   let last: MenuPoint | undefined;
   /** The press that opened the menu, until its release. */
-  let held: { id: number; origin: MenuPoint; hovering: boolean; moved: boolean } | undefined;
+  let held: { id: PointerKey; origin: MenuPoint; hovering: boolean; moved: boolean } | undefined;
   /** Pens touching the screen, whose `buttons` are their contact, not a side button. */
-  const contacts = new Set<number>();
+  const contacts = new Set<PointerKey>();
   /** Hovering pens holding a side button, so that one press counts once. */
-  const pressed = new Set<number>();
+  const pressed = new Set<PointerKey>();
 
   createEventListener(
     window,
@@ -35,14 +35,14 @@ export function createSideButtonMenu(options: {
         held = undefined;
 
         if (event.pointerType === 'pen') {
-          contacts.add(event.pointerId);
+          contacts.add(keyOf(event));
         }
 
         remember(event);
         return;
       }
 
-      if (held?.id === event.pointerId) {
+      if (held?.id === keyOf(event)) {
         // The hovering pen that holds the button touched down: its release now is the pen's lift.
         consume(event);
         held.hovering = false;
@@ -62,20 +62,20 @@ export function createSideButtonMenu(options: {
     (event) => {
       remember(event);
 
-      if (held?.id === event.pointerId) {
+      if (held?.id === keyOf(event)) {
         consume(event);
         follow(event);
         return;
       }
 
-      if (event.pointerType !== 'pen' || contacts.has(event.pointerId) || event.pressure > 0) {
+      if (event.pointerType !== 'pen' || contacts.has(keyOf(event)) || event.pressure > 0) {
         return;
       }
 
       if (event.buttons === 0) {
-        pressed.delete(event.pointerId);
-      } else if (!pressed.has(event.pointerId)) {
-        pressed.add(event.pointerId);
+        pressed.delete(keyOf(event));
+      } else if (!pressed.has(keyOf(event))) {
+        pressed.add(keyOf(event));
 
         if (takes(event)) {
           press(event, true);
@@ -89,9 +89,9 @@ export function createSideButtonMenu(options: {
     window,
     'pointerup',
     (event) => {
-      contacts.delete(event.pointerId);
+      contacts.delete(keyOf(event));
 
-      if (held?.id === event.pointerId) {
+      if (held?.id === keyOf(event)) {
         consume(event);
         release(event);
       }
@@ -103,9 +103,9 @@ export function createSideButtonMenu(options: {
     window,
     'pointercancel',
     (event) => {
-      contacts.delete(event.pointerId);
+      contacts.delete(keyOf(event));
 
-      if (held?.id === event.pointerId) {
+      if (held?.id === keyOf(event)) {
         held = undefined;
         mark(undefined);
       }
@@ -132,7 +132,7 @@ export function createSideButtonMenu(options: {
   function press(event: PointerEvent, hovering: boolean) {
     consume(event);
     const opens = !options.menu();
-    held = opens ? { id: event.pointerId, origin: pointOf(event), hovering, moved: false } : undefined;
+    held = opens ? { id: keyOf(event), origin: pointOf(event), hovering, moved: false } : undefined;
     options.toggle(pointOf(event));
   }
 
@@ -141,7 +141,7 @@ export function createSideButtonMenu(options: {
     held!.moved ||= Math.hypot(event.clientX - origin.x, event.clientY - origin.y) >= dragDistance;
 
     if (hovering && event.buttons === 0) {
-      pressed.delete(event.pointerId);
+      pressed.delete(keyOf(event));
       release(event);
     } else {
       mark(held!.moved ? itemAt(event) : undefined);
@@ -198,6 +198,14 @@ type MenuPoint = { x: number; y: number };
 
 /** How far the press moves, in CSS pixels, before its release chooses an item; a pen shakes as its button is pressed. */
 const dragDistance = 12;
+
+/**
+ * What tells one pointer from another here. All pens are one: the Android shell replays a hover Chromium lost under an
+ * id of its own, in the middle of a press.
+ */
+type PointerKey = number | 'pen';
+
+const keyOf = (event: PointerEvent): PointerKey => (event.pointerType === 'pen' ? 'pen' : event.pointerId);
 
 const pointOf = (event: PointerEvent): MenuPoint => ({ x: event.clientX, y: event.clientY });
 

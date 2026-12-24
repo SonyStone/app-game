@@ -81,9 +81,11 @@ it('takes a hovering pen’s side button from `buttons` alone, as Android report
   hover(51, 0);
   expect(menu).toBeUndefined();
 
+  // The shell may take over the hover under another id; it is the same pen.
   hover(50, 2);
-  hover(150, 2);
-  hover(150, 0);
+  hover(150, 2, 7);
+  hover(150, 0, 7);
+  expect(opened).toHaveLength(2);
   expect(chosen).toHaveBeenCalledTimes(1);
 });
 
@@ -102,13 +104,13 @@ it('opens from a key where the pen last was, not where a finger panned', () => {
   expect(opened).toEqual([{ x: 40, y: 60 }]);
 });
 
-function hover(x: number, buttons: number) {
-  send('pointermove', { x, y: 60, button: -1, buttons, pointerType: 'pen' });
+function hover(x: number, buttons: number, pointerId = 1) {
+  send('pointermove', { x, y: 60, button: -1, buttons, pointerType: 'pen', pointerId });
 }
 
 function send(
   type: string,
-  init: { x: number; y: number; button: number; buttons?: number; pointerType?: string },
+  init: { x: number; y: number; button: number; buttons?: number; pointerType?: string; pointerId?: number },
   target: Element = surface
 ) {
   const event = new MouseEvent(type, {
@@ -120,6 +122,6 @@ function send(
     cancelable: true
   });
   target.dispatchEvent(
-    Object.assign(event, { pointerId: 1, pointerType: init.pointerType ?? 'mouse', pressure: 0 })
+    Object.assign(event, { pointerId: init.pointerId ?? 1, pointerType: init.pointerType ?? 'mouse', pressure: 0 })
   );
 }
