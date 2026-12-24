@@ -6,7 +6,7 @@ import { ok } from 'neverthrow';
 import { createEffect, flush, untrack, type Accessor } from 'solid-js';
 import { isBrushSlot, paintsSelection, type ToggleTool } from '../../shared/paintTools';
 import type { PaintError } from '../../shared/errors';
-import { createBrushAdjust, createMixerBrush, type createBrushTools, type PaintTool } from '../brush';
+import { createBrushAdjust, createMixerBrush, type createBrushTools, type EraserMode, type PaintTool } from '../brush';
 import {
   createPresetUploads,
   createRecentPresets,
@@ -140,6 +140,8 @@ export function createSessionTools(options: {
     }
   );
 
+  /** The eraser's mode before a preset that erases switched to the eraser; unset once a tool is chosen by itself. */
+  let passedEraser: { mode: EraserMode } | undefined;
   /** The tool chosen while a selection edit ran, which no tool switch may interrupt. */
   let requestedTool: PaintTool | undefined;
 
@@ -198,6 +200,7 @@ export function createSessionTools(options: {
    * without one they are refused. A tool chosen while a selection edit runs takes over once the edit settles.
    */
   function chooseTool(next: PaintTool) {
+    passedEraser = undefined;
     if (transform.active()) {
       void transform.end();
     }
@@ -310,13 +313,23 @@ export function createSessionTools(options: {
 
   /**
    * Paints with preset `id`: the eraser keeps erasing with it, other tools switch to the brush. A preset that erases,
-   * as the built-in Eraser, switches to the eraser instead, rather than turning the brush into an eraser.
+   * as the built-in Eraser, switches to the eraser instead, rather than turning the brush into an eraser. The next
+   * preset that paints then goes back to the brush, with the eraser's mode as it was: going down a list of brushes,
+   * passing the Eraser must not make the rest of them erase.
    */
   function usePreset(id: string) {
     const preset = library.find(id);
-    const slot = tool() === 'eraser' || (preset && presetErases(preset)) ? 'eraser' : 'brush';
+    const erases = !!preset && presetErases(preset);
+    const passed = tool() === 'eraser' ? passedEraser : undefined;
+    const slot = erases || (tool() === 'eraser' && !passed) ? 'eraser' : 'brush';
+    if (passed && !erases) {
+      tools.setEraserMode(passed.mode);
+    }
+
+    const mode = tools.eraserMode();
     if (tool() !== slot) {
       chooseTool(slot);
+      passedEraser = slot === 'eraser' ? { mode } : undefined;
     }
 
     return choosePreset(id, slot);

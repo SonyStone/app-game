@@ -142,6 +142,25 @@ describe('createSessionTools', () => {
     expect(tools.tool()).toBe('brush');
   });
 
+  it('paints again with the brush chosen after passing the Eraser preset, but keeps presets for a chosen eraser', async () => {
+    const { tools, sessionTools } = setup();
+    await sessionTools.usePreset('builtin:eraser');
+    flush();
+    expect(tools.tool()).toBe('eraser');
+    await sessionTools.usePreset('builtin:hard-ink');
+    flush();
+    expect(tools.tool()).toBe('brush');
+    expect(tools.preset()).toBe('builtin:hard-ink');
+    expect(tools.eraserMode()).toBe('clear');
+
+    sessionTools.chooseTool('eraser');
+    flush();
+    await sessionTools.usePreset('builtin:soft-round');
+    flush();
+    expect(tools.tool()).toBe('eraser');
+    expect(tools.eraserMode()).toBe('preset');
+  });
+
   it('refuses fill/gradient without a selection and leaves them for lasso when the selection clears', () => {
     const { tools, sessionTools, setSelected } = setup();
 
