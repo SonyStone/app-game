@@ -1,3 +1,5 @@
+import { bytesAsText } from './storage';
+
 /**
  * A drawing kept in a folder on disk: `drawing.json` holds the checkpoint, its tiles referring to versions by id, and
  * `tiles/<first two characters>/<id>` each version, compressed as in IndexedDB (`compressTile`). Versions are
@@ -38,7 +40,7 @@ export function openDrawingFolder(directory: FileSystemDirectoryHandle) {
       await writeFile(
         directory,
         drawingFile,
-        JSON.stringify({ format: folderFormat, version: 1, document: checkpoint })
+        JSON.stringify({ format: folderFormat, version: 1, document: checkpoint }, bytesAsText)
       );
     },
     /** Ids of the versions in the folder. */

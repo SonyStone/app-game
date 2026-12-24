@@ -1,5 +1,7 @@
 import type { LayerAction } from './operations/layerAction';
+import type { BlendMode } from '@app-game/paint-gpu/blendModes';
 import type { PsdNewDocumentContext } from '@app-game/psd';
+import type { ColorTable } from './colorTable';
 import {
   coverageTile,
   isMaskTile,
@@ -12,6 +14,7 @@ import {
   type MaskPatch
 } from './layerMask';
 import {
+  blendsWithClipped,
   editLayerTree,
   MAX_FOLDERS,
   orderLayerTree,
@@ -23,6 +26,7 @@ import {
 } from './layerTree';
 import { packTile, type TileData } from './tilePixels';
 import { canonicalJson, snapshotFeatures } from './documentFeatures';
+export type { BlendMode } from '@app-game/paint-gpu/blendModes';
 export type { LayerAction } from './operations/layerAction';
 export type { LayerMask, MaskInfo, MaskPatch } from './layerMask';
 export { TILE_BYTES } from './tilePixels';
@@ -38,11 +42,32 @@ export type Layer = {
   visible: boolean;
   opacity: number;
   blend: BlendMode;
+  /**
+   * Fill, from 0 to 1; absent when full. It fades the layer as opacity does, except in the modes `fillShapesBlend`
+   * names, where it acts inside the blend.
+   */
+  fill?: number;
+  /** As a clipping base, it blends apart from the layers clipped to it; see `blendsWithClipped`. */
+  clipsApart?: true;
+  /**
+   * Transparency joins Fill inside the blend, in the modes `fillShapesBlend` names, instead of fading its result:
+   * Photoshop's "Transparency Shapes Layer" switched off, as it reads Color Dodge, Color Burn and Difference layers of
+   * old files.
+   */
+  alphaFills?: true;
+  /**
+   * Makes the layer an adjustment: it has no pixels, nothing paints on it but its mask, and it recolors what is below
+   * through the table, within its mask, clipping and opacity.
+   */
+  adjustment?: ColorTable;
+  /** What the layer is in the Photoshop document it was opened from; see `PsdOrigin`. */
+  psd?: PsdOrigin;
   /** Painting keeps the alpha of the layer's pixels: it recolors them and leaves transparent pixels transparent. */
   alphaLock?: boolean;
   /**
    * The layer shows only where its clipping base, the nearest unclipped layer below, has pixels: its alpha is
-   * multiplied by the base's own pixel alpha, before the base's opacity. A hidden base hides its clipped layers; a
+   * multiplied by the base's own pixel alpha. The base and its clipped layers then blend as one, with the base's mode
+   * and opacity (see `blendsWithClipped`). A hidden base hides its clipped layers; a
    * clipped layer with no layer below shows as an ordinary layer.
    */
   clipping?: boolean;
@@ -50,11 +75,6 @@ export type Layer = {
   mask?: LayerMask;
   tiles: Map<string, TileData>;
 };
-/**
- * Separable color blend modes; alpha always follows source-over. Whether they blend encoded sRGB or linear light is
- * the document's `linearBlending`.
- */
-export type BlendMode = 'normal' | 'multiply' | 'screen' | 'overlay';
 /**
  * A folder of the layer tree. It owns no pixels, and hiding it hides everything inside it. A new folder is Pass
  * Through at full strength: it shows its layers as they are, so wrapping layers in a visible folder changes nothing
@@ -75,6 +95,21 @@ export type LayerGroup = {
   /** From 0 to 1; see {@link LayerGroup} for how it applies in each mode. */
   opacity: number;
   blend: GroupBlendMode;
+  /**
+   * Fill, from 0 to 1; absent when full. It fades the layer as opacity does, except in the modes `fillShapesBlend`
+   * names, where it acts inside the blend.
+   */
+  fill?: number;
+  /** As a clipping base, it blends apart from the layers clipped to it; see `blendsWithClipped`. */
+  clipsApart?: true;
+  /**
+   * Transparency joins Fill inside the blend, in the modes `fillShapesBlend` names, instead of fading its result:
+   * Photoshop's "Transparency Shapes Layer" switched off, as it reads Color Dodge, Color Burn and Difference layers of
+   * old files.
+   */
+  alphaFills?: true;
+  /** What the folder is in the Photoshop document it was opened from; see `PsdOrigin`. */
+  psd?: PsdOrigin;
   /** Always absent: a folder cannot be clipped. */
   clipping?: boolean;
   /**
@@ -83,6 +118,39 @@ export type LayerGroup = {
    */
   mask?: LayerMask;
 };
+/**
+ * What a layer or folder is in the Photoshop document the drawing was opened from (`PsdSource`), beyond what Paint
+ * edits. It stays with the node, its copies included, so that saving a PSD puts it back.
+ */
+export type PsdOrigin = {
+  /** The node's record in the source. */
+  record: number;
+  /**
+   * What makes the layer's pixels, which show it as Photoshop last drew it. Painting on the layer drops this, and
+   * with it the text, smart object, shape or fill in a saved PSD; undo brings it back.
+   */
+  content?: 'text' | 'smart-object' | 'shape' | 'fill' | 'adjustment';
+  /** An adjustment's name, such as Curves. */
+  label?: string;
+  /** Layer effects the canvas does not show; a saved PSD keeps them. */
+  effects?: readonly string[];
+  /** Other settings the canvas does not show; a saved PSD keeps them. */
+  hidden?: readonly ('blend-if' | 'knockout' | 'channels' | 'artboard' | 'clipped-folder' | 'blend-mode' | 'adjustment')[];
+};
+
+/**
+ * The Photoshop document the drawing was opened from, without its colors (`PsdLayeredDocument.source`), cut into
+ * pieces of `TILE_BYTES` bytes, the last one padded, that are stored and saved like tiles.
+ */
+export type PsdSource = {
+  /** Its canvas, whose top-left corner is the drawing's origin. */
+  width: number;
+  height: number;
+  /** Bytes of the source. */
+  length: number;
+  pieces: readonly TileData[];
+};
+
 /** How a folder blends: Pass Through, or one of the raster blend modes, which isolates it; see {@link LayerGroup}. */
 export type GroupBlendMode = 'pass-through' | BlendMode;
 /** A node of the layer tree: a raster layer or a folder. */
@@ -148,6 +216,8 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID(), 
   /** Whether strokes and pixel edits change the active node's mask rather than its pixels; see `activeTarget`. */
   let maskTarget = false;
   let psdIdentity = newPsdIdentity();
+  /** See the document's `psdSource`. */
+  let psdSource: PsdSource | undefined;
   /** Layers blend in linear light ("Smooth color") rather than in encoded sRGB, for every blend mode. */
   let linearBlending = true;
   let features = snapshotFeatures(initialFeatures ?? {});
@@ -202,7 +272,7 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID(), 
     advanceLayers();
   };
   const node = (id: string) => nodes.find((candidate) => candidate.id === id);
-  const activeLayer = () => shownNow().find((layer) => layer.id === active);
+  const activeLayer = () => shownNow().find((layer) => layer.id === active && !layer.adjustment);
   /** The topmost raster layer, which becomes active when the active node goes. */
   const topLayer = () => rasters(nodes).at(-1)!.id;
   const pixelBytes = (source = nodes) => {
@@ -222,7 +292,7 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID(), 
       return { type: 'mask', id: current.mask.id };
     }
 
-    return current?.kind === 'group' ? { type: 'none' } : { type: 'pixels' };
+    return current?.kind === 'group' || current?.adjustment ? { type: 'none' } : { type: 'pixels' };
   };
   /** Records a change of the tree whose infos were `before`, the active node `activeBefore`, and its tile changes. */
   const recordChange = (before: LayerInfo[], activeBefore: string, maskBefore: boolean, tiles: TileChange[]) => {
@@ -278,6 +348,9 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID(), 
           if (tile.before) tile.before = capture(tile.before);
           if (tile.after) tile.after = capture(tile.after);
         }
+      if (psdSource) {
+        psdSource = { ...psdSource, pieces: psdSource.pieces.map(capture) };
+      }
     },
     /** Current, undoable and selected-source versions that must survive storage garbage collection. */
     *snapshots(): Generator<TileData> {
@@ -288,6 +361,9 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID(), 
           if (tile.before) yield tile.before;
           if (tile.after) yield tile.after;
         }
+      if (psdSource) {
+        yield* psdSource.pieces;
+      }
     },
     /**
      * The layer tree: raster layers and folders in canonical order (see `layerTree`), each with its own properties.
@@ -366,7 +442,14 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID(), 
      */
     get active(): Layer {
       const layer = activeLayer();
-      if (!layer) throw new Error('A folder is selected; select a layer to paint on.');
+      if (!layer) {
+        throw new Error(
+          node(active)?.kind === 'group'
+            ? 'A folder is selected; select a layer to paint on.'
+            : 'An adjustment is selected; select a layer with pixels to paint on.'
+        );
+      }
+
       return layer;
     },
     /** Node `id` with its own properties, if the drawing has it. */
@@ -424,7 +507,7 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID(), 
     commit(tiles: TileChange[], addedLayer?: RasterInfo) {
       if (!tiles.length) return;
       if (addedLayer && (rasters(nodes).length >= MAX_LAYERS || node(addedLayer.id)))
-        throw new Error('Cannot add this layer. A drawing can contain at most 128 unique layers.');
+        throw new Error(`Cannot add this layer. A drawing can contain at most ${MAX_LAYERS} unique layers.`);
       const masks = maskOwners(nodes);
       tiles = tiles.map((tile) => {
         const mask = masks.get(tile.layerId)?.mask;
@@ -459,6 +542,8 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID(), 
         tiles,
         bytes: tileBytes(tiles)
       };
+      const painted = new Set(tiles.map(({ layerId }) => layerId));
+      entry.after = entry.after.map((info) => (painted.has(info.id) ? withoutContent(info) : info));
       if (addedLayer) {
         const anchor = node(active)!;
         const tree = editLayerTree(entry.after);
@@ -692,7 +777,7 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID(), 
         else layer.tiles.delete(change.key);
       }
 
-      nodes = nodes.map((node) => (node.id === id ? withoutMask(node) : node));
+      nodes = nodes.map((node) => (node.id === id ? withoutContent(withoutMask(node)) : node));
       if (active === id) maskTarget = false;
       recordChange(before, activeBefore, maskBefore, tiles);
     },
@@ -701,15 +786,17 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID(), 
      * change. `merged` holds the lower layer's new pixels for every tile that changes (`mergeTilePixels`; `undefined`
      * removes the tile): every tile the upper layer covers and, when the lower layer has an enabled mask, every tile of
      * the lower layer, since the merge bakes enabled masks into the pixels. Both layers' masks go, enabled or not; their
-     * tiles stay in the step for undo. The lower layer keeps its name, visibility and blend mode, resets opacity to one, and becomes
-     * active, painting its pixels. Throws when no raster sibling is right below, as for the bottom layer of a folder or
+     * tiles stay in the step for undo. The lower layer keeps its name, visibility and blend mode and becomes active,
+     * painting its pixels. Its opacity and Fill are in the merged pixels, so they reset, except for a base merged with a
+     * layer that blends as one with it (`blendsWithClipped`), which keeps its opacity. Throws when no raster sibling is right below, as for the bottom layer of a folder or
      * a folder below.
      */
     mergeDown(upperId: string, merged: ReadonlyMap<string, TileData | undefined>) {
       const upper = node(upperId),
         lower = siblingBelow(nodes, upperId);
-      if (!upper || upper.kind === 'group' || !lower || lower.kind === 'group')
+      if (!upper || upper.kind === 'group' || !lower || lower.kind === 'group' || lower.adjustment)
         throw new Error('There is no layer below to merge into.');
+      const opacity = upper.clipping && !lower.clipping && blendsWithClipped(lower) ? lower.opacity : 1;
       const before = info(),
         activeBefore = active,
         maskBefore = maskTarget;
@@ -729,7 +816,14 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID(), 
 
       nodes = nodes
         .filter((node) => node.id !== upperId)
-        .map((node) => (node.id === lower.id ? { ...withoutMask(node), opacity: 1 } : node));
+        .map((node) => {
+          if (node.id !== lower.id) {
+            return node;
+          }
+
+          const { fill: _fill, ...kept } = withoutContent(withoutMask(node));
+          return { ...kept, opacity } as DocumentNode;
+        });
       active = lower.id;
       maskTarget = false;
       recordChange(before, activeBefore, maskBefore, tiles);
@@ -820,6 +914,10 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID(), 
 
       return structuredClone(psdIdentity);
     },
+    /** The Photoshop document the drawing was opened from, which the nodes' `psd` refers to; none for other drawings. */
+    get psdSource(): PsdSource | undefined {
+      return psdSource;
+    },
     /** Whether layers blend in linear light ("Smooth color") rather than in encoded sRGB, for every blend mode. */
     linearBlending: () => linearBlending,
     /**
@@ -835,7 +933,8 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID(), 
     /**
      * Replaces the drawing with `next`, a validated one whose node `selected` becomes active, painting its mask with
      * `paintMask` when it has one, and clears undo history. Missing identity starts new Paint creation facts. Live
-     * updates carry only layers and omit `nextFeatures`. Imports supply the complete persisted feature values. Throws,
+     * updates carry only layers and omit `nextFeatures`. Imports supply the complete persisted feature values, and
+     * `source` for a drawing whose nodes refer to one. Throws,
      * changing nothing, for a tree `orderLayerTree` refuses, one without a raster layer, a `selected` it does not have,
      * or masks `checkMasks` refuses; puts the nodes in canonical order.
      */
@@ -845,7 +944,8 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID(), 
       linear = true,
       identity?: PsdDocumentIdentity,
       paintMask = false,
-      nextFeatures?: Readonly<Record<string, unknown>>
+      nextFeatures?: Readonly<Record<string, unknown>>,
+      source?: PsdSource
     ) {
       const ordered = orderLayerTree(next);
       if (!rasters(ordered).length || !ordered.some((node) => node.id === selected)) {
@@ -858,6 +958,7 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID(), 
       nodes = ordered;
       features = restoredFeatures;
       psdIdentity = restoredIdentity;
+      psdSource = source;
       active = selected;
       maskTarget = paintMask && !!node(selected)?.mask;
       linearBlending = linear;
@@ -936,7 +1037,7 @@ export type DocumentHistory = {
 export type ActiveTarget = { type: 'pixels' } | { type: 'mask'; id: string } | { type: 'none' };
 
 /** A drawing holds at most this many raster layers. */
-export const MAX_LAYERS = 128;
+export const MAX_LAYERS = 1000;
 
 function newLayer(id: string, name: string): Layer {
   return { id, name, visible: true, opacity: 1, blend: 'normal', tiles: new Map() };
@@ -971,7 +1072,7 @@ function nodeInfo(node: DocumentNode): LayerInfo {
 export type MaskState = MaskInfo & { tileCount: number };
 
 /** A raster as the UI state has it; see {@link nodeState}. */
-type RasterState = Omit<RasterInfo, 'kind' | 'mask'> & { kind: 'raster'; tileCount: number; mask?: MaskState };
+type RasterState = Omit<RasterInfo, 'kind' | 'mask' | 'adjustment'> & { kind: 'raster'; tileCount: number; mask?: MaskState };
 
 /**
  * A node as the UI state has it: a raster with its `kind` and the number of tiles it paints, or a folder; a mask with
@@ -983,7 +1084,7 @@ function nodeState(node: DocumentNode): RasterState | (Omit<GroupInfo, 'mask'> &
     return mask ? { ...node, mask } : { ...(node as Omit<LayerGroup, 'mask'>) };
   }
 
-  const { tiles, mask: _mask, ...layer } = node;
+  const { tiles, mask: _mask, adjustment: _table, ...layer } = node;
   return { ...layer, kind: 'raster' as const, tileCount: tiles.size, ...(mask ? { mask } : {}) };
 }
 
@@ -1084,6 +1185,16 @@ function removedTiles(layerId: string, tiles: ReadonlyMap<string, TileData>, cha
   }
 }
 
+/** `node` once its pixels are its own: no longer text, a smart object, a shape or a fill. */
+function withoutContent<T extends LayerInfo | DocumentNode>(node: T): T {
+  if (!node.psd?.content || node.psd.content === 'adjustment') {
+    return node;
+  }
+
+  const { content: _content, ...psd } = node.psd;
+  return { ...node, psd };
+}
+
 /** `node` without its mask. */
 function withoutMask(node: DocumentNode): DocumentNode {
   const { mask: _mask, ...rest } = node;
@@ -1111,11 +1222,16 @@ export function nodeShows(nodes: readonly DocumentNode[], id: string): boolean {
   return byId.has(id);
 }
 
+/** A node's properties as text, to compare them. Tables are immutable and belong to one record, so their sizes do. */
+function infoKey(info: LayerInfo | undefined) {
+  return JSON.stringify(info, (_key, value: unknown) => (value instanceof Uint8Array ? value.length : value));
+}
+
 /** Whether two node lists have the same nodes, order and properties; tiles are not compared. */
 function sameNodes(a: readonly DocumentNode[], b: readonly DocumentNode[]) {
   return (
     a.length === b.length &&
-    a.every((node, index) => JSON.stringify(nodeInfo(node)) === JSON.stringify(nodeInfo(b[index]!)))
+    a.every((node, index) => infoKey(nodeInfo(node)) === infoKey(nodeInfo(b[index]!)))
   );
 }
 
@@ -1156,6 +1272,10 @@ function checkCapacity(nodes: readonly DocumentNode[], layers: number, groups: n
 function checkPatch(node: DocumentNode, patch: Extract<LayerAction, { type: 'update' }>['patch']) {
   if (patch.opacity !== undefined && !(patch.opacity >= 0 && patch.opacity <= 1)) {
     throw new Error('Opacity runs from 0 to 1.');
+  }
+
+  if (patch.fill !== undefined && !(patch.fill >= 0 && patch.fill <= 1)) {
+    throw new Error('Fill runs from 0 to 1.');
   }
 
   if (node.kind !== 'group') {
@@ -1248,7 +1368,7 @@ function touchPsdLayers(identity: PsdDocumentIdentity, entry: Pick<HistoryEntry,
   );
   const before = new Map(entry.before.map((layer) => [layer.id, layer]));
   for (const layer of rasters(entry.after)) {
-    if (JSON.stringify(before.get(layer.id)) !== JSON.stringify(layer)) {
+    if (infoKey(before.get(layer.id)) !== infoKey(layer)) {
       changed.add(layer.id);
     }
   }

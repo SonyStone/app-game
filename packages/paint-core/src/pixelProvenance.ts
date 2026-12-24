@@ -44,7 +44,7 @@ export async function inspectPixel(
   const inBounds = Number.isSafeInteger(point.x) && Number.isSafeInteger(point.y);
   const tile = tileAt(point.x, point.y);
   const { slices, hashes } = inBounds ? await readNodes(nodes, tile, read) : { slices: [], hashes: [] };
-  const { composite, steps } = await composeSlices(slices, linearBlending, halfRounding);
+  const { composite, steps } = await composeSlices(slices, linearBlending, halfRounding, point);
   const clips = clipBases(nodes);
   const byId = new Map(nodes.map((node) => [node.id, node]));
   /** Whether `node` and every folder around it are visible. */
@@ -113,7 +113,12 @@ export async function deviceHalfRounding(
  */
 export async function replayPixelRepro(repro: PixelRepro): Promise<Rgba8> {
   return rgba8(
-    (await composeSlices(repro.layers, repro.document.linearBlending, repro.document.halfRounding ?? 'nearest-even'))
+    (await composeSlices(
+      repro.layers,
+      repro.document.linearBlending,
+      repro.document.halfRounding ?? 'nearest-even',
+      repro.point
+    ))
       .composite
   );
 }
@@ -157,6 +162,8 @@ async function readNodes(
       visible: node.visible,
       opacity: node.opacity,
       blendMode: node.blend,
+      ...((node.fill ?? 1) === 1 ? {} : { fill: node.fill }),
+      ...(node.clipsApart ? { clipsApart: true as const } : {}),
       clipping: !!node.clipping,
       alphaLock: node.kind !== 'group' && !!node.alphaLock,
       rgba,
@@ -188,7 +195,12 @@ type Step = { effective: Float32Array; image: Float32Array; drawn: boolean };
  * Composites the one-pixel stack `slices` and records each node's step. Rebuilds the nodes without tiles and serves the
  * stored values from the slices, so a probe and a replay run the same code on the same facts.
  */
-async function composeSlices(slices: readonly PixelReproLayer[], linear: boolean, halfRounding: HalfRounding) {
+async function composeSlices(
+  slices: readonly PixelReproLayer[],
+  linear: boolean,
+  halfRounding: HalfRounding,
+  origin: { x: number; y: number }
+) {
   const nodes = slices.map(sliceNode);
   const values = new Map(slices.map((slice) => [slice.id, slice]));
   const coverage = new Map(slices.flatMap(({ mask }) => (mask ? [[mask.id, mask.coverage] as const] : [])));
@@ -204,7 +216,7 @@ async function composeSlices(slices: readonly PixelReproLayer[], linear: boolean
     undefined,
     (mask) => Uint8Array.of(coverage.get(mask.id)!),
     (event) => events.push(event),
-    { gpuStorage: { halfRounding } }
+    { gpuStorage: { halfRounding }, origin, width: 1 }
   );
   return { composite, steps: levelSteps(nodes, events) };
 }
@@ -220,6 +232,8 @@ function sliceNode(slice: PixelReproLayer): DocumentNode {
     visible: slice.visible,
     opacity: slice.opacity,
     ...(slice.parentId === null ? {} : { parentId: slice.parentId }),
+    ...(slice.fill === undefined ? {} : { fill: slice.fill }),
+    ...(slice.clipsApart ? { clipsApart: true as const } : {}),
     ...(slice.clipping ? { clipping: true } : {}),
     ...(mask ? { mask } : {})
   };
@@ -243,7 +257,19 @@ function levelSteps(nodes: readonly DocumentNode[], events: readonly StackEvent[
   const zero = new Float32Array(4);
   const byNode = new Map<string, Exclude<StackEvent, { type: 'enter' }>>();
   const entries = new Map<string, Float32Array>();
+  /** The level a clipping base and its clipped layers left behind, by the last of them that drew. */
+  const runEnds = new Map<string, Float32Array>();
+  let previous = '';
   for (const event of events) {
+    if (event.type === 'group' && event.group.clipRun) {
+      runEnds.set(previous, event.image);
+      continue;
+    }
+
+    if (event.type !== 'enter') {
+      previous = event.type === 'layer' ? event.layer.id : event.group.id;
+    }
+
     if (event.type === 'enter') {
       entries.set(event.group.id, event.image);
     } else {
@@ -280,6 +306,10 @@ function levelSteps(nodes: readonly DocumentNode[], events: readonly StackEvent[
     const drawn = event ? event.type === 'layer' || event.drew : filled.has(node.id);
     if (drawn && node.parentId !== undefined) {
       filled.add(node.parentId);
+    }
+
+    if (runEnds.has(node.id)) {
+      running.set(level, runEnds.get(node.id)!);
     }
 
     steps.set(node.id, { effective: event?.effective ?? zero, image: event?.image ?? current(level), drawn });

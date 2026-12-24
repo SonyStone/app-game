@@ -262,7 +262,11 @@ function checkLayerAction(runtime: Pick<RuntimeState, 'document'>, action: Comma
     const target = action.type === 'update' ? node : node?.mask;
     if (target && Object.entries(action.patch).every(([key, value]) => {
       const current = Reflect.get(target, key);
-      // Older rasters omit these flags when disabled, which is equivalent to an explicit false.
+      // Older rasters omit these flags when disabled, which is equivalent to an explicit false, and a full Fill.
+      if (key === 'fill') {
+        return (current ?? 1) === (value ?? 1);
+      }
+
       return key === 'alphaLock' || key === 'clipping' ? (current ?? false) === (value ?? false) : current === value;
     })) {
       return { status: 'noop', reason: 'The layer already has those values.' };
@@ -643,11 +647,15 @@ export async function withoutPreview(runtime: PreviewRuntime, action: () => Prom
 async function mergeDown(runtime: Pick<RuntimeState, 'document' | 'edit' | 'save'>, upperId: string) {
   const { document } = runtime;
   const below = siblingBelow(document.nodes, upperId);
-  const upper = document.layers.find((layer) => layer.id === upperId),
+  const shownUpper = document.layers.find((layer) => layer.id === upperId),
     lower = document.layers.find((layer) => layer.id === below?.id);
-  if (!upper || !lower) {
+  const own = document.node(upperId);
+  if (!shownUpper || !lower || !own || own.kind === 'group') {
     throw new Error('There is no layer below to merge into.');
   }
+
+  // A clipping base shows as Normal inside the group it blends as; merging it down needs its own mode and opacity.
+  const upper = { ...shownUpper, opacity: own.opacity, blend: own.blend };
   if (!upper.visible || !lower.visible) {
     throw new Error('Show both layers before merging them.');
   }

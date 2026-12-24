@@ -35,7 +35,12 @@ export function documentHash(state: DocumentHashState, read?: ReadTile): string 
       node.kind === 'group' ? null : planes.get(node.id)!.hash,
       node.mask
         ? [node.mask.enabled, node.mask.linked, node.mask.inverted, planes.get(node.mask.id)!.hash]
-        : null
+        : null,
+      // Only where present, so that the hashes of drawings without them stay what they were.
+      ...((node.fill ?? 1) !== 1 || node.clipsApart || node.alphaFills
+        ? [node.fill ?? 1, !!node.clipsApart, !!node.alphaFills]
+        : []),
+      ...(node.kind !== 'group' && node.adjustment ? [hashBytes(node.adjustment.ramp), node.psd?.label ?? null] : [])
     ]);
     return state.version === 1
       ? hashRecord([linearBlending, active, layers])

@@ -1,6 +1,7 @@
-import type { BlendMode } from './document';
+import { adjustPixel, blendHow, compositePixel, type BlendHow } from './blendMath';
+import { TILE_SIZE } from './brush';
+import { adjustColor, type ColorTable } from './colorTable';
 import { coverageFactors, maskCoverage, type LayerMask } from './layerMask';
-import { blendChannel, blendModes } from './layerMerge';
 import { groupMode, shownMask, type CompositeGroup, type ShownLayer } from './layerTree';
 import { unpackTile, type TileData } from './tilePixels';
 
@@ -55,8 +56,9 @@ export type StackClip = { type: 'layer' } | { type: 'group'; group: CompositeGro
 export type StackVisitor = {
   /**
    * Composites `layer` onto the current level, its alpha multiplied by `clip`'s coverage when given. With `base`,
-   * clipped layers follow and use the layer's own pixels as their clipping base. Returns whether it drew anything: a
-   * layer with nothing in the area composited is a hidden clipping base.
+   * clipped layers follow and use the layer's own pixels as their clipping base. An adjustment recolors the current
+   * level instead, and is never a base. Returns whether it drew anything: a layer with nothing in the area composited
+   * is a hidden clipping base.
    */
   layer(layer: ShownLayer, clip: StackClip | undefined, base: boolean): Promise<boolean> | boolean;
   /**
@@ -116,10 +118,10 @@ export async function walkStack(items: readonly StackItem[], visitor: StackVisit
         continue;
       }
 
-      const did = await visitor.layer(layer, clip, !clipped && clipsNext);
-      drew ||= did;
+      const did = await visitor.layer(layer, clip, !clipped && clipsNext && !layer.adjustment);
+      drew ||= did && !layer.adjustment;
       if (!clipped) {
-        base = did ? { type: 'layer' } : 'hidden';
+        base = did && !layer.adjustment ? { type: 'layer' } : 'hidden';
       }
 
       continue;
@@ -179,7 +181,7 @@ export async function composeStack(
   trace?: (event: StackEvent) => void,
   options: ComposeOptions = {}
 ): Promise<Float32Array> {
-  const { gpuStorage } = options;
+  const { gpuStorage, origin = { x: 0, y: 0 }, width = TILE_SIZE } = options;
   const stored = gpuStorage ? (image: Float32Array) => roundedToHalf(image, gpuStorage.halfRounding) : (image: Float32Array) => image;
   const storedBase = gpuStorage ? roundedTo8Bit : (image: Float32Array) => image;
   const emit = trace && ((event: StackEvent) => trace(snapshot(event)));
@@ -208,22 +210,37 @@ export async function composeStack(
         level.rasterBase = undefined;
       }
 
-      const own = await read(layer);
-      if (!own) {
+      const { adjustment, alphaFills } = layer;
+      const own = adjustment ? undefined : await read(layer);
+      if (!own && !adjustment) {
         return false;
       }
 
       const mask = shownMask(layer);
-      const source = mask ? scaledPixels(normalized(own), await factors(mask)) : normalized(own);
+      const k = mask && (await factors(mask));
       const coverage = clip ? (clip.type === 'layer' ? level.rasterBase : level.kept) : undefined;
+      const options = { how: { ...blendHow(layer), adjustment }, clip: coverage, linear, origin, width };
+      if (!own) {
+        level.image = stored(compositePixels(level.image, undefined, { ...options, factors: k }));
+        if (emit && !coverageDepth) {
+          emit({ type: 'layer', layer, effective: new Float32Array(pixels * 4), image: level.image });
+        }
+
+        return true;
+      }
+
+      const unmasked = normalized(own);
+      const source = k ? scaledPixels(unmasked, k) : unmasked;
       if (!clip && base) {
         // The screen keeps a clipping base in an 8-bit texture, which rounds a masked base's scaled pixels.
         level.rasterBase = storedBase(source);
       }
 
-      level.image = stored(compositePixels(level.image, source, coverage, layer.opacity, layer.blend, linear));
+      level.image = stored(
+        compositePixels(level.image, alphaFills ? unmasked : source, { ...options, factors: alphaFills && k })
+      );
       if (emit && !coverageDepth) {
-        emit({ type: 'layer', layer, effective: contribution(source, coverage, layer.opacity), image: level.image });
+        emit({ type: 'layer', layer, effective: contribution(source, coverage, layer.opacity * (layer.fill ?? 1)), image: level.image });
       }
 
       return true;
@@ -250,7 +267,7 @@ export async function composeStack(
       const image = k && mode !== 'fade' ? scaledPixels(popped, k) : popped;
       if (drew && mode === 'isolated') {
         level.image = stored(
-          compositePixels(level.image, image, undefined, group.opacity, group.blend as BlendMode, linear)
+          compositePixels(level.image, image, { how: blendHow(group), linear, origin, width })
         );
       } else if (drew && mode === 'fade') {
         level.image = stored(fadePixels(level.image, image, group.opacity, linear, k));
@@ -264,7 +281,7 @@ export async function composeStack(
         const effective = !drew
           ? new Float32Array(image.length)
           : mode === 'isolated'
-            ? contribution(image, undefined, group.opacity)
+            ? contribution(image, undefined, group.opacity * (group.fill ?? 1))
             : image;
         emit({ type: 'group', group, mode, drew, effective, image: level.image });
       }
@@ -289,6 +306,10 @@ export type ComposeOptions = {
    * it. By default everything stays in 32-bit floats, the more exact composite that merges and exports use.
    */
   gpuStorage?: { halfRounding?: HalfRounding };
+  /** The document pixel of the area's first pixel, which places Dissolve's grain; the origin by default. */
+  origin?: { x: number; y: number };
+  /** Pixels in a row of the area; a tile's by default. */
+  width?: number;
 };
 
 /**
@@ -429,27 +450,57 @@ export function halfRound(value: number, rounding: HalfRounding = 'nearest-even'
 const HALF_MAX = 65504;
 
 /**
- * `source` composited onto `base` with `blend` and `opacity`, its alpha first multiplied by the alpha of `clip` when
- * given, as `compositeFragment` does it: with `linear`, both are decoded from sRGB before blending and the result is
- * encoded again. All images are premultiplied 0–1 RGBA of the same size; returns a new one.
+ * `source` composited onto `base` as `how` says, its alpha first multiplied by the alpha of `clip` and by `factors`,
+ * one 0–1 value per pixel, where given, as `compositeFragment` does it: with `linear`, both are decoded from sRGB
+ * before blending and the result is encoded again. An adjustment in `how` recolors `base` and takes no `source`. All
+ * images are premultiplied 0–1 RGBA of the same size, `width` pixels wide with the first pixel at document pixel
+ * `origin`; returns a new one.
  */
 export function compositePixels(
   base: Float32Array,
-  source: Float32Array,
-  clip: Float32Array | undefined,
-  opacity: number,
-  blend: BlendMode,
-  linear: boolean
+  source: Float32Array | undefined,
+  options: {
+    how: BlendHow & { adjustment?: ColorTable };
+    linear: boolean;
+    clip?: Float32Array;
+    factors?: Float32Array;
+    origin?: { x: number; y: number };
+    width?: number;
+  }
 ): Float32Array {
-  const mode = blendModes.indexOf(blend);
+  const { how, linear, clip, factors, origin = { x: 0, y: 0 }, width = TILE_SIZE } = options;
+  const { adjustment } = how;
+  const straight: [number, number, number] = [0, 0, 0];
   const out = new Float32Array(base.length);
   const b = [0, 0, 0, 0],
     s = [0, 0, 0, 0];
   for (let index = 0; index < base.length; index += 4) {
-    const k = clip ? clip[index + 3]! : 1;
+    const at = index / 4;
+    const k = (clip ? clip[index + 3]! : 1) * (factors ? factors[at]! : 1);
     for (let channel = 0; channel < 4; channel++) {
       b[channel] = base[index + channel]!;
-      s[channel] = source[index + channel]! * k;
+      s[channel] = source ? source[index + channel]! : 0;
+    }
+
+    if (adjustment) {
+      if (b[3]! > 0) {
+        const alpha = b[3]!;
+        adjustColor(adjustment, [b[0]! / alpha, b[1]! / alpha, b[2]! / alpha], straight);
+        s.splice(0, 4, ...straight, 1);
+      }
+
+      if (linear) {
+        decode(b);
+        decode(s);
+      }
+
+      adjustPixel(b, [s[0]!, s[1]!, s[2]!], how, k);
+      if (linear) {
+        encode(b);
+      }
+
+      out.set(b, index);
+      continue;
     }
 
     if (linear) {
@@ -457,15 +508,7 @@ export function compositePixels(
       decode(s);
     }
 
-    const alpha = s[3]! * opacity;
-    const ba = b[3]!;
-    for (let channel = 0; channel < 3; channel++) {
-      const cb = b[channel]! / Math.max(ba, 0.000001);
-      const cs = s[channel]! / Math.max(s[3]!, 0.000001);
-      b[channel] = b[channel]! * (1 - alpha) + (cs * (1 - ba) + blendChannel(cb, cs, mode) * ba) * alpha;
-    }
-
-    b[3] = alpha + ba * (1 - alpha);
+    compositePixel(b, s, how, origin.x + (at % width), origin.y + Math.floor(at / width), k);
     if (linear) {
       encode(b);
     }

@@ -4,11 +4,11 @@ import { defaultCamera } from './camera';
 import { createDocument, TILE_BYTES, type DocumentNode, type Layer } from './document';
 import { compositionSignature } from './gpu/frameComposer';
 import { mergeTilePixels } from './layerMerge';
-import { composeStack } from './layerStack';
+import { composeStack, quantized } from './layerStack';
 import { isFlatStack, type ShownLayer } from './layerTree';
 import { applyLiveState, listLiveTiles } from './liveDrawing';
 import { readPaintFile, writePaintFile } from './paintFile';
-import { psdExportLayers, writePsdFile } from './psdFile';
+import { readPsdFile, writePsdFile } from './psdFile';
 import { decodeDocument, encodeDocument, restoreDocument, snapshotDocument } from './storage';
 import { unpackTile } from './tilePixels';
 
@@ -247,7 +247,7 @@ describe('the CPU composite', () => {
     }
   });
 
-  it('clips a layer to a folder’s coverage before the folder’s opacity, and hides it with a hidden base', async () => {
+  it('clips a layer to a folder’s coverage, blends the two as one, and hides it with a hidden base', async () => {
     const { doc, base, group, inner } = grouped();
     fill(doc, base, b as [number, number, number]);
     fill(doc, inner, [1, 0, 0], 0.6);
@@ -260,10 +260,11 @@ describe('the CPU composite', () => {
     const red = [0.6 + 0.4 * b[0]!, 0.4 * b[1]!, 0.4 * b[2]!];
     expectPixel(await composite(doc), [0.4 * red[0]!, 0.4 * red[1]! + 0.6, 0.4 * red[2]!, 1]);
 
-    // Isolated at half opacity: the red covers 0.3, the green still shows through the folder's own 0.6.
+    // Isolated at half opacity: the green covers 0.6 of the folder's own 0.6, and the folder's opacity fades both.
     doc.changeLayer({ type: 'update', id: group, patch: { blend: 'normal', opacity: 0.5 } });
-    const half = [0.3 + 0.7 * b[0]!, 0.7 * b[1]!, 0.7 * b[2]!];
-    expectPixel(await composite(doc), [0.4 * half[0]!, 0.4 * half[1]! + 0.6, 0.4 * half[2]!, 1]);
+    const own = [0.4 * 0.6, 0.6, 0];
+    const alpha = 0.6 + 0.4 * 0.6;
+    expectPixel(await composite(doc), [...b.map((value, index) => value * (1 - alpha / 2) + own[index]! / 2), 1]);
 
     // A hidden base, one at zero opacity and an empty one hide the clipped layer.
     const backdrop = opaque(B);
@@ -291,9 +292,10 @@ describe('the CPU composite', () => {
     doc.changeLayer({ type: 'update', id: outer, patch: { blend: 'normal', opacity: 0.5 } });
     doc.setLinearBlending(false);
 
-    // Inside the outer folder: blue, then red at 0.6 screened onto it, then green through the red's 0.6.
-    const screened = [0.6 * (1 - 0) + 0.4 * 0, 0, 0.4 * 1 + 0.6 * 1];
-    const inside = [0.4 * screened[0]!, 0.6, 0.4 * screened[2]!];
+    // Inside the outer folder: green over red through the red's 0.6, together screened onto the blue.
+    const own = [0.4 * 0.6, 0.6, 0];
+    const alpha = 0.6 + 0.4 * 0.6;
+    const inside = [own[0]!, own[1]!, 1 - alpha + alpha];
     expectPixel(await composite(doc), [...b.map((value, index) => 0.5 * value + 0.5 * inside[index]!), 1]);
   });
 
@@ -311,7 +313,7 @@ describe('the CPU composite', () => {
 });
 
 describe('saved folder properties', () => {
-  it('round-trip; a layer clipped to a folder makes version 5 and PAINT6, others stay version 4 and PAINT5', async () => {
+  it('round-trip; a layer clipped to a folder to a Pass Through one makes version 5 and PAINT6, to a blending one version 7 and PAINT8', async () => {
     const { doc, base, group } = grouped();
     fill(doc, base, [1, 1, 1]);
     doc.changeLayer({ type: 'update', id: group, patch: { blend: 'screen', opacity: 0.25 } });
@@ -325,6 +327,10 @@ describe('saved folder properties', () => {
 
     const clipped = addLayer(doc, 'Clipped');
     doc.changeLayer({ type: 'update', id: clipped, patch: { clipping: true } });
+    // The folder blends with the layer clipped to it, which older builds would show apart.
+    const blending = snapshotDocument(doc.nodes, doc.activeId, defaultCamera());
+    expect([blending.version, await magic(blending)]).toEqual([7, 'PAINT8']);
+    doc.changeLayer({ type: 'update', id: group, patch: { blend: 'pass-through', opacity: 1 } });
     const saved = snapshotDocument(doc.nodes, doc.activeId, defaultCamera());
     expect(saved.version).toBe(5);
     for (const restored of [
@@ -489,63 +495,36 @@ describe('PSD export with folders', () => {
     return { doc, isolated, fading, clipped };
   }
 
-  it('rasterizes folders that composite on their own and bakes clipping to a folder', async () => {
-    const { doc, isolated, fading, clipped } = drawing();
-    const layers = await psdExportLayers(doc.layers, (id) => doc.node(id)!.name, readRaw, false);
-    expect(layers.map(({ name, blend, opacity, clipping }) => [name, blend, opacity, !!clipping])).toEqual([
-      ['Layer 1', 'normal', 1, false],
-      ['Shade', 'multiply', 0.6, false],
-      ['Clipped', 'normal', 0.8, false],
-      ['Group 2', 'normal', 1, false]
-    ]);
-    expect(layers[1]!.sources).toHaveLength(2);
-    expect(layers[2]!.sources).toEqual([clipped]);
-    expect(layers[3]!.id).toBe(fading);
-    expect(layers[1]!.id).toBe(isolated);
+  it('writes folders as folders, with their blending and clipping', async () => {
+    const { doc } = drawing();
+    const reopened = await readPsdFile(await writePsdFile(doc.nodes, readRaw), { width: 256, height: 256 });
+    const facts = (nodes: readonly DocumentNode[]) =>
+      nodes.map(({ name, kind, blend, opacity, clipping, parentId }) => [
+        name, kind ?? 'raster', blend, Math.round(opacity * 255), !!clipping, nodes.find(({ id }) => id === parentId)?.name
+      ]);
+    expect(facts(reopened.nodes)).toEqual(facts(doc.nodes));
   });
 
   it.each([false, true])(
-    'writes a file whose composite is the drawing’s, linear blending %s',
+    'flattens the drawing into the file as the canvas shows it, linear blending %s',
     async (linear) => {
       const { doc } = drawing();
       doc.setLinearBlending(linear);
-      const layers = await psdExportLayers(doc.layers, (id) => doc.node(id)!.name, readRaw, linear);
-      const file = await writePsdFile(layers, readRaw, { left: 0, top: 0, width: 256, height: 256 }, linear);
+      const file = await writePsdFile(doc.nodes, readRaw, { left: 0, top: 0, width: 256, height: 256 }, linear);
       const opened = await openPsd(await file.arrayBuffer());
       if (!opened.ok) {
         throw new Error(opened.error.message);
       }
 
       try {
-        const rendered = opened.value.render({
-          linearBlending: linear,
-          approximate: false,
-          textGamma: 1.45,
-          vectorPaths: false,
-          typeLayers: false,
-          smartObjects: null
-        });
+        const rendered = opened.value.merged();
         if (!rendered.ok) {
           throw new Error(rendered.error.message);
         }
 
-        try {
-          const expected = await composeStack(doc.layers, TILE_BYTES / 4, (layer) => tileOf(layer), linear);
-          let worst = 0,
-            far = 0;
-          for (let index = 0; index < expected.length; index++) {
-            const error = Math.abs(rendered.value.pixels[index]! - expected[index]! * 255);
-            worst = Math.max(worst, error);
-            far += Number(error > 2);
-          }
-
-          // The backdrop is opaque, so straight and premultiplied agree; rasterized layers round to 8 bits once more,
-          // which linear light magnifies in dark colors.
-          expect(worst).toBeLessThanOrEqual(linear ? 4 : 3);
-          expect(far / expected.length).toBeLessThan(0.005);
-        } finally {
-          rendered.value.dispose();
-        }
+        // The backdrop is opaque, so the file's straight colors are the drawing's.
+        const expected = quantized(await composeStack(doc.layers, TILE_BYTES / 4, (layer) => tileOf(layer), linear));
+        expect(rendered.value.pixels).toEqual(expected);
       } finally {
         opened.value.close();
       }

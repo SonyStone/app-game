@@ -176,6 +176,10 @@ export type PixelReproLayer = {
   visible: boolean;
   opacity: number;
   blendMode: GroupBlendMode;
+  /** Present when not full; see `Layer.fill`. */
+  fill?: number;
+  /** Present when set; see `Layer.clipsApart`. */
+  clipsApart?: true;
   clipping: boolean;
   alphaLock: boolean;
   /** The stored pixel; transparent for a layer with no tile there, `null` for a folder. */

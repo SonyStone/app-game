@@ -4,7 +4,6 @@ import { defaultCamera } from './camera';
 import { createDocument, TILE_BYTES, type DocumentNode, type Layer } from './document';
 import { MAX_FOLDER_DEPTH, MAX_FOLDERS } from './layerTree';
 import { readPaintFile, writePaintFile } from './paintFile';
-import { writePsdFile } from './psdFile';
 import { createRegionHistory } from './regionHistory';
 import { wholeSelection } from './selectionMask';
 import { decodeDocument, encodeDocument, restoreDocument, snapshotDocument } from './storage';
@@ -279,8 +278,8 @@ describe('folders in the document', () => {
 
     const many = createDocument();
     for (let count = 0; count < MAX_FOLDERS; count++) many.changeLayer({ type: 'add-group' });
-    expect(() => many.changeLayer({ type: 'add-group' })).toThrow('at most 128 folders');
-    expect(() => many.changeLayer({ type: 'group', ids: [many.layers[0]!.id] })).toThrow('at most 128 folders');
+    expect(() => many.changeLayer({ type: 'add-group' })).toThrow(`at most ${MAX_FOLDERS} folders`);
+    expect(() => many.changeLayer({ type: 'group', ids: [many.layers[0]!.id] })).toThrow(`at most ${MAX_FOLDERS} folders`);
   });
 
   it('paints only on a raster layer that shows, and adds a new layer above a selected folder', () => {
@@ -470,26 +469,6 @@ describe('saved folders', () => {
     expect(unpackTile(await store.read(data))[0]).toBe(8);
     expect(store.stats().missingTiles).toBe(0);
     await store.close();
-  });
-
-  it('exports a drawing in folders to the same PSD as the same layers flat', async () => {
-    const read = async (data: TileData) => data as Uint8Array;
-    const { doc, ids } = folderDocument();
-    const flat = createDocument();
-    flat.replace(
-      doc.layers.map(({ parentId: _parentId, ...layer }) => ({ ...layer, tiles: new Map(layer.tiles) })),
-      ids.top
-    );
-    const region = { left: 0, top: 0, width: 512, height: 512 };
-    const bytes = async (layers: Layer[]) =>
-      new Uint8Array(await (await writePsdFile(layers, read, region)).arrayBuffer());
-    expect(await bytes(doc.layers)).toEqual(await bytes(flat.layers));
-
-    // A hidden folder exports its layers hidden, as the same layers hidden flat.
-    doc.changeLayer({ type: 'update', id: ids.group, patch: { visible: false } });
-    flat.changeLayer({ type: 'update', id: ids.a, patch: { visible: false } });
-    flat.changeLayer({ type: 'update', id: ids.b, patch: { visible: false } });
-    expect(await bytes(doc.layers)).toEqual(await bytes(flat.layers));
   });
 });
 

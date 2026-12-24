@@ -4,7 +4,7 @@ import type { PaintRenderer } from '../composition/contracts';
 import type { Layer } from '../document';
 import type { DocumentRect } from '../layersInView';
 import { readPaintFile, writePaintFile } from '../paintFile';
-import { isPsdFile, psdExportLayers, readPsdFile, writePsdFile } from '../psdFile';
+import { isPsdFile, psdRecords, readPsdFile, writePsdFile } from '../psdFile';
 import { emptySelection } from '../selectionMask';
 import { decodeDocument, type restoreDocument } from '../storage';
 import type { Command } from './context';
@@ -62,7 +62,10 @@ export async function png(runtime: ExportRuntime, command: Command<'png'>) {
 }
 
 /** Exports the committed document and its PSD identity after settling the current interaction. */
-export async function psd(runtime: Pick<RuntimeState, 'document' | 'post' | 'save' | 'transactions'>, command: Command<'psd'>) {
+export async function psd(
+  runtime: Pick<RuntimeState, 'document' | 'frame' | 'post' | 'save' | 'transactions'>,
+  command: Command<'psd'>
+) {
   const { document, post, transactions } = runtime;
   await transactions.interrupt('psd');
   const name = command.name ?? 'drawing.psd';
@@ -74,13 +77,10 @@ export async function psd(runtime: Pick<RuntimeState, 'document' | 'post' | 'sav
 
   const profile = new Uint8Array(await profileResponse.arrayBuffer());
   const identity = document.psdIdentity();
-  // A folder rasterized for the file is one layer there; it keeps the identity of its topmost layer.
-  const layers = await psdExportLayers(
-    document.layers,
-    (id) => document.node(id)?.name ?? 'Group',
-    requireStore(runtime).read,
-    document.linearBlending()
-  );
+  const records = psdRecords(document.nodes);
+  const layerTimes = records.map(({ node }) => identity.layers[node.id]?.time ?? Date.parse(identity.creation.when) / 1000);
+  // Folders have no identity of their own: their two records take IDs after the layers'.
+  let folderId = identity.nextLayerId;
   const saveTime = new Date().toISOString().replace(/\.\d{3}Z$/, '+00:00');
   const context: PsdNewDocumentContext = {
     creation: identity.creation,
@@ -115,18 +115,46 @@ export async function psd(runtime: Pick<RuntimeState, 'document' | 'post' | 'sav
       newCredentialsEnabled: false
     },
     profile,
-    layerIds: layers.map((layer) => identity.layers[layer.sources.at(-1)!]!.id),
-    layerTimes: layers.map((layer) => Math.max(...layer.sources.map((id) => identity.layers[id]!.time))),
+    layerIds: records.map(({ node }) => identity.layers[node.id]?.id ?? folderId++),
+    layerTimes,
     globalAngle: 90,
     globalAltitude: 30,
     proofSetupName: 'Working CMYK'
   };
-  post({
-    type: 'download',
-    blob: await writePsdFile(layers, requireStore(runtime).read, command.region, document.linearBlending(), context),
-    name,
-    requestId: command.requestId
-  });
+  const { renderer } = runtime.frame;
+  const composer = renderer && regionComposer(renderer, document.layers);
+  try {
+    post({
+      type: 'download',
+      blob: await writePsdFile(document.nodes, requireStore(runtime).read, command.region, document.linearBlending(), context, {
+        source: document.psdSource,
+        compose: composer?.compose
+      }),
+      name,
+      requestId: command.requestId
+    });
+  } finally {
+    composer?.release();
+  }
+}
+
+/** Composites rectangles of the drawing on the GPU at 100%, premultiplied, in a target of its own until released. */
+function regionComposer(renderer: PaintRenderer, layers: Layer[]) {
+  let target: OffscreenCanvas | undefined;
+  return {
+    async compose({ left, top, width, height }: DocumentRect) {
+      target ??= new OffscreenCanvas(1, 1);
+      const camera = { x: left + width / 2, y: top + height / 2, zoom: 1, angle: 0, mirrored: false };
+      await renderer.render(layers, camera, { width, height }, 1, true, target);
+      const { data } = await renderer.readComposed(target);
+      return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    },
+    release() {
+      if (target) {
+        renderer.releaseTarget(target);
+      }
+    }
+  };
 }
 
 type ReplaceRuntime = Pick<

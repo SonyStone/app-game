@@ -113,25 +113,33 @@ async function assemblePaintRenderer(
     target: OffscreenCanvas | HTMLCanvasElement = canvas,
     region?: PixelRect
   ): Promise<{ width: number; height: number; data: Uint8ClampedArray<ArrayBuffer> }> {
+    const result = await readComposed(target, region);
+    const { data } = result;
+    const [red, green, blue] = paperColor.map((channel) => channel * 255);
+    for (let pixel = 0; pixel < data.length; pixel += 4) {
+      // Composed pixels are premultiplied; the presented frame adds the paper under their transparency.
+      const cover = 1 - data[pixel + 3]! / 255;
+      data[pixel] = data[pixel]! + red! * cover;
+      data[pixel + 1] = data[pixel + 1]! + green! * cover;
+      data[pixel + 2] = data[pixel + 2]! + blue! * cover;
+      data[pixel + 3] = 255;
+    }
+
+    return result;
+  }
+
+  /**
+   * Reads the composed image of `target` in backing pixels, the whole view by default: the last composed frame as
+   * premultiplied RGBA, without paper and overlays. Render the target first.
+   */
+  async function readComposed(target: OffscreenCanvas | HTMLCanvasElement = canvas, region?: PixelRect) {
     const view = targets.get(target)?.view;
     if (!view) throw new Error('Render the canvas before reading its colors.');
     const encoder = device.createCommandEncoder();
     const readback = encodeReadback(root.unwrap(view.composed), encoder, region);
     try {
       device.queue.submit([encoder.finish()]);
-      const result = await readback.read();
-      const { data } = result;
-      const [red, green, blue] = paperColor.map((channel) => channel * 255);
-      for (let pixel = 0; pixel < data.length; pixel += 4) {
-        // Composed pixels are premultiplied; the presented frame adds the paper under their transparency.
-        const cover = 1 - data[pixel + 3]! / 255;
-        data[pixel] = data[pixel]! + red! * cover;
-        data[pixel + 1] = data[pixel + 1]! + green! * cover;
-        data[pixel + 2] = data[pixel + 2]! + blue! * cover;
-        data[pixel + 3] = 255;
-      }
-
-      return result;
+      return await readback.read();
     } finally {
       readback.destroy();
     }
@@ -554,6 +562,7 @@ async function assemblePaintRenderer(
       return (await readPresented(target, presentedSampleRect(point, size, view, area))).data;
     },
     readPresented,
+    readComposed,
     /** Paint accumulates by tile; canvas-sampling tools transport pixels in stamp order. */
     async paint(dabs: readonly BrushMark[]) {
       const solver = stroke.current?.solver;

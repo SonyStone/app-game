@@ -1,4 +1,13 @@
-import { d, type TgpuBindGroup, type TgpuBuffer, type TgpuRoot, type UniformFlag } from 'typegpu';
+import {
+  d,
+  type SampledFlag,
+  type TgpuBindGroup,
+  type TgpuBuffer,
+  type TgpuRoot,
+  type TgpuTexture as TgpuTextureOf,
+  type UniformFlag
+} from 'typegpu';
+import { BlendSettings, blendLayout, type createDissolveNoise } from '@app-game/paint-gpu/layerBlend';
 import type { Camera, ViewSize } from '../camera';
 import type { PaintBounds } from './paintBounds';
 import { createTransientPool } from './renderGraph';
@@ -210,6 +219,8 @@ function createViewTextures(root: TgpuRoot, width: number, height: number) {
     composed = texture('rgba8unorm');
   const slots: {
     settings: TgpuBuffer<d.Vec4f> & UniformFlag;
+    /** Settings of `blendFragment`, made for the first pass of the slot that needs them. */
+    blend?: TgpuBuffer<typeof BlendSettings> & UniformFlag;
     bindings: Map<string, TgpuBindGroup>;
   }[] = [];
   let nextId = 0;
@@ -303,6 +314,42 @@ function createViewTextures(root: TgpuRoot, width: number, height: number) {
       return { settings: target.settings, binding };
     },
     /**
+     * The `slot`-th settings buffer bound for `blendFragment` with its textures and Dissolve's `noise`. Without a mask
+     * pass any texture for it. Bindings are cached by slot and textures.
+     */
+    bindBlend(
+      slot: number,
+      textures: {
+        base: ViewTexture;
+        source: ViewTexture;
+        clip: ViewTexture;
+        mask: ViewTexture;
+        /** An adjustment's colors, with a number naming the texture. */
+        table: { texture: TgpuTextureOf<{ size: [number, number]; format: 'rgba8unorm' }> & SampledFlag; id: number };
+      },
+      noise: ReturnType<typeof createDissolveNoise>
+    ) {
+      const target = compositeSlot(slot);
+      const settings = (target.blend ??= root.createBuffer(BlendSettings).$usage('uniform'));
+      const { base, source, clip, mask, table } = textures;
+      const key = `blend|${base.id}|${source.id}|${clip.id}|${mask.id}|${table.id}`;
+      let binding = target.bindings.get(key);
+      if (!binding) {
+        binding = root.createBindGroup(blendLayout, {
+          base: base.texture,
+          layer: source.texture,
+          clip: clip.texture,
+          mask: mask.texture,
+          table: table.texture,
+          settings,
+          noise
+        });
+        target.bindings.set(key, binding);
+      }
+
+      return { settings, binding };
+    },
+    /**
      * The `slot`-th settings buffer bound with `base`, `layer` and `clip` for `compositeFragment`, or with `base` and
      * `layer` for `fadeFragment` (`fade`). Bindings are cached by slot and textures.
      */
@@ -350,6 +397,7 @@ function createViewTextures(root: TgpuRoot, width: number, height: number) {
 
       for (const slot of slots) {
         slot.settings.destroy();
+        slot.blend?.destroy();
       }
     }
   };

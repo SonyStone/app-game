@@ -1,3 +1,4 @@
+import { blendModes } from '@app-game/paint-gpu/blendModes';
 import { z } from 'zod';
 
 const layerId = z.string().min(1);
@@ -6,7 +7,7 @@ const layerId = z.string().min(1);
 export const layerOpacitySchema = z.number().min(0).max(1);
 
 /** Raster and folder blend modes. The document checks which modes a given node supports. */
-export const layerBlendSchema = z.enum(['normal', 'multiply', 'screen', 'overlay', 'pass-through']);
+export const layerBlendSchema = z.enum([...blendModes, 'pass-through']);
 
 /** Placement relative to a sibling in a folder or at the document root. */
 export const layerPlaceSchema = z.object({
@@ -48,6 +49,7 @@ export const layerActionSchema = z.union([
       name: z.string().optional(),
       visible: z.boolean().optional(),
       opacity: layerOpacitySchema.optional(),
+      fill: layerOpacitySchema.optional(),
       alphaLock: z.boolean().optional(),
       clipping: z.boolean().optional(),
       blend: layerBlendSchema.optional()

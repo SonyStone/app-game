@@ -4,25 +4,27 @@ import { maxPsdSide, writePsd, type PsdDocument, type PsdNewDocumentContext } fr
  * Encode a flat RGB8 export in two passes so compressed layer channels and merged pixels never compete
  * for the writer's WASM32 address space. Only the codec's own fresh output may be split this way.
  * Consumes the private layer and composite buffers allocated by writePsdFile. Never pass borrowed pixels.
- * Both passes keep the original layer order, identities, clocks and color profile.
+ * Both passes keep the original layer order, identities, clocks and color profile. `decorate`, when given, finishes
+ * the file of each.
  */
 export async function writeLargePsd(
   document: PsdDocument,
   composite: Uint8Array,
-  context?: PsdNewDocumentContext
+  context?: PsdNewDocumentContext,
+  decorate: (file: Uint8Array) => Promise<Uint8Array> | Uint8Array = (file) => file
 ): Promise<Blob> {
   // Canvas dimensions, thumbnail, resources and merged channels depend on the actual composite.
   const layers = document.layers.map(layer => ({
     ...layer, left: 0, top: 0, width: 0, height: 0, pixels: new Uint8Array()
   }));
-  const image = sections(await writePsd({ ...document, layers }, composite, context));
+  const image = sections(await decorate(await writePsd({ ...document, layers }, composite, context)));
   releasePixels(composite);
 
   // The writer preserves off-canvas layers. A single row selects the same PSD/PSB length fields and
   // merged transparency flag without encoding another full canvas. Its thumbnail is discarded.
   const width = Math.max(document.width, document.height) > maxPsdSide ? maxPsdSide + 1 : 1;
   const blank = new Uint8Array(width * 4).fill(image.channels === 3 ? 255 : 0);
-  const source = sections(await writePsd({ ...document, width, height: 1 }, blank, context));
+  const source = sections(await decorate(await writePsd({ ...document, width, height: 1 }, blank, context)));
 
   for (const layer of document.layers) {
     releasePixels(layer.pixels);

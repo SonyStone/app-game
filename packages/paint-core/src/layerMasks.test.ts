@@ -24,7 +24,7 @@ import { appliedMaskTiles, mergeDownTiles } from './layerMerge';
 import { composeStack, tileSources } from './layerStack';
 import { applyLiveState, listLiveTiles } from './liveDrawing';
 import { readPaintFile, writePaintFile } from './paintFile';
-import { psdExportLayers, writePsdFile } from './psdFile';
+import { writePsdFile } from './psdFile';
 import { createRegionHistory } from './regionHistory';
 import { wholeSelection } from './selectionMask';
 import { decodeDocument, encodeDocument, restoreDocument, savedTiles, snapshotDocument } from './storage';
@@ -980,14 +980,12 @@ describe('masks in PSD export', () => {
   }
 
   it.each([false, true])(
-    'bakes masks so the file composites as the drawing, linear blending %s',
+    'writes masks, and the file composites as the drawing, linear blending %s',
     async (linear) => {
       const doc = drawingWithMasks();
       doc.setLinearBlending(linear);
       const read = async (data: TileData) => data as Uint8Array;
-      const layers = await psdExportLayers(doc.layers, (id) => doc.node(id)!.name, read, linear);
-      expect(layers.some((layer) => layer.mask)).toBe(false);
-      const file = await writePsdFile(layers, read, { left: 0, top: 0, width: 256, height: 256 }, linear);
+      const file = await writePsdFile(doc.nodes, read, { left: 0, top: 0, width: 256, height: 256 }, linear);
       const opened = await openPsd(await file.arrayBuffer());
       if (!opened.ok) throw new Error(opened.error.message);
       try {

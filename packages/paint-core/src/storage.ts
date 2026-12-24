@@ -1,3 +1,4 @@
+import { blendModes, isBasicBlend } from '@app-game/paint-gpu/blendModes';
 import type { RendererToolState } from '@app-game/abr-paint/gpu/toolState';
 import { z } from 'zod';
 import { TILE_SIZE } from './brush';
@@ -12,10 +13,11 @@ import {
   type DocumentNode,
   type Layer,
   type LayerGroup,
-  type PsdDocumentIdentity
+  type PsdDocumentIdentity,
+  type PsdSource
 } from './document';
 import { coverageTile, unpackMaskTile, type LayerMask } from './layerMask';
-import { clipBases, MAX_FOLDERS, orderLayerTree } from './layerTree';
+import { blendsWithClipped, clipBases, MAX_FOLDERS, orderLayerTree } from './layerTree';
 import { packTile, unpackTile, type TileData, type TileReference } from './tilePixels';
 
 /**
@@ -35,6 +37,11 @@ import { packTile, unpackTile, type TileData, type TileReference } from './tileP
  * pixels (see `LayerMask`), and `activeMask` says the active node's mask is the paint target. It has the meaning of
  * version 5 otherwise. `snapshotDocument` writes it only for a drawing with a mask, so a build before masks refuses
  * such a drawing rather than open it without them, which would show what they hide.
+ *
+ * Version 7 has the shape of version 6 with all of `blendModes`, Fill, `clipsApart`, `alphaFills`, adjustments, and
+ * what an opened Photoshop document keeps: each node's `psd` and `psdSource`, whose pieces are saved as tiles are. In it a clipping base blends as
+ * one with the layers clipped to it (see `blendsWithClipped`); before it each clipped layer blended by itself, so older
+ * versions open with `clipsApart` set where that shows. Written only for a drawing that looks different in older builds.
  */
 export type SavedDocument = ReturnType<typeof snapshotDocument>;
 
@@ -51,12 +58,25 @@ export function snapshotDocument(
   features: Readonly<Record<string, unknown>> = {},
   linearBlending = true,
   psdIdentity?: PsdDocumentIdentity,
-  maskTarget = false
+  maskTarget = false,
+  psdSource?: PsdSource
 ) {
   const clipsToFolder = [...clipBases(nodes).values()].some((base) => base.kind === 'group');
   const masked = nodes.some((node) => node.mask);
+  const bases = [...clipBases(nodes).values()];
+  const blendsAnew =
+    !!psdSource ||
+    bases.some(blendsWithClipped) ||
+    nodes.some(
+      (node) =>
+        (node.fill ?? 1) < 1 ||
+        node.alphaFills ||
+        node.psd ||
+        (node.kind !== 'group' && node.adjustment) ||
+        (node.blend !== 'pass-through' && !isBasicBlend(blendModes.indexOf(node.blend)))
+    );
   return {
-    version: (masked ? 6 : clipsToFolder ? 5 : 4) as 4 | 5 | 6,
+    version: (blendsAnew ? 7 : masked ? 6 : clipsToFolder ? 5 : 4) as 4 | 5 | 6 | 7,
     ...(psdIdentity ? { psdIdentity: structuredClone(psdIdentity) } : {}),
     tileSize: TILE_SIZE,
     activeId,
@@ -64,6 +84,7 @@ export function snapshotDocument(
     blending: linearBlending ? ('linear' as const) : ('classic' as const),
     camera: { ...camera },
     features: { ...features },
+    ...(psdSource ? { psdSource } : {}),
     layers: nodes.map(savedNode)
   };
 }
@@ -114,12 +135,14 @@ function mapSavedTiles<T extends SavedNode, P>(
 export type SavedNode = SavedDocument['layers'][number];
 
 /**
- * The checkpoint of `snapshot` that storage keeps: the same version 4 or 5 document, each tile's pixels replaced by
+ * The checkpoint of `snapshot` that storage keeps: the same document, each tile's pixels replaced by
  * the stored version `capture` names, so it holds no pixels.
  */
 export function checkpointDocument(snapshot: SavedDocument, capture: (pixels: TileData) => TileReference) {
+  const { psdSource } = snapshot;
   return {
     ...snapshot,
+    ...(psdSource ? { psdSource: { ...psdSource, pieces: psdSource.pieces.map(capture) } } : {}),
     layers: snapshot.layers.map(
       (node) =>
         mapSavedTiles(node, (tiles) =>
@@ -134,7 +157,11 @@ export function checkpointDocument(snapshot: SavedDocument, capture: (pixels: Ti
  * the pixels of its layers and the coverage of its masks.
  */
 export function* savedTiles(saved: unknown): Generator<unknown> {
-  const layers = (saved as { layers?: unknown } | undefined)?.layers;
+  const { layers, psdSource } = (saved ?? {}) as { layers?: unknown; psdSource?: { pieces?: unknown } };
+  if (Array.isArray(psdSource?.pieces)) {
+    yield* psdSource.pieces;
+  }
+
   for (const layer of Array.isArray(layers) ? (layers as { tiles?: unknown; mask?: { tiles?: unknown } }[]) : []) {
     for (const tiles of [layer?.tiles, layer?.mask?.tiles]) {
       for (const tile of Array.isArray(tiles) ? (tiles as { pixels?: unknown }[]) : []) {
@@ -166,8 +193,9 @@ export function restoreDocument(
   features: Record<string, unknown>;
   linearBlending: boolean;
   psdIdentity?: PsdDocumentIdentity;
-  /** The active node's mask is the paint target (version 6 `activeMask`). */
+  /** The active node's mask is the paint target (`activeMask`, from version 6). */
   maskTarget?: boolean;
+  psdSource?: PsdSource;
 } {
   const parsed = savedSchema.parse(value);
   if (
@@ -211,6 +239,8 @@ export function restoreDocument(
 
     return tiles;
   };
+  const source = 'psdSource' in parsed ? parsed.psdSource : undefined;
+  const pieces = source && [...restoreTiles(source.pieces.map((pixels, index) => ({ key: `${index},0`, pixels }))).values()];
   const restoreMask = (mask: SavedMask | undefined): { mask?: LayerMask } =>
     mask ? { mask: { ...mask, tiles: restoreTiles(mask.tiles, mask.outside) } } : {};
   const nodes = entries.map((entry): DocumentNode => {
@@ -234,6 +264,10 @@ export function restoreDocument(
     ordered = unclipFromFolders(ordered);
   }
 
+  if (parsed.version < 7) {
+    ordered = clipApart(ordered);
+  }
+
   const legacy = parsed.symmetry === undefined ? {} : { symmetry: parsed.symmetry };
   // Documents saved before `blending` blend in linear light, unless no layer used Smooth color and one used Normal.
   const linearBlending =
@@ -248,7 +282,8 @@ export function restoreDocument(
     features: { ...legacy, ...parsed.features },
     psdIdentity: parsed.psdIdentity,
     linearBlending,
-    maskTarget: 'activeMask' in parsed && !!parsed.activeMask
+    maskTarget: 'activeMask' in parsed && !!parsed.activeMask,
+    ...(source && pieces ? { psdSource: { ...source, pieces } } : {})
   };
 }
 
@@ -261,6 +296,12 @@ function unclipFromFolders(nodes: DocumentNode[]): DocumentNode[] {
   return nodes.map((node) =>
     node.kind !== 'group' && bases.get(node.id)?.kind === 'group' ? { ...node, clipping: false } : node
   );
+}
+
+/** `nodes` with every clipping base that now blends with its clipped layers marked to blend apart, as it did before. */
+function clipApart(nodes: DocumentNode[]): DocumentNode[] {
+  const apart = new Set([...clipBases(nodes).values()].filter(blendsWithClipped).map(({ id }) => id));
+  return nodes.map((node) => (apart.has(node.id) ? { ...node, clipsApart: true } : node));
 }
 
 /**
@@ -296,27 +337,31 @@ export function restoreHandoff(value: unknown): EngineHandoff | undefined {
 
 /** Encodes a portable JSON document. Large tile arrays are stored as base64, not JSON numbers. */
 export function encodeDocument(document: SavedDocument): string {
-  return JSON.stringify({
-    ...document,
-    layers: document.layers.map((node) =>
-      mapSavedTiles(node, (tiles) =>
-        tiles.map((tile) => {
-          if (!(tile.pixels instanceof Uint8Array)) throw new Error('Materialize tile references before exporting.');
-          return { key: tile.key, pixels: toBase64(tile.pixels) };
-        })
-      )
-    )
-  });
+  for (const pixels of savedTiles(document)) {
+    if (!(pixels instanceof Uint8Array)) throw new Error('Materialize tile references before exporting.');
+  }
+
+  return JSON.stringify(document, bytesAsText);
+}
+
+/** A `JSON.stringify` replacer that writes bytes, such as an adjustment's table, as the base64 `restoreDocument` reads. */
+export function bytesAsText(_key: string, value: unknown) {
+  return value instanceof Uint8Array ? toBase64(value) : value;
 }
 
 /** Decodes an external file and rejects malformed pixels and unsupported versions. */
 export function decodeDocument(text: string): ReturnType<typeof restoreDocument> {
   if (text.length > MAX_DOCUMENT_BYTES * 1.5) throw new Error('The selected file is too large.');
-  const value: unknown = JSON.parse(text, (key, value: unknown) => {
-    if (key !== 'pixels' || typeof value !== 'string') return value;
+  const decoded = (value: string) => {
     if (!value.length || value.length > Math.ceil(TILE_BYTES / 3) * 4) throw new Error('Invalid tile encoding.');
-    const raw = atob(value);
-    return Uint8Array.from(raw, (character) => character.charCodeAt(0));
+    return fromBase64(value);
+  };
+  const value: unknown = JSON.parse(text, (key, value: unknown) => {
+    if (key === 'pieces' && Array.isArray(value)) {
+      return value.map((piece: unknown) => (typeof piece === 'string' ? decoded(piece) : piece));
+    }
+
+    return key === 'pixels' && typeof value === 'string' ? decoded(value) : value;
   });
   if (typeof value === 'object' && value && 'version' in value && value.version === 3)
     throw new Error('Internal checkpoint format is not a portable drawing.');
@@ -329,6 +374,11 @@ export function toBase64(pixels: Uint8Array | Uint8ClampedArray): string {
   for (let i = 0; i < pixels.length; i += 8192) text += String.fromCharCode(...pixels.subarray(i, i + 8192));
   return btoa(text);
 }
+
+function fromBase64(text: string): Uint8Array {
+  return Uint8Array.from(atob(text), (character) => character.charCodeAt(0));
+}
+
 const finite = z.number().finite();
 const unit = finite.min(0).max(1);
 const cameraSchema = z.object({ x: finite, y: finite, zoom: finite.min(0.05).max(32), angle: finite, mirrored: z.boolean() });
@@ -363,25 +413,54 @@ const psdIdentitySchema = z
       identity.creation.originalDocumentId.slice(8) === identity.creation.instanceId.slice(8)
     );
   }, 'Invalid PSD creation or layer identities.');
+const tileData = z.union([
+  z.instanceof(Uint8Array),
+  z.object({ storageId: z.string().uuid(), byteLength: z.number().int().min(8).max(TILE_BYTES) })
+]);
 const tileEntries = z
   .array(
     z.object({
       key: z.string().regex(/^-?\d{1,9},-?\d{1,9}$/),
-      pixels: z.union([
-        z.instanceof(Uint8Array),
-        z.object({ storageId: z.string().uuid(), byteLength: z.number().int().min(8).max(TILE_BYTES) })
-      ])
+      pixels: tileData
     })
   )
   .max(MAX_DOCUMENT_TILES);
 const nodeId = z.string().min(1).max(100);
+/** Bytes, which a portable drawing holds as base64 text. */
+const bytes = (length: number) =>
+  z
+    .union([z.instanceof(Uint8Array), z.base64().transform(fromBase64)])
+    .refine((value) => value.byteLength === length, { message: 'A color table has the wrong size.' });
+const adjustmentSchema = z.object({
+  ramp: bytes(256 * 4),
+  cube: z
+    .object({ side: z.number().int().min(2).max(64), colors: z.union([z.instanceof(Uint8Array), z.base64().transform(fromBase64)]) })
+    .refine(({ side, colors }) => colors.byteLength === side ** 3 * 4, { message: 'A color table has the wrong size.' })
+    .optional()
+});
+/** `PsdOrigin`. Names this build does not know are dropped rather than refused: they only describe. */
+const psdOriginSchema = z.object({
+  record: z.number().int().nonnegative(),
+  content: z.enum(['text', 'smart-object', 'shape', 'fill', 'adjustment']).optional().catch(undefined),
+  label: z.string().max(100).optional(),
+  effects: z.array(z.string().max(100)).max(100).optional(),
+  hidden: z
+    .array(z.enum(['blend-if', 'knockout', 'channels', 'artboard', 'clipped-folder', 'blend-mode', 'adjustment']))
+    .optional()
+    .catch(undefined)
+});
 const rasterFields = {
   id: nodeId,
   name: z.string().max(200),
   visible: z.boolean(),
   opacity: unit,
   /** `linear`, Smooth color, was a blend mode before linear blending became the document's `blending`. */
-  blend: z.enum(['normal', 'multiply', 'screen', 'overlay', 'linear']),
+  blend: z.enum([...blendModes, 'linear']),
+  fill: unit.optional(),
+  clipsApart: z.literal(true).optional(),
+  alphaFills: z.literal(true).optional(),
+  adjustment: adjustmentSchema.optional(),
+  psd: psdOriginSchema.optional(),
   alphaLock: z.boolean().optional(),
   clipping: z.boolean().optional(),
   tiles: tileEntries
@@ -398,7 +477,11 @@ const groupFields = {
   name: z.string().max(200),
   visible: z.boolean(),
   opacity: unit,
-  blend: z.enum(['pass-through', 'normal', 'multiply', 'screen', 'overlay']),
+  blend: z.enum(['pass-through', ...blendModes]),
+  fill: unit.optional(),
+  clipsApart: z.literal(true).optional(),
+  alphaFills: z.literal(true).optional(),
+  psd: psdOriginSchema.optional(),
   clipping: z.boolean().optional()
 };
 /** A folder cannot be clipped; one saved clipped would show wrongly, so it is refused. */
@@ -447,8 +530,19 @@ const savedSchema = z.union([
   }),
   z.object({
     ...savedFields,
-    version: z.literal(6),
+    version: z.union([z.literal(6), z.literal(7)]),
     activeMask: z.boolean().optional(),
+    psdSource: z
+      .object({
+        width: z.number().int().positive(),
+        height: z.number().int().positive(),
+        length: z.number().int().positive(),
+        pieces: z.array(tileData).min(1).max(MAX_DOCUMENT_TILES)
+      })
+      .refine(({ length, pieces }) => Math.ceil(length / TILE_BYTES) === pieces.length, {
+        message: 'The Photoshop data of this drawing is incomplete.'
+      })
+      .optional(),
     layers: z
       .array(z.discriminatedUnion('kind', [maskedRasterSchema, maskedGroupSchema]))
       .min(1)

@@ -35,7 +35,7 @@ export type RuntimeInitialState = {
 /** Live read views and command-scoped actions available to diagnostic middleware. */
 export type MiddlewareHost = Pick<RuntimeState, 'post' | 'clock' | 'failure' | 'lifetime'> & {
   document: Readonly<Pick<RuntimeState['document'], 'nodes' | 'activeId' | 'activeTarget' | 'features' |
-    'revision' | 'layerRevision' | 'linearBlending' | 'psdIdentity' | 'history' | 'node'>>;
+    'revision' | 'layerRevision' | 'linearBlending' | 'psdIdentity' | 'psdSource' | 'history' | 'node'>>;
   modules: Readonly<PaintModules>;
   frame: Readonly<Pick<RuntimeState['frame'], 'renderer' | 'lost' | 'redraw' | 'previousFrame'>>;
   view: Readonly<Pick<ViewState, 'canvas' | 'camera' | 'size' | 'dpr' | 'primaryAttached' | 'pixelView' | 'maskOverlay' | 'maskPaint'>>;

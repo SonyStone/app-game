@@ -67,11 +67,13 @@ it('preserves typed opening failure diagnostics', async () => {
   expect(writePsd).toHaveBeenCalledOnce();
 });
 
-it('closes the document when strict rendering fails', async () => {
+it('flattens the drawing as the canvas shows it when strict rendering fails', async () => {
   render.mockReturnValue({ ok: false, error: { kind: 'unsupported', message: 'unsupported blend' } });
-  await expect(writePsdFile([layer], async () => new Uint8Array())).rejects.toMatchObject({ code: 'RenderFailed' });
+  const compose = vi.fn(async () => new Uint8Array([10, 20, 30, 128]));
+  await writePsdFile([layer], async () => new Uint8Array(), undefined, false, undefined, { compose });
+  expect(compose).toHaveBeenCalledWith({ left: 0, top: 0, width: 1, height: 1 });
+  expect(vi.mocked(writePsd).mock.calls[1]![1]).toEqual(new Uint8Array([20, 40, 60, 128]));
   expect(close).toHaveBeenCalledOnce();
-  expect(writePsd).toHaveBeenCalledOnce();
 });
 
 it.each([
@@ -84,7 +86,7 @@ it.each([
   ['Dimensions', { pixels: new Uint8Array(3) }],
   ['Approximation', { exactToLayerRender: false }],
   ['Approximation', { source: 'savedComposite' }]
-] as const)('refuses %s and closes the document', async (code, patch) => {
+] as const)('does not take a render with %s and closes the document', async (code, patch) => {
   render.mockReturnValue({
     ok: true,
     value: {
@@ -93,11 +95,18 @@ it.each([
       approximations: 'approximations' in patch ? [...patch.approximations] : []
     }
   });
-  const exported = writePsdFile([layer], async () => new Uint8Array());
-  await expect(exported).rejects.toBeInstanceOf(PsdExportCompositeError);
-  await expect(exported).rejects.toMatchObject({ code });
+  const compose = vi.fn(async () => new Uint8Array(4));
+  const exported = writePsdFile([layer], async () => new Uint8Array(), undefined, false, undefined, { compose });
+  if (code === 'Approximation') {
+    await exported;
+    expect(compose).toHaveBeenCalledOnce();
+  } else {
+    await expect(exported).rejects.toBeInstanceOf(PsdExportCompositeError);
+    await expect(exported).rejects.toMatchObject({ code });
+    expect(writePsd).toHaveBeenCalledOnce();
+  }
+
   expect(close).toHaveBeenCalledOnce();
-  expect(writePsd).toHaveBeenCalledOnce();
 });
 
 it('closes the document if the final serialization throws', async () => {
@@ -150,24 +159,15 @@ it('assembles bounded tiles row by row, including both partial canvas edges', as
   expect(close).toHaveBeenCalledTimes(2);
 });
 
-it('releases each band and skips the final write if the next band fails', async () => {
+it('releases each band and flattens the whole canvas itself if a later one fails', async () => {
   render.mockReturnValueOnce({ ok: true, value: { ...image, height: 512, pixels: new Uint8Array(2048) } });
   render.mockReturnValueOnce({ ok: false, error: { kind: 'unsupported', message: 'second band' } });
-  await expect(writePsdFile([layer], async () => new Uint8Array(), {
-    left: 0, top: 0, width: 1, height: 513
-  })).rejects.toMatchObject({ code: 'RenderFailed', message: 'second band' });
+  const compose = vi.fn(async () => new Uint8Array(513 * 4).fill(255));
+  await writePsdFile([layer], async () => new Uint8Array(), { left: 0, top: 0, width: 1, height: 513 }, false, undefined, {
+    compose
+  });
   expect(close).toHaveBeenCalledTimes(2);
-  expect(writePsd).toHaveBeenCalledTimes(2);
-});
-
-it('closes the document and refuses an approximation in a later tile', async () => {
-  render.mockReturnValueOnce({ ok: true, value: { ...image, width: 512, pixels: new Uint8Array(2048) } });
-  render.mockReturnValueOnce({ ok: true, value: { ...image, left: 512, approximations: ['later tile'] } });
-  await expect(writePsdFile([layer], async () => new Uint8Array(), {
-    left: 0, top: 0, width: 513, height: 1
-  })).rejects.toMatchObject({ code: 'Approximation', message: 'later tile' });
-  expect(close).toHaveBeenCalledOnce();
-  expect(writePsd).toHaveBeenCalledOnce();
+  expect(vi.mocked(writePsd).mock.calls.at(-1)![1]).toEqual(new Uint8Array(513 * 4).fill(255));
 });
 
 it('refuses an impossible host composite with a typed allocation error', async () => {

@@ -13,7 +13,7 @@ import type { LayerMask } from './layerMask';
 export const MAX_FOLDER_DEPTH = 10;
 
 /** A drawing holds at most this many folders, beside its raster layers. */
-export const MAX_FOLDERS = 128;
+export const MAX_FOLDERS = 500;
 
 /**
  * Where a node goes in the layer tree: into folder `parentId`, `null` for the root, right above or below its child
@@ -114,14 +114,14 @@ export function parentKey(parentId: string | null | undefined): string {
  * `group` or `clipGroup` anywhere, and composites exactly as it did before folders could blend (see
  * {@link isFlatStack}).
  *
- * Without folders, returns `nodes` itself. Otherwise a raster that shows as it is stays the same object; one that
+ * A base that blends as one with its clipped layers (see {@link blendsWithClipped}) and those layers are put in a
+ * `CompositeGroup` of their own that carries the base's mode and opacity, while the base itself shows as Normal at full
+ * opacity: compositors need no other rule for it.
+ *
+ * Without folders and such bases, returns `nodes` itself. Otherwise a raster that shows as it is stays the same object; one that
  * does not becomes a copy with the shown `visible` and `clipping` and its `group` and `clipGroup`, sharing its tiles.
  */
 export function shownLayers(nodes: readonly DocumentNode[]): readonly ShownLayer[] {
-  if (!nodes.some((node) => node.kind === 'group')) {
-    return nodes as readonly Layer[];
-  }
-
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const shownFolders = new Map<string, boolean>();
   const folderShown = (id: string | undefined): boolean => {
@@ -139,8 +139,44 @@ export function shownLayers(nodes: readonly DocumentNode[]): readonly ShownLayer
     return shown;
   };
   const bases = clipBases(nodes);
+  /** The bases that blend with their clipped layers, where one of those shows. */
+  const runBases = new Set<string>();
+  for (const node of nodes) {
+    const base = bases.get(node.id);
+    // An adjustment clipped to a base must see the base alone, not what it is blended with.
+    const alone = isAdjustment(node) && !base?.clipsApart && base?.blend !== 'pass-through';
+    const shows = node.visible && node.opacity > 0 && folderShown(node.parentId);
+    if (base?.visible && shows && !isAdjustment(base) && (alone || blendsWithClipped(base))) {
+      runBases.add(base.id);
+    }
+  }
+
+  if (!runBases.size && !nodes.some((node) => node.kind === 'group')) {
+    return nodes as readonly Layer[];
+  }
+
   const baseFolders = new Set([...bases.values()].filter((base) => base.kind === 'group').map(({ id }) => id));
   const composites = new Map<string, CompositeGroup | undefined>();
+  const runs = new Map<string, CompositeGroup>();
+  /** The group that `base`, one of `runBases`, and its clipped layers blend as. */
+  const runOf = (base: DocumentNode): CompositeGroup => {
+    let run = runs.get(base.id);
+    if (!run) {
+      const parent = compositeOf(base.parentId);
+      run = {
+        id: `${base.id}:clip`,
+        visible: base.visible && folderShown(base.parentId),
+        opacity: base.opacity,
+        blend: base.blend,
+        base: false,
+        clipRun: true,
+        ...(parent ? { parent } : {})
+      };
+      runs.set(base.id, run);
+    }
+
+    return run;
+  };
   /** The innermost folder around a node in folder `id` that composites on its own, if any. */
   const compositeOf = (id: string | undefined): CompositeGroup | undefined => {
     if (id === undefined) {
@@ -149,7 +185,8 @@ export function shownLayers(nodes: readonly DocumentNode[]): readonly ShownLayer
 
     if (!composites.has(id)) {
       const folder = byId.get(id) as LayerGroup;
-      const parent = compositeOf(folder.parentId);
+      const run = runBases.has(id);
+      const parent = run ? runOf(folder) : compositeOf(folder.parentId);
       const own = groupMode(folder) !== 'pass-through' || baseFolders.has(id);
       composites.set(
         id,
@@ -157,8 +194,10 @@ export function shownLayers(nodes: readonly DocumentNode[]): readonly ShownLayer
           ? {
               id,
               visible: folderShown(id),
-              opacity: folder.opacity,
-              blend: folder.blend,
+              opacity: run ? 1 : folder.opacity,
+              blend: run ? 'normal' : folder.blend,
+              ...(folder.fill === undefined ? {} : { fill: folder.fill }),
+              ...(folder.alphaFills && !run ? { alphaFills: true } : {}),
               base: baseFolders.has(id),
               ...(folder.mask?.enabled ? { mask: folder.mask } : {}),
               ...(parent ? { parent } : {})
@@ -178,14 +217,22 @@ export function shownLayers(nodes: readonly DocumentNode[]): readonly ShownLayer
     const visible = node.visible && folderShown(node.parentId);
     const base = bases.get(node.id);
     const clipping = !!node.clipping && !!base;
-    const group = compositeOf(node.parentId);
+    const run = runBases.has(base?.id ?? node.id) ? runOf(base ?? node) : undefined;
+    const group = run ?? compositeOf(node.parentId);
     const clipGroup = base?.kind === 'group' ? compositeOf(base.id) : undefined;
     if (visible === node.visible && clipping === !!node.clipping && !group && !clipGroup) {
       layers.push(node);
       continue;
     }
 
-    layers.push({ ...node, visible, clipping, ...(group ? { group } : {}), ...(clipGroup ? { clipGroup } : {}) });
+    layers.push({
+      ...node,
+      ...(run && !base ? { opacity: 1, blend: 'normal' as const } : {}),
+      visible,
+      clipping,
+      ...(group ? { group } : {}),
+      ...(clipGroup ? { clipGroup } : {})
+    });
   }
 
   return layers;
@@ -212,6 +259,12 @@ export type CompositeGroup = {
   visible: boolean;
   opacity: number;
   blend: GroupBlendMode;
+  /** The folder's Fill (see `Layer.fill`); absent at full Fill. */
+  fill?: number;
+  /** See `Layer.alphaFills`. */
+  alphaFills?: true;
+  /** Not a folder: a clipping base with the layers clipped to it, blending as one (see {@link blendsWithClipped}). */
+  clipRun?: true;
   /** The nearest folder around this one that composites on its own, if any. */
   parent?: CompositeGroup;
   /**
@@ -250,6 +303,25 @@ export function shownMask(node: { mask?: LayerMask }): LayerMask | undefined {
  */
 export function isFlatStack(layers: readonly ShownLayer[]): boolean {
   return !layers.some((layer) => layer.group || layer.clipGroup);
+}
+
+/**
+ * Whether clipping base `base` and the layers clipped to it are composited together first and then blended once, with
+ * the base's mode and opacity, as Photoshop's "Blend Clipped Layers as Group" does. A Normal base at full opacity looks
+ * the same either way, a Pass Through folder has no composite of its own to blend, and a base with `clipsApart` keeps
+ * the older rule, where each clipped layer blends with the canvas by itself.
+ */
+export function blendsWithClipped(base: DocumentNode): boolean {
+  return (
+    !base.clipsApart &&
+    !isAdjustment(base) &&
+    base.blend !== 'pass-through' &&
+    (base.blend !== 'normal' || base.opacity < 1)
+  );
+}
+
+function isAdjustment(node: DocumentNode) {
+  return node.kind !== 'group' && !!node.adjustment;
 }
 
 /**

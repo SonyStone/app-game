@@ -180,7 +180,9 @@ function drawings() {
 
   const flat = createDocument();
   flat.replace(
-    grouped.layers.map(layer => ({ ...layer, parentId: undefined, tiles: new Map(layer.tiles) })),
+    grouped.nodes.flatMap((node) =>
+      node.kind === 'group' ? [] : [{ ...node, parentId: undefined, tiles: new Map(node.tiles) }]
+    ),
     top
   );
   return { grouped, flat, ids: { base, folder, ink, shade, top } };

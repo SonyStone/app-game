@@ -4,9 +4,11 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./blendModes": "./src/blendModes.ts",
     "./colorMixing": "./src/colorMixing.ts",
     "./commandBatch": "./src/commandBatch.ts",
     "./commandSlots": "./src/commandSlots.ts",
+    "./layerBlend": "./src/layerBlend.ts",
     "./layerComposite": "./src/layerComposite.ts",
     "./paintRound": "./src/paintRound.ts"
   },

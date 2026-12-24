@@ -1,12 +1,12 @@
 import { commandBatch } from '@app-game/paint-gpu/commandBatch';
 import { d, type TgpuRoot } from 'typegpu';
-import type { Camera, ViewSize } from '../camera';
+import { screenToWorld, type Camera, type ViewSize } from '../camera';
 import type { LayerMask } from '../layerMask';
 import { isFlatStack, shownMask, type ShownLayer } from '../layerTree';
 import { paintDebugEnabled } from '../paintDebugEnabled';
 import { frameComposerPasses, type FrameResource } from './frameComposerPasses';
 import { createFrameLayerDraw } from './frameLayerDraw';
-import { createFrameLayerStack } from './frameLayerStack';
+import { createFrameLayerStack, type PixelPlacement } from './frameLayerStack';
 import { createGpuTimer, type PassTiming } from './gpuTiming';
 import { createPixelGrid } from './pixelGrid';
 import {
@@ -161,7 +161,7 @@ export function createFrameComposer(
         lifetime: 'transient',
         acquire(state) {
           const [layer] = state.layers;
-          if (state.layers.length === 1 && layer?.visible && layer.opacity === 1 && layer.blend === 'normal' &&
+          if (state.layers.length === 1 && layer?.visible && layer.opacity === 1 && (layer.fill ?? 1) === 1 && layer.blend === 'normal' &&
               isFlatStack(state.layers) && !shownMask(layer)) {
             state.composition = { layer, image: state.view.entries.layer };
             return () => {
@@ -212,7 +212,10 @@ export function createFrameComposer(
     setPassTiming,
 
     /** Releases profiling resources owned by this composer. */
-    destroy: () => setPassTiming(),
+    destroy() {
+      setPassTiming();
+      stack.destroy();
+    },
 
     render
   };
@@ -344,7 +347,8 @@ export function createFrameComposer(
         region,
         drawLayer,
         drawMask,
-        deps.linearBlending() ? 1 : 0
+        deps.linearBlending() ? 1 : 0,
+        pixelPlacement(camera, size, scale)
       );
     }
 
@@ -446,6 +450,18 @@ export function renderScale(size: ViewSize, dpr: number, maxDimension: number) {
   );
 }
 
+/** Where the backing pixels of a view drawn at `scale` lie on the drawing. */
+function pixelPlacement(camera: Camera, size: ViewSize, scale: number): PixelPlacement {
+  const origin = screenToWorld({ x: 0, y: 0 }, camera, size);
+  const x = screenToWorld({ x: 1 / scale, y: 0 }, camera, size);
+  const y = screenToWorld({ x: 0, y: 1 / scale }, camera, size);
+  return {
+    origin,
+    stepX: { x: x.x - origin.x, y: x.y - origin.y },
+    stepY: { x: y.x - origin.x, y: y.y - origin.y }
+  };
+}
+
 /** Identifies a presented camera and backing size without JSON-encoding objects every frame. */
 function viewSignature(camera: Camera, size: ViewSize, width: number, height: number) {
   return `${camera.x},${camera.y},${camera.zoom},${camera.angle},${camera.mirrored},${size.width},${size.height},${width},${height}`;
@@ -464,9 +480,9 @@ export function compositionSignature(layers: readonly ShownLayer[]) {
   let signature = '';
   for (const layer of layers) {
     const { id, visible, opacity, blend, clipping, group, clipGroup } = layer;
-    signature += `${id.length}:${id},${visible},${opacity},${blend},${!!clipping}${maskSignature(shownMask(layer))}`;
+    signature += `${id.length}:${id},${visible},${opacity},${blend}${fillSignature(layer)},${!!clipping}${maskSignature(shownMask(layer))}`;
     for (let folder = group; folder; folder = folder.parent) {
-      signature += `/${folder.id.length}:${folder.id},${folder.visible},${folder.opacity},${folder.blend},${folder.base}`;
+      signature += `/${folder.id.length}:${folder.id},${folder.visible},${folder.opacity},${folder.blend}${fillSignature(folder)},${folder.base}`;
       signature += maskSignature(folder.mask);
     }
 
@@ -478,6 +494,11 @@ export function compositionSignature(layers: readonly ShownLayer[]) {
   }
 
   return signature;
+}
+
+/** What a Fill below full and `alphaFills` add to `compositionSignature`. */
+function fillSignature({ fill = 1, alphaFills }: { fill?: number; alphaFills?: true }) {
+  return `${fill < 1 ? `*${fill}` : ''}${alphaFills ? '*a' : ''}`;
 }
 
 /** What an enabled mask adds to `compositionSignature`; nothing without one, so a drawing without masks keeps its own. */

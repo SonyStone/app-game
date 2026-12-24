@@ -1,5 +1,8 @@
+import { TILE_SIZE } from './brush';
+import { blendHow, compositePixel, type BlendHow } from './blendMath';
 import type { BlendMode, Layer } from './document';
-import { maskCoverage, maskPixels, type LayerMask } from './layerMask';
+import { coverageFactors, maskCoverage, maskPixels, type LayerMask } from './layerMask';
+import { compositePixels, normalized, quantized } from './layerStack';
 import { shownMask } from './layerTree';
 import { TILE_BYTES, packTile, unpackTile, type TileData } from './tilePixels';
 
@@ -18,7 +21,8 @@ import { TILE_BYTES, packTile, unpackTile, type TileData } from './tilePixels';
  * With `clip`, the upper layer is clipped: its alpha is multiplied by the alpha of `clip.base`, the clipping base
  * layer's own tile (`undefined` where the base is transparent), as the shader does with its `clip` texture. With
  * `linear`, the document's `linearBlending`, both colors are decoded from sRGB before blending and the result encoded
- * again, as the shader does for every mode.
+ * again, as the shader does for every mode. `extra` holds the upper layer's `fill` and `alphaFills`, and `origin`,
+ * the document pixel of the tile's corner, which places Dissolve's grain.
  */
 export function mergeTilePixels(
   lower: Uint8Array | undefined,
@@ -26,17 +30,30 @@ export function mergeTilePixels(
   blend: BlendMode,
   opacity: number,
   clip?: { base: Uint8Array | undefined },
-  linear = false
+  linear = false,
+  extra: Pick<Layer, 'fill' | 'alphaFills'> & { origin?: { x: number; y: number } } = {}
 ): Uint8Array | undefined {
   const result = new Uint8Array(TILE_BYTES);
-  const mode = blendModes.indexOf(blend);
+  const how: BlendHow = blendHow({ blend, opacity, fill: extra.fill, alphaFills: extra.alphaFills });
+  const { x, y } = extra.origin ?? { x: 0, y: 0 };
   let covered = false;
   for (let index = 0; index < TILE_BYTES; index += 4) {
     const base = pixel(lower, index);
-    const source = clip ? scale(pixel(upper, index), pixel(clip.base, index)[3]) : pixel(upper, index);
-    const out = linear
-      ? encodePremultiplied(composite(decodePremultiplied(base), decodePremultiplied(source), opacity, mode))
-      : composite(base, source, opacity, mode);
+    const source = pixel(upper, index);
+    const at = index / 4;
+    let out = linear ? decodePremultiplied(base) : base;
+    compositePixel(
+      out,
+      linear ? decodePremultiplied(source) : source,
+      how,
+      x + (at % TILE_SIZE),
+      y + Math.floor(at / TILE_SIZE),
+      clip ? pixel(clip.base, index)[3] : 1
+    );
+    if (linear) {
+      out = encodePremultiplied(out);
+    }
+
     for (let channel = 0; channel < 4; channel++) {
       result[index + channel] = Math.round(Math.min(1, Math.max(0, out[channel]!)) * 255);
     }
@@ -52,16 +69,18 @@ export function mergeTilePixels(
  * Each layer's enabled mask is baked into its pixels first (`maskPixels`), so the merged layer, which has no mask,
  * looks as the two did; a disabled mask had no effect and is dropped. The upper layer is then composited with
  * `mergeTilePixels`, clipped to the lower layer's masked pixels when `clipped`. Covers every tile of the upper layer
- * and, when the lower layer has an enabled mask, every tile of the lower layer; `undefined` removes a tile. `read`
+ * and, when the lower layer has an enabled mask or the upper one is an adjustment, every tile of the lower layer; `undefined` removes a tile. `read`
  * loads a tile version that may be in storage. Each packed result is staged before the next read.
  */
 export async function mergeDownTiles<T extends TileData>(
-  upper: Pick<Layer, 'tiles' | 'blend' | 'opacity' | 'mask'>,
-  lower: Pick<Layer, 'tiles' | 'mask' | 'opacity'>,
+  upper: Pick<Layer, 'tiles' | 'blend' | 'opacity' | 'fill' | 'alphaFills' | 'adjustment' | 'mask'>,
+  lower: Pick<Layer, 'tiles' | 'mask' | 'opacity' | 'fill'>,
   options: { clipped: boolean; linear: boolean; read: (data: TileData) => Promise<Uint8Array>; stage: (packed: Uint8Array) => Promise<T> }
 ): Promise<Map<string, T | undefined>> {
+  const { adjustment } = upper;
   const keys = new Set(upper.tiles.keys());
-  if (shownMask(lower) || lower.opacity !== 1) {
+  const strength = lower.opacity * (lower.fill ?? 1);
+  if (shownMask(lower) || strength !== 1 || adjustment) {
     for (const key of lower.tiles.keys()) {
       keys.add(key);
     }
@@ -70,12 +89,29 @@ export async function mergeDownTiles<T extends TileData>(
   const merged = new Map<string, T | undefined>();
   for (const key of keys) {
     const clippingBase = await maskedTile(lower, key, options.read);
-    const base = clippingBase && lower.opacity > 0
-      ? lower.opacity === 1 ? clippingBase : clippingBase.map(value => Math.round(value * lower.opacity))
+    const base = clippingBase && strength > 0
+      ? strength === 1 ? clippingBase : clippingBase.map(value => Math.round(value * strength))
       : undefined;
+    if (adjustment) {
+      const mask = shownMask(upper);
+      const factors = mask && coverageFactors(await coverageAt(mask, key, options.read), mask.inverted);
+      const how = { ...blendHow(upper), adjustment };
+      const pixels = base && quantized(compositePixels(normalized(base), undefined, { how, linear: options.linear, factors }));
+      merged.set(key, pixels && (await options.stage(packTile(pixels))));
+      continue;
+    }
+
     const top = await maskedTile(upper, key, options.read);
     const pixels = top
-        ? mergeTilePixels(base, top, upper.blend, upper.opacity, options.clipped ? { base: clippingBase } : undefined, options.linear)
+        ? mergeTilePixels(
+            base,
+            top,
+            upper.blend,
+            upper.opacity,
+            options.clipped ? { base: clippingBase } : undefined,
+            options.linear,
+            { fill: upper.fill, alphaFills: upper.alphaFills, origin: tileOrigin(key) }
+          )
         : base;
     merged.set(key, pixels && await options.stage(packTile(pixels)));
   }
@@ -143,8 +179,11 @@ function hasAlpha(pixels: Uint8Array) {
   return false;
 }
 
-/** Blend mode indices of the composite shader's `settings.y`; the renderer uploads the same indices. */
-export const blendModes: readonly BlendMode[] = ['normal', 'multiply', 'screen', 'overlay'];
+/** The document pixel of the corner of tile `key`. */
+export function tileOrigin(key: string): { x: number; y: number } {
+  const [x, y] = key.split(',').map(Number) as [number, number];
+  return { x: x * TILE_SIZE, y: y * TILE_SIZE };
+}
 
 type Rgba = [number, number, number, number];
 
@@ -154,41 +193,6 @@ function pixel(tile: Uint8Array | undefined, index: number): Rgba {
   }
 
   return [tile[index]! / 255, tile[index + 1]! / 255, tile[index + 2]! / 255, tile[index + 3]! / 255];
-}
-
-function scale([r, g, b, a]: Rgba, amount: number): Rgba {
-  return [r * amount, g * amount, b * amount, a * amount];
-}
-
-/** `compositeFragment` for the separable modes: Normal (0), Multiply (1), Screen (2) and Overlay (3). */
-function composite(base: Rgba, source: Rgba, opacity: number, mode: number): Rgba {
-  const alpha = source[3] * opacity;
-  const result: Rgba = [0, 0, 0, alpha + base[3] * (1 - alpha)];
-  for (let channel = 0; channel < 3; channel++) {
-    const cb = base[channel]! / Math.max(base[3], 0.000001);
-    const cs = source[channel]! / Math.max(source[3], 0.000001);
-    const blended = blendChannel(cb, cs, mode);
-    result[channel] = base[channel]! * (1 - alpha) + (cs * (1 - base[3]) + blended * base[3]) * alpha;
-  }
-
-  return result;
-}
-
-/** `compositeFragment`'s separable modes, by index in `blendModes`: Normal, Multiply, Screen and Overlay. */
-export function blendChannel(cb: number, cs: number, mode: number) {
-  if (mode === 1) {
-    return cb * cs;
-  }
-
-  if (mode === 2) {
-    return 1 - (1 - cb) * (1 - cs);
-  }
-
-  if (mode === 3) {
-    return cb > 0.5 ? 1 - 2 * (1 - cb) * (1 - cs) : 2 * cb * cs;
-  }
-
-  return cs;
 }
 
 /** `decodePremultiplied` from `@app-game/paint-gpu/colorMixing`: premultiplied sRGB to premultiplied linear light. */
